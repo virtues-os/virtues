@@ -55,19 +55,6 @@ export function formatDateTime(
 }
 
 /**
- * Format a date as a human-readable string in the user's local timezone.
- * e.g. "Tuesday, February 10, 2026"
- */
-export function formatLongDate(date: Date): string {
-	return date.toLocaleDateString('en-US', {
-		weekday: 'long',
-		year: 'numeric',
-		month: 'long',
-		day: 'numeric',
-	});
-}
-
-/**
  * Format a UTC timestamp string for relative display.
  * Shows time for today, "Yesterday" for yesterday, weekday name for last 7 days,
  * and short date for older.

@@ -339,14 +339,6 @@ export async function getArticle(
 	return res.json();
 }
 
-/** Open notes across the whole record — the Overview's what-changed count. */
-export async function countOpenNotes(fetchFn: FetchFn = fetch): Promise<number> {
-	const res = await fetchFn('/api/wiki/notes-open-count');
-	if (!res.ok) return 0;
-	const j = await res.json();
-	return typeof j.open === 'number' ? j.open : 0;
-}
-
 /**
  * One edit to some article, for the History room. `version_number` holds the
  * page as the edit left it; `before_version` holds it as it was before, which
@@ -769,24 +761,6 @@ export interface NearbyPlace {
 	meters: number;
 }
 
-/** The named places within 150 m of a place, nearest first. */
-export async function getNearbyPlaces(id: string, fetchFn: FetchFn = fetch): Promise<NearbyPlace[]> {
-	const res = await fetchFn(`/api/entities/places/${encodeURIComponent(id)}/nearby`);
-	if (!res.ok) return [];
-	return res.json();
-}
-
-/** Fold place `id` into `into`: its visits, pins and notes move, and `id` is
- *  deleted. Returns false when the server refused. */
-export async function mergePlace(id: string, into: string, fetchFn: FetchFn = fetch): Promise<boolean> {
-	const res = await fetchFn(`/api/entities/places/${encodeURIComponent(id)}/merge`, {
-		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({ into }),
-	});
-	return res.ok;
-}
-
 // --- Organization ---
 
 export async function getOrganizationById(
@@ -1184,52 +1158,6 @@ export async function getDayEvents(
 	const res = await fetchFn(`/api/wiki/day/${encodeURIComponent(date)}/events`);
 	if (!res.ok) return [];
 	return res.json();
-}
-
-/**
- * Create a temporal event.
- */
-export async function createTemporalEvent(
-	data: CreateTemporalEventRequest,
-	fetchFn: FetchFn = fetch
-): Promise<TemporalEventApi | null> {
-	const res = await fetchFn("/api/wiki/events", {
-		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify(data),
-	});
-	if (!res.ok) return null;
-	return res.json();
-}
-
-/**
- * Update a temporal event.
- */
-export async function updateTemporalEvent(
-	eventId: string,
-	data: UpdateTemporalEventRequest,
-	fetchFn: FetchFn = fetch
-): Promise<TemporalEventApi | null> {
-	const res = await fetchFn(`/api/wiki/events/${eventId}`, {
-		method: "PUT",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify(data),
-	});
-	if (!res.ok) return null;
-	return res.json();
-}
-
-/**
- * Delete a temporal event.
- */
-export async function deleteTemporalEvent(
-	eventId: string,
-	fetchFn: FetchFn = fetch
-): Promise<boolean> {
-	const res = await fetchFn(`/api/wiki/events/${eventId}`, {
-		method: "DELETE",
-	});
-	return res.ok;
 }
 
 // ============================================================================

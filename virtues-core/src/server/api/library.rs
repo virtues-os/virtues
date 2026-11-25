@@ -19,7 +19,6 @@ use crate::server::AppState;
 pub fn routes() -> Router<AppState> {
     Router::new()
         // Lake API
-        .route("/api/lake/summary", get(get_lake_summary_handler))
         .route("/api/lake/streams", get(list_lake_streams_handler))
         // Bookmarks API (saved web content — the manual capture door)
         .route(
@@ -559,11 +558,6 @@ pub async fn thread_graph_handler(
 // ============================================================================
 // Lake API handlers
 // ============================================================================
-
-/// GET /api/lake/summary - Get lake summary statistics
-pub async fn get_lake_summary_handler(State(state): State<AppState>) -> Response {
-    api_response(crate::api::lake::get_lake_summary(state.db.pool()).await)
-}
 
 /// GET /api/lake/streams - List all streams in the lake
 pub async fn list_lake_streams_handler(State(state): State<AppState>) -> Response {

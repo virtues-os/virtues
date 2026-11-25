@@ -215,16 +215,3 @@ fn number_from(machine_id: &str) -> String {
     format!("{n:04}")
 }
 
-/// `quaint-tern` → `Quaint Tern`, for humans.
-pub fn pretty(name: &str) -> String {
-    name.split('-')
-        .map(|w| {
-            let mut c = w.chars();
-            match c.next() {
-                Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
-                None => String::new(),
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}

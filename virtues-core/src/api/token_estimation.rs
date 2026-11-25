@@ -209,19 +209,6 @@ pub fn estimate_session_context(
     }
 }
 
-/// Estimate context for only the verbatim messages (after summary_up_to_index)
-pub fn estimate_verbatim_context(
-    messages: &[ChatMessage],
-    summary_up_to_index: usize,
-    summary: Option<&str>,
-    system_prompt: Option<&str>,
-    context_window: i64,
-) -> ContextEstimate {
-    let verbatim_messages = &messages[summary_up_to_index.min(messages.len())..];
-
-    estimate_session_context(verbatim_messages, summary, system_prompt, context_window)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

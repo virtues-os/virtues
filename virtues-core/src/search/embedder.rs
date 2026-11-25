@@ -58,20 +58,6 @@ mod thermal;
 pub const MAX_INDEXED_DIM: usize = 4000;
 const DEFAULT_URL: &str = "http://127.0.0.1:18181";
 
-/// An explicit width the operator wants vectors stored at, if any.
-///
-/// Set → **truncate to this** (Matryoshka) and store at this width. Unset → store
-/// whatever the model natively emits, which is the only safe default: most models
-/// are not Matryoshka-trained, and lopping dimensions off one that isn't destroys
-/// it.
-///
-/// This is the *whole* of the width configuration. There is no
-/// `SIDECAR_STORED_DIM`, no per-board constant, no "Dragon does 256". A width is
-/// a property of a model, and the model is asked, not assumed.
-pub fn requested_embed_dim() -> Option<usize> {
-    EndpointConfig::current().dims
-}
-
 /// Everything that says which embedding server to use and how to talk to it.
 ///
 /// Read through `box_env::var`, so a running server follows the box env file

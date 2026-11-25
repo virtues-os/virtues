@@ -117,19 +117,3 @@ export function initializeSelectedModel(profileDefaultModelId?: string): void {
 export function isLoading(): boolean {
 	return loading;
 }
-
-/**
- * Get error if any
- */
-export function getError(): string | null {
-	return error;
-}
-
-/**
- * Force reload models
- */
-export async function reloadModels() {
-	modelsCache = [];
-	initializationPromise = null;
-	await loadModels();
-}

@@ -92,14 +92,6 @@ pub struct CreateTemporalEventRequest {
     pub topics: Option<serde_json::Value>,
 }
 
-/// Request to update a temporal event
-#[derive(Debug, Deserialize)]
-pub struct UpdateTemporalEventRequest {
-    pub user_label: Option<String>,
-    pub user_location: Option<String>,
-    pub user_notes: Option<String>,
-}
-
 // ============================================================================
 // Temporal Event CRUD Operations
 // ============================================================================
@@ -451,99 +443,12 @@ pub async fn create_temporal_event<'e>(
     })
 }
 
-/// Update a temporal event (user edits)
-pub async fn update_temporal_event(
-    pool: &PgPool,
-    id: String,
-    req: UpdateTemporalEventRequest,
-) -> Result<TemporalEvent> {
-    let id_str = id.clone();
-
-    let row = sqlx::query!(
-        r#"
-        UPDATE wiki_events
-        SET
-            user_label = COALESCE($2, user_label),
-            user_location = COALESCE($3, user_location),
-            user_notes = COALESCE($4, user_notes),
-            is_user_edited = true,
-            updated_at = now()
-        WHERE id = $1
-        RETURNING
-            id, day_id, started_at, ended_at,
-            auto_label, auto_location, user_label, user_location, user_notes,
-            source_ontologies, is_unknown, is_transit, is_user_added, is_user_edited,
-            created_at, updated_at
-        "#,
-        id_str,
-        req.user_label,
-        req.user_location,
-        req.user_notes
-    )
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| Error::Database(format!("Failed to update temporal event: {}", e)))?
-    .ok_or_else(|| Error::NotFound(format!("Temporal event not found: {}", id)))?;
-
-    Ok(TemporalEvent {
-        id: row.id,
-        day_id: row.day_id,
-        start_time: row.started_at,
-        end_time: row.ended_at,
-        auto_label: row.auto_label,
-        auto_location: row.auto_location,
-        user_label: row.user_label,
-        user_location: row.user_location,
-        user_notes: row.user_notes,
-        source_ontologies: serde_json::from_value(row.source_ontologies).ok(),
-        is_unknown: Some(row.is_unknown),
-        is_transit: Some(row.is_transit),
-        is_user_added: Some(row.is_user_added),
-        is_user_edited: Some(row.is_user_edited),
-        novelty_z: None,
-        local_novelty_z: None,
-        avg_hr: None,
-        autonomic_z: None,
-        hr_z: None,
-        topics: None,
-        event_summary: None,
-        agent_action: None,
-        is_sleep: Some(false),
-        user_hidden: Some(false),
-        entities: None,
-        topic_novelty: None,
-        entity_novelty: None,
-        // A write path returns what it just stored; names are a read-time
-        // enrichment and the caller re-reads the day to get them.
-        entity_names: None,
-        entity_timestamps: None,
-        created_at: row.created_at,
-        updated_at: row.updated_at,
-    })
-}
-
-/// Delete a temporal event
-pub async fn delete_temporal_event(pool: &PgPool, id: String) -> Result<()> {
-    let id_str = id.clone();
-
-    let result = sqlx::query!("DELETE FROM wiki_events WHERE id = $1", id_str)
-        .execute(pool)
-        .await
-        .map_err(|e| Error::Database(format!("Failed to delete temporal event: {}", e)))?;
-
-    if result.rows_affected() == 0 {
-        return Err(Error::NotFound(format!("Temporal event not found: {}", id)));
-    }
-
-    Ok(())
-}
-
 /// Delete all auto-generated events for a day (for regeneration).
 ///
 /// "Auto-generated" means UNTOUCHED BY THE USER, and that is three flags, not
 /// one. `is_user_added` alone was the guard, and it is only set by
 /// `create_temporal_event` — relabelling an event the machine cut sets
-/// `is_user_edited` (see `update_temporal_event`) and leaves `is_user_added`
+/// `is_user_edited` and leaves `is_user_added`
 /// false, so every re-cut silently deleted the user's own label. That fires
 /// whenever late audio or a backfilled message changes the day's
 /// `sources_fingerprint`, which is exactly when a day gets re-cut in practice.

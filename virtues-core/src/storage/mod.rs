@@ -165,20 +165,6 @@ impl Storage {
             .await
     }
 
-    /// Upload JSON object
-    pub async fn upload_json<T: Serialize>(&self, key: &str, data: &T) -> Result<()> {
-        let json_bytes = serde_json::to_vec(data)
-            .map_err(|e| Error::Other(format!("Failed to serialize JSON: {}", e)))?;
-        self.upload(key, json_bytes).await
-    }
-
-    /// Download and deserialize JSON object
-    pub async fn download_json<T: for<'de> Deserialize<'de>>(&self, key: &str) -> Result<T> {
-        let bytes = self.download(key).await?;
-        serde_json::from_slice(&bytes)
-            .map_err(|e| Error::Other(format!("Failed to deserialize JSON: {}", e)))
-    }
-
     /// Upload JSONL (newline-delimited JSON) from a vector of objects
     pub async fn upload_jsonl<T: Serialize>(&self, key: &str, records: &[T]) -> Result<()> {
         let mut jsonl = Vec::new();

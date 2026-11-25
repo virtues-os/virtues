@@ -12,7 +12,7 @@ use tokio::time::timeout;
 use crate::api::chat::UIPart;
 use crate::api::chats::ChatMessage;
 use crate::api::turn_recorder::TOOL_UNFINISHED;
-use crate::api::token_estimation::{estimate_session_context, ContextStatus};
+use crate::api::token_estimation::estimate_session_context;
 use crate::types::Timestamp;
 use crate::error::Result;
 
@@ -896,56 +896,6 @@ fn find_latest_checkpoint(messages: &[ChatMessage]) -> (Option<String>, usize) {
         }
     }
     (None, 0)
-}
-
-/// Check if a chat needs compaction based on context usage
-pub async fn needs_compaction(
-    pool: &PgPool,
-    chat_id: String,
-    context_window: i64,
-) -> Result<ContextStatus> {
-    let chat_id_str = chat_id.clone();
-
-    // Load chat metadata
-    let chat_row = sqlx::query(
-        r#"
-        SELECT conversation_summary, summary_up_to_index
-        FROM app_chats
-        WHERE id = $1
-        "#,
-    )
-    .bind(&chat_id_str)
-    .fetch_optional(pool)
-    .await?;
-
-    let chat_row =
-        chat_row.ok_or_else(|| crate::Error::NotFound("Chat not found".into()))?;
-
-    use sqlx::Row;
-    let conversation_summary: Option<String> = chat_row.get("conversation_summary");
-    let summary_up_to_index: i32 = chat_row.get::<i64, _>("summary_up_to_index") as i32;
-
-    let messages = crate::api::chats::load_messages(pool, &chat_id_str).await?;
-
-    // Get verbatim messages (after summary)
-    let verbatim_messages = if (summary_up_to_index as usize) < messages.len() {
-        &messages[(summary_up_to_index as usize)..]
-    } else {
-        // The summary covers everything, so what follows it is nothing. This
-        // used to estimate the ENTIRE transcript plus the summary — the largest
-        // number possible, at the moment the answer matters most.
-        &[]
-    };
-
-    // Estimate context with summary + verbatim messages
-    let estimate = estimate_session_context(
-        verbatim_messages,
-        conversation_summary.as_deref(),
-        None,
-        context_window,
-    );
-
-    Ok(estimate.status)
 }
 
 #[cfg(test)]

@@ -337,23 +337,6 @@ export function deniedPermissions(device: Pick<Device, 'permissions'>) {
 	);
 }
 
-/**
- * The mirror: what it says it DOES have. Worth stating positively — "Full Disk
- * Access ✓" is the sentence that ends the "is this a permission problem?"
- * question, and a panel that only ever shows problems can't answer it.
- *
- * A name in `denied[]` wins over a stale `true`, so the two lists can never
- * both claim the same capability.
- */
-export function grantedPermissions(device: Pick<Device, 'permissions'>) {
-	const p = device.permissions;
-	if (!p) return [];
-	const denied = new Set(p.denied ?? []);
-	return Object.entries(PERMISSION_COPY)
-		.filter(([key]) => (p as Record<string, unknown>)[key] === true && !denied.has(key))
-		.map(([, copy]) => copy);
-}
-
 /** One macOS permission, as a Mac permissions panel shows it. */
 export type MacPermission = PermissionCopy & {
 	key: 'full_disk_access' | 'safari_library' | 'accessibility';
@@ -441,11 +424,6 @@ export function reportedPermissions(device: Pick<Device, 'permissions'> | null):
 		rows.push({ key, label: PERMISSION_COPY[key].label, reads: PERMISSION_COPY[key].reads, costs: PERMISSION_COPY[key].costs, granted: denied.has(key) ? false : (v as boolean) });
 	}
 	return rows;
-}
-
-/** The Mac permissions a device reports as off, one per row a panel draws. */
-export function deniedMacPermissions(device: Pick<Device, 'permissions'> | null): MacPermission[] {
-	return macPermissionsFromDevice(device).filter((p) => p.granted === false);
 }
 
 /**

@@ -23,14 +23,6 @@ impl SemanticSearchTool {
         }
     }
 
-    /// Probe that the pgvector search_vectors table is reachable (call at startup).
-    pub async fn ensure_ready(&self) -> Result<(), ToolError> {
-        self.engine
-            .ensure_vec_table()
-            .await
-            .map_err(|e| ToolError::ExecutionFailed(format!("Failed to init vec table: {}", e)))
-    }
-
     pub async fn execute(
         &self,
         arguments: serde_json::Value,

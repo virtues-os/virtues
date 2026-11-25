@@ -1778,17 +1778,6 @@ export async function uploadDriveFile(
 }
 
 /**
- * Path of a message's stored attachment (an iMessage photo the Mac sent), by
- * the message row's id and the attachment's position in
- * `metadata.attachments`. Use as an image src via `backendUrl(...)`. 404 until
- * the Mac has sent it — iCloud may not have downloaded it yet, and video and
- * audio are never sent.
- */
-export function messageAttachmentPath(messageId: string, index: number): string {
-	return `${API_BASE}/messages/${encodeURIComponent(messageId)}/attachments/${index}`;
-}
-
-/**
  * A message the assistant is sending as the owner, as the box's outbox holds
  * it (`virtues-core/src/outbox.rs`). `pending` can still be cancelled.
  */
@@ -3380,9 +3369,6 @@ export interface RestoredVersion {
 	notes: DocumentNote[];
 }
 
-export function createPageVersion<T = unknown>(pageId: string, body: Record<string, unknown>): Promise<T> {
-	return apiSend<T>('POST', `/pages/${encodeURIComponent(pageId)}/versions`, body);
-}
 export function listPageVersions<T = unknown>(pageId: string, limit?: number): Promise<T> {
 	return apiGet<T>(`/pages/${encodeURIComponent(pageId)}/versions`, { limit });
 }
@@ -3428,17 +3414,11 @@ export function setupLoginStart<T = unknown>(email: string): Promise<T> {
 }
 
 // ── Data lake ────────────────────────────────────────────────────────────────
-export function getLakeSummary<T = unknown>(): Promise<T> {
-	return apiGet<T>('/lake/summary');
-}
 export function getLakeStreams<T = unknown>(): Promise<T> {
 	return apiGet<T>('/lake/streams');
 }
 
 // ── System / telemetry / usage ───────────────────────────────────────────────
-export function getSystemTelemetry<T = unknown>(): Promise<T> {
-	return apiGet<T>('/system/telemetry');
-}
 /** One row of the box-local AI-call log. Metadata only — never content. */
 export interface AiCallRow {
 	id: string;

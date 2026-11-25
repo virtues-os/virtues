@@ -26,7 +26,7 @@
 1 virtues-core/src/api/threads.rs	let name = req.name.as_deref().unwrap_or(&existing.name).trim().to_string();
 2 virtues-core/src/api/threads.rs	touch_thread(pool, thread_id).await.ok();
 1 virtues-core/src/applet_runner/limits.rs	Ok(n.unwrap_or(0))
-2 virtues-core/src/applet_runner/limits.rs	Ok(total.unwrap_or(0))
+1 virtues-core/src/applet_runner/limits.rs	Ok(total.unwrap_or(0))
 1 virtues-core/src/applet_runner/mod.rs	Ok(result.unwrap_or(false))
 1 virtues-core/src/cli/backup_volume.rs	.and_then(|v| u64::try_from(v).ok())
 1 virtues-core/src/cli/backup_volume.rs	.ok()

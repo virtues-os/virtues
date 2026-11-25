@@ -23,7 +23,6 @@ pub fn routes() -> Router<AppState> {
         .route("/api/timeline/day/:date", get(timeline_get_day_handler))
         // The Timeline: one local day whole, and which days have a record
         .route("/api/timeline/days/:date", get(timeline_day_handler))
-        .route("/api/timeline/recorded", get(timeline_recorded_handler))
         // The chat sky: one local day as moments, for the empty new chat
         .route("/api/sky/day/:date", get(sky_day_handler))
         .route("/api/sky/week/:date", get(sky_week_handler))
@@ -34,9 +33,8 @@ pub fn routes() -> Router<AppState> {
         .route("/api/timeline/places/:id/answer", post(place_answer_handler))
         // Today streams — location/calendar/audio spans, pre-synthesis (homepage)
         .route("/api/today/:date/streams", get(today_streams_handler))
-        // Home-page loops — weather · upcoming calendar · unnamed-place backlog
+        // Home-page loops — weather · unnamed-place backlog
         .route("/api/weather/current", get(weather_now_handler))
-        .route("/api/calendar/upcoming", get(calendar_upcoming_handler))
         .route("/api/places/unnamed", get(unnamed_places_handler))
         // Entities API - Places
         .route(
@@ -49,9 +47,6 @@ pub fn routes() -> Router<AppState> {
                 .put(update_place_handler)
                 .delete(delete_place_handler),
         )
-        // Fold this place into another; the named places close enough to be it
-        .route("/api/entities/places/:id/merge", post(merge_place_handler))
-        .route("/api/entities/places/:id/nearby", get(nearby_places_handler))
         .route(
             "/api/wiki/notes/:subject_type/:subject_id",
             get(list_notes_handler).post(create_note_handler),
@@ -61,20 +56,8 @@ pub fn routes() -> Router<AppState> {
             put(resolve_note_handler),
         )
         .route(
-            "/api/wiki/notes-open-count",
-            get(open_notes_count_handler),
-        )
-        .route(
             "/api/wiki/lifeline",
             get(lifeline_handler),
-        )
-        .route(
-            "/api/wiki/lifeline/clock",
-            get(lifeline_clock_handler),
-        )
-        .route(
-            "/api/wiki/lifeline/feed",
-            get(lifeline_feed_handler),
         )
         .route(
             "/api/wiki/history",
@@ -107,10 +90,6 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/api/entities/people/:id",
             delete(delete_person_handler),
-        )
-        .route(
-            "/api/entities/orgs/:id",
-            delete(delete_org_handler),
         )
         .route(
             "/api/entities/people/:id/reclassify-as-org",
@@ -218,11 +197,6 @@ pub fn routes() -> Router<AppState> {
             "/api/wiki/day/:date/events",
             get(wiki_get_day_events_handler),
         )
-        .route("/api/wiki/events", post(wiki_create_event_handler))
-        .route(
-            "/api/wiki/events/:id",
-            put(wiki_update_event_handler).delete(wiki_delete_event_handler),
-        )
         .route(
             "/api/wiki/day/:day_id/auto-events",
             delete(wiki_delete_auto_events_handler),
@@ -291,26 +265,6 @@ pub struct MergePlaceRequest {
     pub into: String,
 }
 
-/// Fold the place in the path into `into`.
-pub async fn merge_place_handler(
-    State(state): State<AppState>,
-    Path(place_id): Path<String>,
-    Json(req): Json<MergePlaceRequest>,
-) -> Response {
-    match crate::api::entities::merge_places(state.db.pool(), &req.into, &place_id).await {
-        Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "id": req.into }))).into_response(),
-        Err(e) => error_response(e),
-    }
-}
-
-/// The named places near this one, as "Same as…?" choices.
-pub async fn nearby_places_handler(
-    State(state): State<AppState>,
-    Path(place_id): Path<String>,
-) -> Response {
-    api_response(crate::api::entities::nearby_named_places(state.db.pool(), &place_id).await)
-}
-
 /// Update an existing place
 pub async fn update_place_handler(
     State(state): State<AppState>,
@@ -360,17 +314,6 @@ pub async fn delete_person_handler(
     }
 }
 
-/// Delete an organization, and everything that pointed at it.
-pub async fn delete_org_handler(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> Response {
-    match crate::api::entities::delete_organization(state.db.pool(), id).await {
-        Ok(()) => success_message("Organization deleted"),
-        Err(e) => error_response(e),
-    }
-}
-
 #[derive(serde::Deserialize)]
 pub struct LifelineQuery {
     pub from: Option<String>,
@@ -383,13 +326,6 @@ pub struct LifelineQuery {
     /// Comma-separated `lane:measure_id` pairs — what each lane should plot
     /// instead of a row count. Unknown pairs fall back to the default.
     pub measures: Option<String>,
-    /// Feed paging.
-    pub limit: Option<i64>,
-    pub offset: Option<i64>,
-    /// IANA zone the day-clock's hours are read in. One zone for the whole
-    /// raster, so travel shows as a dislocation rather than being normalised
-    /// away. Unknown names fall back to UTC.
-    pub tz: Option<String>,
 }
 
 /// Per-lane density over a window — the lifeline's only data source.
@@ -439,66 +375,6 @@ pub async fn lifeline_handler(
     )
 }
 
-/// Time-of-day against date — the lifeline's primary band.
-pub async fn lifeline_clock_handler(
-    State(state): State<AppState>,
-    Query(q): Query<LifelineQuery>,
-) -> Response {
-    let (span_from, span_to) = match crate::api::lifeline::corpus_span(state.db.pool()).await {
-        Ok(s) => s,
-        Err(e) => return error_response(e),
-    };
-    let parse = |s: Option<String>, fallback: chrono::DateTime<chrono::Utc>| {
-        s.and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
-            .map(|d| d.with_timezone(&chrono::Utc))
-            .unwrap_or(fallback)
-    };
-    api_response(
-        crate::api::lifeline::get_clock(
-            state.db.pool(),
-            parse(q.from, span_from),
-            parse(q.to, span_to),
-            q.buckets.unwrap_or(720),
-            q.tz.as_deref().unwrap_or("UTC"),
-        )
-        .await,
-    )
-}
-
-/// The records inside a window — what a selection actually contains.
-pub async fn lifeline_feed_handler(
-    State(state): State<AppState>,
-    Query(q): Query<LifelineQuery>,
-) -> Response {
-    let (span_from, span_to) = match crate::api::lifeline::corpus_span(state.db.pool()).await {
-        Ok(s) => s,
-        Err(e) => return error_response(e),
-    };
-    let parse = |s: Option<String>, fallback: chrono::DateTime<chrono::Utc>| {
-        s.and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
-            .map(|d| d.with_timezone(&chrono::Utc))
-            .unwrap_or(fallback)
-    };
-    let lanes = q.lanes.map(|s| {
-        s.split(',')
-            .map(|x| x.trim().to_string())
-            .filter(|x| !x.is_empty())
-            .collect::<Vec<_>>()
-    });
-    api_response(
-        crate::api::lifeline::get_feed(
-            state.db.pool(),
-            parse(q.from, span_from),
-            parse(q.to, span_to),
-            lanes,
-            q.limit.unwrap_or(50),
-            q.offset.unwrap_or(0),
-        )
-        .await,
-    )
-}
-
-
 pub async fn list_notes_handler(
     State(state): State<AppState>,
     Path((subject_type, subject_id)): Path<(String, String)>,
@@ -518,15 +394,6 @@ pub async fn list_notes_handler(
 #[derive(serde::Deserialize)]
 pub struct NotesQuery {
     pub include_resolved: Option<bool>,
-}
-
-/// Open notes across the whole record — the Overview's what-changed count.
-pub async fn open_notes_count_handler(State(state): State<AppState>) -> Response {
-    api_response(
-        crate::api::wiki_notes::count_open_total(state.db.pool())
-            .await
-            .map(|n| serde_json::json!({ "open": n })),
-    )
 }
 
 #[derive(serde::Deserialize)]
@@ -1276,37 +1143,6 @@ pub async fn wiki_get_day_events_handler(
     }
 }
 
-/// Create a temporal event
-pub async fn wiki_create_event_handler(
-    State(state): State<AppState>,
-    Json(request): Json<crate::api::wiki_events::CreateTemporalEventRequest>,
-) -> Response {
-    match crate::api::wiki_events::create_temporal_event(state.db.pool(), request).await {
-        Ok(event) => (StatusCode::CREATED, Json(event)).into_response(),
-        Err(e) => error_response(e),
-    }
-}
-
-/// Update a temporal event
-pub async fn wiki_update_event_handler(
-    State(state): State<AppState>,
-    Path(event_id): Path<String>,
-    Json(request): Json<crate::api::wiki_events::UpdateTemporalEventRequest>,
-) -> Response {
-    api_response(crate::api::wiki_events::update_temporal_event(state.db.pool(), event_id, request).await)
-}
-
-/// Delete a temporal event
-pub async fn wiki_delete_event_handler(
-    State(state): State<AppState>,
-    Path(event_id): Path<String>,
-) -> Response {
-    match crate::api::wiki_events::delete_temporal_event(state.db.pool(), event_id).await {
-        Ok(_) => success_message("Event deleted"),
-        Err(e) => error_response(e),
-    }
-}
-
 /// Delete all auto-generated events for a day (regeneration support)
 pub async fn wiki_delete_auto_events_handler(
     State(state): State<AppState>,
@@ -1375,14 +1211,6 @@ pub async fn sky_week_handler(State(state): State<AppState>, Path(date): Path<St
     }
 }
 
-#[derive(Debug, Deserialize)]
-pub struct TimelineDaysQuery {
-    pub from: chrono::NaiveDate,
-    pub to: chrono::NaiveDate,
-}
-
-/// The days in `from`..=`to` (`YYYY-MM-DD`, at most 62) with a location fix or
-/// a recorded conversation: the Timeline month's dots.
 /// The places "Help Virtues out" asks about, and the ones named without asking.
 pub async fn place_review_handler(State(state): State<AppState>) -> Response {
     api_response(crate::api::place_review::review(state.db.pool()).await)
@@ -1395,14 +1223,6 @@ pub async fn place_answer_handler(
     Json(a): Json<crate::api::place_review::Answer>,
 ) -> Response {
     api_response(crate::api::place_review::answer(state.db.pool(), &id, &a).await)
-}
-
-pub async fn timeline_recorded_handler(State(state): State<AppState>, Query(q): Query<TimelineDaysQuery>) -> Response {
-    let span = (q.to - q.from).num_days();
-    if !(0..62).contains(&span) {
-        return error_response(Error::InvalidInput("to must be on or after from, at most 62 days on".into()));
-    }
-    api_response(crate::api::timeline::recorded_days(state.db.pool(), q.from, q.to).await)
 }
 
 /// Get timeline location chunks for a day (movement map)
@@ -1455,14 +1275,6 @@ pub struct LimitQuery {
 /// Current weather for the home masthead (null until the weather_sync cron runs).
 pub async fn weather_now_handler(State(state): State<AppState>) -> Response {
     api_response(crate::api::home::get_current_weather(state.db.pool()).await)
-}
-
-/// The next few calendar events (holidays/birthdays filtered).
-pub async fn calendar_upcoming_handler(
-    State(state): State<AppState>,
-    Query(q): Query<LimitQuery>,
-) -> Response {
-    api_response(crate::api::home::get_calendar_upcoming(state.db.pool(), q.limit.unwrap_or(5)).await)
 }
 
 /// Places visited but never named — the home "name this place" ask.

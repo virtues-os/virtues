@@ -27,9 +27,6 @@ use std::sync::Arc;
 /// into this reserve are refused (the OS and other services need headroom).
 const DISK_RESERVE_BYTES: i64 = 2 * 1024 * 1024 * 1024;
 
-/// Default drive path for local file storage (development only)
-const DEFAULT_DRIVE_PATH: &str = "./data/drive";
-
 /// Singleton ID for app_drive_usage table
 const USAGE_SINGLETON_ID: &str = "00000000-0000-0000-0000-000000000001";
 
@@ -73,16 +70,6 @@ impl DriveConfig {
         Self { storage }
     }
 
-    /// Create configuration for local development (file storage)
-    ///
-    /// Uses DRIVE_PATH env var or defaults to ./data/drive
-    pub fn local_dev() -> Result<Self> {
-        let path = std::env::var("DRIVE_PATH").unwrap_or_else(|_| DEFAULT_DRIVE_PATH.to_string());
-        let storage = Storage::file(path)?;
-        Ok(Self {
-            storage: Arc::new(storage),
-        })
-    }
 }
 
 /// File metadata stored in database
@@ -479,11 +466,6 @@ pub async fn list_files(pool: &PgPool, path: &str) -> Result<Vec<DriveFile>> {
 /// Check if a file ID is a virtual lake object
 pub fn is_lake_object_id(file_id: &str) -> bool {
     file_id.starts_with(LAKE_OBJECT_PREFIX)
-}
-
-/// Extract the real object ID from a virtual lake object ID
-pub fn extract_lake_object_id(file_id: &str) -> Option<&str> {
-    file_id.strip_prefix(LAKE_OBJECT_PREFIX)
 }
 
 /// Check if a file ID is a virtual lake folder (lake root or stream folder)

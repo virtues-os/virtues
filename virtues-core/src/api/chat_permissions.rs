@@ -330,23 +330,6 @@ pub async fn remove_permission(pool: &PgPool, chat_id: &str, entity_id: &str) ->
     Ok(())
 }
 
-/// Remove all edit permissions for a chat
-/// (Usually not needed since CASCADE handles this, but useful for explicit clearing)
-pub async fn clear_permissions(pool: &PgPool, chat_id: &str) -> Result<u64> {
-    let result = sqlx::query(
-        r#"
-        DELETE FROM app_chat_edit_permissions
-        WHERE chat_id = $1
-        "#,
-    )
-    .bind(chat_id)
-    .execute(pool)
-    .await
-    .map_err(|e| Error::Database(format!("Failed to clear permissions: {}", e)))?;
-
-    Ok(result.rows_affected())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

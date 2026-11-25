@@ -7,7 +7,7 @@
 //! is the same connect call.
 
 use axum::{
-    extract::{Path, Query, State},
+    extract::{Path, State},
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::{delete, get, post},
@@ -24,7 +24,6 @@ use crate::tools::connection_registry::{self as registry, Listing};
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/connections", get(list_handler))
-        .route("/api/connections/search", get(search_handler))
         .route("/api/connections/connect", post(connect_handler))
         .route("/api/connections/:id", delete(disconnect_handler))
 }
@@ -55,25 +54,6 @@ fn offered(listings: Vec<Listing>, connected: &[Connection]) -> Vec<serde_json::
             v
         })
         .collect()
-}
-
-#[derive(Deserialize)]
-struct Search {
-    q: String,
-}
-
-async fn search_handler(State(pool): State<PgPool>, Query(search): Query<Search>) -> Response {
-    if search.q.trim().is_empty() {
-        return Json(json!({ "results": [] })).into_response();
-    }
-    let connected = match connection::connected(&pool).await {
-        Ok(c) => c,
-        Err(e) => return refuse(StatusCode::SERVICE_UNAVAILABLE, &format!("Could not read the connections: {e}")),
-    };
-    match registry::search(&search.q).await {
-        Ok(found) => Json(json!({ "results": offered(found, &connected) })).into_response(),
-        Err(e) => refuse(StatusCode::BAD_GATEWAY, &format!("Could not search the MCP Registry: {e:#}")),
-    }
 }
 
 /// An app that predates the proxy return also sends `origin`, which is

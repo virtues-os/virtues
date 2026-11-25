@@ -31,7 +31,6 @@
 //! everything becomes text, and there is still one index. Video and audio are
 //! not read yet; they stay `pending` and unclaimed (see `image_asset_sql`).
 
-use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::PgPool;
@@ -526,15 +525,6 @@ async fn compose_record(db: &PgPool, page: &fetch::FetchedPage) -> Result<Extrac
     .map_err(|e| Error::ExternalApi(format!("enrichment request failed: {e}")))?;
 
     parse_record(&content)
-}
-
-/// When the last enrichment ran — for the Settings/status surfaces.
-pub async fn last_enriched_at(db: &PgPool) -> Result<Option<DateTime<Utc>>> {
-    let row: (Option<DateTime<Utc>>,) =
-        sqlx::query_as("SELECT MAX(enriched_at) FROM data_content_bookmark")
-            .fetch_one(db)
-            .await?;
-    Ok(row.0)
 }
 
 #[cfg(test)]

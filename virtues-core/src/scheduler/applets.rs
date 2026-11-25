@@ -919,26 +919,6 @@ pub async fn set_run_message(db: &PgPool, run_id: &str, message: &str) -> Result
     Ok(())
 }
 
-/// Cancel a running run.
-pub async fn cancel_run(db: &PgPool, run_id: &str) -> Result<()> {
-    let affected = sqlx::query(
-        r#"UPDATE app_applet_runs
-           SET status = 'cancelled', completed_at = now()
-           WHERE id = $1 AND status = 'running'"#,
-    )
-    .bind(run_id)
-    .execute(db)
-    .await?
-    .rows_affected();
-
-    if affected == 0 {
-        return Err(Error::InvalidInput(
-            "Run cannot be cancelled (not found or already completed)".to_string(),
-        ));
-    }
-    Ok(())
-}
-
 /// Mark all stale running runs as error (called on startup).
 pub async fn cleanup_stale_runs(db: &PgPool) -> Result<u64> {
     let affected = sqlx::query(

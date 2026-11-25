@@ -65,11 +65,6 @@ impl Virtues {
     // Source management operations are now in api.rs
     // Use virtues::list_sources(), virtues::sync_stream(), etc.
 
-    /// Run the HTTP ingestion server
-    pub async fn run_server(&self, host: &str, port: u16) -> Result<()> {
-        use crate::server;
-        server::run(self.clone(), host, port).await
-    }
 }
 
 impl Clone for Virtues {

@@ -329,28 +329,3 @@ pub async fn get_day(pool: &PgPool, date: NaiveDate) -> Result<TimelineDay> {
     })
 }
 
-/// The days in `from..=to` with a stay, a fix or a recorded conversation, each
-/// read over its own local day. Step readings alone don't count: the phone's
-/// step history runs years past its location and audio, and those days would
-/// open on an empty map.
-pub async fn recorded_days(pool: &PgPool, from: NaiveDate, to: NaiveDate) -> Result<Vec<NaiveDate>> {
-    let mut days = Vec::new();
-    for date in from.iter_days().take_while(|d| *d <= to) {
-        let (start, end) = crate::timezone::day_window(pool, date).await?;
-        let recorded: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM data_location_point \
-                            WHERE occurred_at >= $1 AND occurred_at < $2 \
-                              AND deleted_at_source IS NULL AND NOT is_archived) \
-                 OR EXISTS (SELECT 1 FROM data_audio_session \
-                            WHERE started_at >= $1 AND started_at < $2)",
-        )
-        .bind(start)
-        .bind(end)
-        .fetch_one(pool)
-        .await?;
-        if recorded {
-            days.push(date);
-        }
-    }
-    Ok(days)
-}
