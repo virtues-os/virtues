@@ -32,13 +32,6 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-/// Default atlas base URL. Honors `VIRTUES_ATLAS_URL` if set, falls back
-/// to the production atlas. Localhost shows up in dev / when staging is
-/// configured.
-pub fn atlas_url() -> String {
-    crate::virtues_api::atlas_url()
-}
-
 /// True when the user has not opted out of cloud diagnostics. We read
 /// from the process env (which systemd's `EnvironmentFile=` populates).
 /// "off", "false", "0", "no", and "disabled" all opt out — case-
@@ -61,7 +54,7 @@ pub async fn send(path: &str, payload: &Value) -> Result<(), String> {
     if !enabled() {
         return Ok(());
     }
-    let url = format!("{}{}", atlas_url().trim_end_matches('/'), path);
+    let url = format!("{}{}", crate::virtues_api::atlas_url().trim_end_matches('/'), path);
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(5))
         .user_agent(concat!("virtues-diag/", env!("CARGO_PKG_VERSION")))

@@ -144,7 +144,6 @@ impl ChatCancellationState {
     }
 
     /// Check if a chat has an active request
-    #[allow(dead_code)]
     pub fn is_active(&self, chat_id: &str) -> bool {
         // Recover from poisoned lock - the data is still valid
         let guard = self.tokens.read().unwrap_or_else(|e| e.into_inner());

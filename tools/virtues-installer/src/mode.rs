@@ -439,10 +439,6 @@ pub struct ValidationReport {
     /// embedder. Never affects the fingerprint (probes are embedded raw).
     pub query_prompt: String,
     pub doc_prompt: String,
-    /// Recorded for the verdict printed by `validate_manual`; only dims +
-    /// fingerprint + prompts end up in the env file today.
-    #[allow(dead_code)]
-    pub p50_ms: u128,
 }
 
 /// Probe the user's endpoint: shape check + dims + latency + fingerprint
@@ -514,7 +510,7 @@ pub async fn validate_manual(embed_url: &str, embed_model: &str) -> Result<Valid
 
     let (query_prompt, doc_prompt) = resolve_prompts(embed_model);
 
-    Ok(ValidationReport { dims, p50_ms, fingerprint, query_prompt, doc_prompt })
+    Ok(ValidationReport { dims, fingerprint, query_prompt, doc_prompt })
 }
 
 /// Resolve the asymmetric (query, document) prompt prefixes for a manual model.

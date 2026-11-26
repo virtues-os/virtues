@@ -153,7 +153,6 @@ struct CatalogResponse {
 struct Snapshot {
     models: Vec<CatalogModel>,
     slots: SlotMap,
-    #[allow(dead_code)]
     fetched_at: Option<Instant>,
 }
 

@@ -44,9 +44,6 @@ pub struct AutocompleteResponse {
 pub struct PlaceDetailsRequest {
     /// The place ID from autocomplete
     pub place_id: String,
-    /// Optional session token (should match autocomplete session)
-    #[allow(dead_code)]
-    pub session_token: Option<String>,
 }
 
 /// Response with full place details
@@ -95,8 +92,6 @@ struct VirtuesApiStructuredFormat {
 #[serde(rename_all = "camelCase")]
 struct VirtuesApiPlaceDetailsResponse {
     id: String,
-    #[allow(dead_code)]
-    display_name: Option<VirtuesApiText>,
     formatted_address: Option<String>,
     location: Option<VirtuesApiLocation>,
 }

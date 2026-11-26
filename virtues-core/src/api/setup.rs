@@ -29,10 +29,6 @@ use crate::middleware::auth::AuthUser;
 use crate::server::webhook::AppState;
 use crate::virtues_api::link::{self, LinkStatus, LoginStart};
 
-fn atlas_url() -> String {
-    crate::virtues_api::atlas_url()
-}
-
 #[derive(Deserialize)]
 pub struct LoginStartRequest {
     pub email: String,
@@ -60,7 +56,7 @@ pub async fn login_start_handler(
 
     let pool = state.db.pool();
     let http = crate::http_client::virtues_api_client();
-    let atlas = atlas_url();
+    let atlas = crate::virtues_api::atlas_url();
 
     // The login call binds to an in-flight device link; mint one if absent.
     // (Idempotent from the wizard's perspective — re-starting just rotates
@@ -103,7 +99,7 @@ pub async fn link_poll_handler(
     State(state): State<AppState>,
 ) -> impl IntoResponse {
     let http = crate::http_client::virtues_api_client();
-    match link::poll(state.db.pool(), &http, &atlas_url()).await {
+    match link::poll(state.db.pool(), &http, &crate::virtues_api::atlas_url()).await {
         Ok(status) => {
             let s = match status {
                 LinkStatus::Pending => "pending",

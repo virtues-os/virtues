@@ -317,13 +317,6 @@ impl Database {
         .map_err(|e| Error::Database(format!("reading {table}.{col} type: {e}")))
     }
 
-    /// The declared dimension of a pgvector column, e.g. `vector(256)` → 256.
-    /// `None` if the column has no dimension modifier or isn't found.
-    #[allow(dead_code)]
-    async fn vector_column_dim(&self, table: &str, col: &str) -> Result<Option<usize>> {
-        Ok(self.vector_column_type(table, col).await?.as_deref().and_then(parse_vector_dim))
-    }
-
     /// Poll `SELECT 1` until Postgres responds or we exhaust the budget.
     /// One log line per second so `journalctl -u virtues` shows progress
     /// instead of a wall of silence.

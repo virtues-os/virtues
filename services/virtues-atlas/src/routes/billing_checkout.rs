@@ -28,7 +28,7 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::json;
-use sha2::{Digest, Sha256};
+use super::claim::sha256;
 
 use crate::routes::AppState;
 
@@ -173,8 +173,3 @@ fn err(status: StatusCode, code: &str, message: &str) -> axum::response::Respons
     (status, Json(json!({ "error": { "code": code, "message": message } }))).into_response()
 }
 
-fn sha256(data: &[u8]) -> Vec<u8> {
-    let mut h = Sha256::new();
-    h.update(data);
-    h.finalize().to_vec()
-}

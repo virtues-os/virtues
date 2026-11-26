@@ -1046,7 +1046,6 @@ pub async fn delete_page(pool: &PgPool, id: &str) -> Result<()> {
 
 /// Raw entity search result from database (before URL computation)
 #[derive(Debug, Clone, sqlx::FromRow)]
-#[allow(dead_code)]
 struct RawRefSearchResult {
     id: String,
     name: String,
@@ -1054,7 +1053,6 @@ struct RawRefSearchResult {
     icon: String,
     mime_type: Option<String>,
     created_at: Timestamp,
-    relevance: i32,
 }
 
 /// Compute the canonical URL for an entity based on its type and ID

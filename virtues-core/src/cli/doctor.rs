@@ -50,7 +50,7 @@ pub async fn run() -> i32 {
 fn print_diagnostics() {
     ui::subsection("Diagnostics");
     if super::diag::enabled() {
-        let host = super::diag::atlas_url()
+        let host = crate::virtues_api::atlas_url()
             .trim_start_matches("https://")
             .trim_start_matches("http://")
             .trim_end_matches('/')

@@ -91,7 +91,6 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 
 # HTTP Server
 axum = { version = "0.7", features = ["macros", "multipart", "ws"] }
-axum-extra = { version = "0.9", features = ["cookie"] }
 # The box serves no TLS — see [[localhost-daemon-trust]] in MEMORY.md. We
 # keep rustls as a direct dep because outbound HTTPS (reqwest → atlas) still
 # needs the ring CryptoProvider installed at startup (rustls 0.23 requires it
@@ -111,13 +110,9 @@ iana-time-zone = "0.1"          # box's own system tz (home_timezone source)
 tzf-rs = "0.4"                  # offline coords → IANA tz (per-day user-location tz)
 uuid = { version = "1.10", features = ["v4", "serde"] }
 
-# OAuth
-oauth2 = "4.4"
+# HTTP client
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-no-provider", "stream"] }
 rustls-native-certs = "0.8"
-
-# Financial integrations
-plaid = "9.0.1"
 
 # Image processing (the day's picture: decode the model's PNG, resize, JPEG)
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
@@ -143,11 +138,6 @@ hex = "0.4"
 hmac = "0.12"
 sha2 = "0.10"
 
-# WordPiece tokenization for the Dragon NPU path (`search/qnn_client.rs`): the
-# QNN daemon is token-in, so we tokenize + pack int32 IDs here before the RPC.
-# Local `from_file` only — no HTTP feature (we ship the tokenizer.json).
-tokenizers = { version = "0.20", default-features = false, features = ["onig"] }
-
 # `virtues backup` / `virtues restore` — single self-contained tarball
 # containing pg_dump + lake archives + env. `tar` reads/writes streaming
 # archives; `flate2` is the gzip layer.
@@ -158,12 +148,8 @@ flate2 = "1.0"
 # "latest" or an explicit older `--version` can't silently roll the box back.
 semver = "1"
 
-# Unicode text segmentation for slug generation
-unicode-segmentation = "1.11"
-
 # Random generation (for OAuth state + BOCPD)
 rand = { version = "0.9", features = ["small_rng"] }
-fake = { version = "2.9", features = ["derive", "chrono", "uuid"] }
 
 # URL encoding and validation
 urlencoding = "2.1"
@@ -180,9 +166,6 @@ regex = "1.0"
 pdfium-render = "0.8"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 quick-xml = "0.36"
-
-# Static initialization
-lazy_static = "1.5"
 
 # Host telemetry for the web System view (CPU/mem/disk/net/thermal). The Jetson
 # GPU is read separately via tegrastats; sysinfo covers the cross-platform rest.
@@ -221,15 +204,10 @@ futures = "0.3"
 
 # Changepoint detection
 changepoint = "0.15"  # Bayesian Online Changepoint Detection
-rv = "0.19"  # Probability distributions for changepoint priors
-
-# Self-registering transforms
-inventory = "0.3"
 
 # Interactive CLI setup
 dialoguer = "0.11"
 console = "0.15"
-indicatif = "0.17"
 
 # Sandboxing
 tempfile = "3.12"
@@ -281,8 +259,6 @@ chrono = "0.4"
 # integration-tests crate if you need it back.
 dotenv = "0.15"
 
-# Async testing
-tokio-test = "0.4"
 # A WebSocket client, to drive the Yjs sync server the way a browser does.
 # Already in the tree through axum's `ws`.
 tokio-tungstenite = "0.24"

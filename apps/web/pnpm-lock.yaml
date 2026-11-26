@@ -139,9 +139,6 @@ importers:
       heic2any:
         specifier: ^0.0.4
         version: 0.0.4
-      katex:
-        specifier: ^0.16.47
-        version: 0.16.47
       leaflet:
         specifier: ^1.9.4
         version: 1.9.4
@@ -203,9 +200,6 @@ importers:
       happy-dom:
         specifier: ^20.14.5
         version: 20.14.5
-      jsqr:
-        specifier: ^1.4.0
-        version: 1.4.0
       svelte:
         specifier: ^5.57.0
         version: 5.57.0
@@ -1659,9 +1653,6 @@ packages:
 
   json-stringify-pretty-compact@4.0.0:
     resolution: {integrity: sha512-3CNZ2DnrpByG9Nqj6Xo8vqbjT4F6N+tb4Gb28ESAZjYZ5yqvmc56J+/kuIwkaAMOyblTQhUW7PxMkUb8Q36N3Q==}
-
-  jsqr@1.4.0:
-    resolution: {integrity: sha512-dxLob7q65Xg2DvstYkRpkYtmKm2sPJ9oFhrhmudT1dZvNFFTlroai3AWSpLey/w5vMcLBXRgOJsbXpdN9HzU/A==}
 
   katex@0.16.47:
     resolution: {integrity: sha512-Eeo8Ys1doU1z+x8AZsPpQu+p/QcZBI5PeOo7QGQdy2x2m0MU/hYagBbGOmXwr5KVbEfVuWv9LpnQWeehogurjg==}
@@ -3643,8 +3634,6 @@ snapshots:
   json-schema@0.4.0: {}
 
   json-stringify-pretty-compact@4.0.0: {}
-
-  jsqr@1.4.0: {}
 
   katex@0.16.47:
     dependencies:
