@@ -16,7 +16,9 @@
 //!   - Chats, pages and projects in the trash past `TRASH_RETENTION_DAYS`
 //!     are purged through `api::trash::purge_expired`, which is the same
 //!     hard delete the Recently deleted room's "Delete forever" performs —
-//!     index rows and membership sweep included.
+//!     index rows and membership sweep included. Drive files past the same
+//!     30 days are purged through `api::drive::purge_old_trash`, blobs and
+//!     all.
 //!
 //!   - `app_visits` rows past `VISIT_RETENTION_DAYS` are pruned; frecency
 //!     never reads further back than that anyway.
@@ -65,7 +67,7 @@ pub fn spawn(pool: PgPool) {
         loop {
             tick.tick().await;
             match run_once(&pool).await {
-                Ok(Counts { pair_tokens: 0, archived: 0, telemetry: 0, trash: 0, visits: 0 }) => {
+                Ok(Counts { pair_tokens: 0, archived: 0, telemetry: 0, trash: 0, files: 0, visits: 0 }) => {
                     // quiet
                 }
                 Ok(c) => tracing::info!(
@@ -73,6 +75,7 @@ pub fn spawn(pool: PgPool) {
                     archived = c.archived,
                     telemetry = c.telemetry,
                     trash = c.trash,
+                    files = c.files,
                     visits = c.visits,
                     "sweeper: cleaned"
                 ),
@@ -88,6 +91,7 @@ struct Counts {
     archived: u64,
     telemetry: u64,
     trash: u64,
+    files: u64,
     visits: u64,
 }
 
@@ -143,6 +147,14 @@ async fn run_once(pool: &PgPool) -> Result<Counts, sqlx::Error> {
         }
     };
 
+    let files = match purge_drive_trash(pool).await {
+        Ok(n) => n,
+        Err(e) => {
+            tracing::warn!("sweeper: drive trash purge failed: {e:#}");
+            0
+        }
+    };
+
     let visits = match crate::api::visits::prune(pool).await {
         Ok(n) => n,
         Err(e) => {
@@ -167,6 +179,15 @@ async fn run_once(pool: &PgPool) -> Result<Counts, sqlx::Error> {
         archived,
         telemetry,
         trash,
+        files,
         visits,
     })
+}
+
+/// Drive files past their 30 days in Recently deleted, purged from the
+/// database and the storage they live in.
+async fn purge_drive_trash(pool: &PgPool) -> crate::Result<u64> {
+    let storage = crate::storage::lake::storage_from_env()?;
+    let config = crate::api::DriveConfig::new(std::sync::Arc::new(storage));
+    crate::api::drive::purge_old_trash(pool, &config).await
 }

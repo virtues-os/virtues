@@ -1383,9 +1383,14 @@ pub async fn empty_trash(pool: &PgPool, config: &DriveConfig) -> Result<u64> {
     Ok(deleted_count)
 }
 
-/// Purge files that have been in trash for more than 30 days
+/// Purge files that have been in the trash for more than 30 days: the end of
+/// the wait Recently deleted promises. [`list_trash`] stops showing a file at
+/// 30 days, so without this a file past it is in nobody's view and still on
+/// disk. The sweeper calls it (`maintenance::sweeper`).
 ///
-/// Called by scheduled job daily
+/// Only the top of each trashed tree is purged, as [`empty_trash`] does: a
+/// folder's purge takes its contents with it, and purging a child the folder
+/// already took would fail.
 pub async fn purge_old_trash(pool: &PgPool, config: &DriveConfig) -> Result<u64> {
     let old_files = sqlx::query_as::<_, DriveFile>(
         r#"
@@ -1402,7 +1407,14 @@ pub async fn purge_old_trash(pool: &PgPool, config: &DriveConfig) -> Result<u64>
 
     let mut purged_count = 0u64;
 
-    for file in old_files {
+    for file in &old_files {
+        let parent_also_expired = file
+            .parent_id
+            .as_ref()
+            .is_some_and(|p| old_files.iter().any(|f| &f.id == p));
+        if parent_also_expired {
+            continue;
+        }
         match purge_file(pool, config, &file.id).await {
             Ok(_) => {
                 purged_count += 1;
@@ -1901,6 +1913,41 @@ mod tests {
         .await
         .expect("row still exists")
         .is_some()
+    }
+
+    /// Past the 30-day wait, the sweeper's purge takes a trashed folder and
+    /// its contents in one go and leaves a file trashed yesterday alone.
+    #[sqlx::test]
+    async fn the_trash_purge_takes_only_what_waited_30_days(pool: PgPool) {
+        seed(&pool, "old", true).await;
+        seed(&pool, "old/a.txt", false).await;
+        seed(&pool, "old/sub", true).await;
+        seed(&pool, "old/sub/b.txt", false).await;
+        seed(&pool, "recent.txt", false).await;
+        seed(&pool, "kept.txt", false).await;
+        sqlx::query(
+            "UPDATE app_drive_files SET deleted_at = now() - interval '31 days' WHERE path LIKE 'old%'",
+        )
+        .execute(&pool)
+        .await
+        .expect("trash the old tree");
+        sqlx::query("UPDATE app_drive_files SET deleted_at = now() - interval '1 day' WHERE path = 'recent.txt'")
+            .execute(&pool)
+            .await
+            .expect("trash the recent file");
+
+        let dir = tempfile::tempdir().unwrap();
+        let storage = crate::storage::Storage::file(dir.path().to_string_lossy().into_owned()).unwrap();
+        let config = DriveConfig::new(Arc::new(storage));
+        let purged = purge_old_trash(&pool, &config).await.expect("purge");
+
+        assert_eq!(purged, 1, "the folder at the top of the old tree, once");
+        let left: Vec<String> = sqlx::query_scalar("SELECT path FROM app_drive_files ORDER BY path")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(left, ["kept.txt", "recent.txt"]);
+        assert!(is_trashed(&pool, "recent.txt").await, "a day in the trash is not 30");
     }
 
     /// Restore gives back everything that delete took, down the tree — and
