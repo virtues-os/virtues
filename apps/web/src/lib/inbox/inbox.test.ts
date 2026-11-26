@@ -1,11 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { AttentionItem, Note, Task } from '$lib/api/client';
+import type { AttentionItem, Note, Task, TaskLink } from '$lib/api/client';
 import type { TimelineDay } from '$lib/timeline/day';
-import { buildItems, listSections, noteRing, questionItem, taskRing, type InboxItem } from './items';
+import { buildItems, listSections, nextMove, noteRing, questionItem, reorderValues, SECTION_SHOWN, taskRing, type Arrangement, type InboxItem } from './items';
 import { placeQuestion, type PlaceQuestion } from './questions';
-import { buildGraph, hubId } from './graph';
 import { fitLabels, labelWidth, markBox } from './labels';
-import { CX, CY, LOOSE, RING_R, layout, placeLabels, polar, slots, type Dot } from './radar';
 import { CLOCK_X0, MAP_H, MAP_W, buildRoute, clockScale, dayBars, dayBounds, entriesAhead, geoBox, itemTime, stack } from './route';
 
 // An invented clock: a Thursday, early afternoon.
@@ -85,12 +83,25 @@ describe('buildItems', () => {
 		expect(items.map((i) => i.kind)).toEqual(['needs', 'task', 'insight', 'task']);
 	});
 
-	it('puts Today first in the List, with what waits for you, and your server last', () => {
+	/** The List's sections for these things, with invented names for the people and places. */
+	const NAMES: Record<string, string> = { p_nick: 'Nick', p_david: 'David Okafor', pl_shop: 'Bike shop', pl_garden: 'Garden center' };
+	const sectionsOf = (items: InboxItem[], arrange: Arrangement, over: { questions?: InboxItem[]; threads?: { id: string; name: string }[]; open?: Set<string> } = {}) =>
+		listSections({
+			items,
+			questions: over.questions ?? [],
+			arrange,
+			threads: over.threads ?? [],
+			nameOf: (link: TaskLink) => NAMES[link.id] ?? link.id,
+			open: over.open ?? new Set(),
+		});
+	const shape = (sections: ReturnType<typeof listSections>) => sections.map((s) => [s.name, s.rows.map((r) => r.key)]);
+
+	it('puts Triage first in the List, then your things by day, and what your server needs last', () => {
 		const items = buildItems({
 			tasks: [
 				task({ id: 'a', due_on: '2026-03-20' }),
 				task({ id: 'b', title: 'Buy seed trays', due_on: '2026-03-12' }),
-				task({ id: 'r', title: 'Find a bike shop', status: 'ready', assignee: 'assistant' }),
+				task({ id: 'r', title: 'Review the week', status: 'ready', assignee: 'assistant', applet_id: 'applet_week' }),
 				task({ id: 'w', title: 'Plan the beds', due_on: '2026-03-14' }),
 			],
 			notes: [note],
@@ -98,22 +109,199 @@ describe('buildItems', () => {
 			active: new Set(),
 			now: NOW,
 		});
-		const part = (rows: InboxItem[]) => ({ rows, more: 0, onMore: () => {} });
-		const ask: InboxItem = { key: 'ask:home', kind: 'needs', ring: 0, noise: 0, title: 'Is this home?', meta: '', threadId: null };
-		const sections = listSections(
-			items.filter((it) => !it.attention),
-			part([ask]),
-			part(items.filter((it) => it.attention)),
-		);
-		expect(sections.map((s) => s.name)).toEqual(['Today', 'Questions', 'Insights', 'This week', 'Later', 'Your server']);
-		expect(sections.map((s) => s.rows.map((r) => r.key))).toEqual([
-			['task:r', 'task:b'],
-			['ask:home'],
-			['note:clash:a:b'],
-			['task:w'],
-			['task:a'],
-			['attention:backup'],
+		const ask: InboxItem = { key: 'ask:home', kind: 'needs', ring: 0, title: 'Is this home?', meta: '', threadId: null };
+		// Triage reads: what your server asks, then a new result to read. What
+		// it noticed is read on the day it matters.
+		expect(shape(sectionsOf(items, 'time', { questions: [ask] }))).toEqual([
+			['Triage', ['ask:home', 'task:r']],
+			['Today', ['task:b']],
+			['This week', ['note:clash:a:b', 'task:w']],
+			['Later', ['task:a']],
+			['Your server', ['attention:backup']],
 		]);
+	});
+
+
+	it('holds a task with no place under Triage until it gets one or is kept as it is', () => {
+		const sorted = (over: Partial<Task>) => sectionsOf(buildItems({ tasks: [task({ id: 'loose', title: 'Sharpen the kitchen knives', is_triaged: false, ...over })], notes: [], attention: [], active: new Set(['t_bike']), now: NOW }), 'time')[0].name;
+		expect(sorted({})).toBe('Triage');
+		expect(sorted({ thread_id: 't_bike' })).toBe('Later');
+		expect(sorted({ person_id: 'p_nick' })).toBe('Later');
+		expect(sorted({ due_on: '2026-03-12' })).toBe('Today');
+		expect(sorted({ is_triaged: true })).toBe('Later');
+		// A server older than the field does not send it, and its tasks count as sorted.
+		expect(sorted({ is_triaged: undefined })).toBe('Later');
+	});
+
+	it('lists what your server noticed with the person or place it is about, and otherwise last', () => {
+		const tasks = [task({ id: 'call', title: 'Call about the recipe', person_id: 'p_nick', due_on: '2026-03-14' })];
+		const about = (subjects: string[], arrange: Arrangement) => {
+			const items = buildItems({ tasks, notes: [{ ...note, subjects }], attention: [], active: new Set(), now: NOW });
+			return sectionsOf(items, arrange).find((s) => s.rows.some((r) => r.key === 'note:clash:a:b'))?.name;
+		};
+		// Through a task it names, or by naming the person or place itself.
+		expect(about(['/task/call'], 'people')).toBe('Nick');
+		expect(about(['/place/pl_shop'], 'places')).toBe('Bike shop');
+		// A thread has no person or place of its own.
+		expect(about(['/thread/t_bike'], 'people')).toBe('No person');
+		expect(about(['/task/call'], 'places')).toBe('No place');
+	});
+
+	it('treats a task you took back as yours, whatever status it kept', () => {
+		const [back] = buildItems({ tasks: [task({ id: 'back', status: 'ready', assignee: 'owner', due_on: '2026-03-20' })], notes: [], attention: [], active: new Set(), now: NOW });
+		expect(back).toMatchObject({ kind: 'task', ring: 3 });
+		expect(back.triage).toBeUndefined();
+		expect(back.meta).not.toBe('Result ready');
+	});
+
+	it('leaves out a section with nothing in it', () => {
+		const items = buildItems({ tasks: [task({ id: 'b', due_on: '2026-03-12' })], notes: [], attention: [], active: new Set(), now: NOW });
+		expect(sectionsOf(items, 'time').map((s) => s.name)).toEqual(['Today']);
+	});
+
+	it('puts a task with a time before one without on the same day, in time order', () => {
+		const items = buildItems({
+			tasks: [
+				task({ id: 'any', title: 'Buy seed trays', due_on: '2026-03-12' }),
+				task({ id: 'late', title: 'Pick up the wheel', due_on: '2026-03-12', due_at: '2026-03-12T22:00:00Z' }),
+				task({ id: 'early', title: 'Water the beds', due_on: '2026-03-12', due_at: '2026-03-12T15:00:00Z' }),
+			],
+			notes: [],
+			attention: [],
+			active: new Set(),
+			now: NOW,
+		});
+		expect(items.map((it) => it.key)).toEqual(['task:early', 'task:late', 'task:any']);
+	});
+
+	it('arranges your things by thread in the order the threads are given, with what your server needs last', () => {
+		const items = buildItems({
+			tasks: [
+				task({ id: 'bike', title: 'True the front wheel', thread_id: 't_bike' }),
+				task({ id: 'beds', title: 'Plan the beds', thread_id: 't_garden', due_on: '2026-03-12' }),
+				task({ id: 'trays', title: 'Buy seed trays', thread_id: 't_garden' }),
+				task({ id: 'loose', title: 'Sharpen the kitchen knives' }),
+				task({ id: 'old', title: 'Sell the trailer', thread_id: 't_gone' }),
+			],
+			notes: [note],
+			attention: [alert],
+			active: new Set(['t_bike', 't_garden']),
+			now: NOW,
+		});
+		const threads = [
+			{ id: 't_garden', name: 'Plan the garden' },
+			{ id: 't_bike', name: 'Fix the bike' },
+		];
+		const sections = sectionsOf(items, 'threads', { threads });
+		expect(shape(sections)).toEqual([
+			['Plan the garden', ['task:beds', 'task:trays']],
+			// What your server noticed about a thread's task is listed with the thread.
+			['Fix the bike', ['note:clash:a:b', 'task:bike']],
+			// A thread that is not active counts as none.
+			['No thread', ['task:old', 'task:loose']],
+			['Your server', ['attention:backup']],
+		]);
+		// A thread's section names its thread, so its heading can open it.
+		expect(sections.map((s) => s.thread)).toEqual(['t_garden', 't_bike', undefined, undefined]);
+	});
+
+	it('keeps a thread\'s tasks in the order you gave them, and tasks you never moved nearest first', () => {
+		const build = (orders: [number, number, number]) =>
+			sectionsOf(
+				buildItems({
+					tasks: [
+						task({ id: 'far', title: 'Buy seed trays', thread_id: 't_garden', due_on: '2026-03-30', sort_order: orders[0] }),
+						task({ id: 'near', title: 'Plan the beds', thread_id: 't_garden', due_on: '2026-03-12', sort_order: orders[1] }),
+						task({ id: 'none', title: 'Sharpen the spade', thread_id: 't_garden', sort_order: orders[2] }),
+					],
+					notes: [],
+					attention: [],
+					active: new Set(['t_garden']),
+					now: NOW,
+				}),
+				'threads',
+				{ threads: [{ id: 't_garden', name: 'Plan the garden' }] },
+			)[0].rows.map((r) => r.key);
+		expect(build([0, 0, 0])).toEqual(['task:near', 'task:far', 'task:none']);
+		expect(build([1, 3, 2])).toEqual(['task:far', 'task:none', 'task:near']);
+	});
+
+	it('saves one number when a moved task has room between its neighbors', () => {
+		const t = (id: string, sort_order: number) => ({ id, sort_order });
+		// Between two tasks, before the first and after the last.
+		expect([...reorderValues([t('a', 1), t('c', 9), t('b', 2)], 'c')]).toEqual([['c', 1.5]]);
+		expect([...reorderValues([t('c', 9), t('a', 1), t('b', 2)], 'c')]).toEqual([['c', 0]]);
+		expect([...reorderValues([t('a', 1), t('b', 2), t('c', 0)], 'c')]).toEqual([['c', 3]]);
+		// Dropped back where it was: nothing to save.
+		expect(reorderValues([t('a', 1), t('b', 2), t('c', 3)], 'b').size).toBe(0);
+		expect(reorderValues([t('a', 1)], 'a').size).toBe(0);
+	});
+
+	it('numbers the whole section again when two tasks share a number', () => {
+		const t = (id: string, sort_order: number) => ({ id, sort_order });
+		// Three tasks never moved, all at 0. The last is dragged between the first two.
+		const saved = reorderValues([t('a', 0), t('c', 0), t('b', 0)], 'c');
+		expect([...saved].sort()).toEqual([['b', 2], ['c', 1]]);
+	});
+
+	it('leaves out a task you asked to be reminded of later, and puts it first under Today when it comes back', () => {
+		const asked = new Date(2026, 2, 12, 9).toISOString();
+		const reminded = (id: string, title: string, when: Date) =>
+			task({ id, title, reminders: [{ id: `r_${id}`, remind_at: when.toISOString(), created_at: asked }] });
+		const tasks = [
+			task({ id: 'today', title: 'Buy seed trays', due_on: '2026-03-12' }),
+			reminded('later', 'Call the plumber', new Date(2026, 2, 13, 8)),
+			reminded('back', 'Renew the permit', new Date(2026, 2, 12, 11)),
+		];
+		const build = (showReminded: boolean) => buildItems({ tasks, notes: [], attention: [], active: new Set(), showReminded, now: NOW });
+		// The one still to come is out. The one whose time passed is back, first under Today, though it has no date.
+		expect(build(false).map((it) => [it.key, it.ring])).toEqual([
+			['task:back', 1],
+			['task:today', 1],
+		]);
+		// Asked for, the one that is out is listed and says when it returns.
+		const all = build(true);
+		expect(all.map((it) => it.key)).toEqual(['task:back', 'task:today', 'task:later']);
+		expect(all.find((it) => it.key === 'task:later')?.reminded?.label).toBe('Tomorrow 8:00 AM');
+	});
+
+	it('arranges your things by the person or the place each is tied to, by name, then the rest', () => {
+		const items = buildItems({
+			tasks: [
+				task({ id: 'call', title: 'Call about the recipe', person_id: 'p_nick' }),
+				task({ id: 'ladder', title: 'Return the ladder', thread_id: 't_bike', also_about: [{ kind: 'person', id: 'p_david' }, { kind: 'place', id: 'pl_shop' }] }),
+				task({ id: 'trays', title: 'Buy seed trays', place_id: 'pl_garden' }),
+				task({ id: 'loose', title: 'Sharpen the kitchen knives' }),
+			],
+			notes: [],
+			attention: [alert],
+			active: new Set(['t_bike']),
+			now: NOW,
+		});
+		expect(shape(sectionsOf(items, 'people'))).toEqual([
+			['David Okafor', ['task:ladder']],
+			['Nick', ['task:call']],
+			['No person', ['task:trays', 'task:loose']],
+			['Your server', ['attention:backup']],
+		]);
+		const places = sectionsOf(items, 'places');
+		expect(shape(places)).toEqual([
+			['Bike shop', ['task:ladder']],
+			['Garden center', ['task:trays']],
+			['No place', ['task:call', 'task:loose']],
+			['Your server', ['attention:backup']],
+		]);
+		// A person's or a place's section names it, so its heading can open that page.
+		expect(places.map((s) => s.subject)).toEqual([{ kind: 'place', id: 'pl_shop' }, { kind: 'place', id: 'pl_garden' }, undefined, undefined]);
+	});
+
+	it('shows the first rows of a long section until you show all of it', () => {
+		const tasks = Array.from({ length: SECTION_SHOWN + 3 }, (_, i) => task({ id: `t${i}`, title: `Task ${i}`, due_on: '2026-03-12' }));
+		const items = buildItems({ tasks, notes: [], attention: [], active: new Set(), now: NOW });
+		const today = (open: Set<string>) => sectionsOf(items, 'time', { open }).find((s) => s.name === 'Today')!;
+		expect(today(new Set())).toMatchObject({ total: SECTION_SHOWN + 3 });
+		expect(today(new Set()).rows).toHaveLength(SECTION_SHOWN);
+		expect(today(new Set(['time:today'])).rows).toHaveLength(SECTION_SHOWN + 3);
 	});
 
 	it('lists a note by its short title, and by its sentence when the server sends no title', () => {
@@ -137,211 +325,28 @@ describe('buildItems', () => {
 		expect(parked[0].threadId).toBeNull();
 	});
 
-	it('marks a request the assistant has not finished as waiting', () => {
-		const items = buildItems({ tasks: [task({ assignee: 'assistant', status: 'active' })], notes: [], attention: [], active: new Set(), now: NOW });
-		expect(items[0].kind).toBe('waiting');
+	it('gives each task its next move: the assistant while it works, you once its result is ready', () => {
+		expect(nextMove(task({}))).toBe('you');
+		expect(nextMove(task({ status: 'active' }))).toBe('you');
+		expect(nextMove(task({ assignee: 'assistant' }))).toBe('assistant');
+		expect(nextMove(task({ assignee: 'assistant', status: 'active' }))).toBe('assistant');
+		expect(nextMove(task({ assignee: 'assistant', status: 'ready' }))).toBe('you');
+		// A task that repeats waits on the assistant until a new result is unread.
+		expect(nextMove(task({ assignee: 'assistant', applet_id: 'app_1' }))).toBe('assistant');
+		expect(nextMove(task({ assignee: 'assistant', applet_id: 'app_1', status: 'ready' }))).toBe('you');
 	});
 
-	it('places a thing from signal to noise by who is waiting, its day and where it sits', () => {
-		const items = buildItems({
-			tasks: [
-				task({ id: 'a', title: 'Compare two chain brands', assignee: 'assistant', status: 'ready' }),
-				task({ id: 'b', title: 'True the front wheel', thread_id: 't_bike' }),
-				task({ id: 'c', title: 'Return the library book', due_on: '2026-03-12' }),
-				task({ id: 'd', title: 'Look up torque values', assignee: 'assistant', status: 'active' }),
-				task({ id: 'e', title: 'Sharpen the kitchen knives', due_on: '2026-03-25' }),
-			],
-			notes: [note],
-			attention: [alert],
-			active: new Set(['t_bike']),
-			now: NOW,
-		});
-		const noise = Object.fromEntries(items.map((it) => [it.key, it.noise]));
-		// A result to accept and what your server noticed show wherever the control is.
-		expect(noise['task:a']).toBe(0);
-		expect(noise['note:clash:a:b']).toBe(0);
-		// Then a task due today, then one in a thread you follow, then the rest.
-		expect(noise['task:c']).toBeGreaterThan(0);
-		expect(noise['task:c']).toBeLessThan(noise['task:b']);
-		expect(noise['task:b']).toBeLessThan(Math.min(noise['task:e'], noise['task:d'], noise['attention:backup']));
-		// The rest are spread evenly, and the last one is at the noise end.
-		const rest = Object.values(noise).filter((n) => n > 0).sort((x, y) => x - y);
-		expect(rest).toEqual([1, 2, 3, 4, 5].map((i) => i / 5));
-	});
-
-	it('keeps an unlisted thread toward the noise end until its day comes', () => {
-		const build = (carDue: string) =>
-			Object.fromEntries(
-				buildItems({
-					tasks: [
-						task({ id: 'bike', title: 'True the front wheel', thread_id: 't_bike' }),
-						task({ id: 'soon', title: 'Order brake pads', thread_id: 't_bike', due_on: '2026-03-14' }),
-						task({ id: 'car', title: 'Book the oil change', thread_id: 't_car', due_on: carDue }),
-						task({ id: 'loose', title: 'Sharpen the kitchen knives' }),
-					],
-					notes: [{ ...note, key: 'car', subjects: ['/thread/t_car'], until: new Date(2026, 3, 12).toISOString() }, note],
-					attention: [],
-					active: new Set(['t_bike', 't_car']),
-					unlisted: new Set(['t_car']),
-					now: NOW,
-				}).map((it) => [it.key, it]),
-			);
-		const far = build('2026-03-25');
-		// It keeps its thread's name, and sits after everything in a listed thread.
-		expect(far['task:car'].threadId).toBe('t_car');
-		expect(far['task:car'].noise).toBeGreaterThan(Math.max(far['task:bike'].noise, far['task:soon'].noise));
-		// What your server noticed about it waits too. In a listed thread it shows at once.
-		expect(far['note:car'].noise).toBeGreaterThan(far['task:bike'].noise);
-		expect(far['note:clash:a:b'].noise).toBe(0);
-		// A listed thread's thing due this week comes before one with no day.
-		expect(far['task:soon'].noise).toBeLessThan(far['task:bike'].noise);
-		// Later that week it passes the things with no thread, and on its day it leads.
-		const week = build('2026-03-14');
-		expect(week['task:car'].noise).toBeLessThan(week['task:loose'].noise);
-		expect(week['task:car'].noise).toBeGreaterThan(week['task:bike'].noise);
-		const due = build('2026-03-12');
-		expect(due['task:car'].noise).toBeLessThan(Math.min(due['task:soon'].noise, due['task:bike'].noise));
-	});
-});
-
-describe('radar layout', () => {
-	const threads = [
-		{ id: 'bike', name: 'Fix the bike', group: 'The shed' },
-		{ id: 'garden', name: 'Plan the garden', group: null },
-		{ id: 'shelves', name: 'Build the shelves', group: 'The shed' },
-	];
-
-	it('gives the whole circle to what is in no thread when there are no threads', () => {
-		const lay = layout([]);
-		expect(lay.lanes[LOOSE].center).toBe(180);
-		expect(lay.loose).toEqual({ from: 0, width: 360 });
-		expect(lay.rim).toEqual([]);
-	});
-
-	it('shares the circle between the threads and the loose wedge', () => {
-		const lay = layout(threads);
-		const total = Object.values(lay.lanes).reduce((sum, l) => sum + l.width, 0);
-		expect(total).toBeCloseTo(360);
-		expect(lay.lanes[LOOSE].center).toBe(180);
-	});
-
-	it('puts threads under the same thing side by side, with one label for the thing', () => {
-		const lay = layout(threads);
-		// Angles wrap at the top of the circle, so measure the short way round.
-		const apart = Math.abs(lay.lanes.bike.center - lay.lanes.shelves.center) % 360;
-		expect(Math.min(apart, 360 - apart)).toBeCloseTo(lay.lanes.bike.width);
-		expect(lay.rim.filter((r) => r.caps === 'The shed')).toHaveLength(1);
-		expect(lay.arcs.map((a) => a.key)).toEqual(['The shed']);
-	});
-
-	it('names a thing on the middle label of its group, never on a label of its own', () => {
-		const three = layout([
-			{ id: 'bike', name: 'Fix the bike', group: 'The shed' },
-			{ id: 'shelves', name: 'Build the shelves', group: 'The shed' },
-			{ id: 'kite', name: 'Mend the kite', group: 'The shed' },
-		]);
-		expect(three.rim.map((r) => [r.threadId, r.caps])).toEqual([
-			['bike', ''],
-			['shelves', 'The shed'],
-			['kite', ''],
-			[LOOSE, ''],
-		]);
-	});
-
-	it('puts the ring names on the line between two slices nearest the top', () => {
-		const lay = layout(threads);
-		expect(lay.bounds.map((b) => b.at)).toContain(lay.scaleAt);
-		const beside = Object.values(lay.lanes).filter((l) => l.scale);
-		expect(beside.map((l) => l.scale).sort()).toEqual(['end', 'start']);
-	});
-});
-
-describe('radar slots and labels', () => {
-	const lay = layout([
-		{ id: 'bike', name: 'Fix the bike', group: null },
-		{ id: 'garden', name: 'Plan the garden', group: null },
-	]);
-
-	it('keeps marks that share a slice and a ring apart', () => {
-		const dots: Dot[] = Array.from({ length: 9 }, (_, i) => ({ key: `d${i}`, lane: 'bike', ring: 1, size: 14 }));
-		const spots = Object.values(slots(dots, lay));
-		for (let i = 0; i < spots.length; i++) {
-			for (let j = i + 1; j < spots.length; j++) {
-				expect(Math.hypot(spots[i].x - spots[j].x, spots[i].y - spots[j].y)).toBeGreaterThan(15);
-			}
-		}
-	});
-
-	it('puts a thing in an unknown thread in the loose wedge', () => {
-		const spot = slots([{ key: 'x', lane: 'gone', ring: 0, size: 14 }], lay).x;
-		expect(spot.ang).toBe(180);
-		expect(spot.x).toBeCloseTo(CX);
-		expect(spot.y).toBeCloseTo(CY + RING_R[0]);
-	});
-
-	it('staggers rows of different lengths, so stacked marks never touch', () => {
-		// Enough marks for two rows, with one more in the first row than the second.
-		const many: Dot[] = Array.from({ length: 13 }, (_, i) => ({ key: `d${i}`, lane: 'bike', ring: 0, size: 14 }));
-		const spots = Object.values(slots(many, lay));
-		const radii = new Set(spots.map((s) => Math.round(Math.hypot(s.x - CX, s.y - CY))));
-		expect(radii.size).toBeGreaterThan(1);
-		for (let i = 0; i < spots.length; i++) {
-			for (let j = i + 1; j < spots.length; j++) {
-				expect(Math.hypot(spots[i].x - spots[j].x, spots[i].y - spots[j].y)).toBeGreaterThan(20);
-			}
-		}
-	});
-
-	it('keeps marks clear of the ring names in the slices either side of them', () => {
-		const start = Object.entries(lay.lanes).find(([, l]) => l.scale === 'start');
-		expect(start).toBeDefined();
-		const [id, lane] = start ?? ['', { center: 0, width: 0 }];
-		// One mark sits at the middle of the room left, which is past the middle of the slice.
-		const spot = slots([{ key: 'x', lane: id, ring: 0, size: 14 }], lay).x;
-		expect(spot.ang).toBeGreaterThan(lane.center);
-	});
-
-	it('keeps a label off a thread\'s name on the rim', () => {
-		const rim = lay.rim.find((r) => r.threadId === 'bike');
-		expect(rim).toBeDefined();
-		if (!rim) return;
-		// The name hangs to the left of its point. A mark just right of the
-		// point would put its label over the name, so the label goes to the
-		// mark's other side.
-		const placed = placeLabels([{ key: 'p', text: 'Oil the hinges', x: rim.x + 40, y: rim.y, size: 14, ang: 270, pinned: false }], [], lay).p;
-		expect(placed).not.toBeNull();
-		expect(placed?.x).toBeGreaterThan(rim.x);
-	});
-
-	it('places labels that cover neither each other nor a mark', () => {
-		const dots: Dot[] = Array.from({ length: 5 }, (_, i) => ({ key: `d${i}`, lane: 'bike', ring: 1, size: 14 }));
-		const spots = slots(dots, lay);
-		const marks = dots.map((d) => ({ x: spots[d.key].x, y: spots[d.key].y, size: d.size }));
-		const text = 'Return the borrowed pump';
-		const placed = placeLabels(
-			dots.map((d) => ({ key: d.key, text, x: spots[d.key].x, y: spots[d.key].y, size: d.size, ang: spots[d.key].ang, pinned: false })),
-			marks,
-		);
-		const boxes = Object.values(placed)
-			.filter((b) => b !== null)
-			.map((b) => ({ x1: b.x, y1: b.y, x2: b.x + labelWidth(text), y2: b.y + 20 }));
-		expect(boxes.length).toBeGreaterThan(0);
-		for (let i = 0; i < boxes.length; i++) {
-			for (let j = i + 1; j < boxes.length; j++) {
-				const apart = boxes[i].x2 <= boxes[j].x1 || boxes[j].x2 <= boxes[i].x1 || boxes[i].y2 <= boxes[j].y1 || boxes[j].y2 <= boxes[i].y1;
-				expect(apart).toBe(true);
-			}
-			for (const m of marks) {
-				const clear = boxes[i].x2 <= m.x - m.size / 2 || boxes[i].x1 >= m.x + m.size / 2 || boxes[i].y2 <= m.y - m.size / 2 || boxes[i].y1 >= m.y + m.size / 2;
-				expect(clear).toBe(true);
-			}
-		}
-	});
-
-	it('always labels the thing you picked', () => {
-		const crowded = Array.from({ length: 30 }, (_, i) => ({ x: 390 + i, y: 300, size: 14 }));
-		const placed = placeLabels([{ key: 'p', text: 'Oil the hinges', x: 390, y: 300, size: 14, ang: 0, pinned: true }], crowded);
-		expect(placed.p).not.toBeNull();
+	it('leaves a request given to the assistant out of the Inbox, result or not', () => {
+		const tasks = [
+			task({ id: 'mine', title: 'Oil the hinges' }),
+			task({ id: 'working', title: 'Look up torque values', assignee: 'assistant', status: 'active' }),
+			task({ id: 'queued', title: 'Compare two chain brands', assignee: 'assistant' }),
+			task({ id: 'done', title: 'Find a bike shop', assignee: 'assistant', status: 'ready' }),
+			// A task of the assistant's own that repeats still brings its new result.
+			task({ id: 'weekly', title: 'Review the week', assignee: 'assistant', status: 'ready', applet_id: 'applet_week' }),
+		];
+		const inbox = buildItems({ tasks, notes: [], attention: [], active: new Set(), now: NOW });
+		expect(inbox.map((it) => it.key).sort()).toEqual(['task:mine', 'task:weekly']);
 	});
 });
 
@@ -564,111 +569,6 @@ describe('placing names beside marks', () => {
 	});
 });
 
-describe('the graph', () => {
-	const threads = [
-		{ id: 'bike', name: 'Fix the bike', group: 'The shed' },
-		{ id: 'shelves', name: 'Build the shelves', group: 'The shed' },
-		{ id: 'garden', name: 'Plan the garden', group: null },
-	];
-	const lay = layout(threads);
-	const clash: Note = {
-		key: 'clash:a:b',
-		kind: 'clash',
-		text: 'Bike shop pickup and Garden center visit overlap on Saturday.',
-		subjects: ['/thread/bike', '/thread/garden'],
-		about: 'Fix the bike',
-		when: 'Saturday at 10:00 AM',
-		action: 'See the day',
-		action_route: '/day/2026-03-14',
-		until: new Date(2026, 2, 14, 10).toISOString(),
-	};
-	const unplanned: Note = { ...clash, key: 'unplanned:chain', kind: 'unplanned', text: 'Order a new chain is due Friday with no time set aside.', subjects: ['/task/chain', '/thread/bike'] };
-	const items = buildItems({
-		tasks: [
-			task({ id: 'chain', thread_id: 'bike', due_on: '2026-03-13' }),
-			task({ id: 'trays', title: 'Buy seed trays', thread_id: 'garden' }),
-			task({ id: 'stamps', title: 'Buy stamps' }),
-		],
-		notes: [clash, unplanned],
-		attention: [],
-		active: new Set(threads.map((t) => t.id)),
-		now: NOW,
-	});
-	const graph = buildGraph({ items, threads, lay });
-	const node = (id: string) => graph.nodes.find((n) => n.id === id);
-	const linked = (from: string, to: string) => graph.links.find((l) => l.from === from && l.to === to);
-
-	it('puts a hub for each thread on the radar\'s own angle, and hangs threads under a thing off that thing', () => {
-		for (const t of threads) {
-			const hub = node(hubId(t.id));
-			const want = polar(lay.lanes[t.id].center, 150);
-			expect(hub?.x).toBeCloseTo(want.x);
-			expect(hub?.y).toBeCloseTo(want.y);
-		}
-		expect(linked('you', 'thing:The shed')?.style).toBe('tree');
-		expect(linked('thing:The shed', hubId('bike'))?.rel).toBe('under');
-		expect(linked('you', hubId('garden'))?.style).toBe('tree');
-		expect(graph.nodes.filter((n) => n.kind === 'thing')).toHaveLength(1);
-	});
-
-	it('hangs a task off its thread, and a task in no thread off you', () => {
-		expect(linked(hubId('garden'), 'task:trays')?.rel).toBe('in');
-		expect(linked('you', 'task:stamps')?.style).toBe('loose');
-	});
-
-	it('sets an insight about two threads between their hubs, with a line to each', () => {
-		const bridge = node('note:clash:a:b');
-		expect(linked('note:clash:a:b', hubId('bike'))?.style).toBe('cross');
-		expect(linked('note:clash:a:b', hubId('garden'))?.rel).toBe('about');
-		expect(linked(hubId('bike'), 'note:clash:a:b')).toBeUndefined();
-		// Nearer the center than either hub.
-		expect(Math.hypot((bridge?.x ?? 0) - CX, (bridge?.y ?? 0) - CY)).toBeLessThan(150);
-	});
-
-	it('joins an insight about a task to that task', () => {
-		expect(linked(hubId('bike'), 'note:unplanned:chain')?.rel).toBe('in');
-		expect(linked('note:unplanned:chain', 'task:chain')?.rel).toBe('about');
-	});
-
-	it('gives a subject one node however many things link to it, and joins a thing to another thread\'s hub', () => {
-		const nick = { key: 'person:nick', label: 'Nick' };
-		const withLinks = buildGraph({
-			items,
-			threads,
-			lay,
-			extra: (it) =>
-				it.key === 'task:trays'
-					? [{ to: { subject: nick }, rel: 'for' }, { to: { thread: 'bike' }, rel: 'also about' }]
-					: it.key === 'task:stamps'
-						? [{ to: { subject: nick }, rel: 'for' }]
-						: [],
-		});
-		expect(withLinks.nodes.filter((n) => n.kind === 'subject').map((n) => n.label)).toEqual(['Nick']);
-		expect(withLinks.links.filter((l) => l.to === 'subject:person:nick')).toHaveLength(2);
-		expect(withLinks.links.find((l) => l.from === 'task:trays' && l.to === hubId('bike'))?.rel).toBe('also about');
-	});
-
-	it('keeps every node clear of the others when a thread and the wedge are full', () => {
-		const many = buildItems({
-			tasks: [
-				...Array.from({ length: 13 }, (_, i) => task({ id: `b${i}`, title: `Oil part ${i}`, thread_id: 'bike' })),
-				...Array.from({ length: 24 }, (_, i) => task({ id: `l${i}`, title: `Sort drawer ${i}` })),
-			],
-			notes: [clash, { ...clash, key: 'clash:c:d' }],
-			attention: [],
-			active: new Set(threads.map((t) => t.id)),
-			now: NOW,
-		});
-		const full = buildGraph({ items: many, threads, lay }).nodes;
-		for (let i = 0; i < full.length; i++) {
-			for (let j = i + 1; j < full.length; j++) {
-				const gap = Math.hypot(full[i].x - full[j].x, full[i].y - full[j].y) - (full[i].size + full[j].size) / 2;
-				expect(gap).toBeGreaterThan(1);
-			}
-		}
-	});
-});
-
 describe('server questions', () => {
 	const place = (over: Partial<PlaceQuestion> = {}): PlaceQuestion => ({
 		ask: 'place',
@@ -730,7 +630,7 @@ describe('server questions', () => {
 
 	it('lists a question as a thing that waits on you and is always shown', () => {
 		const it = questionItem(placeQuestion(place({ ask: 'home' })));
-		expect(it).toMatchObject({ key: 'ask:place:pl_1', kind: 'needs', noise: 0, title: 'Is this home?', meta: 'New Orleans' });
+		expect(it).toMatchObject({ key: 'ask:place:pl_1', kind: 'needs', title: 'Is this home?', meta: 'New Orleans' });
 	});
 
 	it('marks a question with what it is about: a house for home, a pin for any other place', () => {

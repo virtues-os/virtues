@@ -87,6 +87,7 @@ pub fn routes() -> Router<AppState> {
         // its graph. Items come back inside GET /api/threads/:id.
         .route("/api/threads", get(list_threads_handler).post(create_thread_handler))
         .route("/api/threads/week", get(thread_week_handler))
+        .route("/api/threads/reorder", put(reorder_threads_handler))
         .route("/api/notes", get(notes_handler))
         .route("/api/notes/:key", get(note_handler))
         .route("/api/notes/:key/dismiss", post(dismiss_note_handler).delete(restore_note_handler))
@@ -450,6 +451,17 @@ pub async fn remove_thread_item_handler(
 ) -> Response {
     match crate::api::threads::remove_thread_item(state.db.pool(), &id, &request.url).await {
         Ok(_) => success_message("Item removed from thread"),
+        Err(e) => error_response(e),
+    }
+}
+
+/// PUT /api/threads/reorder — put threads in the order of the supplied ids.
+pub async fn reorder_threads_handler(
+    State(state): State<AppState>,
+    Json(request): Json<crate::api::threads::ReorderThreadsRequest>,
+) -> Response {
+    match crate::api::threads::reorder_threads(state.db.pool(), &request.ids).await {
+        Ok(_) => success_message("Threads reordered"),
         Err(e) => error_response(e),
     }
 }

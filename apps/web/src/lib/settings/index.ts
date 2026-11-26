@@ -95,6 +95,7 @@ export const SETTINGS: readonly Setting[] = [
 	{ id: 'assistant-name', title: "{name}'s name", section: 'assistant', kind: 'control', words: ['assistant', 'rename', 'call it'], route: '/virtues/assistant' },
 	{ id: 'style', title: 'How {name} talks to you', section: 'assistant', kind: 'control', words: ['style', 'tone', 'shorter', 'longer', 'answers', 'voice', 'instructions'], route: '/virtues/assistant' },
 	{ id: 'subjects', title: 'Subjects {name} never raises', section: 'assistant', kind: 'control', words: ['rules', 'avoid', 'never bring up', 'topics'], route: '/virtues/assistant' },
+	{ id: 'task-time', title: 'Estimating how long tasks take', section: 'assistant', kind: 'control', words: ['task time', 'estimate', 'how long', 'minutes', 'duration', 'tasks'], route: '/virtues/assistant' },
 
 	// What the assistant can do
 	{ id: 'capabilities', title: 'Tools {name} can use', section: 'tools', kind: 'control', words: ['tools', 'web search', 'browser', 'applets', 'pages', 'mail', 'email', 'calendar', 'google', 'permissions', 'allow', 'turn off', 'what it can do'], route: '/virtues/assistant/tools' },

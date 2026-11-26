@@ -30,7 +30,8 @@ use crate::types::Timestamp;
 const TASK_COLUMNS: &str = "id, title, notes, assignee, status, due_on, due_at, thread_id, \
      thing_id, person_id, place_id, org_id, recur_every, recur_unit, recurred_from_id, \
      origin, source_url, sort_order, closed_at, created_at, updated_at, result, result_url, \
-     chat_id, next_run_at, attempts, applet_id";
+     chat_id, next_run_at, attempts, applet_id, duration_minutes, is_duration_estimated, \
+     is_triaged";
 
 /// What a task can have as its home, or be also about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -210,6 +211,15 @@ pub struct Task {
     /// assistant's that repeats. The applet runner runs it, never the
     /// request worker. See "A task that repeats" below.
     pub applet_id: Option<String>,
+    /// How long it takes, in minutes. Null until the owner says or the
+    /// server estimates.
+    pub duration_minutes: Option<i32>,
+    /// The server filled `duration_minutes` in (`estimate_duration`). False
+    /// once the owner sets it.
+    pub is_duration_estimated: bool,
+    /// The owner said the task is fine with no thread and no day, so the
+    /// Inbox's Triage section leaves it out.
+    pub is_triaged: bool,
     /// The model the latest run used. See `RUN_COLUMNS`.
     #[sqlx(default)]
     pub run_model: Option<String>,
@@ -223,6 +233,19 @@ pub struct Task {
     /// What else it is about, besides its home. Filled after the row is read.
     #[sqlx(skip)]
     pub also_about: Vec<TaskLink>,
+    /// The times the owner asked to be reminded of it, earliest first, past
+    /// ones included. Filled after the row is read.
+    #[sqlx(skip)]
+    pub reminders: Vec<TaskReminder>,
+}
+
+/// A time the owner asked to be reminded of a task. The Inbox leaves the task
+/// out until then. `created_at` is when the owner asked.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, sqlx::FromRow)]
+pub struct TaskReminder {
+    pub id: String,
+    pub remind_at: Timestamp,
+    pub created_at: Timestamp,
 }
 
 impl Task {
@@ -318,6 +341,12 @@ pub struct NewTask {
     pub recur_every: Option<i32>,
     pub recur_unit: Option<String>,
     pub source_url: Option<String>,
+    /// How long it takes, in minutes, when the writer says.
+    pub duration_minutes: Option<i32>,
+    /// Set by the assistant's tool when the number is its own guess. A
+    /// request over HTTP is the owner's hand and cannot set it.
+    #[serde(skip)]
+    pub is_duration_estimated: bool,
 }
 
 /// A partial edit. `Some(None)` clears a nullable field; `None` leaves it.
@@ -351,6 +380,12 @@ pub struct TaskPatch {
     #[serde(default, deserialize_with = "double_option")]
     pub recur_unit: Option<Option<String>>,
     pub sort_order: Option<f64>,
+    /// How long it takes, in minutes. A number is the owner's and clears
+    /// the estimate flag. Null clears the time.
+    #[serde(default, deserialize_with = "double_option")]
+    pub duration_minutes: Option<Option<i32>>,
+    /// True keeps the task out of the Inbox's Triage section.
+    pub is_triaged: Option<bool>,
     /// Only the assistant writes a result, when it marks a request ready.
     #[serde(skip)]
     pub result: Option<String>,
@@ -403,6 +438,7 @@ pub async fn list_tasks(pool: &PgPool, filter: &ListFilter) -> Result<Vec<Task>>
         .fetch_all(pool)
         .await?;
     attach_links(pool, &mut tasks).await?;
+    attach_reminders(pool, &mut tasks).await?;
     Ok(tasks)
 }
 
@@ -415,6 +451,7 @@ pub async fn get_task(pool: &PgPool, id: &str) -> Result<Task> {
         .ok_or_else(|| Error::NotFound(format!("task not found: {id}")))?;
     let mut tasks = vec![task];
     attach_links(pool, &mut tasks).await?;
+    attach_reminders(pool, &mut tasks).await?;
     Ok(tasks.remove(0))
 }
 
@@ -439,6 +476,8 @@ pub async fn open_tasks_about(pool: &PgPool, kind: Subject, id: &str) -> Result<
     .await?;
     attach_links(pool, &mut home).await?;
     attach_links(pool, &mut also).await?;
+    attach_reminders(pool, &mut home).await?;
+    attach_reminders(pool, &mut also).await?;
     Ok((home, also))
 }
 
@@ -478,6 +517,72 @@ where
         task.also_about = by_task.remove(&task.id).unwrap_or_default();
     }
     Ok(())
+}
+
+/// Fill in each task's reminders, earliest first.
+async fn attach_reminders<'e, E>(executor: E, tasks: &mut [Task]) -> Result<()>
+where
+    E: sqlx::PgExecutor<'e>,
+{
+    if tasks.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<String> = tasks.iter().map(|t| t.id.clone()).collect();
+    let rows: Vec<(String, String, Timestamp, Timestamp)> = sqlx::query_as(
+        "SELECT task_id, id, remind_at, created_at FROM app_task_reminders
+         WHERE task_id = ANY($1) ORDER BY remind_at",
+    )
+    .bind(&ids)
+    .fetch_all(executor)
+    .await?;
+    let mut by_task: HashMap<String, Vec<TaskReminder>> = HashMap::new();
+    for (task_id, id, remind_at, created_at) in rows {
+        by_task.entry(task_id).or_default().push(TaskReminder { id, remind_at, created_at });
+    }
+    for task in tasks {
+        task.reminders = by_task.remove(&task.id).unwrap_or_default();
+    }
+    Ok(())
+}
+
+/// Remind the owner of an open task at `remind_at`, which must be still to
+/// come. A task takes any number of reminders, and asking twice for the same
+/// time keeps one. Returns the task with its reminders.
+pub async fn add_reminder(pool: &PgPool, task_id: &str, remind_at: Timestamp) -> Result<Task> {
+    let task = get_task(pool, task_id).await?;
+    if task.closed_at.is_some() {
+        return Err(Error::InvalidInput("a task that is finished or put away takes no reminders".into()));
+    }
+    // The clock that decides "still to come" is the database's, the same one
+    // every later read compares against.
+    let ahead: bool = sqlx::query_scalar("SELECT $1 > now()").bind(remind_at).fetch_one(pool).await?;
+    if !ahead {
+        return Err(Error::InvalidInput("a reminder is for a time still to come".into()));
+    }
+    let id = generate_id("reminder", &[&uuid::Uuid::new_v4().to_string()]);
+    sqlx::query(
+        "INSERT INTO app_task_reminders (id, task_id, remind_at) VALUES ($1, $2, $3)
+         ON CONFLICT (task_id, remind_at) DO NOTHING",
+    )
+    .bind(&id)
+    .bind(task_id)
+    .bind(remind_at)
+    .execute(pool)
+    .await?;
+    get_task(pool, task_id).await
+}
+
+/// Take one reminder off a task. Returns the task with the ones that are left.
+pub async fn remove_reminder(pool: &PgPool, task_id: &str, reminder_id: &str) -> Result<Task> {
+    let removed = sqlx::query("DELETE FROM app_task_reminders WHERE id = $1 AND task_id = $2")
+        .bind(reminder_id)
+        .bind(task_id)
+        .execute(pool)
+        .await?;
+    if removed.rows_affected() == 0 {
+        return Err(Error::NotFound(format!("reminder not found: {reminder_id}")));
+    }
+    get_task(pool, task_id).await
 }
 
 /// Check a set of links and drop repeats and the one naming the task's home.
@@ -575,14 +680,17 @@ pub async fn create_tasks(
         if recur_every.is_some() && assignee == Actor::Assistant {
             return Err(requests_run_once());
         }
+        let duration_minutes = clean_duration(new.duration_minutes)?;
         // Keep the order they were given: the first ends up on top.
         let sort_order = top - (count - i) as f64;
         let sql = format!(
             "INSERT INTO app_tasks (id, title, notes, assignee, due_on, due_at, thread_id,
                                     origin, source_url, sort_order, next_run_at,
                                     thing_id, recur_every, recur_unit,
-                                    person_id, place_id, org_id)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+                                    person_id, place_id, org_id,
+                                    duration_minutes, is_duration_estimated)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
+                     $18, $19)
              RETURNING {TASK_COLUMNS}"
         );
         let mut task = sqlx::query_as::<_, Task>(&sql)
@@ -603,6 +711,8 @@ pub async fn create_tasks(
             .bind(&person_id)
             .bind(&place_id)
             .bind(&org_id)
+            .bind(duration_minutes)
+            .bind(duration_minutes.is_some() && new.is_duration_estimated)
             .fetch_one(&mut *tx)
             .await?;
         task.also_about = clean_links(&mut tx, &task, new.also_about, &[]).await?;
@@ -630,6 +740,7 @@ pub async fn update_task(
     let before = {
         let mut one = vec![before];
         attach_links(&mut *tx, &mut one).await?;
+        attach_reminders(&mut *tx, &mut one).await?;
         one.remove(0)
     };
 
@@ -737,6 +848,13 @@ pub async fn update_task(
     if let Some(sort_order) = patch.sort_order {
         next.sort_order = sort_order;
     }
+    if let Some(minutes) = patch.duration_minutes {
+        next.duration_minutes = clean_duration(minutes)?;
+        next.is_duration_estimated = false;
+    }
+    if let Some(is_triaged) = patch.is_triaged {
+        next.is_triaged = is_triaged;
+    }
     if let Some(status) = patch.status {
         check_status(status, &before, patch.result.as_deref(), writer)?;
         next.status = status.as_str().into();
@@ -752,6 +870,12 @@ pub async fn update_task(
     }
     if let Some(result_url) = patch.result_url {
         next.result_url = clean_text(result_url);
+    }
+    // A result waits for the owner only while the task is the assistant's.
+    // Taking a task back makes it an ordinary open task of the owner's, so
+    // its result stops waiting to be accepted.
+    if before.assignee == "assistant" && next.assignee == "owner" && next.status == "ready" {
+        next.status = Status::Open.as_str().into();
     }
     if next.recur_every.is_some() && next.assignee == "assistant" {
         return Err(requests_run_once());
@@ -770,6 +894,9 @@ pub async fn update_task(
     let changes = edited_fields(&before, &next);
     let status_changed = before.status != next.status;
     let quiet_change = before.sort_order != next.sort_order
+        || before.duration_minutes != next.duration_minutes
+        || before.is_duration_estimated != next.is_duration_estimated
+        || before.is_triaged != next.is_triaged
         || before.result != next.result
         || before.next_run_at != next.next_run_at;
     if changes.is_empty() && !status_changed && !quiet_change {
@@ -783,7 +910,9 @@ pub async fn update_task(
              thread_id = $8, sort_order = $9, closed_at = $10, result = $11,
              result_url = $12, next_run_at = $13, attempts = $14,
              thing_id = $15, recur_every = $16, recur_unit = $17,
-             person_id = $18, place_id = $19, org_id = $20, updated_at = now()
+             person_id = $18, place_id = $19, org_id = $20,
+             duration_minutes = $21, is_duration_estimated = $22, is_triaged = $23,
+             updated_at = now()
          WHERE id = $1
          RETURNING {TASK_COLUMNS}"
     );
@@ -808,12 +937,16 @@ pub async fn update_task(
         .bind(&next.person_id)
         .bind(&next.place_id)
         .bind(&next.org_id)
+        .bind(next.duration_minutes)
+        .bind(next.is_duration_estimated)
+        .bind(next.is_triaged)
         .fetch_one(&mut *tx)
         .await?;
     if next.also_about != before.also_about {
         write_links(&mut tx, id, &next.also_about).await?;
     }
     task.also_about = next.also_about.clone();
+    task.reminders = before.reminders.clone();
 
     // Finishing a recurring task opens the next occurrence. Dismissing one
     // ends the recurrence. Reopening a finished one takes back the occurrence
@@ -826,7 +959,7 @@ pub async fn update_task(
 
     // Reordering and queueing alone are not history. A result shows in the
     // status event that marks the request ready.
-    if !changes.is_empty() {
+    if !changes.is_empty() && !extend_description_edit(&mut tx, id, writer, &changes).await? {
         append_event(&mut tx, id, writer, "edited", Value::Object(changes)).await?;
     }
     if status_changed {
@@ -960,8 +1093,9 @@ async fn open_next_occurrence(
     sqlx::query(
         "INSERT INTO app_tasks (id, title, notes, assignee, due_on, thread_id, thing_id,
                                 recur_every, recur_unit, recurred_from_id, origin, sort_order,
-                                person_id, place_id, org_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
+                                person_id, place_id, org_id,
+                                duration_minutes, is_duration_estimated)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
     )
     .bind(&id)
     .bind(&done.title)
@@ -978,6 +1112,8 @@ async fn open_next_occurrence(
     .bind(&done.person_id)
     .bind(&done.place_id)
     .bind(&done.org_id)
+    .bind(done.duration_minutes)
+    .bind(done.is_duration_estimated)
     .execute(&mut **tx)
     .await?;
     sqlx::query(
@@ -1343,6 +1479,40 @@ async fn append_event(
     .await?)
 }
 
+/// A description is saved as it is written, every few seconds. To the person
+/// a run of those saves is one edit. So when the task's newest event is this
+/// writer's own description edit from the last ten minutes, that event takes
+/// the new text and the new time, and no second line is written. Answers
+/// whether it did.
+async fn extend_description_edit(
+    tx: &mut Transaction<'_, Postgres>,
+    task_id: &str,
+    writer: &Writer,
+    changes: &Map<String, Value>,
+) -> Result<bool> {
+    if changes.len() != 1 || !changes.contains_key("notes") {
+        return Ok(false);
+    }
+    let extended = sqlx::query(
+        "UPDATE app_task_events
+         SET body = $3, created_at = now()
+         WHERE id = (SELECT id FROM app_task_events WHERE task_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1)
+           AND author = $2
+           AND chat_id IS NOT DISTINCT FROM $4
+           AND kind = 'edited'
+           AND body ? 'notes'
+           AND (SELECT count(*) FROM jsonb_object_keys(body)) = 1
+           AND created_at > now() - interval '10 minutes'",
+    )
+    .bind(task_id)
+    .bind(writer.author.as_str())
+    .bind(Value::Object(changes.clone()))
+    .bind(&writer.chat_id)
+    .execute(&mut **tx)
+    .await?;
+    Ok(extended.rows_affected() > 0)
+}
+
 /// The fields an edit changed, each with its new value, for the history.
 fn edited_fields(before: &Task, after: &Task) -> Map<String, Value> {
     let mut out = Map::new();
@@ -1366,6 +1536,104 @@ fn edited_fields(before: &Task, after: &Task) -> Map<String, Value> {
     put("recur_unit", json!(before.recur_unit), json!(after.recur_unit));
     put("result_url", json!(before.result_url), json!(after.result_url));
     out
+}
+
+/// The shortest and longest time the server will estimate for a task.
+const ESTIMATE_MINUTES: std::ops::RangeInclusive<i32> = 5..=480;
+
+/// Your server's estimate of how long a task takes, written onto a task of
+/// the owner's that was made without a time. It is one call to the Lite
+/// slot with the task's title and notes, and the row is marked as an
+/// estimate. Nothing is written when the owner has turned estimates off,
+/// when the task has a time by the time the model answers, or when the
+/// model cannot tell. Returns the minutes it wrote.
+pub async fn estimate_duration(pool: &PgPool, task_id: &str) -> Result<Option<i32>> {
+    // The first migration makes the profile's one row, so it is always there.
+    let on: bool = sqlx::query_scalar("SELECT is_estimating_task_time FROM app_assistant_profile LIMIT 1")
+        .fetch_one(pool)
+        .await?;
+    if !on {
+        return Ok(None);
+    }
+    let task: Option<(String, Option<String>)> = sqlx::query_as(
+        "SELECT title, notes FROM app_tasks
+         WHERE id = $1 AND duration_minutes IS NULL AND assignee = 'owner' AND status = 'open'",
+    )
+    .bind(task_id)
+    .fetch_optional(pool)
+    .await?;
+    let Some((title, notes)) = task else {
+        return Ok(None);
+    };
+    let answer = crate::virtues_api::completion::system_completion(
+        pool,
+        virtues_registry::models::ModelSlot::Lite,
+        "task_duration",
+        "",
+        &duration_prompt(&title, notes.as_deref()),
+        crate::virtues_api::request::Thinking::Off,
+        0.2,
+    )
+    .await?;
+    let Some(minutes) = read_minutes(&answer) else {
+        return Ok(None);
+    };
+    // Only onto a task that still has no time: the owner may have set one
+    // while the model answered.
+    let written = sqlx::query(
+        "UPDATE app_tasks SET duration_minutes = $2, is_duration_estimated = true
+         WHERE id = $1 AND duration_minutes IS NULL",
+    )
+    .bind(task_id)
+    .bind(minutes)
+    .execute(pool)
+    .await?;
+    Ok((written.rows_affected() > 0).then_some(minutes))
+}
+
+/// Estimate each of these tasks that has no time, in the background. A
+/// failed estimate is logged and the task keeps no time.
+pub fn estimate_durations_later(pool: &PgPool, tasks: &[Task]) {
+    for task in tasks.iter().filter(|t| t.duration_minutes.is_none() && t.assignee == "owner") {
+        let pool = pool.clone();
+        let id = task.id.clone();
+        tokio::spawn(async move {
+            if let Err(e) = estimate_duration(&pool, &id).await {
+                tracing::warn!(task_id = %id, error = %e, "could not estimate how long a task takes");
+            }
+        });
+    }
+}
+
+fn duration_prompt(title: &str, notes: Option<&str>) -> String {
+    let notes = notes.map(|n| format!("\nNotes: {n}")).unwrap_or_default();
+    format!(
+        "How many minutes does this to-do take one person to do, start to finish?\n\n\
+         To-do: {title}{notes}\n\n\
+         Answer with one whole number of minutes and nothing else. \
+         If the to-do does not say enough to tell, answer 0."
+    )
+}
+
+/// The minutes in the model's answer: its first whole number, held to what
+/// an estimate may be. Zero or no number means the model could not tell.
+fn read_minutes(answer: &str) -> Option<i32> {
+    let digits: String = answer.chars().skip_while(|c| !c.is_ascii_digit()).take_while(char::is_ascii_digit).collect();
+    let minutes: i32 = digits.parse().ok()?;
+    (minutes > 0).then(|| minutes.clamp(*ESTIMATE_MINUTES.start(), *ESTIMATE_MINUTES.end()))
+}
+
+/// The longest a task may be said to take: a week of minutes.
+const LONGEST_DURATION_MINUTES: i32 = 7 * 24 * 60;
+
+/// A task's time in whole minutes, from one to a week. None is no time.
+fn clean_duration(minutes: Option<i32>) -> Result<Option<i32>> {
+    match minutes {
+        Some(m) if !(1..=LONGEST_DURATION_MINUTES).contains(&m) => {
+            Err(Error::InvalidInput("a task's time is between one minute and a week".into()))
+        }
+        other => Ok(other),
+    }
 }
 
 fn clean_title(title: &str) -> Result<String> {
@@ -1436,6 +1704,137 @@ mod tests {
             [("created", "owner"), ("edited", "assistant"), ("status", "assistant"), ("status", "owner"), ("note", "assistant")]
         );
         assert_eq!(events[1].chat_id.as_deref(), Some("chat_x"));
+    }
+
+    /// A task's time is the owner's to set and to clear. A number the server
+    /// wrote is marked as an estimate until the owner sets one by hand.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_task_keeps_the_time_it_takes(pool: PgPool) {
+        let owner = Writer::owner();
+        let timed = NewTask { duration_minutes: Some(30), ..new("Sand the door") };
+        let made = create_tasks(&pool, vec![timed, new("Buy tape")], Origin::Owner, &owner).await.unwrap();
+        assert_eq!((made[0].duration_minutes, made[0].is_duration_estimated), (Some(30), false));
+        assert_eq!((made[1].duration_minutes, made[1].is_duration_estimated), (None, false));
+
+        // The server's number is an estimate, and the owner's replaces it.
+        sqlx::query("UPDATE app_tasks SET duration_minutes = 10, is_duration_estimated = true WHERE id = $1")
+            .bind(&made[1].id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let set = TaskPatch { duration_minutes: Some(Some(15)), ..Default::default() };
+        let by_hand = update_task(&pool, &made[1].id, set, &owner).await.unwrap();
+        assert_eq!((by_hand.duration_minutes, by_hand.is_duration_estimated), (Some(15), false));
+
+        let clear = TaskPatch { duration_minutes: Some(None), ..Default::default() };
+        assert_eq!(update_task(&pool, &made[1].id, clear, &owner).await.unwrap().duration_minutes, None);
+
+        let never = TaskPatch { duration_minutes: Some(Some(0)), ..Default::default() };
+        assert!(update_task(&pool, &made[0].id, never, &owner).await.is_err(), "no time is null, never zero");
+        let none = NewTask { duration_minutes: Some(-5), ..new("Paint") };
+        assert!(create_tasks(&pool, vec![none], Origin::Owner, &owner).await.is_err());
+    }
+
+    /// Taking a task back from the assistant opens it, even when a result
+    /// was waiting, and a task kept as it is stays out of Triage.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_task_taken_back_is_open_and_one_kept_stays_kept(pool: PgPool) {
+        let owner = Writer::owner();
+        let ask = NewTask { assignee: Some(Actor::Assistant), ..new("Compare two chain brands") };
+        let task = create_tasks(&pool, vec![ask], Origin::Owner, &owner).await.unwrap().remove(0);
+        sqlx::query("UPDATE app_tasks SET status = 'ready', next_run_at = NULL WHERE id = $1")
+            .bind(&task.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let back = update_task(&pool, &task.id, TaskPatch { assignee: Some(Actor::Owner), ..Default::default() }, &owner).await.unwrap();
+        assert_eq!((back.assignee.as_str(), back.status.as_str()), ("owner", "open"));
+
+        let loose = create_tasks(&pool, vec![new("Oil the hinges")], Origin::Owner, &owner).await.unwrap().remove(0);
+        assert!(!loose.is_triaged, "a new task waits to be sorted");
+        let kept = update_task(&pool, &loose.id, TaskPatch { is_triaged: Some(true), ..Default::default() }, &owner).await.unwrap();
+        assert!(kept.is_triaged);
+    }
+
+    /// A description saved several times in a row is one line of history,
+    /// with the last text. An edit to anything else starts a new line.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_run_of_description_saves_is_one_line_of_history(pool: PgPool) {
+        let owner = Writer::owner();
+        let task = create_tasks(&pool, vec![new("Buy seed trays")], Origin::Owner, &owner).await.unwrap().remove(0);
+        let describe = |text: &str| TaskPatch { notes: Some(Some(text.to_string())), ..Default::default() };
+        let kinds = |events: &[TaskEvent]| events.iter().map(|e| e.kind.clone()).collect::<Vec<_>>();
+
+        update_task(&pool, &task.id, describe("Two trays"), &owner).await.unwrap();
+        update_task(&pool, &task.id, describe("Two trays, the deep kind"), &owner).await.unwrap();
+        let events = list_events(&pool, &task.id).await.unwrap();
+        assert_eq!(kinds(&events), ["created", "edited"]);
+        assert_eq!(events[1].body["notes"], "Two trays, the deep kind");
+
+        // A rename is its own line, and so is the description edit after it.
+        update_task(&pool, &task.id, TaskPatch { title: Some("Buy deep seed trays".into()), ..Default::default() }, &owner).await.unwrap();
+        update_task(&pool, &task.id, describe("Two trays, the deep kind, from the garden center"), &owner).await.unwrap();
+        assert_eq!(kinds(&list_events(&pool, &task.id).await.unwrap()), ["created", "edited", "edited", "edited"]);
+
+        // The assistant's edit does not fold into yours.
+        update_task(&pool, &task.id, describe("Three trays"), &Writer { author: Actor::Assistant, chat_id: None, from_request: false }).await.unwrap();
+        assert_eq!(list_events(&pool, &task.id).await.unwrap().len(), 5);
+
+        // An older description edit is left as it was.
+        sqlx::query("UPDATE app_task_events SET created_at = now() - interval '1 hour' WHERE task_id = $1")
+            .bind(&task.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        update_task(&pool, &task.id, describe("Four trays"), &Writer { author: Actor::Assistant, chat_id: None, from_request: false }).await.unwrap();
+        assert_eq!(list_events(&pool, &task.id).await.unwrap().len(), 6);
+    }
+
+    /// A task takes any number of reminders, each for a time still to come.
+    /// They read back earliest first, and one can be taken off.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_task_takes_reminders(pool: PgPool) {
+        let owner = Writer::owner();
+        let task = create_tasks(&pool, vec![new("Call the plumber")], Origin::Owner, &owner).await.unwrap().remove(0);
+        assert!(task.reminders.is_empty());
+        let at = |hours: i64| Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::hours(hours));
+
+        let later = at(48);
+        let sooner = at(2);
+        add_reminder(&pool, &task.id, later).await.unwrap();
+        let both = add_reminder(&pool, &task.id, sooner).await.unwrap();
+        assert_eq!(both.reminders.len(), 2);
+        assert!(both.reminders[0].remind_at < both.reminders[1].remind_at, "earliest first");
+        // Asking for the same time again keeps one.
+        assert_eq!(add_reminder(&pool, &task.id, later).await.unwrap().reminders.len(), 2);
+        // Every read carries them.
+        let listed = list_tasks(&pool, &ListFilter::default()).await.unwrap();
+        assert_eq!(listed.iter().find(|t| t.id == task.id).unwrap().reminders.len(), 2);
+
+        assert!(add_reminder(&pool, &task.id, at(-1)).await.is_err(), "a time that has passed is refused");
+        assert!(add_reminder(&pool, "task_missing", at(1)).await.is_err());
+
+        let one = remove_reminder(&pool, &task.id, &both.reminders[0].id).await.unwrap();
+        assert_eq!(one.reminders.len(), 1);
+        assert!(remove_reminder(&pool, &task.id, "reminder_missing").await.is_err());
+
+        // An edit keeps them, and a finished task takes no more.
+        let edited = update_task(&pool, &task.id, TaskPatch { title: Some("Call a plumber".into()), ..Default::default() }, &owner).await.unwrap();
+        assert_eq!(edited.reminders.len(), 1);
+        update_task(&pool, &task.id, TaskPatch { status: Some(Status::Done), ..Default::default() }, &owner).await.unwrap();
+        assert!(add_reminder(&pool, &task.id, at(1)).await.is_err());
+    }
+
+    #[test]
+    fn the_estimate_is_the_first_number_in_the_answer() {
+        assert_eq!(read_minutes("20"), Some(20));
+        assert_eq!(read_minutes("About 45 minutes."), Some(45));
+        // Held to what an estimate may be.
+        assert_eq!(read_minutes("2"), Some(5));
+        assert_eq!(read_minutes("3000"), Some(480));
+        // The model could not tell.
+        assert_eq!(read_minutes("0"), None);
+        assert_eq!(read_minutes("It depends."), None);
     }
 
     fn request(title: &str) -> NewTask {

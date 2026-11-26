@@ -1,43 +1,219 @@
 /**
- * The Inbox as a month: which day each thing falls on, and the weeks a
- * month's grid shows.
+ * The Inbox as a calendar: which day and hour each task falls on, the days
+ * a Day, Week or Month shows, your calendar's events from the sky week, and
+ * how blocks that overlap share a column. Weeks start on Monday, as the sky
+ * week does.
  */
-import { isoDay } from '$lib/tasks/due';
+import type { SkyWeek } from '$lib/api/client';
+import { weekMonday } from '$lib/components/chat/sky';
+import { fromIsoDay, isoDay } from '$lib/tasks/due';
 import type { InboxItem } from './items';
 
+export type CalendarRange = 'day' | 'week' | 'month';
+export const RANGES: readonly { value: CalendarRange; label: string }[] = [
+	{ value: 'day', label: 'Day' },
+	{ value: 'week', label: 'Week' },
+	{ value: 'month', label: 'Month' },
+];
+
+/** How long a task with a time and no duration takes on the grid, in minutes. */
+export const DEFAULT_MINUTES = 30;
+
+const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+
+const formats = new Map<string, Intl.DateTimeFormat>();
+
 /**
- * The day a thing falls on, YYYY-MM-DD in local time: a task's due day, a
- * request with no due day by when it runs, and an insight by when it stops
- * mattering. An insight that lasts until midnight belongs to the day that
- * ends there. Anything else has no day and stays in the List.
+ * An instant as a wall clock in `zone` (IANA): its day, YYYY-MM-DD, and its
+ * hours since that day's midnight. The sky week gives your server's home
+ * zone, and its events are in that zone's hours, so tasks and the now line
+ * are read in the same zone. With no zone, or one this browser does not
+ * know, the browser's own zone is used.
  */
-export function itemDay(it: Pick<InboxItem, 'task' | 'note'>): string | null {
-	if (it.task?.due_on) return it.task.due_on;
-	if (it.task?.next_run_at) return isoDay(new Date(it.task.next_run_at));
-	if (it.note?.until) {
-		const at = new Date(it.note.until);
-		const midnight = at.getHours() === 0 && at.getMinutes() === 0;
-		return isoDay(midnight ? new Date(at.getTime() - 1) : at);
+export function wallClock(at: Date, zone?: string | null): { day: string; hour: number } {
+	const local = { day: isoDay(at), hour: at.getHours() + at.getMinutes() / 60 };
+	if (!zone) return local;
+	let fmt = formats.get(zone);
+	if (!fmt) {
+		try {
+			fmt = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+		} catch {
+			return local;
+		}
+		formats.set(zone, fmt);
 	}
+	const part = Object.fromEntries(fmt.formatToParts(at).map((p) => [p.type, p.value]));
+	return { day: `${part.year}-${part.month}-${part.day}`, hour: (Number(part.hour) % 24) + Number(part.minute) / 60 };
+}
+
+/** The day a task falls on, YYYY-MM-DD: its due day, or for a request with none, the day it runs in `zone`. */
+export function itemDay(it: Pick<InboxItem, 'task'>, zone?: string | null): string | null {
+	if (it.task?.due_on) return it.task.due_on;
+	if (it.task?.next_run_at) return wallClock(new Date(it.task.next_run_at), zone).day;
 	return null;
 }
 
-/** The 42 days a month's grid shows, Sunday first: the weeks that hold the month, padded to six. */
-export function monthDays(month: Date): string[] {
-	const first = new Date(month.getFullYear(), month.getMonth(), 1);
-	const start = new Date(first.getFullYear(), first.getMonth(), 1 - first.getDay());
-	return Array.from({ length: 42 }, (_, i) => isoDay(new Date(start.getFullYear(), start.getMonth(), start.getDate() + i)));
+/** The seven days of the week holding `d`, Monday first, as the sky week counts them. */
+export function weekDays(d: Date): string[] {
+	const start = fromIsoDay(weekMonday(isoDay(d)));
+	return Array.from({ length: 7 }, (_, i) => isoDay(addDays(start, i)));
 }
 
-/** The things on each day, in the order given. */
-export function byDay(items: InboxItem[]): Map<string, InboxItem[]> {
-	const out = new Map<string, InboxItem[]>();
+/** The 42 days a month's grid shows, Monday first: the weeks that hold the month, padded to six. */
+export function monthDays(month: Date): string[] {
+	const start = fromIsoDay(weekMonday(isoDay(new Date(month.getFullYear(), month.getMonth(), 1))));
+	return Array.from({ length: 42 }, (_, i) => isoDay(addDays(start, i)));
+}
+
+/** The days a range shows around `anchor`. Day view draws the anchor's week and narrows it to the one day. */
+export function rangeDays(range: CalendarRange, anchor: Date): string[] {
+	return range === 'month' ? monthDays(anchor) : weekDays(anchor);
+}
+
+/** The day to show after moving one range earlier (`by` -1) or later (1). A month lands on its first. */
+export function shiftAnchor(range: CalendarRange, anchor: Date, by: number, now: Date): Date {
+	if (range === 'day') return addDays(anchor, by);
+	if (range === 'week') return addDays(anchor, 7 * by);
+	const first = new Date(anchor.getFullYear(), anchor.getMonth() + by, 1);
+	const thisMonth = first.getFullYear() === now.getFullYear() && first.getMonth() === now.getMonth();
+	return thisMonth ? new Date(now.getFullYear(), now.getMonth(), now.getDate()) : first;
+}
+
+/**
+ * The range's heading: "Tuesday, Nov 24", "Nov 23 – 29", "November 2026".
+ * A Day or a Week adds its year when its last day is in another year than
+ * `now`. A Month always names its year.
+ */
+export function rangeLabel(range: CalendarRange, anchor: Date, now: Date): string {
+	const year = (d: Date) => (d.getFullYear() === now.getFullYear() ? '' : `, ${d.getFullYear()}`);
+	const short = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+	if (range === 'month') return anchor.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+	if (range === 'day') return `${anchor.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}${year(anchor)}`;
+	const days = weekDays(anchor);
+	const a = fromIsoDay(days[0]);
+	const b = fromIsoDay(days[6]);
+	const end = a.getMonth() === b.getMonth() ? String(b.getDate()) : short(b);
+	return `${short(a)} – ${end}${year(b)}`;
+}
+
+/** The label beside an hour line: "9 AM". Midnight has none. */
+export function hourLabel(h: number): string {
+	if (h === 0) return '';
+	return `${((h + 11) % 12) + 1} ${h < 12 ? 'AM' : 'PM'}`;
+}
+
+/** Something drawn at its hours on a day: a task with a time, or an event from your calendar. */
+export interface Block {
+	key: string;
+	day: string;
+	/** Hours since local midnight. */
+	start: number;
+	end: number;
+	title: string;
+	/** Set on a task; it opens beside the calendar. */
+	item?: InboxItem;
+	/** Set on an event; the record it opens. */
+	url?: string;
+	/** The active thread it belongs to. */
+	threadId: string | null;
+}
+
+/**
+ * Where your tasks sit, read in `zone`: the ones with a time as blocks at their hours, and
+ * the ones with only a day in that day's all-day strip, both by day.
+ * A request with no due day runs at its next run. Only tasks have a day
+ * here; what your server noticed and what it needs stay in the List.
+ */
+export function placeTasks(items: InboxItem[], zone?: string | null): { timed: Map<string, Block[]>; allDay: Map<string, InboxItem[]> } {
+	const timed = new Map<string, Block[]>();
+	const allDay = new Map<string, InboxItem[]>();
+	const push = <T>(m: Map<string, T[]>, day: string, v: T) => {
+		const list = m.get(day);
+		if (list) list.push(v);
+		else m.set(day, [v]);
+	};
 	for (const it of items) {
-		const day = itemDay(it);
-		if (!day) continue;
-		const list = out.get(day);
-		if (list) list.push(it);
-		else out.set(day, [it]);
+		const t = it.task;
+		if (!t) continue;
+		const at = t.due_at ?? (t.due_on ? null : t.next_run_at);
+		const startAt = at ? new Date(at) : null;
+		if (startAt && !Number.isNaN(startAt.getTime())) {
+			const { day, hour: start } = wallClock(startAt, zone);
+			const minutes = t.duration_minutes && t.duration_minutes > 0 ? t.duration_minutes : DEFAULT_MINUTES;
+			push(timed, day, { key: it.key, day, start, end: Math.min(24, start + minutes / 60), title: it.title, item: it, threadId: it.threadId });
+			continue;
+		}
+		const day = itemDay(it, zone);
+		if (day) push(allDay, day, it);
+	}
+	return { timed, allDay };
+}
+
+/**
+ * Your calendar's events in a sky week, by day. The sky week also holds
+ * stays, workouts and sleep; only events are drawn here. An event filed in
+ * an active thread carries that thread (`active`).
+ */
+export function weekEvents(week: SkyWeek, active: ReadonlySet<string>): Map<string, Block[]> {
+	const threadOf = new Map<string, string>();
+	for (const th of week.threads) {
+		const id = th.kind === 'thread' ? th.url.match(/^\/thread\/([^/?#]+)/)?.[1] : undefined;
+		if (!id || !active.has(id)) continue;
+		for (const m of th.moments) if (!threadOf.has(m)) threadOf.set(m, id);
+	}
+	const out = new Map<string, Block[]>();
+	for (const d of week.days) {
+		const blocks: Block[] = [];
+		for (const m of d.moments) {
+			if (m.kind !== 'event') continue;
+			const start = Math.max(0, m.start_hour);
+			const end = Math.min(24, m.end_hour);
+			if (end <= start) continue;
+			blocks.push({ key: `${d.date}|${m.id}`, day: d.date, start, end, title: m.label, url: m.url ?? undefined, threadId: threadOf.get(`${d.date}|${m.id}`) ?? null });
+		}
+		out.set(d.date, blocks);
 	}
 	return out;
+}
+
+/** A block with its place across its day's column: lane `lane` of `lanes`. */
+export type LaidBlock = Block & { lane: number; lanes: number };
+
+/**
+ * Blocks that overlap share their day's column side by side. Each run of
+ * blocks that overlap one another is split into as few lanes as fit, and
+ * every block in the run takes that lane count. `minHours` is the shortest
+ * a block is drawn, so two short blocks that would touch on screen also
+ * count as overlapping.
+ */
+export function layoutDay(blocks: Block[], minHours = 0): LaidBlock[] {
+	const sorted = [...blocks].sort((a, b) => a.start - b.start || b.end - a.end || a.title.localeCompare(b.title));
+	const drawnEnd = (b: Block) => Math.max(b.end, b.start + minHours);
+	const out: LaidBlock[] = [];
+	let run: LaidBlock[] = [];
+	let laneEnds: number[] = [];
+	let runEnd = -1;
+	const close = () => {
+		for (const b of run) b.lanes = laneEnds.length;
+		out.push(...run);
+		run = [];
+		laneEnds = [];
+	};
+	for (const b of sorted) {
+		if (run.length && b.start >= runEnd - 1e-9) close();
+		let lane = laneEnds.findIndex((end) => end <= b.start + 1e-9);
+		if (lane < 0) lane = laneEnds.push(0) - 1;
+		laneEnds[lane] = drawnEnd(b);
+		run.push({ ...b, lane, lanes: 1 });
+		runEnd = Math.max(run.length > 1 ? runEnd : 0, drawnEnd(b));
+	}
+	if (run.length) close();
+	return out;
+}
+
+/** The hour the time grid opens at: 8 AM, or the hour of the earliest block shown if that is sooner. */
+export function firstHour(blocks: Iterable<Block>): number {
+	let first = 8;
+	for (const b of blocks) first = Math.min(first, Math.floor(b.start));
+	return Math.max(0, first);
 }

@@ -260,7 +260,7 @@
 			g.tasks.push(t);
 		}
 		const out = [...groups.values()];
-		if (none.length) out.push({ id: "none", label: "No home", tasks: none });
+		if (none.length) out.push({ id: "none", label: "No thread", tasks: none });
 		return out;
 	}
 

@@ -1,8 +1,8 @@
 <script lang="ts">
 	/**
 	 * New task, on the frame New thread shares: where it will live, a title,
-	 * a description, then chips for its home, due day, who it is for and what
-	 * else it is about. A date at the end of the title, like "fri" or
+	 * a description, then chips for its home, due day, duration and links
+	 * (what else it is about). A date at the end of the title, like "fri" or
 	 * "tomorrow 5pm", sets the due day.
 	 *
 	 * Closing keeps the draft. The next open picks it up again; once it is
@@ -23,6 +23,7 @@
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { projectColor } from '$lib/sidebar/pin-colors';
 	import { dueLabel, parseDue } from '$lib/tasks/due';
+	import { DURATION_CHOICES, durationLabel } from '$lib/tasks/duration';
 	import { homePatch, linkFromUrl, sameLink, subjectIcon, subjectName } from '$lib/tasks/homes';
 	import { THREAD_ICON } from '$lib/utils/iconHelpers';
 	import { toast } from 'svelte-sonner';
@@ -33,12 +34,13 @@
 		notes: string;
 		home: TaskLink | null;
 		due: { on: string; at: string | null } | null;
-		assignee: 'owner' | 'assistant';
+		/** How long it takes, in minutes, when you say. */
+		minutes: number | null;
 		also: TaskLink[];
 	}
 
 	function blank(home: TaskLink | null): Draft {
-		return { title: '', notes: '', home, due: null, assignee: 'owner', also: [] };
+		return { title: '', notes: '', home, due: null, minutes: null, also: [] };
 	}
 
 	let draft = $state<Draft>(blank(null));
@@ -103,9 +105,10 @@
 			const made = await tasksStore.create({
 				title,
 				notes: draft.notes.trim() || null,
-				assignee: draft.assignee,
+				assignee: 'owner',
 				due_on: due?.on ?? null,
 				due_at: due?.at ?? null,
+				duration_minutes: draft.minutes,
 				...homePatch(draft.home),
 				also_about: draft.also,
 			});
@@ -149,7 +152,7 @@
 		{:else}
 			<Icon icon={draft.home ? subjectIcon(draft.home.kind) : 'mynaui:circle'} width="14" />
 		{/if}
-		<span class="crumb-home">{draft.home ? subjectName(draft.home) : 'No home'}</span>
+		<span class="crumb-home">{draft.home ? subjectName(draft.home) : 'No thread'}</span>
 		<Icon icon="mynaui:chevron-right" width="12" />
 		<span>New task</span>
 	{/snippet}
@@ -160,7 +163,7 @@
 				bind:open={homeOpen}
 				icon={homeThread ? homeThread.icon || THREAD_ICON : draft.home ? subjectIcon(draft.home.kind) : 'atlas:projects'}
 				color={homeThread ? projectColor(homeThread) : null}
-				label={draft.home ? subjectName(draft.home) : 'No home'}
+				label={draft.home ? subjectName(draft.home) : 'No thread'}
 				quiet={!draft.home}
 			>
 				{#snippet menu()}
@@ -189,40 +192,36 @@
 			{/snippet}
 		</CreateChip>
 
-		<CreateChip
-			icon={draft.assignee === 'assistant' ? 'mynaui:sparkles' : 'mynaui:user'}
-			label={draft.assignee === 'assistant' ? 'For the assistant' : 'For you'}
-		>
+		<CreateChip icon="mynaui:clock-circle" label={draft.minutes ? durationLabel(draft.minutes) : 'No duration'} quiet={!draft.minutes}>
 			{#snippet menu({ close })}
-				<MenuItem
-					role="menuitemradio"
-					icon="mynaui:user"
-					checked={draft.assignee === 'owner'}
-					label="You"
-					onclick={() => {
-						draft.assignee = 'owner';
-						close();
-					}}
-				/>
-				<MenuItem
-					role="menuitemradio"
-					icon="mynaui:sparkles"
-					checked={draft.assignee === 'assistant'}
-					label="The assistant"
-					description="It works on the task in the background and brings you the result."
-					onclick={() => {
-						draft.assignee = 'assistant';
-						close();
-					}}
-				/>
+				{#each DURATION_CHOICES as minutes (minutes)}
+					<MenuItem
+						role="menuitemradio"
+						checked={draft.minutes === minutes}
+						label={durationLabel(minutes)}
+						onclick={() => {
+							draft.minutes = minutes;
+							close();
+						}}
+					/>
+				{/each}
+				{#if draft.minutes}
+					<MenuItem
+						label="No duration"
+						onclick={() => {
+							draft.minutes = null;
+							close();
+						}}
+					/>
+				{/if}
 			{/snippet}
 		</CreateChip>
 
 		<span class="chip-anchor" bind:this={alsoChipEl}>
 			{#if draft.also.length === 0}
-				<CreateChip icon="mynaui:link" label="Also about" quiet onclick={() => searchUnder(alsoChipEl, 'also')} />
+				<CreateChip icon="mynaui:link" label="Links" quiet onclick={() => searchUnder(alsoChipEl, 'also')} />
 			{:else}
-				<CreateChip icon="mynaui:link" label={`Also about ${draft.also.map((l) => subjectName(l)).join(', ')}`}>
+				<CreateChip icon="mynaui:link" label={`Linked to ${draft.also.map((l) => subjectName(l)).join(', ')}`}>
 					{#snippet menu({ close })}
 						{#each draft.also as link (link.kind + link.id)}
 							<MenuItem

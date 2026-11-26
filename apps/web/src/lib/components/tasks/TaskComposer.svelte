@@ -1,10 +1,11 @@
 <script lang="ts">
 	/**
-	 * The chat composer's editor, for a task's notes and for a reply to a
-	 * ready request: the same keys and the same prose as a chat message.
-	 * Return commits (saves the notes, sends the reply), Shift+Return breaks
-	 * the line, Escape leaves the field. Notes also save when the field loses
-	 * focus.
+	 * The chat composer's editor, for what you write to the assistant about
+	 * a task: a reply to a ready request, a note for its next run, and the
+	 * box under a thing in the Inbox. It has the same keys and the same prose
+	 * as a chat message. Return sends, Shift+Return breaks the line, Escape
+	 * leaves the field. A task's description is written in the pages editor
+	 * (`TaskDescription`).
 	 */
 	import { onMount, untrack } from "svelte";
 	import { createComposer, type Composer } from "$lib/document/composer";
@@ -14,7 +15,6 @@
 		value = "",
 		placeholder = "",
 		label,
-		commitOnBlur = false,
 		autofocus = false,
 		sendLabel,
 		onCommit,
@@ -24,8 +24,6 @@
 		placeholder?: string;
 		/** The field's accessible name. */
 		label: string;
-		/** Save on leaving the field as well as on Return. */
-		commitOnBlur?: boolean;
 		autofocus?: boolean;
 		/** Draw a button that commits, labeled this. A phone's Return breaks the line, so a reply needs one. */
 		sendLabel?: string;
@@ -54,14 +52,9 @@
 			placeholder,
 			label,
 			isMobile: () => mobileLayout.isMobile,
-			onSubmit: () => {
-				void commit();
-				if (commitOnBlur) composer?.editor.commands.blur();
-			},
+			onSubmit: () => void commit(),
 			onChange: (markdown) => (draft = markdown),
-			onFocusChange: (focused) => {
-				if (!focused && commitOnBlur) void commit();
-			},
+			onFocusChange: () => {},
 			onHeight: () => {},
 			onEscape: () => {
 				composer?.editor.commands.blur();

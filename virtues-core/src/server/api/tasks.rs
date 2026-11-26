@@ -5,7 +5,7 @@ use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{delete, get, post},
     Json, Router,
 };
 use serde::Deserialize;
@@ -23,6 +23,8 @@ pub fn routes() -> Router<AppState> {
         .route("/api/tasks/:id/seen", post(seen_task_handler))
         .route("/api/tasks/:id/notes", post(add_note_handler))
         .route("/api/tasks/:id/events", get(list_events_handler))
+        .route("/api/tasks/:id/reminders", post(add_reminder_handler))
+        .route("/api/tasks/:id/reminders/:reminder_id", delete(remove_reminder_handler))
 }
 
 /// GET /api/tasks?status=open|closed|all&assignee=&thread_id=
@@ -40,7 +42,10 @@ async fn create_task_handler(
 ) -> Response {
     match tasks::create_tasks(state.db.pool(), vec![request], Origin::Owner, &Writer::owner()).await
     {
-        Ok(mut created) => (StatusCode::CREATED, Json(created.remove(0))).into_response(),
+        Ok(mut created) => {
+            tasks::estimate_durations_later(state.db.pool(), &created);
+            (StatusCode::CREATED, Json(created.remove(0))).into_response()
+        }
         Err(e) => error_response(e),
     }
 }
@@ -88,6 +93,29 @@ async fn add_note_handler(
         Ok(event) => (StatusCode::CREATED, Json(event)).into_response(),
         Err(e) => error_response(e),
     }
+}
+
+#[derive(Debug, Deserialize)]
+struct ReminderRequest {
+    remind_at: crate::types::Timestamp,
+}
+
+/// POST /api/tasks/:id/reminders — remind the owner of the task at a time
+/// still to come. Returns the task with its reminders.
+async fn add_reminder_handler(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<ReminderRequest>,
+) -> Response {
+    api_response(tasks::add_reminder(state.db.pool(), &id, request.remind_at).await)
+}
+
+/// DELETE /api/tasks/:id/reminders/:reminder_id — take one reminder off.
+async fn remove_reminder_handler(
+    State(state): State<AppState>,
+    Path((id, reminder_id)): Path<(String, String)>,
+) -> Response {
+    api_response(tasks::remove_reminder(state.db.pool(), &id, &reminder_id).await)
 }
 
 async fn list_events_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {

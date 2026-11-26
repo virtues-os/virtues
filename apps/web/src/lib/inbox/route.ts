@@ -9,8 +9,9 @@
  * your places that the caller looked up by name. An entry that has passed is
  * never drawn as somewhere you were.
  *
- * Under the route sits the day's clock, which shows the same day by time:
- * the stops so far, the entries ahead, and each thing at its own time.
+ * Along the map's foot lies the day's clock, which shows the same day by
+ * time: the stops so far, the entries ahead, and each thing at its own time.
+ * A week or a month is drawn from its places instead (map-places).
  */
 import type { TimelineDay } from '$lib/timeline/day';
 import { cleanTrack, dropSpikes, flagHoles, splitTrack, toFixes } from '$lib/timeline/track';
@@ -19,8 +20,12 @@ import type { InboxItem } from './items';
 
 export const MAP_W = 860;
 export const MAP_H = 480;
-/** The room kept clear around the day's places: at the sides for a stop's name, and above for the caption. */
-export const FRAME = { x: 150, top: 96, bottom: 48 } as const;
+/**
+ * The room kept clear around the places on the map: at the sides for a
+ * stop's name, above for the key to the lines, and below for the timeline
+ * that lies along the map's foot.
+ */
+export const FRAME = { x: 150, top: 72, bottom: 144 } as const;
 /** The closest the map zooms: about three metres to a pixel, so a day spent in one building is a dot. */
 const MAX_PX_PER_DEGREE = 111_320 / 3;
 
@@ -155,21 +160,24 @@ export function geoBox(day: TimelineDay, nowMs: number, places: NamedPlace[] = [
 }
 
 /**
- * A plain fit of the ground to the drawing, for when no map is under it.
- * North is up and distances keep their proportions: longitude is narrowed by
- * the latitude, then everything is fitted inside the frame.
+ * A plain fit of the ground to a drawing of `size`, for when no map is under
+ * it. North is up and distances keep their proportions: longitude is
+ * narrowed by the latitude, then everything is fitted inside the frame.
  */
-function plainFit({ lat0, lat1, lng0, lng1 }: GeoBox): Project {
+export function plainFit({ lat0, lat1, lng0, lng1 }: GeoBox, size: { w: number; h: number } = { w: MAP_W, h: MAP_H }): Project {
+	const { w, h } = size;
+	// In a drawing smaller than the frame, the frame shrinks with it, so the room left is never empty.
+	const side = Math.min(FRAME.x, w / 4);
+	const top = Math.min(FRAME.top, h / 5);
+	const bottom = Math.min(FRAME.bottom, h / 3);
+	const roomW = Math.max(1, w - 2 * side);
+	const roomH = Math.max(1, h - top - bottom);
 	const narrow = Math.cos((((lat0 + lat1) / 2) * Math.PI) / 180);
 	const wide = (lng1 - lng0) * narrow;
 	const tall = lat1 - lat0;
-	const fit = Math.min(
-		wide > 0 ? (MAP_W - 2 * FRAME.x) / wide : Infinity,
-		tall > 0 ? (MAP_H - FRAME.top - FRAME.bottom) / tall : Infinity,
-		MAX_PX_PER_DEGREE,
-	);
-	const cx = MAP_W / 2;
-	const cy = FRAME.top + (MAP_H - FRAME.top - FRAME.bottom) / 2;
+	const fit = Math.min(wide > 0 ? roomW / wide : Infinity, tall > 0 ? roomH / tall : Infinity, MAX_PX_PER_DEGREE);
+	const cx = w / 2;
+	const cy = top + roomH / 2;
 	return (lat, lng) => [cx + (lng - (lng0 + lng1) / 2) * narrow * fit, cy - (lat - (lat0 + lat1) / 2) * fit];
 }
 
@@ -307,17 +315,17 @@ export const CLOCK_X0 = 24;
 export const CLOCK_X1 = MAP_W - 24;
 
 /**
- * The clock's scale. It starts at 6 in the morning, or earlier when
- * something that day begins earlier, and ends at midnight. A time at the
- * day's very start is a stay carried over from the night before, so it does
- * not pull the clock back to midnight.
+ * The clock's scale, from `x0` to `x1`. It starts at 6 in the morning, or
+ * earlier when something that day begins earlier, and ends at midnight. A
+ * time at the day's very start is a stay carried over from the night
+ * before, so it does not pull the clock back to midnight.
  */
-export function clockScale(day: DayBounds, times: number[]): { fromHour: number; x: (ms: number) => number } {
+export function clockScale(day: DayBounds, times: number[], x0 = CLOCK_X0, x1 = CLOCK_X1): { fromHour: number; x: (ms: number) => number } {
 	const hour = (ms: number) => (ms - day.startMs) / 3_600_000;
 	const fromHour = Math.max(0, Math.min(6, ...times.filter((t) => t > day.startMs).map((t) => Math.floor(hour(t)))));
 	return {
 		fromHour,
-		x: (ms) => CLOCK_X0 + ((Math.min(24, Math.max(fromHour, hour(ms))) - fromHour) / (24 - fromHour)) * (CLOCK_X1 - CLOCK_X0),
+		x: (ms) => x0 + ((Math.min(24, Math.max(fromHour, hour(ms))) - fromHour) / (24 - fromHour)) * (x1 - x0),
 	};
 }
 

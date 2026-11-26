@@ -89,18 +89,8 @@ pub struct Thread {
     /// False is manual, where only what the owner adds is filed.
     #[serde(default)]
     pub is_adding_automatic: bool,
-    /// You keep it in view: it has its own row in the sidebar. An unlisted
-    /// thread holds a lesser concern and stays out of the sidebar until you
-    /// list it. It has tasks, chats and pages like any other thread.
-    #[serde(default = "listed")]
-    pub is_listed: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
-}
-
-/// A thread is listed unless something says otherwise.
-fn listed() -> bool {
-    true
 }
 
 /// List-view summary — adds member and chat counts.
@@ -132,8 +122,6 @@ pub struct ThreadSummary {
     pub is_backlog: bool,
     #[serde(default)]
     pub is_adding_automatic: bool,
-    #[serde(default = "listed")]
-    pub is_listed: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -246,7 +234,6 @@ pub struct UpdateThreadRequest {
     pub current_status: Option<Option<String>>,
     pub is_backlog: Option<bool>,
     pub is_adding_automatic: Option<bool>,
-    pub is_listed: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -257,6 +244,12 @@ pub struct AddThreadItemRequest {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReorderThreadItemsRequest {
     pub urls: Vec<String>,
+}
+
+/// The owner's order of threads, most significant first.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReorderThreadsRequest {
+    pub ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -298,10 +291,14 @@ pub struct ThreadGraph {
 /// A thread row as [`Thread`] reads it, from `app_threads` unaliased. The
 /// thing's name is resolved here so no reader needs a second query to say
 /// what a thread sits under.
+///
+/// `app_threads.is_listed` is still a column and nothing reads it. The
+/// prerelease builds that had listed and unlisted threads select it, so it
+/// stays for a server that rolls back to one of them.
 const THREAD_COLUMNS: &str = "id, name, icon, accent_color, instructions, sort_order, \
      archived_at, outcome, thing_id, \
      (SELECT t.title FROM wiki_things t WHERE t.id = app_threads.thing_id) AS thing_title, \
-     current_status, current_status_at, is_backlog, is_adding_automatic, is_listed, \
+     current_status, current_status_at, is_backlog, is_adding_automatic, \
      created_at, updated_at";
 
 /// List Threads, most-recently-active first, with member and chat counts.
@@ -334,7 +331,7 @@ pub async fn list_threads(
             COALESCE((SELECT COUNT(*) FROM app_chats
                       WHERE thread_id = s.id AND deleted_at IS NULL), 0) AS chat_count,
             s.current_status, s.current_status_at,
-            s.is_backlog, s.is_adding_automatic, s.is_listed, s.created_at, s.updated_at
+            s.is_backlog, s.is_adding_automatic, s.created_at, s.updated_at
         FROM app_threads s
         WHERE s.deleted_at IS NULL AND ($1 OR s.archived_at IS NULL)
           AND ($2::text IS NULL OR EXISTS (
@@ -494,7 +491,7 @@ pub async fn update_thread(pool: &PgPool, id: &str, req: UpdateThreadRequest) ->
         "UPDATE app_threads \
          SET name = $2, icon = $3, accent_color = $4, sort_order = $5, \
              instructions = $6, thing_id = $7, is_backlog = $8, is_adding_automatic = $9, \
-             current_status = $10, is_listed = $11, \
+             current_status = $10, \
              current_status_at = CASE WHEN current_status IS DISTINCT FROM $10 THEN now() \
                                       ELSE current_status_at END \
          WHERE id = $1 \
@@ -513,7 +510,6 @@ pub async fn update_thread(pool: &PgPool, id: &str, req: UpdateThreadRequest) ->
         Some(value) => value.map(|v| v.trim().to_string()).filter(|v| !v.is_empty()),
         None => existing.current_status.clone(),
     })
-    .bind(req.is_listed.unwrap_or(existing.is_listed))
     .fetch_one(pool)
     .await
     .map_err(|e| Error::Database(format!("Failed to update thread: {}", e)))?;
@@ -701,6 +697,24 @@ pub async fn remove_items_by_url(pool: &PgPool, url: &str) -> Result<i64> {
         .map_err(|e| Error::Database(format!("Failed to remove items by URL: {}", e)))?;
 
     Ok(result.rows_affected() as i64)
+}
+
+/// Put threads in the order given: each one's `sort_order` becomes its place
+/// in `ids`. The owner sets this order by hand, and it says which threads
+/// matter most to them. A thread left out keeps its place, an id that names
+/// no thread is ignored, and `updated_at` does not move, since changing the
+/// order is not activity in the thread.
+pub async fn reorder_threads(pool: &PgPool, ids: &[String]) -> Result<()> {
+    sqlx::query(
+        "UPDATE app_threads t SET sort_order = (o.ord - 1)::int \
+         FROM unnest($1::text[]) WITH ORDINALITY AS o(id, ord) \
+         WHERE t.id = o.id AND t.deleted_at IS NULL",
+    )
+    .bind(ids)
+    .execute(pool)
+    .await
+    .map_err(|e| Error::Database(format!("Failed to reorder threads: {}", e)))?;
+    Ok(())
 }
 
 /// Reorder a Thread's members. Unknown URLs are ignored.
@@ -1179,31 +1193,50 @@ mod tests {
         assert_eq!(nick.item_urls, [format!("/page/{}", page.id)]);
     }
 
+    /// The owner's order is the order threads list in. A thread left out of
+    /// a reorder keeps its place, and an unknown id changes nothing.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn threads_list_in_the_order_the_owner_gives(pool: PgPool) {
+        let hall = create_thread(&pool, named("Repaint the hallway")).await.unwrap();
+        let bike = create_thread(&pool, named("Fix the bike")).await.unwrap();
+        let garden = create_thread(&pool, named("Plan the garden")).await.unwrap();
+        let order = |list: ThreadListResponse| list.threads.into_iter().map(|t| t.id).collect::<Vec<_>>();
+
+        let ids = vec![garden.id.clone(), "thread_missing".to_string(), hall.id.clone(), bike.id.clone()];
+        reorder_threads(&pool, &ids).await.unwrap();
+        assert_eq!(order(list_threads(&pool, false, None).await.unwrap()), [garden.id.clone(), hall.id.clone(), bike.id.clone()]);
+
+        // Two of the three change places. The one left out keeps its number.
+        reorder_threads(&pool, &[bike.id.clone(), hall.id.clone()]).await.unwrap();
+        let after = list_threads(&pool, false, None).await.unwrap();
+        let hall_at = after.threads.iter().find(|t| t.id == hall.id).unwrap().sort_order;
+        let bike_at = after.threads.iter().find(|t| t.id == bike.id).unwrap().sort_order;
+        assert!(bike_at < hall_at, "the two named threads take the order given");
+        assert_eq!(after.threads.iter().find(|t| t.id == garden.id).unwrap().sort_order, 0);
+    }
+
     /// Where it stands is the owner's sentence: writing it stamps when, a
-    /// blank clears it, and leaving it out of an edit keeps it. Backlog,
-    /// automatic adding and being unlisted are kept the same way.
+    /// blank clears it, and leaving it out of an edit keeps it. Backlog and
+    /// automatic adding are kept the same way.
     #[sqlx::test(migrations = "./migrations")]
     async fn where_it_stands_and_backlog_are_kept(pool: PgPool) {
         let p = create_thread(&pool, named("Repaint the hallway")).await.unwrap();
-        assert!(p.current_status.is_none() && !p.is_backlog && !p.is_adding_automatic && p.is_listed);
+        assert!(p.current_status.is_none() && !p.is_backlog && !p.is_adding_automatic);
 
         let set = UpdateThreadRequest {
             current_status: Some(Some("  Waiting on the paint samples. ".into())),
             is_backlog: Some(true),
-            is_listed: Some(false),
             ..Default::default()
         };
         let t = update_thread(&pool, &p.id, set).await.unwrap();
         assert_eq!(t.current_status.as_deref(), Some("Waiting on the paint samples."));
-        assert!(t.current_status_at.is_some() && t.is_backlog && !t.is_listed);
+        assert!(t.current_status_at.is_some() && t.is_backlog);
 
         let rename = UpdateThreadRequest { name: Some("Repaint the hall".into()), ..Default::default() };
         let kept = update_thread(&pool, &p.id, rename).await.unwrap();
         assert_eq!(kept.current_status, t.current_status);
         assert_eq!(kept.current_status_at, t.current_status_at);
-        assert!(kept.is_backlog && !kept.is_listed);
-        let list = list_threads(&pool, false, None).await.unwrap();
-        assert!(list.threads.iter().any(|s| s.id == p.id && !s.is_listed), "an unlisted thread is still returned, marked");
+        assert!(kept.is_backlog);
 
         let clear = UpdateThreadRequest { current_status: Some(Some(" ".into())), ..Default::default() };
         assert!(update_thread(&pool, &p.id, clear).await.unwrap().current_status.is_none());

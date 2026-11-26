@@ -7,7 +7,8 @@
 //! - A record with a start and an end (a calendar event, a workout, any
 //!   `data_*` row with `started_at` and `ended_at`) that the owner added to the
 //!   thread. The part before now is spent; the part after is ahead.
-//! - The thread's own tasks. A task has no length, so it is one dot: an open
+//! - The thread's own tasks. A task counts for the time it takes, or one dot
+//!   when it has none: an open
 //!   task with a date is ahead on that day (or today, once its day has
 //!   passed, since it is still to do), and a task finished that week is spent
 //!   on the day it was finished. A task counts only in its home.
@@ -26,7 +27,7 @@ use sqlx::PgPool;
 use crate::api::day_summary::day_bounds;
 use crate::error::{Error, Result};
 
-/// Minutes in one dot, and what a task counts as.
+/// Minutes in one dot, and what a task with no time of its own counts as.
 pub const DOT_MINUTES: i64 = 15;
 
 /// Longer than this, a span is not time spent.
@@ -92,9 +93,9 @@ pub async fn week_at(pool: &PgPool, start: NaiveDate, now: DateTime<Utc>) -> Res
         }
     }
 
-    // Each thread's own tasks: one dot each.
-    let tasks: Vec<(String, Option<NaiveDate>, Option<DateTime<Utc>>, String)> = sqlx::query_as(
-        "SELECT thread_id, due_on, closed_at, status FROM app_tasks
+    // Each thread's own tasks: the time each takes, or one dot when it has none.
+    let tasks: Vec<(String, Option<NaiveDate>, Option<DateTime<Utc>>, String, Option<i32>)> = sqlx::query_as(
+        "SELECT thread_id, due_on, closed_at, status, duration_minutes FROM app_tasks
          WHERE thread_id = ANY($1)
            AND applet_id IS NULL
            AND ((status IN ('open', 'active', 'ready') AND due_on IS NOT NULL)
@@ -105,16 +106,17 @@ pub async fn week_at(pool: &PgPool, start: NaiveDate, now: DateTime<Utc>) -> Res
     .bind(week_end)
     .fetch_all(pool)
     .await?;
-    for (thread_id, due_on, closed_at, status) in tasks {
+    for (thread_id, due_on, closed_at, status, duration) in tasks {
         let Some(row) = tally.get_mut(&thread_id) else { continue };
+        let minutes = duration.map_or(DOT_MINUTES, i64::from);
         if status == "done" {
             if let Some(i) = closed_at.and_then(|at| bounds.iter().position(|(s, e)| at >= *s && at < *e)) {
-                row[i].done_minutes += DOT_MINUTES;
+                row[i].done_minutes += minutes;
             }
         } else if let Some(due) = due_on {
             let day = due.max(today);
             if let Some(i) = days.iter().position(|d| *d == day) {
-                row[i].ahead_minutes += DOT_MINUTES;
+                row[i].ahead_minutes += minutes;
             }
         }
     }
@@ -288,7 +290,11 @@ mod tests {
         };
         let made = create_tasks(
             &pool,
-            vec![task("Buy tape", Some("2030-01-11")), task("Pick a color", Some("2030-01-07")), task("Sand", None)],
+            vec![
+                NewTask { duration_minutes: Some(40), ..task("Buy tape", Some("2030-01-11")) },
+                task("Pick a color", Some("2030-01-07")),
+                task("Sand", None),
+            ],
             Origin::Owner,
             &Writer::owner(),
         )
@@ -310,7 +316,7 @@ mod tests {
         assert_eq!((hall[2].done_minutes, hall[2].ahead_minutes - DOT_MINUTES), (60, 60));
         // "Pick a color" was due Monday and is still open, so it waits on today.
         assert_eq!(hall[2].ahead_minutes, 60 + DOT_MINUTES);
-        assert_eq!(hall[4].ahead_minutes, DOT_MINUTES, "Buy tape is a dot on Friday");
+        assert_eq!(hall[4].ahead_minutes, 40, "Buy tape takes forty minutes, on Friday");
         assert_eq!(hall[3], WeekDay { date: start + Duration::days(3), ..Default::default() }, "an all-day span is left out");
         assert_eq!(hall[1].done_minutes, DOT_MINUTES, "Sand was finished on Tuesday");
         assert_eq!(hall.iter().map(|d| d.done_minutes).sum::<i64>(), 60 + DOT_MINUTES);

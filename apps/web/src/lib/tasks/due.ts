@@ -68,6 +68,10 @@ function matchDay(text: string, today: Date): DayMatch | null {
 	return (
 		tryRe(new RegExp(`${lead}(today|tonight)$`, 'i'), () => today) ??
 		tryRe(new RegExp(`${lead}(tomorrow|tmrw|tmr)$`, 'i'), () => addDays(today, 1)) ??
+		// "next week" is the coming Monday, and "the weekend" the coming Saturday.
+		tryRe(new RegExp(`${lead}next\\s+week$`, 'i'), () => addDays(today, (8 - today.getDay()) % 7 || 7)) ??
+		tryRe(new RegExp(`${lead}next\\s+weekend$`, 'i'), () => addDays(today, ((6 - today.getDay() + 7) % 7) + 7)) ??
+		tryRe(new RegExp(`${lead}(?:this\\s+|the\\s+)?weekend$`, 'i'), () => addDays(today, (6 - today.getDay() + 7) % 7)) ??
 		tryRe(new RegExp(`${lead}in\\s+(\\d{1,3})\\s+(day|days|week|weeks)$`, 'i'), (m) =>
 			addDays(today, Number(m[1]) * (m[2].toLowerCase().startsWith('week') ? 7 : 1)),
 		) ??
@@ -182,10 +186,10 @@ export function dueLabel(due_on: string, due_at: string | null, now: Date = new 
 	const day = fromIsoDay(due_on);
 	const diff = Math.round((day.getTime() - today.getTime()) / 86_400_000);
 	let label: string;
+	// A day gone by reads as its date, never as a count of days since: a
+	// count reads as an alarm, and someone in recovery reads these pages too.
 	if (diff === 0) label = 'Today';
 	else if (diff === 1) label = 'Tomorrow';
-	else if (diff === -1) label = 'Yesterday';
-	else if (diff < -1 && diff > -7) label = `${-diff} days ago`;
 	else if (diff > 1 && diff < 7) label = day.toLocaleDateString('en-US', { weekday: 'long' });
 	else
 		label = day.toLocaleDateString('en-US', {

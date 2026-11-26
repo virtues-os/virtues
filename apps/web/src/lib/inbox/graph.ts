@@ -1,206 +1,312 @@
 /**
- * The graph's nodes, links and layout, as plain functions so they can be
- * tested without a page.
+ * The Graph view's layouts, as plain functions so they can be tested
+ * without a page.
  *
- * The graph is drawn in the radar's frame, with the same slices and the
- * same thread names on the rim, so a thread is in the same place in both
- * views. Inside the rim the radar draws time and the graph draws links: you
- * in the middle, a hub for each thread, each thing hanging off its thread,
- * and a line for everything that joins two of them. An insight about two
- * threads sits between their hubs with a line to each. What is in no thread
- * hangs off you, in the wedge at the bottom.
+ * Every Inbox thing is a point. The same points are laid out four ways,
+ * and the view moves each point from where one layout puts it to where the
+ * next one does:
+ *
+ *   threads  a cloud for each thread, the largest in the middle, and one
+ *            for what is in no thread
+ *   time     four columns, Now, Today, This week and Later, read left to
+ *            right; inside each, a thread's things sit together
+ *   people   a cloud for each person a thing is about, around a cloud in
+ *            the middle for what is about nobody
+ *   places   a column over each place, standing on one floor, soonest at
+ *            the top
+ *
+ * Inside a cloud the soonest things sit in the middle. Positions are in
+ * pixels inside the box the caller gives.
  */
-import { MARK_SIZE, type InboxItem } from './items';
-import { CX, CY, LOOSE, grouped, polar, type Layout, type RadarThread } from './radar';
+import type { TaskLink } from '$lib/api/client';
+import { subjectOf } from './graph-links';
+import { RINGS, type InboxItem } from './items';
 
-/** How far from the center each kind of node sits. */
-const R_THING = 60;
-const R_BRIDGE = 106;
-const R_HUB = 150;
-/** Rows for a thread's things, beyond its hub and inside the rim. */
-const THREAD_ROWS = [196, 220, 244, 268];
-/** Rows for what is in no thread, which hangs off you. */
-const LOOSE_ROWS = [92, 116, 140, 164, 188, 212];
-const R_SUBJECT = 252;
-/** The distance between two marks in a row, center to center. */
-const STEP = 24;
+export const LENSES = ['threads', 'time', 'people', 'places'] as const;
+export type Lens = (typeof LENSES)[number];
+export const LENS_LABEL: Record<Lens, string> = { threads: 'Threads', time: 'Time', people: 'People', places: 'Places' };
 
-export type NodeKind = 'you' | 'thing' | 'hub' | 'item' | 'subject';
+export const NO_THREAD_NAME = 'No thread';
+export const ON_YOUR_OWN = 'On your own';
+export const NO_PLACE_NAME = 'No place';
 
-export interface GraphNode {
-	id: string;
-	kind: NodeKind;
+/** The distance between two points, center to center, before a crowded layout shrinks it. */
+export const STEP = 18;
+/** The smallest distance a crowded layout shrinks to. */
+const MIN_STEP = 11;
+/** Room above a cloud or a column for its name. */
+const NAME_ROOM = 26;
+/** The space kept between two clouds. */
+const GAP = 20;
+/** A sunflower's spacing: the nearest neighbors in it are about this many times `c` apart. */
+const SUNFLOWER_NEIGHBOR = 1.77;
+const GOLDEN = Math.PI * (3 - Math.sqrt(5));
+
+export interface Point {
 	x: number;
 	y: number;
-	label: string;
-	/** Its size across, in px. */
-	size: number;
-	item?: InboxItem;
-	/** For a hub, the thread it stands for. */
-	threadId?: string;
 }
 
-export interface GraphLink {
+/** A name drawn on the field: a cloud's or a column's, or a heading on the time axis. */
+export interface FieldLabel {
 	key: string;
-	from: string;
-	to: string;
-	/** What the link means, in a word or two, shown when one of its ends is chosen. */
-	rel: string;
-	/**
-	 * `tree`: what holds a thing (you, a thing, a thread). `loose`: from you
-	 * to something in no thread. `cross`: a link that joins two branches.
-	 */
-	style: 'tree' | 'loose' | 'cross';
+	text: string;
+	x: number;
+	y: number;
+	/** The thread it names, so the view can draw the thread's color beside it. */
+	thread?: string;
+	/** The widest it may be drawn, for a column's name. */
+	width?: number;
+	/** `name` is a group's name; `axis` is a heading on the time axis. */
+	tone: 'name' | 'axis';
 }
 
-/** Something a task is linked to besides an active thread: a person, a place, a thread that is not active. */
-export interface Subject {
+export interface FieldLayout {
+	points: Record<string, Point>;
+	labels: FieldLabel[];
+	/** The line the places stand on. */
+	floor?: { x1: number; x2: number; y: number };
+}
+
+export interface FieldInput {
+	items: InboxItem[];
+	/** The thread a thing is drawn in, or null. */
+	threadIdOf: (it: InboxItem) => string | null;
+	/** The threads in the owner's order. A thread not listed comes after them. */
+	threadOrder: readonly string[];
+	threadName: (id: string) => string;
+	/** What a person or a place is called. */
+	nameOf: (link: TaskLink) => string;
+	box: { w: number; h: number };
+}
+
+interface Group {
 	key: string;
-	label: string;
+	name: string;
+	thread?: string;
+	rows: InboxItem[];
+	/** Drawn in the middle of the field. */
+	middle?: boolean;
 }
 
-/** A link from a thing to a thread's hub or to a subject, found by the caller. */
-export interface ExtraLink {
-	to: { thread: string } | { subject: Subject };
-	rel: string;
+/** Soonest first, then in the List's order. */
+function soonest(rows: InboxItem[], order: Map<string, number>): InboxItem[] {
+	return [...rows].sort((a, b) => a.ring - b.ring || (order.get(a.key) ?? 0) - (order.get(b.key) ?? 0));
 }
 
-export interface Graph {
-	nodes: GraphNode[];
-	links: GraphLink[];
+/** The things grouped by thread, in the owner's order, then what is in no thread. */
+export function threadGroups(input: Pick<FieldInput, 'items' | 'threadIdOf' | 'threadOrder' | 'threadName'>): Group[] {
+	const by = new Map<string, InboxItem[]>();
+	for (const it of input.items) {
+		const id = input.threadIdOf(it) ?? '';
+		by.set(id, [...(by.get(id) ?? []), it]);
+	}
+	const rank = (id: string) => {
+		const at = input.threadOrder.indexOf(id);
+		return id === '' ? Infinity : at < 0 ? input.threadOrder.length : at;
+	};
+	return [...by.keys()]
+		.sort((a, b) => rank(a) - rank(b))
+		.map((id) => ({ key: `thread:${id}`, name: id ? input.threadName(id) : NO_THREAD_NAME, thread: id || undefined, rows: by.get(id)! }));
 }
 
-export const hubId = (threadId: string) => `hub:${threadId}`;
-const degrees = (px: number, r: number) => ((px / r) * 180) / Math.PI;
+function subjectGroups(input: FieldInput, kind: 'person' | 'place'): Group[] {
+	const by = new Map<string, { link: TaskLink; rows: InboxItem[] }>();
+	const none: InboxItem[] = [];
+	for (const it of input.items) {
+		const link = subjectOf(it, kind, input.items);
+		if (!link) {
+			none.push(it);
+			continue;
+		}
+		const g = by.get(link.id) ?? { link, rows: [] };
+		g.rows.push(it);
+		by.set(link.id, g);
+	}
+	const named = [...by.values()]
+		.map((g) => ({ key: `${kind}:${g.link.id}`, name: input.nameOf(g.link), rows: g.rows }))
+		.sort((a, b) => a.name.localeCompare(b.name));
+	const rest = none.length ? [{ key: `${kind}:`, name: kind === 'person' ? ON_YOUR_OWN : NO_PLACE_NAME, rows: none }] : [];
+	return kind === 'person' ? [...rest.map((g) => ({ ...g, middle: true })), ...named] : [...named, ...rest];
+}
 
-/** Marks in rows across a slice: the inner rows fill first, and each row is centered on the slice. */
-function pack(count: number, center: number, width: number, radii: readonly number[]): { ang: number; r: number }[] {
-	const out: { ang: number; r: number }[] = [];
-	for (let row = 0; out.length < count; row++) {
-		// Past the last listed row, rows carry on outward at the same spacing.
-		const r = radii[Math.min(row, radii.length - 1)] + Math.max(0, row - (radii.length - 1)) * STEP;
-		const sep = degrees(STEP, r);
-		const n = Math.min(count - out.length, Math.max(1, Math.floor(Math.max(0, width - 6) / sep) + 1));
-		for (let i = 0; i < n; i++) out.push({ ang: center + (i - (n - 1) / 2) * sep, r });
+// ── clouds ───────────────────────────────────────────────────────────────
+
+/** A cloud's radius, for `n` points `step` apart. */
+export function cloudRadius(n: number, step: number): number {
+	return n <= 1 ? step / 2 : (step / SUNFLOWER_NEIGHBOR) * Math.sqrt(n - 0.5) + step / 2;
+}
+
+/**
+ * `n` points in a sunflower around a center, the first nearest the middle.
+ * The half step in the radius keeps the first two as far apart as the rest.
+ */
+export function sunflower(n: number, step: number, cx: number, cy: number): Point[] {
+	const c = step / SUNFLOWER_NEIGHBOR;
+	return Array.from({ length: n }, (_, k) => {
+		const r = n === 1 ? 0 : c * Math.sqrt(k + 0.5);
+		return { x: cx + r * Math.cos(k * GOLDEN), y: cy + r * Math.sin(k * GOLDEN) };
+	});
+}
+
+/**
+ * Circles placed one by one, each at the first spot along a spiral out from
+ * the middle where it does not touch one already placed. The first is the
+ * middle.
+ */
+export function packCircles(radii: number[], gap: number): Point[] {
+	const out: Point[] = [];
+	for (const r of radii) {
+		if (out.length === 0) {
+			out.push({ x: 0, y: 0 });
+			continue;
+		}
+		let spot: Point = { x: 0, y: 0 };
+		for (let t = 0; t < 20000; t++) {
+			const ang = t * 0.12;
+			const dist = t * 0.6;
+			// A wide field has more room across than down, so the spiral is too.
+			spot = { x: Math.cos(ang) * dist * 1.5, y: Math.sin(ang) * dist };
+			const clear = out.every((q, i) => Math.hypot(q.x - spot.x, q.y - spot.y) >= radii[i] + r + gap);
+			if (clear) break;
+		}
+		out.push(spot);
 	}
 	return out;
 }
 
-/** The angle midway between several, the short way round. */
-function midAngle(angles: number[]): number {
-	const rad = angles.map((a) => (a * Math.PI) / 180);
-	const x = rad.reduce((sum, a) => sum + Math.sin(a), 0);
-	const y = rad.reduce((sum, a) => sum + Math.cos(a), 0);
-	// Opposite angles have no middle; a quarter turn from the first is as good as any.
-	if (Math.hypot(x, y) < 1e-6) return angles[0] + 90;
-	return (Math.atan2(x, y) * 180) / Math.PI;
-}
-
-/** The active threads an insight is about. */
-function threadsOf(it: InboxItem, lay: Layout): string[] {
-	const ids = (it.note?.subjects ?? []).map((s) => s.match(/^\/thread\/([^/?#]+)/)?.[1]).filter((id): id is string => !!id && id !== LOOSE && !!lay.lanes[id]);
-	return [...new Set(ids)];
-}
-
-export function buildGraph(input: {
-	items: InboxItem[];
-	threads: RadarThread[];
-	lay: Layout;
-	/** A task's links beyond its own thread. */
-	extra?: (it: InboxItem) => ExtraLink[];
-}): Graph {
-	const { items, threads, lay } = input;
-	const nodes: GraphNode[] = [{ id: 'you', kind: 'you', x: CX, y: CY, label: 'You', size: 56 }];
-	const links: GraphLink[] = [];
-	const at = (id: string, kind: NodeKind, ang: number, r: number, label: string, size: number, more: Partial<GraphNode> = {}) => {
-		const p = polar(ang, r);
-		nodes.push({ id, kind, x: p.x, y: p.y, label, size, ...more });
-	};
-	const link = (from: string, to: string, rel: string, style: GraphLink['style']) => {
-		const key = `${from}>${to}`;
-		if (!links.some((l) => l.key === key)) links.push({ key, from, to, rel, style });
-	};
-
-	// You, then each thing and the threads under it. A thread under no thing hangs off you.
-	for (const g of grouped(threads)) {
-		const centers = g.threads.map((t) => lay.lanes[t.id].center);
-		const root = g.name ? `thing:${g.name}` : 'you';
-		if (g.name) {
-			at(root, 'thing', midAngle(centers), R_THING, g.name, 10);
-			link('you', root, '', 'tree');
-		}
-		for (const t of g.threads) {
-			at(hubId(t.id), 'hub', lay.lanes[t.id].center, R_HUB, t.name, 14, { threadId: t.id });
-			link(root, hubId(t.id), g.name ? 'under' : '', 'tree');
-		}
-	}
-
-	// An insight about two threads or more sits between their hubs.
-	const bridges = items.filter((it) => threadsOf(it, lay).length > 1);
-	const bridging = new Set(bridges.map((it) => it.key));
-	const placed: { x: number; y: number }[] = [];
-	for (const it of bridges) {
-		const about = threadsOf(it, lay);
-		let ang = midAngle(about.map((id) => lay.lanes[id].center));
-		// Two threads on opposite sides have a middle at the top and one at the
-		// bottom. The bottom one is in the wedge, among what hangs off you, so
-		// take the other.
-		const wedge = lay.lanes[LOOSE];
-		const fromWedge = Math.abs(((((ang - wedge.center) % 360) + 540) % 360) - 180);
-		if (fromWedge < wedge.width / 2 + degrees(STEP, R_BRIDGE)) ang += 180;
-		let p = polar(ang, R_BRIDGE);
-		// Two that would land on each other step round the ring.
-		for (let tries = 0; tries < 12 && placed.some((q) => Math.hypot(q.x - p.x, q.y - p.y) < STEP); tries++) {
-			ang += degrees(STEP, R_BRIDGE);
-			p = polar(ang, R_BRIDGE);
-		}
-		placed.push(p);
-		nodes.push({ id: it.key, kind: 'item', x: p.x, y: p.y, label: it.title, size: MARK_SIZE[it.kind], item: it });
-		for (const id of about) link(it.key, hubId(id), 'about', 'cross');
-	}
-
-	// Everything else hangs off its thread, or off you when it has none.
-	const homes = new Map<string, InboxItem[]>();
-	for (const it of items) {
-		if (bridging.has(it.key)) continue;
-		const home = it.threadId && lay.lanes[it.threadId] ? it.threadId : LOOSE;
-		homes.set(home, [...(homes.get(home) ?? []), it]);
-	}
-	for (const [home, list] of homes) {
-		const lane = lay.lanes[home];
-		const spots = pack(list.length, lane.center, lane.width, home === LOOSE ? LOOSE_ROWS : THREAD_ROWS);
-		list.forEach((it, i) => {
-			at(it.key, 'item', spots[i].ang, spots[i].r, it.title, MARK_SIZE[it.kind], { item: it });
-			if (home === LOOSE) link('you', it.key, '', 'loose');
-			else link(hubId(home), it.key, 'in', 'tree');
+function cloudLayout(groups: Group[], input: FieldInput): FieldLayout {
+	const { w, h } = input.box;
+	const order = new Map(input.items.map((it, i) => [it.key, i]));
+	// The largest cloud goes in the middle, unless one asks to be there.
+	const ranked = [...groups].sort((a, b) => Number(!!b.middle) - Number(!!a.middle) || b.rows.length - a.rows.length);
+	const attempt = (step: number) => {
+		// A cloud keeps room above it for its name.
+		const radii = ranked.map((g) => cloudRadius(g.rows.length, step) + NAME_ROOM / 2);
+		const centers = packCircles(radii, GAP);
+		let x1 = Infinity;
+		let x2 = -Infinity;
+		let y1 = Infinity;
+		let y2 = -Infinity;
+		centers.forEach((c, i) => {
+			x1 = Math.min(x1, c.x - radii[i]);
+			x2 = Math.max(x2, c.x + radii[i]);
+			y1 = Math.min(y1, c.y - radii[i]);
+			y2 = Math.max(y2, c.y + radii[i]);
 		});
+		return { step, radii, centers, x1, x2, y1, y2 };
+	};
+	let best = attempt(STEP);
+	for (let i = 0; i < 6; i++) {
+		const fit = Math.min(w / (best.x2 - best.x1 || 1), h / (best.y2 - best.y1 || 1));
+		if (fit >= 1 || best.step <= MIN_STEP) break;
+		best = attempt(Math.max(MIN_STEP, best.step * fit));
 	}
-
-	// What else a thing is linked to: the task an insight is about, another
-	// thread's hub, or a subject that gets a node of its own in the wedge.
-	const has = new Set(nodes.map((n) => n.id));
-	const subjects: Subject[] = [];
-	for (const it of items) {
-		for (const subject of it.note?.subjects ?? []) {
-			const task = subject.match(/^\/task\/([^/?#]+)/)?.[1];
-			if (task && has.has(`task:${task}`)) link(it.key, `task:${task}`, 'about', 'cross');
-		}
-		for (const e of input.extra?.(it) ?? []) {
-			if ('thread' in e.to) {
-				if (has.has(hubId(e.to.thread)) && e.to.thread !== it.threadId) link(it.key, hubId(e.to.thread), e.rel, 'cross');
-				continue;
-			}
-			const s = e.to.subject;
-			if (!subjects.some((q) => q.key === s.key)) subjects.push(s);
-			link(it.key, `subject:${s.key}`, e.rel, 'cross');
-		}
-	}
-	const wedge = lay.lanes[LOOSE];
-	const spread = Math.max(0, wedge.width - 16);
-	subjects.forEach((s, i) => {
-		const ang = wedge.center + (subjects.length > 1 ? (i / (subjects.length - 1) - 0.5) * spread : 0);
-		at(`subject:${s.key}`, 'subject', ang, R_SUBJECT, s.label, 10);
+	// The arrangement is centered in the box.
+	const dx = w / 2 - (best.x1 + best.x2) / 2;
+	const dy = h / 2 - (best.y1 + best.y2) / 2;
+	const points: Record<string, Point> = {};
+	const labels: FieldLabel[] = [];
+	ranked.forEach((g, i) => {
+		const cx = best.centers[i].x + dx;
+		const cy = best.centers[i].y + dy + NAME_ROOM / 2;
+		const spots = sunflower(g.rows.length, best.step, cx, cy);
+		soonest(g.rows, order).forEach((it, k) => (points[it.key] = spots[k]));
+		const r = cloudRadius(g.rows.length, best.step);
+		labels.push({ key: g.key, text: g.name, x: cx, y: cy - r - 14, thread: g.thread, tone: 'name' });
 	});
+	return { points, labels };
+}
 
-	return { nodes, links };
+// ── columns ──────────────────────────────────────────────────────────────
+
+/**
+ * Points in rows `across` wide, every other row set half a step over so the
+ * rows nest. A short last row is centered.
+ */
+function rows(n: number, across: number, step: number): Point[] {
+	const rise = step * 0.88;
+	return Array.from({ length: n }, (_, i) => {
+		const row = Math.floor(i / across);
+		const inRow = Math.min(across, n - row * across);
+		const col = i % across;
+		const shift = row % 2 ? step / 4 : -step / 4;
+		return { x: (col - (inRow - 1) / 2) * step + (inRow > 1 ? shift : 0), y: row * rise };
+	});
+}
+
+const rowsHeight = (n: number, across: number, step: number) => (Math.ceil(n / across) - 1) * step * 0.88;
+
+function timeLayout(input: FieldInput): FieldLayout {
+	const { w, h } = input.box;
+	const order = new Map(input.items.map((it, i) => [it.key, i]));
+	const threads = threadGroups(input);
+	const rank = new Map(threads.flatMap((g, gi) => g.rows.map((it) => [it.key, gi] as const)));
+	const colW = w / RINGS.length;
+	const columns = RINGS.map((_, ring) =>
+		input.items
+			.filter((it) => it.ring === ring)
+			// A thread's things sit together, soonest first, then in the List's order.
+			.sort(
+				(a, b) =>
+					(rank.get(a.key) ?? 0) - (rank.get(b.key) ?? 0) ||
+					(a.task?.due_on ?? '9').localeCompare(b.task?.due_on ?? '9') ||
+					(order.get(a.key) ?? 0) - (order.get(b.key) ?? 0),
+			),
+	);
+	let step = STEP;
+	let across = 1;
+	let tallest = 0;
+	for (let i = 0; i < 8; i++) {
+		across = Math.max(1, Math.min(8, Math.floor((colW - 32) / step)));
+		tallest = Math.max(0, ...columns.map((c) => (c.length ? rowsHeight(c.length, across, step) : 0)));
+		const room = h - NAME_ROOM - 24;
+		if (tallest <= room || step <= MIN_STEP) break;
+		step = Math.max(MIN_STEP, step * Math.sqrt(room / tallest));
+	}
+	const top = Math.max(NAME_ROOM, (h - tallest) / 2);
+	const points: Record<string, Point> = {};
+	const labels: FieldLabel[] = [];
+	columns.forEach((col, ring) => {
+		const cx = colW * (ring + 0.5);
+		rows(col.length, across, step).forEach((p, i) => (points[col[i].key] = { x: cx + p.x, y: top + p.y }));
+		labels.push({ key: `time:${ring}`, text: RINGS[ring], x: cx, y: top - NAME_ROOM + 4, width: colW - 16, tone: 'axis' });
+	});
+	return { points, labels };
+}
+
+function placesLayout(input: FieldInput): FieldLayout {
+	const { w, h } = input.box;
+	const order = new Map(input.items.map((it, i) => [it.key, i]));
+	const groups = subjectGroups(input, 'place');
+	const colW = Math.min(240, w / Math.max(1, groups.length));
+	const left = (w - colW * groups.length) / 2;
+	const floor = h - NAME_ROOM;
+	let step = STEP;
+	let across = 1;
+	for (let i = 0; i < 8; i++) {
+		across = Math.max(1, Math.min(12, Math.floor((colW - 12) / step)));
+		const tallest = Math.max(0, ...groups.map((g) => rowsHeight(g.rows.length, across, step)));
+		const room = floor - step - 8;
+		if (tallest <= room || step <= MIN_STEP) break;
+		step = Math.max(MIN_STEP, step * Math.sqrt(room / tallest));
+	}
+	const points: Record<string, Point> = {};
+	const labels: FieldLabel[] = [];
+	groups.forEach((g, i) => {
+		const cx = left + colW * (i + 0.5);
+		// Rows fill from the floor up, the latest at the bottom, so the soonest end on top.
+		const stack = soonest(g.rows, order).reverse();
+		rows(stack.length, across, step).forEach((p, k) => (points[stack[k].key] = { x: cx + p.x, y: floor - step / 2 - p.y }));
+		labels.push({ key: g.key, text: g.name, x: cx, y: floor + 14, width: colW - 8, tone: 'name' });
+	});
+	return { points, labels, floor: groups.length ? { x1: left, x2: left + colW * groups.length, y: floor } : undefined };
+}
+
+/** Where each thing goes in a layout, and the names drawn with it. */
+export function fieldLayout(lens: Lens, input: FieldInput): FieldLayout {
+	if (input.items.length === 0 || input.box.w <= 0 || input.box.h <= 0) return { points: {}, labels: [] };
+	if (lens === 'time') return timeLayout(input);
+	if (lens === 'places') return placesLayout(input);
+	return cloudLayout(lens === 'people' ? subjectGroups(input, 'person') : threadGroups(input), input);
 }

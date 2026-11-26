@@ -973,7 +973,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	// ========================================================================
 	// INBOX: /inbox. Tasks, insights and what your server needs, with the
 	// chosen one whole beside the list. The page opens on its list; any
-	// other view is in the query (`?view=radar`, and the others InboxView
+	// other view is in the query (`?view=map`, and the others InboxView
 	// names). The sidebar's Inbox row opens it. The day on a map is its Map
 	// view, so the address the Timeline page had (`/timeline`, and
 	// `/timeline/YYYY-MM-DD` from an old link or pin) opens that view.
@@ -985,7 +985,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 			path === '/timeline' || /^\/timeline\/\d{4}-\d{2}-\d{2}$/.test(path),
 		parse: (path, params) => {
 			const view = path.startsWith('/timeline') ? 'map' : params?.get('view');
-			const query = view && ['radar', 'cards', 'graph', 'map', 'week'].includes(view) ? `?view=${view}` : '';
+			const query = view && ['table', 'calendar', 'map', 'graph', 'letter'].includes(view) ? `?view=${view}` : '';
 			return { type: 'inbox', label: 'Inbox', icon: 'mynaui:inbox', normalizedRoute: `/inbox${query}` };
 		},
 		serialize: () => 'inbox',

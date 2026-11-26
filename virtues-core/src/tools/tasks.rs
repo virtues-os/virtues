@@ -79,11 +79,13 @@ pub async fn create(pool: &PgPool, args: &Value, context: &ToolContext) -> ToolR
             recur_every: item.get("recur_every").and_then(Value::as_i64).and_then(|n| i32::try_from(n).ok()),
             recur_unit: item.get("recur_unit").and_then(Value::as_str).map(str::to_string),
             source_url: context.chat_id.as_ref().map(|id| format!("/chat/{id}")),
+            ..Default::default()
         });
     }
 
     match tasks::create_tasks(pool, new, origin, &writer(context)).await {
         Ok(created) => {
+            tasks::estimate_durations_later(pool, &created);
             if let Some(run_id) = context.applet_run_id.as_deref() {
                 for task in &created {
                     if let Err(e) = crate::scheduler::applets::record_task_output(pool, run_id, &task.id).await {

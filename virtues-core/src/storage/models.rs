@@ -136,6 +136,9 @@ pub struct AssistantProfile {
     /// Ceiling on wallet spend across all request runs in a rolling day,
     /// in micros-USD. Zero means requests never start.
     pub request_day_limit_micros: i64,
+    /// Whether the server fills in how long a task takes when one is made
+    /// without a time (`crate::api::tasks::estimate_duration`).
+    pub is_estimating_task_time: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

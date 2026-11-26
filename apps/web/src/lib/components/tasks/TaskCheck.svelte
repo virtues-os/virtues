@@ -19,12 +19,30 @@
 		glyph?: boolean;
 		onclick: () => void;
 	} = $props();
+
+	/** Set when a press finishes the task, so only that change animates. */
+	let justDone = $state(false);
 </script>
 
-<button type="button" class="check" class:checked={done} class:glyph role="checkbox" aria-checked={done} aria-label={label} {onclick}>
+<button
+	type="button"
+	class="check"
+	class:checked={done}
+	class:settling={done && justDone}
+	class:glyph
+	role="checkbox"
+	aria-checked={done}
+	aria-label={label}
+	onclick={() => {
+		justDone = !done;
+		onclick();
+	}}
+>
 	{#if done}
 		<svg viewBox="0 0 16 16" width={glyph ? 10 : 12} height={glyph ? 10 : 12} aria-hidden="true"
 			><path
+				class="tick"
+				pathLength="1"
 				d="M4 8.3 6.7 11 12 5.2"
 				fill="none"
 				stroke="currentColor"
@@ -77,9 +95,49 @@
 		background: var(--color-foreground-muted);
 		border-color: var(--color-foreground-muted);
 	}
+	/* Finishing a task here, and only then: the ring gives a little, then the
+	   tick draws itself. A check that is already done appears still. */
+	.check.settling {
+		animation: settle 260ms var(--ease-premium);
+	}
+	.check:active {
+		transform: scale(0.92);
+	}
+	/* Finishing a task: the ring gives a little, then the tick draws itself. */
+	.settling .tick {
+		stroke-dasharray: 1;
+		animation: draw 220ms var(--ease-premium) 60ms backwards;
+	}
+	@keyframes settle {
+		0% {
+			transform: scale(0.86);
+		}
+		60% {
+			transform: scale(1.06);
+		}
+		100% {
+			transform: scale(1);
+		}
+	}
+	@keyframes draw {
+		from {
+			stroke-dashoffset: 1;
+		}
+		to {
+			stroke-dashoffset: 0;
+		}
+	}
 	@media (prefers-reduced-motion: reduce) {
 		.check {
 			transition: none;
 		}
+		.check.settling,
+		.settling .tick {
+			animation: none;
+		}
+	}
+	:global(:root[data-reduce-motion]) .check.settling,
+	:global(:root[data-reduce-motion]) .settling .tick {
+		animation: none;
 	}
 </style>

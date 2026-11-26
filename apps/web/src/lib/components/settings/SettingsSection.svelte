@@ -17,6 +17,7 @@
 	import StyleNotesSettings from '$lib/components/StyleNotesSettings.svelte';
 	import RulesSettings from '$lib/components/RulesSettings.svelte';
 	import RequestLimitsSettings from '$lib/components/RequestLimitsSettings.svelte';
+	import TaskTimeSettings from '$lib/components/TaskTimeSettings.svelte';
 	import IntroductionSection from './IntroductionSection.svelte';
 	import SettingRow from './SettingRow.svelte';
 	import ModelRows from './ModelRows.svelte';
@@ -114,6 +115,7 @@
 				<StyleNotesSettings bind:notes={styleNotes} assistantName={spoken} disabled={assistant !== 'ready'} />
 			</div>
 			<div class="block" id="setting-subjects"><RulesSettings assistantName={spoken} /></div>
+			<div class="block" id="setting-task-time"><TaskTimeSettings /></div>
 		{:else if id === 'tools'}
 			<CapabilitiesSettings assistantName={spoken} />
 		{:else if id === 'spending'}

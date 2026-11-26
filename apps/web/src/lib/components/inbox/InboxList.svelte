@@ -1,134 +1,397 @@
 <script lang="ts">
 	/**
-	 * The Inbox as a plain list. A row is one line: what it is at the start,
-	 * the title, the thread it sits in beside the title, and when it is for
-	 * at the end. A task of yours has its check, so it can be finished from
-	 * the list. Anything else wears its mark. A heading folds its section,
-	 * and the section eases shut, as does a question's panel.
+	 * The Inbox's list, the same in every view that shows one. A row is one
+	 * line: what it is at the start, the title, and when it is for at the
+	 * end. A task of yours starts with a dot in its thread's color, and the
+	 * dot becomes its check when you point at the row, so it can be finished
+	 * from the list. A task in no thread has a gray dot. Anything
+	 * else wears its mark, and a result that waits for you says so where the
+ * time goes.
 	 *
-	 * The page's own list (`inbox`) reads in the order `listSections` sets:
-	 * Today, Questions, Insights, This week, Later, then Your server. A
-	 * question is answered beside the list, or under its row in a narrow
-	 * pane, where the place is on a map to answer from. Anywhere else the
-	 * list is only the rings.
+	 * The host hands it `sections`, which `listSections` builds. A heading
+	 * folds its section. A thread's heading wears the thread's icon and opens
+	 * the thread, a person's or a place's heading opens that page, and the
+	 * arrow beside either folds the section. A section shows
+	 * its first few rows, and "Show all" opens the rest. A question is
+	 * answered beside the list, or under its row in a narrow pane, where the
+	 * place is on a map to answer from.
+	 *
+	 * Where the host takes an order (`onMoveThread`, `onMoveTask`), a thread's
+	 * heading and a task under it can be dragged to a new place with the
+	 * mouse, or moved a step with Alt and an arrow key. A press that does not
+	 * move is a click.
+	 *
+	 * Where the host takes reminders (`onRemind`), pointing at a task shows a
+	 * button at the end of its row that asks when to bring it back. A task
+	 * that is out until its reminder is drawn faint, with the time it returns.
 	 */
-	import type { Snippet } from 'svelte';
-	import { listSections, type InboxItem, type ListSection, type Part } from '$lib/inbox/items';
-	import type { ProjectSummary } from '$lib/api/client';
+	import { tick, type Snippet } from 'svelte';
+	import { SECTION_SHOWN, TRIAGE_SECTION, type InboxItem, type ListSection } from '$lib/inbox/items';
+	import type { ProjectSummary, TaskLink } from '$lib/api/client';
 	import Icon from '$lib/components/Icon.svelte';
 	import ProjectGlyph from '$lib/components/ProjectGlyph.svelte';
 	import TextAction from '$lib/components/TextAction.svelte';
 	import TaskCheck from '$lib/components/tasks/TaskCheck.svelte';
-	import { RINGS } from '$lib/inbox/items';
+	import { projectColor } from '$lib/sidebar/pin-colors';
 	import { toggleTaskDone } from '$lib/tasks/actions';
+	import { subjectIcon } from '$lib/tasks/homes';
+	import { isoDay } from '$lib/tasks/due';
 	import { motionMs } from '$lib/utils/motion';
 	import { slide, type TransitionConfig } from '$lib/utils/transitions';
 	import InboxMark from './InboxMark.svelte';
 
 	let {
-		items,
-		questions,
-		needs,
+		sections,
+		onShowAll,
+		folded,
+		onFold,
 		picked = null,
-		inbox = false,
+		pickedThread = null,
 		threadOf,
+		threadById,
 		onPick,
+		onThread,
+		onSubject,
+		onMoveThread,
+		onMoveTask,
+		onRemind,
+		onDone,
+		onMenu,
 		under,
 	}: {
-		items: InboxItem[];
-		/** What your server asks you, for the section after Today. */
-		questions?: Part;
-		/** What your server needs from you, for the last section. */
-		needs?: Part;
+		/** The sections to draw, already capped. */
+		sections: ListSection[];
+		/** Show all of a section, or only its first rows again. The host keeps which are open. */
+		onShowAll: (key: string, all: boolean) => void;
+		/** The sections you folded, by key. The host keeps them, so a folded section stays folded. */
+		folded: ReadonlySet<string>;
+		onFold: (key: string, folded: boolean) => void;
 		picked?: string | null;
-		/** Lay it out as the page's own list, in the order `listSections` sets. */
-		inbox?: boolean;
+		/** The thread whose page is open beside the list, if one is. */
+		pickedThread?: string | null;
 		/** The thread a thing sits in, when it sits in one. */
 		threadOf: (it: InboxItem) => ProjectSummary | null;
+		/** The thread a section is for, by id. */
+		threadById: (id: string) => ProjectSummary | null;
 		onPick: (key: string) => void;
+		/** Open a thread from its heading. */
+		onThread: (id: string) => void;
+		/** Open a person's or a place's page from its heading. */
+		onSubject?: (link: TaskLink) => void;
+		/** The threads that have a section, in their new order. Given, a thread's heading can be dragged. */
+		onMoveThread?: (ids: string[]) => void;
+		/** A task and the keys of its section's rows in their new order. Given, a task can be dragged within its section. */
+		onMoveTask?: (key: string, keys: string[]) => void;
+		/** Ask when to be reminded of a task. Given, a task's row offers it. */
+		onRemind?: (key: string) => void;
+		/** Finish a task from its check. The host can then offer the way back. */
+		onDone?: (it: InboxItem) => void;
+		/** A right-click on a row, for the host's menu. */
+		onMenu?: (e: MouseEvent, it: InboxItem) => void;
 		/** Drawn under a chosen question, where the page has no room beside the list. */
 		under?: Snippet<[InboxItem]>;
 	} = $props();
 
-	/** A short part's rows ease in and out one at a time. */
-	const sections = $derived<ListSection[]>(
-		inbox ? listSections(items, questions, needs) : RINGS.map((name, ring) => ({ name, rows: items.filter((it) => it.ring === ring) })),
-	);
 
-	/** The sections you folded. */
-	let folded = $state<Record<string, boolean>>({});
+	// ── putting threads and tasks in order ─────────────────────────────────
+	type Moving = { kind: 'thread'; id: string } | { kind: 'task'; key: string; section: string };
+	/** What is being dragged, and the order it has reached so far: thread ids, or the keys of the task's section. */
+	let drag = $state<Moving | null>(null);
+	let live = $state<string[] | null>(null);
+	/** A drag ends with a click on whatever is under the pointer. This keeps that click from opening it. */
+	let justDragged = false;
+
+	const threadIds = (list: ListSection[]) => list.flatMap((s) => (s.thread ? [s.thread] : []));
+	const rowKeys = (section: string) => sections.find((s) => s.key === section)?.rows.map((r) => r.key) ?? [];
+	const orderOf = (what: Moving) => (what.kind === 'thread' ? threadIds(sections) : rowKeys(what.section));
+	const idOf = (what: Moving) => (what.kind === 'thread' ? what.id : what.key);
+	const same = (a: string[], b: string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
+
+	/** The sections as drawn: while a drag is under way, in the order it has reached. */
+	const shown = $derived.by<ListSection[]>(() => {
+		const d = drag;
+		const order = live;
+		if (!d || !order) return sections;
+		if (d.kind === 'task') {
+			return sections.map((s) => (s.key !== d.section ? s : { ...s, rows: order.flatMap((k) => s.rows.find((r) => r.key === k) ?? []) }));
+		}
+		// Thread sections trade places among themselves; the others stay where they are.
+		const slots = sections.flatMap((s, i) => (s.thread ? [i] : []));
+		const out = [...sections];
+		order.forEach((id, k) => {
+			const s = sections.find((x) => x.thread === id);
+			if (s && slots[k] !== undefined) out[slots[k]] = s;
+		});
+		return out;
+	});
+
+	/** Hand the host the new order, if it changed. */
+	function commit(what: Moving, order: string[]) {
+		if (same(order, orderOf(what))) return;
+		if (what.kind === 'thread') onMoveThread?.(order);
+		else onMoveTask?.(what.key, order);
+	}
 
 	/**
-	 * A row easing in or out. Only the short parts do it: an answered
-	 * question leaves and "Show the rest" brings rows in. The day groups
-	 * change by the dozen when the signal control moves, and stay instant.
+	 * A press on a heading or a task. Moving the mouse a little starts the
+	 * drag. From then on each move finds the thread or task under the
+	 * pointer, and the dragged one takes its place once the pointer passes
+	 * its middle. The middle rule keeps a short section from trading places
+	 * back and forth with a tall one under a still pointer.
 	 */
-	const rowEase = (node: Element, on: boolean | undefined): TransitionConfig => (on ? slide(node) : { duration: 0 });
+	function press(e: PointerEvent, what: Moving) {
+		if (e.button !== 0 || e.pointerType !== 'mouse') return;
+		if (what.kind === 'thread' ? !onMoveThread : !onMoveTask) return;
+		if (e.target instanceof Element && e.target.closest('.mk, .remind')) return;
+		const x0 = e.clientX;
+		const y0 = e.clientY;
+		let moved = false;
+		const move = (ev: PointerEvent) => {
+			if (!moved) {
+				if (Math.abs(ev.clientX - x0) + Math.abs(ev.clientY - y0) < 5) return;
+				moved = true;
+				window.getSelection()?.removeAllRanges();
+				drag = what;
+				live = orderOf(what);
+			}
+			over(ev.clientX, ev.clientY);
+		};
+		const up = () => {
+			window.removeEventListener('pointermove', move);
+			window.removeEventListener('pointerup', up);
+			window.removeEventListener('pointercancel', up);
+			if (!moved) return;
+			const order = live;
+			drag = null;
+			live = null;
+			justDragged = true;
+			setTimeout(() => (justDragged = false), 0);
+			if (order) commit(what, order);
+		};
+		window.addEventListener('pointermove', move);
+		window.addEventListener('pointerup', up);
+		window.addEventListener('pointercancel', up);
+	}
+
+	function over(x: number, y: number) {
+		const d = drag;
+		const order = live;
+		if (!d || !order) return;
+		const under = document.elementFromPoint(x, y);
+		const hit = under?.closest<HTMLElement>(d.kind === 'thread' ? '[data-thread-section]' : 'li[data-inbox-key]');
+		const target = d.kind === 'thread' ? hit?.dataset.threadSection : hit?.dataset.inboxKey;
+		const mine = idOf(d);
+		if (!hit || !target || target === mine) return;
+		const i = order.indexOf(mine);
+		const j = order.indexOf(target);
+		if (i < 0 || j < 0) return;
+		const box = hit.getBoundingClientRect();
+		const middle = box.top + box.height / 2;
+		if ((i < j && y > middle) || (i > j && y < middle)) {
+			const next = [...order];
+			next.splice(i, 1);
+			next.splice(j, 0, mine);
+			live = next;
+		}
+	}
+
+	/** Alt and an arrow key move the focused heading or task one place, and focus stays on it. */
+	async function nudge(e: KeyboardEvent, what: Moving) {
+		if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+		if (what.kind === 'thread' ? !onMoveThread : !onMoveTask) return;
+		e.preventDefault();
+		e.stopPropagation();
+		const order = orderOf(what);
+		const i = order.indexOf(idOf(what));
+		const j = i + (e.key === 'ArrowUp' ? -1 : 1);
+		if (i < 0 || j < 0 || j >= order.length) return;
+		const next = [...order];
+		next.splice(i, 1);
+		next.splice(j, 0, idOf(what));
+		commit(what, next);
+		await tick();
+		const again = what.kind === 'thread' ? `[data-thread-section="${CSS.escape(what.id)}"] .open` : `li[data-inbox-key="${CSS.escape(what.key)}"] .title`;
+		listEl?.querySelector<HTMLElement>(again)?.focus();
+	}
+
+	let listEl = $state<HTMLElement | null>(null);
+
+	/**
+	 * When a row is for, as its last word. A heading that already says it
+	 * ("Today") is left off, and a task with no date says nothing. Under
+	 * Today a day gone by says nothing either: the row is there because it
+	 * is for now, and its page has the date. A result that waits for you
+	 * says "Result ready".
+	 */
+	function whenOf(it: InboxItem, section: string): string {
+		if (it.reminded) return it.reminded.label;
+		// What your server needs sits under its own heading, which says where it is from.
+		if (it.attention) return '';
+		if (it.task && it.kind === 'needs') return it.meta;
+		if (it.task && !it.task.due_on) return '';
+		if (section === 'Today' && it.task?.due_on && it.task.due_on < isoDay(new Date())) return '';
+		if (it.meta === section) return '';
+		return it.meta.startsWith(`${section} `) ? it.meta.slice(section.length + 1) : it.meta;
+	}
+
+	/**
+	 * A row easing in or out. Only the first section does it: an answered
+	 * question leaves one row at a time. The other sections change by the
+	 * dozen when the arrangement does, and stay instant.
+	 */
+	const rowEase = (node: Element, on: boolean): TransitionConfig => (on ? slide(node) : { duration: 0 });
 	/** A question's panel is tall, so it opens at the pace of a pane. */
 	const panelEase = (node: Element): TransitionConfig => slide(node, { duration: motionMs('--motion-layout', 300) });
 </script>
 
-{#each sections as s (s.name)}
-	{#if s.rows.length > 0}
-		{@const open = !folded[s.name]}
-		<section aria-label={s.name}>
-			<h3 class="group">
-				<button type="button" class="fold" aria-expanded={open} onclick={() => (folded[s.name] = open)}>
+<div class="list" class:dragging={!!drag} bind:this={listEl}>
+{#each shown as s (s.key)}
+	{@const open = !folded.has(s.key)}
+	{@const head = s.thread ? threadById(s.thread) : null}
+	<section aria-label={s.name} data-thread-section={s.thread} class:lifted={drag?.kind === 'thread' && drag.id === s.thread}>
+		<h3 class="group">
+			{#if head}
+				<button
+					type="button"
+					class="open"
+					aria-pressed={pickedThread === head.id}
+					onpointerdown={(e) => press(e, { kind: 'thread', id: head.id })}
+					onkeydown={(e) => nudge(e, { kind: 'thread', id: head.id })}
+					onclick={() => !justDragged && onThread(head.id)}
+				>
+					<ProjectGlyph project={head} size={16} tinted />
+					<span class="gname">{s.name}</span>
+				</button>
+				<button
+					type="button"
+					class="chev"
+					aria-expanded={open}
+					aria-label={`${open ? 'Fold' : 'Unfold'} ${s.name}`}
+					onclick={() => onFold(s.key, open)}
+				>
+					<Icon icon="mynaui:chevron-down" width="16" />
+				</button>
+			{:else if s.subject && onSubject}
+				{@const subject = s.subject}
+				<button type="button" class="open" onclick={() => onSubject(subject)}>
+					<Icon icon={subjectIcon(subject.kind)} width="16" />
+					<span class="gname">{s.name}</span>
+				</button>
+				<button
+					type="button"
+					class="chev"
+					aria-expanded={open}
+					aria-label={`${open ? 'Fold' : 'Unfold'} ${s.name}`}
+					onclick={() => onFold(s.key, open)}
+				>
+					<Icon icon="mynaui:chevron-down" width="16" />
+				</button>
+			{:else}
+				<button type="button" class="fold" aria-expanded={open} onclick={() => onFold(s.key, open)}>
 					{s.name}
 					<Icon icon="mynaui:chevron-down" width="16" />
 				</button>
-			</h3>
-			{#if open}
-				<div class="rows" transition:slide>
-					<ul>
-						{#each s.rows as it (it.key)}
-							{@const thread = threadOf(it)}
-							{@const mine = it.kind === 'task' && it.task}
-							{@const openUnder = !!under && !!it.question && it.key === picked}
-							<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-							<li class="row" class:on={it.key === picked} data-inbox-key={it.key} onclick={() => onPick(it.key)} transition:rowEase={s.short}>
-								<!-- svelte-ignore a11y_no_static_element_interactions -->
-								<span class="mk" onclick={(e) => mine && e.stopPropagation()}>
-									{#if mine}
-										<TaskCheck done={false} label={`Complete ${it.title}`} glyph onclick={() => void toggleTaskDone(mine)} />
-									{:else}
-										<InboxMark kind={it.kind} glyph={it.glyph} />
-									{/if}
-								</span>
-								<button type="button" class="title" aria-pressed={it.key === picked}>{it.title}</button>
-								{#if thread}
-									<span class="home">
-										<ProjectGlyph project={thread} size={14} tinted />
-										<span class="home-name">{thread.name || 'Untitled thread'}</span>
-									</span>
-								{:else if it.question}
-									<span class="home"><span class="home-name">{it.question.about}</span></span>
-								{/if}
-								{#if !it.question && !it.attention}
-									<span class="when">{it.meta}</span>
-								{/if}
-							</li>
-							{#if openUnder && under}
-								<li class="under" transition:panelEase>{@render under(it)}</li>
-							{/if}
-						{/each}
-					</ul>
-					{#if s.more}
-						<p class="more"><TextAction quiet onclick={() => s.onMore?.()}>Show the rest</TextAction></p>
-					{/if}
-				</div>
 			{/if}
-		</section>
-	{/if}
+		</h3>
+		{#if open}
+			<div class="rows" transition:slide>
+				<ul>
+					{#each s.rows as it (it.key)}
+						{@const thread = threadOf(it)}
+						{@const mine = it.kind === 'task' && it.task}
+						{@const when = whenOf(it, s.name)}
+						{@const openUnder = !!under && !!it.question && it.key === picked}
+						{@const canRemind = !!onRemind && !!it.task && !it.reminded}
+						<!-- Only a task under a thread's heading, or No thread, keeps an order you give it. -->
+						{@const movable = it.kind === 'task' && !!it.task && (!!s.thread || s.key === 'thread:')}
+						<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+						<li
+							class="row"
+							class:on={it.key === picked}
+							class:lifted={drag?.kind === 'task' && drag.key === it.key}
+							class:reminded={!!it.reminded}
+							class:offers={canRemind}
+							data-inbox-key={it.key}
+							oncontextmenu={(e) => onMenu?.(e, it)}
+							onpointerdown={(e) => movable && press(e, { kind: 'task', key: it.key, section: s.key })}
+							onclick={() => !justDragged && onPick(it.key)}
+							transition:rowEase={s.name === TRIAGE_SECTION}
+						>
+							<!-- svelte-ignore a11y_no_static_element_interactions -->
+							<span class="mk" class:swap={mine} onclick={(e) => mine && e.stopPropagation()}>
+								{#if mine}
+									<span class="dot" style:background={thread ? projectColor(thread) : 'var(--color-foreground-subtle)'}></span>
+									<span class="check">
+										<TaskCheck done={false} label={`Complete ${it.title}`} glyph onclick={() => (onDone ? onDone(it) : void toggleTaskDone(mine))} />
+									</span>
+								{:else if it.task}
+									<span class="dot" style:background={thread ? projectColor(thread) : 'var(--color-foreground-subtle)'}></span>
+								{:else}
+									<InboxMark kind={it.kind} glyph={it.glyph} />
+								{/if}
+							</span>
+							<button
+								type="button"
+								class="title"
+								aria-pressed={it.key === picked}
+								onkeydown={(e) => movable && nudge(e, { kind: 'task', key: it.key, section: s.key })}
+							>
+								{it.title}
+							</button>
+							{#if when}
+								<span class="when">{when}</span>
+							{/if}
+							{#if canRemind}
+								<button
+									type="button"
+									class="remind"
+									aria-label={`Remind me about ${it.title}`}
+									title="Remind me (H)"
+									onclick={(e) => {
+										e.stopPropagation();
+										onRemind?.(it.key);
+									}}
+								>
+									<Icon icon="mynaui:bell-snooze" width="16" />
+								</button>
+							{/if}
+						</li>
+						{#if openUnder && under}
+							<li class="under" transition:panelEase>{@render under(it)}</li>
+						{/if}
+					{/each}
+				</ul>
+				{#if s.total > (s.cap ?? SECTION_SHOWN)}
+					{@const all = s.rows.length === s.total}
+					<p class="more"><TextAction quiet onclick={() => onShowAll(s.key, !all)}>{all ? 'Show less' : 'Show all'}</TextAction></p>
+				{/if}
+			</div>
+		{/if}
+	</section>
 {/each}
+</div>
 
 <style>
 	section {
 		margin-bottom: 24px;
 	}
+	/* While something is dragged the whole list shows the hand that has it,
+	   and nothing in it selects as text. */
+	.list.dragging,
+	.list.dragging :global(*) {
+		cursor: grabbing !important;
+		user-select: none;
+	}
+	section.lifted .open,
+	.row.lifted {
+		background: var(--active-bg);
+	}
 	/* A section's heading is the serif the app's other headings use, a step
 	   above the rows under it. */
 	.group {
+		display: flex;
+		align-items: center;
+		gap: 4px;
 		margin: 0 0 4px;
 		font-family: var(--font-serif);
 		font-size: var(--text-lead);
@@ -137,10 +400,11 @@
 	}
 	/* A section's name folds it. The arrow shows only when it is pointed at
 	   or folded, and turns to point at the folded rows. */
-	.fold {
+	.fold,
+	.open,
+	.chev {
 		display: inline-flex;
 		align-items: center;
-		gap: 4px;
 		padding: 0;
 		border: 0;
 		background: none;
@@ -148,7 +412,39 @@
 		color: var(--color-foreground);
 		cursor: pointer;
 	}
-	.fold :global(svg) {
+	.fold {
+		gap: 4px;
+	}
+	/* A thread's heading is the thread: its icon and its name, which open it. */
+	.open {
+		gap: 8px;
+		min-width: 0;
+		margin: -4px -6px;
+		padding: 4px 6px;
+		border-radius: var(--radius-md);
+		transition: background-color var(--motion-hover-out) var(--ease-premium);
+	}
+	.open:hover {
+		background: var(--hover-bg);
+		transition-duration: var(--motion-hover-in);
+	}
+	.open[aria-pressed='true'] {
+		background: var(--active-bg);
+	}
+	.open :global(svg) {
+		flex: none;
+	}
+	.gname {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.chev {
+		margin-left: 6px;
+	}
+	.fold :global(svg),
+	.chev :global(svg) {
 		opacity: 0;
 		color: var(--color-foreground-muted);
 		transition:
@@ -156,10 +452,14 @@
 			transform var(--motion-state) var(--ease-premium);
 	}
 	.fold:hover :global(svg),
-	.fold[aria-expanded='false'] :global(svg) {
+	.fold[aria-expanded='false'] :global(svg),
+	.group:hover .chev :global(svg),
+	.chev:focus-visible :global(svg),
+	.chev[aria-expanded='false'] :global(svg) {
 		opacity: 1;
 	}
-	.fold[aria-expanded='false'] :global(svg) {
+	.fold[aria-expanded='false'] :global(svg),
+	.chev[aria-expanded='false'] :global(svg) {
 		transform: rotate(-90deg);
 	}
 	/* The fold clips what it closes, so it is as wide as a row's fill. */
@@ -172,8 +472,7 @@
 		padding: 0;
 		list-style: none;
 	}
-	/* One line: what it is, the title, its thread beside the title, and when
-	   it is for at the far end. */
+	/* One line: what it is, the title, and when it is for at the far end. */
 	.row {
 		display: flex;
 		align-items: flex-start;
@@ -193,12 +492,82 @@
 	.row.on {
 		background: var(--active-bg);
 	}
+	/* Out of the Inbox until its reminder: listed only when you ask to see these. */
+	.row.reminded {
+		opacity: 0.55;
+	}
+	/* The reminder button takes the place of the row's last word while you
+	   point at the row or reach the button with the keyboard. */
+	.row {
+		position: relative;
+	}
+	.remind {
+		position: absolute;
+		top: 6px;
+		right: 8px;
+		display: grid;
+		place-items: center;
+		width: 24px;
+		height: 24px;
+		padding: 0;
+		border: 0;
+		border-radius: var(--radius-sm);
+		background: none;
+		color: var(--color-foreground-muted);
+		cursor: pointer;
+		opacity: 0;
+	}
+	.remind:hover {
+		color: var(--color-foreground);
+	}
+	.row.offers:hover .remind,
+	.remind:focus-visible {
+		opacity: 1;
+	}
+	.row.offers:hover .when,
+	.row.offers:focus-within .when {
+		visibility: hidden;
+	}
+	.row.offers:focus-within .remind {
+		opacity: 1;
+	}
 	.mk {
+		position: relative;
 		display: grid;
 		flex: none;
 		place-items: center;
 		width: 20px;
 		height: 20px;
+	}
+	/* A thread's color, as the dot its tasks and results start with. */
+	.dot {
+		width: 8px;
+		height: 8px;
+		border-radius: 50%;
+	}
+	.check {
+		display: grid;
+		place-items: center;
+	}
+	/* A task shows its dot, in its thread's color or gray with no thread,
+	   until you point at its row or reach its check with the keyboard, and
+	   then the check takes the dot's place. */
+	.mk.swap .check {
+		position: absolute;
+		inset: 0;
+		opacity: 0;
+	}
+	.mk.swap .dot,
+	.mk.swap .check {
+		transition: opacity var(--motion-hover-out) var(--ease-premium);
+	}
+	.row:hover .mk.swap .check,
+	.mk.swap:focus-within .check {
+		opacity: 1;
+	}
+	.row:hover .mk.swap .dot,
+	.mk.swap:focus-within .dot {
+		opacity: 0;
 	}
 	.title {
 		flex: 0 1 auto;
@@ -215,29 +584,6 @@
 		white-space: nowrap;
 		color: var(--color-foreground);
 		cursor: pointer;
-	}
-	/* In a narrow column the thread's name gives up its width before the
-	   title does, down to its glyph, which still says which thread it is. */
-	.home {
-		display: flex;
-		flex: 0 1000 auto;
-		align-items: center;
-		gap: 8px;
-		min-width: 14px;
-		height: 20px;
-		overflow: hidden;
-	}
-	.home :global(svg) {
-		flex: none;
-	}
-	.home-name {
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		font-family: var(--font-serif-ui);
-		font-size: var(--text-small);
-		color: var(--color-foreground-muted);
 	}
 	.under {
 		padding: 8px 0 16px 32px;
@@ -257,7 +603,11 @@
 
 	@media (prefers-reduced-motion: reduce) {
 		.row,
-		.fold :global(svg) {
+		.open,
+		.fold :global(svg),
+		.chev :global(svg),
+		.mk.swap .dot,
+		.mk.swap .check {
 			transition: none;
 		}
 	}

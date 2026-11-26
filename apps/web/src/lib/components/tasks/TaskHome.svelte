@@ -25,6 +25,7 @@
 		label,
 		plain = false,
 		linked = false,
+		open = $bindable(false),
 	}: {
 		task: Task;
 		onSave: (patch: TaskPatch) => void;
@@ -36,9 +37,10 @@
 		plain?: boolean;
 		/** The name opens the home; "Move" opens the menu. */
 		linked?: boolean;
+		/** Whether the menu is open, for a host whose keys open it. */
+		open?: boolean;
 	} = $props();
 
-	let open = $state(false);
 	let searchAt = $state<{ x: number; y: number } | null>(null);
 	let anchor = $state<HTMLElement | null>(null);
 
@@ -46,7 +48,7 @@
 	const thread = $derived(
 		home?.kind === 'thread' ? [...projectStore.projects, ...projectStore.archived].find((p) => p.id === home.id) : undefined,
 	);
-	const name = $derived(home ? (thread?.name ?? subjectName(home)) : 'No home');
+	const name = $derived(home ? (thread?.name ?? subjectName(home)) : 'No thread');
 
 	function pick(link: TaskLink | null) {
 		open = false;
@@ -99,7 +101,7 @@
 			{/if}
 		{/snippet}
 		{#snippet children()}
-			<div class="menu" role="menu" aria-label="This task's home">
+			<div class="menu" role="menu" aria-label="Where this task is filed">
 				<HomeMenu value={home} onPick={pick} onSearch={search} />
 			</div>
 		{/snippet}
@@ -162,7 +164,7 @@
 		white-space: nowrap;
 	}
 	.fact.plain {
-		font-size: var(--text-label);
+		font-size: var(--text-body);
 		color: var(--color-foreground);
 	}
 	/* No home yet: quieter than a real value, as every empty property is. */

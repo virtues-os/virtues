@@ -1,33 +1,131 @@
-// The Inbox as a month. Every task and insight is invented.
+// The Inbox as a calendar. Every task, event and thread is invented.
 import { describe, expect, it } from 'vitest';
-import type { Note, Task } from '$lib/api/client';
-import { byDay, itemDay, monthDays } from './calendar';
+import type { SkyWeek, Task } from '$lib/api/client';
+import { firstHour, itemDay, layoutDay, monthDays, placeTasks, rangeLabel, shiftAnchor, wallClock, weekDays, weekEvents, type Block } from './calendar';
 import type { InboxItem } from './items';
 
-const item = (over: Partial<InboxItem>): InboxItem => ({ key: 'k', kind: 'task', ring: 2, noise: 0, title: 'Oil the hinges', meta: '', threadId: null, ...over });
+const item = (over: Partial<InboxItem>): InboxItem => ({ key: 'k', kind: 'task', ring: 2, title: 'Oil the hinges', meta: '', threadId: null, ...over });
+const task = (over: Partial<Task>) => ({ due_on: null, due_at: null, ...over }) as Task;
+const block = (key: string, start: number, end: number): Block => ({ key, day: '2026-11-24', start, end, title: key, threadId: null });
 
 describe('itemDay', () => {
 	it('puts a task on its due day, and a request with none on the day it runs', () => {
-		expect(itemDay(item({ task: { due_on: '2026-11-20' } as Task }))).toBe('2026-11-20');
-		expect(itemDay(item({ task: { due_on: null, next_run_at: new Date(2026, 10, 21, 9).toISOString() } as Task }))).toBe('2026-11-21');
-	});
-
-	it('puts an insight on the day it stops mattering, and one that lasts until midnight on the day before', () => {
-		expect(itemDay(item({ note: { until: new Date(2026, 10, 24, 18, 30).toISOString() } as Note }))).toBe('2026-11-24');
-		expect(itemDay(item({ note: { until: new Date(2026, 10, 25, 0, 0).toISOString() } as Note }))).toBe('2026-11-24');
-	});
-
-	it('leaves a thing with no day out', () => {
+		expect(itemDay(item({ task: task({ due_on: '2026-11-20' }) }))).toBe('2026-11-20');
+		expect(itemDay(item({ task: task({ next_run_at: new Date(2026, 10, 21, 9).toISOString() }) }))).toBe('2026-11-21');
 		expect(itemDay(item({}))).toBeNull();
-		expect(byDay([item({})]).size).toBe(0);
 	});
 });
 
-describe('monthDays', () => {
-	it('shows six weeks from the Sunday on or before the first', () => {
+describe('days', () => {
+	it('starts a week on Monday', () => {
+		expect(weekDays(new Date(2026, 10, 25))).toEqual(['2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26', '2026-11-27', '2026-11-28', '2026-11-29']);
+		expect(weekDays(new Date(2026, 10, 29))[0]).toBe('2026-11-23');
+	});
+
+	it('shows six weeks from the Monday on or before the first', () => {
 		const days = monthDays(new Date(2026, 10, 1));
 		expect(days).toHaveLength(42);
-		expect(days[0]).toBe('2026-11-01');
-		expect(monthDays(new Date(2026, 11, 1))[0]).toBe('2026-11-29');
+		expect(days[0]).toBe('2026-10-26');
+		expect(monthDays(new Date(2026, 11, 1))[0]).toBe('2026-11-30');
+	});
+
+	it('moves a day, a week, or a month to its first, or to today in this month', () => {
+		const now = new Date(2026, 10, 25);
+		expect(shiftAnchor('day', now, 1, now).getDate()).toBe(26);
+		expect(shiftAnchor('week', now, -1, now).getDate()).toBe(18);
+		expect(shiftAnchor('month', now, 1, now)).toEqual(new Date(2026, 11, 1));
+		expect(shiftAnchor('month', new Date(2026, 9, 1), 1, now)).toEqual(now);
+	});
+
+	it('names the range, with the year only when it is not this one', () => {
+		const now = new Date(2026, 10, 25);
+		expect(rangeLabel('week', now, now)).toBe('Nov 23 – 29');
+		expect(rangeLabel('week', new Date(2026, 11, 2), now)).toBe('Nov 30 – Dec 6');
+		expect(rangeLabel('day', new Date(2026, 10, 24), now)).toBe('Tuesday, Nov 24');
+		expect(rangeLabel('day', new Date(2027, 0, 4), now)).toBe('Monday, Jan 4, 2027');
+		expect(rangeLabel('month', now, now)).toBe('November 2026');
+	});
+
+	it('reads an instant as the wall clock of a zone, or of the browser with none', () => {
+		const at = new Date(Date.UTC(2026, 10, 24, 23, 30));
+		expect(wallClock(at, 'UTC')).toEqual({ day: '2026-11-24', hour: 23.5 });
+		expect(wallClock(at, 'Asia/Tokyo')).toEqual({ day: '2026-11-25', hour: 8.5 });
+		const local = new Date(2026, 10, 24, 9, 15);
+		expect(wallClock(local)).toEqual({ day: '2026-11-24', hour: 9.25 });
+		expect(wallClock(local, 'Not/AZone')).toEqual({ day: '2026-11-24', hour: 9.25 });
+	});
+});
+
+describe('placeTasks', () => {
+	it('draws a task with a time at its hours, and one with only a day in the all-day strip', () => {
+		const at = new Date(2026, 10, 24, 14, 30).toISOString();
+		const { timed, allDay } = placeTasks([
+			item({ key: 'task:a', title: 'Call David Okafor', task: task({ due_on: '2026-11-24', due_at: at, duration_minutes: 90 }) }),
+			item({ key: 'task:b', title: 'Buy packing tape', task: task({ due_on: '2026-11-24' }) }),
+			item({ key: 'task:c', title: 'Fix the hallway door', task: task({ due_on: '2026-11-25', due_at: new Date(2026, 10, 25, 9).toISOString() }) }),
+		]);
+		expect(timed.get('2026-11-24')).toMatchObject([{ key: 'task:a', start: 14.5, end: 16 }]);
+		expect(timed.get('2026-11-25')).toMatchObject([{ key: 'task:c', start: 9, end: 9.5 }]);
+		expect(allDay.get('2026-11-24')?.map((it) => it.key)).toEqual(['task:b']);
+	});
+
+	it('places a task with a time in the zone given', () => {
+		const at = new Date(Date.UTC(2026, 10, 24, 23, 0)).toISOString();
+		const { timed } = placeTasks([item({ key: 'task:e', task: task({ due_on: '2026-11-24', due_at: at }) })], 'Asia/Tokyo');
+		expect(timed.get('2026-11-25')).toMatchObject([{ key: 'task:e', start: 8, end: 8.5 }]);
+	});
+
+	it('leaves out what is not a task, and a task with no day', () => {
+		const { timed, allDay } = placeTasks([item({ key: 'note:x', kind: 'insight' }), item({ key: 'task:d', task: task({}) })]);
+		expect(timed.size + allDay.size).toBe(0);
+	});
+});
+
+describe('weekEvents', () => {
+	const week = {
+		start: '2026-11-23',
+		days: [
+			{
+				date: '2026-11-24',
+				zone: 'UTC',
+				now_hour: null,
+				weather: null,
+				moments: [
+					{ id: 'event:e1', kind: 'event', start_hour: 13, end_hour: 14, label: 'Lunch with Nick', place_id: null, planned: true, url: '/record/calendar_event/e1', links: [], novelty: null },
+					{ id: 'stay:s1', kind: 'stay', start_hour: 9, end_hour: 12, label: 'Home', place_id: null, planned: false, url: null, links: [], novelty: null },
+					{ id: 'event:e2', kind: 'event', start_hour: -2, end_hour: 1, label: 'Late show', place_id: null, planned: false, url: null, links: [], novelty: null },
+				],
+			},
+		],
+		threads: [{ url: '/thread/th1', label: "Nick's birthday dinner", kind: 'thread', moments: ['2026-11-24|event:e1'] }],
+	} as SkyWeek;
+
+	it('keeps only events, inside their day, with the active thread they are filed in', () => {
+		const events = weekEvents(week, new Set(['th1'])).get('2026-11-24')!;
+		expect(events.map((e) => [e.title, e.start, e.end, e.threadId])).toEqual([
+			['Lunch with Nick', 13, 14, 'th1'],
+			['Late show', 0, 1, null],
+		]);
+		expect(weekEvents(week, new Set()).get('2026-11-24')![0].threadId).toBeNull();
+	});
+});
+
+describe('layoutDay', () => {
+	it('gives blocks that overlap their own lanes, and a block alone the whole column', () => {
+		const laid = layoutDay([block('a', 9, 10), block('b', 9.5, 11), block('c', 10, 10.5), block('d', 14, 15)]);
+		const of = (k: string) => laid.find((b) => b.key === k)!;
+		expect([of('a').lane, of('b').lane, of('c').lane]).toEqual([0, 1, 0]);
+		expect(of('a').lanes).toBe(2);
+		expect(of('d')).toMatchObject({ lane: 0, lanes: 1 });
+	});
+
+	it('counts short blocks by the height they are drawn at', () => {
+		const laid = layoutDay([block('a', 9, 9.1), block('b', 9.2, 9.3)], 0.5);
+		expect(laid.every((b) => b.lanes === 2)).toBe(true);
+	});
+
+	it('opens the grid at 8 AM unless something starts sooner', () => {
+		expect(firstHour([])).toBe(8);
+		expect(firstHour([block('a', 6.5, 7)])).toBe(6);
 	});
 });

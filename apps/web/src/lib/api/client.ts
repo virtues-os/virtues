@@ -2172,12 +2172,6 @@ export interface Project {
 	is_backlog?: boolean;
 	/** Adding is automatic: your server also files what it is sure belongs. */
 	is_adding_automatic?: boolean;
-	/**
-	 * You keep it in view, with its own row in the sidebar. False is an
-	 * unlisted thread: a lesser concern that stays out of the sidebar.
-	 * Absent from a server older than the field, which means listed.
-	 */
-	is_listed?: boolean;
 	created_at: string;
 	updated_at: string;
 }
@@ -2298,6 +2292,11 @@ export async function listProjects(opts?: {
 	});
 }
 
+/** PUT /api/threads/reorder — your order of threads, most significant first. */
+export async function reorderThreads(ids: string[]): Promise<void> {
+	await apiSend('PUT', '/threads/reorder', { ids });
+}
+
 /**
  * POST /api/threads/:id/archive — end a project as finished or dropped.
  * Reversible; no confirm needed. Sent again for an ended project, it changes
@@ -2345,7 +2344,6 @@ export function updateProject(
 		current_status?: string | null;
 		is_backlog?: boolean;
 		is_adding_automatic?: boolean;
-		is_listed?: boolean;
 	}
 ): Promise<Project> {
 	return apiSend<Project>('PUT', `/threads/${encodeURIComponent(id)}`, patch);
@@ -2507,6 +2505,13 @@ export type TaskStatus = 'open' | 'active' | 'ready' | 'done' | 'dismissed';
 export type RecurUnit = 'day' | 'week' | 'month' | 'year';
 
 /** Something a task is about: a thread or a subject. */
+/** A time you asked to be reminded of a task, and when you asked. */
+export interface TaskReminder {
+	id: string;
+	remind_at: string;
+	created_at: string;
+}
+
 export interface TaskLink {
 	kind: 'thread' | 'person' | 'place' | 'org' | 'thing';
 	id: string;
@@ -2530,6 +2535,22 @@ export interface Task {
 	org_id?: string | null;
 	/** What else it is about, besides its home. */
 	also_about?: TaskLink[];
+	/**
+	 * How long it takes, in minutes, and whether your server filled that in
+	 * as an estimate. Absent from a server older than the fields.
+	 */
+	duration_minutes?: number | null;
+	is_duration_estimated?: boolean;
+	/**
+	 * You said the task is fine with no thread and no day, so the Inbox's
+	 * Triage section leaves it out. Absent from a server older than the field.
+	 */
+	is_triaged?: boolean;
+	/**
+	 * The times you asked to be reminded of it, earliest first, past ones
+	 * included. Absent from a server older than the field.
+	 */
+	reminders?: TaskReminder[];
 	/**
 	 * It recurs every `recur_every` `recur_unit`s, counted from the day it is
 	 * finished. Both null: once. Absent from a box older than the fields.
@@ -2592,6 +2613,7 @@ export interface NewTask {
 	also_about?: TaskLink[];
 	recur_every?: number | null;
 	recur_unit?: RecurUnit | null;
+	duration_minutes?: number | null;
 }
 
 /**
@@ -2617,6 +2639,8 @@ export type TaskPatch = Partial<
 		| 'recur_every'
 		| 'recur_unit'
 		| 'sort_order'
+		| 'duration_minutes'
+		| 'is_triaged'
 	>
 >;
 
@@ -2625,6 +2649,16 @@ export function listTasks(
 	filter: { assignee?: TaskActor; thread_id?: string; thing_id?: string } = {},
 ): Promise<Task[]> {
 	return apiGet('/tasks', { status, ...filter });
+}
+
+/** POST /api/tasks/:id/reminders — remind you of the task at a time still to come. */
+export function addTaskReminder(id: string, remind_at: string): Promise<Task> {
+	return apiSend('POST', `/tasks/${encodeURIComponent(id)}/reminders`, { remind_at });
+}
+
+/** DELETE /api/tasks/:id/reminders/:reminder_id — take one reminder off. */
+export function removeTaskReminder(id: string, reminderId: string): Promise<Task> {
+	return apiSend('DELETE', `/tasks/${encodeURIComponent(id)}/reminders/${encodeURIComponent(reminderId)}`);
 }
 
 export function getTask(id: string): Promise<Task> {
