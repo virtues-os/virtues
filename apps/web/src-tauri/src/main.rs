@@ -16,6 +16,8 @@ mod messages_send;
 mod permission_tile;
 #[cfg(target_os = "macos")]
 mod traffic_lights;
+#[cfg(target_os = "macos")]
+mod swipe_nav;
 use browser::{browser_login, browser_login_user_agent, browser_pane_agent, browser_pane_bounds, browser_pane_go, browser_pane_open};
 
 use serde::{Deserialize, Serialize};
@@ -2229,6 +2231,9 @@ fn main() {
             if let Ok(ns_window) = window.ns_window() {
                 traffic_lights::place(ns_window);
             }
+            // Two-finger swipes go Back and Forward (swipe_nav.rs).
+            #[cfg(target_os = "macos")]
+            swipe_nav::install(&window);
 
             // Only used in debug; silence the release-build unused warning.
             #[cfg(debug_assertions)]
