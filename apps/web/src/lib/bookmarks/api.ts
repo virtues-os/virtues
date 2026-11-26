@@ -5,24 +5,22 @@
  * rail, a bookmark is a page from the world you kept.
  */
 
-type FetchFn = typeof fetch;
+import { ApiError, apiSend, request } from "$lib/api/client";
 
 /**
- * The sentence a person reads when a call fails.
- *
- * A status code is not copy. Every one of these used to reach the screen
- * verbatim - "Failed to load bookmark: 404" is what a broken route looked
- * like to the person who hit it, and a bad save rendered the server's raw
- * JSON. The code goes to the console, where it is useful; the screen gets
- * what happened and what to do about it.
+ * Run a call, and when it fails, give the person a sentence instead of the
+ * server's. A status code is not copy: the code and the server's detail go to
+ * the console, where they are useful, and the screen gets what happened and
+ * what to do about it. `sentence` picks it from the status.
  */
-async function failure(res: Response, fallback: string): Promise<Error> {
-	const detail = await res
-		.clone()
-		.text()
-		.catch(() => "");
-	console.warn(`bookmarks: ${res.status} on ${res.url}`, detail);
-	return new Error(fallback);
+async function said<T>(call: Promise<T>, what: string, sentence: (status: number) => string): Promise<T> {
+	try {
+		return await call;
+	} catch (e) {
+		if (!(e instanceof ApiError)) throw e;
+		console.warn(`bookmarks: ${e.status} on ${what}`, e.body);
+		throw new ApiError(e.status, sentence(e.status), e.body, e.requestId);
+	}
 }
 
 
@@ -102,21 +100,22 @@ export async function getBookmarksPage(
 		search?: string;
 		dir?: "asc" | "desc";
 		door?: BookmarkDoor;
-	},
-	fetchFn: FetchFn = fetch
-): Promise<BookmarkPageApi> {
-	const params = new URLSearchParams();
-	params.set("offset", String(opts.offset));
-	params.set("limit", String(opts.limit));
-	if (opts.search) params.set("search", opts.search);
-	if (opts.dir) params.set("dir", opts.dir);
-	if (opts.door) params.set("door", opts.door);
-
-	const res = await fetchFn(`/api/bookmarks?${params}`, { cache: "no-store" });
-	if (!res.ok) {
-		throw await failure(res, "Your server couldn't list your bookmarks. Try again.");
 	}
-	return res.json();
+): Promise<BookmarkPageApi> {
+	return said(
+		request<BookmarkPageApi>("/bookmarks", {
+			query: {
+				offset: opts.offset,
+				limit: opts.limit,
+				search: opts.search || undefined,
+				dir: opts.dir,
+				door: opts.door,
+			},
+			cache: "no-store",
+		}),
+		"/bookmarks",
+		() => "Your server couldn't list your bookmarks. Try again."
+	);
 }
 
 /** The extraction record, as the enrichment pass writes it. */
@@ -141,22 +140,13 @@ export interface BookmarkDetailApi extends BookmarkApi {
 	mentions: { name: string; route: string | null }[];
 }
 
-export async function getBookmark(
-	id: string,
-	fetchFn: FetchFn = fetch
-): Promise<BookmarkDetailApi> {
-	const res = await fetchFn(`/api/bookmarks/${encodeURIComponent(id)}`, {
-		cache: "no-store",
-	});
-	if (!res.ok) {
-		throw await failure(
-			res,
-			res.status === 404
-				? "That bookmark isn't on your server. Go back to Bookmarks to see what is."
-				: "Your server couldn't open that bookmark. Try again."
-		);
-	}
-	return res.json();
+export function getBookmark(id: string): Promise<BookmarkDetailApi> {
+	const path = `/bookmarks/${encodeURIComponent(id)}`;
+	return said(request<BookmarkDetailApi>(path, { cache: "no-store" }), path, (status) =>
+		status === 404
+			? "That bookmark isn't on your server. Go back to Bookmarks to see what is."
+			: "Your server couldn't open that bookmark. Try again."
+	);
 }
 
 /**
@@ -165,44 +155,20 @@ export async function getBookmark(
  * The note is part of the bookmark's embed text, so an edit changes what the
  * row is findable by; the indexer picks that up on its next pass.
  */
-export async function updateBookmarkNote(
-	id: string,
-	note: string | null,
-	fetchFn: FetchFn = fetch
-): Promise<BookmarkDetailApi> {
-	const res = await fetchFn(`/api/bookmarks/${encodeURIComponent(id)}/note`, {
-		method: "PATCH",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({ note }),
-	});
-	if (!res.ok) {
-		throw await failure(
-			res,
-			res.status === 404
-				? "That bookmark isn't on your server, so the note has nowhere to go."
-				: "Your server couldn't save that note. Try again."
-		);
-	}
-	return res.json();
+export function updateBookmarkNote(id: string, note: string | null): Promise<BookmarkDetailApi> {
+	const path = `/bookmarks/${encodeURIComponent(id)}/note`;
+	return said(apiSend<BookmarkDetailApi>("PATCH", path, { note }), path, (status) =>
+		status === 404
+			? "That bookmark isn't on your server, so the note has nowhere to go."
+			: "Your server couldn't save that note. Try again."
+	);
 }
 
 /** Save a URL. Idempotent on the canonicalized URL — re-saving updates. */
-export async function saveBookmark(
-	body: { url: string; note?: string; tags?: string[] },
-	fetchFn: FetchFn = fetch
-): Promise<BookmarkApi> {
-	const res = await fetchFn("/api/bookmarks", {
-		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify(body),
-	});
-	if (!res.ok) {
-		throw await failure(
-			res,
-			res.status === 400
-				? "That isn't an address your server can save. Enter one starting with http:// or https://."
-				: "Your server couldn't save that link. Try again."
-		);
-	}
-	return res.json();
+export function saveBookmark(body: { url: string; note?: string; tags?: string[] }): Promise<BookmarkApi> {
+	return said(apiSend<BookmarkApi>("POST", "/bookmarks", body), "/bookmarks", (status) =>
+		status === 400
+			? "That isn't an address your server can save. Enter one starting with http:// or https://."
+			: "Your server couldn't save that link. Try again."
+	);
 }

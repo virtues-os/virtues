@@ -106,7 +106,7 @@
 	}
 
 	async function openArticle() {
-		const article = await getArticle("thing", thing.id);
+		const article = await getArticle("thing", thing.id).catch(() => null);
 		if (article?.page_id) windowShellStore.openTabFromRoute(`/page/${article.page_id}`);
 		else toast.error("Your server couldn't open that page", { description: "Try again" });
 	}

@@ -10,6 +10,7 @@ import {
 	type CollectorStatus,
 	type PaneOpened
 } from '$lib/tauri/bridge';
+import { ApiError, apiGet, apiSend } from '$lib/api/client';
 import { confirmAction } from '$lib/stores/dialog.svelte';
 import { isTauri } from '$lib/utils/platform';
 import { toast } from 'svelte-sonner';
@@ -532,17 +533,15 @@ export async function revokeDeviceFlow(
 
 	/** DELETE one row; true when it went. */
 	const revoke = async (d: Device, what: string): Promise<boolean> => {
-		const resp = await fetch(`/api/devices/${d.id}`, { method: 'DELETE' });
-		if (resp.status === 409) {
-			lastDevice();
+		try {
+			await apiSend('DELETE', `/devices/${d.id}`);
+			return true;
+		} catch (e) {
+			if (!(e instanceof ApiError)) throw e;
+			if (e.status === 409) lastDevice();
+			else failed(what, e.message);
 			return false;
 		}
-		if (!resp.ok) {
-			const data = await resp.json().catch(() => ({}));
-			failed(what, data.error ?? `HTTP ${resp.status}`);
-			return false;
-		}
-		return true;
 	};
 
 	try {
@@ -552,7 +551,7 @@ export async function revokeDeviceFlow(
 			// device, which the server refuses, rather than revoke its
 			// collector and then be refused.
 			if (companions.length) {
-				const listed = await fetch('/api/devices').then((r) => r.json() as Promise<DevicesResponse>);
+				const listed = await apiGet<DevicesResponse>('/devices');
 				const gone = new Set([device.id, ...companions.map((c) => c.id)]);
 				if (!listed.devices.some((d) => !gone.has(d.id))) {
 					lastDevice();

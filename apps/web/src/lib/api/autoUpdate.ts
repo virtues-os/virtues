@@ -6,6 +6,8 @@
  * beside `channel`.
  */
 
+import { apiSend } from '$lib/api/client';
+
 export interface AutoUpdateInstall {
 	at: string;
 	from: string;
@@ -30,16 +32,13 @@ export function autoUpdateOf(status: object | null): AutoUpdateStatus | null {
 	return (status as { auto_update?: AutoUpdateStatus } | null)?.auto_update ?? null;
 }
 
+/** A refusal throws the server's own reason, e.g. a state root it can't write. */
 export async function setAutoUpdate(enabled: boolean): Promise<AutoUpdateStatus> {
-	const res = await fetch('/api/system/update/channel', {
-		method: 'PUT',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ auto_update: enabled })
+	const body = await apiSend<{ auto_update?: AutoUpdateStatus }>('PUT', '/system/update/channel', {
+		auto_update: enabled
 	});
-	const body = await res.json().catch(() => null);
-	if (!res.ok || !body?.auto_update) {
-		// The server's own reason, e.g. a state root it can't write.
-		throw new Error(body?.message ?? body?.error ?? res.statusText);
+	if (!body?.auto_update) {
+		throw new Error("Your server didn't say whether automatic updates are on. Try again.");
 	}
 	return body.auto_update;
 }

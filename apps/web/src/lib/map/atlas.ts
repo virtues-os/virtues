@@ -20,6 +20,7 @@
  */
 import type * as Leaflet from "leaflet";
 import type { LayerSpecification, StyleSpecification } from "maplibre-gl";
+import { request } from "$lib/api/client";
 import { backendUrl } from "$lib/config/backend";
 
 export type AtlasStyle = "light" | "dark";
@@ -55,10 +56,7 @@ function union(squares: number[][]): [number, number, number, number] {
 let sources: Promise<Sources> | null = null;
 
 function loadSources(): Promise<Sources> {
-	sources ??= fetch("/api/map/sources").then((r) => {
-		if (!r.ok) throw new Error(`map sources: ${r.status}`);
-		return r.json() as Promise<Sources>;
-	});
+	sources ??= request<Sources>("/map/sources");
 	// A failure (the box restarting) must not stick for the session.
 	sources.catch(() => (sources = null));
 	return sources;

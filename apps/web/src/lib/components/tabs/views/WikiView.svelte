@@ -141,8 +141,12 @@
 
 	async function loadYears() {
 		if (yearsLoaded) return;
-		years = await listYears();
-		yearsLoaded = true;
+		try {
+			years = await listYears();
+			yearsLoaded = true;
+		} catch {
+			// Not marked loaded, so the next visit to Years asks again.
+		}
 	}
 
 	$effect(() => {
@@ -402,12 +406,17 @@
 
 	async function loadMapYear(year: number) {
 		mapLoading = true;
-		const next = await getYear(year);
-		if (next) {
-			mapYear = next;
-			selectedDay = null;
+		try {
+			const next = await getYear(year);
+			if (next) {
+				mapYear = next;
+				selectedDay = null;
+			}
+		} catch {
+			// The map keeps the year it had; switching years asks again.
+		} finally {
+			mapLoading = false;
 		}
-		mapLoading = false;
 	}
 
 	$effect(() => {

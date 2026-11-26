@@ -16,6 +16,7 @@
 	 * version it made, so undoing it means putting `before_version` back.
 	 */
 	import { onMount } from 'svelte';
+	import { toast } from 'svelte-sonner';
 	import TextAction from '$lib/components/TextAction.svelte';
 	import {
 		listHistory,
@@ -54,7 +55,12 @@
 		}
 		openKey = k;
 		if (!opened[k]) {
-			opened[k] = await getArticleHistory(e.subject_type, e.subject_id);
+			try {
+				opened[k] = await getArticleHistory(e.subject_type, e.subject_id);
+			} catch {
+				if (openKey === k) openKey = null;
+				toast.error("Your server couldn't load this page's history", { description: "Try again" });
+			}
 		}
 	}
 
