@@ -659,13 +659,6 @@ export function updatePlace(id: string, data: Partial<WikiPlaceApi>): Promise<Wi
 	return saveOrNull<WikiPlaceApi>('PUT', `/wiki/place/${id}`, data);
 }
 
-/** A named place close enough to be the same one, offered as "Same as…". */
-export interface NearbyPlace {
-	id: string;
-	name: string;
-	meters: number;
-}
-
 // --- Organization ---
 
 export function getOrganizationById(id: string): Promise<WikiOrganizationApi | null> {
@@ -950,31 +943,6 @@ export interface TemporalEventApi {
 	entity_timestamps: Record<string, string> | null;
 	created_at: string;
 	updated_at: string;
-}
-
-export interface CreateTemporalEventRequest {
-	day_id: string;
-	start_time: string;
-	end_time: string;
-	auto_label?: string;
-	auto_location?: string;
-	user_label?: string;
-	user_location?: string;
-	user_notes?: string;
-	source_ontologies?: unknown;
-	is_unknown?: boolean;
-	is_transit?: boolean;
-	is_user_added?: boolean;
-	is_user_edited?: boolean;
-}
-
-export interface UpdateTemporalEventRequest {
-	start_time?: string;
-	end_time?: string;
-	user_label?: string;
-	user_location?: string;
-	user_notes?: string;
-	is_user_edited?: boolean;
 }
 
 // ============================================================================

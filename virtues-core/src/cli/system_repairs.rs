@@ -107,6 +107,7 @@ const REPAIRS: &[(&str, fn(&std::path::Path) -> Outcome)] = &[
     ("state-ownership", state_ownership),
     ("db-logins", db_logins),
     ("retired-hardware", retired_hardware),
+    ("retired-npu", retired_npu),
     ("console-socket", console_socket),
 ];
 
@@ -228,6 +229,78 @@ fn retired_hardware(_data_dir: &std::path::Path) -> Outcome {
         Outcome::Converged
     } else {
         Outcome::Repaired(format!("removed {}", removed.join(", ")))
+    }
+}
+
+/// Nothing is left of the Dragon's NPU search, which releases no longer ship:
+/// the `virtues-qnnd` unit, its link into a release folder that has no such
+/// file, the settings that pointed at it, and the NPU and Local mode model
+/// files. A box still set to `VIRTUES_INFERENCE=dragon` is set to `bundled`,
+/// so the recommended model starts on its CPU at the next update or nightly
+/// pass, or at once with `sudo virtues configure-inference --recommended`
+/// (`cli::model_set`). Until that model's index is built such a box has no
+/// search by meaning: the daemon that served it went with the release.
+///
+/// A repair, not an upgrade step, for the reason `retired_hardware` gives:
+/// the upgrade that first carries this is run by the old binary, which stops
+/// and starts `virtues-qnnd` around the swap. Converged on a server that
+/// never had any of it.
+#[cfg(target_os = "linux")]
+fn retired_npu(_data_dir: &std::path::Path) -> Outcome {
+    use std::path::Path;
+    use std::process::Command;
+    const UNIT: &str = "virtues-qnnd.service";
+    const UNIT_FILE: &str = "/etc/systemd/system/virtues-qnnd.service";
+    const LINK: &str = "/usr/local/bin/virtues-qnnd";
+    let mut done = Vec::new();
+    if Path::new(UNIT_FILE).exists() {
+        let _ = Command::new("systemctl").args(["disable", "--now", UNIT]).status();
+        if let Err(e) = std::fs::remove_file(UNIT_FILE) {
+            return Outcome::Failed(format!("removing {UNIT_FILE}: {e}"));
+        }
+        let _ = Command::new("systemctl").arg("daemon-reload").status();
+        done.push(format!("removed {UNIT}"));
+    }
+    if std::fs::symlink_metadata(LINK).is_ok() {
+        if let Err(e) = std::fs::remove_file(LINK) {
+            return Outcome::Failed(format!("removing {LINK}: {e}"));
+        }
+        done.push(format!("removed {LINK}"));
+    }
+    let models = crate::box_env::get("VIRTUES_MODELS_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from("/var/lib/virtues/models"));
+    for dir in ["qnn", "local"] {
+        let d = models.join(dir);
+        if d.is_dir() {
+            if let Err(e) = std::fs::remove_dir_all(&d) {
+                return Outcome::Failed(format!("removing {}: {e}", d.display()));
+            }
+            done.push(format!("removed {}", d.display()));
+        }
+    }
+    let was_dragon = crate::box_env::get("VIRTUES_INFERENCE").as_deref() == Some("dragon");
+    let set: Vec<(&str, String)> =
+        if was_dragon { vec![("VIRTUES_INFERENCE", "bundled".to_string())] } else { Vec::new() };
+    let unset = ["VIRTUES_QNND_MODELS_DIR"];
+    if was_dragon || crate::box_env::get(unset[0]).is_some() {
+        if let Err(e) = crate::box_env::edit(&crate::box_env::path(), &set, &unset) {
+            return Outcome::Failed(format!("editing the box env: {e}"));
+        }
+        if was_dragon {
+            done.push(
+                "set VIRTUES_INFERENCE=bundled; search by meaning starts again once the recommended \
+                 model is running (sudo virtues configure-inference --recommended)"
+                    .to_string(),
+            );
+        } else {
+            done.push("removed VIRTUES_QNND_MODELS_DIR".to_string());
+        }
+    }
+    if done.is_empty() {
+        Outcome::Converged
+    } else {
+        Outcome::Repaired(done.join(", "))
     }
 }
 

@@ -800,8 +800,6 @@ pub(crate) fn serialize_event(event: &StreamEvent) -> String {
             },
             true,
         ),
-        // Transient: a local chat is never stored, so there is nothing to
-        // reload it into.
         // All other events use standard serde serialization
         _ => serde_json::to_string(event).unwrap_or_else(|e| {
             tracing::error!("Failed to serialize stream event: {}", e);
@@ -1873,11 +1871,6 @@ fn internal(error: &str) -> Response {
         .into_response()
 }
 
-/// The refusals that come before any work: no model to answer with, or a
-/// turn already running in this chat. Both are 409s the client keys on.
-/// The refusal for an admin turn without a valid owner proof, in the shape
-/// the chat view reads (`ChatError.svelte`). An app from before admin was an
-/// applet asks for `sudo`, and it cannot sign, so it is told to update.
 /// What a client from when chat had a Local mode sends for it. That mode ran a
 /// model on the server's own hardware and sent nothing to a provider, so its
 /// turns are refused: answering them as ordinary chat would send the message
@@ -1895,6 +1888,9 @@ fn local_refused() -> Response {
         .into_response()
 }
 
+/// The refusal for an admin turn without a valid owner proof, in the shape
+/// the chat view reads (`ChatError.svelte`). An app from before admin was an
+/// applet asks for `sudo`, and it cannot sign, so it is told to update.
 fn admin_refused(agent_mode: &str) -> Response {
     let details = if agent_mode == "sudo" {
         "Update the Virtues app to use admin. This version can't sign the check your server asks for."
@@ -1908,6 +1904,8 @@ fn admin_refused(agent_mode: &str) -> Response {
         .into_response()
 }
 
+/// The refusals that come before any work: no model to answer with, or a
+/// turn already running in this chat. Both are 409s the client keys on.
 async fn reject_if_unready(
     pool: &PgPool,
     request: &ChatRequest,

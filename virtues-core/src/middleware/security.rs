@@ -200,7 +200,7 @@ fn refuse_cross_site_write(req: &Request, dev: bool, listed: &[String]) -> Optio
 /// - **`localhost`, any port.** Browsers resolve it to loopback themselves
 ///   and never ask DNS. This covers the Mac app's own calls through the splice
 ///   and the collector (`localhost:7117`, or the port a dev profile or
-///   `VIRTUES_PROXY_PORT` moves it to), `virtues-client up`, the kiosk
+///   `VIRTUES_PROXY_PORT` moves it to), the kiosk
 ///   (`localhost:8000/display`), an `ssh -L` tunnel, and `make dev`, whose
 ///   proxy rewrites `Host` to `localhost:8000`.
 /// - **`box` and `virtues` with no port.** The native iroh clients write one

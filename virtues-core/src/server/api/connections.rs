@@ -1,5 +1,5 @@
-//! Connections to other services' MCP servers: list, search the registry,
-//! sign in, sign out (`tools/connection.rs`, agents/plan/mcp-plan.md part 1).
+//! Connections to other services' MCP servers: list, connect a featured
+//! server or an address, sign in, sign out (`tools/connection.rs`, agents/plan/mcp-plan.md part 1).
 //!
 //! A sign-in starts here. The service sends the owner's browser back to the
 //! OAuth proxy, and the box collects the code from there

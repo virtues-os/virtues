@@ -22,9 +22,8 @@ credential as a synthetic credentials row."
 - **The proxy stores client secrets; it does not store tokens.** The box
   already stores raw provider refresh tokens at rest; going direct adds only a
   client_secret.
-- `oauth2 = "4.4"` is in `virtues-core/Cargo.toml` and **referenced by nothing**
-  — an unused dependency that already provides PKCE support. Use it rather than
-  hand-rolling, or remove it if P5 is dropped.
+- The `oauth2` crate provides PKCE support. Add it back for P5 rather than
+  hand-rolling the flow.
 
 ## Design: two implementations behind one seam
 

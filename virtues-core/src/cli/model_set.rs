@@ -201,11 +201,12 @@ pub(crate) async fn start_recommended_change() {
     }
     retire_reranker();
 
-    let Ok(embed_unit) = std::fs::read_to_string(unit_path(EMBED)) else {
-        return;
-    };
+    // A box with no embedding sidecar at all (a Dragon whose NPU search went
+    // with its release, `system_repairs::retired_npu`) starts one here:
+    // `stage_next` writes a fresh unit when there is none to copy.
     let target = models_dir().join(EMBED_GGUF);
-    if unit_model(&embed_unit).as_deref() == Some(target.as_path()) {
+    let embed_unit = std::fs::read_to_string(unit_path(EMBED)).ok();
+    if embed_unit.as_deref().and_then(unit_model).as_deref() == Some(target.as_path()) {
         return;
     }
     let under_way = std::fs::read_to_string(unit_path(NEXT))
