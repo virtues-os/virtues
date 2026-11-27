@@ -336,7 +336,7 @@ pub enum LoginStart {
 ///   1. Read the in-flight device_code (must have called `start` first).
 ///   2. POST {device_code, email} to atlas /init/login.
 ///   3. Atlas resolves the customer + sends a magic link via Resend.
-///   4. Box waits for the owner to choose Attach box; `poll` collects the key.
+///   4. Box waits for the owner to choose Connect this server; `poll` collects the key.
 pub async fn login(
     db: &PgPool,
     http: &reqwest::Client,

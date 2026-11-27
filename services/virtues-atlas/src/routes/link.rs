@@ -554,8 +554,8 @@ async fn login_web(
         LoginOutcome::Sent => page(
             "Check your email",
             &format!(
-                "We sent a link to <b>{who}</b>. Open it on any device and choose Attach box. Your box \
-                 finishes linking while Virtues, or the terminal you started from, is open.\
+                "We sent a link to <b>{who}</b>. Open it on any device and choose Connect this server. Your \
+                 server finishes connecting while Virtues, or the terminal you started from, is open.\
                  <br><br>Wrong address? You can {back}."
             ),
         ),
@@ -1287,7 +1287,7 @@ fn confirm_page(token: &str, email: &str, user_code: &str) -> axum::response::Re
     Html(format!(
         "<!doctype html><html><head><meta charset=utf-8>\
          <meta name=viewport content='width=device-width,initial-scale=1'>\
-         <title>Attach this box?</title>\
+         <title>Connect this server to your account?</title>\
          <style>body{{font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem;line-height:1.5}}\
          h1{{font-size:1.4rem}}\
          .code{{font-family:ui-monospace,Menlo,monospace;letter-spacing:.08em}}\
@@ -1295,17 +1295,17 @@ fn confirm_page(token: &str, email: &str, user_code: &str) -> axum::response::Re
          button{{font:inherit;padding:.6rem 1.1rem;border:0;border-radius:8px;background:#111;color:#fff;cursor:pointer}}\
          </style></head>\
          <body>\
-         <h1>Attach this box to your account?</h1>\
-         <p>A box with link code <span class=code>{user_code}</span> asked to join the \
-         Virtues account for <b>{email}</b>. Attaching it lets that box use your account, \
+         <h1>Connect this server to your account?</h1>\
+         <p>A server with link code <span class=code>{user_code}</span> asked to join the \
+         Virtues account for <b>{email}</b>. Connecting it lets that server use your account, \
          including its AI credit and any mail and calendar accounts you connected through \
          Virtues.</p>\
-         <p class=sub>Only attach it if you started linking a box just now. If you typed \
+         <p class=sub>Only connect it if you started connecting a server just now. If you typed \
          your email on a page that showed a link code, check that it matches this one. If you \
          didn't start this, close this page. Nothing changes.</p>\
          <form method=post action=/init/login/verify>\
          <input type=hidden name=token value='{token}'>\
-         <button type=submit>Attach box</button>\
+         <button type=submit>Connect this server</button>\
          </form>\
          </body></html>"
     ))

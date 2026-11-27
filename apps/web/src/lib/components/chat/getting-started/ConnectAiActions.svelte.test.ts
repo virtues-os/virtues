@@ -1,7 +1,7 @@
 /**
  * Connect AI's emailed sign-in: after the link is sent, the page names the
  * link code the email names too, so the owner can match the two before
- * choosing Attach box. A server too old to send the code shows no code line.
+ * choosing Connect this server. A server too old to send the code shows no code line.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

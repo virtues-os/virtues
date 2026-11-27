@@ -33,7 +33,7 @@
 	let apiKey = $state("");
 	let chatModel = $state("");
 	let checkoutUrl = $state<string | null>(null);
-	/** The code the emailed link names, to match before choosing Attach box.
+	/** The code the emailed link names, to match before choosing Connect this server.
 	    Empty on a server that predates it. */
 	let linkCode = $state("");
 	/** Why the email field is open: to sign in, or as the first half of
@@ -254,8 +254,8 @@
 			<Choices>
 				<Waiting>
 					{intent === "subscribe"
-						? "A link is on its way to your email. Open it and choose Attach box, then continue to checkout."
-						: "A sign-in link is on its way to your email. Open it and choose Attach box, and this picks up on its own. You can leave this where it is."}
+						? "A link is on its way to your email. Open it and choose Connect this server, then continue to checkout."
+						: "A sign-in link is on its way to your email. Open it and choose Connect this server, and this picks up on its own. You can leave this where it is."}
 				</Waiting>
 				{#if linkCode}
 					<p class="help">Your link code is <span class="code">{linkCode}</span>. Check that the email shows the same one.</p>
