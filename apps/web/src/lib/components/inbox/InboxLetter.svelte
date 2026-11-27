@@ -62,9 +62,9 @@
 	);
 
 	function namesOf(it: InboxItem): string[] {
+		// The names a title may start with: who and where the task is tied to.
+		// A thread's name is left out, since it is often a common word ("Move").
 		const out: string[] = [];
-		const thread = threadOf(it)?.name;
-		if (thread) out.push(thread);
 		const t = it.task;
 		if (t && nameOf) {
 			const links: TaskLink[] = [...(t.also_about ?? [])];
@@ -106,7 +106,7 @@
 	</div>
 
 	<div class="scroll">
-		{#if empty}
+		{#if empty && !answered.length}
 			<article class="letter" aria-label="Letter">
 				<div class="stamp">{letterStamp('day', now)}</div>
 				{#if allReminded}
@@ -182,11 +182,16 @@
 		background: var(--color-page);
 	}
 
+	/* The range row stays above the letter on the page's own ground, so the
+	   text never shows through it. */
 	.top {
+		position: relative;
+		z-index: 1;
 		display: flex;
 		justify-content: flex-end;
 		flex: none;
 		padding: 8px 12px;
+		background: var(--color-page);
 	}
 
 	.scroll {

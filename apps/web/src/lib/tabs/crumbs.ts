@@ -10,6 +10,7 @@
  */
 
 import { SETTINGS_MODE, STORAGE_MODE, WIKI_MODE, rowForRoute, type ModeRow } from '$lib/sidebar/modes';
+import type { ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 
 export interface Crumb {
 	label: string;
@@ -27,7 +28,10 @@ export type CrumbMenu =
 	| { kind: 'pages' }
 	| { kind: 'applets' }
 	/** A sidebar mode's rows: all of them by heading, or one heading's. */
-	| { kind: 'mode'; mode: 'settings' | 'wiki' | 'storage'; group?: string };
+	| { kind: 'mode'; mode: 'settings' | 'wiki' | 'storage'; group?: string }
+	/** Choices a view gives its own page segment, such as the Inbox's views.
+	 *  The segment opens them even when it is the page. */
+	| { kind: 'choices'; items: () => ContextMenuItem[] };
 
 export const threadsCrumb = (): Crumb => ({ label: 'Threads', route: '/threads' });
 

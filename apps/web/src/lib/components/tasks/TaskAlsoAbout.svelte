@@ -24,6 +24,13 @@
 	} = $props();
 
 	let searchAt = $state<{ x: number; y: number } | null>(null);
+	let addEl = $state<HTMLButtonElement | null>(null);
+
+	/** The search opens under Add, so the keyboard gets it in the right place too. */
+	function search() {
+		const r = addEl?.getBoundingClientRect();
+		searchAt = { x: r?.left ?? 0, y: (r?.bottom ?? 0) + 4 };
+	}
 	const links = $derived(task.also_about ?? []);
 
 	function save(next: TaskLink[]) {
@@ -62,7 +69,7 @@
 		</span>
 	{/each}
 	{#if !readonly}
-		<button type="button" class="fact add" aria-label={plain && links.length === 0 ? undefined : "Add a link"} onclick={(e) => (searchAt = { x: e.clientX, y: e.clientY })}>
+		<button type="button" class="fact add" aria-label={plain && links.length === 0 ? undefined : "Add a link"} bind:this={addEl} onclick={search}>
 			{#if !plain}Add{:else if links.length === 0}None{:else}<Icon icon="mynaui:plus" width="14" />{/if}
 		</button>
 	{:else if links.length === 0}

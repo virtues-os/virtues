@@ -4,6 +4,7 @@
  * heading sorts by it, and a second press turns the order around.
  */
 import type { InboxItem } from './items';
+import { isoDay } from '$lib/tasks/due';
 
 export const TABLE_COLUMNS = ['task', 'thread', 'due', 'duration'] as const;
 export type TableColumn = (typeof TABLE_COLUMNS)[number];
@@ -29,7 +30,8 @@ export function tableRows(items: InboxItem[], sort: TableSort, threadName: (it: 
 		const t = it.task!;
 		if (sort.by === 'task') return t.title.toLowerCase();
 		if (sort.by === 'thread') return threadName(it)?.toLowerCase() ?? null;
-		if (sort.by === 'due') return t.due_on ? `${t.due_on} ${t.due_at ?? ''}` : null;
+		// A time with no day of its own still sorts by that time.
+		if (sort.by === 'due') return t.due_on ? `${t.due_on} ${t.due_at ?? ''}` : t.due_at ? `${isoDay(new Date(t.due_at))} ${t.due_at}` : null;
 		return t.duration_minutes ?? null;
 	};
 	const keyed = rows.map((it, i) => ({ it, i, v: value(it) }));

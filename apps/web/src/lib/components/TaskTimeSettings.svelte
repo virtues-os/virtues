@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
 	 * Whether your server estimates how long a task takes. With it on, a task
-	 * made without a time gets one from a small model call, and the task's
+	 * made without a duration gets one from a small model call, and the task's
 	 * page marks it as an estimate until you set your own. The server stores
 	 * the choice on the assistant profile (`is_estimating_task_time`) and
 	 * reads it before each estimate (`tasks::estimate_duration`).
@@ -11,7 +11,8 @@
 	import Switch from '$lib/components/settings/Switch.svelte';
 	import { getAssistantProfile, updateAssistantProfile } from '$lib/api/client';
 
-	let on = $state(true);
+	// Shown only once the profile has said which it is.
+	let on = $state(false);
 	let loaded = $state(false);
 	let error = $state<string | null>(null);
 
@@ -40,15 +41,17 @@
 </script>
 
 <section>
-	<h2 class="settings-label">Task times</h2>
+	<h2 class="settings-label">Task duration</h2>
 	<p class="sec-hint">
-		When you add a task without a time, your server works out how long it takes. The task's page
-		says the number is an estimate until you set your own.
+		When you add a task without a duration, your server works out how long it takes. The task's
+		page says the duration is an estimate until you set your own.
 	</p>
-	<div class="row">
-		<span class="name">Estimate how long tasks take</span>
-		<Switch checked={on} label="Estimate how long tasks take" disabled={!loaded} onchange={set} />
-	</div>
+	{#if loaded}
+		<div class="row">
+			<span class="name">Estimate how long tasks take</span>
+			<Switch checked={on} label="Estimate how long tasks take" onchange={set} />
+		</div>
+	{/if}
 	{#if error}
 		<p class="field-error" role="alert">{error}</p>
 	{/if}
@@ -69,7 +72,7 @@
 	}
 
 	.name {
-		font-size: 15px;
+		font-size: var(--text-body);
 		color: var(--color-foreground);
 	}
 
@@ -77,7 +80,7 @@
 	.field-error {
 		margin: 0;
 		max-width: 60ch;
-		font-size: 12px;
+		font-size: var(--text-caption);
 	}
 
 	.sec-hint {

@@ -37,6 +37,8 @@
 	import { Button, IconButton, Page, TextAction } from '$lib';
 	import Icon from '$lib/components/Icon.svelte';
 	import ProjectGlyph from '$lib/components/ProjectGlyph.svelte';
+	import { usePageCrumbs } from '$lib/stores/paneActions.svelte';
+	import { crumbsForRoute } from '$lib/tabs/crumbs';
 	import Background from '$lib/components/Background.svelte';
 	import { fade, slide } from '$lib/utils/transitions';
 	import { readCapture } from '$lib/tasks/capture';
@@ -52,7 +54,6 @@
 	import InboxList from '$lib/components/inbox/InboxList.svelte';
 	import InboxGraph from '$lib/components/inbox/InboxGraph.svelte';
 	import InboxMap from '$lib/components/inbox/InboxMap.svelte';
-	import InboxMark from '$lib/components/inbox/InboxMark.svelte';
 	import QuestionDetail from '$lib/components/inbox/QuestionDetail.svelte';
 	import ReaderChat from '$lib/components/inbox/ReaderChat.svelte';
 	import InboxCalendar from '$lib/components/inbox/InboxCalendar.svelte';
@@ -85,7 +86,7 @@
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { subjectName, subjectUrl } from '$lib/tasks/homes';
 	import { isClosed, toggleTaskDone } from '$lib/tasks/actions';
-	import { remindPhrase, reminderState } from '$lib/tasks/reminders';
+	import { remindLabel, remindPhrase, reminderState } from '$lib/tasks/reminders';
 	import { newProject, openProject } from '$lib/utils/projectActions';
 
 	let { tab, active = false }: { tab: Tab; active?: boolean } = $props();
@@ -99,12 +100,42 @@
 		{ id: 'map', label: 'Map' },
 		{ id: 'letter', label: 'Letter' },
 	];
+	/**
+	 * The view the Inbox opens on when its link names none: the List until
+	 * you make another the default from the view menu. Your server keeps it
+	 * (`ui_preferences.inbox_default_view`), and this browser keeps a copy so
+	 * the first paint is already the right view.
+	 */
+	const DEFAULT_VIEW_KEY = 'virtues-inbox-default-view';
+	const isView = (v: unknown): v is View => VIEWS.some((x) => x.id === v);
+	let defaultView = $state<View>(
+		(() => {
+			try {
+				const v = localStorage.getItem(DEFAULT_VIEW_KEY);
+				return isView(v) ? v : 'list';
+			} catch {
+				return 'list';
+			}
+		})(),
+	);
+	function makeDefault(next: View) {
+		defaultView = next;
+		try {
+			localStorage.setItem(DEFAULT_VIEW_KEY, next);
+		} catch {
+			// A browser that keeps nothing still has your server's copy.
+		}
+		updateUiPreferences({ inbox_default_view: next }).catch((e) => console.error('[InboxView] saving the default view failed:', e));
+		toast(`The Inbox opens on ${VIEWS.find((x) => x.id === next)?.label} now`);
+	}
 	const view = $derived.by<View>(() => {
 		const v = new URLSearchParams(tab.route.split('?')[1] ?? '').get('view');
-		return VIEWS.find((x) => x.id === v)?.id ?? 'list';
+		return isView(v) ? v : defaultView;
 	});
 	function setView(next: View) {
-		windowShellStore.updateTab(tab.id, { route: `/inbox${next === 'list' ? '' : `?view=${next}`}` });
+		// A search belongs to the List; another view has no field to clear it.
+		closeSearch();
+		windowShellStore.updateTab(tab.id, { route: `/inbox?view=${next}` });
 	}
 
 	/** The time, read again each minute, so a thing moves to Today when its day comes. */
@@ -205,6 +236,15 @@
 	onMount(() => {
 		getAssistantProfile<{ ui_preferences?: Record<string, unknown> }>()
 			.then((p) => {
+				const dv = p?.ui_preferences?.inbox_default_view;
+				if (isView(dv) && dv !== defaultView) {
+					defaultView = dv;
+					try {
+						localStorage.setItem(DEFAULT_VIEW_KEY, dv);
+					} catch {
+						// Nothing kept here; your server's copy is enough.
+					}
+				}
 				const was = p?.ui_preferences?.inbox_folded;
 				if (Array.isArray(was)) for (const key of was) if (typeof key === 'string') folded.add(key);
 				const saved = p?.ui_preferences?.inbox_arrange;
@@ -239,10 +279,10 @@
 
 	/** The sections you asked to see all of, by key. Each of the others shows its first few rows. */
 	const opened = new SvelteSet<string>();
-	const sectionsFor = (open: ReadonlySet<string>) =>
+	const sectionsFor = (open: ReadonlySet<string>, search = q) =>
 		listSections({
-			items: q ? items.filter(matches) : items,
-			questions: q ? asks.filter(matches) : asks,
+			items: search ? items.filter(matches) : items,
+			questions: search ? asks.filter(matches) : asks,
 			arrange,
 			threads: activeThreads.map((p) => ({ id: p.id, name: nameOf(p) })),
 			nameOf: subjectName,
@@ -302,7 +342,10 @@
 			const made = (saved.reminders ?? []).find((r) => new Date(r.remind_at).getTime() === when.getTime());
 			toast(`You'll see it again ${remindPhrase(when, new Date())}`, {
 				description: task.title,
-				action: made ? { label: 'Undo', onClick: () => void tasksStore.unremind(task.id, made.id).catch(orderFailed) } : undefined,
+				action: made ? { label: 'Undo', onClick: () =>
+							void tasksStore.unremind(task.id, made.id).catch((e) =>
+								toast.error("Your server couldn't take that reminder off", { description: e instanceof Error ? e.message : undefined }),
+							) } : undefined,
 			});
 		} catch (e) {
 			console.error('[InboxView] saving the reminder failed:', e);
@@ -346,16 +389,19 @@
 	 */
 	function moveTask(key: string, keys: string[]) {
 		const section = sections.find((s) => s.rows.some((r) => r.key === key));
-		const full = section && sectionsFor(new Set([section.key])).find((s) => s.key === section.key);
+		// Every task in the section counts, including any a search hides.
+		const full = section && sectionsFor(new Set([section.key]), '').find((s) => s.key === section.key);
 		if (!full) return;
 		const byKey = new Map(full.rows.map((r) => [r.key, r]));
 		const order = [...keys.flatMap((k) => byKey.get(k) ?? []), ...full.rows.filter((r) => !keys.includes(r.key))];
 		const tasks = order.flatMap((r) => (r.task ? [{ id: r.task.id, sort_order: r.task.sort_order }] : []));
 		const moved = byKey.get(key)?.task;
 		if (!moved) return;
-		for (const [id, sort_order] of reorderValues(tasks, moved.id)) {
-			tasksStore.update(id, { sort_order }).catch(orderFailed);
-		}
+		const writes = [...reorderValues(tasks, moved.id)].map(([id, sort_order]) => tasksStore.update(id, { sort_order }));
+		void Promise.allSettled(writes).then((done) => {
+			const failed = done.find((d) => d.status === 'rejected');
+			if (failed) orderFailed((failed as PromiseRejectedResult).reason);
+		});
 	}
 	/** A few things by how soon they matter, for the right side of a view that has no list of its own. */
 	const byRing = (rows: InboxItem[]) => capSections(RINGS.map((name, ring) => ({ key: `ring:${ring}`, name, rows: rows.filter((it) => it.ring === ring) })), opened);
@@ -493,7 +539,9 @@
 			!!was?.it.task && was.choice === choice && was.view === view && live?.key !== was.it.key && !items.some((it) => it.key === was.it.key);
 		// The kept task is read from the store each time, so its status and
 		// reminders are current and keys act on what is true now.
-		const now = stays ? { ...was.it, task: tasksStore.find(was.it.task!.id) ?? was.it.task } : live;
+		const fresh = stays ? (tasksStore.find(was.it.task!.id) ?? was.it.task!) : null;
+		const hidden = fresh ? reminderState(fresh, new Date()).hiddenUntil : null;
+		const now = stays && fresh ? { ...was.it, task: fresh, reminded: hidden ? { until: hidden, label: remindLabel(hidden, new Date()) } : undefined, triage: undefined } : live;
 		shownBefore = now ? { it: now, choice, view } : null;
 		return now;
 	});
@@ -645,16 +693,6 @@
 	});
 
 	// ── threads that are out of view ───────────────────────────────────────
-	// A thread in your backlog or one you ended has nothing in the Inbox, so
-	// this shelf is where you find it from a view that draws threads.
-	type Shelf = 'backlog' | 'finished';
-	const SHELVES: { id: Shelf; label: string; empty: string }[] = [
-		{ id: 'backlog', label: 'Backlog', empty: 'Threads you mean to come back to wait here.' },
-		{ id: 'finished', label: 'Finished', empty: 'Threads you finish or drop wait here.' },
-	];
-	let shelf = $state<Shelf | null>(null);
-	const shelfInfo = $derived(SHELVES.find((x) => x.id === shelf));
-	const shelfRows = $derived(shelf === 'backlog' ? backlog : shelf === 'finished' ? projectStore.archived : []);
 
 	/** A new task starts in the thread you chose, if any. */
 	function newTaskHere() {
@@ -724,8 +762,33 @@
 			placement,
 		});
 	}
-	const viewItems = (): ContextMenuItem[] =>
-		VIEWS.map((v) => ({ id: v.id, label: v.label, role: 'menuitemradio', checked: v.id === view, action: () => setView(v.id) }));
+	/**
+	 * The page bar's path names the view, and the view's segment opens the
+	 * view menu: "Inbox / Calendar". The view changes the whole page, so its
+	 * control sits where the page says what it is, in every view alike.
+	 */
+	const crumbs = usePageCrumbs(() => ({
+		glyph: crumbsForRoute('/inbox', 'Inbox').glyph,
+		crumbs: [
+			{ label: 'Inbox', route: '/inbox' },
+			{ label: VIEWS.find((v) => v.id === view)?.label ?? 'List', menu: { kind: 'choices', items: viewItems } },
+		],
+	}));
+	/** Each view, the default marked as such, then a way to make the one you are on the default. */
+	const viewItems = (): ContextMenuItem[] => [
+		...VIEWS.map(
+			(v): ContextMenuItem => ({
+				id: v.id,
+				label: v.id === defaultView ? `${v.label} (default)` : v.label,
+				role: 'menuitemradio',
+				checked: v.id === view,
+				action: () => setView(v.id),
+			}),
+		),
+		...(view === defaultView
+			? []
+			: [{ id: 'make-default', label: `Make ${VIEWS.find((x) => x.id === view)?.label} the default`, dividerBefore: true, action: () => makeDefault(view) } satisfies ContextMenuItem]),
+	];
 	const arrangeItems = (): ContextMenuItem[] => [
 		...ARRANGEMENTS.map(
 			(a): ContextMenuItem => ({ id: a, label: ARRANGE_LABEL[a], role: 'menuitemradio', checked: a === arrange, action: () => setArrange(a) }),
@@ -814,10 +877,15 @@
 			style:flex-basis={listLeft && wide && listW && !atEmpty ? `${listShown}px` : undefined}
 		>
 			<div class="bar">
-				<button type="button" class="viewpick" aria-haspopup="menu" onclick={(e) => menuUnder(e, viewItems())}>
-					{VIEWS.find((v) => v.id === view)?.label}
-					<Icon icon="mynaui:chevron-down" width="14" />
-				</button>
+				{#if !crumbs.inToolbar}
+					<!-- Where the page bar has no breadcrumb (a phone), the view menu stays here. -->
+					<button type="button" class="viewpick" aria-haspopup="menu" onclick={(e) => menuUnder(e, viewItems())}>
+						{VIEWS.find((v) => v.id === view)?.label}
+						<Icon icon="mynaui:chevron-down" width="14" />
+					</button>
+				{:else}
+					<span></span>
+				{/if}
 				<span class="acts">
 					{#if listLeft && view === 'list'}
 						{#if searching}
@@ -879,9 +947,9 @@
 					onNew={newTaskHere}
 				/>
 			{:else if view === 'calendar' && !wide}
-				<div class="body"><InboxCalendar {items} picked={picked?.key ?? null} onPick={pick} {threadOf} threads={activeThreads} {now} /></div>
+				<div class="body"><InboxCalendar stateKey={tab.id} {items} picked={picked?.key ?? null} onPick={pick} {threadOf} threads={activeThreads} {now} /></div>
 			{:else if view === 'map' && !wide}
-				<InboxMap {items} {now} picked={picked?.key ?? null} onPick={pick} {threadOf} />
+				<InboxMap stateKey={tab.id} {items} {now} picked={picked?.key ?? null} onPick={pick} {threadOf} />
 			{:else if view === 'letter'}
 				<InboxLetter items={[...asks, ...items]} picked={picked?.key ?? null} onPick={pick} {threadOf} threads={activeThreads} {now} onAnswer={reply} nameOf={subjectName} onNew={newTaskHere} />
 			{:else if view === 'table'}
@@ -907,9 +975,9 @@
 					{/if}
 					<InboxList
 						{sections}
-						onShowAll={showAll}
+						onShowAll={q ? undefined : showAll}
 						folded={shownFolded}
-						onFold={setFolded}
+						onFold={q ? undefined : setFolded}
 						picked={current?.key ?? null}
 						pickedThread={pickedThreadId}
 						{threadOf}
@@ -927,37 +995,6 @@
 				</div>
 			{/if}
 
-			<!-- The shelf lists threads, so it shows in the views that draw threads. -->
-			{#if !listLeft && view !== 'map' && view !== 'table' && view !== 'letter' && view !== 'graph'}
-				<div class="shelf">
-					{#if shelfInfo}
-						<ul class="shelf-list" aria-label={shelfInfo.label}>
-							{#each shelfRows as p (p.id)}
-								<li>
-									<button type="button" class="srow" class:on={pickedThreadId === p.id} aria-pressed={pickedThreadId === p.id} onclick={() => pickThread(p.id)}>
-										<ProjectGlyph project={p} size={16} tinted />
-										<span class="sname">{nameOf(p)}</span>
-									</button>
-								</li>
-							{:else}
-								<li class="none">{shelfInfo.empty}</li>
-							{/each}
-						</ul>
-					{/if}
-					<div class="shelf-bar">
-						<span class="acts">
-							{#each SHELVES as x (x.id)}
-								<Button variant="ghost" onclick={() => (shelf = shelf === x.id ? null : x.id)}>{x.label}</Button>
-							{/each}
-						</span>
-						<span class="legend">
-							<span><InboxMark kind="needs" /> Waits on you</span>
-							<span><InboxMark kind="insight" /> Insight</span>
-							<span><InboxMark kind="task" /> Task</span>
-						</span>
-					</div>
-				</div>
-			{/if}
 		</div>
 
 		{#if wide && listLeft && !atEmpty}
@@ -969,7 +1006,7 @@
 				onchange={setListW}
 				onreset={() => setListW(null)}
 			/>
-		{:else if wide && showReader}
+		{:else if wide && showReader && !atEmpty}
 			<PaneDivider
 				width={doorWidth - readerShown}
 				min={VIEW_MIN}
@@ -1041,17 +1078,17 @@
 					{/key}
 				{:else if view === 'map'}
 					<!-- The list is on the left, so the right side holds the map until you choose something. -->
-					<div class="cal-pane"><InboxMap {items} {now} picked={null} onPick={pick} {threadOf} /></div>
+					<div class="cal-pane"><InboxMap stateKey={tab.id} {items} {now} picked={null} onPick={pick} {threadOf} /></div>
 				{:else if view === 'calendar'}
 					<!-- The list is on the left, so the right side holds the calendar until you choose something. -->
-					<div class="cal-pane"><InboxCalendar {items} picked={null} onPick={pick} {threadOf} threads={activeThreads} {now} /></div>
+					<div class="cal-pane"><InboxCalendar stateKey={tab.id} {items} picked={null} onPick={pick} {threadOf} threads={activeThreads} {now} /></div>
 				{:else if atZero}
 					<!-- The background fills the right side (above). -->
 				{:else if view === 'list'}
 					<!-- The list is already on the left, so the right side does not repeat it. -->
 					{#if sections.length > 0}
 						<p class="reader-empty">Choose something to see it here.</p>
-					{:else if listReady && tasksStore.loaded}
+					{:else if listReady && tasksStore.loaded && !q}
 						{@render emptyInbox()}
 					{/if}
 				{:else}
@@ -1276,77 +1313,6 @@
 	}
 
 	/* Threads that are not active: Backlog and Finished open a short list. */
-	.shelf {
-		flex: none;
-		margin: 0 24px;
-		border-top: 1px solid var(--color-border-subtle);
-	}
-	.shelf-bar {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 16px;
-		min-height: 48px;
-	}
-	.shelf-list {
-		max-height: 200px;
-		margin: 0;
-		padding: 8px 0 0;
-		overflow-y: auto;
-		list-style: none;
-	}
-	.srow {
-		display: flex;
-		align-items: center;
-		gap: 12px;
-		width: 100%;
-		min-height: 36px;
-		padding: 0 12px;
-		border: 0;
-		border-radius: var(--radius-md);
-		background: transparent;
-		font: inherit;
-		text-align: left;
-		color: var(--color-foreground);
-		cursor: pointer;
-		transition: background-color var(--motion-hover-out) var(--ease-premium);
-	}
-	.srow:hover {
-		background: var(--hover-bg);
-		transition-duration: var(--motion-hover-in);
-	}
-	.srow.on {
-		background: var(--active-bg);
-	}
-	.sname {
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		font-family: var(--font-serif-ui);
-		font-size: var(--text-body);
-	}
-	.none {
-		padding: 8px 12px;
-		font-size: var(--text-small);
-		color: var(--color-foreground-muted);
-	}
-	.legend {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		justify-content: flex-end;
-		gap: 4px 16px;
-		font-size: var(--text-caption);
-		color: var(--color-foreground-muted);
-	}
-	.legend > span {
-		display: inline-flex;
-		align-items: center;
-		gap: 8px;
-		white-space: nowrap;
-	}
-
 	/* The right side: the chosen thing, whole. */
 	/* Nothing needs you today: your background fills the right side, and
 	   one line stands on it in glass, which reads over any picture. */
@@ -1364,6 +1330,13 @@
 		position: relative;
 		z-index: 1;
 		background: none;
+		/* The page lies over the picture; only its controls take clicks, so
+		   the buttons on the picture are reachable. */
+		pointer-events: none;
+	}
+	.empty-door :global(.main .bar),
+	.empty-door :global(.main .body > *) {
+		pointer-events: auto;
 	}
 	.zero-words {
 		position: absolute;
@@ -1552,7 +1525,6 @@
 	}
 
 	@media (prefers-reduced-motion: reduce) {
-		.srow,
 		.viewpick {
 			transition: none;
 		}

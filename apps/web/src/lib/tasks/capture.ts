@@ -13,7 +13,8 @@ const LEAD_IN =
 
 export function readCapture(input: string, now: Date = new Date()): ParsedDue {
 	const typed = input.trim().replace(/\s+/g, ' ');
-	const stripped = typed.replace(LEAD_IN, '');
+	// A closing period or ! would stop the day being read off the end.
+	const stripped = typed.replace(LEAD_IN, '').replace(/[.!]+$/, '');
 	const due = parseDue(stripped || typed, now);
 	const title = due.title.replace(/[.!]+$/, '').trim();
 	return { ...due, title: title ? title.charAt(0).toUpperCase() + title.slice(1) : '' };

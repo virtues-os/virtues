@@ -7,7 +7,7 @@
 	 *   To-dos    the owner's own, grouped Today, Tomorrow, Later this week,
 	 *             Later and No date. A task whose day has passed stays under
 	 *             Today and is never marked late.
-	 *   Done      folded: accepted requests, finished and dismissed tasks.
+	 *   Done      folded: accepted requests, finished tasks and ones put away.
 	 *
 	 * A row is a ring, the title, the icons of what else the task is about,
 	 * its home, and its due day. The home's name opens the home. Pointing at
@@ -199,7 +199,7 @@
 
 	function dayText(t: Task): string {
 		if (isRequest(t)) return requestState(t);
-		if (t.status === "dismissed") return "Dismissed";
+		if (t.status === "dismissed") return "Put away";
 		if (isClosed(t)) return "";
 		return t.due_on ? dueLabel(t.due_on, t.due_at) : "";
 	}
@@ -471,8 +471,8 @@
 				</span>
 			{:else}
 				<TaskCheck
-					done={t.status === "done"}
-					label={isClosed(t) ? `Mark ${t.title} not done` : `Complete ${t.title}`}
+					done={isClosed(t)}
+					label={isClosed(t) ? `Reopen ${t.title}` : `Complete ${t.title}`}
 					onclick={() => void toggleTaskDone(t)}
 				/>
 			{/if}

@@ -53,6 +53,9 @@ describe('rings', () => {
 	it('puts a note on the ring of the day it stops mattering', () => {
 		expect(noteRing({ until: new Date(2026, 2, 12, 18).toISOString() }, NOW)).toBe(1);
 		expect(noteRing({ until: new Date(2026, 2, 14, 5).toISOString() }, NOW)).toBe(2);
+		// This week ends on Sunday (Mar 15), as a task's does; Monday is later.
+		expect(noteRing({ until: new Date(2026, 2, 15, 20).toISOString() }, NOW)).toBe(2);
+		expect(noteRing({ until: new Date(2026, 2, 16, 9).toISOString() }, NOW)).toBe(3);
 		expect(noteRing({ until: new Date(2026, 3, 12).toISOString() }, NOW)).toBe(3);
 	});
 });

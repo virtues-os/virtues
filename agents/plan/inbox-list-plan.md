@@ -524,3 +524,16 @@ Left open:
 - The Letter reads "you meant to dentist appointment" for a title that is not
   a verb phrase; telling the two apart needs a word list.
 
+### Second audit, 2026-11-26
+
+Three code reviews of the committed frontend and a browser walkthrough at
+phone and desktop widths found about fifty more issues; all are fixed except
+the 24-hour day assumed on a clock-change day (Map clock, Calendar now line).
+Added the same day at the owner's request: a default view. The view menu marks
+the default "(default)" and offers "Make X the default"; a link that names no
+view opens on it. Your server keeps it (`ui_preferences.inbox_default_view`).
+The view picker moved into the page bar's breadcrumb, as the mockups have it
+("Inbox / Calendar", with a chevron); its menu is the view menu. On a phone,
+where the page bar has no breadcrumb, it stays in the List's bar. A breadcrumb
+segment can now carry its own choices (`CrumbMenu` kind `choices`).
+

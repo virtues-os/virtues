@@ -177,9 +177,9 @@ export function readDue(input: string, now: Date = new Date()): { due_on: string
 }
 
 /**
- * How a due date reads on a row: "Today", "Tomorrow", "Yesterday", "3 days
- * ago" inside the past week, a weekday inside the coming week, else a short
- * date, with the time when there is one.
+ * How a due date reads on a row: "Today", "Tomorrow", a weekday inside the
+ * coming week, else a short date (a day gone by included), with the time
+ * when there is one.
  */
 export function dueLabel(due_on: string, due_at: string | null, now: Date = new Date()): string {
 	const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());

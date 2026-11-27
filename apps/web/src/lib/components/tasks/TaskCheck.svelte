@@ -33,6 +33,7 @@
 	role="checkbox"
 	aria-checked={done}
 	aria-label={label}
+	onanimationend={() => (justDone = false)}
 	onclick={() => {
 		justDone = !done;
 		onclick();

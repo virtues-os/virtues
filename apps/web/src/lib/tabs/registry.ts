@@ -984,8 +984,10 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 			/^\/tasks(\/(assistant|all))?$/.test(path) ||
 			path === '/timeline' || /^\/timeline\/\d{4}-\d{2}-\d{2}$/.test(path),
 		parse: (path, params) => {
-			const view = path.startsWith('/timeline') ? 'map' : params?.get('view');
-			const query = view && ['table', 'calendar', 'map', 'graph', 'letter'].includes(view) ? `?view=${view}` : '';
+			// An old link to the week view opens the Calendar, which replaced it.
+			const asked = path.startsWith('/timeline') ? 'map' : params?.get('view');
+			const view = asked === 'week' ? 'calendar' : asked;
+			const query = view && ['list', 'table', 'calendar', 'map', 'graph', 'letter'].includes(view) ? `?view=${view}` : '';
 			return { type: 'inbox', label: 'Inbox', icon: 'mynaui:inbox', normalizedRoute: `/inbox${query}` };
 		},
 		serialize: () => 'inbox',

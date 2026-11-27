@@ -13,7 +13,7 @@
 	import TaskCheck from '$lib/components/tasks/TaskCheck.svelte';
 	import { projectColor } from '$lib/sidebar/pin-colors';
 	import { toggleTaskDone } from '$lib/tasks/actions';
-	import { dueLabel } from '$lib/tasks/due';
+	import { dueLabel, isoDay } from '$lib/tasks/due';
 	import { durationLabel } from '$lib/tasks/duration';
 	import { recurLabel, recurrenceOf } from '$lib/tasks/recur';
 
@@ -96,7 +96,7 @@
 							<span class="cell"><ProjectGlyph project={thread} size={14} tinted /><span class="clip">{nameOf(thread)}</span></span>
 						{/if}
 					</td>
-					<td class="due">{it.reminded ? it.reminded.label : it.kind === 'needs' ? it.meta : task.due_on ? dueLabel(task.due_on, task.due_at) : ''}</td>
+					<td class="due">{it.reminded ? it.reminded.label : it.kind === 'needs' ? it.meta : task.due_on ? dueLabel(task.due_on, task.due_at) : task.due_at ? dueLabel(isoDay(new Date(task.due_at)), task.due_at) : ''}</td>
 					<td class="duration">{task.duration_minutes ? `${task.is_duration_estimated ? 'About ' : ''}${durationLabel(task.duration_minutes)}` : ''}</td>
 					<td class="repeats">{recurs ? recurLabel(recurs.every, recurs.unit) : ''}</td>
 				</tr>

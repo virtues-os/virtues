@@ -36,6 +36,7 @@ export function crumbMenuItems(
 	here: string,
 	open: (route: string) => void,
 ): ContextMenuItem[] {
+	if (menu.kind === 'choices') return menu.items();
 	const current = here.split(/[?#]/)[0];
 	const recordRow = (row: RecentRow): ContextMenuItem => ({
 		id: row.url,

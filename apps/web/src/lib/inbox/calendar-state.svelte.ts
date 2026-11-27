@@ -7,11 +7,22 @@
 import type { SkyWeek } from '$lib/api/client';
 import type { CalendarRange } from './calendar';
 
-export const calendarState = $state({
+/** Where one Inbox tab left its calendar. */
+export interface CalendarView {
 	/** The range you picked, or null before you pick one (the width then decides). */
-	range: null as CalendarRange | null,
+	range: CalendarRange | null;
 	/** The day the range is drawn around, or null for today. */
-	anchor: null as Date | null,
+	anchor: Date | null;
+}
+
+export const calendarState = $state({
+	/**
+	 * Each Inbox tab's range and day, by the tab's key, so two tabs open side
+	 * by side keep their own. What was read from your server is shared.
+	 */
+	views: {} as Record<string, CalendarView>,
 	/** Sky weeks by their Monday, or 'error' when one did not load. */
 	weeks: {} as Record<string, SkyWeek | 'error'>,
+	/** When each week was last read, in ms, so a stale one is read again on return. */
+	readAt: {} as Record<string, number>,
 });

@@ -36,11 +36,21 @@
 	// The field owns its text once open; a later `value` does not replace it.
 	let draft = $state(untrack(() => value));
 
+	/** One send at a time: Return again while one is out does nothing. */
+	let sending = false;
 	async function commit() {
-		const clear = await onCommit(draft);
-		if (clear) {
-			composer?.setMarkdown("");
-			draft = "";
+		if (sending) return;
+		sending = true;
+		const sent = draft;
+		try {
+			const clear = await onCommit(sent);
+			// Clear only what was sent: text typed while it was out stays.
+			if (clear && draft === sent) {
+				composer?.setMarkdown("");
+				draft = "";
+			}
+		} finally {
+			sending = false;
 		}
 	}
 

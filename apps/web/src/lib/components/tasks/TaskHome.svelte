@@ -101,7 +101,7 @@
 			{/if}
 		{/snippet}
 		{#snippet children()}
-			<div class="menu" role="menu" aria-label="Where this task is filed">
+			<div class="menu" role="dialog" aria-label="Where this task is filed">
 				<HomeMenu value={home} onPick={pick} onSearch={search} />
 			</div>
 		{/snippet}

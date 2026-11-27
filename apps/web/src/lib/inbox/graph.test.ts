@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Note, Task } from '$lib/api/client';
 import { linkedTo, subjectOf } from './graph-links';
-import { LENSES, NO_THREAD_NAME, ON_YOUR_OWN, cloudRadius, fieldLayout, packCircles, sunflower, threadGroups, type FieldInput } from './graph';
+import { LENSES, cloudRadius, fieldLayout, packCircles, settleLabels, sunflower, threadGroups, type FieldInput } from './graph';
+import { NO_PERSON, NO_THREAD } from './items';
 import type { InboxItem, Ring } from './items';
 
 function task(id: string, more: Partial<Task> = {}): Task {
@@ -55,7 +56,7 @@ const items = [
 describe('threadGroups', () => {
 	it('follows the owner’s order and puts what is in no thread last', () => {
 		const groups = threadGroups(input(items));
-		expect(groups.map((g) => g.name)).toEqual(['Bread', 'Garden plan', NO_THREAD_NAME]);
+		expect(groups.map((g) => g.name)).toEqual(['Bread', 'Garden plan', NO_THREAD]);
 		expect(groups[0].rows.map((r) => r.key)).toEqual(['task:b', 'task:c']);
 	});
 });
@@ -131,7 +132,7 @@ describe('fieldLayout', () => {
 	});
 	it('puts what is about nobody in the middle of the people', () => {
 		const out = fieldLayout('people', input(items));
-		const own = out.labels.find((l) => l.text === ON_YOUR_OWN)!;
+		const own = out.labels.find((l) => l.text === NO_PERSON)!;
 		const nick = out.labels.find((l) => l.text === 'Nick')!;
 		expect(own).toBeTruthy();
 		expect(Math.abs(own.x - 500)).toBeLessThan(Math.abs(nick.x - 500) + 1);
@@ -152,5 +153,36 @@ describe('fieldLayout', () => {
 	});
 	it('draws nothing with nothing to draw', () => {
 		expect(fieldLayout('threads', input([]))).toEqual({ points: {}, labels: [] });
+	});
+
+	it('keeps names inside the field and off each other', () => {
+		const box = { w: 300, h: 400 };
+		const out = settleLabels(
+			[
+				{ key: 'a', text: 'Garden plan', x: 100, y: 100, tone: 'name' },
+				{ key: 'b', text: 'Wedding toast', x: 110, y: 100, tone: 'name' },
+				{ key: 'c', text: 'Repaint the hallway', x: 295, y: 200, tone: 'name' },
+			],
+			box,
+		);
+		const a = out.find((l) => l.key === 'a')!;
+		const b = out.find((l) => l.key === 'b')!;
+		// A narrow field draws names on 18px lines.
+		expect(Math.abs(a.y - b.y) >= 18 || Math.abs(a.x - b.x) >= 60).toBe(true);
+		const c = out.find((l) => l.key === 'c')!;
+		expect(c.x + ('Repaint the hallway'.length * 6 + 8) / 2).toBeLessThanOrEqual(box.w);
+	});
+
+	it('keeps a name for every group on a crowded narrow field when there is room', () => {
+		const box = { w: 327, h: 420 };
+		const names = ['Plan the Lisbon trip', 'Kitchen remodel', 'Garden plan', 'Repaint the hallway', 'The car', 'Home insurance', 'Friday review', 'Wedding toast', 'Bike tune-up'];
+		// Clouds bunched around the middle, as the threads layout does on a phone.
+		const labels = names.map((text, i) => ({ key: `t${i}`, text, x: 120 + (i % 3) * 50, y: 150 + Math.floor(i / 3) * 40, thread: `t${i}`, tone: 'name' as const }));
+		const out = settleLabels(labels, box);
+		expect(out.length).toBe(names.length);
+		for (const l of out) {
+			expect(l.x - (l.text.length * 6 + 22) / 2).toBeGreaterThanOrEqual(0);
+			expect(l.x + (l.text.length * 6 + 22) / 2).toBeLessThanOrEqual(box.w);
+		}
 	});
 });

@@ -9,6 +9,7 @@ describe('the capture line', () => {
 		expect(readCapture('i need to do laundry next week', NOW)).toEqual({ title: 'Do laundry', due_on: '2026-03-16', due_at: null });
 		expect(readCapture('Remember to call the tile shop tomorrow 5pm', NOW)).toMatchObject({ title: 'Call the tile shop', due_on: '2026-03-12' });
 		expect(readCapture('we should clean the gutters this weekend', NOW)).toMatchObject({ title: 'Clean the gutters', due_on: '2026-03-14' });
+		expect(readCapture('Call the dentist tomorrow.', NOW)).toMatchObject({ title: 'Call the dentist', due_on: '2026-03-12' });
 		expect(readCapture('clean the garage next weekend', NOW)).toMatchObject({ title: 'Clean the garage', due_on: '2026-03-21' });
 	});
 

@@ -11,7 +11,11 @@ import type { MapRange } from './map-range';
 import type { NamedPlace } from './route';
 
 class MapState {
-	range = $state<MapRange>('day');
+	/**
+	 * The range each Inbox tab left its map on, by the tab's key. Two tabs
+	 * keep their own; what was read from your server is shared.
+	 */
+	ranges = $state<Record<string, MapRange>>({});
 
 	/** Today's record, and which read it came from (`date:turn:tries`). */
 	day = $state.raw<TimelineDay | null>(null);

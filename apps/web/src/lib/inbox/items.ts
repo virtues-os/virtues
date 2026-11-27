@@ -285,7 +285,6 @@ export function listSections(src: {
 }
 
 
-const DAY = 86_400_000;
 const KIND_ORDER: Record<ItemKind, number> = { needs: 0, insight: 1, task: 2 };
 
 /** A result to accept is for now. Otherwise a task sits on the ring of its due day. */
@@ -300,7 +299,11 @@ export function noteRing(n: Pick<Note, 'until'>, now: Date): Ring {
 	const until = new Date(n.until).getTime();
 	if (Number.isNaN(until)) return 2;
 	const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
-	return until <= endOfToday ? 1 : until <= endOfToday + 6 * DAY ? 2 : 3;
+	// This week ends on Sunday, as it does for a task (`dueGroup`), and
+	// always takes in tomorrow.
+	const toSunday = (7 - now.getDay()) % 7;
+	const endOfWeek = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1 + Math.max(toSunday, 1)).getTime();
+	return until <= endOfToday ? 1 : until <= endOfWeek ? 2 : 3;
 }
 
 /** The thread a note is listed under: its first thread, or its first task's thread. */

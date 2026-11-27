@@ -46,7 +46,7 @@
 	/** Which segment is the page itself, or -1 when the path leaves it out. */
 	const pageAt = $derived(path.withoutPage ? -1 : path.crumbs.length - 1);
 	/** A door whose segment lists its own views (Threads) opens that menu on its own page too. */
-	const listsViews = (crumb: { menu?: { kind: string } }) => crumb.menu?.kind === 'threads';
+	const listsViews = (crumb: { menu?: { kind: string } }) => crumb.menu?.kind === 'threads' || crumb.menu?.kind === 'choices';
 	const pinnable = $derived(canPin(tab.route));
 	const pinned = $derived(pinnable && isPinned(tab.route));
 
@@ -231,7 +231,8 @@
 						data-crumb-menu={i}
 						aria-haspopup="menu"
 						aria-expanded={openCrumb === i}
-						onclick={(e) => showCrumbMenu(i, e.currentTarget)}>{crumb.label}</button
+						onclick={(e) => showCrumbMenu(i, e.currentTarget)}
+						>{crumb.label}{#if crumb.menu.kind === "choices"}<Icon icon="mynaui:chevron-down" width="12" class="crumb-chev" />{/if}</button
 					>
 				{:else if (crumb.route || crumb.run) && i !== pageAt}
 					<button class="crumb link" class:root={i === 0} onclick={() => (crumb.run ? crumb.run() : go(crumb.route!))}
@@ -446,6 +447,12 @@
 
 	/* A segment that opens a menu shows it is a button, and stays lit while
 	   its menu is open. */
+	/* A segment that switches its page (the Inbox's views) says so with a chevron. */
+	.crumb.menu :global(.crumb-chev) {
+		margin-left: 2px;
+		vertical-align: -1px;
+		color: var(--color-foreground-muted);
+	}
 	.crumb.menu:hover,
 	.crumb.menu.open {
 		background: var(--hover-bg);

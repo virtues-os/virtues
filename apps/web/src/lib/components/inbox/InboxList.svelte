@@ -61,11 +61,12 @@
 	}: {
 		/** The sections to draw, already capped. */
 		sections: ListSection[];
-		/** Show all of a section, or only its first rows again. The host keeps which are open. */
-		onShowAll: (key: string, all: boolean) => void;
+		/** Show all of a section, or only its first rows again. The host keeps which are open. Unset while every row shows anyway (a search). */
+		onShowAll?: (key: string, all: boolean) => void;
 		/** The sections you folded, by key. The host keeps them, so a folded section stays folded. */
 		folded: ReadonlySet<string>;
-		onFold: (key: string, folded: boolean) => void;
+		/** Unset while folding would do nothing (a search shows every section open). */
+		onFold?: (key: string, folded: boolean) => void;
 		picked?: string | null;
 		/** The thread whose page is open beside the list, if one is. */
 		pickedThread?: string | null;
@@ -267,7 +268,7 @@
 					class="chev"
 					aria-expanded={open}
 					aria-label={`${open ? 'Fold' : 'Unfold'} ${s.name}`}
-					onclick={() => onFold(s.key, open)}
+					disabled={!onFold} onclick={() => onFold?.(s.key, open)}
 				>
 					<Icon icon="mynaui:chevron-down" width="16" />
 				</button>
@@ -282,12 +283,12 @@
 					class="chev"
 					aria-expanded={open}
 					aria-label={`${open ? 'Fold' : 'Unfold'} ${s.name}`}
-					onclick={() => onFold(s.key, open)}
+					disabled={!onFold} onclick={() => onFold?.(s.key, open)}
 				>
 					<Icon icon="mynaui:chevron-down" width="16" />
 				</button>
 			{:else}
-				<button type="button" class="fold" aria-expanded={open} onclick={() => onFold(s.key, open)}>
+				<button type="button" class="fold" aria-expanded={open} disabled={!onFold} onclick={() => onFold?.(s.key, open)}>
 					{s.name}
 					<Icon icon="mynaui:chevron-down" width="16" />
 				</button>
@@ -361,9 +362,9 @@
 						{/if}
 					{/each}
 				</ul>
-				{#if s.total > (s.cap ?? SECTION_SHOWN)}
+				{#if onShowAll && s.total > (s.cap ?? SECTION_SHOWN)}
 					{@const all = s.rows.length === s.total}
-					<p class="more"><TextAction quiet onclick={() => onShowAll(s.key, !all)}>{all ? 'Show less' : 'Show all'}</TextAction></p>
+					<p class="more"><TextAction quiet onclick={() => onShowAll?.(s.key, !all)}>{all ? 'Show less' : 'Show all'}</TextAction></p>
 				{/if}
 			</div>
 		{/if}
@@ -610,5 +611,14 @@
 		.mk.swap .check {
 			transition: none;
 		}
+	}
+	/* While a search shows every section open, a heading does not fold. */
+	.fold:disabled,
+	.chev:disabled {
+		cursor: default;
+	}
+	.fold:disabled :global(svg),
+	.chev:disabled :global(svg) {
+		display: none;
 	}
 </style>

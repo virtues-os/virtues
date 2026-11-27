@@ -41,6 +41,7 @@
 		threadOf,
 		threads,
 		now,
+		stateKey = 'default',
 	}: {
 		items: InboxItem[];
 		picked?: string | null;
@@ -48,7 +49,15 @@
 		threadOf: (it: InboxItem) => ProjectSummary | null;
 		threads: ProjectSummary[];
 		now: Date;
+		/** Which Inbox tab this calendar belongs to, so two tabs keep their own range and day. */
+		stateKey?: string;
 	} = $props();
+
+	// This tab's range and day, made the first time the tab shows a calendar.
+	untrack(() => {
+		if (!saved.views[stateKey]) saved.views[stateKey] = { range: null, anchor: null };
+	});
+	const view = $derived(saved.views[stateKey] ?? { range: null, anchor: null });
 
 	/** One hour of the time grid, in px. */
 	const HOUR = 48;
@@ -80,8 +89,8 @@
 	const today = $derived(nowAt.day);
 	const nowHour = $derived(nowAt.hour);
 
-	const range = $derived<CalendarRange>(saved.range ?? (width > 0 && width < NARROW ? 'day' : 'week'));
-	const anchor = $derived(saved.anchor ?? fromIsoDay(today));
+	const range = $derived<CalendarRange>(view.range ?? (width > 0 && width < NARROW ? 'day' : 'week'));
+	const anchor = $derived(view.anchor ?? fromIsoDay(today));
 	const days = $derived(rangeDays(range, anchor));
 	const anchorDay = $derived(wallClock(anchor).day);
 	const shown = $derived(range === 'day' ? [anchorDay] : days);
@@ -124,8 +133,12 @@
 		asked.add(m);
 		getSkyWeek(m)
 			.then(
-				(w) => (saved.weeks[m] = w),
-				() => {
+				(w) => {
+					saved.weeks[m] = w;
+					saved.readAt[m] = Date.now();
+				},
+				(e) => {
+					console.error('[InboxCalendar] week failed:', m, e);
 					if (!keepOnError || !(m in saved.weeks)) saved.weeks[m] = 'error';
 				},
 			)
@@ -135,7 +148,14 @@
 	let retries = $state(0);
 	$effect(() => {
 		void retries;
-		for (const m of mondays) if (!untrack(() => m in saved.weeks)) fetchWeek(m, false);
+		// On a return to the calendar, a week that failed or is older than a
+		// refresh is read again, so an old error or old events do not linger.
+		const stale = (m: string) => saved.weeks[m] === 'error' || Date.now() - (saved.readAt[m] ?? 0) > REFRESH_MS;
+		for (const m of mondays) {
+			const have = untrack(() => m in saved.weeks);
+			if (!have) fetchWeek(m, false);
+			else if (untrack(() => stale(m))) fetchWeek(m, true);
+		}
 	});
 	// Read the weeks shown again every few minutes, so a new event or a moved
 	// one shows up. A refresh that fails keeps what was there.
@@ -175,15 +195,15 @@
 
 	function setRange(next: CalendarRange) {
 		// Day view opens on today when today is in the week shown.
-		if (next === 'day' && range !== 'day' && days.includes(today)) saved.anchor = fromIsoDay(today);
-		saved.range = next;
+		if (next === 'day' && range !== 'day' && days.includes(today)) view.anchor = fromIsoDay(today);
+		view.range = next;
 	}
 	function shift(by: number) {
-		saved.anchor = shiftAnchor(range, anchor, by, fromIsoDay(today));
+		view.anchor = shiftAnchor(range, anchor, by, fromIsoDay(today));
 	}
 	function openDay(day: string) {
-		saved.anchor = fromIsoDay(day);
-		saved.range = 'day';
+		view.anchor = fromIsoDay(day);
+		view.range = 'day';
 	}
 	function retry() {
 		for (const m of mondays) if (saved.weeks[m] === 'error') delete saved.weeks[m];
@@ -205,6 +225,15 @@
 	const spoken = (day: string) => fromIsoDay(day).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
 	const inMonth = (day: string) => Number(day.slice(5, 7)) === anchor.getMonth() + 1;
 	const hidden = (day: string) => range === 'day' && day !== anchorDay;
+	/**
+	 * Columns animate only once the calendar has its width. Before that it
+	 * cannot tell Day from Week on a phone, and the first switch would play
+	 * as a slide.
+	 */
+	let settled = $state(false);
+	$effect(() => {
+		if (width > 0 && !settled) requestAnimationFrame(() => (settled = true));
+	});
 
 	/** A month cell's things: its all-day tasks first, then by the hour. */
 	function monthThings(day: string): Block[] {
@@ -245,14 +274,14 @@
 	</div>
 {/snippet}
 
-<section class="calendar" aria-label="Calendar" bind:clientWidth={width}>
-	<div class="head">
+<section class="calendar" class:settled aria-label="Calendar" bind:clientWidth={width}>
+	<div class="head" class:stacked={width > 0 && width < 420}>
 		<h3 class="range">{title}</h3>
 		{#if failed}
 			<span class="failed">Your calendar's events did not load. <TextAction inline onclick={retry}>Try again</TextAction></span>
 		{/if}
 		<span class="nav">
-			<TextAction quiet onclick={() => (saved.anchor = null)}>Today</TextAction>
+			<TextAction quiet onclick={() => (view.anchor = null)}>Today</TextAction>
 			<IconButton icon="mynaui:chevron-left" label="Earlier" size="nested" onclick={() => shift(-1)} />
 			<IconButton icon="mynaui:chevron-right" label="Later" size="nested" onclick={() => shift(1)} />
 		</span>
@@ -378,7 +407,11 @@
 		min-height: 0;
 		min-width: 0;
 	}
+	/* The header keeps its own height: as a flex child of the calendar it
+	   would otherwise shrink, and a wrapped second line would run into the
+	   day names below. */
 	.head {
+		flex: none;
 		display: flex;
 		align-items: center;
 		gap: 12px;
@@ -386,6 +419,16 @@
 		padding: 4px 12px 4px 16px;
 		box-sizing: border-box;
 		border-bottom: 1px solid var(--color-border-subtle);
+	}
+	/* In a phone-wide pane the range takes its own line above the controls. */
+	.head.stacked {
+		flex-wrap: wrap;
+		row-gap: 4px;
+		padding-top: 8px;
+		padding-bottom: 8px;
+	}
+	.head.stacked .range {
+		flex-basis: 100%;
 	}
 	.range {
 		flex: 1 1 auto;
@@ -437,6 +480,10 @@
 	.col {
 		flex: 1 1 0;
 		min-width: 0;
+	}
+	.settled .dhead,
+	.settled .acell,
+	.settled .col {
 		transition:
 			flex-grow var(--motion-layout) var(--ease-premium),
 			opacity var(--motion-state) var(--ease-premium);
@@ -446,6 +493,8 @@
 		flex-grow: 0;
 		opacity: 0;
 		overflow: hidden;
+		padding-left: 0 !important;
+		padding-right: 0 !important;
 		border-left-width: 0 !important;
 	}
 	.dhead {
@@ -740,9 +789,9 @@
 	}
 
 	@media (prefers-reduced-motion: reduce) {
-		.dhead,
-		.acell,
-		.col,
+		.settled .dhead,
+		.settled .acell,
+		.settled .col,
 		.blk,
 		.chip {
 			transition: none;

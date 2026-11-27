@@ -72,7 +72,9 @@
 	let wasShown = false;
 	$effect(() => {
 		if (task) wasShown = true;
-		else if (wasShown && taskId) {
+		// Only the task already on show: a switch to another task is the
+		// taskId effect's load.
+		else if (wasShown && taskId && taskId === loadedId) {
 			wasShown = false;
 			void load(taskId);
 		}
@@ -154,8 +156,8 @@
 	 * answer that comes back after the view moved to another task is not put
 	 * on show.
 	 */
-	async function save(patch: TaskPatch, failure = "Your server couldn't change that", id = task?.id) {
-		if (!id) return;
+	async function save(patch: TaskPatch, failure = "Your server couldn't change that", id = task?.id): Promise<boolean> {
+		if (!id) return false;
 		try {
 			if (tasksStore.find(id)) await tasksStore.update(id, patch);
 			else {
@@ -164,10 +166,11 @@
 			}
 		} catch (e) {
 			toast.error(failure, { description: e instanceof Error ? e.message : undefined });
-			return;
+			return false;
 		}
 		// The change is made; a history that fails to reload says so in its own place.
 		if (id === taskId) await reloadHistory(id);
+		return true;
 	}
 
 	/** Remind you of the task at `when`. It leaves the Inbox until then. */
@@ -202,9 +205,24 @@
 
 	async function toggle() {
 		if (!task) return;
-		if (tasksStore.find(task.id)) await toggleTaskDone(task);
-		else await save({ status: isClosed(task) ? 'open' : 'done' });
-		await reloadHistory();
+		if (isClosed(task) && task.assignee === 'assistant') {
+			await reopen();
+			return;
+		}
+		if (tasksStore.find(task.id)) {
+			await toggleTaskDone(task);
+			await reloadHistory();
+		} else await save({ status: isClosed(task) ? 'open' : 'done' });
+	}
+
+	/**
+	 * Open a closed task again. A request the assistant held comes back as
+	 * yours, so reopening it never starts a new run.
+	 */
+	function reopen() {
+		if (!task) return;
+		const patch: TaskPatch = task.assignee === 'assistant' ? { status: 'open', assignee: 'owner' } : { status: 'open' };
+		return save(patch, "Your server couldn't reopen that");
 	}
 
 	/** Rename the task. An emptied title is not saved, and the field shows the name again. */
@@ -212,7 +230,12 @@
 		if (!task) return;
 		const title = field.value.trim();
 		if (!title) field.value = task.title;
-		else if (title !== task.title) void save({ title }, "Your server couldn't rename that task");
+		else if (title !== task.title) {
+			const before = task.title;
+			void save({ title }, "Your server couldn't rename that task").then((kept) => {
+				if (!kept) field.value = before;
+			});
+		}
 	}
 
 	/**
@@ -291,28 +314,27 @@
 
 	/** What the Status row offers, by where the task stands. */
 	function statusMoves(t: Task): Move[] {
-		if (isClosed(t)) return [{ label: 'Reopen', run: () => void save({ status: 'open' }, "Your server couldn't reopen that") }];
+		if (isClosed(t)) {
+			const yours = t.assignee === 'assistant' ? 'It becomes yours to do.' : undefined;
+			return [{ label: 'Reopen', description: yours, run: () => void reopen() }];
+		}
 		if (isRepeating(t)) return [];
 		const putAway: Move = { label: 'Put away', description: "You won't do it. It leaves your lists.", run: dismiss };
 		if (t.assignee !== 'assistant') return [{ label: 'Mark done', description: 'You finished it.', run: () => void toggle() }, putAway];
 		const takeBack: Move = { label: 'Take it back', description: 'It becomes yours to do.', run: () => void save({ assignee: 'owner' }, "Your server couldn't take that back") };
-		if (t.status === 'ready') {
-			return [
-				{ label: 'Accept', description: 'The task is done.', run: () => void save({ status: 'done' }, "Your server couldn't close that request") },
-				{ label: 'Send back to the assistant', description: 'It reads the task again, with what you changed.', run: () => void save({ status: 'open' }, "Your server couldn't send that back") },
-				takeBack,
-				putAway,
-			];
-		}
+		// The page shows no result while giving tasks to the assistant is not
+		// offered, so a ready request is not accepted or sent back from here.
 		return [takeBack, putAway];
 	}
 
 	function dismiss() {
 		const id = task?.id;
 		if (!id) return;
-		void save({ status: 'dismissed' }, "Your server couldn't put that away", id);
-		toast('Put away', {
-			action: { label: 'Undo', onClick: () => void save({ status: 'open' }, "Your server couldn't bring that back", id) },
+		void save({ status: 'dismissed' }, "Your server couldn't put that away", id).then((kept) => {
+			if (!kept) return;
+			toast('Put away', {
+				action: { label: 'Undo', onClick: () => void save({ status: 'open' }, "Your server couldn't bring that back", id) },
+			});
 		});
 	}
 </script>
@@ -537,7 +559,7 @@
 		</dl>
 
 		{#if repeating}
-			<div class="site"><TaskActions {task} onChanged={reloadHistory} /></div>
+			<div class="site"><TaskActions {task} /></div>
 		{/if}
 
 		<!-- The task's body: what you wrote. -->

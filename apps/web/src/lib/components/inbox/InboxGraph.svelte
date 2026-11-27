@@ -16,7 +16,8 @@
 	import { Button, IconButton, TextAction } from '$lib';
 	import type { ProjectSummary } from '$lib/api/client';
 	import Segmented from '$lib/components/Segmented.svelte';
-	import { LENSES, LENS_LABEL, NO_THREAD_NAME, fieldLayout, threadGroups, type Lens, type Point } from '$lib/inbox/graph';
+	import { LENSES, LENS_LABEL, NARROW_FIELD, fieldLayout, threadGroups, type Lens, type Point } from '$lib/inbox/graph';
+	import { NO_THREAD } from '$lib/inbox/items';
 	import { linkedTo } from '$lib/inbox/graph-links';
 	import type { InboxItem } from '$lib/inbox/items';
 	import { projectColor } from '$lib/sidebar/pin-colors';
@@ -87,7 +88,7 @@
 		threadOrder: threads.map((p) => p.id),
 		threadName: (id: string) => {
 			const p = threadById.get(id);
-			return p ? threadName(p) : NO_THREAD_NAME;
+			return p ? threadName(p) : NO_THREAD;
 		},
 	});
 	/** The threads that have a point, for the list at the top left. */
@@ -129,7 +130,11 @@
 	const shift = $derived.by(() => {
 		const p = chosen && wideEnough ? layout.points[chosen.key] : undefined;
 		const edge = w - CARD_EDGE - 24;
-		return p && p.x + pad.l > edge ? edge - (p.x + pad.l) : 0;
+		if (!p || p.x + pad.l <= edge) return 0;
+		// Never so far that the leftmost point slides under the legend or off the page.
+		const xs = Object.values(layout.points).map((q) => q.x);
+		const room = xs.length ? Math.min(...xs) : 0;
+		return Math.max(edge - (p.x + pad.l), -room);
 	});
 	const target = $derived(Object.fromEntries(Object.entries(layout.points).map(([k, p]) => [k, { x: p.x + pad.l + shift, y: p.y + pad.t }])));
 
@@ -207,14 +212,17 @@
 	let cardHead = $state<HTMLElement | null>(null);
 	let focusCard = false;
 	function choose(key: string) {
-		focusCard = true;
+		// The point already chosen does not change the card, so focus it now.
+		if (key === picked) cardHead?.focus({ preventScroll: true });
+		else focusCard = true;
 		onPick(key);
 	}
 	$effect(() => {
 		void chosen;
-		if (!focusCard || !cardHead) return;
+		const want = focusCard;
+		// The request is for this pick only; a later J or K never pulls focus.
 		focusCard = false;
-		cardHead.focus({ preventScroll: true });
+		if (want && cardHead) cardHead.focus({ preventScroll: true });
 	});
 	const hoveredItem = $derived(hovered && hovered !== picked ? (items.find((it) => it.key === hovered) ?? null) : null);
 	const dimmed = (it: InboxItem) => iso !== null && threadIdOf(it) !== iso;
@@ -299,12 +307,13 @@
 		{#each layout.labels as l (`${lens}:${l.key}`)}
 			<span
 				class="label {l.tone}"
+				class:small={w - pad.l - pad.r < NARROW_FIELD}
 				class:faint={iso !== null && l.thread !== iso && lens === 'threads'}
 				style:left="{l.x + pad.l + shift}px"
 				style:top="{l.y + pad.t}px"
 				style:max-width={l.width ? `${l.width}px` : undefined}
 				aria-hidden="true"
-				in:fade={{ delay: 500 }}
+				in:fade
 				out:fade
 			>
 				{#if l.thread}<span class="sq" style:background={colorOf(l.thread)}></span>{/if}<span class="lt">{l.text}</span>
@@ -343,7 +352,7 @@
 					{#if home && onThread}
 						<button type="button" class="tname link-like" onclick={() => onThread?.(home.id)}>{threadName(home)}</button>
 					{:else}
-						<span class="tname">{home ? threadName(home) : NO_THREAD_NAME}</span>
+						<span class="tname">{home ? threadName(home) : NO_THREAD}</span>
 					{/if}
 				</div>
 				{#if linked.length}
@@ -485,6 +494,11 @@
 		font-family: var(--font-sans);
 		font-size: var(--text-caption);
 		color: var(--color-foreground-muted);
+	}
+	/* On a narrow field names are drawn smaller, as settleLabels measures them. */
+	.label.small {
+		font-size: var(--text-small);
+		line-height: 18px;
 	}
 	.label.faint {
 		opacity: 0.25;

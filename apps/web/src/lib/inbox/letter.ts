@@ -71,8 +71,11 @@ export function inSentence(title: string, names: readonly string[] = []): string
 	if (letters.length > 1 && letters === letters.toUpperCase()) return t;
 	if (/[A-Z]/.test(letters.slice(1))) return t;
 	if (first === 'I' || /^I['’]/.test(first)) return t;
-	if (/['’]s$/.test(first)) return t;
-	const word = first.replace(/['’]s$/, '').replace(/[^\p{L}\p{N}]+$/u, '');
+	// A possessive is a name's ("Nick's"), but a short contraction is a common
+	// word ("What's", "It's") and is lowered like any other.
+	const contraction = /^(?:let|what|it|that|here|there|who|where|how|he|she)['’]s$/i.test(first);
+	if (!contraction && /['’]s$/.test(first)) return t;
+	const word = first.replace(/[^\p{L}\p{N}]+$/u, '');
 	if (names.some((n) => n.split(/\s+/)[0]?.replace(/['’]s$/, '') === word)) return t;
 	return t.charAt(0).toLowerCase() + t.slice(1);
 }

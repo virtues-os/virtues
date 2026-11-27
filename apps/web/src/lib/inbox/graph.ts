@@ -20,15 +20,12 @@
  */
 import type { TaskLink } from '$lib/api/client';
 import { subjectOf } from './graph-links';
-import { RINGS, type InboxItem } from './items';
+import { RINGS, type InboxItem, NO_PERSON, NO_PLACE, NO_THREAD } from './items';
 
 export const LENSES = ['threads', 'time', 'people', 'places'] as const;
 export type Lens = (typeof LENSES)[number];
 export const LENS_LABEL: Record<Lens, string> = { threads: 'Threads', time: 'Time', people: 'People', places: 'Places' };
 
-export const NO_THREAD_NAME = 'No thread';
-export const ON_YOUR_OWN = 'On your own';
-export const NO_PLACE_NAME = 'No place';
 
 /** The distance between two points, center to center, before a crowded layout shrinks it. */
 export const STEP = 18;
@@ -107,7 +104,7 @@ export function threadGroups(input: Pick<FieldInput, 'items' | 'threadIdOf' | 't
 	};
 	return [...by.keys()]
 		.sort((a, b) => rank(a) - rank(b))
-		.map((id) => ({ key: `thread:${id}`, name: id ? input.threadName(id) : NO_THREAD_NAME, thread: id || undefined, rows: by.get(id)! }));
+		.map((id) => ({ key: `thread:${id}`, name: id ? input.threadName(id) : NO_THREAD, thread: id || undefined, rows: by.get(id)! }));
 }
 
 function subjectGroups(input: FieldInput, kind: 'person' | 'place'): Group[] {
@@ -126,7 +123,7 @@ function subjectGroups(input: FieldInput, kind: 'person' | 'place'): Group[] {
 	const named = [...by.values()]
 		.map((g) => ({ key: `${kind}:${g.link.id}`, name: input.nameOf(g.link), rows: g.rows }))
 		.sort((a, b) => a.name.localeCompare(b.name));
-	const rest = none.length ? [{ key: `${kind}:`, name: kind === 'person' ? ON_YOUR_OWN : NO_PLACE_NAME, rows: none }] : [];
+	const rest = none.length ? [{ key: `${kind}:`, name: kind === 'person' ? NO_PERSON : NO_PLACE, rows: none }] : [];
 	return kind === 'person' ? [...rest.map((g) => ({ ...g, middle: true })), ...named] : [...named, ...rest];
 }
 
@@ -306,7 +303,64 @@ function placesLayout(input: FieldInput): FieldLayout {
 /** Where each thing goes in a layout, and the names drawn with it. */
 export function fieldLayout(lens: Lens, input: FieldInput): FieldLayout {
 	if (input.items.length === 0 || input.box.w <= 0 || input.box.h <= 0) return { points: {}, labels: [] };
-	if (lens === 'time') return timeLayout(input);
-	if (lens === 'places') return placesLayout(input);
-	return cloudLayout(lens === 'people' ? subjectGroups(input, 'person') : threadGroups(input), input);
+	const out =
+		lens === 'time' ? timeLayout(input) : lens === 'places' ? placesLayout(input) : cloudLayout(lens === 'people' ? subjectGroups(input, 'person') : threadGroups(input), input);
+	return { ...out, labels: settleLabels(out.labels, input.box) };
+}
+
+/** Below this field width, names are drawn smaller (the view matches it). */
+export const NARROW_FIELD = 480;
+
+/** About how wide a label is drawn, in px: label text, padding and the thread's dot. */
+export function labelWidth(l: FieldLabel, small = false): number {
+	const text = l.text.length * (small ? 6 : 7) + 8 + (l.thread ? 14 : 0);
+	return l.width ? Math.min(l.width, text) : text;
+}
+
+/**
+ * Keep the names on a crowded field readable. Each is held inside the box.
+ * One that would cover a name already placed tries other spots around its
+ * group: a line or two above and below, then to the left and right. If no
+ * spot is clear, it goes where it overlaps least, so every group keeps its
+ * name; only a name with no room anywhere near is left out. Labels are
+ * centered on their x and y, as the view draws them. A narrow field uses
+ * the smaller size the view draws there.
+ */
+export function settleLabels(labels: FieldLabel[], box: { w: number; h: number }): FieldLabel[] {
+	const small = box.w < NARROW_FIELD;
+	const LINE = small ? 18 : 20;
+	type Rect = { x0: number; x1: number; y0: number; y1: number };
+	const placed: Rect[] = [];
+	const out: FieldLabel[] = [];
+	const overlap = (r: Rect) =>
+		placed.reduce((sum, p) => sum + Math.max(0, Math.min(r.x1, p.x1) - Math.max(r.x0, p.x0)) * Math.max(0, Math.min(r.y1, p.y1) - Math.max(r.y0, p.y0)), 0);
+	for (const l of labels) {
+		const half = labelWidth(l, small) / 2;
+		const clampX = (x: number) => Math.min(Math.max(x, half), Math.max(half, box.w - half));
+		const clampY = (y: number) => Math.min(Math.max(y, LINE / 2), Math.max(LINE / 2, box.h - LINE / 2));
+		const side = half + 12;
+		const spots = [
+			[l.x, l.y],
+			[l.x, l.y - LINE],
+			[l.x, l.y + LINE],
+			[l.x, l.y - 2 * LINE],
+			[l.x, l.y + 2 * LINE],
+			[l.x - side, l.y],
+			[l.x + side, l.y],
+			[l.x - side, l.y + LINE],
+			[l.x + side, l.y + LINE],
+		].map(([x, y]) => {
+			const cx = clampX(x);
+			const cy = clampY(y);
+			const r = { x0: cx - half, x1: cx + half, y0: cy - LINE / 2, y1: cy + LINE / 2 };
+			return { x: cx, y: cy, r, cost: overlap(r) };
+		});
+		const clear = spots.find((p) => p.cost === 0);
+		const best = clear ?? spots.reduce((a, b) => (b.cost < a.cost ? b : a));
+		// With no clear spot, a name that would sit mostly on top of another is left out.
+		if (!clear && best.cost > (best.r.x1 - best.r.x0) * LINE * 0.5) continue;
+		placed.push(best.r);
+		out.push({ ...l, x: best.x, y: best.y });
+	}
+	return out;
 }

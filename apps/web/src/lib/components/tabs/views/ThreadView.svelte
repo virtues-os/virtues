@@ -820,7 +820,7 @@
 			<span class="node check">
 				<TaskCheck
 					done={t.status === 'done'}
-					label={t.status === 'done' ? `Mark ${t.title} not done` : `Complete ${t.title}`}
+					label={t.status === 'done' ? `Reopen ${t.title}` : `Complete ${t.title}`}
 					onclick={() => toggleTaskDone(t)}
 				/>
 			</span>

@@ -58,7 +58,8 @@ function letter(items: InboxItem[], range: LetterRange = 'day', now = NOW): Lett
 		now,
 		threadName: (id) => THREADS[id] ?? null,
 		threadOrder: ['move', 'bread', 'blank'],
-		names: (it) => (it.threadId && THREADS[it.threadId] ? [THREADS[it.threadId]] : []),
+		// Only people, places and organizations: a thread's name is often a common word.
+		names: (it) => (it.task?.person_id === 'p_rosa' ? ['Rosa Street'] : []),
 	});
 }
 
@@ -94,8 +95,11 @@ describe('composeLetter', () => {
 		expect(said(letter([task('a', 'Buy milk!', 1)]), 'today')).toEqual(['Today you meant to buy milk.']);
 	});
 
-	it('keeps the capital of a thread name a title starts with', () => {
-		expect(said(letter([task('a', 'Rosa Street planting plan', 1, { thread: 'rosa' })]), 'today')).toEqual(['Today you meant to Rosa Street planting plan.']);
+	it('keeps the capital of a name the task is tied to, and lowers a contraction', () => {
+		const rosa = task('a', 'Rosa Street planting plan', 1);
+		rosa.task!.person_id = 'p_rosa';
+		expect(said(letter([rosa]), 'today')).toEqual(['Today you meant to Rosa Street planting plan.']);
+		expect(inSentence("What's left for the move")).toBe("what's left for the move");
 	});
 
 	it('writes a thread with no name as an untitled thread', () => {

@@ -53,7 +53,8 @@
 		onPick,
 		threadOf,
 		now,
-		range = $bindable(mapState.range),
+		stateKey = 'default',
+		range = $bindable(mapState.ranges[stateKey] ?? 'day'),
 	}: {
 		/** Everything the Inbox lists, in the List's order. The map keeps the ones for its range. */
 		items: InboxItem[];
@@ -63,10 +64,12 @@
 		now: Date;
 		/** The range shown. Bind it to follow or set it from outside. It is kept for the session (map-state). */
 		range?: MapRange;
+		/** Which Inbox tab this map belongs to, so two tabs keep their own range. */
+		stateKey?: string;
 	} = $props();
 
 	$effect(() => {
-		mapState.range = range;
+		mapState.ranges[stateKey] = range;
 	});
 
 	// ── size ─────────────────────────────────────────────────────────────
@@ -113,7 +116,9 @@
 	const slug = $derived(getLocalDateSlug(now));
 	/** The day and the week are read again every five minutes, because their record grows as the day goes. */
 	const turn = $derived(Math.floor(now.getTime() / 300_000));
-	const day = $derived(mapState.day);
+	// A record kept from an earlier day (the map was open over midnight) is
+	// not today's, so it is not drawn as today and does not hide a failure.
+	const day = $derived(mapState.day?.date === slug ? mapState.day : null);
 	const failed = $derived(mapState.dayFailed);
 	const tries = $derived(mapState.tries);
 
@@ -130,6 +135,8 @@
 			})
 			.catch((e) => {
 				console.error('[InboxMap] day failed:', e);
+				// A newer read has started; its answer decides.
+				if (mapState.dayRead !== read) return;
 				mapState.dayRead = null;
 				mapState.dayFailed = true;
 			});
@@ -159,7 +166,9 @@
 				console.error('[InboxMap] place lookup failed:', e);
 				return null;
 			});
-			if (!places) {
+			// The client answers an error with an empty list, so an empty list
+			// is not taken as "none of these are your places": ask again later.
+			if (!places || places.length === 0) {
 				for (const name of names) asked.delete(name);
 				return;
 			}
@@ -242,8 +251,10 @@
 		void Promise.all(want.map((id) => getPlaceById(id).catch(() => 'failed' as const))).then((found) => {
 			const next = { ...mapState.coords };
 			found.forEach((place, i) => {
-				// A lookup that failed is asked again next time; one your server answered is kept.
-				if (place === 'failed') coordsAsked.delete(want[i]);
+				// A lookup that failed, or came back empty (the client answers an
+				// error with null), is asked again next time. A place your server
+				// answered without a location is kept as having none.
+				if (place === 'failed' || place === null) coordsAsked.delete(want[i]);
 				else next[want[i]] = place && place.latitude !== null && place.longitude !== null ? { lat: place.latitude, lng: place.longitude } : null;
 			});
 			mapState.coords = next;

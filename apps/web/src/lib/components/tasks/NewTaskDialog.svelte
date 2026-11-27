@@ -33,7 +33,8 @@
 		title: string;
 		notes: string;
 		home: TaskLink | null;
-		due: { on: string; at: string | null } | null;
+		/** A picked day, `'none'` for No date picked over a typed one, or null to use what the title says. */
+		due: { on: string; at: string | null } | 'none' | null;
 		/** How long it takes, in minutes, when you say. */
 		minutes: number | null;
 		also: TaskLink[];
@@ -58,9 +59,9 @@
 	/** The date typed at the end of the title, when there is one. */
 	const typed = $derived(parseDue(draft.title));
 	const due = $derived(
-		draft.due ?? (typed.due_on ? { on: typed.due_on, at: typed.due_at } : null),
+		draft.due === 'none' ? null : (draft.due ?? (typed.due_on ? { on: typed.due_on, at: typed.due_at } : null)),
 	);
-	/** The title without a typed date, unless a date was picked instead. */
+	/** The title without a typed date, unless a date or No date was picked instead. */
 	const cleanTitle = $derived((draft.due ? draft.title : typed.title).trim());
 
 	const homeThread = $derived(
@@ -185,7 +186,8 @@
 					due_on={due?.on ?? null}
 					due_at={due?.at ?? null}
 					onPick={(on, at) => {
-						draft.due = on ? { on, at } : null;
+						// No date wins over a date typed in the title.
+						draft.due = on ? { on, at } : 'none';
 						close();
 					}}
 				/>

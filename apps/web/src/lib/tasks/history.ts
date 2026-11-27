@@ -35,7 +35,7 @@ export function eventLine(e: TaskEvent, source?: string): string {
 			const said: Record<string, string> = {
 				ready: 'finished a run and left a result',
 				done: e.author === 'owner' ? 'closed it' : 'finished it',
-				dismissed: 'dismissed it',
+				dismissed: 'put it away',
 				active: 'started working on it',
 				open: e.author === 'owner' ? 'sent it back' : 'put it back in the queue',
 			};
