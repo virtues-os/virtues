@@ -831,6 +831,10 @@ async fn get_or_create_system_folder_record(
     .map_err(|e| Error::Database(format!("Failed to check folder: {e}")))?;
 
     if let Some(id) = existing {
+        // A write into a trashed folder brings the folder back. Otherwise the
+        // new file is live but hidden under a trashed parent, and the trash
+        // purge would delete it with the folder.
+        restore_ancestors(pool, &id).await?;
         return Ok(Some(id));
     }
 
@@ -1079,19 +1083,53 @@ async fn soft_delete_subtree(pool: &PgPool, root_id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Recursively permanently delete a folder and its contents from storage and DB
+/// Before a trashed folder is purged: restore the folders above any live row
+/// inside it, and say whether there was one.
+///
+/// A live row can sit under a trashed folder when it was written there by a
+/// path that skipped the folder lookup, or before that lookup restored the
+/// folder. `parent_id` cascades on delete, so purging the folder would take
+/// that row with it. Restoring the chain above it shows the file again, and
+/// the trashed rows beside it are purged on their own later.
+async fn bring_back_live_contents(pool: &PgPool, folder_id: &str) -> Result<bool> {
+    let live_parents = sqlx::query_scalar::<_, String>(
+        r#"
+        WITH RECURSIVE subtree AS (
+            SELECT id, parent_id, deleted_at FROM app_drive_files WHERE parent_id = $1
+            UNION ALL
+            SELECT child.id, child.parent_id, child.deleted_at
+            FROM app_drive_files child
+            JOIN subtree ON child.parent_id = subtree.id
+        )
+        SELECT DISTINCT parent_id FROM subtree
+        WHERE deleted_at IS NULL AND parent_id IS NOT NULL
+        "#,
+    )
+    .bind(folder_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| Error::Database(format!("Failed to check folder contents: {e}")))?;
+
+    for parent_id in &live_parents {
+        restore_ancestors(pool, parent_id).await?;
+    }
+    Ok(!live_parents.is_empty())
+}
+
+/// Recursively permanently delete a trashed folder and its contents from
+/// storage and DB. Every delete here matches trashed rows only, so a row that
+/// was restored while the purge ran stays, and so does everything under it.
 async fn hard_delete_folder_recursive(
     pool: &PgPool,
     config: &DriveConfig,
     folder: &DriveFile,
 ) -> Result<()> {
-    // Get all children (including soft-deleted)
     let children = sqlx::query_as::<_, DriveFile>(
         r#"
         SELECT id, path, filename, mime_type, size_bytes,
                is_folder, parent_id, sha256_hash, extraction_status, deleted_at, created_at, updated_at
         FROM app_drive_files
-        WHERE parent_id = $1
+        WHERE parent_id = $1 AND deleted_at IS NOT NULL
         "#,
     )
     .bind(&folder.id)
@@ -1106,7 +1144,7 @@ async fn hard_delete_folder_recursive(
         } else {
             remove_blob(config, &child.path).await?;
 
-            sqlx::query("DELETE FROM app_drive_files WHERE id = $1")
+            sqlx::query("DELETE FROM app_drive_files WHERE id = $1 AND deleted_at IS NOT NULL")
                 .bind(&child.id)
                 .execute(pool)
                 .await
@@ -1115,8 +1153,8 @@ async fn hard_delete_folder_recursive(
         }
     }
 
-    // Folders only exist as DB rows — nothing to remove from storage.
-    sqlx::query("DELETE FROM app_drive_files WHERE id = $1")
+    // Folders only exist as DB rows, so there is nothing to remove from storage.
+    sqlx::query("DELETE FROM app_drive_files WHERE id = $1 AND deleted_at IS NOT NULL")
         .bind(&folder.id)
         .execute(pool)
         .await
@@ -1341,7 +1379,12 @@ pub async fn purge_file(pool: &PgPool, config: &DriveConfig, file_id: &str) -> R
     let file = get_file_metadata(pool, file_id).await?;
 
     if file.is_folder {
-        // Recursively hard-delete folder contents
+        if bring_back_live_contents(pool, &file.id).await? {
+            return Err(Error::InvalidInput(
+                "This folder holds a file saved after the folder was deleted. The folder is back in your files. Delete what you don't need from there."
+                    .into(),
+            ));
+        }
         hard_delete_folder_recursive(pool, config, &file).await?;
     } else {
         remove_blob(config, &file.path).await?;
@@ -1747,6 +1790,10 @@ async fn get_or_create_folder_record(pool: &PgPool, path: &str) -> Result<Option
     .map_err(|e| Error::Database(format!("Failed to check folder: {e}")))?;
 
     if let Some(id) = existing {
+        // A write into a trashed folder brings the folder back. Otherwise the
+        // new file is live but hidden under a trashed parent, and the trash
+        // purge would delete it with the folder.
+        restore_ancestors(pool, &id).await?;
         return Ok(Some(id));
     }
 
@@ -1948,6 +1995,54 @@ mod tests {
             .unwrap();
         assert_eq!(left, ["kept.txt", "recent.txt"]);
         assert!(is_trashed(&pool, "recent.txt").await, "a day in the trash is not 30");
+    }
+
+    /// A file saved under a trashed folder is live. The purge brings it and
+    /// the folders above it back, and purges only what was trashed.
+    #[sqlx::test]
+    async fn the_trash_purge_keeps_a_live_file_under_a_trashed_folder(pool: PgPool) {
+        seed(&pool, "old", true).await;
+        seed(&pool, "old/a.txt", false).await;
+        seed(&pool, "old/sub", true).await;
+        seed(&pool, "old/sub/new.txt", false).await;
+        sqlx::query(
+            "UPDATE app_drive_files SET deleted_at = now() - interval '31 days' \
+             WHERE path IN ('old', 'old/a.txt', 'old/sub')",
+        )
+        .execute(&pool)
+        .await
+        .expect("trash the tree, leaving the file saved later live");
+
+        let dir = tempfile::tempdir().unwrap();
+        let storage = crate::storage::Storage::file(dir.path().to_string_lossy().into_owned()).unwrap();
+        let config = DriveConfig::new(Arc::new(storage));
+
+        assert_eq!(purge_old_trash(&pool, &config).await.expect("first purge"), 0);
+        assert!(!is_trashed(&pool, "old").await, "the folder above the live file is back");
+        assert!(!is_trashed(&pool, "old/sub").await);
+        assert!(!is_trashed(&pool, "old/sub/new.txt").await);
+
+        assert_eq!(purge_old_trash(&pool, &config).await.expect("second purge"), 1);
+        let left: Vec<String> = sqlx::query_scalar("SELECT path FROM app_drive_files ORDER BY path")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(left, ["old", "old/sub", "old/sub/new.txt"]);
+    }
+
+    /// Writing into a trashed folder brings the folder back, so the new file
+    /// is not hidden under it.
+    #[sqlx::test]
+    async fn a_write_into_a_trashed_folder_restores_it(pool: PgPool) {
+        seed(&pool, "projects", true).await;
+        sqlx::query("UPDATE app_drive_files SET deleted_at = now() WHERE path = 'projects'")
+            .execute(&pool)
+            .await
+            .expect("trash the folder");
+
+        get_or_create_folder_record(&pool, "projects").await.expect("lookup");
+
+        assert!(!is_trashed(&pool, "projects").await);
     }
 
     /// Restore gives back everything that delete took, down the tree — and

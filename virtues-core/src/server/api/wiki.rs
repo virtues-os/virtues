@@ -92,6 +92,10 @@ pub fn routes() -> Router<AppState> {
             delete(delete_person_handler),
         )
         .route(
+            "/api/entities/orgs/:id",
+            delete(delete_org_handler),
+        )
+        .route(
             "/api/entities/people/:id/reclassify-as-org",
             post(reclassify_person_handler),
         )
@@ -310,6 +314,17 @@ pub async fn delete_person_handler(
 ) -> Response {
     match crate::api::entities::delete_person(state.db.pool(), id).await {
         Ok(()) => success_message("Person deleted"),
+        Err(e) => error_response(e),
+    }
+}
+
+/// Delete an organization, and everything that pointed at it.
+pub async fn delete_org_handler(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Response {
+    match crate::api::entities::delete_organization(state.db.pool(), id).await {
+        Ok(()) => success_message("Organization deleted"),
         Err(e) => error_response(e),
     }
 }

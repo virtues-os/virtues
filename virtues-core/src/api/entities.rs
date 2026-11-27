@@ -821,6 +821,22 @@ pub async fn delete_person(pool: &PgPool, id: String) -> Result<()> {
     Ok(())
 }
 
+/// Delete an organization and everything that pointed at it.
+pub async fn delete_organization(pool: &PgPool, id: String) -> Result<()> {
+    purge_subject(pool, "organization", "org", &id).await?;
+
+    let n = sqlx::query("DELETE FROM wiki_orgs WHERE id = $1")
+        .bind(&id)
+        .execute(pool)
+        .await
+        .map_err(|e| Error::Database(format!("Failed to delete organization: {}", e)))?
+        .rows_affected();
+    if n == 0 {
+        return Err(Error::NotFound(format!("Organization not found: {}", id)));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod entity_crud_tests {
     use super::*;
@@ -960,6 +976,35 @@ mod entity_crud_tests {
             .await
             .unwrap();
         assert_eq!(pins, 0, "a pin to a deleted person opens nothing");
+    }
+
+    /// The Wiki offers Delete on organizations, so the route has to exist.
+    #[sqlx::test]
+    async fn deleting_an_organization_takes_its_row_and_pins(pool: PgPool) {
+        sqlx::query("INSERT INTO wiki_orgs (id, name) VALUES ('org_1', 'Studio North')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO app_pins (id, url, label) VALUES ('pin_o', '/org/org_1', 'Studio North')")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        delete_organization(&pool, "org_1".into()).await.unwrap();
+
+        let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM wiki_orgs WHERE id = 'org_1'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(rows, 0);
+        let pins: i64 = sqlx::query_scalar("SELECT count(*) FROM app_pins WHERE url = '/org/org_1'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(pins, 0, "a pin to a deleted organization opens nothing");
+
+        let again = delete_organization(&pool, "org_1".into()).await;
+        assert!(matches!(again, Err(Error::NotFound(_))));
     }
 
     async fn insert_place(pool: &PgPool, id: &str, name: &str, named: bool, lat: f64) {
