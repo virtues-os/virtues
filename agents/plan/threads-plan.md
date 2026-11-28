@@ -542,25 +542,28 @@ changed, and `cd apps/web && pnpm check`.
    the app's `MIN_BOX_API` (`boxApi.ts`) together, because an app that reads
    `state` cannot read a server that only has `is_backlog` and `outcome`. Do
    the sweep in one commit while those files have no other session's edits.
-9. **The thread page.** Rebuild `ThreadView.svelte` and `ThreadHeader.svelte`
+9. **The thread page.** Built on wave with slices 10 and 11 (bbc991ce1).
+   Rebuild `ThreadView.svelte` and `ThreadHeader.svelte`
    to the page above: the side column goes; the state pill; the link pills; Status with who
    wrote it and chips; notes; Tasks with every open task; the two tabs with
    their semantics; the ⋯ menu; the Chat button; the ended state. The line
    and its filters go, and the page stops using `ThreadUpNext` (its planned
    items move to Coming up; `ThreadPreview.svelte` still uses it).
-10. **The Folder.** The merged list of chats and items in your order (drag to
+10. **The Folder.** Built (bbc991ce1). The merged list of chats and items in your order (drag to
     reorder, new items on top), row kinds and dates, the reading notes, the row menu with Also add to and Move to, the
     add picker with Upload files, and Undo on Remove, Move and state changes.
-11. **The Timeline.** The week bars moved in, with their legend and day
+11. **The Timeline.** Built (bbc991ce1). The week bars moved in, with their legend and day
     descriptions; Coming up; months of moments from existing dates; the
     paragraph read from `months` when there is one.
-12. **The sidebar.** The Threads section in `HomePanel.svelte`: active threads
+12. **The sidebar.** Built (76df0f415, and 881ef35eb removed pins from the
+    web app; the server's pin routes wait in `api/pins.rs` with a dated TODO,
+    because the routes file was open in another session). The Threads section in `HomePanel.svelte`: active threads
     in order, reorder by drag and Alt+arrows, one open at a time, Folder rows
     under it, drops that move and Option-drops that add, Finder files, and a
     section that scrolls. Recent keeps only chats in no thread. Remove Pinned: `pinsStore`, the pin actions, the
     Pin items in `getKeepMenuItems` and the tab menu, and the Pinned group.
     Pins are shortcuts, so they go with no migration (decision 5).
-13. **Chat beside.** Save to folder on replies, which makes a page that keeps
+13. **Chat beside.** Built (d13a0cb12). Save to folder on replies, which makes a page that keeps
     the reply's citations as refs. Links in a thread made searchable by the
     path bookmarks already take: adding a link saves it as a bookmark
     (`data_content_bookmark`, which the indexer already reads), and
@@ -569,17 +572,22 @@ changed, and `cd apps/web && pnpm check`.
     where a chat builds its `SearchOptions`, the left end as
     `ScopeMode::Exclusive`, the middle as today's boost, the right end as no
     boost.
-14. **Writing.** The thread-agent plan's slice 1 writes `status` with
+14. **Writing.** Not built: it rides the morning pass, which is the
+    thread-agent plan's slice 1 and does not exist yet. The columns it writes
+    (`current_status_by`, `current_status_refs`, `months`) exist, and the page
+    shows what is written. The thread-agent plan's slice 1 writes `status` with
     `status_by = 'server'` and its refs. Add a monthly step to the same pass:
     after a month closes, if enough happened in a thread, write that month's
     paragraph into `months` with its refs. Never overwrite a month you edited.
     It rides the pass's budget.
-15. **Time in the app.** The tab shell reports which thread the focused tab
+15. **Time in the app.** Built (d13a0cb12). The route is with the task
+    routes for now (dated TODO) because the thread routes file was open in
+    another session. The tab shell reports which thread the focused tab
     belongs to; a small tracker in the web app opens a span on focus with
     recent input, closes it after two minutes without input, on blur or on
     hiding, and posts spans in batches (and on close with `sendBeacon`). The
     server stores them in `app_thread_time` and `thread_week.rs` adds them.
-16. **The phone.** The thread page at phone width (the canvas's phone board):
+16. **The phone.** Built (507804bd1). The thread page at phone width (the canvas's phone board):
     44px targets, the Chat button in the top bar, Tasks, then the tabs. The
     drawer lists the same active threads as the sidebar (decision 7).
 
