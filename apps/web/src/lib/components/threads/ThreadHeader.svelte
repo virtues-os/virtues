@@ -232,7 +232,7 @@
 	<span class="grow"></span>
 
 	{#if !ended}
-		<Button variant="secondary" icon="mynaui:message" onclick={() => newChatInProject(thread, { beside: true })}>Chat</Button>
+		<span class="chat"><Button variant="secondary" icon="mynaui:message" onclick={() => newChatInProject(thread, { beside: true })}>Chat</Button></span>
 	{/if}
 
 	<Popover bind:open={menuOpen} placement="bottom-end" offset={4}>
@@ -538,6 +538,28 @@
 	}
 	.ended > span {
 		flex: 1 1 auto;
+	}
+	/* Narrow (a phone, or one side of a split): the tile and name take the
+	   first line, and the pill, Chat and ⋯ the next, with ⋯ at the right. */
+	@container (max-width: 560px) {
+		.head {
+			flex-wrap: wrap;
+			row-gap: 10px;
+		}
+		.title {
+			flex: 1 1 calc(100% - 60px);
+			font-size: var(--text-heading);
+			line-height: 32px;
+		}
+		.grow {
+			display: none;
+		}
+		.chat {
+			margin-left: auto;
+		}
+		.pill {
+			height: 34px;
+		}
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.tile,

@@ -383,6 +383,12 @@
 		font-size: var(--text-caption);
 		color: var(--color-foreground-muted);
 	}
+	/* A thumb's target on a narrow screen. */
+	@container (max-width: 560px) {
+		.open {
+			height: 44px;
+		}
+	}
 	@media (prefers-reduced-motion: reduce) {
 		.open {
 			transition: none;
