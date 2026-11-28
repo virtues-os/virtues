@@ -22,6 +22,7 @@
 	import { Button, Page, EmptyState, LoadingState } from '$lib';
 	import Chip from '$lib/components/Chip.svelte';
 	import SearchField from '$lib/components/SearchField.svelte';
+	import PageHeading from '$lib/components/PageHeading.svelte';
 	import Segmented from '$lib/components/Segmented.svelte';
 	import BookmarkCard from '$lib/components/bookmarks/BookmarkCard.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
@@ -181,24 +182,29 @@
 	}
 </script>
 
-<Page
-	title="Bookmarks"
-	description="Everything you saved, from every app you connected."
-	maxWidth="full"
->
-	{#snippet actions()}
-		<form class="save-row" onsubmit={save}>
-			<input
-				class="save-input"
-				type="text"
-				bind:value={url}
-				placeholder="Save a link…"
-				aria-label="Link to save"
-				disabled={saving}
-			/>
-			<Button variant="secondary" type="submit" loading={saving} disabled={!url.trim()}>Save</Button>
-		</form>
-	{/snippet}
+{#snippet saveRow()}
+	<form class="save-row" onsubmit={save}>
+		<input
+			class="save-input"
+			type="text"
+			bind:value={url}
+			placeholder="Save a link…"
+			aria-label="Link to save"
+			disabled={saving}
+		/>
+		<Button variant="secondary" type="submit" loading={saving} disabled={!url.trim()}>Save</Button>
+	</form>
+{/snippet}
+{#snippet heading()}
+	<!-- The page keeps its own title on the desktop too, as Threads does. -->
+	<PageHeading
+		title="Bookmarks"
+		description="Everything you saved, from every app you connected."
+		actions={saveRow}
+	/>
+{/snippet}
+
+<Page title="Bookmarks" maxWidth="full" {heading}>
 
 	{#if saveError}
 		<p class="save-error" role="alert">{saveError}</p>

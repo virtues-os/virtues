@@ -146,7 +146,7 @@
 	/>
 {/snippet}
 
-<Page title="Threads" maxWidth="reading" {heading}>
+<Page title="Threads" maxWidth="medium" {heading}>
 
 	<div class="filters" role="tablist" aria-label="Show">
 		{#each FILTERS as f (f.id)}

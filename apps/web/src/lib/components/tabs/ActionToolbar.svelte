@@ -325,7 +325,9 @@
 		gap: 12px;
 		height: 48px;
 		padding: 0 12px;
-		/* No rule under the bar: it is the top of the page's paper. */
+		/* A rule under the bar, edge to edge across the pane, divides the
+		   bar from the page below it. */
+		border-bottom: 1px solid var(--color-border);
 	}
 
 	/* The bar of the pane you are not in keeps its layout and goes quiet:
