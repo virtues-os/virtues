@@ -29,7 +29,8 @@
 //! | 5 | `ios_ingest` stores HealthKit `cycle`, `symptom` and `wrist_temperature` records and tombstones a `deleted` one; the phone turns cycle tracking on only at 5 or above, because a box below 5 drops an unknown type while the phone's anchor moves past it for good (deletions are sent regardless, and a box below 5 loses them) |
 //! | 6 | threads carry `state` (`active`, `background`, `finished`, `dropped`), `current_status_by`, `current_status_refs`, `months`, `answers_from`, `is_suggesting` and `last_looked_at`; `PUT /api/threads/:id` takes `state`, `answers_from` and `is_suggesting`, and a status written there is marked as the owner's; `outcome` and `is_backlog` are still sent, worked out from `state`, and `is_backlog` is still taken |
 //! | 7 | threads carry `cover_url`, which `PUT /api/threads/:id` takes (`null` removes it); `GET /api/threads/:id/previews` gives the first words of each thing in a thread; `POST /api/threads/time` takes spans of time spent in the app; the thread state `dropped` is `archived`, and `outcome` and `POST /api/threads/:id/archive` keep `dropped` for older apps |
-pub const API_VERSION: u32 = 7;
+//! | 8 | threads carry `target_on` and `target_span` (`day`, `week`, `month`, `season`): what a thread aims for, stored as the first day of the span; `PUT /api/threads/:id` takes both, and `target_on: null` removes the target |
+pub const API_VERSION: u32 = 8;
 
 #[cfg(test)]
 mod tests {

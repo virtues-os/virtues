@@ -31,6 +31,7 @@ import {
 	type ProjectDetail
 } from '$lib/api/client';
 import { chatSessions } from '$lib/stores/chatSessions.svelte';
+import type { TargetSpan } from '$lib/threads/target';
 
 /**
  * A chat is filed by its own `thread_id`, which is what the project page and
@@ -227,6 +228,9 @@ export class ProjectStore {
 			accent_color?: string | null;
 			cover_url?: string | null;
 			instructions?: string | null;
+			/** A day inside the target's span; null removes the target (`$lib/threads/target`). */
+			target_on?: string | null;
+			target_span?: TargetSpan;
 			sort_order?: number;
 			thing_id?: string | null;
 			current_status?: string | null;

@@ -373,17 +373,26 @@ column, top to bottom:
    - **Chat** opens a new chat in this thread in the other pane
      (`newChatInProject(detail, { beside: true })`).
    - **Settings** (⋯), in order: Add cover or Change cover and Remove cover,
-     Icon and color, Answers from (a slider from 0 to 100 with its number and
+     Icon and color, Set a target or Change target, Answers from (a slider from 0 to 100 with its number and
      a line that says what search does there, decision 4), Suggestions and
      insights, then Finish, Archive, Move to background or Make active, and
      Delete thread. There is no Rename. The menu leaves out what the server
-     is too old to keep (a cover needs API 7, the two settings API 6).
+     is too old to keep (a target needs API 8, a cover API 7, the two
+     settings API 6).
 
    Under the name: the description on one line, which opens to edit when
    pressed. It is also what every chat in the thread follows
-   (`instructions`). Then one quiet line naming the people, places and
-   organizations the thread's items link (decision 3); a name opens that
-   page beside the thread. The page shows no state row: state is changed in
+   (`instructions`). Then one quiet line: the thread's target when it has
+   one, and the people, places and organizations its items link (decision
+   3); a name opens that page beside the thread.
+
+   The **target** is a day, a week, a month or a season: "By Apr 18, 2027",
+   "Week of Apr 12", "April 2027", "Spring 2027". Pressing it opens "Aim
+   for": a date, the four spans that date sits in, and No target. The server
+   stores the span's first day (`target_on`) and which span it is
+   (`target_span`); the app names it, and names a season by the hemisphere
+   of the browser's time zone. A target is shown as written whether or not
+   it has passed: no countdown, no red, no late state. The page shows no state row: state is changed in
    Settings. An ended thread shows "You finished this thread on {date}.
    Reopen it to add more." with Reopen, and the page is read-only until then.
 4. **The table** (`ThreadList`), with no headings and no lines between rows:
@@ -427,8 +436,6 @@ How the table behaves:
 
 Drawn on the canvas and not built:
 
-- A target on the thread (a day, a week, a month or a season). It needs a
-  column and a migration.
 - A suggestion as a pill on a task row ("Move to Saturday"). It needs the
   morning pass's suggestions (`app_suggestions`) to reach the task list.
 - Selecting several rows, with "Chat about these".
@@ -499,7 +506,8 @@ One new table, `app_thread_time` (decision 11). `app_threads` changes:
 `current_status_by`, `is_suggesting` and `last_looked_at` are the columns the
 thread-agent plan's slice 1 asks for; slice 8 added them, so that slice uses
 them. That plan's `is_background` column is the `background` value of `state`
-instead. Renames were dropped while slice 8 was built: renaming `archived_at` and
+instead. `target_on` and `target_span` came with the target (migration
+0117, API 8). Renames were dropped while slice 8 was built: renaming `archived_at` and
 `current_status` meant editing files other sessions had open, and the names
 do no harm. Status keeps no history: a new status overwrites the old one, and
 months carry the past. `cover_url` came with the folder page (migration 0114).
@@ -671,6 +679,11 @@ changed, and `cd apps/web && pnpm check`.
     icons, three arrangements, Space to peek, find), paste anywhere, a
     shorter cover, and `TaskList` takes `finished`. No server change. Checked
     on a scratch server with invented data at desktop and phone widths.
+20. **The target.** Built. `target_on` and `target_span` on `app_threads`
+    (migration 0117), `PUT /api/threads/:id` takes both, API version 8;
+    `$lib/threads/target` names and offers the spans; the header shows the
+    target and opens "Aim for". The target reaches no prompt yet: a chat in
+    the thread and the morning pass do not read it.
 
 Then a run on a copy of a real server's snapshot before the pull request.
 

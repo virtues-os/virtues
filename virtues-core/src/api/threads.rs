@@ -17,6 +17,10 @@
 //! owner wrote is never rewritten by the server. `months` holds the paragraph
 //! the server writes for each closed month, keyed `YYYY-MM`.
 //!
+//! A thread can aim for a day, a week, a month or a season: `target_on` is the
+//! first day of that span and `target_span` says which ([`target_start`]).
+//! It is a date the owner set, shown as written and never as late.
+//!
 //! `answers_from` is how far a chat in the thread reaches: 0 is only the
 //! thread's items, 1 is everything with no boost, 0.5 (the default) is
 //! everything with the thread's items ranked first.
@@ -36,6 +40,7 @@
 use crate::error::{Error, Result};
 use crate::ids::{generate_id, THREAD_PREFIX};
 use crate::types::Timestamp;
+use chrono::{Datelike, NaiveDate};
 use serde::{Deserialize, Deserializer, Serialize};
 use sqlx::PgPool;
 
@@ -69,6 +74,13 @@ pub struct Thread {
     /// The brief: standing directions the assistant follows in every chat in
     /// this thread. Written by the owner, never by the model.
     pub instructions: Option<String>,
+    /// What the thread aims for: the first day of a day, week, month or
+    /// season ([`target_start`]). None is no target.
+    #[serde(default)]
+    pub target_on: Option<NaiveDate>,
+    /// One of [`TARGET_SPANS`], set whenever `target_on` is.
+    #[serde(default)]
+    pub target_span: Option<String>,
     pub sort_order: i32,
     /// When the thread ended: kept, out of the working view. Distinct from
     /// `deleted_at` (the trash): an ended thread is one the owner closed, a
@@ -259,6 +271,28 @@ impl Outcome {
 /// The four values of `app_threads.state`.
 pub const STATES: [&str; 4] = ["active", "background", "finished", "archived"];
 
+/// The four values of `app_threads.target_span`.
+pub const TARGET_SPANS: [&str; 4] = ["day", "week", "month", "season"];
+
+/// The first day of the span that holds `day`: the day itself, its week's
+/// Monday, the first of its month, or the first of its season. Seasons start
+/// on the first of March, June, September and December, so January and
+/// February belong to the season that began the December before. Which name
+/// a season has depends on the hemisphere, so the app names it and the server
+/// stores only where it starts.
+pub fn target_start(day: NaiveDate, span: &str) -> NaiveDate {
+    let first_of = |year: i32, month: u32| NaiveDate::from_ymd_opt(year, month, 1).unwrap_or(day);
+    match span {
+        "week" => day - chrono::Duration::days(i64::from(day.weekday().num_days_from_monday())),
+        "month" => first_of(day.year(), day.month()),
+        "season" => match day.month() {
+            1 | 2 => first_of(day.year() - 1, 12),
+            m => first_of(day.year(), m - m % 3),
+        },
+        _ => day,
+    }
+}
+
 /// Update a Thread. `Option<Option<T>>` fields are tri-state: absent = leave,
 /// `Some(None)` = clear, `Some(Some(v))` = set.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -273,6 +307,14 @@ pub struct UpdateThreadRequest {
     pub cover_url: Option<Option<String>>,
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub instructions: Option<Option<String>>,
+    /// A day inside the span the thread aims for; it is stored as the span's
+    /// first day. `null` removes the target. Sent without `target_span` it
+    /// keeps the span the thread has, or is a day.
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub target_on: Option<Option<NaiveDate>>,
+    /// One of [`TARGET_SPANS`]. Sent alone it widens or narrows the target
+    /// the thread already has, and does nothing to a thread without one.
+    pub target_span: Option<String>,
     pub sort_order: Option<i32>,
     /// The thing this thread sits under. `null` takes it out from under one.
     #[serde(default, deserialize_with = "deserialize_double_option")]
@@ -348,7 +390,8 @@ pub struct ThreadGraph {
 /// A thread row as [`Thread`] reads it, from `app_threads` unaliased. The
 /// thing's name is resolved here so no reader needs a second query to say
 /// what a thread sits under.
-const THREAD_COLUMNS: &str = "id, name, icon, accent_color, cover_url, instructions, sort_order, \
+const THREAD_COLUMNS: &str = "id, name, icon, accent_color, cover_url, instructions, \
+     target_on, target_span, sort_order, \
      archived_at, state, \
      CASE state WHEN 'finished' THEN 'finished' WHEN 'archived' THEN 'dropped' END AS outcome, \
      (state = 'background') AS is_backlog, thing_id, \
@@ -567,6 +610,20 @@ pub async fn update_thread(pool: &PgPool, id: &str, req: UpdateThreadRequest) ->
         Some(value) => Some(value.map(|v| v.trim().to_string()).filter(|v| !v.is_empty())),
         None => None,
     };
+    if let Some(span) = req.target_span.as_deref().filter(|s| !TARGET_SPANS.contains(s)) {
+        return Err(Error::InvalidInput(format!(
+            "A target is one of {}, not {span}",
+            TARGET_SPANS.join(", ")
+        )));
+    }
+    let target_day = match req.target_on {
+        Some(day) => day,
+        None => existing.target_on,
+    };
+    let target = target_day.map(|day| {
+        let span = req.target_span.or(existing.target_span).unwrap_or_else(|| "day".to_string());
+        (target_start(day, &span), span)
+    });
 
     let thread = sqlx::query_as::<_, Thread>(&format!(
         "UPDATE app_threads \
@@ -576,6 +633,7 @@ pub async fn update_thread(pool: &PgPool, id: &str, req: UpdateThreadRequest) ->
              archived_at = CASE WHEN $8 IN ('finished', 'archived') THEN COALESCE(archived_at, now()) \
                                 ELSE NULL END, \
              answers_from = $11, is_suggesting = $12, cover_url = $14, \
+             target_on = $15, target_span = $16, \
              current_status = CASE WHEN $13 THEN $10 ELSE current_status END, \
              current_status_at = CASE WHEN $13 AND current_status IS DISTINCT FROM $10 THEN now() \
                                       ELSE current_status_at END, \
@@ -601,6 +659,8 @@ pub async fn update_thread(pool: &PgPool, id: &str, req: UpdateThreadRequest) ->
     .bind(req.is_suggesting.unwrap_or(existing.is_suggesting))
     .bind(status.is_some())
     .bind(&cover_url)
+    .bind(target.as_ref().map(|(day, _)| *day))
+    .bind(target.as_ref().map(|(_, span)| span.as_str()))
     .fetch_one(pool)
     .await
     .map_err(|e| Error::Database(format!("Failed to update thread: {}", e)))?;
@@ -1533,6 +1593,50 @@ mod tests {
         add_thread_item(&pool, &t.id, AddThreadItemRequest { url: "/page/page_tide".into() }).await.unwrap();
         let previews = thread_previews(&pool, &t.id).await.unwrap();
         assert_eq!(previews["/page/page_tide"].text, "Spring tides\nThey come at new and full moon.");
+    }
+
+    #[test]
+    fn a_target_is_stored_as_the_first_day_of_its_span() {
+        let day = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        // 2027-04-18 is a Sunday, so its week began on Monday the 12th.
+        let on = day(2027, 4, 18);
+        assert_eq!(target_start(on, "day"), on);
+        assert_eq!(target_start(on, "week"), day(2027, 4, 12));
+        assert_eq!(target_start(on, "month"), day(2027, 4, 1));
+        assert_eq!(target_start(on, "season"), day(2027, 3, 1));
+        assert_eq!(target_start(day(2027, 12, 31), "season"), day(2027, 12, 1));
+        assert_eq!(target_start(day(2027, 1, 9), "season"), day(2026, 12, 1), "January belongs to the season December began");
+        assert_eq!(target_start(day(2027, 3, 1), "week"), day(2027, 3, 1), "a Monday is its own week's start");
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_target_is_set_widened_kept_and_removed(pool: PgPool) {
+        let day = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        let t = create_thread(&pool, named("Race")).await.expect("create");
+        assert!(t.target_on.is_none() && t.target_span.is_none());
+
+        let set = UpdateThreadRequest { target_on: Some(Some(day(2027, 4, 18))), ..Default::default() };
+        let got = update_thread(&pool, &t.id, set).await.unwrap();
+        assert_eq!((got.target_on, got.target_span.as_deref()), (Some(day(2027, 4, 18)), Some("day")), "a date alone is a day");
+
+        let widen = UpdateThreadRequest { target_span: Some("month".into()), ..Default::default() };
+        let got = update_thread(&pool, &t.id, widen).await.unwrap();
+        assert_eq!((got.target_on, got.target_span.as_deref()), (Some(day(2027, 4, 1)), Some("month")));
+
+        let rename = UpdateThreadRequest { name: Some("Spring race".into()), ..Default::default() };
+        let got = update_thread(&pool, &t.id, rename).await.unwrap();
+        assert_eq!(got.target_on, Some(day(2027, 4, 1)), "an edit that leaves it out keeps it");
+
+        let wrong = UpdateThreadRequest { target_span: Some("year".into()), ..Default::default() };
+        assert!(update_thread(&pool, &t.id, wrong).await.is_err());
+
+        let clear = UpdateThreadRequest { target_on: Some(None), ..Default::default() };
+        let got = update_thread(&pool, &t.id, clear).await.unwrap();
+        assert!(got.target_on.is_none() && got.target_span.is_none());
+
+        let span_only = UpdateThreadRequest { target_span: Some("week".into()), ..Default::default() };
+        let got = update_thread(&pool, &t.id, span_only).await.unwrap();
+        assert!(got.target_span.is_none(), "a span with no date sets nothing");
     }
 
     /// A link filed in a thread is saved as a bookmark, so it gets indexed

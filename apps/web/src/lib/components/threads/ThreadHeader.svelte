@@ -2,8 +2,11 @@
 	/**
 	 * The top of a thread's page, under its cover: the tile, the name edited
 	 * in place with the page's four controls beside it, the description on one
-	 * line, and a quiet line naming the people, places and organizations the
-	 * thread's items link.
+	 * line, and a quiet line with the thread's target (a day, week, month or
+	 * season, `$lib/threads/target`) and the people, places and organizations
+	 * its items link. Pressing the target opens "Aim for", where a date and
+	 * one of the four spans set it; a thread without one gets it from the
+	 * settings menu.
 	 *
 	 * The controls: View (lines or icons, the order, which kinds, finished
 	 * tasks, find), Add (a task, a page, a chat, files, or something you
@@ -16,7 +19,7 @@
 	 * tabs and pickers. With a cover the tile overlaps its bottom edge.
 	 *
 	 * The settings menu leaves out what the server is too old to keep: a
-	 * cover needs API 7, and Answers from and Suggestions need API 6. An ended
+	 * target needs API 8, a cover API 7, and Answers from and Suggestions API 6. An ended
 	 * thread says so once, with Reopen, and is read-only until then.
 	 */
 	import { threadState, type ProjectDetail, type ProjectGraphNode } from '$lib/api/client';
@@ -26,11 +29,13 @@
 	import IconPicker from '$lib/components/IconPicker.svelte';
 	import MenuItem from '$lib/components/MenuItem.svelte';
 	import ProjectGlyph from '$lib/components/ProjectGlyph.svelte';
-	import { Button, IconButton } from '$lib';
+	import { Button, IconButton, Input } from '$lib';
 	import { Popover } from '$lib/floating';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { projectColor } from '$lib/sidebar/pin-colors';
+	import { TARGET_MIN_API, targetChoices, targetLabel, targetOf, type ThreadTarget } from '$lib/threads/target';
 	import { threadViewPrefs, type ShowKind } from '$lib/threads/viewPrefs.svelte';
+	import { getLocalDateSlug } from '$lib/utils/dateUtils';
 	import { THREAD_ICON } from '$lib/utils/iconHelpers';
 	import { deleteProject, endProject, newChatInProject, openProjects, reopenProject } from '$lib/utils/projectActions';
 	import { toast } from 'svelte-sonner';
@@ -79,6 +84,8 @@
 		icon?: string | null;
 		accent_color?: string | null;
 		cover_url?: string | null;
+		target_on?: string | null;
+		target_span?: ThreadTarget['span'];
 		state?: 'active' | 'background';
 		answers_from?: number;
 		is_suggesting?: boolean;
@@ -135,6 +142,19 @@
 	$effect(() => {
 		void boxApiVersion().then((v) => (boxApi = v ?? 0));
 	});
+
+	// The target: a date you set, shown as written. The picker starts on the
+	// target's day, or today, and offers the four spans that day sits in.
+	const target = $derived(targetOf(thread));
+	const targetText = $derived(target ? `${target.span === 'day' ? 'By ' : ''}${targetLabel(target)}` : '');
+	const canTarget = $derived(!ended && boxApi >= TARGET_MIN_API);
+	let targetOpen = $state(false);
+	let targetDay = $state(getLocalDateSlug());
+	$effect(() => {
+		if (targetOpen) targetDay = target?.on ?? getLocalDateSlug();
+	});
+	/** A date field can be cleared; the choices need a whole date. */
+	const choices = $derived(/^\d{4}-\d{2}-\d{2}$/.test(targetDay) ? targetChoices(targetDay) : []);
 
 	// Answers from: the slider runs 0 to 100 and saves when you let go. The
 	// words say what search does at that number, as `reach` in
@@ -310,6 +330,16 @@
 								iconOpen = true;
 							}}
 						/>
+						{#if canTarget}
+							<MenuItem
+								icon="mynaui:target"
+								label={target ? 'Change target' : 'Set a target'}
+								onclick={() => {
+									close();
+									targetOpen = true;
+								}}
+							/>
+						{/if}
 						{#if boxApi >= 6}
 							<div class="gap"></div>
 							<div class="reach">
@@ -401,12 +431,51 @@
 	<button type="button" class="dek empty" onclick={openBrief}>What is this thread for?</button>
 {/if}
 
-{#if links.length > 0}
-	<p class="facts" aria-label="Linked in this thread">
+{#if target || links.length > 0 || targetOpen}
+	<div class="facts">
+		<Popover bind:open={targetOpen} placement="bottom-start" offset={4}>
+			{#snippet trigger({ toggle }: { toggle: () => void })}
+				{#if target && canTarget}
+					<button
+						type="button"
+						class="link"
+						aria-haspopup="dialog"
+						aria-expanded={targetOpen}
+						aria-label={`Target: ${targetText}. Press to change`}
+						onclick={toggle}>{targetText}</button
+					>
+				{:else if target}
+					<span>{targetText}</span>
+				{:else}
+					<span class="target-anchor" aria-hidden="true"></span>
+				{/if}
+			{/snippet}
+			{#snippet children({ close }: { close: () => void })}
+				<div class="menu aim" role="dialog" aria-label="Aim for">
+					<div class="menu-label">Aim for</div>
+					<div class="aim-day">
+						<Input type="date" bind:value={targetDay} id={`target-${thread.id}`} />
+					</div>
+					{#each choices as c (c.span)}
+						<MenuItem
+							role="menuitemradio"
+							checked={target?.span === c.span && target.on === c.target.on}
+							label={c.kind}
+							shortcut={c.label}
+							onclick={() => choose(close, () => save({ target_on: c.target.on, target_span: c.span }))}
+						/>
+					{/each}
+					{#if target}
+						<div class="gap"></div>
+						<MenuItem label="No target" onclick={() => choose(close, () => save({ target_on: null }))} />
+					{/if}
+				</div>
+			{/snippet}
+		</Popover>{#if target && links.length > 0}<span aria-hidden="true">{' · '}</span>{/if}
 		{#each links.slice(0, 8) as link, i (link.url)}
 			<button type="button" class="link" onclick={() => onOpenLink?.(link.url)}>{link.name}</button>{i < Math.min(links.length, 8) - 1 ? ', ' : ''}
 		{/each}
-	</p>
+	</div>
 {/if}
 
 {#if ended}
@@ -554,6 +623,18 @@
 		right: 0;
 		width: 1px;
 		height: 1px;
+	}
+	/* Where "Aim for" opens when the thread has no target to press yet. */
+	.target-anchor {
+		display: inline-block;
+		width: 1px;
+		height: 16px;
+	}
+	.aim {
+		min-width: 280px;
+	}
+	.aim-day {
+		padding: 4px 8px 8px;
 	}
 	.facts {
 		margin: 4px 0 0;
