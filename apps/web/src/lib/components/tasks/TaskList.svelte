@@ -766,9 +766,24 @@
 		font-size: var(--text-small);
 	}
 	.task-list.serif .check :global(button.glyph) {
-		width: 14px;
-		height: 14px;
+		width: 12px;
+		height: 12px;
+		margin: 0;
 		border-color: var(--color-foreground-subtle);
+	}
+	/* The ring sits in the 16px a row's icon takes, so titles line up. */
+	.task-list.serif .check {
+		display: grid;
+		place-items: center;
+		width: 16px;
+	}
+	/* The ring is small, so its tick is too, and it takes a press well outside itself. */
+	.task-list.serif .check :global(button.glyph svg) {
+		width: 8px;
+		height: 8px;
+	}
+	.task-list.serif .check :global(button.glyph::after) {
+		inset: -6px;
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.row {
