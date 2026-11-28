@@ -7,7 +7,8 @@
 	 * its items link. Pressing the target opens "Aim for", where a date and
 	 * one of the four spans set it. The line is there before either is set:
 	 * it then reads "Set a target" and "Link a person or place", each a
-	 * button, so a new thread shows where both go.
+	 * button, so a new thread shows where both go. Once the thread links
+	 * someone, a small plus after the names links another.
 	 *
 	 * The controls: View (lines or icons, the order, which kinds, finished
 	 * tasks, find), Add (a task, a page, a chat, files, or something you
@@ -163,8 +164,8 @@
 	$effect(() => {
 		if (targetOpen) targetDay = target?.on ?? getLocalDateSlug();
 	});
-	/** Nothing links yet and the thread can take one, so the line offers it. */
-	const canLink = $derived(!ended && linksReady && links.length === 0 && !!onAddLink);
+	/** The thread can take a link: offered in words while it has none, and as a plus after the names once it has. */
+	const canLink = $derived(!ended && linksReady && !!onAddLink);
 	/** A date field can be cleared; the choices need a whole date. */
 	const choices = $derived(/^\d{4}-\d{2}-\d{2}$/.test(targetDay) ? targetChoices(targetDay) : []);
 
@@ -479,8 +480,12 @@
 		{#each links.slice(0, 8) as link, i (link.url)}
 			<button type="button" class="link" onclick={() => onOpenLink?.(link.url)}>{link.name}</button>{i < Math.min(links.length, 8) - 1 ? ', ' : ''}
 		{/each}
-		{#if canLink}
+		{#if canLink && links.length === 0}
 			<button type="button" class="link empty" onclick={(e) => onAddLink?.(e)}>Link a person or place</button>
+		{:else if canLink}
+			<button type="button" class="link more" aria-label="Link another person or place" data-tip="Link another" onclick={(e) => onAddLink?.(e)}>
+				<Icon icon="mynaui:plus" width="12" />
+			</button>
 		{/if}
 	</div>
 {/if}
@@ -667,6 +672,19 @@
 	.sep {
 		margin: 0 8px;
 		color: var(--color-foreground-subtle);
+	}
+	/* The plus after the names: the line's height to press, and quiet until pointed at. */
+	.link.more {
+		display: inline-flex;
+		align-items: center;
+		height: 24px;
+		padding: 0 4px;
+		vertical-align: top;
+		color: var(--color-foreground-subtle);
+	}
+	.link.more:hover,
+	.link.more:focus-visible {
+		color: var(--color-foreground);
 	}
 	.menu {
 		display: flex;

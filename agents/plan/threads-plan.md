@@ -389,7 +389,9 @@ column, top to bottom:
    even in null", 2026-11-28): it then reads "Set a target" and "Link a
    person or place", each a quiet button. The first opens "Aim for" and
    needs API 8; the second opens the picker for a person, place or
-   organization. An ended thread shows neither.
+   organization. Once the thread links someone, a small plus after the
+   names opens the same picker to link another. An ended thread shows none
+   of these.
 
    The **target** is a day, a week, a month or a season: "By Apr 18, 2027",
    "Week of Apr 12", "April 2027", "Spring 2027". Pressing it opens "Aim
