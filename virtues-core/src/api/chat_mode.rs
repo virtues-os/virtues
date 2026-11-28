@@ -551,11 +551,14 @@ pub(crate) mod tests {
             // sql_query, search and delete_data. Just above its size when it
             // shipped on 2026-11-18.
             ("delete-data", 9_950),
-            // Just above its size when it shipped on 2026-11-20.
-            ("insight-report", 13_450),
+            // Just above its size when it shipped on 2026-11-20. Rose 50 on
+            // 2026-11-28 with sql_query, which is inside its own group's
+            // ceiling.
+            ("insight-report", 13_500),
             // Rose 50 on 2026-11-25 with sql_query.
             ("meeting-prep", 9_400),
-            ("morning-brief", 9_650),
+            // Rose 50 on 2026-11-28 with sql_query.
+            ("morning-brief", 9_700),
             ("new-skill", 3_850),
             ("trip-planner", 10_250),
             ("weekly-review", 9_950),

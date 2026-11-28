@@ -35,10 +35,11 @@ pub const API_VERSION: u32 = 9;
 
 #[cfg(test)]
 mod tests {
-    /// Cycle tracking on the phone turns on only at 5: a box below it drops
-    /// the new HealthKit types while the phone's anchor moves past them.
+    /// Cycle tracking on the phone turns on at 5 or above: a box below it
+    /// drops the new HealthKit types while the phone's anchor moves past
+    /// them. The version only rises, so this holds from 5 on.
     #[test]
     fn the_box_takes_cycle_samples() {
-        assert_eq!(super::API_VERSION, 5);
+        assert!(super::API_VERSION >= 5);
     }
 }
