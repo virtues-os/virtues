@@ -75,7 +75,7 @@ pub async fn week_at(pool: &PgPool, start: NaiveDate, now: DateTime<Utc>) -> Res
 
     let threads: Vec<(String, String, Option<String>, Option<String>)> = sqlx::query_as(
         "SELECT id, name, icon, accent_color FROM app_threads
-         WHERE deleted_at IS NULL AND archived_at IS NULL AND NOT is_backlog
+         WHERE deleted_at IS NULL AND state = 'active'
          ORDER BY sort_order ASC, updated_at DESC",
     )
     .fetch_all(pool)
@@ -256,13 +256,13 @@ mod tests {
 
     /// A filed event splits at now into spent and ahead, a dated task is a
     /// dot ahead, a finished one a dot spent, a past open task waits on
-    /// today, and an unfiled event is time in no thread. Backlog threads
+    /// today, and an unfiled event is time in no thread. Background threads
     /// stay out, and so does an all-day span.
     #[sqlx::test(migrations = "./migrations")]
     async fn a_week_counts_filed_time_and_tasks(pool: PgPool) {
         sqlx::query(
-            "INSERT INTO app_threads (id, name, is_backlog)
-             VALUES ('nb_hall', 'Repaint the hallway', false), ('nb_later', 'Learn to bake', true)",
+            "INSERT INTO app_threads (id, name, state)
+             VALUES ('nb_hall', 'Repaint the hallway', 'active'), ('nb_later', 'Learn to bake', 'background')",
         )
         .execute(&pool)
         .await

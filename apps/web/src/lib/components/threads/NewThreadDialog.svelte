@@ -1,8 +1,9 @@
 <script lang="ts">
 	/**
 	 * New thread, on the frame New task shares: its glyph and color, its
-	 * name, why you are following it, then chips for where it stands (active
-	 * or backlog), how things get filed in it, and the thing it sits under.
+	 * name, why you are following it, then chips for its state (active or
+	 * background) and the thing it sits under. How things get filed is not
+	 * offered until your server can file on its own.
 	 *
 	 * Closing keeps the draft until it is empty or the thread is made.
 	 */
@@ -28,12 +29,11 @@
 		icon: string | null;
 		color: string | null;
 		backlog: boolean;
-		automatic: boolean;
 		under: string | null;
 	}
 
 	function blank(under: string | null): Draft {
-		return { name: '', why: '', icon: null, color: null, backlog: false, automatic: false, under };
+		return { name: '', why: '', icon: null, color: null, backlog: false, under };
 	}
 
 	let draft = $state<Draft>(blank(null));
@@ -63,8 +63,7 @@
 				accent_color: draft.color,
 				thing_id: draft.under,
 				instructions: draft.why.trim() || null,
-				is_backlog: draft.backlog,
-				is_adding_automatic: draft.automatic,
+				state: draft.backlog ? 'background' : 'active',
 			});
 			const show = newThreadDialog.onOpen ?? ((route: string, label: string) => windowShellStore.openTabFromRoute(route, { label }));
 			draft = blank(null);
@@ -130,7 +129,7 @@
 	{/snippet}
 
 	{#snippet chips()}
-		<CreateChip icon={draft.backlog ? 'mynaui:archive' : 'mynaui:circle-half'} label={draft.backlog ? 'Backlog' : 'Active'}>
+		<CreateChip icon={draft.backlog ? 'mynaui:archive' : 'mynaui:circle-half'} label={draft.backlog ? 'Background' : 'Active'}>
 			{#snippet menu({ close })}
 				<MenuItem
 					role="menuitemradio"
@@ -147,40 +146,10 @@
 					role="menuitemradio"
 					icon="mynaui:archive"
 					checked={draft.backlog}
-					label="Backlog"
-					description="It waits until you come back to it."
+					label="Background"
+					description="It stays out of your way until something needs you."
 					onclick={() => {
 						draft.backlog = true;
-						close();
-					}}
-				/>
-			{/snippet}
-		</CreateChip>
-
-		<CreateChip
-			icon={draft.automatic ? 'mynaui:sparkles' : 'mynaui:hand'}
-			label={draft.automatic ? 'Adding: Automatic' : 'Adding: Manual'}
-		>
-			{#snippet menu({ close })}
-				<MenuItem
-					role="menuitemradio"
-					icon="mynaui:hand"
-					checked={!draft.automatic}
-					label="Manual"
-					description="Only what you add is filed here."
-					onclick={() => {
-						draft.automatic = false;
-						close();
-					}}
-				/>
-				<MenuItem
-					role="menuitemradio"
-					icon="mynaui:sparkles"
-					checked={draft.automatic}
-					label="Automatic"
-					description="Your server also files what it is sure belongs here, and asks about the rest."
-					onclick={() => {
-						draft.automatic = true;
 						close();
 					}}
 				/>

@@ -9,7 +9,7 @@
 	 * An ended thread says so once, under the header, with Reopen, and its
 	 * name and brief are read-only until then.
 	 */
-	import type { ProjectDetail } from '$lib/api/client';
+	import { threadState, type ProjectDetail } from '$lib/api/client';
 	import Icon from '$lib/components/Icon.svelte';
 	import IconPicker from '$lib/components/IconPicker.svelte';
 	import MenuItem from '$lib/components/MenuItem.svelte';
@@ -62,7 +62,7 @@
 	let iconOpen = $state(false);
 	let menuOpen = $state(false);
 	const color = $derived(projectColor(thread));
-	const dropped = $derived(thread.outcome === 'dropped');
+	const dropped = $derived(threadState(thread) === 'dropped');
 	/** An ended thread is read, not edited, until it is reopened. */
 	const ended = $derived(!!thread.archived_at);
 

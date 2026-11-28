@@ -13,7 +13,7 @@
 	 * fact is said in one place. Anything dropped on the page is added to it.
 	 */
 	import type { Tab } from '$lib/tabs/types';
-	import type { ProjectChat, ProjectDetail, ProjectGraphNode, ProjectItemRole, Task, Week } from '$lib/api/client';
+	import type { ProjectChat, ProjectDetail, ProjectGraphNode, ProjectItemRole, Task, ThreadState, Week } from '$lib/api/client';
 	import DetailFrame from '$lib/components/DetailFrame.svelte';
 	import Icon from '$lib/components/Icon.svelte';
 	import MenuItem from '$lib/components/MenuItem.svelte';
@@ -39,7 +39,7 @@
 	import type { ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 	import { toast } from 'svelte-sonner';
 	import { onMount } from 'svelte';
-	import { ApiError, uploadDriveFile, addProjectItem, reextractDriveFile, getProjectGraph, getThreadWeek } from '$lib/api/client';
+	import { ApiError, uploadDriveFile, addProjectItem, reextractDriveFile, getProjectGraph, getThreadWeek, threadState } from '$lib/api/client';
 	import { projectColor } from '$lib/sidebar/pin-colors';
 	import { askVirtues } from '$lib/stores/pendingPrompt.svelte';
 	import { newTaskDialog } from '$lib/stores/newTask.svelte';
@@ -187,7 +187,7 @@
 	}
 
 	// ── properties ─────────────────────────────────────────────────────────
-	async function setProps(patch: { is_backlog?: boolean; is_adding_automatic?: boolean; thing_id?: string | null }) {
+	async function setProps(patch: { state?: ThreadState; is_adding_automatic?: boolean; thing_id?: string | null }) {
 		const id = threadId;
 		if (!id) return;
 		try {
@@ -198,20 +198,18 @@
 		}
 	}
 
-	type Status = 'active' | 'backlog' | 'finished' | 'dropped';
-	const status = $derived<Status>(
-		!detail ? 'active' : detail.archived_at ? (detail.outcome === 'dropped' ? 'dropped' : 'finished') : detail.is_backlog ? 'backlog' : 'active',
-	);
+	type Status = ThreadState;
+	const status = $derived<Status>(detail ? threadState(detail) : 'active');
 	const STATUS_ICON: Record<Status, string> = {
 		active: 'mynaui:circle-half',
-		backlog: 'mynaui:archive',
+		background: 'mynaui:archive',
 		finished: 'mynaui:check-circle',
 		dropped: 'mynaui:x-circle',
 	};
 	const statusText = $derived.by(() => {
 		if (!detail) return '';
 		if (detail.archived_at) return `${outcomeLabel(detail)} ${shortDay(localDay(new Date(detail.archived_at)))}`;
-		return detail.is_backlog ? 'In your backlog' : 'Active';
+		return status === 'background' ? 'In the background' : 'Active';
 	});
 
 	/** Status is one property with four values. Ending and reopening go through it. */
@@ -223,7 +221,7 @@
 			return;
 		}
 		if (archived) await reopenProject(detail);
-		if (!!detail.is_backlog !== (next === 'backlog')) await setProps({ is_backlog: next === 'backlog' });
+		if (status !== next) await setProps({ state: next });
 	}
 
 	/** A property menu closes, then makes its change. */
@@ -714,9 +712,9 @@
 									<MenuItem role="menuitemradio" icon={STATUS_ICON.active} checked={status === 'active'} label="Active"
 										description="It shows in your week and on the Overview."
 										onclick={() => choose(close, () => setStatus('active'))} />
-									<MenuItem role="menuitemradio" icon={STATUS_ICON.backlog} checked={status === 'backlog'} label="Backlog"
-										description="It waits until you come back to it."
-										onclick={() => choose(close, () => setStatus('backlog'))} />
+									<MenuItem role="menuitemradio" icon={STATUS_ICON.background} checked={status === 'background'} label="Background"
+										description="It stays out of your way until something needs you."
+										onclick={() => choose(close, () => setStatus('background'))} />
 									<div class="gap"></div>
 									<MenuItem role="menuitemradio" icon={STATUS_ICON.finished} checked={status === 'finished'} label="Finished"
 										description="You did what it was for."

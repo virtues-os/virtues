@@ -25,6 +25,7 @@ import {
 	setProjectItemRole,
 	type ProjectItemRole,
 	type ProjectOutcome,
+	type ThreadState,
 	type Project,
 	type ProjectSummary,
 	type ProjectDetail
@@ -185,7 +186,7 @@ export class ProjectStore {
 			accent_color?: string | null;
 			thing_id?: string | null;
 			instructions?: string | null;
-			is_backlog?: boolean;
+			state?: ThreadState;
 			is_adding_automatic?: boolean;
 		},
 	): Promise<Project> {
@@ -197,7 +198,7 @@ export class ProjectStore {
 		});
 		const rest = {
 			...(opts?.instructions ? { instructions: opts.instructions } : {}),
-			...(opts?.is_backlog ? { is_backlog: true } : {}),
+			...(opts?.state && opts.state !== 'active' ? { state: opts.state } : {}),
 			...(opts?.is_adding_automatic ? { is_adding_automatic: true } : {}),
 		};
 		// The thread exists once the first call succeeds. If the rest fails it
@@ -228,8 +229,10 @@ export class ProjectStore {
 			sort_order?: number;
 			thing_id?: string | null;
 			current_status?: string | null;
-			is_backlog?: boolean;
+			state?: ThreadState;
 			is_adding_automatic?: boolean;
+			answers_from?: number;
+			is_suggesting?: boolean;
 		}
 	): Promise<Project> {
 		// A new name shows at once wherever the thread is listed, as a renamed

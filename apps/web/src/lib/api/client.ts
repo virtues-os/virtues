@@ -2160,15 +2160,27 @@ export interface Project {
 	sort_order: number;
 	/** When the project ended: kept, out of the working view. Not the trash. */
 	archived_at: string | null;
-	/** How it ended, set with `archived_at`. Absent from a box older than the field. */
+	/** `active`, `background`, `finished` or `dropped`. Absent from a box below API 6; read it through `threadState`. */
+	state?: ThreadState;
+	/** How it ended, set with `archived_at`. Sent for older apps; read `threadState` instead. */
 	outcome?: ProjectOutcome | null;
 	/** The thing it sits under and that thing's name. Absent from a box older than the fields. */
 	thing_id?: string | null;
 	thing_title?: string | null;
-	/** Where it stands, in one sentence, and when that was written. */
+	/** Where it stands, in one to three sentences, and when that was written. */
 	current_status?: string | null;
 	current_status_at?: string | null;
-	/** Open but waiting: Backlog. False is Active. */
+	/** Who wrote the status. */
+	current_status_by?: 'you' | 'server' | null;
+	/** The refs the status cites, in order. */
+	current_status_refs?: string[];
+	/** Your server's paragraph for each closed month, keyed `YYYY-MM`. */
+	months?: Record<string, ThreadMonth>;
+	/** How far a chat in the thread reaches: 0 only its items, 1 everything, 0.5 everything with its items first. */
+	answers_from?: number;
+	/** Suggestions and insights for this thread. */
+	is_suggesting?: boolean;
+	/** Sent for older apps: true when `state` is background. Read `threadState` instead. */
 	is_backlog?: boolean;
 	/** Adding is automatic: your server also files what it is sure belongs. */
 	is_adding_automatic?: boolean;
@@ -2178,6 +2190,27 @@ export interface Project {
 
 /** How a project ended. */
 export type ProjectOutcome = 'finished' | 'dropped';
+
+/** A thread's lifecycle. */
+export type ThreadState = 'active' | 'background' | 'finished' | 'dropped';
+
+/** One closed month's paragraph on a thread. */
+export interface ThreadMonth {
+	text: string;
+	refs?: string[];
+	by?: 'you' | 'server';
+	at?: string;
+}
+
+/**
+ * A thread's state, from `state`, or worked out from the fields a box below
+ * API 6 sends instead.
+ */
+export function threadState(t: Pick<Project, 'state' | 'archived_at' | 'outcome' | 'is_backlog'>): ThreadState {
+	if (t.state) return t.state;
+	if (t.archived_at) return t.outcome === 'dropped' ? 'dropped' : 'finished';
+	return t.is_backlog ? 'background' : 'active';
+}
 
 /** List-view summary — adds member and chat counts. */
 export interface ProjectSummary extends Project {
@@ -2342,8 +2375,11 @@ export function updateProject(
 		sort_order?: number;
 		thing_id?: string | null;
 		current_status?: string | null;
+		state?: ThreadState;
 		is_backlog?: boolean;
 		is_adding_automatic?: boolean;
+		answers_from?: number;
+		is_suggesting?: boolean;
 	}
 ): Promise<Project> {
 	return apiSend<Project>('PUT', `/threads/${encodeURIComponent(id)}`, patch);

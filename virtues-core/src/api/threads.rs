@@ -2,16 +2,24 @@
 //!
 //! A thread unfolds and is not settled: raising a round, getting back to the
 //! gym, a birthday dinner, health. Some finish and some never do. The person
-//! makes it; the server never makes one on its own. It ends when they finish it
-//! or drop it (`archived_at` with an `outcome`), and it can sit under a thing
+//! makes it; the server never makes one on its own. Its `state` is active,
+//! background (open, out of the way), finished or dropped; `archived_at` says
+//! when it ended, and a check keeps the two in step. It can sit under a thing
 //! (`thing_id`, `crate::api::things`), the noun it is about. One step is a task.
 //!
 //! A thread gathers chats, pages, files and subjects as URL-native members
 //! (`app_thread_items`) and carries an icon, a color and a brief
 //! (`instructions`), the sentence that says what belongs in it.
 //!
-//! Where it stands (`current_status`, with `current_status_at`) is one
-//! sentence the owner writes on the thread's page.
+//! Its status (`current_status`, with `current_status_at`) is one to three
+//! sentences on where it stands. `current_status_by` says who wrote it, the
+//! owner or the server, and `current_status_refs` what it cites. A status the
+//! owner wrote is never rewritten by the server. `months` holds the paragraph
+//! the server writes for each closed month, keyed `YYYY-MM`.
+//!
+//! `answers_from` is how far a chat in the thread reaches: 0 is only the
+//! thread's items, 1 is everything with no boost, 0.5 (the default) is
+//! everything with the thread's items ranked first.
 //!
 //! A chat lives in at most one thread (`app_chats.thread_id`). Entering a thread
 //! weights its members in retrieval; the chat is folded into the thread's
@@ -66,25 +74,47 @@ pub struct Thread {
     /// pages stay filed in them, and the thread reopens from the threads
     /// page.
     pub archived_at: Option<Timestamp>,
-    /// How it ended: `finished` or `dropped`. Set with `archived_at`, and
-    /// null while the thread is open.
+    /// `active`, `background`, `finished` or `dropped`. The last two are set
+    /// with `archived_at`.
+    pub state: String,
+    /// Worked out from `state` for apps older than API version 6, which read
+    /// `outcome` and `is_backlog`. The API only grows (`crate::api_version`).
     #[serde(default)]
     pub outcome: Option<String>,
+    #[serde(default)]
+    pub is_backlog: bool,
     /// The thing it sits under, if any (`wiki_things.id`).
     #[serde(default)]
     pub thing_id: Option<String>,
     /// That thing's name, resolved on read.
     #[serde(default)]
     pub thing_title: Option<String>,
-    /// Where it stands, in one sentence, and when that was last written.
+    /// Where it stands, in one to three sentences, and when that was last
+    /// written.
     #[serde(default)]
     pub current_status: Option<String>,
     #[serde(default)]
     pub current_status_at: Option<Timestamp>,
-    /// Open and waiting rather than being worked on now. An ended thread
-    /// keeps the value it had.
+    /// Who wrote the status: `you` or `server`.
     #[serde(default)]
-    pub is_backlog: bool,
+    pub current_status_by: Option<String>,
+    /// The refs the status cites (`/page/…`, `/chat/…`), in order.
+    #[serde(default)]
+    pub current_status_refs: serde_json::Value,
+    /// The server's paragraph for each closed month, keyed `YYYY-MM`:
+    /// `{ text, refs, by, at }`.
+    #[serde(default)]
+    pub months: serde_json::Value,
+    /// How far a chat in this thread reaches, 0 to 1 (see the module doc).
+    #[serde(default)]
+    pub answers_from: f32,
+    /// Suggestions and insights for this thread: the morning pass runs only
+    /// when this is on.
+    #[serde(default)]
+    pub is_suggesting: bool,
+    /// When the morning pass last read the thread.
+    #[serde(default)]
+    pub last_looked_at: Option<Timestamp>,
     /// Adding is automatic: your server also files what it is sure belongs.
     /// False is manual, where only what the owner adds is filed.
     #[serde(default)]
@@ -108,8 +138,12 @@ pub struct ThreadSummary {
     pub item_count: i64,
     pub chat_count: i64,
     pub archived_at: Option<Timestamp>,
+    pub state: String,
+    /// Worked out from `state` for apps older than API version 6.
     #[serde(default)]
     pub outcome: Option<String>,
+    #[serde(default)]
+    pub is_backlog: bool,
     #[serde(default)]
     pub thing_id: Option<String>,
     #[serde(default)]
@@ -119,7 +153,7 @@ pub struct ThreadSummary {
     #[serde(default)]
     pub current_status_at: Option<Timestamp>,
     #[serde(default)]
-    pub is_backlog: bool,
+    pub current_status_by: Option<String>,
     #[serde(default)]
     pub is_adding_automatic: bool,
     pub created_at: Timestamp,
@@ -214,6 +248,9 @@ impl Outcome {
     }
 }
 
+/// The four values of `app_threads.state`.
+pub const STATES: [&str; 4] = ["active", "background", "finished", "dropped"];
+
 /// Update a Thread. `Option<Option<T>>` fields are tri-state: absent = leave,
 /// `Some(None)` = clear, `Some(Some(v))` = set.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -229,11 +266,20 @@ pub struct UpdateThreadRequest {
     /// The thing this thread sits under. `null` takes it out from under one.
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub thing_id: Option<Option<String>>,
-    /// Where it stands. `null` or blank clears it.
+    /// Where it stands, as the owner writes it. `null` or blank clears it.
+    /// Writing it here marks it as the owner's and clears its refs.
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub current_status: Option<Option<String>>,
+    /// One of [`STATES`]. Moving to finished or dropped stamps `archived_at`
+    /// (kept if it was already ended); moving back to an open state clears it.
+    pub state: Option<String>,
+    /// What apps older than API version 6 send in place of `state`: true is
+    /// background, false is active. Ignored on an ended thread and when
+    /// `state` is given.
     pub is_backlog: Option<bool>,
     pub is_adding_automatic: Option<bool>,
+    pub answers_from: Option<f32>,
+    pub is_suggesting: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -291,14 +337,13 @@ pub struct ThreadGraph {
 /// A thread row as [`Thread`] reads it, from `app_threads` unaliased. The
 /// thing's name is resolved here so no reader needs a second query to say
 /// what a thread sits under.
-///
-/// `app_threads.is_listed` is still a column and nothing reads it. The
-/// prerelease builds that had listed and unlisted threads select it, so it
-/// stays for a server that rolls back to one of them.
 const THREAD_COLUMNS: &str = "id, name, icon, accent_color, instructions, sort_order, \
-     archived_at, outcome, thing_id, \
+     archived_at, state, \
+     CASE WHEN state IN ('finished', 'dropped') THEN state END AS outcome, \
+     (state = 'background') AS is_backlog, thing_id, \
      (SELECT t.title FROM wiki_things t WHERE t.id = app_threads.thing_id) AS thing_title, \
-     current_status, current_status_at, is_backlog, is_adding_automatic, \
+     current_status, current_status_at, current_status_by, current_status_refs, months, \
+     answers_from, is_suggesting, last_looked_at, is_adding_automatic, \
      created_at, updated_at";
 
 /// List Threads, most-recently-active first, with member and chat counts.
@@ -322,7 +367,9 @@ pub async fn list_threads(
         r#"
         SELECT
             s.id, s.name, s.icon, s.accent_color,
-            s.instructions, s.sort_order, s.archived_at, s.outcome, s.thing_id,
+            s.instructions, s.sort_order, s.archived_at, s.state,
+            CASE WHEN s.state IN ('finished', 'dropped') THEN s.state END AS outcome,
+            (s.state = 'background') AS is_backlog, s.thing_id,
             (SELECT t.title FROM wiki_things t WHERE t.id = s.thing_id) AS thing_title,
             COALESCE((SELECT COUNT(*) FROM app_thread_items
                       WHERE thread_id = s.id
@@ -330,8 +377,8 @@ pub async fn list_threads(
               AND NOT EXISTS (SELECT 1 FROM app_pages p WHERE url = '/page/' || p.id AND p.deleted_at IS NOT NULL)), 0) AS item_count,
             COALESCE((SELECT COUNT(*) FROM app_chats
                       WHERE thread_id = s.id AND deleted_at IS NULL), 0) AS chat_count,
-            s.current_status, s.current_status_at,
-            s.is_backlog, s.is_adding_automatic, s.created_at, s.updated_at
+            s.current_status, s.current_status_at, s.current_status_by,
+            s.is_adding_automatic, s.created_at, s.updated_at
         FROM app_threads s
         WHERE s.deleted_at IS NULL AND ($1 OR s.archived_at IS NULL)
           AND ($2::text IS NULL OR EXISTS (
@@ -486,14 +533,41 @@ pub async fn update_thread(pool: &PgPool, id: &str, req: UpdateThreadRequest) ->
     if let Some(thing_id) = thing_id.as_ref().filter(|t| existing.thing_id.as_ref() != Some(*t)) {
         crate::api::things::get_thing(pool, thing_id).await?;
     }
+    let state = match (req.state, req.is_backlog) {
+        (Some(state), _) => state,
+        (None, Some(backlog)) if existing.archived_at.is_none() => {
+            if backlog { "background" } else { "active" }.to_string()
+        }
+        _ => existing.state.clone(),
+    };
+    if !STATES.contains(&state.as_str()) {
+        return Err(Error::InvalidInput(format!("A thread's state is one of {}", STATES.join(", "))));
+    }
+    let answers_from = req.answers_from.unwrap_or(existing.answers_from);
+    if !(0.0..=1.0).contains(&answers_from) {
+        return Err(Error::InvalidInput("answers_from runs from 0 to 1".into()));
+    }
+    let status = match req.current_status {
+        Some(value) => Some(value.map(|v| v.trim().to_string()).filter(|v| !v.is_empty())),
+        None => None,
+    };
 
     let thread = sqlx::query_as::<_, Thread>(&format!(
         "UPDATE app_threads \
          SET name = $2, icon = $3, accent_color = $4, sort_order = $5, \
-             instructions = $6, thing_id = $7, is_backlog = $8, is_adding_automatic = $9, \
-             current_status = $10, \
-             current_status_at = CASE WHEN current_status IS DISTINCT FROM $10 THEN now() \
-                                      ELSE current_status_at END \
+             instructions = $6, thing_id = $7, is_adding_automatic = $9, \
+             state = $8, \
+             archived_at = CASE WHEN $8 IN ('finished', 'dropped') THEN COALESCE(archived_at, now()) \
+                                ELSE NULL END, \
+             answers_from = $11, is_suggesting = $12, \
+             current_status = CASE WHEN $13 THEN $10 ELSE current_status END, \
+             current_status_at = CASE WHEN $13 AND current_status IS DISTINCT FROM $10 THEN now() \
+                                      ELSE current_status_at END, \
+             current_status_by = CASE WHEN $13 AND current_status IS DISTINCT FROM $10 \
+                                      THEN CASE WHEN $10 IS NULL THEN NULL ELSE 'you' END \
+                                      ELSE current_status_by END, \
+             current_status_refs = CASE WHEN $13 AND current_status IS DISTINCT FROM $10 \
+                                        THEN '[]'::jsonb ELSE current_status_refs END \
          WHERE id = $1 \
          RETURNING {THREAD_COLUMNS}"
     ))
@@ -504,12 +578,12 @@ pub async fn update_thread(pool: &PgPool, id: &str, req: UpdateThreadRequest) ->
     .bind(sort_order)
     .bind(&instructions)
     .bind(&thing_id)
-    .bind(req.is_backlog.unwrap_or(existing.is_backlog))
+    .bind(&state)
     .bind(req.is_adding_automatic.unwrap_or(existing.is_adding_automatic))
-    .bind(match req.current_status {
-        Some(value) => value.map(|v| v.trim().to_string()).filter(|v| !v.is_empty()),
-        None => existing.current_status.clone(),
-    })
+    .bind(status.clone().flatten())
+    .bind(answers_from)
+    .bind(req.is_suggesting.unwrap_or(existing.is_suggesting))
+    .bind(status.is_some())
     .fetch_one(pool)
     .await
     .map_err(|e| Error::Database(format!("Failed to update thread: {}", e)))?;
@@ -523,7 +597,7 @@ pub async fn update_thread(pool: &PgPool, id: &str, req: UpdateThreadRequest) ->
 /// without reopening it.
 pub async fn archive_thread(pool: &PgPool, id: &str, outcome: Outcome) -> Result<()> {
     let hit: Option<String> = sqlx::query_scalar(
-        "UPDATE app_threads SET archived_at = COALESCE(archived_at, now()), outcome = $2 \
+        "UPDATE app_threads SET archived_at = COALESCE(archived_at, now()), state = $2 \
          WHERE id = $1 AND deleted_at IS NULL RETURNING id",
     )
     .bind(id)
@@ -537,7 +611,7 @@ pub async fn archive_thread(pool: &PgPool, id: &str, outcome: Outcome) -> Result
 /// Reopen an ended thread.
 pub async fn unarchive_thread(pool: &PgPool, id: &str) -> Result<()> {
     let hit: Option<String> = sqlx::query_scalar(
-        "UPDATE app_threads SET archived_at = NULL, outcome = NULL \
+        "UPDATE app_threads SET archived_at = NULL, state = 'active' \
          WHERE id = $1 AND deleted_at IS NULL RETURNING id",
     )
     .bind(id)
@@ -1215,31 +1289,52 @@ mod tests {
         assert_eq!(after.threads.iter().find(|t| t.id == garden.id).unwrap().sort_order, 0);
     }
 
-    /// Where it stands is the owner's sentence: writing it stamps when, a
-    /// blank clears it, and leaving it out of an edit keeps it. Backlog and
-    /// automatic adding are kept the same way.
+    /// The status the owner writes: writing it stamps when and marks it as
+    /// theirs, a blank clears it, and leaving it out of an edit keeps it. The
+    /// state is kept the same way.
     #[sqlx::test(migrations = "./migrations")]
-    async fn where_it_stands_and_backlog_are_kept(pool: PgPool) {
+    async fn the_status_and_state_are_kept(pool: PgPool) {
         let p = create_thread(&pool, named("Repaint the hallway")).await.unwrap();
-        assert!(p.current_status.is_none() && !p.is_backlog && !p.is_adding_automatic);
+        assert!(p.current_status.is_none() && p.state == "active" && !p.is_adding_automatic);
+        assert!(p.is_suggesting && (p.answers_from - 0.5).abs() < f32::EPSILON);
 
         let set = UpdateThreadRequest {
             current_status: Some(Some("  Waiting on the paint samples. ".into())),
-            is_backlog: Some(true),
+            state: Some("background".into()),
             ..Default::default()
         };
         let t = update_thread(&pool, &p.id, set).await.unwrap();
         assert_eq!(t.current_status.as_deref(), Some("Waiting on the paint samples."));
-        assert!(t.current_status_at.is_some() && t.is_backlog);
+        assert_eq!(t.current_status_by.as_deref(), Some("you"));
+        assert!(t.current_status_at.is_some() && t.state == "background" && t.archived_at.is_none());
 
         let rename = UpdateThreadRequest { name: Some("Repaint the hall".into()), ..Default::default() };
         let kept = update_thread(&pool, &p.id, rename).await.unwrap();
         assert_eq!(kept.current_status, t.current_status);
         assert_eq!(kept.current_status_at, t.current_status_at);
-        assert!(kept.is_backlog);
+        assert_eq!(kept.state, "background");
 
         let clear = UpdateThreadRequest { current_status: Some(Some(" ".into())), ..Default::default() };
-        assert!(update_thread(&pool, &p.id, clear).await.unwrap().current_status.is_none());
+        let cleared = update_thread(&pool, &p.id, clear).await.unwrap();
+        assert!(cleared.current_status.is_none() && cleared.current_status_by.is_none());
+
+        let bad = UpdateThreadRequest { state: Some("backlog".into()), ..Default::default() };
+        assert!(update_thread(&pool, &p.id, bad).await.is_err());
+        let far = UpdateThreadRequest { answers_from: Some(1.5), ..Default::default() };
+        assert!(update_thread(&pool, &p.id, far).await.is_err());
+    }
+
+    /// Setting the state to finished or dropped through an edit ends the
+    /// thread and stamps when; setting it open again reopens it.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn the_state_pill_ends_and_reopens(pool: PgPool) {
+        let p = create_thread(&pool, named("Repaint the hallway")).await.unwrap();
+        let end = UpdateThreadRequest { state: Some("finished".into()), ..Default::default() };
+        let ended = update_thread(&pool, &p.id, end).await.unwrap();
+        assert!(ended.archived_at.is_some() && ended.state == "finished");
+        let back = UpdateThreadRequest { state: Some("active".into()), ..Default::default() };
+        let open = update_thread(&pool, &p.id, back).await.unwrap();
+        assert!(open.archived_at.is_none() && open.state == "active");
     }
 
     /// A thread ends finished or dropped and leaves the working list.
@@ -1248,23 +1343,23 @@ mod tests {
     #[sqlx::test(migrations = "./migrations")]
     async fn a_project_ends_finished_or_dropped(pool: PgPool) {
         let p = create_thread(&pool, named("Repaint the hallway")).await.unwrap();
-        assert!(p.archived_at.is_none() && p.outcome.is_none());
+        assert!(p.archived_at.is_none() && p.state == "active");
 
         archive_thread(&pool, &p.id, Outcome::Finished).await.unwrap();
         let ended = get_thread(&pool, &p.id).await.unwrap().thread;
-        assert_eq!(ended.outcome.as_deref(), Some("finished"));
+        assert_eq!(ended.state, "finished");
         let ended_at = ended.archived_at.expect("an ended thread says when");
         assert!(list_threads(&pool, false, None).await.unwrap().threads.is_empty());
-        assert_eq!(list_threads(&pool, true, None).await.unwrap().threads[0].outcome.as_deref(), Some("finished"));
+        assert_eq!(list_threads(&pool, true, None).await.unwrap().threads[0].state, "finished");
 
         archive_thread(&pool, &p.id, Outcome::Dropped).await.unwrap();
         let corrected = get_thread(&pool, &p.id).await.unwrap().thread;
-        assert_eq!(corrected.outcome.as_deref(), Some("dropped"));
+        assert_eq!(corrected.state, "dropped");
         assert_eq!(corrected.archived_at, Some(ended_at), "correcting how it ended keeps when");
 
         unarchive_thread(&pool, &p.id).await.unwrap();
         let open = get_thread(&pool, &p.id).await.unwrap().thread;
-        assert!(open.archived_at.is_none() && open.outcome.is_none());
+        assert!(open.archived_at.is_none() && open.state == "active");
         assert!(archive_thread(&pool, "nb_missing", Outcome::Finished).await.is_err());
     }
 

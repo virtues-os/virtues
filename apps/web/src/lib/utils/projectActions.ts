@@ -5,7 +5,7 @@
  */
 
 import { openMenuItems } from '$lib/utils/openMenuItems';
-import { ApiError, type Project, type ProjectOutcome, type ProjectSummary } from '$lib/api/client';
+import { ApiError, threadState, type Project, type ProjectOutcome, type ProjectSummary } from '$lib/api/client';
 import type { ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 import { GETTING_STARTED_CHAT_ID } from '$lib/components/chat/getting-started/getting-started';
 import { INTERVIEW_CHAT_ID } from '$lib/components/chat/interview/interview';
@@ -444,10 +444,9 @@ export async function reopenProject(project: Pick<Project, 'id' | 'name'>): Prom
 	}
 }
 
-/** "Finished" or "Dropped" for an ended project. A project a server from
- *  before the outcome closed reads as finished, which is what closing meant. */
-export function outcomeLabel(project: Pick<Project, 'outcome'>): string {
-	return project.outcome === 'dropped' ? 'Dropped' : 'Finished';
+/** "Finished" or "Dropped" for an ended thread. */
+export function outcomeLabel(project: Pick<Project, 'state' | 'archived_at' | 'outcome' | 'is_backlog'>): string {
+	return threadState(project) === 'dropped' ? 'Dropped' : 'Finished';
 }
 
 /**
@@ -477,12 +476,12 @@ export async function deleteProject(project: Pick<Project, 'id' | 'name'>): Prom
  * its rows in place, so the list passes `rename` to open its own field.
  */
 export function projectRowMenuItems(
-	project: Pick<ProjectSummary, 'id' | 'name' | 'icon' | 'archived_at' | 'outcome'>,
+	project: Pick<ProjectSummary, 'id' | 'name' | 'icon' | 'archived_at' | 'outcome' | 'state' | 'is_backlog'>,
 	{ rename }: { rename: () => void },
 ): ContextMenuItem[] {
 	const url = `/thread/${project.id}`;
 	if (project.archived_at) {
-		const other: ProjectOutcome = project.outcome === 'dropped' ? 'finished' : 'dropped';
+		const other: ProjectOutcome = threadState(project) === 'dropped' ? 'finished' : 'dropped';
 		return [
 			{ id: 'open', label: 'Open', icon: THREAD_ICON, action: () => openProject(project) },
 			{ id: 'reopen', label: 'Reopen', icon: 'mynaui:undo', action: () => reopenProject(project) },

@@ -5,7 +5,7 @@
 	 * week's time as a small chart, and its next tasks with New task.
 	 * Everything else is on the thread's page.
 	 */
-	import type { ProjectDetail, ProjectSummary, Week } from '$lib/api/client';
+	import { threadState, type ProjectDetail, type ProjectSummary, type Week } from '$lib/api/client';
 	import { Button, IconButton } from '$lib';
 	import ProjectGlyph from '$lib/components/ProjectGlyph.svelte';
 	import PreviewHead from '$lib/components/threads/PreviewHead.svelte';
@@ -35,13 +35,13 @@
 	const sentence = $derived(thread.current_status || thread.instructions || null);
 	const note = $derived(notesStore.about(`/thread/${thread.id}`)[0] ?? null);
 
-	/** Where it sits, said only when it is not an active thread: "Finished Nov 17", "In your backlog". */
+	/** Where it sits, said only when it is not an active thread: "Finished Nov 17", "In the background". */
 	const standing = $derived.by(() => {
 		if (thread.archived_at) {
 			const day = new Date(thread.archived_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 			return `${outcomeLabel(thread)} ${day}`;
 		}
-		return thread.is_backlog ? 'In your backlog' : null;
+		return threadState(thread) === 'background' ? 'In the background' : null;
 	});
 
 	const days = $derived(week?.threads.find((t) => t.id === thread.id)?.days ?? null);

@@ -27,7 +27,8 @@
 //! | 3 | pages carry `format`, and `GET /api/pages/:id` says `box_contract`; `POST /api/pages` takes `format`; `POST /api/pages/convert`, which reads a `paste` as text; `GET /api/pages/:id/markdown`; a version posted without `snapshot` is cut by the box, and a block page refuses one; `POST /api/pages/:id/versions/:version_id/restore` (answers `version_number`, `changed`, `notes`); version detail says `format`, `markdown` and `html`; `edit_page` takes `base` and `ops` on a block page; the page socket keeps awareness for clients that join late |
 //! | 4 | `POST /api/media/upload` takes the Drive `id` a page's file is stored under, sent before the file, and answers with the file stored at that id or refuses it (a box below 4 stores the bytes under an id of its own); `GET /api/media/uploads?ids=` says how each upload stands; `POST /api/pages/convert` is gone, a paste converting in the page; the document contract is 2 (`footnote`, `figure`, `veil`: articles as block pages), and `GET /api/pages/:id` says `kind` and `lineage` |
 //! | 5 | `ios_ingest` stores HealthKit `cycle`, `symptom` and `wrist_temperature` records and tombstones a `deleted` one; the phone turns cycle tracking on only at 5 or above, because a box below 5 drops an unknown type while the phone's anchor moves past it for good (deletions are sent regardless, and a box below 5 loses them) |
-pub const API_VERSION: u32 = 5;
+//! | 6 | threads carry `state` (`active`, `background`, `finished`, `dropped`), `current_status_by`, `current_status_refs`, `months`, `answers_from`, `is_suggesting` and `last_looked_at`; `PUT /api/threads/:id` takes `state`, `answers_from` and `is_suggesting`, and a status written there is marked as the owner's; `outcome` and `is_backlog` are still sent, worked out from `state`, and `is_backlog` is still taken |
+pub const API_VERSION: u32 = 6;
 
 #[cfg(test)]
 mod tests {
