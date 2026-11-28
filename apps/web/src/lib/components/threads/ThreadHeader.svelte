@@ -10,10 +10,13 @@
 	 * it; without one the tile stands beside the name.
 	 *
 	 * Chat and the ⋯ menu go in the page bar on the desktop, and at the top
-	 * of the page on a phone. The menu holds how far the thread's chats reach
-	 * (Answers from), Suggestions and insights, the cover, Icon and color,
-	 * Rename and Delete. Finished and Dropped end the thread; an ended thread
-	 * says so once, with Reopen, and is read-only until then.
+	 * of the page on a phone. The menu holds the cover, Icon and color,
+	 * Suggestions and insights, how far the thread's chats reach (Answers
+	 * from, 0 to 100) and Delete. Finished and Archived end the thread; an
+	 * ended thread says so once, with Reopen, and is read-only until then.
+	 *
+	 * The menu leaves out what the server is too old to keep: a cover needs
+	 * API 7, and Answers from and Suggestions need API 6.
 	 */
 	import { threadState, type ProjectDetail, type ProjectGraphNode, type ThreadState } from '$lib/api/client';
 	import CoverImagePicker from '$lib/components/CoverImagePicker.svelte';
@@ -23,6 +26,7 @@
 	import ProjectGlyph from '$lib/components/ProjectGlyph.svelte';
 	import { Button, IconButton } from '$lib';
 	import { Popover } from '$lib/floating';
+	import { boxApiVersion } from '$lib/boxApi';
 	import { usePageActions } from '$lib/stores/paneActions.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { projectColor } from '$lib/sidebar/pin-colors';
@@ -55,7 +59,6 @@
 	let briefDraft = $state('');
 	let nameFocused = $state(false);
 	let briefFocused = $state(false);
-	let titleEl: HTMLTextAreaElement | undefined = $state();
 	$effect(() => {
 		if (!nameFocused) nameDraft = thread.name;
 		if (!briefFocused) briefDraft = thread.instructions ?? '';
@@ -111,13 +114,13 @@
 		active: 'Active',
 		background: 'Background',
 		finished: 'Finished',
-		dropped: 'Dropped',
+		archived: 'Archived',
 	};
 
 	/** The state's four choices. Ending and reopening go through it. */
 	async function setState(next: ThreadState) {
 		if (next === current) return;
-		if (next === 'finished' || next === 'dropped') {
+		if (next === 'finished' || next === 'archived') {
 			if (ended) await changeOutcome(thread, next);
 			else await endProject(thread, next);
 			return;
@@ -131,21 +134,25 @@
 		void change();
 	}
 
-	// Answers from: the slider runs 0 to 100 and saves when you let go.
+	// A server keeps only the fields it knows, so the menu offers only those.
+	let boxApi = $state(0);
+	$effect(() => {
+		void boxApiVersion().then((v) => (boxApi = v ?? 0));
+	});
+
+	// Answers from: the slider runs 0 to 100 and saves when you let go. The
+	// words say what search does at that number, as `reach` in
+	// virtues-core/src/search/query.rs works it out.
 	let reach = $state(50);
 	$effect(() => {
 		reach = Math.round((thread.answers_from ?? 0.5) * 100);
 	});
 	const reachText = $derived(
 		reach <= 5
-			? 'Only what is in this thread'
+			? 'Chats here search only what is in this thread.'
 			: reach >= 95
-				? 'Everything, with nothing ranked first'
-				: reach < 45
-					? 'Mostly this thread'
-					: reach > 55
-						? 'Everything, this thread a little first'
-						: 'Everything, with this thread first',
+				? 'Chats here search everything, and this thread gets no boost.'
+				: `Chats here search everything. This thread's items are boosted ${(2 * (1 - reach / 100)).toFixed(1)}× the default.`,
 	);
 
 	// No confirm: a trip to Recently deleted, with the Undo in the toast. The
@@ -171,31 +178,7 @@
 		{/snippet}
 		{#snippet children({ close }: { close: () => void })}
 			<div class="menu" role="menu" aria-label="Thread options">
-				<div class="reach">
-					<label class="reach-label" for={`reach-${thread.id}`}>Answers from</label>
-					<input
-						id={`reach-${thread.id}`}
-						type="range"
-						min="0"
-						max="100"
-						step="5"
-						bind:value={reach}
-						aria-valuetext={reachText}
-						onchange={() => save({ answers_from: reach / 100 })}
-					/>
-					<div class="reach-ends" aria-hidden="true"><span>Only this thread</span><span>Everything</span></div>
-					<p class="reach-note">{reachText}</p>
-				</div>
-				<div class="gap"></div>
-				<MenuItem
-					role="menuitemcheckbox"
-					checked={thread.is_suggesting !== false}
-					label="Suggestions and insights"
-					description="Your server looks at this thread each morning."
-					onclick={() => save({ is_suggesting: thread.is_suggesting === false })}
-				/>
-				<div class="gap"></div>
-				{#if !ended}
+				{#if !ended && boxApi >= 7}
 					<MenuItem
 						icon="mynaui:image"
 						label={covered ? 'Change cover' : 'Add cover'}
@@ -216,16 +199,33 @@
 						iconOpen = true;
 					}}
 				/>
-				{#if !ended}
+				{#if boxApi >= 6}
+					<div class="gap"></div>
 					<MenuItem
-						icon="mynaui:edit"
-						label="Rename"
-						onclick={() => {
-							close();
-							titleEl?.focus();
-							titleEl?.select();
-						}}
+						role="menuitemcheckbox"
+						checked={thread.is_suggesting !== false}
+						label="Suggestions and insights"
+						description="Your server looks at this thread each morning."
+						onclick={() => save({ is_suggesting: thread.is_suggesting === false })}
 					/>
+					<div class="reach">
+						<div class="reach-head">
+							<label class="reach-label" for={`reach-${thread.id}`}>Answers from</label>
+							<output class="reach-num" for={`reach-${thread.id}`}>{reach}</output>
+						</div>
+						<input
+							id={`reach-${thread.id}`}
+							type="range"
+							min="0"
+							max="100"
+							step="1"
+							bind:value={reach}
+							aria-valuetext={`${reach}. ${reachText}`}
+							onchange={() => save({ answers_from: reach / 100 })}
+						/>
+						<div class="reach-ends" aria-hidden="true"><span>0 · This thread only</span><span>Everything · 100</span></div>
+						<p class="reach-note">{reachText}</p>
+					</div>
 				{/if}
 				<div class="gap"></div>
 				<MenuItem
@@ -275,7 +275,6 @@
 	</Popover>
 
 	<textarea
-		bind:this={titleEl}
 		class="title"
 		bind:value={nameDraft}
 		rows="1"
@@ -348,9 +347,9 @@
 				<MenuItem role="menuitemradio" checked={current === 'finished'} label="Finished"
 					description="You did what it was for."
 					onclick={() => choose(close, () => setState('finished'))} />
-				<MenuItem role="menuitemradio" checked={current === 'dropped'} label="Dropped"
-					description="You stopped. Everything in it stays."
-					onclick={() => choose(close, () => setState('dropped'))} />
+				<MenuItem role="menuitemradio" checked={current === 'archived'} label="Archived"
+					description="Put away without finishing. Everything in it stays."
+					onclick={() => choose(close, () => setState('archived'))} />
 			</div>
 		{/snippet}
 	</Popover>
@@ -372,9 +371,9 @@
 
 {#if ended}
 	<div class="ended">
-		<Icon icon={current === 'dropped' ? 'mynaui:x-circle' : 'mynaui:check-circle'} width="16" />
+		<Icon icon={current === 'archived' ? 'mynaui:archive' : 'mynaui:check-circle'} width="16" />
 		<span>
-			You {current === 'dropped' ? 'dropped' : 'finished'} this thread on {day(thread.archived_at!)}. Reopen it to add more.
+			You {current === 'archived' ? 'archived' : 'finished'} this thread on {day(thread.archived_at!)}. Reopen it to add more.
 		</span>
 		<Button variant="secondary" onclick={() => reopenProject(thread)}>Reopen</Button>
 	</div>
@@ -571,9 +570,18 @@
 	.reach {
 		padding: 8px 12px 4px;
 	}
+	.reach-head {
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+	}
 	.reach-label {
-		display: block;
 		font-size: var(--text-label);
+		color: var(--color-foreground);
+	}
+	.reach-num {
+		font-size: var(--text-label);
+		font-variant-numeric: tabular-nums;
 		color: var(--color-foreground);
 	}
 	.reach input {

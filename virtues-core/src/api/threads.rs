@@ -3,8 +3,8 @@
 //! A thread unfolds and is not settled: raising a round, getting back to the
 //! gym, a birthday dinner, health. Some finish and some never do. The person
 //! makes it; the server never makes one on its own. Its `state` is active,
-//! background (open, out of the way), finished or dropped; `archived_at` says
-//! when it ended, and a check keeps the two in step. It can sit under a thing
+//! background (open, out of the way), finished or archived (put away without
+//! finishing); `archived_at` says when it ended, finished or archived, and a check keeps the two in step. It can sit under a thing
 //! (`thing_id`, `crate::api::things`), the noun it is about. One step is a task.
 //!
 //! A thread gathers chats, pages, files and subjects as URL-native members
@@ -77,11 +77,12 @@ pub struct Thread {
     /// pages stay filed in them, and the thread reopens from the threads
     /// page.
     pub archived_at: Option<Timestamp>,
-    /// `active`, `background`, `finished` or `dropped`. The last two are set
+    /// `active`, `background`, `finished` or `archived`. The last two are set
     /// with `archived_at`.
     pub state: String,
     /// Worked out from `state` for apps older than API version 6, which read
-    /// `outcome` and `is_backlog`. The API only grows (`crate::api_version`).
+    /// `outcome` and `is_backlog`. `outcome` says `dropped` for an archived
+    /// thread, the word those apps know. The API only grows (`crate::api_version`).
     #[serde(default)]
     pub outcome: Option<String>,
     #[serde(default)]
@@ -236,25 +237,27 @@ pub struct CreateThreadRequest {
     pub thing_id: Option<String>,
 }
 
-/// How a thread ended.
+/// How a thread ended. An app from before API version 7 sends `dropped` for
+/// archived.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Outcome {
     Finished,
-    Dropped,
+    #[serde(alias = "dropped")]
+    Archived,
 }
 
 impl Outcome {
     fn as_str(self) -> &'static str {
         match self {
             Outcome::Finished => "finished",
-            Outcome::Dropped => "dropped",
+            Outcome::Archived => "archived",
         }
     }
 }
 
 /// The four values of `app_threads.state`.
-pub const STATES: [&str; 4] = ["active", "background", "finished", "dropped"];
+pub const STATES: [&str; 4] = ["active", "background", "finished", "archived"];
 
 /// Update a Thread. `Option<Option<T>>` fields are tri-state: absent = leave,
 /// `Some(None)` = clear, `Some(Some(v))` = set.
@@ -278,7 +281,7 @@ pub struct UpdateThreadRequest {
     /// Writing it here marks it as the owner's and clears its refs.
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub current_status: Option<Option<String>>,
-    /// One of [`STATES`]. Moving to finished or dropped stamps `archived_at`
+    /// One of [`STATES`]. Moving to finished or archived stamps `archived_at`
     /// (kept if it was already ended); moving back to an open state clears it.
     pub state: Option<String>,
     /// What apps older than API version 6 send in place of `state`: true is
@@ -347,7 +350,7 @@ pub struct ThreadGraph {
 /// what a thread sits under.
 const THREAD_COLUMNS: &str = "id, name, icon, accent_color, cover_url, instructions, sort_order, \
      archived_at, state, \
-     CASE WHEN state IN ('finished', 'dropped') THEN state END AS outcome, \
+     CASE state WHEN 'finished' THEN 'finished' WHEN 'archived' THEN 'dropped' END AS outcome, \
      (state = 'background') AS is_backlog, thing_id, \
      (SELECT t.title FROM wiki_things t WHERE t.id = app_threads.thing_id) AS thing_title, \
      current_status, current_status_at, current_status_by, current_status_refs, months, \
@@ -376,7 +379,7 @@ pub async fn list_threads(
         SELECT
             s.id, s.name, s.icon, s.accent_color,
             s.instructions, s.sort_order, s.archived_at, s.state,
-            CASE WHEN s.state IN ('finished', 'dropped') THEN s.state END AS outcome,
+            CASE s.state WHEN 'finished' THEN 'finished' WHEN 'archived' THEN 'dropped' END AS outcome,
             (s.state = 'background') AS is_backlog, s.thing_id,
             (SELECT t.title FROM wiki_things t WHERE t.id = s.thing_id) AS thing_title,
             COALESCE((SELECT COUNT(*) FROM app_thread_items
@@ -570,7 +573,7 @@ pub async fn update_thread(pool: &PgPool, id: &str, req: UpdateThreadRequest) ->
          SET name = $2, icon = $3, accent_color = $4, sort_order = $5, \
              instructions = $6, thing_id = $7, is_adding_automatic = $9, \
              state = $8, \
-             archived_at = CASE WHEN $8 IN ('finished', 'dropped') THEN COALESCE(archived_at, now()) \
+             archived_at = CASE WHEN $8 IN ('finished', 'archived') THEN COALESCE(archived_at, now()) \
                                 ELSE NULL END, \
              answers_from = $11, is_suggesting = $12, cover_url = $14, \
              current_status = CASE WHEN $13 THEN $10 ELSE current_status END, \
@@ -605,9 +608,9 @@ pub async fn update_thread(pool: &PgPool, id: &str, req: UpdateThreadRequest) ->
     Ok(thread)
 }
 
-/// End a thread as finished or dropped: it leaves the working surfaces and
+/// End a thread as finished or archived: it leaves the working surfaces and
 /// keeps everything. Ending an ended thread again changes only how it ended
-/// and keeps the day it ended, so "finished" can be corrected to "dropped"
+/// and keeps the day it ended, so "finished" can be corrected to "archived"
 /// without reopening it.
 pub async fn archive_thread(pool: &PgPool, id: &str, outcome: Outcome) -> Result<()> {
     let hit: Option<String> = sqlx::query_scalar(
@@ -1468,7 +1471,7 @@ mod tests {
         assert!(update_thread(&pool, &p.id, far).await.is_err());
     }
 
-    /// Setting the state to finished or dropped through an edit ends the
+    /// Setting the state to finished or archived through an edit ends the
     /// thread and stamps when; setting it open again reopens it.
     #[sqlx::test(migrations = "./migrations")]
     async fn the_state_pill_ends_and_reopens(pool: PgPool) {
@@ -1481,11 +1484,12 @@ mod tests {
         assert!(open.archived_at.is_none() && open.state == "active");
     }
 
-    /// A thread ends finished or dropped and leaves the working list.
+    /// A thread ends finished or archived and leaves the working list. An app
+    /// from before the rename still sends and reads `dropped`.
     /// Correcting how it ended keeps the day it ended, and reopening clears
     /// both.
     #[sqlx::test(migrations = "./migrations")]
-    async fn a_project_ends_finished_or_dropped(pool: PgPool) {
+    async fn a_thread_ends_finished_or_archived(pool: PgPool) {
         let p = create_thread(&pool, named("Repaint the hallway")).await.unwrap();
         assert!(p.archived_at.is_none() && p.state == "active");
 
@@ -1496,9 +1500,12 @@ mod tests {
         assert!(list_threads(&pool, false, None).await.unwrap().threads.is_empty());
         assert_eq!(list_threads(&pool, true, None).await.unwrap().threads[0].state, "finished");
 
-        archive_thread(&pool, &p.id, Outcome::Dropped).await.unwrap();
+        let sent_by_an_older_app: Outcome = serde_json::from_str("\"dropped\"").unwrap();
+        assert_eq!(sent_by_an_older_app, Outcome::Archived);
+        archive_thread(&pool, &p.id, Outcome::Archived).await.unwrap();
         let corrected = get_thread(&pool, &p.id).await.unwrap().thread;
-        assert_eq!(corrected.state, "dropped");
+        assert_eq!(corrected.state, "archived");
+        assert_eq!(corrected.outcome.as_deref(), Some("dropped"), "older apps read the old word");
         assert_eq!(corrected.archived_at, Some(ended_at), "correcting how it ended keeps when");
 
         unarchive_thread(&pool, &p.id).await.unwrap();

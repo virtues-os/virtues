@@ -124,12 +124,12 @@ export function notifyTrashed(opts: TrashedOptions): void {
 }
 
 /**
- * A project ended, finished or dropped. No View: ending leaves it open in
+ * A thread ended, finished or archived. No View: ending leaves it open in
  * front of you, and the fold it went to is one click down the projects list.
  */
 export function notifyEnded(id: string, name: string | null | undefined, outcome: ProjectOutcome): void {
-	toast(`${outcome === 'finished' ? 'Finished' : 'Dropped'} ${quoted(name)}`, {
-		description: 'Find it under Finished in the Threads door',
+	toast(`${outcome === 'finished' ? 'Finished' : 'Archived'} ${quoted(name)}`, {
+		description: 'Find it under Archived in the Threads door',
 		duration: UNDO_DURATION,
 		action: {
 			label: 'Undo',
@@ -137,7 +137,7 @@ export function notifyEnded(id: string, name: string | null | undefined, outcome
 				void projectStore.unarchive(id).catch((e) => {
 					console.error('[toasts] reopen failed:', e);
 					toast.error(`Your server couldn't reopen ${quoted(name)}`, {
-						description: 'Try Reopen under Finished in the Threads door',
+						description: 'Try Reopen under Archived in the Threads door',
 					});
 				});
 			},

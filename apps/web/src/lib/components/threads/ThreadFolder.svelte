@@ -27,6 +27,7 @@
 	import type { Snippet } from 'svelte';
 	import type { ItemPreview, ProjectDetail, ProjectItemRole } from '$lib/api/client';
 	import { getThreadPreviews, reextractDriveFile } from '$lib/api/client';
+	import { boxApiVersion } from '$lib/boxApi';
 	import { backendUrl } from '$lib/config/backend';
 	import Icon from '$lib/components/Icon.svelte';
 	import { IconButton, TextAction } from '$lib';
@@ -137,13 +138,14 @@
 		void thread.items.length;
 		void (thread.chats ?? []).length;
 		const id = thread.id;
-		getThreadPreviews(id)
+		boxApiVersion()
+			// The route came with API 7; an older server has no previews to give.
+			.then((v) => ((v ?? 0) >= 7 ? getThreadPreviews(id) : {}))
 			.then((p) => {
 				if (id === thread.id) previews = p;
 			})
 			.catch((e) => {
-				// An aid, not the content: the preview pane and find do without
-				// it, and a server older than previews answers 404.
+				// An aid, not the content: the preview pane and find do without it.
 				console.error('[ThreadFolder] previews failed:', e);
 				previews = {};
 			});

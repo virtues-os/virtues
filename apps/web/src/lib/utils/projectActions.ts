@@ -112,7 +112,7 @@ function failure(e: unknown, title: string, fallback: string): [string, { descri
 		return ["Couldn't reach your server", { description: 'Check that it is on, then try again' }];
 	}
 	if (e instanceof ApiError && e.status === 400) {
-		// "archived" is what a server from before finish and drop says.
+		// "archived" is what a server from before finished and archived says.
 		if (/has ended|archived/i.test(e.message)) {
 			return [title, { description: 'This thread has ended. Reopen it to add more' }];
 		}
@@ -404,7 +404,7 @@ export function newChatInProject(project: Pick<Project, 'id'>, opts: { beside?: 
 }
 
 /**
- * End a project as finished or dropped. Reversible, so no confirm: the toast
+ * End a thread as finished or archived. Reversible, so no confirm: the toast
  * carries the Undo.
  */
 export async function endProject(
@@ -416,7 +416,7 @@ export async function endProject(
 		notifyEnded(project.id, project.name, outcome);
 	} catch (e) {
 		console.error('[projectActions] ending failed:', e);
-		toast.error(`Your server couldn't ${outcome === 'finished' ? 'finish' : 'drop'} "${project.name}"`, {
+		toast.error(`Your server couldn't ${outcome === 'finished' ? 'finish' : 'archive'} "${project.name}"`, {
 			description: 'Nothing changed. Try again',
 		});
 	}
@@ -448,9 +448,9 @@ export async function reopenProject(project: Pick<Project, 'id' | 'name'>): Prom
 	}
 }
 
-/** "Finished" or "Dropped" for an ended thread. */
+/** "Finished" or "Archived" for an ended thread. */
 export function outcomeLabel(project: Pick<Project, 'state' | 'archived_at' | 'outcome' | 'is_backlog'>): string {
-	return threadState(project) === 'dropped' ? 'Dropped' : 'Finished';
+	return threadState(project) === 'archived' ? 'Archived' : 'Finished';
 }
 
 /**
@@ -485,14 +485,14 @@ export function projectRowMenuItems(
 ): ContextMenuItem[] {
 	const url = `/thread/${project.id}`;
 	if (project.archived_at) {
-		const other: ProjectOutcome = threadState(project) === 'dropped' ? 'finished' : 'dropped';
+		const other: ProjectOutcome = threadState(project) === 'archived' ? 'finished' : 'archived';
 		return [
 			{ id: 'open', label: 'Open', icon: THREAD_ICON, action: () => openProject(project) },
 			{ id: 'reopen', label: 'Reopen', icon: 'mynaui:undo', action: () => reopenProject(project) },
 			{
 				id: 'change-outcome',
-				label: other === 'dropped' ? 'Mark as dropped' : 'Mark as finished',
-				icon: other === 'dropped' ? 'mynaui:x-circle' : 'mynaui:check-circle',
+				label: other === 'archived' ? 'Mark as archived' : 'Mark as finished',
+				icon: other === 'archived' ? 'mynaui:archive' : 'mynaui:check-circle',
 				action: () => changeOutcome(project, other),
 			},
 			{
@@ -511,7 +511,7 @@ export function projectRowMenuItems(
 		{ id: 'rename', label: 'Rename', icon: 'mynaui:edit', action: rename },
 		// No "Add to project": you can't put a project in a project.
 		{ id: 'finish', label: 'Finish', icon: 'mynaui:check-circle', action: () => endProject(project, 'finished') },
-		{ id: 'drop', label: 'Drop', icon: 'mynaui:x-circle', action: () => endProject(project, 'dropped') },
+		{ id: 'archive', label: 'Archive', icon: 'mynaui:archive', action: () => endProject(project, 'archived') },
 		{
 			id: 'delete',
 			label: 'Delete',

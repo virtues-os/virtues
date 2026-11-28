@@ -116,6 +116,21 @@ the question is given.
   under". The state is a word on the line under the description.
 - **A thread can have a cover.** "similar to pages, this should have a cover
   image maybe?", then "try full e2e cover at top that doesnt have padding".
+- **The page is "The whole page, icons view" with the property rows.** Shown
+  the built page, he pointed at the board with labeled rows ("this one"),
+  then: "exactly like this one but w the property headers: The whole page,
+  icons view". So Description, State and Links are labeled rows, the bar sits
+  above Tasks, and Tasks and Folder are two groups.
+- **Icons look like a desktop's.** "instead for the folder as it being a4
+  pages, make them file type views just like a normal desktop of an inner
+  folder or a file or a doc or a page etc". The sheets of first words went.
+- **Drag to reorder everywhere.** "drag n drop to reorder for the
+  files/folders in the thread".
+- **Archived, never Dropped.** "instead of 'dropped' can we have 'archived'
+  for thread status". The state value is `archived` (migration 0115).
+- **Answers from sits lower and shows its number.** "'ansewrs from' needs to
+  be lower in the settings in the ... and then be more technical, maybe with
+  0 - 100 slider w number?", and "rm 'rename' from the optinos".
 - **The Folder has three views and find, with no lines between rows.** Of the
   five Folder boards: "love 3, 4, 5, rm the hr lines between items though".
   Board 3 is icons, 4 is the list with the item beside it, 5 is find. Board 1,
@@ -320,7 +335,8 @@ pick.
 
 ### The thread page
 
-Built on wave (e067a5c42). One column, top to bottom:
+Built on wave (e067a5c42, then 2a9f8e0b1 and the commit after it for the
+owner's picks of 2026-11-28). One column, top to bottom:
 
 1. **Page bar.** The path ("Threads › AI consciousness"), then **Chat** (an
    icon with the word) and ⋯.
@@ -329,57 +345,68 @@ Built on wave (e067a5c42). One column, top to bottom:
    - Share is drawn and not built. It waits for a preview of exactly what
      would leave the server ([publishing-plan.md](publishing-plan.md)); until
      then the button is left out.
-   - ⋯ holds Answers from (the slider, decision 4), Suggestions and insights
-     (from the thread-agent plan), Add cover or Change cover and Remove cover,
-     Icon and color, Rename, and Delete thread. Adding is not there: it stays
-     hidden until magnets exist.
+   - ⋯ holds, in order: Add cover or Change cover and Remove cover, Icon and
+     color, Suggestions and insights (from the thread-agent plan), Answers
+     from, and Delete thread. Answers from is a slider from 0 to 100 with its
+     number shown and a line that says what search does at that number
+     (decision 4). There is no Rename: the name is edited in place. Adding
+     is not there: it stays hidden until magnets exist. The menu leaves out
+     what the server is too old to keep (a cover needs API 7, the two
+     settings API 6).
    - On a phone, Chat and ⋯ sit at the top of the page.
 2. **Cover.** Optional, from the same picker a page uses (`cover_url`). It
    runs edge to edge above the page with no padding. With a cover the tile is
    larger and overlaps the cover's bottom edge; without one the tile stands
    beside the name.
 3. **Header.** The tile in the thread's color (a click opens the icon and
-   color picker), the name edited in place, and the description as a lead
-   paragraph, edited in place. The description is also what every chat in the
-   thread follows (`instructions`), and it can say what done looks like.
-   Under it, one small line: the state as a word (Active, Background, Finished
-   or Dropped; a click opens the choices), then the people, places and
-   organizations the thread's items link (decision 3), with Add. An ended
-   thread also shows "You finished this thread on {date}. Reopen it to add
-   more." with Reopen, and the page is read-only until then.
+   color picker), the name edited in place, then three labeled rows:
+   - **Description**, edited in place. It is also what every chat in the
+     thread follows (`instructions`), and it can say what done looks like.
+   - **State**: Active, Background, Finished or Archived; a click opens the
+     choices.
+   - **Links**: the people, places and organizations the thread's items link
+     (decision 3), with Add.
+
+   An ended thread also shows "You finished this thread on {date}. Reopen it
+   to add more." with Reopen, and the page is read-only until then.
 4. **Notes.** Notes from `api/notes.rs` about this thread, each with its action,
    "Why this?" and "Not now", as `NoteBox` does.
-5. **Tasks.** Every open task in the thread, homed here or linked from another
-   thread, with + for New task. A passed date is a muted date, never red.
-6. **Folder.** Everything in the thread except tasks: files, links, pages,
-   chats, events, messages. Chats come from `app_chats.thread_id` and
-   everything else from `app_thread_items`; the Folder merges them.
+5. **The bar.** The view switch (list, icons, list with a preview), find, and
+   Add ("A chat, page, person or link…" and "Upload files…"). It has no
+   label. The view is remembered in the browser; icons is the default.
+6. **Tasks**, a group that folds. Every open task in the thread, homed here
+   or linked from another thread, then a New task row and the Done fold. A
+   passed date is a muted date, never red.
+7. **Folder**, a group that folds. Everything in the thread except tasks:
+   files, links, pages, chats, events, messages. Chats come from
+   `app_chats.thread_id` and everything else from `app_thread_items`; the
+   Folder merges them.
 
-The Folder's label row holds a view switch, find, and Add ("A chat, page,
-person or link…" and "Upload files…"). The view is remembered in the browser.
+The Folder's views:
 
-- **List** (the default): rows grouped by kind (Pages, Files, Links, Chats,
-  Events, Messages, and so on), each group folding, with no lines between
-  rows. A row is the kind's icon, the title in the serif, a quiet word when
-  there is one ("Your draft", "Reading…", "Reading failed. Try again"), and
-  the date at the right.
-- **Sheets**: each thing as a small sheet showing its own first words, with
-  its name and "Kind · date" under it. The first words come from
-  `GET /api/threads/:id/previews`: a page's opening lines, a file's first
-  extracted text, a link's saved title and description, a chat's first
-  question and reply. A thing with no text shows its kind's icon. The sheets
-  have a hairline edge and no shadow, because the page grammar allows no
-  shadows in the pane; the boards drew a soft shadow.
+- **Icons** (the default): each thing as it would sit in a folder on a
+  desktop. A page or a file is a sheet of paper with a folded corner; a file
+  carries its type (PDF, DOCX); a picture shows itself. A link, chat, event,
+  message, person or place is a tile with its kind's glyph. The name is under
+  it, then the date. Threads do not nest, so there is no folder icon.
+- **List**: rows grouped by kind (Pages, Files, Links, Chats, Events,
+  Messages, and so on), each kind folding, with no lines between rows. A row
+  is the kind's icon, the title in the serif, a quiet word when there is one
+  ("Your draft", "Reading…", "Reading failed. Try again"), and the date at
+  the right.
 - **List with a preview**: a narrow list with the chosen thing readable
   beside it, and Open. Up and Down move, Return opens. Where the page is
-  narrow the preview goes under the list.
-- **Find** (the magnifier, or `/`): narrows any view as you type, by name and
-  by first words, marks the match, and ends with "Search everything for …",
-  which opens the app's search. Esc clears it.
+  narrow the preview goes under the list. The first words come from
+  `GET /api/threads/:id/previews`: a page's opening lines, a file's first
+  extracted text, a link's saved title and description, a chat's first
+  question and reply.
+- **Find** (the magnifier, or `/`): narrows the tasks and any view as you
+  type, by name and by first words, marks the match, and ends with "Search
+  everything for …", which opens the app's search. Esc clears it.
 - The Folder keeps your order, with no sort control and no label that says
-  so (decision 12): a new item arrives at the top, and a row you drag, or
-  move with Alt+Up and Alt+Down, stays where you put it. In the list the
-  order holds inside each kind.
+  so (decision 12): a new item arrives at the top, and a thing you drag, or
+  move with Alt and an arrow key, stays where you put it, in every view. In
+  the list the order holds inside each kind.
 - Right-click a row: Open, Mark as your draft or Use as a source, Also add
   to, Move to, and Remove from thread. Remove, Move and state changes each
   get an Undo toast.
@@ -410,7 +437,7 @@ and where they would show, is open (slice 14).
   moves (decision 9). A drop between rows shows the line; a thread row
   that takes the drop is tinted. Files from Finder are uploaded into the thread. The
   menus' "Also add to" and "Move to" do the same without a drag.
-- **Leaving.** A finished, dropped or background thread leaves the section.
+- **Leaving.** A finished, archived or background thread leaves the section.
   The Threads page lists all of them (Active, Background and Archived, per the
   thread-agent plan).
 - The Threads section scrolls on its own, so Recent keeps its room.
@@ -433,7 +460,7 @@ One new table, `app_thread_time` (decision 11). `app_threads` changes:
 
 | Column | Change |
 |---|---|
-| `state` | new: `active`, `background`, `finished`, `dropped` (Backlog folds into Background). Replaces `is_backlog`, `outcome` and the open-or-ended meaning of `archived_at`. |
+| `state` | new: `active`, `background`, `finished`, `archived` (Backlog folds into Background; `dropped` until migration 0115). Replaces `is_backlog`, `outcome` and the open-or-ended meaning of `archived_at`. |
 | `archived_at` | kept: when an ended thread ended, in step with `state` by a check |
 | `current_status`, `current_status_at` | kept |
 | `current_status_by` | new: `you` or `server` |
@@ -607,6 +634,11 @@ changed, and `cd apps/web && pnpm check`.
     route on the server, API version 7; `ThreadHeader` and `ThreadFolder`
     rewritten; `ThreadStatus` and `ThreadTimeline` deleted. Checked on a
     scratch server with invented data at desktop and phone widths.
+18. **The owner's picks on the built page.** Built (2a9f8e0b1 and the commit
+    after it): the labeled rows, the bar above two groups, desktop icons,
+    reorder by drag in every view, `archived` in place of `dropped`
+    (migration 0115; `outcome` and the archive route keep `dropped` for
+    older apps), and the ⋯ menu reordered with Answers from as 0 to 100.
 
 Then a run on a copy of a real server's snapshot before the pull request.
 
@@ -615,7 +647,8 @@ Then a run on a copy of a real server's snapshot before the pull request.
 The owner answered the open list on 2026-11-27. His words are quoted.
 
 1. **Backlog folds into Background** ("fold it in"). `state` has four values,
-   `active`, `background`, `finished`, `dropped`, and the pill four choices.
+   `active`, `background`, `finished`, `archived` (named `dropped` until
+   2026-11-28), and the State row four choices.
    This also settles the thread-agent plan's decision 15.
 2. **The sidebar lists every active thread** ("yes every active thread").
 3. **Who and what the thread links to shows as pills** ("we have links as such

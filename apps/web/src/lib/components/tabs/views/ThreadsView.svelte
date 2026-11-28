@@ -3,7 +3,7 @@
 	 * The Threads page: every thread you have, under two tabs.
 	 *
 	 *   Active    open threads (background included)
-	 *   Archived  threads you finished or dropped
+	 *   Archived  threads you finished or archived
 	 *
 	 * Tasks and insights live in the Inbox. A click opens a thread, J and K
 	 * walk the list, Enter opens the chosen one, F2 renames it, C makes a new

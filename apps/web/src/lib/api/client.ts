@@ -2096,7 +2096,7 @@ export function deleteChat(chatId: string): Promise<{ deleted: boolean }> {
 // Projects API — the "room" a chat lives in
 //
 // A project is something unresolved in the person's life that can be finished
-// and takes more than one step. It ends finished or dropped, and can sit under
+// and takes more than one step. It ends finished or archived, and can sit under
 // a thing. It gathers entities, chats, and pages as URL-native members and
 // carries an icon, a color and a brief (`instructions`).
 // A chat lives in at most one thread (see `updateChat`'s `threadId`).
@@ -2114,10 +2114,10 @@ export interface Project {
 	sort_order: number;
 	/** When the project ended: kept, out of the working view. Not the trash. */
 	archived_at: string | null;
-	/** `active`, `background`, `finished` or `dropped`. Absent from a box below API 6; read it through `threadState`. */
+	/** `active`, `background`, `finished` or `archived` (`dropped` from a box at API 6). Absent from a box below API 6; read it through `threadState`. */
 	state?: ThreadState;
 	/** How it ended, set with `archived_at`. Sent for older apps; read `threadState` instead. */
-	outcome?: ProjectOutcome | null;
+	outcome?: 'finished' | 'dropped' | null;
 	/** The thing it sits under and that thing's name. Absent from a box older than the fields. */
 	thing_id?: string | null;
 	thing_title?: string | null;
@@ -2142,11 +2142,11 @@ export interface Project {
 	updated_at: string;
 }
 
-/** How a project ended. */
-export type ProjectOutcome = 'finished' | 'dropped';
+/** How a thread ended: finished, or archived (put away without finishing). */
+export type ProjectOutcome = 'finished' | 'archived';
 
 /** A thread's lifecycle. */
-export type ThreadState = 'active' | 'background' | 'finished' | 'dropped';
+export type ThreadState = 'active' | 'background' | 'finished' | 'archived';
 
 /** One closed month's paragraph on a thread. */
 export interface ThreadMonth {
@@ -2158,11 +2158,11 @@ export interface ThreadMonth {
 
 /**
  * A thread's state, from `state`, or worked out from the fields a box below
- * API 6 sends instead.
+ * API 6 sends instead. `dropped` is the word for archived on a box below API 7.
  */
 export function threadState(t: Pick<Project, 'state' | 'archived_at' | 'outcome' | 'is_backlog'>): ThreadState {
-	if (t.state) return t.state;
-	if (t.archived_at) return t.outcome === 'dropped' ? 'dropped' : 'finished';
+	if (t.state) return (t.state as string) === 'dropped' ? 'archived' : t.state;
+	if (t.archived_at) return t.outcome === 'dropped' ? 'archived' : 'finished';
 	return t.is_backlog ? 'background' : 'active';
 }
 
@@ -2287,12 +2287,17 @@ export async function reorderThreads(ids: string[]): Promise<void> {
 }
 
 /**
- * POST /api/threads/:id/archive — end a project as finished or dropped.
- * Reversible; no confirm needed. Sent again for an ended project, it changes
+ * POST /api/threads/:id/archive — end a thread as finished or archived.
+ * Reversible; no confirm needed. Sent again for an ended thread, it changes
  * only how it ended.
+ *
+ * Archived goes over the wire as `dropped`, the word every box takes.
+ * TODO(2026-11-28): send `archived` once MIN_BOX_API is 7 or more.
  */
 export function archiveProject(id: string, outcome: ProjectOutcome): Promise<void> {
-	return apiSend<void>('POST', `/threads/${encodeURIComponent(id)}/archive`, { outcome });
+	return apiSend<void>('POST', `/threads/${encodeURIComponent(id)}/archive`, {
+		outcome: outcome === 'archived' ? 'dropped' : outcome,
+	});
 }
 
 /** POST /api/threads/:id/unarchive — reopen it. */
