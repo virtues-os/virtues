@@ -1,7 +1,7 @@
 # Suggestions and insights plan
 
-Status: **Proposed 2026-11-25, nothing built.** Decisions are at the end: thirteen
-settled, two open.
+Status: **Proposed 2026-11-25. Slice 1 built on wave 2026-11-28, uncommitted and not run on a server.** Decisions are at the end: fourteen
+settled, one open.
 
 Your server links the records that come in to your threads. Each morning an
 AI pass reads the threads that changed and does up to three things for each:
@@ -284,47 +284,66 @@ under it is built (decision 7).
 
 ### Slice 1. The small morning pass
 
-One run each morning for each active thread that has help on.
+**Built on wave 2026-11-28, uncommitted, not yet run against a model or a
+real server.** The schema for the status author, `is_suggesting`,
+`last_looked_at` and Background came with threads-plan slice 8 (migration
+0113); this slice added the rest.
 
-1. **SQL gathers the thread**: its brief, tasks, status, and the chats, pages,
-   people and places already in it, plus what is new since it was last looked
-   at.
-2. **The standard slot reads that and searches the record** with the chat
-   agent's tools, for anything that bears on the thread. It stops at 8 steps
-   or $0.05.
-3. **It may call two tools, or neither**: `set_status(sentences)` and
-   `suggest(kind, about, sentence, evidence)`.
+How it runs:
 
-What the slice builds:
+1. **`crate::thread_pass`** checks every 15 minutes. From 6 AM in your zone,
+   each active thread with suggestions on that was not looked at today is due
+   when a task, a chat, a page or anything filed in it changed since its last
+   look, or when it has not been looked at for three days. The thread row's
+   own `updated_at` does not count, because the pass writes to that row.
+2. **SQL builds the pack**: the description, the status and who wrote it, open
+   tasks, tasks done since the last look, what is filed in the thread, chats
+   in it since the last look, records tied through `wiki_refs` to the people,
+   places and organizations filed in it, and what was already suggested. Each
+   record has a handle (`f2`, `c1`, `e3`).
+3. **One headless run per due thread** (`agent::headless`, as
+   `crate::task_runner` does for requests), on the standard slot, with no
+   chat, the tools `think`, `sql_query`, `semantic_search`,
+   `set_thread_status` and `make_suggestion`, a $0.05 ceiling per run and a
+   $0.20 ceiling across a rolling day. The prompt lives in
+   `thread_pass.rs`, like the request runner's; there is no skill file and no
+   change to the applet runner.
+4. **The two tools** (`tools/thread_pass.rs`) work only inside a pass over
+   their own thread. Evidence is a pack handle or a record as
+   `<kind>/<id>`; the server writes each evidence line from the real row.
 
-- **The skill**, `applets/thread-pass/SKILL.md`.
-- **`app_suggestions`**, one row per suggestion, with its key.
-- **Keys and the gate, from the first day** (owner, 2026-11-25: "Add keys and
-  gate to the plan so it doesnt repeat"). The server builds the key from the
-  kind and what it is about, and refuses a suggestion that repeats an open or
-  dismissed one, copies a task you already have, or is a second one for that
-  thread that day.
-- **Who wrote the status** (owner: "Save who wrote it"). A new column beside
-  `current_status` records you or your server. The pass never rewrites a
-  status you wrote or edited; it writes only where the status is empty or its
-  own.
-- **A last looked time** on the thread (owner: "add last looked time col"), so
-  the pass reads what is new and not the same days again. It is also where
-  dirt counting starts later.
-- **One run per thread** in the applet runner, each with its own limit.
-- **"Suggestions and insights: On / Off"** as a property on the thread page, on
-  by default for active threads, and one switch in Settings for all of it
-  (decision 12). Off means no pass runs for that thread.
-- **Hide "Adding: Manual / Automatic"** on the thread page until magnets exist
-  (owner: "yes hide manual/automatic until magnets exist").
-- The cost of each run, logged.
+What it stores and shows:
 
-To stay inside $2 to $5 a month without dirt counting: a thread gets a pass on
-a day when something in it changed (a task, a page, a chat), and otherwise
-twice a week (decision 13).
+- **`app_suggestions`** (migration 0116): kinds `task`, `file` and `archive`,
+  the server-built key (unique across every status), evidence that may not be
+  empty, a payload, and an optional `until`.
+- **The gate** (`api::suggestions::propose`, owner, 2026-11-25: "Add keys and
+  gate to the plan so it doesnt repeat"): refuses a repeat of anything
+  accepted or set aside, a second suggestion for a thread on the same day, an
+  open task with the same title, a record already in the thread, a closed
+  thread, and a thread or owner with suggestions off.
+- **The status**: `set_thread_status` writes one to three sentences with
+  `current_status_by = 'server'` and its refs, and never replaces a status
+  the owner wrote (owner: "Save who wrote it"). The thread page does not show
+  the status today; where it shows is open in threads-plan.
+- **Settings, Assistant**: "Suggestions and insights", one switch
+  (`app_assistant_profile.is_suggesting`). Each thread's switch is in its ⋯
+  menu (threads-plan slice 8).
+- **The Inbox**: each open suggestion is a row in Triage with its thread's
+  name, and the right side shows what it rests on, the accept button in the
+  words of what it does ("Add the task", "File it in the thread", "Archive the
+  thread") and Not now (`ChangeDetail.svelte`, `stores/suggestions`). Routes:
+  `GET /api/suggestions`, `POST /api/suggestions/:id/accept` and
+  `/dismiss`.
 
-Left out of this slice: magnets, dirt counting, background threads, insights and
-reports.
+Not done in this slice:
+
+- **The 8-step stop.** Only the $0.05 ceiling applies. `HeadlessJob` takes no
+  tool caps, and `agent/headless.rs` had another session's uncommitted edits
+  when this was built.
+- **A run against a model and a week on a real server.** Tested with unit
+  tests only: the gate, the due rule, the owner's status kept, the pack.
+- Magnets, dirt counting, background threads, insights and reports.
 
 ### After it
 
@@ -373,4 +392,5 @@ All settled decisions are the owner's, 2026-11-25.
 14. **Settled: four thread states, Triage, Active, Background, Archived**
     ("active, background, triaged, archived"). The word is Background.
     Listed and unlisted stay removed.
-15. **Open: does Backlog fold into Background**, or stay a fifth state?
+15. **Settled 2026-11-27: Backlog folds into Background** (threads-plan,
+    migration 0113).
