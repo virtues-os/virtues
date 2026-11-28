@@ -2111,10 +2111,14 @@ export interface Project {
 	/** A cover picture's url, as a page has. Absent from a box below API 7. */
 	cover_url?: string | null;
 	instructions: string | null;
+	/** What the thread aims for: the first day of a day, week, month or season, `YYYY-MM-DD`. Absent from a box below API 8. */
+	target_on?: string | null;
+	/** Which span `target_on` starts. Set whenever `target_on` is. */
+	target_span?: ThreadTargetSpan | null;
 	sort_order: number;
 	/** When the project ended: kept, out of the working view. Not the trash. */
 	archived_at: string | null;
-	/** `active`, `background`, `finished` or `archived` (`dropped` from a box at API 6). Absent from a box below API 6; read it through `threadState`. */
+	/** `active`, `finished` or `archived` (`dropped` from a box at API 6; `background` from a box below API 10). Absent from a box below API 6; read it through `threadState`. */
 	state?: ThreadState;
 	/** How it ended, set with `archived_at`. Sent for older apps; read `threadState` instead. */
 	outcome?: 'finished' | 'dropped' | null;
@@ -2128,8 +2132,6 @@ export interface Project {
 	current_status_by?: 'you' | 'server' | null;
 	/** The refs the status cites, in order. */
 	current_status_refs?: string[];
-	/** Your server's paragraph for each closed month, keyed `YYYY-MM`. */
-	months?: Record<string, ThreadMonth>;
 	/** How far a chat in the thread reaches: 0 only its items, 1 everything, 0.5 everything with its items first. */
 	answers_from?: number;
 	/** Suggestions and insights for this thread. */
@@ -2148,13 +2150,8 @@ export type ProjectOutcome = 'finished' | 'archived';
 /** A thread's lifecycle. */
 export type ThreadState = 'active' | 'background' | 'finished' | 'archived';
 
-/** One closed month's paragraph on a thread. */
-export interface ThreadMonth {
-	text: string;
-	refs?: string[];
-	by?: 'you' | 'server';
-	at?: string;
-}
+/** The span a thread's target covers (`$lib/threads/target`). */
+export type ThreadTargetSpan = 'day' | 'week' | 'month' | 'season';
 
 /**
  * A thread's state, from `state`, or worked out from the fields a box below
@@ -2334,6 +2331,9 @@ export function updateProject(
 		accent_color?: string | null;
 		cover_url?: string | null;
 		instructions?: string | null;
+		/** A day inside the target's span; null removes the target. */
+		target_on?: string | null;
+		target_span?: ThreadTargetSpan;
 		sort_order?: number;
 		thing_id?: string | null;
 		current_status?: string | null;
