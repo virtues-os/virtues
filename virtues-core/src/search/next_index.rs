@@ -20,7 +20,7 @@
 //! when it rewrites the chunk, and this picks it up again.
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Result};
 use pgvector::Vector;
@@ -29,10 +29,9 @@ use sqlx::PgPool;
 use super::embedder::{EndpointConfig, LocalEmbedder, ENDPOINT_KEYS};
 use super::indexer::IndexerLock;
 
-/// Chunks read and embedded per round trip to the database. Each batch is
-/// committed before the deadline is checked, and the run is killed at its time
-/// limit a few minutes after that, so a batch must finish well inside the
-/// grace: 64 chunks are about 70 s on a Dragon's CPU, 256 were over 4 minutes.
+/// Chunks read and embedded per round trip to the database. A batch's time
+/// depends on how long its chunks are: 64 short calendar events take about a
+/// minute on a Dragon's CPU, 64 long emails about ten.
 const BATCH: i64 = 64;
 
 /// The share of chunks the new model may refuse before the swap waits. A chunk
@@ -113,7 +112,13 @@ pub(crate) async fn step(pool: &PgPool, _lock: &IndexerLock, deadline: Instant) 
     begin(pool, &model, dim).await?;
 
     let mut refused: Vec<String> = Vec::new();
+    let mut last_batch = Duration::ZERO;
     loop {
+        if !room_for_another(Instant::now(), deadline, last_batch) {
+            let (done, total) = counts(pool).await?;
+            return Ok(Progress::Building { done, total });
+        }
+        let batch_started = Instant::now();
         let rows: Vec<(String, String)> = sqlx::query_as(
             "SELECT e.id, coalesce(e.content, '') FROM search_embeddings e \
              JOIN search_vectors v ON v.embedding_id = e.id \
@@ -154,11 +159,7 @@ pub(crate) async fn step(pool: &PgPool, _lock: &IndexerLock, deadline: Instant) 
             }
         }
         tx.commit().await?;
-
-        if Instant::now() >= deadline {
-            let (done, total) = counts(pool).await?;
-            return Ok(Progress::Building { done, total });
-        }
+        last_batch = batch_started.elapsed();
     }
 
     let (done, total) = counts(pool).await?;
@@ -457,10 +458,31 @@ fn promote() -> Result<()> {
     Ok(())
 }
 
+/// Whether another batch fits before `deadline`. The run is killed a few
+/// minutes after the deadline, and a batch killed partway loses its work and
+/// logs no progress. So a batch starts only if one twice as long as the last
+/// would still end in time. Long chunks vary, and the factor covers a batch of
+/// longer ones than the last.
+fn room_for_another(now: Instant, deadline: Instant, last_batch: Duration) -> bool {
+    now + last_batch * 2 <= deadline
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::search::indexer::geometry_tests::{column_types, insert_vector};
+
+    /// A run whose last batch took ten minutes stops with twenty left, and a
+    /// run with no batch yet starts one if any time is left.
+    #[test]
+    fn a_batch_starts_only_if_it_would_end_before_the_deadline() {
+        let now = Instant::now();
+        let min = Duration::from_secs(60);
+        assert!(!room_for_another(now, now + 19 * min, 10 * min));
+        assert!(room_for_another(now, now + 20 * min, 10 * min));
+        assert!(room_for_another(now, now + min, Duration::ZERO));
+        assert!(!room_for_another(now + min, now, Duration::ZERO));
+    }
     use crate::search::indexer::reconcile_index_geometry;
 
     async fn fill_next(pool: &PgPool, dim: usize) {
