@@ -480,6 +480,11 @@ Two things were removed on 2026-11-28, both the owner's calls:
 
 ### The sidebar
 
+- **Recent starts folded** ("recents should be closed default on sidebar",
+  2026-11-28), so the sidebar opens on your threads. Opening it is
+  remembered, as every group's fold is.
+- **A thread's rows fold open and shut** on the same timing as the groups
+  (`.fold`), one thread at a time.
 - **Doors, then Threads, then Recent.** Pinned goes. The Threads section lists
   every active thread in your order (`sort_order`): drag to reorder, or
   Alt+Up and Alt+Down. + makes a new thread.
