@@ -154,9 +154,78 @@ async fn mark_looked(pool: &PgPool, thread_id: &str) -> Result<()> {
     Ok(())
 }
 
-async fn run_thread(pool: &PgPool, yjs_state: &YjsState, thread_id: &str, name: &str) -> Result<()> {
+/// What one thread's pass did, for whoever asked for it to run now.
+#[derive(Debug, serde::Serialize)]
+pub struct PassReport {
+    pub thread_id: String,
+    pub steps: u32,
+    /// What the run spent with the model, in micros-USD.
+    pub cost_micros: i64,
+    /// The pass's closing line ("Nothing to do.", or what it did).
+    pub reply: Option<String>,
+    /// Set when the model stream failed or the spend ceiling stopped it.
+    pub error: Option<String>,
+    pub budget_stopped: bool,
+    /// The thread's status after the pass, and who wrote it.
+    pub status: Option<String>,
+    pub status_by: Option<String>,
+    /// The suggestion the pass made, if it made one.
+    pub suggestion: Option<String>,
+    /// The pack the model was given, so its input can be read beside its output.
+    pub pack: String,
+}
+
+/// Run one thread's pass now, whatever the hour and whether or not it is
+/// due, and say what it did. For trying the pass on a development server
+/// (`POST /api/threads/:id/pass`); the morning loop never calls it.
+pub async fn run_now(pool: &PgPool, yjs_state: &YjsState, thread_id: &str) -> Result<PassReport> {
+    let name: Option<String> = sqlx::query_scalar(
+        "SELECT name FROM app_threads WHERE id = $1 AND deleted_at IS NULL AND state IN ('active', 'background')",
+    )
+    .bind(thread_id)
+    .fetch_optional(pool)
+    .await?;
+    let Some(name) = name else {
+        return Err(crate::error::Error::NotFound(format!("No open thread {thread_id}")));
+    };
+    let started = Utc::now();
+    let (outcome, pack) = run_thread(pool, yjs_state, thread_id, &name).await?;
+    mark_looked(pool, thread_id).await?;
+    let (status, status_by): (Option<String>, Option<String>) =
+        sqlx::query_as("SELECT current_status, current_status_by FROM app_threads WHERE id = $1")
+            .bind(thread_id)
+            .fetch_one(pool)
+            .await?;
+    let suggestion: Option<String> = sqlx::query_scalar(
+        "SELECT sentence FROM app_suggestions WHERE thread_id = $1 AND created_at >= $2 ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(thread_id)
+    .bind(started)
+    .fetch_optional(pool)
+    .await?;
+    Ok(PassReport {
+        thread_id: thread_id.to_string(),
+        steps: outcome.steps,
+        cost_micros: outcome.cost_micros,
+        reply: outcome.message,
+        error: outcome.error,
+        budget_stopped: outcome.budget_stopped.is_some(),
+        status,
+        status_by,
+        suggestion,
+        pack,
+    })
+}
+
+async fn run_thread(
+    pool: &PgPool,
+    yjs_state: &YjsState,
+    thread_id: &str,
+    name: &str,
+) -> Result<(crate::agent::headless::HeadlessOutcome, String)> {
     let pack = build_pack(pool, thread_id).await?;
-    PACKS.lock().expect("pack map").insert(thread_id.to_string(), pack.handles);
+    let Pack { message, handles } = pack;
+    PACKS.lock().expect("pack map").insert(thread_id.to_string(), handles);
 
     let tool_context = crate::tools::ToolContext {
         user_id: Some("system".to_string()),
@@ -172,7 +241,7 @@ async fn run_thread(pool: &PgPool, yjs_state: &YjsState, thread_id: &str, name: 
             model: model_for_slot(pool, ModelSlot::Standard).await,
             system_prompt: system_prompt(pool, name).await,
             chat_id: None,
-            message: Some(&pack.message),
+            message: Some(&message),
             tools: crate::tools::get_tools_for_thread_pass(),
             tool_context,
             max_cost_micros: Some(RUN_LIMIT_MICROS),
@@ -184,11 +253,11 @@ async fn run_thread(pool: &PgPool, yjs_state: &YjsState, thread_id: &str, name: 
     PACKS.lock().expect("pack map").remove(thread_id);
 
     let outcome = outcome?;
-    if let Some(error) = outcome.error {
+    if let Some(error) = &outcome.error {
         tracing::warn!(thread = %thread_id, "thread pass ended with an error: {error}");
     }
     tracing::info!(thread = %thread_id, steps = outcome.steps, cost_micros = outcome.cost_micros, "thread pass done");
-    Ok(())
+    Ok((outcome, message))
 }
 
 async fn system_prompt(pool: &PgPool, thread_name: &str) -> String {
@@ -573,6 +642,17 @@ mod tests {
 
         sqlx::query("UPDATE app_threads SET is_suggesting = false").execute(&pool).await.unwrap();
         assert!(due_threads(&pool, tomorrow).await.unwrap().is_empty(), "suggestions off");
+    }
+
+    /// Run now refuses a thread that is ended or missing before it spends
+    /// anything.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn run_now_refuses_a_thread_that_is_not_open(pool: PgPool) {
+        let yjs = YjsState::new(pool.clone());
+        assert!(matches!(run_now(&pool, &yjs, "nb_missing").await, Err(crate::error::Error::NotFound(_))));
+        thread(&pool, "nb_sp").await;
+        crate::api::threads::archive_thread(&pool, "nb_sp", crate::api::threads::Outcome::Finished).await.unwrap();
+        assert!(matches!(run_now(&pool, &yjs, "nb_sp").await, Err(crate::error::Error::NotFound(_))));
     }
 
     #[sqlx::test(migrations = "./migrations")]
