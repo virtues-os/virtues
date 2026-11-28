@@ -607,11 +607,6 @@
 	 * insight draw their own box, at the end of their history; these are the
 	 * rest, mockups so far.
 	 */
-	function chatAsk(it: InboxItem): string {
-		if (it.question) return 'Tell your server about this place in your own words';
-		return 'Ask about this';
-	}
-
 	/**
 	 * A question has no page of its own. In a narrow pane it
 	 * opens under its row, and choosing it again closes it.
@@ -1133,6 +1128,7 @@
 				aria-label="Chosen"
 				aria-live="polite"
 				class:scene={atZero}
+				class:mapped={!!current?.question}
 			>
 				{#if atZero}
 					<div class="zero" transition:fade>
@@ -1146,7 +1142,7 @@
 					<InsightDetail key={currentNoteKey} layout="pane" />
 				{:else if current?.question}
 					{@const q = current.question}
-					<div class="block"><QuestionDetail question={q} onAnswer={(a) => reply(current, a)} /></div>
+					<div class="map-fill"><QuestionDetail question={q} onAnswer={(a) => reply(current, a)} /></div>
 				{:else if current?.attention}
 					{@const a = current.attention}
 					<div class="block">
@@ -1197,8 +1193,9 @@
 						{/if}
 					</div>
 				{/if}
-				{#if current && !current.task && !current.note}
-					<ReaderChat about={current.key} placeholder={chatAsk(current)} inset />
+				<!-- A place question is the map alone: its callout takes a name, so no chat sits under it. -->
+				{#if current && !current.task && !current.note && !current.question}
+					<ReaderChat about={current.key} placeholder="Ask about this" inset />
 				{:else if !current && thread}
 					<ReaderChat about={`thread:${thread.id}`} placeholder="Ask about this thread" inset />
 				{/if}
@@ -1544,6 +1541,15 @@
 		box-sizing: border-box;
 		overflow-y: auto;
 		border-left: 1px solid var(--color-border-subtle);
+	}
+	/* A place question is a map from edge to edge of the right side. */
+	.reader.mapped {
+		position: relative;
+		overflow: hidden;
+	}
+	.map-fill {
+		position: absolute;
+		inset: 0;
 	}
 	.inbox-empty {
 		display: flex;

@@ -157,6 +157,22 @@ export async function atlasStyle(style: AtlasStyle): Promise<StyleSpecification 
 }
 
 /**
+ * The deepest zoom at which the box's maps still have detail at a point:
+ * street level with buildings in home's squares, streets in the regions you
+ * have visited, only the world's big roads elsewhere. A map opened closer
+ * than this shows an empty gray square. With no map files at all, the map
+ * draws its own marks alone, at street level.
+ */
+export async function detailZoomAt(lat: number, lon: number): Promise<number> {
+	const have = await loadSources().catch(() => null);
+	if (!have) return 16;
+	const inside = (squares: number[][]) => squares.some(([w, s, e, n]) => lon >= w && lon <= e && lat >= s && lat <= n);
+	if (inside(have.home)) return 17;
+	if (inside(have.visited)) return 15;
+	return have.world ? 10 : 16;
+}
+
+/**
  * The basemap layer for `style`, or null when the box holds no map files yet
  * (or cannot be reached): the container's own background shows and every
  * overlay still draws. The caller adds and removes the layer, so a map torn
