@@ -28,13 +28,14 @@
 //! are per-user vendor bills that BYO says nothing about, so all of these
 //! keep going through the wallet. Plan of record: `agents/plan/byo-ai-plan.md`.
 //!
-//! ## Purpose tagging (vestige — no-op)
+//! ## Purpose: who may start an auto top-up
 //!
-//! Calls still carry an `X-Virtues-Purpose` header (`user`/`system`), but the
-//! server **ignores** it — the old OS-reserve / chat-wallet two-pool split was
-//! removed when billing collapsed to a single wallet. `Purpose` +
-//! `with_purpose()` are kept only so background callers don't have to change;
-//! they have no billing effect and the whole thing is safe to delete later.
+//! Calls carry an `X-Virtues-Purpose` header (`user`/`system`), which
+//! virtues-api ignores: there is one wallet. On this server the purpose decides
+//! one thing. Only a call the person makes (`Purpose::User`) may start an auto
+//! top-up. Background work (`Purpose::System`: day pages, the setup pass,
+//! transcription, headless runs) never charges the card. When the wallet is
+//! empty it is refused with `background_paused` and waits for the next top-up.
 
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
@@ -313,6 +314,9 @@ pub fn payment_required_message(body: &Value, feature: &str) -> String {
         "wallet_empty" | "insufficient_budget" => format!(
             "Wallet empty — {what} is paused until it is topped up (Settings → Billing)."
         ),
+        "background_paused" => format!(
+            "Wallet empty. {what} waits until the wallet is topped up. Work your server does on its own never charges your card."
+        ),
         "topup_disabled" => format!(
             "Wallet empty and auto top-up is off — {what} is paused. Top up in Settings → Billing."
         ),
@@ -396,6 +400,19 @@ fn synthesize_topup_failure(outcome: renew::AutoTopupOutcome) -> ApiResponse {
 /// Synthesize the same 402 shape used for top-up failures, but with code
 /// `topup_disabled`. Bubbles up when the user has turned auto-top-up off
 /// or the breaker tripped after 3 consecutive failures in 24h.
+/// The 402 a background call gets on an empty wallet, instead of a top-up.
+fn synthesize_background_paused() -> ApiResponse {
+    ApiResponse {
+        status: 402,
+        body: json!({
+            "error": {
+                "code": "background_paused",
+                "message": "the wallet is empty, and background work never starts a top-up.",
+            }
+        }),
+    }
+}
+
 fn synthesize_topup_disabled() -> ApiResponse {
     ApiResponse {
         status: 402,
@@ -534,14 +551,15 @@ pub enum StreamOutcome {
     Error { status: u16, body: String },
 }
 
-/// What the call is for. Sets the `X-Virtues-Purpose` header for telemetry,
-/// but the server ignores it (single wallet now — no per-purpose routing).
+/// What the call is for: whether it may start an auto top-up (see the
+/// module docs). Also sent as the `X-Virtues-Purpose` header.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Purpose {
     /// User-initiated work (chat, agent loops, on-demand search).
     User,
-    /// Box-essential background work (transcription, ER, summaries, event
-    /// summaries, embeddings indexing). No billing difference from `User`.
+    /// Work the server does with nobody waiting on it (transcription, ER,
+    /// summaries, day pages, the setup pass, headless runs). It is billed
+    /// like `User`, but never starts an auto top-up.
     System,
 }
 
@@ -593,8 +611,13 @@ impl BearerClient {
         }
     }
 
-    /// Override the call purpose (telemetry only — no billing effect; see
-    /// [`Purpose`]). Background callers tag `Purpose::System`.
+    /// Whether this call may start an auto top-up: only one the person makes.
+    fn may_top_up(&self) -> bool {
+        self.purpose == Purpose::User
+    }
+
+    /// Override the call purpose. Background callers tag `Purpose::System`,
+    /// which never starts an auto top-up (see [`Purpose`]).
     pub fn with_purpose(mut self, purpose: Purpose) -> Self {
         self.purpose = purpose;
         self
@@ -825,6 +848,9 @@ impl BearerClient {
         path: &str,
         body: &Value,
     ) -> Result<ApiResponse> {
+        if !self.may_top_up() {
+            return Ok(synthesize_background_paused());
+        }
         if !auto_topup_allowed(&self.pool).await {
             return Ok(synthesize_topup_disabled());
         }
@@ -843,6 +869,9 @@ impl BearerClient {
     }
 
     async fn auto_topup_and_retry_get(&self, path: &str) -> Result<ApiResponse> {
+        if !self.may_top_up() {
+            return Ok(synthesize_background_paused());
+        }
         if !auto_topup_allowed(&self.pool).await {
             return Ok(synthesize_topup_disabled());
         }
@@ -913,6 +942,13 @@ impl BearerClient {
                 // `record_topup_failure` and the velocity guard off
                 // `record_topup_success`, and neither ever saw a chat top-up,
                 // so a declined card was retried on every message forever.
+                if !self.may_top_up() {
+                    let synth = synthesize_background_paused();
+                    return Ok(StreamOutcome::Error {
+                        status: synth.status,
+                        body: synth.body.to_string(),
+                    });
+                }
                 if !auto_topup_allowed(&self.pool).await {
                     let synth = synthesize_topup_disabled();
                     return Ok(StreamOutcome::Error {
@@ -1469,6 +1505,75 @@ mod payment_refusal_tests {
         }
         let unknown = payment_required_message(&json!({}), "day_article");
         assert!(is_payment_refusal(&Error::ExternalApi(unknown)));
+    }
+
+    #[test]
+    fn a_paused_background_call_reads_as_a_payment_refusal_and_says_so() {
+        let msg = payment_required_message(&json!({"error": {"code": "background_paused"}}), "day_article");
+        assert!(is_payment_refusal(&Error::ExternalApi(msg.clone())), "{msg}");
+        assert!(msg.contains("never charges your card"), "{msg}");
+        assert!(msg.ends_with("[background_paused]"), "{msg}");
+    }
+
+    /// A background call that meets an empty wallet is refused with
+    /// `background_paused`, and the account service, which charges the
+    /// card, is never asked. A call the person makes is still let through
+    /// to the top-up path.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn background_work_never_starts_a_top_up(pool: PgPool) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        crate::credentials::ensure_test_key();
+        let wallet = axum::Router::new().fallback(|| async {
+            (axum::http::StatusCode::PAYMENT_REQUIRED, axum::Json(json!({"error": {"code": "wallet_empty"}})))
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api_url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, wallet).await.unwrap() });
+
+        let asked = Arc::new(AtomicUsize::new(0));
+        let counter = asked.clone();
+        let atlas = axum::Router::new().fallback(move || {
+            let counter = counter.clone();
+            async move {
+                counter.fetch_add(1, Ordering::SeqCst);
+                (axum::http::StatusCode::SERVICE_UNAVAILABLE, "no")
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let atlas_url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, atlas).await.unwrap() });
+
+        renew::store_api_key(&pool, "vk-example").await.unwrap();
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let client = |purpose| BearerClient {
+            http: http.clone(),
+            completion_http: http.clone(),
+            stream_http: http.clone(),
+            pool: pool.clone(),
+            api_url: api_url.clone(),
+            atlas_url: atlas_url.clone(),
+            purpose,
+            feature: None,
+        };
+
+        let body = json!({ "model": "m", "messages": [] });
+        let resp = client(Purpose::System).post_json("/v1/ai/chat/completions", &body).await.unwrap();
+        assert_eq!(resp.status, 402);
+        assert_eq!(resp.body["error"]["code"], "background_paused");
+        match client(Purpose::System).stream("/v1/ai/chat/completions", &body).await.unwrap() {
+            StreamOutcome::Error { status, body } => {
+                assert_eq!(status, 402);
+                assert!(body.contains("background_paused"), "{body}");
+            }
+            _ => panic!("the background stream was not refused"),
+        }
+        assert_eq!(asked.load(Ordering::SeqCst), 0, "background work asked the account service for a top-up");
+
+        // The person's own call goes on to the top-up path.
+        let _ = client(Purpose::User).post_json("/v1/ai/chat/completions", &body).await;
+        assert!(asked.load(Ordering::SeqCst) > 0, "a call the person made never reached the top-up path");
     }
 
     #[test]
