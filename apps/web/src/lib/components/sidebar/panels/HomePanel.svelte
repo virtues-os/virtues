@@ -57,7 +57,11 @@
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { sidebarZones } from '$lib/stores/sidebarZones.svelte';
 	import { contextMenu, type ContextMenuItem } from '$lib/stores/contextMenu.svelte';
-	import { deleteChat, type PageSummary, type Pin } from '$lib/api/client';
+	import { deleteChat, threadState, type PageSummary, type Pin, type ProjectSummary } from '$lib/api/client';
+	import ProjectGlyph from '$lib/components/ProjectGlyph.svelte';
+	import { projectColor } from '$lib/sidebar/pin-colors';
+	import { newThreadDialog } from '$lib/stores/newThread.svelte';
+	import { memberIcon, openProject } from '$lib/utils/projectActions';
 	import { pinIdentity, renameRef, ownedRef, untitled, isUntitled } from '$lib/refs/identity.svelte';
 	import {
 		loadRecentSources,
@@ -85,6 +89,7 @@
 	} from '$lib/utils/projectActions';
 	import { dndManager, PIN_DROP_ATTR, PROJECT_DROP_ATTR, pinGapAt } from '$lib/stores/dndManager.svelte';
 	import AtlasIcon from '../AtlasIcon.svelte';
+	import Icon from '$lib/components/Icon.svelte';
 	import PinGlyph from '../PinGlyph.svelte';
 	import { ROW_GLYPH_PX } from '$lib/components/sidebar/AtlasIcon.svelte';
 	import { openWebLink } from '$lib/utils/webLinks';
@@ -96,6 +101,74 @@
 
 	const pins = $derived(pinsStore.pins);
 	const projects = $derived(projectStore.projects);
+
+	// ── threads ────────────────────────────────────────────────────────────
+	// Every active thread, in your order (sort_order). One opens at a time to
+	// show what is in it, newest first. A thread row takes a dropped row or
+	// tab: a chat moves there (it lives in one thread), anything else is
+	// added, and dragged from another thread's rows it moves unless Alt is
+	// held. Threads move by drag or by Alt and an arrow.
+	const activeThreads = $derived(projects.filter((p) => threadState(p) === 'active'));
+	const THREAD_CHILDREN = 6;
+	function readOpenThread(): string | null {
+		try {
+			return localStorage.getItem('sidebar-open-thread');
+		} catch {
+			return null;
+		}
+	}
+	let openThreadId = $state<string | null>(readOpenThread());
+	function toggleThread(id: string) {
+		openThreadId = openThreadId === id ? null : id;
+		try {
+			if (openThreadId) localStorage.setItem('sidebar-open-thread', openThreadId);
+			else localStorage.removeItem('sidebar-open-thread');
+		} catch {
+			// Not kept in a private window; the sidebar still works.
+		}
+		if (openThreadId) void projectStore.get(openThreadId).catch((e) => console.error('[HomePanel] thread load failed:', e));
+	}
+	$effect(() => {
+		const id = openThreadId;
+		if (id && !projectStore.getCached(id)) void projectStore.get(id).catch(() => {});
+	});
+	/** What an open thread shows: its Folder rows, newest first. */
+	function threadChildren(id: string): { url: string; title: string; icon: string }[] {
+		const d = projectStore.getCached(id);
+		if (!d) return [];
+		const chats = new Map((d.chats ?? []).map((c) => [`/chat/${c.id}`, c.title || 'Untitled chat']));
+		return [...d.items]
+			.sort((a, b) => b.sort_order - a.sort_order || b.added_at.localeCompare(a.added_at))
+			.map((i) => ({
+				url: i.url,
+				title: chats.get(i.url) ?? i.title ?? i.url,
+				icon: i.url.startsWith('/chat/') ? 'atlas:chats' : memberIcon(i.url),
+			}));
+	}
+	let draggingThreadId = $state<string | null>(null);
+	let threadGap = $state<number | null>(null);
+	let threadDropTarget = $state<string | null>(null);
+	/** A child row in the air: which thread it came from, so a drop elsewhere moves it. */
+	let childFrom: { thread: string; url: string } | null = null;
+	function moveThread(from: number, to: number) {
+		const ids = activeThreads.map((t) => t.id);
+		if (from < 0 || from >= ids.length || to < 0 || to >= ids.length) return;
+		const [id] = ids.splice(from, 1);
+		ids.splice(to, 0, id);
+		projectStore.reorder(ids).catch(() => toast.error("Your server couldn't move that thread. Try again"));
+	}
+	async function dropOnThread(e: DragEvent, t: ProjectSummary) {
+		threadDropTarget = null;
+		const url = droppedRefUrl(e);
+		if (!url) return;
+		e.preventDefault();
+		const from = childFrom;
+		childFrom = null;
+		await fileIntoProject(t, url);
+		if (from && from.thread !== t.id && from.url === url && !e.altKey && !url.startsWith('/chat/')) {
+			await projectStore.removeItem(from.thread, url).catch((err) => console.error('[HomePanel] move failed:', err));
+		}
+	}
 
 	// The pinned project a dragged sidebar row is over. A dragged TAB is
 	// tracked by dndManager instead (it is not an HTML drag); either lights
@@ -1120,7 +1193,6 @@
      block of doors. When a title is cut off, its tooltip gives it in full
      and says what kind of thing it is. -->
 {#snippet recentRow(row: RecentRow)}
-	{@const pinned = isPinned(row.url)}
 	{@const chatId = row.kind === 'chat' ? row.session.conversation_id : null}
 	{@const home = row.kind === 'chat' && row.session.thread_id ? projectStore.byId(row.session.thread_id) : undefined}
 	<div
@@ -1165,16 +1237,6 @@
 			{@render unreadDot(chatId)}
 		{/if}
 		<span class="row-actions">
-			<button
-				type="button"
-				class="row-action"
-				class:on={pinned}
-				aria-label={pinned ? 'Unpin' : 'Pin'}
-				data-tip={pinned ? 'Unpin' : 'Pin'}
-				onclick={(e) => quickPin(e, { url: row.url, label: row.title })}
-			>
-				<AtlasIcon name={pinned ? 'pinned' : 'pin'} size={14} bare />
-			</button>
 			<button
 				type="button"
 				class="row-action"
@@ -1225,142 +1287,176 @@
 	{/if}
 {/snippet}
 
-{#if pins.length > 0 || pinnedOpenForDrop}
-<!-- Pinned takes drops anywhere in it: a pin moving, a Recent row or a tab
-     being pinned. The head pins at the top; an empty Pinned shows only while
-     something is being dragged, as a row to drop on. -->
-<div class="pinned-zone" role="group" aria-label="Pinned" ondragleave={leavePinned} transition:zoneSlide>
-	<!-- Folded, the rows are out of reach and every drop lands at the top,
-	     so the head draws that gap's line under itself. -->
-	<div
-		class="pin-head"
-		class:drop-under={pinLine === 0 && pins.length > 0 && folded('pinned')}
-		{...{ [PIN_DROP_ATTR]: 'head' }}
-		ondragover={(e) => overPinned(e)}
-		ondrop={(e) => dropOnPinned(e)}
-	>
-		{@render groupHead('pinned', 'Pinned', Math.max(1, pins.length))}
-	</div>
-	{#if pins.length === 0}
-		<div
-			class="panel-row pin-drop-empty"
-			class:drop-here={shownGap === 0}
-			{...{ [PIN_DROP_ATTR]: 'head' }}
-			ondragover={(e) => overPinned(e)}
-			ondrop={(e) => dropOnPinned(e)}
-		>
-			<span class="panel-row-text">Drop here to pin</span>
-		</div>
-	{/if}
-	<div class="sidebar-expandable fold" class:expanded={!folded('pinned')} style={foldStyle(pins.length)}>
+{#if activeThreads.length > 0}
+<!-- Threads: every active thread, in your order. A row takes a dropped row
+     or tab; one thread opens at a time to show what is in it. -->
+<div class="threads-zone" role="group" aria-label="Threads">
+	{@render groupHead('threads', 'Threads', Math.max(1, activeThreads.length), threadHeadActions, false)}
+	<div class="sidebar-expandable fold threads-scroll" class:expanded={!folded('threads')}>
 		<div class="sidebar-expandable-inner">
-			{#each pins as pin, index (pinsStore.keyOf(pin))}
-				{@const pinChat = pin.url.startsWith('/chat/') ? pin.url.slice('/chat/'.length) : null}
-				{@const look = pinIdentity(pin)}
-				{@const owned = ownedRef(pin.url)}
-				{@const pinProject = owned?.kind === 'thread' ? owned.id : null}
-				<div
-					in:rowIn={pin.url}
-					out:rowOut={pin.url}
-					animate:rowFlip
-					class="panel-row drop-slot"
-					class:panel-row-has-actions={!railed}
-					class:active={activeRoute === pin.url}
-					class:drop-target={pinProject !== null &&
-						(dndManager.projectTarget === pinProject || rowDropTarget === pinProject)}
-					class:drop-before={pinLine === index}
-					class:drop-after={pinLine === pins.length && index === pins.length - 1}
-					class:dragging={draggingPinId === pin.id}
-					class:renaming={renaming?.url === pin.url}
-					class:stale-hover={staleHover}
-					{...pinProject ? { [PROJECT_DROP_ATTR]: pinProject } : {}}
-					{...{ [PIN_DROP_ATTR]: String(index) }}
-					role="link"
-					tabindex="0"
-					data-tip={look.title}
-					data-tip-clipped={railed ? undefined : ''}
-					data-tip-side="right"
-					aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
-					draggable={renaming?.url !== pin.url}
-					ondragstart={(e) => {
-						liftRow(e);
-						draggingPinId = pin.id;
-						// A thing that can be filed also drags as a row, so it can
-						// still be dropped on a project or into a page.
-						if (projectMemberUrl(pin.url)) startRefDrag(e, pin.url, look.title);
-						else e.dataTransfer?.setData('text/plain', look.title);
-						setMentionDrag(e, pin.url, look.title);
-						if (e.dataTransfer) e.dataTransfer.effectAllowed = 'linkMove';
-					}}
-					ondragend={endDrag}
-					ondragover={(e) => overPinned(e, pinProject, draggingPinId === pin.id)}
-					ondrop={(e) => {
-						rowDropTarget = null;
-						if (dropOnPinned(e)) return;
-						const dropped = droppedRefUrl(e);
-						if (!pinProject || !dropped) return;
-						e.preventDefault();
-						void fileIntoProject(
-							projects.find((x) => x.id === pinProject) ?? { id: pinProject, name: look.title, archived_at: null },
-							dropped,
-						);
-					}}
-					onclick={(e) => openFromRow(e, pin.url, look.title, () => openPin(pin))}
-					ondblclick={(e) => renameFromRow(e, pin.url, look.title, look.kind)}
-					onkeydown={(e) => {
-						// The row's own keys only: Enter on Unpin or More presses that button.
-						if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
-							e.preventDefault();
-							openPin(pin);
-							return;
-						}
-						if (e.key === 'F2') {
-							renameFromRow(e, pin.url, look.title, look.kind);
-							return;
-						}
-						// The keyboard's drag: Alt and an arrow move the pin a row,
-						// as Alt-arrows move a line on a page. Focus stays on it.
-						if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
-							e.preventDefault();
-							const to = index + (e.key === 'ArrowUp' ? -1 : 1);
-							if (to < 0 || to >= pins.length) return;
-							const row = e.currentTarget as HTMLElement;
-							movePin(index, to);
-							void tick().then(() => row.focus());
-						}
-					}}
-					oncontextmenu={(e) => showMenu(e, pinMenu(pin, { x: e.clientX, y: e.clientY }))}
-				>
-					<PinGlyph {pin} />
-					{@render rowTitle(pin.url, look.title, isUntitled(look.title, look.kind))}
-					{@render unreadDot(pinChat)}
-					<span class="row-actions">
+			{#each activeThreads as t, index (t.id)}
+				{@const open = openThreadId === t.id}
+				<div class="row-slot" animate:rowFlip>
+					<div
+						class="panel-row panel-row-has-actions drop-slot thread-row"
+						class:active={activeRoute === `/thread/${t.id}`}
+						class:drop-target={threadDropTarget === t.id || dndManager.projectTarget === t.id}
+						class:drop-before={threadGap === index && draggingThreadId !== null}
+						class:drop-after={threadGap === activeThreads.length && index === activeThreads.length - 1 && draggingThreadId !== null}
+						class:dragging={draggingThreadId === t.id}
+						class:stale-hover={staleHover}
+						{...{ [PROJECT_DROP_ATTR]: t.id }}
+						role="link"
+						tabindex="0"
+						data-tip={t.name}
+						data-tip-clipped
+						data-tip-side="right"
+						aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+						draggable="true"
+						ondragstart={(e) => {
+							liftRow(e);
+							draggingThreadId = t.id;
+							if (e.dataTransfer) {
+								e.dataTransfer.setData('text/plain', t.name);
+								e.dataTransfer.effectAllowed = 'move';
+							}
+							setMentionDrag(e, `/thread/${t.id}`, t.name);
+						}}
+						ondragend={() => {
+							draggingThreadId = null;
+							threadGap = null;
+							endDrag();
+						}}
+						ondragover={(e) => {
+							const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
+							if (draggingThreadId !== null) {
+								e.preventDefault();
+								threadGap = e.clientY - box.top < box.height / 2 ? index : index + 1;
+								if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+								return;
+							}
+							if (isRefDrag(e)) {
+								e.preventDefault();
+								threadDropTarget = t.id;
+								if (e.dataTransfer) e.dataTransfer.dropEffect = e.altKey ? 'copy' : 'link';
+							}
+						}}
+						ondragleave={() => {
+							if (threadDropTarget === t.id) threadDropTarget = null;
+						}}
+						ondrop={(e) => {
+							if (draggingThreadId !== null) {
+								const from = activeThreads.findIndex((x) => x.id === draggingThreadId);
+								const gap = threadGap;
+								e.preventDefault();
+								draggingThreadId = null;
+								threadGap = null;
+								if (from >= 0 && gap !== null) moveThread(from, from < gap ? gap - 1 : gap);
+								return;
+							}
+							void dropOnThread(e, t);
+						}}
+						onclick={(e) => openFromRow(e, `/thread/${t.id}`, t.name, () => openProject(t))}
+						onkeydown={(e) => {
+							if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
+								e.preventDefault();
+								openProject(t);
+							} else if (e.key === 'ArrowRight' && !open) {
+								toggleThread(t.id);
+							} else if (e.key === 'ArrowLeft' && open) {
+								toggleThread(t.id);
+							} else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+								e.preventDefault();
+								const row = e.currentTarget as HTMLElement;
+								moveThread(index, index + (e.key === 'ArrowUp' ? -1 : 1));
+								void tick().then(() => row.focus());
+							}
+						}}
+						oncontextmenu={(e) => showMenu(e, projectRowMenuItems(t, { rename: () => startRename(`/thread/${t.id}`, t.name, 'thread') }))}
+					>
 						<button
 							type="button"
-							class="row-action"
-							aria-label="Unpin"
-							data-tip="Unpin"
-							onclick={(e) => quickPin(e, { url: pin.url, label: look.title })}
+							class="thread-chev"
+							aria-expanded={open}
+							aria-label={open ? `Close ${t.name}` : `Open ${t.name}`}
+							onclick={(e) => {
+								e.stopPropagation();
+								toggleThread(t.id);
+							}}
 						>
-							<AtlasIcon name="pinned" size={14} bare />
+							<svg width="9" height="6" viewBox="0 0 10 6" fill="none" aria-hidden="true" class:turned={open}>
+								<path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+							</svg>
 						</button>
-						<button
-							type="button"
-							class="row-action"
-							aria-label="More"
-							data-tip="More"
-							onclick={(e) =>
-								showMenuFromButton(e, pinMenu(pin, { x: e.clientX, y: e.clientY }))}
-						>
-							<AtlasIcon name="more" size={14} bare />
-						</button>
-					</span>
+						<span class="thread-tile" style={`--tile: ${projectColor(t)}`}><ProjectGlyph project={t} size={12} inherit /></span>
+						{@render rowTitle(`/thread/${t.id}`, t.name, false)}
+						<span class="row-actions">
+							<button
+								type="button"
+								class="row-action"
+								aria-label="More"
+								data-tip="More"
+								onclick={(e) => showMenuFromButton(e, projectRowMenuItems(t, { rename: () => startRename(`/thread/${t.id}`, t.name, 'thread') }))}
+							>
+								<AtlasIcon name="more" size={14} bare />
+							</button>
+						</span>
+					</div>
+					{#if open}
+						{@const kids = threadChildren(t.id)}
+						<div class="thread-kids" role="group" aria-label={`In ${t.name}`}>
+							{#each kids.slice(0, THREAD_CHILDREN) as kid (kid.url)}
+								<div
+									class="panel-row thread-kid"
+									class:active={activeRoute === kid.url}
+									role="link"
+									tabindex="0"
+									data-tip={kid.title}
+									data-tip-clipped
+									data-tip-side="right"
+									draggable="true"
+									ondragstart={(e) => {
+										liftRow(e);
+										childFrom = { thread: t.id, url: kid.url };
+										startRefDrag(e, kid.url, kid.title);
+										setMentionDrag(e, kid.url, kid.title);
+										if (e.dataTransfer) e.dataTransfer.effectAllowed = 'all';
+									}}
+									ondragend={() => {
+										childFrom = null;
+										endDrag();
+									}}
+									onclick={(e) => openFromRow(e, kid.url, kid.title, () => windowShellStore.openTabFromRoute(kid.url, { label: kid.title, focusExisting: true }))}
+									onkeydown={(e) => {
+										if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
+											e.preventDefault();
+											windowShellStore.openTabFromRoute(kid.url, { label: kid.title, focusExisting: true });
+										}
+									}}
+								>
+									<Icon icon={kid.icon} width="14" />
+									<span class="panel-row-text" data-tip-text>{kid.title}</span>
+								</div>
+							{/each}
+							{#if kids.length === 0}
+								<div class="panel-row panel-empty thread-kid">Nothing in it yet</div>
+							{:else if kids.length > THREAD_CHILDREN}
+								<button type="button" class="panel-row panel-more thread-kid" onclick={() => openProject(t)}>Show all</button>
+							{/if}
+						</div>
+					{/if}
 				</div>
 			{/each}
 		</div>
 	</div>
 </div>
 {/if}
+
+{#snippet threadHeadActions()}
+	<button type="button" class="row-action" aria-label="New thread" data-tip="New thread" onclick={() => newThreadDialog.open()}>
+		<AtlasIcon name="plus" size={14} bare />
+	</button>
+{/snippet}
 
 {#if recents.length > 0}
 <div class="recent-zone" inert={railed} bind:this={recentZoneEl}>
@@ -1388,6 +1484,67 @@
 <div bind:this={spacerEl} class="fold-spacer" style="height: {foldSpacer}px" aria-hidden="true"></div>
 
 <style>
+	/* Threads: the tile in the thread's color, a chevron that opens it, and
+	   its contents indented under it. The section scrolls on its own so
+	   Recent keeps its room. */
+	.threads-scroll.expanded {
+		max-height: 40vh;
+		overflow-y: auto;
+	}
+	.thread-row {
+		gap: 6px;
+	}
+	.thread-chev {
+		display: grid;
+		place-items: center;
+		flex: none;
+		width: 16px;
+		height: 16px;
+		margin-left: -4px;
+		padding: 0;
+		border: 0;
+		border-radius: var(--radius-sm);
+		background: transparent;
+		color: var(--color-foreground-subtle);
+		cursor: pointer;
+	}
+	.thread-chev:hover,
+	.thread-chev:focus-visible {
+		background: var(--hover-bg);
+		color: var(--color-foreground);
+	}
+	.thread-chev svg {
+		transform: rotate(-90deg);
+		transition: transform var(--motion-hover-out) var(--ease-premium);
+	}
+	.thread-chev svg.turned {
+		transform: none;
+	}
+	.thread-tile {
+		display: grid;
+		place-items: center;
+		flex: none;
+		width: 18px;
+		height: 18px;
+		border-radius: var(--radius-sm);
+		background: color-mix(in srgb, var(--tile) 16%, transparent);
+		color: var(--tile);
+	}
+	.thread-kids {
+		padding-left: 26px;
+	}
+	.thread-kid {
+		gap: 8px;
+		color: var(--color-foreground-muted);
+	}
+	.thread-kid :global(svg) {
+		flex: none;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.thread-chev svg {
+			transition: none;
+		}
+	}
 	/* Sentence case, no tracking — design.md forbids uppercase with wide
 	   tracking as something that "signals considered while doing no work". A
 	   group is told from its rows by being SMALLER and quieter, by the air

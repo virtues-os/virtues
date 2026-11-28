@@ -260,7 +260,7 @@
 		const column = columnEl;
 		if (!column) return;
 		const measure = () => {
-			const end = column.querySelector(".pinned-zone") ?? column.querySelector(".panel-doors");
+			const end = column.querySelector(".threads-zone") ?? column.querySelector(".panel-doors");
 			if (!end) return;
 			// In the rail a group's label takes no room (.railed .group-head),
 			// and while the sidebar opens or closes it is partway there, so
@@ -277,7 +277,7 @@
 		const sizes = new ResizeObserver(measure);
 		const watch = () => {
 			sizes.disconnect();
-			column.querySelectorAll(".panel-doors, .pinned-zone").forEach((el) => sizes.observe(el));
+			column.querySelectorAll(".panel-doors, .threads-zone").forEach((el) => sizes.observe(el));
 		};
 		const parts = new MutationObserver(() => {
 			watch();
@@ -788,6 +788,11 @@
 	.railed :global(:is(.panel-row-text, .sidebar-label, .door-meta, .row-actions, .row-unread, .group-head, .pin-head, .recent-zone)) {
 		opacity: 0;
 		pointer-events: none;
+	}
+
+	/* In the rail a thread is its tile: what is in it stays out of the way. */
+	.railed :global(:is(.thread-kids, .thread-chev)) {
+		display: none;
 	}
 
 	/* A group's label takes no room in the rail, so the pins stand the
