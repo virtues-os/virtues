@@ -2,9 +2,9 @@
 	/**
 	 * The top of a thread's page, under its cover. The tile in the thread's
 	 * color (a click opens the icon and color picker), the name edited in
-	 * place, the description as a lead paragraph, which every chat in the
-	 * thread also follows, and one small line: the state, then the people,
-	 * places and organizations the thread's items link.
+	 * place, then three labeled rows: Description, which every chat in the
+	 * thread also follows; State; and Links, the people, places and
+	 * organizations the thread's items link.
 	 *
 	 * With a cover the tile overlaps its bottom edge and the name sits under
 	 * it; without one the tile stands beside the name.
@@ -305,8 +305,11 @@
 	</Popover>
 </header>
 
+<div class="props">
 {#if !ended || thread.instructions}
+	<label class="pk" for={`thread-desc-${thread.id}`}>Description</label>
 	<textarea
+		id={`thread-desc-${thread.id}`}
 		class="dek"
 		readonly={ended}
 		bind:value={briefDraft}
@@ -324,7 +327,8 @@
 	></textarea>
 {/if}
 
-<div class="meta">
+	<span class="pk">State</span>
+	<div class="pv">
 	<Popover bind:open={stateOpen} placement="bottom-start" offset={4}>
 		{#snippet trigger({ toggle }: { toggle: () => void })}
 			<button type="button" class="state" aria-haspopup="menu" aria-expanded={stateOpen} aria-label={`State: ${STATE_LABEL[current]}`} onclick={toggle}>
@@ -350,15 +354,16 @@
 			</div>
 		{/snippet}
 	</Popover>
+	</div>
 	{#if links.length > 0 || (!ended && onAddLink)}
-		<span class="sep" aria-hidden="true">·</span>
-		<span class="links" aria-label="Linked in this thread">
+		<span class="pk">Links</span>
+		<span class="pv links" aria-label="Linked in this thread">
 			{#each links.slice(0, 8) as link, i (link.url)}
 				<button type="button" class="link" onclick={() => onOpenLink?.(link.url)}>{link.name}</button>{i < Math.min(links.length, 8) - 1 ? ', ' : ''}
 			{/each}
 			{#if !ended && onAddLink}
 				<button type="button" class="add-link" class:alone={links.length === 0} onclick={(e) => onAddLink?.(e)}>
-					{links.length === 0 ? 'Add a person or place' : 'Add'}
+					Add
 				</button>
 			{/if}
 		</span>
@@ -454,18 +459,38 @@
 	.head.covered .title {
 		width: 100%;
 	}
+	/* Three labeled rows under the name: the label at the left, the value
+	   at the text's edge. */
+	.props {
+		display: grid;
+		grid-template-columns: 132px minmax(0, 1fr);
+		gap: 4px 0;
+		align-items: start;
+		margin-top: 20px;
+	}
+	.pk {
+		min-height: 32px;
+		font-size: var(--text-small);
+		line-height: 32px;
+		color: var(--color-foreground-muted);
+	}
+	.pv {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		min-height: 32px;
+		font-size: var(--text-label);
+		line-height: 20px;
+		color: var(--color-foreground);
+	}
 	.dek {
 		width: 100%;
-		max-width: 640px;
-		margin-top: 12px;
-		min-height: 28px;
+		min-height: 32px;
+		padding: 4px 0;
 		font-family: var(--font-serif);
 		font-weight: 400;
 		font-size: var(--text-lead);
-		line-height: 28px;
-		color: var(--color-foreground-muted);
-	}
-	.dek:focus {
+		line-height: 24px;
 		color: var(--color-foreground);
 	}
 	.title::placeholder,
@@ -479,17 +504,6 @@
 		width: 1px;
 		height: 1px;
 	}
-	/* One small line: the state, then what the thread links. */
-	.meta {
-		display: flex;
-		align-items: baseline;
-		flex-wrap: wrap;
-		gap: 8px;
-		margin-top: 12px;
-		font-size: var(--text-small);
-		line-height: 20px;
-		color: var(--color-foreground-muted);
-	}
 	.state {
 		display: inline-flex;
 		align-items: center;
@@ -500,17 +514,17 @@
 		border-radius: var(--radius-sm);
 		background: transparent;
 		font: inherit;
-		color: var(--color-foreground-muted);
+		color: var(--color-foreground);
 		cursor: pointer;
+	}
+	.state :global(svg) {
+		color: var(--color-foreground-muted);
 	}
 	.state:hover,
 	.state:focus-visible,
 	.state[aria-expanded='true'] {
 		background: var(--hover-bg);
 		color: var(--color-foreground);
-	}
-	.sep {
-		color: var(--color-foreground-subtle);
 	}
 	.link,
 	.add-link {
@@ -533,6 +547,10 @@
 	}
 	.add-link.alone {
 		margin-left: 0;
+	}
+	.links {
+		display: block;
+		padding: 6px 0;
 	}
 	.add-link:hover,
 	.add-link:focus-visible {
@@ -604,6 +622,19 @@
 			width: 48px;
 			height: 48px;
 			margin-top: -24px;
+		}
+		/* The label column narrows; the description takes the full width
+		   under its label. */
+		.props {
+			grid-template-columns: 88px minmax(0, 1fr);
+		}
+		.props > .pk[for] {
+			grid-column: 1 / -1;
+			min-height: 0;
+			line-height: 20px;
+		}
+		.dek {
+			grid-column: 1 / -1;
 		}
 	}
 	@media (prefers-reduced-motion: reduce) {

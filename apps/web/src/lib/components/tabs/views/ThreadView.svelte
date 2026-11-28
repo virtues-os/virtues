@@ -1,10 +1,10 @@
 <script lang="ts">
 	/**
 	 * A thread's page, one column, laid out as a folder: the cover across the
-	 * top when the thread has one, the header (tile, name, description, and a
-	 * line with its state and the people, places and organizations it links),
-	 * any note your server raised about it, every open task in it, then the
-	 * Folder, which is everything else in it. Anything dropped on the page
+	 * top when the thread has one, the header (tile, name, and rows for its
+	 * description, state and the people, places and organizations it links),
+	 * any note your server raised about it, then what it holds: its open
+	 * tasks and its Folder (`ThreadFolder`). Anything dropped on the page
 	 * joins the Folder.
 	 *
 	 * A chat about the thread opens beside it, never on this page
@@ -20,7 +20,7 @@
 	import ThreadFolder from '$lib/components/threads/ThreadFolder.svelte';
 	import ThreadHeader from '$lib/components/threads/ThreadHeader.svelte';
 	import { THREAD_ICON } from '$lib/utils/iconHelpers';
-	import { IconButton, TextAction } from '$lib';
+	import { TextAction } from '$lib';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { notesStore } from '$lib/stores/notes.svelte';
 	import { thingsStore } from '$lib/stores/things.svelte';
@@ -29,7 +29,6 @@
 	import { onMount } from 'svelte';
 	import { ApiError, uploadDriveFile, addProjectItem, getProjectGraph } from '$lib/api/client';
 	import { backendUrl } from '$lib/config/backend';
-	import { newTaskDialog } from '$lib/stores/newTask.svelte';
 	import { dropZone, hasFiles } from '$lib/actions/dropZone';
 	import { droppedRefUrl, fileIntoProject, projectMemberUrl, REF_DRAG_TYPE } from '$lib/utils/projectActions';
 	import { openWebLink } from '$lib/utils/webLinks';
@@ -211,28 +210,6 @@
 					<div class="note"><NoteBox note={n} here={`/thread/${detail.id}`} /></div>
 				{/each}
 
-				<section class="tasks" aria-labelledby="tasks-h">
-					<div class="head">
-						<h2 id="tasks-h" class="label">Tasks</h2>
-						{#if !archived}
-							<IconButton
-								icon="mynaui:plus"
-								label="New task"
-								size="nested"
-								onclick={() => newTaskDialog.open({ home: { kind: 'thread', id: detail.id } })}
-							/>
-						{/if}
-					</div>
-					<TaskList
-						{active}
-						route={tab.route}
-						projectId={detail.id}
-						readonly={archived}
-						hideNew
-						emptyText={archived ? 'No open tasks were left.' : 'No open tasks. Use + to add one.'}
-					/>
-				</section>
-
 				<ThreadFolder
 					thread={detail}
 					readonly={archived}
@@ -241,7 +218,21 @@
 					onAdd={(e) => openPicker(e)}
 					onUpload={upload}
 					onReorderDrag={(on) => (reordering = on)}
-				/>
+				>
+					{#snippet tasks(find: string)}
+						<TaskList
+							{active}
+							route={tab.route}
+							projectId={detail.id}
+							readonly={archived}
+							hideNew
+							newRow
+							serif
+							{find}
+							emptyText={find ? null : archived ? 'No open tasks were left.' : null}
+						/>
+					{/snippet}
+				</ThreadFolder>
 			</main>
 
 			{#if dropActive}
@@ -295,24 +286,6 @@
 	.note {
 		margin-top: 16px;
 	}
-	.tasks {
-		margin-top: 32px;
-	}
-	.head {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		min-height: 28px;
-		margin-bottom: 4px;
-	}
-	.label {
-		margin: 0;
-		font-size: var(--text-small);
-		font-weight: 400;
-		line-height: 20px;
-		color: var(--color-foreground-muted);
-	}
-
 	/* Anything dragged over the page lands in the thread. */
 	.drop-over {
 		position: absolute;

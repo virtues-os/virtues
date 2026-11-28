@@ -57,6 +57,9 @@
 		stacked = false,
 		groupBy = "day",
 		keys = true,
+		find = "",
+		serif = false,
+		newRow = false,
 		onPick,
 		onHover,
 	}: {
@@ -84,12 +87,20 @@
 		groupBy?: "day" | "thread";
 		/** J, K, Enter, X and C. Off where the page has its own keys. */
 		keys?: boolean;
+		/** Only tasks whose title holds this text. */
+		find?: string;
+		/** Titles in the serif at the Folder's row height: a thread's page lists its tasks above its Folder. */
+		serif?: boolean;
+		/** New task as a quiet row after the open tasks. */
+		newRow?: boolean;
 		onPick?: (t: Task) => void;
 		onHover?: (t: Task | null) => void;
 	} = $props();
 
+	const needle = $derived(find.trim().toLowerCase());
 	/** On a thread's or thing's page: the tasks it is home to, and the ones also about it. */
 	function inScope(t: Task): boolean {
+		if (needle && !t.title.toLowerCase().includes(needle)) return false;
 		const also = (kind: "thread" | "thing", id: string) => (t.also_about ?? []).some((l) => l.kind === kind && l.id === id);
 		if (projectId) return t.thread_id === projectId || also("thread", projectId);
 		if (thingId) return t.thing_id === thingId || also("thing", thingId);
@@ -370,7 +381,7 @@
 
 <svelte:window onkeydown={onKeydown} />
 
-<div class="task-list" role="presentation" onmouseleave={() => onHover?.(null)}>
+<div class="task-list" class:serif role="presentation" onmouseleave={() => onHover?.(null)}>
 	{#if !readonly && !hideNew}
 		<div class="new-row">
 			<TextAction onclick={newTask}>New task</TextAction>
@@ -423,6 +434,10 @@
 			{#each group.tasks as t (t.id)}{@render row(t)}{/each}
 		</ul>
 	{/each}
+
+	{#if newRow && !readonly && !needle}
+		<button type="button" class="new-task" onclick={newTask}><Icon icon="mynaui:plus" width="16" />New task</button>
+	{/if}
 
 	<button type="button" class="fold" aria-expanded={doneOpen} onclick={toggleDoneFold}>
 		<Icon icon={doneOpen ? "mynaui:chevron-down" : "mynaui:chevron-right"} width="14" />
@@ -724,6 +739,40 @@
 	}
 	.fold:hover {
 		color: var(--color-foreground);
+	}
+	.new-task {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		height: 36px;
+		margin: 0 -12px;
+		padding: 0 12px;
+		border: 0;
+		border-radius: var(--radius-md);
+		background: transparent;
+		font: inherit;
+		font-size: var(--text-small);
+		color: var(--color-foreground-muted);
+		cursor: pointer;
+	}
+	.new-task:hover {
+		background: var(--hover-bg);
+		color: var(--color-foreground);
+	}
+	/* Beside a Folder's rows: the same height, type and date. */
+	.task-list.serif .row {
+		height: 36px;
+	}
+	.task-list.serif .title {
+		font-family: var(--font-serif);
+		font-size: var(--text-lead);
+		line-height: 24px;
+	}
+	.task-list.serif .due {
+		font-size: var(--text-small);
+	}
+	.task-list.serif .fold {
+		margin-top: 8px;
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.row {

@@ -1,27 +1,33 @@
 <script lang="ts">
 	/**
-	 * A thread's Folder: everything in it except its tasks. Files, links,
-	 * pages, chats, events and messages, in three views you switch between:
+	 * What a thread holds, under its header: a small bar (the view, find and
+	 * Add), then two groups that fold. Tasks is every open task in the
+	 * thread. Folder is everything else in it: files, links, pages, chats,
+	 * events and messages, in the view you chose:
 	 *
-	 *   list     rows grouped by kind; a group folds
-	 *   sheets   each thing as a small sheet showing its own first words
+	 *   icons    each thing as a desktop icon: a sheet of paper for a page or
+	 *            a file (a picture shows itself), a tile for anything else
+	 *   list     rows grouped by kind; a kind folds
 	 *   beside   a narrow list with the chosen thing readable beside it
 	 *
-	 * The view is remembered in this browser. Find narrows any view as you
-	 * type: it matches names, and the first words of a page, file, link or
-	 * chat, and its last row searches everything you have.
+	 * The view is remembered in this browser. Find narrows the tasks and any
+	 * view as you type: it matches names, and the first words of a page,
+	 * file, link or chat, and its last row searches everything you have.
 	 *
 	 * The Folder keeps your order and never says so: a new item arrives at
-	 * the top, and a row you drag (or move with Alt+Up and Alt+Down) stays
-	 * where you put it. The order is `app_thread_items.sort_order`, highest
-	 * first; in the list it holds inside each kind.
+	 * the top, and a thing you drag (or move with Alt and an arrow key) stays
+	 * where you put it, in every view. The order is
+	 * `app_thread_items.sort_order`, highest first; in the list it holds
+	 * inside each kind.
 	 *
 	 * A row can be dragged out, onto a thread in the sidebar or into a page.
 	 * Its menu opens it, marks a page as your draft or a source, files it in
 	 * another thread, or takes it out of this one.
 	 */
+	import type { Snippet } from 'svelte';
 	import type { ItemPreview, ProjectDetail, ProjectItemRole } from '$lib/api/client';
 	import { getThreadPreviews, reextractDriveFile } from '$lib/api/client';
+	import { backendUrl } from '$lib/config/backend';
 	import Icon from '$lib/components/Icon.svelte';
 	import { IconButton, TextAction } from '$lib';
 	import { projectStore } from '$lib/stores/project.svelte';
@@ -36,6 +42,7 @@
 		thread,
 		readonly = false,
 		active = false,
+		tasks,
 		onOpen,
 		onAdd,
 		onUpload,
@@ -45,6 +52,8 @@
 		readonly?: boolean;
 		/** This tab is the one in front, so its keys are the Folder's. */
 		active?: boolean;
+		/** The thread's task list, given the text being looked for. */
+		tasks?: Snippet<[string]>;
 		onOpen: (url: string) => void;
 		onAdd: (e: MouseEvent) => void;
 		onUpload: (files: File[]) => void;
@@ -133,26 +142,26 @@
 				if (id === thread.id) previews = p;
 			})
 			.catch((e) => {
-				// An aid, not the content: sheets fall back to the kind's mark,
-				// and a server older than previews answers 404.
+				// An aid, not the content: the preview pane and find do without
+				// it, and a server older than previews answers 404.
 				console.error('[ThreadFolder] previews failed:', e);
 				previews = {};
 			});
 	});
 
 	// ── the view ───────────────────────────────────────────────────────────
-	type View = 'list' | 'sheets' | 'beside';
+	type View = 'list' | 'icons' | 'beside';
 	const VIEWS: { id: View; label: string; icon: string }[] = [
 		{ id: 'list', label: 'List', icon: 'mynaui:list' },
-		{ id: 'sheets', label: 'Sheets', icon: 'mynaui:grid' },
+		{ id: 'icons', label: 'Icons', icon: 'mynaui:grid' },
 		{ id: 'beside', label: 'List with a preview', icon: 'mynaui:sidebar' },
 	];
 	function storedView(): View {
 		try {
 			const v = localStorage.getItem('thread-folder-view');
-			return v === 'sheets' || v === 'beside' ? v : 'list';
+			return v === 'list' || v === 'beside' ? v : 'icons';
 		} catch {
-			return 'list';
+			return 'icons';
 		}
 	}
 	let view = $state<View>(storedView());
@@ -230,9 +239,23 @@
 			// Not kept in a private window.
 		}
 	}
+	const folderOpen = $derived(!!q || !folded.includes('Folder'));
 	const groups = $derived(
 		GROUP_ORDER.map((g) => ({ name: g, rows: shown.filter((r) => r.group === g) })).filter((g) => g.rows.length > 0),
 	);
+
+	// ── a thing's icon ─────────────────────────────────────────────────────
+	const PICTURE = /\.(png|jpe?g|gif|webp|avif)$/i;
+	/** A file that is a picture shows itself, as it does on a desktop. */
+	function pictureOf(r: Row): string | null {
+		if (r.kind !== 'File' || !PICTURE.test(r.title)) return null;
+		const id = r.url.split('/')[2];
+		return id ? backendUrl(`/api/drive/files/${id}/download`) : null;
+	}
+	/** A file's type, from its name: PDF, DOCX, CSV. */
+	function extOf(r: Row): string | null {
+		return r.kind === 'File' ? (r.title.match(/\.([a-z0-9]{2,4})$/i)?.[1]?.toUpperCase() ?? null) : null;
+	}
 
 	// ── a row's words ──────────────────────────────────────────────────────
 	function day(iso: string): string {
@@ -321,7 +344,7 @@
 	let dragging = $state<string | null>(null);
 	/** A dragged row would land before this row, or after it. */
 	let dropAt = $state<{ url: string; after: boolean } | null>(null);
-	const canOrder = $derived(!readonly && !q && view === 'list');
+	const canOrder = $derived(!readonly && !q);
 
 	async function saveOrder(urls: string[]) {
 		try {
@@ -359,13 +382,16 @@
 	}
 	function onDragOver(e: DragEvent, r: Row) {
 		const moving = rows.find((x) => x.url === dragging);
-		// A row moves among its own kind: that is where the list shows it.
-		if (!moving || moving.group !== r.group) return;
+		if (!moving || !r.ordered) return;
+		// In the list a row moves among its own kind: that is where the list shows it.
+		if (view === 'list' && moving.group !== r.group) return;
 		e.preventDefault();
 		e.stopPropagation();
 		if (e.dataTransfer) e.dataTransfer.dropEffect = 'link';
 		const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
-		dropAt = { url: r.url, after: e.clientY >= box.top + box.height / 2 };
+		// Icons run across, rows run down.
+		const after = view === 'icons' ? e.clientX >= box.left + box.width / 2 : e.clientY >= box.top + box.height / 2;
+		dropAt = { url: r.url, after };
 	}
 	function onDrop(e: DragEvent) {
 		if (!dragging || !dropAt) return;
@@ -386,11 +412,12 @@
 			return;
 		}
 		const i = peers.findIndex((x) => x.url === r.url);
-		if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+		if (e.altKey && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
 			if (!canOrder || !r.ordered) return;
 			e.preventDefault();
-			const target = peers[i + (e.key === 'ArrowUp' ? -1 : 1)];
-			if (target?.ordered) place(r.url, target.url, e.key === 'ArrowDown');
+			const forward = e.key === 'ArrowDown' || e.key === 'ArrowRight';
+			const target = peers[i + (forward ? 1 : -1)];
+			if (target?.ordered) place(r.url, target.url, forward);
 			return;
 		}
 		if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
@@ -419,7 +446,6 @@
 <svelte:window onkeydown={windowKey} />
 
 <div class="bar">
-	<h2 class="label">Folder</h2>
 	<div class="views" role="radiogroup" aria-label="View">
 		{#each VIEWS as v (v.id)}
 			<button
@@ -473,59 +499,97 @@
 	{/if}
 </div>
 
-{#if rows.length === 0}
+<button type="button" class="group" aria-expanded={!folded.includes('Tasks')} onclick={() => toggleGroup('Tasks')}>
+	<Icon icon={folded.includes('Tasks') ? 'mynaui:chevron-right' : 'mynaui:chevron-down'} width="12" />
+	Tasks
+</button>
+{#if !folded.includes('Tasks') || q}
+	{@render tasks?.(query.trim())}
+{/if}
+
+{#if view !== 'list'}
+	<button type="button" class="group" aria-expanded={folderOpen} onclick={() => toggleGroup('Folder')}>
+		<Icon icon={folderOpen ? 'mynaui:chevron-down' : 'mynaui:chevron-right'} width="12" />
+		Folder
+	</button>
+{/if}
+
+{#if view !== 'list' && !folderOpen}
+	<!-- Folded. -->
+{:else if rows.length === 0}
 	<p class="empty">
 		{readonly ? 'Nothing was added to this thread.' : 'Drop files, links or pages here, or use Add. Chats here answer from what you add.'}
 	</p>
 {:else if shown.length === 0}
 	<p class="empty">Nothing in this thread matches “{query.trim()}”.</p>
-{:else if view === 'sheets'}
-	<ul class="sheets" data-rows aria-label="Folder">
+{:else if view === 'icons'}
+	<ul class="icons" data-rows aria-label="Folder" ondragleave={() => (dropAt = null)}>
 		{#each shown as r (r.url)}
-			{@const p = previews[r.url]}
-			<li>
+			{@const picture = pictureOf(r)}
+			{@const ext = extOf(r)}
+			<li
+				class:drop-before={dragging && dropAt?.url === r.url && !dropAt.after}
+				class:drop-after={dragging && dropAt?.url === r.url && dropAt.after}
+				class:dragging={dragging === r.url}
+			>
 				<button
 					type="button"
 					class="cell"
 					data-url={r.url}
 					draggable="true"
-					ondragstart={(e) => startRefDrag(e, r.url, r.title)}
+					ondragstart={(e) => onDragStart(e, r)}
+					ondragend={endDrag}
+					ondragover={(e) => onDragOver(e, r)}
+					ondrop={onDrop}
 					onclick={() => onOpen(r.url)}
 					oncontextmenu={(e) => menu(r, e)}
+					onkeydown={(e) => {
+						if (e.altKey) rowKey(e, r, shown);
+					}}
+					aria-keyshortcuts={r.ordered && canOrder ? 'Alt+ArrowLeft Alt+ArrowRight' : undefined}
 				>
-					<span class="sheet" aria-hidden="true">
-						{#if r.kind === 'Chat' && p}
-							{#if p.question}<span class="q">{p.question.slice(0, 120)}</span>{/if}
-							<span class="x">{p.text.slice(0, 260)}</span>
-						{:else if r.kind === 'Link'}
-							<span class="dom">{host(r.url)}</span>
-							{#if p?.title}<span class="h">{p.title}</span>{/if}
-							{#if p?.text}<span class="x">{p.text.slice(0, 320)}</span>{/if}
-						{:else if p?.text}
-							<span class="h">{r.title}</span>
-							<span class="x">{p.text.slice(0, 420)}</span>
+					<span class="art" aria-hidden="true">
+						{#if picture}
+							<img class="picture" src={picture} alt="" loading="lazy" draggable="false" />
+						{:else if r.kind === 'Page' || r.kind === 'File'}
+							<svg class="paper" viewBox="0 0 52 64" width="52" height="64">
+								<path class="leaf" d="M7 1.5h26.5L48.5 16.5V58a4.5 4.5 0 0 1-4.5 4.5H8A4.5 4.5 0 0 1 3.5 58V5A3.5 3.5 0 0 1 7 1.5z" />
+								<path class="fold" d="M33.5 1.5V12a4.5 4.5 0 0 0 4.5 4.5h10.5" />
+								{#if ext}
+									<text class="ext" x="26" y="46" text-anchor="middle">{ext}</text>
+								{:else}
+									<path class="lines" d="M12 27h28M12 34h28M12 41h28M12 48h16" />
+								{/if}
+							</svg>
 						{:else}
-							<span class="mark"><Icon icon={r.icon} width="26" /></span>
+							<span class="tile"><Icon icon={r.icon} width="24" /></span>
 						{/if}
 					</span>
 					<span class="cap">{#each marked(r.title) as part}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}</span>
-					<span class="cap2">{r.kind} · {aside(r) ?? day(r.at)}</span>
+					<span class="cap2">{aside(r) ?? day(r.at)}</span>
 				</button>
 			</li>
 		{/each}
 	</ul>
 {:else if view === 'beside'}
 	<div class="beside">
-		<ul class="rows narrow" data-rows aria-label="Folder">
+		<ul class="rows narrow" data-rows aria-label="Folder" ondragleave={() => (dropAt = null)}>
 			{#each shown as r (r.url)}
-				<li>
+				<li
+					class:drop-before={dragging && dropAt?.url === r.url && !dropAt.after}
+					class:drop-after={dragging && dropAt?.url === r.url && dropAt.after}
+					class:dragging={dragging === r.url}
+				>
 					<button
 						type="button"
 						class="row"
 						class:on={chosenRow?.url === r.url}
 						data-url={r.url}
 						draggable="true"
-						ondragstart={(e) => startRefDrag(e, r.url, r.title)}
+						ondragstart={(e) => onDragStart(e, r)}
+						ondragend={endDrag}
+						ondragover={(e) => onDragOver(e, r)}
+						ondrop={onDrop}
 						onclick={() => (chosen = r.url)}
 						ondblclick={() => onOpen(r.url)}
 						oncontextmenu={(e) => menu(r, e)}
@@ -625,14 +689,7 @@
 		align-items: center;
 		gap: 8px;
 		min-height: 34px;
-		margin-top: 32px;
-	}
-	.label {
-		margin: 0;
-		font-size: var(--text-small);
-		font-weight: 400;
-		line-height: 20px;
-		color: var(--color-foreground-muted);
+		margin: 28px -4px 0;
 	}
 	.grow {
 		flex: 1 1 auto;
@@ -737,9 +794,6 @@
 		font-size: var(--text-small);
 		color: var(--color-foreground-muted);
 		cursor: pointer;
-	}
-	.group:first-child {
-		margin-top: 6px;
 	}
 	.group:hover,
 	.group:focus-visible {
@@ -849,25 +903,50 @@
 		color: var(--color-foreground-muted);
 	}
 
-	/* Sheets: each thing as a small piece of paper with its own first words. */
-	.sheets {
+	/* Icons: each thing as it would sit in a folder on a desktop. */
+	.icons {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
-		gap: 16px 0;
+		grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+		gap: 8px 4px;
 		list-style: none;
 		margin: 8px -12px 0;
 		padding: 0;
 	}
+	.icons li {
+		position: relative;
+		min-width: 0;
+	}
+	.icons li.dragging {
+		opacity: 0.4;
+	}
+	/* Where a dragged icon would land: a line in the gap beside the cell. */
+	.icons li.drop-before::before,
+	.icons li.drop-after::after {
+		content: '';
+		position: absolute;
+		top: 12px;
+		bottom: 12px;
+		width: 2px;
+		border-radius: var(--radius-full);
+		background: var(--drop-line);
+	}
+	.icons li.drop-before::before {
+		left: -3px;
+	}
+	.icons li.drop-after::after {
+		right: -3px;
+	}
 	.cell {
 		display: flex;
 		flex-direction: column;
+		align-items: center;
 		width: 100%;
-		padding: 12px;
+		padding: 12px 8px;
 		border: 0;
 		border-radius: var(--radius-lg);
 		background: transparent;
 		font: inherit;
-		text-align: left;
+		text-align: center;
 		cursor: pointer;
 		transition: background-color var(--motion-hover-out) var(--ease-premium);
 	}
@@ -876,64 +955,59 @@
 		background: var(--hover-bg);
 		transition-duration: var(--motion-hover-in);
 	}
-	.sheet {
-		display: block;
-		height: 172px;
-		box-sizing: border-box;
-		padding: 16px 12px;
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-sm);
-		background: var(--color-page);
-		overflow: hidden;
-		font-family: var(--font-serif);
-		color: var(--color-foreground);
-	}
-	/* design-ok: a sheet is a miniature of the thing, so its words are set far under the type scale on purpose. */
-	.sheet .h {
-		display: block;
-		margin-bottom: 8px;
-		font-size: 10.5px; /* design-ok: miniature */
-		line-height: 13px;
-	}
-	.sheet .x {
-		display: block;
-		font-size: 6.5px; /* design-ok: miniature */
-		line-height: 9.5px;
-		color: var(--color-foreground-muted);
-		white-space: pre-line;
-	}
-	.sheet .dom {
-		display: block;
-		margin-bottom: 8px;
-		font-family: var(--font-sans);
-		font-size: 6.5px; /* design-ok: miniature */
-		color: var(--color-foreground-muted);
-	}
-	.sheet .q {
-		display: block;
-		width: fit-content;
-		max-width: 86%;
-		margin: 0 0 6px auto;
-		padding: 4px 6px;
-		border-radius: var(--radius-md);
-		background: var(--fill-bg);
-		font-family: var(--font-sans);
-		font-size: 6.5px; /* design-ok: miniature */
-		line-height: 9.5px;
-	}
-	.sheet .mark {
+	.art {
 		display: grid;
 		place-items: center;
-		height: 100%;
-		color: var(--color-foreground-subtle);
+		height: 64px;
+	}
+	.paper .leaf {
+		fill: var(--color-page);
+		stroke: color-mix(in srgb, var(--color-foreground) 28%, transparent);
+		stroke-width: 1;
+	}
+	.paper .fold,
+	.paper .lines {
+		fill: none;
+		stroke: color-mix(in srgb, var(--color-foreground) 28%, transparent);
+		stroke-width: 1;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+	.paper .lines {
+		stroke: color-mix(in srgb, var(--color-foreground) 18%, transparent);
+		stroke-width: 1.5;
+	}
+	.paper .ext {
+		fill: var(--color-foreground-muted);
+		font-family: var(--font-sans);
+		font-size: 11px;
+		letter-spacing: 0.04em;
+	}
+	.tile {
+		display: grid;
+		place-items: center;
+		width: 56px;
+		height: 56px;
+		border-radius: var(--radius-xl);
+		background: var(--fill-bg);
+		color: var(--color-foreground-muted);
+	}
+	.picture {
+		max-width: 80px;
+		height: 60px;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-sm);
+		object-fit: cover;
 	}
 	.cap {
 		display: -webkit-box;
-		margin-top: 12px;
+		margin-top: 8px;
 		overflow: hidden;
 		-webkit-line-clamp: 2;
 		line-clamp: 2;
 		-webkit-box-orient: vertical;
+		max-width: 100%;
+		overflow-wrap: anywhere;
 		font-family: var(--font-serif);
 		font-size: var(--text-body);
 		line-height: 20px;
@@ -1010,8 +1084,8 @@
 		.hint {
 			display: none;
 		}
-		.sheets {
-			grid-template-columns: repeat(2, minmax(0, 1fr));
+		.icons {
+			grid-template-columns: repeat(3, minmax(0, 1fr));
 		}
 	}
 	@media (prefers-reduced-motion: reduce) {
