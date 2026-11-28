@@ -46,6 +46,7 @@
 		thread,
 		links = [],
 		linksReady = false,
+		chat = true,
 		show,
 		onShow,
 		onFind,
@@ -61,6 +62,8 @@
 		links?: ProjectGraphNode[];
 		/** The links have been read, so an empty list means the thread links none. */
 		linksReady?: boolean;
+		/** Show the Chat button. Off where the view around the page has its own field for asking. */
+		chat?: boolean;
 		/** Which kinds the list below is showing. */
 		show: ShowKind;
 		onShow: (kind: ShowKind) => void;
@@ -309,7 +312,9 @@
 						</div>
 					{/snippet}
 				</Popover>
-				<Button variant="secondary" icon="mynaui:message" onclick={() => newChatInProject(thread, { beside: true })}>Chat</Button>
+				{#if chat}
+					<Button variant="secondary" icon="mynaui:message" onclick={() => newChatInProject(thread, { beside: true })}>Chat</Button>
+				{/if}
 			{/if}
 
 			<Popover bind:open={menuOpen} placement="bottom-end" offset={4}>
@@ -536,6 +541,7 @@
 		width: 48px;
 		height: 48px;
 		margin-top: -24px;
+		margin-left: var(--tile-inset, 0);
 		background: var(--color-page);
 		outline: 3px solid var(--color-page);
 	}

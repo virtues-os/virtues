@@ -302,8 +302,7 @@ the desk tone.
   from the calendar or a dated task. A gray dot is recorded time in no thread.
 - Today has a dotted outline of round dots. Week arrows sit in the chart's
   top-left corner.
-- No totals in the rows, because the dots show the amount. The preview shows
-  "6 h this week, 6 h 30 m ahead" for anyone who wants the number.
+- No totals in the rows, because the dots show the amount.
 - A quiet day stays blank. Habits show time, never days in a row.
 
 ### Adding to a thread
@@ -694,6 +693,13 @@ changed, and `cd apps/web && pnpm check`.
     count down to it or call it missed. A chat in the thread reads it too:
     `build_project_context` in `api/chat.rs` writes `<target>` in the
     thread's block, and the block's preamble gives the same rule.
+21. **The Inbox shows the thread's page.** Built ("thread view in inbox
+    should be this new view", 2026-11-28). `ThreadPage` holds the page's
+    body; `ThreadView` is the tab around it and `ThreadPreview` puts it
+    beside the Inbox's list under a bar with previous, next and Open. There
+    it takes no keys and no paste, and leaves out Chat, since the Inbox has
+    its own field for asking about the thread. The old preview's parts
+    (its head, one-line note, Up next, week bars) are deleted.
 
 Then a run on a copy of a real server's snapshot before the pull request.
 
@@ -784,9 +790,10 @@ collectors and filing listed in slice 7.
   own writing in the serif, Space to read a thing's first words without
   leaving, pasted text kept as a page, and a chat beside the thread that
   answers from what the thread holds.
-- **Quantified self:** the week in dots, the week bars and real minutes in a
-  thread's preview, and every task traced to the record it came from. The
-  thread page itself carries no chart since 2026-11-28.
+- **Quantified self:** the week in dots, and every task traced to the record
+  it came from. The thread page carries no chart since 2026-11-28, and since
+  the Inbox shows that page beside its list, the week bars that the old
+  preview drew are gone with it.
 - **Tech prosumer:** a sidebar to drag things into and out of, a thread page
   with view options, desktop icons, Space to peek, `/` to find and paste
   anywhere, chosen icons, and threads that form from the owner's own records.

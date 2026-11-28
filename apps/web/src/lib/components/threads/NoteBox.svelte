@@ -10,9 +10,9 @@
 
 <script lang="ts">
 	/**
-	 * A note on a task's or a thread's page: the sentence, its one action,
-	 * "Why this?" and "Not now". The Threads door's preview shows a note as one line instead
-	 * (PreviewNote).
+	 * A note on a task's page: the sentence, its one action, "Why this?" and
+	 * "Not now". A thread's page shows a note as one line in its table
+	 * instead (`ThreadList`).
 	 */
 	import { Button } from '$lib';
 	import TextAction from '$lib/components/TextAction.svelte';

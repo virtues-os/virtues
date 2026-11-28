@@ -33,8 +33,8 @@
 	import { onMount, untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import type { Tab } from '$lib/tabs/types';
-	import type { ProjectSummary, Task, Week } from '$lib/api/client';
-	import { getAssistantProfile, getThreadWeek, updateUiPreferences } from '$lib/api/client';
+	import type { ProjectSummary, Task } from '$lib/api/client';
+	import { getAssistantProfile, updateUiPreferences } from '$lib/api/client';
 	import { Button, IconButton, Page, TextAction } from '$lib';
 	import Icon from '$lib/components/Icon.svelte';
 	import { usePageActions, usePageCrumbs } from '$lib/stores/paneActions.svelte';
@@ -508,7 +508,6 @@
 	const picked = $derived(pickedKey ? ([...listOnly, ...items].find((it) => it.key === pickedKey) ?? null) : null);
 	const pickedThreadId = $derived(choice.kind === 'thread' ? choice.id : null);
 	const thread = $derived(pickedThreadId ? (everyThread.find((p) => p.id === pickedThreadId) ?? null) : null);
-	const detail = $derived(thread ? (projectStore.getCached(thread.id) ?? null) : null);
 	const atRest = $derived(!picked && !thread);
 	/**
 	 * What the right side shows. The list opens on its first row, as a mail
@@ -595,13 +594,6 @@
 	$effect(() => {
 		void view;
 		untrack(() => (released = false));
-	});
-
-	$effect(() => {
-		const id = thread?.id;
-		if (id && !projectStore.getCached(id)) {
-			projectStore.get(id).catch((e) => console.error('[InboxView] thread load failed:', e));
-		}
 	});
 
 	function openItem(it: InboxItem) {
@@ -760,17 +752,6 @@
 	$effect(() => {
 		void readerKey;
 		untrack(() => readerEl?.scrollTo({ top: 0 }));
-	});
-
-	// ── the week ───────────────────────────────────────────────────────────
-	/** This week's time by thread, which a thread's preview draws. */
-	let week = $state<Week | null>(null);
-
-	$effect(() => {
-		void projectStore.projects.length;
-		getThreadWeek()
-			.then((w) => (week = w))
-			.catch((e) => console.error('[InboxView] week failed:', e));
 	});
 
 	// ── threads that are out of view ───────────────────────────────────────
@@ -1173,8 +1154,8 @@
 					</div>
 				{:else if thread}
 					{#key thread.id}
-						<div class="block narrow">
-							<ThreadPreview {thread} {detail} {week} onOpen={() => openProject(thread)} onStep={stepThread} />
+						<div class="block">
+							<ThreadPreview {thread} onOpen={() => openProject(thread)} onStep={stepThread} />
 						</div>
 					{/key}
 				{:else if view === 'map'}
@@ -1586,10 +1567,6 @@
 	.block > :global(section),
 	.block > :global(ul) {
 		align-self: stretch;
-	}
-	.block.narrow {
-		align-items: stretch;
-		max-width: 400px;
 	}
 	.h2 {
 		margin: 0;
