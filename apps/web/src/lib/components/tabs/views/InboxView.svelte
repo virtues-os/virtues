@@ -876,7 +876,9 @@
 			class:list={listLeft && wide && !atEmpty}
 			style:flex-basis={listLeft && wide && listW && !atEmpty ? `${listShown}px` : undefined}
 		>
-			<div class="bar">
+			<!-- The Graph fills the page under the page bar, as its mockup does: its
+			     controls sit on the field. -->
+			<div class="bar" class:hidden={view === 'graph' && wide}>
 				{#if !crumbs.inToolbar}
 					<!-- Where the page bar has no breadcrumb (a phone), the view menu stays here. -->
 					<button type="button" class="viewpick" aria-haspopup="menu" onclick={(e) => menuUnder(e, viewItems())}>
@@ -1417,6 +1419,9 @@
 	.cal-pane {
 		height: calc(100% - 48px);
 		min-height: 0;
+	}
+	.bar.hidden {
+		display: none;
 	}
 	.reader-bar.hidden {
 		visibility: hidden;

@@ -1,8 +1,6 @@
 /**
- * What an Inbox thing is linked to, for the Graph view: the person or the
- * place it is about, and the other things in the Inbox it shares a link
- * with. Every link here is one the data already has. There is no semantic
- * search behind it.
+ * The person or the place an Inbox thing is about, for the Graph view.
+ * Every link here is one the data already has.
  */
 import type { TaskLink } from '$lib/api/client';
 import type { InboxItem } from './items';
@@ -26,16 +24,6 @@ function taskLinks(it: InboxItem): TaskLink[] {
 	return [...homes, ...(t.also_about ?? [])];
 }
 
-/** Every link a note names directly (`/person/…`, `/place/…`, `/thread/…`). */
-function noteLinks(it: InboxItem): TaskLink[] {
-	const out: TaskLink[] = [];
-	for (const s of it.note?.subjects ?? []) {
-		const m = s.match(/^\/(thread|person|place|org|thing)\/([^/?#]+)/);
-		if (m) out.push({ kind: m[1] as TaskLink['kind'], id: m[2] });
-	}
-	return out;
-}
-
 /**
  * The first person or place a thing is about. For a task that is its home,
  * then what else it is about. For a note it is one the note names, or the
@@ -54,58 +42,4 @@ export function subjectOf(it: InboxItem, kind: 'person' | 'place', among: InboxI
 		if (link) return link;
 	}
 	return null;
-}
-
-/** Why two things are linked. */
-export type LinkReason = 'about' | 'shared' | 'thread';
-
-export interface Linked {
-	item: InboxItem;
-	reason: LinkReason;
-}
-
-const linkKey = (l: TaskLink) => `${l.kind}:${l.id}`;
-
-/**
- * The things linked to `it`, closest link first, up to `limit`:
- *
- *   about    a note about this task, or the task this note is about
- *   shared   a thing that names the same person, place, thing,
- *            organization or thread as this one
- *   thread   a thing in the same thread, soonest first
- *
- * `threadIdOf` gives the thread a thing is drawn in.
- */
-export function linkedTo(it: InboxItem, items: InboxItem[], threadIdOf: (it: InboxItem) => string | null, limit = 5): Linked[] {
-	const out: Linked[] = [];
-	const seen = new Set([it.key]);
-	const add = (other: InboxItem, reason: LinkReason) => {
-		if (seen.has(other.key) || out.length >= limit) return;
-		seen.add(other.key);
-		out.push({ item: other, reason });
-	};
-
-	const tasksNamed = new Set((it.note?.subjects ?? []).map(taskIdOf).filter((id): id is string => !!id));
-	for (const other of items) {
-		if (other.task && tasksNamed.has(other.task.id)) add(other, 'about');
-		if (it.task && (other.note?.subjects ?? []).some((s) => taskIdOf(s) === it.task!.id)) add(other, 'about');
-	}
-
-	// The thread it is drawn in is the last reason, so it is left out here.
-	const thread = threadIdOf(it);
-	const named = (x: InboxItem) => [...taskLinks(x), ...noteLinks(x)].filter((l) => !(l.kind === 'thread' && l.id === thread));
-	const mine = new Set(named(it).map(linkKey));
-	if (mine.size) {
-		for (const other of items) {
-			if (named(other).some((l) => mine.has(linkKey(l)))) add(other, 'shared');
-		}
-	}
-
-	if (thread) {
-		const order = new Map(items.map((x, i) => [x.key, i]));
-		const same = items.filter((other) => threadIdOf(other) === thread);
-		same.sort((a, b) => a.ring - b.ring || (order.get(a.key) ?? 0) - (order.get(b.key) ?? 0));
-		for (const other of same) add(other, 'thread');
-	}
-	return out;
 }

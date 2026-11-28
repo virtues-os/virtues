@@ -493,12 +493,17 @@ view takes the same props (`items`, `picked`, `onPick`, `threadOf`, `threads`,
   `getSkyWeek`, because no call returns a path for a range. Place coordinates
   are read one place at a time; a client wrapper for the places list would save
   those calls.
-- **Graph** (`InboxGraph.svelte`, `inbox/graph.ts`, `inbox/graph-links.ts`):
-  full width, a field of points grouped by thread, laid out four ways (Threads,
-  Time, People, Places) from a lens at the bottom; a chosen point gets a card.
-  "Near this in meaning" became "Linked to this" from the links the data has,
-  since no call returns related items. Replay is not built. The old radar
-  frame, `DialFrame`, `FitBox`, `InboxDot` and the radar geometry are deleted.
+- **Graph** (`InboxGraph.svelte`, `inbox/graph.ts`, `inbox/graph-render.ts`):
+  rebuilt 2026-11-27 to the mockup ("we need it exactly like the claude design
+  mockup"): a dark canvas field turning in 3D, the last 26 sky weeks of
+  moments as points (shared week cache with the Calendar) plus the Inbox as
+  rings, four lenses that morph (thread clouds, a time spiral, people,
+  place columns), a glass thread legend, card, lens control, Replay and key,
+  a light/dark switch and New on the field. The Inbox bar is hidden in this
+  view. Differs from the mockup: "Near this" ranks by shared thread, person,
+  place and time, since the app has no embeddings; messages, photos and
+  voice notes are not moments yet, so the field is thinner than the
+  mockup's; spacing and type are on the app's grid and scale.
 - **Letter** (`InboxLetter.svelte`, `inbox/letter.ts`): full width, one column,
   the Inbox written as a letter from the items, with no model call. Questions
   can be answered in place. Several server problems are one sentence. Not

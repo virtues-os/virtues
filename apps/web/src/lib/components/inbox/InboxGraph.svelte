@@ -1,30 +1,40 @@
+<script module lang="ts">
+	/** Sky weeks being read now, shared by every Graph mounted, so none is asked for twice. */
+	const reading = new Set<string>();
+</script>
+
 <script lang="ts">
 	/**
-	 * The Inbox as a field of points. Each thing in the Inbox is a point in
-	 * its thread's color, and the threads are the only color on the page.
-	 * The control at the bottom lays the same points out four ways (threads,
-	 * time, people, places), and each point moves from where one layout puts
-	 * it to where the next one does. The layouts are in lib/inbox/graph.
+	 * Your record and your Inbox as one field of points. Every moment your
+	 * server read in the last six months (a stay, a calendar entry, a
+	 * workout, a night's sleep) is a point in its thread's color, and every
+	 * thing in the Inbox is a ring drawn on top. The control at the bottom
+	 * lays the same points out four ways (threads, time, people, places),
+	 * and the field turns slowly; drag it to turn it yourself. The layouts
+	 * are in lib/inbox/graph, the drawing in lib/inbox/graph-render.
 	 *
-	 * Choose a point and a card shows it with the things it is linked to
-	 * (lib/inbox/graph-links), with a line drawn to each. A thread in the
-	 * list at the top left shows that thread alone. Any point can be dragged
-	 * to untangle a knot, and stays there in that layout until you put
-	 * everything back.
+	 * Choose a point and a card shows it with the five points nearest to it
+	 * (same thread, then the same person or place, then nearest in time),
+	 * with a line drawn to each. A thread in the list at the top left shows
+	 * that thread alone. Replay draws the points in the order they happened.
+	 *
+	 * The sky weeks are kept in calendarState, so the Calendar and the Graph
+	 * read each week once between them.
 	 */
-	import { untrack } from 'svelte';
-	import { Button, IconButton, TextAction } from '$lib';
-	import type { ProjectSummary } from '$lib/api/client';
-	import Segmented from '$lib/components/Segmented.svelte';
-	import { LENSES, LENS_LABEL, NARROW_FIELD, fieldLayout, threadGroups, type Lens, type Point } from '$lib/inbox/graph';
-	import { NO_THREAD } from '$lib/inbox/items';
-	import { linkedTo } from '$lib/inbox/graph-links';
-	import type { InboxItem } from '$lib/inbox/items';
+	import { onMount, untrack } from 'svelte';
+	import { Button, TextAction } from '$lib';
+	import { getSkyWeek, type ProjectSummary, type SkyWeek } from '$lib/api/client';
+	import { weekMonday } from '$lib/components/chat/sky';
+	import { calendarState as saved } from '$lib/inbox/calendar-state.svelte';
+	import { LENSES, LENS_LABEL, buildField, inboxPoints, nearOf, skyPoints, skyThreads, type Field, type FieldPoint, type FieldThread, type Lens } from '$lib/inbox/graph';
+	import { FieldRenderer } from '$lib/inbox/graph-render';
+	import { NO_THREAD, type InboxItem } from '$lib/inbox/items';
 	import { projectColor } from '$lib/sidebar/pin-colors';
 	import { reducedMotion } from '$lib/stores/motion.svelte';
+	import { projectStore } from '$lib/stores/project.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
+	import { fromIsoDay, isoDay } from '$lib/tasks/due';
 	import { subjectName } from '$lib/tasks/homes';
-	import { fade, fly } from '$lib/utils/transitions';
 
 	let {
 		items,
@@ -60,269 +70,319 @@
 
 	let ownLens = $state<Lens>('threads');
 	const lens = $derived(lensProp ?? ownLens);
+	const lensIndex = $derived(Math.max(0, LENSES.indexOf(lens)));
 	function setLens(l: Lens) {
 		ownLens = l;
 		onLens?.(l);
 	}
-	const lensOptions = LENSES.map((value) => ({ value, label: LENS_LABEL[value] }));
 
+	// ── the weeks of your record ───────────────────────────────────────────
+	const WEEKS = 26;
+	/** The week you are in is read again after this long, in ms. */
+	const REFRESH_MS = 5 * 60_000;
+	/** How many weeks are read at once. */
+	const AT_ONCE = 4;
+	const thisMonday = weekMonday(isoDay(new Date()));
+	const mondays = Array.from({ length: WEEKS }, (_, i) => {
+		const d = fromIsoDay(thisMonday);
+		d.setDate(d.getDate() - 7 * i);
+		return isoDay(d);
+	});
+
+	onMount(() => {
+		let alive = true;
+		const want = mondays.filter((m) => {
+			const w = saved.weeks[m];
+			return !w || w === 'error' || (m === thisMonday && Date.now() - (saved.readAt[m] ?? 0) > REFRESH_MS);
+		});
+		let next = 0;
+		let running = 0;
+		const pump = () => {
+			while (alive && running < AT_ONCE && next < want.length) {
+				const m = want[next++];
+				if (reading.has(m)) continue;
+				reading.add(m);
+				running++;
+				getSkyWeek(m)
+					.then(
+						(w) => {
+							saved.weeks[m] = w;
+							saved.readAt[m] = Date.now();
+						},
+						(e) => {
+							console.error('[InboxGraph] week failed:', m, e);
+							// A week read before stays; the field draws what loaded.
+							if (!(m in saved.weeks) || saved.weeks[m] === 'error') saved.weeks[m] = 'error';
+						},
+					)
+					.finally(() => {
+						reading.delete(m);
+						running--;
+						pump();
+					});
+			}
+		};
+		pump();
+		return () => {
+			alive = false;
+		};
+	});
+
+	const weeks = $derived(mondays.map((m) => saved.weeks[m]).filter((w): w is SkyWeek => !!w && w !== 'error'));
+	const loading = $derived(mondays.some((m) => !(m in saved.weeks)));
+
+	// ── threads and their colors ───────────────────────────────────────────
 	const threadName = (p: Pick<ProjectSummary, 'name'>) => p.name || 'Untitled thread';
 	const threadIdOf = (it: InboxItem) => threadOf(it)?.id ?? null;
-	/** Every thread a point is drawn in, active or not, by id. */
-	const threadById = $derived.by(() => {
-		const map = new Map(threads.map((p) => [p.id, p]));
+	/** Every thread a point may be in: the active ones in your order, then any other an Inbox thing or a moment names. */
+	const known = $derived.by(() => {
+		const out = new Map<string, { thread: FieldThread; color: string }>();
+		const add = (p: ProjectSummary) => {
+			if (!out.has(p.id)) out.set(p.id, { thread: { id: p.id, name: threadName(p) }, color: projectColor(p) });
+		};
+		threads.forEach(add);
 		for (const it of items) {
 			const p = threadOf(it);
-			if (p && !map.has(p.id)) map.set(p.id, p);
+			if (p) add(p);
 		}
-		return map;
-	});
-	const colorOf = (id: string | null | undefined) => {
-		const p = id ? threadById.get(id) : undefined;
-		return p ? projectColor(p) : 'var(--color-foreground-subtle)';
-	};
-
-	const groupInput = $derived({
-		items,
-		threadIdOf,
-		threadOrder: threads.map((p) => p.id),
-		threadName: (id: string) => {
-			const p = threadById.get(id);
-			return p ? threadName(p) : NO_THREAD;
-		},
-	});
-	/** The threads that have a point, for the list at the top left. */
-	const legend = $derived(
-		threadGroups(groupInput)
-			.filter((g) => g.thread)
-			.map((g) => ({ id: g.thread!, name: g.name, color: colorOf(g.thread) })),
-	);
-	/** The thread shown alone, or null for all of them. */
-	let iso = $state<string | null>(null);
-	$effect(() => {
-		if (iso && !legend.some((t) => t.id === iso)) iso = null;
+		const stored = new Map([...projectStore.projects, ...projectStore.archived].map((p) => [p.id, p]));
+		for (const t of skyThreads(weeks)) {
+			const p = stored.get(t.id);
+			if (p) add(p);
+			else if (!out.has(t.id)) out.set(t.id, { thread: t, color: projectColor({ id: t.id }) });
+		}
+		return out;
 	});
 
-	// ── the field and its layout ───────────────────────────────────────────
+	// ── the field ──────────────────────────────────────────────────────────
+	const monthShort = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
+	const monthLong = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+	const field = $derived.by(() => {
+		const start = weeks.length ? Math.min(...weeks.map((w) => fromIsoDay(w.start).getTime())) : fromIsoDay(mondays[WEEKS - 1]).getTime();
+		return buildField({
+			points: [...skyPoints(weeks), ...inboxPoints(items, threadIdOf, subjectName)],
+			threads: [...known.values()].map((k) => k.thread),
+			start,
+			end: Date.now(),
+			monthName: monthShort,
+		});
+	});
+	/** The field the canvas draws. It follows `field` at most every so often while weeks arrive. */
+	let drawn = $state.raw<Field | null>(null);
+	const nothing = $derived(items.length === 0 && !loading && field.n === 0);
+
 	let w = $state(0);
 	let h = $state(0);
-	const chosen = $derived(picked ? (items.find((it) => it.key === picked) ?? null) : null);
-	const wideEnough = $derived(w >= 900);
-	const legendShown = $derived(wideEnough && legend.length > 0);
-	/**
-	 * Room kept on each side for what floats over the field. The card lies
-	 * over the field, so choosing a point does not lay the field out again.
-	 */
-	const pad = $derived({ l: legendShown ? 276 : 24, r: 24, t: 32, b: 88 });
-	/** The card's left edge on a wide page, and the space kept clear of it. */
-	const CARD_EDGE = 364;
-	const layout = $derived(
-		fieldLayout(lens, {
-			...groupInput,
-			nameOf: subjectName,
-			box: { w: Math.max(0, w - pad.l - pad.r), h: Math.max(0, h - pad.t - pad.b) },
-		}),
-	);
-	/**
-	 * How far the field moves left so the chosen point is not under the
-	 * card. Only a point the card would cover moves the field.
-	 */
-	const shift = $derived.by(() => {
-		const p = chosen && wideEnough ? layout.points[chosen.key] : undefined;
-		const edge = w - CARD_EDGE - 24;
-		if (!p || p.x + pad.l <= edge) return 0;
-		// Never so far that the leftmost point slides under the legend or off the page.
-		const xs = Object.values(layout.points).map((q) => q.x);
-		const room = xs.length ? Math.min(...xs) : 0;
-		return Math.max(edge - (p.x + pad.l), -room);
-	});
-	const target = $derived(Object.fromEntries(Object.entries(layout.points).map(([k, p]) => [k, { x: p.x + pad.l + shift, y: p.y + pad.t }])));
+	const wide = $derived(w >= 720);
+	const roomy = $derived(w >= 900);
 
-	// ── moving between layouts ─────────────────────────────────────────────
-	// Each point travels on its own short delay, so the field turns over
-	// rather than jumping as one. A new layout takes a little over a second;
-	// a resize or a new thing settles in a moment.
-	const LENS_MS = 1100;
-	const SETTLE_MS = 320;
-	const SPREAD = 0.35;
-	/** Where each point is drawn now. */
-	let shown = $state.raw<Record<string, Point>>({});
-	let lastLens: Lens | null = null;
-	const delayOf = (key: string) => {
-		let n = 0;
-		for (let i = 0; i < key.length; i++) n = (n * 31 + key.charCodeAt(i)) | 0;
-		return ((n >>> 0) % 1000) / 1000;
-	};
-	const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+	let host = $state<HTMLElement | null>(null);
+	let canvas = $state<HTMLCanvasElement | null>(null);
+	let renderer = $state.raw<FieldRenderer | null>(null);
 
-	$effect(() => {
-		const to = target;
-		const lensChanged = lastLens !== null && lastLens !== lens;
-		lastLens = lens;
-		let raf = 0;
-		untrack(() => {
-			const before = shown;
-			const first = Object.keys(before).length === 0;
-			if (reducedMotion() || Object.keys(to).length === 0) {
-				shown = to;
-				return;
-			}
-			// On first draw the points open out from the middle of the field.
-			const middle = { x: pad.l + (w - pad.l - pad.r) / 2, y: pad.t + (h - pad.t - pad.b) / 2 };
-			const from: Record<string, Point> = {};
-			for (const k in to) from[k] = before[k] ?? (first ? middle : to[k]);
-			const staggered = first || lensChanged;
-			const dur = staggered ? LENS_MS : SETTLE_MS;
-			const t0 = performance.now();
-			// The points start from where they are, before the first frame is painted.
-			shown = from;
-			const tick = (t: number) => {
-				const k = (t - t0) / dur;
-				const next: Record<string, Point> = {};
-				for (const key in to) {
-					const d = staggered ? delayOf(key) * SPREAD : 0;
-					const e = ease(Math.min(1, Math.max(0, (k - d) / (1 - (staggered ? SPREAD : 0)))));
-					next[key] = { x: from[key].x + (to[key].x - from[key].x) * e, y: from[key].y + (to[key].y - from[key].y) * e };
-				}
-				shown = next;
-				if (k < 1) raf = requestAnimationFrame(tick);
-				else shown = to;
-			};
-			raf = requestAnimationFrame(tick);
-		});
-		return () => cancelAnimationFrame(raf);
-	});
-
-	/** Where you dragged a point to, by layout and key. It stays there until you put everything back. */
-	let moved = $state<Record<string, Point>>({});
-	const anyMoved = $derived(Object.keys(moved).some((k) => k.startsWith(`${lens}:`)));
-	const at = (key: string): Point | undefined => moved[`${lens}:${key}`] ?? shown[key] ?? target[key];
+	// ── dark by default, light on request, per browser ─────────────────────
+	const APPEARANCE_KEY = 'virtues-inbox-graph-appearance';
+	function readDark(): boolean {
+		try {
+			return localStorage.getItem(APPEARANCE_KEY) !== 'light';
+		} catch {
+			return true;
+		}
+	}
+	let dark = $state(readDark());
+	function toggleDark() {
+		dark = !dark;
+		try {
+			localStorage.setItem(APPEARANCE_KEY, dark ? 'dark' : 'light');
+		} catch {
+			// The choice lasts until the page reloads.
+		}
+	}
 
 	// ── what is chosen ─────────────────────────────────────────────────────
-	const linked = $derived(chosen ? linkedTo(chosen, items, threadIdOf) : []);
-	const near = $derived(new Set(linked.map((l) => l.item.key)));
-	let hovered = $state<string | null>(null);
+	/** A moment you chose. An Inbox thing comes from `picked` instead. */
+	let momentKey = $state<string | null>(null);
+	$effect(() => {
+		if (picked) momentKey = null;
+	});
+	const selKey = $derived(picked ? `item:${picked}` : momentKey);
+	const selIdx = $derived(drawn && selKey ? (drawn.index.get(selKey) ?? -1) : -1);
+	const nearIdx = $derived(drawn && selIdx >= 0 ? nearOf(drawn, selIdx, 5) : []);
+
+	/** The thread shown alone, or null for all of them. */
+	let iso = $state<string | null>(null);
+	const legend = $derived((drawn?.threads ?? []).map((t) => ({ ...t, color: known.get(t.id)?.color ?? 'var(--gf-mut)' })));
+	$effect(() => {
+		if (iso && drawn && !drawn.threads.some((t) => t.id === iso)) iso = null;
+	});
+
+	const itemByKey = $derived(new Map(items.map((it) => [it.key, it])));
+	const colorAt = (f: Field, j: number) => (f.th[j] >= 0 ? (known.get(f.threads[f.th[j]].id)?.color ?? 'var(--gf-mut)') : 'var(--gf-mut)');
+	const dayOf = (p: FieldPoint, year: boolean) =>
+		p.day ? fromIsoDay(p.day).toLocaleDateString(undefined, year ? { month: 'short', day: 'numeric', year: 'numeric' } : { month: 'short', day: 'numeric' }) : 'Today';
+	const kicker = (it: InboxItem) => (it.kind === 'needs' ? it.meta : `${it.kind === 'insight' ? 'Insight' : 'Task'} · ${it.meta}`);
+	const clip = (s: string, n = 48) => (s.length > n ? `${s.slice(0, n - 2).trimEnd()}…` : s);
+
+	const card = $derived.by(() => {
+		const f = drawn;
+		if (!f || selIdx < 0) return null;
+		const p = f.points[selIdx];
+		const it = p.item ? itemByKey.get(p.item) : undefined;
+		const k = f.th[selIdx];
+		const url = p.url;
+		return {
+			kicker: it ? kicker(it) : `${p.kind} · ${dayOf(p, true)}`,
+			title: it?.title ?? p.label,
+			thread: k >= 0 ? f.threads[k] : null,
+			color: colorAt(f, selIdx),
+			near: nearIdx.map((j) => {
+				const q = f.points[j];
+				const qi = q.item ? itemByKey.get(q.item) : undefined;
+				return { j, key: q.key, label: q.label, date: qi ? qi.meta : dayOf(q, false), color: colorAt(f, j) };
+			}),
+			open: it ? (onOpen ? () => onOpen?.(it.key) : null) : url ? () => windowShellStore.openTabFromRoute(url, { focusExisting: true }) : null,
+		};
+	});
 
 	/**
 	 * A pick made in this view moves focus to the card's heading, so the
-	 * keyboard reaches the card next and does not fall to the page when the
-	 * linked row you pressed leaves the list. A pick made elsewhere leaves
-	 * focus where it is.
+	 * keyboard reaches the card next. A pick made elsewhere leaves focus
+	 * where it is.
 	 */
 	let cardHead = $state<HTMLElement | null>(null);
 	let focusCard = false;
-	function choose(key: string) {
-		// The point already chosen does not change the card, so focus it now.
-		if (key === picked) cardHead?.focus({ preventScroll: true });
-		else focusCard = true;
-		onPick(key);
+	function choosePoint(i: number) {
+		const f = drawn;
+		if (!f) return;
+		if (i < 0) {
+			momentKey = null;
+			onRest?.();
+			return;
+		}
+		const p = f.points[i];
+		if (p.key === selKey) {
+			cardHead?.focus({ preventScroll: true });
+			return;
+		}
+		focusCard = true;
+		if (p.item) {
+			momentKey = null;
+			onPick(p.item);
+		} else {
+			momentKey = p.key;
+			if (picked) onRest?.();
+		}
 	}
 	$effect(() => {
-		void chosen;
+		void selKey;
 		const want = focusCard;
 		// The request is for this pick only; a later J or K never pulls focus.
 		focusCard = false;
 		if (want && cardHead) cardHead.focus({ preventScroll: true });
 	});
-	const hoveredItem = $derived(hovered && hovered !== picked ? (items.find((it) => it.key === hovered) ?? null) : null);
-	const dimmed = (it: InboxItem) => iso !== null && threadIdOf(it) !== iso;
-	const clip = (s: string, n = 44) => (s.length > n ? `${s.slice(0, n - 2).trimEnd()}…` : s);
-	const kicker = (it: InboxItem) => (it.kind === 'needs' ? it.meta : `${it.kind === 'insight' ? 'Insight' : 'Task'} · ${it.meta}`);
-
-	// ── dragging a point ───────────────────────────────────────────────────
-	let field = $state<HTMLElement | null>(null);
-	let drag = $state<{ key: string; fromX: number; fromY: number; x: number; y: number; moving: boolean } | null>(null);
-	/** A drag ends in a click on whatever is under the pointer. That click is not a choice. */
-	let justDragged = false;
-
-	function down(e: PointerEvent) {
-		// A new press starts clean, so an old drag that ended without a click cannot swallow this one.
-		justDragged = false;
-		if (e.button !== 0 || !(e.target instanceof Element)) return;
-		const key = e.target.closest<HTMLElement>('[data-key]')?.dataset.key;
-		const p = key ? at(key) : undefined;
-		if (!key || !p) return;
-		drag = { key, fromX: e.clientX, fromY: e.clientY, x: p.x, y: p.y, moving: false };
+	function closeCard() {
+		momentKey = null;
+		if (picked) onRest?.();
+	}
+	function onKey(e: KeyboardEvent) {
+		if (e.key !== 'Escape' || e.defaultPrevented || !card) return;
+		const t = e.target;
+		if (t instanceof Element && t !== document.body && (!host?.contains(t) || t.closest('input, textarea, [contenteditable="true"], [role="dialog"], [role="menu"]'))) return;
+		e.preventDefault();
+		closeCard();
 	}
 
-	function move(e: PointerEvent) {
-		if (!drag || !field) return;
-		const dx = e.clientX - drag.fromX;
-		const dy = e.clientY - drag.fromY;
-		// A few pixels of travel is still a click.
-		if (!drag.moving && Math.hypot(dx, dy) < 4) return;
-		if (!drag.moving) {
-			drag.moving = true;
-			field.setPointerCapture(e.pointerId);
-		}
-		const clamp = (v: number, max: number) => Math.min(max - 8, Math.max(8, v));
-		moved = { ...moved, [`${lens}:${drag.key}`]: { x: clamp(drag.x + dx, w), y: clamp(drag.y + dy, h) } };
-	}
-
-	function up() {
-		justDragged = !!drag?.moving;
-		drag = null;
-	}
-
-	function click(e: MouseEvent) {
-		if (justDragged) {
-			justDragged = false;
-			e.stopPropagation();
-			e.preventDefault();
+	// ── the canvas ─────────────────────────────────────────────────────────
+	$effect(() => {
+		if (!canvas || !host) return;
+		const r = untrack(() => new FieldRenderer(canvas!, host!, { reduced: reducedMotion(), monthName: monthLong, hooks: { onClick: (i) => choosePoint(i) } }));
+		renderer = r;
+		return () => {
+			r.destroy();
+			renderer = null;
+			drawn = null;
+		};
+	});
+	// While weeks arrive the field is handed over at most every 600ms, so the points settle instead of restarting.
+	let lastHanded = 0;
+	$effect(() => {
+		const f = field;
+		const r = renderer;
+		if (!r) return;
+		const hand = () => {
+			lastHanded = Date.now();
+			r.setField(f);
+			drawn = f;
+		};
+		const wait = lastHanded + 600 - Date.now();
+		if (wait <= 0) {
+			hand();
 			return;
 		}
-		// A click on the open field lets go of what is chosen.
-		if (e.target instanceof Element && !e.target.closest('[data-key]')) onRest?.();
+		const timer = setTimeout(hand, wait);
+		return () => clearTimeout(timer);
+	});
+	$effect(() => {
+		const f = drawn;
+		if (!renderer || !f) return;
+		renderer.labelOf = (i) => clip(f.points[i]?.label ?? '');
+		renderer.setThreadColors(f.threads.map((t) => known.get(t.id)?.color ?? 'var(--gf-mut)'));
+	});
+	$effect(() => renderer?.setLens(lensIndex));
+	$effect(() => renderer?.setIso(drawn && iso ? drawn.threads.findIndex((t) => t.id === iso) : -1));
+	$effect(() => renderer?.setSelection(selIdx, nearIdx, selIdx >= 0 && wide));
+	$effect(() => renderer?.setDark(dark));
+	$effect(() => renderer?.setReduced(reducedMotion()));
+
+	const at = (e: PointerEvent): [number, number] => {
+		const b = canvas!.getBoundingClientRect();
+		return [e.clientX - b.left, e.clientY - b.top];
+	};
+	function down(e: PointerEvent) {
+		if (e.button !== 0 || !renderer) return;
+		canvas?.setPointerCapture(e.pointerId);
+		renderer.pointerDown(...at(e));
+	}
+	function move(e: PointerEvent) {
+		renderer?.pointerMove(...at(e));
+	}
+	function up(e: PointerEvent) {
+		renderer?.pointerUp(...at(e));
 	}
 
-	function putBack() {
-		moved = Object.fromEntries(Object.entries(moved).filter(([k]) => !k.startsWith(`${lens}:`)));
-	}
+	const described = $derived(
+		`Your moments from the last six months and the things in your Inbox, as points arranged by ${LENS_LABEL[lens].toLowerCase()}.`,
+	);
 </script>
 
-<div class="graph" bind:clientWidth={w} bind:clientHeight={h}>
-	{#if items.length === 0}
+<svelte:window onkeydown={onKey} />
+
+<div class="graph" class:dark class:light={!dark} data-theme={dark ? 'asgard' : 'oxford'} bind:this={host} bind:clientWidth={w} bind:clientHeight={h}>
+	{#if nothing}
 		<div class="empty">
 			<h2 class="h2">Nothing to draw yet.</h2>
-			<p class="para">Each task, and each thing your server notices, becomes a point here, grouped by thread.</p>
+			<p class="para">Each task, and each moment your server reads, becomes a point here, grouped by thread.</p>
 			<div class="empty-acts">
 				{#if onNew}<Button variant="primary" onclick={onNew}>New task</Button>{/if}
 				<TextAction onclick={() => windowShellStore.openTabFromRoute('/sources', { focusExisting: true })}>Add a source</TextAction>
 			</div>
 		</div>
 	{:else}
-		<svg class="lines" width={w} height={h} aria-hidden="true">
-			{#if layout.floor && lens === 'places'}
-				<line class="floor" x1={layout.floor.x1 + pad.l + shift} y1={layout.floor.y + pad.t} x2={layout.floor.x2 + pad.l + shift} y2={layout.floor.y + pad.t} in:fade />
-			{/if}
-			{#if chosen}
-				{@const a = at(chosen.key)}
-				{#each linked as l (l.item.key)}
-					{@const b = at(l.item.key)}
-					{#if a && b}<line class="link" x1={a.x} y1={a.y} x2={b.x} y2={b.y} />{/if}
-				{/each}
-			{/if}
-		</svg>
+		<!-- The canvas is a picture to a screen reader; the legend, lens, card and Replay are its controls. -->
+		<!-- svelte-ignore a11y_no_interactive_element_to_noninteractive_role -->
+		<canvas
+			bind:this={canvas}
+			role="img"
+			aria-label={described}
+			onpointerdown={down}
+			onpointermove={move}
+			onpointerup={up}
+			onpointercancel={() => renderer?.pointerLeave()}
+			onpointerleave={() => renderer?.pointerLeave()}
+		></canvas>
 
-		{#each layout.labels as l (`${lens}:${l.key}`)}
-			<span
-				class="label {l.tone}"
-				class:small={w - pad.l - pad.r < NARROW_FIELD}
-				class:faint={iso !== null && l.thread !== iso && lens === 'threads'}
-				style:left="{l.x + pad.l + shift}px"
-				style:top="{l.y + pad.t}px"
-				style:max-width={l.width ? `${l.width}px` : undefined}
-				aria-hidden="true"
-				in:fade
-				out:fade
-			>
-				{#if l.thread}<span class="sq" style:background={colorOf(l.thread)}></span>{/if}<span class="lt">{l.text}</span>
-			</span>
-		{/each}
-
-		<!-- The legend and the card come before the points, so the keyboard reaches them first. -->
-		{#if legendShown}
-			<div class="panel legend" role="group" aria-label="Show one thread">
+		{#if wide && legend.length}
+			<div class="glass legend" role="group" aria-label="Show one thread">
 				{#each legend as t (t.id)}
 					<button
 						type="button"
@@ -339,295 +399,199 @@
 			</div>
 		{/if}
 
-		{#if chosen}
-			{@const home = threadOf(chosen)}
-			<aside class="panel card" class:over={!wideEnough} aria-label="The chosen thing" in:fly={{ x: 10 }}>
+		{#if card}
+			<aside class="glass card" class:over={!wide} aria-label="The chosen point">
 				<div class="kicker">
-					<span>{kicker(chosen)}</span>
-					{#if onRest}<IconButton icon="mynaui:x" label="Close" size="nested" onclick={onRest} />{/if}
+					<span>{card.kicker}</span>
+					<button type="button" class="ibtn close" aria-label="Close" title="Close" onclick={closeCard}>
+						<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" /></svg>
+					</button>
 				</div>
-				<h3 class="ctitle" tabindex="-1" bind:this={cardHead}>{chosen.title}</h3>
+				<h3 class="ctitle" tabindex="-1" bind:this={cardHead}>{card.title}</h3>
 				<div class="cthread">
-					<span class="sq" style:background={colorOf(home?.id)}></span>
-					{#if home && onThread}
-						<button type="button" class="tname link-like" onclick={() => onThread?.(home.id)}>{threadName(home)}</button>
+					<span class="sq" style:background={card.color}></span>
+					{#if card.thread && onThread}
+						{@const id = card.thread.id}
+						<button type="button" class="tname link-like" onclick={() => onThread?.(id)}>{card.thread.name}</button>
 					{:else}
-						<span class="tname">{home ? threadName(home) : NO_THREAD}</span>
+						<span class="tname">{card.thread?.name ?? NO_THREAD}</span>
 					{/if}
 				</div>
-				{#if linked.length}
-					<p class="near-h">Linked to this</p>
+				{#if card.near.length}
+					<p class="near-h">Near this</p>
 					<ul class="near-list">
-						{#each linked as l (l.item.key)}
+						{#each card.near as r (r.key)}
 							<li>
-								<button type="button" class="nb" onclick={() => choose(l.item.key)}>
-									<span class="nd" style:background={colorOf(threadIdOf(l.item))}></span>
-									<span class="tx">{l.item.title}</span>
-									<span class="dt">{l.item.meta}</span>
+								<button type="button" class="nb" onclick={() => choosePoint(r.j)}>
+									<span class="nd" style:background={r.color}></span>
+									<span class="tx">{r.label}</span>
+									<span class="dt">{r.date}</span>
 								</button>
 							</li>
 						{/each}
 					</ul>
 				{/if}
-				{#if onOpen}
-					<div class="card-acts"><Button variant="secondary" onclick={() => chosen && onOpen?.(chosen.key)}>Open</Button></div>
+				{#if card.open}
+					{@const open = card.open}
+					<div class="card-acts"><button type="button" class="obtn" onclick={open}>Open</button></div>
 				{/if}
 			</aside>
+		{:else}
+			{#if onNew}
+				<!-- The Graph has no bar of its own, so New sits on the field beside the light switch, as the mockup's header has it. -->
+				<button type="button" class="glass ibtn appearance new" aria-label="New task" title="New task" onclick={onNew}
+					><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" /></svg
+					></button
+				>
+			{/if}
+			<button type="button" class="glass ibtn appearance" aria-label={dark ? 'Draw the graph light' : 'Draw the graph dark'} title={dark ? 'Draw the graph light' : 'Draw the graph dark'} onclick={toggleDark}>
+				{#if dark}
+					<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"
+						><circle cx="8" cy="8" r="3" fill="none" stroke="currentColor" stroke-width="1.3" /><path
+							d="M8 1.5v1.8M8 12.7v1.8M1.5 8h1.8M12.7 8h1.8M3.4 3.4l1.3 1.3M11.3 11.3l1.3 1.3M3.4 12.6l1.3-1.3M11.3 4.7l1.3-1.3"
+							stroke="currentColor"
+							stroke-width="1.3"
+							stroke-linecap="round"
+						/></svg
+					>
+				{:else}
+					<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"
+						><path d="M13 9.5A5.5 5.5 0 016.5 3a5.5 5.5 0 106.5 6.5z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" /></svg
+					>
+				{/if}
+			</button>
 		{/if}
 
-		<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-		<div
-			class="field"
-			class:dragging={drag?.moving}
-			bind:this={field}
-			onpointerdown={down}
-			onpointermove={move}
-			onpointerup={up}
-			onpointercancel={up}
-			onclickcapture={click}
-		>
-			{#each items as it (it.key)}
-				{@const p = at(it.key)}
-				{#if p}
-					<button
-						type="button"
-						class="pt {it.kind}"
-						class:on={it.key === picked}
-						class:near={near.has(it.key)}
-						class:dim={dimmed(it)}
-						style:--c={colorOf(threadIdOf(it))}
-						style:transform="translate({p.x}px, {p.y}px) translate(-50%, -50%)"
-						data-key={it.key}
-						aria-label={it.title}
-						aria-pressed={it.key === picked}
-						onclick={() => choose(it.key)}
-						onmouseenter={() => (hovered = it.key)}
-						onmouseleave={() => (hovered = null)}
-						onfocus={() => (hovered = it.key)}
-						onblur={() => (hovered = null)}
-					></button>
-				{/if}
+		<div class="glass lens" role="group" aria-label="Arrange by">
+			<span class="thumb" style:transform="translateX({lensIndex * 88}px)"></span>
+			{#each LENSES as l (l)}
+				<button type="button" class:on={lens === l} aria-pressed={lens === l} onclick={() => setLens(l)}>{LENS_LABEL[l]}</button>
 			{/each}
 		</div>
 
-		{#each [chosen, hoveredItem] as it, i (i)}
-			{@const p = it ? at(it.key) : undefined}
-			{#if it && p}
-				<span class="tag" class:strong={i === 0} style:left="{p.x + 14}px" style:top="{p.y}px" aria-hidden="true">{clip(it.title)}</span>
-			{/if}
-		{/each}
+		{#if wide}
+			<button type="button" class="glass pill" onclick={() => renderer?.replay()}>
+				<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 2l7 4-7 4z" fill="currentColor" /></svg>
+				Replay
+			</button>
+		{/if}
 
-
-		<p class="hint">
-			{#if anyMoved}
-				<TextAction onclick={putBack}>Put everything back</TextAction>
-			{:else if wideEnough}
-				Drag a point to move it.
-			{/if}
-		</p>
-
-		{#if wideEnough}
+		{#if roomy}
 			<div class="key" aria-hidden="true">
-				<span><span class="km needs"></span>Ready for you</span>
-				<span><span class="km task"></span>Task</span>
-				<span><span class="km insight"></span>Insight</span>
+				<span><span class="km ready"></span>Ready for you</span>
+				<span><span class="km ring"></span>In your Inbox</span>
 			</div>
 		{/if}
 	{/if}
-
-	<div class="lens">
-		<Segmented value={lens} options={lensOptions} label="Arrange by" onchange={setLens} />
-	</div>
 </div>
 
 <style>
+	/*
+	 * The field paints in its own appearance, Dark unless you ask for Light,
+	 * through the theme set on it (data-theme). The bridged `--color-`
+	 * tokens resolve on <html>, so the few this view uses are resolved again
+	 * here, under the field's own theme. The canvas reads the `--gf-` set.
+	 */
 	.graph {
+		--color-foreground: var(--foreground);
+		--color-foreground-muted: var(--foreground-muted);
+		--color-foreground-subtle: var(--foreground-subtle);
+		--color-page: var(--page);
+		--color-surface: var(--surface);
+		--color-border: var(--border);
+		--color-primary: var(--primary);
+		--gf-fg: var(--foreground);
+		--gf-acc: var(--primary);
+
 		position: relative;
 		flex: 1 1 auto;
 		width: 100%;
 		height: 100%;
 		min-height: 480px;
 		overflow: hidden;
-		background: var(--color-page);
-		color: var(--color-foreground);
-	}
-
-	.lines {
-		position: absolute;
-		inset: 0;
-		pointer-events: none;
-	}
-	.lines .link {
-		stroke: var(--color-foreground-subtle);
-		stroke-width: 1;
-	}
-	.lines .floor {
-		stroke: var(--color-border-subtle);
-		stroke-width: 1;
-	}
-
-	/* A group's name, or a heading on the time axis. */
-	.label {
-		position: absolute;
-		z-index: 1;
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		padding: 0 4px;
-		border-radius: var(--radius-sm);
-		background: color-mix(in srgb, var(--color-page) 88%, transparent);
-		font-family: var(--font-serif);
-		font-size: var(--text-label);
-		line-height: 20px;
-		white-space: nowrap;
-		color: var(--color-foreground);
-		transform: translate(-50%, -50%);
-		pointer-events: none;
-		transition: opacity var(--motion-state) var(--ease-premium);
-	}
-	.label .lt {
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-	}
-	.label.axis {
+		background: var(--gf-bg);
+		color: var(--gf-fg);
 		font-family: var(--font-sans);
-		font-size: var(--text-caption);
-		color: var(--color-foreground-muted);
+		transition: background-color var(--motion-layout) var(--ease-premium);
 	}
-	/* On a narrow field names are drawn smaller, as settleLabels measures them. */
-	.label.small {
-		font-size: var(--text-small);
-		line-height: 18px;
+	.graph.dark {
+		--gf-bg: var(--desk);
+		--gf-bg-center: var(--surface-elevated);
+		--gf-mut: var(--foreground-muted);
+		--gf-dust: var(--foreground-muted);
+		--gf-panel: color-mix(in srgb, var(--surface) 74%, transparent);
+		--gf-bd: color-mix(in srgb, var(--foreground) 10%, transparent);
+		--gf-wash: var(--active-bg);
+		--gf-thumb: color-mix(in srgb, var(--foreground) 14%, transparent);
+		--gf-thumb-bd: transparent;
 	}
-	.label.faint {
-		opacity: 0.25;
-	}
-	.sq {
-		flex: none;
-		width: 8px;
-		height: 8px;
-		border-radius: var(--radius-sm);
+	.graph.light {
+		--gf-bg: var(--surface);
+		--gf-bg-center: var(--surface);
+		--gf-mut: var(--foreground-subtle);
+		--gf-dust: var(--foreground);
+		--gf-panel: color-mix(in srgb, var(--surface) 80%, transparent);
+		--gf-bd: var(--border);
+		--gf-wash: var(--fill-bg);
+		--gf-thumb: var(--surface);
+		--gf-thumb-bd: var(--border);
 	}
 
-	.field {
+	canvas {
 		position: absolute;
 		inset: 0;
-		z-index: 2;
+		display: block;
+		width: 100%;
+		height: 100%;
+		cursor: grab;
 		touch-action: none;
-	}
-	.field.dragging {
-		cursor: grabbing;
-	}
-
-	/* A point. The transform puts its top left corner on its place, then centers it there. */
-	.pt {
-		position: absolute;
-		top: 0;
-		left: 0;
-		box-sizing: border-box;
-		width: 10px;
-		height: 10px;
-		padding: 0;
-		border: 0;
-		border-radius: 50%;
-		background: var(--c);
-		cursor: pointer;
-		transition: opacity var(--motion-state) var(--ease-premium);
-	}
-	/* What your server noticed is a ring in its thread's color. */
-	.pt.insight {
-		width: 12px;
-		height: 12px;
-		border: 2px solid var(--c);
-		background: var(--color-page);
-	}
-	/* What waits on you is in the accent, with a slow ring around it. */
-	.pt.needs {
-		background: var(--color-primary);
-	}
-	.pt.needs::before {
-		content: '';
-		position: absolute;
-		inset: -1px;
-		border: 1px solid var(--color-primary);
-		border-radius: 50%;
-		animation: ripple 2.4s var(--ease-premium) infinite;
-		pointer-events: none;
-	}
-	.pt::after {
-		content: '';
-		position: absolute;
-		inset: -5px;
-		border: 1px solid transparent;
-		border-radius: 50%;
-		pointer-events: none;
-		transition: border-color var(--motion-hover-out) var(--ease-premium);
-	}
-	.pt:hover::after {
-		border-color: var(--color-foreground-muted);
-		transition-duration: var(--motion-hover-in);
-	}
-	.pt.near::after {
-		border-color: var(--color-foreground-subtle);
-	}
-	.pt.on::after {
-		inset: -6px;
-		border: 1.5px solid var(--color-foreground);
-	}
-	.pt.dim {
-		opacity: 0.15;
-		pointer-events: none;
-	}
-	.field.dragging .pt {
-		cursor: grabbing;
-	}
-	@keyframes ripple {
-		from {
-			opacity: 0.6;
-			transform: scale(1);
-		}
-		to {
-			opacity: 0;
-			transform: scale(3);
-		}
-	}
-
-	/* The name of the point you chose or point at. */
-	.tag {
-		position: absolute;
-		z-index: 3;
-		padding: 0 4px;
-		border-radius: var(--radius-sm);
-		background: color-mix(in srgb, var(--color-page) 88%, transparent);
-		font-size: var(--text-small);
-		line-height: 20px;
-		white-space: nowrap;
-		color: var(--color-foreground-muted);
-		transform: translateY(-50%);
-		pointer-events: none;
-	}
-	.tag.strong {
-		color: var(--color-foreground);
 	}
 
 	/* What floats over the field. */
-	.panel {
-		position: absolute;
-		z-index: 4;
+	.glass {
 		box-sizing: border-box;
-		border: 1px solid var(--color-border-subtle);
-		border-radius: var(--radius-lg);
-		background: color-mix(in srgb, var(--color-surface) 92%, transparent);
+		border: 1px solid var(--gf-bd);
+		background: var(--gf-panel);
+		-webkit-backdrop-filter: blur(18px) saturate(1.2);
+		backdrop-filter: blur(18px) saturate(1.2);
+	}
+	.ibtn {
+		display: grid;
+		place-items: center;
+		width: 32px;
+		height: 32px;
+		padding: 0;
+		border: 0;
+		border-radius: var(--radius-md);
+		background: transparent;
+		color: var(--gf-mut);
+		cursor: pointer;
+		transition: background-color var(--motion-hover-out) var(--ease-premium);
+	}
+	.ibtn:hover {
+		background: var(--gf-wash);
+		transition-duration: var(--motion-hover-in);
+	}
+	.appearance {
+		position: absolute;
+		top: 20px;
+		right: 20px;
+		border: 1px solid var(--gf-bd);
+		background: var(--gf-panel);
+	}
+	.appearance.new {
+		right: 64px;
 	}
 
 	.legend {
+		position: absolute;
 		top: 20px;
 		left: 20px;
 		width: 236px;
-		max-height: calc(100% - 128px);
+		max-height: calc(100% - 120px);
 		overflow-y: auto;
 		padding: 8px 6px;
+		border-radius: var(--radius-xl);
 	}
 	.lgd {
 		display: flex;
@@ -640,22 +604,19 @@
 		border-radius: var(--radius-md);
 		background: none;
 		font: inherit;
-		color: var(--color-foreground);
+		color: var(--gf-fg);
 		text-align: left;
 		cursor: pointer;
 		transition:
-			background-color var(--motion-hover-out) var(--ease-premium),
-			opacity var(--motion-state) var(--ease-premium);
+			opacity 220ms ease,
+			background-color var(--motion-hover-out) var(--ease-premium);
 	}
-	.lgd:hover {
-		background: var(--hover-bg);
-		transition-duration: var(--motion-hover-in);
-	}
+	.lgd:hover,
 	.lgd.on {
-		background: var(--active-bg);
+		background: var(--gf-wash);
 	}
 	.lgd.off {
-		opacity: 0.4;
+		opacity: 0.38;
 	}
 	.lgd .nm {
 		min-width: 0;
@@ -665,38 +626,62 @@
 		white-space: nowrap;
 		text-overflow: ellipsis;
 	}
+	.sq {
+		flex: none;
+		width: 8px;
+		height: 8px;
+		border-radius: var(--radius-xs);
+	}
 
 	.card {
+		position: absolute;
 		top: 20px;
 		right: 20px;
 		width: 320px;
-		max-height: calc(100% - 128px);
+		max-height: calc(100% - 120px);
 		overflow-y: auto;
-		padding: 16px 16px 16px 20px;
+		padding: 20px 20px 16px;
+		border-radius: var(--radius-xl);
+		color: var(--gf-fg);
+		animation: card-in 260ms var(--ease-premium);
 	}
-	/* On a narrow page the card lies over the field. */
+	/* On a narrow page the card lies across the field. */
 	.card.over {
 		left: 16px;
 		right: 16px;
 		width: auto;
 	}
+	@keyframes card-in {
+		from {
+			opacity: 0;
+			transform: translateX(10px);
+		}
+		to {
+			opacity: 1;
+			transform: none;
+		}
+	}
 	.kicker {
 		display: flex;
 		align-items: center;
 		gap: 8px;
-		min-height: 20px;
 		font-size: var(--text-caption);
-		color: var(--color-foreground-muted);
+		color: var(--gf-mut);
 	}
 	.kicker span {
 		flex: 1 1 auto;
 	}
+	.close {
+		width: 24px;
+		height: 24px;
+		margin: -4px -6px -4px 0;
+	}
 	.ctitle {
 		margin: 8px 0 0;
 		font-family: var(--font-serif);
-		font-size: var(--md-h2-size);
+		font-size: var(--text-heading);
 		font-weight: 400;
-		line-height: 1.25;
+		line-height: 1.2;
 	}
 	.cthread {
 		display: flex;
@@ -707,7 +692,7 @@
 	.tname {
 		font-family: var(--font-serif);
 		font-size: var(--text-label);
-		color: var(--color-foreground-muted);
+		color: var(--gf-mut);
 	}
 	.link-like {
 		padding: 0;
@@ -717,16 +702,16 @@
 		transition: color var(--motion-hover-out) var(--ease-premium);
 	}
 	.link-like:hover {
-		color: var(--color-foreground);
+		color: var(--gf-fg);
 		transition-duration: var(--motion-hover-in);
 	}
 	.near-h {
-		margin: 20px 0 4px;
+		margin: 16px 0 4px;
 		font-size: var(--text-caption);
-		color: var(--color-foreground-muted);
+		color: var(--gf-mut);
 	}
 	.near-list {
-		margin: 0 -8px;
+		margin: 0;
 		padding: 0;
 		list-style: none;
 	}
@@ -734,21 +719,23 @@
 		display: flex;
 		align-items: center;
 		gap: 8px;
+		box-sizing: content-box;
 		width: 100%;
-		height: 32px;
+		height: 30px;
 		padding: 0 8px;
+		margin: 0 -8px;
 		border: 0;
 		border-radius: var(--radius-md);
 		background: none;
 		font: inherit;
 		font-size: var(--text-small);
-		color: var(--color-foreground);
+		color: var(--gf-fg);
 		text-align: left;
 		cursor: pointer;
 		transition: background-color var(--motion-hover-out) var(--ease-premium);
 	}
 	.nb:hover {
-		background: var(--hover-bg);
+		background: var(--gf-wash);
 		transition-duration: var(--motion-hover-in);
 	}
 	.nd {
@@ -767,61 +754,113 @@
 	.nb .dt {
 		flex: none;
 		font-size: var(--text-caption);
-		color: var(--color-foreground-muted);
+		color: var(--gf-mut);
 	}
 	.card-acts {
 		margin-top: 16px;
 	}
+	.obtn {
+		height: 32px;
+		padding: 0 16px;
+		border: 1px solid var(--gf-bd);
+		border-radius: var(--radius-md);
+		background: transparent;
+		font: inherit;
+		font-size: var(--text-small);
+		color: var(--gf-fg);
+		cursor: pointer;
+		transition: background-color var(--motion-hover-out) var(--ease-premium);
+	}
+	.obtn:hover {
+		background: var(--gf-wash);
+		transition-duration: var(--motion-hover-in);
+	}
 
+	/* One field, four ways to lay it out. */
 	.lens {
 		position: absolute;
-		z-index: 4;
 		left: 50%;
-		bottom: 24px;
+		bottom: 22px;
+		display: flex;
+		padding: 4px;
+		border-radius: var(--radius-xl);
 		transform: translateX(-50%);
 	}
-	.hint {
-		position: absolute;
-		z-index: 4;
-		left: 24px;
-		bottom: 32px;
-		margin: 0;
-		font-size: var(--text-caption);
-		line-height: 16px;
-		color: var(--color-foreground-muted);
+	.lens button {
+		position: relative;
+		z-index: 1;
+		width: 88px;
+		height: 30px;
+		padding: 0;
+		border: 0;
+		border-radius: var(--radius-md);
+		background: transparent;
+		font: inherit;
+		font-size: var(--text-small);
+		color: var(--gf-mut);
+		cursor: pointer;
+		transition: color var(--motion-hover-out) var(--ease-premium);
 	}
+	.lens button.on {
+		color: var(--gf-fg);
+	}
+	.lens .thumb {
+		position: absolute;
+		top: 4px;
+		left: 4px;
+		box-sizing: border-box;
+		width: 88px;
+		height: 30px;
+		border: 1px solid var(--gf-thumb-bd);
+		border-radius: var(--radius-md);
+		background: var(--gf-thumb);
+		transition: transform 320ms var(--ease-premium);
+	}
+
+	.pill {
+		position: absolute;
+		left: 20px;
+		bottom: 22px;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		height: 34px;
+		padding: 0 16px 0 12px;
+		border-radius: var(--radius-lg);
+		font: inherit;
+		font-size: var(--text-small);
+		color: var(--gf-fg);
+		cursor: pointer;
+	}
+
 	.key {
 		position: absolute;
-		z-index: 4;
-		right: 24px;
-		bottom: 32px;
+		right: 22px;
+		bottom: 30px;
 		display: flex;
 		gap: 16px;
 		font-size: var(--text-caption);
-		line-height: 16px;
-		color: var(--color-foreground-muted);
+		color: var(--gf-mut);
+		pointer-events: none;
 	}
 	.key > span {
 		display: flex;
 		align-items: center;
-		gap: 6px;
+		gap: 8px;
 	}
 	.km {
 		box-sizing: border-box;
-		width: 8px;
-		height: 8px;
 		border-radius: 50%;
 	}
-	.km.needs {
-		background: var(--color-primary);
+	.km.ready {
+		width: 8px;
+		height: 8px;
+		background: var(--gf-acc);
 	}
-	.km.task {
-		background: var(--color-foreground-muted);
-	}
-	.km.insight {
-		width: 10px;
-		height: 10px;
-		border: 2px solid var(--color-foreground-muted);
+	.km.ring {
+		width: 9px;
+		height: 9px;
+		border: 1.3px solid var(--gf-fg);
 	}
 
 	.empty {
@@ -847,17 +886,18 @@
 	}
 
 	@media (prefers-reduced-motion: reduce) {
-		.pt,
-		.pt::after,
-		.label,
+		.graph,
+		.ibtn,
 		.lgd,
 		.nb,
-		.link-like {
+		.obtn,
+		.link-like,
+		.lens button,
+		.lens .thumb {
 			transition: none;
 		}
-		.pt.needs::before {
+		.card {
 			animation: none;
-			opacity: 0;
 		}
 	}
 </style>

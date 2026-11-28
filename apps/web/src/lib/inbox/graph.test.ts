@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { Note, Task } from '$lib/api/client';
-import { linkedTo, subjectOf } from './graph-links';
-import { LENSES, cloudRadius, fieldLayout, packCircles, settleLabels, sunflower, threadGroups, type FieldInput } from './graph';
-import { NO_PERSON, NO_THREAD } from './items';
+import type { Note, SkyMoment, SkyWeek, Task } from '$lib/api/client';
+import { subjectOf } from './graph-links';
+import { LENSES, buildField, inboxPoints, isReady, momentMs, nearOf, skyPoints, skyThreads, type FieldPoint } from './graph';
+import { NO_PERSON } from './items';
 import type { InboxItem, Ring } from './items';
 
 function task(id: string, more: Partial<Task> = {}): Task {
@@ -32,157 +32,239 @@ function noteItem(key: string, subjects: string[], ring: Ring = 2): InboxItem {
 	return { key: `note:${key}`, kind: 'insight', ring, title: n.text, meta: n.when, threadId: null, note: n };
 }
 
-const names: Record<string, string> = { 'person:nick': 'Nick', 'person:david': 'David Okafor', 'place:cafe': 'Café Rosa', bread: 'Bread', garden: 'Garden plan' };
-
-function input(items: InboxItem[], box = { w: 1000, h: 600 }): FieldInput {
-	return {
-		items,
-		threadIdOf: (it) => it.task?.thread_id ?? it.threadId,
-		threadOrder: ['bread', 'garden'],
-		threadName: (id) => names[id] ?? id,
-		nameOf: (l) => names[`${l.kind}:${l.id}`] ?? l.id,
-		box,
-	};
+function moment(id: string, more: Partial<SkyMoment> = {}): SkyMoment {
+	return { id, kind: 'stay', start_hour: 9, end_hour: 10, label: `Moment ${id}`, place_id: null, planned: false, url: null, links: [], novelty: null, ...more };
 }
 
-const items = [
-	taskItem('a', 1, { thread_id: 'garden', person_id: 'nick' }),
-	taskItem('b', 2, { thread_id: 'bread', also_about: [{ kind: 'place', id: 'cafe' }] }),
-	taskItem('c', 3, { thread_id: 'bread' }),
-	taskItem('d', 0),
-	noteItem('n1', ['/task/b']),
+/** A week of invented moments: a bakery thread, a run with Nick, and a lunch with David Okafor at Café Rosa. */
+const week: SkyWeek = {
+	start: '2026-11-16',
+	days: [
+		{
+			date: '2026-11-16',
+			zone: 'UTC',
+			now_hour: null,
+			weather: null,
+			moments: [
+				moment('a', { label: 'Café Rosa', place_id: 'cafe', links: [{ kind: 'person', url: '/person/david', label: 'David Okafor' }] }),
+				moment('b', { kind: 'workout', label: 'Run', start_hour: 7, links: [{ kind: 'person', url: '/person/nick', label: 'Nick' }] }),
+			],
+		},
+		{
+			date: '2026-11-17',
+			zone: 'UTC',
+			now_hour: null,
+			weather: null,
+			moments: [
+				moment('c', { kind: 'event', label: 'Bread class', url: '/event/c', links: [{ kind: 'place', url: '/place/school', label: 'Baking school' }] }),
+				moment('d', { kind: 'sleep', label: '' }),
+			],
+		},
+	],
+	threads: [
+		{ kind: 'thread', url: '/thread/bread', label: 'Learning to bake bread', moments: ['2026-11-17|c', '2026-11-16|a'] },
+		{ kind: 'page', url: '/page/p1', label: 'A page', moments: ['2026-11-16|b'] },
+	],
+};
+
+describe('skyPoints', () => {
+	const pts = skyPoints([week]);
+	const byKey = Object.fromEntries(pts.map((p) => [p.key, p]));
+
+	it('makes a point of every moment, keyed by day and id', () => {
+		expect(pts.map((p) => p.key)).toEqual(['m:2026-11-16|a', 'm:2026-11-16|b', 'm:2026-11-17|c', 'm:2026-11-17|d']);
+	});
+	it('takes the thread from the week, and only from a thread', () => {
+		expect(byKey['m:2026-11-17|c'].thread).toBe('bread');
+		expect(byKey['m:2026-11-16|a'].thread).toBe('bread');
+		expect(byKey['m:2026-11-16|b'].thread).toBeNull();
+	});
+	it('takes the person from the links and the place from the links or place_id', () => {
+		expect(byKey['m:2026-11-16|a'].person).toEqual({ key: 'person:david', name: 'David Okafor' });
+		expect(byKey['m:2026-11-16|a'].place).toEqual({ key: 'place:cafe', name: 'Café Rosa' });
+		expect(byKey['m:2026-11-17|c'].place).toEqual({ key: 'place:school', name: 'Baking school' });
+		expect(byKey['m:2026-11-16|b'].place).toBeNull();
+	});
+	it('names a moment with no label by its kind, and keeps where it opens', () => {
+		expect(byKey['m:2026-11-17|d'].label).toBe('Sleep');
+		expect(byKey['m:2026-11-17|c'].url).toBe('/event/c');
+		expect(byKey['m:2026-11-17|c'].kind).toBe('Calendar entry');
+	});
+	it('reads each moment once across weeks', () => {
+		expect(skyPoints([week, week])).toHaveLength(4);
+	});
+	it('lists the threads the weeks name', () => {
+		expect(skyThreads([week])).toEqual([{ id: 'bread', name: 'Learning to bake bread' }]);
+	});
+});
+
+describe('inboxPoints', () => {
+	const items = [
+		taskItem('a', 1, { thread_id: 'garden', person_id: 'nick' }),
+		taskItem('b', 2, { thread_id: 'bread', also_about: [{ kind: 'place', id: 'cafe' }] }),
+		noteItem('n1', ['/task/b']),
+		{ ...taskItem('r', 0, { assignee: 'assistant', status: 'ready' as Task['status'] }), kind: 'needs' as const },
+	];
+	const pts = inboxPoints(items, (it) => it.task?.thread_id ?? null, (l) => (l.id === 'nick' ? 'Nick' : l.id === 'cafe' ? 'Café Rosa' : l.id));
+
+	it('gives each thing its thread, person and place', () => {
+		expect(pts[0]).toMatchObject({ key: 'item:task:a', thread: 'garden', person: { key: 'person:nick', name: 'Nick' }, item: 'task:a' });
+		expect(pts[1].place).toEqual({ key: 'place:cafe', name: 'Café Rosa' });
+		expect(pts[2].place).toEqual({ key: 'place:cafe', name: 'Café Rosa' });
+	});
+	it('marks a result waiting on you as ready', () => {
+		expect(pts.map((p) => !!p.ready)).toEqual([false, false, false, true]);
+		expect(isReady(items[0])).toBe(false);
+	});
+	it('reads the note’s place through the task it names', () => {
+		expect(subjectOf(items[2], 'place', items)).toEqual({ kind: 'place', id: 'cafe' });
+	});
+});
+
+/** An invented half year: three threads, two people, two places and some loose moments. */
+function halfYear(): { points: FieldPoint[]; start: number; end: number } {
+	const start = momentMs('2026-06-01', 0);
+	const end = momentMs('2026-11-27', 12);
+	const points: FieldPoint[] = [];
+	const threads = ['bread', 'garden', 'porch'];
+	const people = [
+		{ key: 'person:nick', name: 'Nick' },
+		{ key: 'person:david', name: 'David Okafor' },
+	];
+	const places = [
+		{ key: 'place:cafe', name: 'Café Rosa' },
+		{ key: 'place:home', name: 'Home' },
+	];
+	for (let i = 0; i < 300; i++) {
+		const d = new Date(start + (i / 300) * (end - start));
+		const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+		points.push({
+			key: `m:${day}|${i}`,
+			label: `Moment ${i}`,
+			kind: 'Place',
+			day,
+			hour: 10,
+			thread: i % 4 === 3 ? null : threads[i % 3],
+			person: i % 5 === 0 ? people[i % 2] : null,
+			place: i % 3 === 0 ? places[(i / 3) % 2] : null,
+			url: null,
+		});
+	}
+	points.push({ key: 'item:task:x', label: 'Feed the starter', kind: 'task', day: null, hour: 0, thread: 'bread', person: null, place: null, url: null, item: 'task:x' });
+	return { points, start, end };
+}
+
+const threadList = [
+	{ id: 'bread', name: 'Learning to bake bread' },
+	{ id: 'garden', name: 'Garden plan' },
+	{ id: 'porch', name: 'Repaint the porch' },
+	{ id: 'unused', name: 'Spanish lessons' },
 ];
 
-describe('threadGroups', () => {
-	it('follows the owner’s order and puts what is in no thread last', () => {
-		const groups = threadGroups(input(items));
-		expect(groups.map((g) => g.name)).toEqual(['Bread', 'Garden plan', NO_THREAD]);
-		expect(groups[0].rows.map((r) => r.key)).toEqual(['task:b', 'task:c']);
-	});
-});
+describe('buildField', () => {
+	const { points, start, end } = halfYear();
+	const f = buildField({ points, threads: threadList, start, end, monthName: () => 'Month' });
 
-describe('subjectOf', () => {
-	it('takes a task’s home first, then what else it is about', () => {
-		expect(subjectOf(items[0], 'person', items)).toEqual({ kind: 'person', id: 'nick' });
-		expect(subjectOf(items[1], 'place', items)).toEqual({ kind: 'place', id: 'cafe' });
-		expect(subjectOf(items[2], 'place', items)).toBeNull();
+	it('lays out every point in every lens at a finite place', () => {
+		expect(f.n).toBe(points.length);
+		for (let l = 0; l < LENSES.length; l++) {
+			expect(f.lay[l]).toHaveLength(f.n * 3);
+			for (const v of f.lay[l]) expect(Number.isFinite(v)).toBe(true);
+		}
 	});
-	it('gives a note the place of the task it names', () => {
-		expect(subjectOf(items[4], 'place', items)).toEqual({ kind: 'place', id: 'cafe' });
-	});
-});
 
-describe('linkedTo', () => {
-	const threadIdOf = (it: InboxItem) => it.task?.thread_id ?? it.threadId;
-	it('puts a note about the task first, then the same thread', () => {
-		const out = linkedTo(items[1], items, threadIdOf);
-		expect(out.map((l) => [l.item.key, l.reason])).toEqual([
-			['note:n1', 'about'],
-			['task:c', 'thread'],
-		]);
+	it('lists only the threads that have a point, in the order given', () => {
+		expect(f.threads.map((t) => t.id)).toEqual(['bread', 'garden', 'porch']);
 	});
-	it('links a note to the task it names', () => {
-		expect(linkedTo(items[4], items, threadIdOf).map((l) => l.item.key)).toEqual(['task:b']);
-	});
-	it('links two things about one person', () => {
-		const more = [...items, taskItem('e', 3, { also_about: [{ kind: 'person', id: 'nick' }] })];
-		expect(linkedTo(more[0], more, threadIdOf).map((l) => [l.item.key, l.reason])).toEqual([['task:e', 'shared']]);
-	});
-	it('stops at the limit', () => {
-		const many = Array.from({ length: 9 }, (_, i) => taskItem(`t${i}`, 2, { thread_id: 'bread' }));
-		expect(linkedTo(many[0], many, threadIdOf, 5)).toHaveLength(5);
-	});
-});
 
-describe('sunflower and packCircles', () => {
-	it('starts a sunflower in the middle and keeps points apart', () => {
-		expect(sunflower(1, 18, 4, 6)).toEqual([{ x: 4, y: 6 }]);
-		const pts = sunflower(30, 18, 0, 0);
-		let nearest = Infinity;
-		for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) nearest = Math.min(nearest, Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y));
-		expect(nearest).toBeGreaterThan(18 * 0.6);
-		expect(Math.max(...pts.map((p) => Math.hypot(p.x, p.y)))).toBeLessThanOrEqual(cloudRadius(30, 18));
+	it('puts the Inbox after the moments, so it draws on top', () => {
+		expect(f.n0).toBe(300);
+		expect(f.points[f.n - 1].item).toBe('task:x');
 	});
-	it('never lets two circles touch', () => {
-		const radii = [60, 40, 40, 30, 20, 20, 10];
-		const c = packCircles(radii, 12);
-		for (let i = 0; i < c.length; i++) for (let j = i + 1; j < c.length; j++) expect(Math.hypot(c[i].x - c[j].x, c[i].y - c[j].y)).toBeGreaterThanOrEqual(radii[i] + radii[j] + 12 - 1e-6);
-	});
-});
 
-describe('fieldLayout', () => {
-	it('places every thing in every layout, inside the box', () => {
-		for (const lens of LENSES) {
-			const out = fieldLayout(lens, input(items));
-			expect(Object.keys(out.points).sort()).toEqual(items.map((i) => i.key).sort());
-			for (const p of Object.values(out.points)) {
-				expect(p.x).toBeGreaterThanOrEqual(0);
-				expect(p.x).toBeLessThanOrEqual(1000);
-				expect(p.y).toBeGreaterThanOrEqual(0);
-				expect(p.y).toBeLessThanOrEqual(600);
+	it('gathers a thread into its own cloud', () => {
+		const M = f.lay[0];
+		const center = (k: number) => {
+			const c = [0, 0, 0];
+			let n = 0;
+			for (let i = 0; i < f.n0; i++) {
+				if (f.th[i] !== k) continue;
+				for (let a = 0; a < 3; a++) c[a] += M[i * 3 + a];
+				n++;
 			}
-		}
+			return c.map((v) => v / n);
+		};
+		const centers = [0, 1, 2].map(center);
+		const spread = (k: number) => {
+			let s = 0;
+			let n = 0;
+			for (let i = 0; i < f.n0; i++) {
+				if (f.th[i] !== k) continue;
+				s += Math.hypot(M[i * 3] - centers[k][0], M[i * 3 + 1] - centers[k][1], M[i * 3 + 2] - centers[k][2]);
+				n++;
+			}
+			return s / n;
+		};
+		const apart = Math.hypot(centers[0][0] - centers[1][0], centers[0][1] - centers[1][1], centers[0][2] - centers[1][2]);
+		expect(spread(0)).toBeLessThan(apart);
+		expect(spread(1)).toBeLessThan(apart);
 	});
-	it('puts the four times in order, left to right', () => {
-		const out = fieldLayout('time', input(items));
-		expect(out.labels.map((l) => l.text)).toEqual(['Now', 'Today', 'This week', 'Later']);
-		expect(out.points['task:d'].x).toBeLessThan(out.points['task:a'].x);
-		expect(out.points['task:a'].x).toBeLessThan(out.points['task:b'].x);
-		expect(out.points['task:b'].x).toBeLessThan(out.points['task:c'].x);
+
+	it('runs time in order, older lower on the spiral', () => {
+		const order = [...Array(f.n0).keys()].sort((a, b) => f.tt[a] - f.tt[b]);
+		const first = order[0];
+		const lastI = order[order.length - 1];
+		expect(f.tt[first]).toBeLessThan(f.tt[lastI]);
+		// Screen y grows downward, so older is the larger y.
+		expect(f.lay[1][first * 3 + 1]).toBeGreaterThan(f.lay[1][lastI * 3 + 1]);
+		expect(f.labels[1].map((l) => l.text)).toEqual(['Month', 'Month', 'Month', 'Month', 'Today']);
 	});
-	it('puts what is about nobody in the middle of the people', () => {
-		const out = fieldLayout('people', input(items));
-		const own = out.labels.find((l) => l.text === NO_PERSON)!;
-		const nick = out.labels.find((l) => l.text === 'Nick')!;
-		expect(own).toBeTruthy();
-		expect(Math.abs(own.x - 500)).toBeLessThan(Math.abs(nick.x - 500) + 1);
+
+	it('names each person and the middle for what names nobody', () => {
+		expect(f.labels[2].map((l) => l.text).sort()).toEqual(['David Okafor', 'Nick', NO_PERSON]);
 	});
-	it('stands the places on one floor', () => {
-		const out = fieldLayout('places', input(items));
-		expect(out.floor).toBeTruthy();
-		for (const p of Object.values(out.points)) expect(p.y).toBeLessThan(out.floor!.y);
-		expect(out.labels.map((l) => l.text)).toEqual(['Café Rosa', 'No place']);
+
+	it('stands each place in a column, older at the bottom', () => {
+		const home = [...Array(f.n0).keys()].filter((i) => f.points[i].place?.key === 'place:home').sort((a, b) => f.tt[a] - f.tt[b]);
+		expect(f.lay[3][home[0] * 3 + 1]).toBeGreaterThan(f.lay[3][home[home.length - 1] * 3 + 1]);
+		expect(f.labels[3].map((l) => l.text).slice(0, 2).sort()).toEqual(['Café Rosa', 'Home']);
 	});
-	it('shrinks a crowded field to fit', () => {
-		const crowd = Array.from({ length: 400 }, (_, i) => taskItem(`x${i}`, (i % 4) as Ring, { thread_id: i % 2 ? 'bread' : 'garden' }));
-		for (const lens of LENSES) {
-			const out = fieldLayout(lens, input(crowd, { w: 700, h: 420 }));
-			const ys = Object.values(out.points).map((p) => p.y);
-			expect(Math.max(...ys) - Math.min(...ys)).toBeLessThan(420 + 40);
-		}
+
+	it('keeps a point where it was when more points arrive', () => {
+		const more = buildField({ points: [...points, { ...points[0], key: 'm:2026-11-27|new' }], threads: threadList, start, end });
+		const i = f.index.get(points[5].key)!;
+		const j = more.index.get(points[5].key)!;
+		expect(more.lay[1][j * 3]).toBeCloseTo(f.lay[1][i * 3], 5);
 	});
+
 	it('draws nothing with nothing to draw', () => {
-		expect(fieldLayout('threads', input([]))).toEqual({ points: {}, labels: [] });
+		const none = buildField({ points: [], threads: threadList, start, end });
+		expect(none.n).toBe(0);
+		expect(none.threads).toEqual([]);
 	});
+});
 
-	it('keeps names inside the field and off each other', () => {
-		const box = { w: 300, h: 400 };
-		const out = settleLabels(
-			[
-				{ key: 'a', text: 'Garden plan', x: 100, y: 100, tone: 'name' },
-				{ key: 'b', text: 'Wedding toast', x: 110, y: 100, tone: 'name' },
-				{ key: 'c', text: 'Repaint the hallway', x: 295, y: 200, tone: 'name' },
-			],
-			box,
-		);
-		const a = out.find((l) => l.key === 'a')!;
-		const b = out.find((l) => l.key === 'b')!;
-		// A narrow field draws names on 18px lines.
-		expect(Math.abs(a.y - b.y) >= 18 || Math.abs(a.x - b.x) >= 60).toBe(true);
-		const c = out.find((l) => l.key === 'c')!;
-		expect(c.x + ('Repaint the hallway'.length * 6 + 8) / 2).toBeLessThanOrEqual(box.w);
+describe('nearOf', () => {
+	const base = { kind: 'Place', hour: 9, person: null, place: null, url: null };
+	const points: FieldPoint[] = [
+		{ ...base, key: 'm:2026-11-20|me', label: 'Lunch with Nick', day: '2026-11-20', thread: 'bread', person: { key: 'person:nick', name: 'Nick' } },
+		{ ...base, key: 'm:2026-06-02|same-thread', label: 'Starter, day three', day: '2026-06-02', thread: 'bread' },
+		{ ...base, key: 'm:2026-07-01|same-person', label: 'Run with Nick', day: '2026-07-01', thread: null, person: { key: 'person:nick', name: 'Nick' } },
+		{ ...base, key: 'm:2026-11-21|soon', label: 'Walk', day: '2026-11-21', thread: null },
+		{ ...base, key: 'm:2026-06-03|far', label: 'Voice note', day: '2026-06-03', thread: null },
+		{ ...base, key: 'm:2026-11-19|both', label: 'Bread with Nick', day: '2026-11-19', thread: 'bread', person: { key: 'person:nick', name: 'Nick' } },
+	];
+	const f = buildField({ points, threads: [{ id: 'bread', name: 'Bread' }], start: momentMs('2026-06-01', 0), end: momentMs('2026-11-27', 0) });
+	const keyOf = (i: number) => f.points[i].key;
+
+	it('ranks the same thread, then the same person or place, then time', () => {
+		const me = f.index.get('m:2026-11-20|me')!;
+		expect(nearOf(f, me, 5).map(keyOf)).toEqual(['m:2026-11-19|both', 'm:2026-06-02|same-thread', 'm:2026-07-01|same-person', 'm:2026-11-21|soon', 'm:2026-06-03|far']);
 	});
-
-	it('keeps a name for every group on a crowded narrow field when there is room', () => {
-		const box = { w: 327, h: 420 };
-		const names = ['Plan the Lisbon trip', 'Kitchen remodel', 'Garden plan', 'Repaint the hallway', 'The car', 'Home insurance', 'Friday review', 'Wedding toast', 'Bike tune-up'];
-		// Clouds bunched around the middle, as the threads layout does on a phone.
-		const labels = names.map((text, i) => ({ key: `t${i}`, text, x: 120 + (i % 3) * 50, y: 150 + Math.floor(i / 3) * 40, thread: `t${i}`, tone: 'name' as const }));
-		const out = settleLabels(labels, box);
-		expect(out.length).toBe(names.length);
-		for (const l of out) {
-			expect(l.x - (l.text.length * 6 + 22) / 2).toBeGreaterThanOrEqual(0);
-			expect(l.x + (l.text.length * 6 + 22) / 2).toBeLessThanOrEqual(box.w);
-		}
+	it('stops at the limit and leaves out the point itself', () => {
+		const me = f.index.get('m:2026-11-20|me')!;
+		const out = nearOf(f, me, 2);
+		expect(out).toHaveLength(2);
+		expect(out).not.toContain(me);
 	});
 });
