@@ -59,7 +59,7 @@
 		keys = true,
 		find = "",
 		serif = false,
-		newRow = false,
+		finished = "fold",
 		onPick,
 		onHover,
 	}: {
@@ -89,10 +89,14 @@
 		keys?: boolean;
 		/** Only tasks whose title holds this text. */
 		find?: string;
-		/** Titles in the serif at the Folder's row height: a thread's page lists its tasks above its Folder. */
+		/** Titles in the serif at a thread page's row height, with a smaller, quieter ring: its tasks lead the same table as its files. */
 		serif?: boolean;
-		/** New task as a quiet row after the open tasks. */
-		newRow?: boolean;
+		/**
+		 * Finished tasks: behind the Done fold, listed under the open ones, or
+		 * left out. A thread's page leaves them out until its view options
+		 * ask for them.
+		 */
+		finished?: "fold" | "shown" | "hidden";
 		onPick?: (t: Task) => void;
 		onHover?: (t: Task | null) => void;
 	} = $props();
@@ -178,7 +182,7 @@
 		...ready.map((t) => t.id),
 		...working.map((t) => t.id),
 		...todoGroups.flatMap((g) => g.tasks.map((t) => t.id)),
-		...(doneOpen ? closed.map((t) => t.id) : []),
+		...(doneOpen || finished === "shown" ? closed.map((t) => t.id) : []),
 	]);
 
 	const threadsById = $derived.by(() => {
@@ -365,17 +369,23 @@
 		}
 	}
 
+	async function loadFinished() {
+		if (tasksStore.closedLoaded) return;
+		try {
+			await tasksStore.loadClosed();
+		} catch (e) {
+			toast.error("Your server couldn't load finished tasks", {
+				description: e instanceof Error ? e.message : undefined,
+			});
+		}
+	}
+	$effect(() => {
+		if (finished === "shown") void loadFinished();
+	});
+
 	async function toggleDoneFold() {
 		doneOpen = !doneOpen;
-		if (doneOpen && !tasksStore.closedLoaded) {
-			try {
-				await tasksStore.loadClosed();
-			} catch (e) {
-				toast.error("Your server couldn't load finished tasks", {
-					description: e instanceof Error ? e.message : undefined,
-				});
-			}
-		}
+		if (doneOpen) await loadFinished();
 	}
 </script>
 
@@ -435,19 +445,21 @@
 		</ul>
 	{/each}
 
-	{#if newRow && !readonly && !needle}
-		<button type="button" class="new-task" onclick={newTask}><Icon icon="mynaui:plus" width="16" />New task</button>
-	{/if}
-
-	<button type="button" class="fold" aria-expanded={doneOpen} onclick={toggleDoneFold}>
-		<Icon icon={doneOpen ? "mynaui:chevron-down" : "mynaui:chevron-right"} width="14" />
-		Done
-	</button>
-	{#if doneOpen}
-		{#if closed.length === 0 && tasksStore.closedLoaded}
-			<p class="quiet">Accepted requests and finished to-dos show up here.</p>
+	{#if finished === "fold"}
+		<button type="button" class="fold" aria-expanded={doneOpen} onclick={toggleDoneFold}>
+			<Icon icon={doneOpen ? "mynaui:chevron-down" : "mynaui:chevron-right"} width="14" />
+			Done
+		</button>
+		{#if doneOpen}
+			{#if closed.length === 0 && tasksStore.closedLoaded}
+				<p class="quiet">Accepted requests and finished to-dos show up here.</p>
+			{/if}
+			<ul class="rows" role="listbox" aria-label="Tasks">
+				{#each closed as t (t.id)}{@render row(t)}{/each}
+			</ul>
 		{/if}
-		<ul class="rows" role="listbox" aria-label="Tasks">
+	{:else if finished === "shown"}
+		<ul class="rows" role="listbox" aria-label="Finished tasks">
 			{#each closed as t (t.id)}{@render row(t)}{/each}
 		</ul>
 	{/if}
@@ -487,6 +499,7 @@
 			{:else}
 				<TaskCheck
 					done={isClosed(t)}
+					glyph={serif}
 					label={isClosed(t) ? `Reopen ${t.title}` : `Complete ${t.title}`}
 					onclick={() => void toggleTaskDone(t)}
 				/>
@@ -740,26 +753,7 @@
 	.fold:hover {
 		color: var(--color-foreground);
 	}
-	.new-task {
-		display: flex;
-		align-items: center;
-		gap: 12px;
-		height: 36px;
-		margin: 0 -12px;
-		padding: 0 12px;
-		border: 0;
-		border-radius: var(--radius-md);
-		background: transparent;
-		font: inherit;
-		font-size: var(--text-small);
-		color: var(--color-foreground-muted);
-		cursor: pointer;
-	}
-	.new-task:hover {
-		background: var(--hover-bg);
-		color: var(--color-foreground);
-	}
-	/* Beside a Folder's rows: the same height, type and date. */
+	/* On a thread's page: its rows' height and type, with a quieter ring. */
 	.task-list.serif .row {
 		height: 36px;
 	}
@@ -771,8 +765,10 @@
 	.task-list.serif .due {
 		font-size: var(--text-small);
 	}
-	.task-list.serif .fold {
-		margin-top: 8px;
+	.task-list.serif .check :global(button.glyph) {
+		width: 14px;
+		height: 14px;
+		border-color: var(--color-foreground-subtle);
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.row {

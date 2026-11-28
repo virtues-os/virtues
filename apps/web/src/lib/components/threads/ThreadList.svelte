@@ -1,40 +1,44 @@
 <script lang="ts">
 	/**
-	 * What a thread holds, under its header: a small bar (the view, find and
-	 * Add), then two groups that fold. Tasks is every open task in the
-	 * thread. Folder is everything else in it: files, links, pages, chats,
-	 * events and messages, in the view you chose:
+	 * What a thread holds, as one table. Its open tasks come first, then a
+	 * line from your server when it has one, then everything else in the
+	 * thread: pages, files, links, chats, events and messages.
 	 *
-	 *   icons    each thing as a desktop icon: a sheet of paper for a page or
-	 *            a file (a picture shows itself), a tile for anything else
-	 *   list     rows grouped by kind; a kind folds
-	 *   beside   a narrow list with the chosen thing readable beside it
+	 * How it is shown comes from the header's View menu
+	 * (`threadViewPrefs`): as lines or as icons; in your order, newest first
+	 * or grouped by kind; and which kinds (`show`). Tasks stay lines in every
+	 * view, since a task is checked off and an icon is opened.
 	 *
-	 * The view is remembered in this browser. Find narrows the tasks and any
-	 * view as you type: it matches names, and the first words of a page,
-	 * file, link or chat, and its last row searches everything you have.
+	 * Your order is `app_thread_items.sort_order`, highest first: a new thing
+	 * arrives at the top, a chat with no row of its own sits at the end, and a
+	 * row you drag (or move with Alt and an arrow key) stays where you put
+	 * it. Grouped by kind, the order holds inside each kind; newest first has
+	 * no order to keep, so nothing moves there.
 	 *
-	 * The Folder keeps your order and never says so: a new item arrives at
-	 * the top, and a thing you drag (or move with Alt and an arrow key) stays
-	 * where you put it, in every view. The order is
-	 * `app_thread_items.sort_order`, highest first; in the list it holds
-	 * inside each kind.
+	 * Space peeks at the row you are pointing at or have focused: its first
+	 * words, from `GET /api/threads/:id/previews`, with Open. Find (`/`)
+	 * narrows the tasks and the rows by name and by first words, marks the
+	 * match, and ends with a row that searches everything you have.
 	 *
 	 * A row can be dragged out, onto a thread in the sidebar or into a page.
-	 * Its menu opens it, marks a page as your draft or a source, files it in
-	 * another thread, or takes it out of this one.
+	 * Its menu opens it, peeks, marks a page as your draft or a source, files
+	 * it in another thread, or takes it out of this one.
 	 */
 	import type { Snippet } from 'svelte';
-	import type { ItemPreview, ProjectDetail, ProjectItemRole } from '$lib/api/client';
+	import type { ItemPreview, Note, ProjectDetail, ProjectItemRole } from '$lib/api/client';
 	import { getThreadPreviews, reextractDriveFile } from '$lib/api/client';
 	import { boxApiVersion } from '$lib/boxApi';
 	import { backendUrl } from '$lib/config/backend';
 	import Icon from '$lib/components/Icon.svelte';
-	import { IconButton, TextAction } from '$lib';
+	import { openInsight } from '$lib/components/threads/NoteBox.svelte';
+	import { TextAction } from '$lib';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { contextMenu } from '$lib/stores/contextMenu.svelte';
 	import type { ContextMenuItem } from '$lib/stores/contextMenu.svelte';
+	import { notesStore } from '$lib/stores/notes.svelte';
 	import { search } from '$lib/stores/search.svelte';
+	import { windowShellStore } from '$lib/stores/window-shell.svelte';
+	import { threadViewPrefs, type ShowKind } from '$lib/threads/viewPrefs.svelte';
 	import { getProjectMenuItems } from '$lib/utils/contextMenuItems';
 	import { memberIcon, memberName, removeFromProject, startRefDrag } from '$lib/utils/projectActions';
 	import { toast } from 'svelte-sonner';
@@ -43,21 +47,26 @@
 		thread,
 		readonly = false,
 		active = false,
+		show,
+		finding = $bindable(false),
+		notes = [],
 		tasks,
 		onOpen,
-		onAdd,
-		onUpload,
 		onReorderDrag,
 	}: {
 		thread: ProjectDetail;
 		readonly?: boolean;
-		/** This tab is the one in front, so its keys are the Folder's. */
+		/** This tab is the one in front, so its keys are the list's. */
 		active?: boolean;
+		/** Which kinds are listed. */
+		show: ShowKind;
+		/** The find field is open. */
+		finding?: boolean;
+		/** What your server noticed about the thread. */
+		notes?: Note[];
 		/** The thread's task list, given the text being looked for. */
 		tasks?: Snippet<[string]>;
 		onOpen: (url: string) => void;
-		onAdd: (e: MouseEvent) => void;
-		onUpload: (files: File[]) => void;
 		/** Says when a row is being dragged to reorder, so the page does not offer to add it. */
 		onReorderDrag?: (active: boolean) => void;
 	} = $props();
@@ -94,7 +103,21 @@
 		};
 		return kinds[url.split('/')[1] ?? ''] ?? ['Added', 'Other'];
 	}
+	/** In a thread a file is one thing among pages and links, so it wears a sheet, and a picture wears a picture. */
+	function fileIcon(name: string): string {
+		return PICTURE.test(name) ? 'mynaui:image' : 'mynaui:file';
+	}
+	const PICTURE = /\.(png|jpe?g|gif|webp|avif)$/i;
 	const GROUP_ORDER = ['Pages', 'Files', 'Links', 'Chats', 'Events', 'Messages', 'Records', 'People', 'Places', 'Organizations', 'Things', 'Days', 'Other'];
+	/** The groups each choice of `show` lists; `all` lists every group. */
+	const SHOWN: Record<ShowKind, string[] | null> = {
+		all: null,
+		tasks: [],
+		pages: ['Pages'],
+		files: ['Files'],
+		links: ['Links'],
+		chats: ['Chats'],
+	};
 
 	let statusOverride = $state<Record<string, string>>({});
 
@@ -110,7 +133,7 @@
 					title: chat ? chat.title || 'Untitled chat' : memberName(i),
 					kind,
 					group,
-					icon: chat ? 'atlas:chats' : memberIcon(i.url),
+					icon: chat ? 'atlas:chats' : kind === 'File' ? fileIcon(memberName(i)) : memberIcon(i.url),
 					at: chat?.created_at ?? i.occurred_at ?? i.added_at,
 					role: i.role,
 					status: statusOverride[i.url] ?? i.status ?? undefined,
@@ -145,67 +168,34 @@
 				if (id === thread.id) previews = p;
 			})
 			.catch((e) => {
-				// An aid, not the content: the preview pane and find do without it.
-				console.error('[ThreadFolder] previews failed:', e);
+				// An aid, not the content: peek and find do without it.
+				console.error('[ThreadList] previews failed:', e);
 				previews = {};
 			});
 	});
 
-	// ── the view ───────────────────────────────────────────────────────────
-	type View = 'list' | 'icons' | 'beside';
-	const VIEWS: { id: View; label: string; icon: string }[] = [
-		{ id: 'list', label: 'List', icon: 'mynaui:list' },
-		{ id: 'icons', label: 'Icons', icon: 'mynaui:grid' },
-		{ id: 'beside', label: 'List with a preview', icon: 'mynaui:sidebar' },
-	];
-	function storedView(): View {
-		try {
-			const v = localStorage.getItem('thread-folder-view');
-			return v === 'list' || v === 'beside' ? v : 'icons';
-		} catch {
-			return 'icons';
-		}
-	}
-	let view = $state<View>(storedView());
-	function pickView(v: View) {
-		view = v;
-		try {
-			localStorage.setItem('thread-folder-view', v);
-		} catch {
-			// Not kept in a private window; the Folder still works.
-		}
-	}
-
 	// ── find ───────────────────────────────────────────────────────────────
-	let finding = $state(false);
 	let query = $state('');
 	let findEl: HTMLInputElement | undefined = $state();
-	const q = $derived(query.trim().toLowerCase());
-
-	function openFind() {
-		finding = true;
-		queueMicrotask(() => findEl?.focus());
-	}
-	function closeFind() {
-		finding = false;
-		query = '';
-	}
+	const q = $derived(finding ? query.trim().toLowerCase() : '');
+	$effect(() => {
+		if (finding) queueMicrotask(() => findEl?.focus());
+		else query = '';
+	});
 
 	/** Where a row answers the query: in its name, or in its first words. */
-	function whereOf(r: Row): { inTitle: boolean; snippet: string | null } | null {
-		if (!q) return { inTitle: false, snippet: null };
+	function whereOf(r: Row): { snippet: string | null } | null {
+		if (!q) return { snippet: null };
 		const inTitle = r.title.toLowerCase().includes(q);
 		const p = previews[r.url];
 		const body = p ? [p.title, p.question, p.text].filter(Boolean).join(' ') : '';
 		const at = body.toLowerCase().indexOf(q);
 		if (!inTitle && at < 0) return null;
-		if (inTitle || at < 0) return { inTitle, snippet: null };
+		if (inTitle || at < 0) return { snippet: null };
 		const from = Math.max(0, at - 24);
 		const to = Math.min(body.length, at + q.length + 32);
-		return { inTitle, snippet: `${from > 0 ? '…' : ''}${body.slice(from, to).replace(/\s+/g, ' ')}${to < body.length ? '…' : ''}` };
+		return { snippet: `${from > 0 ? '…' : ''}${body.slice(from, to).replace(/\s+/g, ' ')}${to < body.length ? '…' : ''}` };
 	}
-
-	const shown = $derived(rows.filter((r) => whereOf(r) !== null));
 
 	/** A string cut at each match, so the match can be marked. */
 	function marked(text: string): { text: string; hit: boolean }[] {
@@ -224,40 +214,17 @@
 		return out;
 	}
 
-	// ── groups ─────────────────────────────────────────────────────────────
-	function storedFolded(): string[] {
-		try {
-			return JSON.parse(localStorage.getItem('thread-folder-folded') ?? '[]');
-		} catch {
-			return [];
-		}
-	}
-	let folded = $state<string[]>(storedFolded());
-	function toggleGroup(g: string) {
-		folded = folded.includes(g) ? folded.filter((x) => x !== g) : [...folded, g];
-		try {
-			localStorage.setItem('thread-folder-folded', JSON.stringify(folded));
-		} catch {
-			// Not kept in a private window.
-		}
-	}
-	const folderOpen = $derived(!!q || !folded.includes('Folder'));
+	// ── what is listed, and in what order ──────────────────────────────────
+	const arrange = $derived(threadViewPrefs.arrange);
+	const shown = $derived.by(() => {
+		const groups = SHOWN[show];
+		const kept = rows.filter((r) => (groups === null || groups.includes(r.group)) && whereOf(r) !== null);
+		return arrange === 'recent' ? [...kept].sort((a, b) => b.at.localeCompare(a.at)) : kept;
+	});
 	const groups = $derived(
 		GROUP_ORDER.map((g) => ({ name: g, rows: shown.filter((r) => r.group === g) })).filter((g) => g.rows.length > 0),
 	);
-
-	// ── a thing's icon ─────────────────────────────────────────────────────
-	const PICTURE = /\.(png|jpe?g|gif|webp|avif)$/i;
-	/** A file that is a picture shows itself, as it does on a desktop. */
-	function pictureOf(r: Row): string | null {
-		if (r.kind !== 'File' || !PICTURE.test(r.title)) return null;
-		const id = r.url.split('/')[2];
-		return id ? backendUrl(`/api/drive/files/${id}/download`) : null;
-	}
-	/** A file's type, from its name: PDF, DOCX, CSV. */
-	function extOf(r: Row): string | null {
-		return r.kind === 'File' ? (r.title.match(/\.([a-z0-9]{2,4})$/i)?.[1]?.toUpperCase() ?? null) : null;
-	}
+	const showTasks = $derived(show === 'all' || show === 'tasks');
 
 	// ── a row's words ──────────────────────────────────────────────────────
 	function day(iso: string): string {
@@ -272,12 +239,16 @@
 		if (r.status === 'no_text') return 'No text layer';
 		return null;
 	}
-	function host(url: string): string {
-		try {
-			return new URL(url).host.replace(/^www\./, '');
-		} catch {
-			return url;
-		}
+
+	/** A file that is a picture shows itself, as it does on a desktop. */
+	function pictureOf(r: Row): string | null {
+		if (r.kind !== 'File' || !PICTURE.test(r.title)) return null;
+		const id = r.url.split('/')[2];
+		return id ? backendUrl(`/api/drive/files/${id}/download`) : null;
+	}
+	/** A file's type, from its name: PDF, DOCX, CSV. */
+	function extOf(r: Row): string | null {
+		return r.kind === 'File' ? (r.title.match(/\.([a-z0-9]{2,4})$/i)?.[1]?.toUpperCase() ?? null) : null;
 	}
 
 	async function retry(url: string) {
@@ -287,7 +258,7 @@
 			await reextractDriveFile(fileId);
 			statusOverride = { ...statusOverride, [url]: 'pending' };
 		} catch (e) {
-			console.error('[ThreadFolder] reading the file again failed:', e);
+			console.error('[ThreadList] reading the file again failed:', e);
 			toast.error("Your server couldn't read that file again", { description: 'Try again in a moment' });
 		}
 	}
@@ -296,14 +267,17 @@
 		try {
 			await projectStore.setItemRole(thread.id, url, role);
 		} catch (e) {
-			console.error('[ThreadFolder] role change failed:', e);
+			console.error('[ThreadList] role change failed:', e);
 			toast.error("Your server couldn't change that", { description: 'Nothing changed. Try again' });
 		}
 	}
 
 	function menu(r: Row, e: MouseEvent) {
 		e.preventDefault();
-		const items: ContextMenuItem[] = [{ id: 'open', label: 'Open', icon: 'mynaui:external-link', action: () => onOpen(r.url) }];
+		const items: ContextMenuItem[] = [
+			{ id: 'open', label: 'Open', icon: 'mynaui:external-link', action: () => onOpen(r.url) },
+			{ id: 'peek', label: 'Peek', icon: 'mynaui:eye', action: () => (peeking = r.url) },
+		];
 		if (r.url.startsWith('/page/') && !readonly) {
 			const draft = r.role === 'manuscript';
 			items.push({
@@ -334,26 +308,19 @@
 		contextMenu.show({ x: e.clientX, y: e.clientY }, items);
 	}
 
-	function addMenu(e: MouseEvent) {
-		const at = (e.currentTarget as HTMLElement).getBoundingClientRect();
-		contextMenu.show({ x: at.left, y: at.bottom + 4 }, [
-			{ id: 'pick', label: 'A chat, page, person or link…', icon: 'mynaui:plus', action: () => onAdd(e) },
-			{ id: 'upload', label: 'Upload files…', icon: 'mynaui:upload', action: () => fileInput?.click() },
-		]);
-	}
-
 	// ── your order ─────────────────────────────────────────────────────────
 	let dragging = $state<string | null>(null);
 	/** A dragged row would land before this row, or after it. */
 	let dropAt = $state<{ url: string; after: boolean } | null>(null);
-	const canOrder = $derived(!readonly && !q);
+	const icons = $derived(threadViewPrefs.showAs === 'icons');
+	const canOrder = $derived(!readonly && !q && arrange !== 'recent');
 
 	async function saveOrder(urls: string[]) {
 		try {
 			// Shown highest first, stored lowest first.
 			await projectStore.reorderItems(thread.id, [...urls].reverse());
 		} catch (e) {
-			console.error('[ThreadFolder] reorder failed:', e);
+			console.error('[ThreadList] reorder failed:', e);
 			toast.error("Your server couldn't keep that order", { description: 'Try moving it again' });
 		}
 	}
@@ -385,14 +352,14 @@
 	function onDragOver(e: DragEvent, r: Row) {
 		const moving = rows.find((x) => x.url === dragging);
 		if (!moving || !r.ordered) return;
-		// In the list a row moves among its own kind: that is where the list shows it.
-		if (view === 'list' && moving.group !== r.group) return;
+		// Grouped by kind, a row moves among its own kind: that is where it is shown.
+		if (arrange === 'kind' && moving.group !== r.group) return;
 		e.preventDefault();
 		e.stopPropagation();
 		if (e.dataTransfer) e.dataTransfer.dropEffect = 'link';
 		const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
 		// Icons run across, rows run down.
-		const after = view === 'icons' ? e.clientX >= box.left + box.width / 2 : e.clientY >= box.top + box.height / 2;
+		const after = icons ? e.clientX >= box.left + box.width / 2 : e.clientY >= box.top + box.height / 2;
 		dropAt = { url: r.url, after };
 	}
 	function onDrop(e: DragEvent) {
@@ -403,68 +370,86 @@
 		endDrag();
 	}
 
-	// ── keys ───────────────────────────────────────────────────────────────
-	let chosen = $state<string | null>(null);
-	const chosenRow = $derived(shown.find((r) => r.url === chosen) ?? shown[0] ?? null);
+	// ── keys, and the peek ─────────────────────────────────────────────────
+	/** The row the pointer is on, so Space can peek at it without a click. */
+	let hovered = $state<string | null>(null);
+	let peeking = $state<string | null>(null);
+	const peekRow = $derived(peeking ? (shown.find((r) => r.url === peeking) ?? null) : null);
+	let listEl: HTMLElement | undefined = $state();
+
+	function focusRow(url: string) {
+		listEl?.querySelector<HTMLElement>(`[data-url="${CSS.escape(url)}"]`)?.focus();
+	}
 
 	function rowKey(e: KeyboardEvent, r: Row, peers: Row[]) {
-		if (e.key === 'Enter') {
+		if (e.key === ' ') {
+			// A button's own Space would open the row; here it peeks.
 			e.preventDefault();
-			onOpen(r.url);
 			return;
 		}
 		const i = peers.findIndex((x) => x.url === r.url);
-		if (e.altKey && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
-			if (!canOrder || !r.ordered) return;
-			e.preventDefault();
-			const forward = e.key === 'ArrowDown' || e.key === 'ArrowRight';
-			const target = peers[i + (forward ? 1 : -1)];
-			if (target?.ordered) place(r.url, target.url, forward);
+		const back = e.key === 'ArrowUp' || e.key === 'ArrowLeft';
+		const forward = e.key === 'ArrowDown' || e.key === 'ArrowRight';
+		if (!back && !forward) return;
+		const target = peers[i + (forward ? 1 : -1)];
+		if (!target) return;
+		e.preventDefault();
+		if (e.altKey) {
+			if (canOrder && r.ordered && target.ordered) place(r.url, target.url, forward);
 			return;
 		}
-		if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-			const next = peers[i + (e.key === 'ArrowUp' ? -1 : 1)];
-			if (!next) return;
-			e.preventDefault();
-			chosen = next.url;
-			const list = (e.currentTarget as HTMLElement).closest('[data-rows]');
-			list?.querySelector<HTMLElement>(`[data-url="${CSS.escape(next.url)}"]`)?.focus();
-		}
+		focusRow(target.url);
 	}
 
 	function windowKey(e: KeyboardEvent) {
 		if (!active || e.defaultPrevented) return;
 		const t = e.target as HTMLElement | null;
 		const typing = !!t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName));
-		if (e.key === '/' && !typing && !e.metaKey && !e.ctrlKey && !e.altKey) {
+		if (peeking) {
+			const i = shown.findIndex((r) => r.url === peeking);
+			if (e.key === ' ' || e.key === 'Escape') {
+				e.preventDefault();
+				const back = peeking;
+				peeking = null;
+				focusRow(back);
+			} else if (e.key === 'Enter') {
+				e.preventDefault();
+				const url = peeking;
+				peeking = null;
+				onOpen(url);
+			} else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+				e.preventDefault();
+				const next = shown[i + (e.key === 'ArrowDown' ? 1 : -1)];
+				if (next) peeking = next.url;
+			}
+			return;
+		}
+		if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
+		if (e.key === '/') {
 			e.preventDefault();
-			openFind();
+			finding = true;
+		} else if (e.key === ' ') {
+			const focused = (document.activeElement as HTMLElement | null)?.dataset?.url ?? null;
+			const url = focused && shown.some((r) => r.url === focused) ? focused : hovered;
+			if (!url) return;
+			e.preventDefault();
+			peeking = url;
 		}
 	}
+	/** A button fires its click when Space comes up; a peek must not open the row. */
+	function rowKeyUp(e: KeyboardEvent) {
+		if (e.key === ' ') e.preventDefault();
+	}
 
-	let fileInput: HTMLInputElement | undefined = $state();
+	function act(n: Note) {
+		windowShellStore.openTabFromRoute(n.action_route, { focusExisting: true });
+	}
+	const here = $derived(`/thread/${thread.id}`);
 </script>
 
 <svelte:window onkeydown={windowKey} />
 
-<div class="bar">
-	<div class="views" role="radiogroup" aria-label="View">
-		{#each VIEWS as v (v.id)}
-			<button
-				type="button"
-				class="view"
-				class:on={view === v.id}
-				role="radio"
-				aria-checked={view === v.id}
-				aria-label={v.label}
-				data-tip={v.label}
-				onclick={() => pickView(v.id)}
-			>
-				<Icon icon={v.icon} width="16" />
-			</button>
-		{/each}
-	</div>
-	<span class="grow"></span>
+<div class="list" bind:this={listEl}>
 	{#if finding}
 		<label class="find">
 			<Icon icon="mynaui:search" width="16" />
@@ -476,107 +461,47 @@
 				onkeydown={(e) => {
 					if (e.key === 'Escape') {
 						e.preventDefault();
-						closeFind();
+						finding = false;
 					}
 				}}
 			/>
-			<button type="button" class="esc" onclick={closeFind}>Esc</button>
+			<button type="button" class="esc" onclick={() => (finding = false)}>Esc</button>
 		</label>
-	{:else}
-		<IconButton icon="mynaui:search" label="Find in this thread" size="nested" onclick={openFind} />
 	{/if}
-	{#if !readonly}
-		<button type="button" class="add" onclick={addMenu}><Icon icon="mynaui:plus" width="14" />Add</button>
-		<input
-			bind:this={fileInput}
-			type="file"
-			multiple
-			hidden
-			onchange={(e) => {
-				const files = [...((e.currentTarget as HTMLInputElement).files ?? [])];
-				(e.currentTarget as HTMLInputElement).value = '';
-				if (files.length) onUpload(files);
-			}}
-		/>
+
+	{#if showTasks}
+		{@render tasks?.(q ? query.trim() : '')}
 	{/if}
-</div>
 
-<button type="button" class="group" aria-expanded={!folded.includes('Tasks')} onclick={() => toggleGroup('Tasks')}>
-	<Icon icon={folded.includes('Tasks') ? 'mynaui:chevron-right' : 'mynaui:chevron-down'} width="12" />
-	Tasks
-</button>
-{#if !folded.includes('Tasks') || q}
-	{@render tasks?.(query.trim())}
-{/if}
-
-{#if view !== 'list'}
-	<button type="button" class="group" aria-expanded={folderOpen} onclick={() => toggleGroup('Folder')}>
-		<Icon icon={folderOpen ? 'mynaui:chevron-down' : 'mynaui:chevron-right'} width="12" />
-		Folder
-	</button>
-{/if}
-
-{#if view !== 'list' && !folderOpen}
-	<!-- Folded. -->
-{:else if rows.length === 0}
-	<p class="empty">
-		{readonly ? 'Nothing was added to this thread.' : 'Drop files, links or pages here, or use Add. Chats here answer from what you add.'}
-	</p>
-{:else if shown.length === 0}
-	<p class="empty">Nothing in this thread matches “{query.trim()}”.</p>
-{:else if view === 'icons'}
-	<ul class="icons" data-rows aria-label="Folder" ondragleave={() => (dropAt = null)}>
-		{#each shown as r (r.url)}
-			{@const picture = pictureOf(r)}
-			{@const ext = extOf(r)}
-			<li
-				class:drop-before={dragging && dropAt?.url === r.url && !dropAt.after}
-				class:drop-after={dragging && dropAt?.url === r.url && dropAt.after}
-				class:dragging={dragging === r.url}
-			>
-				<button
-					type="button"
-					class="cell"
-					data-url={r.url}
-					draggable="true"
-					ondragstart={(e) => onDragStart(e, r)}
-					ondragend={endDrag}
-					ondragover={(e) => onDragOver(e, r)}
-					ondrop={onDrop}
-					onclick={() => onOpen(r.url)}
-					oncontextmenu={(e) => menu(r, e)}
-					onkeydown={(e) => {
-						if (e.altKey) rowKey(e, r, shown);
-					}}
-					aria-keyshortcuts={r.ordered && canOrder ? 'Alt+ArrowLeft Alt+ArrowRight' : undefined}
-				>
-					<span class="art" aria-hidden="true">
-						{#if picture}
-							<img class="picture" src={picture} alt="" loading="lazy" draggable="false" />
-						{:else if r.kind === 'Page' || r.kind === 'File'}
-							<svg class="paper" viewBox="0 0 52 64" width="52" height="64">
-								<path class="leaf" d="M7 1.5h26.5L48.5 16.5V58a4.5 4.5 0 0 1-4.5 4.5H8A4.5 4.5 0 0 1 3.5 58V5A3.5 3.5 0 0 1 7 1.5z" />
-								<path class="fold" d="M33.5 1.5V12a4.5 4.5 0 0 0 4.5 4.5h10.5" />
-								{#if ext}
-									<text class="ext" x="26" y="46" text-anchor="middle">{ext}</text>
-								{:else}
-									<path class="lines" d="M12 27h28M12 34h28M12 41h28M12 48h16" />
-								{/if}
-							</svg>
-						{:else}
-							<span class="tile"><Icon icon={r.icon} width="24" /></span>
-						{/if}
-					</span>
-					<span class="cap">{#each marked(r.title) as part}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}</span>
-					<span class="cap2">{aside(r) ?? day(r.at)}</span>
-				</button>
-			</li>
+	{#if show === 'all' && !q}
+		{#each notes as n (n.key)}
+			<div class="row srv">
+				<Icon icon="mynaui:sparkles" width="16" />
+				<span class="t" title={n.text}>{n.text}</span>
+				{#if n.action_route !== here}
+					<button type="button" class="pill" onclick={() => act(n)}>{n.action}</button>
+				{/if}
+				<button type="button" class="pill q" onclick={() => openInsight(n)}>Why?</button>
+				<button type="button" class="pill q late" onclick={() => notesStore.dismiss(n)}>Not now</button>
+			</div>
 		{/each}
-	</ul>
-{:else if view === 'beside'}
-	<div class="beside">
-		<ul class="rows narrow" data-rows aria-label="Folder" ondragleave={() => (dropAt = null)}>
+	{/if}
+
+	{#if show === 'all'}<div class="gap" aria-hidden="true"></div>{/if}
+
+	{#if show === 'tasks'}
+		<!-- Only the tasks were asked for. -->
+	{:else if rows.length === 0 && !q}
+		{#if !readonly}
+			<p class="empty">Drop a file here, paste a link, or use Add. Chats here answer from what you add.</p>
+		{/if}
+	{:else if shown.length === 0}
+		<p class="empty">{q ? `Nothing in this thread matches “${query.trim()}”.` : 'Nothing of that kind is in this thread.'}</p>
+	{:else if icons}
+		<ul class="icons" aria-label="In this thread" ondragleave={() => (dropAt = null)}>
 			{#each shown as r (r.url)}
+				{@const picture = pictureOf(r)}
+				{@const ext = extOf(r)}
 				<li
 					class:drop-before={dragging && dropAt?.url === r.url && !dropAt.after}
 					class:drop-after={dragging && dropAt?.url === r.url && dropAt.after}
@@ -584,170 +509,156 @@
 				>
 					<button
 						type="button"
-						class="row"
-						class:on={chosenRow?.url === r.url}
+						class="cell"
 						data-url={r.url}
 						draggable="true"
 						ondragstart={(e) => onDragStart(e, r)}
 						ondragend={endDrag}
 						ondragover={(e) => onDragOver(e, r)}
 						ondrop={onDrop}
-						onclick={() => (chosen = r.url)}
-						ondblclick={() => onOpen(r.url)}
+						onmouseenter={() => (hovered = r.url)}
+						onmouseleave={() => (hovered = null)}
+						onclick={() => onOpen(r.url)}
 						oncontextmenu={(e) => menu(r, e)}
 						onkeydown={(e) => rowKey(e, r, shown)}
+						onkeyup={rowKeyUp}
 					>
-						<Icon icon={r.icon} width="16" />
-						<span class="t">{#each marked(r.title) as part}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}</span>
+						<span class="art" aria-hidden="true">
+							{#if picture}
+								<img class="picture" src={picture} alt="" loading="lazy" draggable="false" />
+							{:else if r.kind === 'Page' || r.kind === 'File'}
+								<svg class="paper" viewBox="0 0 52 64" width="52" height="64">
+									<path class="leaf" d="M7 1.5h26.5L48.5 16.5V58a4.5 4.5 0 0 1-4.5 4.5H8A4.5 4.5 0 0 1 3.5 58V5A3.5 3.5 0 0 1 7 1.5z" />
+									<path class="fold" d="M33.5 1.5V12a4.5 4.5 0 0 0 4.5 4.5h10.5" />
+									{#if ext}
+										<text class="ext" x="26" y="46" text-anchor="middle">{ext}</text>
+									{:else}
+										<path class="lines" d="M12 27h28M12 34h28M12 41h28M12 48h16" />
+									{/if}
+								</svg>
+							{:else}
+								<span class="tile"><Icon icon={r.icon} width="24" /></span>
+							{/if}
+						</span>
+						<span class="cap">{#each marked(r.title) as part}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}</span>
+						{#if aside(r)}<span class="cap2">{aside(r)}</span>{/if}
 					</button>
 				</li>
 			{/each}
-			<li class="hint">Return opens.</li>
 		</ul>
-		{#if chosenRow}
-			{@const p = previews[chosenRow.url]}
-			<article class="pane" aria-label={chosenRow.title}>
-				<div class="by">
-					<span>{chosenRow.kind} · {aside(chosenRow) ?? day(chosenRow.at)}</span>
-					<span class="grow"></span>
-					<TextAction inline onclick={() => onOpen(chosenRow.url)}>Open</TextAction>
-				</div>
-				<h3>{p?.title ?? chosenRow.title}</h3>
-				{#if p?.question}<p class="asked">{p.question}</p>{/if}
-				{#if p?.text}
-					{#each p.text.split('\n').filter(Boolean).slice(0, 6) as para}
-						<p>{para}</p>
-					{/each}
-				{:else}
-					<p class="none">
-						{chosenRow.status === 'pending' || chosenRow.status === 'extracting'
-							? 'Your server is still reading this.'
-							: 'Open it to see what is inside.'}
-					</p>
-				{/if}
-			</article>
-		{/if}
-	</div>
-{:else}
-	<div data-rows>
+	{:else if arrange === 'kind'}
 		{#each groups as g (g.name)}
-			{@const open = !!q || !folded.includes(g.name)}
-			<button type="button" class="group" aria-expanded={open} onclick={() => toggleGroup(g.name)}>
-				<Icon icon={open ? 'mynaui:chevron-down' : 'mynaui:chevron-right'} width="12" />
-				{g.name}
-			</button>
-			{#if open}
-				<ul class="rows" aria-label={g.name} ondragleave={() => (dropAt = null)}>
-					{#each g.rows as r (r.url)}
-						{@const where = whereOf(r)}
-						<li
-							class:drop-before={dragging && dropAt?.url === r.url && !dropAt.after}
-							class:drop-after={dragging && dropAt?.url === r.url && dropAt.after}
-							class:dragging={dragging === r.url}
-						>
-							<button
-								type="button"
-								class="row"
-								data-url={r.url}
-								draggable="true"
-								ondragstart={(e) => onDragStart(e, r)}
-								ondragend={endDrag}
-								ondragover={(e) => onDragOver(e, r)}
-								ondrop={onDrop}
-								onclick={() => onOpen(r.url)}
-								oncontextmenu={(e) => menu(r, e)}
-								onkeydown={(e) => rowKey(e, r, g.rows)}
-								aria-keyshortcuts={r.ordered && canOrder ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
-							>
-								<Icon icon={r.icon} width="16" />
-								<span class="t"
-									>{#each marked(r.title) as part}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}{#if where?.snippet}<span class="sub"
-											>{#each marked(where.snippet) as part}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}</span
-										>{:else if aside(r)}<span class="sub">{aside(r)}</span>{/if}</span
-								>
-								<span class="m">{day(r.at)}</span>
-							</button>
-							{#if r.status === 'failed'}
-								<span class="retry">Reading failed. <TextAction inline onclick={() => retry(r.url)}>Try again</TextAction></span>
-							{/if}
-						</li>
-					{/each}
-				</ul>
-			{/if}
+			<h3 class="kind">{g.name}</h3>
+			<ul class="rows" aria-label={g.name} ondragleave={() => (dropAt = null)}>
+				{#each g.rows as r (r.url)}{@render line(r, g.rows)}{/each}
+			</ul>
 		{/each}
-	</div>
-{/if}
+	{:else}
+		<ul class="rows" aria-label="In this thread" ondragleave={() => (dropAt = null)}>
+			{#each shown as r (r.url)}{@render line(r, shown)}{/each}
+		</ul>
+	{/if}
 
-{#if q}
-	<button type="button" class="row everywhere" onclick={() => search.show(query.trim())}>
-		<Icon icon="mynaui:search" width="16" />
-		<span>Search everything for “{query.trim()}”</span>
-	</button>
+	{#if q}
+		<button type="button" class="row everywhere" onclick={() => search.show(query.trim())}>
+			<Icon icon="mynaui:search" width="16" />
+			<span>Search everything for “{query.trim()}”</span>
+		</button>
+	{/if}
+</div>
+
+{#snippet line(r: Row, peers: Row[])}
+	{@const where = whereOf(r)}
+	<li
+		class:drop-before={dragging && dropAt?.url === r.url && !dropAt.after}
+		class:drop-after={dragging && dropAt?.url === r.url && dropAt.after}
+		class:dragging={dragging === r.url}
+	>
+		<button
+			type="button"
+			class="row"
+			data-url={r.url}
+			draggable="true"
+			ondragstart={(e) => onDragStart(e, r)}
+			ondragend={endDrag}
+			ondragover={(e) => onDragOver(e, r)}
+			ondrop={onDrop}
+			onmouseenter={() => (hovered = r.url)}
+			onmouseleave={() => (hovered = null)}
+			onclick={() => onOpen(r.url)}
+			oncontextmenu={(e) => menu(r, e)}
+			onkeydown={(e) => rowKey(e, r, peers)}
+			onkeyup={rowKeyUp}
+			aria-keyshortcuts={r.ordered && canOrder ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
+		>
+			<Icon icon={r.icon} width="16" />
+			<span class="t"
+				>{#each marked(r.title) as part}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}{#if where?.snippet}<span class="sub"
+						>{#each marked(where.snippet) as part}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}</span
+					>{:else if aside(r)}<span class="sub">{aside(r)}</span>{/if}</span
+			>
+			{#if arrange === 'recent'}<span class="m">{day(r.at)}</span>{/if}
+		</button>
+		{#if r.status === 'failed'}
+			<span class="retry">Reading failed. <TextAction inline onclick={() => retry(r.url)}>Try again</TextAction></span>
+		{/if}
+	</li>
+{/snippet}
+
+{#if peekRow}
+	{@const p = previews[peekRow.url]}
+	{@const picture = pictureOf(peekRow)}
+	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+	<div class="veil" onclick={() => (peeking = null)}>
+		<div class="sheet" role="dialog" tabindex="-1" aria-label={peekRow.title} onclick={(e) => e.stopPropagation()}>
+			<div class="sheet-head">
+				<Icon icon={peekRow.icon} width="16" />
+				<span class="sheet-kind">{peekRow.kind} · {aside(peekRow) ?? day(peekRow.at)}</span>
+				<span class="sheet-keys">Space closes · ↑ ↓ moves</span>
+				<button
+					type="button"
+					class="open"
+					onclick={() => {
+						const url = peekRow.url;
+						peeking = null;
+						onOpen(url);
+					}}>Open</button
+				>
+			</div>
+			<div class="sheet-body">
+				<h3>{p?.title ?? peekRow.title}</h3>
+				{#if picture}
+					<img class="sheet-picture" src={picture} alt="" />
+				{:else}
+					{#if p?.question}<p class="asked">{p.question}</p>{/if}
+					{#if p?.text}
+						{#each p.text.split('\n').filter(Boolean).slice(0, 8) as para}
+							<p>{para}</p>
+						{/each}
+					{:else}
+						<p class="none">
+							{peekRow.status === 'pending' || peekRow.status === 'extracting'
+								? 'Your server is still reading this.'
+								: 'Open it to see what is inside.'}
+						</p>
+					{/if}
+				{/if}
+			</div>
+		</div>
+	</div>
 {/if}
 
 <style>
-	.bar {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		min-height: 34px;
-		margin: 28px -4px 0;
-	}
-	.grow {
-		flex: 1 1 auto;
-	}
-	.views {
-		display: inline-flex;
-		gap: 4px;
-	}
-	.view {
-		display: grid;
-		place-items: center;
-		width: 28px;
-		height: 26px;
-		padding: 0;
-		border: 0;
-		border-radius: var(--radius-md);
-		background: transparent;
-		color: var(--color-foreground-subtle);
-		cursor: pointer;
-	}
-	.view:hover,
-	.view:focus-visible {
-		color: var(--color-foreground);
-		background: var(--hover-bg);
-	}
-	.view.on {
-		background: var(--active-bg);
-		color: var(--color-foreground);
-	}
-	.add {
-		display: inline-flex;
-		align-items: center;
-		gap: 4px;
-		height: 28px;
-		padding: 0 8px;
-		border: 0;
-		border-radius: var(--radius-md);
-		background: transparent;
-		font: inherit;
-		font-size: var(--text-small);
-		color: var(--color-foreground-muted);
-		cursor: pointer;
-	}
-	.add:hover,
-	.add:focus-visible {
-		background: var(--hover-bg);
-		color: var(--color-foreground);
+	.list {
+		margin-top: 20px;
 	}
 	/* Find: a quiet field with no edge. */
 	.find {
-		display: inline-flex;
+		display: flex;
 		align-items: center;
 		gap: 8px;
-		width: 260px;
-		max-width: 50%;
-		height: 32px;
+		height: 36px;
+		margin: 0 -12px 8px;
 		padding: 0 12px;
 		border-radius: var(--radius-md);
 		background: var(--fill-bg);
@@ -782,24 +693,17 @@
 		color: var(--color-foreground-muted);
 	}
 
-	/* The list: no lines between rows, air between kinds. */
-	.group {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		height: 28px;
-		margin-top: 16px;
-		padding: 0;
-		border: 0;
-		background: transparent;
-		font: inherit;
-		font-size: var(--text-small);
-		color: var(--color-foreground-muted);
-		cursor: pointer;
+	/* The tasks stand a little apart from what follows them. */
+	.gap {
+		height: 8px;
 	}
-	.group:hover,
-	.group:focus-visible {
-		color: var(--color-foreground);
+	/* One table: no lines between rows, and the same row for every kind. */
+	.kind {
+		margin: 16px 0 0;
+		font-size: var(--text-small);
+		font-weight: 400;
+		line-height: 28px;
+		color: var(--color-foreground-muted);
 	}
 	.rows {
 		list-style: none;
@@ -813,7 +717,8 @@
 		gap: 8px;
 		margin: 0 -12px;
 	}
-	.rows li.dragging {
+	.rows li.dragging,
+	.icons li.dragging {
 		opacity: 0.4;
 	}
 	.rows li.drop-before::before,
@@ -853,9 +758,6 @@
 	.row:focus-visible {
 		background: var(--hover-bg);
 		transition-duration: var(--motion-hover-in);
-	}
-	.row.on {
-		background: var(--active-bg);
 	}
 	.row :global(svg) {
 		flex: none;
@@ -905,6 +807,53 @@
 		color: var(--color-foreground-muted);
 	}
 
+	/* A line from your server: the same row, a navy mark, and its actions
+	   as pills. It sits under the tasks, between them and everything else. */
+	.srv {
+		margin: 8px -12px 0;
+		cursor: default;
+	}
+	.srv:hover {
+		background: transparent;
+	}
+	.srv > :global(svg) {
+		color: var(--color-primary);
+	}
+	.pill {
+		display: inline-flex;
+		align-items: center;
+		flex: none;
+		height: 24px;
+		padding: 0 12px;
+		border: 0;
+		border-radius: var(--radius-full);
+		background: color-mix(in srgb, var(--color-primary) 10%, transparent);
+		font: inherit;
+		font-size: var(--text-caption);
+		color: var(--color-primary);
+		cursor: pointer;
+	}
+	.pill:hover,
+	.pill:focus-visible {
+		background: color-mix(in srgb, var(--color-primary) 18%, transparent);
+	}
+	.pill.q {
+		background: var(--fill-bg);
+		color: var(--color-foreground-muted);
+	}
+	.pill.q:hover,
+	.pill.q:focus-visible {
+		color: var(--color-foreground);
+	}
+	/* "Not now" waits until you point at the line. */
+	.pill.late {
+		display: none;
+	}
+	.srv:hover .pill.late,
+	.srv:focus-within .pill.late {
+		display: inline-flex;
+	}
+
 	/* Icons: each thing as it would sit in a folder on a desktop. */
 	.icons {
 		display: grid;
@@ -917,9 +866,6 @@
 	.icons li {
 		position: relative;
 		min-width: 0;
-	}
-	.icons li.dragging {
-		opacity: 0.4;
 	}
 	/* Where a dragged icon would land: a line in the gap beside the cell. */
 	.icons li.drop-before::before,
@@ -1003,13 +949,13 @@
 	}
 	.cap {
 		display: -webkit-box;
+		max-width: 100%;
 		margin-top: 8px;
 		overflow: hidden;
+		overflow-wrap: anywhere;
 		-webkit-line-clamp: 2;
 		line-clamp: 2;
 		-webkit-box-orient: vertical;
-		max-width: 100%;
-		overflow-wrap: anywhere;
 		font-family: var(--font-serif);
 		font-size: var(--text-body);
 		line-height: 20px;
@@ -1021,73 +967,113 @@
 		color: var(--color-foreground-muted);
 	}
 
-	/* Beside: the list stays, the chosen thing is read next to it. */
-	.beside {
+	/* The peek: the thing's first words on a sheet over the page. */
+	.veil {
+		position: fixed;
+		inset: 0;
+		z-index: 40;
 		display: grid;
-		grid-template-columns: minmax(200px, 300px) minmax(0, 1fr);
-		gap: 0 28px;
-		margin-top: 6px;
+		place-items: center;
+		padding: 24px;
+		background: color-mix(in srgb, var(--color-page) 60%, transparent);
 	}
-	.rows.narrow li {
-		margin: 0 0 0 -12px;
-	}
-	.hint {
-		margin: 12px 0 0 12px !important;
-		font-size: var(--text-caption);
-		color: var(--color-foreground-subtle);
-	}
-	.pane {
-		min-width: 0;
-		padding: 4px 0 8px 28px;
-		border-left: 1px solid var(--color-border);
-	}
-	.by {
+	.sheet {
+		width: min(640px, 100%);
+		max-height: min(560px, 100%);
 		display: flex;
-		align-items: baseline;
-		font-size: var(--text-caption);
+		flex-direction: column;
+		border-radius: var(--radius-xl);
+		background: var(--color-surface);
+		box-shadow: var(--shadow-float);
+		overflow: hidden;
+	}
+	.sheet-head {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-height: 48px;
+		padding: 0 12px 0 20px;
+		border-bottom: 1px solid var(--color-border);
 		color: var(--color-foreground-muted);
 	}
-	.pane h3 {
-		margin: 12px 0 0;
+	.sheet-kind {
+		flex: 1 1 auto;
+		font-size: var(--text-small);
+		color: var(--color-foreground);
+	}
+	.sheet-keys {
+		font-size: var(--text-caption);
+	}
+	.open {
+		height: 28px;
+		margin-left: 8px;
+		padding: 0 12px;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-md);
+		background: transparent;
+		font: inherit;
+		font-size: var(--text-small);
+		color: var(--color-foreground);
+		cursor: pointer;
+	}
+	.open:hover {
+		background: var(--hover-bg);
+	}
+	.sheet-body {
+		padding: 24px 40px 32px;
+		overflow-y: auto;
+	}
+	.sheet-body h3 {
+		margin: 0 0 12px;
 		font-family: var(--font-serif);
 		font-weight: 400;
 		font-size: var(--text-heading);
 		line-height: 32px;
 		color: var(--color-foreground);
 	}
-	.pane p {
-		margin: 12px 0 0;
-		max-width: 560px;
+	.sheet-body p {
+		margin: 0 0 12px;
 		font-family: var(--font-serif);
 		font-size: var(--text-lead);
 		line-height: 28px;
 		color: var(--color-foreground);
 	}
-	.pane .asked,
-	.pane .none {
+	.sheet-body .asked,
+	.sheet-body .none {
 		color: var(--color-foreground-muted);
 	}
-	/* Narrow (a phone, or one side of a split): the preview goes under the
-	   list, and rows take a thumb. */
+	.sheet-picture {
+		max-width: 100%;
+		border-radius: var(--radius-sm);
+	}
+
+	/* Narrow (a phone, or one side of a split): rows take a thumb. */
 	@container (max-width: 700px) {
-		.beside {
-			grid-template-columns: minmax(0, 1fr);
-		}
-		.pane {
-			margin-top: 16px;
-			padding: 16px 0 0;
-			border-left: 0;
-			border-top: 1px solid var(--color-border);
-		}
 		.row {
 			height: 44px;
 		}
-		/* No Return key on a phone. */
-		.hint {
-			display: none;
+		/* The server's sentence takes its own line, with its pills under it. */
+		.srv {
+			flex-wrap: wrap;
+			height: auto;
+			padding: 8px 12px;
+			row-gap: 8px;
+		}
+		.srv .t {
+			flex-basis: calc(100% - 28px);
+			white-space: normal;
+		}
+		.pill.late {
+			display: inline-flex;
 		}
 		.icons {
 			grid-template-columns: repeat(3, minmax(0, 1fr));
+		}
+		.sheet-keys {
+			display: none;
+		}
+		.sheet-body {
+			padding: 20px 20px 24px;
 		}
 	}
 	@media (prefers-reduced-motion: reduce) {

@@ -1,11 +1,14 @@
 <script lang="ts">
 	/**
-	 * A thread's page, one column, laid out as a folder: the cover across the
-	 * top when the thread has one, the header (tile, name, and rows for its
-	 * description, state and the people, places and organizations it links),
-	 * any note your server raised about it, then what it holds: its open
-	 * tasks and its Folder (`ThreadFolder`). Anything dropped on the page
-	 * joins the Folder.
+	 * A thread's page, one column: a short cover across the top when the
+	 * thread has one, the header (tile, name, the View, Add, Chat and settings
+	 * controls, the description on one line, and what the thread links), then
+	 * one table of what it holds (`ThreadList`): its open tasks, a line from
+	 * your server when it has one, and every page, file, link and chat.
+	 *
+	 * Anything dropped on the page joins the thread, and so does anything
+	 * pasted while you are not typing: files are uploaded, a web address
+	 * becomes a link, and other text becomes a page.
 	 *
 	 * A chat about the thread opens beside it, never on this page
 	 * (agents/plan/threads-plan.md, "The thread page and sidebar").
@@ -16,18 +19,19 @@
 	import Icon from '$lib/components/Icon.svelte';
 	import RefPicker from '$lib/components/RefPicker.svelte';
 	import TaskList from '$lib/components/tasks/TaskList.svelte';
-	import NoteBox from '$lib/components/threads/NoteBox.svelte';
-	import ThreadFolder from '$lib/components/threads/ThreadFolder.svelte';
 	import ThreadHeader from '$lib/components/threads/ThreadHeader.svelte';
+	import ThreadList from '$lib/components/threads/ThreadList.svelte';
 	import { THREAD_ICON } from '$lib/utils/iconHelpers';
 	import { TextAction } from '$lib';
 	import { projectStore } from '$lib/stores/project.svelte';
+	import { newTaskDialog } from '$lib/stores/newTask.svelte';
 	import { notesStore } from '$lib/stores/notes.svelte';
 	import { thingsStore } from '$lib/stores/things.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
+	import { threadViewPrefs, type ShowKind } from '$lib/threads/viewPrefs.svelte';
 	import { toast } from 'svelte-sonner';
 	import { onMount } from 'svelte';
-	import { ApiError, uploadDriveFile, addProjectItem, getProjectGraph } from '$lib/api/client';
+	import { ApiError, uploadDriveFile, addProjectItem, createPage, getProjectGraph } from '$lib/api/client';
 	import { backendUrl } from '$lib/config/backend';
 	import { dropZone, hasFiles } from '$lib/actions/dropZone';
 	import { droppedRefUrl, fileIntoProject, projectMemberUrl, REF_DRAG_TYPE } from '$lib/utils/projectActions';
@@ -167,13 +171,9 @@
 	}
 
 	let pickerPos = $state<{ x: number; y: number } | null>(null);
-	/** The picker adds anything, or only a person, place or organization to link. */
-	let pickerLinks = $state(false);
-	function openPicker(e: MouseEvent, links = false) {
-		pickerLinks = links;
+	function openPicker(e: MouseEvent) {
 		pickerPos = { x: e.clientX, y: e.clientY };
 	}
-	const LINKABLE = /^\/(person|place|org)\//;
 	async function addMember(entity: { url: string }) {
 		pickerPos = null;
 		// Only what can be filed: not a thread, not Setup or the interview.
@@ -181,7 +181,58 @@
 		if (!url || !detail) return;
 		await fileIntoProject(detail, url);
 	}
+
+	// ── the header's controls ─────────────────────────────────────────────
+	/** Which kinds the list shows. It starts at everything each time the page opens. */
+	let show = $state<ShowKind>('all');
+	let finding = $state(false);
+	let fileInput: HTMLInputElement | undefined = $state();
+
+	/** A new page in the thread, opened beside it so the thread stays in reach. */
+	async function newPage(title = 'Untitled', content = '', open = true) {
+		const id = threadId;
+		if (!id) return;
+		try {
+			const page = await createPage(title, content, id);
+			windowShellStore.invalidateViewCache('page');
+			await load(true);
+			if (open) openUrl(`/page/${page.id}`);
+			else toast(`Added a page to ${detail?.name ?? 'the thread'}`);
+		} catch (e) {
+			console.error('[ThreadView] creating a page failed:', e);
+			toast.error("Your server couldn't create the page", { description: 'Nothing was added. Try again' });
+		}
+	}
+
+	// ── paste anywhere ────────────────────────────────────────────────────
+	const WEB_ADDRESS = /^https?:\/\/\S+$/i;
+	async function onPaste(e: ClipboardEvent) {
+		if (!active || !detail || archived || e.defaultPrevented) return;
+		const t = e.target as HTMLElement | null;
+		if (t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))) return;
+		const data = e.clipboardData;
+		if (!data) return;
+		const files = [...data.files];
+		if (files.length > 0) {
+			e.preventDefault();
+			await upload(files);
+			return;
+		}
+		const text = data.getData('text/plain').trim();
+		if (!text) return;
+		e.preventDefault();
+		const lines = text.split(/\s*\n\s*/).filter(Boolean);
+		if (lines.every((l) => WEB_ADDRESS.test(l))) {
+			for (const url of lines) await fileIntoProject(detail, url);
+			return;
+		}
+		// The first line names the page, cut short enough to be a title.
+		const first = lines[0].replace(/^#+\s*/, '');
+		await newPage(first.length > 80 ? `${first.slice(0, 77)}…` : first, text, false);
+	}
 </script>
+
+<svelte:window onpaste={onPaste} />
 
 <div
 	class="thread-page"
@@ -204,19 +255,38 @@
 		{/if}
 		<DetailFrame single flush={!!detail.cover_url}>
 			<main class="main">
-				<ThreadHeader thread={detail} {links} onOpenLink={openUrl} onAddLink={(e) => openPicker(e, true)} />
+				<ThreadHeader
+					thread={detail}
+					{links}
+					{show}
+					onShow={(kind) => (show = kind)}
+					onFind={() => (finding = true)}
+					onOpenLink={openUrl}
+					onNewTask={() => newTaskDialog.open({ home: { kind: 'thread', id: detail.id } })}
+					onNewPage={() => newPage()}
+					onUpload={() => fileInput?.click()}
+					onPick={openPicker}
+				/>
+				<input
+					bind:this={fileInput}
+					type="file"
+					multiple
+					hidden
+					onchange={(e) => {
+						const picked = [...(e.currentTarget.files ?? [])];
+						e.currentTarget.value = '';
+						void upload(picked);
+					}}
+				/>
 
-				{#each notes as n (n.key)}
-					<div class="note"><NoteBox note={n} here={`/thread/${detail.id}`} /></div>
-				{/each}
-
-				<ThreadFolder
+				<ThreadList
 					thread={detail}
 					readonly={archived}
 					{active}
+					{show}
+					bind:finding
+					{notes}
 					onOpen={openUrl}
-					onAdd={(e) => openPicker(e)}
-					onUpload={upload}
 					onReorderDrag={(on) => (reordering = on)}
 				>
 					{#snippet tasks(find: string)}
@@ -226,13 +296,13 @@
 							projectId={detail.id}
 							readonly={archived}
 							hideNew
-							newRow
 							serif
 							{find}
-							emptyText={find ? null : archived ? 'No open tasks were left.' : null}
+							finished={threadViewPrefs.finished ? 'shown' : 'hidden'}
+							emptyText={null}
 						/>
 					{/snippet}
-				</ThreadFolder>
+				</ThreadList>
 			</main>
 
 			{#if dropActive}
@@ -250,9 +320,9 @@
 	<RefPicker
 		mode="single"
 		position={pickerPos}
-		placeholder={pickerLinks ? 'Link a person, place or organization…' : 'Add a chat, page, person or link…'}
+		placeholder="Add a chat, page, person or link…"
 		excludeIds={detail.items.map((i) => i.url)}
-		filter={(e) => (pickerLinks ? LINKABLE.test(e.url) : !!projectMemberUrl(e.url))}
+		filter={(e) => !!projectMemberUrl(e.url)}
 		onSelect={addMember}
 		onClose={() => (pickerPos = null)}
 	/>
@@ -264,10 +334,10 @@
 		height: 100%;
 		overflow-y: auto;
 	}
-	/* The cover runs edge to edge with no padding; the header's tile overlaps
-	   its bottom edge. */
+	/* The cover runs edge to edge with no padding and stays short, so the
+	   list starts high on the page; the header's tile overlaps its bottom edge. */
 	.cover {
-		height: clamp(140px, 24vh, 230px);
+		height: clamp(96px, 16vh, 120px);
 		background-size: cover;
 		background-position: center;
 	}
@@ -282,9 +352,6 @@
 		gap: 8px;
 		padding: 48px 32px;
 		color: var(--color-foreground-muted);
-	}
-	.note {
-		margin-top: 16px;
 	}
 	/* Anything dragged over the page lands in the thread. */
 	.drop-over {

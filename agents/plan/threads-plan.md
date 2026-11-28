@@ -135,6 +135,22 @@ the question is given.
   five Folder boards: "love 3, 4, 5, rm the hr lines between items though".
   Board 3 is icons, 4 is the list with the item beside it, 5 is find. Board 1,
   one list grouped by kind, is the default view.
+- **The page is one table, tasks first (2026-11-28).** This replaces the
+  labeled rows, the bar and the two groups above. After a pass that asked
+  what the page was for: "it's really just one global table, that can be
+  filtered/arranged/searched/viewed as icons or lines or desktop-like icons
+  or other views as needed. tasks auto align to top of the materials." Then:
+  "Love the UX pass, space to peak, paste anything cmd v anywhere on the
+  page. the arrang eand show view options. compact one table tasks first ...
+  this is the default now lets perfect it." Chat moved beside Add: "just next
+  to plus add in the top right have a chat about this thread that opens a new
+  chat side by side". The server line's actions are pills: "use this, pills
+  as buttons, not the other ones. this is the action". The page then felt "a
+  little busy. Maybe the circles for the tasks are a little bit big. And then
+  should the insights go underneath the tasks?", and he confirmed the calmer
+  board: "Yes, V1b". So the task ring is small, the server's line sits under
+  the tasks with one quiet pill, rows carry no dates in your order, and the
+  description is one line.
 - **Every open task shows above the Folder, under Tasks.** "instead of 'next'
   call it 'tasks' and then yes all in tasks."
 - **No new tables for status or months.** "app_threads should have status and
@@ -335,92 +351,101 @@ pick.
 
 ### The thread page
 
-Built on wave (e067a5c42, then 2a9f8e0b1 and the commit after it for the
-owner's picks of 2026-11-28). One column, top to bottom:
+Built on wave. The owner confirmed the design on 2026-11-28 ("Yes, V1b",
+then "Build it"): a compact page that is one table with tasks first. One
+column, top to bottom:
 
-1. **Page bar.** The path ("Threads › AI consciousness"), then **Chat** (an
-   icon with the word) and ⋯.
-   - Chat opens a new chat in this thread in the other pane
-     (`newChatInProject(detail, { beside: true })`).
-   - Share is drawn and not built. It waits for a preview of exactly what
-     would leave the server ([publishing-plan.md](publishing-plan.md)); until
-     then the button is left out.
-   - ⋯ holds, in order: Add cover or Change cover and Remove cover, Icon and
-     color, Suggestions and insights (from the thread-agent plan), Answers
-     from, and Delete thread. Answers from is a slider from 0 to 100 with its
-     number shown and a line that says what search does at that number
-     (decision 4). There is no Rename: the name is edited in place. Adding
-     is not there: it stays hidden until magnets exist. The menu leaves out
-     what the server is too old to keep (a cover needs API 7, the two
-     settings API 6).
-   - On a phone, Chat and ⋯ sit at the top of the page.
+1. **Page bar.** The path ("Threads › AI consciousness").
 2. **Cover.** Optional, from the same picker a page uses (`cover_url`). It
-   runs edge to edge above the page with no padding. With a cover the tile is
-   larger and overlaps the cover's bottom edge; without one the tile stands
-   beside the name.
-3. **Header.** The tile in the thread's color (a click opens the icon and
-   color picker), the name edited in place, then three labeled rows:
-   - **Description**, edited in place. It is also what every chat in the
-     thread follows (`instructions`), and it can say what done looks like.
-   - **State**: Active, Background, Finished or Archived; a click opens the
-     choices.
-   - **Links**: the people, places and organizations the thread's items link
-     (decision 3), with Add.
+   runs edge to edge and stays short (96 to 120px), so the list starts high
+   on the page. With a cover the tile overlaps its bottom edge; without one
+   the tile stands beside the name.
+3. **Header** (`ThreadHeader`). The tile is paper with its glyph in the
+   thread's color (a click opens the icon and color picker). Then the name,
+   edited in place, with four controls beside it:
+   - **View**: Show as (Lines, Icons), Arrange (Your order, Most recent
+     first, By kind), Show (Everything, Tasks, Pages, Files, Links, Chats),
+     Finished tasks, and Find in this thread. Show as, Arrange and Finished
+     tasks are remembered in the browser for every thread
+     (`threadViewPrefs`); Show starts at Everything each time.
+   - **Add**: Task, Page, Chat, Upload files, and "A link, or something you
+     already have".
+   - **Chat** opens a new chat in this thread in the other pane
+     (`newChatInProject(detail, { beside: true })`).
+   - **Settings** (⋯), in order: Add cover or Change cover and Remove cover,
+     Icon and color, Answers from (a slider from 0 to 100 with its number and
+     a line that says what search does there, decision 4), Suggestions and
+     insights, then Finish, Archive, Move to background or Make active, and
+     Delete thread. There is no Rename. The menu leaves out what the server
+     is too old to keep (a cover needs API 7, the two settings API 6).
 
-   An ended thread also shows "You finished this thread on {date}. Reopen it
-   to add more." with Reopen, and the page is read-only until then.
-4. **Notes.** Notes from `api/notes.rs` about this thread, each with its action,
-   "Why this?" and "Not now", as `NoteBox` does.
-5. **The bar.** The view switch (list, icons, list with a preview), find, and
-   Add ("A chat, page, person or link…" and "Upload files…"). It has no
-   label. The view is remembered in the browser; icons is the default.
-6. **Tasks**, a group that folds. Every open task in the thread, homed here
-   or linked from another thread, then a New task row and the Done fold. A
-   passed date is a muted date, never red.
-7. **Folder**, a group that folds. Everything in the thread except tasks:
-   files, links, pages, chats, events, messages. Chats come from
-   `app_chats.thread_id` and everything else from `app_thread_items`; the
-   Folder merges them.
+   Under the name: the description on one line, which opens to edit when
+   pressed. It is also what every chat in the thread follows
+   (`instructions`). Then one quiet line naming the people, places and
+   organizations the thread's items link (decision 3); a name opens that
+   page beside the thread. The page shows no state row: state is changed in
+   Settings. An ended thread shows "You finished this thread on {date}.
+   Reopen it to add more." with Reopen, and the page is read-only until then.
+4. **The table** (`ThreadList`), with no headings and no lines between rows:
+   - **Tasks first.** Every open task in the thread, homed here or linked
+     from another thread, with a small ring and its date at the right. A
+     passed date is a muted date, never red. Finished tasks are left out
+     until View asks for them.
+   - **A line from your server**, when `api/notes.rs` has a note about the
+     thread: a mark, the sentence, and its actions as pills (the note's own
+     action, "Why?", and "Not now" when pointed at). It sits under the tasks.
+   - **Everything else**: pages, files, links, chats, events and messages.
+     Chats come from `app_chats.thread_id` and the rest from
+     `app_thread_items`. A row is the kind's icon, the title in the serif and
+     a quiet word when there is one ("Your draft", "Reading…"). Dates show
+     only under Most recent first.
 
-The Folder's views:
+How the table behaves:
 
-- **Icons** (the default): each thing as it would sit in a folder on a
-  desktop. A page or a file is a sheet of paper with a folded corner; a file
-  carries its type (PDF, DOCX); a picture shows itself. A link, chat, event,
-  message, person or place is a tile with its kind's glyph. The name is under
-  it, then the date. Threads do not nest, so there is no folder icon.
-- **List**: rows grouped by kind (Pages, Files, Links, Chats, Events,
-  Messages, and so on), each kind folding, with no lines between rows. A row
-  is the kind's icon, the title in the serif, a quiet word when there is one
-  ("Your draft", "Reading…", "Reading failed. Try again"), and the date at
-  the right.
-- **List with a preview**: a narrow list with the chosen thing readable
-  beside it, and Open. Up and Down move, Return opens. Where the page is
-  narrow the preview goes under the list. The first words come from
-  `GET /api/threads/:id/previews`: a page's opening lines, a file's first
-  extracted text, a link's saved title and description, a chat's first
-  question and reply.
-- **Find** (the magnifier, or `/`): narrows the tasks and any view as you
-  type, by name and by first words, marks the match, and ends with "Search
-  everything for …", which opens the app's search. Esc clears it.
-- The Folder keeps your order, with no sort control and no label that says
-  so (decision 12): a new item arrives at the top, and a thing you drag, or
-  move with Alt and an arrow key, stays where you put it, in every view. In
-  the list the order holds inside each kind.
-- Right-click a row: Open, Mark as your draft or Use as a source, Also add
-  to, Move to, and Remove from thread. Remove, Move and state changes each
-  get an Undo toast.
-- A drop anywhere on the page adds what was dropped, files included ("Drop to
-  add it to {thread}").
+- **Icons**: tasks stay lines, and everything else becomes what it would be
+  in a folder on a desktop. A page or a file is a sheet with a folded corner;
+  a file carries its type (PDF, DOCX); a picture shows itself; a link, chat,
+  event, message, person or place is a tile with its kind's glyph.
+- **Your order** is `app_thread_items.sort_order`: a new item arrives at the
+  top, and a thing you drag, or move with Alt and an arrow key, stays where
+  you put it. By kind groups rows under small labels and the order holds
+  inside each kind. Most recent first has no order to keep.
+- **Space** peeks at the row you point at or have focused: its first words
+  on a sheet over the page, from `GET /api/threads/:id/previews`. Up and
+  Down move, Return opens, Space or Esc closes.
+- **Find** (`/`, or View): narrows the tasks and the rows as you type, by
+  name and by first words, marks the match, and ends with "Search everything
+  for …", which opens the app's search. Esc clears it.
+- **Paste** anywhere on the page while not typing: files are uploaded, a web
+  address becomes a link, and other text becomes a page named by its first
+  line.
+- A drop anywhere on the page adds what was dropped, files included ("Drop
+  to add it to {thread}").
+- Right-click a row: Open, Peek, Mark as your draft or Use as a source, Also
+  add to, Move to, and Remove from thread. Remove, Move and state changes
+  each get an Undo toast.
 
-Drawn and not built: sections you make yourself (the owner did not pick that
-board), Space to peek at a row, the cover folding into the page bar on
-scroll, a selection that sets what the chat answers from, and suggestions as
-ghost rows.
+Drawn on the canvas and not built:
+
+- A target on the thread (a day, a week, a month or a season). It needs a
+  column and a migration.
+- A suggestion as a pill on a task row ("Move to Saturday"). It needs the
+  morning pass's suggestions (`app_suggestions`) to reach the task list.
+- Selecting several rows, with "Chat about these".
+- A sheet that lists the keys.
+- A switch for which fields the header shows, and the tile taking its color
+  from the cover.
+- Tasks placed among the other rows in Your order. Tasks and items keep
+  separate orders today.
+
+Share waits for a preview of exactly what would leave the server
+([publishing-plan.md](publishing-plan.md)).
 
 `current_status`, its author and refs, and `months` stay on `app_threads`
 and the page does not show them. Whether the morning pass still writes them,
-and where they would show, is open (slice 14).
+and where they would show, is open (slice 14). Whether Background threads
+stay is also open: the owner leaned toward removing them on 2026-11-28 and
+has not decided.
 
 ### The sidebar
 
@@ -639,6 +664,13 @@ changed, and `cd apps/web && pnpm check`.
     reorder by drag in every view, `archived` in place of `dropped`
     (migration 0115; `outcome` and the archive route keep `dropped` for
     older apps), and the ⋯ menu reordered with Answers from as 0 to 100.
+19. **One table, tasks first.** Built, from the design the owner confirmed
+    on 2026-11-28. `ThreadHeader` rewritten (the four controls beside the
+    name, one-line description, no state or link rows), `ThreadList` in place
+    of `ThreadFolder` (one table, the server's line with pills, lines or
+    icons, three arrangements, Space to peek, find), paste anywhere, a
+    shorter cover, and `TaskList` takes `finished`. No server change. Checked
+    on a scratch server with invented data at desktop and phone widths.
 
 Then a run on a copy of a real server's snapshot before the pull request.
 
@@ -725,18 +757,19 @@ collectors and filing listed in slice 7.
 
 ## What each persona gets
 
-- **Narrative seeker:** a thread page that reads like a folder of their own
-  writing, each thing showing its first words, and a chat beside the thread
-  that answers from its Folder.
+- **Narrative seeker:** a thread page that reads like a short list of their
+  own writing in the serif, Space to read a thing's first words without
+  leaving, pasted text kept as a page, and a chat beside the thread that
+  answers from what the thread holds.
 - **Quantified self:** the week in dots, the week bars and real minutes in a
   thread's preview, and every task traced to the record it came from. The
   thread page itself carries no chart since 2026-11-28.
 - **Tech prosumer:** a sidebar to drag things into and out of, a thread page
-  that works like the project pages people already know, chosen icons, and
-  threads that form from the owner's own records.
+  with view options, desktop icons, Space to peek, `/` to find and paste
+  anywhere, chosen icons, and threads that form from the owner's own records.
 - **Recovery:** no counts, no red, nothing overdue, time spent never set
   against time planned, gaps never narrated as failures, habits shown as time
   and never as days in a row, and no value pinned on anything by the server.
-- **Data sovereign:** the Folder is exactly what the thread holds, each task names the
+- **Data sovereign:** the table is exactly what the thread holds, each task names the
   record it came from, and each note is about something the owner can open.
   Nothing is marked as on or off the server, per CLAUDE.md.
