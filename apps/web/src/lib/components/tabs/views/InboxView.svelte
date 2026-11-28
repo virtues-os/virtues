@@ -618,9 +618,52 @@
 		else openItem(it);
 	}
 
+	/**
+	 * Answering the question open on the right moves to the next one, as the
+	 * map moves from pin to pin. After the last, the right side says so and
+	 * offers "Name more places" (`placesDone`).
+	 */
+	let placesDone = $state(false);
+	/** "Name more places" found nothing left to name. */
+	let noMorePlaces = $state(false);
 	function reply(it: InboxItem, answer: PlaceAnswer) {
-		if (it.question) void questionsStore.answer(it.question, answer);
+		if (!it.question) return;
+		const open = current?.key === it.key;
+		const i = asks.findIndex((a) => a.key === it.key);
+		const next = asks[i + 1] ?? asks[i - 1] ?? null;
+		if (open) {
+			if (next) choice = { kind: 'item', key: next.key };
+			else placesDone = true;
+		}
+		void questionsStore.answer(it.question, answer).then(() => {
+			// The server may have a new question once this one is answered.
+			if (open && placesDone && asks.length > 0) {
+				placesDone = false;
+				choice = { kind: 'item', key: asks[0].key };
+			}
+		});
 	}
+	async function nameMore() {
+		const q = await questionsStore.more().catch((e) => {
+			console.error('[InboxView] more places failed:', e);
+			toast.error("Your server couldn't find more places", { description: 'Try again' });
+			return undefined;
+		});
+		if (q === undefined) return;
+		if (!q) {
+			noMorePlaces = true;
+			return;
+		}
+		placesDone = false;
+		choice = { kind: 'item', key: `ask:${q.key}` };
+	}
+	// Choosing anything else ends the "That's all for now" note.
+	$effect(() => {
+		if (choice.kind !== 'rest') untrack(() => {
+			placesDone = false;
+			noMorePlaces = false;
+		});
+	});
 
 	function pickThread(id: string) {
 		const p = everyThread.find((t) => t.id === id);
@@ -1085,6 +1128,16 @@
 						<h2 class="h2">{a.title}</h2>
 						<p class="para">{a.body}</p>
 						<Button variant="secondary" onclick={() => openItem(current)} tip="Open the page that shows it" tipKey="enter">Open</Button>
+					</div>
+				{:else if placesDone}
+					<div class="block">
+						<h2 class="h2">That's all for now.</h2>
+						{#if noMorePlaces}
+							<p class="para">There are no more places to name. Your server will ask as you go somewhere new.</p>
+						{:else}
+							<p class="para">Your server will ask about other places as you go.</p>
+							<span><Button variant="secondary" onclick={nameMore}>Name more places</Button></span>
+						{/if}
 					</div>
 				{:else if thread}
 					{#key thread.id}

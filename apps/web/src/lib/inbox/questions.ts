@@ -5,9 +5,13 @@
  * Today the only questions are about places your server cannot name. It
  * asks "Is this home?" and "Is this where you work?" for the places where
  * most of your time goes, and never assumes either. Any other place it asks
- * about by name only when one named place sits within 60 m of where you
- * stayed. Otherwise the question is open and you type the name.
- * `GET /api/timeline/places/review` lists them. An answer is written to the
+ * about only when the place passes a test over the last eight weeks: you
+ * keep going back, you stayed a long time, or a photo or a calendar event
+ * marks it (`reason`). It names a nearby place when one sits within 60 m.
+ * Otherwise the question is open and you type the name.
+ *
+ * `GET /api/timeline/places/review` returns at most three at a time, and
+ * `?more=1` the next one for "Name more places". An answer is written to the
  * place (`POST /api/timeline/places/:id/answer`), so a place is asked once.
  */
 import { apiGet, apiSend } from '$lib/api/client';
@@ -17,6 +21,18 @@ export interface PlaceCandidate {
 	name: string;
 	meters: number;
 	category: string;
+	/** Where the map puts it. */
+	lat: number;
+	lon: number;
+}
+
+/** Why your server asks about a place (`place_review::Reason`). */
+export interface PlaceReason {
+	test: 'returns' | 'long' | 'night' | 'photos' | 'calendar';
+	/** YYYY-MM-DD: for `returns` the first of the days, otherwise the latest. */
+	day: string;
+	/** For `returns`: on how many days. */
+	days: number;
 }
 
 export interface PlaceQuestion {
@@ -46,6 +62,12 @@ export interface PlaceQuestion {
 	nights_a_week: number;
 	/** The last four weeks there, a day each, oldest first, ending today. An older server sends none. */
 	days?: PlaceDay[];
+	/** Which test made your server ask. An older server, or a Home or Work question that passed none, sends none. */
+	reason?: PlaceReason | null;
+	/** Where your phone was during its recent stays, `[lat, lon]`. */
+	points?: [number, number][];
+	/** A nearby place your calendar names during a stay. Offered first. */
+	suggested?: string | null;
 }
 
 /** One day at a place, in the place's own time. */
@@ -137,6 +159,8 @@ export function placeQuestion(q: PlaceQuestion): Question {
 	}
 	const passing: Reply = { label: 'Just passing through', answer: { kind: 'passing' } };
 	const near = q.naming.candidates.filter(ok);
+	const fromCalendar = q.suggested ? near.find((c) => c.name === q.suggested) : undefined;
+	if (fromCalendar) return { ...guess(fromCalendar), context: `Your calendar says ${fromCalendar.name}` };
 	if (near.length === 1) return guess(near[0]);
 	if (near.length > 1) {
 		return {
@@ -150,8 +174,28 @@ export function placeQuestion(q: PlaceQuestion): Question {
 	return { ...base, text: 'Where were you?', context, replies: [passing], typed: { label: 'The name of the place' } };
 }
 
-export async function fetchPlaceQuestions(): Promise<PlaceQuestion[]> {
-	return (await apiGet<{ questions: PlaceQuestion[] }>('/timeline/places/review')).questions;
+const dayWords = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+
+/** Why your server asks, as a sentence: "You've been here on 6 days since Oct 3." */
+export function reasonLine(r: PlaceReason | null | undefined): string | null {
+	if (!r) return null;
+	switch (r.test) {
+		case 'returns':
+			return `You've been here on ${r.days} days since ${dayWords(r.day)}.`;
+		case 'long':
+			return `You spent a long time here on ${dayWords(r.day)}.`;
+		case 'night':
+			return `You spent the night here on ${dayWords(r.day)}.`;
+		case 'photos':
+			return `You took photos here on ${dayWords(r.day)}.`;
+		case 'calendar':
+			return `Your calendar had something on while you were here on ${dayWords(r.day)}.`;
+	}
+}
+
+/** The questions to show now, or with `more` the next one past the limit ("Name more places"). */
+export async function fetchPlaceQuestions(more = false): Promise<PlaceQuestion[]> {
+	return (await apiGet<{ questions: PlaceQuestion[] }>(`/timeline/places/review${more ? '?more=true' : ''}`)).questions;
 }
 
 export function sendPlaceAnswer(id: string, answer: PlaceAnswer): Promise<unknown> {

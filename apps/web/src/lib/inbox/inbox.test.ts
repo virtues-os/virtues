@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { AttentionItem, Note, Task, TaskLink } from '$lib/api/client';
 import type { TimelineDay } from '$lib/timeline/day';
 import { buildItems, listSections, nextMove, noteRing, questionItem, reorderValues, SECTION_SHOWN, taskRing, type Arrangement, type InboxItem } from './items';
-import { placeQuestion, type PlaceQuestion } from './questions';
+import { placeQuestion, reasonLine, type PlaceQuestion } from './questions';
 import { fitLabels, labelWidth, markBox } from './labels';
 import { CLOCK_X0, MAP_H, MAP_W, buildRoute, clockScale, dayBars, dayBounds, entriesAhead, geoBox, itemTime, stack } from './route';
 
@@ -589,8 +589,8 @@ describe('server questions', () => {
 		nights_a_week: 0,
 		...over,
 	});
-	const cafe = { name: 'Corner Cup', meters: 22, category: 'dining' };
-	const shop = { name: 'Reed Hardware', meters: 41, category: 'shopping' };
+	const cafe = { name: 'Corner Cup', meters: 22, category: 'dining', lat: 29.95, lon: -90.07 };
+	const shop = { name: 'Reed Hardware', meters: 41, category: 'shopping', lat: 29.95, lon: -90.07 };
 
 	it('asks about home and work with a yes or a no', () => {
 		const home = placeQuestion(place({ ask: 'home', nights_a_week: 5.6 }));
@@ -622,8 +622,20 @@ describe('server questions', () => {
 		expect(q.typed).not.toBeNull();
 	});
 
+	it('asks first about the place your calendar names', () => {
+		const q = placeQuestion(place({ naming: { candidates: [cafe, shop], lodging: null }, suggested: 'Reed Hardware' }));
+		expect(q.text).toBe('Were you at Reed Hardware?');
+		expect(q.context).toBe('Your calendar says Reed Hardware');
+	});
+
+	it('says why your server asks in one sentence', () => {
+		expect(reasonLine({ test: 'returns', day: '2026-10-03', days: 6 })).toBe("You've been here on 6 days since Oct 3.");
+		expect(reasonLine({ test: 'night', day: '2026-11-14', days: 0 })).toBe('You spent the night here on Nov 14.');
+		expect(reasonLine(null)).toBeNull();
+	});
+
 	it('asks where you stayed after a night, and never offers passing through', () => {
-		const far = { name: 'Harbor Inn', meters: 180, category: 'lodging' };
+		const far = { name: 'Harbor Inn', meters: 180, category: 'lodging', lat: 29.95, lon: -90.07 };
 		const open = placeQuestion(place({ overnight: true, naming: { candidates: [cafe], lodging: far } }));
 		expect(open.text).toBe('Where did you stay that night?');
 		expect(open.replies).toEqual([]);

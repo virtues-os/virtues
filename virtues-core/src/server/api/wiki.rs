@@ -1226,9 +1226,16 @@ pub async fn sky_week_handler(State(state): State<AppState>, Path(date): Path<St
     }
 }
 
-/// The places "Help Virtues out" asks about, and the ones named without asking.
-pub async fn place_review_handler(State(state): State<AppState>) -> Response {
-    api_response(crate::api::place_review::review(state.db.pool()).await)
+#[derive(Debug, Deserialize)]
+pub struct PlaceReviewQuery {
+    /// "Name more places": the next place past the limit.
+    #[serde(default)]
+    pub more: bool,
+}
+
+/// The place questions to show now, or with `?more=true` the next one past the limit.
+pub async fn place_review_handler(State(state): State<AppState>, Query(q): Query<PlaceReviewQuery>) -> Response {
+    api_response(crate::api::place_review::review(state.db.pool(), q.more).await)
 }
 
 /// One answer about a place, written to its `wiki_places` row.
