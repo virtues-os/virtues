@@ -482,6 +482,8 @@ async fn marks(pool: &PgPool, places: &[&Place], now: DateTime<Utc>) -> Result<H
     for r in rows {
         let id: String = r.try_get("place")?;
         let at: DateTime<Utc> = r.try_get("at")?;
+        // absent-ok: this is a lookup in `places`, not a query result. The ids
+        // sent to the query came from `places`, so the place is found.
         let tz = places.iter().find(|p| p.id == id).map(|p| p.tz).unwrap_or(chrono_tz::UTC);
         out.insert(id, Reason { test: "photos", day: local(at, tz).date(), days: 0 });
     }
