@@ -10,11 +10,27 @@
 	 * server carries its one-tap answers inline. Once the question leaves the
 	 * Inbox, your answer shows under "You wrote back" until you leave. A save
 	 * that fails puts the question back, and its answers with it.
+	 *
+	 * Choosing a thing opens a strip under its paragraph with its thread and
+	 * what you can do: Done or Later for a task, and Open for anything. A
+	 * thing you settle stays in its sentence, muted, until you leave, and its
+	 * strip offers Undo. From 6 PM the letter closes with what you settled and
+	 * what is still open from today.
+	 *
+	 * The box at the end writes back: what you type opens in a new chat beside
+	 * the letter, and the letter keeps it under "You wrote back".
 	 */
-	import { Button } from '$lib';
+	import { Button, Input } from '$lib';
+	import { askVirtues } from '$lib/stores/pendingPrompt.svelte';
 	import type { ProjectSummary, TaskLink } from '$lib/api/client';
 	import type { InboxItem } from '$lib/inbox/items';
-	import { composeLetter, LETTER_RANGES, letterStamp, moreBeyond, RANGE_LABEL, type LetterRange } from '$lib/inbox/letter';
+	import { isReady } from '$lib/inbox/graph';
+	import { composeLetter, inSentence, LETTER_RANGES, letterStamp, moreBeyond, RANGE_LABEL, type LetterRange } from '$lib/inbox/letter';
+	import { EVENING_HOUR, eveningClose, laterDay, SETTLED_SAID, type Settled } from '$lib/inbox/letter-settle';
+	import { projectColor } from '$lib/sidebar/pin-colors';
+	import { tasksStore } from '$lib/stores/tasks.svelte';
+	import { isClosed, toggleTaskDone } from '$lib/tasks/actions';
+	import { toast } from 'svelte-sonner';
 	import type { PlaceAnswer, Reply } from '$lib/inbox/questions';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { fade } from '$lib/utils/transitions';
@@ -46,13 +62,35 @@
 	} = $props();
 
 	let range = $state<LetterRange>('day');
+	/** The thing whose strip is open. */
+	let sel = $state<string | null>(null);
+	/** What you settled this visit, by key: the thing as it was, what became of it, and how to take it back. */
+	let settled = $state<Map<string, { item: InboxItem; how: Settled; day: string; undo: () => Promise<void> }>>(new Map());
+	let busy = $state<string | null>(null);
+	/** What you are writing back, and what you wrote this visit. */
+	let reply = $state('');
+	let wrote = $state<string[]>([]);
+	/** Bumped on each send, so the box starts empty again. */
+	let sent = $state(0);
+	function writeBack(e: KeyboardEvent) {
+		if (e.key !== 'Enter' || e.isComposing) return;
+		const text = reply.trim();
+		if (!text) return;
+		e.preventDefault();
+		askVirtues(text, null, { beside: true });
+		wrote = [...wrote, text];
+		reply = '';
+		sent += 1;
+	}
+	/** The things the letter is written from: the Inbox, and what you settled here, kept in its sentence. */
+	const shownItems = $derived([...items.filter((it) => !settled.has(it.key)), ...[...settled.values()].map((s) => s.item)]);
 	/** The answers you gave this visit, newest last, by the question's key. */
 	let said = $state<{ key: string; asked: string; text: string }[]>([]);
 
 	const names = $derived(new Map(threads.map((t) => [t.id, t.name])));
 	const letter = $derived(
 		composeLetter({
-			items,
+			items: shownItems,
 			range,
 			now,
 			threadName: (id) => names.get(id) ?? items.map(threadOf).find((t) => t?.id === id)?.name ?? null,
@@ -96,9 +134,90 @@
 	function pickKey(e: KeyboardEvent, key: string) {
 		if (e.key !== 'Enter' && e.key !== ' ') return;
 		e.preventDefault();
-		onPick(key);
+		choose(key);
 	}
+	const choose = (key: string) => (sel = sel === key ? null : key);
+	const paraHas = (para: { pieces: { item?: InboxItem }[]; ask?: InboxItem }, key: string | null) =>
+		!!key && (para.pieces.some((p) => p.item?.key === key) || para.ask?.key === key);
+	const byKey = $derived(new Map(shownItems.map((it) => [it.key, it])));
+
+	function remember(it: InboxItem, how: Settled, day: string, undo: () => Promise<void>) {
+		settled = new Map(settled).set(it.key, { item: it, how, day, undo });
+	}
+	async function done(it: InboxItem) {
+		const task = it.task;
+		if (!task || busy) return;
+		busy = it.key;
+		await toggleTaskDone(task);
+		busy = null;
+		if (!isClosed(tasksStore.find(task.id) ?? task)) return;
+		remember(it, 'done', '', () => toggleTaskDone({ ...task, status: 'done' }));
+	}
+	async function later(it: InboxItem) {
+		const task = it.task;
+		if (!task || busy) return;
+		const before = { due_on: task.due_on, due_at: task.due_at };
+		const day = laterDay(task.due_on, now);
+		busy = it.key;
+		try {
+			await tasksStore.update(task.id, { due_on: day, due_at: null });
+			remember(it, 'later', day, async () => {
+				await tasksStore.update(task.id, before);
+			});
+		} catch (e) {
+			toast.error("Your server couldn't move that task", { description: e instanceof Error ? e.message : undefined });
+		} finally {
+			busy = null;
+		}
+	}
+	async function undo(key: string) {
+		const s = settled.get(key);
+		if (!s || busy) return;
+		busy = key;
+		try {
+			await s.undo();
+			const next = new Map(settled);
+			next.delete(key);
+			settled = next;
+		} catch (e) {
+			toast.error("Your server couldn't put that back", { description: e instanceof Error ? e.message : undefined });
+		} finally {
+			busy = null;
+		}
+	}
+
+	// ── the evening close ──────────────────────────────────────────────────
+	const evening = $derived(range === 'day' && now.getHours() >= EVENING_HOUR);
+	const todayKeys = $derived(new Set((letter.parts.find((p) => p.key === 'today')?.paras ?? []).flatMap((p) => p.pieces.flatMap((x) => (x.item ? [x.item.key] : [])))));
+	const closing = $derived.by(() => {
+		if (!evening) return '';
+		const inLine = (it: InboxItem) => inSentence(it.title, namesOf(it));
+		const kept = [...settled.values()].filter((s) => s.how === 'done').map((s) => inLine(s.item));
+		const open = shownItems.filter((it) => todayKeys.has(it.key) && it.task && !settled.has(it.key)).map(inLine);
+		return eveningClose(kept, open);
+	});
 </script>
+
+{#snippet strip(it: InboxItem)}
+	{@const thread = threadOf(it)}
+	{@const s = settled.get(it.key)}
+	{@const task = it.task && !isReady(it) ? it.task : null}
+	<div class="strip" transition:fade>
+		{#if thread}<span class="tile" style:background={projectColor(thread)}></span>{/if}
+		<span class="s-title">{it.title}</span>
+		<span class="s-sub">{s ? SETTLED_SAID[s.how](s.day, now) : (thread?.name ?? (it.task ? 'No thread' : (it.meta ?? '')))}</span>
+		<span class="grow"></span>
+		{#if s}
+			<Button variant="secondary" loading={busy === it.key} onclick={() => undo(it.key)}>Undo</Button>
+		{:else}
+			{#if task}
+				<Button loading={busy === it.key} onclick={() => done(it)}>Done</Button>
+				<Button variant="secondary" disabled={!!busy} onclick={() => later(it)}>Later</Button>
+			{/if}
+			<Button variant="ghost" onclick={() => onPick(it.key)}>Open</Button>
+		{/if}
+	</div>
+{/snippet}
 
 <div class="letter-view">
 	<div class="top">
@@ -136,11 +255,12 @@
 										{@const key = piece.item.key}
 										<span
 											class="it"
-											class:on={key === picked}
+											class:on={key === picked || key === sel}
+											class:set={settled.has(key)}
 											role="button"
 											tabindex="0"
 											data-inbox-key={key}
-											onclick={() => onPick(key)}
+											onclick={() => choose(key)}
 											onkeydown={(e) => pickKey(e, key)}>{piece.text}</span
 										>
 									{:else}{piece.text}{/if}
@@ -152,22 +272,42 @@
 									{/each}
 								{/if}
 							</p>
+							{#if paraHas(para, sel) && byKey.get(sel ?? '')}
+								{@render strip(byKey.get(sel ?? '')!)}
+							{/if}
 						{/each}
 					</section>
 				{/each}
+
+				{#if closing}
+					<section class="part" in:fade>
+						<h2 class="lab">This evening</h2>
+						<p class="para">{closing}</p>
+					</section>
+				{/if}
 
 				{#if beyond && range !== 'month'}
 					<p class="para hint">{range === 'day' ? 'Week and Month show what comes after today.' : 'Month shows what comes later.'}</p>
 				{/if}
 
-				{#if answered.length}
+				{#if answered.length || wrote.length}
 					<section class="part" in:fade>
 						<h2 class="lab">You wrote back</h2>
 						{#each answered as s (s.key)}
 							<p class="para mine">{s.asked} {s.text}.</p>
 						{/each}
+						{#each wrote as text, i (i)}
+							<p class="para mine">{text}</p>
+							<p class="para">It opened in a new chat beside this letter.</p>
+						{/each}
 					</section>
 				{/if}
+
+				<div class="write">
+					{#key sent}
+						<Input label="Write back" placeholder="For example, move the ladder to next week" value={reply} oninput={(e) => (reply = (e.target as HTMLInputElement).value)} onkeydown={writeBack} />
+					{/key}
+				</div>
 			</article>
 		{/if}
 	</div>
@@ -278,6 +418,52 @@
 		background: var(--active-bg);
 	}
 
+	/* Settled here: it keeps its place in the sentence, in the quieter ink. */
+	.it.set {
+		color: var(--color-foreground-muted);
+	}
+
+	/* What you can do with the chosen thing, under its paragraph. */
+	.strip {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-height: 44px;
+		box-sizing: border-box;
+		margin: 0 -12px 12px;
+		padding: 4px 8px 4px 12px;
+		border: 1px solid var(--color-border-subtle);
+		border-radius: var(--radius-lg);
+		background: var(--fill-bg);
+		font-family: var(--font-sans);
+		font-size: var(--text-small);
+	}
+	.tile {
+		flex: none;
+		width: 12px;
+		height: 12px;
+		border-radius: var(--radius-xs);
+	}
+	.s-title {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		color: var(--color-foreground);
+	}
+	.s-sub {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-family: var(--font-serif);
+		font-size: var(--text-label);
+		color: var(--color-foreground-muted);
+	}
+	.grow {
+		flex: 1 1 auto;
+	}
+
 	.ans {
 		display: inline-block;
 		height: 24px;
@@ -298,6 +484,10 @@
 	.ans:hover {
 		background: var(--hover-bg);
 		transition-duration: var(--motion-hover-in, 80ms);
+	}
+
+	.write {
+		margin-top: 32px;
 	}
 
 	.actions {

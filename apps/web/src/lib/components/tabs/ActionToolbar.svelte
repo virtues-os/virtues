@@ -217,13 +217,14 @@
 				{#if crumb.menu && (i !== pageAt || listsViews(crumb))}
 					<button
 						class="crumb link menu"
+						class:choices={crumb.menu.kind === "choices"}
 						class:root={i === 0}
 						class:open={openCrumb === i}
 						data-crumb-menu={i}
 						aria-haspopup="menu"
 						aria-expanded={openCrumb === i}
 						onclick={(e) => showCrumbMenu(i, e.currentTarget)}
-						>{crumb.label}{#if crumb.menu.kind === "choices"}<Icon icon="mynaui:chevron-down" width="12" class="crumb-chev" />{/if}</button
+						>{#if crumb.menu.kind === "choices"}<span class="crumb-label">{crumb.label}</span><Icon icon="mynaui:chevron-down" width="12" class="crumb-chev" />{:else}{crumb.label}{/if}</button
 					>
 				{:else if (crumb.route || crumb.run) && i !== pageAt}
 					<button class="crumb link" class:root={i === 0} onclick={() => (crumb.run ? crumb.run() : go(crumb.route!))}
@@ -427,9 +428,20 @@
 	/* A segment that opens a menu shows it is a button, and stays lit while
 	   its menu is open. */
 	/* A segment that switches its page (the Inbox's views) says so with a chevron. */
+	/* The word and its chevron sit on one line, centered like the other
+	   segments; the word gives up its width first. */
+	.crumb.menu.choices {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+	}
+	.crumb-label {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
 	.crumb.menu :global(.crumb-chev) {
-		margin-left: 2px;
-		vertical-align: -1px;
+		flex: none;
 		color: var(--color-foreground-muted);
 	}
 	.crumb.menu:hover,

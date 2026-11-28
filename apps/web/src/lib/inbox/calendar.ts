@@ -217,3 +217,22 @@ export function firstHour(blocks: Iterable<Block>): number {
 	for (const b of blocks) first = Math.min(first, Math.floor(b.start));
 	return Math.max(0, first);
 }
+
+/**
+ * How much time each thread has on the calendar, in minutes rounded to 5:
+ * its timed tasks and its events. An all-day task has no hours and adds
+ * nothing.
+ */
+export function threadMinutes(blocks: Iterable<Block>): Map<string, number> {
+	const hours = new Map<string, number>();
+	for (const b of blocks) {
+		if (!b.threadId || b.start < 0 || b.end <= b.start) continue;
+		hours.set(b.threadId, (hours.get(b.threadId) ?? 0) + (b.end - b.start));
+	}
+	const out = new Map<string, number>();
+	for (const [id, h] of hours) {
+		const m = Math.round((h * 60) / 5) * 5;
+		if (m > 0) out.set(id, m);
+	}
+	return out;
+}

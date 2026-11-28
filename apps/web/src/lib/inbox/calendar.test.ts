@@ -1,7 +1,7 @@
 // The Inbox as a calendar. Every task, event and thread is invented.
 import { describe, expect, it } from 'vitest';
 import type { SkyWeek, Task } from '$lib/api/client';
-import { firstHour, itemDay, layoutDay, monthDays, placeTasks, rangeLabel, shiftAnchor, wallClock, weekDays, weekEvents, type Block } from './calendar';
+import { firstHour, itemDay, layoutDay, monthDays, placeTasks, rangeLabel, shiftAnchor, threadMinutes, wallClock, weekDays, weekEvents, type Block } from './calendar';
 import type { InboxItem } from './items';
 
 const item = (over: Partial<InboxItem>): InboxItem => ({ key: 'k', kind: 'task', ring: 2, title: 'Oil the hinges', meta: '', threadId: null, ...over });
@@ -127,5 +127,18 @@ describe('layoutDay', () => {
 	it('opens the grid at 8 AM unless something starts sooner', () => {
 		expect(firstHour([])).toBe(8);
 		expect(firstHour([block('a', 6.5, 7)])).toBe(6);
+	});
+});
+
+describe('threadMinutes', () => {
+	const b = (key: string, start: number, end: number, threadId: string | null): Block => ({ key, day: '2026-11-24', start, end, title: key, threadId });
+	it('adds timed tasks and events per thread, rounded to five minutes', () => {
+		const out = threadMinutes([b('a', 9, 10.5, 't1'), b('b', 14, 14.33, 't1'), b('c', 8, 9, 't2')]);
+		expect(out.get('t1')).toBe(110);
+		expect(out.get('t2')).toBe(60);
+	});
+	it('leaves out all-day tasks and things in no thread', () => {
+		const out = threadMinutes([b('a', -1, -1, 't1'), b('b', 9, 10, null)]);
+		expect(out.size).toBe(0);
 	});
 });

@@ -26,7 +26,7 @@
 	 * a thing and return.
 	 */
 	import { untrack } from 'svelte';
-	import { Button, TextAction } from '$lib';
+	import { Button, IconButton, TextAction } from '$lib';
 	import Segmented from '$lib/components/Segmented.svelte';
 	import { getSkyWeek, type ProjectSummary } from '$lib/api/client';
 	import { fetchDay } from '$lib/timeline/day';
@@ -353,6 +353,22 @@
 	const clip = (s: string) => (s.length > 30 ? `${s.slice(0, 28).trimEnd()}…` : s);
 	const about = (h: number) => (h < 1 ? 'less than an hour' : `about ${Math.round(h)} hour${Math.round(h) === 1 ? '' : 's'}`);
 
+	// ── a place you chose on the map ─────────────────────────────────────
+	/** The place whose card is open, in a week or a month. */
+	let chosen = $state<string | null>(null);
+	const card = $derived.by(() => {
+		const c = chosen ? circles.find((x) => x.id === chosen) : null;
+		if (!c) return null;
+		const been = c.hours > 0 ? `You were here ${about(c.hours)} this ${range}.` : '';
+		const plan = c.planned > 0 ? `Your calendar has you here ${about(c.planned)} more.` : '';
+		return { name: c.name, say: [been, plan].filter(Boolean).join(' ') || `On your map this ${range}.`, here: items.filter((it) => placeOf(it)?.id === c.id) };
+	});
+	// A card is for the range it was opened in.
+	$effect(() => {
+		void range;
+		chosen = null;
+	});
+
 	// ── scrubbing along the day ──────────────────────────────────────────
 
 	/** The moment the pointer is at on the day's timeline, or null. */
@@ -561,7 +577,18 @@
 				{/each}
 			{/if}
 			{#each circles as c (c.id)}
-				<span class="stop" class:planned={!c.lived} style:left="{c.x}px" style:top="{c.y}px" data-tip="{c.name}, {about(c.hours + c.planned)} this {range}"></span>
+				<button
+					type="button"
+					class="stop place"
+					class:planned={!c.lived}
+					class:on={chosen === c.id}
+					style:left="{c.x}px"
+					style:top="{c.y}px"
+					aria-label={c.name}
+					aria-pressed={chosen === c.id}
+					data-tip="{c.name}, {about(c.hours + c.planned)} this {range}"
+					onclick={() => (chosen = chosen === c.id ? null : c.id)}
+				></button>
 			{/each}
 			{#if route?.you}
 				<span class="you" style:left="{route.you.x}px" style:top="{route.you.y}px"></span>
@@ -591,6 +618,24 @@
 					<span class="tag {t.tone}" class:leftward={!spot.right} style:left="{spot.anchor}px" style:top="{spot.y}px">{t.text}</span>
 				{/if}
 			{/each}
+
+			{#if card}
+				<aside class="card glass" aria-label={card.name}>
+					<div class="kicker">
+						<span>Place</span>
+						<IconButton icon="mynaui:x" label="Close" size="nested" onclick={() => (chosen = null)} />
+					</div>
+					<h3 class="ctitle">{card.name}</h3>
+					<p class="csay">{card.say}</p>
+					{#if card.here.length}
+						<ul class="crows">
+							{#each card.here as it (it.key)}
+								<li><button type="button" class="crow" onclick={() => onPick(it.key)}><span class="cdot" style:background={tone(it)}></span><span class="clabel">{it.title}</span></button></li>
+							{/each}
+						</ul>
+					{/if}
+				</aside>
+			{/if}
 
 			<div class="key glass">
 				<span><span class="swatch been"></span>Where you have been</span>
@@ -862,6 +907,82 @@
 		height: 14px;
 		border: 2px solid var(--color-primary);
 		background: var(--color-page);
+	}
+	/* A week's or month's place takes a click, which opens its card. */
+	button.place {
+		padding: 0;
+		cursor: pointer;
+		transition: transform var(--motion-hover-out) var(--ease-premium);
+	}
+	button.place:hover,
+	button.place.on {
+		transform: translate(-50%, -50%) scale(1.4);
+	}
+
+	/* The card for the place you chose. */
+	.card {
+		left: 16px;
+		top: 16px;
+		width: 312px;
+		max-width: calc(100% - 32px);
+		padding: 12px 16px 16px;
+	}
+	.kicker {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		font-size: var(--text-caption);
+		color: var(--color-foreground-muted);
+	}
+	.ctitle {
+		margin: 4px 0 0;
+		font-family: var(--font-serif);
+		font-size: var(--text-lead);
+		font-weight: 400;
+		line-height: 1.2;
+		color: var(--color-foreground);
+	}
+	.csay {
+		margin: 8px 0 0;
+		font-size: var(--text-small);
+		line-height: 1.55;
+		color: var(--color-foreground-muted);
+	}
+	.crows {
+		margin: 12px -8px 0;
+		padding: 0;
+		list-style: none;
+	}
+	.crow {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		width: 100%;
+		height: 32px;
+		padding: 0 8px;
+		border: 0;
+		border-radius: var(--radius-md);
+		background: none;
+		font: inherit;
+		font-size: var(--text-small);
+		color: var(--color-foreground);
+		text-align: left;
+		cursor: pointer;
+	}
+	.crow:hover {
+		background: var(--hover-bg);
+	}
+	.cdot {
+		flex: none;
+		width: 8px;
+		height: 8px;
+		border-radius: 50%;
+	}
+	.clabel {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 	.you {
 		width: 16px;

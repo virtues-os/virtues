@@ -22,12 +22,17 @@
 		rangeDays,
 		rangeLabel,
 		shiftAnchor,
+		threadMinutes,
 		wallClock,
 		weekEvents,
 		type Block,
 		type CalendarRange,
 	} from '$lib/inbox/calendar';
 	import { calendarState as saved } from '$lib/inbox/calendar-state.svelte';
+	import { dueBefore, movePatch, proposePlan, type Plan, type PlanKind } from '$lib/inbox/plan';
+	import { contextMenu } from '$lib/stores/contextMenu.svelte';
+	import { tasksStore } from '$lib/stores/tasks.svelte';
+	import { toast } from 'svelte-sonner';
 	import type { InboxItem } from '$lib/inbox/items';
 	import { projectColor } from '$lib/sidebar/pin-colors';
 	import { newTaskDialog } from '$lib/stores/newTask.svelte';
@@ -42,6 +47,9 @@
 		threads,
 		now,
 		stateKey = 'default',
+		lit = null,
+		onLink,
+		minutes = $bindable(),
 	}: {
 		items: InboxItem[];
 		picked?: string | null;
@@ -51,6 +59,12 @@
 		now: Date;
 		/** Which Inbox tab this calendar belongs to, so two tabs keep their own range and day. */
 		stateKey?: string;
+		/** What the pointer is on, here or in the List: `k:` and a task's key, or `t:` and a thread's id. Its blocks light and the rest dim. */
+		lit?: string | null;
+		/** The pointer moved onto a block, or off one (null). */
+		onLink?: (id: string | null) => void;
+		/** Each thread's time in the range shown, in minutes, for the List's headings. */
+		minutes?: ReadonlyMap<string, number>;
 	} = $props();
 
 	// This tab's range and day, made the first time the tab shows a calendar.
@@ -121,7 +135,7 @@
 	});
 
 	const timedOn = (day: string): Block[] => [...(events.get(day) ?? []), ...(tasks.timed.get(day) ?? [])];
-	const columns = $derived(days.map((day) => ({ day, blocks: layoutDay(timedOn(day), MIN_BLOCK / HOUR) })));
+	const columns = $derived(days.map((day) => ({ day, blocks: layoutDay([...timedOn(day), ...(proposedOn.get(day) ?? [])], MIN_BLOCK / HOUR) })));
 	const hasAllDay = $derived(shown.some((d) => (tasks.allDay.get(d)?.length ?? 0) > 0));
 	const empty = $derived(loaded && !failed && shown.every((d) => timedOn(d).length === 0 && !(tasks.allDay.get(d)?.length ?? 0)));
 
@@ -237,21 +251,114 @@
 
 	/** A month cell's things: its all-day tasks first, then by the hour. */
 	function monthThings(day: string): Block[] {
-		const allDay: Block[] = (tasks.allDay.get(day) ?? []).map((it) => ({ key: it.key, day, start: -1, end: -1, title: it.title, item: it, threadId: it.threadId }));
-		return [...allDay, ...timedOn(day).sort((a, b) => a.start - b.start)];
+		const allDay: Block[] = (tasks.allDay.get(day) ?? []).map((it) => allDayBlock(it, day));
+		return [...allDay, ...[...timedOn(day), ...(proposedOn.get(day) ?? [])].sort((a, b) => a.start - b.start)];
 	}
+	// ── a block and its row light together ─────────────────────────────────
+	/** The thread a block is in: an event's own, or its task's. */
+	const threadIdOf = (b: Block): string | null => b.threadId ?? (b.item ? (threadOf(b.item)?.id ?? null) : null);
+	const linkOf = (b: Block): string | null => (b.item ? `k:${b.item.key}` : b.threadId ? `t:${b.threadId}` : null);
+	const litOn = (b: Block) => !!lit && ((!!b.item && lit === `k:${b.item.key}`) || (!!threadIdOf(b) && lit === `t:${threadIdOf(b)}`));
+	const allDayBlock = (it: InboxItem, day: string): Block => ({ key: it.key, day, start: -1, end: -1, title: it.title, item: it, threadId: it.threadId });
+	const inRange = $derived(range === 'month' ? days.filter(inMonth) : shown);
+	const rangeBlocks = $derived(inRange.flatMap(timedOn));
+	/** Something in the range is lit, so everything else steps back. A lit task that is not on the calendar dims nothing. */
+	const dimming = $derived(!!lit && (rangeBlocks.some(litOn) || inRange.some((d) => (tasks.allDay.get(d) ?? []).some((it) => litOn(allDayBlock(it, d))))));
+	$effect(() => {
+		minutes = threadMinutes(rangeBlocks.map((b) => ({ ...b, threadId: threadIdOf(b) })));
+	});
+	const enter = (b: Block) => () => onLink?.(linkOf(b));
+	const leave = () => onLink?.(null);
+
+	// ── a plan, proposed until you keep it ─────────────────────────────────
+	let plan = $state<Plan | null>(null);
+	/** Moves you took out of the plan, by task key. */
+	let dropped = $state<ReadonlySet<string>>(new Set());
+	let keeping = $state(false);
+	const moves = $derived(plan ? plan.moves.filter((m) => !dropped.has(m.key)) : []);
+	/** The tasks a plan moves; where they are now shows faded. */
+	const moving = $derived(new Set(moves.map((m) => m.key)));
+	const proposedOn = $derived.by(() => {
+		const out = new Map<string, Block[]>();
+		for (const m of moves) {
+			const b: Block = { key: `plan:${m.key}`, day: m.day, start: m.start, end: m.end, title: m.title, item: m.item, threadId: m.item.threadId };
+			const list = out.get(m.day);
+			if (list) list.push(b);
+			else out.set(m.day, [b]);
+		}
+		return out;
+	});
+	const isProposed = (b: Block) => b.key.startsWith('plan:');
+	const isMoving = (b: Block) => !isProposed(b) && !!b.item && moving.has(b.item.key);
+	const planLabel = $derived(range === 'day' ? (anchorDay === today ? 'Plan today' : 'Plan this day') : range === 'week' ? 'Plan this week' : 'Plan this month');
+	const placeLabel = $derived(range === 'day' ? 'Place this day’s tasks' : range === 'week' ? 'Place this week’s tasks' : 'Place this month’s tasks');
+
+	function propose(kind: PlanKind, alt = false) {
+		dropped = new Set();
+		plan = proposePlan(kind, {
+			days: range === 'month' ? days.filter(inMonth) : shown,
+			today,
+			nowHour,
+			timed: timedOn,
+			allDay: (d) => tasks.allDay.get(d) ?? [],
+			alt,
+		});
+	}
+	const planDefault = () => propose(range === 'day' && anchorDay === today ? 'today' : 'week');
+	function planMenu(e: MouseEvent) {
+		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+		contextMenu.show({ x: r.left, y: r.bottom + 4 }, [
+			{ id: 'week', label: placeLabel, description: 'Fits what has no time yet around your calendar.', action: () => propose('week') },
+			{ id: 'today', label: 'Plan the rest of today', description: 'Only today, starting from now.', disabled: !days.includes(today), action: () => propose('today') },
+			{ id: 'evenings', label: 'Keep my evenings free', description: 'Moves tasks out of the hours after 6:00 PM.', dividerBefore: true, action: () => propose('evenings') },
+		]);
+	}
+	function leaveOut(key: string) {
+		dropped = new Set([...dropped, key]);
+	}
+	async function keep() {
+		if (!plan || keeping) return;
+		const kept = moves.filter((m) => m.item.task);
+		const before = new Map(kept.map((m) => [m.item.task!.id, dueBefore(m.item)]));
+		keeping = true;
+		const results = await Promise.allSettled(kept.map((m) => tasksStore.update(m.item.task!.id, movePatch(m, zone))));
+		keeping = false;
+		plan = null;
+		const saved = kept.filter((_, i) => results[i].status === 'fulfilled').map((m) => m.item.task!.id);
+		if (saved.length < kept.length) {
+			console.error('[InboxCalendar] keeping the plan failed:', results.filter((r) => r.status === 'rejected'));
+			toast.error("Your server couldn't save all of that plan", { description: 'What it saved is on the calendar. Try again for the rest' });
+		}
+		if (!saved.length) return;
+		toast('Plan kept.', {
+			action: {
+				label: 'Undo',
+				onClick: () =>
+					void Promise.allSettled(saved.map((id) => tasksStore.update(id, before.get(id)!))).then((rs) => {
+						if (rs.some((r) => r.status === 'rejected')) toast.error("Your server couldn't put every task back", { description: 'Check their times on the calendar' });
+					}),
+			},
+		});
+	}
+	// A plan is for the range it was made for.
+	$effect(() => {
+		void range;
+		void anchorDay;
+		untrack(() => (plan = null));
+	});
+
 	const emptyWord = $derived(range === 'day' ? 'day' : range === 'week' ? 'week' : 'month');
 </script>
 
 {#snippet chip(b: Block)}
 	{@const color = colorOf(b)}
 	{#if b.item || b.url}
-		<button type="button" class="chip" class:event={!b.item} class:task={!!b.item} class:on={!!b.item && b.item.key === picked} class:past={isPast(b)} data-inbox-key={b.item?.key} onclick={() => openBlock(b)} data-tip={b.title}>
+		<button type="button" class="chip" class:event={!b.item} class:task={!!b.item} class:on={!!b.item && b.item.key === picked} class:past={isPast(b) && !isProposed(b)} class:prop={isProposed(b)} class:ghost={isMoving(b)} class:lit={dimming && litOn(b)} class:dim={dimming && !litOn(b)} data-inbox-key={isProposed(b) ? undefined : b.item?.key} onclick={() => (isProposed(b) && b.item ? leaveOut(b.item.key) : openBlock(b))} onmouseenter={enter(b)} onmouseleave={leave} data-tip={isProposed(b) ? 'Proposed. Click to leave it out' : b.title}>
 			{#if color}<span class="tile" style:background={color}></span>{/if}
 			<span class="label">{b.title}</span>
 		</button>
 	{:else}
-		<span class="chip event" class:past={isPast(b)} data-tip={b.title}><span class="label">{b.title}</span></span>
+		<span class="chip event" class:past={isPast(b)} class:lit={dimming && litOn(b)} class:dim={dimming && !litOn(b)} data-tip={b.title}><span class="label">{b.title}</span></span>
 	{/if}
 {/snippet}
 
@@ -286,7 +393,26 @@
 			<IconButton icon="mynaui:chevron-right" label="Later" size="nested" onclick={() => shift(1)} />
 		</span>
 		<Segmented label="Range" value={range} options={RANGES} onchange={setRange} />
+		<span class="planbtn">
+			<Button onclick={planDefault}>{planLabel}</Button>
+			<IconButton icon="mynaui:chevron-down" label="More ways to plan" size="nested" onclick={planMenu} />
+		</span>
 	</div>
+
+	{#if plan}
+		<div class="proposal" role="status">
+			<p class="pkick"><span class="psw"></span>Proposed. Nothing has changed yet.</p>
+			<p class="ptitle">{plan.title}</p>
+			<p class="pnote">{plan.note}</p>
+			<div class="pacts">
+				{#if moves.length}
+					<Button onclick={keep} loading={keeping}>Keep this plan</Button>
+					<Button variant="ghost" onclick={() => plan && propose(plan.kind, !plan.alt)}>Try again</Button>
+				{/if}
+				<Button variant="ghost" onclick={() => (plan = null)}>{moves.length ? 'Cancel' : 'Close'}</Button>
+			</div>
+		</div>
+	{/if}
 
 	{#if range !== 'month'}
 		<div class="days">
@@ -306,7 +432,7 @@
 					{@const list = tasks.allDay.get(day) ?? []}
 					<div class="acell" class:gone={hidden(day)} inert={hidden(day)}>
 						{#each allDayOpen ? list : list.slice(0, ALL_DAY_SHOWN) as it (it.key)}
-							{@render chip({ key: it.key, day, start: -1, end: -1, title: it.title, item: it, threadId: it.threadId })}
+							{@render chip(allDayBlock(it, day))}
 						{/each}
 						{#if list.length > ALL_DAY_SHOWN}
 							<span class="more"><TextAction quiet onclick={() => (allDayOpen = !allDayOpen)}>{allDayOpen ? 'Fewer' : 'More'}</TextAction></span>
@@ -335,7 +461,24 @@
 									{@const h = Math.max((b.end - b.start) * HOUR - 2, MIN_BLOCK)}
 									{@const style = `top: ${b.start * HOUR + 1}px; height: ${h}px; left: calc(${(b.lane / b.lanes) * 100}% + 4px); width: calc(${100 / b.lanes}% - 6px)`}
 									{#if b.item || b.url}
-										<button type="button" class="blk" class:event={!b.item} class:task={!!b.item} class:on={!!b.item && b.item.key === picked} class:past={isPast(b)} data-inbox-key={b.item?.key} {style} onclick={() => openBlock(b)} data-tip={b.title}>
+										<button
+											type="button"
+											class="blk"
+											class:event={!b.item}
+											class:task={!!b.item}
+											class:on={!!b.item && b.item.key === picked}
+											class:past={isPast(b) && !isProposed(b)}
+											class:prop={isProposed(b)}
+											class:ghost={isMoving(b)}
+											class:lit={dimming && litOn(b)}
+											class:dim={dimming && !litOn(b)}
+											data-inbox-key={isProposed(b) ? undefined : b.item?.key}
+											{style}
+											onclick={() => (isProposed(b) && b.item ? leaveOut(b.item.key) : openBlock(b))}
+											onmouseenter={enter(b)}
+											onmouseleave={leave}
+											data-tip={isProposed(b) ? 'Proposed. Click to leave it out' : b.title}
+										>
 											<span class="bl">
 												{#if color}<span class="tile" style:background={color}></span>{/if}
 												<span class="label">{b.title}</span>
@@ -343,7 +486,7 @@
 											{#if h >= TIME_SHOWN}<span class="time">{span(b.start, b.end)}</span>{/if}
 										</button>
 									{:else}
-										<div class="blk event" class:past={isPast(b)} {style} data-tip={b.title}>
+										<div class="blk event" class:past={isPast(b)} class:lit={dimming && litOn(b)} class:dim={dimming && !litOn(b)} {style} data-tip={b.title}>
 											<span class="bl">
 												{#if color}<span class="tile" style:background={color}></span>{/if}
 												<span class="label">{b.title}</span>
@@ -396,6 +539,7 @@
 	<div class="legend">
 		<span class="lg"><span class="sw event"></span>Calendar</span>
 		<span class="lg"><span class="sw task"></span>Task</span>
+		{#if plan}<span class="lg"><span class="sw prop"></span>Proposed</span>{/if}
 	</div>
 </section>
 
@@ -590,6 +734,7 @@
 		text-align: left;
 		color: var(--color-foreground);
 		transition:
+			opacity var(--motion-state) var(--ease-premium),
 			background-color var(--motion-hover-out) var(--ease-premium),
 			border-color var(--motion-hover-out) var(--ease-premium);
 	}
@@ -618,6 +763,74 @@
 	}
 	.past {
 		opacity: 0.5;
+	}
+	/* A plan's blocks, proposed until you keep it, and where those tasks are now. */
+	.prop {
+		background: color-mix(in srgb, var(--color-primary) 8%, transparent);
+		border: 1px dashed var(--color-primary);
+	}
+	button.prop:hover {
+		background: color-mix(in srgb, var(--color-primary) 14%, transparent);
+	}
+	.ghost {
+		opacity: 0.45;
+	}
+	.ghost .label {
+		text-decoration: line-through;
+	}
+	.planbtn {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+	}
+	.proposal {
+		flex: none;
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		padding: 12px 16px;
+		border-bottom: 1px solid var(--color-border-subtle);
+	}
+	.proposal p {
+		margin: 0;
+	}
+	.pkick {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		font-size: var(--text-caption);
+		color: var(--color-foreground-muted);
+	}
+	.psw {
+		width: 12px;
+		height: 8px;
+		box-sizing: border-box;
+		border: 1px dashed var(--color-primary);
+		border-radius: var(--radius-xs);
+	}
+	.ptitle {
+		font-family: var(--font-serif);
+		font-size: var(--text-lead);
+		color: var(--color-foreground);
+	}
+	.pnote {
+		font-size: var(--text-small);
+		line-height: 1.5;
+		color: var(--color-foreground-muted);
+	}
+	.pacts {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin-top: 6px;
+	}
+	/* The pointer is on a task or a thread, here or in the List: its time lights and the rest steps back. */
+	.dim {
+		opacity: 0.28;
+	}
+	.lit {
+		opacity: 1;
+		border-color: var(--color-foreground);
 	}
 	.bl {
 		display: flex;

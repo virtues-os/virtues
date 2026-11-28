@@ -34,6 +34,7 @@
 	import TaskCheck from '$lib/components/tasks/TaskCheck.svelte';
 	import { projectColor } from '$lib/sidebar/pin-colors';
 	import { toggleTaskDone } from '$lib/tasks/actions';
+	import { durationLabel } from '$lib/tasks/duration';
 	import { subjectIcon } from '$lib/tasks/homes';
 	import { isoDay } from '$lib/tasks/due';
 	import { motionMs } from '$lib/utils/motion';
@@ -58,6 +59,9 @@
 		onDone,
 		onMenu,
 		under,
+		lit = null,
+		onLink,
+		minutes,
 	}: {
 		/** The sections to draw, already capped. */
 		sections: ListSection[];
@@ -91,6 +95,12 @@
 		onMenu?: (e: MouseEvent, it: InboxItem) => void;
 		/** Drawn under a chosen question, where the page has no room beside the list. */
 		under?: Snippet<[InboxItem]>;
+		/** What the pointer is on, here or on the calendar beside: `k:` and a task's key, or `t:` and a thread's id. */
+		lit?: string | null;
+		/** Given, a row or a thread's heading says when the pointer is on it (null when it leaves), so the calendar can light its time. */
+		onLink?: (id: string | null) => void;
+		/** A thread's time on the calendar beside, in minutes, shown at the end of its heading. */
+		minutes?: ReadonlyMap<string, number>;
 	} = $props();
 
 
@@ -249,8 +259,15 @@
 {#each shown as s (s.key)}
 	{@const open = !folded.has(s.key)}
 	{@const head = s.thread ? threadById(s.thread) : null}
+	{@const total = head ? minutes?.get(head.id) : undefined}
 	<section aria-label={s.name} data-thread-section={s.thread} class:lifted={drag?.kind === 'thread' && drag.id === s.thread}>
-		<h3 class="group">
+		<!-- svelte-ignore a11y_no_static_element_interactions -->
+		<h3
+			class="group"
+			class:lit={!!head && lit === `t:${head.id}`}
+			onmouseenter={() => head && onLink?.(`t:${head.id}`)}
+			onmouseleave={() => head && onLink?.(null)}
+		>
 			{#if head}
 				<button
 					type="button"
@@ -272,6 +289,7 @@
 				>
 					<Icon icon="mynaui:chevron-down" width="16" />
 				</button>
+				{#if total}<span class="total">{durationLabel(total)}</span>{/if}
 			{:else if s.subject && onSubject}
 				{@const subject = s.subject}
 				<button type="button" class="open" onclick={() => onSubject(subject)}>
@@ -312,7 +330,10 @@
 							class:lifted={drag?.kind === 'task' && drag.key === it.key}
 							class:reminded={!!it.reminded}
 							class:offers={canRemind}
+							class:lit={lit === `k:${it.key}`}
 							data-inbox-key={it.key}
+							onmouseenter={() => onLink?.(`k:${it.key}`)}
+							onmouseleave={() => onLink?.(null)}
 							oncontextmenu={(e) => onMenu?.(e, it)}
 							onpointerdown={(e) => movable && press(e, { kind: 'task', key: it.key, section: s.key })}
 							onclick={() => !justDragged && onPick(it.key)}
@@ -492,6 +513,19 @@
 	}
 	.row.on {
 		background: var(--active-bg);
+	}
+	/* Its block on the calendar beside is under the pointer. */
+	.row.lit {
+		background: var(--hover-bg);
+	}
+	/* A thread's time on the calendar beside, at the far end of its heading. */
+	.total {
+		margin-left: auto;
+		font-family: var(--font-sans);
+		font-size: var(--text-small);
+		color: var(--color-foreground-muted);
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
 	}
 	/* Out of the Inbox until its reminder: listed only when you ask to see these. */
 	.row.reminded {

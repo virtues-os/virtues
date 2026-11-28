@@ -439,6 +439,10 @@
 	const listLeft = $derived(view === 'list' || ((view === 'calendar' || view === 'map') && wide));
 	/** The Table's rows in the order it has them sorted, which it reports. */
 	let tableOrder = $state<InboxItem[]>([]);
+	/** While the calendar sits beside the List, what the pointer is on in either (`k:` a task, `t:` a thread), so both light it. */
+	let link = $state<string | null>(null);
+	/** Each thread's time on that calendar, in minutes, for the List's headings. */
+	let calMinutes = $state<ReadonlyMap<string, number>>(new Map());
 	/** What J and K walk: the things the view shows, in the order it shows them. */
 	const walked = $derived(view === 'map' && !listLeft ? todays : view === 'table' ? tableOrder : listLeft ? listOrder : items);
 
@@ -544,6 +548,12 @@
 		const now = stays && fresh ? { ...was.it, task: fresh, reminded: hidden ? { until: hidden, label: remindLabel(hidden, new Date()) } : undefined, triage: undefined } : live;
 		shownBefore = now ? { it: now, choice, view } : null;
 		return now;
+	});
+	/** The calendar is beside the List only while nothing is open on the right. */
+	const linked = $derived(view === 'calendar' && wide && !current && !thread);
+	// Opening a task takes the calendar away under the pointer, so no mouseleave comes; the light goes with it.
+	$effect(() => {
+		if (!linked) link = null;
 	});
 
 	// Letting go lasts until you leave the view.
@@ -994,6 +1004,9 @@
 						onDone={finish}
 						onMenu={rowMenu}
 						under={wide ? undefined : rowUnder}
+						lit={linked ? link : null}
+						onLink={linked ? (id) => (link = id) : undefined}
+						minutes={linked ? calMinutes : undefined}
 					/>
 				</div>
 			{/if}
@@ -1084,7 +1097,9 @@
 					<div class="cal-pane"><InboxMap stateKey={tab.id} {items} {now} picked={null} onPick={pick} {threadOf} /></div>
 				{:else if view === 'calendar'}
 					<!-- The list is on the left, so the right side holds the calendar until you choose something. -->
-					<div class="cal-pane"><InboxCalendar stateKey={tab.id} {items} picked={null} onPick={pick} {threadOf} threads={activeThreads} {now} /></div>
+					<div class="cal-pane">
+						<InboxCalendar stateKey={tab.id} {items} picked={null} onPick={pick} {threadOf} threads={activeThreads} {now} lit={link} onLink={(id) => (link = id)} bind:minutes={calMinutes} />
+					</div>
 				{:else if atZero}
 					<!-- The background fills the right side (above). -->
 				{:else if view === 'list'}
