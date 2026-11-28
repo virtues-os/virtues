@@ -224,6 +224,16 @@ function writePendingStartWith(v: StartWith | null): void {
  *  change. The server gets the answer they stop on. */
 const START_WITH_SETTLE_MS = 600;
 
+/** The answer a server older than the Welcome question takes for each new
+ *  one with the same meaning: the reverse of migration 0107, which turned
+ *  `patterns` into `numbers` and kept `days` and `ownership`. `insights` and
+ *  `threads` have no older answer. */
+const LEGACY_START_WITH: Partial<Record<StartWith, string>> = {
+	days: 'days',
+	numbers: 'patterns',
+	ownership: 'ownership',
+};
+
 class SetupStore {
 	profile = $state<Profile | null>(null);
 	assistantName = $state(DEFAULT_ASSISTANT_NAME);
@@ -289,21 +299,46 @@ class SetupStore {
 
 	/** Send the waiting answer to the server, if there is one. Saves run one
 	 *  at a time, so the server ends on the last answer picked. A save that
-	 *  fails keeps the answer waiting for the next `refresh`. */
+	 *  fails to arrive keeps the answer waiting for the next `refresh`.
+	 *
+	 *  A server older than the Welcome question refuses its new answers with
+	 *  a 400. It gets the old answer with the same meaning, when there is one
+	 *  (`LEGACY_START_WITH`). An answer it can't take at all is not stored for
+	 *  later: sent after the server updates, it would replace whatever the
+	 *  person chose in Settings by then. */
 	savePendingStartWith(): Promise<void> {
 		if (prePair.active || !this.pendingStartWith || this.startWithRefused) return Promise.resolve();
 		if (this.startWithSaving) return this.startWithSaving.then(() => this.savePendingStartWith());
 		const v = this.pendingStartWith;
+		const settled = () => {
+			if (this.pendingStartWith === v) {
+				this.pendingStartWith = null;
+				writePendingStartWith(null);
+			}
+		};
 		this.startWithSaving = (async () => {
 			try {
 				await updateProfile({ start_with: v });
 				if (this.profile) this.profile = { ...this.profile, start_with: v };
-				if (this.pendingStartWith === v) {
-					this.pendingStartWith = null;
+				settled();
+			} catch (e) {
+				const refused = e instanceof ApiError && e.status >= 400 && e.status < 500;
+				const legacy = LEGACY_START_WITH[v];
+				if (refused && legacy) {
+					try {
+						await updateProfile({ start_with: legacy } as Parameters<typeof updateProfile>[0]);
+						settled();
+						return;
+					} catch (again) {
+						console.warn('[setup] the server did not take the older answer either', again);
+					}
+				}
+				// Kept on this page for this device's own Meet yourself, and no
+				// longer stored, so a later launch sends nothing.
+				if (refused) {
+					this.startWithRefused = true;
 					writePendingStartWith(null);
 				}
-			} catch (e) {
-				if (e instanceof ApiError && e.status >= 400 && e.status < 500) this.startWithRefused = true;
 				console.warn('[setup] the server did not take the answer to What brings you here', e);
 			} finally {
 				this.startWithSaving = null;

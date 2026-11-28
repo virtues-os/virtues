@@ -272,6 +272,22 @@ fn apply_byo_model(body: &Value, byo: &crate::api::settings_byo::ByoCredential) 
 /// process never has it.
 pub const APPLET_RUN_ENV: &str = "VIRTUES_APPLET_RUN_ID";
 
+/// The person's own AI key, when one is saved and active. A saved key that
+/// can't be read (it fails to decrypt after a restore onto another server, the
+/// row is missing a field, the read fails) refuses the call. Sending the call
+/// to the wallet instead would move the person's data to Virtues' gateway, and
+/// bill them, when they chose their own AI so that it would not.
+async fn byo_or_refuse(pool: &PgPool) -> Result<Option<crate::api::settings_byo::ByoCredential>> {
+    crate::api::settings_byo::load_byo_credential(pool).await.map_err(|e| {
+        tracing::error!(error = %e, "the saved AI key could not be read; the call was not sent");
+        anyhow!(BYO_UNREADABLE)
+    })
+}
+
+/// What a call says when the person's own AI key can't be read.
+pub const BYO_UNREADABLE: &str =
+    "Your own AI's key couldn't be read, so nothing was sent. Save the key again in Settings → Models → Your own AI provider.";
+
 /// The sentence for a metered 402, with its code — prose for the owner, code
 /// for the support conversation, in one string because every caller here
 /// surfaces a single `Error::ExternalApi(String)`.
@@ -607,7 +623,7 @@ impl BearerClient {
     /// Web search and the non-AI routes never divert.
     pub async fn post_json(&self, path: &str, body: &Value) -> Result<ApiResponse> {
         if diverts_to_byo(path) {
-            if let Ok(Some(byo)) = crate::api::settings_byo::load_byo_credential(&self.pool).await {
+            if let Some(byo) = byo_or_refuse(&self.pool).await? {
                 return self.post_direct_upstream(path, body, &byo).await;
             }
         }
@@ -876,7 +892,7 @@ impl BearerClient {
         // BYO fork — the streaming twin of the one in `post_json`. Gated on
         // the same `diverts_to_byo` predicate so the two cannot drift.
         if diverts_to_byo(path) {
-            if let Ok(Some(byo)) = crate::api::settings_byo::load_byo_credential(&self.pool).await {
+            if let Some(byo) = byo_or_refuse(&self.pool).await? {
                 return self.stream_direct_upstream(body, &byo).await;
             }
         }
@@ -1124,6 +1140,48 @@ mod byo_fork_tests {
         assert_eq!(search.body["served_by"], "virtues-api", "the search went to the owner's endpoint");
         assert_eq!(search.body["path"], "/v1/ai/search");
         assert_ne!(search.body["bearer"], "Bearer sk-example", "the owner's key went to virtues-api");
+    }
+
+    /// A saved key that can't be read refuses the call. Falling through to
+    /// the wallet would send the owner's chat to virtues-api.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn an_unreadable_byo_key_refuses_and_never_reaches_the_wallet(pool: PgPool) {
+        crate::credentials::ensure_test_key();
+        let ours = answering_as("virtues-api").await;
+        sqlx::query(
+            "INSERT INTO credentials (id, key, name, status, secrets_ciphertext, metadata) \
+             VALUES ('cred_byo', $1, 'BYO example', 'active', 'not a sealed key', $2)",
+        )
+        .bind(crate::api::settings_byo::BYO_SOURCE_ID)
+        .bind(json!({ "endpoint_url": "http://127.0.0.1:9/v1/chat/completions" }))
+        .execute(&pool)
+        .await
+        .unwrap();
+        renew::store_api_key(&pool, "vk-example").await.unwrap();
+
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let client = BearerClient {
+            http: http.clone(),
+            completion_http: http.clone(),
+            stream_http: http,
+            pool,
+            api_url: ours,
+            atlas_url: String::new(),
+            purpose: Purpose::User,
+            feature: None,
+        };
+
+        let Err(err) = client.post_json("/v1/ai/chat/completions", &json!({ "model": "m", "messages": [] })).await
+        else {
+            panic!("the call went somewhere");
+        };
+        assert_eq!(err.to_string(), BYO_UNREADABLE);
+        let err = client
+            .stream("/v1/ai/chat/completions", &json!({ "model": "m", "messages": [], "stream": true }))
+            .await
+            .err()
+            .expect("the stream went somewhere");
+        assert_eq!(err.to_string(), BYO_UNREADABLE);
     }
 
     fn completion(status: u16, body: Value) -> ApiResponse {

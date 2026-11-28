@@ -55,9 +55,15 @@ struct StartCommand: ParsableCommand {
 
         print("Full Disk Access: \(MessageMonitor.canReadMessagesDB() ? "granted" : "DENIED")")
         print("Accessibility:    \(WindowTitle.isTrusted ? "granted" : "DENIED (window titles will be empty)")")
-        // Call recording is on by default, so ask for its two grants now. The
-        // daemon starts during Setup; asking here keeps the prompts out of a call.
-        CallAudioPermission.requestIfNeeded()
+        // Call recording is off until the person turns it on (`callRecordingIsOn`).
+        // A call records everyone on it, so it is never started by connecting
+        // this Mac. When it is on, its two grants are asked for now, at start,
+        // which keeps the prompts out of a call.
+        let recordCalls = callRecordingIsOn()
+        if recordCalls {
+            CallAudioPermission.requestIfNeeded()
+        }
+        print("Call recording:   \(recordCalls ? "on" : "off")")
         print("Press Ctrl+C to stop\n")
 
         // Touch the Messages DB with a real read-open right at startup. A denied
@@ -112,7 +118,7 @@ struct StartCommand: ParsableCommand {
         presenceMonitor.start()
         // Process taps need macOS 14.4. The app requires newer, but the
         // collector still builds for older systems.
-        if #available(macOS 14.4, *) {
+        if recordCalls, #available(macOS 14.4, *) {
             let callAudioMonitor = CallAudioMonitor()
             callAudioMonitor.start()
             globalCallAudioStop = callAudioMonitor.stop
@@ -165,4 +171,14 @@ struct StartCommand: ParsableCommand {
         // Run forever
         RunLoop.main.run()
     }
+}
+
+/// The file whose presence turns call recording on: `~/.virtues/call-recording`.
+/// Off is the default, because a call records everyone on it and the person
+/// has to choose that. Read once at start: the collector restarts to pick up
+/// a change, as it does for a new config.
+let callRecordingFlag = Config.configDir.appendingPathComponent("call-recording")
+
+func callRecordingIsOn() -> Bool {
+    FileManager.default.fileExists(atPath: callRecordingFlag.path)
 }

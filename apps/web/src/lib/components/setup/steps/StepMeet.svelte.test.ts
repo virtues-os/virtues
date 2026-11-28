@@ -356,6 +356,32 @@ describe('StepMeet', () => {
 		expect(api.getSetupMeet).toHaveBeenCalledTimes(3);
 	});
 
+	it('says at once what it can on a server older than the setup pass', async () => {
+		api.startSetupPass.mockRejectedValue(new api.ApiError(404, 'not_found'));
+		api.getSetupMeet.mockRejectedValue(new api.ApiError(404, 'not_found'));
+		open();
+		await settle();
+		expect(api.getSetupMeet).not.toHaveBeenCalled();
+		expect(text()).not.toContain('Reading your last two weeks.');
+		expect(text()).toContain('Your server writes a page for each day after it ends.');
+		expect(buttons('Open Virtues')).toHaveLength(1);
+
+		await vi.advanceTimersByTimeAsync(20_000);
+		expect(api.getSetupMeet).not.toHaveBeenCalled();
+	});
+
+	it('stops at the first read that says the server has no setup pass', async () => {
+		api.getSetupMeet.mockRejectedValue(new api.ApiError(404, 'not_found'));
+		open();
+		await settle();
+		expect(api.getSetupMeet).toHaveBeenCalledTimes(1);
+		expect(text()).not.toContain('Reading your last two weeks.');
+		expect(text()).toContain('Your server writes a page for each day after it ends.');
+
+		await vi.advanceTimersByTimeAsync(20_000);
+		expect(api.getSetupMeet).toHaveBeenCalledTimes(1);
+	});
+
 	it('reads once and does not wait when the pass could not start', async () => {
 		api.startSetupPass.mockRejectedValue(new Error('400: AI is not connected'));
 		api.getSetupMeet.mockResolvedValue({

@@ -322,7 +322,7 @@ describe("Welcome's answer", () => {
 		expect(key()).toBeNull();
 	});
 
-	it('stops sending an answer the server refuses, and keeps it for this device', async () => {
+	it('stops sending an answer the server refuses, and keeps it for this page only', async () => {
 		client.updateProfile.mockRejectedValue(new client.ApiError(400, 'not one of the five'));
 		setup.setStartWith('insights');
 		await vi.advanceTimersByTimeAsync(600);
@@ -330,5 +330,21 @@ describe("Welcome's answer", () => {
 		await vi.advanceTimersByTimeAsync(0);
 		expect(client.updateProfile).toHaveBeenCalledTimes(1);
 		expect(setup.startWith).toBe('insights');
+		// Not stored, so a later launch, after the server updates, sends
+		// nothing over what Settings chose by then.
+		expect(key()).toBeNull();
+	});
+
+	it('gives a server older than the Welcome question the older answer with the same meaning', async () => {
+		client.updateProfile.mockImplementation(async (p: { start_with?: string }) => {
+			if (p.start_with === 'numbers') throw new client.ApiError(400, 'start_with must be one of days, patterns, memory, habit, ownership');
+			return {};
+		});
+		setup.setStartWith('numbers');
+		await vi.advanceTimersByTimeAsync(600);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(client.updateProfile).toHaveBeenNthCalledWith(1, { start_with: 'numbers' });
+		expect(client.updateProfile).toHaveBeenNthCalledWith(2, { start_with: 'patterns' });
+		expect(key()).toBeNull();
 	});
 });

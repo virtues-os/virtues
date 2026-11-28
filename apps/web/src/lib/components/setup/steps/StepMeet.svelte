@@ -176,12 +176,19 @@
 			meet = next;
 			ordinary = merge(ordinary, next.suggestions.ordinary);
 			sensitive = merge(sensitive, next.suggestions.sensitive);
-		} catch {
+		} catch (e) {
 			if (!live) return;
 			failures += 1;
-			if (!meet && failures >= GIVE_UP_AFTER) unavailable = true;
+			// A 404 is a server older than the setup pass. It will never have
+			// one to show, so the page says so at once instead of reading as
+			// working through three more polls.
+			if (!meet && (isMissing(e) || failures >= GIVE_UP_AFTER)) unavailable = true;
 		}
 		if (live && running) timer = setTimeout(read, POLL_MS);
+	}
+
+	function isMissing(e: unknown): boolean {
+		return e instanceof ApiError && e.status === 404;
 	}
 
 	onMount(() => {
@@ -189,9 +196,14 @@
 			try {
 				await startSetupPass();
 				started = true;
-			} catch {
-				// An older server has no pass, and a pass that could not start
-				// reads as not started: the read below shows either.
+			} catch (e) {
+				// A server older than the pass has nothing to read either.
+				if (isMissing(e)) {
+					unavailable = true;
+					return;
+				}
+				// A pass that could not start reads as not started: the read
+				// below shows it.
 			}
 			if (live) await read();
 		})();

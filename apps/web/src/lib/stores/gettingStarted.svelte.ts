@@ -10,6 +10,7 @@
  * updated ahead of its server must never strand on a missing endpoint.
  */
 import {
+	ApiError,
 	getGettingStarted,
 	skipGettingStartedStep,
 	startGettingStartedInterview,
@@ -54,8 +55,10 @@ class GettingStartedStore {
 				this.state = await getGettingStarted();
 				this.unsupported = false;
 			} catch (e) {
-				// Only a 404 means unsupported; a blip keeps the last state.
-				if (e instanceof Error && /404|Not Found/i.test(e.message)) {
+				// Only a 404 means unsupported; a blip keeps the last state. The
+				// status, not the message: an unknown route's body says
+				// `not_found`, which a test on the words missed.
+				if (e instanceof ApiError && e.status === 404) {
 					this.unsupported = true;
 					this.state = null;
 				}

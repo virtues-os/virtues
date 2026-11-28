@@ -34,7 +34,9 @@ describe('importErrorLine', () => {
 	it('says the file is not a chat export', () => {
 		const e = new Error('That is not a chat export.');
 		expect(importErrorLine(e, 'export')).toBe('This file is not a chat export. Use the zip that ChatGPT or Claude emails you.');
-		expect(importErrorLine(e, 'agent')).toBe("This file is not the agent's chat file. Choose the file named above.");
+		expect(importErrorLine(e, 'agent')).toBe(
+			"Your server couldn't read this as the agent's chat file. Check it's the file named above. If it is, update your server, then try again.",
+		);
 	});
 
 	it('says a damaged or unreadable file could not be read, from a string too', () => {
