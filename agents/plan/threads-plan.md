@@ -719,6 +719,14 @@ changed, and `cd apps/web && pnpm check`.
     reaching a task row", 2026-11-28). `ThreadPage` reads the suggestions
     store the Inbox uses and `ThreadList` draws each one for this thread.
     Accepting a task reloads the tasks; filing reloads the thread.
+23. **The morning pass and suggestions run in committed code.** The pass
+    (`thread_pass`) and the suggestions API were committed as files with
+    nothing connecting them. The connections are now committed too: the two
+    module declarations, the start at boot, the suggestions routes, the
+    pass's tool list and its two write tools (`set_thread_status`,
+    `make_suggestion`) in the executor, the tool registry, the tool id list
+    and the app's tool names. No pass has been run against a model on a
+    real server.
 
 Then a run on a copy of a real server's snapshot before the pull request.
 

@@ -24,6 +24,7 @@ pub mod pages;
 pub mod tasks;
 pub mod things;
 pub mod settings;
+pub mod suggestions;
 pub mod wiki;
 
 /// Sanitize a filename for use in Content-Disposition headers.
