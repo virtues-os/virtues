@@ -11,8 +11,9 @@
 	 * At Reading the side column goes under the main column too, since a
 	 * 280px column beside a reading measure leaves the text too narrow.
 	 *
-	 * `single` is a page with no side column (a thread's), at the reading
-	 * measure unless the page bar says otherwise. `flush` takes the space off
+	 * `single` is a page with no side column (a thread's), at the medium
+	 * width unless the page bar says otherwise: its rows carry a title with a
+	 * date or actions at the right, which the reading measure squeezes. `flush` takes the space off
 	 * the top, for a page that puts a cover above the frame.
 	 */
 	import type { Snippet } from 'svelte';
@@ -20,7 +21,7 @@
 
 	let { children, single = false, flush = false }: { children: Snippet; single?: boolean; flush?: boolean } = $props();
 
-	const width = usePageWidth(() => (single ? 'reading' : 'full'));
+	const width = usePageWidth(() => (single ? 'medium' : 'full'));
 </script>
 
 <div class="detail-box">

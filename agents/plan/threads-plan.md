@@ -355,7 +355,9 @@ Built on wave. The owner confirmed the design on 2026-11-28 ("Yes, V1b",
 then "Build it"): a compact page that is one table with tasks first. One
 column, top to bottom:
 
-1. **Page bar.** The path ("Threads › AI consciousness").
+1. **Page bar.** The path ("Threads › AI consciousness"), and the width
+   button. A thread's page is at the medium width unless you change it
+   ("threads medium width default", 2026-11-28).
 2. **Cover.** Optional, from the same picker a page uses (`cover_url`). It
    runs edge to edge and stays short (96 to 120px), so the list starts high
    on the page. With a cover the tile overlaps its bottom edge; without one
