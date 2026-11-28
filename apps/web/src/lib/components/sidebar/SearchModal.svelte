@@ -99,7 +99,6 @@
 <style>
 	/* A column, so the body is the part that gives when space runs out. */
 	.card {
-		/* Over the dot screen, which is positioned. */
 		position: relative;
 		display: flex;
 		flex-direction: column;
