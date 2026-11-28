@@ -4,6 +4,13 @@
 	 * line from your server when it has one, then everything else in the
 	 * thread: pages, files, links, chats, events and messages.
 	 *
+	 * A change your server suggests for the thread (`changes`, from the
+	 * morning pass) sits where it would land. A task it would add is a row
+	 * under the tasks, with the task's name and "Add task". Filing a record
+	 * or archiving the thread is a line with the other lines from your
+	 * server. Each has "Why?", which lists the records it rests on, and "Not
+	 * now", which sets it aside for good. Nothing changes until you accept.
+	 *
 	 * How it is shown comes from the header's View menu
 	 * (`threadViewPrefs`): as lines or as icons; in your order, newest first
 	 * or grouped by kind; and which kinds (`show`). Tasks stay lines in every
@@ -25,7 +32,7 @@
 	 * it in another thread, or takes it out of this one.
 	 */
 	import type { Snippet } from 'svelte';
-	import type { ItemPreview, Note, ProjectDetail, ProjectItemRole } from '$lib/api/client';
+	import type { ItemPreview, Note, ProjectDetail, ProjectItemRole, Suggestion } from '$lib/api/client';
 	import { getThreadPreviews, reextractDriveFile } from '$lib/api/client';
 	import { boxApiVersion } from '$lib/boxApi';
 	import { backendUrl } from '$lib/config/backend';
@@ -37,6 +44,7 @@
 	import type { ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 	import { notesStore } from '$lib/stores/notes.svelte';
 	import { search } from '$lib/stores/search.svelte';
+	import { dueLabel } from '$lib/tasks/due';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { threadViewPrefs, type ShowKind } from '$lib/threads/viewPrefs.svelte';
 	import { getProjectMenuItems } from '$lib/utils/contextMenuItems';
@@ -50,6 +58,9 @@
 		show,
 		finding = $bindable(false),
 		notes = [],
+		changes = [],
+		onAcceptChange,
+		onSetAsideChange,
 		tasks,
 		onOpen,
 		onReorderDrag,
@@ -64,6 +75,10 @@
 		finding?: boolean;
 		/** What your server noticed about the thread. */
 		notes?: Note[];
+		/** The changes your server suggests for this thread. */
+		changes?: Suggestion[];
+		onAcceptChange?: (change: Suggestion) => void;
+		onSetAsideChange?: (change: Suggestion) => void;
 		/** The thread's task list, given the text being looked for. */
 		tasks?: Snippet<[string]>;
 		onOpen: (url: string) => void;
@@ -445,6 +460,18 @@
 		windowShellStore.openTabFromRoute(n.action_route, { focusExisting: true });
 	}
 	const here = $derived(`/thread/${thread.id}`);
+
+	// ── what your server suggests ──────────────────────────────────────────
+	/** The pill that accepts, in the words of what it does. */
+	const ACCEPT: Record<Suggestion['kind'], string> = {
+		task: 'Add task',
+		file: 'Add to thread',
+		archive: 'Archive',
+	};
+	const taskChanges = $derived(readonly ? [] : changes.filter((c) => c.kind === 'task'));
+	const otherChanges = $derived(readonly ? [] : changes.filter((c) => c.kind !== 'task'));
+	/** The suggestion whose reasons are open under it. */
+	let whyOpen = $state<string | null>(null);
 </script>
 
 <svelte:window onkeydown={windowKey} />
@@ -471,9 +498,13 @@
 
 	{#if showTasks}
 		{@render tasks?.(q ? query.trim() : '')}
+		{#if !q}
+			{#each taskChanges as c (c.id)}{@render change(c)}{/each}
+		{/if}
 	{/if}
 
 	{#if show === 'all' && !q}
+		{#each otherChanges as c (c.id)}{@render change(c)}{/each}
 		{#each notes as n (n.key)}
 			<div class="row srv">
 				<Icon icon="mynaui:sparkles" width="16" />
@@ -566,6 +597,29 @@
 		</button>
 	{/if}
 </div>
+
+{#snippet change(c: Suggestion)}
+	<div class="row srv" class:of-task={c.kind === 'task'}>
+		<Icon icon="mynaui:sparkles" width="16" />
+		<span class="t" title={c.sentence}>{c.kind === 'task' ? (c.payload.title ?? c.sentence) : c.sentence}</span>
+		<button type="button" class="pill" onclick={() => onAcceptChange?.(c)}>{ACCEPT[c.kind]}</button>
+		<button type="button" class="pill q" aria-expanded={whyOpen === c.id} onclick={() => (whyOpen = whyOpen === c.id ? null : c.id)}>Why?</button>
+		<button type="button" class="pill q late" onclick={() => onSetAsideChange?.(c)}>Not now</button>
+		{#if c.kind === 'task' && c.payload.due_on}<span class="m">{dueLabel(c.payload.due_on, null)}</span>{/if}
+	</div>
+	{#if whyOpen === c.id}
+		<div class="why">
+			{#if c.kind === 'task'}<p>{c.sentence}</p>{/if}
+			{#if c.evidence.length > 0}
+				<ul aria-label="What it rests on">
+					{#each c.evidence as e, i (i)}
+						<li><button type="button" class="src" onclick={() => onOpen(e.route)}>{e.text}</button></li>
+					{/each}
+				</ul>
+			{/if}
+		</div>
+	{/if}
+{/snippet}
 
 {#snippet line(r: Row, peers: Row[])}
 	{@const where = whereOf(r)}
@@ -818,6 +872,42 @@
 	}
 	.srv > :global(svg) {
 		color: var(--color-primary);
+	}
+	/* A task your server would add sits with the tasks, as their next row. */
+	.srv.of-task {
+		margin-top: 0;
+	}
+	.srv.of-task .t {
+		color: var(--color-foreground-muted);
+	}
+	/* Why a suggestion was made: its sentence, and the records it rests on. */
+	.why {
+		margin: 0 0 8px 28px;
+		font-size: var(--text-small);
+		line-height: 20px;
+		color: var(--color-foreground-muted);
+	}
+	.why p {
+		margin: 0 0 4px;
+	}
+	.why ul {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.src {
+		padding: 0;
+		border: 0;
+		background: transparent;
+		font: inherit;
+		text-align: left;
+		color: var(--color-primary);
+		cursor: pointer;
+	}
+	.src:hover,
+	.src:focus-visible {
+		text-decoration: underline;
+		text-underline-offset: 3px;
 	}
 	.pill {
 		display: inline-flex;

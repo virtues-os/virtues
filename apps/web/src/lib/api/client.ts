@@ -3754,3 +3754,35 @@ export function acceptThreadSuggestion(id: string): Promise<{ thread_id: string;
 export function dismissThreadSuggestion(id: string): Promise<Record<string, never>> {
 	return apiSend('POST', `/thread-suggestions/${encodeURIComponent(id)}/dismiss`);
 }
+
+/**
+ * A change the morning pass offers for one thread: add a task, file a record
+ * into the thread, or archive a thread that has gone quiet. Accepting does it.
+ */
+export interface Suggestion {
+	id: string;
+	kind: 'task' | 'file' | 'archive';
+	thread_id: string;
+	thread_name: string;
+	sentence: string;
+	evidence: { text: string; route: string }[];
+	payload: { title?: string; due_on?: string; route?: string };
+	/** When it stops mattering, if it does. */
+	until: string | null;
+	created_at: string;
+}
+
+/** GET /api/suggestions: the open suggestions the Inbox lists. */
+export function listSuggestions(): Promise<Suggestion[]> {
+	return apiGet<Suggestion[]>('/suggestions');
+}
+
+/** Accept: your server does what the suggestion says. */
+export function acceptSuggestion(id: string): Promise<{ kind: Suggestion['kind']; task_id?: string; thread_id: string }> {
+	return apiSend('POST', `/suggestions/${encodeURIComponent(id)}/accept`);
+}
+
+/** Not now: set the suggestion aside. Your server does not make it again. */
+export function dismissSuggestion(id: string): Promise<{ ok: boolean }> {
+	return apiSend('POST', `/suggestions/${encodeURIComponent(id)}/dismiss`);
+}

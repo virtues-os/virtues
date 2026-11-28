@@ -21,7 +21,7 @@
 	 * paste, which belong to the view around it. The header leaves out Chat
 	 * there, since the Inbox has its own field for asking about the thread.
 	 */
-	import type { ProjectDetail, ProjectGraphNode, Task } from '$lib/api/client';
+	import type { ProjectDetail, ProjectGraphNode, Suggestion, Task } from '$lib/api/client';
 	import DetailFrame from '$lib/components/DetailFrame.svelte';
 	import Icon from '$lib/components/Icon.svelte';
 	import RefPicker from '$lib/components/RefPicker.svelte';
@@ -32,6 +32,8 @@
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { newTaskDialog } from '$lib/stores/newTask.svelte';
 	import { notesStore } from '$lib/stores/notes.svelte';
+	import { suggestionsStore } from '$lib/stores/suggestions.svelte';
+	import { tasksStore } from '$lib/stores/tasks.svelte';
 	import { thingsStore } from '$lib/stores/things.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { threadViewPrefs, type ShowKind } from '$lib/threads/viewPrefs.svelte';
@@ -105,10 +107,20 @@
 	onMount(() => {
 		notesStore.start();
 		thingsStore.ensure();
+		void suggestionsStore.load();
 		return () => notesStore.stop();
 	});
 
 	const notes = $derived(threadId ? notesStore.about(`/thread/${threadId}`) : []);
+
+	// What the morning pass suggests for this thread. Accepting does it, so
+	// the table then reads what changed: the new task, or the record filed.
+	const changes = $derived(threadId ? suggestionsStore.items.filter((s) => s.thread_id === threadId) : []);
+	async function acceptChange(change: Suggestion) {
+		await suggestionsStore.accept(change);
+		if (change.kind === 'task') void tasksStore.refresh();
+		else if (change.kind === 'file') void load(true);
+	}
 
 	// The people, places and organizations its items name or link, from the
 	// thread's graph. Nothing is inferred from free text.
@@ -324,6 +336,9 @@
 					{show}
 					bind:finding
 					{notes}
+					{changes}
+					onAcceptChange={(c) => void acceptChange(c)}
+					onSetAsideChange={(c) => void suggestionsStore.setAside(c)}
 					onOpen={openUrl}
 					onReorderDrag={(on) => (reordering = on)}
 				>

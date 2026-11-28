@@ -409,6 +409,13 @@ column, top to bottom:
    - **A line from your server**, when `api/notes.rs` has a note about the
      thread: a mark, the sentence, and its actions as pills (the note's own
      action, "Why?", and "Not now" when pointed at). It sits under the tasks.
+   - **What your server suggests** for the thread, from the morning pass
+     (`api::suggestions`), sits where it would land. A task it would add is
+     a row under the tasks with the task's name, its day and "Add task".
+     Filing a record or archiving the thread is a line with the other lines
+     from your server, with "Add to thread" or "Archive". Each has "Why?",
+     which opens its sentence and the records it rests on, and "Not now",
+     which sets it aside for good. Nothing changes until you accept.
    - **Everything else**: pages, files, links, chats, events and messages.
      Chats come from `app_chats.thread_id` and the rest from
      `app_thread_items`. A row is the kind's icon, the title in the serif and
@@ -442,8 +449,9 @@ How the table behaves:
 
 Drawn on the canvas and not built:
 
-- A suggestion as a pill on a task row ("Move to Saturday"). It needs the
-  morning pass's suggestions (`app_suggestions`) to reach the task list.
+- A suggestion about a task you already have, as a pill on its row ("Move
+  to Saturday"). The pass suggests adding a task, filing a record or
+  archiving a thread; it has no kind about an existing task.
 - Selecting several rows, with "Chat about these".
 - A sheet that lists the keys.
 - A switch for which fields the header shows, and the tile taking its color
@@ -707,6 +715,10 @@ changed, and `cd apps/web && pnpm check`.
     after View, Add and settings. There it takes no keys and no paste, and leaves out Chat, since the Inbox has
     its own field for asking about the thread. The old preview's parts
     (its head, one-line note, Up next, week bars) are deleted.
+22. **Suggestions on the thread page.** Built ("fix so that a suggestion
+    reaching a task row", 2026-11-28). `ThreadPage` reads the suggestions
+    store the Inbox uses and `ThreadList` draws each one for this thread.
+    Accepting a task reloads the tasks; filing reloads the thread.
 
 Then a run on a copy of a real server's snapshot before the pull request.
 
