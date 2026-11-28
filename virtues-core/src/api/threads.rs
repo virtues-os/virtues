@@ -1422,8 +1422,17 @@ mod tests {
             .expect("add link");
         let detail = get_thread(&pool, &a.id).await.expect("detail");
         let item = &detail.items[0];
-        assert_eq!(item.title.as_deref(), Some("example.com"));
+        assert_eq!(item.title.as_deref(), Some("example.com/quotes"), "host and path until the page's title is known");
         assert_eq!(item.kind.as_deref(), Some("web"));
+
+        // Filing the link saved it as a bookmark; once its page has been
+        // fetched, the link is called by the page's title.
+        sqlx::query("UPDATE data_content_bookmark SET title = 'Quotes worth keeping' WHERE url = 'https://www.example.com/quotes'")
+            .execute(&pool)
+            .await
+            .expect("title the bookmark");
+        let detail = get_thread(&pool, &a.id).await.expect("detail");
+        assert_eq!(detail.items[0].title.as_deref(), Some("Quotes worth keeping"));
     }
 
     #[sqlx::test(migrations = "./migrations")]
