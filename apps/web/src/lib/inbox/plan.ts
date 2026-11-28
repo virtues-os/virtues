@@ -154,7 +154,7 @@ export function zonedAt(day: string, hour: number, zone?: string | null): Date {
 }
 
 /** The patch that gives a task the time a move shows. */
-export function movePatch(mv: PlanMove, zone?: string | null): { due_on: string; due_at: string } {
+export function movePatch(mv: Pick<PlanMove, 'day' | 'start'>, zone?: string | null): { due_on: string; due_at: string } {
 	return { due_on: mv.day, due_at: zonedAt(mv.day, mv.start, zone).toISOString() };
 }
 

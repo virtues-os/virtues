@@ -1,12 +1,13 @@
 /**
  * The Inbox as a calendar: which day and hour each task falls on, the days
- * a Day, Week or Month shows, your calendar's events from the sky week, and
- * how blocks that overlap share a column. Weeks start on Monday, as the sky
+ * a Day, Week or Month shows, your calendar's entries, and how blocks that
+ * overlap share a column. Weeks start on Monday, as your server's calendar
  * week does.
  */
-import type { SkyWeek } from '$lib/api/client';
+import type { CalendarWeek, Task } from '$lib/api/client';
+import { durationLabel } from '$lib/tasks/duration';
 import { weekMonday } from '$lib/components/chat/sky';
-import { fromIsoDay, isoDay } from '$lib/tasks/due';
+import { dueLabel, fromIsoDay, isoDay } from '$lib/tasks/due';
 import type { InboxItem } from './items';
 
 export type CalendarRange = 'day' | 'week' | 'month';
@@ -25,8 +26,8 @@ const formats = new Map<string, Intl.DateTimeFormat>();
 
 /**
  * An instant as a wall clock in `zone` (IANA): its day, YYYY-MM-DD, and its
- * hours since that day's midnight. The sky week gives your server's home
- * zone, and its events are in that zone's hours, so tasks and the now line
+ * hours since that day's midnight. The calendar week gives your server's
+ * home zone, and its events are in that zone's hours, so tasks and the now line
  * are read in the same zone. With no zone, or one this browser does not
  * know, the browser's own zone is used.
  */
@@ -150,30 +151,33 @@ export function placeTasks(items: InboxItem[], zone?: string | null): { timed: M
 }
 
 /**
- * Your calendar's events in a sky week, by day. The sky week also holds
- * stays, workouts and sleep; only events are drawn here. An event filed in
- * an active thread carries that thread (`active`).
+ * Your calendar's entries in a week, by day: the ones with hours as blocks,
+ * and the all-day ones for the all-day strip (their `start` and `end` are
+ * -1, as an all-day task's are). An entry filed in an active thread carries
+ * that thread (`active`).
  */
-export function weekEvents(week: SkyWeek, active: ReadonlySet<string>): Map<string, Block[]> {
-	const threadOf = new Map<string, string>();
-	for (const th of week.threads) {
-		const id = th.kind === 'thread' ? th.url.match(/^\/thread\/([^/?#]+)/)?.[1] : undefined;
-		if (!id || !active.has(id)) continue;
-		for (const m of th.moments) if (!threadOf.has(m)) threadOf.set(m, id);
-	}
-	const out = new Map<string, Block[]>();
+export function weekEvents(week: CalendarWeek, active: ReadonlySet<string>): { timed: Map<string, Block[]>; allDay: Map<string, Block[]> } {
+	const timed = new Map<string, Block[]>();
+	const allDay = new Map<string, Block[]>();
 	for (const d of week.days) {
-		const blocks: Block[] = [];
-		for (const m of d.moments) {
-			if (m.kind !== 'event') continue;
-			const start = Math.max(0, m.start_hour);
-			const end = Math.min(24, m.end_hour);
-			if (end <= start) continue;
-			blocks.push({ key: `${d.date}|${m.id}`, day: d.date, start, end, title: m.label, url: m.url ?? undefined, threadId: threadOf.get(`${d.date}|${m.id}`) ?? null });
+		const hours: Block[] = [];
+		const whole: Block[] = [];
+		for (const e of d.events) {
+			const threadId = e.thread_id && active.has(e.thread_id) ? e.thread_id : null;
+			const base = { key: `${d.date}|event:${e.id}`, day: d.date, title: e.title, url: e.url, threadId };
+			if (e.is_all_day) {
+				whole.push({ ...base, start: -1, end: -1 });
+				continue;
+			}
+			const start = Math.max(0, e.start_hour);
+			const end = Math.min(24, e.end_hour);
+			if (end < start) continue;
+			hours.push({ ...base, start, end });
 		}
-		out.set(d.date, blocks);
+		timed.set(d.date, hours);
+		allDay.set(d.date, whole);
 	}
-	return out;
+	return { timed, allDay };
 }
 
 /** A block with its place across its day's column: lane `lane` of `lanes`. */
@@ -209,6 +213,34 @@ export function layoutDay(blocks: Block[], minHours = 0): LaidBlock[] {
 	}
 	if (run.length) close();
 	return out;
+}
+
+/** How long a task takes, as a sentence says it: "30 minutes", "an hour", "2 hours", "1 hr 15 min". */
+export function lengthWords(minutes: number): string {
+	if (minutes < 60) return `${minutes} minutes`;
+	if (minutes === 60) return 'an hour';
+	if (minutes % 60 === 0) return `${minutes / 60} hours`;
+	return durationLabel(minutes);
+}
+
+/**
+ * When a task is, and for how long, in one sentence: "Friday at 10:00 AM,
+ * for an hour." A day gone by reads as its date, as `dueLabel` has it.
+ */
+export function whenSentence(task: Pick<Task, 'due_on' | 'due_at' | 'duration_minutes'>, now: Date = new Date()): string {
+	const length = task.duration_minutes && task.duration_minutes > 0 ? lengthWords(task.duration_minutes) : null;
+	if (!task.due_on) return length ? `No day yet. It takes ${length}.` : 'No day yet.';
+	const time = task.due_at ? new Date(task.due_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : null;
+	const day = dueLabel(task.due_on, null, now);
+	return `${day}${time ? ` at ${time}` : ', no time set'}${length ? `, for ${length}` : ''}.`;
+}
+
+/** How finely a block lands when you drag it, in hours: a quarter hour. */
+export const SNAP_HOURS = 0.25;
+
+/** An hour rounded to the nearest quarter, so a dragged block lands on the grid's marks. */
+export function snapHour(h: number, step = SNAP_HOURS): number {
+	return Math.round(h / step) * step;
 }
 
 /** The hour the time grid opens at: 8 AM, or the hour of the earliest block shown if that is sooner. */

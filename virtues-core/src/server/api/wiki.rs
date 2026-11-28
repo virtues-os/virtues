@@ -26,6 +26,8 @@ pub fn routes() -> Router<AppState> {
         // The chat sky: one local day as moments, for the empty new chat
         .route("/api/sky/day/:date", get(sky_day_handler))
         .route("/api/sky/week/:date", get(sky_week_handler))
+        // The Inbox's Calendar: every entry still on, for one week
+        .route("/api/calendar/week/:date", get(calendar_week_handler))
         .route("/api/sky/moment/:date", get(sky_moment_handler))
         .route("/api/sky/context/:date", get(sky_context_handler))
         // "Help Virtues out": the places the map can't name, and their answers
@@ -1222,6 +1224,15 @@ pub async fn sky_context_handler(State(state): State<AppState>, Path(date): Path
 pub async fn sky_week_handler(State(state): State<AppState>, Path(date): Path<String>) -> Response {
     match date.parse::<chrono::NaiveDate>() {
         Ok(d) => api_response(crate::api::sky::get_week(state.db.pool(), d).await),
+        Err(_) => error_response(Error::InvalidInput(format!("Invalid date format: {}", date))),
+    }
+}
+
+/// The Monday-to-Sunday week holding a day: every calendar entry still on,
+/// all-day ones included, by local day.
+pub async fn calendar_week_handler(State(state): State<AppState>, Path(date): Path<String>) -> Response {
+    match date.parse::<chrono::NaiveDate>() {
+        Ok(d) => api_response(crate::api::calendar::get_week(state.db.pool(), d).await),
         Err(_) => error_response(Error::InvalidInput(format!("Invalid date format: {}", date))),
     }
 }

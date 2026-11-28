@@ -114,6 +114,14 @@ pub struct CalendarEvent {
     pub response_status: Option<String>,
 }
 
+impl CalendarEvent {
+    /// Still on: not cancelled by its organizer and not declined by you.
+    pub fn is_kept(&self) -> bool {
+        let is = |v: &Option<String>, word: &str| v.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(word));
+        !is(&self.status, "cancelled") && !is(&self.response_status, "declined")
+    }
+}
+
 /// Visits overlapping `start..end`, each with the place resolution meant.
 pub async fn stays_between(pool: &PgPool, start: DateTime<Utc>, end: DateTime<Utc>) -> Result<Vec<Stay>> {
     Ok(sqlx::query(

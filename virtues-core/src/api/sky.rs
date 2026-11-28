@@ -305,7 +305,7 @@ pub async fn get_week(pool: &PgPool, date: NaiveDate) -> Result<SkyWeek> {
     Ok(SkyWeek { start, days, threads: rank_threads(threads) })
 }
 
-fn week_monday(date: NaiveDate) -> NaiveDate {
+pub(crate) fn week_monday(date: NaiveDate) -> NaiveDate {
     date - Duration::days(date.weekday().num_days_from_monday() as i64)
 }
 
@@ -570,9 +570,7 @@ pub fn assemble(
     // Calendar entries that happened or will: not all-day, cancelled or declined.
     let events: Vec<&CalendarEvent> = calendar
         .iter()
-        .filter(|e| !e.is_all_day && e.ended_at > e.started_at)
-        .filter(|e| !e.status.as_deref().is_some_and(|s| s.eq_ignore_ascii_case("cancelled")))
-        .filter(|e| !e.response_status.as_deref().is_some_and(|s| s.eq_ignore_ascii_case("declined")))
+        .filter(|e| !e.is_all_day && e.ended_at > e.started_at && e.is_kept())
         .filter(|e| e.started_at < end && e.ended_at > start)
         .collect();
 

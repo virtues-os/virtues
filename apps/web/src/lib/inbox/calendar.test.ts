@@ -1,7 +1,7 @@
 // The Inbox as a calendar. Every task, event and thread is invented.
 import { describe, expect, it } from 'vitest';
-import type { SkyWeek, Task } from '$lib/api/client';
-import { firstHour, itemDay, layoutDay, monthDays, placeTasks, rangeLabel, shiftAnchor, threadMinutes, wallClock, weekDays, weekEvents, type Block } from './calendar';
+import type { CalendarEntry, CalendarWeek, Task } from '$lib/api/client';
+import { firstHour, itemDay, layoutDay, monthDays, placeTasks, rangeLabel, shiftAnchor, snapHour, threadMinutes, whenSentence, lengthWords, wallClock, weekDays, weekEvents, type Block } from './calendar';
 import type { InboxItem } from './items';
 
 const item = (over: Partial<InboxItem>): InboxItem => ({ key: 'k', kind: 'task', ring: 2, title: 'Oil the hinges', meta: '', threadId: null, ...over });
@@ -82,31 +82,32 @@ describe('placeTasks', () => {
 });
 
 describe('weekEvents', () => {
-	const week = {
+	const entry = (over: Partial<CalendarEntry>): CalendarEntry => ({ id: 'e', title: 'e', start_hour: 0, end_hour: 1, is_all_day: false, calendar_name: null, location_name: null, url: `/record/calendar_event/${over.id ?? 'e'}`, thread_id: null, ...over });
+	const week: CalendarWeek = {
 		start: '2026-11-23',
 		days: [
 			{
 				date: '2026-11-24',
 				zone: 'UTC',
-				now_hour: null,
-				weather: null,
-				moments: [
-					{ id: 'event:e1', kind: 'event', start_hour: 13, end_hour: 14, label: 'Lunch with Nick', place_id: null, planned: true, url: '/record/calendar_event/e1', links: [], novelty: null },
-					{ id: 'stay:s1', kind: 'stay', start_hour: 9, end_hour: 12, label: 'Home', place_id: null, planned: false, url: null, links: [], novelty: null },
-					{ id: 'event:e2', kind: 'event', start_hour: -2, end_hour: 1, label: 'Late show', place_id: null, planned: false, url: null, links: [], novelty: null },
+				events: [
+					entry({ id: 'trip', title: 'Lake trip', is_all_day: true, start_hour: 0, end_hour: 24 }),
+					entry({ id: 'e1', title: 'Lunch with Nick', start_hour: 13, end_hour: 14, thread_id: 'th1' }),
+					entry({ id: 'e2', title: 'Late show', start_hour: 0, end_hour: 1 }),
+					entry({ id: 'e3', title: 'Pick up the bread', start_hour: 15, end_hour: 15 }),
 				],
 			},
 		],
-		threads: [{ url: '/thread/th1', label: "Nick's birthday dinner", kind: 'thread', moments: ['2026-11-24|event:e1'] }],
-	} as SkyWeek;
+	};
 
-	it('keeps only events, inside their day, with the active thread they are filed in', () => {
-		const events = weekEvents(week, new Set(['th1'])).get('2026-11-24')!;
-		expect(events.map((e) => [e.title, e.start, e.end, e.threadId])).toEqual([
+	it('puts entries with hours on the grid and all-day ones in the strip, with their active thread', () => {
+		const { timed, allDay } = weekEvents(week, new Set(['th1']));
+		expect(timed.get('2026-11-24')!.map((e) => [e.title, e.start, e.end, e.threadId])).toEqual([
 			['Lunch with Nick', 13, 14, 'th1'],
 			['Late show', 0, 1, null],
+			['Pick up the bread', 15, 15, null],
 		]);
-		expect(weekEvents(week, new Set()).get('2026-11-24')![0].threadId).toBeNull();
+		expect(allDay.get('2026-11-24')!.map((e) => [e.title, e.start, e.url])).toEqual([['Lake trip', -1, '/record/calendar_event/trip']]);
+		expect(weekEvents(week, new Set()).timed.get('2026-11-24')![0].threadId).toBeNull();
 	});
 });
 
@@ -140,5 +141,25 @@ describe('threadMinutes', () => {
 	it('leaves out all-day tasks and things in no thread', () => {
 		const out = threadMinutes([b('a', -1, -1, 't1'), b('b', 9, 10, null)]);
 		expect(out.size).toBe(0);
+	});
+});
+
+describe('snapHour', () => {
+	it('lands on the nearest quarter hour', () => {
+		expect(snapHour(9.1)).toBe(9);
+		expect(snapHour(9.13)).toBe(9.25);
+		expect(snapHour(14.9)).toBe(15);
+	});
+});
+
+describe('whenSentence', () => {
+	const now = new Date(2026, 10, 25, 9);
+	it('says the day, the time and how long in one sentence', () => {
+		expect(whenSentence({ due_on: '2026-11-27', due_at: new Date(2026, 10, 27, 10).toISOString(), duration_minutes: 60 }, now)).toBe('Friday at 10:00 AM, for an hour.');
+		expect(whenSentence({ due_on: '2026-11-26', due_at: null, duration_minutes: null }, now)).toBe('Tomorrow, no time set.');
+		expect(whenSentence({ due_on: null, due_at: null, duration_minutes: 30 }, now)).toBe('No day yet. It takes 30 minutes.');
+	});
+	it('names lengths as a sentence would', () => {
+		expect([lengthWords(45), lengthWords(60), lengthWords(120)]).toEqual(['45 minutes', 'an hour', '2 hours']);
 	});
 });

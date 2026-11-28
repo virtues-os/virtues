@@ -2795,6 +2795,40 @@ export function getSkyWeek(date: string): Promise<SkyWeek> {
 	return apiGet<SkyWeek>(`/sky/week/${encodeURIComponent(date)}`);
 }
 
+/** One calendar entry on a local day (`api::calendar::CalendarEntry`). */
+export interface CalendarEntry {
+	id: string;
+	title: string;
+	/** Hours since the day's local midnight, cut to the day. An all-day entry is 0 to 24. */
+	start_hour: number;
+	end_hour: number;
+	is_all_day: boolean;
+	calendar_name: string | null;
+	location_name: string | null;
+	/** The record it opens. */
+	url: string;
+	/** The thread it is filed in, itself or through a person on it. */
+	thread_id: string | null;
+}
+
+export interface CalendarDay {
+	date: string;
+	zone: string;
+	/** All-day entries first, then by start. */
+	events: CalendarEntry[];
+}
+
+/** The Monday-to-Sunday week holding a day, every entry still on (`api::calendar::CalendarWeek`). */
+export interface CalendarWeek {
+	/** The Monday, `YYYY-MM-DD`. */
+	start: string;
+	days: CalendarDay[];
+}
+
+export function getCalendarWeek(date: string): Promise<CalendarWeek> {
+	return apiGet<CalendarWeek>(`/calendar/week/${encodeURIComponent(date)}`);
+}
+
 /** One thing inside a moment, at its hour on the moment's band (`api::sky::Piece`). */
 export interface SkyPiece {
 	id: string;

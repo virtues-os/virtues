@@ -483,10 +483,11 @@ view takes the same props (`items`, `picked`, `onPick`, `threadOf`, `threads`,
 - **Calendar** (`InboxCalendar.svelte`, `inbox/calendar.ts`): the List on the
   left, the week grid on the right; Day, Week and Month. Timed tasks are blocks
   at their time, dated tasks sit in the all-day strip, and calendar events come
-  from `getSkyWeek`. Not built: "Plan my week", "Make room for a thread" and
-  the proposed plan, since no server call proposes or keeps a plan; place
-  lines. The sky week returns at most three upcoming events a day and no
-  all-day events, so a real calendar-events call is needed.
+  from `getCalendarWeek` (`GET /api/calendar/week/:date`, `api/calendar.rs`):
+  every entry still on, all-day ones in the strip beside dated tasks, each
+  with the thread it or a person on it is filed in. The Plan button proposes
+  in the browser (`inbox/plan.ts`). Not built: "Make room for a thread", the
+  free-text plan, and place lines.
 - **Map** (`InboxMap.svelte`, `inbox/map-range.ts`, `inbox/map-places.ts`): the
   List on the left, arranged by places, and the map on the right. Day keeps the
   recorded route; Week and Month draw a circle per place sized by hours, from

@@ -13,8 +13,9 @@
 	 *            places, then "Your server". The page opens here.
 	 *   Table    every task of yours in one table, sorted by a column
 	 *   Calendar the List on the left and the week (or day, or month) on the
-	 *            right; choosing a thing shows it there, and Escape brings
-	 *            back the calendar
+	 *            right; choosing a thing opens a popover beside it, Open
+	 *            shows its page there, and Escape brings back the calendar.
+	 *            A task drags from the List onto a day or an hour
 	 *   Map      the List on the left by place, and the map on the right
 	 *   Graph    a field of points, laid out by threads, time, people or places
 	 *   Letter   the Inbox written as a letter, one column
@@ -36,8 +37,7 @@
 	import { getAssistantProfile, getThreadWeek, updateUiPreferences } from '$lib/api/client';
 	import { Button, IconButton, Page, TextAction } from '$lib';
 	import Icon from '$lib/components/Icon.svelte';
-	import ProjectGlyph from '$lib/components/ProjectGlyph.svelte';
-	import { usePageCrumbs } from '$lib/stores/paneActions.svelte';
+	import { usePageActions, usePageCrumbs } from '$lib/stores/paneActions.svelte';
 	import { crumbsForRoute } from '$lib/tabs/crumbs';
 	import Background from '$lib/components/Background.svelte';
 	import { fade, slide } from '$lib/utils/transitions';
@@ -57,6 +57,8 @@
 	import QuestionDetail from '$lib/components/inbox/QuestionDetail.svelte';
 	import ReaderChat from '$lib/components/inbox/ReaderChat.svelte';
 	import InboxCalendar from '$lib/components/inbox/InboxCalendar.svelte';
+	import CalendarPopover from '$lib/components/inbox/CalendarPopover.svelte';
+	import { calendarState } from '$lib/inbox/calendar-state.svelte';
 	import PaneDivider from '$lib/components/PaneDivider.svelte';
 	import {
 		ARRANGE_LABEL,
@@ -67,8 +69,6 @@
 		questionItem,
 		reorderValues,
 		RINGS,
-		TRIAGE_SECTION,
-		UPKEEP_SECTION,
 		type Arrangement,
 		type InboxItem,
 	} from '$lib/inbox/items';
@@ -553,8 +553,43 @@
 	const linked = $derived(view === 'calendar' && wide && !current && !thread);
 	// Opening a task takes the calendar away under the pointer, so no mouseleave comes; the light goes with it.
 	$effect(() => {
-		if (!linked) link = null;
+		if (!linked) {
+			link = null;
+			pop = null;
+		}
 	});
+
+	/**
+	 * What is open in a popover beside the calendar: a thing or a thread,
+	 * and what was pressed to open it, a List row, a heading or a block.
+	 */
+	type Pop = { kind: 'item'; key: string; anchor: HTMLElement } | { kind: 'thread'; id: string; anchor: HTMLElement };
+	let pop = $state<Pop | null>(null);
+	const popItem = $derived.by(() => {
+		const p = pop;
+		return p?.kind === 'item' ? ([...listOnly, ...items].find((it) => it.key === p.key) ?? null) : null;
+	});
+	const popThread = $derived.by(() => {
+		const p = pop;
+		return p?.kind === 'thread' ? (everyThread.find((t) => t.id === p.id) ?? null) : null;
+	});
+	/** While a popover is open, what it is about lights on the calendar and in the List. */
+	const popLit = $derived(pop ? (pop.kind === 'item' ? `k:${pop.key}` : `t:${pop.id}`) : null);
+	const shownLit = $derived(popLit ?? link);
+	/** Open the popover's thing or thread on the right, where Escape brings the calendar back. */
+	function openPop() {
+		const p = pop;
+		pop = null;
+		if (!p) return;
+		released = false;
+		choice = p.kind === 'item' ? { kind: 'item', key: p.key } : { kind: 'thread', id: p.id };
+	}
+	/** Move the popover to another thing or thread, beside the same anchor. */
+	function popTo(next: { kind: 'item'; key: string } | { kind: 'thread'; id: string }) {
+		if (!pop) return;
+		const anchor = pop.anchor;
+		pop = next.kind === 'item' ? { kind: 'item', key: next.key, anchor } : { kind: 'thread', id: next.id, anchor };
+	}
 
 	// Letting go lasts until you leave the view.
 	$effect(() => {
@@ -586,28 +621,17 @@
 	}
 
 	/**
-	 * The name of the part of the list a thing sits in, for the bar over the
-	 * right side. The thing's own page says what it is, so the bar says where
-	 * it is.
-	 */
-	function sectionOf(it: InboxItem): string {
-		// Beside the list, it is the heading the thing sits under, in whatever arrangement.
-		const under = listLeft ? sections.find((s) => s.rows.some((r) => r.key === it.key)) : undefined;
-		if (under) return under.name;
-		if (it.attention) return UPKEEP_SECTION;
-		if (it.question || it.triage) return TRIAGE_SECTION;
-		// The List holds the Now ring under Today, as `listSections` does.
-		if (listLeft && it.ring === 0) return 'Today';
-		return RINGS[it.ring];
-	}
-
-	/**
 	 * A question has no page of its own. In a narrow pane it
 	 * opens under its row, and choosing it again closes it.
 	 */
-	function pick(key: string) {
+	function pick(key: string, el?: HTMLElement) {
 		const it = [...listOnly, ...items].find((i) => i.key === key);
 		if (!it) return;
+		// Beside the calendar a thing opens in a popover, so the calendar stays.
+		if (linked && el) {
+			pop = { kind: 'item', key, anchor: el };
+			return;
+		}
 		const under = !!it.question;
 		if (!wide && under && pickedKey === key) {
 			choice = { kind: 'rest' };
@@ -665,8 +689,12 @@
 		});
 	});
 
-	function pickThread(id: string) {
+	function pickThread(id: string, el?: HTMLElement) {
 		const p = everyThread.find((t) => t.id === id);
+		if (linked && el && p) {
+			pop = { kind: 'thread', id, anchor: el };
+			return;
+		}
 		released = false;
 		if (!wide && p) openProject(p);
 		else choice = { kind: 'thread', id };
@@ -827,6 +855,13 @@
 			{ label: VIEWS.find((v) => v.id === view)?.label ?? 'List', menu: { kind: 'choices', items: viewItems } },
 		],
 	}));
+	/**
+	 * The page bar's right end holds the page's controls, so no second bar
+	 * runs under it: for what is open on the right, back to the calendar,
+	 * previous, next and open on its own; for the list, search, arrange and
+	 * New. A phone has no page bar, so there the list keeps its own bar.
+	 */
+	usePageActions(() => pageControls);
 	/** Each view, the default marked as such, then a way to make the one you are on the default. */
 	const viewItems = (): ContextMenuItem[] => [
 		...VIEWS.map(
@@ -909,6 +944,63 @@
 	{/if}
 {/snippet}
 
+{#snippet listControls()}
+	{#if listLeft && view === 'list'}
+		{#if searching}
+			<input
+				bind:this={searchField}
+				bind:value={query}
+				class="search"
+				type="search"
+				placeholder="Search"
+				aria-label="Search the list"
+				onkeydown={(e) => {
+					if (e.key === 'Escape') {
+						e.preventDefault();
+						closeSearch();
+					}
+				}}
+				onblur={() => {
+					if (!query.trim()) searching = false;
+				}}
+			/>
+		{:else}
+			<IconButton icon="mynaui:search" label="Search" shortcut="/" onclick={openSearch} />
+		{/if}
+	{/if}
+	{#if listLeft}
+		<IconButton
+			icon="mynaui:sort"
+			label={`Arranged by ${ARRANGE_LABEL[arrange].toLowerCase()}`}
+			haspopup="menu"
+			onclick={(e) => menuUnder(e, arrangeItems(), 'bottom-end')}
+		/>
+	{/if}
+	<!-- The Graph puts New on its field. -->
+	{#if !(view === 'graph' && wide)}
+		<IconButton icon="mynaui:plus" label="New" haspopup="menu" onclick={(e) => menuUnder(e, newItems(), 'bottom-end')} />
+	{/if}
+{/snippet}
+
+{#snippet pageControls()}
+	<span class="acts">
+		{#if wide && !atEmpty && showReader && (current || thread)}
+			{#if view === 'calendar'}
+				<IconButton icon="mynaui:calendar" label="Back to the calendar" shortcut="Esc" onclick={letGo} />
+			{/if}
+			{#if current}
+				<IconButton icon="mynaui:chevron-up" label="Previous" shortcut="K" onclick={() => step(-1)} />
+				<IconButton icon="mynaui:chevron-down" label="Next" shortcut="J" onclick={() => step(1)} />
+				{#if !current.question}
+					<IconButton icon="mynaui:arrow-up-right" label="Open on its own" shortcut="↵" onclick={() => openItem(current)} />
+				{/if}
+			{/if}
+			<span class="sep" aria-hidden="true"></span>
+		{/if}
+		{@render listControls()}
+	</span>
+{/snippet}
+
 <div class="door" class:empty-door={atEmpty} bind:clientWidth={doorWidth}>
 	{#if atEmpty}
 		<div class="empty-scene" transition:fade>
@@ -929,53 +1021,17 @@
 			class:list={listLeft && wide && !atEmpty}
 			style:flex-basis={listLeft && wide && listW && !atEmpty ? `${listShown}px` : undefined}
 		>
-			<!-- The Graph fills the page under the page bar, as its mockup does: its
-			     controls sit on the field. -->
-			<div class="bar" class:hidden={view === 'graph' && wide}>
-				{#if !crumbs.inToolbar}
-					<!-- Where the page bar has no breadcrumb (a phone), the view menu stays here. -->
+			<!-- A phone has no page bar, so the view menu and the list's controls
+			     keep a bar of their own there. -->
+			{#if !crumbs.inToolbar}
+				<div class="bar">
 					<button type="button" class="viewpick" aria-haspopup="menu" onclick={(e) => menuUnder(e, viewItems())}>
 						{VIEWS.find((v) => v.id === view)?.label}
 						<Icon icon="mynaui:chevron-down" width="14" />
 					</button>
-				{:else}
-					<span></span>
-				{/if}
-				<span class="acts">
-					{#if listLeft && view === 'list'}
-						{#if searching}
-							<input
-								bind:this={searchField}
-								bind:value={query}
-								class="search"
-								type="search"
-								placeholder="Search"
-								aria-label="Search the list"
-								onkeydown={(e) => {
-									if (e.key === 'Escape') {
-										e.preventDefault();
-										closeSearch();
-									}
-								}}
-								onblur={() => {
-									if (!query.trim()) searching = false;
-								}}
-							/>
-						{:else}
-							<IconButton icon="mynaui:search" label="Search" shortcut="/" onclick={openSearch} />
-						{/if}
-					{/if}
-					{#if listLeft}
-						<IconButton
-							icon="mynaui:sort"
-							label={`Arranged by ${ARRANGE_LABEL[arrange].toLowerCase()}`}
-							haspopup="menu"
-							onclick={(e) => menuUnder(e, arrangeItems(), 'bottom-end')}
-						/>
-					{/if}
-					<IconButton icon="mynaui:plus" label="New" haspopup="menu" onclick={(e) => menuUnder(e, newItems(), 'bottom-end')} />
-				</span>
-			</div>
+					<span class="acts">{@render listControls()}</span>
+				</div>
+			{/if}
 
 			{#if loadFailed}
 				<p class="empty">
@@ -1047,7 +1103,7 @@
 						onDone={finish}
 						onMenu={rowMenu}
 						under={wide ? undefined : rowUnder}
-						lit={linked ? link : null}
+						lit={linked ? shownLit : null}
 						onLink={linked ? (id) => (link = id) : undefined}
 						minutes={linked ? calMinutes : undefined}
 					/>
@@ -1091,30 +1147,6 @@
 						<p class="zero-line lq">Nothing needs you today.</p>
 					</div>
 				{/if}
-				<div class="reader-bar" class:hidden={atZero}>
-					{#if current && threadOf(current)}
-						<!-- A thing in a thread says which, and the name opens the thread. -->
-						{@const home = threadOf(current)!}
-						<button type="button" class="reader-title reader-thread" data-tip={`Open ${nameOf(home)}`} onclick={() => pickThread(home.id)}>
-							<ProjectGlyph project={home} size={16} tinted />
-							<span>{nameOf(home)}</span>
-						</button>
-					{:else}
-						<span class="reader-title">{current ? sectionOf(current) : thread ? 'Thread' : ''}</span>
-					{/if}
-					{#if current}
-						<span class="acts">
-							{#if view === 'calendar'}
-								<IconButton icon="mynaui:calendar" label="Back to the calendar" shortcut="Esc" onclick={letGo} />
-							{/if}
-							<IconButton icon="mynaui:chevron-up" label="Previous" shortcut="K" onclick={() => step(-1)} />
-							<IconButton icon="mynaui:chevron-down" label="Next" shortcut="J" onclick={() => step(1)} />
-							{#if !current.question}
-								<IconButton icon="mynaui:arrow-up-right" label="Open on its own" shortcut="↵" onclick={() => openItem(current)} />
-							{/if}
-						</span>
-					{/if}
-				</div>
 				{#if current?.task}
 					<TaskDetail taskId={currentTaskId} {ask} />
 				{:else if current?.note}
@@ -1151,7 +1183,7 @@
 				{:else if view === 'calendar'}
 					<!-- The list is on the left, so the right side holds the calendar until you choose something. -->
 					<div class="cal-pane">
-						<InboxCalendar stateKey={tab.id} {items} picked={null} onPick={pick} {threadOf} threads={activeThreads} {now} lit={link} onLink={(id) => (link = id)} bind:minutes={calMinutes} />
+						<InboxCalendar stateKey={tab.id} {items} picked={popItem?.key ?? null} onPick={pick} {threadOf} threads={activeThreads} {now} lit={shownLit} onLink={(id) => (link = id)} bind:minutes={calMinutes} />
 					</div>
 				{:else if atZero}
 					<!-- The background fills the right side (above). -->
@@ -1180,6 +1212,28 @@
 			</section>
 		{/if}
 	</Page>
+
+	{#if pop && (popItem || popThread)}
+		{@const range = calendarState.views[tab.id]?.range ?? 'week'}
+		<CalendarPopover
+			anchor={pop.anchor}
+			item={popItem}
+			thread={popThread}
+			tasks={popThread ? items.filter((it) => it.task && threadOf(it)?.id === popThread.id) : []}
+			minutes={popThread ? calMinutes.get(popThread.id) : undefined}
+			rangeWord={range}
+			{threadOf}
+			{nameOf}
+			onOpen={openPop}
+			onDone={(it) => {
+				pop = null;
+				void finish(it);
+			}}
+			onPickItem={(key) => popTo({ kind: 'item', key })}
+			onThread={(id) => popTo({ kind: 'thread', id })}
+			onClose={() => (pop = null)}
+		/>
+	{/if}
 
 	{#if remindItem}
 		<!-- The reminder bar: in the middle of the page, over the list and the thing beside it. -->
@@ -1247,11 +1301,9 @@
 		flex: 1 1 auto;
 	}
 
-	/* One quiet line above each side: the view and its menus on the left,
-	   the chosen thing's thread or section and its three buttons on the
-	   right. */
-	.bar,
-	.reader-bar {
+	/* On a phone, one quiet line above the list: the view menu and the
+	   list's controls. On the desktop they are in the page bar. */
+	.bar {
 		display: flex;
 		flex: none;
 		align-items: center;
@@ -1288,6 +1340,10 @@
 		align-items: center;
 		gap: 4px;
 		min-width: 0;
+	}
+	/* Space between the controls for what is open and the list's own. */
+	.sep {
+		width: 8px;
 	}
 
 	/* The list scrolls inside the left side. The side
@@ -1489,60 +1545,12 @@
 		height: calc(100% - 48px);
 		min-height: 0;
 	}
-	.bar.hidden {
-		display: none;
-	}
-	.reader-bar.hidden {
-		visibility: hidden;
-	}
 	.reader {
 		flex: 0 0 clamp(380px, 38%, 560px);
 		min-width: 0;
 		box-sizing: border-box;
 		overflow-y: auto;
 		border-left: 1px solid var(--color-border-subtle);
-	}
-	/* Its line stays put while the thing scrolls under it, on the page's own
-	   paper so the text does not show through. */
-	.reader-bar {
-		position: sticky;
-		top: 0;
-		z-index: 2;
-		padding: 0 12px 0 32px;
-		background: var(--color-page);
-	}
-	.reader-thread {
-		display: inline-flex;
-		align-items: center;
-		gap: 8px;
-		margin-left: -6px;
-		padding: 4px 6px;
-		border: 0;
-		border-radius: var(--radius-sm);
-		background: none;
-		font: inherit;
-		cursor: pointer;
-		transition:
-			background-color var(--motion-hover-out) var(--ease-premium),
-			color var(--motion-hover-out) var(--ease-premium);
-	}
-	.reader-thread:hover {
-		background: var(--hover-bg);
-		color: var(--color-foreground);
-		transition-duration: var(--motion-hover-in);
-	}
-	.reader-thread span {
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-	}
-	.reader-title {
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		font-size: var(--text-small);
-		color: var(--color-foreground-muted);
 	}
 	.inbox-empty {
 		display: flex;

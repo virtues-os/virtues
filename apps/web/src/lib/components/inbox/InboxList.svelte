@@ -26,6 +26,7 @@
 	 * that is out until its reminder is drawn faint, with the time it returns.
 	 */
 	import { tick, type Snippet } from 'svelte';
+	import { canDrop, dropAt, type CalendarDrop } from '$lib/inbox/calendar-drop';
 	import { SECTION_SHOWN, TRIAGE_SECTION, type InboxItem, type ListSection } from '$lib/inbox/items';
 	import type { ProjectSummary, TaskLink } from '$lib/api/client';
 	import Icon from '$lib/components/Icon.svelte';
@@ -78,9 +79,10 @@
 		threadOf: (it: InboxItem) => ProjectSummary | null;
 		/** The thread a section is for, by id. */
 		threadById: (id: string) => ProjectSummary | null;
-		onPick: (key: string) => void;
-		/** Open a thread from its heading. */
-		onThread: (id: string) => void;
+		/** Choose a thing. `el` is its row, for a popover to open beside. */
+		onPick: (key: string, el?: HTMLElement) => void;
+		/** Open a thread from its heading. `el` is the heading. */
+		onThread: (id: string, el?: HTMLElement) => void;
 		/** Open a person's or a place's page from its heading. */
 		onSubject?: (link: TaskLink) => void;
 		/** The threads that have a section, in their new order. Given, a thread's heading can be dragged. */
@@ -150,24 +152,35 @@
 	 * its middle. The middle rule keeps a short section from trading places
 	 * back and forth with a tall one under a still pointer.
 	 */
-	function press(e: PointerEvent, what: Moving) {
+	/**
+	 * A press that moves 5px is a drag. A task can be dragged onto a calendar
+	 * beside the List (`calendar-drop`) from any heading; it keeps an order in
+	 * the List only where it is `movable`.
+	 */
+	function press(e: PointerEvent, what: Moving, movable = true) {
 		if (e.button !== 0 || e.pointerType !== 'mouse') return;
-		if (what.kind === 'thread' ? !onMoveThread : !onMoveTask) return;
+		const reorders = movable && (what.kind === 'thread' ? !!onMoveThread : !!onMoveTask);
+		if (!reorders && !(what.kind === 'task' && canDrop())) return;
 		if (e.target instanceof Element && e.target.closest('.mk, .remind')) return;
 		const x0 = e.clientX;
 		const y0 = e.clientY;
 		let moved = false;
+		let target: CalendarDrop | null = null;
 		const move = (ev: PointerEvent) => {
 			if (!moved) {
 				if (Math.abs(ev.clientX - x0) + Math.abs(ev.clientY - y0) < 5) return;
 				moved = true;
 				window.getSelection()?.removeAllRanges();
 				drag = what;
-				live = orderOf(what);
+				if (reorders) live = orderOf(what);
 			}
-			over(ev.clientX, ev.clientY);
+			const at = what.kind === 'task' ? dropAt(ev.clientX, ev.clientY) : null;
+			if (at !== target) target?.leave();
+			target = at;
+			if (what.kind === 'task' && target?.over(ev.clientX, ev.clientY, what.key)) return;
+			if (reorders) over(ev.clientX, ev.clientY);
 		};
-		const up = () => {
+		const up = (ev: PointerEvent) => {
 			window.removeEventListener('pointermove', move);
 			window.removeEventListener('pointerup', up);
 			window.removeEventListener('pointercancel', up);
@@ -177,7 +190,9 @@
 			live = null;
 			justDragged = true;
 			setTimeout(() => (justDragged = false), 0);
-			if (order) commit(what, order);
+			const took = what.kind === 'task' && ev.type === 'pointerup' && !!target?.drop(ev.clientX, ev.clientY, what.key);
+			if (!took) target?.leave();
+			if (!took && order) commit(what, order);
 		};
 		window.addEventListener('pointermove', move);
 		window.addEventListener('pointerup', up);
@@ -275,7 +290,7 @@
 					aria-pressed={pickedThread === head.id}
 					onpointerdown={(e) => press(e, { kind: 'thread', id: head.id })}
 					onkeydown={(e) => nudge(e, { kind: 'thread', id: head.id })}
-					onclick={() => !justDragged && onThread(head.id)}
+					onclick={(e) => !justDragged && onThread(head.id, e.currentTarget)}
 				>
 					<ProjectGlyph project={head} size={16} tinted />
 					<span class="gname">{s.name}</span>
@@ -335,8 +350,8 @@
 							onmouseenter={() => onLink?.(`k:${it.key}`)}
 							onmouseleave={() => onLink?.(null)}
 							oncontextmenu={(e) => onMenu?.(e, it)}
-							onpointerdown={(e) => movable && press(e, { kind: 'task', key: it.key, section: s.key })}
-							onclick={() => !justDragged && onPick(it.key)}
+							onpointerdown={(e) => press(e, { kind: 'task', key: it.key, section: s.key }, movable)}
+							onclick={(e) => !justDragged && onPick(it.key, e.currentTarget)}
 							transition:rowEase={s.name === TRIAGE_SECTION}
 						>
 							<!-- svelte-ignore a11y_no_static_element_interactions -->

@@ -3,17 +3,20 @@
 	 * The Inbox as a calendar, beside the List: a Day, a Week (the default,
 	 * or Day when the calendar is narrow) or a Month. A task with a time is a
 	 * block at its hours, a task with only a day sits in that day's all-day
-	 * strip, and your calendar's events come from the sky week
-	 * (`getSkyWeek`). A task opens beside the calendar; an event opens its
-	 * record. What your server noticed and what it needs have no hour, so
+	 * strip, and your calendar's entries come from your server's calendar
+	 * week (`getCalendarWeek`), all-day ones in the same strip. A task opens
+	 * beside the calendar; an event opens its record. What your server noticed and what it needs have no hour, so
 	 * they stay in the List.
 	 */
 	import { untrack } from 'svelte';
 	import { Button, IconButton, TextAction } from '$lib';
-	import { getSkyWeek, type ProjectSummary } from '$lib/api/client';
+	import { portal } from '$lib/actions/portal';
+	import { getCalendarWeek, type ProjectSummary } from '$lib/api/client';
 	import Segmented from '$lib/components/Segmented.svelte';
-	import { span } from '$lib/components/chat/sky';
+	import { clock, span } from '$lib/components/chat/sky';
+	import { registerDrop } from '$lib/inbox/calendar-drop';
 	import {
+		DEFAULT_MINUTES,
 		firstHour,
 		hourLabel,
 		layoutDay,
@@ -22,6 +25,8 @@
 		rangeDays,
 		rangeLabel,
 		shiftAnchor,
+		snapHour,
+		SNAP_HOURS,
 		threadMinutes,
 		wallClock,
 		weekEvents,
@@ -38,6 +43,7 @@
 	import { newTaskDialog } from '$lib/stores/newTask.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { fromIsoDay } from '$lib/tasks/due';
+	import { durationLabel } from '$lib/tasks/duration';
 
 	let {
 		items,
@@ -53,7 +59,8 @@
 	}: {
 		items: InboxItem[];
 		picked?: string | null;
-		onPick: (key: string) => void;
+		/** Choose a task. `el` is its block, for a popover to open beside. */
+		onPick: (key: string, el?: HTMLElement) => void;
 		threadOf: (it: InboxItem) => ProjectSummary | null;
 		threads: ProjectSummary[];
 		now: Date;
@@ -77,9 +84,9 @@
 	const HOUR = 48;
 	/** The shortest a block is drawn, in px, so its title still fits. */
 	const MIN_BLOCK = 20;
-	/** A block shows its hours under its title once it is this tall. */
-	const TIME_SHOWN = 36;
-	/** An all-day cell shows this many tasks before "More". */
+	/** One line of a block's text, in px. A title wraps to as many as fit, up to three, and the hours take a line once there are three. */
+	const LINE = 16;
+	/** An all-day cell shows this many things before "More". */
 	const ALL_DAY_SHOWN = 3;
 	/** A month cell shows this many things, or one fewer and "More". */
 	const MONTH_SHOWN = 4;
@@ -94,9 +101,9 @@
 	let allDayOpen = $state(false);
 	let scroller = $state<HTMLElement | null>(null);
 
-	/** Your server's home zone, from the first sky day loaded. Events are in its hours. */
+	/** Your server's home zone, from the first calendar day loaded. Events are in its hours. */
 	const zone = $derived.by(() => {
-		for (const w of Object.values(saved.weeks)) if (w !== 'error' && w.days[0]?.zone) return w.days[0].zone;
+		for (const w of Object.values(saved.calendarWeeks)) if (w !== 'error' && w.days[0]?.zone) return w.days[0].zone;
 		return null;
 	});
 	const nowAt = $derived(wallClock(now, zone));
@@ -115,45 +122,52 @@
 	const active = $derived(new Set(threads.map((t) => t.id)));
 	const tasks = $derived(placeTasks(items, zone));
 	const events = $derived.by(() => {
-		const out = new Map<string, Block[]>();
+		const timed = new Map<string, Block[]>();
+		const allDay = new Map<string, Block[]>();
 		for (const m of mondays) {
-			const w = saved.weeks[m];
-			if (w && w !== 'error') for (const [day, list] of weekEvents(w, active)) out.set(day, list);
+			const w = saved.calendarWeeks[m];
+			if (!w || w === 'error') continue;
+			const read = weekEvents(w, active);
+			for (const [day, list] of read.timed) timed.set(day, list);
+			for (const [day, list] of read.allDay) allDay.set(day, list);
 		}
-		return out;
+		return { timed, allDay };
 	});
-	const loaded = $derived(mondays.every((m) => m in saved.weeks));
-	const failed = $derived(mondays.some((m) => saved.weeks[m] === 'error'));
+	const loaded = $derived(mondays.every((m) => m in saved.calendarWeeks));
+	const failed = $derived(mondays.some((m) => saved.calendarWeeks[m] === 'error'));
 	/**
 	 * Offer to connect a calendar only when no week read so far holds an
 	 * event and none failed to load, since a failed week says nothing about
 	 * whether a calendar is connected.
 	 */
 	const offerConnect = $derived.by(() => {
-		const all = Object.values(saved.weeks);
-		return !all.some((w) => w === 'error') && !all.some((w) => w !== 'error' && w.days.some((d) => d.moments.some((m) => m.kind === 'event')));
+		const all = Object.values(saved.calendarWeeks);
+		return !all.some((w) => w === 'error') && !all.some((w) => w !== 'error' && w.days.some((d) => d.events.length > 0));
 	});
 
-	const timedOn = (day: string): Block[] => [...(events.get(day) ?? []), ...(tasks.timed.get(day) ?? [])];
+	const timedOn = (day: string): Block[] => [...(events.timed.get(day) ?? []), ...(tasks.timed.get(day) ?? [])];
+	/** A day's all-day strip: your calendar's all-day entries, then tasks with only a day. */
+	function allDayOn(day: string): Block[] {
+		return [...(events.allDay.get(day) ?? []), ...(tasks.allDay.get(day) ?? []).map((it) => allDayBlock(it, day))];
+	}
 	const columns = $derived(days.map((day) => ({ day, blocks: layoutDay([...timedOn(day), ...(proposedOn.get(day) ?? [])], MIN_BLOCK / HOUR) })));
-	const hasAllDay = $derived(shown.some((d) => (tasks.allDay.get(d)?.length ?? 0) > 0));
-	const empty = $derived(loaded && !failed && shown.every((d) => timedOn(d).length === 0 && !(tasks.allDay.get(d)?.length ?? 0)));
+	const empty = $derived(loaded && !failed && shown.every((d) => timedOn(d).length === 0 && allDayOn(d).length === 0));
 
-	// Fetch the sky week behind each week shown, once; a week already saved
+	// Fetch the calendar week behind each week shown, once; a week already saved
 	// from an earlier visit is not fetched again here.
 	const asked = new Set<string>();
 	function fetchWeek(m: string, keepOnError: boolean) {
 		if (asked.has(m)) return;
 		asked.add(m);
-		getSkyWeek(m)
+		getCalendarWeek(m)
 			.then(
 				(w) => {
-					saved.weeks[m] = w;
-					saved.readAt[m] = Date.now();
+					saved.calendarWeeks[m] = w;
+					saved.calendarReadAt[m] = Date.now();
 				},
 				(e) => {
 					console.error('[InboxCalendar] week failed:', m, e);
-					if (!keepOnError || !(m in saved.weeks)) saved.weeks[m] = 'error';
+					if (!keepOnError || !(m in saved.calendarWeeks)) saved.calendarWeeks[m] = 'error';
 				},
 			)
 			.finally(() => asked.delete(m));
@@ -164,9 +178,9 @@
 		void retries;
 		// On a return to the calendar, a week that failed or is older than a
 		// refresh is read again, so an old error or old events do not linger.
-		const stale = (m: string) => saved.weeks[m] === 'error' || Date.now() - (saved.readAt[m] ?? 0) > REFRESH_MS;
+		const stale = (m: string) => saved.calendarWeeks[m] === 'error' || Date.now() - (saved.calendarReadAt[m] ?? 0) > REFRESH_MS;
 		for (const m of mondays) {
-			const have = untrack(() => m in saved.weeks);
+			const have = untrack(() => m in saved.calendarWeeks);
 			if (!have) fetchWeek(m, false);
 			else if (untrack(() => stale(m))) fetchWeek(m, true);
 		}
@@ -220,7 +234,7 @@
 		view.range = 'day';
 	}
 	function retry() {
-		for (const m of mondays) if (saved.weeks[m] === 'error') delete saved.weeks[m];
+		for (const m of mondays) if (saved.calendarWeeks[m] === 'error') delete saved.calendarWeeks[m];
 		retries += 1;
 	}
 
@@ -228,11 +242,12 @@
 		const th = b.item ? threadOf(b.item) : b.threadId ? byId.get(b.threadId) : null;
 		return th ? projectColor(th) : null;
 	}
-	function openBlock(b: Block) {
-		if (b.item) onPick(b.item.key);
+	function openBlock(b: Block, el?: HTMLElement) {
+		if (justDragged) return;
+		if (b.item) onPick(b.item.key, el);
 		else if (b.url) windowShellStore.openTabFromRoute(b.url, { label: b.title, focusExisting: true });
 	}
-	/** A day before today, or an hour already over. An all-day task (`end` -1) stays bright through its day. */
+	/** A day before today, or an hour already over. An all-day entry or task (`end` -1) stays bright through its day. */
 	const isPast = (b: Block) => b.day < today || (b.day === today && b.end >= 0 && b.end <= nowHour);
 	const weekday = (day: string) => WEEKDAYS[(fromIsoDay(day).getDay() + 6) % 7];
 	const dateNum = (day: string) => Number(day.slice(8));
@@ -249,10 +264,9 @@
 		if (width > 0 && !settled) requestAnimationFrame(() => (settled = true));
 	});
 
-	/** A month cell's things: its all-day tasks first, then by the hour. */
+	/** A month cell's things: its all-day entries and tasks first, then by the hour. */
 	function monthThings(day: string): Block[] {
-		const allDay: Block[] = (tasks.allDay.get(day) ?? []).map((it) => allDayBlock(it, day));
-		return [...allDay, ...[...timedOn(day), ...(proposedOn.get(day) ?? [])].sort((a, b) => a.start - b.start)];
+		return [...allDayOn(day), ...[...timedOn(day), ...(proposedOn.get(day) ?? [])].sort((a, b) => a.start - b.start)];
 	}
 	// ── a block and its row light together ─────────────────────────────────
 	/** The thread a block is in: an event's own, or its task's. */
@@ -263,7 +277,7 @@
 	const inRange = $derived(range === 'month' ? days.filter(inMonth) : shown);
 	const rangeBlocks = $derived(inRange.flatMap(timedOn));
 	/** Something in the range is lit, so everything else steps back. A lit task that is not on the calendar dims nothing. */
-	const dimming = $derived(!!lit && (rangeBlocks.some(litOn) || inRange.some((d) => (tasks.allDay.get(d) ?? []).some((it) => litOn(allDayBlock(it, d))))));
+	const dimming = $derived(!!lit && (rangeBlocks.some(litOn) || inRange.some((d) => allDayOn(d).some(litOn))));
 	$effect(() => {
 		minutes = threadMinutes(rangeBlocks.map((b) => ({ ...b, threadId: threadIdOf(b) })));
 	});
@@ -347,18 +361,181 @@
 		untrack(() => (plan = null));
 	});
 
+	// ── dragging tasks onto the calendar and around it ─────────────────────
+	/** Where a dragged task would land: hours on a day, or a day with no time (`start` -1). */
+	let landing = $state<Block | null>(null);
+	/** The task being moved or stretched on the calendar; its block fades while it does. */
+	let carrying = $state<string | null>(null);
+	/** A drag just ended, so the click that follows it opens nothing. */
+	let justDragged = false;
+	let calEl = $state<HTMLElement | null>(null);
+
+	/** How long a task is on the grid, in hours. */
+	const lengthOf = (it: InboxItem) => (it.task?.duration_minutes && it.task.duration_minutes > 0 ? it.task.duration_minutes : DEFAULT_MINUTES) / 60;
+	/** The hour a task already has on this calendar's clock, or null for a task with no time. */
+	const hourOf = (it: InboxItem) => (it.task?.due_at ? wallClock(new Date(it.task.due_at), zone).hour : null);
+
+	/** The day column, all-day cell or month cell under a point on this calendar. */
+	function cellAt(x: number, y: number): { day: string; el: HTMLElement } | null {
+		const el = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-day]');
+		return el?.dataset.day && calEl?.contains(el) ? { day: el.dataset.day, el } : null;
+	}
+
+	/**
+	 * Where `it` lands with the pointer at `x`, `y`. On the grid it starts at
+	 * the pointer's quarter hour, less `grab` hours (where on its block you
+	 * took hold of it). In the all-day row it keeps only the day. In a month
+	 * cell it keeps its hour if it has one.
+	 */
+	function landAt(x: number, y: number, it: InboxItem, grab = 0): Block | null {
+		const cell = cellAt(x, y);
+		if (!cell) return null;
+		const base = { key: `drop:${it.key}`, day: cell.day, title: it.title, item: it, threadId: it.threadId };
+		if (cell.el.classList.contains('col')) {
+			const len = Math.min(24, lengthOf(it));
+			const start = Math.min(24 - len, Math.max(0, snapHour((y - cell.el.getBoundingClientRect().top) / HOUR - grab)));
+			return { ...base, start, end: start + len };
+		}
+		const hour = cell.el.classList.contains('cell') ? hourOf(it) : null;
+		return hour == null ? { ...base, start: -1, end: -1 } : { ...base, start: hour, end: Math.min(24, hour + lengthOf(it)) };
+	}
+
+	const landed = (l: Block) => `${fromIsoDay(l.day).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}${l.start >= 0 ? `, ${clock(l.start)}` : ''}`;
+
+	/** Give a task the day, and the time if it has one, it was dropped on. Undo puts back what it had. */
+	async function place(it: InboxItem, l: Block) {
+		const task = it.task;
+		if (!task) return;
+		const patch = l.start >= 0 ? movePatch(l, zone) : { due_on: l.day, due_at: null };
+		const before = dueBefore(it);
+		if (patch.due_on === before.due_on && (patch.due_at === null ? before.due_at === null : !!before.due_at && Date.parse(before.due_at) === Date.parse(patch.due_at))) return;
+		try {
+			await tasksStore.update(task.id, patch);
+		} catch (e) {
+			console.error('[InboxCalendar] move failed:', e);
+			toast.error("Your server couldn't move that task", { description: 'It is back where it was. Try again' });
+			return;
+		}
+		toast(`Moved to ${landed(l)}.`, {
+			description: task.title,
+			action: { label: 'Undo', onClick: () => void tasksStore.update(task.id, before).catch(() => toast.error("Your server couldn't move it back", { description: 'Check its day on the calendar' })) },
+		});
+	}
+
+	/** Make a task `minutes` long, from stretching its block. */
+	async function stretch(it: InboxItem, minutes: number) {
+		const task = it.task;
+		if (!task || minutes === task.duration_minutes) return;
+		const before = task.duration_minutes ?? null;
+		try {
+			await tasksStore.update(task.id, { duration_minutes: minutes });
+		} catch (e) {
+			console.error('[InboxCalendar] duration failed:', e);
+			toast.error("Your server couldn't change how long that takes", { description: 'Try again' });
+			return;
+		}
+		toast(`Takes ${durationLabel(minutes)} now.`, {
+			description: task.title,
+			action: { label: 'Undo', onClick: () => void tasksStore.update(task.id, { duration_minutes: before }).catch(() => toast.error("Your server couldn't change it back")) },
+		});
+	}
+
+	/**
+	 * A press on a task's block that moves 4px drags it: to another time or
+	 * day, or to the all-day row to take its time away. A press on its
+	 * bottom edge (`stretch`) changes how long it takes instead.
+	 */
+	function pressBlock(e: PointerEvent, b: Block, stretching = false) {
+		const it = b.item;
+		if (e.button !== 0 || e.pointerType !== 'mouse' || !it?.task || isProposed(b)) return;
+		if (stretching) e.stopPropagation();
+		const x0 = e.clientX;
+		const y0 = e.clientY;
+		const box = (e.currentTarget as HTMLElement).closest('.blk, .chip')?.getBoundingClientRect();
+		const grab = !stretching && b.start >= 0 && box && box.height > 0 ? (y0 - box.top) / HOUR : 0;
+		let moved = false;
+		const move = (ev: PointerEvent) => {
+			if (!moved) {
+				if (Math.abs(ev.clientX - x0) + Math.abs(ev.clientY - y0) < 4) return;
+				moved = true;
+				carrying = it.key;
+				window.getSelection()?.removeAllRanges();
+			}
+			pointer = { x: ev.clientX, y: ev.clientY };
+			if (!stretching) {
+				landing = landAt(ev.clientX, ev.clientY, it, grab);
+				return;
+			}
+			const col = calEl?.querySelector<HTMLElement>(`.col[data-day="${b.day}"]`);
+			if (!col) return;
+			const end = Math.min(24, Math.max(b.start + SNAP_HOURS, snapHour((ev.clientY - col.getBoundingClientRect().top) / HOUR)));
+			landing = { ...b, key: `drop:${it.key}`, end };
+		};
+		const up = (ev: PointerEvent) => {
+			window.removeEventListener('pointermove', move);
+			window.removeEventListener('pointerup', up);
+			window.removeEventListener('pointercancel', up);
+			if (!moved) return;
+			justDragged = true;
+			setTimeout(() => (justDragged = false), 0);
+			const l = landing;
+			landing = null;
+			carrying = null;
+			if (!l || ev.type !== 'pointerup') return;
+			if (stretching) void stretch(it, Math.round((l.end - l.start) * 60));
+			else void place(it, l);
+		};
+		window.addEventListener('pointermove', move);
+		window.addEventListener('pointerup', up);
+		window.addEventListener('pointercancel', up);
+	}
+
+	// Take tasks dragged out of the List beside this calendar.
+	$effect(() =>
+		registerDrop(stateKey, {
+			over: (x, y, key) => {
+				const it = items.find((i) => i.key === key);
+				landing = it?.task ? landAt(x, y, it) : null;
+				pointer = { x, y };
+				return !!landing;
+			},
+			drop: (x, y, key) => {
+				const it = items.find((i) => i.key === key);
+				const l = it?.task ? landAt(x, y, it) : null;
+				landing = null;
+				if (!it || !l) return false;
+				void place(it, l);
+				return true;
+			},
+			leave: () => (landing = null),
+		}),
+	);
+	/** Where the pointer is while it carries a task, for the time shown beside it. */
+	let pointer = $state<{ x: number; y: number } | null>(null);
+	$effect(() => {
+		if (!landing) pointer = null;
+	});
+	/** What the time beside the pointer says. */
+	const landingWords = (l: Block) => (l.start >= 0 ? span(l.start, l.end) : `${fromIsoDay(l.day).toLocaleDateString('en-US', { weekday: 'long' })}, no time`);
+	/**
+	 * In a week, a Saturday or Sunday with nothing on it takes half a column,
+	 * so the weekdays beside the List have room for their titles.
+	 */
+	const slim = (day: string) => range === 'week' && fromIsoDay(day).getDay() % 6 === 0 && timedOn(day).length === 0 && allDayOn(day).length === 0;
+	const isCarried = (b: Block) => !!carrying && !!b.item && b.item.key === carrying && !isProposed(b);
+	const landsOn = (day: string, allDay: boolean) => !!landing && landing.day === day && (landing.start < 0) === allDay;
+
 	const emptyWord = $derived(range === 'day' ? 'day' : range === 'week' ? 'week' : 'month');
 </script>
 
 {#snippet chip(b: Block)}
 	{@const color = colorOf(b)}
 	{#if b.item || b.url}
-		<button type="button" class="chip" class:event={!b.item} class:task={!!b.item} class:on={!!b.item && b.item.key === picked} class:past={isPast(b) && !isProposed(b)} class:prop={isProposed(b)} class:ghost={isMoving(b)} class:lit={dimming && litOn(b)} class:dim={dimming && !litOn(b)} data-inbox-key={isProposed(b) ? undefined : b.item?.key} onclick={() => (isProposed(b) && b.item ? leaveOut(b.item.key) : openBlock(b))} onmouseenter={enter(b)} onmouseleave={leave} data-tip={isProposed(b) ? 'Proposed. Click to leave it out' : b.title}>
-			{#if color}<span class="tile" style:background={color}></span>{/if}
+		<button type="button" class="chip" class:event={!b.item} class:task={!!b.item} class:edged={!!color} style:--edge={color} class:on={!!b.item && b.item.key === picked} class:past={isPast(b) && !isProposed(b)} class:prop={isProposed(b)} class:ghost={isMoving(b)} class:carried={isCarried(b)} class:lit={dimming && litOn(b)} class:dim={dimming && !litOn(b)} data-inbox-key={isProposed(b) ? undefined : b.item?.key} onpointerdown={(e) => pressBlock(e, b)} onclick={(e) => (isProposed(b) && b.item ? leaveOut(b.item.key) : openBlock(b, e.currentTarget))} onmouseenter={enter(b)} onmouseleave={leave} data-tip={isProposed(b) ? 'Proposed. Click to leave it out' : b.title}>
 			<span class="label">{b.title}</span>
 		</button>
 	{:else}
-		<span class="chip event" class:past={isPast(b)} class:lit={dimming && litOn(b)} class:dim={dimming && !litOn(b)} data-tip={b.title}><span class="label">{b.title}</span></span>
+		<span class="chip event" class:edged={!!color} style:--edge={color} class:past={isPast(b)} class:lit={dimming && litOn(b)} class:dim={dimming && !litOn(b)} data-tip={b.title}><span class="label">{b.title}</span></span>
 	{/if}
 {/snippet}
 
@@ -381,7 +558,7 @@
 	</div>
 {/snippet}
 
-<section class="calendar" class:settled aria-label="Calendar" bind:clientWidth={width}>
+<section class="calendar" class:settled class:carrying={!!carrying || !!landing} aria-label="Calendar" bind:clientWidth={width} bind:this={calEl} data-cal-drop={stateKey}>
 	<div class="head" class:stacked={width > 0 && width < 420}>
 		<h3 class="range">{title}</h3>
 		{#if failed}
@@ -418,29 +595,29 @@
 		<div class="days">
 			<span class="gutter"></span>
 			{#each days as day (day)}
-				<div class="dhead" class:gone={hidden(day)} inert={hidden(day)} class:today={day === today}>
+				<div class="dhead" class:gone={hidden(day)} class:slim={slim(day)} inert={hidden(day)} class:today={day === today}>
 					<span class="dname">{weekday(day)}</span>
 					<span class="dnum">{dateNum(day)}</span>
 				</div>
 			{/each}
 		</div>
 
-		{#if hasAllDay}
-			<div class="allday">
-				<span class="gutter caption">All day</span>
-				{#each days as day (day)}
-					{@const list = tasks.allDay.get(day) ?? []}
-					<div class="acell" class:gone={hidden(day)} inert={hidden(day)}>
-						{#each allDayOpen ? list : list.slice(0, ALL_DAY_SHOWN) as it (it.key)}
-							{@render chip(allDayBlock(it, day))}
-						{/each}
-						{#if list.length > ALL_DAY_SHOWN}
-							<span class="more"><TextAction quiet onclick={() => (allDayOpen = !allDayOpen)}>{allDayOpen ? 'Fewer' : 'More'}</TextAction></span>
-						{/if}
-					</div>
-				{/each}
-			</div>
-		{/if}
+		<!-- Always drawn, so a task can be dropped on a day with no time. -->
+		<div class="allday">
+			<span class="gutter caption">All day</span>
+			{#each days as day (day)}
+				{@const list = allDayOn(day)}
+				<div class="acell" data-day={day} class:gone={hidden(day)} class:slim={slim(day)} inert={hidden(day)}>
+					{#if landing && landsOn(day, true)}<span class="chip drop" aria-hidden="true"><span class="label">{landing.title}</span></span>{/if}
+					{#each allDayOpen ? list : list.slice(0, ALL_DAY_SHOWN) as b (b.key)}
+						{@render chip(b)}
+					{/each}
+					{#if list.length > ALL_DAY_SHOWN}
+						<span class="more"><TextAction quiet onclick={() => (allDayOpen = !allDayOpen)}>{allDayOpen ? 'Fewer' : 'More'}</TextAction></span>
+					{/if}
+				</div>
+			{/each}
+		</div>
 
 		<div class="body">
 			<div class="scroller" bind:this={scroller} onscroll={onScroll}>
@@ -455,10 +632,19 @@
 							{#if h > 0}<span class="line" style:top="{h * HOUR}px"></span>{/if}
 						{/each}
 						{#each columns as col (col.day)}
-							<div class="col" class:gone={hidden(col.day)} inert={hidden(col.day)} role="group" aria-label={spoken(col.day)}>
+							<div class="col" data-day={col.day} class:gone={hidden(col.day)} class:slim={slim(col.day)} class:target={!!landing && landsOn(col.day, false)} inert={hidden(col.day)} role="group" aria-label={spoken(col.day)}>
+								{#if landing && landsOn(col.day, false)}
+									{#each HOURS as hh (hh)}<span class="half" style:top="{hh * HOUR + HOUR / 2}px" aria-hidden="true"></span>{/each}
+									<div class="blk drop" style="top: {landing.start * HOUR + 1}px; height: {Math.max((landing.end - landing.start) * HOUR - 2, MIN_BLOCK)}px; left: 4px; right: 2px; --lines: 2" aria-hidden="true">
+										<span class="label">{landing.title}</span>
+									</div>
+								{/if}
 								{#each col.blocks as b (b.key)}
 									{@const color = colorOf(b)}
 									{@const h = Math.max((b.end - b.start) * HOUR - 2, MIN_BLOCK)}
+									{@const fit = Math.max(1, Math.floor((h - 2) / LINE))}
+									{@const timed = fit >= 3}
+									{@const lines = Math.min(timed ? fit - 1 : fit, 3)}
 									{@const style = `top: ${b.start * HOUR + 1}px; height: ${h}px; left: calc(${(b.lane / b.lanes) * 100}% + 4px); width: calc(${100 / b.lanes}% - 6px)`}
 									{#if b.item || b.url}
 										<button
@@ -466,32 +652,35 @@
 											class="blk"
 											class:event={!b.item}
 											class:task={!!b.item}
+											class:edged={!!color}
+											style:--edge={color}
+											style:--lines={lines}
 											class:on={!!b.item && b.item.key === picked}
 											class:past={isPast(b) && !isProposed(b)}
 											class:prop={isProposed(b)}
 											class:ghost={isMoving(b)}
+											class:carried={isCarried(b)}
 											class:lit={dimming && litOn(b)}
 											class:dim={dimming && !litOn(b)}
 											data-inbox-key={isProposed(b) ? undefined : b.item?.key}
 											{style}
-											onclick={() => (isProposed(b) && b.item ? leaveOut(b.item.key) : openBlock(b))}
+											onpointerdown={(e) => pressBlock(e, b)}
+											onclick={(e) => (isProposed(b) && b.item ? leaveOut(b.item.key) : openBlock(b, e.currentTarget))}
 											onmouseenter={enter(b)}
 											onmouseleave={leave}
 											data-tip={isProposed(b) ? 'Proposed. Click to leave it out' : b.title}
 										>
-											<span class="bl">
-												{#if color}<span class="tile" style:background={color}></span>{/if}
-												<span class="label">{b.title}</span>
-											</span>
-											{#if h >= TIME_SHOWN}<span class="time">{span(b.start, b.end)}</span>{/if}
+											<span class="label">{b.title}</span>
+											{#if timed}<span class="time">{span(b.start, b.end)}</span>{/if}
+											{#if b.item?.task && !isProposed(b)}
+												<!-- svelte-ignore a11y_no_static_element_interactions -->
+												<span class="grip" onpointerdown={(e) => pressBlock(e, b, true)}></span>
+											{/if}
 										</button>
 									{:else}
-										<div class="blk event" class:past={isPast(b)} class:lit={dimming && litOn(b)} class:dim={dimming && !litOn(b)} {style} data-tip={b.title}>
-											<span class="bl">
-												{#if color}<span class="tile" style:background={color}></span>{/if}
-												<span class="label">{b.title}</span>
-											</span>
-											{#if h >= TIME_SHOWN}<span class="time">{span(b.start, b.end)}</span>{/if}
+										<div class="blk event" class:edged={!!color} style:--edge={color} style:--lines={lines} class:past={isPast(b)} class:lit={dimming && litOn(b)} class:dim={dimming && !litOn(b)} {style} data-tip={b.title}>
+											<span class="label">{b.title}</span>
+											{#if timed}<span class="time">{span(b.start, b.end)}</span>{/if}
 										</div>
 									{/if}
 								{/each}
@@ -519,8 +708,9 @@
 						{#each days.slice(row * 7, row * 7 + 7) as day (day)}
 							{@const things = monthThings(day)}
 							{@const cut = things.length > MONTH_SHOWN}
-							<div class="cell" role="group" aria-label={spoken(day)}>
+							<div class="cell" data-day={day} role="group" aria-label={spoken(day)}>
 								<span class="cnum" aria-hidden="true" class:other={!inMonth(day)} class:today={day === today}>{dateNum(day)}</span>
+								{#if landing && landing.day === day}<span class="chip drop" aria-hidden="true"><span class="label">{landing.title}</span></span>{/if}
 								{#each cut ? things.slice(0, MONTH_SHOWN - 1) : things as b (b.key)}
 									{@render chip(b)}
 								{/each}
@@ -534,6 +724,10 @@
 			</div>
 			{#if empty}{@render emptyCard(true)}{/if}
 		</div>
+	{/if}
+
+	{#if landing && pointer}
+		<span class="beside" use:portal style:left="{pointer.x + 14}px" style:top="{pointer.y + 16}px" aria-hidden="true">{landingWords(landing)}</span>
 	{/if}
 
 	<div class="legend">
@@ -624,6 +818,9 @@
 	.col {
 		flex: 1 1 0;
 		min-width: 0;
+	}
+	.slim {
+		flex-grow: 0.5;
 	}
 	.settled .dhead,
 	.settled .acell,
@@ -724,13 +921,13 @@
 		flex-direction: column;
 		box-sizing: border-box;
 		margin: 0;
-		padding: 0 6px;
+		padding: 1px 6px;
 		overflow: hidden;
 		border: 1px solid transparent;
 		border-radius: var(--radius-sm);
 		font: inherit;
 		font-size: var(--text-caption);
-		line-height: 18px;
+		line-height: 16px;
 		text-align: left;
 		color: var(--color-foreground);
 		transition:
@@ -775,8 +972,68 @@
 	.ghost {
 		opacity: 0.45;
 	}
+	/* Where a dragged task would land. */
+	.drop {
+		z-index: 2;
+		pointer-events: none;
+		background: color-mix(in srgb, var(--color-primary) 10%, var(--color-page));
+		border: 1px solid var(--color-primary);
+	}
+	.carrying,
+	.carrying * {
+		cursor: grabbing !important;
+	}
+	/* The bottom edge of a task's block: drag it to change how long the task takes. */
+	.grip {
+		position: absolute;
+		left: 0;
+		right: 0;
+		bottom: 0;
+		height: 6px;
+		cursor: ns-resize;
+	}
 	.ghost .label {
 		text-decoration: line-through;
+	}
+	/* What a thing belongs to is its left edge, in its thread's color. An event
+	   keeps its wash and a task its paper, so the edge only says which thread. */
+	.edged,
+	.edged.lit,
+	.edged.on {
+		border-left: 3px solid var(--edge);
+		padding-left: 5px;
+	}
+	/* A block you are moving waits faded where it was. */
+	.carried {
+		opacity: 0.35;
+	}
+	/* While something is carried the hour lines firm up, and the day it would
+	   land on shows its half hours. */
+	.carrying .line {
+		background: var(--color-border);
+	}
+	.half {
+		position: absolute;
+		left: 0;
+		right: 0;
+		border-top: 1px dashed var(--color-border-subtle);
+		pointer-events: none;
+	}
+	.col.target {
+		background: color-mix(in srgb, var(--color-primary) 4%, transparent);
+	}
+	.beside {
+		position: fixed;
+		z-index: var(--z-popover);
+		padding: 2px 8px;
+		border-radius: var(--radius-sm);
+		background: var(--color-foreground);
+		color: var(--color-page);
+		font-size: var(--text-caption);
+		line-height: 20px;
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+		pointer-events: none;
 	}
 	.planbtn {
 		display: inline-flex;
@@ -832,29 +1089,26 @@
 		opacity: 1;
 		border-color: var(--color-foreground);
 	}
-	.bl {
-		display: flex;
-		align-items: center;
-		gap: 4px;
-		min-width: 0;
-		white-space: nowrap;
-	}
 	.label {
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
+	/* On the grid a title wraps to the lines its block has room for (`--lines`), then ends in an ellipsis. */
+	.blk .label {
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: var(--lines, 1);
+		line-clamp: var(--lines, 1);
+		white-space: normal;
+		overflow-wrap: break-word;
+		hyphens: auto;
+	}
 	.time {
 		white-space: nowrap;
 		color: var(--color-foreground-muted);
 		font-variant-numeric: tabular-nums;
-	}
-	.tile {
-		flex: none;
-		width: 6px;
-		height: 6px;
-		border-radius: var(--radius-xs);
 	}
 	.now {
 		position: absolute;
