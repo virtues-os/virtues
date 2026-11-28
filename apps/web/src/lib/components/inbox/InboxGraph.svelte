@@ -29,7 +29,7 @@
 	import { LENSES, LENS_LABEL, buildField, inboxPoints, nearOf, skyPoints, skyThreads, type Field, type FieldPoint, type FieldThread, type Lens } from '$lib/inbox/graph';
 	import { FieldRenderer } from '$lib/inbox/graph-render';
 	import { NO_THREAD, type InboxItem } from '$lib/inbox/items';
-	import { projectColor } from '$lib/sidebar/pin-colors';
+	import { isDarkTheme, projectColor } from '$lib/sidebar/pin-colors';
 	import { reducedMotion } from '$lib/stores/motion.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
@@ -48,6 +48,7 @@
 		onOpen,
 		onThread,
 		onNew,
+		newOnField = false,
 	}: {
 		items: InboxItem[];
 		picked?: string | null;
@@ -66,6 +67,8 @@
 		onThread?: (id: string) => void;
 		/** Start a new task, from the empty field. */
 		onNew?: () => void;
+		/** Put New on the field. The Inbox does this when it hides its own bar. */
+		newOnField?: boolean;
 	} = $props();
 
 	let ownLens = $state<Lens>('threads');
@@ -180,24 +183,13 @@
 	let canvas = $state<HTMLCanvasElement | null>(null);
 	let renderer = $state.raw<FieldRenderer | null>(null);
 
-	// ── dark by default, light on request, per browser ─────────────────────
-	const APPEARANCE_KEY = 'virtues-inbox-graph-appearance';
-	function readDark(): boolean {
-		try {
-			return localStorage.getItem(APPEARANCE_KEY) !== 'light';
-		} catch {
-			return true;
-		}
-	}
-	let dark = $state(readDark());
-	function toggleDark() {
-		dark = !dark;
-		try {
-			localStorage.setItem(APPEARANCE_KEY, dark ? 'dark' : 'light');
-		} catch {
-			// The choice lasts until the page reloads.
-		}
-	}
+	// ── the app's appearance ───────────────────────────────────────────────
+	let dark = $state(isDarkTheme());
+	$effect(() => {
+		const read = () => (dark = isDarkTheme());
+		window.addEventListener('themechange', read);
+		return () => window.removeEventListener('themechange', read);
+	});
 
 	// ── what is chosen ─────────────────────────────────────────────────────
 	/** A moment you chose. An Inbox thing comes from `picked` instead. */
@@ -332,6 +324,8 @@
 	$effect(() => renderer?.setIso(drawn && iso ? drawn.threads.findIndex((t) => t.id === iso) : -1));
 	$effect(() => renderer?.setSelection(selIdx, nearIdx, selIdx >= 0 && wide));
 	$effect(() => renderer?.setDark(dark));
+	// The legend is 236px wide, 20px in from the edge, plus a little air.
+	$effect(() => renderer?.setInset(wide && legend.length ? 264 : 0));
 	$effect(() => renderer?.setReduced(reducedMotion()));
 
 	const at = (e: PointerEvent): [number, number] => {
@@ -357,7 +351,7 @@
 
 <svelte:window onkeydown={onKey} />
 
-<div class="graph" class:dark class:light={!dark} data-theme={dark ? 'asgard' : 'oxford'} bind:this={host} bind:clientWidth={w} bind:clientHeight={h}>
+<div class="graph" class:dark class:light={!dark} bind:this={host} bind:clientWidth={w} bind:clientHeight={h}>
 	{#if nothing}
 		<div class="empty">
 			<h2 class="h2">Nothing to draw yet.</h2>
@@ -437,29 +431,13 @@
 				{/if}
 			</aside>
 		{:else}
-			{#if onNew}
-				<!-- The Graph has no bar of its own, so New sits on the field beside the light switch, as the mockup's header has it. -->
-				<button type="button" class="glass ibtn appearance new" aria-label="New task" title="New task" onclick={onNew}
+			{#if onNew && newOnField}
+				<!-- The Graph has no bar of its own, so New sits on the field where the mockup's header has it. -->
+				<button type="button" class="glass ibtn new" aria-label="New task" title="New task" onclick={onNew}
 					><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" /></svg
 					></button
 				>
 			{/if}
-			<button type="button" class="glass ibtn appearance" aria-label={dark ? 'Draw the graph light' : 'Draw the graph dark'} title={dark ? 'Draw the graph light' : 'Draw the graph dark'} onclick={toggleDark}>
-				{#if dark}
-					<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"
-						><circle cx="8" cy="8" r="3" fill="none" stroke="currentColor" stroke-width="1.3" /><path
-							d="M8 1.5v1.8M8 12.7v1.8M1.5 8h1.8M12.7 8h1.8M3.4 3.4l1.3 1.3M11.3 11.3l1.3 1.3M3.4 12.6l1.3-1.3M11.3 4.7l1.3-1.3"
-							stroke="currentColor"
-							stroke-width="1.3"
-							stroke-linecap="round"
-						/></svg
-					>
-				{:else}
-					<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"
-						><path d="M13 9.5A5.5 5.5 0 016.5 3a5.5 5.5 0 106.5 6.5z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" /></svg
-					>
-				{/if}
-			</button>
 		{/if}
 
 		<div class="glass lens" role="group" aria-label="Arrange by">
@@ -487,10 +465,9 @@
 
 <style>
 	/*
-	 * The field paints in its own appearance, Dark unless you ask for Light,
-	 * through the theme set on it (data-theme). The bridged `--color-`
-	 * tokens resolve on <html>, so the few this view uses are resolved again
-	 * here, under the field's own theme. The canvas reads the `--gf-` set.
+	 * The field follows the app's theme. The bridged `--color-` tokens are
+	 * resolved again here so the field's washes read the theme it sits in.
+	 * The canvas reads the `--gf-` set.
 	 */
 	.graph {
 		--color-foreground: var(--foreground);
@@ -572,15 +549,12 @@
 		background: var(--gf-wash);
 		transition-duration: var(--motion-hover-in);
 	}
-	.appearance {
+	.new {
 		position: absolute;
 		top: 20px;
 		right: 20px;
 		border: 1px solid var(--gf-bd);
 		background: var(--gf-panel);
-	}
-	.appearance.new {
-		right: 64px;
 	}
 
 	.legend {

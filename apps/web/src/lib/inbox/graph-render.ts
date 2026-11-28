@@ -57,6 +57,8 @@ export class FieldRenderer {
 	private pitch = 0.2;
 	private pitchU = 0;
 	private ox = 0;
+	/** How far the legend reaches into the field from the left, in CSS pixels. */
+	private inset = 0;
 	private cardOpen = false;
 	private drag: { x: number; y: number; moved: boolean } | null = null;
 	private reveal = 1;
@@ -161,6 +163,11 @@ export class FieldRenderer {
 	setThreadColors(css: string[]) {
 		this.threadCss = css;
 		this.colorsAt = 0;
+		this.dirty = true;
+	}
+
+	setInset(px: number) {
+		this.inset = px;
 		this.dirty = true;
 	}
 
@@ -338,7 +345,10 @@ export class FieldRenderer {
 		}
 		for (let l = 0; l < 4; l++) this.la[l] += ((this.lens === l && !this.morph ? 1 : 0) - this.la[l]) * ease(260);
 		this.pitch += (LENS_PITCH[this.lens] - this.pitch) * ease(500);
-		this.ox += ((this.cardOpen ? CARD_SHIFT : 0) - this.ox) * ease(300);
+		// On a field too narrow to clear the legend, the points move right into the free space, as far as the right edge allows.
+		const r0 = Math.min(w, h) * 0.5;
+		const clear = Math.min(Math.max(0, this.inset + 0.8 * r0 - w / 2), Math.max(0, w / 2 - 0.6 * r0));
+		this.ox += ((this.cardOpen ? CARD_SHIFT : clear) - this.ox) * ease(300);
 		if (!this.drag && !this.reduced) this.yaw += dt * (this.cardOpen ? 0.00005 : 0.00015);
 		if (this.replaying) {
 			this.reveal += dt / REPLAY_MS;
@@ -350,7 +360,7 @@ export class FieldRenderer {
 
 		const cx = w / 2 + this.ox;
 		const cy = h / 2 - 8;
-		const R = Math.min(w, h) * 0.5;
+		const R = r0;
 		const pt = this.pitch + this.pitchU;
 		const cY = Math.cos(this.yaw);
 		const sY = Math.sin(this.yaw);

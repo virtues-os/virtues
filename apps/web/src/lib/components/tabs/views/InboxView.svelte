@@ -947,6 +947,7 @@
 					onThread={pickThread}
 					onRest={() => (choice = { kind: 'rest' })}
 					onNew={newTaskHere}
+					newOnField={wide}
 				/>
 			{:else if view === 'calendar' && !wide}
 				<div class="body"><InboxCalendar stateKey={tab.id} {items} picked={picked?.key ?? null} onPick={pick} {threadOf} threads={activeThreads} {now} /></div>
