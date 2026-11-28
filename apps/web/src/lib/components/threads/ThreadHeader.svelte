@@ -5,8 +5,9 @@
 	 * line, and a quiet line with the thread's target (a day, week, month or
 	 * season, `$lib/threads/target`) and the people, places and organizations
 	 * its items link. Pressing the target opens "Aim for", where a date and
-	 * one of the four spans set it; a thread without one gets it from the
-	 * settings menu.
+	 * one of the four spans set it. The line is there before either is set:
+	 * it then reads "Set a target" and "Link a person or place", each a
+	 * button, so a new thread shows where both go.
 	 *
 	 * The controls: View (lines or icons, the order, which kinds, finished
 	 * tasks, find), Add (a task, a page, a chat, files, or something you
@@ -44,10 +45,12 @@
 	let {
 		thread,
 		links = [],
+		linksReady = false,
 		show,
 		onShow,
 		onFind,
 		onOpenLink,
+		onAddLink,
 		onNewTask,
 		onNewPage,
 		onUpload,
@@ -56,11 +59,15 @@
 		thread: ProjectDetail;
 		/** The people, places and organizations its items link. */
 		links?: ProjectGraphNode[];
+		/** The links have been read, so an empty list means the thread links none. */
+		linksReady?: boolean;
 		/** Which kinds the list below is showing. */
 		show: ShowKind;
 		onShow: (kind: ShowKind) => void;
 		onFind: () => void;
 		onOpenLink?: (url: string) => void;
+		/** Opens the picker for a person, place or organization to link. */
+		onAddLink?: (e: MouseEvent) => void;
 		onNewTask: () => void;
 		onNewPage: () => void;
 		onUpload: () => void;
@@ -153,6 +160,8 @@
 	$effect(() => {
 		if (targetOpen) targetDay = target?.on ?? getLocalDateSlug();
 	});
+	/** Nothing links yet and the thread can take one, so the line offers it. */
+	const canLink = $derived(!ended && linksReady && links.length === 0 && !!onAddLink);
 	/** A date field can be cleared; the choices need a whole date. */
 	const choices = $derived(/^\d{4}-\d{2}-\d{2}$/.test(targetDay) ? targetChoices(targetDay) : []);
 
@@ -330,16 +339,6 @@
 								iconOpen = true;
 							}}
 						/>
-						{#if canTarget}
-							<MenuItem
-								icon="mynaui:target"
-								label={target ? 'Change target' : 'Set a target'}
-								onclick={() => {
-									close();
-									targetOpen = true;
-								}}
-							/>
-						{/if}
 						{#if boxApi >= 6}
 							<div class="gap"></div>
 							<div class="reach">
@@ -431,7 +430,7 @@
 	<button type="button" class="dek empty" onclick={openBrief}>What is this thread for?</button>
 {/if}
 
-{#if target || links.length > 0 || targetOpen}
+{#if target || canTarget || links.length > 0 || canLink}
 	<div class="facts">
 		<Popover bind:open={targetOpen} placement="bottom-start" offset={4}>
 			{#snippet trigger({ toggle }: { toggle: () => void })}
@@ -446,8 +445,8 @@
 					>
 				{:else if target}
 					<span>{targetText}</span>
-				{:else}
-					<span class="target-anchor" aria-hidden="true"></span>
+				{:else if canTarget}
+					<button type="button" class="link empty" aria-haspopup="dialog" aria-expanded={targetOpen} onclick={toggle}>Set a target</button>
 				{/if}
 			{/snippet}
 			{#snippet children({ close }: { close: () => void })}
@@ -471,10 +470,13 @@
 					{/if}
 				</div>
 			{/snippet}
-		</Popover>{#if target && links.length > 0}<span aria-hidden="true">{' · '}</span>{/if}
+		</Popover>{#if (target || canTarget) && (links.length > 0 || canLink)}<span class="sep" aria-hidden="true">·</span>{/if}
 		{#each links.slice(0, 8) as link, i (link.url)}
 			<button type="button" class="link" onclick={() => onOpenLink?.(link.url)}>{link.name}</button>{i < Math.min(links.length, 8) - 1 ? ', ' : ''}
 		{/each}
+		{#if canLink}
+			<button type="button" class="link empty" onclick={(e) => onAddLink?.(e)}>Link a person or place</button>
+		{/if}
 	</div>
 {/if}
 
@@ -624,12 +626,6 @@
 		width: 1px;
 		height: 1px;
 	}
-	/* Where "Aim for" opens when the thread has no target to press yet. */
-	.target-anchor {
-		display: inline-block;
-		width: 1px;
-		height: 16px;
-	}
 	.aim {
 		min-width: 280px;
 	}
@@ -653,6 +649,18 @@
 	.link:hover,
 	.link:focus-visible {
 		color: var(--color-foreground);
+	}
+	/* Not set yet: as quiet as an empty description. */
+	.link.empty {
+		color: var(--color-foreground-subtle);
+	}
+	.link.empty:hover,
+	.link.empty:focus-visible {
+		color: var(--color-foreground-muted);
+	}
+	.sep {
+		margin: 0 8px;
+		color: var(--color-foreground-subtle);
 	}
 	.menu {
 		display: flex;

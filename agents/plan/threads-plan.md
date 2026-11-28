@@ -375,18 +375,22 @@ column, top to bottom:
    - **Chat** opens a new chat in this thread in the other pane
      (`newChatInProject(detail, { beside: true })`).
    - **Settings** (⋯), in order: Add cover or Change cover and Remove cover,
-     Icon and color, Set a target or Change target, Answers from (a slider from 0 to 100 with its number and
+     Icon and color, Answers from (a slider from 0 to 100 with its number and
      a line that says what search does there, decision 4), Suggestions and
      insights, then Finish, Archive, Move to background or Make active, and
      Delete thread. There is no Rename. The menu leaves out what the server
-     is too old to keep (a target needs API 8, a cover API 7, the two
-     settings API 6).
+     is too old to keep (a cover needs API 7, the two settings API 6).
 
    Under the name: the description on one line, which opens to edit when
    pressed. It is also what every chat in the thread follows
    (`instructions`). Then one quiet line: the thread's target when it has
    one, and the people, places and organizations its items link (decision
-   3); a name opens that page beside the thread.
+   3); a name opens that page beside the thread. The line is there before
+   either is set ("the links & due date should be underneath description
+   even in null", 2026-11-28): it then reads "Set a target" and "Link a
+   person or place", each a quiet button. The first opens "Aim for" and
+   needs API 8; the second opens the picker for a person, place or
+   organization. An ended thread shows neither.
 
    The **target** is a day, a week, a month or a season: "By Apr 18, 2027",
    "Week of Apr 12", "April 2027", "Spring 2027". Pressing it opens "Aim

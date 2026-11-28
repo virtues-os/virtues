@@ -99,14 +99,19 @@
 	// The people, places and organizations its items name or link, from the
 	// thread's graph. Nothing is inferred from free text.
 	let links = $state<ProjectGraphNode[]>([]);
+	/** The thread whose links have been read, so an empty list can be told from one still loading. */
+	let linksFor = $state<string | null>(null);
 	async function loadLinks() {
 		const id = threadId;
 		if (!id) return;
 		try {
 			const graph = await getProjectGraph(id);
+			if (id !== threadId) return;
 			links = graph.nodes.filter((n) => ['person', 'place', 'org'].includes(n.entity_type));
+			linksFor = id;
 		} catch (e) {
-			// An aid, not the content: the page stands without it.
+			// An aid, not the content: the page stands without it, and without
+			// the offer to link, since the list is unknown.
 			console.error('[ThreadView] Failed to load what the thread links:', e);
 			links = [];
 		}
@@ -171,9 +176,13 @@
 	}
 
 	let pickerPos = $state<{ x: number; y: number } | null>(null);
-	function openPicker(e: MouseEvent) {
+	/** The picker adds anything, or only a person, place or organization to link. */
+	let pickerLinks = $state(false);
+	function openPicker(e: MouseEvent, linksOnly = false) {
+		pickerLinks = linksOnly;
 		pickerPos = { x: e.clientX, y: e.clientY };
 	}
+	const LINKABLE = /^\/(person|place|org)\//;
 	async function addMember(entity: { url: string }) {
 		pickerPos = null;
 		// Only what can be filed: not a thread, not Setup or the interview.
@@ -257,15 +266,17 @@
 			<main class="main">
 				<ThreadHeader
 					thread={detail}
-					{links}
+					links={linksFor === detail.id ? links : []}
 					{show}
 					onShow={(kind) => (show = kind)}
 					onFind={() => (finding = true)}
+					linksReady={linksFor === detail.id}
 					onOpenLink={openUrl}
+					onAddLink={(e) => openPicker(e, true)}
 					onNewTask={() => newTaskDialog.open({ home: { kind: 'thread', id: detail.id } })}
 					onNewPage={() => newPage()}
 					onUpload={() => fileInput?.click()}
-					onPick={openPicker}
+					onPick={(e) => openPicker(e)}
 				/>
 				<input
 					bind:this={fileInput}
@@ -320,9 +331,9 @@
 	<RefPicker
 		mode="single"
 		position={pickerPos}
-		placeholder="Add a chat, page, person or link…"
+		placeholder={pickerLinks ? 'Link a person, place or organization…' : 'Add a chat, page, person or link…'}
 		excludeIds={detail.items.map((i) => i.url)}
-		filter={(e) => !!projectMemberUrl(e.url)}
+		filter={(e) => (pickerLinks ? LINKABLE.test(e.url) : !!projectMemberUrl(e.url))}
 		onSelect={addMember}
 		onClose={() => (pickerPos = null)}
 	/>
