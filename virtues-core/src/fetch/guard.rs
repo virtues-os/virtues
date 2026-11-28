@@ -8,8 +8,8 @@
 //! `http://localhost:3000` as a matter of course.
 //!
 //! Fetching those would be both a data problem (a dev server's HTML is not a
-//! saved article) and a security one. The box runs Postgres on 5432, the QNN
-//! sidecars on 18181/18182, and its own API on loopback; `169.254.169.254` is
+//! saved article) and a security one. The box runs Postgres on 5432, its
+//! embedding sidecar on 18181, and its own API on loopback; `169.254.169.254` is
 //! the cloud metadata endpoint on the EC2 hosts where atlas and virtues-api
 //! live. A fetch of any of those, whose body then lands in a database row and
 //! gets summarized by a model, is an exfiltration path.

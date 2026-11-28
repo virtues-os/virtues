@@ -5,9 +5,11 @@
 -->
 <script lang="ts">
 	import { onMount } from "svelte";
-	import { fade } from "$lib/utils/transitions";
 	import { isMacOS } from "$lib/utils/platform";
 	import StepFrame from "$lib/components/setup/StepFrame.svelte";
+	import Button from "$lib/components/Button.svelte";
+	import TextAction from "$lib/components/TextAction.svelte";
+	import WaitingDots from "../WaitingDots.svelte";
 	import { Reconnect, LISTEN_EVERY_MS, thisDevice } from "$lib/components/recovery/reconnect.svelte";
 
 	const r = new Reconnect();
@@ -67,7 +69,7 @@
 			: r.verdict === "checking"
 				? "Checking the connection."
 				: r.verdict === "rejected"
-					? "It answered but refused this device. Someone may have reset it, or removed this device from its list."
+					? "It answered but refused this device."
 					: r.verdict === "offline"
 						? "Connect it to Wi-Fi or a cellular network, then try again."
 						: `It may be off or restarting, or on a network ${device} can't reach.`,
@@ -85,38 +87,34 @@
 	<title>Reconnect</title>
 </svelte:head>
 
-<div class="setup-stage" aria-hidden="true"></div>
-{#if isMacOS}<div class="drag" data-tauri-drag-region aria-hidden="true"></div>{/if}
+{#if isMacOS}<div class="setup-drag" data-tauri-drag-region aria-hidden="true"></div>{/if}
 
-<main class="flow">
-	<div class="leaf" in:fade={{ duration: 200 }}>
+<main class="setup">
+	<div>
 		<StepFrame {title} {subtitle}>
 			{#if r.verdict === "checking" || r.verdict === "back"}
-				<div class="waiting" aria-hidden="true">
-					<svg viewBox="0 0 24 24" width="40" height="40">
-						<circle cx="4.5" cy="18" r="2.85" />
-						<circle cx="19.5" cy="18" r="2.85" />
-						<circle cx="12" cy="5" r="2.85" />
-					</svg>
-				</div>
+				<WaitingDots />
 			{:else if r.verdict === "rejected" || r.problem?.pairAgain}
+				{#if r.verdict === "rejected" && !r.problem}
+					<p class="hint">Someone may have reset it, or removed this device from its list.</p>
+				{/if}
 				<p class="hint">Pairing again forgets the old connection on {device} only. Nothing on your server changes.</p>
 			{/if}
 			<p class="note" class:error={!!note} role={note ? "alert" : undefined}>{note ?? " "}</p>
 
 			{#snippet actions()}
 				{#if r.verdict === "rejected" || r.problem?.pairAgain}
-					<button type="button" class="setup-go" onclick={() => void r.pairAgain(true)}>Pair again</button>
+					<Button onclick={() => void r.pairAgain(true)}>Pair again</Button>
 				{:else if r.verdict === "silent" || r.verdict === "offline"}
-					<button type="button" class="setup-go" onclick={() => void r.check()} disabled={r.busy}>
+					<Button onclick={() => void r.check()} disabled={r.busy}>
 						{r.busy ? "Looking…" : recheck}
-					</button>
+					</Button>
 					{#if r.canOpenAnyway}
-						<button type="button" class="setup-past" onclick={() => r.openApp()}>Open the app anyway</button>
+						<TextAction quiet onclick={() => r.openApp()}>Open the app anyway</TextAction>
 					{/if}
-					<button type="button" class="setup-past" onclick={forget}>
+					<TextAction quiet onclick={forget}>
 						{forgetArmed ? "Press again to forget. Nothing on your server changes" : `Forget this server on ${device}`}
-					</button>
+					</TextAction>
 				{/if}
 			{/snippet}
 		</StepFrame>
@@ -124,71 +122,19 @@
 </main>
 
 <style>
-	.drag {
-		position: fixed;
-		z-index: 5;
-		inset: 0 0 auto 0;
-		height: 28px;
-	}
-	.flow {
-		position: relative;
-		z-index: 1;
-		min-height: 100vh;
-		padding-top: 64px;
-		display: grid;
-	}
-	.leaf {
-		grid-area: 1 / 1;
-		display: flex;
-		flex-direction: column;
-	}
-	.waiting {
-		display: flex;
-		justify-content: center;
-		padding: 24px 0;
-	}
-	.waiting circle {
-		fill: var(--color-foreground);
-		animation: seek 1.4s var(--m-ease) infinite;
-	}
-	.waiting circle:nth-child(2) {
-		animation-delay: 0.18s;
-	}
-	.waiting circle:nth-child(3) {
-		animation-delay: 0.36s;
-	}
-	@keyframes seek {
-		0%,
-		100% {
-			opacity: 0.25;
-		}
-		40% {
-			opacity: 1;
-		}
-	}
 	.hint {
-		max-width: 28rem;
-		margin: 0 auto;
-		text-align: center;
-		font-size: 15px;
-		line-height: 1.5;
+		font-size: var(--text-body);
+		line-height: 24px;
 		color: var(--color-foreground-muted);
 	}
 	.note {
-		margin: 12px auto 0;
-		max-width: 28rem;
-		min-height: 1.5em;
-		text-align: center;
-		font-size: 14px;
+		min-height: 20px;
+		margin: 12px 0 0;
+		font-size: var(--text-small);
+		line-height: 20px;
 		color: var(--color-foreground-muted);
 	}
 	.note.error {
-		color: var(--color-error, var(--color-foreground));
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.waiting circle {
-			animation: none;
-			opacity: 0.6;
-		}
+		color: var(--color-error);
 	}
 </style>

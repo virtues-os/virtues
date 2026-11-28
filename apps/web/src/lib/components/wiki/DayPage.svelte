@@ -444,8 +444,12 @@
 	// opened. After that, Rewrite this page writes it again when you ask, and
 	// asks before replacing changes you made.
 	async function openDayArticle() {
-		const a = await getArticle("day", page.id);
-		if (a?.page_id) windowShellStore.openTabFromRoute(`/page/${a.page_id}`);
+		try {
+			const a = await getArticle("day", page.id);
+			if (a?.page_id) windowShellStore.openTabFromRoute(`/page/${a.page_id}`);
+		} catch {
+			toast.error("Your server couldn't open this day's page", { description: "Try again" });
+		}
 	}
 
 	// ── Remove this day's page ───────────────────────────────────────────────

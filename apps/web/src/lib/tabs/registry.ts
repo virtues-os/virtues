@@ -46,6 +46,8 @@ const PagesView: ViewLoader = () => import('$lib/components/tabs/views/PagesView
 const PageDetailView: ViewLoader = () => import('$lib/components/tabs/views/PageDetailView.svelte');
 const BookmarksView: ViewLoader = () => import('$lib/components/tabs/views/BookmarksView.svelte');
 const PasswordsView: ViewLoader = () => import('$lib/components/tabs/views/PasswordsView.svelte');
+const PhotosView: ViewLoader = () => import('$lib/components/tabs/views/PhotosView.svelte');
+const PhotoDetailView: ViewLoader = () => import('$lib/components/tabs/views/PhotoDetailView.svelte');
 const BookmarkDetailView: ViewLoader = () => import('$lib/components/tabs/views/BookmarkDetailView.svelte');
 const ThreadsView: ViewLoader = () => import('$lib/components/tabs/views/ThreadsView.svelte');
 const ThreadView: ViewLoader = () => import('$lib/components/tabs/views/ThreadView.svelte');
@@ -444,6 +446,38 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 		defaultLabel: 'Bookmark',
 		component: BookmarkDetailView,
 		detailComponent: BookmarkDetailView,
+	},
+
+	// PHOTO FAVORITES: /photos, and one photo at /photo/{id}.
+	photos: {
+		match: (path) => path === '/photos',
+		parse: () => ({
+			type: 'photos',
+			label: 'Photo favorites',
+			icon: 'mynaui:image',
+			normalizedRoute: '/photos',
+		}),
+		serialize: () => 'photos',
+		deserialize: () => '/photos',
+		icon: 'mynaui:image',
+		defaultLabel: 'Photo favorites',
+		component: PhotosView,
+	},
+	photo: {
+		match: (path) => /^\/photo\/.+$/.test(path),
+		parse: (path) => ({
+			type: 'photo',
+			label: 'Photo',
+			icon: 'mynaui:image',
+			entityId: path.match(/^\/photo\/(.+)$/)?.[1],
+		}),
+		serialize: (id) => (id ? `photo_${id}` : 'photo'),
+		deserialize: (serialized) =>
+			serialized.startsWith('photo_') ? `/photo/${serialized.slice(6)}` : '/photos',
+		icon: 'mynaui:image',
+		defaultLabel: 'Photo',
+		component: PhotoDetailView,
+		detailComponent: PhotoDetailView,
 	},
 
 	// ========================================================================
@@ -939,7 +973,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	// ========================================================================
 	// INBOX: /inbox. Tasks, insights and what your server needs, with the
 	// chosen one whole beside the list. The page opens on its list; any
-	// other view is in the query (`?view=radar`, and the others InboxView
+	// other view is in the query (`?view=map`, and the others InboxView
 	// names). The sidebar's Inbox row opens it. The day on a map is its Map
 	// view, so the address the Timeline page had (`/timeline`, and
 	// `/timeline/YYYY-MM-DD` from an old link or pin) opens that view.
@@ -950,8 +984,10 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 			/^\/tasks(\/(assistant|all))?$/.test(path) ||
 			path === '/timeline' || /^\/timeline\/\d{4}-\d{2}-\d{2}$/.test(path),
 		parse: (path, params) => {
-			const view = path.startsWith('/timeline') ? 'map' : params?.get('view');
-			const query = view && ['radar', 'cards', 'graph', 'map', 'week'].includes(view) ? `?view=${view}` : '';
+			// An old link to the week view opens the Calendar, which replaced it.
+			const asked = path.startsWith('/timeline') ? 'map' : params?.get('view');
+			const view = asked === 'week' ? 'calendar' : asked;
+			const query = view && ['list', 'table', 'calendar', 'map', 'graph', 'letter'].includes(view) ? `?view=${view}` : '';
 			return { type: 'inbox', label: 'Inbox', icon: 'mynaui:inbox', normalizedRoute: `/inbox${query}` };
 		},
 		serialize: () => 'inbox',
@@ -1073,6 +1109,8 @@ export function parseRoute(route: string): ParsedRoute {
 		// unreachable — this array is what routing actually walks.
 		'bookmark',
 		'bookmarks',
+		'photo',
+		'photos',
 		'passwords',
 		'day',
 		'year',

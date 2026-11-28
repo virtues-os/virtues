@@ -5,10 +5,12 @@ use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{delete, get, post},
     Json, Router,
 };
 use serde::Deserialize;
+
+mod time_phrase;
 
 use super::{api_response, error_response};
 use crate::api::tasks::{self, ListFilter, NewTask, Origin, TaskPatch, Writer};
@@ -19,10 +21,32 @@ use crate::server::AppState;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/tasks", get(list_tasks_handler).post(create_task_handler))
+        .route("/api/tasks/read-time", post(read_time_handler))
         .route("/api/tasks/:id", get(get_task_handler).patch(update_task_handler))
         .route("/api/tasks/:id/seen", post(seen_task_handler))
         .route("/api/tasks/:id/notes", post(add_note_handler))
         .route("/api/tasks/:id/events", get(list_events_handler))
+        .route("/api/tasks/:id/reminders", post(add_reminder_handler))
+        .route("/api/tasks/:id/reminders/:reminder_id", delete(remove_reminder_handler))
+        // TODO(2026-11-28): move to the thread routes in library.rs, which
+        // another session had open when this was added.
+        .route("/api/threads/time", post(record_thread_time_handler))
+        .route("/api/threads/:id/previews", get(thread_previews_handler))
+}
+
+/// GET /api/threads/:id/previews — the first words of each thing in the
+/// thread, keyed by its url (`api::threads::thread_previews`).
+async fn thread_previews_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    api_response(crate::api::threads::thread_previews(state.db.pool(), &id).await)
+}
+
+/// POST /api/threads/time — spans of time spent in the app on threads'
+/// tabs, which the week counts as time spent (`api::thread_week::record_time`).
+async fn record_thread_time_handler(
+    State(state): State<AppState>,
+    Json(request): Json<crate::api::thread_week::RecordTimeRequest>,
+) -> Response {
+    api_response(crate::api::thread_week::record_time(state.db.pool(), request).await.map(|stored| serde_json::json!({ "stored": stored })))
 }
 
 /// GET /api/tasks?status=open|closed|all&assignee=&thread_id=
@@ -40,7 +64,10 @@ async fn create_task_handler(
 ) -> Response {
     match tasks::create_tasks(state.db.pool(), vec![request], Origin::Owner, &Writer::owner()).await
     {
-        Ok(mut created) => (StatusCode::CREATED, Json(created.remove(0))).into_response(),
+        Ok(mut created) => {
+            tasks::estimate_durations_later(state.db.pool(), &created);
+            (StatusCode::CREATED, Json(created.remove(0))).into_response()
+        }
         Err(e) => error_response(e),
     }
 }
@@ -88,6 +115,46 @@ async fn add_note_handler(
         Ok(event) => (StatusCode::CREATED, Json(event)).into_response(),
         Err(e) => error_response(e),
     }
+}
+
+#[derive(Debug, Deserialize)]
+struct ReminderRequest {
+    remind_at: crate::types::Timestamp,
+}
+
+/// POST /api/tasks/:id/reminders — remind the owner of the task at a time
+/// still to come. Returns the task with its reminders.
+async fn add_reminder_handler(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<ReminderRequest>,
+) -> Response {
+    api_response(tasks::add_reminder(state.db.pool(), &id, request.remind_at).await)
+}
+
+#[derive(Debug, Deserialize)]
+struct ReadTimeRequest {
+    text: String,
+}
+
+/// POST /api/tasks/read-time — read a day or time from a phrase the app's
+/// own reader could not. Answers `{ "read": { due_on, due_at } }`, or
+/// `{ "read": null }` when the phrase is not a day or a time. One model call;
+/// nothing is saved.
+async fn read_time_handler(State(state): State<AppState>, Json(request): Json<ReadTimeRequest>) -> Response {
+    api_response(
+        time_phrase::read(state.db.pool(), &request.text)
+            .await
+            .map(|read| serde_json::json!({ "read": read })),
+    )
+}
+
+/// DELETE /api/tasks/:id/reminders/:reminder_id — take one reminder off.
+async fn remove_reminder_handler(
+    State(state): State<AppState>,
+    Path((id, reminder_id)): Path<(String, String)>,
+) -> Response {
+    api_response(tasks::remove_reminder(state.db.pool(), &id, &reminder_id).await)
 }
 
 async fn list_events_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {

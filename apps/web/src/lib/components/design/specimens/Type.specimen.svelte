@@ -7,7 +7,7 @@
 		{ token: '--text-body', face: 'serif', sample: 'The afternoon was quiet. Nick called about the boat, and the plan for Saturday held.' },
 		{ token: '--text-label', face: 'sans', sample: 'Open sources' },
 		{ token: '--text-small', face: 'sans', sample: 'Edited 9 October · 3 notes' },
-		{ token: '--text-caption', face: 'sans', sample: 'Pinned' }
+		{ token: '--text-caption', face: 'sans', sample: 'Recent' }
 	];
 </script>
 

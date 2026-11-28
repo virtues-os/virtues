@@ -2,7 +2,7 @@
  * Project Store
  *
  * A project is the "room" a chat lives in: something unresolved the person is
- * working toward, which ends finished or dropped. It gathers entities, chats,
+ * working toward, which ends finished or archived. It gathers entities, chats,
  * and pages as URL-native members and carries an accent tint and a brief.
  *
  * This store owns Project CRUD, the membership list, and the chat↔Project binding.
@@ -21,14 +21,17 @@ import {
 	addProjectItem,
 	removeProjectItem,
 	reorderProjectItems,
+	reorderThreads,
 	setProjectItemRole,
 	type ProjectItemRole,
 	type ProjectOutcome,
+	type ThreadState,
 	type Project,
 	type ProjectSummary,
 	type ProjectDetail
 } from '$lib/api/client';
 import { chatSessions } from '$lib/stores/chatSessions.svelte';
+import type { TargetSpan } from '$lib/threads/target';
 
 /**
  * A chat is filed by its own `thread_id`, which is what the project page and
@@ -79,9 +82,34 @@ export class ProjectStore {
 		return this.all.filter((p) => !p.archived_at);
 	}
 
-	/** The ended ones, finished or dropped, for the projects page's fold. */
+	/** The ended ones, finished or archived, for the projects page's fold. */
 	get archived(): ProjectSummary[] {
 		return this.all.filter((p) => !!p.archived_at);
+	}
+
+	/**
+	 * Put the named threads in this order, most significant first, showing
+	 * it before the server answers. Threads that are not named keep their
+	 * places among them, so a list that shows only some threads can reorder
+	 * the ones it shows. A failed save puts the order back.
+	 */
+	async reorder(ids: string[]): Promise<void> {
+		const before = this.all;
+		const named = new Set(ids);
+		const slots = before.flatMap((p, i) => (named.has(p.id) ? [i] : []));
+		const byId = new Map(before.map((p) => [p.id, p]));
+		const next = [...before];
+		ids.forEach((id, k) => {
+			const p = byId.get(id);
+			if (p && slots[k] !== undefined) next[slots[k]] = p;
+		});
+		this.all = next.map((p, i) => ({ ...p, sort_order: i }));
+		try {
+			await reorderThreads(this.all.map((p) => p.id));
+		} catch (e) {
+			this.all = before;
+			throw e;
+		}
 	}
 
 	/** GET /api/threads?include_archived=true — refresh the summary list. */
@@ -102,7 +130,7 @@ export class ProjectStore {
 	}
 
 	/**
-	 * POST /api/threads/:id/archive — end it as finished or dropped, then
+	 * POST /api/threads/:id/archive — end it as finished or archived, then
 	 * refresh list and detail. On an ended project it changes how it ended.
 	 */
 	async archive(id: string, outcome: ProjectOutcome): Promise<void> {
@@ -159,7 +187,7 @@ export class ProjectStore {
 			accent_color?: string | null;
 			thing_id?: string | null;
 			instructions?: string | null;
-			is_backlog?: boolean;
+			state?: ThreadState;
 			is_adding_automatic?: boolean;
 		},
 	): Promise<Project> {
@@ -171,7 +199,7 @@ export class ProjectStore {
 		});
 		const rest = {
 			...(opts?.instructions ? { instructions: opts.instructions } : {}),
-			...(opts?.is_backlog ? { is_backlog: true } : {}),
+			...(opts?.state && opts.state !== 'active' ? { state: opts.state } : {}),
 			...(opts?.is_adding_automatic ? { is_adding_automatic: true } : {}),
 		};
 		// The thread exists once the first call succeeds. If the rest fails it
@@ -198,13 +226,18 @@ export class ProjectStore {
 			name?: string;
 			icon?: string | null;
 			accent_color?: string | null;
+			cover_url?: string | null;
 			instructions?: string | null;
+			/** A day inside the target's span; null removes the target (`$lib/threads/target`). */
+			target_on?: string | null;
+			target_span?: TargetSpan;
 			sort_order?: number;
 			thing_id?: string | null;
 			current_status?: string | null;
-			is_backlog?: boolean;
+			state?: ThreadState;
 			is_adding_automatic?: boolean;
-			is_listed?: boolean;
+			answers_from?: number;
+			is_suggesting?: boolean;
 		}
 	): Promise<Project> {
 		// A new name shows at once wherever the thread is listed, as a renamed

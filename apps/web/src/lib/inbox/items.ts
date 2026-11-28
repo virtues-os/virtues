@@ -1,45 +1,31 @@
 /**
- * What the Inbox shows: one list of the things that ask something of you,
- * built from what the app already has. That is your open tasks, what your
+ * What the Inbox shows: one list of the things whose next move is yours,
+ * built from what the app already has (`nextMove` holds the rule). That is
+ * your open tasks, a new result of a task the assistant repeats, what your
  * server noticed (notes) and what your server needs from you (attention).
- * Each gets a ring, which says how soon it matters, and a kind, which picks
- * its mark. Every view of the Inbox reads this one list.
+ * A request you gave the assistant is left out, since giving one is not
+ * offered for now. Your server's own tasks never come here. Each thing gets a ring, which says how soon it
+ * matters, and a kind, which picks its mark. Every view of the Inbox reads
+ * the one list.
  */
-import type { AttentionItem, Note, Task } from '$lib/api/client';
-import { dueGroup, dueLabel } from '$lib/tasks/due';
+import type { AttentionItem, Note, Task, TaskLink } from '$lib/api/client';
+import { dueLabel, dueGroup } from '$lib/tasks/due';
+import { remindLabel, reminderState } from '$lib/tasks/reminders';
 import type { Question } from './questions';
+
+/**
+ * Whose move a task waits on. The assistant's task waits on the assistant
+ * until it has a result for you: a finished answer, a question it needs
+ * answered, a run that failed for good, or a new result of a task that
+ * repeats. Each of those comes back as `ready`. Everything else is yours.
+ */
+export function nextMove(t: Pick<Task, 'assignee' | 'status'>): 'you' | 'assistant' {
+	return t.assignee === 'assistant' && t.status !== 'ready' ? 'assistant' : 'you';
+}
 
 /** How soon a thing matters, nearest first. */
 export const RINGS = ['Now', 'Today', 'This week', 'Later'] as const;
 export type Ring = 0 | 1 | 2 | 3;
-
-/**
- * How much a thing asks of you, as one of six levels, strongest first. Two
- * facts set it: the tier of the thread it sits in, and how near its day is.
- *
- * A thread you list is the first tier. An unlisted thread is the second: a
- * lesser concern your server keeps for you, whose things stay toward the
- * noise end until their day comes. A thing in no thread counts as second
- * tier too. Once a thing is due, its tier stops mattering.
- *   0  a result that waits for your answer, or something your server
- *      noticed outside an unlisted thread
- *   1  anything due today or earlier
- *   2  first tier, due this week
- *   3  first tier, due later or with no day
- *   4  second tier, due this week
- *   5  second tier, due later or with no day, and also what your server
- *      needs and a request that is still running
- *
- * Your server stores no judgment of how much a thing matters, so the
- * levels rest only on facts it does store.
- */
-type Level = 0 | 1 | 2 | 3 | 4 | 5;
-
-/** The level of a thing that is nobody's result to accept: by its ring, then its tier. */
-function levelOf(ring: Ring, firstTier: boolean): Level {
-	if (ring <= 1) return 1;
-	return firstTier ? (ring === 2 ? 2 : 3) : ring === 2 ? 4 : 5;
-}
 
 /**
  * What kind of thing it is:
@@ -47,20 +33,13 @@ function levelOf(ring: Ring, firstTier: boolean): Level {
  *             has a result for you to accept
  *   insight   your server noticed something
  *   task      a task of yours
- *   waiting   a request the assistant has not finished
  */
-export type ItemKind = 'needs' | 'insight' | 'task' | 'waiting';
+export type ItemKind = 'needs' | 'insight' | 'task';
 
 export interface InboxItem {
 	key: string;
 	kind: ItemKind;
 	ring: Ring;
-	/**
-	 * Where it falls from signal (0) to noise (1). Everything at level 0 is
-	 * at 0. The rest are spread evenly up to 1, by level and then nearest
-	 * first, so a control moved toward noise brings them in one at a time.
-	 */
-	noise: number;
 	title: string;
 	/**
 	 * A Myna icon that says what the thing is about, worn in place of its
@@ -73,6 +52,18 @@ export interface InboxItem {
 	/** The active thread it sits in, or null. */
 	threadId: string | null;
 	task?: Task;
+	/**
+	 * Set on a task you asked to be reminded of later, which is out of the
+	 * Inbox until then. It is listed only when reminded things are shown.
+	 */
+	reminded?: { until: Date; label: string };
+	/**
+	 * Set on a task that waits to be sorted: a result to accept, or a task
+	 * with no place yet (`needsTriage`). The List holds it under Triage.
+	 */
+	triage?: boolean;
+	/** When a reminder brought the task back, which puts it first under Today. */
+	cameBackAt?: Date;
 	note?: Note;
 	attention?: AttentionItem;
 	question?: Question;
@@ -91,47 +82,210 @@ function attentionGlyph(a: AttentionItem): string {
 
 /**
  * A question from your server as a thing in the list. It waits on you, so
- * it wears that mark. The signal control thins what your threads ask of
- * you, and a question is not one of those, so the list always shows it.
- * The other views do not draw it.
+ * it wears that mark. Only the List draws it.
  */
 export function questionItem(q: Question): InboxItem {
 	const glyph = q.place.ask === 'home' ? 'mynaui:map-pin-house' : 'mynaui:map-pin';
-	return { key: `ask:${q.key}`, kind: 'needs', ring: 0, noise: 0, title: q.text, glyph, meta: q.about, threadId: null, question: q };
+	return { key: `ask:${q.key}`, kind: 'needs', ring: 0, title: q.text, glyph, meta: q.about, threadId: null, question: q };
 }
 
-/** A short part of the List: the rows shown, how many more there are, and how to show them. */
-export type Part = { rows: InboxItem[]; more: number; onMore: () => void };
+/** How many rows a section of the List shows before "Show all". */
+export const SECTION_SHOWN = 8;
 
-/** A section of the List under its heading. `short` marks a part whose rows come and go one at a time. */
-export type ListSection = { name: string; rows: InboxItem[]; short?: boolean; more?: number; onMore?: () => void };
+/** How the list groups your own things. */
+export const ARRANGEMENTS = ['time', 'threads', 'people', 'places'] as const;
+export type Arrangement = (typeof ARRANGEMENTS)[number];
+export const ARRANGE_LABEL: Record<Arrangement, string> = { time: 'Time', threads: 'Threads', people: 'People', places: 'Places' };
 
 /**
- * The Inbox page's List, section by section. Today comes first: your own
- * things due today or earlier, with the results that wait for you. Then
- * what your server asks you, what it noticed, the rest of your threads by
- * day, and last what your server needs to keep running.
- *
- * Today holds the Now ring too, since a result that waits for you is for
- * today. The other views keep Now as a ring of its own.
+ * The first section in every arrangement: what nobody has decided about
+ * yet. It holds your server's questions, results
+ * to accept, and tasks with no place. Each leaves once you decide.
  */
-export function listSections(items: InboxItem[], questions?: Part, needs?: Part): ListSection[] {
-	const threads = items.filter((it) => it.kind !== 'insight');
-	return [
-		{ name: 'Today', rows: threads.filter((it) => it.ring <= 1) },
-		{ name: 'Questions', short: true, ...questions, rows: questions?.rows ?? [] },
-		{ name: 'Insights', rows: items.filter((it) => it.kind === 'insight') },
-		{ name: RINGS[2], rows: threads.filter((it) => it.ring === 2) },
-		{ name: RINGS[3], rows: threads.filter((it) => it.ring === 3) },
-		{ name: 'Your server', short: true, ...needs, rows: needs?.rows ?? [] },
-	];
+export const TRIAGE_SECTION = 'Triage';
+
+/**
+ * A task with no place yet: no home, no day and no reminder, and you have
+ * not said it is fine as it is (`is_triaged`). A server older than that
+ * field does not send it, and its tasks count as sorted.
+ */
+export function needsTriage(t: Task): boolean {
+	if (t.is_triaged !== false) return false;
+	const home = t.thread_id || t.thing_id || t.person_id || t.place_id || t.org_id;
+	return !home && !t.due_on && (t.reminders ?? []).length === 0;
+}
+/**
+ * The last section in every arrangement: what your server needs to keep
+ * running. It shows one row until you ask for the rest.
+ */
+export const UPKEEP_SECTION = 'Your server';
+/** How many rows the upkeep section shows before "Show all". */
+export const UPKEEP_SHOWN = 1;
+/**
+ * Where a thing with no thread, no person or no place goes, after the
+ * named sections of its arrangement. It holds tasks and what your server
+ * noticed alike.
+ */
+export const NO_THREAD = 'No thread';
+export const NO_PERSON = 'No person';
+export const NO_PLACE = 'No place';
+
+/**
+ * A section of the List under its heading: the rows it shows, and how many
+ * it holds in all. `thread` is set when the heading is a thread, and
+ * `subject` when it is a person or a place. Each opens from its heading.
+ * `cap` is how many rows it shows before "Show all", when that is not
+ * `SECTION_SHOWN`.
+ */
+export type ListSection = { key: string; name: string; rows: InboxItem[]; total: number; thread?: string; subject?: TaskLink; cap?: number };
+
+/**
+ * Each section's first rows (`cap`, or `SECTION_SHOWN`), or all of them for
+ * a section whose key is in `open`, so a long day does not push the next
+ * heading off the page. A section with no rows is left out.
+ */
+export function capSections(full: Omit<ListSection, 'total'>[], open: ReadonlySet<string>): ListSection[] {
+	return full
+		.filter((s) => s.rows.length > 0)
+		.map((s) => ({ ...s, total: s.rows.length, rows: open.has(s.key) ? s.rows : s.rows.slice(0, s.cap ?? SECTION_SHOWN) }));
 }
 
-/** Each kind's mark, in px across. */
-export const MARK_SIZE: Record<ItemKind, number> = { needs: 14, insight: 22, task: 14, waiting: 12 };
+/** The first person or place a task is tied to: its home, then what else it is about. */
+function linkOf(t: Task, kind: 'person' | 'place'): TaskLink | null {
+	const home = kind === 'person' ? t.person_id : t.place_id;
+	return home ? { kind, id: home } : ((t.also_about ?? []).find((l) => l.kind === kind) ?? null);
+}
 
-const DAY = 86_400_000;
-const KIND_ORDER: Record<ItemKind, number> = { needs: 0, insight: 1, task: 2, waiting: 3 };
+/**
+ * The person or place something your server noticed is about: one it names
+ * (`/person/…`, `/place/…`), or the one a task it names is tied to. A
+ * thread has no person or place of its own, so a note about a thread alone
+ * has none.
+ */
+function noteLink(n: Note, kind: 'person' | 'place', among: InboxItem[]): TaskLink | null {
+	for (const subject of n.subjects) {
+		const direct = subject.match(new RegExp(`^/${kind}/([^/?#]+)`));
+		if (direct) return { kind, id: direct[1] };
+		const task = subject.match(/^\/task\/([^/?#]+)/);
+		const named = task && among.find((it) => it.task?.id === task[1])?.task;
+		const link = named ? linkOf(named, kind) : null;
+		if (link) return link;
+	}
+	return null;
+}
+
+/**
+ * A thread's tasks in the order you gave them, which is each task's
+ * `sort_order`. Tasks that share a number keep the order they came in,
+ * nearest first.
+ */
+function byOrder(rows: InboxItem[]): InboxItem[] {
+	return [...rows].sort((a, b) => (a.task?.sort_order ?? 0) - (b.task?.sort_order ?? 0));
+}
+
+/**
+ * The `sort_order` to save after one task is moved, by task id. `order` is
+ * the section's tasks in their new order.
+ *
+ * When the neighbors' numbers leave room, only the moved task changes: it
+ * goes halfway between them, or one past the end. When they do not (two
+ * tasks share a number), every task in the section is numbered again from
+ * the lowest number it had, and the ones whose number changes are returned.
+ */
+export function reorderValues(order: { id: string; sort_order: number }[], movedId: string): Map<string, number> {
+	const at = order.findIndex((t) => t.id === movedId);
+	const out = new Map<string, number>();
+	if (at < 0) return out;
+	const prev = order[at - 1]?.sort_order;
+	const next = order[at + 1]?.sort_order;
+	if (prev === undefined && next === undefined) return out;
+	if (prev === undefined) out.set(movedId, next! - 1);
+	else if (next === undefined) out.set(movedId, prev + 1);
+	else if (prev < next) out.set(movedId, (prev + next) / 2);
+	else {
+		const base = Math.min(...order.map((t) => t.sort_order));
+		order.forEach((t, i) => {
+			if (t.sort_order !== base + i) out.set(t.id, base + i);
+		});
+	}
+	if (out.get(movedId) === order[at].sort_order) out.delete(movedId);
+	return out;
+}
+
+/**
+ * The Inbox's List, section by section.
+ *
+ * "Triage" is first in every arrangement: your server's questions, then
+ * then the results and tasks that wait to be
+ * sorted. Your own things follow, grouped as `arrange` says: your sorted
+ * tasks, and what your server noticed, which is read and asks nothing.
+ * "Your server" is last in every arrangement: what your server needs to
+ * keep running, one row until you open it.
+ *
+ *   time     Today, This week, Later. Today holds anything for today or
+ *            earlier.
+ *   threads  one section per thread, in the order `threads` gives, then
+ *            what is in no thread. Inside each, tasks keep the order you
+ *            gave them (`byOrder`).
+ *   people   one section per person, by name, then "No person"
+ *   places   one section per place, by name, then "No place"
+ *            What your server noticed goes with the person or place it
+ *            is about (`noteLink`), and otherwise in that last section.
+ *
+ * `nameOf` gives a person's or a place's name. Each section shows up to
+ * `SECTION_SHOWN` rows until its key is in `open`.
+ */
+export function listSections(src: {
+	items: InboxItem[];
+	questions: InboxItem[];
+	arrange: Arrangement;
+	/** The threads to show sections for, in the order they are listed. */
+	threads: { id: string; name: string }[];
+	nameOf: (link: TaskLink) => string;
+	open: ReadonlySet<string>;
+}): ListSection[] {
+	const { items, arrange } = src;
+	const triage = [...src.questions, ...items.filter((it) => it.triage)];
+	const yours = items.filter((it) => (it.task && !it.triage) || it.note);
+	const out: Omit<ListSection, 'total'>[] = [{ key: 'triage', name: TRIAGE_SECTION, rows: triage }];
+
+	if (arrange === 'time') {
+		out.push(
+			{ key: 'time:today', name: 'Today', rows: yours.filter((it) => it.ring <= 1) },
+			{ key: 'time:week', name: RINGS[2], rows: yours.filter((it) => it.ring === 2) },
+			{ key: 'time:later', name: RINGS[3], rows: yours.filter((it) => it.ring === 3) },
+		);
+	} else if (arrange === 'threads') {
+		for (const t of src.threads) {
+			out.push({ key: `thread:${t.id}`, name: t.name, thread: t.id, rows: byOrder(yours.filter((it) => it.threadId === t.id)) });
+		}
+		const shown = new Set(src.threads.map((t) => t.id));
+		out.push({ key: 'thread:', name: NO_THREAD, rows: byOrder(yours.filter((it) => !it.threadId || !shown.has(it.threadId))) });
+	} else {
+		const kind = arrange === 'people' ? 'person' : 'place';
+		const by = new Map<string, { name: string; link: TaskLink; rows: InboxItem[] }>();
+		const none: InboxItem[] = [];
+		for (const it of yours) {
+			const link = it.task ? linkOf(it.task, kind) : it.note ? noteLink(it.note, kind, yours) : null;
+			if (!link) {
+				none.push(it);
+				continue;
+			}
+			const group = by.get(link.id) ?? { name: src.nameOf(link), link, rows: [] };
+			group.rows.push(it);
+			by.set(link.id, group);
+		}
+		for (const [id, g] of [...by].sort((a, b) => a[1].name.localeCompare(b[1].name))) {
+			out.push({ key: `${kind}:${id}`, name: g.name, subject: g.link, rows: g.rows });
+		}
+		out.push({ key: `${kind}:`, name: arrange === 'people' ? NO_PERSON : NO_PLACE, rows: none });
+	}
+	out.push({ key: 'upkeep', name: UPKEEP_SECTION, rows: items.filter((it) => it.attention), cap: UPKEEP_SHOWN });
+	return capSections(out, src.open);
+}
+
+
+const KIND_ORDER: Record<ItemKind, number> = { needs: 0, insight: 1, task: 2 };
 
 /** A result to accept is for now. Otherwise a task sits on the ring of its due day. */
 export function taskRing(t: Pick<Task, 'status' | 'due_on'>, now: Date): Ring {
@@ -145,7 +299,11 @@ export function noteRing(n: Pick<Note, 'until'>, now: Date): Ring {
 	const until = new Date(n.until).getTime();
 	if (Number.isNaN(until)) return 2;
 	const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
-	return until <= endOfToday ? 1 : until <= endOfToday + 6 * DAY ? 2 : 3;
+	// This week ends on Sunday, as it does for a task (`dueGroup`), and
+	// always takes in tomorrow.
+	const toSunday = (7 - now.getDay()) % 7;
+	const endOfWeek = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1 + Math.max(toSunday, 1)).getTime();
+	return until <= endOfToday ? 1 : until <= endOfWeek ? 2 : 3;
 }
 
 /** The thread a note is listed under: its first thread, or its first task's thread. */
@@ -166,61 +324,54 @@ export function buildItems(src: {
 	attention: AttentionItem[];
 	/** Ids of the active threads. A thing in any other thread shows with no thread. */
 	active: ReadonlySet<string>;
-	/** Ids of the active threads that are unlisted. */
-	unlisted?: ReadonlySet<string>;
+	/** List the tasks you asked to be reminded of later too, marked as such. */
+	showReminded?: boolean;
 	now?: Date;
 }): InboxItem[] {
 	const now = src.now ?? new Date();
 	const home = (id: string | null) => (id && src.active.has(id) ? id : null);
-	const firstTier = (id: string | null) => !!id && !src.unlisted?.has(id);
 	const items: InboxItem[] = [];
-	const level = new Map<string, Level>();
-	const add = (it: InboxItem, l: Level) => {
-		items.push(it);
-		level.set(it.key, l);
-	};
 	for (const a of src.attention) {
-		add({ key: `attention:${a.key}`, kind: 'needs', ring: 0, noise: 0, title: a.title, glyph: attentionGlyph(a), meta: 'Your server', threadId: null, attention: a }, 5);
+		items.push({ key: `attention:${a.key}`, kind: 'needs', ring: 0, title: a.title, glyph: attentionGlyph(a), meta: 'Your server', threadId: null, attention: a });
 	}
 	for (const n of src.notes) {
-		const threadId = home(noteThread(n, src.tasks));
-		const ring = noteRing(n, now);
-		add(
-			{ key: `note:${n.key}`, kind: 'insight', ring, noise: 0, title: n.title || n.text, meta: n.when, threadId, note: n },
-			threadId && src.unlisted?.has(threadId) ? levelOf(ring, false) : 0,
-		);
+		items.push({ key: `note:${n.key}`, kind: 'insight', ring: noteRing(n, now), title: n.title || n.text, meta: n.when, threadId: home(noteThread(n, src.tasks)), note: n });
 	}
 	for (const t of src.tasks) {
-		const ready = t.status === 'ready';
-		// An open task for the assistant is a request. `isRequest` in
-		// tasks/requests says the same, but that module loads the toasts,
-		// and this one stays free of components so it can be unit tested.
-		const request = t.assignee === 'assistant';
-		const ring = taskRing(t, now);
-		const threadId = home(t.thread_id);
-		add(
-			{
-				key: `task:${t.id}`,
-				kind: ready ? 'needs' : request ? 'waiting' : 'task',
-				ring,
-				noise: 0,
-				title: t.title,
-				meta: ready ? 'Result ready' : t.due_on ? dueLabel(t.due_on, t.due_at, now) : 'No date',
-				threadId,
-				task: t,
-			},
-			ready ? 0 : request ? 5 : levelOf(ring, firstTier(threadId)),
-		);
+		if (nextMove(t) !== 'you') continue;
+		// Giving a task to the assistant is not offered for now, so a request
+		// it already holds is left out, result or not. A task of its own that
+		// repeats still brings its new result here.
+		if (t.assignee === 'assistant' && !t.applet_id) continue;
+		const reminders = reminderState(t, now);
+		if (reminders.hiddenUntil && !src.showReminded) continue;
+		// A result is the assistant's. A task you took back is yours again,
+		// whatever status it kept.
+		const ready = t.status === 'ready' && t.assignee === 'assistant';
+		const ring = ready ? 0 : taskRing({ status: 'open', due_on: t.due_on }, now);
+		items.push({
+			key: `task:${t.id}`,
+			kind: ready ? 'needs' : 'task',
+			// A task a reminder brought back is for today.
+			ring: reminders.cameBackAt && ring > 1 ? 1 : ring,
+			reminded: reminders.hiddenUntil ? { until: reminders.hiddenUntil, label: remindLabel(reminders.hiddenUntil, now) } : undefined,
+			triage: ready || needsTriage(t) || undefined,
+			cameBackAt: reminders.cameBackAt ?? undefined,
+			title: t.title,
+			meta: ready ? 'Result ready' : t.due_on ? dueLabel(t.due_on, t.due_at, now) : 'No date',
+			threadId: home(t.thread_id),
+			task: t,
+		});
 	}
-	items.sort(
+	// Nearest first. What a reminder just brought back leads its day. On one
+	// day a thing with a time comes before one without, in time order.
+	return items.sort(
 		(a, b) =>
 			a.ring - b.ring ||
+			(b.cameBackAt?.getTime() ?? 0) - (a.cameBackAt?.getTime() ?? 0) ||
 			KIND_ORDER[a.kind] - KIND_ORDER[b.kind] ||
 			(a.task?.due_on ?? '9').localeCompare(b.task?.due_on ?? '9') ||
+			(a.task?.due_at ?? '9').localeCompare(b.task?.due_at ?? '9') ||
 			a.title.localeCompare(b.title),
 	);
-	// The sort is stable, so within a level the order above stands: nearest first.
-	const rest = items.filter((it) => level.get(it.key) !== 0).sort((a, b) => level.get(a.key)! - level.get(b.key)!);
-	rest.forEach((it, i) => (it.noise = (i + 1) / rest.length));
-	return items;
 }

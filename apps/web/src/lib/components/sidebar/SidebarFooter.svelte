@@ -9,6 +9,7 @@
 		shellIdentity,
 		stagedBundle,
 	} from "$lib/tauri/bridge";
+	import { request } from "$lib/api/client";
 	import { onBoxBuildChanged } from "$lib/build";
 	import { reloadApp, uploadsHold } from "$lib/reload";
 
@@ -80,11 +81,12 @@
 		await updated.check();
 		if (!updated.current) return;
 		try {
-			const res = await fetch("/api/web-bundle/version", { cache: "no-store" });
-			// 404 is an ordinary answer here (a dev box serving from vite, a
-			// headless install): the chip simply shows no identity line.
-			distSha = res.ok ? ((await res.json())?.sha ?? null) : null;
+			const v = await request<{ sha?: string }>("/web-bundle/version", { cache: "no-store" });
+			distSha = v?.sha ?? null;
 		} catch {
+			// 404 is an ordinary answer here (a dev box serving from vite, a
+			// headless install), and any other failure is a box mid-upgrade:
+			// the chip simply shows no identity line.
 			distSha = null;
 		}
 	}

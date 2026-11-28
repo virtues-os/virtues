@@ -1,10 +1,9 @@
 <script lang="ts">
 	/**
-	 * The Threads page: every thread you have, under three tabs.
+	 * The Threads page: every thread you have, under two tabs.
 	 *
-	 *   Active    listed, open threads (backlog included)
-	 *   Passive   unlisted, open threads: lesser concerns kept out of the sidebar
-	 *   Archived  threads you finished or dropped
+	 *   Active    open threads (background included)
+	 *   Archived  threads you finished or archived
 	 *
 	 * Tasks and insights live in the Inbox. A click opens a thread, J and K
 	 * walk the list, Enter opens the chosen one, F2 renames it, C makes a new
@@ -36,10 +35,9 @@
 
 	let { tab: _tab, active = false }: { tab: Tab; active?: boolean } = $props();
 
-	type Filter = 'active' | 'passive' | 'archived';
+	type Filter = 'active' | 'archived';
 	const FILTERS: { id: Filter; label: string }[] = [
 		{ id: 'active', label: 'Active' },
-		{ id: 'passive', label: 'Passive' },
 		{ id: 'archived', label: 'Archived' },
 	];
 	let filter = $state<Filter>('active');
@@ -49,12 +47,7 @@
 	});
 
 	const firstLoad = $derived(!projectStore.loaded && projectStore.loading);
-	const rows = $derived.by<ProjectSummary[]>(() => {
-		if (filter === 'archived') return projectStore.archived;
-		const passive = filter === 'passive';
-		// A server older than is_listed sends none, which means listed.
-		return projectStore.projects.filter((p) => (p.is_listed === false) === passive);
-	});
+	const rows = $derived<ProjectSummary[]>(filter === 'archived' ? projectStore.archived : projectStore.projects);
 
 	// ── choosing with the keys ─────────────────────────────────────────────
 	let chosenId = $state<string | null>(null);
@@ -153,7 +146,7 @@
 	/>
 {/snippet}
 
-<Page title="Threads" maxWidth="reading" {heading}>
+<Page title="Threads" maxWidth="medium" {heading}>
 
 	<div class="filters" role="tablist" aria-label="Show">
 		{#each FILTERS as f (f.id)}
@@ -171,8 +164,6 @@
 		<p class="empty">
 			{#if filter === 'active'}
 				A thread is something happening in your life that you follow. It keeps its tasks, chats, pages and files together.
-			{:else if filter === 'passive'}
-				Passive threads stay out of the sidebar. Their things reach your Inbox only when they come near.
 			{:else}
 				Threads you finish or drop wait here.
 			{/if}

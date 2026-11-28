@@ -89,32 +89,6 @@ export function getNamespace(url: string): string | null {
 }
 
 /**
- * Check if a URL is an entity detail page.
- * e.g., '/person/person_abc' → true
- * e.g., '/person' → false
- * e.g., '/virtues/account' → false (system page)
- */
-export function isEntityDetailUrl(url: string): boolean {
-	return /^\/[a-z]+\/[a-z]+_[^/]+$/.test(url);
-}
-
-/**
- * Check if a URL is an entity list page.
- * e.g., '/person' → true (it opens the wiki's index of people)
- * e.g., '/person/person_abc' → false
- */
-export function isEntityListUrl(url: string): boolean {
-	const namespace = getNamespace(url);
-	if (!namespace) return false;
-
-	// Must be entity namespace and no subpath
-	if (!ENTITY_NAMESPACES.includes(namespace as EntityNamespace)) return false;
-
-	// Check it's just the namespace, no ID
-	return url === `/${namespace}`;
-}
-
-/**
  * Sanitize a URL by removing duplicate slashes.
  * Preserves protocol double slashes (http://, https://).
  * e.g., '/page//page/page_xyz' → '/page/page_xyz'
@@ -126,20 +100,5 @@ export function sanitizeUrl(url: string): string {
 	}
 	// Replace multiple consecutive slashes with single slash
 	return url.replace(/\/+/g, '/');
-}
-
-/**
- * Check if a URL is external (starts with http:// or https://).
- */
-export function isExternalUrl(url: string): boolean {
-	return url.startsWith('http://') || url.startsWith('https://');
-}
-
-/**
- * Build a full URL from parts.
- * e.g., ('person', 'person_abc') → '/person/person_abc'
- */
-export function buildEntityUrl(namespace: string, entityId: string): string {
-	return `/${namespace}/${entityId}`;
 }
 

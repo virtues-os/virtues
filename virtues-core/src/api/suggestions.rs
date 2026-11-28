@@ -1,0 +1,520 @@
+//! Suggestions: one change at a time your server offers you, from the morning
+//! pass (`crate::thread_pass`, agents/plan/thread-agent-plan.md).
+//!
+//! A suggestion is about one thread and does one thing when you accept it:
+//! adds a task (`task`), files a record into the thread (`file`), or archives
+//! a thread that has gone quiet (`archive`). "Not now" sets it aside. Nothing
+//! here changes your data until you accept.
+//!
+//! The gate is in this module, not in the prompt. Before a suggestion is
+//! stored it must pass every check in [`propose`]:
+//!
+//! - It names at least one record it rests on. The caller resolves evidence
+//!   from real rows, so its text is written by the server, never the model.
+//! - Its key is new. The key is built here from the kind, the thread and what
+//!   the suggestion is about, and it is unique across every status, so
+//!   something you accepted or set aside is never suggested again.
+//! - Its thread is open, it has suggestions on, and so does the owner's
+//!   Settings switch.
+//! - It is the only one made for its thread today.
+//! - A task suggestion does not repeat a task you already have open.
+//! - A file suggestion names something that is not already in the thread.
+
+use axum::{
+    extract::{Path, State},
+    response::{IntoResponse, Response},
+    Json,
+};
+use chrono::{DateTime, NaiveDate, Utc};
+use serde::{Deserialize, Serialize};
+use sqlx::PgPool;
+
+use crate::error::{Error, Result};
+use crate::ids::generate_id;
+use crate::server::AppState;
+use crate::types::Timestamp;
+
+/// The id prefix of a suggestion row.
+const PREFIX: &str = "sug";
+/// The longest sentence a suggestion may carry. A suggestion is one line.
+const MAX_SENTENCE_CHARS: usize = 240;
+/// The most evidence lines one suggestion keeps.
+pub const MAX_EVIDENCE: usize = 4;
+
+/// What accepting a suggestion does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Task,
+    File,
+    Archive,
+}
+
+impl Kind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::Task => "task",
+            Kind::File => "file",
+            Kind::Archive => "archive",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim() {
+            "task" => Some(Kind::Task),
+            "file" => Some(Kind::File),
+            "archive" => Some(Kind::Archive),
+            _ => None,
+        }
+    }
+}
+
+/// One record a suggestion rests on: what it is, in the server's words, and
+/// where it opens.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Evidence {
+    pub text: String,
+    pub route: String,
+}
+
+/// What accepting does, beyond the kind: the task to add, or the record to
+/// file. Empty for `archive`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Payload {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_on: Option<NaiveDate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<String>,
+}
+
+/// A suggestion the pass wants to make. What it is about, which the key is
+/// built from, comes from the payload: a task's title, a record's route, or
+/// the thread itself for `archive`.
+#[derive(Debug, Clone)]
+pub struct NewSuggestion {
+    pub kind: Kind,
+    pub thread_id: String,
+    pub sentence: String,
+    pub evidence: Vec<Evidence>,
+    pub payload: Payload,
+    pub until: Option<DateTime<Utc>>,
+}
+
+/// Why the gate turned a suggestion away. Each says what the pass should know
+/// in one sentence, because the tool hands it back to the model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refused {
+    NoEvidence,
+    EmptySentence,
+    MissingTitle,
+    MissingRoute,
+    ThreadClosed,
+    SuggestionsOff,
+    Repeat,
+    DailyLimit,
+    HaveTask,
+    AlreadyFiled,
+}
+
+impl Refused {
+    pub fn reason(&self) -> &'static str {
+        match self {
+            Refused::NoEvidence => "A suggestion needs at least one record it rests on.",
+            Refused::EmptySentence => "A suggestion needs a sentence of one line.",
+            Refused::MissingTitle => "A task suggestion needs the task's title.",
+            Refused::MissingRoute => "A file suggestion needs the record to file.",
+            Refused::ThreadClosed => "That thread is ended or does not exist.",
+            Refused::SuggestionsOff => "Suggestions are off for this thread.",
+            Refused::Repeat => "This was suggested before. The person already accepted it or set it aside.",
+            Refused::DailyLimit => "This thread already has a suggestion today.",
+            Refused::HaveTask => "The person already has an open task like this.",
+            Refused::AlreadyFiled => "That record is already in the thread.",
+        }
+    }
+}
+
+/// What [`propose`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Proposed {
+    Made(String),
+    Refused(Refused),
+}
+
+/// A suggestion as the Inbox lists it.
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+pub struct Suggestion {
+    pub id: String,
+    pub kind: String,
+    pub thread_id: String,
+    pub thread_name: String,
+    pub sentence: String,
+    pub evidence: sqlx::types::Json<Vec<Evidence>>,
+    pub payload: sqlx::types::Json<Payload>,
+    pub until: Option<Timestamp>,
+    pub created_at: Timestamp,
+}
+
+/// What accepting made, so the app can open it.
+#[derive(Debug, Clone, Serialize)]
+pub struct Accepted {
+    pub kind: String,
+    /// The task that was added, for `task`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    pub thread_id: String,
+}
+
+/// The key for a suggestion: its kind, its thread, and what it is about,
+/// folded so that small differences in wording ("Reply to Maya", "reply to
+/// maya.") make the same key.
+pub fn key(kind: Kind, thread_id: &str, about: &str) -> String {
+    format!("{}:{}:{}", kind.as_str(), thread_id, fold(about))
+}
+
+/// Lowercase letters and digits, one space between words.
+fn fold(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { ' ' })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Run the gate and store the suggestion when it passes.
+pub async fn propose(pool: &PgPool, new: NewSuggestion) -> Result<Proposed> {
+    let sentence = new.sentence.split_whitespace().collect::<Vec<_>>().join(" ");
+    if sentence.is_empty() || sentence.chars().count() > MAX_SENTENCE_CHARS {
+        return Ok(Proposed::Refused(Refused::EmptySentence));
+    }
+    if new.evidence.is_empty() {
+        return Ok(Proposed::Refused(Refused::NoEvidence));
+    }
+    let about = match new.kind {
+        Kind::Task => match new.payload.title.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+            Some(title) => title.to_string(),
+            None => return Ok(Proposed::Refused(Refused::MissingTitle)),
+        },
+        Kind::File => match new.payload.route.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
+            Some(route) => route.to_string(),
+            None => return Ok(Proposed::Refused(Refused::MissingRoute)),
+        },
+        // One archive suggestion per thread, ever: what it is about is the
+        // thread itself.
+        Kind::Archive => String::from("thread"),
+    };
+    let thread: Option<(String, bool)> = sqlx::query_as(
+        "SELECT state, is_suggesting FROM app_threads WHERE id = $1 AND deleted_at IS NULL",
+    )
+    .bind(&new.thread_id)
+    .fetch_optional(pool)
+    .await?;
+    let Some((state, thread_on)) = thread else {
+        return Ok(Proposed::Refused(Refused::ThreadClosed));
+    };
+    if !matches!(state.as_str(), "active" | "background") {
+        return Ok(Proposed::Refused(Refused::ThreadClosed));
+    }
+    if !thread_on || !owner_is_suggesting(pool).await? {
+        return Ok(Proposed::Refused(Refused::SuggestionsOff));
+    }
+
+    let key = key(new.kind, &new.thread_id, &about);
+    let seen: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app_suggestions WHERE key = $1)")
+        .bind(&key)
+        .fetch_one(pool)
+        .await?;
+    if seen {
+        return Ok(Proposed::Refused(Refused::Repeat));
+    }
+
+    let today_start = local_day_start(pool).await?;
+    let made_today: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM app_suggestions WHERE thread_id = $1 AND created_at >= $2)",
+    )
+    .bind(&new.thread_id)
+    .bind(today_start)
+    .fetch_one(pool)
+    .await?;
+    if made_today {
+        return Ok(Proposed::Refused(Refused::DailyLimit));
+    }
+
+    match new.kind {
+        Kind::Task => {
+            let title = fold(new.payload.title.as_deref().unwrap_or_default());
+            let open: Vec<String> = sqlx::query_scalar(
+                "SELECT title FROM app_tasks WHERE closed_at IS NULL",
+            )
+            .fetch_all(pool)
+            .await?;
+            if open.iter().any(|t| fold(t) == title) {
+                return Ok(Proposed::Refused(Refused::HaveTask));
+            }
+        }
+        Kind::File => {
+            let filed: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM app_thread_items WHERE thread_id = $1 AND url = $2)",
+            )
+            .bind(&new.thread_id)
+            .bind(new.payload.route.as_deref().unwrap_or_default().trim())
+            .fetch_one(pool)
+            .await?;
+            if filed {
+                return Ok(Proposed::Refused(Refused::AlreadyFiled));
+            }
+        }
+        Kind::Archive => {}
+    }
+
+    let evidence: Vec<Evidence> = new.evidence.into_iter().take(MAX_EVIDENCE).collect();
+    let id = generate_id(PREFIX, &[&key]);
+    // The unique key is the last word on a repeat: two passes racing for the
+    // same suggestion store it once.
+    let stored = sqlx::query(
+        "INSERT INTO app_suggestions (id, key, kind, thread_id, sentence, evidence, payload, until)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         ON CONFLICT (key) DO NOTHING",
+    )
+    .bind(&id)
+    .bind(&key)
+    .bind(new.kind.as_str())
+    .bind(&new.thread_id)
+    .bind(&sentence)
+    .bind(sqlx::types::Json(&evidence))
+    .bind(sqlx::types::Json(&new.payload))
+    .bind(new.until)
+    .execute(pool)
+    .await?;
+    if stored.rows_affected() == 0 {
+        return Ok(Proposed::Refused(Refused::Repeat));
+    }
+    Ok(Proposed::Made(id))
+}
+
+/// Whether the owner's Settings switch for suggestions is on.
+pub async fn owner_is_suggesting(pool: &PgPool) -> Result<bool> {
+    let on: Option<bool> = sqlx::query_scalar("SELECT is_suggesting FROM app_assistant_profile LIMIT 1")
+        .fetch_optional(pool)
+        .await?;
+    // absent-ok: a box with no profile row yet has never turned the switch
+    // off, and the column's default is on.
+    Ok(on.unwrap_or(true))
+}
+
+/// The start of today in the owner's zone, as an instant. UTC midnight when
+/// no zone is set.
+pub(crate) async fn local_day_start(pool: &PgPool) -> Result<DateTime<Utc>> {
+    let tz = crate::api::profile::get_timezone(pool)
+        .await?
+        .and_then(|z| z.parse::<chrono_tz::Tz>().ok())
+        .unwrap_or(chrono_tz::Tz::UTC);
+    let local = Utc::now().with_timezone(&tz).date_naive();
+    Ok(local
+        .and_hms_opt(0, 0, 0)
+        .and_then(|midnight| midnight.and_local_timezone(tz).earliest())
+        .map(|t| t.with_timezone(&Utc))
+        .unwrap_or_else(Utc::now))
+}
+
+/// The open suggestions, newest first: still inside their window, on a
+/// thread that is open.
+pub async fn list_open(pool: &PgPool) -> Result<Vec<Suggestion>> {
+    Ok(sqlx::query_as::<_, Suggestion>(
+        "SELECT s.id, s.kind, s.thread_id, t.name AS thread_name, s.sentence, s.evidence, s.payload,
+                s.until, s.created_at
+           FROM app_suggestions s
+           JOIN app_threads t ON t.id = s.thread_id
+          WHERE s.status = 'open'
+            AND (s.until IS NULL OR s.until > now())
+            AND t.deleted_at IS NULL
+            AND t.state IN ('active', 'background')
+          ORDER BY s.created_at DESC",
+    )
+    .fetch_all(pool)
+    .await?)
+}
+
+/// The open suggestion with this id, or `NotFound`.
+async fn get_open(pool: &PgPool, id: &str) -> Result<Suggestion> {
+    sqlx::query_as::<_, Suggestion>(
+        "SELECT s.id, s.kind, s.thread_id, t.name AS thread_name, s.sentence, s.evidence, s.payload,
+                s.until, s.created_at
+           FROM app_suggestions s
+           JOIN app_threads t ON t.id = s.thread_id
+          WHERE s.id = $1 AND s.status = 'open'",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(|| Error::NotFound(format!("No open suggestion {id}")))
+}
+
+/// Accept: do what the suggestion says, then mark it accepted.
+pub async fn accept(pool: &PgPool, id: &str) -> Result<Accepted> {
+    let s = get_open(pool, id).await?;
+    let kind = Kind::parse(&s.kind).ok_or_else(|| Error::InvalidInput(format!("Unknown kind {}", s.kind)))?;
+    let mut task_id = None;
+    match kind {
+        Kind::Task => {
+            let title = s.payload.title.clone().ok_or_else(|| Error::InvalidInput("The suggestion has no title".into()))?;
+            let new = crate::api::tasks::NewTask {
+                title,
+                due_on: s.payload.due_on,
+                thread_id: Some(s.thread_id.clone()),
+                source_url: s.evidence.first().map(|e| e.route.clone()),
+                ..Default::default()
+            };
+            let made = crate::api::tasks::create_tasks(
+                pool,
+                vec![new],
+                crate::api::tasks::Origin::Assistant,
+                &crate::api::tasks::Writer::owner(),
+            )
+            .await?;
+            task_id = made.into_iter().next().map(|t| t.id);
+        }
+        Kind::File => {
+            let url = s.payload.route.clone().ok_or_else(|| Error::InvalidInput("The suggestion has no record".into()))?;
+            crate::api::threads::add_thread_item(pool, &s.thread_id, crate::api::threads::AddThreadItemRequest { url })
+                .await?;
+        }
+        Kind::Archive => {
+            crate::api::threads::archive_thread(pool, &s.thread_id, crate::api::threads::Outcome::Archived).await?;
+        }
+    }
+    decide(pool, id, "accepted").await?;
+    Ok(Accepted { kind: s.kind, task_id, thread_id: s.thread_id })
+}
+
+/// Not now: set the suggestion aside. It is never made again.
+pub async fn dismiss(pool: &PgPool, id: &str) -> Result<()> {
+    get_open(pool, id).await?;
+    decide(pool, id, "dismissed").await
+}
+
+async fn decide(pool: &PgPool, id: &str, status: &str) -> Result<()> {
+    sqlx::query("UPDATE app_suggestions SET status = $2, decided_at = now() WHERE id = $1 AND status = 'open'")
+        .bind(id)
+        .bind(status)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+// ── HTTP ────────────────────────────────────────────────────────────────────
+
+/// GET /api/suggestions: the open suggestions the Inbox lists.
+pub async fn list_handler(State(state): State<AppState>) -> Response {
+    match list_open(state.db.pool()).await {
+        Ok(list) => Json(list).into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+/// POST /api/suggestions/:id/accept
+pub async fn accept_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    match accept(state.db.pool(), &id).await {
+        Ok(done) => Json(done).into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+/// POST /api/suggestions/:id/dismiss
+pub async fn dismiss_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    match dismiss(state.db.pool(), &id).await {
+        Ok(()) => Json(serde_json::json!({ "ok": true })).into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn thread(pool: &PgPool, id: &str) {
+        sqlx::query("INSERT INTO app_threads (id, name) VALUES ($1, 'Spanish lessons')")
+            .bind(id)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+
+    fn task(thread_id: &str, title: &str) -> NewSuggestion {
+        NewSuggestion {
+            kind: Kind::Task,
+            thread_id: thread_id.into(),
+            sentence: format!("{title}?"),
+            evidence: vec![Evidence { text: "Email from Maya, Nov 24".into(), route: "/record/communication_email/e1".into() }],
+            payload: Payload { title: Some(title.into()), ..Default::default() },
+            until: None,
+        }
+    }
+
+    #[test]
+    fn small_differences_in_wording_make_one_key() {
+        assert_eq!(key(Kind::Task, "nb_1", "Reply to Maya."), key(Kind::Task, "nb_1", "reply  to maya"));
+        assert_ne!(key(Kind::Task, "nb_1", "Reply to Maya"), key(Kind::File, "nb_1", "Reply to Maya"));
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_suggestion_set_aside_is_never_made_again(pool: PgPool) {
+        thread(&pool, "nb_sp").await;
+        let Proposed::Made(id) = propose(&pool, task("nb_sp", "Reply to Maya")).await.unwrap() else {
+            panic!("the first suggestion passes the gate");
+        };
+        dismiss(&pool, &id).await.unwrap();
+        // A day later the pass tries the same thing in other words.
+        sqlx::query("UPDATE app_suggestions SET created_at = now() - interval '2 days'").execute(&pool).await.unwrap();
+        let again = propose(&pool, task("nb_sp", "reply to Maya.")).await.unwrap();
+        assert_eq!(again, Proposed::Refused(Refused::Repeat));
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn one_suggestion_per_thread_per_day(pool: PgPool) {
+        thread(&pool, "nb_sp").await;
+        assert!(matches!(propose(&pool, task("nb_sp", "Reply to Maya")).await.unwrap(), Proposed::Made(_)));
+        let second = propose(&pool, task("nb_sp", "Book the next block of lessons")).await.unwrap();
+        assert_eq!(second, Proposed::Refused(Refused::DailyLimit));
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn the_gate_refuses_what_it_cannot_stand_behind(pool: PgPool) {
+        thread(&pool, "nb_sp").await;
+        let mut bare = task("nb_sp", "Reply to Maya");
+        bare.evidence.clear();
+        assert_eq!(propose(&pool, bare).await.unwrap(), Proposed::Refused(Refused::NoEvidence));
+
+        sqlx::query("UPDATE app_threads SET is_suggesting = false WHERE id = 'nb_sp'").execute(&pool).await.unwrap();
+        assert_eq!(propose(&pool, task("nb_sp", "Reply to Maya")).await.unwrap(), Proposed::Refused(Refused::SuggestionsOff));
+        sqlx::query("UPDATE app_threads SET is_suggesting = true WHERE id = 'nb_sp'").execute(&pool).await.unwrap();
+
+        crate::api::tasks::create_tasks(
+            &pool,
+            vec![crate::api::tasks::NewTask { title: "Reply to Maya".into(), ..Default::default() }],
+            crate::api::tasks::Origin::Owner,
+            &crate::api::tasks::Writer::owner(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(propose(&pool, task("nb_sp", "reply to maya")).await.unwrap(), Proposed::Refused(Refused::HaveTask));
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn accepting_a_task_suggestion_adds_the_task_to_the_thread(pool: PgPool) {
+        thread(&pool, "nb_sp").await;
+        let Proposed::Made(id) = propose(&pool, task("nb_sp", "Reply to Maya")).await.unwrap() else {
+            panic!("passes the gate");
+        };
+        assert_eq!(list_open(&pool).await.unwrap().len(), 1);
+        let done = accept(&pool, &id).await.unwrap();
+        let task_id = done.task_id.expect("a task was added");
+        let (title, thread_id): (String, Option<String>) =
+            sqlx::query_as("SELECT title, thread_id FROM app_tasks WHERE id = $1").bind(&task_id).fetch_one(&pool).await.unwrap();
+        assert_eq!(title, "Reply to Maya");
+        assert_eq!(thread_id.as_deref(), Some("nb_sp"));
+        assert!(list_open(&pool).await.unwrap().is_empty());
+    }
+}

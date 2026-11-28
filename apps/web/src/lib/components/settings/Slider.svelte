@@ -1,7 +1,6 @@
 <script lang="ts">
 	/**
-	 * A percent slider for a setting row, with the value beside it. The line
-	 * is drawn the same way as the Inbox's signal slider (inbox/SignalSlider).
+	 * A percent slider for a setting row, with the value beside it.
 	 */
 	let {
 		value,

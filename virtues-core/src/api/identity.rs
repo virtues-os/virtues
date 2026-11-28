@@ -69,26 +69,6 @@ fn list_name(person: Option<&str>, assistant: Option<&str>) -> String {
     }
 }
 
-fn face_name(person: Option<&str>, assistant: Option<&str>) -> String {
-    match (person, assistant) {
-        (Some(p), Some(a)) => format!("{p} · {a}"),
-        (Some(one), None) | (None, Some(one)) => one.to_string(),
-        (None, None) => "Your server".into(),
-    }
-}
-
-/// What the box's own screen says: "Virtues 4812" until it has an owner,
-/// then the person and the assistant side by side, "Nick · Ari". The glass
-/// is where the pairing is personal rather than administrative; lists use
-/// `box_label`.
-pub async fn face_label(pool: &sqlx::PgPool) -> String {
-    if crate::api::pair::is_unclaimed(pool).await {
-        return format!("Virtues {}", crate::codename::box_number());
-    }
-    let (person, assistant) = names(pool).await;
-    face_name(person.as_deref(), assistant.as_deref())
-}
-
 pub async fn identity_handler(State(state): State<AppState>) -> impl IntoResponse {
     let pool = state.db.pool();
     Json(serde_json::json!({
@@ -118,12 +98,5 @@ mod tests {
         assert_eq!(list_name(None, Some("Juno")), "Juno's server", "until the owner has a name");
         assert_eq!(list_name(None, Some("Virtues")), "Your server", "the default name tells no servers apart");
         assert_eq!(list_name(None, None), "Your server");
-    }
-
-    #[test]
-    fn the_screen_sets_person_and_assistant_side_by_side() {
-        assert_eq!(face_name(Some("Nick"), Some("Juno")), "Nick · Juno");
-        assert_eq!(face_name(None, Some("Ari")), "Ari");
-        assert_eq!(face_name(None, None), "Your server");
     }
 }

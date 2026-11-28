@@ -43,7 +43,6 @@ use uuid::Uuid;
 use crate::applet_runner::RunnerDeps;
 use crate::error::{Error, Result};
 use crate::server::yjs::YjsState;
-use crate::types::Timestamp;
 
 /// How often the registered job set is re-derived from `app_applets`.
 ///
@@ -377,43 +376,6 @@ impl Scheduler {
         Ok(())
     }
 
-    /// Simple enumeration of cron-scheduled actions for display.
-    pub async fn list_scheduled(&self) -> Result<Vec<ScheduledApplet>> {
-        let rows = sqlx::query_as::<_, (String, String, String, Option<Timestamp>)>(
-            r#"SELECT a.id, a.name, a.schedule, r.started_at
-               FROM app_applets a
-               LEFT JOIN app_applet_runs r ON r.id = (
-                   SELECT id FROM app_applet_runs
-                   WHERE applet_id = a.id AND status = 'success'
-                   ORDER BY started_at DESC LIMIT 1
-               )
-               WHERE a.enabled = TRUE
-                 AND a.archived_at IS NULL
-                 AND a.schedule IS NOT NULL
-                 AND a.triggers @> '["cron"]'::jsonb
-               ORDER BY a.name"#,
-        )
-        .fetch_all(&self.db)
-        .await?;
-
-        Ok(rows
-            .into_iter()
-            .map(|(id, name, schedule, last_success_at)| ScheduledApplet {
-                id,
-                name,
-                schedule,
-                last_success_at,
-            })
-            .collect())
-    }
-}
-
-#[derive(Debug)]
-pub struct ScheduledApplet {
-    pub id: String,
-    pub name: String,
-    pub schedule: String,
-    pub last_success_at: Option<Timestamp>,
 }
 
 /// Record that the slot this firing belongs to has been handled.

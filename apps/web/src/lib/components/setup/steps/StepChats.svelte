@@ -2,54 +2,89 @@
 	Chats. Bring what the person has already talked through with other AI
 	assistants, so theirs starts out knowing them.
 
-	One row per site, each in its own state:
+	The page has two columns, stacked when the step is narrow:
 
-	  - ChatGPT and Claude send an export by email, sometimes days later.
-	    "Request export" opens the site's own export setting; the row then
-	    says it was asked for, on this device. When the zip arrives it is
-	    dropped anywhere on the page or chosen from the row.
-	  - A site with chats on the server says the span of months they cover,
-	    with a dot for each month that has any, darker where there were more.
+	  - On the left, the sites as one framed list. A row opens to the steps
+	    of its export. ChatGPT and Claude send an export by email, sometimes
+	    days later. "Request export" opens the site's own export setting; the
+	    row then says it was asked for, on this device. When the zip arrives
+	    it is dropped anywhere on the page or chosen with "Choose a file".
+	    A site with chats on the server says the span of months they cover.
+	    Under the sites, on a computer, a second list holds Hermes Agent and
+	    OpenClaw, which keep their chats on the computer (LocalAgentImport),
+	    so a phone is not offered them.
+	  - On the right, what came in: each assistant with chats on the server,
+	    from `setup.chats`, and the span of months they cover, in words.
+	    Before anything has come in it is not there.
 
 	Gemini is left out until the importer has been checked against a real
 	Google Takeout export: today a Takeout file would fail to import.
 
-	Every import, from a row or a drop, shows its progress and result in one
-	line under the rows. Several files go in one after another; the server
-	reads one export at a time. The step is optional: Continue once anything is in
-	or asked for, Skip for now otherwise. Both record that this device moved
-	past it (`setup.passChats`).
+	Every import from a drop or the file button shows its progress and result
+	in one line beside the ways on, and a failure or a refused drop in a
+	second line under it. A screen reader hears each phase and the result,
+	but not each upload percent. Several files go in one after another; the server
+	reads one export at a time. The step is optional: Continue once anything
+	is in or asked for, Skip for now otherwise. Both record that this device
+	moved past it (`setup.pass`), and Continue says so.
 -->
 <script lang="ts">
 	import { onMount } from "svelte";
-	import Icon from "$lib/components/Icon.svelte";
 	import { type ChatHistory } from "$lib/api/client";
 	import { importFile, isAbort, type ImportPhase } from "$lib/imports";
 	import { openExternal } from "$lib/tauri/bridge";
 	import { isIOS, isPhoneBrowser } from "$lib/utils/platform";
-	import { setup, intoLabel } from "../setup.svelte";
+	import Button from "$lib/components/Button.svelte";
+	import Card from "$lib/components/Card.svelte";
+	import TextAction from "$lib/components/TextAction.svelte";
+	import LocalAgentImport from "$lib/components/setup/LocalAgentImport.svelte";
+	import { importErrorLine } from "../importError";
+	import { setup } from "../setup.svelte";
 	import StepFrame from "../StepFrame.svelte";
 
 	let { onnext }: { onnext: () => void } = $props();
 
-	/** A phone has nothing to drag a file from, so it is only offered the picker. */
-	const canDrop = !isIOS && !isPhoneBrowser;
+	/** A phone has nothing to drag a file from, so it is only offered the file
+	 *  button, and no agent that keeps its chats on a computer. */
+	const onComputer = !isIOS && !isPhoneBrowser;
 
 	type ExportSite = "chatgpt" | "claude";
-	const SITES: { id: ExportSite; name: string; url: string; wait: string }[] = [
+	const SITES: { id: ExportSite; name: string; url: string; wait: string; path: string }[] = [
 		{
 			id: "chatgpt",
 			name: "ChatGPT",
 			url: "https://chatgpt.com/#settings/DataControls",
 			wait: "Your export arrives by email, sometimes days later.",
+			path: "In ChatGPT, open Settings, then Data controls, then Export data.",
 		},
 		{
 			id: "claude",
 			name: "Claude",
 			url: "https://claude.ai/settings/data-privacy-controls",
 			wait: "Your export arrives by email.",
+			path: "In Claude, open Settings, then Privacy, then Export data.",
 		},
 	];
+
+	/** The assistants' names, in the order "what came in" lists them. The
+	 *  server may also hold chats from a live sync (Grok). */
+	const NAMES: Record<string, string> = {
+		chatgpt: "ChatGPT",
+		claude: "Claude",
+		gemini: "Gemini",
+		grok: "Grok",
+		hermes: "Hermes Agent",
+		openclaw: "OpenClaw",
+	};
+	const ORDER = Object.keys(NAMES);
+	const nameOf = (provider: string) => NAMES[provider] ?? provider;
+	const rankOf = (provider: string) => {
+		const i = ORDER.indexOf(provider);
+		return i < 0 ? ORDER.length : i;
+	};
+
+	/** The site row showing its export steps. */
+	let open = $state<ExportSite | null>(null);
 
 	// ── asked for, on this device ─────────────────────────────────────────
 	/** When an export was asked for, per site. A per-device convenience:
@@ -79,68 +114,78 @@
 		const days = Math.round((startOfDay(new Date()) - startOfDay(then)) / 86_400_000);
 		if (days <= 0) return "today";
 		if (days === 1) return "yesterday";
-		return `on ${then.toLocaleDateString(undefined, { month: "long", day: "numeric" })}`;
+		return `on ${then.toLocaleDateString("en-US", { month: "long", day: "numeric" })}`;
 	}
 	function startOfDay(d: Date): number {
 		return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 	}
 
-	// ── what has arrived ──────────────────────────────────────────────────
+	// ── what has come in ──────────────────────────────────────────────────
 	function historyOf(provider: string): ChatHistory | null {
-		return setup.chats.find((h) => h.provider === provider) ?? null;
+		return setup.chats.find((h) => h.provider === provider && h.months.length > 0) ?? null;
 	}
 
-	function monthName(ym: string): string {
+	function monthOf(ym: string, withYear: boolean): string {
 		const [y, m] = ym.split("-").map(Number);
-		return new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString(undefined, {
+		return new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString("en-US", {
 			month: "long",
-			year: "numeric",
+			year: withYear ? "numeric" : undefined,
 			timeZone: "UTC",
 		});
 	}
 
-	/** "Your chats from March 2023 to November 2026 are in." */
+	/** The months a history covers, in words: "November 2026", "March to
+	 *  November 2026", or "March 2023 to November 2026". */
+	function span(h: ChatHistory): string {
+		const months = h.months.map((m) => m.month).sort();
+		const first = months[0];
+		const last = months[months.length - 1];
+		if (first === last) return monthOf(first, true);
+		const sameYear = first.slice(0, 4) === last.slice(0, 4);
+		return `${monthOf(first, !sameYear)} to ${monthOf(last, true)}`;
+	}
+
+	/** "Your chats from March to November 2026 are in." */
 	function spanLine(h: ChatHistory): string {
-		const first = h.months[0].month;
-		const last = h.months[h.months.length - 1].month;
-		return first === last
-			? `Your chats from ${monthName(first)} are in.`
-			: `Your chats from ${monthName(first)} to ${monthName(last)} are in.`;
+		return `Your chats from ${span(h)} are in.`;
 	}
 
-	function monthIndex(ym: string): number {
-		const [y, m] = ym.split("-").map(Number);
-		return y * 12 + (m - 1);
+	function siteLine(site: (typeof SITES)[number], h: ChatHistory | null): string {
+		if (h) return spanLine(h);
+		const when = asked[site.id];
+		if (when) return `You asked for your export ${whenAsked(when)}.`;
+		return site.wait;
 	}
 
-	/** A dot per month with chats, placed along the span, darker where there
-	 *  were more. */
-	function dotsOf(h: ChatHistory): { left: number; strength: number }[] {
-		const start = monthIndex(h.months[0].month);
-		const span = Math.max(1, monthIndex(h.months[h.months.length - 1].month) - start);
-		const most = Math.max(...h.months.map((m) => m.messages));
-		return h.months.map((m) => ({
-			left: h.months.length === 1 ? 50 : ((monthIndex(m.month) - start) / span) * 100,
-			strength: 0.3 + 0.7 * Math.sqrt(m.messages / most),
-		}));
-	}
+	/** Each assistant with chats on the server, and the months they cover. */
+	const came = $derived(
+		setup.chats
+			.filter((h) => h.months.length > 0)
+			.sort((a, b) => rankOf(a.provider) - rankOf(b.provider))
+			.map((h) => ({ provider: h.provider, line: `${nameOf(h.provider)}, ${span(h)}` })),
+	);
 
 	// ── importing ─────────────────────────────────────────────────────────
 	let phase = $state<ImportPhase | null>(null);
 	let result = $state<string | null>(null);
+	/** The import failed. */
 	let error = $state<string | null>(null);
+	/** A drop that was not taken: a folder, or a second export while one is
+	 *  going in. It goes when the next import starts or the running one ends. */
+	let refused = $state<string | null>(null);
 	let dragging = $state(false);
-	let picker: HTMLInputElement | undefined = $state();
+	let fileInput = $state<HTMLInputElement | null>(null);
 	const stop = new AbortController();
 
 	/** Bring in each file in turn: the server reads one export at a time. */
 	async function bringIn(files: File[]) {
 		if (phase) {
-			error = "One export at a time. Add this one when the current one finishes.";
+			refused = "Your server reads one export at a time. Add this one when the current one finishes.";
 			return;
 		}
 		result = null;
 		error = null;
+		refused = null;
 		const said: string[] = [];
 		try {
 			for (const file of files) {
@@ -151,9 +196,10 @@
 		} catch (e) {
 			if (isAbort(e)) return;
 			result = said.length ? said.join(" ") : null;
-			error = e instanceof Error ? e.message : "The upload failed. Try again.";
+			error = importErrorLine(e, "export");
 		} finally {
 			phase = null;
+			refused = null;
 		}
 	}
 
@@ -199,7 +245,7 @@
 			dragging = false;
 			if (!e.dataTransfer) return;
 			const files = droppedFiles(e.dataTransfer);
-			if (typeof files === "string") error = files;
+			if (typeof files === "string") refused = files;
 			else if (files.length) void bringIn(files);
 		};
 		window.addEventListener("dragenter", enter);
@@ -215,272 +261,368 @@
 		};
 	});
 
+	/** A failure or a refused drop, said apart from the import's progress. */
+	const alertLine = $derived(error ?? refused);
+
+	/** The import's one line: its progress, its result, or how to start. */
+	const statusLine = $derived.by(() => {
+		if (phase?.step === "uploading") {
+			return phase.percent < 100 ? `Uploading your export, ${phase.percent}%` : "Upload finished. Starting the import…";
+		}
+		if (phase?.step === "reading") return "Reading your chats…";
+		if (dragging) return "Drop it to bring it in.";
+		if (result) return result;
+		if (alertLine) return "";
+		return onComputer
+			? "Already have an export? Drop the zip anywhere on this page, or choose it here."
+			: "Already have an export? Choose the zip here.";
+	});
+
+	/** What a screen reader hears: the import's phase as it changes, and its
+	 *  result, never each upload percent. */
+	const announced = $derived.by(() => {
+		if (phase?.step === "uploading") return phase.percent < 100 ? "Uploading your export." : "Upload finished. Starting the import.";
+		if (phase?.step === "reading") return "Reading your chats.";
+		return result ?? "";
+	});
+
 	// ── moving on ─────────────────────────────────────────────────────────
 	const anything = $derived(setup.chats.length > 0 || Object.keys(asked).length > 0);
 
-	function moveOn() {
-		setup.passChats();
+	function moveOn(how: "continued" | "skipped") {
+		setup.pass("chats", how);
 		onnext();
+	}
+
+	/** An agent's chats came in: read the server's history again, so its row,
+	 *  what came in and the way on catch up. */
+	function agentImported() {
+		void setup.refresh();
 	}
 </script>
 
-{#snippet dots(h: ChatHistory)}
-	<div class="span" role="img" aria-label={spanLine(h)}>
-		<span class="year">{h.months[0].month.slice(0, 4)}</span>
-		<span class="line">
-			{#each dotsOf(h) as d, i (i)}
-				<span class="dot" style:left="{d.left}%" style:opacity={d.strength}></span>
-			{/each}
-		</span>
-		<span class="year">{h.months[h.months.length - 1].month.slice(0, 4)}</span>
-	</div>
-{/snippet}
-
 <StepFrame
-	title="Bring your other AI chats"
-	subtitle="What you have already talked through with other assistants, so yours starts out knowing you."
+	title="Import your AI chats"
+	subtitle="Bring your history from other assistants, so yours starts with what you've already said."
 >
-	<div class="rows">
-		{#each SITES as site (site.id)}
-			{@const h = historyOf(site.id)}
-			<article class="row">
-				<div class="head">
-					<span class="glyph" aria-hidden="true">{site.name[0]}</span>
-					<div class="text">
-						<h2>{site.name}</h2>
-						{#if h}
-							<p>{spanLine(h)}</p>
-							{@render dots(h)}
-						{:else if asked[site.id]}
-							<p>
-								You asked for your export {whenAsked(asked[site.id]!)}. When the email comes, download the zip
-								and {canDrop ? "drop it here" : "choose it here"}.
-							</p>
-						{:else}
-							<p>{site.wait}</p>
-						{/if}
-					</div>
-				</div>
-				<div class="act">
-					{#if h}
-						<button type="button" class="setup-past" disabled={!!phase} onclick={() => picker?.click()}>
-							Add a newer export
-						</button>
-					{:else if asked[site.id]}
-						<button type="button" class="setup-go quiet" disabled={!!phase} onclick={() => picker?.click()}>
-							Choose the file
-						</button>
-					{:else}
-						<button type="button" class="setup-go quiet" onclick={() => requestExport(site)}>
-							Request export
-						</button>
-					{/if}
-				</div>
-			</article>
-		{/each}
+	<div class="chats-room">
+		<div class="chats">
+			<div class="chats-lists">
+				<Card list>
+					{#each SITES as site, k (site.id)}
+						{@const h = historyOf(site.id)}
+						{@const isOpen = open === site.id}
+						<div class="chats-site" style="--chats-d: {0.08 + k * 0.04}s">
+							<button
+								type="button"
+								class="chats-head"
+								aria-expanded={isOpen}
+								aria-controls="chats-steps-{site.id}"
+								onclick={() => (open = isOpen ? null : site.id)}
+							>
+								<span class="chats-words">
+									<span class="chats-name">{site.name}</span>
+									<span class="chats-sub">{siteLine(site, h)}</span>
+								</span>
+								<svg
+									class="chats-chevron"
+									class:is-open={isOpen}
+									aria-hidden="true"
+									width="16"
+									height="16"
+									viewBox="0 0 24 24"
+									fill="none"
+									stroke="currentColor"
+									stroke-width="1.5"
+									stroke-linecap="round"
+									stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg
+								>
+							</button>
+							{#if isOpen}
+								<ol id="chats-steps-{site.id}" class="chats-steps">
+									{#if h}
+										<li><span class="chats-num"></span><span class="chats-step">A newer export adds only what is new.</span></li>
+									{:else}
+										<li>
+											<span class="chats-num">1</span>
+											<span class="chats-step">{site.path}</span>
+											{#if !asked[site.id]}
+												<Button variant="secondary" onclick={() => requestExport(site)}>Request export</Button>
+											{/if}
+										</li>
+										<li>
+											<span class="chats-num">2</span>
+											<span class="chats-step">When the email comes, download the zip.</span>
+										</li>
+										<li>
+											<span class="chats-num">3</span>
+											<span class="chats-step"
+												>{onComputer ? "Drop it on this page, or choose it below." : "Choose it below."}</span
+											>
+										</li>
+									{/if}
+								</ol>
+							{/if}
+						</div>
+					{/each}
+				</Card>
 
+				{#if onComputer}
+					<p class="chats-label">On this computer</p>
+					<Card list>
+						<LocalAgentImport
+							kind="hermes"
+							arrived={historyOf("hermes") ? spanLine(historyOf("hermes")!) : null}
+							onimported={agentImported}
+						/>
+						<LocalAgentImport
+							kind="openclaw"
+							arrived={historyOf("openclaw") ? spanLine(historyOf("openclaw")!) : null}
+							onimported={agentImported}
+						/>
+					</Card>
+				{/if}
+			</div>
+
+			{#if came.length}
+				<section class="came" aria-labelledby="chats-came">
+					<p id="chats-came" class="chats-label came-label">What came in</p>
+					<ul class="came-list">
+						{#each came as c (c.provider)}
+							<li>{c.line}</li>
+						{/each}
+					</ul>
+				</section>
+			{/if}
+		</div>
 	</div>
-
-	<p class="status" class:error={!!error} class:done={!!result && !error} role="status" aria-live="polite">
-		{#if phase?.step === "uploading"}
-			{phase.percent < 100 ? `Uploading your export, ${phase.percent}%` : "Upload finished. Starting the import…"}
-			<span class="bar" aria-hidden="true"><span style:width="{phase.percent}%"></span></span>
-		{:else if phase?.step === "reading"}
-			Reading your chats…
-		{:else if dragging}
-			Drop it to bring it in.
-		{:else if error}
-			{error}
-		{:else if result}
-			{result}
-		{:else if canDrop}
-			Already have an export? Drop the zip anywhere on this page, or
-			<button type="button" class="inline" onclick={() => picker?.click()}>choose it</button>.
-		{:else}
-			Already have an export?
-			<button type="button" class="inline" onclick={() => picker?.click()}>Choose the zip</button>.
-		{/if}
-	</p>
-
-	<input
-		bind:this={picker}
-		type="file"
-		accept=".zip,application/zip,.json,application/json"
-		multiple
-		class="sr-only"
-		tabindex="-1"
-		aria-hidden="true"
-		onchange={onPick}
-	/>
 
 	{#snippet actions()}
+		<div class="chats-file">
+			<div class="chats-lines">
+				<!-- Visible, and not live: the percent changes many times a second. -->
+				<p>{statusLine}</p>
+				<p role="status" class="chats-hidden">{announced}</p>
+				{#if alertLine}<p role="alert" class="chats-alert">{alertLine}</p>{/if}
+			</div>
+			<Button variant="secondary" disabled={!!phase} onclick={() => fileInput?.click()}>Choose a file</Button>
+			<input
+				bind:this={fileInput}
+				class="chats-hidden"
+				type="file"
+				aria-label="Export file"
+				tabindex="-1"
+				accept=".zip,application/zip,.json,application/json"
+				multiple
+				disabled={!!phase}
+				onchange={onPick}
+			/>
+		</div>
 		{#if anything}
-			<button type="button" class="setup-go" onclick={moveOn}>
-				{intoLabel(setup.upNext("chats"))}
-				<Icon icon="mynaui:arrow-right" width="16" />
-			</button>
+			<Button onclick={() => moveOn("continued")}>Continue</Button>
 		{:else}
-			<button type="button" class="setup-past" onclick={moveOn}>Skip for now</button>
+			<TextAction quiet onclick={() => moveOn("skipped")}>Skip for now</TextAction>
 		{/if}
 	{/snippet}
 </StepFrame>
 
 <style>
-	/* One row per site under a hairline, the way Connections lists the
-	   device not in hand: name and line on the left, one action on the
-	   right. */
-	.rows {
-		display: flex;
-		flex-direction: column;
-		text-align: left;
+	/* Two columns: the lists, then what came in. They stack when the step is
+	   narrow. */
+	.chats-room {
+		container-type: inline-size;
 	}
-	.row {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		justify-content: space-between;
-		gap: 12px 20px;
-		padding: 20px 0;
-		border-top: 1px solid var(--color-border);
-	}
-	.row:first-child {
-		padding-top: 0;
-		border-top: 0;
-	}
-	.row:last-child {
-		padding-bottom: 0;
-	}
-	.head {
-		display: flex;
-		gap: 0.85rem;
-		align-items: flex-start;
-		flex: 1 1 18rem;
-		min-width: 0;
-	}
-	.glyph {
-		flex: none;
+	.chats {
 		display: grid;
-		place-items: center;
-		width: 36px;
-		height: 36px;
-		border-radius: var(--radius-xl);
-		background: color-mix(in srgb, var(--color-foreground) 5%, transparent);
-		font-family: var(--font-serif, Georgia, serif);
-		font-size: 18px;
-		color: var(--color-foreground);
+		grid-template-columns: minmax(0, 480px) minmax(0, 500px);
+		column-gap: 56px;
+		row-gap: 40px;
+		align-items: start;
 	}
-	.text {
-		min-width: 0;
-		flex: 1;
-	}
-	.text h2 {
-		margin: 0;
-		font-family: var(--font-serif, Georgia, serif);
-		font-weight: 400;
-		font-size: 1.2rem;
-		line-height: 1.2;
-		color: var(--color-foreground);
-	}
-	.text p {
-		margin: 0.3rem 0 0;
-		font-size: 14px;
-		line-height: 1.45;
-		color: var(--color-foreground-muted);
-	}
-	.act .setup-go {
-		font-size: 14px;
-		padding: 0.6rem 1.15rem;
-	}
-	/* Row buttons are outlined, so the page keeps one filled thing: the way
-	   forward. */
-	.act :global(.setup-go.quiet) {
-		background: transparent;
-		color: var(--color-foreground);
-		outline: 1px solid var(--color-border);
-		outline-offset: -1px;
+	@container (max-width: 760px) {
+		.chats {
+			grid-template-columns: minmax(0, 1fr);
+		}
 	}
 
-	/* The span of months: a hairline from the first year to the last, a dot
-	   for each month with chats. */
-	.span {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		max-width: 20rem;
-		margin-top: 10px;
-	}
-	.year {
-		font-size: 11px;
-		color: var(--color-foreground-subtle);
-		font-variant-numeric: tabular-nums;
-	}
-	.line {
-		position: relative;
-		flex: 1;
-		height: 10px;
-	}
-	.line::before {
-		content: "";
-		position: absolute;
-		left: 0;
-		right: 0;
-		top: 4.5px;
-		height: 1px;
-		background: var(--color-border);
-	}
-	.dot {
-		position: absolute;
-		top: 2px;
-		width: 6px;
-		height: 6px;
-		margin-left: -3px;
-		border-radius: 50%;
-		background: var(--color-primary);
-	}
-
-	.status {
-		margin: 1.75rem 0 0;
-		text-align: center;
-		font-size: 13px;
-		line-height: 1.45;
-		color: var(--color-foreground-subtle);
-	}
-	.status.done {
-		color: var(--color-success);
-	}
-	.status.error {
-		color: var(--color-error);
-	}
-	/* The upload's progress: a hairline under the line, filling in the ink. */
-	.bar {
-		display: block;
-		width: min(100%, 16rem);
-		height: 2px;
-		margin: 10px auto 0;
-		border-radius: var(--radius-full);
-		background: var(--color-border);
+	/* The Card's rounded corners clip a row's hover. */
+	.chats :global(.v-card) {
 		overflow: hidden;
 	}
-	.bar > span {
-		display: block;
-		height: 100%;
-		background: var(--color-primary);
-		transition: width var(--m-quick) linear;
+	.chats-site {
+		animation: chats-rise 0.5s var(--ease-premium) var(--chats-d) backwards;
 	}
-	.inline {
-		padding: 0;
+	.chats-head {
+		display: flex;
+		align-items: center;
+		gap: 16px;
+		box-sizing: border-box;
+		width: 100%;
+		min-height: 44px;
+		margin: 0;
+		padding: 8px 16px;
 		border: 0;
-		background: none;
+		background: transparent;
+		color: var(--color-foreground);
 		font: inherit;
-		color: var(--color-primary);
+		text-align: left;
 		cursor: pointer;
+		transition: background-color 0.2s var(--ease-premium);
 	}
-	.sr-only {
+	.chats-head:hover {
+		background: var(--hover-bg);
+		transition-duration: 0.08s;
+	}
+	.chats-head:active {
+		background: var(--press-bg);
+		transition-duration: 0.06s;
+	}
+	.chats-words {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+	}
+	.chats-name {
+		font-family: var(--font-serif);
+		font-size: var(--text-lead);
+		line-height: 24px;
+	}
+	.chats-sub {
+		font-size: var(--text-small);
+		line-height: 20px;
+		color: var(--color-foreground-subtle);
+	}
+	.chats-chevron {
+		flex: none;
+		color: var(--color-foreground-subtle);
+		transition: transform 0.25s var(--ease-premium);
+	}
+	.chats-chevron.is-open {
+		transform: rotate(180deg);
+	}
+
+	/* An open row's export steps. */
+	.chats-steps {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		margin: 0;
+		padding: 0 16px 12px;
+		list-style: none;
+	}
+	.chats-steps li {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		animation: chats-rise 0.35s var(--ease-premium) backwards;
+	}
+	.chats-steps li + li {
+		animation-delay: 0.05s;
+	}
+	.chats-steps li + li + li {
+		animation-delay: 0.1s;
+	}
+	.chats-num {
+		flex: none;
+		align-self: flex-start;
+		width: 12px;
+		font-family: var(--font-serif);
+		font-size: var(--text-body);
+		line-height: 20px;
+		color: var(--color-foreground-subtle);
+		font-variant-numeric: lining-nums tabular-nums;
+	}
+	.chats-step {
+		flex: 1;
+		align-self: flex-start;
+		min-width: 0;
+		font-size: var(--text-small);
+		line-height: 20px;
+		color: var(--color-foreground-muted);
+		text-wrap: pretty;
+	}
+
+	.chats-label {
+		margin: 16px 0 8px;
+		font-size: var(--text-caption);
+		line-height: 16px;
+		color: var(--color-foreground-subtle);
+	}
+
+	/* What came in: one line per assistant, unframed, since nothing in it is
+	   pressable. */
+	.came-label {
+		margin-top: 0;
+	}
+	.came-list {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.came-list li {
+		font-family: var(--font-serif);
+		font-size: var(--text-lead);
+		line-height: 24px;
+		text-wrap: pretty;
+		animation: chats-rise 0.45s var(--ease-premium) backwards;
+	}
+
+	/* Beside the ways on, at their left. When the row has no room it wraps
+	   onto a line of its own above them. */
+	.chats-file {
+		flex: 1 1 320px;
+		min-width: 0;
+		display: flex;
+		align-items: center;
+		gap: 16px;
+	}
+	.chats-lines {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+	}
+	.chats-lines p {
+		margin: 0;
+		font-size: var(--text-label);
+		line-height: 20px;
+		color: var(--color-foreground-muted);
+	}
+	.chats-lines .chats-alert {
+		color: var(--color-error);
+	}
+	.chats-hidden {
 		position: absolute;
 		width: 1px;
 		height: 1px;
 		overflow: hidden;
-		clip: rect(0 0 0 0);
+		clip-path: inset(50%);
 		white-space: nowrap;
+	}
+
+	@keyframes chats-rise {
+		from {
+			opacity: 0;
+			transform: translateY(8px);
+		}
+		to {
+			opacity: 1;
+			transform: translateY(0);
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.chats-site,
+		.chats-steps li,
+		.came-list li {
+			animation: none;
+		}
+		.chats-head,
+		.chats-chevron {
+			transition: none;
+		}
 	}
 </style>

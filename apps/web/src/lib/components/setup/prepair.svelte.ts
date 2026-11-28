@@ -12,8 +12,8 @@
  * over after "pairing". `&nearby=diy` puts one server on the fake network;
  * `&nearby=none` finds nothing.
  *
- * No account is asked for here. Pairing and collecting need none; the
- * subscription step signs in, after this device's own step.
+ * No account is asked for here. Pairing and collecting need none; Your AI
+ * signs in to one, once the server is paired.
  *
  * NOTHING HERE OUTLIVES THE TAB except the markers below.
  */
@@ -114,6 +114,12 @@ class PrePair {
 	/** This device has no server yet, and finds and pairs one here. */
 	active = $state(unpaired());
 
+	/** The address this device paired with by address in this launch, as
+	 *  `virtues pair` prints it less the scheme. Null before that, and after
+	 *  a relaunch: the app reaches its server through a loopback, so the page
+	 *  has no other way to know it. */
+	pairedAt = $state<string | null>(null);
+
 	/**
 	 * A phone joining a server someone already uses, by scanning the code a
 	 * paired computer shows, or the one the server printed. That scanner is
@@ -168,6 +174,7 @@ class PrePair {
 				/* the plugin holds the pairing; this only spares a relaunch */
 			}
 		}
+		this.pairedAt = address.trim().replace(/^https?:\/\//, '').replace(/\/+$/, '') || null;
 		this.active = false;
 	}
 
@@ -183,6 +190,7 @@ class PrePair {
 		} catch {
 			/* `active` below carries this page; a reload would ask again */
 		}
+		this.pairedAt = null;
 		this.active = canPairHere();
 	}
 }

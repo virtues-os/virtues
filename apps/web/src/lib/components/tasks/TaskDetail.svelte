@@ -1,56 +1,39 @@
 <script lang="ts">
 	/**
-	 * One task, whole: on its own page (TaskView) and in the Threads door's
-	 * Tasks view beside the list, as a mail app shows a message. The main
-	 * column is the task: its check and title, its description, any note on
-	 * it, where it came from, a request's result, then its activity: its
-	 * history from `app_task_events`, each line signed by who did it, with
-	 * your own notes among it and the note field under it. The side column
-	 * holds its home, what else it is about, its due day, how often it
-	 * repeats, and who it is for, as icon rows. A closed task is read-only
-	 * until it is reopened, its check aside.
-	 *
-	 * `layout="page"` sits in the page frame with the side column.
-	 *
-	 * `"pane"` fits the column beside a list (the Inbox) in two columns, as
-	 * an issue tracker lays out an issue. The wide one is the story: the
-	 * title, where the assistant has got to when it has the task, the
-	 * description, then what happened, oldest first, ending in the box for
-	 * writing more. The narrow one holds every property, grouped and named:
-	 * its status, who does it, its day, how it repeats, the model and cost of
-	 * a request, its thread and what else it is about. Handing a task to the
-	 * assistant is choosing it as who does it. In a narrow pane the
-	 * properties sit under the title.
+	 * One task, whole, laid out as a page: on its own page (TaskView) and
+	 * beside a list (the Inbox, the Threads door), the same everywhere. Its
+	 * check and title, its properties, a row each (Status, Due with how it
+	 * repeats, Duration, Reminder, Thread, Links), and the body: the
+	 * description, written in the pages editor. The properties are always under the title and above the
+	 * description, at any width: the page is one column. Each property's
+	 * value opens its choices.
+	 * The check finishes the task, and Status holds the other moves. Its
+	 * history from
+	 * `app_task_events` is last and closed until you open it, since a task
+	 * that is worked on gathers many lines. To answer the assistant, write in
+	 * the description and send it back: it reads the task again. A closed
+	 * task is read-only until it is reopened.
 	 */
 	import type { Task, TaskEvent, TaskPatch } from '$lib/api/client';
-	import { ApiError, addTaskNote, getTask, listTaskEvents, updateTask } from '$lib/api/client';
-	import { Button } from '$lib';
-	import RefCard from '$lib/components/RefCard.svelte';
-	import { modelSlots } from '$lib/stores/modelSlots.svelte';
-	import { pagesStore } from '$lib/stores/pages.svelte';
-	import { formatMicrosUSD } from '$lib/utils/currency';
-	import { chatPrompt, dueFact, standing } from '$lib/tasks/standing';
-	import { requestState } from '$lib/tasks/requests';
-	import ReaderChat from '$lib/components/inbox/ReaderChat.svelte';
-	import PaneColumns from '$lib/components/PaneColumns.svelte';
-	import Folded from '$lib/components/Folded.svelte';
-	import SideGroup from '$lib/components/SideGroup.svelte';
+	import { addTaskReminder, ApiError, getTask, listTaskEvents, removeTaskReminder, updateTask } from '$lib/api/client';
+	import { stateWord } from '$lib/tasks/standing';
+	import { dueLabel } from '$lib/tasks/due';
 	import TextAction from '$lib/components/TextAction.svelte';
-	import DetailFrame from '$lib/components/DetailFrame.svelte';
 	import Icon from '$lib/components/Icon.svelte';
 	import Markdown from '$lib/components/Markdown.svelte';
 	import Popover from '$lib/floating/primitives/Popover.svelte';
-	import TaskCheck from '$lib/components/tasks/TaskCheck.svelte';
-	import TaskComposer from '$lib/components/tasks/TaskComposer.svelte';
+	import TaskDescription from '$lib/components/tasks/TaskDescription.svelte';
 	import DuePicker from '$lib/components/tasks/DuePicker.svelte';
+	import { DURATION_CHOICES, durationLabel } from '$lib/tasks/duration';
+	import RemindChoices from '$lib/components/tasks/RemindChoices.svelte';
+	import { remindLabel, remindPhrase, reminderState } from '$lib/tasks/reminders';
+	import { slide } from '$lib/utils/transitions';
 	import TaskHome from '$lib/components/tasks/TaskHome.svelte';
+	import TaskCheck from '$lib/components/tasks/TaskCheck.svelte';
 	import TaskAlsoAbout from '$lib/components/tasks/TaskAlsoAbout.svelte';
 	import TaskActions from '$lib/components/tasks/TaskActions.svelte';
 	import MenuItem from '$lib/components/MenuItem.svelte';
-	import PreviewRow from '$lib/components/threads/PreviewRow.svelte';
-	import { projectColor } from '$lib/sidebar/pin-colors';
-	import { homeOf, subjectIcon, subjectName } from '$lib/tasks/homes';
-	import { THREAD_ICON } from '$lib/utils/iconHelpers';
+	import { homeOf, subjectName } from '$lib/tasks/homes';
 	import TaskSource from '$lib/components/tasks/TaskSource.svelte';
 	import NoteBox from '$lib/components/threads/NoteBox.svelte';
 	import { notesStore } from '$lib/stores/notes.svelte';
@@ -58,7 +41,6 @@
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { identityOf } from '$lib/refs/identity.svelte';
 	import { isClosed, toggleTaskDone } from '$lib/tasks/actions';
-	import { dueLabel } from '$lib/tasks/due';
 	import { RECUR_CHOICES, recurLabel, recurrenceOf, type Recurrence } from '$lib/tasks/recur';
 	import { isRepeating, isRequest } from '$lib/tasks/requests';
 	import { eventLine, eventTime } from '$lib/tasks/history';
@@ -67,11 +49,15 @@
 
 	let {
 		taskId,
-		layout = 'page',
 		current = $bindable(null),
+		ask = null,
 	}: {
 		taskId: string | null;
-		layout?: 'page' | 'pane';
+		/**
+		 * Open a property's choices, for a host whose keys set them (D for
+		 * the day, T for the thread). `at` makes the same ask twice count.
+		 */
+		ask?: { prop: 'due' | 'thread'; at: number } | null;
 		/** The task as shown, for a host that names its tab or path after it. */
 		current?: Task | null;
 	} = $props();
@@ -80,6 +66,19 @@
 	// stay one task; else this view's own read.
 	let fetched = $state<Task | null>(null);
 	const task = $derived((taskId ? tasksStore.find(taskId) : undefined) ?? (fetched?.id === taskId ? fetched : null));
+	// A task that was on show and then left the store (deleted elsewhere, or a
+	// refresh that no longer lists it) is read again, which shows it or says
+	// it is gone.
+	let wasShown = false;
+	$effect(() => {
+		if (task) wasShown = true;
+		// Only the task already on show: a switch to another task is the
+		// taskId effect's load.
+		else if (wasShown && taskId && taskId === loadedId) {
+			wasShown = false;
+			void load(taskId);
+		}
+	});
 
 	// Showing a task that repeats is opening it: its new result stops waiting.
 	$effect(() => {
@@ -152,53 +151,130 @@
 		return () => notesStore.stop();
 	});
 
-	async function save(patch: TaskPatch, failure = "Your server couldn't change that") {
-		if (!task) return;
+	/**
+	 * Save a change to a task, the one shown unless `id` names another. An
+	 * answer that comes back after the view moved to another task is not put
+	 * on show.
+	 */
+	async function save(patch: TaskPatch, failure = "Your server couldn't change that", id = task?.id): Promise<boolean> {
+		if (!id) return false;
 		try {
-			if (tasksStore.find(task.id)) await tasksStore.update(task.id, patch);
-			else fetched = await updateTask(task.id, patch);
+			if (tasksStore.find(id)) await tasksStore.update(id, patch);
+			else {
+				const saved = await updateTask(id, patch);
+				if (fetched?.id === id) fetched = saved;
+			}
 		} catch (e) {
 			toast.error(failure, { description: e instanceof Error ? e.message : undefined });
-			return;
+			return false;
 		}
 		// The change is made; a history that fails to reload says so in its own place.
-		await reloadHistory();
+		if (id === taskId) await reloadHistory(id);
+		return true;
+	}
+
+	/** Remind you of the task at `when`. It leaves the Inbox until then. */
+	async function remind(when: Date) {
+		if (!task) return;
+		const id = task.id;
+		try {
+			if (tasksStore.find(id)) await tasksStore.remind(id, when);
+			else {
+				const saved = await addTaskReminder(id, when.toISOString());
+				if (fetched?.id === id) fetched = saved;
+			}
+			toast(`You'll see it again ${remindPhrase(when, new Date())}`);
+		} catch (e) {
+			toast.error("Your server couldn't save that reminder", { description: e instanceof Error ? e.message : undefined });
+		}
+	}
+
+	async function unremind(reminderId: string) {
+		if (!task) return;
+		const id = task.id;
+		try {
+			if (tasksStore.find(id)) await tasksStore.unremind(id, reminderId);
+			else {
+				const saved = await removeTaskReminder(id, reminderId);
+				if (fetched?.id === id) fetched = saved;
+			}
+		} catch (e) {
+			toast.error("Your server couldn't remove that reminder", { description: e instanceof Error ? e.message : undefined });
+		}
 	}
 
 	async function toggle() {
 		if (!task) return;
-		if (tasksStore.find(task.id)) await toggleTaskDone(task);
-		else await save({ status: isClosed(task) ? 'open' : 'done' });
-		await reloadHistory();
+		if (isClosed(task) && task.assignee === 'assistant') {
+			await reopen();
+			return;
+		}
+		if (tasksStore.find(task.id)) {
+			await toggleTaskDone(task);
+			await reloadHistory();
+		} else await save({ status: isClosed(task) ? 'open' : 'done' });
 	}
 
-	function saveTitle(value: string) {
-		const title = value.trim();
-		if (task && title && title !== task.title) void save({ title }, "Your server couldn't rename that task");
+	/**
+	 * Open a closed task again. A request the assistant held comes back as
+	 * yours, so reopening it never starts a new run.
+	 */
+	function reopen() {
+		if (!task) return;
+		const patch: TaskPatch = task.assignee === 'assistant' ? { status: 'open', assignee: 'owner' } : { status: 'open' };
+		return save(patch, "Your server couldn't reopen that");
 	}
 
-	function saveDescription(value: string) {
-		const notes = value.trim() || null;
-		if (task && notes !== (task.notes ?? null)) void save({ notes }, "Your server couldn't save that description");
+	/** Rename the task. An emptied title is not saved, and the field shows the name again. */
+	function saveTitle(field: HTMLTextAreaElement) {
+		if (!task) return;
+		const title = field.value.trim();
+		if (!title) field.value = task.title;
+		else if (title !== task.title) {
+			const before = task.title;
+			void save({ title }, "Your server couldn't rename that task").then((kept) => {
+				if (!kept) field.value = before;
+			});
+		}
 	}
 
-	/** Add one of the owner's own notes. Resolves true so the field clears. */
-	async function addNote(value: string): Promise<boolean> {
-		const text = value.trim();
-		if (!task || !text) return false;
+	/**
+	 * Save a description. It names its task, because the editor saves as it
+	 * closes, and by then this view may show the next task.
+	 */
+	async function saveDescription(id: string, markdown: string): Promise<boolean> {
+		const notes = markdown.trim() || null;
 		try {
-			await addTaskNote(task.id, text);
+			if (tasksStore.find(id)) await tasksStore.update(id, { notes });
+			else {
+				const saved = await updateTask(id, { notes });
+				if (fetched?.id === id) fetched = saved;
+			}
 		} catch (e) {
-			toast.error("Your server couldn't save that note", { description: e instanceof Error ? e.message : undefined });
+			toast.error("Your server couldn't save that description", { description: e instanceof Error ? e.message : undefined });
 			return false;
 		}
-		await reloadHistory();
+		if (id === taskId) await reloadHistory(id);
 		return true;
 	}
 
 	const notes = $derived(task ? notesStore.about(`/task/${task.id}`).slice(0, 2) : []);
 
 	let dueOpen = $state(false);
+	let threadOpen = $state(false);
+	/**
+	 * An ask opens a picker once, for the task on show when it was made. One
+	 * made before this task was shown is old, so moving to a task never opens
+	 * a picker by itself.
+	 */
+	let shownAt = Date.now();
+	$effect(() => {
+		const a = ask;
+		const t = untrack(() => task);
+		if (!a || a.at < untrack(() => shownAt) || !t || isClosed(t)) return;
+		if (a.prop === 'due' && !isRepeating(t)) dueOpen = true;
+		else if (a.prop === 'thread') threadOpen = true;
+	});
 	let recurOpen = $state(false);
 
 	function saveRecurrence(recurs: Recurrence | null) {
@@ -215,64 +291,51 @@
 	// ── beside a list ──────────────────────────────────────────────────────
 
 	let statusOpen = $state(false);
-	let whoOpen = $state(false);
-
-	/** Where a task stands, in a word, for its Status property. */
-	function statusLabel(t: Task): string {
-		if (t.status === 'done') return 'Done';
-		if (t.status === 'dismissed') return 'Put away';
-		if (isRequest(t)) {
-			const said = requestState(t);
-			return said === 'Ready' ? 'Result ready' : said;
-		}
-		return 'Open';
-	}
-	function statusIcon(t: Task): string {
-		if (t.status === 'done') return 'mynaui:check-circle';
-		if (t.status === 'dismissed') return 'mynaui:archive';
-		if (t.status === 'active') return 'mynaui:spinner';
-		return 'mynaui:circle';
-	}
-
+	let timeOpen = $state(false);
+	let remindOpen = $state(false);
+	/** The history is closed until you open it. */
+	let historyOpen = $state(false);
 	$effect(() => {
-		if (layout === 'pane' && !modelSlots.loaded) untrack(() => void modelSlots.load());
+		void taskId;
+		historyOpen = false;
+		dueOpen = false;
+		threadOpen = false;
+		shownAt = Date.now();
 	});
-	// The model a request runs on, by name. Where that model runs is not
-	// said here: the manual and Settings say it.
-	const model = $derived(task?.run_model ? modelSlots.nameOf(task.run_model) : null);
+
+	/** Where the task stands, as its Status row says it. */
+	function standing(t: Task): string {
+		if (t.status === 'ready' && t.assignee === 'assistant' && !isRepeating(t)) return 'Ready for you';
+		const word = stateWord(t);
+		return word ? word.charAt(0).toUpperCase() + word.slice(1) : 'Open';
+	}
+
+	type Move = { label: string; description?: string; icon?: string; run: () => void };
+
+	/** What the Status row offers, by where the task stands. */
+	function statusMoves(t: Task): Move[] {
+		if (isClosed(t)) {
+			const yours = t.assignee === 'assistant' ? 'It becomes yours to do.' : undefined;
+			return [{ label: 'Reopen', description: yours, run: () => void reopen() }];
+		}
+		if (isRepeating(t)) return [];
+		const putAway: Move = { label: 'Put away', description: "You won't do it. It leaves your lists.", run: dismiss };
+		if (t.assignee !== 'assistant') return [{ label: 'Mark done', description: 'You finished it.', run: () => void toggle() }, putAway];
+		const takeBack: Move = { label: 'Take it back', description: 'It becomes yours to do.', run: () => void save({ assignee: 'owner' }, "Your server couldn't take that back") };
+		// The page shows no result while giving tasks to the assistant is not
+		// offered, so a ready request is not accepted or sent back from here.
+		return [takeBack, putAway];
+	}
 
 	function dismiss() {
-		void save({ status: 'dismissed' }, "Your server couldn't put that away");
-		toast('Put away', {
-			action: { label: 'Undo', onClick: () => void save({ status: 'open' }, "Your server couldn't bring that back") },
+		const id = task?.id;
+		if (!id) return;
+		void save({ status: 'dismissed' }, "Your server couldn't put that away", id).then((kept) => {
+			if (!kept) return;
+			toast('Put away', {
+				action: { label: 'Undo', onClick: () => void save({ status: 'open' }, "Your server couldn't bring that back", id) },
+			});
 		});
-	}
-
-	function resultLabel(url: string): string {
-		const id = url.slice(url.lastIndexOf('/') + 1);
-		return pagesStore.pages.find((p) => p.id === id)?.title || 'The page it made';
-	}
-
-	/**
-	 * What you write in the box that ends the task's history. To a result
-	 * the assistant left, it is a reply, and the assistant works on it
-	 * again. Otherwise it is a note in the history, which the assistant
-	 * reads when it next runs. Resolves true so the box clears.
-	 */
-	async function send(text: string): Promise<boolean> {
-		const said = text.trim();
-		if (!task || !said) return false;
-		if (task.assignee === 'assistant' && task.status === 'ready') {
-			try {
-				await tasksStore.reply(task.id, said);
-			} catch (e) {
-				toast.error("Your server couldn't send that reply", { description: e instanceof Error ? e.message : undefined });
-				return false;
-			}
-			await reloadHistory();
-			return true;
-		}
-		return addNote(said);
 	}
 </script>
 
@@ -280,41 +343,34 @@
 	<div class="state">{error}</div>
 {:else if !task}
 	<div class="state"><Icon icon="mynaui:spinner" width="18" class="spin" /> Loading…</div>
-{:else if layout === 'page'}
-	<DetailFrame>{@render body(task)}</DetailFrame>
 {:else}
-	<div class="pane-grid">{@render paneBody(task)}</div>
+	{@render asPage(task)}
 {/if}
 
 {#snippet titleRow(task: Task)}
 	<div class="head">
-		<!-- A task that repeats is never finished, so it has no box to tick. -->
-		{#if !isRepeating(task)}
-			<span class="check">
-				<TaskCheck
-					done={task.status === 'done'}
-					label={isClosed(task) ? `Mark ${task.title} not done` : `Complete ${task.title}`}
-					onclick={toggle}
-				/>
-			</span>
-		{/if}
-		{#key task.id}
-			<textarea
-				class="title"
-				class:closed={isClosed(task)}
-				value={task.title}
-				rows="1"
-				aria-label="Title"
-				readonly={isClosed(task) || isRepeating(task)}
-				onblur={(e) => saveTitle(e.currentTarget.value)}
-				onkeydown={(e) => {
-					if (e.key === 'Enter') {
-						e.preventDefault();
-						e.currentTarget.blur();
-					}
-				}}
-			></textarea>
-		{/key}
+	{#if !isRepeating(task) && (task.assignee !== 'assistant' || isClosed(task))}
+		<span class="head-check">
+			<TaskCheck done={isClosed(task)} label={isClosed(task) ? `Reopen ${task.title}` : `Complete ${task.title}`} onclick={() => void toggle()} />
+		</span>
+	{/if}
+	{#key task.id}
+		<textarea
+			class="title"
+			class:closed={isClosed(task)}
+			value={task.title}
+			rows="1"
+			aria-label="Title"
+			readonly={isClosed(task) || isRepeating(task)}
+			onblur={(e) => saveTitle(e.currentTarget)}
+			onkeydown={(e) => {
+				if (e.key === 'Enter') {
+					e.preventDefault();
+					e.currentTarget.blur();
+				}
+			}}
+		></textarea>
+	{/key}
 	</div>
 {/snippet}
 
@@ -345,171 +401,201 @@
 	{/if}
 {/snippet}
 
-{#snippet paneBody(task: Task)}
+{#snippet asPage(task: Task)}
 	{@const closed = isClosed(task)}
 	{@const asked = isRequest(task)}
-	{@const sentence = asked ? standing(task) : null}
-	<PaneColumns sideLabel="About this task">
-		{#snippet head()}{@render titleRow(task)}{/snippet}
+	{@const repeating = isRepeating(task)}
+	{@const home = homeOf(task)}
+	{@const moves = statusMoves(task)}
+	{@const upcoming = reminderState(task, new Date()).upcoming}
+	<article class="as-page" aria-label={task.title}>
+		{@render titleRow(task)}
 
-		<!-- The story: where the assistant has got to, the description, what
-		     happened, and the box for writing more. -->
-		{#snippet main()}
-			{#if sentence || isRepeating(task)}
-				<section class="standing" aria-label="Where it stands">
-					{#if sentence}<p class="sentence">{sentence}</p>{/if}
-					{#if isRepeating(task)}
-						<TaskActions {task} onChanged={reloadHistory} />
-					{:else if asked && task.status === 'ready'}
-						<div class="result">
-							<Folded><Markdown content={task.result ?? ''} /></Folded>
-							{#if task.result_url}
-								<RefCard type={task.result_url.split('/')[1] ?? null} label={resultLabel(task.result_url)} url={task.result_url} />
-							{/if}
-						</div>
-						<div class="moves">
-							<Button onclick={() => save({ status: 'done' }, "Your server couldn't close that request")}>Accept</Button>
-						</div>
-					{:else if asked && task.status === 'open' && !task.next_run_at}
-						<div class="moves">
-							<Button onclick={() => save({ assignee: 'assistant' }, "Your server couldn't start that")}>Start</Button>
-						</div>
-					{/if}
-				</section>
-			{/if}
-
-			<div class="described">
-				{#if closed}
-					{#if task.notes}<Markdown content={task.notes} />{/if}
-				{:else}
-					{#key task.id}
-						<TaskComposer value={task.notes ?? ''} label="Description" placeholder="Add a description" commitOnBlur onCommit={saveDescription} />
-					{/key}
-				{/if}
-			</div>
-
-			{#each notes as n (n.key)}
-				<NoteBox note={n} here={`/task/${task.id}`} />
-			{/each}
-
-			{#if task.source_url}
-				<section class="block">
-					<h2 class="block-title">Where it came from</h2>
-					<TaskSource url={task.source_url} />
-				</section>
-			{/if}
-
-			{#if task.result && closed}
-				<section class="block">
-					<h2 class="block-title">What the assistant left</h2>
-					<div class="result"><Folded><Markdown content={task.result} /></Folded></div>
-				</section>
-			{/if}
-
-			<section class="block">
-				<h2 class="block-title">What happened</h2>
-				{@render historyList()}
-				<div class="write">
-					<ReaderChat about={task.id} placeholder={chatPrompt(task)} onSend={send} />
-				</div>
-			</section>
-		{/snippet}
-
-		<!-- The properties, all in one place. One with no value says so quietly. -->
-		{#snippet side()}
-			<SideGroup label="Properties">
-				<Popover bind:open={statusOpen} placement="bottom-start" offset={4}>
-					{#snippet trigger({ toggle: toggleStatus })}
-						<PreviewRow icon={statusIcon(task)} onclick={toggleStatus}>{statusLabel(task)}</PreviewRow>
-					{/snippet}
-					{#snippet children({ close })}
-						<div class="menu" role="menu" aria-label="Where this task stands">
-							<MenuItem role="menuitemradio" checked={!closed} label="Open" onclick={() => { close(); if (closed) void save({ status: 'open' }, "Your server couldn't reopen that"); }} />
-							<MenuItem role="menuitemradio" checked={task.status === 'done'} label="Done" onclick={() => { close(); if (task.status !== 'done') void toggle(); }} />
-							<MenuItem role="menuitemradio" checked={task.status === 'dismissed'} label="Put away" onclick={() => { close(); if (task.status !== 'dismissed') dismiss(); }} />
-						</div>
-					{/snippet}
-				</Popover>
-				<Popover bind:open={whoOpen} placement="bottom-start" offset={4}>
-					{#snippet trigger({ toggle: toggleWho })}
-						<PreviewRow icon={task.assignee === 'assistant' ? 'mynaui:sparkles' : 'mynaui:user'} onclick={closed ? undefined : toggleWho}>
-							{task.assignee === 'assistant' ? 'The assistant' : 'You'}
-						</PreviewRow>
-					{/snippet}
-					{#snippet children({ close })}
-						<div class="menu" role="menu" aria-label="Who does this task">
-							<MenuItem role="menuitemradio" checked={task.assignee !== 'assistant'} label="You" onclick={() => { close(); if (task.assignee === 'assistant') void save({ assignee: 'owner' }, "Your server couldn't take that back"); }} />
-							<MenuItem
-								role="menuitemradio"
-								checked={task.assignee === 'assistant'}
-								label="The assistant"
-								disabled={!!recurs}
-								onclick={() => { close(); if (task.assignee !== 'assistant') void save({ assignee: 'assistant' }, "Your server couldn't hand that over"); }}
-							/>
-							{#if recurs}<p class="menu-note">A task that repeats stays yours.</p>{/if}
-						</div>
-					{/snippet}
-				</Popover>
-				{#if !isRepeating(task)}
-					<Popover bind:open={dueOpen} placement="bottom-start" offset={4}>
-						{#snippet trigger({ toggle: toggleDue })}
-							<PreviewRow icon="mynaui:calendar" quiet={!task.due_on} onclick={closed ? undefined : toggleDue}>
-								{task.due_on ? dueFact(task.due_on, task.due_at) : 'Set a day'}
-							</PreviewRow>
+		<!-- The task's properties, a row each. A value that can change opens
+		     its choices. -->
+		<dl class="props">
+			<dt>Status</dt>
+			<dd>
+				{#if moves.length > 0}
+					<Popover bind:open={statusOpen} placement="bottom-start" offset={4}>
+						{#snippet trigger({ toggle: toggleStatus })}
+							<button type="button" class="val" onclick={toggleStatus}>
+								{#if standing(task) === 'Ready for you'}<span class="ready" aria-hidden="true"></span>{/if}{standing(task)}
+							</button>
 						{/snippet}
 						{#snippet children({ close })}
-							<DuePicker
-								due_on={task.due_on}
-								due_at={task.due_at}
-								onPick={(on, at) => {
-									void save({ due_on: on, due_at: at }, "Your server couldn't change that date");
-									close();
-								}}
-							/>
+							<div class="menu" role="menu" aria-label="Where this task stands">
+								{#each moves as m (m.label)}
+									<MenuItem label={m.label} description={m.description} onclick={() => { close(); m.run(); }} />
+								{/each}
+							</div>
 						{/snippet}
 					</Popover>
+				{:else}
+					<span class="plain">{standing(task)}</span>
 				{/if}
-				{#if !asked && !isRepeating(task)}
-					<Popover bind:open={recurOpen} placement="bottom-start" offset={4}>
-						{#snippet trigger({ toggle: toggleRecur })}
-							<PreviewRow icon="mynaui:refresh" quiet={!recurs} onclick={closed ? undefined : toggleRecur}>
-								{recurs ? recurLabel(recurs.every, recurs.unit) : 'Does not repeat'}
-							</PreviewRow>
-						{/snippet}
-						{#snippet children()}{@render recurMenu()}{/snippet}
-					</Popover>
-				{/if}
-				{#if asked && model}
-					<PreviewRow icon="mynaui:microchip">{model}</PreviewRow>
-				{/if}
-				{#if asked && task.spent_micros}
-					<PreviewRow icon="mynaui:dollar">{formatMicrosUSD(task.spent_micros)} so far</PreviewRow>
-				{/if}
-			</SideGroup>
-			<SideGroup label="Thread">{@render homeRow(task, closed)}</SideGroup>
-			<SideGroup label="Linked">
-				<PreviewRow icon="mynaui:link" quiet={(task.also_about ?? []).length === 0}>
-					<TaskAlsoAbout {task} onSave={(p) => save(p)} readonly={closed} plain />
-				</PreviewRow>
-			</SideGroup>
-		{/snippet}
-	</PaneColumns>
-{/snippet}
+			</dd>
 
-{#snippet homeRow(task: Task, closed: boolean)}
-	{@const home = homeOf(task)}
-	{@const homeThread = home?.kind === 'thread' ? [...projectStore.projects, ...projectStore.archived].find((p) => p.id === home.id) : undefined}
-	<PreviewRow
-		icon={homeThread ? homeThread.icon || THREAD_ICON : home ? subjectIcon(home.kind) : 'atlas:projects'}
-		iconColor={homeThread ? projectColor(homeThread) : null}
-		quiet={!home}
-	>
-		{#if closed}
-			{home ? subjectName(home) : 'No thread'}
-		{:else}
-			<TaskHome {task} onSave={(p) => save(p, "Your server couldn't move that")} plain label={home ? undefined : 'Put it in a thread'} />
+			{#if !repeating}
+				<!-- A day gone by shows as its date. A count of days since reads as
+				     an alarm. -->
+				<dt>Due</dt>
+				<dd>
+					{#if closed}
+						<span class="plain">{task.due_on ? dueLabel(task.due_on, task.due_at) : 'No date'}</span>
+					{:else}
+						<Popover bind:open={dueOpen} placement="bottom-start" offset={4}>
+							{#snippet trigger({ toggle: toggleDue })}
+								<button type="button" class="val" class:unset={!task.due_on} onclick={toggleDue}>{task.due_on ? dueLabel(task.due_on, task.due_at) : 'No date'}</button>
+							{/snippet}
+							{#snippet children({ close })}
+								<DuePicker
+									due_on={task.due_on}
+									due_at={task.due_at}
+									onPick={(on, at) => {
+										void save({ due_on: on, due_at: at }, "Your server couldn't change that date");
+										close();
+									}}
+								/>
+							{/snippet}
+						</Popover>
+					{/if}
+					{#if !asked && (recurs || !closed)}
+						<!-- How it repeats, beside its day: the next day is counted from this one. -->
+						<Popover bind:open={recurOpen} placement="bottom-start" offset={4}>
+							{#snippet trigger({ toggle: toggleRecur })}
+								<button type="button" class="val" class:unset={!recurs} disabled={closed} aria-label={recurs ? undefined : 'Repeat'} data-tip={recurs ? undefined : 'Repeat'} onclick={toggleRecur}>
+									{#if recurs}{recurLabel(recurs.every, recurs.unit)}{:else}<Icon icon="mynaui:refresh" width="14" />{/if}
+								</button>
+							{/snippet}
+							{#snippet children()}{@render recurMenu()}{/snippet}
+						</Popover>
+					{/if}
+				</dd>
+			{/if}
+
+			{#if !asked && !repeating && (!closed || task.duration_minutes)}
+				<!-- How long it takes. A number your server filled in reads "about", and
+				     choosing one makes it yours. -->
+				<dt>Duration</dt>
+				<dd>
+					<Popover bind:open={timeOpen} placement="bottom-start" offset={4}>
+						{#snippet trigger({ toggle: toggleTime })}
+							<button type="button" class="val" class:unset={!task.duration_minutes} disabled={closed} onclick={toggleTime}>
+								{task.duration_minutes ? `${task.is_duration_estimated ? 'About ' : ''}${durationLabel(task.duration_minutes)}` : 'Not set'}
+							</button>
+						{/snippet}
+						{#snippet children({ close })}
+							<div class="menu" role="menu" aria-label="How long it takes">
+								{#each DURATION_CHOICES as minutes (minutes)}
+									<MenuItem
+										role="menuitemradio"
+										checked={task.duration_minutes === minutes && !task.is_duration_estimated}
+										label={durationLabel(minutes)}
+										onclick={() => { close(); void save({ duration_minutes: minutes }, "Your server couldn't change that time"); }}
+									/>
+								{/each}
+								{#if task.duration_minutes}
+									<MenuItem label="No duration" onclick={() => { close(); void save({ duration_minutes: null }, "Your server couldn't change that time"); }} />
+								{/if}
+							</div>
+						{/snippet}
+					</Popover>
+					{#if task.duration_minutes && task.is_duration_estimated}
+						<span class="aside">Your server's estimate</span>
+					{/if}
+				</dd>
+			{/if}
+
+			{#if !closed && !repeating}
+				<!-- The reminders still to come, each with a menu that takes it off,
+				     then the way to set one. A reminder keeps the task out of the
+				     Inbox until its time. -->
+				<dt>{upcoming.length > 1 ? 'Reminders' : 'Reminder'}</dt>
+				<dd class="many">
+					{#each upcoming as r (r.id)}
+						<Popover placement="bottom-start" offset={4}>
+							{#snippet trigger({ toggle: toggleReminder })}
+								<button type="button" class="val" onclick={toggleReminder}>{remindLabel(new Date(r.remind_at), new Date())}</button>
+							{/snippet}
+							{#snippet children({ close })}
+								<div class="menu" role="menu" aria-label="This reminder">
+									<MenuItem label="Remove this reminder" onclick={() => { close(); void unremind(r.id); }} />
+								</div>
+							{/snippet}
+						</Popover>
+					{/each}
+					<Popover bind:open={remindOpen} placement="bottom-start" offset={4}>
+						{#snippet trigger({ toggle: toggleRemind })}
+							<button type="button" class="val unset" aria-label={upcoming.length > 0 ? 'Add a reminder' : undefined} onclick={toggleRemind}>
+								{#if upcoming.length > 0}<Icon icon="mynaui:plus" width="14" />{:else}None{/if}
+							</button>
+						{/snippet}
+						{#snippet children({ close })}
+							<div class="menu">
+								<RemindChoices onPick={(when) => { close(); void remind(when); }} />
+								<p class="menu-note">It leaves the Inbox until then.</p>
+							</div>
+						{/snippet}
+					</Popover>
+				</dd>
+			{/if}
+
+			<dt>Thread</dt>
+			<dd>
+				{#if closed}
+					<span class="plain">{home ? subjectName(home) : 'No thread'}</span>
+				{:else}
+					<span class="chip" class:bare={!home}>
+						<TaskHome {task} bind:open={threadOpen} onSave={(p) => save(p, "Your server couldn't move that")} plain showIcon label={home ? undefined : 'No thread'} />
+					</span>
+				{/if}
+			</dd>
+
+			<!-- What else the task is about: people, places, other threads. The
+			     thread above is the one it is filed in. -->
+			<dt>Links</dt>
+			<dd><TaskAlsoAbout {task} onSave={(p) => save(p)} readonly={closed} plain /></dd>
+		</dl>
+
+		{#if repeating}
+			<div class="site"><TaskActions {task} /></div>
 		{/if}
-	</PreviewRow>
+
+		<!-- The task's body: what you wrote. -->
+		<div class="page-body">
+			{#if closed}
+				{#if task.notes}<Markdown content={task.notes} />{/if}
+			{:else}
+				{#key task.id}
+					<TaskDescription taskId={task.id} value={task.notes ?? ''} onSave={saveDescription} />
+				{/key}
+			{/if}
+		</div>
+
+		{#each notes as n (n.key)}
+			<NoteBox note={n} here={`/task/${task.id}`} />
+		{/each}
+
+		{#if task.source_url}
+			<section class="block">
+				<h2 class="block-title">Where it came from</h2>
+				<TaskSource url={task.source_url} />
+			</section>
+		{/if}
+
+		{#if history.length > 0 || historyFailed}
+			<section class="block history-block">
+				<button type="button" class="fold" aria-expanded={historyOpen} onclick={() => (historyOpen = !historyOpen)}>
+					<Icon icon="mynaui:chevron-right" width="14" />
+					History
+				</button>
+				{#if historyOpen}
+					<div transition:slide>{@render historyList()}</div>
+				{/if}
+			</section>
+		{/if}
+	</article>
 {/snippet}
 
 {#snippet recurMenu()}
@@ -527,159 +613,182 @@
 	</div>
 {/snippet}
 
-{#snippet body(task: Task)}
-			<main class="main">
-				{@render titleRow(task)}
-
-				<div class="lede">
-					<!-- A closed task is read until it is reopened. -->
-					{#if isClosed(task)}
-						{#if task.notes}<div class="description"><Markdown content={task.notes} /></div>{/if}
-					{:else}
-						{#key task.id}
-							<TaskComposer
-								value={task.notes ?? ''}
-								label="Description"
-								placeholder="Add a description"
-								commitOnBlur
-								onCommit={saveDescription}
-							/>
-						{/key}
-					{/if}
-					<TaskActions {task} onChanged={reloadHistory} />
-				</div>
-
-				{#if layout === 'pane'}
-					<section class="pane-props" aria-label="About this task">{@render properties(task)}</section>
-				{/if}
-
-				{#each notes as n (n.key)}
-					<NoteBox note={n} here={`/task/${task.id}`} />
-				{/each}
-
-				{#if task.source_url}
-					<section class="block">
-						<h2 class="block-title">Where it came from</h2>
-						<TaskSource url={task.source_url} />
-					</section>
-				{/if}
-
-				{#if task.result && isClosed(task)}
-					<section class="block">
-						<h2 class="block-title">What the assistant left</h2>
-						<div class="result"><Folded><Markdown content={task.result} /></Folded></div>
-					</section>
-				{/if}
-
-				<!-- One feed: what happened to the task and your own notes, in the
-				     order they came, with the note field under them. -->
-				<section class="block">
-					<h2 class="block-title">Activity</h2>
-					{@render historyList()}
-					<div class="composer">
-						{#key task.id}
-							<TaskComposer label="Add a note" placeholder="Add a note for yourself" onCommit={addNote} />
-						{/key}
-					</div>
-				</section>
-			</main>
-
-			{#if layout === 'page'}
-				<aside class="side" aria-label="About this task">
-					{@render properties(task)}
-				</aside>
-			{/if}
-{/snippet}
-
-{#snippet properties(task: Task)}
-	{@const closed = isClosed(task)}
-	{@const home = homeOf(task)}
-	{@const homeThread = home?.kind === 'thread' ? [...projectStore.projects, ...projectStore.archived].find((p) => p.id === home.id) : undefined}
-	<!-- Each property is an icon and its value, as on a thread's page. A
-	     closed task's are read until it is reopened. -->
-	<div class="props">
-		<PreviewRow
-			icon={homeThread ? homeThread.icon || THREAD_ICON : home ? subjectIcon(home.kind) : 'atlas:projects'}
-			iconColor={homeThread ? projectColor(homeThread) : null}
-			quiet={!home}
-		>
-			{#if closed}
-				{home ? subjectName(home) : 'No home'}
-			{:else}
-				<TaskHome {task} onSave={(p) => save(p, "Your server couldn't move that")} plain linked />
-			{/if}
-		</PreviewRow>
-		<PreviewRow icon="mynaui:link" quiet={(task.also_about ?? []).length === 0}>
-			<TaskAlsoAbout {task} onSave={(p) => save(p)} readonly={closed} plain />
-		</PreviewRow>
-		<!-- Its applet says when a task that repeats runs, so it has no due date. -->
-		{#if !isRepeating(task)}
-		<div class="prop">
-			<Popover bind:open={dueOpen} placement="bottom-start" offset={4}>
-				{#snippet trigger({ toggle: toggleDue })}
-					<PreviewRow icon="mynaui:calendar" quiet={!task.due_on} onclick={closed ? undefined : toggleDue}>
-						{task.due_on ? `Due ${dueLabel(task.due_on, task.due_at)}` : 'No date'}
-					</PreviewRow>
-				{/snippet}
-				{#snippet children({ close })}
-					<DuePicker
-						due_on={task.due_on}
-						due_at={task.due_at}
-						onPick={(on, at) => {
-							void save({ due_on: on, due_at: at }, "Your server couldn't change that date");
-							close();
-						}}
-					/>
-				{/snippet}
-			</Popover>
-		</div>
-		{/if}
-		{#if !isRequest(task)}
-			<div class="prop">
-				<Popover bind:open={recurOpen} placement="bottom-start" offset={4}>
-					{#snippet trigger({ toggle: toggleRecur })}
-						<PreviewRow icon="mynaui:refresh" quiet={!recurs} onclick={closed ? undefined : toggleRecur}>
-							{recurs ? recurLabel(recurs.every, recurs.unit) : 'Does not repeat'}
-						</PreviewRow>
-					{/snippet}
-					{#snippet children()}
-						<div class="menu" role="menu" aria-label="How often this task repeats">
-							<MenuItem role="menuitemradio" checked={!recurs} label="Does not repeat" onclick={() => saveRecurrence(null)} />
-							{#each RECUR_CHOICES as choice (choice.every + choice.unit)}
-								<MenuItem
-									role="menuitemradio"
-									checked={recurs?.every === choice.every && recurs?.unit === choice.unit}
-									label={recurLabel(choice.every, choice.unit)}
-									onclick={() => saveRecurrence(choice)}
-								/>
-							{/each}
-							<p class="menu-note">Counted from the day you finish it.</p>
-						</div>
-					{/snippet}
-				</Popover>
-			</div>
-		{/if}
-		<PreviewRow icon={task.assignee === 'assistant' ? 'mynaui:sparkles' : 'mynaui:user'}>
-			{task.assignee === 'assistant' ? 'For the assistant' : 'For you'}
-		</PreviewRow>
-	</div>
-{/snippet}
-
 <style>
-	.pane-grid {
-		padding: 24px 40px 64px;
-	}
-	/* Beside a list there is no room for a side column, so the properties
-	   sit under the title and description, set apart by space. */
-	.pane-props {
-		max-width: 480px;
-	}
-	.main {
+	/* Beside a list, the task reads as a page: one column at a reading
+	   measure, the title, its properties, the body, then its history. */
+	.as-page {
 		display: flex;
 		flex-direction: column;
-		gap: 32px;
-		min-width: 0;
+		max-width: 720px;
+		margin: 0 auto;
+		padding: 40px 48px 64px;
+		box-sizing: border-box;
 	}
+	/* The title, with the check that finishes the task before it. */
+	.head {
+		display: flex;
+		align-items: flex-start;
+		gap: 12px;
+	}
+	.head-check {
+		display: inline-flex;
+		align-items: center;
+		height: 44px;
+	}
+	/* A row a property: its name in a quiet column, then its value as plain
+	   text at reading size. Nothing is boxed until you point at it. */
+	.props {
+		display: grid;
+		grid-template-columns: 136px minmax(0, 1fr);
+		align-items: center;
+		row-gap: 6px;
+		margin: 24px 0 0;
+		font-size: var(--text-body);
+		line-height: 24px;
+	}
+	.props dt {
+		font-size: var(--text-label);
+		color: var(--color-foreground-muted);
+	}
+	.props dd {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-width: 0;
+		min-height: 28px;
+		margin: 0;
+		color: var(--color-foreground);
+	}
+	.props dd.many {
+		flex-wrap: wrap;
+		gap: 0 8px;
+	}
+	/* A value that opens its choices. It sits on the column's left edge and
+	   shows its box on hover. */
+	.val {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 28px;
+		margin-left: -8px;
+		padding: 0 8px;
+		border: 0;
+		border-radius: var(--radius-md);
+		background: none;
+		font: inherit;
+		color: var(--color-foreground);
+		cursor: pointer;
+		transition: background-color var(--motion-hover-out) var(--ease-premium);
+	}
+	.val:hover:not(:disabled) {
+		background: var(--hover-bg);
+		transition-duration: var(--motion-hover-in);
+	}
+	.val:disabled {
+		cursor: default;
+	}
+	/* A property the task can't change now, as text. */
+	.plain {
+		color: var(--color-foreground);
+	}
+	/* A property with no value yet. */
+	.val.unset {
+		color: var(--color-foreground-muted);
+	}
+	.ready {
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+		background: var(--color-primary);
+	}
+	.aside {
+		color: var(--color-foreground-muted);
+	}
+	/* What the task is filed with: a thread, a person, a place. It keeps its
+	   name's width, down to the row's: a flex item would otherwise shrink to
+	   its ellipsis. */
+	.chip {
+		display: inline-flex;
+		flex: none;
+		max-width: 100%;
+		box-sizing: border-box;
+		align-items: center;
+		min-height: 28px;
+		margin-left: -8px;
+		padding: 0 8px;
+		border-radius: var(--radius-md);
+		background: none;
+		color: var(--color-foreground);
+		transition: background-color var(--motion-hover-out) var(--ease-premium);
+	}
+	/* The value is the button: the picker inside it adds no box of its own. */
+	.chip:hover {
+		background: var(--hover-bg);
+		transition-duration: var(--motion-hover-in);
+	}
+	.chip :global(.fact),
+	.chip :global(.fact:hover) {
+		background: none;
+	}
+	.chip.bare:hover {
+		background: var(--hover-bg);
+	}
+	.chip.bare {
+		background: none;
+		color: var(--color-foreground-muted);
+	}
+	/* The thread picker caps itself at its parent's width for a column of
+	   properties. In a chip that sizes to its content the cap has nothing to
+	   measure against and cuts the name short, so the chip caps it instead. */
+	.chip :global(.home),
+	.chip :global(.popover-trigger),
+	.chip :global(.fact) {
+		max-width: none;
+	}
+	.site {
+		margin-top: 16px;
+	}
+	/* Under a rule: the description. */
+	.page-body {
+		display: flex;
+		flex-direction: column;
+		gap: 20px;
+		margin-top: 24px;
+		padding-top: 24px;
+		border-top: 1px solid var(--color-border-subtle);
+		font-size: var(--text-body);
+		line-height: 24px;
+	}
+	.history-block {
+		margin-top: 40px;
+	}
+	/* The history's heading, which opens and closes it. */
+	.fold {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		margin-left: -6px;
+		padding: 4px 8px 4px 6px;
+		border: 0;
+		border-radius: var(--radius-md);
+		background: none;
+		font-size: var(--text-label);
+		line-height: 20px;
+		color: var(--color-foreground-muted);
+		cursor: pointer;
+	}
+	.fold:hover {
+		background: var(--hover-bg);
+		color: var(--color-foreground);
+	}
+	/* The arrow turns to point at what it opened. */
+	.fold :global(svg) {
+		transition: transform var(--motion-state) var(--ease-premium);
+	}
+	.fold[aria-expanded='true'] :global(svg) {
+		transform: rotate(90deg);
+	}
+
 	.state {
 		display: flex;
 		align-items: center;
@@ -687,20 +796,8 @@
 		padding: 48px 32px;
 		color: var(--color-foreground-muted);
 	}
-	.head {
-		display: flex;
-		align-items: flex-start;
-		gap: 12px;
-	}
-	/* The check sits on the title's first line, which is 44px tall. */
-	.check {
-		display: inline-flex;
-		flex: none;
-		margin-top: 12px;
-	}
 	.title {
-		flex: 1 1 auto;
-		min-width: 0;
+		width: 100%;
 		padding: 0;
 		border: 0;
 		background: transparent;
@@ -714,9 +811,13 @@
 		line-height: 44px;
 		color: var(--color-foreground);
 	}
+	.title {
+		transition: color var(--motion-state) var(--ease-premium);
+	}
 	.title.closed {
 		color: var(--color-foreground-muted);
 		text-decoration: line-through;
+		text-decoration-thickness: 1px;
 	}
 	.block-title {
 		margin: 0 0 8px;
@@ -731,17 +832,6 @@
 		font-size: var(--text-label);
 		line-height: 20px;
 		color: var(--color-foreground-muted);
-	}
-	.lede {
-		display: flex;
-		flex-direction: column;
-		gap: 12px;
-		margin-top: -16px;
-	}
-	.description,
-	.result {
-		font-size: var(--text-body);
-		line-height: 24px;
 	}
 	.history {
 		list-style: none;
@@ -771,9 +861,6 @@
 	.history li.own .line {
 		color: var(--color-foreground-muted);
 	}
-	.composer {
-		margin-top: 8px;
-	}
 	.dot {
 		justify-self: center;
 		width: 6px;
@@ -788,52 +875,24 @@
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
 	}
-	.side {
-		padding-top: 8px;
-	}
-	.props {
-		display: flex;
-		flex-direction: column;
-	}
-	.prop :global(.popover-trigger) {
-		display: block;
-	}
 	.menu {
 		display: flex;
 		flex-direction: column;
 		min-width: 12rem;
 		padding: 4px;
 	}
-	.standing {
-		display: flex;
-		flex-direction: column;
-		gap: 12px;
-	}
-	.sentence {
-		margin: 0;
-		font-family: var(--font-serif);
-		font-size: var(--text-lead);
-		line-height: 26px;
-		color: var(--color-foreground);
-	}
-	.moves {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 8px;
-	}
-	.described {
-		margin-top: -16px;
-		font-size: var(--text-body);
-		line-height: 24px;
-	}
-	.write {
-		margin-top: 16px;
-	}
 	.menu-note {
 		margin: 0;
 		padding: 8px 8px 4px;
 		font-size: var(--text-caption);
 		color: var(--color-foreground-subtle);
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.val,
+		.chip,
+		.title,
+		.fold :global(svg) {
+			transition: none;
+		}
 	}
 </style>

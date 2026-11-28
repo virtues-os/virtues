@@ -24,42 +24,25 @@ use crate::{
     proxy::ProxyError,
 };
 
-/// OpenAI streaming chunk format
+/// The parts of an OpenAI streaming chunk this service reads. The content is
+/// never parsed: chunks are forwarded opaquely as raw bytes via the SSE
+/// stream, so nothing here can log prompt or completion text.
 #[derive(Debug, Deserialize)]
-#[allow(dead_code)]
 pub struct StreamChunk {
-    pub choices: Option<Vec<StreamChoice>>,
     pub usage: Option<StreamUsage>,
     /// Present when the upstream reports a failure in-stream. Never read
     /// past `is_some()`: the value could quote request text.
     pub error: Option<serde_json::Value>,
 }
 
-#[derive(Debug, Deserialize)]
-#[allow(dead_code)]
-pub struct StreamChoice {
-    pub delta: Option<StreamDelta>,
-    pub finish_reason: Option<String>,
-}
-
-// F8: intentionally an empty struct (with `serde(default)`) — we parse the
-// chunk shape but never read the inner content. Do NOT add `content` or
-// `role` fields here: a future `tracing::debug!(?delta)` would then log
-// prompt/completion text and quietly void the never-logged guarantee.
-// Chunks are forwarded opaquely as raw bytes via the SSE stream.
-#[derive(Debug, Default, Deserialize)]
-pub struct StreamDelta {}
-
 /// Usage data from final streaming chunk (when stream_options.include_usage = true).
 /// `cost` is Vercel AI Gateway's reported USD cost (added 2026-05). When
 /// present, it's authoritative; otherwise we fall back to token × registry
 /// pricing.
 #[derive(Debug, Clone, Deserialize)]
-#[allow(dead_code)]
 pub struct StreamUsage {
     pub prompt_tokens: u32,
     pub completion_tokens: u32,
-    pub total_tokens: u32,
     #[serde(default)]
     pub cost: Option<f64>,
 }

@@ -24,6 +24,8 @@ export type TabType =
 	| 'inbox' // Tasks, insights and what your server needs, in the views InboxView names: /inbox
 	| 'bookmarks' // Saved web content (browser bookmarks, stars, saved links): /bookmarks
 	| 'bookmark' // One saved thing, and the note on it: /bookmark/{id}
+	| 'photos' // Photo favorites from the iPhone: /photos
+	| 'photo' // One photo favorite, and the note on it: /photo/{id}
 	| 'passwords' // Saved logins, in Drive: /passwords
 	| 'day' // Wiki days: /day, /day/day_{date}
 	| 'year' // Wiki years: /year, /year/{year}
@@ -75,54 +77,9 @@ export interface Tab {
 	createdAt: number;
 }
 
-// Type guard helpers for narrowing
-export function isChatTab(tab: Tab): tab is Tab & { type: 'chat' } {
-	return tab.type === 'chat';
-}
-
-export function isPageTab(tab: Tab): tab is Tab & { type: 'page' } {
-	return tab.type === 'page';
-}
-
-export function isPersonTab(tab: Tab): tab is Tab & { type: 'person' } {
-	return tab.type === 'person';
-}
-
-export function isPlaceTab(tab: Tab): tab is Tab & { type: 'place' } {
-	return tab.type === 'place';
-}
-
-export function isOrgTab(tab: Tab): tab is Tab & { type: 'org' } {
-	return tab.type === 'org';
-}
-
 // `isThingTab` lived here — a type guard for a type that no longer exists.
 // Things were retired (a container masquerading as an entity); the guard outlived
 // them, comparing TabType against a string it can never equal.
-
-export function isDayTab(tab: Tab): tab is Tab & { type: 'day' } {
-	return tab.type === 'day';
-}
-
-export function isYearTab(tab: Tab): tab is Tab & { type: 'year' } {
-	return tab.type === 'year';
-}
-
-export function isSourceTab(tab: Tab): tab is Tab & { type: 'source' } {
-	return tab.type === 'source';
-}
-
-export function isDriveTab(tab: Tab): tab is Tab & { type: 'drive' } {
-	return tab.type === 'drive';
-}
-
-export function isTrashTab(tab: Tab): tab is Tab & { type: 'trash' } {
-	return tab.type === 'trash';
-}
-
-export function isVirtuesTab(tab: Tab): tab is Tab & { type: 'virtues' } {
-	return tab.type === 'virtues';
-}
 
 // Pane state - unified model where every tab lives in a pane
 export interface PaneState {

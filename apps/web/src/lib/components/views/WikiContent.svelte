@@ -198,7 +198,7 @@
 			}
 		} catch (e) {
 			console.error("Failed to load wiki page:", e);
-			error = e instanceof Error ? e.message : "Failed to load page";
+			error = "Your server couldn't open this page. Try again.";
 		} finally {
 			loading = false;
 		}

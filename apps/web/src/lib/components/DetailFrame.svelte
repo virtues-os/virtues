@@ -10,17 +10,22 @@
 	 * You can change the width from the page bar (stores/pageWidth.svelte.ts).
 	 * At Reading the side column goes under the main column too, since a
 	 * 280px column beside a reading measure leaves the text too narrow.
+	 *
+	 * `single` is a page with no side column (a thread's), at the medium
+	 * width unless the page bar says otherwise: its rows carry a title with a
+	 * date or actions at the right, which the reading measure squeezes. `flush` takes the space off
+	 * the top, for a page that puts a cover above the frame.
 	 */
 	import type { Snippet } from 'svelte';
 	import { usePageWidth } from '$lib/stores/pageWidth.svelte';
 
-	let { children }: { children: Snippet } = $props();
+	let { children, single = false, flush = false }: { children: Snippet; single?: boolean; flush?: boolean } = $props();
 
-	const width = usePageWidth(() => 'full');
+	const width = usePageWidth(() => (single ? 'medium' : 'full'));
 </script>
 
 <div class="detail-box">
-	<div class="detail-frame" class:stacked={width.width === 'reading'} style:--frame-width={width.css}>
+	<div class="detail-frame" class:stacked={single || width.width === 'reading'} class:flush style:--frame-width={width.css}>
 		{@render children()}
 	</div>
 </div>
@@ -57,6 +62,10 @@
 			--frame-gutter: 20px;
 			padding: 40px var(--frame-gutter) 64px;
 		}
+	}
+	/* After the narrow rule, so it wins there too. */
+	.detail-frame.flush {
+		padding-top: 0;
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.detail-frame {

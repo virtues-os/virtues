@@ -8,9 +8,11 @@
  */
 import {
 	addTaskNote,
+	addTaskReminder,
 	createTask,
 	listTasks,
 	markTaskSeen,
+	removeTaskReminder,
 	updateTask,
 	type NewTask,
 	type Task,
@@ -105,16 +107,60 @@ class TasksStore {
 		return created;
 	}
 
-	/** Apply `patch`, showing it before the server answers. */
+	/** The newest patch sent for each task, so an older answer is not put on show. */
+	#sent = new Map<string, number>();
+
+	/**
+	 * Apply `patch`, showing it before the server answers. When a newer patch
+	 * for the same task goes out before this one is answered, this answer is
+	 * not placed: it would put back a value the newer patch already changed,
+	 * and the newer answer carries both.
+	 */
 	async update(id: string, patch: TaskPatch): Promise<Task> {
 		const before = this.find(id);
+		const n = (this.#sent.get(id) ?? 0) + 1;
+		this.#sent.set(id, n);
+		const newest = () => this.#sent.get(id) === n;
 		if (before) this.place({ ...before, ...patch } as Task);
 		try {
 			const saved = await updateTask(id, patch);
-			this.place(saved);
+			if (newest()) this.place(saved);
 			// Finishing a recurring task opens the next one on the server, and
 			// reopening it takes that one back, so the list is read again.
 			if (patch.status && saved.recur_every) await this.refresh();
+			return saved;
+		} catch (e) {
+			if (before && newest()) this.place(before);
+			throw e;
+		}
+	}
+
+	/**
+	 * Remind you of a task at `when`, showing it before the server answers,
+	 * so the task leaves the Inbox as you ask.
+	 */
+	async remind(id: string, when: Date): Promise<Task> {
+		const before = this.find(id);
+		const asked = new Date().toISOString();
+		const waiting = { id: `waiting:${asked}`, remind_at: when.toISOString(), created_at: asked };
+		if (before) this.place({ ...before, reminders: [...(before.reminders ?? []), waiting] });
+		try {
+			const saved = await addTaskReminder(id, when.toISOString());
+			this.place(saved);
+			return saved;
+		} catch (e) {
+			if (before) this.place(before);
+			throw e;
+		}
+	}
+
+	/** Take one reminder off a task, showing it before the server answers. */
+	async unremind(id: string, reminderId: string): Promise<Task> {
+		const before = this.find(id);
+		if (before) this.place({ ...before, reminders: (before.reminders ?? []).filter((r) => r.id !== reminderId) });
+		try {
+			const saved = await removeTaskReminder(id, reminderId);
+			this.place(saved);
 			return saved;
 		} catch (e) {
 			if (before) this.place(before);

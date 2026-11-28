@@ -516,7 +516,7 @@ export function searchLocal(
 
 /** Settings → Search. Mirrors `api::search_status::SearchStatus`. */
 export interface SearchStatus {
-	mode: 'dragon' | 'bundled' | 'manual' | 'unknown' | string;
+	mode: 'bundled' | 'manual' | 'unknown' | string;
 	embed_url: string;
 	/** Whether the embedding server is on your network. A public one receives
 	 *  the text of everything your server indexes. */
@@ -626,56 +626,8 @@ export function applyUpdate(): Promise<ApplyUpdateResponse> {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Sidebar pins
+// Applets
 // ─────────────────────────────────────────────────────────────────────────────
-
-/**
- * A pin as the box resolves it (`api/pins.rs` PinView): the URL, plus what it
- * points at now. `title`, `icon` and `color` are the thing's; `label` is the
- * pin's own and names only a pin with no record behind it.
- */
-export interface Pin {
-	id: string;
-	url: string;
-	/** `chat`, `page`, `project`, a wiki kind, `web`, or `route`. Absent from an older box. */
-	kind?: string;
-	/** The thing's name now. Absent from an older box, which sends `label` only. */
-	title?: string;
-	label: string | null;
-	icon: string | null;
-	sort_order: number;
-	pinned_at: string;
-	/** A `--cat-*` token key, or a custom hex (see pin-colors.ts). */
-	color: string | null;
-}
-
-export function listPins(): Promise<Pin[]> {
-	return apiGet<Pin[]>('/pins');
-}
-
-export function createPin(req: {
-	url: string;
-	label?: string | null;
-	icon?: string | null;
-	color?: string | null;
-}): Promise<Pin> {
-	return apiSend<Pin>('POST', '/pins', req);
-}
-
-export function updatePin(
-	id: string,
-	req: { label?: string | null; icon?: string | null; sort_order?: number; color?: string | null }
-): Promise<Pin> {
-	return apiSend<Pin>('PATCH', `/pins/${encodeURIComponent(id)}`, req);
-}
-
-export async function deletePin(id: string): Promise<void> {
-	await apiSend('DELETE', `/pins/${encodeURIComponent(id)}`);
-}
-
-export async function reorderPins(urls: string[]): Promise<void> {
-	await apiSend('PUT', '/pins/reorder', { urls });
-}
 
 /** POST /api/admin/reconcile — re-reads manifests and upserts applet rows. */
 export function adminReconcile(): Promise<{ upserted: number }> {
@@ -1442,9 +1394,9 @@ export interface Profile {
 	units?: 'us' | 'metric';
 	/** Days audio recordings are kept (30, 90, 365); null keeps them forever. */
 	keep_recordings_days?: number | null;
-	/** What excites you most about Virtues; null when you have
+	/** What brings you to Virtues, from Setup's Welcome; null when you have
 	 *  not said (`$lib/settings/startWith`). */
-	start_with?: 'days' | 'patterns' | 'memory' | 'habit' | 'ownership' | null;
+	start_with?: 'insights' | 'days' | 'threads' | 'numbers' | 'ownership' | null;
 	home_place_id?: string | null;
 	/** Which wiki_people row is the owner (migration 0080). */
 	self_person_id?: string | null;
@@ -1775,17 +1727,6 @@ export async function uploadDriveFile(
 	formData.append('filename', file.name);
 
 	return postFormWithProgress<DriveFile>('/drive/upload', formData, onProgress);
-}
-
-/**
- * Path of a message's stored attachment (an iMessage photo the Mac sent), by
- * the message row's id and the attachment's position in
- * `metadata.attachments`. Use as an image src via `backendUrl(...)`. 404 until
- * the Mac has sent it — iCloud may not have downloaded it yet, and video and
- * audio are never sent.
- */
-export function messageAttachmentPath(messageId: string, index: number): string {
-	return `${API_BASE}/messages/${encodeURIComponent(messageId)}/attachments/${index}`;
 }
 
 /**
@@ -2155,7 +2096,7 @@ export function deleteChat(chatId: string): Promise<{ deleted: boolean }> {
 // Projects API — the "room" a chat lives in
 //
 // A project is something unresolved in the person's life that can be finished
-// and takes more than one step. It ends finished or dropped, and can sit under
+// and takes more than one step. It ends finished or archived, and can sit under
 // a thing. It gathers entities, chats, and pages as URL-native members and
 // carries an icon, a color and a brief (`instructions`).
 // A chat lives in at most one thread (see `updateChat`'s `threadId`).
@@ -2167,34 +2108,63 @@ export interface Project {
 	name: string;
 	icon: string | null;
 	accent_color: string | null;
+	/** A cover picture's url, as a page has. Absent from a box below API 7. */
+	cover_url?: string | null;
 	instructions: string | null;
 	sort_order: number;
 	/** When the project ended: kept, out of the working view. Not the trash. */
 	archived_at: string | null;
-	/** How it ended, set with `archived_at`. Absent from a box older than the field. */
-	outcome?: ProjectOutcome | null;
+	/** `active`, `background`, `finished` or `archived` (`dropped` from a box at API 6). Absent from a box below API 6; read it through `threadState`. */
+	state?: ThreadState;
+	/** How it ended, set with `archived_at`. Sent for older apps; read `threadState` instead. */
+	outcome?: 'finished' | 'dropped' | null;
 	/** The thing it sits under and that thing's name. Absent from a box older than the fields. */
 	thing_id?: string | null;
 	thing_title?: string | null;
-	/** Where it stands, in one sentence, and when that was written. */
+	/** Where it stands, in one to three sentences, and when that was written. */
 	current_status?: string | null;
 	current_status_at?: string | null;
-	/** Open but waiting: Backlog. False is Active. */
+	/** Who wrote the status. */
+	current_status_by?: 'you' | 'server' | null;
+	/** The refs the status cites, in order. */
+	current_status_refs?: string[];
+	/** Your server's paragraph for each closed month, keyed `YYYY-MM`. */
+	months?: Record<string, ThreadMonth>;
+	/** How far a chat in the thread reaches: 0 only its items, 1 everything, 0.5 everything with its items first. */
+	answers_from?: number;
+	/** Suggestions and insights for this thread. */
+	is_suggesting?: boolean;
+	/** Sent for older apps: true when `state` is background. Read `threadState` instead. */
 	is_backlog?: boolean;
 	/** Adding is automatic: your server also files what it is sure belongs. */
 	is_adding_automatic?: boolean;
-	/**
-	 * You keep it in view, with its own row in the sidebar. False is an
-	 * unlisted thread: a lesser concern that stays out of the sidebar.
-	 * Absent from a server older than the field, which means listed.
-	 */
-	is_listed?: boolean;
 	created_at: string;
 	updated_at: string;
 }
 
-/** How a project ended. */
-export type ProjectOutcome = 'finished' | 'dropped';
+/** How a thread ended: finished, or archived (put away without finishing). */
+export type ProjectOutcome = 'finished' | 'archived';
+
+/** A thread's lifecycle. */
+export type ThreadState = 'active' | 'background' | 'finished' | 'archived';
+
+/** One closed month's paragraph on a thread. */
+export interface ThreadMonth {
+	text: string;
+	refs?: string[];
+	by?: 'you' | 'server';
+	at?: string;
+}
+
+/**
+ * A thread's state, from `state`, or worked out from the fields a box below
+ * API 6 sends instead. `dropped` is the word for archived on a box below API 7.
+ */
+export function threadState(t: Pick<Project, 'state' | 'archived_at' | 'outcome' | 'is_backlog'>): ThreadState {
+	if (t.state) return (t.state as string) === 'dropped' ? 'archived' : t.state;
+	if (t.archived_at) return t.outcome === 'dropped' ? 'archived' : 'finished';
+	return t.is_backlog ? 'background' : 'active';
+}
 
 /** List-view summary — adds member and chat counts. */
 export interface ProjectSummary extends Project {
@@ -2256,6 +2226,8 @@ export interface ProjectChat {
 	icon: string | null;
 	message_count: number;
 	last_message_at: string;
+	/** When the chat began. Absent from a box below API 6. */
+	created_at?: string;
 }
 
 export interface ProjectDetail extends Project {
@@ -2309,13 +2281,23 @@ export async function listProjects(opts?: {
 	});
 }
 
+/** PUT /api/threads/reorder — your order of threads, most significant first. */
+export async function reorderThreads(ids: string[]): Promise<void> {
+	await apiSend('PUT', '/threads/reorder', { ids });
+}
+
 /**
- * POST /api/threads/:id/archive — end a project as finished or dropped.
- * Reversible; no confirm needed. Sent again for an ended project, it changes
+ * POST /api/threads/:id/archive — end a thread as finished or archived.
+ * Reversible; no confirm needed. Sent again for an ended thread, it changes
  * only how it ended.
+ *
+ * Archived goes over the wire as `dropped`, the word every box takes.
+ * TODO(2026-11-28): send `archived` once MIN_BOX_API is 7 or more.
  */
 export function archiveProject(id: string, outcome: ProjectOutcome): Promise<void> {
-	return apiSend<void>('POST', `/threads/${encodeURIComponent(id)}/archive`, { outcome });
+	return apiSend<void>('POST', `/threads/${encodeURIComponent(id)}/archive`, {
+		outcome: outcome === 'archived' ? 'dropped' : outcome,
+	});
 }
 
 /** POST /api/threads/:id/unarchive — reopen it. */
@@ -2350,16 +2332,43 @@ export function updateProject(
 		name?: string;
 		icon?: string | null;
 		accent_color?: string | null;
+		cover_url?: string | null;
 		instructions?: string | null;
 		sort_order?: number;
 		thing_id?: string | null;
 		current_status?: string | null;
+		state?: ThreadState;
 		is_backlog?: boolean;
 		is_adding_automatic?: boolean;
-		is_listed?: boolean;
+		answers_from?: number;
+		is_suggesting?: boolean;
 	}
 ): Promise<Project> {
 	return apiSend<Project>('PUT', `/threads/${encodeURIComponent(id)}`, patch);
+}
+
+/** The first words of one thing in a thread: a page's opening lines, a file's first text, a link's title and description, a chat's first question and reply. */
+export interface ItemPreview {
+	title?: string;
+	question?: string;
+	text: string;
+}
+
+/** GET /api/threads/:id/previews — previews keyed by the item's url. A thing with no text has no entry. */
+export function getThreadPreviews(id: string): Promise<Record<string, ItemPreview>> {
+	return apiGet<Record<string, ItemPreview>>(`/threads/${encodeURIComponent(id)}/previews`);
+}
+
+/** One span of time spent in the app on a thread's tabs. */
+export interface ThreadTimeSpan {
+	thread_id: string;
+	started_at: string;
+	ended_at: string;
+}
+
+/** POST /api/threads/time — spans the week counts as time spent. */
+export function recordThreadTime(device_id: string, spans: ThreadTimeSpan[]): Promise<{ stored: number }> {
+	return apiSend<{ stored: number }>('POST', '/threads/time', { device_id, spans });
 }
 
 /** DELETE /api/threads/:id */
@@ -2518,6 +2527,13 @@ export type TaskStatus = 'open' | 'active' | 'ready' | 'done' | 'dismissed';
 export type RecurUnit = 'day' | 'week' | 'month' | 'year';
 
 /** Something a task is about: a thread or a subject. */
+/** A time you asked to be reminded of a task, and when you asked. */
+export interface TaskReminder {
+	id: string;
+	remind_at: string;
+	created_at: string;
+}
+
 export interface TaskLink {
 	kind: 'thread' | 'person' | 'place' | 'org' | 'thing';
 	id: string;
@@ -2541,6 +2557,22 @@ export interface Task {
 	org_id?: string | null;
 	/** What else it is about, besides its home. */
 	also_about?: TaskLink[];
+	/**
+	 * How long it takes, in minutes, and whether your server filled that in
+	 * as an estimate. Absent from a server older than the fields.
+	 */
+	duration_minutes?: number | null;
+	is_duration_estimated?: boolean;
+	/**
+	 * You said the task is fine with no thread and no day, so the Inbox's
+	 * Triage section leaves it out. Absent from a server older than the field.
+	 */
+	is_triaged?: boolean;
+	/**
+	 * The times you asked to be reminded of it, earliest first, past ones
+	 * included. Absent from a server older than the field.
+	 */
+	reminders?: TaskReminder[];
 	/**
 	 * It recurs every `recur_every` `recur_unit`s, counted from the day it is
 	 * finished. Both null: once. Absent from a box older than the fields.
@@ -2573,8 +2605,8 @@ export interface Task {
 	applet_id?: string | null;
 	/** The model the request's latest run used. Only reads carry it. */
 	run_model?: string | null;
-	/** Who paid for that run's calls: `wallet` or `byo`. */
-	run_route?: 'wallet' | 'byo' | null;
+	/** Who paid for that run's calls: `wallet`, `byo` or `chatgpt_plan`. */
+	run_route?: 'wallet' | 'byo' | 'chatgpt_plan' | null;
 	/** Wallet spend across the request's runs, in micros-USD. */
 	spent_micros?: number | null;
 }
@@ -2603,6 +2635,7 @@ export interface NewTask {
 	also_about?: TaskLink[];
 	recur_every?: number | null;
 	recur_unit?: RecurUnit | null;
+	duration_minutes?: number | null;
 }
 
 /**
@@ -2628,6 +2661,8 @@ export type TaskPatch = Partial<
 		| 'recur_every'
 		| 'recur_unit'
 		| 'sort_order'
+		| 'duration_minutes'
+		| 'is_triaged'
 	>
 >;
 
@@ -2636,6 +2671,16 @@ export function listTasks(
 	filter: { assignee?: TaskActor; thread_id?: string; thing_id?: string } = {},
 ): Promise<Task[]> {
 	return apiGet('/tasks', { status, ...filter });
+}
+
+/** POST /api/tasks/:id/reminders — remind you of the task at a time still to come. */
+export function addTaskReminder(id: string, remind_at: string): Promise<Task> {
+	return apiSend('POST', `/tasks/${encodeURIComponent(id)}/reminders`, { remind_at });
+}
+
+/** DELETE /api/tasks/:id/reminders/:reminder_id — take one reminder off. */
+export function removeTaskReminder(id: string, reminderId: string): Promise<Task> {
+	return apiSend('DELETE', `/tasks/${encodeURIComponent(id)}/reminders/${encodeURIComponent(reminderId)}`);
 }
 
 export function getTask(id: string): Promise<Task> {
@@ -2748,6 +2793,40 @@ export interface SkyWeek {
 
 export function getSkyWeek(date: string): Promise<SkyWeek> {
 	return apiGet<SkyWeek>(`/sky/week/${encodeURIComponent(date)}`);
+}
+
+/** One calendar entry on a local day (`api::calendar::CalendarEntry`). */
+export interface CalendarEntry {
+	id: string;
+	title: string;
+	/** Hours since the day's local midnight, cut to the day. An all-day entry is 0 to 24. */
+	start_hour: number;
+	end_hour: number;
+	is_all_day: boolean;
+	calendar_name: string | null;
+	location_name: string | null;
+	/** The record it opens. */
+	url: string;
+	/** The thread it is filed in, itself or through a person on it. */
+	thread_id: string | null;
+}
+
+export interface CalendarDay {
+	date: string;
+	zone: string;
+	/** All-day entries first, then by start. */
+	events: CalendarEntry[];
+}
+
+/** The Monday-to-Sunday week holding a day, every entry still on (`api::calendar::CalendarWeek`). */
+export interface CalendarWeek {
+	/** The Monday, `YYYY-MM-DD`. */
+	start: string;
+	days: CalendarDay[];
+}
+
+export function getCalendarWeek(date: string): Promise<CalendarWeek> {
+	return apiGet<CalendarWeek>(`/calendar/week/${encodeURIComponent(date)}`);
 }
 
 /** One thing inside a moment, at its hour on the moment's band (`api::sky::Piece`). */
@@ -2986,7 +3065,8 @@ export interface GettingStartedStep {
 	id: GettingStartedStepId;
 	title: string;
 	status: 'done' | 'open' | 'skipped';
-	/** How a done step got done, where it matters ("subscription" | "byo"). */
+	/** How a done step got done, where it matters ("subscription" | "byo" |
+	 *  "chatgpt_plan"). */
 	via?: string;
 	/** Server-authored copy for the step's current state — render verbatim. */
 	detail?: string;
@@ -3380,9 +3460,6 @@ export interface RestoredVersion {
 	notes: DocumentNote[];
 }
 
-export function createPageVersion<T = unknown>(pageId: string, body: Record<string, unknown>): Promise<T> {
-	return apiSend<T>('POST', `/pages/${encodeURIComponent(pageId)}/versions`, body);
-}
 export function listPageVersions<T = unknown>(pageId: string, limit?: number): Promise<T> {
 	return apiGet<T>(`/pages/${encodeURIComponent(pageId)}/versions`, { limit });
 }
@@ -3428,17 +3505,11 @@ export function setupLoginStart<T = unknown>(email: string): Promise<T> {
 }
 
 // ── Data lake ────────────────────────────────────────────────────────────────
-export function getLakeSummary<T = unknown>(): Promise<T> {
-	return apiGet<T>('/lake/summary');
-}
 export function getLakeStreams<T = unknown>(): Promise<T> {
 	return apiGet<T>('/lake/streams');
 }
 
 // ── System / telemetry / usage ───────────────────────────────────────────────
-export function getSystemTelemetry<T = unknown>(): Promise<T> {
-	return apiGet<T>('/system/telemetry');
-}
 /** One row of the box-local AI-call log. Metadata only — never content. */
 export interface AiCallRow {
 	id: string;
@@ -3598,4 +3669,88 @@ export function updatePublication(id: string): Promise<Publication> {
 
 export function revokePublication(id: string): Promise<Publication> {
 	return apiSend<Publication>('DELETE', `/publications/${encodeURIComponent(id)}`);
+}
+
+// ── Meet yourself (Setup's close) ────────────────────────────────────────────
+// The setup pass runs once, on the server. Setup asks for it as the person
+// leaves Connections and again at Meet yourself, and the server starts it
+// only the first time. It writes the last two weeks of day pages, computes
+// findings against the person's own history, and suggests threads.
+// Suggestions that touch health, intimacy, grief, family conflict, money
+// trouble or a habit the person may be trying to change come back in
+// `sensitive`, which the page keeps closed until the person opens it.
+
+export type SetupPassState = 'not_started' | 'running' | 'done';
+
+/** A day of the last two weeks. Days without enough to write from are left out. */
+export interface SetupMeetDay {
+	/** `YYYY-MM-DD`, the server's local day. */
+	date: string;
+	state: 'waiting' | 'writing' | 'written';
+	title: string | null;
+	abstract: string | null;
+	route: string | null;
+}
+
+export interface SetupFindingChart {
+	kind: 'bars';
+	unit: string;
+	series: { label: string; value: number }[];
+}
+
+/** A finding the server computed in code against the person's own history. */
+export interface SetupFinding {
+	id: string;
+	sentence: string;
+	/** How it was computed, in one line. */
+	method: string;
+	chart: SetupFindingChart | null;
+}
+
+export interface ThreadSuggestionEvidence {
+	text: string;
+	route: string | null;
+}
+
+export interface ThreadSuggestion {
+	id: string;
+	name: string;
+	brief: string;
+	evidence: ThreadSuggestionEvidence[];
+}
+
+export interface SetupMeet {
+	/** `stopped_at_limit`: on the wallet, the pass's own AI spend reached the
+	 *  server's setup limit, and it left the rest of its days to the hourly
+	 *  day writer. A server older than the limit leaves it out. */
+	pass: { state: SetupPassState; started_at: string | null; stopped_at_limit?: boolean };
+	/** Newest first. */
+	days: SetupMeetDay[];
+	findings: SetupFinding[];
+	suggestions: { ordinary: ThreadSuggestion[]; sensitive: ThreadSuggestion[] };
+}
+
+/** POST /api/setup/pass: start the setup pass. Idempotent. */
+export function startSetupPass(): Promise<{ started_at: string }> {
+	return apiSend('POST', '/setup/pass');
+}
+
+/** GET /api/setup/meet: what the setup pass has found so far. */
+export function getSetupMeet(): Promise<SetupMeet> {
+	return apiGet<SetupMeet>('/setup/meet');
+}
+
+/** GET /api/thread-suggestions: the open suggestions the Inbox lists. */
+export function listThreadSuggestions(): Promise<ThreadSuggestion[]> {
+	return apiGet<ThreadSuggestion[]>('/thread-suggestions');
+}
+
+/** Make the suggested thread. */
+export function acceptThreadSuggestion(id: string): Promise<{ thread_id: string; route: string }> {
+	return apiSend('POST', `/thread-suggestions/${encodeURIComponent(id)}/accept`);
+}
+
+/** Set the suggestion aside. */
+export function dismissThreadSuggestion(id: string): Promise<Record<string, never>> {
+	return apiSend('POST', `/thread-suggestions/${encodeURIComponent(id)}/dismiss`);
 }

@@ -2,14 +2,14 @@
 	import { cubicIn, cubicOut, expoOut } from 'svelte/easing';
 	import { reducedMotion } from '$lib/stores/motion.svelte';
 
-	const FOCUS_MS = 290;
-	const RELEASE_MS = 210;
-	const CARD_OUT_MS = 145;
+	const FOCUS_MS = 340;
+	const RELEASE_MS = 245;
+	const CARD_OUT_MS = 170;
 	/** Handing off to a page: the card drops, the veil fades without its blur moving. */
 	const HANDOFF_CARD_MS = 160;
 	const HANDOFF_VEIL_MS = 260;
 	/** The window's blur behind the card, in px. */
-	const VEIL_BLUR = 10;
+	const VEIL_BLUR = 4;
 
 	const still = () => reducedMotion();
 
@@ -19,7 +19,7 @@
 		return {
 			duration: FOCUS_MS,
 			easing: expoOut,
-			css: (t: number) => `opacity: ${t}; filter: blur(${(1 - t) * 10}px); transform: scale(${1.04 - 0.04 * t})`,
+			css: (t: number) => `opacity: ${t}; filter: blur(${(1 - t) * 8}px); transform: scale(${1.04 - 0.04 * t})`,
 		};
 	}
 
@@ -36,7 +36,7 @@
 		return {
 			duration: CARD_OUT_MS,
 			easing: cubicIn,
-			css: (t: number) => `opacity: ${t}; filter: blur(${(1 - t) * 8}px); transform: scale(${1.03 - 0.03 * t})`,
+			css: (t: number) => `opacity: ${t}; filter: blur(${(1 - t) * 6}px); transform: scale(${1.03 - 0.03 * t})`,
 		};
 	}
 </script>
@@ -44,8 +44,7 @@
 <script lang="ts">
 	/**
 	 * The veil a focused card opens over, as ⌘K's search does: the window
-	 * behind goes soft and fades into a fine dot screen, clear around the
-	 * card and denser toward the edges. The card inside uses `cardIn` and
+	 * behind goes soft under a light tint. The card inside uses `cardIn` and
 	 * `cardOut` from this file, so it comes sharp out of a blur as the
 	 * window loses focus, like a camera pulling focus. Closing pulls focus
 	 * back to the page, faster than it came.
@@ -122,23 +121,8 @@
 		padding: calc(var(--chrome-row-h) + 8vh) var(--window-air) 16px;
 		z-index: var(--z-modal);
 		background: color-mix(in srgb, var(--color-background) 28%, transparent);
-		backdrop-filter: blur(10px) saturate(0.9);
-		-webkit-backdrop-filter: blur(10px) saturate(0.9);
-	}
-
-	/* The dot screen: dots of ink 4px apart, masked so the card's
-	   surroundings stay clear and the screen thickens toward the edges. */
-	.veil::before {
-		content: '';
-		position: absolute;
-		inset: 0;
-		pointer-events: none;
-		background-image: radial-gradient(
-			color-mix(in srgb, var(--color-foreground) 22%, transparent) 0.75px,
-			transparent 1.25px
-		);
-		background-size: 4px 4px;
-		mask-image: radial-gradient(ellipse 70% 75% at 50% 30%, transparent 25%, var(--color-foreground) 100%);
+		backdrop-filter: blur(4px) saturate(0.9);
+		-webkit-backdrop-filter: blur(4px) saturate(0.9);
 	}
 
 	@media (prefers-reduced-transparency: reduce) {
@@ -159,10 +143,6 @@
 			background: rgba(0, 0, 0, 0.4);
 			backdrop-filter: none;
 			-webkit-backdrop-filter: none;
-		}
-
-		.veil::before {
-			display: none;
 		}
 	}
 </style>

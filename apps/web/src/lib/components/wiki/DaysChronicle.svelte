@@ -12,6 +12,7 @@
 
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import TextAction from '$lib/components/TextAction.svelte';
 	import { getLocalDateSlug } from '$lib/utils/dateUtils';
 	import { listDayActivity, listDays, type DayActivityApi } from '$lib/wiki/api';
 	import { ledeSentence } from '$lib/wiki/lede';
@@ -47,14 +48,23 @@
 	let loading = $state(true);
 	let months = $state<MonthGroup[]>([]);
 
-	onMount(async () => {
+	let failed = $state(false);
+
+	onMount(load);
+
+	async function load() {
+		loading = true;
+		failed = false;
 		try {
 			const end = new Date();
 			const listStart = new Date();
 			listStart.setDate(listStart.getDate() - CHRONICLE_DAYS);
 
 			const [activity, days] = await Promise.all([
-				listDayActivity(getLocalDateSlug(listStart), getLocalDateSlug(end)),
+				// The counts only decorate the list: without them the days still show.
+				listDayActivity(getLocalDateSlug(listStart), getLocalDateSlug(end)).catch(
+					() => [] as DayActivityApi[]
+				),
 				listDays(getLocalDateSlug(listStart), getLocalDateSlug(end)),
 			]);
 
@@ -98,15 +108,18 @@
 			months = [...grouped.values()];
 		} catch (e) {
 			console.error('Failed to load chronicle:', e);
+			failed = true;
 		} finally {
 			loading = false;
 		}
-	});
+	}
 </script>
 
 <div class="chronicle">
 	{#if loading}
 		<p class="quiet">Loading the record…</p>
+	{:else if failed}
+		<p class="quiet">Your server couldn't load your days. <TextAction inline onclick={load}>Try again</TextAction></p>
 	{:else if months.length === 0}
 		<p class="quiet">
 			No days on record yet. Entries appear here as your sources come in.

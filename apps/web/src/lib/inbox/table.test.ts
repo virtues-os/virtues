@@ -1,0 +1,39 @@
+import { describe, expect, it } from 'vitest';
+import type { Task } from '$lib/api/client';
+import type { InboxItem } from './items';
+import { DEFAULT_SORT, pressSort, tableRows } from './table';
+
+const row = (id: string, over: Partial<Task>, thread: string | null = null): InboxItem =>
+	({ key: `task:${id}`, kind: 'task', ring: 3, title: over.title ?? id, meta: '', threadId: thread, task: { id, title: id, due_on: null, due_at: null, ...over } as Task }) as InboxItem;
+
+const NAMES: Record<string, string> = { t_bike: 'Fix the bike', t_garden: 'Plan the garden' };
+const keys = (rows: InboxItem[]) => rows.map((r) => r.key);
+const name = (it: InboxItem) => (it.threadId ? NAMES[it.threadId] : null);
+
+describe('the Inbox table', () => {
+	const items: InboxItem[] = [
+		row('wheel', { title: 'True the front wheel', due_on: '2026-03-20', duration_minutes: 60 }, 't_bike'),
+		row('knives', { title: 'Sharpen the kitchen knives' }),
+		row('trays', { title: 'Buy seed trays', due_on: '2026-03-12', duration_minutes: 15 }, 't_garden'),
+		{ key: 'note:n', kind: 'insight', ring: 2, title: 'Two things overlap', meta: '', threadId: null },
+	];
+
+	it('lists only tasks, by day with the soonest first, and undated ones last', () => {
+		expect(keys(tableRows(items, DEFAULT_SORT, name))).toEqual(['task:trays', 'task:wheel', 'task:knives']);
+	});
+
+	it('keeps a task with no value last when the order is turned around', () => {
+		expect(keys(tableRows(items, { by: 'due', down: true }, name))).toEqual(['task:wheel', 'task:trays', 'task:knives']);
+		expect(keys(tableRows(items, { by: 'duration', down: false }, name))).toEqual(['task:trays', 'task:wheel', 'task:knives']);
+	});
+
+	it('sorts by title and by thread name', () => {
+		expect(keys(tableRows(items, { by: 'task', down: false }, name))).toEqual(['task:trays', 'task:knives', 'task:wheel']);
+		expect(keys(tableRows(items, { by: 'thread', down: false }, name))).toEqual(['task:wheel', 'task:trays', 'task:knives']);
+	});
+
+	it('turns the order around on a second press, and starts a new column upward', () => {
+		expect(pressSort({ by: 'due', down: false }, 'due')).toEqual({ by: 'due', down: true });
+		expect(pressSort({ by: 'due', down: true }, 'thread')).toEqual({ by: 'thread', down: false });
+	});
+});

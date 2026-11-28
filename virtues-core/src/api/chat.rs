@@ -144,7 +144,6 @@ impl ChatCancellationState {
     }
 
     /// Check if a chat has an active request
-    #[allow(dead_code)]
     pub fn is_active(&self, chat_id: &str) -> bool {
         // Recover from poisoned lock - the data is still valid
         let guard = self.tokens.read().unwrap_or_else(|e| e.into_inner());
@@ -252,10 +251,6 @@ pub struct ChatRequest {
     /// token counts, no content, no chat id.
     #[serde(default)]
     pub temporary: bool,
-    /// Local mode only: whether the small model reasons before answering.
-    /// Every other mode's thinking is the mode's own (`ChatMode::limits`).
-    #[serde(default)]
-    pub think: bool,
 }
 
 /// A ghost chat's history, as the client sent it. The box stores nothing for
@@ -608,10 +603,6 @@ pub enum StreamEvent {
         step: Option<crate::tools::WorkerStep>,
     },
 
-    // A local turn's own measurements, for the line under the reply.
-    #[serde(rename = "local-stats")]
-    LocalStats(crate::local_model::Stats),
-
     // Checkpoint event emitted after auto-compaction
     #[serde(rename = "checkpoint")]
     Checkpoint {
@@ -809,9 +800,6 @@ pub(crate) fn serialize_event(event: &StreamEvent) -> String {
             },
             true,
         ),
-        // Transient: a local chat is never stored, so there is nothing to
-        // reload it into.
-        StreamEvent::LocalStats(stats) => data_event("data-local-stats", None, stats, true),
         // All other events use standard serde serialization
         _ => serde_json::to_string(event).unwrap_or_else(|e| {
             tracing::error!("Failed to serialize stream event: {}", e);
@@ -1141,17 +1129,10 @@ pub async fn next_turn_preview(
     chat_id: &str,
     request: NextTurnRequest,
 ) -> Result<NextTurnPreview, Response> {
-    let mode = ChatMode::resolve(pool, chat_id, &request.agent_mode).await;
-    if matches!(mode, ChatMode::Local) {
-        return Err((
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Json(ChatError {
-                error: "Nothing goes to a provider".to_string(),
-                details: Some("This chat runs on your server's own model.".to_string()),
-            }),
-        )
-            .into_response());
+    if request.agent_mode == LOCAL_MODE {
+        return Err(local_refused());
     }
+    let mode = ChatMode::resolve(pool, chat_id, &request.agent_mode).await;
     let model = match crate::api::model_choice::resolve_turn_model(pool, request.model.as_deref(), &mode).await {
         Ok(m) => m,
         Err(crate::error::Error::InvalidInput(detail)) => {
@@ -1600,6 +1581,13 @@ async fn build_project_context(pool: &PgPool, thread_id: &str) -> Option<String>
         }
     }
 
+    if let (Some(on), Some(span)) = (detail.thread.target_on, detail.thread.target_span.as_deref()) {
+        out.push_str(&format!(
+            "\n  <target>{}</target>",
+            escape_attr(&crate::api::threads::target_words(on, span))
+        ));
+    }
+
     let total = detail.items.len();
     let shown: Vec<_> = detail
         .items
@@ -1644,7 +1632,7 @@ async fn build_project_context(pool: &PgPool, thread_id: &str) -> Option<String>
 
     out.push_str("\n</active_project>");
 
-    let preamble = "\n\n<active_project_preamble>\nThis chat lives in the Project (room) below — a collection the user returns to (an undertaking, a pet, a hobby, a goal, or a topic). Treat its members as high-salience: they are the user's actively curated focus for this room. <instructions>, if present, are standing directions for how you should behave in this project — follow them. Members are also boosted in semantic search while this project is active.\n\nThe member list below IS the project's contents — it is already complete (up to the cap noted at its end). When the user refers to something \"in this project,\" match it here first; do not go looking for the project's contents with other tools.\n\nEach member carries what it is: `title`, `kind`, and `role`. `role=\"library\"` grounds this chat; `role=\"manuscript\"` is the user's own draft, deliberately excluded from retrieval - never cite it back at them as a source; `role=\"pin\"` is navigation only. Files also carry `text`: `indexed` means its contents are searchable, `pending` means extraction has not finished yet, and `none` means no text was extracted — searching for its contents will find nothing, so say so plainly rather than reporting an empty search as an absence of the thing.\n</active_project_preamble>";
+    let preamble = "\n\n<active_project_preamble>\nThis chat lives in the Project (room) below — a collection the user returns to (an undertaking, a pet, a hobby, a goal, or a topic). Treat its members as high-salience: they are the user's actively curated focus for this room. <instructions>, if present, are standing directions for how you should behave in this project — follow them. <target>, if present, is the day, week, month or season the user is aiming for with this project; let it inform what matters now, and never count down to it or say it was missed. Members are also boosted in semantic search while this project is active.\n\nThe member list below IS the project's contents — it is already complete (up to the cap noted at its end). When the user refers to something \"in this project,\" match it here first; do not go looking for the project's contents with other tools.\n\nEach member carries what it is: `title`, `kind`, and `role`. `role=\"library\"` grounds this chat; `role=\"manuscript\"` is the user's own draft, deliberately excluded from retrieval - never cite it back at them as a source; `role=\"pin\"` is navigation only. Files also carry `text`: `indexed` means its contents are searchable, `pending` means extraction has not finished yet, and `none` means no text was extracted — searching for its contents will find nothing, so say so plainly rather than reporting an empty search as an absence of the thing.\n</active_project_preamble>";
 
     Some(format!("{}{}", preamble, out))
 }
@@ -1716,6 +1704,10 @@ async fn chat_handler_inner(
     // The same moment, kept with the reply: its "Worked for" counts from here.
     let turn_started_at = crate::types::Timestamp::now();
 
+    if request.agent_mode == LOCAL_MODE {
+        return local_refused();
+    }
+
     // The turn's mode, decided once. Some chats are a mode by id (the
     // interview, the getting-started room), whatever the client sent.
     let mode = ChatMode::resolve(&pool, &request.chat_id, &request.agent_mode).await;
@@ -1729,12 +1721,6 @@ async fn chat_handler_inner(
             Ok(false) => return admin_refused(&request.agent_mode),
             Err(failed) => return failed,
         }
-    }
-
-    // A local turn has no cloud step, so it leaves before the first one: no
-    // model choice and no readiness check for a gateway it never calls.
-    if matches!(mode, ChatMode::Local) {
-        return crate::api::local_chat::run(pool, request, live_turns, cancel_state).await;
     }
 
     if let Some(refusal) = reject_if_unready(&pool, &request, &live_turns, &cancel_state).await {
@@ -1892,8 +1878,23 @@ fn internal(error: &str) -> Response {
         .into_response()
 }
 
-/// The refusals that come before any work: no model to answer with, or a
-/// turn already running in this chat. Both are 409s the client keys on.
+/// What a client from when chat had a Local mode sends for it. That mode ran a
+/// model on the server's own hardware and sent nothing to a provider, so its
+/// turns are refused: answering them as ordinary chat would send the message
+/// to a provider the person did not choose.
+const LOCAL_MODE: &str = "local";
+
+fn local_refused() -> Response {
+    (
+        StatusCode::GONE,
+        Json(ChatError {
+            error: "Local mode was removed".to_string(),
+            details: Some("Start a new chat to talk to your assistant.".to_string()),
+        }),
+    )
+        .into_response()
+}
+
 /// The refusal for an admin turn without a valid owner proof, in the shape
 /// the chat view reads (`ChatError.svelte`). An app from before admin was an
 /// applet asks for `sudo`, and it cannot sign, so it is told to update.
@@ -1910,6 +1911,8 @@ fn admin_refused(agent_mode: &str) -> Response {
         .into_response()
 }
 
+/// The refusals that come before any work: no model to answer with, or a
+/// turn already running in this chat. Both are 409s the client keys on.
 async fn reject_if_unready(
     pool: &PgPool,
     request: &ChatRequest,
@@ -3048,6 +3051,31 @@ mod live_project {
                 "member reached the prompt as a bare url: {line}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod project_target {
+    use sqlx::PgPool;
+
+    /// A chat in a thread is told what the thread aims for, and a thread
+    /// with no target says nothing about one.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn the_block_carries_the_target(pool: PgPool) {
+        sqlx::query("INSERT INTO app_threads (id, name) VALUES ('nb_race', 'City marathon')")
+            .execute(&pool)
+            .await
+            .expect("seed a thread");
+        let block = super::build_project_context(&pool, "nb_race").await.expect("a context block");
+        // The preamble names the tag, so look for a closed one.
+        assert!(!block.contains("</target>"), "{block}");
+
+        sqlx::query("UPDATE app_threads SET target_on = '2027-04-12', target_span = 'week' WHERE id = 'nb_race'")
+            .execute(&pool)
+            .await
+            .expect("set a target");
+        let block = super::build_project_context(&pool, "nb_race").await.expect("a context block");
+        assert!(block.contains("<target>the week of April 12, 2027</target>"), "{block}");
     }
 }
 

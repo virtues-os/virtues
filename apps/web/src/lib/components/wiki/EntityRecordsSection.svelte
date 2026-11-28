@@ -67,6 +67,12 @@
 				chips = [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
 				activeNames = new Set(chips.filter((c) => !c.continuous).map((c) => c.name));
 			})
+			.catch(() => {
+				// No chips, so the records show unfiltered, never through the
+				// previous entity's choices.
+				chips = [];
+				activeNames = new Set();
+			})
 			.finally(() => {
 				facetsLoaded = true;
 			});

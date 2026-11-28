@@ -1,0 +1,334 @@
+/**
+ * Setup's order and where each step stands, read off invented server rows,
+ * and the old address of a renamed step.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { GettingStartedStep, StreamHealth } from '$lib/api/client';
+
+vi.mock('$lib/utils/platform', () => ({ isIOS: false, isIPad: false, isMacOS: true, isPhoneBrowser: false }));
+const prepair = vi.hoisted(() => ({ prePair: { active: false } }));
+vi.mock('./prepair.svelte', () => prepair);
+
+const serverSteps = new Map<string, Partial<GettingStartedStep>>();
+const gs = vi.hoisted(() => ({ unsupported: false }));
+vi.mock('$lib/stores/gettingStarted.svelte', () => ({
+	gettingStarted: {
+		get unsupported() {
+			return gs.unsupported;
+		},
+		step: (id: string) => serverSteps.get(id) ?? null,
+		refresh: async () => {},
+	},
+}));
+
+let streams: StreamHealth[] = [];
+const client = vi.hoisted(() => ({
+	ApiError: class ApiError extends Error {
+		constructor(
+			readonly status: number,
+			message: string,
+		) {
+			super(message);
+		}
+	},
+	updateProfile: vi.fn(async (_: unknown): Promise<unknown> => ({})),
+}));
+vi.mock('$lib/api/client', () => ({
+	ApiError: client.ApiError,
+	getProfile: async () => ({ preferred_name: 'Nick' }),
+	getAssistantProfile: async () => ({ assistant_name: 'Sol' }),
+	getStreamHealth: async () => streams,
+	listDevices: async () => ({ devices: [] }),
+	getChatHistory: async () => [],
+	updateProfile: client.updateProfile,
+}));
+
+const { setup, orderFor, ORDER, renamedStep } = await import('./setup.svelte');
+
+function stream(name: string): StreamHealth {
+	return { name, status: 'live', count_7d: 1 } as StreamHealth;
+}
+
+beforeEach(async () => {
+	localStorage.clear();
+	setup.passedSteps = [];
+	setup.continuedSteps = [];
+	setup.chats = [];
+	gs.unsupported = false;
+	serverSteps.clear();
+	serverSteps.set('introductions', { status: 'open' });
+	serverSteps.set('connect_ai', { status: 'open' });
+	serverSteps.set('connect_world', { status: 'open' });
+	streams = [];
+	await setup.refresh();
+});
+
+describe('the order', () => {
+	it('connects AI before any device, puts the device in hand first, and closes on Meet yourself', () => {
+		expect(orderFor(false)).toEqual(['welcome', 'server', 'names', 'ai', 'mac', 'phone', 'chats', 'more', 'meet']);
+		expect(orderFor(true)).toEqual(['welcome', 'server', 'names', 'ai', 'phone', 'mac', 'chats', 'more', 'meet']);
+		expect(ORDER).toEqual(orderFor(false));
+		expect(setup.steps.at(-1)).toMatchObject({ id: 'meet', label: 'Meet yourself' });
+	});
+
+	it('names the steps in the progress list', () => {
+		expect(setup.steps.map((s) => s.label)).toEqual([
+			'Welcome',
+			'Server',
+			'You',
+			'Your AI',
+			'This Mac',
+			'Your phone',
+			'Chats',
+			'Connections',
+			'Meet yourself',
+		]);
+	});
+});
+
+describe('a renamed step', () => {
+	it('sends the subscription step to Your AI', () => {
+		expect(renamedStep('subscription')).toBe('ai');
+		expect(renamedStep('ai')).toBeNull();
+		expect(renamedStep('names')).toBeNull();
+		expect(renamedStep('constructor')).toBeNull();
+		expect(renamedStep(undefined)).toBeNull();
+	});
+
+	it('redirects /onboarding/subscription to /onboarding/ai, keeping the query', async () => {
+		const { load } = await import('../../../routes/(onboarding)/onboarding/[[step]]/+page');
+		const run = (step: string | undefined, search = '') =>
+			(load as (e: unknown) => unknown)({ params: { step }, url: new URL(`http://localhost/onboarding${search}`) });
+		let thrown: unknown;
+		try {
+			run('subscription', '?paired');
+		} catch (e) {
+			thrown = e;
+		}
+		expect(thrown).toMatchObject({ status: 308, location: '/onboarding/ai?paired' });
+		expect(run('ai')).toBeUndefined();
+		expect(run(undefined)).toBeUndefined();
+	});
+});
+
+describe('where each step stands', () => {
+	it('opens a new server on Welcome', () => {
+		expect(setup.status('welcome')).toBe('open');
+		expect(setup.resumeAt).toBe('welcome');
+	});
+
+	it('lists Welcome first, and keeps it reachable once it is behind them', () => {
+		const welcome = () => setup.steps[0];
+		expect(welcome()).toMatchObject({ id: 'welcome', label: 'Welcome', status: 'open', reachable: true });
+
+		setup.pass('welcome');
+		expect(welcome()).toMatchObject({ id: 'welcome', status: 'done', reachable: true });
+		expect(setup.resumeAt).toBe('names');
+	});
+
+	it('resumes a server past fresh at its step, with Welcome still listed to go back to', () => {
+		serverSteps.set('introductions', { status: 'done' });
+		expect(setup.fresh).toBe(false);
+		expect(setup.steps[0]).toMatchObject({ id: 'welcome', status: 'done', reachable: true });
+		expect(setup.resumeAt).toBe('ai');
+	});
+
+	it('counts the Mac done once what it sends arrives, and set aside once passed', async () => {
+		setup.pass('welcome');
+		expect(setup.status('mac')).toBe('open');
+		setup.pass('mac');
+		expect(setup.status('mac')).toBe('skipped');
+		streams = [stream('communication_message')];
+		await setup.refresh();
+		expect(setup.status('mac')).toBe('done');
+		expect(setup.arrived('mac')).toBe('Your server is receiving your messages.');
+	});
+
+	it('counts a device left by Continue done before its first rows land, and stores it', () => {
+		setup.pass('mac', 'continued');
+		expect(setup.status('mac')).toBe('done');
+		expect(setup.continued('mac')).toBe(true);
+		expect(JSON.parse(localStorage.getItem('virtues-setup-continued') ?? '[]')).toEqual(['mac']);
+		expect(JSON.parse(localStorage.getItem('virtues-setup-passed') ?? '[]')).toEqual(['mac']);
+
+		// A Skip is not a Continue.
+		setup.pass('phone');
+		expect(setup.status('phone')).toBe('skipped');
+		expect(setup.continued('phone')).toBe(false);
+	});
+
+	it('counts Chats done once chats arrive, or once left by Continue, and set aside by a Skip', () => {
+		expect(setup.status('chats')).toBe('open');
+		setup.pass('chats');
+		expect(setup.status('chats')).toBe('skipped');
+		setup.pass('chats', 'continued');
+		expect(setup.status('chats')).toBe('done');
+
+		setup.passedSteps = [];
+		setup.continuedSteps = [];
+		setup.chats = [{ provider: 'claude', months: [{ month: '2026-10', messages: 1 }] }];
+		expect(setup.status('chats')).toBe('done');
+	});
+
+	it('treats an older server with no getting-started steps as set up', () => {
+		serverSteps.clear();
+		gs.unsupported = true;
+		expect(setup.status('names')).toBe('done');
+		expect(setup.status('ai')).toBe('done');
+		expect(setup.status('more')).toBe('done');
+		expect(setup.fresh).toBe(false);
+		expect(setup.requiredDone).toBe(true);
+
+		// A current server with the step missing keeps it open.
+		gs.unsupported = false;
+		expect(setup.status('names')).toBe('open');
+		expect(setup.status('more')).toBe('open');
+	});
+
+	it('names what the phone sends in words, never a count', async () => {
+		streams = [stream('location_point'), stream('health_sleep'), stream('content_photo')];
+		await setup.refresh();
+		expect(setup.status('phone')).toBe('done');
+		expect(setup.arrived('phone')).toBe('Your server is receiving where you go, your Health data and your photos.');
+	});
+
+	it('reads Connections from the acknowledged connect_world step', () => {
+		expect(setup.status('more')).toBe('open');
+		serverSteps.set('connect_world', { status: 'skipped', acknowledged: true });
+		expect(setup.status('more')).toBe('done');
+	});
+
+	it('never lets a required step be set aside', () => {
+		serverSteps.set('connect_ai', { status: 'skipped' });
+		expect(setup.status('ai')).toBe('open');
+	});
+
+	it('sets Chats aside once Connections after it is done, and not for AI before it', () => {
+		expect(setup.status('chats')).toBe('open');
+		serverSteps.set('connect_ai', { status: 'done' });
+		expect(setup.status('chats')).toBe('open');
+		serverSteps.set('connect_world', { status: 'skipped', acknowledged: true });
+		expect(setup.status('chats')).toBe('skipped');
+	});
+
+	it('holds the devices shut until AI is connected', () => {
+		setup.pass('welcome');
+		serverSteps.set('introductions', { status: 'done' });
+		const reachable = () => Object.fromEntries(setup.steps.map((s) => [s.id, s.reachable]));
+		expect(reachable()).toMatchObject({ ai: true, mac: false, phone: false });
+		expect(setup.resumeAt).toBe('ai');
+
+		serverSteps.set('connect_ai', { status: 'done' });
+		expect(reachable()).toMatchObject({ mac: true });
+		expect(setup.resumeAt).toBe('mac');
+	});
+
+	it('holds later steps shut behind the first open one', () => {
+		setup.pass('welcome');
+		const byId = Object.fromEntries(setup.steps.map((s) => [s.id, s.reachable]));
+		expect(byId.names).toBe(true);
+		expect(byId.mac).toBe(false);
+	});
+
+	it('opens Meet yourself only once Your AI is done, and never as required', () => {
+		setup.pass('welcome');
+		setup.pass('mac');
+		setup.pass('phone');
+		setup.pass('chats');
+		setup.pass('more');
+		serverSteps.set('introductions', { status: 'done' });
+		const meet = () => setup.steps.find((s) => s.id === 'meet');
+		expect(meet()).toMatchObject({ status: 'open', reachable: false });
+		expect(setup.resumeAt).toBe('ai');
+
+		serverSteps.set('connect_ai', { status: 'done' });
+		expect(meet()).toMatchObject({ status: 'open', reachable: true });
+		expect(setup.resumeAt).toBe('meet');
+		// Meet is the close, not a step Setup holds anyone on.
+		expect(setup.requiredDone).toBe(true);
+	});
+
+	it('counts Meet yourself done once this device went on from it, never set aside', () => {
+		expect(setup.status('meet')).toBe('open');
+		setup.pass('meet');
+		expect(setup.status('meet')).toBe('done');
+	});
+
+	it('knows when only a device of its own is left to set up', () => {
+		expect(setup.requiredDone).toBe(false);
+		serverSteps.set('introductions', { status: 'done' });
+		serverSteps.set('connect_ai', { status: 'done' });
+		expect(setup.requiredDone).toBe(true);
+	});
+});
+
+describe("Welcome's answer", () => {
+	const key = () => localStorage.getItem('virtues-setup-start-with');
+
+	beforeEach(() => {
+		vi.useFakeTimers();
+		client.updateProfile.mockReset();
+		client.updateProfile.mockResolvedValue({});
+		prepair.prePair.active = false;
+	});
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	it('saves the answer the arrow keys stop on, once, and then reads the server copy', async () => {
+		setup.setStartWith('insights');
+		setup.setStartWith('days');
+		setup.setStartWith('threads');
+		expect(setup.startWith).toBe('threads');
+		expect(key()).toBe('threads');
+		expect(client.updateProfile).not.toHaveBeenCalled();
+
+		await vi.advanceTimersByTimeAsync(600);
+		expect(client.updateProfile).toHaveBeenCalledTimes(1);
+		expect(client.updateProfile).toHaveBeenCalledWith({ start_with: 'threads' });
+		expect(key()).toBeNull();
+		expect(setup.startWith).toBe('threads');
+
+		// Settings changes the server's copy; this device holds nothing over it.
+		setup.profile = { ...setup.profile!, start_with: 'numbers' };
+		expect(setup.startWith).toBe('numbers');
+	});
+
+	it('keeps an answer picked before pairing and sends it once there is a server', async () => {
+		prepair.prePair.active = true;
+		setup.setStartWith('days');
+		await vi.advanceTimersByTimeAsync(600);
+		expect(client.updateProfile).not.toHaveBeenCalled();
+		expect(key()).toBe('days');
+
+		prepair.prePair.active = false;
+		await setup.refresh();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(client.updateProfile).toHaveBeenCalledWith({ start_with: 'days' });
+		expect(key()).toBeNull();
+	});
+
+	it('keeps a failed save waiting for the next refresh', async () => {
+		client.updateProfile.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+		setup.setStartWith('numbers');
+		await vi.advanceTimersByTimeAsync(600);
+		expect(key()).toBe('numbers');
+		expect(setup.startWith).toBe('numbers');
+
+		await setup.refresh();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(client.updateProfile).toHaveBeenCalledTimes(2);
+		expect(key()).toBeNull();
+	});
+
+	it('stops sending an answer the server refuses, and keeps it for this device', async () => {
+		client.updateProfile.mockRejectedValue(new client.ApiError(400, 'not one of the five'));
+		setup.setStartWith('insights');
+		await vi.advanceTimersByTimeAsync(600);
+		await setup.refresh();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(client.updateProfile).toHaveBeenCalledTimes(1);
+		expect(setup.startWith).toBe('insights');
+	});
+});

@@ -366,7 +366,7 @@ summary, entities and scene keep the same schema and are not dropped.
 
 - `text` is rewritten in place: `[You]: …` / `[Speaker 2]: …`, with
   consecutive parts from the same voice merged. Every reader already reads
-  `text`, including the day narrator, `dayline::context`, search and
+  `text`, including the day narrator, search and
   `sessionize`, so no reader changes.
 - The turn structure goes in `metadata.turns: [{id, start, end, voice,
   score, text}]`. This also gives transcripts real timing for the first time,

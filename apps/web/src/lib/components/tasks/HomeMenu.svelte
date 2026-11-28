@@ -63,7 +63,7 @@
 	}}
 />
 {#if !q}
-	<MenuItem role="menuitemradio" icon="mynaui:circle" checked={!value} label="No home" onclick={() => onPick(null)} />
+	<MenuItem role="menuitemradio" icon="mynaui:circle" checked={!value} label="No thread" onclick={() => onPick(null)} />
 	{#if searched}
 		<MenuItem role="menuitemradio" icon={subjectIcon(searched.kind)} checked label={subjectName(searched)} onclick={() => onPick(searched)} />
 	{/if}
@@ -96,13 +96,18 @@
 <MenuItem icon="atlas:people" label="A person, place or organization…" onclick={onSearch} />
 
 <style>
+	/* The field keeps its height in a menu that scrolls: a flex item would
+	   otherwise shrink to a sliver. It runs the menu's full width, with a
+	   rule under it. */
 	.filter {
-		height: 32px;
-		margin: 0 0 4px;
-		padding: 0 8px;
+		flex: none;
+		height: 36px;
+		margin: -4px -4px 4px;
+		padding: 0 12px;
 		border: 0;
-		border-radius: var(--radius-md);
-		background: var(--fill-bg);
+		border-bottom: 1px solid var(--color-border-subtle);
+		border-radius: 0;
+		background: none;
 		font: inherit;
 		font-size: var(--text-label);
 		color: var(--color-foreground);

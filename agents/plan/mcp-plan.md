@@ -371,10 +371,9 @@ name.
    - Built after: any registry server or pasted address, not one constant
      (`tools/connection_registry.rs`); the featured services as rows in
      the Sources catalog, labeled "The assistant can act here" beside
-     sources' "Syncs your data", with the table's search also searching the
-     registry and an address field under it (`SourcesCatalog.svelte`);
-     routes `GET /api/connections`, `GET
-     /api/connections/search?q=`, `POST /api/connections/connect {registry
+     sources' "Syncs your data", with an address field under the table
+     (`SourcesCatalog.svelte`);
+     routes `GET /api/connections`, `POST /api/connections/connect {registry
      | url}` (an older app's `origin` is ignored), `DELETE /api/connections/:id`; the connected services'
      short names in the chat's context.
    - Checked: each featured server starts a sign-in from the box (discovery,

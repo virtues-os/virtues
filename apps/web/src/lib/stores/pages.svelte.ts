@@ -3,8 +3,7 @@
  *
  * Domain-specific store for page management. Provides:
  * - Page CRUD operations with automatic cache invalidation
- * - Pinned/recent page tracking (localStorage-backed)
- * - Sidebar items computation (pinned first, then recent)
+ * - Recent page tracking (localStorage-backed)
  * - Optimistic updates for responsive UI
  *
  * Coordinates with windowShellStore for space-related operations.
@@ -13,10 +12,8 @@
 import { createPage, updatePage, deletePage, listPages, type PageSummary, type Page } from '$lib/api/client';
 import { windowShellStore } from './window-shell.svelte';
 
-const PINNED_STORAGE_KEY = 'virtues-pinned-pages';
 const RECENT_STORAGE_KEY = 'virtues-recent-pages';
 const MAX_RECENT = 20;
-const MAX_SIDEBAR_ITEMS = 8;
 
 class PagesStore {
 	loading = $state(false);
@@ -26,62 +23,34 @@ class PagesStore {
 	pagesLoading = $state(false);
 	pagesError = $state<string | null>(null);
 
-	// Pinned/Recent tracking (persisted to localStorage)
-	pinnedPageIds = $state<Set<string>>(new Set());
+	// Recent tracking (persisted to localStorage)
 	recentPageIds = $state<string[]>([]);
 
 	constructor() {
-		this.loadPinnedRecent();
+		this.loadRecent();
 	}
 
-	private loadPinnedRecent(): void {
+	private loadRecent(): void {
 		if (typeof window === 'undefined') return;
 
 		try {
-			const pinnedRaw = localStorage.getItem(PINNED_STORAGE_KEY);
-			if (pinnedRaw) {
-				this.pinnedPageIds = new Set(JSON.parse(pinnedRaw));
-			}
-
 			const recentRaw = localStorage.getItem(RECENT_STORAGE_KEY);
 			if (recentRaw) {
 				this.recentPageIds = JSON.parse(recentRaw);
 			}
 		} catch (e) {
-			console.error('[PagesStore] Failed to load pinned/recent from localStorage:', e);
+			console.error('[PagesStore] Failed to load recent pages from localStorage:', e);
 		}
 	}
 
-	private persistPinnedRecent(): void {
+	private persistRecent(): void {
 		if (typeof window === 'undefined') return;
 
 		try {
-			localStorage.setItem(PINNED_STORAGE_KEY, JSON.stringify([...this.pinnedPageIds]));
 			localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(this.recentPageIds));
 		} catch (e) {
-			console.error('[PagesStore] Failed to persist pinned/recent to localStorage:', e);
+			console.error('[PagesStore] Failed to persist recent pages to localStorage:', e);
 		}
-	}
-
-	/**
-	 * Toggle pin status for a page
-	 */
-	togglePin(pageId: string): void {
-		const newSet = new Set(this.pinnedPageIds);
-		if (newSet.has(pageId)) {
-			newSet.delete(pageId);
-		} else {
-			newSet.add(pageId);
-		}
-		this.pinnedPageIds = newSet;
-		this.persistPinnedRecent();
-	}
-
-	/**
-	 * Check if a page is pinned
-	 */
-	isPinned(pageId: string): boolean {
-		return this.pinnedPageIds.has(pageId);
 	}
 
 	/**
@@ -91,25 +60,7 @@ class PagesStore {
 		// Remove if exists, add to front
 		const filtered = this.recentPageIds.filter(id => id !== pageId);
 		this.recentPageIds = [pageId, ...filtered].slice(0, MAX_RECENT);
-		this.persistPinnedRecent();
-	}
-
-	/**
-	 * Get sidebar items: pinned first, then recent to fill remaining slots
-	 */
-	getSidebarItems(maxItems: number = MAX_SIDEBAR_ITEMS): PageSummary[] {
-		// Get pinned pages (that still exist in pages list)
-		const pinnedPages = this.pages.filter(p => this.pinnedPageIds.has(p.id));
-
-		// Get recent pages (excluding pinned, that still exist)
-		const recentPages = this.recentPageIds
-			.filter(id => !this.pinnedPageIds.has(id))
-			.map(id => this.pages.find(p => p.id === id))
-			.filter((p): p is PageSummary => p !== undefined);
-
-		// Combine: pinned first, then recent to fill remaining slots
-		const remaining = Math.max(0, maxItems - pinnedPages.length);
-		return [...pinnedPages, ...recentPages.slice(0, remaining)];
+		this.persistRecent();
 	}
 
 	async init() {

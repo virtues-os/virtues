@@ -24,7 +24,6 @@
 	import { appletsStore } from '$lib/stores/applets.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { contextMenu, type ContextMenuItem } from '$lib/stores/contextMenu.svelte';
-	import { pinMenuItem } from '$lib/pins/pinAction';
 	import { DEFAULT_ASSISTANT_NAME } from '$lib/settings';
 	import { openSettingsPage } from '$lib/settings/focus';
 	import {
@@ -150,7 +149,6 @@
 		items.push({ id: 'open', label: 'Open', icon: 'atlas:applets', action: () => openApplet(a) });
 		items.push({ id: 'history', label: 'Run history', icon: 'mynaui:clock-circle', action: () => openApplet(a, 'history') });
 		if (canRun(a)) items.push({ id: 'run', label: 'Run now', icon: 'mynaui:play', action: () => void run(a) });
-		items.push(pinMenuItem({ url: pageOf(a), label: a.name, icon: 'atlas:applets' }));
 		contextMenu.show({ x: e.clientX, y: e.clientY }, items);
 	}
 

@@ -136,6 +136,9 @@ pub struct AssistantProfile {
     /// Ceiling on wallet spend across all request runs in a rolling day,
     /// in micros-USD. Zero means requests never start.
     pub request_day_limit_micros: i64,
+    /// Whether the server fills in how long a task takes when one is made
+    /// without a time (`crate::api::tasks::estimate_duration`).
+    pub is_estimating_task_time: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -277,15 +280,6 @@ impl StreamKeyParser {
         ))
     }
 
-    /// Static helper. Its doc used to say "used by stream-encryption key
-    /// derivation" — there is no stream encryption, and this has no callers;
-    /// the comment was the last trace of a feature that was specified in
-    /// `.env.example` and never built.
-    pub fn parse_date_from_key(key: &str) -> crate::error::Result<NaiveDate> {
-        Self::new(key).date().ok_or_else(|| {
-            crate::error::Error::Other(format!("Failed to parse date from storage key: {}", key))
-        })
-    }
 }
 
 #[cfg(test)]

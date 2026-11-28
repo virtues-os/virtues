@@ -83,6 +83,27 @@ export function pairError(
 }
 
 /**
+ * The server's address as this page reached it, without the scheme, for
+ * saying where a paired device's server is. Only a page the server serves
+ * itself knows it: a browser on the home network. The app's own copy reaches
+ * its server through a loopback (`backendOrigin` is set, or the page is not
+ * on http), and a loopback host is no address anyone could use elsewhere, so
+ * both give null.
+ */
+export function servedFrom(href: string, backendOrigin: string): string | null {
+	if (backendOrigin) return null;
+	let u: URL;
+	try {
+		u = new URL(href);
+	} catch {
+		return null;
+	}
+	if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+	if (/^(localhost|.+\.localhost|127\.[\d.]+|\[::1\])$/i.test(u.hostname)) return null;
+	return u.host;
+}
+
+/**
  * A server's name for a list: what discovery reports ("virtues",
  * "virtues-4812"), less the product name, and "Your server" when nothing is
  * left.

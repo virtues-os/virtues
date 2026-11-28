@@ -188,8 +188,7 @@ pub async fn sessionize_day(pool: &PgPool, date: chrono::NaiveDate) -> Result<u3
     // Null it here rather than filtering the row out: dropping silent chunks from
     // the query would remove them from segmentation too, and silence is exactly
     // what marks where one session ends and the next begins — every boundary would
-    // move. `dayline::context` already keys on `text`; this makes the two readers
-    // agree. Consequence: a session covering no speech now stitches to nothing,
+    // move. Consequence: a session covering no speech now stitches to nothing,
     // which is what `silent_session_stitches_to_nothing` has always asserted.
     let rows = sqlx::query(
         "SELECT t.started_at, t.ended_at, t.speaker_count, \

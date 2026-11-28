@@ -21,6 +21,16 @@ class QuestionsStore {
 		}
 	}
 
+	/**
+	 * "Name more places": the next place past the limit, added to the list.
+	 * Null when there is none left to name.
+	 */
+	async more(): Promise<Question | null> {
+		const next = (await fetchPlaceQuestions(true)).map(placeQuestion)[0] ?? null;
+		if (next && !this.items.some((x) => x.key === next.key)) this.items = [...this.items, next];
+		return next;
+	}
+
 	/** Save an answer. The question leaves at once and comes back if the save fails. */
 	async answer(q: Question, answer: PlaceAnswer): Promise<void> {
 		const before = this.items;

@@ -13,7 +13,6 @@
 	import RunHistory from '$lib/components/applets/RunHistory.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { contextMenu, type ContextMenuItem } from '$lib/stores/contextMenu.svelte';
-	import { pinMenuItem } from '$lib/pins/pinAction';
 	import type { Tab } from '$lib/tabs/types';
 	import {
 		getApplet,
@@ -281,6 +280,11 @@
 		Boolean(action?.triggers?.includes('manual')) && Boolean(action?.enabled) && !action?.archived_at
 	);
 
+	/** Whether the More menu has anything in it; a system site with no face and no manual run has nothing. */
+	const hasMore = $derived(
+		!!action && (canRunNow || (plain && !inInfo) || action.has_face || action.owner !== 'system')
+	);
+
 	// The collector's current self-report, for pinning a failed run's bare
 	// "Permission denied" to a named macOS permission (sources/run-errors.ts).
 	$effect(() => {
@@ -511,16 +515,13 @@
 				}
 			});
 		}
-		items.push(
-			pinMenuItem({ url: pageOf(a), label: a.name, icon: 'atlas:applets' }, { dividerBefore: items.length > 0 })
-		);
 		if (a.owner !== 'system') {
 			items.push({
 				id: 'delete',
 				label: 'Delete',
 				icon: 'mynaui:trash',
 				variant: 'destructive',
-				dividerBefore: true,
+				dividerBefore: items.length > 0,
 				action: () => {
 					deleting = true;
 				}
@@ -542,7 +543,9 @@
 		{#if !onePage && !plain}
 			<SiteSwitch tabId={tab.id} applet={action} showing={inInfo ? 'options' : 'site'} />
 		{/if}
-		<IconButton icon="mynaui:dots" label="More" haspopup="menu" onclick={openMore} />
+		{#if hasMore}
+			<IconButton icon="mynaui:dots" label="More" haspopup="menu" onclick={openMore} />
+		{/if}
 		{#if plain}
 			<!-- Nothing runs, so there is nothing to switch. -->
 		{:else if action.archived_at}

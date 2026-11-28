@@ -56,7 +56,7 @@
 	import WikiHistory from '$lib/components/wiki/WikiHistory.svelte';
 	import NotesRail from '$lib/components/wiki/NotesRail.svelte';
 	import { contextMenu } from '$lib/stores/contextMenu.svelte';
-	import { getKeepMenuItems } from '$lib/utils/contextMenuItems';
+	import { getProjectMenuItems } from '$lib/utils/contextMenuItems';
 	import { reclassifyPersonAsOrg, createPerson, deleteEntity } from '$lib/wiki/api';
 	import WikiFront from '$lib/components/wiki/WikiFront.svelte';
 	import ListRow from '$lib/components/datagrid/ListRow.svelte';
@@ -141,8 +141,12 @@
 
 	async function loadYears() {
 		if (yearsLoaded) return;
-		years = await listYears();
-		yearsLoaded = true;
+		try {
+			years = await listYears();
+			yearsLoaded = true;
+		} catch {
+			// Not marked loaded, so the next visit to Years asks again.
+		}
 	}
 
 	$effect(() => {
@@ -288,11 +292,7 @@
 		e.preventDefault();
 		const items = [
 			...openMenuItems(entity.route, entity.name),
-			...getKeepMenuItems({
-				url: entity.route,
-				label: entity.name,
-				icon: typeConfig[entity.entityType].icon,
-			}),
+			...getProjectMenuItems(entity.route),
 		];
 
 		// The owner is a person by definition — the server refuses this anyway
@@ -402,12 +402,17 @@
 
 	async function loadMapYear(year: number) {
 		mapLoading = true;
-		const next = await getYear(year);
-		if (next) {
-			mapYear = next;
-			selectedDay = null;
+		try {
+			const next = await getYear(year);
+			if (next) {
+				mapYear = next;
+				selectedDay = null;
+			}
+		} catch {
+			// The map keeps the year it had; switching years asks again.
+		} finally {
+			mapLoading = false;
 		}
-		mapLoading = false;
 	}
 
 	$effect(() => {

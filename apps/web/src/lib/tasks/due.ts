@@ -68,6 +68,10 @@ function matchDay(text: string, today: Date): DayMatch | null {
 	return (
 		tryRe(new RegExp(`${lead}(today|tonight)$`, 'i'), () => today) ??
 		tryRe(new RegExp(`${lead}(tomorrow|tmrw|tmr)$`, 'i'), () => addDays(today, 1)) ??
+		// "next week" is the coming Monday, and "the weekend" the coming Saturday.
+		tryRe(new RegExp(`${lead}next\\s+week$`, 'i'), () => addDays(today, (8 - today.getDay()) % 7 || 7)) ??
+		tryRe(new RegExp(`${lead}next\\s+weekend$`, 'i'), () => addDays(today, ((6 - today.getDay() + 7) % 7) + 7)) ??
+		tryRe(new RegExp(`${lead}(?:this\\s+|the\\s+)?weekend$`, 'i'), () => addDays(today, (6 - today.getDay() + 7) % 7)) ??
 		tryRe(new RegExp(`${lead}in\\s+(\\d{1,3})\\s+(day|days|week|weeks)$`, 'i'), (m) =>
 			addDays(today, Number(m[1]) * (m[2].toLowerCase().startsWith('week') ? 7 : 1)),
 		) ??
@@ -96,15 +100,22 @@ function monthDay(month: number, day: number, today: Date): Date | null {
 	return d;
 }
 
-/** A clock time at the end of `text`: "5pm", "5:30 pm", "at 17:00". */
-function matchTime(text: string): TimeMatch | null {
-	const twelve = text.match(/(?:^|\s)(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)$/i);
+/**
+ * A clock time at the end of `text`: "5pm", "5:30 pm", "7:00p", "9 a.m.",
+ * "at 17:00". A lone "a" or "p" counts when the time has minutes or follows
+ * "at" ("7:00p", "at 7p"). A bare "7p" counts only when `alone`, in a field
+ * that holds nothing but a date: at the end of a task's title, "unit 4a" is
+ * more often a name than four in the morning.
+ */
+function matchTime(text: string, alone: boolean): TimeMatch | null {
+	const twelve = text.match(/(?:^|\s)(at\s+)?(\d{1,2})(?::(\d{2}))?\s*(a\.m\.|p\.m\.|am|pm|a|p)$/i);
 	if (twelve && twelve.index !== undefined) {
-		const h = Number(twelve[1]);
-		const min = Number(twelve[2] ?? 0);
-		if (h < 1 || h > 12 || min > 59) return null;
-		const pm = twelve[3].toLowerCase() === 'pm';
-		return { hours: (h % 12) + (pm ? 12 : 0), minutes: min, rest: text.slice(0, twelve.index) };
+		const h = Number(twelve[2]);
+		const min = Number(twelve[3] ?? 0);
+		const half = twelve[4].toLowerCase();
+		const sure = half.length > 1 || twelve[3] !== undefined || twelve[1] !== undefined || alone;
+		if (!sure || h < 1 || h > 12 || min > 59) return null;
+		return { hours: (h % 12) + (half.startsWith('p') ? 12 : 0), minutes: min, rest: text.slice(0, twelve.index) };
 	}
 	const day24 = text.match(/(?:^|\s)(?:at\s+)?([01]?\d|2[0-3]):([0-5]\d)$/);
 	if (day24 && day24.index !== undefined) {
@@ -117,9 +128,10 @@ function matchTime(text: string): TimeMatch | null {
  * Read a due date off the end of `input`. The day and the time may come in
  * either order ("tomorrow 5pm", "5pm tomorrow"). A time with no day is today
  * if it is still ahead, else tomorrow. When nothing would be left of the
- * title, nothing is read.
+ * title, nothing is read. `alone` says the input is a date and nothing
+ * else, which lets a bare "7p" be a time (`matchTime`).
  */
-export function parseDue(input: string, now: Date = new Date()): ParsedDue {
+export function parseDue(input: string, now: Date = new Date(), alone = false): ParsedDue {
 	const original = input.trim();
 	const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
 	let text = original;
@@ -128,7 +140,7 @@ export function parseDue(input: string, now: Date = new Date()): ParsedDue {
 
 	for (let pass = 0; pass < 2; pass++) {
 		if (!time) {
-			const t = matchTime(text);
+			const t = matchTime(text, alone);
 			if (t && t.rest.trim()) {
 				time = { hours: t.hours, minutes: t.minutes };
 				text = t.rest.trimEnd();
@@ -167,25 +179,25 @@ export function readDue(input: string, now: Date = new Date()): { due_on: string
 	const phrase = input.trim();
 	if (!phrase) return null;
 	// The parser keeps a title back, so a placeholder stands in for one.
-	const parsed = parseDue(`x ${phrase}`, now);
+	const parsed = parseDue(`x ${phrase}`, now, true);
 	if (parsed.title !== 'x' || !parsed.due_on) return null;
 	return { due_on: parsed.due_on, due_at: parsed.due_at };
 }
 
 /**
- * How a due date reads on a row: "Today", "Tomorrow", "Yesterday", "3 days
- * ago" inside the past week, a weekday inside the coming week, else a short
- * date, with the time when there is one.
+ * How a due date reads on a row: "Today", "Tomorrow", a weekday inside the
+ * coming week, else a short date (a day gone by included), with the time
+ * when there is one.
  */
 export function dueLabel(due_on: string, due_at: string | null, now: Date = new Date()): string {
 	const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
 	const day = fromIsoDay(due_on);
 	const diff = Math.round((day.getTime() - today.getTime()) / 86_400_000);
 	let label: string;
+	// A day gone by reads as its date, never as a count of days since: a
+	// count reads as an alarm, and someone in recovery reads these pages too.
 	if (diff === 0) label = 'Today';
 	else if (diff === 1) label = 'Tomorrow';
-	else if (diff === -1) label = 'Yesterday';
-	else if (diff < -1 && diff > -7) label = `${-diff} days ago`;
 	else if (diff > 1 && diff < 7) label = day.toLocaleDateString('en-US', { weekday: 'long' });
 	else
 		label = day.toLocaleDateString('en-US', {

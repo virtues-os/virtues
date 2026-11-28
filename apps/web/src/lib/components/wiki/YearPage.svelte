@@ -40,6 +40,7 @@
 
 	let page = $state<YearApi | null>(null);
 	let loading = $state(true);
+	let loadFailed = $state(false);
 	/** The "Loading" line waits, so a year that loads quickly never flashes it. */
 	const slow = lateFlag(() => loading);
 	let writing = $state(false);
@@ -53,8 +54,14 @@
 
 	async function load() {
 		loading = true;
-		page = await getYear(year);
-		loading = false;
+		loadFailed = false;
+		try {
+			page = await getYear(year);
+		} catch {
+			loadFailed = true;
+		} finally {
+			loading = false;
+		}
 	}
 
 	const narratedDays = $derived(page ? page.days.filter((d) => d.narrated) : []);
@@ -108,6 +115,8 @@
 
 {#if loading}
 	{#if slow.current}<p class="quiet">Loading {year}…</p>{/if}
+{:else if loadFailed}
+	<p class="quiet">Your server couldn't load {year}. <TextAction inline onclick={load}>Try again</TextAction></p>
 {:else if !page}
 	<p class="quiet">There is no page for {year}.</p>
 {:else}

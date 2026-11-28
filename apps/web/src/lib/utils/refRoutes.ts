@@ -192,10 +192,3 @@ export function getEntityTypeFromRoute(route: string): string | null {
 	}
 	return null;
 }
-
-/**
- * Check if a URL is an entity route
- */
-export function isEntityRoute(url: string): boolean {
-	return getEntityTypeFromRoute(url) !== null;
-}

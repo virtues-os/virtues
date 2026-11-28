@@ -114,6 +114,8 @@
 	import { chatActivity } from "$lib/stores/chatActivity.svelte";
 	import { mobileLayout } from "$lib/stores/mobileLayout.svelte";
 	import { projectStore } from "$lib/stores/project.svelte";
+	import TextAction from "$lib/components/TextAction.svelte";
+	import { createPage } from "$lib/api/client";
 	import { fileIntoProject, projectChipMenuItems, projectMenuItems, targetForTab } from "$lib/utils/projectActions";
 	import { chatInstances } from "$lib/stores/chatInstances.svelte";
 	import { pendingPrompt } from "$lib/stores/pendingPrompt.svelte";
@@ -1129,6 +1131,34 @@
 			.join("");
 	}
 
+	// ── Save to folder ─────────────────────────────────────────────────────
+	// A reply in a chat that is in a thread can be kept as a page in that
+	// thread's Folder. The page holds the reply's text as written, so its
+	// citations stay links to what it drew on.
+	let savedReplies = $state<Set<string>>(new Set());
+	/** A page title from a reply's first line, without markdown marks. */
+	function replyTitle(text: string): string {
+		const line = text.split("\n").find((l) => l.trim()) ?? "Saved reply";
+		const plain = line.replace(/[#*_`>\[\]]/g, "").replace(/\(([^)]*)\)/g, "").trim();
+		return plain.length > 60 ? `${plain.slice(0, 57).trimEnd()}…` : plain || "Saved reply";
+	}
+	async function saveToFolder(message: any) {
+		const thread = chatProject;
+		const text = messageText(message).trim();
+		if (!thread || !text || savedReplies.has(message.id)) return;
+		try {
+			const page = await createPage(replyTitle(text), text, thread.id);
+			savedReplies = new Set([...savedReplies, message.id]);
+			void projectStore.get(thread.id, { force: true }).catch(() => {});
+			toast(`Saved to ${thread.name}`, {
+				action: { label: "Open", onClick: () => windowShellStore.openRouteBeside(`/page/${page.id}`) },
+			});
+		} catch (e) {
+			console.error("[ChatView] saving a reply to the folder failed:", e);
+			toast.error("Your server couldn't save that reply", { description: "Nothing changed. Try again" });
+		}
+	}
+
 	// Local input state
 	let input = $state("");
 	let inputFocused = $state(false);
@@ -1217,7 +1247,10 @@
 	// Also gate on isLoading to prevent flashing "new chat" while fetching an existing conversation
 	let isEmpty = $derived(uniqueMessages.length === 0 && !isLoading);
 
-	/** Home is showing: the day's headline and the tiles, on the painting. */
+	// TODO(2026-11-25): the owner asked to hide the tiles and the notes line on
+	// home for now. Show them again by setting this to true, or delete them.
+	const SHOW_HOME_WIDGETS: boolean = false;
+	/** Home is showing: the day's headline and the composer, on the painting. */
 	const showsHome = $derived(isEmpty && !isGhost && !threeBodyOpen && attachments.count === 0);
 	/**
 	 * The first home after the app opens comes in piece by piece (`.intro`
@@ -1462,7 +1495,6 @@
 	function openChatMenu(e?: MouseEvent) {
 		const button = e?.currentTarget as HTMLElement | null | undefined;
 		const rect = button?.getBoundingClientRect() ?? new DOMRect(window.innerWidth - 48, 8, 28, 28);
-		const pinned = !!windowShellStore.findTab((t) => t.id === tab.id)?.tab.pinned;
 		const items: ContextMenuItem[] = [];
 		// Offered only while it can still be true: a turn that has been sent
 		// cannot be taken back out of storage.
@@ -1512,15 +1544,6 @@
 			checked: chatEssay.on,
 			action: () => chatEssay.toggle(),
 		});
-		// The phone has no tabs to pin.
-		if (!mobileLayout.isMobile) {
-			items.push({
-				id: "pin",
-				label: pinned ? "Unpin tab" : "Pin tab",
-				icon: pinned ? "mynaui:pin" : "mynaui:pin",
-				action: () => windowShellStore.togglePin(tab.id),
-			});
-		}
 		if (canManageChat) {
 			items.push({
 				id: "delete",
@@ -2514,6 +2537,13 @@
 											{#if stop}
 												<StoppedNotice reason={stop} />
 											{/if}
+											{#if chatProject && savedProjectId && !isStreaming && !inRoom && !inInterview && messageText(message).trim()}
+												<div class="reply-actions">
+													<TextAction inline onclick={() => saveToFolder(message)}>
+														{savedReplies.has(message.id) ? `Saved to ${chatProject.name}` : "Save to folder"}
+													</TextAction>
+												</div>
+											{/if}
 
 										{:else}
 											{@const fileParts = message.parts.filter((p: any) => p.type === "file")}
@@ -2633,9 +2663,8 @@
 							<ThreeBody onClose={() => (threeBodyOpen = false)} />
 						{/await}
 					{:else if isEmpty && !isGhost && attachments.count === 0}
-						<!-- Home: the day as a headline, the composer, and the tiles
-						     under it with the notes line on their top row, on the
-						     painting. On a
+						<!-- Home: the day as a headline and the composer, on the painting
+						     (the tiles and notes line are hidden, SHOW_HOME_WIDGETS). On a
 						     computer the painting is the window's and the pane draws no
 						     paper while home shows; the phone has no window behind the
 						     page, so home draws it here. It yields to staged
@@ -2662,13 +2691,15 @@
 						<div class="init-hero" out:fade={{ duration: 200 }}>
 							<HomeHero />
 						</div>
-						<div class="home-tiles-wrap" out:fade={{ duration: 200 }}>
-							<HomeTiles currentChatId={conversationId}>
-								{#snippet lead()}
-									<HomeNotes />
-								{/snippet}
-							</HomeTiles>
-						</div>
+						{#if SHOW_HOME_WIDGETS}
+							<div class="home-tiles-wrap" out:fade={{ duration: 200 }}>
+								<HomeTiles currentChatId={conversationId}>
+									{#snippet lead()}
+										<HomeNotes />
+									{/snippet}
+								</HomeTiles>
+							</div>
+						{/if}
 						<!-- Loaded once home shows, so the control and its popover
 						     stay out of the chat home's first paint. -->
 						{#await import("$lib/components/backgrounds/BackgroundControl.svelte") then { default: BackgroundControl }}
@@ -2773,6 +2804,7 @@
 							isStreaming={turnPhase.working}
 							maxWidth="max-w-full"
 							inline={!isEmpty}
+							glass={showsHome}
 							placeholder={isGhost ? "Ask anything. This chat isn't saved" : undefined}
 							onSubmit={(text) => handleChatSubmit(text)}
 							onStop={() => handleChatStop()}
@@ -3004,11 +3036,11 @@
 	}
 
 	/* Home is placed from the middle of the pane: the composer centered on
-	   it, the headline above and the notes and tiles below. The tiles make
-	   the part below about 300px against 120px above, so the whole group
-	   rises by this much to sit a little above the middle. */
+	   it and the headline above. The group rises by this much to sit a
+	   little above the middle. With SHOW_HOME_WIDGETS on, the tiles below
+	   need about 104px. */
 	.page-container {
-		--home-lift: 104px;
+		--home-lift: 40px;
 		height: 100%;
 		position: relative;
 	}
@@ -3556,5 +3588,9 @@
 	.page-container.essay :global(.chat-input) {
 		font-family: var(--font-serif);
 		font-size: 1.125rem;
+	}
+	.reply-actions {
+		margin-top: 8px;
+		font-size: var(--text-small);
 	}
 </style>

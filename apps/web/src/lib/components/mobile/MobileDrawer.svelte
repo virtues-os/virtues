@@ -4,8 +4,9 @@
 	 *
 	 * It reads as a menu on the plain page. The mark and Virtues sit small at
 	 * the top with Settings and the way back. The list starts with a search
-	 * field, then the three threads used last, each folding open to its latest
-	 * chats along a tree line; the thread you are in opens by itself. Chats
+	 * field, then every active thread in your order, as the sidebar lists them,
+	 * each folding open to its latest chats along a tree line; the thread you
+	 * are in opens by itself. Chats
 	 * outside any thread follow under day labels. The dock at the bottom, where
 	 * the thumb is, holds the doors the owner arranged on the desktop, New chat
 	 * (the one solid button) and the + for everything else (DrawerAdd).
@@ -15,6 +16,7 @@
 	 */
 
 
+	import { threadState } from "$lib/api/client";
 	import { untitled } from "$lib/refs/identity.svelte";
 	import Icon from "$lib/components/Icon.svelte";
 	import AtlasIcon from "$lib/components/sidebar/AtlasIcon.svelte";
@@ -23,13 +25,7 @@
 	import { chatSessions } from "$lib/stores/chatSessions.svelte";
 	import { chatActivity } from "$lib/stores/chatActivity.svelte";
 	import { projectStore } from "$lib/stores/project.svelte";
-	import { pinsStore } from "$lib/stores/pins.svelte";
 	import { sidebarDoors, type DoorId } from "$lib/stores/sidebarDoors.svelte";
-	import { pinIdentity } from "$lib/refs/identity.svelte";
-	import { accentCss } from "$lib/sidebar/pin-colors";
-	import { isEmoji, kindGlyph } from "$lib/utils/iconHelpers";
-	import { openWebLink } from "$lib/utils/webLinks";
-	import type { Pin } from "$lib/api/client";
 	import ProjectGlyph from "$lib/components/ProjectGlyph.svelte";
 	import { search } from "$lib/stores/search.svelte";
 	import { tapHaptic } from "$lib/utils/haptics";
@@ -43,7 +39,6 @@
 		if (mobileLayout.drawerOpen) {
 			void chatSessions.refresh();
 			void projectStore.load();
-			void pinsStore.load();
 			void sidebarDoors.load();
 		}
 	});
@@ -81,15 +76,6 @@
 		wiki: { open: () => go("/wiki", "Wiki") },
 		storage: { open: () => go("/bookmarks", "Bookmarks") },
 	};
-
-	function openPin(pin: Pin, title: string) {
-		if (/^https?:\/\//i.test(pin.url)) {
-			mobileLayout.closeDrawer();
-			void openWebLink(pin.url);
-			return;
-		}
-		go(pin.url, title);
-	}
 
 
 	/**
@@ -130,17 +116,9 @@
 			? activeRoute.slice("/thread/".length)
 			: (chatSessions.sessions.find((s) => s.conversation_id === activeChatId)?.thread_id ?? null),
 	);
-	// The threads you used last, by their latest chat, then the rest in the
-	// store's order; All threads holds the full list.
-	const THREAD_CAP = 3;
-	const threads = $derived.by(() => {
-		const lastUsed = new Map<string, number>();
-		chatSessions.sessions.forEach((s, i) => {
-			if (s.thread_id && !lastUsed.has(s.thread_id)) lastUsed.set(s.thread_id, i);
-		});
-		const rank = (id: string) => lastUsed.get(id) ?? Number.MAX_SAFE_INTEGER;
-		return [...projectStore.projects].sort((a, b) => rank(a.id) - rank(b.id)).slice(0, THREAD_CAP);
-	});
+	// Every active thread in your order, the list the sidebar shows; All
+	// threads holds the rest (background and ended).
+	const threads = $derived(projectStore.projects.filter((p) => threadState(p) === "active"));
 	const otherChats = $derived(chatSessions.sessions.filter((s) => !s.thread_id).slice(0, OTHER_CAP));
 	// The chats outside threads, in runs that share a day label.
 	const chatDays = $derived.by(() => {
@@ -203,32 +181,6 @@
 			<AtlasIcon name="search" size={18} bare />
 			<span>Search chats, threads, pages</span>
 		</button>
-
-		{#if pinsStore.pins.length > 0}
-			<div class="section"><span>Pinned</span></div>
-			{#each pinsStore.pins as pin (pin.id)}
-				{@const look = pinIdentity(pin)}
-				<button
-					class="row"
-					class:active={activeRoute === pin.url}
-					aria-current={activeRoute === pin.url ? "page" : undefined}
-					onclick={() => openPin(pin, look.title)}
-				>
-					<span class="mark" aria-hidden="true" style={accentCss(look.color) ? `color: ${accentCss(look.color)}` : undefined}>
-						{#if look.icon && isEmoji(look.icon)}
-							{look.icon}
-						{:else if look.icon?.startsWith("atlas:")}
-							<AtlasIcon name={look.icon.slice("atlas:".length)} size={16} bare />
-						{:else if look.icon}
-							<Icon icon={look.icon} width={16} />
-						{:else}
-							<AtlasIcon name={kindGlyph(pin.url)} size={16} bare />
-						{/if}
-					</span>
-					<span class="text">{look.title}</span>
-				</button>
-			{/each}
-		{/if}
 
 		<div class="section">
 			<span>Threads</span>

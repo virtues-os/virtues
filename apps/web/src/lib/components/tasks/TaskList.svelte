@@ -7,7 +7,7 @@
 	 *   To-dos    the owner's own, grouped Today, Tomorrow, Later this week,
 	 *             Later and No date. A task whose day has passed stays under
 	 *             Today and is never marked late.
-	 *   Done      folded: accepted requests, finished and dismissed tasks.
+	 *   Done      folded: accepted requests, finished tasks and ones put away.
 	 *
 	 * A row is a ring, the title, the icons of what else the task is about,
 	 * its home, and its due day. The home's name opens the home. Pointing at
@@ -57,6 +57,9 @@
 		stacked = false,
 		groupBy = "day",
 		keys = true,
+		find = "",
+		serif = false,
+		finished = "fold",
 		onPick,
 		onHover,
 	}: {
@@ -84,12 +87,24 @@
 		groupBy?: "day" | "thread";
 		/** J, K, Enter, X and C. Off where the page has its own keys. */
 		keys?: boolean;
-		onPick?: (t: Task) => void;
+		/** Only tasks whose title holds this text. */
+		find?: string;
+		/** Titles in the serif at a thread page's row height, with a smaller, quieter ring: its tasks lead the same table as its files. */
+		serif?: boolean;
+		/**
+		 * Finished tasks: behind the Done fold, listed under the open ones, or
+		 * left out. A thread's page leaves them out until its view options
+		 * ask for them.
+		 */
+		finished?: "fold" | "shown" | "hidden";
+		onPick?: (t: Task) => boolean | void;
 		onHover?: (t: Task | null) => void;
 	} = $props();
 
+	const needle = $derived(find.trim().toLowerCase());
 	/** On a thread's or thing's page: the tasks it is home to, and the ones also about it. */
 	function inScope(t: Task): boolean {
+		if (needle && !t.title.toLowerCase().includes(needle)) return false;
 		const also = (kind: "thread" | "thing", id: string) => (t.also_about ?? []).some((l) => l.kind === kind && l.id === id);
 		if (projectId) return t.thread_id === projectId || also("thread", projectId);
 		if (thingId) return t.thing_id === thingId || also("thing", thingId);
@@ -167,7 +182,7 @@
 		...ready.map((t) => t.id),
 		...working.map((t) => t.id),
 		...todoGroups.flatMap((g) => g.tasks.map((t) => t.id)),
-		...(doneOpen ? closed.map((t) => t.id) : []),
+		...(doneOpen || finished === "shown" ? closed.map((t) => t.id) : []),
 	]);
 
 	const threadsById = $derived.by(() => {
@@ -199,7 +214,7 @@
 
 	function dayText(t: Task): string {
 		if (isRequest(t)) return requestState(t);
-		if (t.status === "dismissed") return "Dismissed";
+		if (t.status === "dismissed") return "Put away";
 		if (isClosed(t)) return "";
 		return t.due_on ? dueLabel(t.due_on, t.due_at) : "";
 	}
@@ -260,7 +275,7 @@
 			g.tasks.push(t);
 		}
 		const out = [...groups.values()];
-		if (none.length) out.push({ id: "none", label: "No home", tasks: none });
+		if (none.length) out.push({ id: "none", label: "No thread", tasks: none });
 		return out;
 	}
 
@@ -277,8 +292,8 @@
 		focused = t.id;
 		// Choosing a task that repeats is opening it: its new result stops waiting.
 		void tasksStore.seen(t);
-		if (onPick) onPick(t);
-		else openPage(t);
+		// A page that answers false did not take the task, so it opens on its own page.
+		if (!onPick || onPick(t) === false) openPage(t);
 	}
 
 	function newTask() {
@@ -354,23 +369,29 @@
 		}
 	}
 
+	async function loadFinished() {
+		if (tasksStore.closedLoaded) return;
+		try {
+			await tasksStore.loadClosed();
+		} catch (e) {
+			toast.error("Your server couldn't load finished tasks", {
+				description: e instanceof Error ? e.message : undefined,
+			});
+		}
+	}
+	$effect(() => {
+		if (finished === "shown") void loadFinished();
+	});
+
 	async function toggleDoneFold() {
 		doneOpen = !doneOpen;
-		if (doneOpen && !tasksStore.closedLoaded) {
-			try {
-				await tasksStore.loadClosed();
-			} catch (e) {
-				toast.error("Your server couldn't load finished tasks", {
-					description: e instanceof Error ? e.message : undefined,
-				});
-			}
-		}
+		if (doneOpen) await loadFinished();
 	}
 </script>
 
 <svelte:window onkeydown={onKeydown} />
 
-<div class="task-list" role="presentation" onmouseleave={() => onHover?.(null)}>
+<div class="task-list" class:serif role="presentation" onmouseleave={() => onHover?.(null)}>
 	{#if !readonly && !hideNew}
 		<div class="new-row">
 			<TextAction onclick={newTask}>New task</TextAction>
@@ -424,15 +445,21 @@
 		</ul>
 	{/each}
 
-	<button type="button" class="fold" aria-expanded={doneOpen} onclick={toggleDoneFold}>
-		<Icon icon={doneOpen ? "mynaui:chevron-down" : "mynaui:chevron-right"} width="14" />
-		Done
-	</button>
-	{#if doneOpen}
-		{#if closed.length === 0 && tasksStore.closedLoaded}
-			<p class="quiet">Accepted requests and finished to-dos show up here.</p>
+	{#if finished === "fold"}
+		<button type="button" class="fold" aria-expanded={doneOpen} onclick={toggleDoneFold}>
+			<Icon icon={doneOpen ? "mynaui:chevron-down" : "mynaui:chevron-right"} width="14" />
+			Done
+		</button>
+		{#if doneOpen}
+			{#if closed.length === 0 && tasksStore.closedLoaded}
+				<p class="quiet">Accepted requests and finished to-dos show up here.</p>
+			{/if}
+			<ul class="rows" role="listbox" aria-label="Tasks">
+				{#each closed as t (t.id)}{@render row(t)}{/each}
+			</ul>
 		{/if}
-		<ul class="rows" role="listbox" aria-label="Tasks">
+	{:else if finished === "shown"}
+		<ul class="rows" role="listbox" aria-label="Finished tasks">
 			{#each closed as t (t.id)}{@render row(t)}{/each}
 		</ul>
 	{/if}
@@ -471,8 +498,9 @@
 				</span>
 			{:else}
 				<TaskCheck
-					done={t.status === "done"}
-					label={isClosed(t) ? `Mark ${t.title} not done` : `Complete ${t.title}`}
+					done={isClosed(t)}
+					glyph={serif}
+					label={isClosed(t) ? `Reopen ${t.title}` : `Complete ${t.title}`}
 					onclick={() => void toggleTaskDone(t)}
 				/>
 			{/if}
@@ -724,6 +752,38 @@
 	}
 	.fold:hover {
 		color: var(--color-foreground);
+	}
+	/* On a thread's page: its rows' height and type, with a quieter ring. */
+	.task-list.serif .row {
+		height: 36px;
+	}
+	.task-list.serif .title {
+		font-family: var(--font-serif);
+		font-size: var(--text-lead);
+		line-height: 24px;
+	}
+	.task-list.serif .due {
+		font-size: var(--text-small);
+	}
+	.task-list.serif .check :global(button.glyph) {
+		width: 12px;
+		height: 12px;
+		margin: 0;
+		border-color: var(--color-foreground-subtle);
+	}
+	/* The ring sits in the 16px a row's icon takes, so titles line up. */
+	.task-list.serif .check {
+		display: grid;
+		place-items: center;
+		width: 16px;
+	}
+	/* The ring is small, so its tick is too, and it takes a press well outside itself. */
+	.task-list.serif .check :global(button.glyph svg) {
+		width: 8px;
+		height: 8px;
+	}
+	.task-list.serif .check :global(button.glyph::after) {
+		inset: -6px;
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.row {

@@ -19,7 +19,6 @@ use crate::server::AppState;
 pub fn routes() -> Router<AppState> {
     Router::new()
         // Lake API
-        .route("/api/lake/summary", get(get_lake_summary_handler))
         .route("/api/lake/streams", get(list_lake_streams_handler))
         // Bookmarks API (saved web content — the manual capture door)
         .route(
@@ -34,6 +33,10 @@ pub fn routes() -> Router<AppState> {
             "/api/bookmarks/:id/note",
             patch(update_bookmark_note_handler),
         )
+        // Photo favorites, from the iPhone (`api::photos`).
+        .route("/api/photos", get(list_photos_handler))
+        .route("/api/photos/:id", get(get_photo_handler))
+        .route("/api/photos/:id/note", patch(update_photo_note_handler))
         // A message's stored attachment (an iMessage photo the Mac sent),
         // addressed by the message row's id and the attachment's position in
         // `metadata.attachments`.
@@ -84,6 +87,7 @@ pub fn routes() -> Router<AppState> {
         // its graph. Items come back inside GET /api/threads/:id.
         .route("/api/threads", get(list_threads_handler).post(create_thread_handler))
         .route("/api/threads/week", get(thread_week_handler))
+        .route("/api/threads/reorder", put(reorder_threads_handler))
         .route("/api/notes", get(notes_handler))
         .route("/api/notes/:key", get(note_handler))
         .route("/api/notes/:key/dismiss", post(dismiss_note_handler).delete(restore_note_handler))
@@ -218,6 +222,32 @@ pub async fn save_bookmark_handler(
         Ok(saved) => (StatusCode::CREATED, Json(saved)).into_response(),
         Err(e) => error_response(e),
     }
+}
+
+// ============================================================================
+// Photo favorites (data_content_photo)
+// ============================================================================
+
+/// GET /api/photos: one page of photo favorites, most recently taken first.
+pub async fn list_photos_handler(
+    State(state): State<AppState>,
+    Query(query): Query<crate::api::photos::ListPhotosQuery>,
+) -> Response {
+    api_response(crate::api::photos::list_photos(state.db.pool(), query).await)
+}
+
+/// GET /api/photos/:id: one photo, for its page.
+pub async fn get_photo_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    api_response(crate::api::photos::get_photo(state.db.pool(), &id).await)
+}
+
+/// PATCH /api/photos/:id/note: write the owner's note.
+pub async fn update_photo_note_handler(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<crate::api::bookmarks::UpdateNoteRequest>,
+) -> Response {
+    api_response(crate::api::photos::update_note(state.db.pool(), &id, req).await)
 }
 
 // ============================================================================
@@ -425,6 +455,17 @@ pub async fn remove_thread_item_handler(
     }
 }
 
+/// PUT /api/threads/reorder — put threads in the order of the supplied ids.
+pub async fn reorder_threads_handler(
+    State(state): State<AppState>,
+    Json(request): Json<crate::api::threads::ReorderThreadsRequest>,
+) -> Response {
+    match crate::api::threads::reorder_threads(state.db.pool(), &request.ids).await {
+        Ok(_) => success_message("Threads reordered"),
+        Err(e) => error_response(e),
+    }
+}
+
 /// PUT /api/threads/:id/items/reorder - Reorder thread members
 pub async fn reorder_thread_items_handler(
     State(state): State<AppState>,
@@ -529,11 +570,6 @@ pub async fn thread_graph_handler(
 // ============================================================================
 // Lake API handlers
 // ============================================================================
-
-/// GET /api/lake/summary - Get lake summary statistics
-pub async fn get_lake_summary_handler(State(state): State<AppState>) -> Response {
-    api_response(crate::api::lake::get_lake_summary(state.db.pool()).await)
-}
 
 /// GET /api/lake/streams - List all streams in the lake
 pub async fn list_lake_streams_handler(State(state): State<AppState>) -> Response {

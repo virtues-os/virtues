@@ -291,14 +291,6 @@ pub struct CloseRequest {
 }
 
 impl CloseRequest {
-    /// The person closed it themselves (the HTTP button): nothing to gate.
-    pub fn by_person() -> Self {
-        Self {
-            territories_covered: (1..=6).collect(),
-            their_words: "(closed from the page)".into(),
-            close_early_confirmed: true,
-        }
-    }
 }
 
 /// How many territories the interview has.

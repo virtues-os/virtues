@@ -36,6 +36,7 @@ export function crumbMenuItems(
 	here: string,
 	open: (route: string) => void,
 ): ContextMenuItem[] {
+	if (menu.kind === 'choices') return menu.items();
 	const current = here.split(/[?#]/)[0];
 	const recordRow = (row: RecentRow): ContextMenuItem => ({
 		id: row.url,
@@ -48,7 +49,7 @@ export function crumbMenuItems(
 	if (menu.kind === 'mode') return modeItems(menu.mode, menu.group, current, open);
 
 	if (menu.kind === 'thread') {
-		const members = recentRows({ pinned: true }).filter(
+		const members = recentRows().filter(
 			(r) =>
 				(r.kind === 'chat' && r.session.thread_id === menu.id) ||
 				(r.kind === 'page' && (r.page.threads ?? []).some((t) => t.id === menu.id)),
@@ -70,7 +71,7 @@ export function crumbMenuItems(
 						action: () => open(homeOf(a)),
 					}),
 				)
-			: recentRows({ pinned: true })
+			: recentRows()
 					.filter((r) => r.kind === list.kind)
 					.slice(0, LIST_ROWS)
 					.map(recordRow);

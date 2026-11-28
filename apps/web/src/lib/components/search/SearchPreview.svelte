@@ -101,7 +101,7 @@
 
 	/** A thread's filed records by week, oldest week first, and its latest few. */
 	function threadPreview(id: string, title: string): Preview {
-		const members = recentRows({ pinned: true }).filter((r) => projectOfRow(r) === id);
+		const members = recentRows().filter((r) => projectOfRow(r) === id);
 		const now = Date.now();
 		const weeks = Array.from({ length: 12 }, () => 0);
 		for (const m of members) {

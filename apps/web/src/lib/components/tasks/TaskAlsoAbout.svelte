@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
-	 * What else a task is about: each as a link to it with a way to remove
-	 * it, and Add, which searches threads and subjects. The task's home is
+	 * A task's links, which are what else it is about: each opens what it
+	 * names and has a way to remove it, and Add, which searches threads and subjects. The task's home is
 	 * not offered, because it is already there.
 	 */
 	import type { Task, TaskLink, TaskPatch } from '$lib/api/client';
@@ -24,6 +24,13 @@
 	} = $props();
 
 	let searchAt = $state<{ x: number; y: number } | null>(null);
+	let addEl = $state<HTMLButtonElement | null>(null);
+
+	/** The search opens under Add, so the keyboard gets it in the right place too. */
+	function search() {
+		const r = addEl?.getBoundingClientRect();
+		searchAt = { x: r?.left ?? 0, y: (r?.bottom ?? 0) + 4 };
+	}
 	const links = $derived(task.also_about ?? []);
 
 	function save(next: TaskLink[]) {
@@ -53,7 +60,7 @@
 				<button
 					type="button"
 					class="remove"
-					aria-label={`No longer about ${subjectName(link)}`}
+					aria-label={`Remove the link to ${subjectName(link)}`}
 					onclick={() => save(links.filter((l) => !sameLink(l, link)))}
 				>
 					<Icon icon="mynaui:x" width="12" />
@@ -62,9 +69,11 @@
 		</span>
 	{/each}
 	{#if !readonly}
-		<button type="button" class="fact add" onclick={(e) => (searchAt = { x: e.clientX, y: e.clientY })}>Add</button>
+		<button type="button" class="fact add" aria-label={plain && links.length === 0 ? undefined : "Add a link"} bind:this={addEl} onclick={search}>
+			{#if !plain}Add{:else if links.length === 0}None{:else}<Icon icon="mynaui:plus" width="14" />{/if}
+		</button>
 	{:else if links.length === 0}
-		<span class="none">Nothing else</span>
+		<span class="none">{plain ? 'None' : 'Nothing else'}</span>
 	{/if}
 </span>
 
@@ -130,15 +139,46 @@
 		color: var(--color-foreground);
 	}
 	.plain .fact {
-		font-size: var(--text-label);
+		font-size: var(--text-body);
 		color: var(--color-foreground);
 	}
+	/* It lines up with the other rows' values, which sit 8px in from the
+	   edge this row hangs over. */
 	.plain .none {
-		font-size: var(--text-label);
-		color: var(--color-foreground-subtle);
+		padding: 0 8px;
+		font-size: var(--text-body);
+		color: var(--color-foreground-muted);
+	}
+	/* In a column of properties each link is a chip, like the thread above
+	   it, and the way to add one reads as a value not yet set. */
+	.plain {
+		gap: 4px 8px;
+		margin-left: -8px;
+	}
+	.plain .chip {
+		min-height: 28px;
+		padding: 0 4px 0 8px;
+		border-radius: var(--radius-md);
+	}
+	.plain .chip:hover {
+		background: var(--hover-bg);
+	}
+	.plain .chip .fact {
+		margin: 0;
+		padding: 0;
+	}
+	.plain .chip .fact:hover {
+		background: none;
+	}
+	.plain .remove {
+		margin-left: 0;
 	}
 	.plain .add {
-		color: var(--color-primary);
+		min-height: 28px;
+		margin: 0;
+		padding: 0 8px;
+		border-radius: var(--radius-md);
+		color: var(--color-foreground-muted);
 	}
 	.none {
 		font-size: var(--text-small);

@@ -7,10 +7,14 @@
 //! - A record with a start and an end (a calendar event, a workout, any
 //!   `data_*` row with `started_at` and `ended_at`) that the owner added to the
 //!   thread. The part before now is spent; the part after is ahead.
-//! - The thread's own tasks. A task has no length, so it is one dot: an open
+//! - The thread's own tasks. A task counts for the time it takes, or one dot
+//!   when it has none: an open
 //!   task with a date is ahead on that day (or today, once its day has
 //!   passed, since it is still to do), and a task finished that week is spent
 //!   on the day it was finished. A task counts only in its home.
+//! - Time spent in the app on the thread's tabs (`app_thread_time`), merged
+//!   per thread so two devices at once count once. The app sends these spans
+//!   through [`record_time`].
 //! - A calendar event in no thread is recorded time in no thread, on the days
 //!   before now.
 //!
@@ -26,7 +30,7 @@ use sqlx::PgPool;
 use crate::api::day_summary::day_bounds;
 use crate::error::{Error, Result};
 
-/// Minutes in one dot, and what a task counts as.
+/// Minutes in one dot, and what a task with no time of its own counts as.
 pub const DOT_MINUTES: i64 = 15;
 
 /// Longer than this, a span is not time spent.
@@ -74,7 +78,7 @@ pub async fn week_at(pool: &PgPool, start: NaiveDate, now: DateTime<Utc>) -> Res
 
     let threads: Vec<(String, String, Option<String>, Option<String>)> = sqlx::query_as(
         "SELECT id, name, icon, accent_color FROM app_threads
-         WHERE deleted_at IS NULL AND archived_at IS NULL AND NOT is_backlog
+         WHERE deleted_at IS NULL AND state = 'active'
          ORDER BY sort_order ASC, updated_at DESC",
     )
     .fetch_all(pool)
@@ -92,9 +96,9 @@ pub async fn week_at(pool: &PgPool, start: NaiveDate, now: DateTime<Utc>) -> Res
         }
     }
 
-    // Each thread's own tasks: one dot each.
-    let tasks: Vec<(String, Option<NaiveDate>, Option<DateTime<Utc>>, String)> = sqlx::query_as(
-        "SELECT thread_id, due_on, closed_at, status FROM app_tasks
+    // Each thread's own tasks: the time each takes, or one dot when it has none.
+    let tasks: Vec<(String, Option<NaiveDate>, Option<DateTime<Utc>>, String, Option<i32>)> = sqlx::query_as(
+        "SELECT thread_id, due_on, closed_at, status, duration_minutes FROM app_tasks
          WHERE thread_id = ANY($1)
            AND applet_id IS NULL
            AND ((status IN ('open', 'active', 'ready') AND due_on IS NOT NULL)
@@ -105,17 +109,41 @@ pub async fn week_at(pool: &PgPool, start: NaiveDate, now: DateTime<Utc>) -> Res
     .bind(week_end)
     .fetch_all(pool)
     .await?;
-    for (thread_id, due_on, closed_at, status) in tasks {
+    for (thread_id, due_on, closed_at, status, duration) in tasks {
         let Some(row) = tally.get_mut(&thread_id) else { continue };
+        let minutes = duration.map_or(DOT_MINUTES, i64::from);
         if status == "done" {
             if let Some(i) = closed_at.and_then(|at| bounds.iter().position(|(s, e)| at >= *s && at < *e)) {
-                row[i].done_minutes += DOT_MINUTES;
+                row[i].done_minutes += minutes;
             }
         } else if let Some(due) = due_on {
             let day = due.max(today);
             if let Some(i) = days.iter().position(|d| *d == day) {
-                row[i].ahead_minutes += DOT_MINUTES;
+                row[i].ahead_minutes += minutes;
             }
+        }
+    }
+
+    // Time in the app on the thread's tabs, merged so overlapping spans from
+    // two devices count once.
+    let app_spans: Vec<(String, DateTime<Utc>, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT thread_id, started_at, ended_at FROM app_thread_time
+         WHERE thread_id = ANY($1) AND started_at < $3 AND ended_at > $2
+         ORDER BY thread_id, started_at",
+    )
+    .bind(&ids)
+    .bind(week_start)
+    .bind(week_end)
+    .fetch_all(pool)
+    .await?;
+    let mut by_thread: HashMap<String, Vec<(DateTime<Utc>, DateTime<Utc>)>> = HashMap::new();
+    for (thread, started, ended) in app_spans {
+        by_thread.entry(thread).or_default().push((started, ended));
+    }
+    for (thread, spans) in by_thread {
+        let Some(row) = tally.get_mut(&thread) else { continue };
+        for (started, ended) in merge_spans(spans) {
+            add_span(row, &bounds, started, ended, now);
         }
     }
 
@@ -153,6 +181,75 @@ pub async fn week_at(pool: &PgPool, start: NaiveDate, now: DateTime<Utc>) -> Res
             .collect(),
         unfiled_minutes: unfiled.into_iter().map(|d| d.done_minutes).collect(),
     })
+}
+
+/// Spans sorted by start, joined where they overlap or touch.
+fn merge_spans(mut spans: Vec<(DateTime<Utc>, DateTime<Utc>)>) -> Vec<(DateTime<Utc>, DateTime<Utc>)> {
+    spans.sort_by_key(|s| s.0);
+    let mut out: Vec<(DateTime<Utc>, DateTime<Utc>)> = Vec::new();
+    for (started, ended) in spans {
+        match out.last_mut() {
+            Some(last) if started <= last.1 => last.1 = last.1.max(ended),
+            _ => out.push((started, ended)),
+        }
+    }
+    out
+}
+
+/// One span of time spent in the app on a thread's tabs.
+#[derive(Debug, Clone, Deserialize)]
+pub struct TimeSpan {
+    pub thread_id: String,
+    pub started_at: DateTime<Utc>,
+    pub ended_at: DateTime<Utc>,
+}
+
+/// What a device sends: the spans it counted since it last sent.
+#[derive(Debug, Clone, Deserialize)]
+pub struct RecordTimeRequest {
+    pub device_id: String,
+    pub spans: Vec<TimeSpan>,
+}
+
+/// The most spans one request may carry.
+const MAX_SPANS: usize = 500;
+
+/// Store spans of time spent in the app on threads. A span that ends before
+/// it starts, lasts twelve hours or more, ends in the future, or names a
+/// thread that is gone is left out. Sending the same span twice stores it
+/// once. Returns how many were stored.
+pub async fn record_time(pool: &PgPool, req: RecordTimeRequest) -> Result<u64> {
+    let device = req.device_id.trim();
+    if device.is_empty() {
+        return Err(Error::InvalidInput("device_id is required".into()));
+    }
+    if req.spans.len() > MAX_SPANS {
+        return Err(Error::InvalidInput(format!("At most {MAX_SPANS} spans at a time")));
+    }
+    let latest = Utc::now() + Duration::minutes(5);
+    let mut stored = 0;
+    for span in req.spans {
+        if span.ended_at <= span.started_at
+            || span.ended_at - span.started_at >= Duration::hours(LONGEST_SPAN_HOURS)
+            || span.ended_at > latest
+        {
+            continue;
+        }
+        let done = sqlx::query(
+            "INSERT INTO app_thread_time (thread_id, device_id, started_at, ended_at)
+             SELECT $1, $2, $3, $4 WHERE EXISTS (SELECT 1 FROM app_threads WHERE id = $1 AND deleted_at IS NULL)
+             ON CONFLICT (thread_id, device_id, started_at) DO UPDATE SET ended_at = GREATEST(app_thread_time.ended_at, EXCLUDED.ended_at)",
+        )
+        .bind(&span.thread_id)
+        .bind(device)
+        .bind(span.started_at)
+        .bind(span.ended_at)
+        .execute(pool)
+        .await
+        .map_err(|e| Error::Database(format!("Failed to store time spent: {e}")))?;
+        stored += done.rows_affected();
+    }
+    Ok(stored)
 }
 
 /// Split a span over the days it touches: before `now` is spent, after is
@@ -239,6 +336,29 @@ mod tests {
         DateTime::parse_from_rfc3339(s).unwrap().to_utc()
     }
 
+    /// Time in the app counts as spent, and two devices on the thread at once
+    /// count once. A span that ends before it starts is left out.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn time_in_the_app_counts_once(pool: PgPool) {
+        sqlx::query("INSERT INTO app_threads (id, name) VALUES ('nb_tide', 'Read about tides')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let span = |from: &str, to: &str| TimeSpan { thread_id: "nb_tide".into(), started_at: at(from), ended_at: at(to) };
+        let first = RecordTimeRequest {
+            device_id: "mac".into(),
+            spans: vec![span("2026-01-06T10:00:00Z", "2026-01-06T10:30:00Z"), span("2026-01-06T11:00:00Z", "2026-01-06T10:00:00Z")],
+        };
+        assert_eq!(record_time(&pool, first).await.unwrap(), 1);
+        let second = RecordTimeRequest { device_id: "phone".into(), spans: vec![span("2026-01-06T10:15:00Z", "2026-01-06T10:45:00Z")] };
+        assert_eq!(record_time(&pool, second).await.unwrap(), 1);
+
+        let start = NaiveDate::from_ymd_opt(2026, 1, 5).unwrap();
+        let w = week_at(&pool, start, at("2026-01-07T12:00:00Z")).await.unwrap();
+        let tide = &w.threads.iter().find(|t| t.id == "nb_tide").unwrap().days;
+        assert_eq!(tide[1].done_minutes, 45, "10:00 to 10:45 on Tuesday, counted once");
+    }
+
     async fn event(pool: &PgPool, id: &str, start: &str, end: &str) {
         sqlx::query(
             "INSERT INTO data_calendar_event (id, title, started_at, ended_at, source_stream_id, source_table, source_provider)
@@ -254,13 +374,13 @@ mod tests {
 
     /// A filed event splits at now into spent and ahead, a dated task is a
     /// dot ahead, a finished one a dot spent, a past open task waits on
-    /// today, and an unfiled event is time in no thread. Backlog threads
+    /// today, and an unfiled event is time in no thread. Background threads
     /// stay out, and so does an all-day span.
     #[sqlx::test(migrations = "./migrations")]
     async fn a_week_counts_filed_time_and_tasks(pool: PgPool) {
         sqlx::query(
-            "INSERT INTO app_threads (id, name, is_backlog)
-             VALUES ('nb_hall', 'Repaint the hallway', false), ('nb_later', 'Learn to bake', true)",
+            "INSERT INTO app_threads (id, name, state)
+             VALUES ('nb_hall', 'Repaint the hallway', 'active'), ('nb_later', 'Learn to bake', 'background')",
         )
         .execute(&pool)
         .await
@@ -288,7 +408,11 @@ mod tests {
         };
         let made = create_tasks(
             &pool,
-            vec![task("Buy tape", Some("2030-01-11")), task("Pick a color", Some("2030-01-07")), task("Sand", None)],
+            vec![
+                NewTask { duration_minutes: Some(40), ..task("Buy tape", Some("2030-01-11")) },
+                task("Pick a color", Some("2030-01-07")),
+                task("Sand", None),
+            ],
             Origin::Owner,
             &Writer::owner(),
         )
@@ -310,7 +434,7 @@ mod tests {
         assert_eq!((hall[2].done_minutes, hall[2].ahead_minutes - DOT_MINUTES), (60, 60));
         // "Pick a color" was due Monday and is still open, so it waits on today.
         assert_eq!(hall[2].ahead_minutes, 60 + DOT_MINUTES);
-        assert_eq!(hall[4].ahead_minutes, DOT_MINUTES, "Buy tape is a dot on Friday");
+        assert_eq!(hall[4].ahead_minutes, 40, "Buy tape takes forty minutes, on Friday");
         assert_eq!(hall[3], WeekDay { date: start + Duration::days(3), ..Default::default() }, "an all-day span is left out");
         assert_eq!(hall[1].done_minutes, DOT_MINUTES, "Sand was finished on Tuesday");
         assert_eq!(hall.iter().map(|d| d.done_minutes).sum::<i64>(), 60 + DOT_MINUTES);

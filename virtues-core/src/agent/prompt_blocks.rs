@@ -33,7 +33,6 @@ use futures::future::BoxFuture;
 /// Who authors a block's content. Rendered into nothing today; the
 /// precedence preamble renders from this once the reorder slice lands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
 pub enum Author {
     /// Us — the product's own voice (character, tool guidance).
     System,
@@ -47,7 +46,6 @@ pub enum Author {
 
 /// Declarative blocks describe; imperative blocks bind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
 pub enum Mood {
     Declarative,
     Imperative,
@@ -57,7 +55,6 @@ pub enum Mood {
 /// slice lands, registry order must be non-decreasing in cadence (stable
 /// prefix first), with the one deliberate exception of rules-last.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-#[allow(dead_code)]
 pub enum Cadence {
     /// Never changes for a given box (character, tool guidance).
     Static,
@@ -77,14 +74,10 @@ pub struct BlockMeta {
     /// `build_personalized_prompt` — this is `"base"` until the reorder slice
     /// splits it.
     pub tag: &'static str,
-    #[allow(dead_code)]
     pub author: Author,
-    #[allow(dead_code)]
     pub mood: Mood,
     /// Precedence rung: higher outranks lower when sections conflict.
-    #[allow(dead_code)]
     pub rung: u8,
-    #[allow(dead_code)]
     pub cadence: Cadence,
 }
 

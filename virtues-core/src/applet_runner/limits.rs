@@ -144,18 +144,6 @@ pub async fn spend_micros_last_day(db: &PgPool, applet_id: &str) -> Result<i64> 
     Ok(total.unwrap_or(0))
 }
 
-/// LLM spend recorded against one run, in micros-USD. Used by the detail page
-/// to show what a run actually cost; the live cap is tracked in memory.
-pub async fn spend_micros_for_run(db: &PgPool, run_id: &str) -> Result<i64> {
-    let total: Option<i64> = sqlx::query_scalar(
-        "SELECT COALESCE(SUM(cost_micros), 0)::bigint FROM app_ai_calls WHERE applet_run_id = $1",
-    )
-    .bind(run_id)
-    .fetch_one(db)
-    .await?;
-    Ok(total.unwrap_or(0))
-}
-
 /// Run attempts by this applet inside a rolling window.
 ///
 /// Counts every row that represents an *attempt the applet made* — success,

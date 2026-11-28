@@ -218,7 +218,7 @@ function emptyGroups(here: string | null): SearchGroup[] {
 	const project = projectId ? projectStore.projects.find((p) => p.id === projectId) : null;
 	if (project && !project.archived_at) {
 		const members = rows.filter((r) => projectOfRow(r) === project.id).slice(0, HERE_ROWS);
-		const own = recentRows({ pinned: true }).find((r) => r.url === `/thread/${project.id}`);
+		const own = recentRows().find((r) => r.url === `/thread/${project.id}`);
 		const hereRows = [...(own && own.url !== current ? [own] : []), ...members];
 		if (hereRows.length) {
 			groups.push({ label: `In ${project.name}`, rows: hereRows.map((record) => ({ kind: 'record', record })) });
@@ -262,7 +262,7 @@ export function searchGroups(input: {
 		return [{ label: 'Commands', rows: rows.map((command) => ({ kind: 'command', command })) }];
 	}
 	if (scope) {
-		const all = recentRows({ pinned: true }).filter((r) => r.kind === scope);
+		const all = recentRows().filter((r) => r.kind === scope);
 		const rows = text ? matching(all, text, SCOPED_ROWS) : all.slice(0, SCOPED_ROWS);
 		return [{ label: null, rows: rows.map((record) => ({ kind: 'record', record })) }];
 	}
@@ -285,7 +285,7 @@ export function searchGroups(input: {
 	};
 	if (commands.leading) groups.push(commandGroup);
 
-	const records = matching(recentRows({ pinned: true }), text, MATCH_ROWS);
+	const records = matching(recentRows(), text, MATCH_ROWS);
 	if (records.length) groups.push({ label: null, rows: records.map((record) => ({ kind: 'record', record })) });
 
 	const people = matchEntities(text, ENTITY_ROWS);
@@ -317,6 +317,7 @@ const ROOMS: Record<string, { route: string; noun: string; glyph: string }> = {
 	app_chat: { route: '/chat', noun: 'Chat', glyph: 'atlas:chats' },
 	app_page: { route: '/page', noun: 'Page', glyph: 'atlas:pages' },
 	content_bookmark: { route: '/bookmark', noun: 'Bookmark', glyph: 'atlas:bookmarks' },
+	content_photo: { route: '/photo', noun: 'Photo', glyph: 'atlas:media' },
 };
 
 /** The glyph for a content hit: its view's, else the one for records. */

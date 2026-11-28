@@ -407,25 +407,6 @@ fn unavailable(e: sqlx::Error) -> AuthError {
     }
 }
 
-/// Periodic cleanup — drop pair tokens whose TTL elapsed in a non-active state.
-pub async fn cleanup_expired(pool: &PgPool) -> crate::Result<u64> {
-    // Past expires_at, every terminal state is safe to delete — the token
-    // can no longer be claimed, confirmed, or re-consumed. (`consumed`
-    // tokens stay useful for ~60s as a re-claim window inside the consume
-    // path; the WS-4 sweeper enforces that grace window separately.)
-    let tokens = sqlx::query(
-        "DELETE FROM app_pair_token \
-         WHERE expires_at < now() \
-           AND status IN ('pending', 'authorized', 'expired', 'denied', 'consumed')",
-    )
-    .execute(pool)
-    .await
-    .map_err(|e| crate::Error::Database(format!("cleanup pair tokens: {e}")))?
-    .rows_affected();
-
-    Ok(tokens)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

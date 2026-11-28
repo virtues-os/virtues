@@ -25,7 +25,6 @@
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import { chatInstances } from "$lib/stores/chatInstances.svelte";
 	import { isTemporaryRoute } from "$lib/components/chat/state/chatRoute";
-	import { pinsStore } from "$lib/stores/pins.svelte";
 	import { identityOf } from "$lib/refs/identity.svelte";
 	import { projectStore } from "$lib/stores/project.svelte";
 	import { installRevalidate } from "$lib/stores/revalidate";
@@ -36,6 +35,7 @@
 	import { sidebarState } from "$lib/stores/sidebarState.svelte";
 	import { pageDisplay } from "$lib/stores/pageDisplay.svelte";
 	import Icon from "$lib/components/Icon.svelte";
+	import { startThreadTime } from "$lib/threads/timeTracker.svelte";
 	import { onMount, onDestroy } from "svelte";
 	import { markStartup } from "$lib/perf/startup";
 	import { createAIContext } from "@ai-sdk/svelte";
@@ -167,6 +167,9 @@
 	// the app on a computer (`webLinks.ts`).
 	onMount(() => listenForWebLinks());
 
+	// Time spent on a thread's tabs, for its week (`lib/threads/timeTracker`).
+	onMount(() => startThreadTime());
+
 	// Glass catches the light where the pointer is: the glass under it keeps
 	// the pointer's place in --lq-x and --lq-y, which its glint is drawn at
 	// (`.lq`, app.css). One listener for the whole window.
@@ -234,7 +237,6 @@
 
 		// Load global data, and reload it whenever the app comes back into view.
 		chatSessions.load();
-		pinsStore.load();
 		projectStore.load();
 		installRevalidate();
 		initTheme();

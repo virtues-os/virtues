@@ -37,8 +37,6 @@
 		// The sidebar rows' hover controls.
 		more: 'mynaui:dots',
 		filter: 'mynaui:filter',
-		pin: 'mynaui:pin',
-		pinned: 'mynaui:pin-solid',
 
 		// Settings' own rows.
 		profile: 'mynaui:user-square',
@@ -100,9 +98,8 @@
 	export const SHELL_GLYPH_PX = 16;
 
 	/**
-	 * The size of a door's glyph on the sidebar's rows. Pins draw an 18px
-	 * tile to match (PinGlyph). At 16px in the 44px rail the glyphs looked
-	 * small for their rows.
+	 * The size of a door's glyph on the sidebar's rows. At 16px in the 44px
+	 * rail the glyphs looked small for their rows.
 	 */
 	export const ROW_GLYPH_PX = 18;
 </script>

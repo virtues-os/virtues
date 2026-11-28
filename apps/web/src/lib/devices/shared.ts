@@ -10,6 +10,7 @@ import {
 	type CollectorStatus,
 	type PaneOpened
 } from '$lib/tauri/bridge';
+import { ApiError, apiGet, apiSend } from '$lib/api/client';
 import { confirmAction } from '$lib/stores/dialog.svelte';
 import { isTauri } from '$lib/utils/platform';
 import { toast } from 'svelte-sonner';
@@ -237,6 +238,8 @@ export function kindIcon(k: DeviceKind): string {
  */
 export type PermissionCopy = {
 	label: string;
+	/** What Virtues reads with it on. */
+	reads?: string;
 	costs: string;
 	/** What to do once the pane is open, in System Settings' own words. */
 	fix?: string;
@@ -262,6 +265,7 @@ const DRAG_FIX = `System Settings opens with ${COLLECTOR_LIST_NAME} ready to dra
 export const PERMISSION_COPY: Record<string, PermissionCopy> = {
 	full_disk_access: {
 		label: 'Full Disk Access',
+		reads: 'Messages and their attachments',
 		costs: "your Mac can't read Messages or Safari history",
 		fix: FULL_DISK_ACCESS_FIX,
 		dragFix: DRAG_FIX,
@@ -273,6 +277,7 @@ export const PERMISSION_COPY: Record<string, PermissionCopy> = {
 	// for both only ever hid the Safari half.
 	safari_library: {
 		label: 'Safari history',
+		reads: 'Safari history and bookmarks',
 		costs: "your Mac can't read Safari history or bookmarks",
 		fix: FULL_DISK_ACCESS_FIX,
 		dragFix: DRAG_FIX,
@@ -281,6 +286,7 @@ export const PERMISSION_COPY: Record<string, PermissionCopy> = {
 	},
 	accessibility: {
 		label: 'Accessibility',
+		reads: "The title of the window you're using",
 		costs: 'your Mac records app events without window titles',
 		fix: `Turn on ${COLLECTOR_LIST_NAME} in the list.`,
 		dragFix: DRAG_FIX,
@@ -291,12 +297,14 @@ export const PERMISSION_COPY: Record<string, PermissionCopy> = {
 	// commands, which come with the call-recording settings.
 	system_audio: {
 		label: 'System Audio Recording',
+		reads: 'The other side of your calls',
 		costs: "your Mac records only your side of calls",
 		fix: `Turn on ${COLLECTOR_LIST_NAME} under Screen & System Audio Recording.`,
 		pane: 'Screen & System Audio Recording'
 	},
 	microphone: {
 		label: 'Microphone',
+		reads: 'Your side of your calls',
 		costs: "your Mac records only the other side of calls",
 		fix: `Turn on ${COLLECTOR_LIST_NAME} under Microphone.`,
 		pane: 'Microphone'
@@ -328,23 +336,6 @@ export function deniedPermissions(device: Pick<Device, 'permissions'>) {
 	return [...names].map(
 		(name) => PERMISSION_COPY[name] ?? { label: name, costs: "your Mac can't read some data" }
 	);
-}
-
-/**
- * The mirror: what it says it DOES have. Worth stating positively — "Full Disk
- * Access ✓" is the sentence that ends the "is this a permission problem?"
- * question, and a panel that only ever shows problems can't answer it.
- *
- * A name in `denied[]` wins over a stale `true`, so the two lists can never
- * both claim the same capability.
- */
-export function grantedPermissions(device: Pick<Device, 'permissions'>) {
-	const p = device.permissions;
-	if (!p) return [];
-	const denied = new Set(p.denied ?? []);
-	return Object.entries(PERMISSION_COPY)
-		.filter(([key]) => (p as Record<string, unknown>)[key] === true && !denied.has(key))
-		.map(([, copy]) => copy);
 }
 
 /** One macOS permission, as a Mac permissions panel shows it. */
@@ -410,7 +401,7 @@ export function macPermissionsFromDevice(device: Pick<Device, 'permissions'> | n
 }
 
 /** One permission as a collector last reported it, for a plain row. */
-export type ReportedPermission = { key: string; label: string; costs: string; granted: boolean | null };
+export type ReportedPermission = { key: string; label: string; reads?: string; costs: string; granted: boolean | null };
 
 /**
  * Every permission a Mac's collector last reported, in the order a person
@@ -422,6 +413,7 @@ export function reportedPermissions(device: Pick<Device, 'permissions'> | null):
 	const rows: ReportedPermission[] = macPermissionsFromDevice(device).map((p) => ({
 		key: p.key,
 		label: p.label,
+		reads: p.reads,
 		costs: p.costs,
 		granted: p.granted,
 	}));
@@ -430,14 +422,9 @@ export function reportedPermissions(device: Pick<Device, 'permissions'> | null):
 	for (const key of ['system_audio', 'microphone'] as const) {
 		const v = reported?.[key];
 		if (typeof v !== 'boolean' && !denied.has(key)) continue;
-		rows.push({ key, label: PERMISSION_COPY[key].label, costs: PERMISSION_COPY[key].costs, granted: denied.has(key) ? false : (v as boolean) });
+		rows.push({ key, label: PERMISSION_COPY[key].label, reads: PERMISSION_COPY[key].reads, costs: PERMISSION_COPY[key].costs, granted: denied.has(key) ? false : (v as boolean) });
 	}
 	return rows;
-}
-
-/** The Mac permissions a device reports as off, one per row a panel draws. */
-export function deniedMacPermissions(device: Pick<Device, 'permissions'> | null): MacPermission[] {
-	return macPermissionsFromDevice(device).filter((p) => p.granted === false);
 }
 
 /**
@@ -546,17 +533,15 @@ export async function revokeDeviceFlow(
 
 	/** DELETE one row; true when it went. */
 	const revoke = async (d: Device, what: string): Promise<boolean> => {
-		const resp = await fetch(`/api/devices/${d.id}`, { method: 'DELETE' });
-		if (resp.status === 409) {
-			lastDevice();
+		try {
+			await apiSend('DELETE', `/devices/${d.id}`);
+			return true;
+		} catch (e) {
+			if (!(e instanceof ApiError)) throw e;
+			if (e.status === 409) lastDevice();
+			else failed(what, e.message);
 			return false;
 		}
-		if (!resp.ok) {
-			const data = await resp.json().catch(() => ({}));
-			failed(what, data.error ?? `HTTP ${resp.status}`);
-			return false;
-		}
-		return true;
 	};
 
 	try {
@@ -566,7 +551,7 @@ export async function revokeDeviceFlow(
 			// device, which the server refuses, rather than revoke its
 			// collector and then be refused.
 			if (companions.length) {
-				const listed = await fetch('/api/devices').then((r) => r.json() as Promise<DevicesResponse>);
+				const listed = await apiGet<DevicesResponse>('/devices');
 				const gone = new Set([device.id, ...companions.map((c) => c.id)]);
 				if (!listed.devices.some((d) => !gone.has(d.id))) {
 					lastDevice();

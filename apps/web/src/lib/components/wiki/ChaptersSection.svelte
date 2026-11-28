@@ -22,7 +22,7 @@
 	import IconButton from '$lib/components/IconButton.svelte';
 	import { contextMenu } from '$lib/stores/contextMenu.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
-	import { getChapters, listYears, updateChapter, deleteChapter, type ChapterApi } from '$lib/wiki/api';
+	import { getArticle, getChapters, listYears, updateChapter, deleteChapter, type ChapterApi } from '$lib/wiki/api';
 
 	let loading = $state(true);
 	let chapters = $state<ChapterApi[]>([]);
@@ -109,9 +109,9 @@
 	}
 
 	async function openChapter(ch: ChapterApi) {
-		// The chapter's article page, made by the interview's finisher.
-		const res = await fetch(`/api/wiki/articles/chapter/${ch.id}`);
-		const article = res.ok ? await res.json() : null;
+		// The chapter's article page, made by the interview's finisher. A
+		// chapter without one, or a server that can't say, gets the short note.
+		const article = await getArticle('chapter', ch.id).catch(() => null);
 		if (article?.page_id) {
 			windowShellStore.openRouteBeside(`/page/${article.page_id}`);
 			return;

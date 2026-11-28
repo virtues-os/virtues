@@ -106,7 +106,7 @@
 	}
 
 	async function openArticle() {
-		const article = await getArticle("thing", thing.id);
+		const article = await getArticle("thing", thing.id).catch(() => null);
 		if (article?.page_id) windowShellStore.openTabFromRoute(`/page/${article.page_id}`);
 		else toast.error("Your server couldn't open that page", { description: "Try again" });
 	}
@@ -124,7 +124,8 @@
 		starting = true;
 		try {
 			await startThingArticle(thing.id);
-			await reload();
+			// The page started. A refresh that fails leaves the old view until the next load.
+			await reload().catch(() => {});
 		} catch (e) {
 			toast.error("Your server couldn't start that page", {
 				description: e instanceof Error ? e.message : undefined,

@@ -331,10 +331,9 @@ In dependency order:
    exists, becomes a *second* badge.
 3. **Compose the novelty embed input from evidence** (`embed_input_for_event`),
    prose unchanged. Re-embed the whole corpus afterwards.
-4. **Correction surfacing.** `UpdateTemporalEventRequest` carries only
-   `user_label`, `user_location`, `user_notes` — there is **no way to hide an
-   event** from the API, and deleting is a hard `DELETE FROM wiki_events`. Add
-   `user_hidden` to the request before wiring any "hide" in the UI.
+4. **Correction surfacing.** No route edits or hides a single event: there
+   is **no way to hide an event** from the API. Add a route that sets
+   `user_hidden` (and the label fields) before wiring any "hide" in the UI.
 5. **Unblock the catch-up queue** — its floor counts all events while narration's
    floor counts `NOT is_unknown AND NOT user_hidden`, so empty days can block
    real failures behind them. Export the predicate rather than duplicating it.

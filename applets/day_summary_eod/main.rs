@@ -311,14 +311,6 @@ async fn main() -> Result<()> {
     output(&summary, &config)
 }
 
-/// Pick "yesterday" in the user's configured timezone. Falls back to UTC.
-#[allow(dead_code)]
-async fn resolve_user_yesterday(pool: &sqlx::PgPool) -> NaiveDate {
-    let (tz, _hour) = load_user_maintenance(pool).await;
-    let now_local = chrono::Utc::now().with_timezone(&tz);
-    now_local.date_naive() - chrono::Duration::days(1)
-}
-
 /// The local hour the nightly chain runs at. 4am: the day is definitively over,
 /// late collector data (audio chunks still transcribing, final visits) has
 /// settled, it is before the user wakes so the autobiography is ready for them,

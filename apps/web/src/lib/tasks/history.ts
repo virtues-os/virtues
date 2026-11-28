@@ -16,7 +16,7 @@ const FIELD_NAMES: Record<string, string> = {
 	person_id: 'its home',
 	place_id: 'its home',
 	org_id: 'its home',
-	also_about: 'what it is also about',
+	also_about: 'its links',
 	recur_every: 'how often it repeats',
 	recur_unit: 'how often it repeats',
 	result_url: 'the result',
@@ -35,7 +35,7 @@ export function eventLine(e: TaskEvent, source?: string): string {
 			const said: Record<string, string> = {
 				ready: 'finished a run and left a result',
 				done: e.author === 'owner' ? 'closed it' : 'finished it',
-				dismissed: 'dismissed it',
+				dismissed: 'put it away',
 				active: 'started working on it',
 				open: e.author === 'owner' ? 'sent it back' : 'put it back in the queue',
 			};
@@ -49,6 +49,13 @@ export function eventLine(e: TaskEvent, source?: string): string {
 			const changed = [...new Set(fields.map((f) => FIELD_NAMES[f] ?? f))];
 			return `${who} changed ${changed.join(' and ')}`;
 		}
+		case 'note':
+			// The assistant gave a request back, with one sentence on why only you can do it.
+			if (body.given_back === true) {
+				const why = String(body.text ?? '').trim();
+				return why ? `The assistant gave this back to you. ${why}` : 'The assistant gave this back to you';
+			}
+			return String(body.text ?? '');
 		default:
 			return String(body.text ?? '');
 	}

@@ -266,8 +266,7 @@ async fn build_section(
         "place" => {
             // The most recent resolved visit — current if still open. The
             // place name lives in wiki_places via wiki_refs;
-            // data_location_visit.place_name is never populated (the join is
-            // the one dayline/context.rs uses for the same reason).
+            // data_location_visit.place_name is never populated.
             let row = sqlx::query(
                 r#"SELECT p.name, v.started_at, v.ended_at
                    FROM data_location_visit v

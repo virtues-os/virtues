@@ -9,6 +9,7 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 import type { ChapterApi } from '$lib/wiki/api';
 
 const api = vi.hoisted(() => ({
+	getArticle: vi.fn(),
 	getChapters: vi.fn(),
 	listYears: vi.fn(),
 	updateChapter: vi.fn(),

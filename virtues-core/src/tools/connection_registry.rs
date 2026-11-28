@@ -1,12 +1,9 @@
-//! The public MCP Registry (registry.modelcontextprotocol.io), searched from
-//! the box so the owner can connect any listed server (agents/plan/mcp-plan.md
-//! part 1). The registry is a list of servers and their addresses; it says
-//! nothing about how often a server is used, so the order the owner sees is
-//! [`FEATURED`] first and then the registry's own.
+//! The public MCP Registry (registry.modelcontextprotocol.io), read by the
+//! box for the [`FEATURED`] servers the owner can connect with one tap
+//! (agents/plan/mcp-plan.md part 1). Anything else is added by its address.
 //!
 //! Only servers the box can connect with one sign-in are listed: a remote over
 //! streamable HTTP, at a fixed address, that needs no API key in a header.
-//! The owner's search text goes to the registry; nothing else does.
 
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -33,7 +30,6 @@ pub const FEATURED: &[&str] = &["net.todoist/mcp", "app.linear/linear"];
 /// How long the featured list is kept before it is read again.
 const FEATURED_FOR: Duration = Duration::from_secs(6 * 60 * 60);
 const TIMEOUT: Duration = Duration::from_secs(10);
-const SEARCH_LIMIT: usize = 50;
 
 /// One server the owner can connect.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -154,23 +150,6 @@ pub async fn featured() -> Result<Vec<Listing>> {
         }
     }
     *cache = Some((Instant::now(), listings.clone()));
-    Ok(listings)
-}
-
-/// Servers matching `query`, featured ones first.
-pub async fn search(query: &str) -> Result<Vec<Listing>> {
-    let mut url = url::Url::parse(REGISTRY)?.join("/v0/servers")?;
-    url.query_pairs_mut()
-        .append_pair("search", query.trim())
-        .append_pair("version", "latest")
-        .append_pair("limit", &SEARCH_LIMIT.to_string());
-    let body = get(url).await?;
-    let mut listings: Vec<Listing> = body
-        .get("servers")
-        .and_then(Value::as_array)
-        .map(|servers| servers.iter().filter_map(listing).collect())
-        .unwrap_or_default();
-    listings.sort_by_key(|l| FEATURED.iter().position(|f| *f == l.registry).unwrap_or(FEATURED.len()));
     Ok(listings)
 }
 

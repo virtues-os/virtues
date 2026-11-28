@@ -226,7 +226,7 @@
 	// Set on every open and close: the rows change between them. Capped so a
 	// long Recent list does not drag the last words out.
 	let columnEl = $state<HTMLElement | null>(null);
-	const WORDS = ".panel-row-text, .sidebar-label, .door-meta, .group-head, .pin-head, .recent-zone";
+	const WORDS = ".panel-row-text, .sidebar-label, .door-meta, .group-head, .recent-zone";
 	const WORD_STAGGER_CAP = 16;
 	$effect(() => {
 		void isCollapsed;
@@ -242,7 +242,7 @@
 	// It is fixed to the window rather than to the aside, which starts below
 	// the header and clips. Open, it runs to the window's bottom air, as the
 	// panes do. Closed, it narrows to the rail and ends just under its last
-	// glyph (the doors, then the pins), so the rail rests on the painting as
+	// glyph (the doors, then the threads), so the rail rests on the painting as
 	// an object rather than a bar. Both sizes ease on the sidebar's clock,
 	// so the glass and the words move together.
 	//
@@ -260,11 +260,11 @@
 		const column = columnEl;
 		if (!column) return;
 		const measure = () => {
-			const end = column.querySelector(".pinned-zone") ?? column.querySelector(".panel-doors");
+			const end = column.querySelector(".threads-zone") ?? column.querySelector(".panel-doors");
 			if (!end) return;
 			// In the rail a group's label takes no room (.railed .group-head),
 			// and while the sidebar opens or closes it is partway there, so
-			// the pins below it are moving. Leaving out whatever height it
+			// the threads below it are moving. Leaving out whatever height it
 			// has now gives the rail's end in its closed layout at every
 			// moment, so the glass's target holds still for the whole close
 			// instead of moving on every frame.
@@ -272,12 +272,12 @@
 			const label = head ? head.getBoundingClientRect().height : 0;
 			railBottom = Math.round(end.getBoundingClientRect().bottom - label + RAIL_END_PX);
 		};
-		// The doors and the pins change size as they fold, and the pins mount
-		// and unmount with the first and last pin.
+		// The doors and the threads change size as they fold, and the threads
+		// mount and unmount with the first and last active thread.
 		const sizes = new ResizeObserver(measure);
 		const watch = () => {
 			sizes.disconnect();
-			column.querySelectorAll(".panel-doors, .pinned-zone").forEach((el) => sizes.observe(el));
+			column.querySelectorAll(".panel-doors, .threads-zone").forEach((el) => sizes.observe(el));
 		};
 		const parts = new MutationObserver(() => {
 			watch();
@@ -291,7 +291,7 @@
 			parts.disconnect();
 		};
 	});
-	// The rows load after the window opens, and the pins after them, so
+	// The rows load after the window opens, and the threads after them, so
 	// the rail cannot know its height at first. Until it has measured its
 	// rows it is not shown, and until the window has settled it takes each
 	// new size at once, so it never opens full height and then shrinks.
@@ -449,8 +449,8 @@
 	// ── Moving through the column by keyboard ─────────────────────────────
 	// Up and Down step through the rows and group heads, Home and End go to
 	// the first and last. Tab still moves on to the next control as usual.
-	// Alt-arrows belong to Pinned (they move a pin), so only bare arrows count.
-	const NAV_ROWS = ".panel-row:not(.panel-empty):not(.pin-drop-empty), .group-toggle";
+	// Alt-arrows move a door or a thread, so only bare arrows count.
+	const NAV_ROWS = ".panel-row:not(.panel-empty), .group-toggle";
 
 	function onColumnKey(e: KeyboardEvent) {
 		if (e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
@@ -768,7 +768,7 @@
 	   the left and loses a 2px blur, a row 12ms after the one above it
 	   (--i, set in document order). Closing, they go in 100ms, before the
 	   sidebar's edge reaches them, so no word is seen clipped. */
-	.sidebar-column :global(:is(.panel-row-text, .sidebar-label, .door-meta, .group-head, .pin-head, .recent-zone)) {
+	.sidebar-column :global(:is(.panel-row-text, .sidebar-label, .door-meta, .group-head, .recent-zone)) {
 		--word-delay: calc(130ms + var(--i, 0) * 12ms);
 		transition:
 			opacity 240ms var(--ease-premium) var(--word-delay),
@@ -776,7 +776,7 @@
 			filter 240ms var(--ease-premium) var(--word-delay);
 	}
 
-	.railed :global(:is(.panel-row-text, .sidebar-label, .door-meta, .group-head, .pin-head, .recent-zone)) {
+	.railed :global(:is(.panel-row-text, .sidebar-label, .door-meta, .group-head, .recent-zone)) {
 		transform: translateX(-4px);
 		filter: blur(2px);
 		transition:
@@ -785,12 +785,17 @@
 			filter 100ms ease-in;
 	}
 
-	.railed :global(:is(.panel-row-text, .sidebar-label, .door-meta, .row-actions, .row-unread, .group-head, .pin-head, .recent-zone)) {
+	.railed :global(:is(.panel-row-text, .sidebar-label, .door-meta, .row-actions, .row-unread, .group-head, .recent-zone)) {
 		opacity: 0;
 		pointer-events: none;
 	}
 
-	/* A group's label takes no room in the rail, so the pins stand the
+	/* In the rail a thread is its tile: what is in it stays out of the way. */
+	.railed :global(:is(.thread-kids, .thread-chev)) {
+		display: none;
+	}
+
+	/* A group's label takes no room in the rail, so the threads stand the
 	   same 16px below the doors as the doors stand below the ∴. Closing,
 	   the label goes first and its space closes after it; opening, the
 	   space opens at once, ready for the label. */
@@ -1018,7 +1023,7 @@
 		.sidebar-glass,
 		.sidebar-glass.railed,
 		.panel-body,
-		.sidebar-column :global(:is(.panel-row-text, .sidebar-label, .door-meta, .group-head, .pin-head, .recent-zone)),
+		.sidebar-column :global(:is(.panel-row-text, .sidebar-label, .door-meta, .group-head, .recent-zone)),
 		.sidebar-column :global(.group-head),
 		.sidebar-column.railed :global(.group-head),
 		.sidebar-column :global(.panel-row),

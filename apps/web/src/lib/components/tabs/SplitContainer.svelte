@@ -3,6 +3,7 @@
 	import type { DndEvent } from "svelte-dnd-action";
 	import { windowShellStore, SPLIT_GUTTER_PX } from "$lib/stores/window-shell.svelte";
 	import ActionToolbar from "./ActionToolbar.svelte";
+	import SwipeNav from "./SwipeNav.svelte";
 	import {
 		dndManager,
 		type DndTabItem,
@@ -576,6 +577,8 @@
 			<ChatView tab={newChatTab} active={true} />
 		</div>
 	{/if}
+
+	<SwipeNav container={containerRef} />
 </div>
 
 <style>

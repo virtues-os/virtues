@@ -198,9 +198,12 @@
 
 	$effect(() => {
 		const id = page.id;
-		void samePeople(id).then((rows) => {
-			if (page.id === id) same = rows;
-		});
+		// The "same person?" offers are optional: a failure offers none.
+		void samePeople(id)
+			.then((rows) => {
+				if (page.id === id) same = rows;
+			})
+			.catch(() => {});
 	});
 
 	function sharedWhat(other: SamePersonApi): string {

@@ -5,7 +5,7 @@
 	 *
 	 * The left end moves this tab back and forward. The middle says where the
 	 * page is (`tabs/crumbs.ts`, or the path a view publishes with
-	 * `paneActions.setCrumbs`), with the pin at its end. A chat's path stops
+	 * `paneActions.setCrumbs`). A chat's path stops
 	 * at its project, since its tab already says its name. A segment that holds
 	 * things opens a menu of them (`tabs/crumbMenus.ts`), and once one is
 	 * open, pointing at another segment opens its menu instead, as in the
@@ -25,7 +25,6 @@
 	import { pageWidth, PAGE_WIDTHS } from "$lib/stores/pageWidth.svelte";
 	import { contextMenu, type ContextMenuItem } from "$lib/stores/contextMenu.svelte";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
-	import { canPin, isPinned, togglePin } from "$lib/pins/pinAction";
 	import { crumbsForRoute } from "$lib/tabs/crumbs";
 	import { crumbMenuItems } from "$lib/tabs/crumbMenus";
 	import { getProjectMenuItems } from "$lib/utils/contextMenuItems";
@@ -46,9 +45,7 @@
 	/** Which segment is the page itself, or -1 when the path leaves it out. */
 	const pageAt = $derived(path.withoutPage ? -1 : path.crumbs.length - 1);
 	/** A door whose segment lists its own views (Threads) opens that menu on its own page too. */
-	const listsViews = (crumb: { menu?: { kind: string } }) => crumb.menu?.kind === 'threads';
-	const pinnable = $derived(canPin(tab.route));
-	const pinned = $derived(pinnable && isPinned(tab.route));
+	const listsViews = (crumb: { menu?: { kind: string } }) => crumb.menu?.kind === 'threads' || crumb.menu?.kind === 'choices';
 
 	// Only a thing with a name of its own renames here, through the same
 	// path as the tab and the sidebar (`renameRef`), so they all move together.
@@ -145,12 +142,6 @@
 		contextMenu.show({ x: e.clientX, y: e.clientY }, items);
 	}
 
-	function togglePinned() {
-		void togglePin({ url: tab.route, label: tab.label, icon: tab.icon }).catch((err) =>
-			console.error("[ActionToolbar] pin failed:", err),
-		);
-	}
-
 	const declared = $derived(pageWidth.declaredFor(tab.id));
 	const width = $derived(declared ? pageWidth.widthFor(declared.kind, declared.initial, declared.sheet) : undefined);
 	const widthLabel = $derived(PAGE_WIDTHS.find((w) => w.value === width)?.label);
@@ -226,12 +217,14 @@
 				{#if crumb.menu && (i !== pageAt || listsViews(crumb))}
 					<button
 						class="crumb link menu"
+						class:choices={crumb.menu.kind === "choices"}
 						class:root={i === 0}
 						class:open={openCrumb === i}
 						data-crumb-menu={i}
 						aria-haspopup="menu"
 						aria-expanded={openCrumb === i}
-						onclick={(e) => showCrumbMenu(i, e.currentTarget)}>{crumb.label}</button
+						onclick={(e) => showCrumbMenu(i, e.currentTarget)}
+						>{#if crumb.menu.kind === "choices"}<span class="crumb-label">{crumb.label}</span><Icon icon="mynaui:chevron-down" width="12" class="crumb-chev" />{:else}{crumb.label}{/if}</button
 					>
 				{:else if (crumb.route || crumb.run) && i !== pageAt}
 					<button class="crumb link" class:root={i === 0} onclick={() => (crumb.run ? crumb.run() : go(crumb.route!))}
@@ -263,18 +256,6 @@
 				{/if}
 			{/each}
 		</nav>
-		{#if pinnable}
-			<button
-				class="pin"
-				class:on={pinned}
-				onclick={togglePinned}
-				aria-pressed={pinned}
-				aria-label={pinned ? "Unpin" : "Pin"}
-				data-tip={pinned ? "Unpin" : "Pin"}
-			>
-				<AtlasIcon name={pinned ? "pinned" : "pin"} size={14} bare />
-			</button>
-		{/if}
 	</div>
 
 	{#if status || controls.length > 0 || actions.length > 0 || declared}
@@ -344,7 +325,9 @@
 		gap: 12px;
 		height: 48px;
 		padding: 0 12px;
-		/* No rule under the bar: it is the top of the page's paper. */
+		/* A rule under the bar, edge to edge across the pane, divides the
+		   bar from the page below it. */
+		border-bottom: 1px solid var(--color-border);
 	}
 
 	/* The bar of the pane you are not in keeps its layout and goes quiet:
@@ -446,6 +429,23 @@
 
 	/* A segment that opens a menu shows it is a button, and stays lit while
 	   its menu is open. */
+	/* A segment that switches its page (the Inbox's views) says so with a chevron. */
+	/* The word and its chevron sit on one line, centered like the other
+	   segments; the word gives up its width first. */
+	.crumb.menu.choices {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+	}
+	.crumb-label {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.crumb.menu :global(.crumb-chev) {
+		flex: none;
+		color: var(--color-foreground-muted);
+	}
 	.crumb.menu:hover,
 	.crumb.menu.open {
 		background: var(--hover-bg);
@@ -501,38 +501,6 @@
 	.crumb-sep {
 		flex: none;
 		color: var(--color-foreground-subtle);
-	}
-
-	.pin {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		flex: none;
-		width: 24px;
-		height: 24px;
-		padding: 0;
-		border: none;
-		border-radius: var(--radius-sm);
-		background: transparent;
-		color: var(--color-foreground-subtle);
-		cursor: pointer;
-		transition:
-			color var(--motion-hover-out) var(--ease-premium),
-			transform var(--motion-release) var(--ease-premium);
-	}
-
-	.pin:hover {
-		transition-duration: var(--motion-hover-in), var(--motion-release);
-	}
-
-	.pin:active {
-		transform: scale(0.94);
-		transition-duration: var(--motion-press);
-	}
-
-	.pin:hover,
-	.pin.on {
-		color: var(--color-foreground);
 	}
 
 	.actions {
@@ -675,12 +643,10 @@
 	/* Keep the fill, drop the sink. */
 	@media (prefers-reduced-motion: reduce) {
 		.action,
-		.pin,
 		.crumb.link {
 			transition: none;
 		}
-		.action:active:not(:disabled),
-		.pin:active {
+		.action:active:not(:disabled) {
 			transform: none;
 		}
 	}

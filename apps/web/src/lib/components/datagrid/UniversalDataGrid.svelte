@@ -62,7 +62,7 @@
 	import DataGridFilterRail from './DataGridFilterRail.svelte';
 	import { contextMenu } from '$lib/stores/contextMenu.svelte';
 	import { openMenuItems } from '$lib/utils/openMenuItems';
-	import { getKeepMenuItems } from '$lib/utils/contextMenuItems';
+	import { getProjectMenuItems } from '$lib/utils/contextMenuItems';
 	import Popover from '$lib/floating/primitives/Popover.svelte';
 	import type {
 		FilterDef,
@@ -222,8 +222,8 @@
 	const pageToolbar = usePageActions(() => toolbarActions);
 
 	/**
-	 * The row menu: the consumer's if it has one, otherwise the standard pair
-	 * built from `rowHref`, otherwise nothing (unchanged behaviour).
+	 * The row menu: the consumer's if it has one, otherwise open and file
+	 * items built from `rowHref`, otherwise nothing.
 	 */
 	const rowContextMenu = $derived(
 		onItemContextMenu ??
@@ -235,7 +235,7 @@
 						const label = getRowLabel(item);
 						contextMenu.show({ x: e.clientX, y: e.clientY }, [
 							...openMenuItems(url, label),
-							...getKeepMenuItems({ url, label, icon: rowIcon?.(item) }),
+							...getProjectMenuItems(url),
 						]);
 					}
 				: undefined),

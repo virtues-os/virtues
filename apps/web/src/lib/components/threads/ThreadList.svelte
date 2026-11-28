@@ -1,0 +1,1085 @@
+<script lang="ts">
+	/**
+	 * What a thread holds, as one table. Its open tasks come first, then a
+	 * line from your server when it has one, then everything else in the
+	 * thread: pages, files, links, chats, events and messages.
+	 *
+	 * How it is shown comes from the header's View menu
+	 * (`threadViewPrefs`): as lines or as icons; in your order, newest first
+	 * or grouped by kind; and which kinds (`show`). Tasks stay lines in every
+	 * view, since a task is checked off and an icon is opened.
+	 *
+	 * Your order is `app_thread_items.sort_order`, highest first: a new thing
+	 * arrives at the top, a chat with no row of its own sits at the end, and a
+	 * row you drag (or move with Alt and an arrow key) stays where you put
+	 * it. Grouped by kind, the order holds inside each kind; newest first has
+	 * no order to keep, so nothing moves there.
+	 *
+	 * Space peeks at the row you are pointing at or have focused: its first
+	 * words, from `GET /api/threads/:id/previews`, with Open. Find (`/`)
+	 * narrows the tasks and the rows by name and by first words, marks the
+	 * match, and ends with a row that searches everything you have.
+	 *
+	 * A row can be dragged out, onto a thread in the sidebar or into a page.
+	 * Its menu opens it, peeks, marks a page as your draft or a source, files
+	 * it in another thread, or takes it out of this one.
+	 */
+	import type { Snippet } from 'svelte';
+	import type { ItemPreview, Note, ProjectDetail, ProjectItemRole } from '$lib/api/client';
+	import { getThreadPreviews, reextractDriveFile } from '$lib/api/client';
+	import { boxApiVersion } from '$lib/boxApi';
+	import { backendUrl } from '$lib/config/backend';
+	import Icon from '$lib/components/Icon.svelte';
+	import { openInsight } from '$lib/components/threads/NoteBox.svelte';
+	import { TextAction } from '$lib';
+	import { projectStore } from '$lib/stores/project.svelte';
+	import { contextMenu } from '$lib/stores/contextMenu.svelte';
+	import type { ContextMenuItem } from '$lib/stores/contextMenu.svelte';
+	import { notesStore } from '$lib/stores/notes.svelte';
+	import { search } from '$lib/stores/search.svelte';
+	import { windowShellStore } from '$lib/stores/window-shell.svelte';
+	import { threadViewPrefs, type ShowKind } from '$lib/threads/viewPrefs.svelte';
+	import { getProjectMenuItems } from '$lib/utils/contextMenuItems';
+	import { memberIcon, memberName, removeFromProject, startRefDrag } from '$lib/utils/projectActions';
+	import { toast } from 'svelte-sonner';
+
+	let {
+		thread,
+		readonly = false,
+		active = false,
+		show,
+		finding = $bindable(false),
+		notes = [],
+		tasks,
+		onOpen,
+		onReorderDrag,
+	}: {
+		thread: ProjectDetail;
+		readonly?: boolean;
+		/** This tab is the one in front, so its keys are the list's. */
+		active?: boolean;
+		/** Which kinds are listed. */
+		show: ShowKind;
+		/** The find field is open. */
+		finding?: boolean;
+		/** What your server noticed about the thread. */
+		notes?: Note[];
+		/** The thread's task list, given the text being looked for. */
+		tasks?: Snippet<[string]>;
+		onOpen: (url: string) => void;
+		/** Says when a row is being dragged to reorder, so the page does not offer to add it. */
+		onReorderDrag?: (active: boolean) => void;
+	} = $props();
+
+	interface Row {
+		url: string;
+		title: string;
+		kind: string;
+		group: string;
+		icon: string;
+		/** The time the row is dated by. */
+		at: string;
+		role?: string;
+		status?: string;
+		/** Has a row in `app_thread_items`, so it takes part in the order. */
+		ordered: boolean;
+	}
+
+	/** What a member is, from its route: its word, and the group it is listed in. */
+	function kindOf(url: string): [string, string] {
+		if (url.startsWith('/chat/')) return ['Chat', 'Chats'];
+		if (url.startsWith('/record/calendar_event/')) return ['Event', 'Events'];
+		if (url.startsWith('/record/communication_message/') || url.startsWith('/record/communication_email/')) return ['Message', 'Messages'];
+		if (url.startsWith('/record/')) return ['Record', 'Records'];
+		if (/^https?:\/\//.test(url)) return ['Link', 'Links'];
+		const kinds: Record<string, [string, string]> = {
+			page: ['Page', 'Pages'],
+			drive: ['File', 'Files'],
+			person: ['Person', 'People'],
+			place: ['Place', 'Places'],
+			org: ['Organization', 'Organizations'],
+			thing: ['Thing', 'Things'],
+			day: ['Day', 'Days'],
+		};
+		return kinds[url.split('/')[1] ?? ''] ?? ['Added', 'Other'];
+	}
+	/** In a thread a file is one thing among pages and links, so it wears a sheet, and a picture wears a picture. */
+	function fileIcon(name: string): string {
+		return PICTURE.test(name) ? 'mynaui:image' : 'mynaui:file';
+	}
+	const PICTURE = /\.(png|jpe?g|gif|webp|avif)$/i;
+	const GROUP_ORDER = ['Pages', 'Files', 'Links', 'Chats', 'Events', 'Messages', 'Records', 'People', 'Places', 'Organizations', 'Things', 'Days', 'Other'];
+	/** The groups each choice of `show` lists; `all` lists every group. */
+	const SHOWN: Record<ShowKind, string[] | null> = {
+		all: null,
+		tasks: [],
+		pages: ['Pages'],
+		files: ['Files'],
+		links: ['Links'],
+		chats: ['Chats'],
+	};
+
+	let statusOverride = $state<Record<string, string>>({});
+
+	const rows = $derived.by<Row[]>(() => {
+		const chats = new Map((thread.chats ?? []).map((c) => [`/chat/${c.id}`, c]));
+		const ordered = [...thread.items]
+			.sort((a, b) => b.sort_order - a.sort_order || b.added_at.localeCompare(a.added_at))
+			.map((i): Row => {
+				const chat = chats.get(i.url);
+				const [kind, group] = kindOf(i.url);
+				return {
+					url: i.url,
+					title: chat ? chat.title || 'Untitled chat' : memberName(i),
+					kind,
+					group,
+					icon: chat ? 'atlas:chats' : kind === 'File' ? fileIcon(memberName(i)) : memberIcon(i.url),
+					at: chat?.created_at ?? i.occurred_at ?? i.added_at,
+					role: i.role,
+					status: statusOverride[i.url] ?? i.status ?? undefined,
+					ordered: true,
+				};
+			});
+		const listed = new Set(ordered.map((r) => r.url));
+		const loose = (thread.chats ?? [])
+			.filter((c) => !listed.has(`/chat/${c.id}`))
+			.map((c): Row => ({
+				url: `/chat/${c.id}`,
+				title: c.title || 'Untitled chat',
+				kind: 'Chat',
+				group: 'Chats',
+				icon: 'atlas:chats',
+				at: c.created_at ?? c.last_message_at,
+				ordered: false,
+			}));
+		return [...ordered, ...loose];
+	});
+
+	// ── the first words of each thing ──────────────────────────────────────
+	let previews = $state<Record<string, ItemPreview>>({});
+	$effect(() => {
+		void thread.items.length;
+		void (thread.chats ?? []).length;
+		const id = thread.id;
+		boxApiVersion()
+			// The route came with API 7; an older server has no previews to give.
+			.then((v) => ((v ?? 0) >= 7 ? getThreadPreviews(id) : {}))
+			.then((p) => {
+				if (id === thread.id) previews = p;
+			})
+			.catch((e) => {
+				// An aid, not the content: peek and find do without it.
+				console.error('[ThreadList] previews failed:', e);
+				previews = {};
+			});
+	});
+
+	// ── find ───────────────────────────────────────────────────────────────
+	let query = $state('');
+	let findEl: HTMLInputElement | undefined = $state();
+	const q = $derived(finding ? query.trim().toLowerCase() : '');
+	$effect(() => {
+		if (finding) queueMicrotask(() => findEl?.focus());
+		else query = '';
+	});
+
+	/** Where a row answers the query: in its name, or in its first words. */
+	function whereOf(r: Row): { snippet: string | null } | null {
+		if (!q) return { snippet: null };
+		const inTitle = r.title.toLowerCase().includes(q);
+		const p = previews[r.url];
+		const body = p ? [p.title, p.question, p.text].filter(Boolean).join(' ') : '';
+		const at = body.toLowerCase().indexOf(q);
+		if (!inTitle && at < 0) return null;
+		if (inTitle || at < 0) return { snippet: null };
+		const from = Math.max(0, at - 24);
+		const to = Math.min(body.length, at + q.length + 32);
+		return { snippet: `${from > 0 ? '…' : ''}${body.slice(from, to).replace(/\s+/g, ' ')}${to < body.length ? '…' : ''}` };
+	}
+
+	/** A string cut at each match, so the match can be marked. */
+	function marked(text: string): { text: string; hit: boolean }[] {
+		if (!q) return [{ text, hit: false }];
+		const out: { text: string; hit: boolean }[] = [];
+		const lower = text.toLowerCase();
+		let i = 0;
+		for (;;) {
+			const at = lower.indexOf(q, i);
+			if (at < 0) break;
+			if (at > i) out.push({ text: text.slice(i, at), hit: false });
+			out.push({ text: text.slice(at, at + q.length), hit: true });
+			i = at + q.length;
+		}
+		if (i < text.length) out.push({ text: text.slice(i), hit: false });
+		return out;
+	}
+
+	// ── what is listed, and in what order ──────────────────────────────────
+	const arrange = $derived(threadViewPrefs.arrange);
+	const shown = $derived.by(() => {
+		const groups = SHOWN[show];
+		const kept = rows.filter((r) => (groups === null || groups.includes(r.group)) && whereOf(r) !== null);
+		return arrange === 'recent' ? [...kept].sort((a, b) => b.at.localeCompare(a.at)) : kept;
+	});
+	const groups = $derived(
+		GROUP_ORDER.map((g) => ({ name: g, rows: shown.filter((r) => r.group === g) })).filter((g) => g.rows.length > 0),
+	);
+	const showTasks = $derived(show === 'all' || show === 'tasks');
+
+	// ── a row's words ──────────────────────────────────────────────────────
+	function day(iso: string): string {
+		const d = new Date(iso);
+		const sameYear = d.getFullYear() === new Date().getFullYear();
+		return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: sameYear ? undefined : 'numeric' });
+	}
+	/** What is said after a name, quietly: a draft, or how reading a file is going. */
+	function aside(r: Row): string | null {
+		if (r.role === 'manuscript') return 'Your draft';
+		if (r.status === 'pending' || r.status === 'extracting') return 'Reading…';
+		if (r.status === 'no_text') return 'No text layer';
+		return null;
+	}
+
+	/** A file that is a picture shows itself, as it does on a desktop. */
+	function pictureOf(r: Row): string | null {
+		if (r.kind !== 'File' || !PICTURE.test(r.title)) return null;
+		const id = r.url.split('/')[2];
+		return id ? backendUrl(`/api/drive/files/${id}/download`) : null;
+	}
+	/** A file's type, from its name: PDF, DOCX, CSV. */
+	function extOf(r: Row): string | null {
+		return r.kind === 'File' ? (r.title.match(/\.([a-z0-9]{2,4})$/i)?.[1]?.toUpperCase() ?? null) : null;
+	}
+
+	async function retry(url: string) {
+		const fileId = url.split('/')[2];
+		if (!fileId) return;
+		try {
+			await reextractDriveFile(fileId);
+			statusOverride = { ...statusOverride, [url]: 'pending' };
+		} catch (e) {
+			console.error('[ThreadList] reading the file again failed:', e);
+			toast.error("Your server couldn't read that file again", { description: 'Try again in a moment' });
+		}
+	}
+
+	async function setRole(url: string, role: ProjectItemRole) {
+		try {
+			await projectStore.setItemRole(thread.id, url, role);
+		} catch (e) {
+			console.error('[ThreadList] role change failed:', e);
+			toast.error("Your server couldn't change that", { description: 'Nothing changed. Try again' });
+		}
+	}
+
+	function menu(r: Row, e: MouseEvent) {
+		e.preventDefault();
+		const items: ContextMenuItem[] = [
+			{ id: 'open', label: 'Open', icon: 'mynaui:external-link', action: () => onOpen(r.url) },
+			{ id: 'peek', label: 'Peek', icon: 'mynaui:eye', action: () => (peeking = r.url) },
+		];
+		if (r.url.startsWith('/page/') && !readonly) {
+			const draft = r.role === 'manuscript';
+			items.push({
+				id: 'draft',
+				label: draft ? 'Use as a source' : 'Mark as your draft',
+				description: draft ? 'Chats here can draw on it again' : "Chats here won't cite it back to you",
+				icon: draft ? 'mynaui:book-open' : 'mynaui:pen',
+				dividerBefore: true,
+				action: () => setRole(r.url, draft ? 'library' : 'manuscript'),
+			});
+		}
+		items.push(
+			...getProjectMenuItems(r.url).map((i) => ({
+				...i,
+				submenu: i.submenu?.filter((s) => s.id !== 'remove-from-project'),
+			})),
+		);
+		if (!readonly) {
+			items.push({
+				id: 'remove',
+				label: 'Remove from thread',
+				icon: 'mynaui:x',
+				dividerBefore: true,
+				variant: 'destructive',
+				action: () => void removeFromProject(thread, r.url),
+			});
+		}
+		contextMenu.show({ x: e.clientX, y: e.clientY }, items);
+	}
+
+	// ── your order ─────────────────────────────────────────────────────────
+	let dragging = $state<string | null>(null);
+	/** A dragged row would land before this row, or after it. */
+	let dropAt = $state<{ url: string; after: boolean } | null>(null);
+	const icons = $derived(threadViewPrefs.showAs === 'icons');
+	const canOrder = $derived(!readonly && !q && arrange !== 'recent');
+
+	async function saveOrder(urls: string[]) {
+		try {
+			// Shown highest first, stored lowest first.
+			await projectStore.reorderItems(thread.id, [...urls].reverse());
+		} catch (e) {
+			console.error('[ThreadList] reorder failed:', e);
+			toast.error("Your server couldn't keep that order", { description: 'Try moving it again' });
+		}
+	}
+	/** Put `url` just before or after `target` in your order. */
+	function place(url: string, target: string, after: boolean) {
+		if (url === target) return;
+		const urls = rows.filter((r) => r.ordered).map((r) => r.url);
+		const from = urls.indexOf(url);
+		if (from < 0) return;
+		urls.splice(from, 1);
+		const to = urls.indexOf(target);
+		if (to < 0) return;
+		urls.splice(after ? to + 1 : to, 0, url);
+		void saveOrder(urls);
+	}
+
+	function onDragStart(e: DragEvent, r: Row) {
+		startRefDrag(e, r.url, r.title);
+		if (r.ordered && canOrder) {
+			dragging = r.url;
+			onReorderDrag?.(true);
+		}
+	}
+	function endDrag() {
+		dragging = null;
+		dropAt = null;
+		onReorderDrag?.(false);
+	}
+	function onDragOver(e: DragEvent, r: Row) {
+		const moving = rows.find((x) => x.url === dragging);
+		if (!moving || !r.ordered) return;
+		// Grouped by kind, a row moves among its own kind: that is where it is shown.
+		if (arrange === 'kind' && moving.group !== r.group) return;
+		e.preventDefault();
+		e.stopPropagation();
+		if (e.dataTransfer) e.dataTransfer.dropEffect = 'link';
+		const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
+		// Icons run across, rows run down.
+		const after = icons ? e.clientX >= box.left + box.width / 2 : e.clientY >= box.top + box.height / 2;
+		dropAt = { url: r.url, after };
+	}
+	function onDrop(e: DragEvent) {
+		if (!dragging || !dropAt) return;
+		e.preventDefault();
+		e.stopPropagation();
+		place(dragging, dropAt.url, dropAt.after);
+		endDrag();
+	}
+
+	// ── keys, and the peek ─────────────────────────────────────────────────
+	/** The row the pointer is on, so Space can peek at it without a click. */
+	let hovered = $state<string | null>(null);
+	let peeking = $state<string | null>(null);
+	const peekRow = $derived(peeking ? (shown.find((r) => r.url === peeking) ?? null) : null);
+	let listEl: HTMLElement | undefined = $state();
+
+	function focusRow(url: string) {
+		listEl?.querySelector<HTMLElement>(`[data-url="${CSS.escape(url)}"]`)?.focus();
+	}
+
+	function rowKey(e: KeyboardEvent, r: Row, peers: Row[]) {
+		if (e.key === ' ') {
+			// A button's own Space would open the row; here it peeks.
+			e.preventDefault();
+			return;
+		}
+		const i = peers.findIndex((x) => x.url === r.url);
+		const back = e.key === 'ArrowUp' || e.key === 'ArrowLeft';
+		const forward = e.key === 'ArrowDown' || e.key === 'ArrowRight';
+		if (!back && !forward) return;
+		const target = peers[i + (forward ? 1 : -1)];
+		if (!target) return;
+		e.preventDefault();
+		if (e.altKey) {
+			if (canOrder && r.ordered && target.ordered) place(r.url, target.url, forward);
+			return;
+		}
+		focusRow(target.url);
+	}
+
+	function windowKey(e: KeyboardEvent) {
+		if (!active || e.defaultPrevented) return;
+		const t = e.target as HTMLElement | null;
+		const typing = !!t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName));
+		if (peeking) {
+			const i = shown.findIndex((r) => r.url === peeking);
+			if (e.key === ' ' || e.key === 'Escape') {
+				e.preventDefault();
+				const back = peeking;
+				peeking = null;
+				focusRow(back);
+			} else if (e.key === 'Enter') {
+				e.preventDefault();
+				const url = peeking;
+				peeking = null;
+				onOpen(url);
+			} else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+				e.preventDefault();
+				const next = shown[i + (e.key === 'ArrowDown' ? 1 : -1)];
+				if (next) peeking = next.url;
+			}
+			return;
+		}
+		if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
+		if (e.key === '/') {
+			e.preventDefault();
+			finding = true;
+		} else if (e.key === ' ') {
+			const focused = (document.activeElement as HTMLElement | null)?.dataset?.url ?? null;
+			const url = focused && shown.some((r) => r.url === focused) ? focused : hovered;
+			if (!url) return;
+			e.preventDefault();
+			peeking = url;
+		}
+	}
+	/** A button fires its click when Space comes up; a peek must not open the row. */
+	function rowKeyUp(e: KeyboardEvent) {
+		if (e.key === ' ') e.preventDefault();
+	}
+
+	function act(n: Note) {
+		windowShellStore.openTabFromRoute(n.action_route, { focusExisting: true });
+	}
+	const here = $derived(`/thread/${thread.id}`);
+</script>
+
+<svelte:window onkeydown={windowKey} />
+
+<div class="list" bind:this={listEl}>
+	{#if finding}
+		<label class="find">
+			<Icon icon="mynaui:search" width="16" />
+			<input
+				bind:this={findEl}
+				bind:value={query}
+				placeholder={`Find in ${thread.name}`}
+				aria-label={`Find in ${thread.name}`}
+				onkeydown={(e) => {
+					if (e.key === 'Escape') {
+						e.preventDefault();
+						finding = false;
+					}
+				}}
+			/>
+			<button type="button" class="esc" onclick={() => (finding = false)}>Esc</button>
+		</label>
+	{/if}
+
+	{#if showTasks}
+		{@render tasks?.(q ? query.trim() : '')}
+	{/if}
+
+	{#if show === 'all' && !q}
+		{#each notes as n (n.key)}
+			<div class="row srv">
+				<Icon icon="mynaui:sparkles" width="16" />
+				<span class="t" title={n.text}>{n.text}</span>
+				{#if n.action_route !== here}
+					<button type="button" class="pill" onclick={() => act(n)}>{n.action}</button>
+				{/if}
+				<button type="button" class="pill q" onclick={() => openInsight(n)}>Why?</button>
+				<button type="button" class="pill q late" onclick={() => notesStore.dismiss(n)}>Not now</button>
+			</div>
+		{/each}
+	{/if}
+
+	{#if show === 'all'}<div class="gap" aria-hidden="true"></div>{/if}
+
+	{#if show === 'tasks'}
+		<!-- Only the tasks were asked for. -->
+	{:else if rows.length === 0 && !q}
+		{#if !readonly}
+			<p class="empty">Drop a file here, paste a link, or use Add. Chats here answer from what you add.</p>
+		{/if}
+	{:else if shown.length === 0}
+		<p class="empty">{q ? `Nothing in this thread matches “${query.trim()}”.` : 'Nothing of that kind is in this thread.'}</p>
+	{:else if icons}
+		<ul class="icons" aria-label="In this thread" ondragleave={() => (dropAt = null)}>
+			{#each shown as r (r.url)}
+				{@const picture = pictureOf(r)}
+				{@const ext = extOf(r)}
+				<li
+					class:drop-before={dragging && dropAt?.url === r.url && !dropAt.after}
+					class:drop-after={dragging && dropAt?.url === r.url && dropAt.after}
+					class:dragging={dragging === r.url}
+				>
+					<button
+						type="button"
+						class="cell"
+						data-url={r.url}
+						draggable="true"
+						ondragstart={(e) => onDragStart(e, r)}
+						ondragend={endDrag}
+						ondragover={(e) => onDragOver(e, r)}
+						ondrop={onDrop}
+						onmouseenter={() => (hovered = r.url)}
+						onmouseleave={() => (hovered = null)}
+						onclick={() => onOpen(r.url)}
+						oncontextmenu={(e) => menu(r, e)}
+						onkeydown={(e) => rowKey(e, r, shown)}
+						onkeyup={rowKeyUp}
+					>
+						<span class="art" aria-hidden="true">
+							{#if picture}
+								<img class="picture" src={picture} alt="" loading="lazy" draggable="false" />
+							{:else if r.kind === 'Page' || r.kind === 'File'}
+								<svg class="paper" viewBox="0 0 52 64" width="52" height="64">
+									<path class="leaf" d="M7 1.5h26.5L48.5 16.5V58a4.5 4.5 0 0 1-4.5 4.5H8A4.5 4.5 0 0 1 3.5 58V5A3.5 3.5 0 0 1 7 1.5z" />
+									<path class="fold" d="M33.5 1.5V12a4.5 4.5 0 0 0 4.5 4.5h10.5" />
+									{#if ext}
+										<text class="ext" x="26" y="46" text-anchor="middle">{ext}</text>
+									{:else}
+										<path class="lines" d="M12 27h28M12 34h28M12 41h28M12 48h16" />
+									{/if}
+								</svg>
+							{:else}
+								<span class="tile"><Icon icon={r.icon} width="24" /></span>
+							{/if}
+						</span>
+						<span class="cap">{#each marked(r.title) as part}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}</span>
+						{#if aside(r)}<span class="cap2">{aside(r)}</span>{/if}
+					</button>
+				</li>
+			{/each}
+		</ul>
+	{:else if arrange === 'kind'}
+		{#each groups as g (g.name)}
+			<h3 class="kind">{g.name}</h3>
+			<ul class="rows" aria-label={g.name} ondragleave={() => (dropAt = null)}>
+				{#each g.rows as r (r.url)}{@render line(r, g.rows)}{/each}
+			</ul>
+		{/each}
+	{:else}
+		<ul class="rows" aria-label="In this thread" ondragleave={() => (dropAt = null)}>
+			{#each shown as r (r.url)}{@render line(r, shown)}{/each}
+		</ul>
+	{/if}
+
+	{#if q}
+		<button type="button" class="row everywhere" onclick={() => search.show(query.trim())}>
+			<Icon icon="mynaui:search" width="16" />
+			<span>Search everything for “{query.trim()}”</span>
+		</button>
+	{/if}
+</div>
+
+{#snippet line(r: Row, peers: Row[])}
+	{@const where = whereOf(r)}
+	<li
+		class:drop-before={dragging && dropAt?.url === r.url && !dropAt.after}
+		class:drop-after={dragging && dropAt?.url === r.url && dropAt.after}
+		class:dragging={dragging === r.url}
+	>
+		<button
+			type="button"
+			class="row"
+			data-url={r.url}
+			draggable="true"
+			ondragstart={(e) => onDragStart(e, r)}
+			ondragend={endDrag}
+			ondragover={(e) => onDragOver(e, r)}
+			ondrop={onDrop}
+			onmouseenter={() => (hovered = r.url)}
+			onmouseleave={() => (hovered = null)}
+			onclick={() => onOpen(r.url)}
+			oncontextmenu={(e) => menu(r, e)}
+			onkeydown={(e) => rowKey(e, r, peers)}
+			onkeyup={rowKeyUp}
+			aria-keyshortcuts={r.ordered && canOrder ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
+		>
+			<Icon icon={r.icon} width="16" />
+			<span class="t"
+				>{#each marked(r.title) as part}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}{#if where?.snippet}<span class="sub"
+						>{#each marked(where.snippet) as part}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}</span
+					>{:else if aside(r)}<span class="sub">{aside(r)}</span>{/if}</span
+			>
+			{#if arrange === 'recent'}<span class="m">{day(r.at)}</span>{/if}
+		</button>
+		{#if r.status === 'failed'}
+			<span class="retry">Reading failed. <TextAction inline onclick={() => retry(r.url)}>Try again</TextAction></span>
+		{/if}
+	</li>
+{/snippet}
+
+{#if peekRow}
+	{@const p = previews[peekRow.url]}
+	{@const picture = pictureOf(peekRow)}
+	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+	<div class="veil" onclick={() => (peeking = null)}>
+		<div class="sheet" role="dialog" tabindex="-1" aria-label={peekRow.title} onclick={(e) => e.stopPropagation()}>
+			<div class="sheet-head">
+				<Icon icon={peekRow.icon} width="16" />
+				<span class="sheet-kind">{peekRow.kind} · {aside(peekRow) ?? day(peekRow.at)}</span>
+				<span class="sheet-keys">Space closes · ↑ ↓ moves</span>
+				<button
+					type="button"
+					class="open"
+					onclick={() => {
+						const url = peekRow.url;
+						peeking = null;
+						onOpen(url);
+					}}>Open</button
+				>
+			</div>
+			<div class="sheet-body">
+				<h3>{p?.title ?? peekRow.title}</h3>
+				{#if picture}
+					<img class="sheet-picture" src={picture} alt="" />
+				{:else}
+					{#if p?.question}<p class="asked">{p.question}</p>{/if}
+					{#if p?.text}
+						{#each p.text.split('\n').filter(Boolean).slice(0, 8) as para}
+							<p>{para}</p>
+						{/each}
+					{:else}
+						<p class="none">
+							{peekRow.status === 'pending' || peekRow.status === 'extracting'
+								? 'Your server is still reading this.'
+								: 'Open it to see what is inside.'}
+						</p>
+					{/if}
+				{/if}
+			</div>
+		</div>
+	</div>
+{/if}
+
+<style>
+	.list {
+		margin-top: 20px;
+	}
+	/* Find: a quiet field with no edge. */
+	.find {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		height: 36px;
+		margin: 0 -12px 8px;
+		padding: 0 12px;
+		border-radius: var(--radius-md);
+		background: var(--fill-bg);
+		color: var(--color-foreground-muted);
+	}
+	.find input {
+		flex: 1 1 auto;
+		min-width: 0;
+		border: 0;
+		background: transparent;
+		outline: none;
+		font: inherit;
+		font-size: var(--text-label);
+		color: var(--color-foreground);
+	}
+	.find input::placeholder {
+		color: var(--color-foreground-subtle);
+	}
+	.esc {
+		padding: 0;
+		border: 0;
+		background: transparent;
+		font: inherit;
+		font-size: var(--text-caption);
+		color: var(--color-foreground-subtle);
+		cursor: pointer;
+	}
+	.empty {
+		margin: 8px 0 0;
+		font-size: var(--text-small);
+		line-height: 20px;
+		color: var(--color-foreground-muted);
+	}
+
+	/* The tasks stand a little apart from what follows them. */
+	.gap {
+		height: 8px;
+	}
+	/* One table: no lines between rows, and the same row for every kind. */
+	.kind {
+		margin: 16px 0 0;
+		font-size: var(--text-small);
+		font-weight: 400;
+		line-height: 28px;
+		color: var(--color-foreground-muted);
+	}
+	.rows {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+	.rows li {
+		position: relative;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin: 0 -12px;
+	}
+	.rows li.dragging,
+	.icons li.dragging {
+		opacity: 0.4;
+	}
+	.rows li.drop-before::before,
+	.rows li.drop-after::after {
+		content: '';
+		position: absolute;
+		left: 12px;
+		right: 12px;
+		height: 2px;
+		border-radius: var(--radius-full);
+		background: var(--drop-line);
+	}
+	.rows li.drop-before::before {
+		top: -1px;
+	}
+	.rows li.drop-after::after {
+		bottom: -1px;
+	}
+	.row {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		flex: 1 1 auto;
+		min-width: 0;
+		height: 36px;
+		padding: 0 12px;
+		border: 0;
+		border-radius: var(--radius-md);
+		background: transparent;
+		font: inherit;
+		text-align: left;
+		color: var(--color-foreground);
+		cursor: pointer;
+		transition: background-color var(--motion-hover-out) var(--ease-premium);
+	}
+	.row:hover,
+	.row:focus-visible {
+		background: var(--hover-bg);
+		transition-duration: var(--motion-hover-in);
+	}
+	.row :global(svg) {
+		flex: none;
+		color: var(--color-foreground-muted);
+	}
+	.t {
+		flex: 1 1 auto;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-family: var(--font-serif);
+		font-size: var(--text-lead);
+		line-height: 24px;
+	}
+	.sub {
+		margin-left: 8px;
+		font-family: var(--font-sans);
+		font-size: var(--text-small);
+		color: var(--color-foreground-muted);
+	}
+	.m {
+		flex: none;
+		min-width: 52px;
+		text-align: right;
+		font-size: var(--text-small);
+		font-variant-numeric: tabular-nums;
+		color: var(--color-foreground-muted);
+	}
+	mark {
+		background: transparent;
+		color: var(--color-primary);
+		text-decoration: underline;
+		text-decoration-thickness: 1.5px;
+		text-underline-offset: 3px;
+	}
+	.retry {
+		flex: none;
+		padding-right: 12px;
+		font-size: var(--text-caption);
+		color: var(--color-foreground-muted);
+	}
+	.everywhere {
+		width: calc(100% + 24px);
+		margin: 8px -12px 0;
+		font-size: var(--text-small);
+		color: var(--color-foreground-muted);
+	}
+
+	/* A line from your server: the same row, a navy mark, and its actions
+	   as pills. It sits under the tasks, between them and everything else. */
+	.srv {
+		margin: 8px -12px 0;
+		cursor: default;
+	}
+	.srv:hover {
+		background: transparent;
+	}
+	.srv > :global(svg) {
+		color: var(--color-primary);
+	}
+	.pill {
+		display: inline-flex;
+		align-items: center;
+		flex: none;
+		height: 24px;
+		padding: 0 12px;
+		border: 0;
+		border-radius: var(--radius-full);
+		background: color-mix(in srgb, var(--color-primary) 10%, transparent);
+		font: inherit;
+		font-size: var(--text-caption);
+		color: var(--color-primary);
+		cursor: pointer;
+	}
+	.pill:hover,
+	.pill:focus-visible {
+		background: color-mix(in srgb, var(--color-primary) 18%, transparent);
+	}
+	.pill.q {
+		background: var(--fill-bg);
+		color: var(--color-foreground-muted);
+	}
+	.pill.q:hover,
+	.pill.q:focus-visible {
+		color: var(--color-foreground);
+	}
+	/* "Not now" waits until you point at the line. */
+	.pill.late {
+		display: none;
+	}
+	.srv:hover .pill.late,
+	.srv:focus-within .pill.late {
+		display: inline-flex;
+	}
+
+	/* Icons: each thing as it would sit in a folder on a desktop. */
+	.icons {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+		gap: 8px 4px;
+		list-style: none;
+		margin: 8px -12px 0;
+		padding: 0;
+	}
+	.icons li {
+		position: relative;
+		min-width: 0;
+	}
+	/* Where a dragged icon would land: a line in the gap beside the cell. */
+	.icons li.drop-before::before,
+	.icons li.drop-after::after {
+		content: '';
+		position: absolute;
+		top: 12px;
+		bottom: 12px;
+		width: 2px;
+		border-radius: var(--radius-full);
+		background: var(--drop-line);
+	}
+	.icons li.drop-before::before {
+		left: -3px;
+	}
+	.icons li.drop-after::after {
+		right: -3px;
+	}
+	.cell {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		width: 100%;
+		padding: 12px 8px;
+		border: 0;
+		border-radius: var(--radius-lg);
+		background: transparent;
+		font: inherit;
+		text-align: center;
+		cursor: pointer;
+		transition: background-color var(--motion-hover-out) var(--ease-premium);
+	}
+	.cell:hover,
+	.cell:focus-visible {
+		background: var(--hover-bg);
+		transition-duration: var(--motion-hover-in);
+	}
+	.art {
+		display: grid;
+		place-items: center;
+		height: 64px;
+	}
+	.paper .leaf {
+		fill: var(--color-page);
+		stroke: color-mix(in srgb, var(--color-foreground) 28%, transparent);
+		stroke-width: 1;
+	}
+	.paper .fold,
+	.paper .lines {
+		fill: none;
+		stroke: color-mix(in srgb, var(--color-foreground) 28%, transparent);
+		stroke-width: 1;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+	.paper .lines {
+		stroke: color-mix(in srgb, var(--color-foreground) 18%, transparent);
+		stroke-width: 1.5;
+	}
+	.paper .ext {
+		fill: var(--color-foreground-muted);
+		font-family: var(--font-sans);
+		font-size: 11px;
+		letter-spacing: 0.04em;
+	}
+	.tile {
+		display: grid;
+		place-items: center;
+		width: 56px;
+		height: 56px;
+		border-radius: var(--radius-xl);
+		background: var(--fill-bg);
+		color: var(--color-foreground-muted);
+	}
+	.picture {
+		max-width: 80px;
+		height: 60px;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-sm);
+		object-fit: cover;
+	}
+	.cap {
+		display: -webkit-box;
+		max-width: 100%;
+		margin-top: 8px;
+		overflow: hidden;
+		overflow-wrap: anywhere;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		-webkit-box-orient: vertical;
+		font-family: var(--font-serif);
+		font-size: var(--text-body);
+		line-height: 20px;
+		color: var(--color-foreground);
+	}
+	.cap2 {
+		margin-top: 4px;
+		font-size: var(--text-caption);
+		color: var(--color-foreground-muted);
+	}
+
+	/* The peek: the thing's first words on a sheet over the page. */
+	.veil {
+		position: fixed;
+		inset: 0;
+		z-index: 40;
+		display: grid;
+		place-items: center;
+		padding: 24px;
+		background: color-mix(in srgb, var(--color-page) 60%, transparent);
+	}
+	.sheet {
+		width: min(640px, 100%);
+		max-height: min(560px, 100%);
+		display: flex;
+		flex-direction: column;
+		border-radius: var(--radius-xl);
+		background: var(--color-surface);
+		box-shadow: var(--shadow-float);
+		overflow: hidden;
+	}
+	.sheet-head {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-height: 48px;
+		padding: 0 12px 0 20px;
+		border-bottom: 1px solid var(--color-border);
+		color: var(--color-foreground-muted);
+	}
+	.sheet-kind {
+		flex: 1 1 auto;
+		font-size: var(--text-small);
+		color: var(--color-foreground);
+	}
+	.sheet-keys {
+		font-size: var(--text-caption);
+	}
+	.open {
+		height: 28px;
+		margin-left: 8px;
+		padding: 0 12px;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-md);
+		background: transparent;
+		font: inherit;
+		font-size: var(--text-small);
+		color: var(--color-foreground);
+		cursor: pointer;
+	}
+	.open:hover {
+		background: var(--hover-bg);
+	}
+	.sheet-body {
+		padding: 24px 40px 32px;
+		overflow-y: auto;
+	}
+	.sheet-body h3 {
+		margin: 0 0 12px;
+		font-family: var(--font-serif);
+		font-weight: 400;
+		font-size: var(--text-heading);
+		line-height: 32px;
+		color: var(--color-foreground);
+	}
+	.sheet-body p {
+		margin: 0 0 12px;
+		font-family: var(--font-serif);
+		font-size: var(--text-lead);
+		line-height: 28px;
+		color: var(--color-foreground);
+	}
+	.sheet-body .asked,
+	.sheet-body .none {
+		color: var(--color-foreground-muted);
+	}
+	.sheet-picture {
+		max-width: 100%;
+		border-radius: var(--radius-sm);
+	}
+
+	/* Narrow (a phone, or one side of a split): rows take a thumb. */
+	@container (max-width: 700px) {
+		.row {
+			height: 44px;
+		}
+		/* The server's sentence takes its own line, with its pills under it. */
+		.srv {
+			flex-wrap: wrap;
+			height: auto;
+			padding: 8px 12px;
+			row-gap: 8px;
+		}
+		.srv .t {
+			flex-basis: calc(100% - 28px);
+			white-space: normal;
+		}
+		.pill.late {
+			display: inline-flex;
+		}
+		.icons {
+			grid-template-columns: repeat(3, minmax(0, 1fr));
+		}
+		.sheet-keys {
+			display: none;
+		}
+		.sheet-body {
+			padding: 20px 20px 24px;
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.row,
+		.cell {
+			transition: none;
+		}
+	}
+</style>

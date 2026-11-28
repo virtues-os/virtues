@@ -12,10 +12,6 @@ export type Units = 'us' | 'metric';
 
 let preferred: Units = 'us';
 
-export function preferredUnits(): Units {
-	return preferred;
-}
-
 export function setPreferredUnits(units: Units): void {
 	preferred = units;
 }

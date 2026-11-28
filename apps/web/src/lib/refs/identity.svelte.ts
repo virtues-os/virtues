@@ -1,7 +1,7 @@
 /**
  * A thing's name, icon and color have one owner: the thing. Anything that
- * points at it — a pin, a tab, a ref pill, the window title — holds its URL
- * and reads the rest here.
+ * points at it — a tab, a ref pill, the window title — holds its URL and
+ * reads the rest here.
  *
  * Reads overlay the stores that already hold these things (chats, pages,
  * projects) on the box's resolution (`POST /api/refs/resolve`, batched and
@@ -9,19 +9,17 @@
  * once, and a thing the stores do not hold (an old chat, a person) still has
  * its own name rather than whatever the pointer last saw.
  *
- * Writes go to the thing. Renaming or re-iconing from a pin renames or
- * re-icons the chat, page or project itself — a pin has no name of its own.
- * Only what has no record behind it (an external URL, an app screen) keeps
- * its label and icon on the pin, because there the pin is the thing.
+ * Writes go to the thing. Renaming or re-iconing from a tab renames or
+ * re-icons the chat, page or thread itself. What has no record behind it (an
+ * external URL, an app screen) has nothing to write to.
  */
 
 import { SvelteMap } from 'svelte/reactivity';
 import { toast } from 'svelte-sonner';
-import { resolveRefs, updateChat, updatePage, type Pin, type RefIdentity } from '$lib/api/client';
+import { resolveRefs, updateChat, updatePage, type RefIdentity } from '$lib/api/client';
 import { chatSessions } from '$lib/stores/chatSessions.svelte';
 import { pagesStore } from '$lib/stores/pages.svelte';
 import { projectStore } from '$lib/stores/project.svelte';
-import { pinsStore } from '$lib/stores/pins.svelte';
 import { windowShellStore } from '$lib/stores/window-shell.svelte';
 import { parseRef } from '$lib/utils/refRoutes';
 
@@ -126,11 +124,11 @@ function request(url: string) {
  * What `url` is called and wears now. The live store row when this client
  * holds one; then the box's resolution; then `known`, the best the caller
  * has (a tab's last-known label). A chat, page or thread wears only its own
- * icon and color, so its pin, its tab and its heading show one icon. Anything
+ * icon and color, so its tab, its row and its heading show one icon. Anything
  * else falls back to `known` when it has none of its own.
  *
- * `ask: false` skips the box — for a caller whose `known` already came from
- * it (a pin).
+ * `ask: false` skips the box, for a caller that needs only what this client
+ * already holds.
  */
 export function identityOf(
 	url: string,
@@ -166,20 +164,6 @@ export function identityOf(
 	};
 }
 
-/** What a pin shows: the thing, else the box's resolution of it. */
-export function pinIdentity(pin: Pin): Identity {
-	return identityOf(
-		pin.url,
-		{
-			kind: pin.kind,
-			title: pin.title?.trim() || pin.label?.trim() || pin.url,
-			icon: pin.icon,
-			color: pin.color,
-		},
-		{ ask: false },
-	);
-}
-
 /** Every open tab on the route takes the new name, in every pane. */
 export function relabelTabs(route: string, label: string) {
 	for (const pane of windowShellStore.panes) {
@@ -209,9 +193,6 @@ export async function renameRef(url: string, title: string): Promise<boolean> {
 			await updatePage(owned.id, { title });
 		} else if (owned?.kind === 'thread') {
 			await projectStore.update(owned.id, { name: title });
-		} else {
-			const pin = pinsStore.getByUrl(url);
-			if (pin) await pinsStore.setLabel(pin.id, title);
 		}
 		return true;
 	} catch (e) {
@@ -221,7 +202,6 @@ export async function renameRef(url: string, title: string): Promise<boolean> {
 	} finally {
 		if (owned?.kind === 'chat') await chatSessions.refresh();
 		if (owned?.kind === 'page') await pagesStore.loadPages();
-		await pinsStore.load();
 	}
 }
 
@@ -253,12 +233,5 @@ export async function setRefLook(
 			...('icon' in look ? { icon: look.icon ?? null } : {}),
 			...('color' in look ? { accent_color: look.color ?? null } : {}),
 		});
-	} else {
-		const pin = pinsStore.getByUrl(url);
-		if (!pin) return;
-		if ('icon' in look) await pinsStore.setIcon(pin.id, look.icon ?? null);
-		if ('color' in look) await pinsStore.setColor(pin.id, look.color ?? null);
-		return;
 	}
-	await pinsStore.load();
 }
