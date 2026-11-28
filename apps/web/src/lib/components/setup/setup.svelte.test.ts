@@ -336,8 +336,9 @@ describe("Welcome's answer", () => {
 	});
 
 	it('gives a server older than the Welcome question the older answer with the same meaning', async () => {
-		client.updateProfile.mockImplementation(async (p: { start_with?: string }) => {
-			if (p.start_with === 'numbers') throw new client.ApiError(400, 'start_with must be one of days, patterns, memory, habit, ownership');
+		client.updateProfile.mockImplementation(async (p: unknown) => {
+			if ((p as { start_with?: string }).start_with === 'numbers')
+				throw new client.ApiError(400, 'start_with must be one of days, patterns, memory, habit, ownership');
 			return {};
 		});
 		setup.setStartWith('numbers');
