@@ -5,7 +5,7 @@
 	import { pagesStore } from "$lib/stores/pages.svelte";
 	import { contextMenu } from "$lib/stores/contextMenu.svelte";
 	import type { ContextMenuItem } from "$lib/stores/contextMenu.svelte";
-	import { getKeepMenuItems } from "$lib/utils/contextMenuItems";
+	import { getProjectMenuItems } from "$lib/utils/contextMenuItems";
 	import { notifyTrashed, routeIfOpen } from "$lib/utils/toasts";
 	import { Button, Page } from "$lib";
 	import { onMount } from "svelte";
@@ -137,11 +137,7 @@
 					});
 				},
 			},
-			...getKeepMenuItems({
-				url: `/page/${page.id}`,
-				label: page.title,
-				icon: page.icon,
-			}),
+			...getProjectMenuItems(`/page/${page.id}`),
 			{
 				id: "delete",
 				label: "Delete",

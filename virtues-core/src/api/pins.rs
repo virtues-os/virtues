@@ -1,3 +1,4 @@
+//! TODO(2026-11-28): remove with its routes in server/api/library.rs; the app no longer calls these (agents/plan/threads-plan.md, slice 12).
 //! Sidebar pins API.
 //!
 //! A pin is a single URL pointer the user has dragged to their sidebar's

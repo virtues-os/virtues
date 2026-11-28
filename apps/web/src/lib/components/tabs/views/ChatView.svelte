@@ -1465,7 +1465,6 @@
 	function openChatMenu(e?: MouseEvent) {
 		const button = e?.currentTarget as HTMLElement | null | undefined;
 		const rect = button?.getBoundingClientRect() ?? new DOMRect(window.innerWidth - 48, 8, 28, 28);
-		const pinned = !!windowShellStore.findTab((t) => t.id === tab.id)?.tab.pinned;
 		const items: ContextMenuItem[] = [];
 		// Offered only while it can still be true: a turn that has been sent
 		// cannot be taken back out of storage.
@@ -1515,15 +1514,6 @@
 			checked: chatEssay.on,
 			action: () => chatEssay.toggle(),
 		});
-		// The phone has no tabs to pin.
-		if (!mobileLayout.isMobile) {
-			items.push({
-				id: "pin",
-				label: pinned ? "Unpin tab" : "Pin tab",
-				icon: pinned ? "mynaui:pin" : "mynaui:pin",
-				action: () => windowShellStore.togglePin(tab.id),
-			});
-		}
 		if (canManageChat) {
 			items.push({
 				id: "delete",

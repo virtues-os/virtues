@@ -5,7 +5,7 @@
 	 *
 	 * The left end moves this tab back and forward. The middle says where the
 	 * page is (`tabs/crumbs.ts`, or the path a view publishes with
-	 * `paneActions.setCrumbs`), with the pin at its end. A chat's path stops
+	 * `paneActions.setCrumbs`). A chat's path stops
 	 * at its project, since its tab already says its name. A segment that holds
 	 * things opens a menu of them (`tabs/crumbMenus.ts`), and once one is
 	 * open, pointing at another segment opens its menu instead, as in the
@@ -25,7 +25,6 @@
 	import { pageWidth, PAGE_WIDTHS } from "$lib/stores/pageWidth.svelte";
 	import { contextMenu, type ContextMenuItem } from "$lib/stores/contextMenu.svelte";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
-	import { canPin, isPinned, togglePin } from "$lib/pins/pinAction";
 	import { crumbsForRoute } from "$lib/tabs/crumbs";
 	import { crumbMenuItems } from "$lib/tabs/crumbMenus";
 	import { getProjectMenuItems } from "$lib/utils/contextMenuItems";
@@ -47,8 +46,6 @@
 	const pageAt = $derived(path.withoutPage ? -1 : path.crumbs.length - 1);
 	/** A door whose segment lists its own views (Threads) opens that menu on its own page too. */
 	const listsViews = (crumb: { menu?: { kind: string } }) => crumb.menu?.kind === 'threads' || crumb.menu?.kind === 'choices';
-	const pinnable = $derived(canPin(tab.route));
-	const pinned = $derived(pinnable && isPinned(tab.route));
 
 	// Only a thing with a name of its own renames here, through the same
 	// path as the tab and the sidebar (`renameRef`), so they all move together.
@@ -143,12 +140,6 @@
 			...getProjectMenuItems(tab.route, title),
 		];
 		contextMenu.show({ x: e.clientX, y: e.clientY }, items);
-	}
-
-	function togglePinned() {
-		void togglePin({ url: tab.route, label: tab.label, icon: tab.icon }).catch((err) =>
-			console.error("[ActionToolbar] pin failed:", err),
-		);
 	}
 
 	const declared = $derived(pageWidth.declaredFor(tab.id));
@@ -264,18 +255,6 @@
 				{/if}
 			{/each}
 		</nav>
-		{#if pinnable}
-			<button
-				class="pin"
-				class:on={pinned}
-				onclick={togglePinned}
-				aria-pressed={pinned}
-				aria-label={pinned ? "Unpin" : "Pin"}
-				data-tip={pinned ? "Unpin" : "Pin"}
-			>
-				<AtlasIcon name={pinned ? "pinned" : "pin"} size={14} bare />
-			</button>
-		{/if}
 	</div>
 
 	{#if status || controls.length > 0 || actions.length > 0 || declared}
@@ -510,38 +489,6 @@
 		color: var(--color-foreground-subtle);
 	}
 
-	.pin {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		flex: none;
-		width: 24px;
-		height: 24px;
-		padding: 0;
-		border: none;
-		border-radius: var(--radius-sm);
-		background: transparent;
-		color: var(--color-foreground-subtle);
-		cursor: pointer;
-		transition:
-			color var(--motion-hover-out) var(--ease-premium),
-			transform var(--motion-release) var(--ease-premium);
-	}
-
-	.pin:hover {
-		transition-duration: var(--motion-hover-in), var(--motion-release);
-	}
-
-	.pin:active {
-		transform: scale(0.94);
-		transition-duration: var(--motion-press);
-	}
-
-	.pin:hover,
-	.pin.on {
-		color: var(--color-foreground);
-	}
-
 	.actions {
 		display: flex;
 		align-items: center;
@@ -682,12 +629,10 @@
 	/* Keep the fill, drop the sink. */
 	@media (prefers-reduced-motion: reduce) {
 		.action,
-		.pin,
 		.crumb.link {
 			transition: none;
 		}
-		.action:active:not(:disabled),
-		.pin:active {
+		.action:active:not(:disabled) {
 			transform: none;
 		}
 	}

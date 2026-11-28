@@ -3,7 +3,7 @@
 
 	The + on the phone's empty chat. It opens a glass menu above the button
 	with three kinds of thing, kept apart by shape: places to go are rows at
-	the top (Inbox, your pins, then your threads), actions are chips. New
+	the top (Inbox, then your threads), actions are chips. New
 	makes a task, a thread or a page. Add to chat, lowest and nearest the
 	chat bar, attaches a photo or a file to the chat you are starting.
 -->
@@ -14,12 +14,8 @@
 	import { ATTACH_ACCEPT } from "$lib/components/chat/state/attachments.svelte";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import { projectStore } from "$lib/stores/project.svelte";
-	import { pinsStore } from "$lib/stores/pins.svelte";
-	import { pinIdentity } from "$lib/refs/identity.svelte";
 	import { newPage, newTask } from "$lib/utils/newActions";
 	import { newProject } from "$lib/utils/projectActions";
-	import { kindGlyph } from "$lib/utils/iconHelpers";
-	import { openWebLink } from "$lib/utils/webLinks";
 	import { tapHaptic } from "$lib/utils/haptics";
 
 	let { onFiles }: { onFiles: (files: File[]) => void } = $props();
@@ -39,24 +35,9 @@
 		windowShellStore.openTabFromRoute(route, { label });
 	}
 
-	// Inbox, then what you pinned, then your threads, until three.
+	// Inbox, then your threads, up to GO_CAP rows.
 	const places = $derived.by((): Place[] => {
 		const out: Place[] = [{ key: "inbox", title: "Inbox", note: "", glyph: "inbox", run: () => go("/inbox", "Inbox") }];
-		for (const pin of pinsStore.pins) {
-			if (out.length >= GO_CAP) break;
-			const look = pinIdentity(pin);
-			out.push({
-				key: `pin:${pin.id}`,
-				title: look.title,
-				note: "Pinned",
-				glyph: kindGlyph(pin.url),
-				run: () => {
-					open = false;
-					if (/^https?:\/\//i.test(pin.url)) void openWebLink(pin.url);
-					else windowShellStore.openTabFromRoute(pin.url, { label: look.title });
-				},
-			});
-		}
 		for (const t of projectStore.projects) {
 			if (out.length >= GO_CAP) break;
 			out.push({ key: `thread:${t.id}`, title: t.name, note: "Thread", thread: t, run: () => go(`/thread/${t.id}`, t.name) });

@@ -558,7 +558,7 @@ sideways when it toggles. Closing shrinks the width and the height together.
 
 Rows are `--sidebar-interactive-height`, 2px apart, so a row lands every
 `--control-h`. The ∴ is a control (`--chrome-tab-h`), 2px taller than a row,
-and stands 16px above the doors, the same 16px as from the doors to Pinned.
+and stands 16px above the doors, the same 16px as from the doors to Threads.
 
 The sidebar is one list (`HomePanel`):
 
@@ -570,13 +570,12 @@ The sidebar is one list (`HomePanel`):
    check beside the shown ones, and Reset to default. The last shown door
    cannot be hidden. The phone reads the same arrangement and cannot change
    it.
-2. **Pinned**: anything with a url, in the owner's order. A pin is a tinted
-   tile in its own color (16%, 26% on hover and when active) holding its
-   mark. Drag a Recent row or a tab into Pinned to pin it; a line shows the
-   gap it will land in. A pinned thread takes a dropped row or tab, which
-   files it there.
+2. **Threads**: every active thread, in the owner's order. A thread is a
+   tile tinted 16% in its own color, holding its glyph. One opens at a time
+   to show what is in it, newest first. A thread row takes a dropped row or
+   tab, which files it there. Threads move by drag or by Alt and an arrow.
 3. **Recent**: chats, pages, threads and applets you opened or changed,
-   newest first, with pinned things left out (`lib/sidebar/recents.svelte.ts`).
+   newest first (`lib/sidebar/recents.svelte.ts`).
    It shows as many as fit, up to ten, then "See all". A filter in the
    group's heading narrows it to one kind and is remembered.
 
@@ -624,7 +623,7 @@ its own).
 
 - **Left**: back and forward for this tab.
 - **Middle**: where the page is (`tabs/crumbs.ts`, or a path a view publishes
-  with `paneActions.setCrumbs`), then the pin. A segment that holds things
+  with `paneActions.setCrumbs`). A segment that holds things
   opens a menu of them. The last segment is the page: double-click to rename
   it in place, right-click for its actions. The page's title is that segment,
   so a page draws no title row of its own.
@@ -656,13 +655,12 @@ built at runtime is not bundled. The icons named by code the first paint
 loads come with it; the rest load just after it, and one drawn sooner holds
 its space, empty, until it arrives (`Icon.svelte`). Older Remix and Phosphor names are mapped in
 `lib/legacyIcons.ts`. Brand marks come from Simple Icons. The icons a person
-picks for a page, chat, pin or thread come from Lucide (`lib/lucide.ts`,
+picks for a page, chat or thread come from Lucide (`lib/lucide.ts`,
 `IconPicker`).
 
 **Line icons render at 1.25px of ink.** `AtlasIcon` derives its stroke from
 its size. Two glyph sizes: 14px beside 12px text, and 16px (`SHELL_GLYPH_PX`)
-in rows and the header. A pin's mark is the exception: `PinGlyph` draws it at
-12px with a 1.5px stroke, so it holds up inside its tinted tile.
+in rows and the header.
 
 **Labels lead; icons support them.** A column of identical full-contrast
 icons makes a sidebar look like every other sidebar. Sidebar icons rest at
@@ -962,10 +960,9 @@ Kept for the reasoning. Don't rebuild one without answering why it went.
 
 Check whether a word is taken before reusing it.
 
-- **`data_content_bookmark`** owns "bookmark" for ingested saved links. The
-  sidebar's kept things are "Pinned" for this reason.
+- **`data_content_bookmark`** owns "bookmark" for ingested saved links.
 - **`app_project_items.role = 'pin'`** is retrieval scope, unrelated to
-  sidebar pins.
-- **`tab.pinned`** is tab compaction, unrelated to both.
+  `tab.pinned`.
+- **`tab.pinned`** is tab compaction (Compact and Expand in a tab's menu).
 - **"The desk"** is the window's ground (`--desk`). It is not a section of
   the sidebar.

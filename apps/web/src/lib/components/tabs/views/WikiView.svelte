@@ -56,7 +56,7 @@
 	import WikiHistory from '$lib/components/wiki/WikiHistory.svelte';
 	import NotesRail from '$lib/components/wiki/NotesRail.svelte';
 	import { contextMenu } from '$lib/stores/contextMenu.svelte';
-	import { getKeepMenuItems } from '$lib/utils/contextMenuItems';
+	import { getProjectMenuItems } from '$lib/utils/contextMenuItems';
 	import { reclassifyPersonAsOrg, createPerson, deleteEntity } from '$lib/wiki/api';
 	import WikiFront from '$lib/components/wiki/WikiFront.svelte';
 	import ListRow from '$lib/components/datagrid/ListRow.svelte';
@@ -292,11 +292,7 @@
 		e.preventDefault();
 		const items = [
 			...openMenuItems(entity.route, entity.name),
-			...getKeepMenuItems({
-				url: entity.route,
-				label: entity.name,
-				icon: typeConfig[entity.entityType].icon,
-			}),
+			...getProjectMenuItems(entity.route),
 		];
 
 		// The owner is a person by definition — the server refuses this anyway

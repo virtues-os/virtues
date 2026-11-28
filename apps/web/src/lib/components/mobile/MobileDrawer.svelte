@@ -23,13 +23,7 @@
 	import { chatSessions } from "$lib/stores/chatSessions.svelte";
 	import { chatActivity } from "$lib/stores/chatActivity.svelte";
 	import { projectStore } from "$lib/stores/project.svelte";
-	import { pinsStore } from "$lib/stores/pins.svelte";
 	import { sidebarDoors, type DoorId } from "$lib/stores/sidebarDoors.svelte";
-	import { pinIdentity } from "$lib/refs/identity.svelte";
-	import { accentCss } from "$lib/sidebar/pin-colors";
-	import { isEmoji, kindGlyph } from "$lib/utils/iconHelpers";
-	import { openWebLink } from "$lib/utils/webLinks";
-	import type { Pin } from "$lib/api/client";
 	import ProjectGlyph from "$lib/components/ProjectGlyph.svelte";
 	import { search } from "$lib/stores/search.svelte";
 	import { tapHaptic } from "$lib/utils/haptics";
@@ -43,7 +37,6 @@
 		if (mobileLayout.drawerOpen) {
 			void chatSessions.refresh();
 			void projectStore.load();
-			void pinsStore.load();
 			void sidebarDoors.load();
 		}
 	});
@@ -81,15 +74,6 @@
 		wiki: { open: () => go("/wiki", "Wiki") },
 		storage: { open: () => go("/bookmarks", "Bookmarks") },
 	};
-
-	function openPin(pin: Pin, title: string) {
-		if (/^https?:\/\//i.test(pin.url)) {
-			mobileLayout.closeDrawer();
-			void openWebLink(pin.url);
-			return;
-		}
-		go(pin.url, title);
-	}
 
 
 	/**
@@ -203,32 +187,6 @@
 			<AtlasIcon name="search" size={18} bare />
 			<span>Search chats, threads, pages</span>
 		</button>
-
-		{#if pinsStore.pins.length > 0}
-			<div class="section"><span>Pinned</span></div>
-			{#each pinsStore.pins as pin (pin.id)}
-				{@const look = pinIdentity(pin)}
-				<button
-					class="row"
-					class:active={activeRoute === pin.url}
-					aria-current={activeRoute === pin.url ? "page" : undefined}
-					onclick={() => openPin(pin, look.title)}
-				>
-					<span class="mark" aria-hidden="true" style={accentCss(look.color) ? `color: ${accentCss(look.color)}` : undefined}>
-						{#if look.icon && isEmoji(look.icon)}
-							{look.icon}
-						{:else if look.icon?.startsWith("atlas:")}
-							<AtlasIcon name={look.icon.slice("atlas:".length)} size={16} bare />
-						{:else if look.icon}
-							<Icon icon={look.icon} width={16} />
-						{:else}
-							<AtlasIcon name={kindGlyph(pin.url)} size={16} bare />
-						{/if}
-					</span>
-					<span class="text">{look.title}</span>
-				</button>
-			{/each}
-		{/if}
 
 		<div class="section">
 			<span>Threads</span>

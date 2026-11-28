@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
-	 * Home's tiles, under the composer: the first pin, the chat you were last
-	 * in, and last night's sleep. Each says what is in it: a line from inside
+	 * Home's tiles, under the composer: the chat you were last in, and last
+	 * night's sleep. Each says what is in it: a line from inside
 	 * the thing, or the night's length against the rest of the week. A tile
 	 * with nothing to show is not drawn, and a line that can't be read is
 	 * left out. No counts.
@@ -16,44 +16,25 @@
 	import { onScene } from '$lib/backgrounds/onScene.svelte';
 	import Icon from '$lib/components/Icon.svelte';
 	import AtlasIcon from '$lib/components/sidebar/AtlasIcon.svelte';
-	import { pinsStore } from '$lib/stores/pins.svelte';
 	import { chatSessions } from '$lib/stores/chatSessions.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { formatRelativeTimestamp } from '$lib/utils/dateUtils';
-	import { hoursMinutes, lastReplyLine, pinLine, recentNights, type Nights } from './homeTiles';
+	import { hoursMinutes, lastReplyLine, recentNights, type Nights } from './homeTiles';
 	import { homeLayout, type HomeLayout } from './homeLayout.svelte';
 
 	let { currentChatId = null, lead }: { currentChatId?: string | null; lead?: Snippet } = $props();
 
-	const pin = $derived(pinsStore.pins[0] ?? null);
-	const pinTitle = $derived(pin ? (pin.title ?? pin.label ?? 'Untitled') : '');
 	const last = $derived(
 		[...chatSessions.sessions]
 			.filter((s) => s.conversation_id !== currentChatId && (s.message_count ?? 0) > 0)
 			.sort((a, b) => (b.last_message_at ?? '').localeCompare(a.last_message_at ?? ''))[0] ?? null
 	);
 
-	const PIN_KICKER: Record<string, string> = { page: 'Pinned page', chat: 'Pinned chat', thread: 'Pinned thread' };
-
-	let pinText = $state<string | null>(null);
 	let lastText = $state<string | null>(null);
 	let nights = $state<Nights | null>(null);
 
 	// Each line is read when its thing changes. A failed read leaves the tile
 	// with its name only.
-	$effect(() => {
-		const url = pin?.url;
-		const title = pinTitle;
-		pinText = null;
-		if (!url) return;
-		let live = true;
-		pinLine(url, title).then(
-			(line) => live && (pinText = line),
-			() => {}
-		);
-		return () => (live = false);
-	});
-
 	$effect(() => {
 		const id = last?.conversation_id;
 		void last?.last_message_at;
@@ -136,17 +117,6 @@
 				before: `${last.last_message_at ? whenWords(last.last_message_at) : 'Lately'} you were in `,
 				after: '.'
 			},
-			pin && {
-				key: 'pin',
-				kicker: PIN_KICKER[pin.kind ?? ''] ?? 'Pinned',
-				head: pinTitle,
-				line: pinText,
-				open: () => windowShellStore.openTabFromRoute(pin.url, { label: pinTitle, focusExisting: true }),
-				url: pin.url,
-				// The sentence never starts on a title, whose case is the author's.
-				before: 'You pinned ',
-				after: '.'
-			},
 			nights?.last != null && {
 				key: 'sleep',
 				kicker: 'Sleep, last night',
@@ -160,11 +130,6 @@
 			}
 		].filter(Boolean) as Tile[]
 	);
-
-	/** Cards and rows put the pin first. The paragraph starts with the chat,
-	 *  since "you were in" reads as the opening of a sentence. */
-	const ORDER = ['pin', 'continue', 'sleep'];
-	const ordered = $derived([...tiles].sort((a, b) => ORDER.indexOf(a.key) - ORDER.indexOf(b.key)));
 
 	const LAYOUTS: { key: HomeLayout; label: string; icon: string }[] = [
 		{ key: 'cards', label: 'Show cards', icon: 'mynaui:columns' },
@@ -201,9 +166,7 @@
 
 {#snippet glyph(t: Tile)}
 	<span class="row-icon" aria-hidden="true">
-		{#if t.key === 'pin'}
-			<AtlasIcon name="pin" size={15} bare />
-		{:else if t.key === 'continue'}
+		{#if t.key === 'continue'}
 			<AtlasIcon name="chats" size={15} bare />
 		{:else}
 			<Icon icon="mynaui:moon" width="15" />
@@ -249,7 +212,7 @@
 			<div class="layout" in:fade={{ duration: 160 }}>
 				{#if homeLayout.value === 'cards'}
 					<div class="cards">
-						{#each ordered as t (t.key)}
+						{#each tiles as t (t.key)}
 							{#if t.open}
 								<button class="tile lq" onclick={t.open}>{@render body(t)}</button>
 							{:else}
@@ -259,7 +222,7 @@
 					</div>
 				{:else if homeLayout.value === 'rows'}
 					<div class="rows lq">
-						{#each ordered as t (t.key)}
+						{#each tiles as t (t.key)}
 							{#if t.open}
 								<button class="row" onclick={t.open}>{@render row(t)}</button>
 							{:else}

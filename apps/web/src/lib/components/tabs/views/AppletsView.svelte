@@ -25,7 +25,6 @@
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { appletsStore } from '$lib/stores/applets.svelte';
 	import { contextMenu, type ContextMenuItem } from '$lib/stores/contextMenu.svelte';
-	import { pinMenuItem } from '$lib/pins/pinAction';
 	import { appletGlyph, describeTriggers } from '$lib/applets/palette';
 	import { actionOf, canRun, needsYou, problemOf, type AppletAction } from '$lib/applets/standing';
 	import { formatRelativeTimestamp } from '$lib/utils/dateUtils';
@@ -126,7 +125,6 @@
 		if (canRun(a)) {
 			items.push({ id: 'run', label: 'Run now', icon: 'mynaui:play', action: () => void retry(a) });
 		}
-		items.push(pinMenuItem({ url: homeOf(a), label: a.name, icon: 'atlas:applets' }));
 		contextMenu.show({ x: e.clientX, y: e.clientY }, items);
 	}
 </script>

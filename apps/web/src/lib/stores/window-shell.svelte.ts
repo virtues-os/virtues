@@ -1161,7 +1161,11 @@ class WindowShellStore {
 		this.updateTab(tabId, { ...fields, route: effectiveRoute });
 	}
 
-	togglePin(tabId: string): void {
+	/**
+	 * Compact a tab to its icon, or expand it back. A compact tab (stored as
+	 * `pinned`) sorts to the front of its pane.
+	 */
+	toggleCompact(tabId: string): void {
 		const pane = this.findPaneForTab(tabId);
 		if (!pane) return;
 
@@ -1172,7 +1176,7 @@ class WindowShellStore {
 			const updatedTabs = p.tabs.map(t =>
 				t.id === tabId ? { ...t, pinned: !t.pinned } : t
 			);
-			// Sort pinned tabs first
+			// Compact tabs first
 			const sortedTabs = [...updatedTabs].sort((a, b) => {
 				if (a.pinned && !b.pinned) return -1;
 				if (!a.pinned && b.pinned) return 1;

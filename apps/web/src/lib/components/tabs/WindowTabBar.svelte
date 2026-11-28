@@ -23,7 +23,6 @@
 	import { modifierHint } from "$lib/stores/modifierHint.svelte";
 	import { isEmoji, kindIcon } from "$lib/utils/iconHelpers";
 	import { isAppleKeyboard } from "$lib/utils/platform";
-	import { pinMenuItem, pinIconMenuItem } from "$lib/pins/pinAction";
 	import type { ContextMenuItem } from "$lib/stores/contextMenu.svelte";
 	import { newTabMenuItems } from "$lib/utils/newActions";
 	import { canBrowserPane } from "$lib/tauri/bridge";
@@ -31,7 +30,6 @@
 	import { routeToEntityId } from "$lib/utils/urlUtils";
 	import ThinkingMark from "$lib/components/ThinkingMark.svelte";
 	import TabHoverCard, { type TabCardAction } from "./TabHoverCard.svelte";
-	import { canPin, isPinned, togglePin } from "$lib/pins/pinAction";
 	import { cubicBezier, easePremium, motionMs } from "$lib/utils/motion";
 
 	const FLIP_DURATION_MS = 150;
@@ -222,7 +220,7 @@
 				icon: tab.pinned
 					? "mynaui:move-horizontal"
 					: "mynaui:move-horizontal",
-				action: () => windowShellStore.togglePin(tabId),
+				action: () => windowShellStore.toggleCompact(tabId),
 			},
 		);
 		if (owned) {
@@ -237,24 +235,8 @@
 			});
 		}
 
-		// One entry, not two. Icon and color are the same decision and the
-		// picker holds both — a menu offering "Change icon" AND "Color" made
-		// them look like separate features and sent you back through the menu
-		// to finish one thought.
-		if (!owned) {
-			// Not a page or chat, so there's no entity icon to set — but if the
-			// route is on the Desk, the PIN has an icon, and that's what the
-			// tab and the sidebar row both draw.
-			const pinIcon = pinIconMenuItem(tab.route, {
-				x: e.clientX,
-				y: e.clientY,
-				width: 0,
-				height: 0,
-			});
-			if (pinIcon) items.push(pinIcon);
-		}
-
 		// Change icon: the thing's own icon and color, set everywhere it shows.
+		// One entry for both, because the picker holds icon and color together.
 		if (owned) {
 			items.push({
 				id: "change-icon",
@@ -344,16 +326,9 @@
 			});
 		}
 
-		// File it in a project (an unsent chat files its draft), and pin it
+		// File it in a thread (an unsent chat files its draft).
 		if (tab.route) {
 			items.push(...projectMenuItems(targetForTab(tab)));
-			// Anything you can open, you can keep. The tab is the one surface
-			// that exists for every route in the app, so wiring the pin here
-			// makes the Desk reachable from everywhere by construction rather
-			// than by remembering to add a menu item per view.
-			items.push(
-				pinMenuItem({ url: tab.route, label: look.title, icon: tab.icon }),
-			);
 		}
 
 		contextMenu.show({ x: e.clientX, y: e.clientY }, items);
@@ -361,7 +336,7 @@
 
 	/**
 	 * Commit a tab rename — to the thing, through the one rename path
-	 * (refs/identity), so the sidebar, pins and every other tab on it move
+	 * (refs/identity), so the sidebar and every other tab on it move
 	 * together. The tab shows the new name at once because the stores do.
 	 */
 	function handleRenameSubmit() {
@@ -616,20 +591,6 @@
 			closeCard();
 			run();
 		};
-		if (tab.route && canPin(tab.route)) {
-			const pinned = isPinned(tab.route);
-			actions.push({
-				id: "pin",
-				label: pinned ? "Unpin" : "Pin",
-				icon: pinned ? "mynaui:pin-solid" : "mynaui:pin",
-				on: pinned,
-				run: act(() => {
-					togglePin({ url: tab.route, label: look.title, icon: tab.icon }).catch((err) =>
-						console.error("[WindowTabBar] pin failed:", err),
-					);
-				}),
-			});
-		}
 		if (!tab.pinned && ownedRef(tab.route ?? "")) {
 			actions.push({
 				id: "rename",
@@ -668,7 +629,7 @@
 				id: "compact",
 				label: tab.pinned ? "Expand" : "Compact",
 				icon: "mynaui:move-horizontal",
-				run: act(() => windowShellStore.togglePin(tab.id)),
+				run: act(() => windowShellStore.toggleCompact(tab.id)),
 			});
 		}
 		return actions;
@@ -825,11 +786,7 @@
 				tabindex="0"
 			>
 				<!-- The thing's own icon wins over the tab's stamped one, which
-				     wins over the species default. A pinned tab used to be
-				     filled edge to edge with its bookcloth; that read as a
-				     selected state and shouted down the actual selection, so
-				     identity now lives in the icon — which is where the user
-				     put it. -->
+				     wins over the species default. -->
 				<!-- A chat that is replying shows the ∴ working in place of
 				     its icon, where a browser tab shows its page loading. A
 				     reply that landed while the tab was in the background
@@ -1073,12 +1030,6 @@
 	.tab.active:not(.active-in-active-pane) :is(:global(.tab-icon), .tab-label) {
 		opacity: 0.85;
 	}
-
-	/* The `.clothed` rules that lived here are gone with the fill. A pinned
-	   tab used to take its pin's bookcloth as a solid background, which meant
-	   the loudest tab in the bar was whichever one you had pinned rather than
-	   whichever one you were looking at — it read as permanently selected.
-	   Identity moved to the icon, which the user picks and can color. */
 
 	/* The dragged tab: the whole pill, lifted off the strip. It takes the
 	   active tab's fill whichever tab it was, tilts a little and rises on a

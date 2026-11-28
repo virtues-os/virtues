@@ -25,7 +25,6 @@
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import { chatInstances } from "$lib/stores/chatInstances.svelte";
 	import { isTemporaryRoute } from "$lib/components/chat/state/chatRoute";
-	import { pinsStore } from "$lib/stores/pins.svelte";
 	import { identityOf } from "$lib/refs/identity.svelte";
 	import { projectStore } from "$lib/stores/project.svelte";
 	import { installRevalidate } from "$lib/stores/revalidate";
@@ -234,7 +233,6 @@
 
 		// Load global data, and reload it whenever the app comes back into view.
 		chatSessions.load();
-		pinsStore.load();
 		projectStore.load();
 		installRevalidate();
 		initTheme();
