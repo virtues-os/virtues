@@ -417,6 +417,10 @@ column, top to bottom:
      which opens its sentence and the records it rests on, and "Not now",
      which sets it aside for good. Nothing changes until you accept.
    - **Everything else**: pages, files, links, chats, events and messages.
+     The people, places and organizations a thread links are not rows
+     ("Yes, line only", 2026-11-28): the line under the description names
+     them. A name opens its page, and its menu removes the link when the
+     thread holds it directly. Past eight names the line ends "and N more".
      Chats come from `app_chats.thread_id` and the rest from
      `app_thread_items`. A row is the kind's icon, the title in the serif and
      a quiet word when there is one ("Your draft", "Reading…"). Dates show

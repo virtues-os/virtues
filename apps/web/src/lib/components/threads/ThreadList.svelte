@@ -2,7 +2,9 @@
 	/**
 	 * What a thread holds, as one table. Its open tasks come first, then a
 	 * line from your server when it has one, then everything else in the
-	 * thread: pages, files, links, chats, events and messages.
+	 * thread: pages, files, links, chats, events and messages. The people,
+	 * places and organizations a thread links are not rows here: the header's
+	 * line names them, and a name there opens or removes its link.
 	 *
 	 * A change your server suggests for the thread (`changes`, from the
 	 * morning pass) sits where it would land. A task it would add is a row
@@ -136,7 +138,11 @@
 
 	let statusOverride = $state<Record<string, string>>({});
 
-	const rows = $derived.by<Row[]>(() => {
+	/** The groups the header's line names, which this table leaves out. */
+	const IN_THE_LINE = new Set(['People', 'Places', 'Organizations']);
+
+	/** Everything the thread holds, in your order. The order is kept across all of it. */
+	const allRows = $derived.by<Row[]>(() => {
 		const chats = new Map((thread.chats ?? []).map((c) => [`/chat/${c.id}`, c]));
 		const ordered = [...thread.items]
 			.sort((a, b) => b.sort_order - a.sort_order || b.added_at.localeCompare(a.added_at))
@@ -169,6 +175,8 @@
 			}));
 		return [...ordered, ...loose];
 	});
+	/** What the table lists. */
+	const rows = $derived(allRows.filter((r) => !IN_THE_LINE.has(r.group)));
 
 	// ── the first words of each thing ──────────────────────────────────────
 	let previews = $state<Record<string, ItemPreview>>({});
@@ -342,7 +350,7 @@
 	/** Put `url` just before or after `target` in your order. */
 	function place(url: string, target: string, after: boolean) {
 		if (url === target) return;
-		const urls = rows.filter((r) => r.ordered).map((r) => r.url);
+		const urls = allRows.filter((r) => r.ordered).map((r) => r.url);
 		const from = urls.indexOf(url);
 		if (from < 0) return;
 		urls.splice(from, 1);
