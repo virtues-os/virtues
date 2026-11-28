@@ -6,8 +6,9 @@
  * asks "Is this home?" and "Is this where you work?" for the places where
  * most of your time goes, and never assumes either. Any other place it asks
  * about only when the place passes a test over the last eight weeks: you
- * keep going back, you stayed a long time, or a photo or a calendar event
- * marks it (`reason`). It names a nearby place when one sits within 60 m.
+ * keep going back, you stayed a long time, or a photo, or a calendar event
+ * at a place the map names there, marks it (`reason`). It names a nearby
+ * place when one sits within 60 m.
  * Otherwise the question is open and you type the name.
  *
  * `GET /api/timeline/places/review` returns at most three at a time, and
@@ -189,7 +190,7 @@ export function reasonLine(r: PlaceReason | null | undefined): string | null {
 		case 'photos':
 			return `You took photos here on ${dayWords(r.day)}.`;
 		case 'calendar':
-			return `Your calendar had something on while you were here on ${dayWords(r.day)}.`;
+			return `Your calendar had an event here on ${dayWords(r.day)}.`;
 	}
 }
 
