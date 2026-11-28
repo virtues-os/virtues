@@ -1442,9 +1442,9 @@ export interface Profile {
 	units?: 'us' | 'metric';
 	/** Days audio recordings are kept (30, 90, 365); null keeps them forever. */
 	keep_recordings_days?: number | null;
-	/** What excites you most about Virtues; null when you have
+	/** What brings you to Virtues, from Setup's Welcome; null when you have
 	 *  not said (`$lib/settings/startWith`). */
-	start_with?: 'days' | 'patterns' | 'memory' | 'habit' | 'ownership' | null;
+	start_with?: 'insights' | 'days' | 'threads' | 'numbers' | 'ownership' | null;
 	home_place_id?: string | null;
 	/** Which wiki_people row is the owner (migration 0080). */
 	self_person_id?: string | null;
@@ -2583,8 +2583,8 @@ export interface Task {
 	applet_id?: string | null;
 	/** The model the request's latest run used. Only reads carry it. */
 	run_model?: string | null;
-	/** Who paid for that run's calls: `wallet` or `byo`. */
-	run_route?: 'wallet' | 'byo' | null;
+	/** Who paid for that run's calls: `wallet`, `byo` or `chatgpt_plan`. */
+	run_route?: 'wallet' | 'byo' | 'chatgpt_plan' | null;
 	/** Wallet spend across the request's runs, in micros-USD. */
 	spent_micros?: number | null;
 }
@@ -3009,7 +3009,8 @@ export interface GettingStartedStep {
 	id: GettingStartedStepId;
 	title: string;
 	status: 'done' | 'open' | 'skipped';
-	/** How a done step got done, where it matters ("subscription" | "byo"). */
+	/** How a done step got done, where it matters ("subscription" | "byo" |
+	 *  "chatgpt_plan"). */
 	via?: string;
 	/** Server-authored copy for the step's current state — render verbatim. */
 	detail?: string;
@@ -3612,4 +3613,88 @@ export function updatePublication(id: string): Promise<Publication> {
 
 export function revokePublication(id: string): Promise<Publication> {
 	return apiSend<Publication>('DELETE', `/publications/${encodeURIComponent(id)}`);
+}
+
+// ── Meet yourself (Setup's close) ────────────────────────────────────────────
+// The setup pass runs once, on the server. Setup asks for it as the person
+// leaves Connections and again at Meet yourself, and the server starts it
+// only the first time. It writes the last two weeks of day pages, computes
+// findings against the person's own history, and suggests threads.
+// Suggestions that touch health, intimacy, grief, family conflict, money
+// trouble or a habit the person may be trying to change come back in
+// `sensitive`, which the page keeps closed until the person opens it.
+
+export type SetupPassState = 'not_started' | 'running' | 'done';
+
+/** A day of the last two weeks. Days without enough to write from are left out. */
+export interface SetupMeetDay {
+	/** `YYYY-MM-DD`, the server's local day. */
+	date: string;
+	state: 'waiting' | 'writing' | 'written';
+	title: string | null;
+	abstract: string | null;
+	route: string | null;
+}
+
+export interface SetupFindingChart {
+	kind: 'bars';
+	unit: string;
+	series: { label: string; value: number }[];
+}
+
+/** A finding the server computed in code against the person's own history. */
+export interface SetupFinding {
+	id: string;
+	sentence: string;
+	/** How it was computed, in one line. */
+	method: string;
+	chart: SetupFindingChart | null;
+}
+
+export interface ThreadSuggestionEvidence {
+	text: string;
+	route: string | null;
+}
+
+export interface ThreadSuggestion {
+	id: string;
+	name: string;
+	brief: string;
+	evidence: ThreadSuggestionEvidence[];
+}
+
+export interface SetupMeet {
+	/** `stopped_at_limit`: on the wallet, the pass's own AI spend reached the
+	 *  server's setup limit, and it left the rest of its days to the hourly
+	 *  day writer. A server older than the limit leaves it out. */
+	pass: { state: SetupPassState; started_at: string | null; stopped_at_limit?: boolean };
+	/** Newest first. */
+	days: SetupMeetDay[];
+	findings: SetupFinding[];
+	suggestions: { ordinary: ThreadSuggestion[]; sensitive: ThreadSuggestion[] };
+}
+
+/** POST /api/setup/pass: start the setup pass. Idempotent. */
+export function startSetupPass(): Promise<{ started_at: string }> {
+	return apiSend('POST', '/setup/pass');
+}
+
+/** GET /api/setup/meet: what the setup pass has found so far. */
+export function getSetupMeet(): Promise<SetupMeet> {
+	return apiGet<SetupMeet>('/setup/meet');
+}
+
+/** GET /api/thread-suggestions: the open suggestions the Inbox lists. */
+export function listThreadSuggestions(): Promise<ThreadSuggestion[]> {
+	return apiGet<ThreadSuggestion[]>('/thread-suggestions');
+}
+
+/** Make the suggested thread. */
+export function acceptThreadSuggestion(id: string): Promise<{ thread_id: string; route: string }> {
+	return apiSend('POST', `/thread-suggestions/${encodeURIComponent(id)}/accept`);
+}
+
+/** Set the suggestion aside. */
+export function dismissThreadSuggestion(id: string): Promise<Record<string, never>> {
+	return apiSend('POST', `/thread-suggestions/${encodeURIComponent(id)}/dismiss`);
 }

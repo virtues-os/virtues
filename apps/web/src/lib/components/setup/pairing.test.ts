@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pairError, splitPasted } from './pairing';
+import { pairError, servedFrom, splitPasted } from './pairing';
 
 describe('splitPasted', () => {
 	it('splits a line from virtues pair into address and code', () => {
@@ -39,5 +39,21 @@ describe('pairError', () => {
 
 	it('falls back to a fresh code', () => {
 		expect(say('something else').text).toMatch(/fresh code/);
+	});
+});
+
+describe('servedFrom', () => {
+	it('names the host a browser reached its server at', () => {
+		expect(servedFrom('http://192.168.1.20:8000/onboarding/server', '')).toBe('192.168.1.20:8000');
+		expect(servedFrom('https://virtues.local/onboarding', '')).toBe('virtues.local');
+	});
+
+	it("knows nothing in the app's own copy or on a loopback host", () => {
+		expect(servedFrom('http://192.168.1.20:8000/onboarding', 'http://127.0.0.1:7117')).toBeNull();
+		expect(servedFrom('virtues://localhost/onboarding', '')).toBeNull();
+		expect(servedFrom('http://localhost:5173/onboarding', '')).toBeNull();
+		expect(servedFrom('http://127.0.0.1:8000/onboarding', '')).toBeNull();
+		expect(servedFrom('http://[::1]:8000/onboarding', '')).toBeNull();
+		expect(servedFrom('not a url', '')).toBeNull();
 	});
 });

@@ -5,7 +5,9 @@
  * the app's page in Settings. So a screen that asks has to know three things
  * the plain `enable` commands never said: whether the sheet was answered, what
  * the answer was, and how to reach Settings when it was no. This module is
- * that, for location, microphone and Health.
+ * that, for location, microphone and Health, and the plainer status, enable
+ * and collect of Photos, Contacts and Calendar, whose plugins report only
+ * whether access was granted.
  *
  * Off iOS — a browser, the Mac app — every read resolves `unavailable` and
  * nothing prompts. A native build older than a command resolves the closest
@@ -17,7 +19,14 @@
  */
 
 import { isIOS, isTauri } from '$lib/utils/platform';
-import type { AudioStatus, HealthStatus, HealthPermission, MicPermission } from '$lib/mobile/deviceTypes';
+import type {
+	AudioStatus,
+	HealthStatus,
+	HealthPermission,
+	MicPermission,
+	PhotosStatus,
+	StreamStatus,
+} from '$lib/mobile/deviceTypes';
 
 export type { HealthPermission, MicPermission } from '$lib/mobile/deviceTypes';
 
@@ -155,4 +164,59 @@ export async function enableHealth(): Promise<HealthStatus | null> {
 export function healthPermissionOf(s: HealthStatus | null): HealthPermission {
 	if (!s) return 'unavailable';
 	return s.permission ?? 'unknown';
+}
+
+/** The collectors whose one sheet says only yes or no: Photos, Contacts and
+ *  Calendar. */
+export type SheetStream = 'photos' | 'contacts' | 'calendar';
+
+const SHEET_PLUGIN: Record<SheetStream, string> = {
+	photos: 'photos',
+	contacts: 'contacts',
+	calendar: 'eventkit',
+};
+
+/** The app on this phone was built before the plugin a command belongs to. */
+export class AppTooOldError extends Error {
+	constructor() {
+		super('This needs a newer version of the Virtues app. Update it, then try again.');
+	}
+}
+
+type SheetStatus<S extends SheetStream> = S extends 'photos' ? PhotosStatus : StreamStatus;
+
+/** A sheet stream's status. Never prompts. Null off iOS or when the plugin
+ *  can't answer. `authorized: false` covers both "never asked" and "refused";
+ *  only a refused `enable` resolves false at once. */
+export async function sheetStatus<S extends SheetStream>(stream: S): Promise<SheetStatus<S> | null> {
+	if (!onIOS) return null;
+	try {
+		return await invokeIOS<SheetStatus<S>>(`plugin:${SHEET_PLUGIN[stream]}|status`);
+	} catch {
+		return null;
+	}
+}
+
+/** Show the sheet if it was never answered, and start collecting on a
+ *  grant. Resolves once it closes; `authorized: false` then means refused,
+ *  which only Settings can change. Null off iOS. Throws what the plugin
+ *  threw, so a screen can say it. */
+export async function enableSheet<S extends SheetStream>(stream: S): Promise<SheetStatus<S> | null> {
+	if (!onIOS) return null;
+	try {
+		return await invokeIOS<SheetStatus<S>>(`plugin:${SHEET_PLUGIN[stream]}|enable`);
+	} catch (e) {
+		// An app built before the plugin refuses its every command this way.
+		if (String(e).includes('not allowed by ACL')) {
+			throw new AppTooOldError();
+		}
+		throw e;
+	}
+}
+
+/** Send what the stream has now, without waiting for its next scheduled
+ *  pass. A failure only leaves it to that pass. */
+export async function collectSheet(stream: SheetStream): Promise<void> {
+	if (!onIOS) return;
+	await invokeIOS(`plugin:${SHEET_PLUGIN[stream]}|collect`).catch(() => {});
 }

@@ -466,6 +466,101 @@ export async function browserLoginUserAgent(): Promise<string | null> {
 	return invoke<string>('browser_login_user_agent');
 }
 
+/** The surface that added `chatgpt_sign_in` (lib.rs `COMMAND_SURFACE_VERSION`). */
+export const CHATGPT_SIGN_IN_SURFACE = 19;
+
+/**
+ * Whether this page can take the callback of a ChatGPT sign-in: `ready` in
+ * the desktop app, `update` in a desktop app older than the command, and
+ * `elsewhere` in a browser or on a phone, whose shell shares the surface
+ * number but not the command.
+ */
+export async function chatGptSignInSupport(): Promise<'ready' | 'update' | 'elsewhere'> {
+	const desktop = (isMacOS && !isIOS) || isWindows || isLinux;
+	if (!desktop) return 'elsewhere';
+	return (await shellSupports(CHATGPT_SIGN_IN_SURFACE)) ? 'ready' : 'update';
+}
+
+/** What OpenAI's redirect carried. `clientId` is the client id OpenAI issues
+ *  on a first sign-in, or null when the callback had none. `error` is the
+ *  OAuth error OpenAI sent in place of a code (then `code` is empty), for
+ *  the server to judge. */
+export interface ChatGptCallback {
+	code: string;
+	state: string;
+	clientId: string | null;
+	error: string | null;
+	errorDescription: string | null;
+}
+
+/**
+ * Open the server's ChatGPT authorize URL in the system browser and resolve
+ * with the `code` and `state` of OpenAI's redirect to the app's loopback
+ * callback (src-tauri/src/chatgpt_plan.rs). A callback carrying OpenAI's
+ * OAuth error resolves with it, for the server to word. Rejects with words
+ * for the person: the port is taken, five minutes passed, or a newer call
+ * started.
+ */
+export async function chatGptSignIn(authUrl: string): Promise<ChatGptCallback> {
+	const invoke = await getInvoke();
+	if (!invoke) throw new Error('Sign in from the Virtues app on your Mac.');
+	try {
+		const r = await invoke<{
+			code: string;
+			state: string;
+			client_id?: string | null;
+			error?: string | null;
+			error_description?: string | null;
+		}>('chatgpt_sign_in', { authUrl });
+		return {
+			code: r.code,
+			state: r.state,
+			clientId: r.client_id ?? null,
+			error: r.error ?? null,
+			errorDescription: r.error_description ?? null,
+		};
+	} catch (e) {
+		throw e instanceof Error ? e : new Error(String(e));
+	}
+}
+
+/** The surface that added `server_install_start` / `server_install_status`
+ *  (lib.rs `COMMAND_SURFACE_VERSION`). */
+export const SERVER_INSTALL_SURFACE = 20;
+
+/** Whether this page can install the server on this computer: `ready` in the
+ *  Mac app, `update` in a Mac app older than the commands, and `elsewhere`
+ *  anywhere else. */
+export async function serverInstallSupport(): Promise<'ready' | 'update' | 'elsewhere'> {
+	if (!isMacOS || isIOS || !(await getInvoke())) return 'elsewhere';
+	return (await shellSupports(SERVER_INSTALL_SURFACE)) ? 'ready' : 'update';
+}
+
+/** How an install on this Mac is going (src-tauri/src/server_install.rs). */
+export interface ServerInstallStatus {
+	state: 'idle' | 'running' | 'done' | 'failed';
+	/** The installer's sections so far, oldest first. */
+	phases: string[];
+	/** The one-time pairing code, once the server runs. */
+	pair: { code: string; addresses: string[]; expires_at: string | null } | null;
+	/** What went wrong, in a sentence, once it failed. */
+	error: string | null;
+}
+
+/** Start installing the server on this Mac. macOS asks for the password. */
+export async function startServerInstall(): Promise<void> {
+	const invoke = await getInvoke();
+	if (!invoke) throw new Error('Install the server from the Virtues app on your Mac.');
+	await invoke('server_install_start');
+}
+
+/** How the install on this Mac is going. */
+export async function serverInstallStatus(): Promise<ServerInstallStatus> {
+	const invoke = await getInvoke();
+	if (!invoke) throw new Error('Install the server from the Virtues app on your Mac.');
+	return invoke<ServerInstallStatus>('server_install_status');
+}
+
 /** The surface that added the Browser pane (lib.rs `COMMAND_SURFACE_VERSION`). */
 export const BROWSER_PANE_SURFACE = 11;
 

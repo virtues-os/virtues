@@ -436,6 +436,19 @@
 	--window-air: 12px;
 }
 
+/* A block nested in data-theme="oxford" under Dark (Welcome is light-only)
+   needs Light's ramp. Each value is redeclared here because a custom
+   property's var() resolves where it is declared, so resetting --wash-ink
+   alone would not change the ramp inherited from <html>. */
+[data-theme="oxford"] {
+	--wash-ink: #202020;
+	--fill-bg: color-mix(in srgb, var(--wash-ink) 6%, transparent);
+	--hover-bg: color-mix(in srgb, var(--wash-ink) 4%, transparent);
+	--active-bg: color-mix(in srgb, var(--wash-ink) 7%, transparent);
+	--press-bg: color-mix(in srgb, var(--wash-ink) 10%, transparent);
+	--scrollbar-thumb: color-mix(in srgb, var(--wash-ink) 28%, transparent);
+}
+
 /* ===================================
    ACCENT
    The swatches a person picks from (Settings, Appearance, Accent), each

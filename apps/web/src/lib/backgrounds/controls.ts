@@ -7,7 +7,7 @@
  */
 import { request } from '$lib/api/client';
 import { background, fileUrl } from '$lib/stores/background.svelte';
-import { find, formatAddress, isDrawn, parseSetting, pictureTitle, pool, srcset, widest, type Address, type AsciiParams, type DotsParams, type Picture } from './resolve';
+import { find, formatAddress, isDrawn, parseSetting, pictureTitle, pool, srcset, widest, type Address, type AsciiParams, type AvailableStyle, type DotsParams, type Picture } from './resolve';
 import { narrowest, stepFrom } from './browse';
 import { asciiPreview } from './ascii';
 import { dotsPreview } from './dots';
@@ -132,6 +132,43 @@ export async function download(style: string): Promise<void> {
 	await background.refresh();
 	const installed = background.styles?.some((s) => s.style === style);
 	if (installed && background.setting === settingAtStart) await background.set(style);
+}
+
+/** How often, and how many times, a picker asks again while the server fetches its catalog. */
+const CATALOG_POLL_MS = 1500;
+const CATALOG_POLLS = 20;
+
+/**
+ * Read the styles for a picker as it opens. Fresh on every visit: styles the
+ * server learned of since the app loaded, and a first catalog the server is
+ * still fetching, asked for again until it lands or `stopped()` says the
+ * picker closed.
+ */
+export async function readStyles(stopped: () => boolean): Promise<void> {
+	await background.refresh();
+	for (let i = 0; i < CATALOG_POLLS && background.catalogPending && !stopped(); i++) {
+		await new Promise((resolve) => setTimeout(resolve, CATALOG_POLL_MS));
+		if (!stopped()) await background.refresh();
+	}
+}
+
+/**
+ * Pick a style the server does not have yet: download it, unless it is
+ * downloading already. It resolves once the download ends either way; a
+ * failure is in `background.failed` (`download`).
+ */
+export async function startDownload(style: string): Promise<void> {
+	if (background.installing[style]) return;
+	await download(style).catch((error) => console.warn('Background download did not start:', error));
+}
+
+/** What a style not on the server says under its name: its size, how far
+ *  its download has got, or why it failed. */
+export function downloadNote(a: AvailableStyle): string {
+	const p = background.installing[a.style];
+	if (p) return `Downloading, ${Math.floor((100 * p.received_bytes) / Math.max(1, p.total_bytes))}%`;
+	if (background.failed[a.style]) return background.failed[a.style];
+	return `${megabytes(a.bytes)} to download`;
 }
 
 /** What a card says when a download did not start. */

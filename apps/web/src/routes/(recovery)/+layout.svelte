@@ -5,7 +5,6 @@
 	// that is exactly the question with no answer. They run from the app's own
 	// copy: the phone's baked bundle, the Mac's baked copy.
 	import "../../app.css";
-	import "$lib/components/onboarding/onboarding.css";
 	import "$lib/components/setup/setup.css";
 	import { onMount } from "svelte";
 	import { initTheme } from "$lib/utils/theme";

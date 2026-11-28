@@ -1,7 +1,11 @@
 /**
- * What excites you most about Virtues.
- * Setup's Names step asks it and Settings · Profile changes or clears it.
- * The ids are the server's `api::profile::StartWith`.
+ * What brings you to Virtues: Setup's Welcome question, "What brings you
+ * here?", and its five answers. Welcome asks it (StepWelcome.svelte) and
+ * Settings · Profile changes or clears it. The ids are the server's
+ * `api::profile::StartWith`.
+ *
+ * The answer orders Meet yourself, the close of Setup (StepMeet.svelte). It
+ * is not in the assistant's prompt; `api::profile::StartWith` says why.
  */
 import type { Profile } from '$lib/api/client';
 
@@ -9,36 +13,27 @@ export type StartWith = NonNullable<Profile['start_with']>;
 
 export interface StartWithChoice {
 	id: StartWith;
-	/** The answer, starting with what you would be doing. */
+	/** The answer, in the person's own voice. */
 	title: string;
 	/** One line on what that means in Virtues. */
 	line: string;
+	/** A Myna name, written out in full so scripts/myna-icons.mjs bundles it. */
+	icon: string;
 }
 
 export const START_WITH: readonly StartWithChoice[] = [
+	{ id: 'insights', title: 'Insights about my life', line: 'Patterns I would not spot myself.', icon: 'mynaui:eye' },
+	{ id: 'days', title: 'My days, written', line: 'A page for every day.', icon: 'mynaui:file-text' },
 	{
-		id: 'days',
-		title: 'Reading my life as a story',
-		line: 'A page for every day, written from what actually happened.',
+		id: 'threads',
+		title: 'Keeping up with everything',
+		line: 'What I am in the middle of, and what is next.',
+		icon: 'mynaui:layers-three',
 	},
-	{
-		id: 'patterns',
-		title: 'Seeing patterns in my sleep, health and time',
-		line: 'Charts from my own data, set against what is usual for me.',
-	},
-	{
-		id: 'memory',
-		title: 'Remembering everything',
-		line: 'Ask about anything I did, said or saw, and get the moment back.',
-	},
-	{
-		id: 'habit',
-		title: 'Breaking a vice, or building a virtue',
-		line: 'See what tends to come before it, without streaks or scores.',
-	},
-	{
-		id: 'ownership',
-		title: 'Taking my life back from big tech',
-		line: 'My data on a computer I own, with no ads, feeds or selling.',
-	},
+	{ id: 'numbers', title: 'My own numbers', line: 'Against what is normal for me.', icon: 'mynaui:chart-bar' },
+	{ id: 'ownership', title: 'Taking my life back', line: 'My server keeps my data. Nobody sells it.', icon: 'mynaui:lock' },
 ];
+
+export function isStartWith(s: unknown): s is StartWith {
+	return typeof s === 'string' && START_WITH.some((c) => c.id === s);
+}

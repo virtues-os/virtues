@@ -1,71 +1,187 @@
 <!--
-	Setup, before the server: find it on the network, or take its address,
-	and pair with the code `virtues pair` printed.
+	Setup's Server step: where Virtues runs, and, before this device has a
+	server, finding it on the network or by its address and pairing with the
+	code `virtues pair` printed.
 
-	The beats:
+	The phases:
 
-	  scan      on an iPhone, first: scan the QR code the installer printed.
-	            The camera is the connect page's (`prePair.joinExisting`),
-	            which reads a server's code and a paired computer's alike.
-	            The network search and the typed address are one tap away.
-	  looking   the network search runs (`prePair.serversOnNetwork`)
-	  choose    "Which server is yours?" when it finds more than one.
-	            Nothing found: the main action is the address and code,
-	            because some networks block the search while the server is
-	            right there. The search keeps running underneath.
-	  address   the address and code, typed or pasted from `virtues pair`
-	            (one pasted line fills both), filled in for a server found
-	            alone or picked from the list
-	  pairing   pairing by address (`prePair.pairByAddress`)
-	  paired    the server appears: its name, set large, and the dot that
-	            fills, held for a moment before Setup moves on by itself.
-	            Connecting is the peak of Setup, so it gets a beat of its
-	            own instead of a page change.
+	  where       first, before any search: three cards for where Virtues
+	              runs, one radio group.
+	                mini  "A separate server", picked at first and marked
+	                      Recommended: the guide to choosing a mini computer,
+	                      and the line that installs Virtues on one.
+	                here  "This Mac, for now": what installing here will do,
+	                      and "Install on this Mac" (live once the server for
+	                      macOS is released, and in dev builds; until then
+	                      a line says it isn't available yet and points to
+	                      a separate server).
+	                have  "I already have a server": how the next step finds
+	                      it.
+	              mini and have both go on with "Find my server", to the scan
+	              on an iPhone that can scan and to the search elsewhere. A
+	              phone cannot be the server, so it gets the mini and have
+	              cards only. On a device that is already paired (`paired`),
+	              the same page opens with a line saying so (and the server's
+	              address when the page knows it) and Continue in place of
+	              "Find my server".
+	  installing  the app runs the install through macOS's password prompt
+	              (`server_install.rs`) and lists the installer's sections as
+	              they start. When the installer prints its pairing code, the
+	              page pairs with http://127.0.0.1:8000 on its own and goes on
+	              to pairing and paired. A failed install says why, with Try
+	              again and Back. The bar can leave the step mid-install, so a
+	              page that opens while an install runs opens here and follows
+	              it.
+	  scan        on an iPhone that can scan (`prePair.canJoinExisting`): the
+	              QR code the installer printed. The camera is the connect
+	              page's (`prePair.joinExisting`), which reads a server's code
+	              and a paired computer's alike.
+	  looking     the network search runs (`prePair.serversOnNetwork`). One
+	              server found goes straight to address, filled in.
+	  choose      "Which server is yours?" when it finds more than one. With
+	              nothing found, the address and code come first, because some
+	              networks block the search while the server is right there.
+	              The search keeps running underneath.
+	  address     the address and code, typed or pasted from `virtues pair`
+	              (one pasted line fills both), filled in for a server found
+	              alone or picked from the list
+	  pairing     pairing by address (`prePair.pairByAddress`)
+	  paired      the server's name, held long enough to read, then Setup
+	              moves on by itself. This is the moment right after pairing
+	              here. A device that was paired before opens on where, above.
+	              When the server took the code but this device's side failed
+	              (another copy of Virtues holds the port), the page says what
+	              to do and Setup waits there.
 
-	The code is six boxes in the serif, its figures lined up. Typing moves to the next box, Backspace on an empty box goes back,
-	and pasting anywhere takes the whole line `virtues pair` printed
-	(address and code) or just the six digits.
+	The page names no model of computer: the server for macOS is not
+	released, and the second choice is where it will appear. It never says
+	either choice is more private: both are computers the person owns.
 -->
 <script lang="ts">
 	import { onMount, tick } from "svelte";
-	import { reducedMotion } from "$lib/stores/motion.svelte";
+	import Button from "$lib/components/Button.svelte";
+	import TextAction from "$lib/components/TextAction.svelte";
 	import StepFrame from "../StepFrame.svelte";
-	import { rise } from "../motion";
+	import ServerPicture from "../ServerPicture.svelte";
 	import { prePair } from "../prepair.svelte";
-	import type { NetworkServer } from "$lib/tauri/bridge";
-	import { isIOS, isMacOS } from "$lib/utils/platform";
-	import { pairError, serverLabel, splitPasted } from "../pairing";
+	import {
+		openExternal,
+		serverInstallStatus,
+		serverInstallSupport,
+		startServerInstall,
+		type NetworkServer,
+		type ServerInstallStatus,
+	} from "$lib/tauri/bridge";
+	import { getBackendOrigin } from "$lib/config/backend";
+	import { isIOS, isIPad, isMacOS, isPhoneBrowser } from "$lib/utils/platform";
+	import { pairError, servedFrom, serverLabel, splitPasted } from "../pairing";
 
 	let {
+		paired = false,
+		oncontinue,
 		onpairing,
 		onpaired,
 	}: {
+		/** This device already has a server: where Virtues runs says so,
+		 *  with Continue in place of "Find my server". */
+		paired?: boolean;
+		/** Continue, on a device that is already paired. */
+		oncontinue?: () => void;
 		/** Pairing has started: the route keeps this step on screen through
 		 *  the paired moment, though the device is no longer unpaired. */
 		onpairing?: () => void;
 		onpaired: () => Promise<void> | void;
 	} = $props();
 
-	const here = isIOS ? "this iPhone" : isMacOS ? "this Mac" : "this device";
+	// TODO(2026-11-23): virtues.com/server is being rewritten as the guide to
+	// choosing a mini computer for your server. This link is right once that
+	// page deploys.
+	const SERVER_GUIDE_URL = "https://virtues.com/server";
+	/** The guide opens in the browser, not in this window. */
+	function openGuide(e: MouseEvent) {
+		e.preventDefault();
+		void openExternal(SERVER_GUIDE_URL);
+	}
+	const INSTALL_LINE = "curl -sSL https://virtues.com/sh | sudo sh";
+	/** Whether the server for macOS is released. Until it is, "Install on this
+	 *  Mac" works only in dev builds, because the install script refuses a Mac
+	 *  and the person would see a password prompt and then a failure.
+	 *  TODO(2026-11-23): set true with the release that carries the darwin
+	 *  leg (agents/plan/macos-server-plan.md slice 4). */
+	const MAC_SERVER_RELEASED = false;
+	/** A dev build, which installs before the release. Vitest's DEV is true
+	 *  too, so tests run as a release build unless they set MODE
+	 *  (`vi.stubEnv("MODE", "development")`). */
+	const devBuild = () => import.meta.env.DEV && import.meta.env.MODE !== "test";
+	/** The server an install on this Mac puts there, as this Mac reaches it. */
+	const LOCAL_SERVER = "http://127.0.0.1:8000";
+	/** How often the page asks how the install is going. */
+	const INSTALL_POLL_MS = 1000;
 
-	type Phase = "scan" | "looking" | "choose" | "address" | "pairing" | "paired";
-	/** An iPhone opens on the code the installer printed: scanning it is
-	 *  what the person expects to do, and it needs nothing typed. */
+	const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
+	/** A phone or an iPad, in the app or a phone's browser, cannot be the server. */
+	const phone = isIOS || isPhoneBrowser;
+	const here = isIOS ? (isIPad ? "this iPad" : "this iPhone") : isMacOS ? "this Mac" : "this device";
+	/** The computer in hand, for the choice of running the server on it. */
+	const thisComputer = isMacOS ? "this Mac" : "this computer";
+	const ThisComputer = cap(thisComputer);
+	/** What asks for the password, and what pairs, once this computer can
+	 *  be the server. */
+	const asks = isMacOS ? "macOS" : "Your computer";
+	const app = isMacOS ? "this app" : "the Virtues app";
+
+	/** The choice on a computer: a mini computer, or this one for now. */
+	let where = $state<Where>("mini");
+
+	type Where = "mini" | "here" | "have";
+	/** The cards, in order. A phone cannot be the server, so it has no card
+	 *  for itself. */
+	const choices: { id: Where; title: string; tag?: string; line: string }[] = [
+		{ id: "mini", title: "A separate server", tag: "Recommended", line: "A mini computer at home that stays on." },
+		...(phone ? [] : [{ id: "here" as const, title: `${ThisComputer}, for now`, line: `Start on ${thisComputer} and move to a mini computer later.` }]),
+		{ id: "have", title: "I already have a server", line: `Connect ${here} to a server you set up before.` },
+	];
+
+	/** The cards are one radio group: the picked card is its tab stop, and
+	 *  the arrows move the pick. */
+	function cardKeys(e: KeyboardEvent) {
+		const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+		if (!step) return;
+		e.preventDefault();
+		const group = e.currentTarget as HTMLElement;
+		const i = choices.findIndex((c) => c.id === where);
+		const j = (i + step + choices.length) % choices.length;
+		where = choices[j].id;
+		void tick().then(() => group.querySelectorAll<HTMLElement>('[role="radio"]')[j]?.focus());
+	}
+
+	/** Where this device's server is, when the page knows: the address it
+	 *  paired with in this launch, or the page's own host where the server
+	 *  serves it. A loopback address says nothing to the person (an install
+	 *  on this Mac pairs with 127.0.0.1), so neither one is shown. */
+	const knownAt = $derived(
+		(prePair.pairedAt ? servedFrom(`http://${prePair.pairedAt}`, "") : null) ??
+			(typeof location === "undefined" ? null : servedFrom(location.href, getBackendOrigin())),
+	);
+
+	type Phase = "where" | "installing" | "scan" | "looking" | "choose" | "address" | "pairing" | "paired";
+	/** After "Find my server" an iPhone that can scan opens on the code the
+	 *  installer printed: scanning it is what the person expects to do, and
+	 *  it needs nothing typed. */
 	const scanFirst = isIOS && prePair.canJoinExisting;
-	let phase = $state<Phase>(scanFirst ? "scan" : "looking");
+	let phase = $state<Phase>("where");
 	let network = $state<NetworkServer[]>([]);
 	let error = $state<string | null>(null);
 	let address = $state("");
-	let digits = $state<string[]>(["", "", "", "", "", ""]);
-	const code = $derived(digits.join(""));
+	let code = $state("");
 	let addressEl = $state<HTMLInputElement | null>(null);
-	let boxes = $state<(HTMLInputElement | null)[]>([]);
-	const codeOk = $derived(/^\d{6}$/.test(code));
+	let codeEl = $state<HTMLInputElement | null>(null);
+	const digits = $derived(code.replace(/\D/g, ""));
+	const codeOk = $derived(digits.length === 6);
 	/** Connect was pressed with something missing. */
 	let tried = $state(false);
-	/** What is missing, said once the code is whole or Connect was pressed:
-	 *  a greyed button alone said nothing, and a hint that fires after the
-	 *  first digit nags someone still typing. */
+	/** What is missing, said once the code is whole or Connect was pressed,
+	 *  so it never nags someone still typing. */
 	const missing = $derived(
 		!address.trim() && (codeOk || tried)
 			? "Add the address your server printed, above the code."
@@ -75,14 +191,138 @@
 	);
 	/** The name the server appears under once paired. */
 	let pairedName = $state("Your server");
-	let pairedAt = $state("");
+	/** Paired, but this device's own side needs something done first, in
+	 *  words for the person (`pairError` with `paired: true`). Setup waits
+	 *  on the paired page for it rather than moving on. */
+	let pairedNote = $state<string | null>(null);
 
-	const still =
-		reducedMotion();
+	/** The install line was just copied. */
+	let copied = $state(false);
+	let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+	async function copyInstallLine() {
+		try {
+			await navigator.clipboard.writeText(INSTALL_LINE);
+		} catch (e) {
+			console.error("[setup] could not copy the install line", e);
+			return;
+		}
+		copied = true;
+		clearTimeout(copiedTimer);
+		copiedTimer = setTimeout(() => (copied = false), 1600);
+	}
 	const nothing = $derived(network.length === 0);
 
 	/** Bumped by anything that ends a search, so a stale round can't redraw. */
 	let gen = 0;
+
+	/** Whether this app can install the server here. */
+	let installSupport = $state<"ready" | "update" | "elsewhere">("elsewhere");
+	const canInstall = $derived(installSupport === "ready" && (MAC_SERVER_RELEASED || devBuild()));
+	let install = $state<ServerInstallStatus | null>(null);
+	/** The install could not start, or failed, in words for the person. */
+	let installError = $state<string | null>(null);
+
+	/** Why the install did not start, in words for the person. The app's
+	 *  refusal of a second install never reaches here: that install is
+	 *  followed instead. */
+	function startFailure(e: unknown): string {
+		const raw = e instanceof Error ? e.message : String(e);
+		if (/only on a Mac|from the Virtues app on your Mac/i.test(raw)) {
+			return "The server installs from the Virtues app on a Mac. Open Setup there, or install Virtues on a mini computer.";
+		}
+		console.error("[setup] the install did not start", raw);
+		return "The install didn't start. Check your connection and try again.";
+	}
+
+	/** The sentences `server_install.rs` writes for the person, which the page
+	 *  shows as they are. Anything else is the installer's own fatal line. */
+	const INSTALL_SENTENCES = [
+		/^You closed the password prompt/,
+		/^macOS didn't open its password prompt/,
+		/^The app couldn't /,
+		/^The server installed, but/,
+		/^The install stopped before it finished/,
+	];
+
+	/** Why a running install stopped, in words for the person. */
+	function installFailure(raw: string | null): string {
+		if (raw && INSTALL_SENTENCES.some((r) => r.test(raw))) return raw.replace(/`/g, "");
+		if (raw) console.error("[setup] the installer stopped", raw);
+		return "The install stopped before it finished. Check your connection and try again.";
+	}
+
+	async function installHere() {
+		const my = ++gen;
+		error = null;
+		installError = null;
+		install = null;
+		phase = "installing";
+		onpairing?.();
+		try {
+			await startServerInstall();
+		} catch (e) {
+			if (my !== gen) return;
+			// An install already running, from an earlier visit to this step,
+			// is the one to follow.
+			if (!/already running/i.test(e instanceof Error ? e.message : String(e))) {
+				installError = startFailure(e);
+				return;
+			}
+		}
+		await follow(my);
+	}
+
+	/** The page opened while an install runs, after the bar left the step
+	 *  mid-install, or after one finished with a code this device has not
+	 *  used: open on the install and follow it. */
+	async function resumeInstall() {
+		// A paired device has its server, so there is no install to follow.
+		if (paired) return;
+		const my = gen;
+		let s: ServerInstallStatus;
+		try {
+			s = await serverInstallStatus();
+		} catch {
+			// Outside the Mac app there is no install to follow.
+			return;
+		}
+		if (my !== gen || phase !== "where" || !s) return;
+		if (s.state !== "running" && !(s.state === "done" && s.pair)) return;
+		const mine = ++gen;
+		install = s;
+		installError = null;
+		where = "here";
+		phase = "installing";
+		onpairing?.();
+		await follow(mine);
+	}
+
+	/** Ask how the install is going until it prints its code, then pair. */
+	async function follow(my: number) {
+		while (my === gen) {
+			let s: ServerInstallStatus;
+			try {
+				s = await serverInstallStatus();
+			} catch (e) {
+				console.error("[setup] could not read how the install is going", e);
+				installError = "The app lost track of the install. Try again.";
+				return;
+			}
+			if (my !== gen) return;
+			install = s;
+			if (s.pair) {
+				address = LOCAL_SERVER;
+				code = s.pair.code;
+				await pairHere();
+				return;
+			}
+			if (s.state === "failed" || s.state === "done") {
+				installError = installFailure(s.error);
+				return;
+			}
+			await new Promise((r) => setTimeout(r, INSTALL_POLL_MS));
+		}
+	}
 
 	async function look() {
 		const my = ++gen;
@@ -109,6 +349,20 @@
 		}
 	}
 
+	/** On from where Virtues runs, to find the server they have. */
+	function haveServer() {
+		if (scanFirst) phase = "scan";
+		else void look();
+	}
+
+	/** Back to where Virtues runs, for someone who has no server yet. */
+	function toWhere() {
+		gen++;
+		error = null;
+		tried = false;
+		phase = "where";
+	}
+
 	/** The address and code form, filled in with `origin` when one was picked. */
 	async function toAddress(origin = "") {
 		gen++;
@@ -116,18 +370,7 @@
 		address = origin;
 		phase = "address";
 		await tick();
-		(origin ? boxes[0] : addressEl)?.focus();
-	}
-
-	/** Fill the boxes from a run of digits, starting at `from`, and put the
-	 *  cursor after the last one filled. */
-	function fillFrom(from: number, run: string) {
-		const ds = run.replace(/\D/g, "").slice(0, 6 - from).split("");
-		if (!ds.length) return;
-		const next = [...digits];
-		ds.forEach((d, i) => (next[from + i] = d));
-		digits = next;
-		boxes[Math.min(5, from + ds.length)]?.focus();
+		(origin ? codeEl : addressEl)?.focus();
 	}
 
 	/** A whole line from `virtues pair` fills both fields, wherever it lands. */
@@ -135,65 +378,14 @@
 		const line = splitPasted(text);
 		if (!line) return false;
 		address = line.address;
-		digits = ["", "", "", "", "", ""];
-		fillFrom(0, line.code);
+		code = line.code;
 		return true;
 	}
 
-	function onAddressInput() {
-		error = null;
-		takeLine(address);
-	}
-
-	function onBoxInput(i: number, e: Event) {
-		error = null;
-		const el = e.currentTarget as HTMLInputElement;
-		let value = el.value;
-		// Typing over a filled box: iOS often keeps the old digit (it ignores
-		// the select on focus), so the box holds two. The new one is the one
-		// that isn't the old one.
-		if (value.length === 2 && digits[i] && value.includes(digits[i])) {
-			value = value[0] === digits[i] ? value[1] : value[0];
-		}
-		if (value.length > 1) {
-			// Autofill of a one-time code, or a fast typist: spread it out.
-			fillFrom(i, value);
-			el.value = digits[i];
-			return;
-		}
-		const d = value.replace(/\D/g, "");
-		const next = [...digits];
-		next[i] = d;
-		digits = next;
-		el.value = d;
-		if (d && i < 5) boxes[i + 1]?.focus();
-	}
-
-	function onBoxKey(i: number, e: KeyboardEvent) {
-		if (e.key === "Backspace" && !digits[i] && i > 0) {
-			e.preventDefault();
-			const next = [...digits];
-			next[i - 1] = "";
-			digits = next;
-			boxes[i - 1]?.focus();
-		} else if (e.key === "ArrowLeft" && i > 0) {
-			e.preventDefault();
-			boxes[i - 1]?.focus();
-		} else if (e.key === "ArrowRight" && i < 5) {
-			e.preventDefault();
-			boxes[i + 1]?.focus();
-		} else if (e.key === "Enter") {
-			e.preventDefault();
-			void pairHere();
-		}
-	}
-
-	function onBoxPaste(i: number, e: ClipboardEvent) {
-		const text = e.clipboardData?.getData("text") ?? "";
+	function onPaste(e: ClipboardEvent) {
+		if (!takeLine(e.clipboardData?.getData("text") ?? "")) return;
 		e.preventDefault();
 		error = null;
-		// A whole code fills from the first box wherever it lands.
-		if (!takeLine(text)) fillFrom(text.replace(/\D/g, "").length >= 6 ? 0 : i, text);
 	}
 
 	/** What to call the server when it appears: the name the network search
@@ -214,100 +406,190 @@
 		if (phase === "pairing") return;
 		if (!address.trim() || !codeOk) {
 			tried = true;
-			(address.trim() ? boxes[digits.findIndex((d) => !d)] : addressEl)?.focus();
+			(address.trim() ? codeEl : addressEl)?.focus();
 			return;
 		}
 		phase = "pairing";
 		error = null;
 		onpairing?.();
 		try {
-			await prePair.pairByAddress(address.trim(), code);
+			await prePair.pairByAddress(address.trim(), digits);
 		} catch (e) {
 			console.error("[setup] pairing by address failed", e);
-			error = pairError(e, { address, device: here }).text;
+			const failure = pairError(e, { address, device: here });
+			if (failure.paired) {
+				// The server took the code. What is left is on this device,
+				// and the note says what to do.
+				pairedName = nameFor(address.trim());
+				pairedNote = failure.text;
+				phase = "paired";
+				return;
+			}
+			error = failure.text;
 			phase = "address";
 			// The fields were disabled while pairing, so focus fell to the
 			// page; put it back on the code.
 			await tick();
-			boxes[0]?.focus();
+			codeEl?.focus();
 			return;
 		}
 		pairedName = nameFor(address.trim());
-		pairedAt = address.trim().replace(/^https?:\/\//, "").replace(/\/+$/, "");
+		pairedNote = null;
 		phase = "paired";
-		// Long enough to read the name; reduced motion keeps the time to read.
-		await new Promise((r) => setTimeout(r, still ? 1400 : 1900));
+		// Long enough to read the name.
+		await new Promise((r) => setTimeout(r, 1500));
 		await onpaired();
 	}
 
 	onMount(() => {
-		if (!scanFirst) void look();
-		return () => gen++;
+		serverInstallSupport()
+			.then((s) => (installSupport = s))
+			.catch((e) => console.info("[setup] could not tell whether this app can install the server", e));
+		if (!phone) void resumeInstall();
+		return () => {
+			gen++;
+			clearTimeout(copiedTimer);
+		};
 	});
 
 	const title = $derived(
-		phase === "paired"
-			? undefined
-			: phase === "scan"
-				? "Scan your server's code"
-			: phase === "address" || phase === "pairing"
-			? "Connect to your server"
-			: network.length > 1
-				? "Which server is yours?"
-				: "Find your server",
+		phase === "where"
+			? "Where Virtues runs"
+			: phase === "installing"
+				? `Installing Virtues on ${thisComputer}`
+				: phase === "paired"
+				? `${cap(here)} is paired with ${pairedName === "Your server" ? "your server" : pairedName}`
+				: phase === "scan"
+					? "Scan your server's code"
+					: phase === "address" || phase === "pairing"
+						? "Connect to your server"
+						: network.length > 1
+							? "Which server is yours?"
+							: "Find your server",
 	);
+	/** The one sentence under the title. */
 	const subtitle = $derived(
-		phase === "paired"
-			? undefined
-			: phase === "scan"
-				? "The QR code it printed when it finished installing."
-			: phase === "address" || phase === "pairing"
-			? "Enter the address and six-digit code your server printed. Paste the whole line and both fill in."
-			: phase === "looking"
-				? `Looking on this network. If ${here} asks, allow it so Virtues can find your server.`
-				: nothing
-					? "Ran virtues pair on your server? Enter the address and code it printed."
-					: "Choose it, then enter the code virtues pair printed.",
+		phase === "where"
+			? "Virtues runs on a computer you own, called your server."
+			: phase === "installing"
+				? `${asks} asks for your password once, and the install takes a few minutes.`
+				: phase === "paired"
+					? "Only the devices you pair can reach it."
+					: phase === "scan"
+						? "Your server printed a QR code when it finished installing."
+						: phase === "address" || phase === "pairing"
+							? "Enter the address and six-digit code your server printed."
+							: phase === "looking"
+								? `${cap(here)} is looking for your server on this network.`
+								: nothing
+									? "Enter the address and code that virtues pair printed on your server."
+									: "Pick your server, then enter the code that virtues pair printed.",
 	);
 </script>
 
 <StepFrame {title} {subtitle}>
-	{#if phase === "scan"}
-		<button type="button" class="finder" onclick={() => prePair.joinExisting()} in:rise>
-			<span class="corner tl" aria-hidden="true"></span>
-			<span class="corner tr" aria-hidden="true"></span>
-			<span class="corner bl" aria-hidden="true"></span>
-			<span class="corner br" aria-hidden="true"></span>
-			<span class="sweep" aria-hidden="true"></span>
-			<span class="finder-label">Open the camera</span>
-		</button>
-	{:else if phase === "looking"}
-		<div class="searching" in:rise aria-hidden="true">
-			<svg viewBox="0 0 24 24" width="40" height="40">
-				<circle cx="4.5" cy="18" r="2.85" />
-				<circle cx="19.5" cy="18" r="2.85" />
-				<circle cx="12" cy="5" r="2.85" />
-			</svg>
+	{#if phase === "where"}
+		<div class="server-cards" role="radiogroup" aria-label="Where Virtues runs" tabindex="-1" onkeydown={cardKeys}>
+			{#each choices as c (c.id)}
+				<button
+					type="button"
+					role="radio"
+					class="server-card"
+					aria-checked={where === c.id}
+					aria-describedby="server-line-{c.id}"
+					tabindex={where === c.id ? 0 : -1}
+					onclick={() => (where = c.id)}
+				>
+					<span class="server-card-pic">
+						<ServerPicture kind={c.id} on={where === c.id} />
+						<span class="server-card-radio" aria-hidden="true"></span>
+					</span>
+					<span class="server-card-title">{c.title}{#if c.tag}<span class="server-card-tag">{c.tag}</span>{/if}</span>
+					<span class="server-card-line" id="server-line-{c.id}">{c.line}</span>
+				</button>
+			{/each}
 		</div>
-	{:else if phase === "choose" && !nothing}
-		<ul class="servers" in:rise>
+		<div class="server-detail" aria-live="polite">
+			{#if where === "mini"}
+				<p>
+					No server yet?
+					<TextAction inline href={SERVER_GUIDE_URL} onclick={openGuide}>Choose a mini computer</TextAction>,
+					then install Virtues on it from its terminal.
+				</p>
+				<div class="server-install-line">
+					<pre><code>{INSTALL_LINE}</code></pre>
+					<Button variant="secondary" onclick={copyInstallLine}>{copied ? "Copied" : "Copy"}</Button>
+				</div>
+			{:else if where === "here"}
+				<p>
+					Virtues will download its server to {thisComputer} and install it. {asks} will ask for your password once,
+					then {app} will pair with it. While {thisComputer} sleeps, your phone keeps what it collects and sends it later.
+				</p>
+				<p>You can move to a mini computer later, from Settings › Server › Move your server.</p>
+				{#if !canInstall}
+					<p class="setup-quiet">
+						{installSupport === "update" && MAC_SERVER_RELEASED
+							? "Update the Virtues app to install the server from here."
+							: "Installing on this Mac isn't available yet. Choose a separate server for now."}
+					</p>
+				{/if}
+			{:else}
+				<p>
+					{scanFirst
+						? "Next, scan its code, find it on this network, or type its address and code."
+						: "Next, find it on this network, or type its address and code."}
+				</p>
+				<p class="setup-quiet">A code works once, for a short while. For a new one, run <code>virtues pair</code> on your server.</p>
+			{/if}
+			{#if paired}
+				<p>{cap(here)} is paired with your server{knownAt ? ` at ${knownAt}` : ""}.</p>
+			{/if}
+		</div>
+	{:else if phase === "installing"}
+		{#if install?.phases.length}
+			<ul>
+				{#each install.phases as p, i (i)}
+					<li>{p}{!installError && i === install.phases.length - 1 ? "…" : ""}</li>
+				{/each}
+			</ul>
+		{:else if !installError}
+			<p class="setup-quiet">Waiting for your password…</p>
+		{/if}
+		{#if installError}
+			<p role="alert">{installError}</p>
+		{:else}
+			<p class="setup-quiet">Keep {thisComputer} awake until it finishes.</p>
+		{/if}
+	{:else if phase === "paired"}
+		{#if knownAt}
+			<p>Your server is at {knownAt}.</p>
+		{/if}
+		{#if pairedNote}
+			<p>{pairedNote}</p>
+		{/if}
+	{:else if phase === "looking"}
+		<p class="setup-quiet">If {here} asks to find devices on your network, allow it.</p>
+	{:else if phase === "choose" && nothing}
+		<p class="setup-quiet">No server has turned up on this network yet, and the search keeps running. Some networks block it.</p>
+	{:else if phase === "choose"}
+		<ul>
 			{#each network as s (s.origin)}
 				<li>
-					<button type="button" class="server" onclick={() => toAddress(s.origin)}>
-						<span class="name">{serverLabel(s.name)}</span>
-						<span class="state">
-							{s.claimed === true ? "Already set up, " : ""}{s.origin.replace(/^https?:\/\//, "")}
-						</span>
-					</button>
+					<TextAction onclick={() => toAddress(s.origin)}>{serverLabel(s.name)}</TextAction>
+					<span class="setup-quiet">
+						{s.claimed === true ? "Already set up, " : ""}{s.origin.replace(/^https?:\/\//, "")}
+					</span>
 				</li>
 			{/each}
 		</ul>
 	{:else if phase === "address" || phase === "pairing"}
-		<form class="pairform" onsubmit={(e) => (e.preventDefault(), pairHere())} in:rise>
-			<label class="field">
-				<span>Address</span>
+		<!-- Raw fields, not Input: pairing needs their elements for focus, a
+		     paste handler, inputmode, maxlength, autocapitalize and spellcheck,
+		     and Input exposes none of them. setup.css sizes them for touch. -->
+		<form id="setup-pair" onsubmit={(e) => (e.preventDefault(), pairHere())}>
+			<label>
+				Address
 				<input
-					class="addr"
 					type="text"
 					autocomplete="off"
 					autocapitalize="off"
@@ -316,429 +598,217 @@
 					bind:this={addressEl}
 					bind:value={address}
 					disabled={phase === "pairing"}
-					oninput={onAddressInput}
+					oninput={() => ((error = null), takeLine(address))}
+					onpaste={onPaste}
 				/>
 			</label>
-			<div class="field">
-				<span id="code-label">Code</span>
-				<div class="boxes" role="group" aria-labelledby="code-label">
-					{#each digits as d, i (i)}
-						{#if i === 3}<span class="gap" aria-hidden="true"></span>{/if}
-						<input
-							class="box"
-							class:filled={!!d}
-							type="text"
-							inputmode="numeric"
-							autocomplete={i === 0 ? "one-time-code" : "off"}
-							aria-label="Digit {i + 1} of 6"
-							value={d}
-							bind:this={boxes[i]}
-							disabled={phase === "pairing"}
-							oninput={(e) => onBoxInput(i, e)}
-							onkeydown={(e) => onBoxKey(i, e)}
-							onpaste={(e) => onBoxPaste(i, e)}
-							onfocus={(e) => (e.currentTarget as HTMLInputElement).select()}
-						/>
-					{/each}
-				</div>
-				<span class="hint">A code works once, for a short while. For a new one, run <code>virtues pair</code> on your server.</span>
-			</div>
-			<button type="submit" hidden aria-hidden="true" tabindex="-1"></button>
+			<label>
+				Code
+				<input
+					type="text"
+					inputmode="numeric"
+					autocomplete="one-time-code"
+					maxlength="7"
+					placeholder="123 456"
+					bind:this={codeEl}
+					bind:value={code}
+					disabled={phase === "pairing"}
+					oninput={() => (error = null)}
+					onpaste={onPaste}
+				/>
+			</label>
+			<p class="setup-quiet">If you paste the whole line from <code>virtues pair</code>, both fields fill in.</p>
+			<p class="setup-quiet">A code works once, for a short while. For a new one, run <code>virtues pair</code> on your server.</p>
 		</form>
-	{:else if phase === "paired"}
-		<div class="appears" role="status">
-			<span class="dot" aria-hidden="true"><span class="halo"></span></span>
-			<p class="with" in:rise={{ delay: still ? 0 : 120 }}>{here[0].toUpperCase() + here.slice(1)} is now paired with</p>
-			<h1 class="appeared" in:rise={{ delay: still ? 0 : 260, y: 12 }}>{pairedName}</h1>
-			<p class="where" in:rise={{ delay: still ? 0 : 420 }}>
-				Only the devices you pair can reach it.{#if pairedAt}<br /><span class="mono">{pairedAt}</span>{/if}
-			</p>
-		</div>
 	{/if}
-	{#if phase !== "paired"}
-		<p class="note" class:error role={error ? "alert" : undefined} aria-live="polite">
-			{error ?? (phase === "address" ? missing : null) ?? " "}
-		</p>
+
+	{#if phase !== "paired" && phase !== "where" && phase !== "installing"}
+		<p role={error ? "alert" : undefined} aria-live="polite">{error ?? (phase === "address" ? missing : null) ?? ""}</p>
 	{/if}
+
 	{#if phase === "choose" && isIOS && prePair.canJoinExisting}
 		<!-- The phone's other way in: the code a paired computer shows, on the
 		     connect page (prepair.joinExisting). -->
-		<p class="join">
-			Adding {here} to a server you already use?
-			<button type="button" class="setup-past" onclick={() => prePair.joinExisting()}>Scan its code</button>
+		<p>
+			If another device already uses your server,
+			<TextAction inline onclick={() => prePair.joinExisting()}>scan the code it shows</TextAction>.
 		</p>
 	{/if}
 
 	{#snippet actions()}
-		{#if phase === "scan"}
-			<button type="button" class="setup-past" onclick={look}>Find it on this network</button>
-			<button type="button" class="setup-past" onclick={() => toAddress()}>Type the address and code</button>
+		<!-- The secondary ways first and the main way last, so Tab reaches it
+		     last (setup.css). -->
+		{#if phase === "where" && paired}
+			<Button onclick={() => oncontinue?.()}>Continue</Button>
+		{:else if phase === "where" && where === "here"}
+			<Button disabled={!canInstall} onclick={installHere}>Install on {thisComputer}</Button>
+		{:else if phase === "where"}
+			<!-- A separate server, once it is installed, and one set up before,
+			     are both found the same way. -->
+			<Button onclick={haveServer}>Find my server</Button>
+		{:else if phase === "installing" && installError}
+			<TextAction quiet onclick={toWhere}>Back</TextAction>
+			<Button onclick={installHere}>Try again</Button>
+		{:else if phase === "scan"}
+			<TextAction quiet onclick={toWhere}>Back</TextAction>
+			<TextAction quiet onclick={() => toAddress()}>Type the address and code</TextAction>
+			<TextAction quiet onclick={look}>Find it on this network</TextAction>
+			<Button onclick={() => prePair.joinExisting()}>Open the camera</Button>
+		{:else if phase === "looking"}
+			<TextAction quiet onclick={toWhere}>Back</TextAction>
+		{:else if phase === "choose" && nothing}
+			<TextAction quiet onclick={toWhere}>Back</TextAction>
+			<Button onclick={() => toAddress()}>Enter address and code</Button>
 		{:else if phase === "choose"}
-			<button type="button" class={nothing ? "setup-go" : "setup-past"} onclick={() => toAddress()}
-				>Enter address and code</button
-			>
+			<TextAction quiet onclick={toWhere}>Back</TextAction>
+			<TextAction quiet onclick={() => toAddress()}>Enter address and code</TextAction>
 		{:else if phase === "address" || phase === "pairing"}
-			<button
-				type="button"
-				class="setup-go"
-				onclick={pairHere}
-				disabled={phase === "pairing"}
-				aria-disabled={!address.trim() || !codeOk}
-				class:incomplete={!address.trim() || !codeOk}
-			>
-				{phase === "pairing" ? "Connecting…" : "Connect"}
-			</button>
-			<button type="button" class="setup-past" onclick={look} disabled={phase === "pairing"}>Find it on this network</button>
+			<TextAction quiet onclick={toWhere} disabled={phase === "pairing"}>Back</TextAction>
+			<TextAction quiet onclick={look} disabled={phase === "pairing"}>Find it on this network</TextAction>
+			<!-- The form's own submit button, so Return in either field pairs. -->
+			<Button type="submit" form="setup-pair" loading={phase === "pairing"}>Connect</Button>
 		{/if}
 	{/snippet}
 </StepFrame>
 
 <style>
-	.pairform {
-		display: flex;
-		flex-direction: column;
-		gap: 22px;
-		width: min(100%, 25rem);
-		margin: 0 auto;
-		text-align: left;
-	}
-	/* The address in the interface's face; the code in the serif, its
-	   figures lined up the way the terminal prints them. */
-	.addr {
-		height: 48px;
-		box-sizing: border-box;
-		padding: 0 14px;
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-md);
-		background: var(--color-surface);
-		font: inherit;
-		font-size: 15px;
-		letter-spacing: 0.01em;
-		color: var(--color-foreground);
-		outline: 0 solid transparent;
-		outline-offset: 2px;
-		transition:
-			border-color var(--m-quick) ease,
-			outline var(--m-quick) ease;
-	}
-	/* Focus is a full-strength ring the width of two hairlines, so it reads
-	   on every theme, not a tint that vanishes on a dark one. */
-	.addr:focus,
-	.box:focus {
-		border-color: var(--color-primary);
-	}
-	.addr::placeholder {
-		color: var(--color-foreground-subtle, var(--color-foreground-muted));
-		opacity: 0.75;
-	}
-	.boxes {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-	}
-	.box {
-		flex: 1;
-		min-width: 0;
-		height: 60px;
-		box-sizing: border-box;
-		padding: 0;
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-md);
-		background: var(--color-surface);
-		font-family: var(--font-serif, Georgia, serif);
-		font-weight: 400;
-		font-size: 30px;
-		font-variant-numeric: lining-nums tabular-nums;
-		text-align: center;
-		color: var(--color-foreground);
-		caret-color: var(--color-primary);
-		outline: 0 solid transparent;
-		transition:
-			border-color var(--m-quick) ease,
-			outline var(--m-quick) ease,
-			transform var(--m-base) var(--m-spring);
-	}
-	/* A digit lands: a touch of lift, then home. */
-	.box.filled {
-		animation: land var(--m-base) var(--m-spring);
-	}
-	@keyframes land {
-		40% {
-			transform: translateY(-2px) scale(1.04);
-		}
-	}
-	.gap {
-		flex: none;
-		width: 10px;
-		height: 1.5px;
-		background: var(--color-border);
-	}
-	.hint {
-		font-size: 13px;
-		line-height: 1.5;
-		color: var(--color-foreground-muted);
-	}
-	.hint code,
-	.mono {
-		font: inherit;
-		font-weight: 500;
-		color: var(--color-foreground);
-	}
-
-	/* Connect stays pressable while something is missing, so pressing it
-	   can say what; it only looks quieter. */
-	.incomplete {
-		opacity: 0.55;
-	}
-
-	/* ── the camera, before it opens ── */
-	/* A viewfinder on the sheet: the corners a camera draws, and a line
-	   that sweeps, so the one tap reads as "point it at the code". */
-	.finder {
-		position: relative;
+	/* Where Virtues runs: a card per answer, the whole card pressable, as the
+	   app's Card (1px border, radius 12, no shadow). The picked card's edge
+	   turns to ink, drawn inside so nothing moves; the filled radio carries
+	   the accent. */
+	.server-cards {
 		display: grid;
-		place-items: end center;
-		width: min(100%, 260px);
-		aspect-ratio: 1;
-		margin: 0 auto;
-		padding: 0 0 24px;
-		border: 0;
-		border-radius: var(--radius-xl);
-		background: var(--color-foreground);
-		color: var(--color-background);
-		font: inherit;
-		cursor: pointer;
-		overflow: hidden;
-		transition: transform var(--m-base) var(--m-spring);
+		grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+		gap: 28px;
+		margin-bottom: 28px;
+		outline: none;
 	}
-	.finder:active {
-		transform: scale(0.98);
-		transition-duration: 90ms;
-	}
-	.corner {
-		position: absolute;
-		width: 28px;
-		height: 28px;
-		border: 0 solid currentColor;
-	}
-	.corner.tl {
-		left: 30px;
-		top: 30px;
-		border-left-width: 3px;
-		border-top-width: 3px;
-		border-top-left-radius: var(--radius-md);
-	}
-	.corner.tr {
-		right: 30px;
-		top: 30px;
-		border-right-width: 3px;
-		border-top-width: 3px;
-		border-top-right-radius: var(--radius-md);
-	}
-	.corner.bl {
-		left: 30px;
-		bottom: 30px;
-		border-left-width: 3px;
-		border-bottom-width: 3px;
-		border-bottom-left-radius: var(--radius-md);
-	}
-	.corner.br {
-		right: 30px;
-		bottom: 30px;
-		border-right-width: 3px;
-		border-bottom-width: 3px;
-		border-bottom-right-radius: var(--radius-md);
-	}
-	.sweep {
-		position: absolute;
-		left: 40px;
-		right: 40px;
-		top: 20%;
-		height: 2px;
-		background: currentColor;
-		opacity: 0.7;
-		animation: sweep 2.6s ease-in-out infinite;
-	}
-	@keyframes sweep {
-		50% {
-			top: 74%;
-		}
-	}
-	.finder-label {
-		position: relative;
-		font-size: 14px;
-		font-weight: 500;
-		letter-spacing: 0.01em;
-	}
-
-	/* ── the server appears ── */
-	.appears {
+	.server-card {
 		display: flex;
 		flex-direction: column;
-		align-items: center;
-		text-align: center;
-		padding: 8px 0 4px;
+		align-items: stretch;
+		margin: 0;
+		padding: 8px;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-xl);
+		background: var(--color-surface);
+		color: var(--color-foreground);
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+		transition:
+			border-color var(--motion-hover-out) var(--ease-premium),
+			transform var(--motion-release) var(--ease-premium);
 	}
-	.dot {
+	.server-card:hover {
+		border-color: var(--color-border-strong);
+		transition-duration: var(--motion-hover-in), var(--motion-release);
+	}
+	/* The picked edge is half a pixel heavier, drawn inside the border so
+	   nothing moves. */
+	.server-card[aria-checked="true"] {
+		border-color: var(--color-foreground);
+		outline: 0.5px solid var(--color-foreground);
+		outline-offset: -1.5px;
+	}
+	.server-card:active {
+		transform: scale(0.992);
+		transition-duration: var(--motion-press);
+	}
+	.server-card-pic {
 		position: relative;
-		width: 18px;
-		height: 18px;
-		margin-bottom: 20px;
-		border-radius: 50%;
-		background: var(--color-primary);
-		outline: 6px solid color-mix(in srgb, var(--color-primary) 12%, transparent);
-		animation: dot-in var(--m-slow) var(--m-spring) both;
+		display: block;
+		border-radius: var(--radius-sm);
+		background: var(--color-background);
 	}
-	.halo {
+	/* The hover wash lies over the drawing's ground, under the drawing. */
+	.server-card-pic::before {
+		content: "";
 		position: absolute;
 		inset: 0;
+		border-radius: var(--radius-sm);
+		background: var(--hover-bg);
+		opacity: 0;
+		pointer-events: none;
+		transition: opacity var(--motion-hover-out) var(--ease-premium);
+	}
+	.server-card:hover .server-card-pic::before {
+		opacity: 1;
+		transition-duration: var(--motion-hover-in);
+	}
+	.server-card-radio {
+		position: absolute;
+		left: 12px;
+		top: 12px;
+		box-sizing: border-box;
+		width: 16px;
+		height: 16px;
+		border: 1.5px solid var(--color-border-field);
+		border-radius: 50%;
+		background: var(--color-surface);
+		transition: border-color var(--motion-state) var(--ease-premium);
+	}
+	.server-card-radio::after {
+		content: "";
+		position: absolute;
+		inset: 2.5px;
 		border-radius: 50%;
 		background: var(--color-primary);
-		animation: halo 1.6s var(--m-ease) 0.2s both;
+		transform: scale(0);
+		transition: transform var(--motion-exit) var(--ease-exit);
 	}
-	@keyframes dot-in {
-		from {
-			transform: scale(0.2);
-			opacity: 0;
-		}
+	.server-card[aria-checked="true"] .server-card-radio {
+		border-color: var(--color-primary);
 	}
-	@keyframes halo {
-		from {
-			transform: scale(1);
-			opacity: 0.45;
-		}
-		to {
-			transform: scale(3);
-			opacity: 0;
-		}
+	.server-card[aria-checked="true"] .server-card-radio::after {
+		transform: scale(1);
+		transition: transform var(--motion-release) var(--ease-premium);
 	}
-	.with {
-		margin: 0;
-		font-size: 13px;
-		letter-spacing: 0.02em;
-		color: var(--color-foreground-muted);
-	}
-	.appeared {
-		margin: 6px 0 0;
-		font-family: var(--font-serif, Georgia, serif);
-		font-weight: 400;
-		font-size: clamp(2.75rem, 7vw, 4rem);
-		line-height: 1.02;
-		letter-spacing: -0.018em;
-		color: var(--color-foreground);
-	}
-	.where {
-		margin: 16px 0 0;
-		font-size: 15px;
-		line-height: 1.6;
-		color: var(--color-foreground-muted);
-	}
-	.field {
+	.server-card-title {
 		display: flex;
-		flex-direction: column;
-		gap: 6px;
-	}
-	.field span {
-		font-size: 13px;
-		color: var(--color-foreground-muted);
-	}
-	.searching {
-		display: flex;
-		justify-content: center;
-		padding: 24px 0;
-	}
-	.searching circle {
-		fill: var(--color-foreground);
-		animation: seek 1.4s var(--m-ease) infinite;
-	}
-	.searching circle:nth-child(2) {
-		animation-delay: 0.18s;
-	}
-	.searching circle:nth-child(3) {
-		animation-delay: 0.36s;
-	}
-	@keyframes seek {
-		0%,
-		100% {
-			opacity: 0.25;
-		}
-		40% {
-			opacity: 1;
-		}
-	}
-
-	.servers {
-		display: grid;
-		gap: 8px;
-		max-width: 24rem;
-		margin: 0 auto;
-		padding: 0;
-		list-style: none;
-	}
-	.server {
-		display: flex;
-		width: 100%;
-		min-height: 56px;
 		align-items: baseline;
-		justify-content: space-between;
-		gap: 12px;
-		padding: 12px 16px;
-		border: 0;
-		border-radius: var(--radius-xl);
-		outline: 1px solid color-mix(in srgb, var(--color-foreground) 12%, transparent);
-		outline-offset: -1px;
-		background: transparent;
-		font: inherit;
-		color: var(--color-foreground);
-		text-align: left;
-		cursor: pointer;
-		transition: background var(--m-quick) ease;
+		gap: 8px;
+		padding: 16px 12px 0;
+		font-family: var(--font-serif);
+		font-size: var(--text-heading);
+		line-height: 28px;
 	}
-	.server:hover:not(:disabled) {
-		background: color-mix(in srgb, var(--color-foreground) 4%, transparent);
+	.server-card-tag {
+		font-family: var(--font-sans);
+		font-size: var(--text-small);
+		line-height: 20px;
+		color: var(--color-foreground-subtle);
 	}
-	.server:disabled {
-		cursor: default;
+	.server-card-line {
+		display: block;
+		padding: 4px 12px 12px;
+		font-size: var(--text-small);
+		line-height: 20px;
 		color: var(--color-foreground-muted);
+		text-wrap: pretty;
 	}
-	.name {
-		font-family: var(--font-serif-ui, var(--font-serif));
-		font-size: 20px;
+	.server-detail {
+		max-width: 640px;
 	}
-	.state {
-		font-size: 13px;
-		color: var(--color-foreground-muted);
+	/* The install line with its Copy beside it. The row carries the block's
+	   bottom margin, so the frame and the button line up on their centers. */
+	.server-install-line {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px;
+		margin-bottom: 16px;
 	}
-
-	.join {
-		margin: 4px 0 0;
-		text-align: center;
-		font-size: 14px;
-		color: var(--color-foreground-muted);
-	}
-	.note {
-		margin: 12px 0 0;
-		min-height: 1.5em;
-		text-align: center;
-		font-size: 14px;
-		color: var(--color-foreground-muted);
-	}
-	.note.error {
-		color: var(--color-error, var(--color-foreground));
+	.server-install-line pre {
+		margin: 0;
+		min-width: 0;
 	}
 	@media (prefers-reduced-motion: reduce) {
-		circle {
-			animation: none !important;
-			opacity: 0.6;
-		}
-		.box.filled,
-		.dot,
-		.halo,
-		.sweep {
-			animation: none;
-		}
-		.halo {
-			opacity: 0;
+		.server-card,
+		.server-card-pic::before,
+		.server-card-radio,
+		.server-card-radio::after {
+			transition: none;
 		}
 	}
 </style>

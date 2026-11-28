@@ -52,6 +52,9 @@
 		loading = false,
 		icon,
 		type = "button",
+		form,
+		label,
+		describedby,
 		onclick,
 		tip,
 		tipKey,
@@ -65,6 +68,15 @@
 		/** A leading iconify name, e.g. `mynaui:plus`. Sizes with the label. */
 		icon?: string;
 		type?: "button" | "submit" | "reset";
+		/** The form a submit button belongs to, when it stands outside it
+		 *  (Setup puts each step's ways on at the corner of its sheet). */
+		form?: string;
+		/** The accessible name, when the visible words need a fuller one
+		 *  ("Connect" in a list reads as "Connect Notion"). */
+		label?: string;
+		/** The id of the words that say why the button is as it is, such as
+		 *  what a disabled Continue waits for. */
+		describedby?: string;
 		onclick?: (e: MouseEvent) => void;
 		/** Shown on hover (TooltipLayer), for what the label leaves out, such as its shortcut. */
 		tip?: string;
@@ -77,6 +89,9 @@
 
 <button
 	{type}
+	{form}
+	aria-label={label}
+	aria-describedby={describedby}
 	class="v-btn {className}"
 	data-variant={variant}
 	data-loading={loading ? "true" : undefined}

@@ -5,7 +5,9 @@
 	 * units), in place of a menu that hides them.
 	 *
 	 * Arrow keys move the choice, as in a radio group. An option may carry a
-	 * `style` so it shows what it picks (a font, a size).
+	 * `style` so it shows what it picks (a font, a size). When `value` is none
+	 * of the options (a saved theme Setup doesn't offer, say), the first
+	 * option is the tab stop, and the arrows start from the first or last.
 	 */
 	let {
 		value,
@@ -29,21 +31,23 @@
 		if (!step) return;
 		e.preventDefault();
 		const i = options.findIndex((o) => o.value === value);
-		const next = options[(i + step + options.length) % options.length];
+		const next = i < 0 ? options[step > 0 ? 0 : options.length - 1] : options[(i + step + options.length) % options.length];
 		onchange(next.value);
 		const group = e.currentTarget as HTMLElement;
 		requestAnimationFrame(() => group.querySelector<HTMLElement>('[aria-checked="true"]')?.focus());
 	}
+
+	const matched = $derived(options.some((o) => o.value === value));
 </script>
 
 <div class="segmented" role="radiogroup" tabindex="-1" aria-label={label} {id} {onkeydown}>
-	{#each options as option (option.value)}
+	{#each options as option, i (option.value)}
 		{@const picked = option.value === value}
 		<button
 			type="button"
 			role="radio"
 			aria-checked={picked}
-			tabindex={picked ? 0 : -1}
+			tabindex={picked || (!matched && i === 0) ? 0 : -1}
 			class:picked
 			{disabled}
 			style={option.style}
@@ -89,6 +93,13 @@
 	button:disabled {
 		cursor: default;
 		opacity: 0.6;
+	}
+
+	/* Touch: 40px buttons in the 2px padding make the control 44px tall. */
+	@media (pointer: coarse) {
+		button {
+			height: 40px;
+		}
 	}
 
 	@media (prefers-reduced-motion: reduce) {

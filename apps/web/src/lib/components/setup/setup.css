@@ -1,121 +1,495 @@
 /*
-	Setup's four rules, as CSS (agents/build/onboarding.md, "Four rules for the setup flow").
+	Setup's one stylesheet, also loaded by the recovery screens.
 
-	ONE STAGE. Paper and a breath of grain under every step, painted once by
-	the route (`.setup-stage`) and never repainted: steps change ON it, so a
-	step change is never a fade through a blank page.
+	A step is a sheet of paper on the desk, with a watercolor standing along the
+	bottom of the window and showing in the even frame around the sheet. Along
+	the sheet's top is the page bar (SetupBar.svelte): back, forward, and the
+	path "Setup / <step>" whose "Setup" opens the list of steps. Under it, the
+	step's title at Welcome's size, one sentence, the step, and the ways on at
+	the sheet's bottom right (StepFrame.svelte), the main one last in reading
+	order, so Continue stands in the same place on every step.
 
-	ONE MOTION. Three durations, one ease, one spring for anything pressed,
-	one way text arrives. Every animation in Setup reads these, and
-	motion.ts mirrors them for Svelte transitions. Before 2026-09-25 there
-	were six motion styles with their own timings each; Arc's polish is
-	mostly that it has one.
+	The title is 48px, Welcome's size (StepWelcome.svelte), which the owner
+	asked every step to match; it is above the app's type scale, and only
+	Setup's titles use it.
 
-	ONE ALIGNMENT. Every step's title, sentence and way forward sit on the
-	center line (StepFrame); only a step's own work (cards, a map, a form)
-	takes the width it needs.
+	Welcome is the exception: it draws its own page (StepWelcome.svelte), and
+	`.setup-bare` takes the frame away for it. The recovery screens use the
+	column, the type and the buttons, without the sheet.
+
+	A Setup page scrolls inside itself, not the document: the iPhone app's
+	shell holds the document's scroll at zero (KeyboardShell.swift), so a
+	step taller than the screen could not otherwise reach its buttons. Inside
+	the sheet it is the step that scrolls, and the ways on stay in view.
 */
-
-:root {
-	--m-quick: 180ms;
-	--m-base: 360ms;
-	--m-slow: 640ms;
-	/* The one ease: quick to leave, long to settle. */
-	--m-ease: cubic-bezier(0.22, 0.8, 0.24, 1);
-	/* The one spring, for presses and anything that lands: a touch past, then
-	   home. linear() is Safari 17.2+ / Chrome 113+; older engines take the
-	   ease. */
-	--m-spring: var(--m-ease);
-}
-@supports (transition-timing-function: linear(0, 1)) {
-	:root {
-		--m-spring: linear(
-			0, 0.062 4.5%, 0.23 9.6%, 0.738 21%, 0.917 26.3%, 1.041 32%,
-			1.087 36.4%, 1.098 40.8%, 1.084 46.4%, 1.013 60.8%, 0.994 70.6%, 1
-		);
-	}
-}
-
-/* ── the stage ──────────────────────────────────────────────────────── */
-.setup-stage {
+.setup {
 	position: fixed;
 	inset: 0;
-	z-index: 0;
-	pointer-events: none;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	padding: 64px 0 96px;
+	background: var(--color-background);
+	color: var(--color-foreground);
+	font-family: var(--font-sans);
+	font-size: var(--text-label);
+	line-height: 20px;
+}
+.setup-bare {
+	padding: 0;
+}
+/* On Welcome, which fills the window, a failed close is said at the bottom
+   of the window rather than below the page. */
+.setup-bare > .setup-plain > [role="alert"] {
+	position: fixed;
+	left: 0;
+	right: 0;
+	bottom: 0;
+	z-index: 2;
+	max-width: none;
+	margin: 0;
+	padding: 12px 24px;
 	background: var(--color-surface);
 }
-.setup-stage::after {
-	content: "";
+
+/* ── The frame: desk, watercolor, sheet ─────────────────────────────── */
+
+.setup-framed {
+	padding: 0;
+	overflow: hidden;
+}
+.setup-scene {
 	position: absolute;
-	inset: 0;
-	opacity: 0.035;
-	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+	left: 0;
+	right: 0;
+	bottom: 0;
+	width: 100%;
+	height: auto;
+	pointer-events: none;
+	user-select: none;
+	animation: setup-fade 0.9s var(--ease-premium) backwards;
+}
+.setup-sheet {
+	position: absolute;
+	inset: 40px;
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-xl);
+	background: var(--color-surface);
+	animation: setup-rise 0.6s var(--ease-premium) 0.1s backwards;
+}
+.setup-body {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+/* The step fills the sheet's height however short it is, so its ways on
+   stand at the bottom. */
+.setup-body > main {
+	display: flex;
+	flex-direction: column;
+	flex: 1 0 auto;
+}
+.setup-sheet .setup-column {
+	display: flex;
+	flex-direction: column;
+	flex: 1 0 auto;
+	box-sizing: border-box;
+	width: 100%;
+	max-width: 1200px;
+	margin: 0 auto;
+	padding: 48px 80px 40px;
+}
+.setup-sheet > [role="alert"] {
+	display: block;
+	flex: none;
+	max-width: none;
+	margin: 0;
+	padding: 12px 80px;
+	border-top: 1px solid var(--color-border-subtle);
 }
 
-/* ── the one way text arrives ───────────────────────────────────────── */
+/* ── The page bar ────────────────────────────────────────────────────── */
+
+.setup-bar {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	height: 48px;
+	padding: 0 12px;
+}
+.setup-bar-nav {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+}
+.setup-bar-act {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 28px;
+	height: 28px;
+	padding: 0;
+	border: 0;
+	border-radius: var(--radius-md);
+	background: transparent;
+	color: var(--color-foreground-muted);
+	cursor: pointer;
+	transition:
+		background-color 0.2s var(--ease-premium),
+		color 0.2s var(--ease-premium);
+}
+.setup-bar-act:hover:not(:disabled) {
+	background: var(--hover-bg);
+	color: var(--color-foreground);
+	transition-duration: 0.08s;
+}
+.setup-bar-act:disabled {
+	opacity: 0.4;
+	cursor: default;
+}
+.setup-bar-path {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	min-width: 0;
+	padding: 0 6px;
+	font-size: var(--text-small);
+	line-height: 24px;
+}
+.setup-bar-mark {
+	flex: none;
+	color: var(--color-foreground-muted);
+}
+.setup-bar-crumb {
+	padding: 0 6px;
+	white-space: nowrap;
+}
+.setup-bar-menu {
+	height: 24px;
+	border: 0;
+	border-radius: var(--radius-sm);
+	background: transparent;
+	color: var(--color-foreground-muted);
+	font: inherit;
+	cursor: pointer;
+	transition:
+		background-color 0.2s var(--ease-premium),
+		color 0.2s var(--ease-premium);
+}
+.setup-bar-menu:hover,
+.setup-bar-menu[aria-expanded="true"] {
+	background: var(--hover-bg);
+	color: var(--color-foreground);
+	transition-duration: 0.08s;
+}
+.setup-bar-sep {
+	color: var(--color-foreground-subtle);
+}
+/* The current crumb is marked by ink alone: weight never signals state. */
+.setup-bar-here {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	color: var(--color-foreground);
+}
+.setup-steps {
+	display: flex;
+	flex-direction: column;
+	width: 264px;
+	padding: 4px;
+	font-family: var(--font-sans);
+}
+.setup-step {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	width: 100%;
+	margin: 0;
+	padding: 8px 12px;
+	border: 0;
+	border-radius: var(--radius-md);
+	background: transparent;
+	color: var(--color-foreground);
+	font: inherit;
+	font-size: var(--text-label);
+	line-height: 20px;
+	text-align: left;
+	transition: background-color 0.2s var(--ease-premium);
+}
+button.setup-step {
+	cursor: pointer;
+}
+button.setup-step:hover {
+	background: var(--hover-bg);
+	transition-duration: 0.08s;
+}
+.setup-step.is-now {
+	background: var(--active-bg);
+}
+.setup-step.is-later {
+	color: var(--color-foreground-subtle);
+}
+.setup-step-said {
+	font-size: var(--text-caption);
+	line-height: 16px;
+	color: var(--color-foreground-muted);
+}
+
+/* ── The column, the type ───────────────────────────────────────────── */
+
+/* Centered in the window on the recovery screens. The sheet's column
+   (above) sets its own width and padding, and wins inside the sheet. */
+.setup-column {
+	max-width: 576px;
+	margin: 0 auto;
+	padding: 0 24px;
+}
+.setup :where(h1, h2, p, ol, ul, pre, form, fieldset, label) {
+	margin: 0 0 16px;
+}
+.setup h1 {
+	font-family: var(--font-serif);
+	font-size: 48px;
+	font-weight: 400;
+	line-height: 56px;
+	color: var(--color-foreground);
+	text-wrap: balance;
+}
+.setup .setup-lead {
+	margin: -8px 0 40px;
+	font-size: var(--text-body);
+	line-height: 24px;
+	color: var(--color-foreground-subtle);
+	text-wrap: pretty;
+}
+.setup h2 {
+	margin-top: 32px;
+	font-family: var(--font-serif);
+	font-size: var(--text-heading);
+	font-weight: 400;
+	line-height: 28px;
+}
+.setup p {
+	max-width: 640px;
+	text-wrap: pretty;
+}
+.setup :where(ol, ul) {
+	padding-left: 20px;
+	list-style: decimal;
+}
+.setup ul {
+	list-style: disc;
+}
+.setup label {
+	display: block;
+}
+.setup pre {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.setup code {
+	font-size: var(--text-small);
+}
+/* The install line's frame. StepServer puts its Copy button beside it. */
+.setup pre code {
+	display: inline-block;
+	box-sizing: border-box;
+	max-width: 100%;
+	padding: 4px 12px;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+	color: var(--color-foreground);
+}
+.setup :where(input:not([type="radio"], [type="checkbox"], [type="file"]), select) {
+	display: block;
+	box-sizing: border-box;
+	width: 100%;
+	max-width: 384px;
+	height: 34px;
+	margin-top: 4px;
+	padding: 0 12px;
+	border: 1px solid var(--color-border-field);
+	border-radius: var(--radius-md);
+	background: var(--color-surface);
+	color: var(--color-foreground);
+	font: inherit;
+	font-size: var(--text-label);
+	transition: border-color 0.18s var(--ease-premium);
+}
+.setup :where(input:not([type="radio"], [type="checkbox"], [type="file"]), select):focus {
+	border-color: var(--color-border-focus);
+	outline: none;
+}
+.setup :where(input[type="radio"], input[type="checkbox"]) {
+	accent-color: var(--color-primary);
+}
+.setup-quiet {
+	color: var(--color-foreground-subtle);
+}
+
+/* A group of choices is one framed list, a row per choice, divided by
+   hairlines: the app's Card list. The whole row is the label. */
+.setup fieldset {
+	max-width: 640px;
+	padding: 0;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-xl);
+	overflow: hidden;
+}
+/* The group's name is for screen readers; the step's title says it. */
+.setup fieldset > legend {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+.setup fieldset > label {
+	margin: 0;
+	padding: 16px 16px 16px 44px;
+	text-indent: -28px;
+	cursor: pointer;
+	transition: background-color 0.2s var(--ease-premium);
+}
+.setup fieldset > label > * {
+	text-indent: 0;
+}
+.setup fieldset > label:hover {
+	background: var(--hover-bg);
+	transition-duration: 0.08s;
+}
+.setup fieldset > label + *,
+.setup fieldset > * + label {
+	border-top: 1px solid var(--color-border-subtle);
+}
+.setup fieldset > label input[type="radio"] {
+	margin: 0 12px 0 0;
+	vertical-align: -2px;
+}
+
+/* ── The ways on ─────────────────────────────────────────────────────── */
+
+.setup-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 16px 24px;
+	margin-top: 24px;
+}
+/* A step's own ways on, inside the sheet: at its bottom right, the main way
+   last in the markup as on screen, so Continue is in one place on every step
+   and Tab reaches it last. They stay in view when the step scrolls. The main
+   way is the app's Button at Continue's size from the design. */
+.setup-sheet .setup-ways {
+	position: sticky;
+	bottom: 0;
+	justify-content: flex-end;
+	margin-top: auto;
+	padding-top: 32px;
+	/* A step that scrolls fades out under them instead of being cut. */
+	background: linear-gradient(transparent, var(--color-surface) 24px);
+}
+.setup-sheet .setup-ways > .v-btn[data-variant="primary"] {
+	min-width: 200px;
+	min-height: 44px;
+}
+/* The Mac app's title bar is an overlay: this strip keeps the window
+   draggable by its top edge. Above the page, since Welcome draws its own. */
+.setup-drag {
+	position: fixed;
+	inset: 0 0 auto 0;
+	z-index: 2;
+	height: 28px;
+}
+
 @keyframes setup-rise {
 	from {
 		opacity: 0;
 		transform: translateY(8px);
-		filter: blur(4px);
+	}
+	to {
+		opacity: 1;
+		transform: translateY(0);
 	}
 }
-.setup-rise {
-	animation: setup-rise var(--m-slow) var(--m-ease) both;
-	animation-delay: var(--rise-delay, 0ms);
+@keyframes setup-fade {
+	from {
+		opacity: 0;
+	}
+	to {
+		opacity: 1;
+	}
 }
-
-/* ── pressables ─────────────────────────────────────────────────────── */
-/* Every button in Setup gives under the finger and springs back, rather
-   than only dimming on hover. */
-.setup-go,
-.setup-past,
-.ob-btn {
-	transition:
-		opacity var(--m-quick) ease,
-		transform var(--m-base) var(--m-spring),
-		background-color var(--m-quick) ease !important;
-}
-.setup-go:active:not(:disabled),
-.setup-past:active:not(:disabled),
-.ob-btn:active:not(:disabled) {
-	transform: scale(0.97);
-	transition-duration: 90ms !important;
-}
-
 @media (prefers-reduced-motion: reduce) {
-	.setup-rise {
+	.setup-scene,
+	.setup-sheet {
 		animation: none;
 	}
-	.setup-go:active:not(:disabled),
-	.setup-past:active:not(:disabled),
-	.ob-btn:active:not(:disabled) {
-		transform: none;
+}
+
+/* Touch: every control reaches 44px, and a field's text is 16px, because
+   iOS zooms the page into any field set smaller. */
+@media (pointer: coarse) {
+	.setup-bar {
+		height: 56px;
+	}
+	.setup-bar-act {
+		width: 44px;
+		height: 44px;
+	}
+	.setup-bar-menu {
+		height: 44px;
+	}
+	.setup-step {
+		min-height: 44px;
+		justify-content: center;
+	}
+	.setup :where(input:not([type="radio"], [type="checkbox"], [type="file"]), select) {
+		height: 44px;
+		font-size: var(--text-body);
+	}
+	.setup fieldset > label {
+		min-height: 44px;
 	}
 }
 
-/* The one text field of the first half (account, words, Wi-Fi): a line of
-   serif on the paper, the way Names writes the name. Never a boxed form. */
-.setup-field {
-	width: min(100%, 22em);
-	margin: 0;
-	padding: 0 0 8px;
-	border: 0;
-	border-bottom: 1px solid var(--color-border);
-	border-radius: 0;
-	background: transparent;
-	font-family: var(--font-serif-ui, var(--font-serif));
-	font-weight: 400;
-	font-size: 22px;
-	line-height: 1.3;
-	text-align: center;
-	color: var(--color-foreground);
-	outline: none;
-	transition: border-color var(--m-quick) ease;
+/* A phone, or a narrow window: the sheet fills the window, the frame and
+   the watercolor go, and the title steps down to Welcome's narrow size. */
+@media (max-width: 720px) {
+	.setup-sheet {
+		inset: 0;
+		padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+		border: 0;
+		border-radius: 0;
+	}
+	.setup-scene {
+		display: none;
+	}
+	.setup-sheet .setup-column {
+		padding: 24px 16px 24px;
+	}
+	.setup-sheet > [role="alert"] {
+		padding: 12px 16px;
+	}
+	.setup h1 {
+		font-size: var(--text-title);
+		line-height: 44px;
+	}
+	.setup-sheet .setup-ways > .v-btn[data-variant="primary"] {
+		min-width: 0;
+		flex: 1;
+	}
+	.setup-column {
+		padding: 0 16px;
+	}
 }
-.setup-field::placeholder {
-	color: var(--color-foreground-subtle, var(--color-foreground-muted));
-}
-.setup-field:focus {
-	border-bottom-color: var(--color-primary);
+.setup-bar-holder {
+	flex: none;
 }
