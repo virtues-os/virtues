@@ -501,26 +501,7 @@ pub async fn get_thread(pool: &PgPool, id: &str) -> Result<ThreadDetail> {
     .await
     .map_err(|e| Error::Database(format!("Failed to get thread items: {}", e)))?;
 
-    let urls: Vec<String> = items.iter().map(|i| i.url.clone()).collect();
-    let mut resolved = crate::api::refs::resolve_refs(pool, &urls).await;
-    let record_keys: Vec<(String, String)> =
-        urls.iter().filter_map(|u| crate::api::record_refs::record_table(u)).collect();
-    let record_times = crate::api::record_refs::record_facts(pool, &record_keys).await?;
-    for item in &mut items {
-        if let Some(at) = crate::api::record_refs::record_table(&item.url)
-            .and_then(|key| record_times.get(&key))
-            .and_then(|facts| facts.at)
-        {
-            item.occurred_at = Some(Timestamp::from(at));
-        }
-    }
-    for item in &mut items {
-        if let Some(r) = resolved.remove(&item.url) {
-            item.title = Some(r.title);
-            item.kind = Some(r.kind);
-            item.status = r.status;
-        }
-    }
+    name_items(pool, &mut items).await?;
 
     let chats = sqlx::query_as::<_, ThreadChat>(
         r#"
@@ -825,7 +806,38 @@ pub async fn add_thread_item(pool: &PgPool, thread_id: &str, req: AddThreadItemR
     if let Err(e) = touch_thread(pool, thread_id).await {
         tracing::warn!(thread = %thread_id, error = %e, "could not mark the thread as changed");
     }
+    // The app puts this answer straight into the thread it is showing, so it
+    // carries the item's name and kind as the thread's own read does.
+    let mut named = [item];
+    name_items(pool, &mut named).await?;
+    let [item] = named;
     Ok(item)
+}
+
+/// Fill in what each item is called, what kind of thing it is, a file's
+/// extraction status and a record's time, in one batch
+/// (`refs::resolve_refs`). Every answer that carries items goes through
+/// this, so an item is never shown by its kind alone.
+async fn name_items(pool: &PgPool, items: &mut [ThreadItem]) -> Result<()> {
+    let urls: Vec<String> = items.iter().map(|i| i.url.clone()).collect();
+    let mut resolved = crate::api::refs::resolve_refs(pool, &urls).await;
+    let record_keys: Vec<(String, String)> =
+        urls.iter().filter_map(|u| crate::api::record_refs::record_table(u)).collect();
+    let record_times = crate::api::record_refs::record_facts(pool, &record_keys).await?;
+    for item in items.iter_mut() {
+        if let Some(at) = crate::api::record_refs::record_table(&item.url)
+            .and_then(|key| record_times.get(&key))
+            .and_then(|facts| facts.at)
+        {
+            item.occurred_at = Some(Timestamp::from(at));
+        }
+        if let Some(r) = resolved.remove(&item.url) {
+            item.title = Some(r.title);
+            item.kind = Some(r.kind);
+            item.status = r.status;
+        }
+    }
+    Ok(())
 }
 
 /// Setup and the interview are rooms of their own, and the interview is the
@@ -1416,6 +1428,21 @@ mod tests {
             assert!(set_chat_thread(&pool, id, Some(&a.id)).await.is_err());
             assert_eq!(chat_project(&pool, id).await, None);
         }
+    }
+
+    /// The app shows an added item from the add's own answer, so that answer
+    /// names it. Without the name the list showed "Person" until a reload.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn an_added_item_comes_back_named(pool: PgPool) {
+        sqlx::query("INSERT INTO wiki_people (id, name) VALUES ('person_1', 'Nick')")
+            .execute(&pool)
+            .await
+            .expect("seed a person");
+        let a = create_thread(&pool, named("A")).await.expect("create A");
+        let added = add_thread_item(&pool, &a.id, AddThreadItemRequest { url: "/person/person_1".into() })
+            .await
+            .expect("add a person");
+        assert_eq!((added.title.as_deref(), added.kind.as_deref()), (Some("Nick"), Some("person")));
     }
 
     #[sqlx::test(migrations = "./migrations")]

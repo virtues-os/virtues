@@ -287,6 +287,9 @@ export class ProjectStore {
 					? cached.items.map((i) => (i.url === item.url ? item : i))
 					: [...cached.items, item]
 			});
+			// A server that answers an add without the item's name would leave
+			// it listed by its kind ("Person"), so the thread is read again.
+			if (!item.title) void this.get(id, { force: true }).catch((e) => console.error('[projectStore] reading the thread again failed:', e));
 		}
 		await this.afterMembershipChange(url);
 	}
