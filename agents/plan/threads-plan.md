@@ -376,8 +376,7 @@ column, top to bottom:
    - **Settings** (⋯), in order: Add cover or Change cover and Remove cover,
      Icon and color, Answers from (a slider from 0 to 100 with its number and
      a line that says what search does there, decision 4), Suggestions and
-     insights, then Finish, Archive, Move to background or Make active, and
-     Delete thread. There is no Rename. The menu leaves out what the server
+     insights, then Finish, Archive and Delete thread. There is no Rename. The menu leaves out what the server
      is too old to keep (a cover needs API 7, the two settings API 6).
 
    Under the name: the description on one line, which opens to edit when
@@ -455,11 +454,21 @@ Drawn on the canvas and not built:
 Share waits for a preview of exactly what would leave the server
 ([publishing-plan.md](publishing-plan.md)).
 
-`current_status`, its author and refs, and `months` stay on `app_threads`
-and the page does not show them. Whether the morning pass still writes them,
-and where they would show, is open (slice 14). Whether Background threads
-stay is also open: the owner leaned toward removing them on 2026-11-28 and
-has not decided.
+`current_status`, its author and refs stay on `app_threads` and the page
+does not show them. Whether the morning pass still writes a status, and where
+it would show, is open (slice 14).
+
+Two things were removed on 2026-11-28, both the owner's calls:
+
+- **The monthly paragraphs** ("rm monthly paragraphs? not sure why/when we
+  added that"). They came from his own line of 2026-11-26, "app_threads
+  should have status and months in it?", and nothing ever wrote or showed
+  one. Migration 0118 drops `months`.
+- **Background threads, for now** ("rm background threads for now"). No page
+  offers the state, the server reads a request for it as active
+  (`open_state`), and migration 0118 makes every background thread active so
+  none is hidden. The check on `state` still allows `background`, so it can
+  come back without a migration. A thread is active, finished or archived.
 
 ### The sidebar
 
@@ -504,7 +513,7 @@ One new table, `app_thread_time` (decision 11). `app_threads` changes:
 | `current_status`, `current_status_at` | kept |
 | `current_status_by` | new: `you` or `server` |
 | `current_status_refs` | new: what the status cites |
-| `months` | new jsonb: month → text, refs, written by, written at |
+| `months` | added in migration 0113 and dropped in 0118: nothing wrote or showed a month's paragraph |
 | `is_suggesting` | new: Suggestions and insights On / Off, default on |
 | `answers_from` | new: 0 (only this thread) to 1 (everything, no boost), default 0.5 (everything, thread weighted) |
 | `last_looked_at` | new: when the morning pass last read the thread |
@@ -649,16 +658,12 @@ changed, and `cd apps/web && pnpm check`.
     where a chat builds its `SearchOptions`, the left end as
     `ScopeMode::Exclusive`, the middle as today's boost, the right end as no
     boost.
-14. **Writing.** Not built, and open since slice 17: the folder page shows
-    neither the status nor the month paragraphs, so the owner has to say
-    whether the pass still writes them and where they would show. It rides the morning pass, which is the
-    thread-agent plan's slice 1 and does not exist yet. The columns it writes
-    (`current_status_by`, `current_status_refs`, `months`) exist, and the page
-    shows what is written. The thread-agent plan's slice 1 writes `status` with
-    `status_by = 'server'` and its refs. Add a monthly step to the same pass:
-    after a month closes, if enough happened in a thread, write that month's
-    paragraph into `months` with its refs. Never overwrite a month you edited.
-    It rides the pass's budget.
+14. **Writing.** Open since slice 17: the page does not show a thread's
+    status, so the owner has to say whether the morning pass still writes
+    one and where it would show. The pass can write `current_status` with
+    `current_status_by = 'server'` and its refs, and only the Threads door's
+    list shows it. The monthly paragraphs that were also planned here were
+    removed on 2026-11-28 (migration 0118).
 15. **Time in the app.** Built (d13a0cb12). The route is with the task
     routes for now (dated TODO) because the thread routes file was open in
     another session. The tab shell reports which thread the focused tab
@@ -709,7 +714,8 @@ Then a run on a copy of a real server's snapshot before the pull request.
 
 The owner answered the open list on 2026-11-27. His words are quoted.
 
-1. **Backlog folds into Background** ("fold it in"). `state` has four values,
+1. **Backlog folds into Background** ("fold it in"). Background itself is
+   out of the app since 2026-11-28 (see "The thread page"). `state` has four values,
    `active`, `background`, `finished`, `archived` (named `dropped` until
    2026-11-28), and the State row four choices.
    This also settles the thread-agent plan's decision 15.

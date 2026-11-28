@@ -1,9 +1,9 @@
 <script lang="ts">
 	/**
 	 * New thread, on the frame New task shares: its glyph and color, its
-	 * name, why you are following it, then chips for its state (active or
-	 * background) and the thing it sits under. How things get filed is not
-	 * offered until your server can file on its own.
+	 * name, why you are following it, then a chip for the thing it sits
+	 * under. How things get filed is not offered until your server can file
+	 * on its own.
 	 *
 	 * Closing keeps the draft until it is empty or the thread is made.
 	 */
@@ -28,12 +28,11 @@
 		why: string;
 		icon: string | null;
 		color: string | null;
-		backlog: boolean;
 		under: string | null;
 	}
 
 	function blank(under: string | null): Draft {
-		return { name: '', why: '', icon: null, color: null, backlog: false, under };
+		return { name: '', why: '', icon: null, color: null, under };
 	}
 
 	let draft = $state<Draft>(blank(null));
@@ -63,7 +62,6 @@
 				accent_color: draft.color,
 				thing_id: draft.under,
 				instructions: draft.why.trim() || null,
-				state: draft.backlog ? 'background' : 'active',
 			});
 			const show = newThreadDialog.onOpen ?? ((route: string, label: string) => windowShellStore.openTabFromRoute(route, { label }));
 			draft = blank(null);
@@ -129,33 +127,6 @@
 	{/snippet}
 
 	{#snippet chips()}
-		<CreateChip icon={draft.backlog ? 'mynaui:archive' : 'mynaui:circle-half'} label={draft.backlog ? 'Background' : 'Active'}>
-			{#snippet menu({ close })}
-				<MenuItem
-					role="menuitemradio"
-					icon="mynaui:circle-half"
-					checked={!draft.backlog}
-					label="Active"
-					description="It shows in your week and on the Overview."
-					onclick={() => {
-						draft.backlog = false;
-						close();
-					}}
-				/>
-				<MenuItem
-					role="menuitemradio"
-					icon="mynaui:archive"
-					checked={draft.backlog}
-					label="Background"
-					description="It stays out of your way until something needs you."
-					onclick={() => {
-						draft.backlog = true;
-						close();
-					}}
-				/>
-			{/snippet}
-		</CreateChip>
-
 		<CreateChip icon="atlas:things" label={underThing ? `Under ${underThing.title}` : 'Not under a thing'} quiet={!underThing}>
 			{#snippet menu({ close })}
 				<MenuItem

@@ -3,8 +3,11 @@
 //! A thread unfolds and is not settled: raising a round, getting back to the
 //! gym, a birthday dinner, health. Some finish and some never do. The person
 //! makes it; the server never makes one on its own. Its `state` is active,
-//! background (open, out of the way), finished or archived (put away without
-//! finishing); `archived_at` says when it ended, finished or archived, and a check keeps the two in step. It can sit under a thing
+//! finished or archived (put away without finishing); `archived_at` says when
+//! it ended, finished or archived, and a check keeps the two in step. A
+//! fourth state, background (open, out of the way), is out of the app for
+//! now: the column still allows it and a request for it is read as active
+//! ([`open_state`]). It can sit under a thing
 //! (`thing_id`, `crate::api::things`), the noun it is about. One step is a task.
 //!
 //! A thread gathers chats, pages, files and subjects as URL-native members
@@ -14,8 +17,7 @@
 //! Its status (`current_status`, with `current_status_at`) is one to three
 //! sentences on where it stands. `current_status_by` says who wrote it, the
 //! owner or the server, and `current_status_refs` what it cites. A status the
-//! owner wrote is never rewritten by the server. `months` holds the paragraph
-//! the server writes for each closed month, keyed `YYYY-MM`.
+//! owner wrote is never rewritten by the server.
 //!
 //! A thread can aim for a day, a week, a month or a season: `target_on` is the
 //! first day of that span and `target_span` says which ([`target_start`]).
@@ -89,8 +91,8 @@ pub struct Thread {
     /// pages stay filed in them, and the thread reopens from the threads
     /// page.
     pub archived_at: Option<Timestamp>,
-    /// `active`, `background`, `finished` or `archived`. The last two are set
-    /// with `archived_at`.
+    /// `active`, `finished` or `archived`. The last two are set with
+    /// `archived_at`.
     pub state: String,
     /// Worked out from `state` for apps older than API version 6, which read
     /// `outcome` and `is_backlog`. `outcome` says `dropped` for an archived
@@ -117,10 +119,6 @@ pub struct Thread {
     /// The refs the status cites (`/page/…`, `/chat/…`), in order.
     #[serde(default)]
     pub current_status_refs: serde_json::Value,
-    /// The server's paragraph for each closed month, keyed `YYYY-MM`:
-    /// `{ text, refs, by, at }`.
-    #[serde(default)]
-    pub months: serde_json::Value,
     /// How far a chat in this thread reaches, 0 to 1 (see the module doc).
     #[serde(default)]
     pub answers_from: f32,
@@ -271,6 +269,12 @@ impl Outcome {
 /// The four values of `app_threads.state`.
 pub const STATES: [&str; 4] = ["active", "background", "finished", "archived"];
 
+/// The state a request for `state` gives a thread. Background is out of the
+/// app for now, so an app that still asks for it gets an active thread.
+fn open_state(state: String) -> String {
+    if state == "background" { "active".to_string() } else { state }
+}
+
 /// The four values of `app_threads.target_span`.
 pub const TARGET_SPANS: [&str; 4] = ["day", "week", "month", "season"];
 
@@ -344,11 +348,12 @@ pub struct UpdateThreadRequest {
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub current_status: Option<Option<String>>,
     /// One of [`STATES`]. Moving to finished or archived stamps `archived_at`
-    /// (kept if it was already ended); moving back to an open state clears it.
+    /// (kept if it was already ended); moving back to active clears it.
+    /// `background` is read as active ([`open_state`]).
     pub state: Option<String>,
-    /// What apps older than API version 6 send in place of `state`: true is
-    /// background, false is active. Ignored on an ended thread and when
-    /// `state` is given.
+    /// What apps older than API version 6 send in place of `state`. Either
+    /// value makes an open thread active, since background is out for now.
+    /// Ignored on an ended thread and when `state` is given.
     pub is_backlog: Option<bool>,
     pub is_adding_automatic: Option<bool>,
     pub answers_from: Option<f32>,
@@ -416,7 +421,7 @@ const THREAD_COLUMNS: &str = "id, name, icon, accent_color, cover_url, instructi
      CASE state WHEN 'finished' THEN 'finished' WHEN 'archived' THEN 'dropped' END AS outcome, \
      (state = 'background') AS is_backlog, thing_id, \
      (SELECT t.title FROM wiki_things t WHERE t.id = app_threads.thing_id) AS thing_title, \
-     current_status, current_status_at, current_status_by, current_status_refs, months, \
+     current_status, current_status_at, current_status_by, current_status_refs, \
      answers_from, is_suggesting, last_looked_at, is_adding_automatic, \
      created_at, updated_at";
 
@@ -614,14 +619,13 @@ pub async fn update_thread(pool: &PgPool, id: &str, req: UpdateThreadRequest) ->
     }
     let state = match (req.state, req.is_backlog) {
         (Some(state), _) => state,
-        (None, Some(backlog)) if existing.archived_at.is_none() => {
-            if backlog { "background" } else { "active" }.to_string()
-        }
+        (None, Some(_)) if existing.archived_at.is_none() => "active".to_string(),
         _ => existing.state.clone(),
     };
     if !STATES.contains(&state.as_str()) {
         return Err(Error::InvalidInput(format!("A thread's state is one of {}", STATES.join(", "))));
     }
+    let state = open_state(state);
     let answers_from = req.answers_from.unwrap_or(existing.answers_from);
     if !(0.0..=1.0).contains(&answers_from) {
         return Err(Error::InvalidInput("answers_from runs from 0 to 1".into()));
@@ -1534,6 +1538,7 @@ mod tests {
         assert!(p.current_status.is_none() && p.state == "active" && !p.is_adding_automatic);
         assert!(p.is_suggesting && (p.answers_from - 0.5).abs() < f32::EPSILON);
 
+        // Background is out of the app for now: asking for it gives an active thread.
         let set = UpdateThreadRequest {
             current_status: Some(Some("  Waiting on the paint samples. ".into())),
             state: Some("background".into()),
@@ -1542,13 +1547,15 @@ mod tests {
         let t = update_thread(&pool, &p.id, set).await.unwrap();
         assert_eq!(t.current_status.as_deref(), Some("Waiting on the paint samples."));
         assert_eq!(t.current_status_by.as_deref(), Some("you"));
-        assert!(t.current_status_at.is_some() && t.state == "background" && t.archived_at.is_none());
+        assert!(t.current_status_at.is_some() && t.state == "active" && !t.is_backlog && t.archived_at.is_none());
+        let old_app = UpdateThreadRequest { is_backlog: Some(true), ..Default::default() };
+        assert_eq!(update_thread(&pool, &p.id, old_app).await.unwrap().state, "active");
 
         let rename = UpdateThreadRequest { name: Some("Repaint the hall".into()), ..Default::default() };
         let kept = update_thread(&pool, &p.id, rename).await.unwrap();
         assert_eq!(kept.current_status, t.current_status);
         assert_eq!(kept.current_status_at, t.current_status_at);
-        assert_eq!(kept.state, "background");
+        assert_eq!(kept.state, "active");
 
         let clear = UpdateThreadRequest { current_status: Some(Some(" ".into())), ..Default::default() };
         let cleared = update_thread(&pool, &p.id, clear).await.unwrap();

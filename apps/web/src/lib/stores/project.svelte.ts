@@ -177,8 +177,8 @@ export class ProjectStore {
 
 	/**
 	 * POST /api/threads — create, refresh the list, return the new Project.
-	 * Why it exists, the backlog and automatic adding are not part of the
-	 * create request, so a second request sets them when they are given.
+	 * Why it exists and automatic adding are not part of the create
+	 * request, so a second request sets them when they are given.
 	 */
 	async create(
 		name: string,
@@ -187,7 +187,6 @@ export class ProjectStore {
 			accent_color?: string | null;
 			thing_id?: string | null;
 			instructions?: string | null;
-			state?: ThreadState;
 			is_adding_automatic?: boolean;
 		},
 	): Promise<Project> {
@@ -199,7 +198,6 @@ export class ProjectStore {
 		});
 		const rest = {
 			...(opts?.instructions ? { instructions: opts.instructions } : {}),
-			...(opts?.state && opts.state !== 'active' ? { state: opts.state } : {}),
 			...(opts?.is_adding_automatic ? { is_adding_automatic: true } : {}),
 		};
 		// The thread exists once the first call succeeds. If the rest fails it

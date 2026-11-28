@@ -100,7 +100,6 @@
 		cover_url?: string | null;
 		target_on?: string | null;
 		target_span?: ThreadTarget['span'];
-		state?: 'active' | 'background';
 		answers_from?: number;
 		is_suggesting?: boolean;
 	};
@@ -384,13 +383,6 @@
 								onclick={() => choose(close, () => endProject(thread, 'finished'))} />
 							<MenuItem icon="mynaui:archive" label="Archive" description="Put away without finishing. Everything in it stays."
 								onclick={() => choose(close, () => endProject(thread, 'archived'))} />
-							{#if current === 'background'}
-								<MenuItem icon="mynaui:arrow-up" label="Make active" description="Back in your sidebar and your week."
-									onclick={() => choose(close, () => save({ state: 'active' }))} />
-							{:else}
-								<MenuItem icon="mynaui:arrow-down" label="Move to background" description="Out of your way until something needs you."
-									onclick={() => choose(close, () => save({ state: 'background' }))} />
-							{/if}
 						{/if}
 						<MenuItem
 							icon="mynaui:trash"

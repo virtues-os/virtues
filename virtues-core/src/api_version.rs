@@ -31,7 +31,8 @@
 //! | 7 | threads carry `cover_url`, which `PUT /api/threads/:id` takes (`null` removes it); `GET /api/threads/:id/previews` gives the first words of each thing in a thread; `POST /api/threads/time` takes spans of time spent in the app; the thread state `dropped` is `archived`, and `outcome` and `POST /api/threads/:id/archive` keep `dropped` for older apps |
 //! | 8 | threads carry `target_on` and `target_span` (`day`, `week`, `month`, `season`): what a thread aims for, stored as the first day of the span; `PUT /api/threads/:id` takes both, and `target_on: null` removes the target |
 //! | 9 | `POST /api/tasks/read-time` reads a day or time from a phrase the app's own reader could not, with one model call, and answers `{ read: { due_on, due_at } }` or `{ read: null }` |
-pub const API_VERSION: u32 = 9;
+//! | 10 | background threads are out for now: `PUT /api/threads/:id` reads `state: background` and `is_backlog` as active, and no thread is in the background, so a UI offers no such state; threads no longer carry `months`, which nothing wrote or read |
+pub const API_VERSION: u32 = 10;
 
 #[cfg(test)]
 mod tests {
