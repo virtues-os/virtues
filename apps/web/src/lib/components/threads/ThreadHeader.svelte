@@ -1,35 +1,36 @@
 <script lang="ts">
 	/**
-	 * The top of a thread's page. One row: the tile in the thread's color
-	 * (a click opens the icon and color picker), the name edited in place,
-	 * the state pill, Chat and the ⋯ menu. Under it the description, which
-	 * every chat in the thread also follows, and a row of pills for the
-	 * people, places and organizations the thread's items link.
+	 * The top of a thread's page, under its cover. The tile in the thread's
+	 * color (a click opens the icon and color picker), the name edited in
+	 * place, the description as a lead paragraph, which every chat in the
+	 * thread also follows, and one small line: the state, then the people,
+	 * places and organizations the thread's items link.
 	 *
-	 * The pill shows only the state's value. Finished and Dropped end the
-	 * thread; an ended thread says so once, with Reopen, and its name and
-	 * description are read-only until then.
+	 * With a cover the tile overlaps its bottom edge and the name sits under
+	 * it; without one the tile stands beside the name.
 	 *
-	 * ⋯ holds how far the thread's chats reach (Answers from), Suggestions
-	 * and insights, the thing it sits under, Icon and color, Rename and
-	 * Delete. Adding is not offered until your server can file on its own.
+	 * Chat and the ⋯ menu go in the page bar on the desktop, and at the top
+	 * of the page on a phone. The menu holds how far the thread's chats reach
+	 * (Answers from), Suggestions and insights, the cover, Icon and color,
+	 * Rename and Delete. Finished and Dropped end the thread; an ended thread
+	 * says so once, with Reopen, and is read-only until then.
 	 */
 	import { threadState, type ProjectDetail, type ProjectGraphNode, type ThreadState } from '$lib/api/client';
+	import CoverImagePicker from '$lib/components/CoverImagePicker.svelte';
 	import Icon from '$lib/components/Icon.svelte';
 	import IconPicker from '$lib/components/IconPicker.svelte';
 	import MenuItem from '$lib/components/MenuItem.svelte';
 	import ProjectGlyph from '$lib/components/ProjectGlyph.svelte';
 	import { Button, IconButton } from '$lib';
 	import { Popover } from '$lib/floating';
+	import { usePageActions } from '$lib/stores/paneActions.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
-	import { thingsStore } from '$lib/stores/things.svelte';
 	import { projectColor } from '$lib/sidebar/pin-colors';
 	import { THREAD_ICON } from '$lib/utils/iconHelpers';
 	import {
 		changeOutcome,
 		deleteProject,
 		endProject,
-		memberIcon,
 		newChatInProject,
 		openProjects,
 		reopenProject,
@@ -40,11 +41,14 @@
 		thread,
 		links = [],
 		onOpenLink,
+		onAddLink,
 	}: {
 		thread: ProjectDetail;
 		/** The people, places and organizations its items link. */
 		links?: ProjectGraphNode[];
 		onOpenLink?: (url: string) => void;
+		/** Opens the picker that files a person, place or organization here. */
+		onAddLink?: (e: MouseEvent) => void;
 	} = $props();
 
 	let nameDraft = $state('');
@@ -62,8 +66,8 @@
 		instructions?: string | null;
 		icon?: string | null;
 		accent_color?: string | null;
+		cover_url?: string | null;
 		state?: ThreadState;
-		thing_id?: string | null;
 		answers_from?: number;
 		is_suggesting?: boolean;
 	};
@@ -96,9 +100,10 @@
 	let iconOpen = $state(false);
 	let stateOpen = $state(false);
 	let menuOpen = $state(false);
-	let underOpen = $state(false);
+	let coverOpen = $state(false);
 	const color = $derived(projectColor(thread));
 	const current = $derived(threadState(thread));
+	const covered = $derived(!!thread.cover_url);
 	/** An ended thread is read, not edited, until it is reopened. */
 	const ended = $derived(!!thread.archived_at);
 
@@ -109,7 +114,7 @@
 		dropped: 'Dropped',
 	};
 
-	/** The pill's four choices. Ending and reopening go through it. */
+	/** The state's four choices. Ending and reopening go through it. */
 	async function setState(next: ThreadState) {
 		if (next === current) return;
 		if (next === 'finished' || next === 'dropped') {
@@ -152,9 +157,97 @@
 	function day(iso: string): string {
 		return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 	}
+
+	const bar = usePageActions(() => actions);
 </script>
 
-<header class="head">
+{#snippet actions()}
+	{#if !ended}
+		<Button variant="secondary" icon="mynaui:message" onclick={() => newChatInProject(thread, { beside: true })}>Chat</Button>
+	{/if}
+	<Popover bind:open={menuOpen} placement="bottom-end" offset={4}>
+		{#snippet trigger({ toggle }: { toggle: () => void })}
+			<IconButton icon="mynaui:dots" label="Thread options" expanded={menuOpen} haspopup="menu" onclick={toggle} />
+		{/snippet}
+		{#snippet children({ close }: { close: () => void })}
+			<div class="menu" role="menu" aria-label="Thread options">
+				<div class="reach">
+					<label class="reach-label" for={`reach-${thread.id}`}>Answers from</label>
+					<input
+						id={`reach-${thread.id}`}
+						type="range"
+						min="0"
+						max="100"
+						step="5"
+						bind:value={reach}
+						aria-valuetext={reachText}
+						onchange={() => save({ answers_from: reach / 100 })}
+					/>
+					<div class="reach-ends" aria-hidden="true"><span>Only this thread</span><span>Everything</span></div>
+					<p class="reach-note">{reachText}</p>
+				</div>
+				<div class="gap"></div>
+				<MenuItem
+					role="menuitemcheckbox"
+					checked={thread.is_suggesting !== false}
+					label="Suggestions and insights"
+					description="Your server looks at this thread each morning."
+					onclick={() => save({ is_suggesting: thread.is_suggesting === false })}
+				/>
+				<div class="gap"></div>
+				{#if !ended}
+					<MenuItem
+						icon="mynaui:image"
+						label={covered ? 'Change cover' : 'Add cover'}
+						onclick={() => {
+							close();
+							coverOpen = true;
+						}}
+					/>
+					{#if covered}
+						<MenuItem icon="mynaui:x" label="Remove cover" onclick={() => choose(close, () => save({ cover_url: null }))} />
+					{/if}
+				{/if}
+				<MenuItem
+					icon="mynaui:smile"
+					label="Icon and color"
+					onclick={() => {
+						close();
+						iconOpen = true;
+					}}
+				/>
+				{#if !ended}
+					<MenuItem
+						icon="mynaui:edit"
+						label="Rename"
+						onclick={() => {
+							close();
+							titleEl?.focus();
+							titleEl?.select();
+						}}
+					/>
+				{/if}
+				<div class="gap"></div>
+				<MenuItem
+					icon="mynaui:trash"
+					label="Delete thread"
+					description="It goes to Recently deleted. Its chats, pages and files stay."
+					destructive
+					onclick={() => {
+						close();
+						doDelete();
+					}}
+				/>
+			</div>
+		{/snippet}
+	</Popover>
+{/snippet}
+
+{#if !bar.inToolbar}
+	<div class="actions-here" class:covered>{@render actions()}</div>
+{/if}
+
+<header class="head" class:covered>
 	<Popover bind:open={iconOpen} placement="bottom-start" offset={4}>
 		{#snippet trigger({ toggle }: { toggle: () => void })}
 			<button
@@ -165,7 +258,7 @@
 				data-tip="Icon and color"
 				onclick={toggle}
 			>
-				<ProjectGlyph project={thread} size={22} inherit />
+				<ProjectGlyph project={thread} size={covered ? 28 : 22} inherit />
 			</button>
 		{/snippet}
 		{#snippet children({ close }: { close: () => void })}
@@ -203,9 +296,38 @@
 		}}
 	></textarea>
 
+	<!-- The cover picker hangs from the header's right edge, wherever the menu that opened it is. -->
+	<Popover bind:open={coverOpen} placement="bottom-end" offset={4}>
+		{#snippet trigger()}<span class="cover-anchor" aria-hidden="true"></span>{/snippet}
+		{#snippet children({ close }: { close: () => void })}
+			<CoverImagePicker value={thread.cover_url ?? null} onSelect={(url) => save({ cover_url: url })} {close} />
+		{/snippet}
+	</Popover>
+</header>
+
+{#if !ended || thread.instructions}
+	<textarea
+		class="dek"
+		readonly={ended}
+		bind:value={briefDraft}
+		rows="1"
+		placeholder="What is this thread for? Every chat here follows it."
+		aria-label="Description"
+		onfocus={() => (briefFocused = true)}
+		onblur={commitBrief}
+		onkeydown={(e) => {
+			if (e.key === 'Escape') {
+				briefDraft = thread.instructions ?? '';
+				e.currentTarget.blur();
+			}
+		}}
+	></textarea>
+{/if}
+
+<div class="meta">
 	<Popover bind:open={stateOpen} placement="bottom-start" offset={4}>
 		{#snippet trigger({ toggle }: { toggle: () => void })}
-			<button type="button" class="pill" aria-haspopup="menu" aria-expanded={stateOpen} aria-label={`State: ${STATE_LABEL[current]}`} onclick={toggle}>
+			<button type="button" class="state" aria-haspopup="menu" aria-expanded={stateOpen} aria-label={`State: ${STATE_LABEL[current]}`} onclick={toggle}>
 				{STATE_LABEL[current]}
 				<Icon icon="mynaui:chevron-down" width="14" />
 			</button>
@@ -228,118 +350,20 @@
 			</div>
 		{/snippet}
 	</Popover>
-
-	<span class="grow"></span>
-
-	{#if !ended}
-		<span class="chat"><Button variant="secondary" icon="mynaui:message" onclick={() => newChatInProject(thread, { beside: true })}>Chat</Button></span>
-	{/if}
-
-	<Popover bind:open={menuOpen} placement="bottom-end" offset={4}>
-		{#snippet trigger({ toggle }: { toggle: () => void })}
-			<IconButton icon="mynaui:dots" label="Thread options" expanded={menuOpen} haspopup="menu" onclick={toggle} />
-		{/snippet}
-		{#snippet children({ close }: { close: () => void })}
-			<div class="menu" role="menu" aria-label="Thread options">
-				<div class="reach">
-					<label class="reach-label" for={`reach-${thread.id}`}>Answers from</label>
-					<input
-						id={`reach-${thread.id}`}
-						type="range"
-						min="0"
-						max="100"
-						step="5"
-						bind:value={reach}
-						aria-valuetext={reachText}
-						onchange={() => save({ answers_from: reach / 100 })}
-					/>
-					<div class="reach-ends" aria-hidden="true"><span>Only this thread</span><span>Everything</span></div>
-					<p class="reach-note">{reachText}</p>
-				</div>
-				<div class="gap"></div>
-				<MenuItem
-					role="menuitemcheckbox"
-					checked={thread.is_suggesting !== false}
-					label="Suggestions and insights"
-					description="Your server looks at this thread each morning."
-					onclick={() => save({ is_suggesting: thread.is_suggesting === false })}
-				/>
-				<MenuItem
-					icon="atlas:things"
-					label={thread.thing_title ? `Sits under ${thread.thing_title}` : 'Sits under nothing'}
-					onclick={() => {
-						close();
-						thingsStore.ensure();
-						underOpen = true;
-					}}
-				/>
-				<div class="gap"></div>
-				<MenuItem icon="mynaui:smile" label="Icon and color" onclick={() => { close(); iconOpen = true; }} />
-				{#if !ended}
-					<MenuItem icon="mynaui:edit" label="Rename" onclick={() => { close(); titleEl?.focus(); titleEl?.select(); }} />
-				{/if}
-				<div class="gap"></div>
-				<MenuItem
-					icon="mynaui:trash"
-					label="Delete thread"
-					description="It goes to Recently deleted. Its chats, pages and files stay."
-					destructive
-					onclick={() => {
-						close();
-						doDelete();
-					}}
-				/>
-			</div>
-		{/snippet}
-	</Popover>
-</header>
-
-<Popover bind:open={underOpen} placement="bottom-end" offset={4}>
-	{#snippet trigger()}<span class="under-anchor" aria-hidden="true"></span>{/snippet}
-	{#snippet children({ close }: { close: () => void })}
-		<div class="menu" role="menu" aria-label="The thing this thread sits under">
-			<MenuItem role="menuitemradio" checked={!thread.thing_id} label="Nothing"
-				onclick={() => choose(close, () => save({ thing_id: null }))} />
-			{#each thingsStore.things as th (th.id)}
-				<MenuItem role="menuitemradio" icon="atlas:things" checked={thread.thing_id === th.id} label={th.title}
-					onclick={() => choose(close, () => save({ thing_id: th.id }))} />
+	{#if links.length > 0 || (!ended && onAddLink)}
+		<span class="sep" aria-hidden="true">·</span>
+		<span class="links" aria-label="Linked in this thread">
+			{#each links.slice(0, 8) as link, i (link.url)}
+				<button type="button" class="link" onclick={() => onOpenLink?.(link.url)}>{link.name}</button>{i < Math.min(links.length, 8) - 1 ? ', ' : ''}
 			{/each}
-			{#if thingsStore.loaded && thingsStore.things.length === 0}
-				<p class="menu-note">Name a thing in your wiki to put this thread under it.</p>
+			{#if !ended && onAddLink}
+				<button type="button" class="add-link" class:alone={links.length === 0} onclick={(e) => onAddLink?.(e)}>
+					{links.length === 0 ? 'Add a person or place' : 'Add'}
+				</button>
 			{/if}
-		</div>
-	{/snippet}
-</Popover>
-
-{#if !ended || thread.instructions}
-	<textarea
-		class="brief"
-		readonly={ended}
-		bind:value={briefDraft}
-		rows="1"
-		placeholder="What is this thread for? Every chat here follows it."
-		aria-label="What this thread is for"
-		onfocus={() => (briefFocused = true)}
-		onblur={commitBrief}
-		onkeydown={(e) => {
-			if (e.key === 'Escape') {
-				briefDraft = thread.instructions ?? '';
-				e.currentTarget.blur();
-			}
-		}}
-	></textarea>
-{/if}
-
-{#if links.length > 0}
-	<div class="links" aria-label="Linked in this thread">
-		{#each links.slice(0, 8) as link (link.url)}
-			<button type="button" class="link" onclick={() => onOpenLink?.(link.url)}>
-				<Icon icon={memberIcon(link.url)} width="14" />
-				{link.name}
-			</button>
-		{/each}
-	</div>
-{/if}
+		</span>
+	{/if}
+</div>
 
 {#if ended}
 	<div class="ended">
@@ -352,9 +376,30 @@
 {/if}
 
 <style>
+	/* Chat and the menu, where there is no page bar to hold them. */
+	.actions-here {
+		display: flex;
+		justify-content: flex-end;
+		align-items: center;
+		gap: 4px;
+		margin-bottom: 8px;
+	}
+	.actions-here.covered {
+		position: absolute;
+		top: 8px;
+		right: 8px;
+		z-index: 1;
+		margin: 0;
+	}
 	.head {
+		position: relative;
 		display: flex;
 		align-items: center;
+		gap: 16px;
+	}
+	.head.covered {
+		flex-direction: column;
+		align-items: flex-start;
 		gap: 12px;
 	}
 	/* The thread's color at a sixth behind its glyph, as its tile wears it everywhere. */
@@ -367,17 +412,26 @@
 		padding: 0;
 		border: 0;
 		border-radius: var(--radius-lg);
-		background: color-mix(in srgb, var(--tile) 16%, transparent);
+		background: color-mix(in srgb, var(--tile) 16%, var(--color-page));
 		color: var(--tile);
 		cursor: pointer;
 		transition: background-color var(--motion-hover-out) var(--ease-premium);
 	}
 	.tile:hover {
-		background: color-mix(in srgb, var(--tile) 24%, transparent);
+		background: color-mix(in srgb, var(--tile) 24%, var(--color-page));
 		transition-duration: var(--motion-hover-in);
 	}
+	/* Over a cover the tile is larger, half on the picture, with the page's
+	   own ground around it so it reads against any painting. */
+	.head.covered .tile {
+		width: 64px;
+		height: 64px;
+		margin-top: -32px;
+		border-radius: var(--radius-xl);
+		outline: 4px solid var(--color-page);
+	}
 	.title,
-	.brief {
+	.dek {
 		display: block;
 		padding: 0;
 		border: 0;
@@ -388,7 +442,7 @@
 		field-sizing: content;
 	}
 	.title {
-		flex: 0 1 auto;
+		flex: 1 1 auto;
 		min-width: 4ch;
 		max-width: 100%;
 		font-family: var(--font-serif);
@@ -397,78 +451,92 @@
 		line-height: 44px;
 		color: var(--color-foreground);
 	}
-	.brief {
+	.head.covered .title {
 		width: 100%;
+	}
+	.dek {
+		width: 100%;
+		max-width: 640px;
 		margin-top: 12px;
-		min-height: 26px;
+		min-height: 28px;
 		font-family: var(--font-serif);
 		font-weight: 400;
 		font-size: var(--text-lead);
-		line-height: 26px;
+		line-height: 28px;
 		color: var(--color-foreground-muted);
 	}
-	.brief:focus {
+	.dek:focus {
 		color: var(--color-foreground);
 	}
 	.title::placeholder,
-	.brief::placeholder {
+	.dek::placeholder {
 		color: var(--color-foreground-subtle);
 	}
-	.grow {
-		flex: 1 1 auto;
+	.cover-anchor {
+		position: absolute;
+		top: 0;
+		right: 0;
+		width: 1px;
+		height: 1px;
 	}
-	/* The state: a quiet pill, its value only. */
-	.pill {
+	/* One small line: the state, then what the thread links. */
+	.meta {
+		display: flex;
+		align-items: baseline;
+		flex-wrap: wrap;
+		gap: 8px;
+		margin-top: 12px;
+		font-size: var(--text-small);
+		line-height: 20px;
+		color: var(--color-foreground-muted);
+	}
+	.state {
 		display: inline-flex;
 		align-items: center;
 		gap: 4px;
-		flex: none;
-		height: 26px;
-		padding: 0 8px 0 11px;
+		padding: 4px 6px;
+		margin: -4px -6px;
 		border: 0;
-		border-radius: var(--radius-full);
-		background: var(--fill-bg);
-		font: inherit;
-		font-size: var(--text-small);
-		color: var(--color-foreground-muted);
-		cursor: pointer;
-		transition: background-color var(--motion-hover-out) var(--ease-premium);
-	}
-	.pill:hover,
-	.pill:focus-visible,
-	.pill[aria-expanded='true'] {
-		background: var(--active-bg);
-		color: var(--color-foreground);
-		transition-duration: var(--motion-hover-in);
-	}
-	.links {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 6px;
-		margin-top: 12px;
-	}
-	.link {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		height: 28px;
-		padding: 0 10px 0 8px;
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-sm);
 		background: transparent;
 		font: inherit;
-		font-size: var(--text-small);
-		color: var(--color-foreground);
-		cursor: pointer;
-		transition: background-color var(--motion-hover-out) var(--ease-premium);
-	}
-	.link :global(svg) {
 		color: var(--color-foreground-muted);
+		cursor: pointer;
+	}
+	.state:hover,
+	.state:focus-visible,
+	.state[aria-expanded='true'] {
+		background: var(--hover-bg);
+		color: var(--color-foreground);
+	}
+	.sep {
+		color: var(--color-foreground-subtle);
+	}
+	.link,
+	.add-link {
+		padding: 0;
+		border: 0;
+		background: transparent;
+		font: inherit;
+		cursor: pointer;
+	}
+	.link {
+		color: var(--color-primary);
 	}
 	.link:hover,
 	.link:focus-visible {
-		background: var(--hover-bg);
-		transition-duration: var(--motion-hover-in);
+		color: var(--color-foreground);
+	}
+	.add-link {
+		margin-left: 8px;
+		color: var(--color-foreground-subtle);
+	}
+	.add-link.alone {
+		margin-left: 0;
+	}
+	.add-link:hover,
+	.add-link:focus-visible {
+		color: var(--color-foreground);
 	}
 	.menu {
 		display: flex;
@@ -482,15 +550,8 @@
 	.gap {
 		height: 4px;
 	}
-	.menu-note {
-		margin: 0;
-		padding: 8px;
-		font-size: var(--text-small);
-		line-height: 20px;
-		color: var(--color-foreground-muted);
-	}
 	.reach {
-		padding: 8px 10px 4px;
+		padding: 8px 12px 4px;
 	}
 	.reach-label {
 		display: block;
@@ -499,7 +560,7 @@
 	}
 	.reach input {
 		width: 100%;
-		margin: 10px 0 2px;
+		margin: 12px 0 4px;
 		accent-color: var(--color-primary);
 	}
 	.reach-ends {
@@ -513,12 +574,6 @@
 		font-size: var(--text-small);
 		line-height: 20px;
 		color: var(--color-foreground-muted);
-	}
-	.under-anchor {
-		display: block;
-		height: 0;
-		margin-left: auto;
-		width: 1px;
 	}
 	.ended {
 		display: flex;
@@ -539,32 +594,20 @@
 	.ended > span {
 		flex: 1 1 auto;
 	}
-	/* Narrow (a phone, or one side of a split): the tile and name take the
-	   first line, and the pill, Chat and ⋯ the next, with ⋯ at the right. */
+	/* Narrow (a phone, or one side of a split): a smaller name. */
 	@container (max-width: 560px) {
-		.head {
-			flex-wrap: wrap;
-			row-gap: 10px;
-		}
 		.title {
-			flex: 1 1 calc(100% - 60px);
 			font-size: var(--text-heading);
-			line-height: 32px;
+			line-height: 34px;
 		}
-		.grow {
-			display: none;
-		}
-		.chat {
-			margin-left: auto;
-		}
-		.pill {
-			height: 34px;
+		.head.covered .tile {
+			width: 48px;
+			height: 48px;
+			margin-top: -24px;
 		}
 	}
 	@media (prefers-reduced-motion: reduce) {
-		.tile,
-		.pill,
-		.link {
+		.tile {
 			transition: none;
 		}
 	}

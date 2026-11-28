@@ -28,6 +28,13 @@ pub fn routes() -> Router<AppState> {
         // TODO(2026-11-28): move to the thread routes in library.rs, which
         // another session had open when this was added.
         .route("/api/threads/time", post(record_thread_time_handler))
+        .route("/api/threads/:id/previews", get(thread_previews_handler))
+}
+
+/// GET /api/threads/:id/previews — the first words of each thing in the
+/// thread, keyed by its url (`api::threads::thread_previews`).
+async fn thread_previews_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    api_response(crate::api::threads::thread_previews(state.db.pool(), &id).await)
 }
 
 /// POST /api/threads/time — spans of time spent in the app on threads'

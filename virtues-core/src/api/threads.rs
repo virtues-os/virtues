@@ -63,6 +63,9 @@ pub struct Thread {
     pub name: String,
     pub icon: Option<String>,
     pub accent_color: Option<String>,
+    /// A cover picture's url, as a page has. None is no cover.
+    #[serde(default)]
+    pub cover_url: Option<String>,
     /// The brief: standing directions the assistant follows in every chat in
     /// this thread. Written by the owner, never by the model.
     pub instructions: Option<String>,
@@ -262,6 +265,9 @@ pub struct UpdateThreadRequest {
     pub icon: Option<Option<String>>,
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub accent_color: Option<Option<String>>,
+    /// The cover picture. `null` removes it.
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub cover_url: Option<Option<String>>,
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub instructions: Option<Option<String>>,
     pub sort_order: Option<i32>,
@@ -339,7 +345,7 @@ pub struct ThreadGraph {
 /// A thread row as [`Thread`] reads it, from `app_threads` unaliased. The
 /// thing's name is resolved here so no reader needs a second query to say
 /// what a thread sits under.
-const THREAD_COLUMNS: &str = "id, name, icon, accent_color, instructions, sort_order, \
+const THREAD_COLUMNS: &str = "id, name, icon, accent_color, cover_url, instructions, sort_order, \
      archived_at, state, \
      CASE WHEN state IN ('finished', 'dropped') THEN state END AS outcome, \
      (state = 'background') AS is_backlog, thing_id, \
@@ -524,6 +530,10 @@ pub async fn update_thread(pool: &PgPool, id: &str, req: UpdateThreadRequest) ->
         Some(val) => val,
         None => existing.accent_color,
     };
+    let cover_url = match req.cover_url {
+        Some(val) => val.filter(|u| !u.trim().is_empty()),
+        None => existing.cover_url,
+    };
     let sort_order = req.sort_order.unwrap_or(existing.sort_order);
     let instructions = match req.instructions {
         Some(val) => val,
@@ -562,7 +572,7 @@ pub async fn update_thread(pool: &PgPool, id: &str, req: UpdateThreadRequest) ->
              state = $8, \
              archived_at = CASE WHEN $8 IN ('finished', 'dropped') THEN COALESCE(archived_at, now()) \
                                 ELSE NULL END, \
-             answers_from = $11, is_suggesting = $12, \
+             answers_from = $11, is_suggesting = $12, cover_url = $14, \
              current_status = CASE WHEN $13 THEN $10 ELSE current_status END, \
              current_status_at = CASE WHEN $13 AND current_status IS DISTINCT FROM $10 THEN now() \
                                       ELSE current_status_at END, \
@@ -587,6 +597,7 @@ pub async fn update_thread(pool: &PgPool, id: &str, req: UpdateThreadRequest) ->
     .bind(answers_from)
     .bind(req.is_suggesting.unwrap_or(existing.is_suggesting))
     .bind(status.is_some())
+    .bind(&cover_url)
     .fetch_one(pool)
     .await
     .map_err(|e| Error::Database(format!("Failed to update thread: {}", e)))?;
@@ -844,6 +855,118 @@ pub async fn reorder_thread_items(
         .map_err(|e| Error::Database(format!("Failed to commit reorder: {}", e)))?;
 
     Ok(())
+}
+
+// ============================================================================
+// Previews: the first words of each thing in a thread
+// ============================================================================
+
+/// The first words of one thing in a thread, for its sheet in the icons view
+/// and for the preview beside the list.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ItemPreview {
+    /// A link's own title, when the bookmark has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// A chat's first question.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub question: Option<String>,
+    /// The opening text: a page's first lines, a file's first extracted
+    /// text, a link's description, a chat's first reply.
+    pub text: String,
+}
+
+/// How much opening text a preview carries.
+const PREVIEW_CHARS: i32 = 900;
+
+/// Markdown marks off the front of each line, so a preview reads as text.
+fn plain(text: &str) -> String {
+    text.lines()
+        .map(|l| l.trim_start_matches(|c: char| c == '#' || c == '>' || c == '-' || c == '*' || c.is_whitespace()))
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+        .replace("**", "")
+        .replace('`', "")
+}
+
+/// The previews of a thread's pages, files, links and chats, keyed by the
+/// item's url. A thing with no text (a record, a person, a file not yet read)
+/// has no entry.
+pub async fn thread_previews(pool: &PgPool, thread_id: &str) -> Result<std::collections::HashMap<String, ItemPreview>> {
+    let detail = get_thread(pool, thread_id).await?;
+    let urls: Vec<String> = detail.items.iter().map(|i| i.url.clone()).collect();
+    let ids = |prefix: &str| -> Vec<String> {
+        urls.iter().filter_map(|u| u.strip_prefix(prefix)).map(|s| s.split(['?', '#']).next().unwrap_or(s).to_string()).collect()
+    };
+    let mut out = std::collections::HashMap::new();
+    let db = |what: &'static str| move |e: sqlx::Error| Error::Database(format!("Failed to read {what} previews: {e}"));
+
+    let pages: Vec<(String, String)> = sqlx::query_as(
+        "SELECT id, left(content, $2) FROM app_pages WHERE id = ANY($1) AND deleted_at IS NULL",
+    )
+    .bind(ids("/page/"))
+    .bind(PREVIEW_CHARS)
+    .fetch_all(pool)
+    .await
+    .map_err(db("page"))?;
+    for (id, text) in pages {
+        let text = plain(&text);
+        if !text.is_empty() {
+            out.insert(format!("/page/{id}"), ItemPreview { text, ..Default::default() });
+        }
+    }
+
+    let files: Vec<(String, String)> = sqlx::query_as(
+        "SELECT DISTINCT ON (file_id) file_id, left(text, $2) FROM extracted_document_chunks
+         WHERE file_id = ANY($1) ORDER BY file_id, chunk_index",
+    )
+    .bind(ids("/drive/"))
+    .bind(PREVIEW_CHARS)
+    .fetch_all(pool)
+    .await
+    .map_err(db("file"))?;
+    for (id, text) in files {
+        out.insert(format!("/drive/{id}"), ItemPreview { text: text.trim().to_string(), ..Default::default() });
+    }
+
+    let links: Vec<String> = urls.iter().filter(|u| u.starts_with("http://") || u.starts_with("https://")).cloned().collect();
+    let saved: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT url, title, left(description, $2) FROM data_content_bookmark WHERE url = ANY($1)",
+    )
+    .bind(&links)
+    .bind(PREVIEW_CHARS)
+    .fetch_all(pool)
+    .await
+    .map_err(db("link"))?;
+    for (url, title, description) in saved {
+        let title = title.filter(|t| !t.trim().is_empty());
+        // absent-ok: a saved link with no description still previews by its title.
+        let text = description.unwrap_or_default().trim().to_string();
+        if title.is_some() || !text.is_empty() {
+            out.insert(url, ItemPreview { title, text, ..Default::default() });
+        }
+    }
+
+    let chats: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT DISTINCT ON (chat_id, role) chat_id, role, left(content, $2) FROM app_chat_messages
+         WHERE chat_id = ANY($1) AND role IN ('user', 'assistant') AND content <> ''
+         ORDER BY chat_id, role, sequence_num",
+    )
+    .bind(ids("/chat/"))
+    .bind(PREVIEW_CHARS)
+    .fetch_all(pool)
+    .await
+    .map_err(db("chat"))?;
+    for (id, role, content) in chats {
+        let entry = out.entry(format!("/chat/{id}")).or_insert_with(ItemPreview::default);
+        if role == "user" {
+            entry.question = Some(content.trim().to_string());
+        } else {
+            entry.text = plain(&content);
+        }
+    }
+    Ok(out)
 }
 
 // ============================================================================
@@ -1382,6 +1505,27 @@ mod tests {
         let open = get_thread(&pool, &p.id).await.unwrap().thread;
         assert!(open.archived_at.is_none() && open.state == "active");
         assert!(archive_thread(&pool, "nb_missing", Outcome::Finished).await.is_err());
+    }
+
+    /// A cover is set and removed through an edit, and a page in the thread
+    /// previews with its first words, its markdown marks left off.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_cover_and_a_preview(pool: PgPool) {
+        let t = create_thread(&pool, named("Read about tides")).await.unwrap();
+        let set = UpdateThreadRequest { cover_url: Some(Some("/api/drive/files/file_tide/download".into())), ..Default::default() };
+        assert!(update_thread(&pool, &t.id, set).await.unwrap().cover_url.is_some());
+        let rename = UpdateThreadRequest { name: Some("Tides".into()), ..Default::default() };
+        assert!(update_thread(&pool, &t.id, rename).await.unwrap().cover_url.is_some(), "an edit that leaves it out keeps it");
+        let clear = UpdateThreadRequest { cover_url: Some(None), ..Default::default() };
+        assert!(update_thread(&pool, &t.id, clear).await.unwrap().cover_url.is_none());
+
+        sqlx::query("INSERT INTO app_pages (id, title, content) VALUES ('page_tide', 'Tide notes', '# Spring tides\n\nThey come at **new** and full moon.')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        add_thread_item(&pool, &t.id, AddThreadItemRequest { url: "/page/page_tide".into() }).await.unwrap();
+        let previews = thread_previews(&pool, &t.id).await.unwrap();
+        assert_eq!(previews["/page/page_tide"].text, "Spring tides\nThey come at new and full moon.");
     }
 
     /// A link filed in a thread is saved as a bookmark, so it gets indexed

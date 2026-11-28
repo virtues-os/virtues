@@ -2108,6 +2108,8 @@ export interface Project {
 	name: string;
 	icon: string | null;
 	accent_color: string | null;
+	/** A cover picture's url, as a page has. Absent from a box below API 7. */
+	cover_url?: string | null;
 	instructions: string | null;
 	sort_order: number;
 	/** When the project ended: kept, out of the working view. Not the trash. */
@@ -2325,6 +2327,7 @@ export function updateProject(
 		name?: string;
 		icon?: string | null;
 		accent_color?: string | null;
+		cover_url?: string | null;
 		instructions?: string | null;
 		sort_order?: number;
 		thing_id?: string | null;
@@ -2337,6 +2340,18 @@ export function updateProject(
 	}
 ): Promise<Project> {
 	return apiSend<Project>('PUT', `/threads/${encodeURIComponent(id)}`, patch);
+}
+
+/** The first words of one thing in a thread: a page's opening lines, a file's first text, a link's title and description, a chat's first question and reply. */
+export interface ItemPreview {
+	title?: string;
+	question?: string;
+	text: string;
+}
+
+/** GET /api/threads/:id/previews — previews keyed by the item's url. A thing with no text has no entry. */
+export function getThreadPreviews(id: string): Promise<Record<string, ItemPreview>> {
+	return apiGet<Record<string, ItemPreview>>(`/threads/${encodeURIComponent(id)}/previews`);
 }
 
 /** One span of time spent in the app on a thread's tabs. */

@@ -1,17 +1,17 @@
 <script lang="ts">
 	/**
-	 * A thread's page, one column: the header (tile, name, state pill, Chat,
-	 * ⋯, the description and the pills for who and what its items link), its
-	 * status, any note your server raised about it, every open task in it,
-	 * then two tabs. Folder is everything in it except tasks, in your order;
-	 * Timeline is the thread over time. The page remembers which tab you last
-	 * used on each thread. Anything dropped on the page joins the Folder.
+	 * A thread's page, one column, laid out as a folder: the cover across the
+	 * top when the thread has one, the header (tile, name, description, and a
+	 * line with its state and the people, places and organizations it links),
+	 * any note your server raised about it, every open task in it, then the
+	 * Folder, which is everything else in it. Anything dropped on the page
+	 * joins the Folder.
 	 *
 	 * A chat about the thread opens beside it, never on this page
 	 * (agents/plan/threads-plan.md, "The thread page and sidebar").
 	 */
 	import type { Tab } from '$lib/tabs/types';
-	import type { ProjectDetail, ProjectGraphNode, Task, Week } from '$lib/api/client';
+	import type { ProjectDetail, ProjectGraphNode } from '$lib/api/client';
 	import DetailFrame from '$lib/components/DetailFrame.svelte';
 	import Icon from '$lib/components/Icon.svelte';
 	import RefPicker from '$lib/components/RefPicker.svelte';
@@ -19,22 +19,18 @@
 	import NoteBox from '$lib/components/threads/NoteBox.svelte';
 	import ThreadFolder from '$lib/components/threads/ThreadFolder.svelte';
 	import ThreadHeader from '$lib/components/threads/ThreadHeader.svelte';
-	import ThreadStatus from '$lib/components/threads/ThreadStatus.svelte';
-	import ThreadTimeline from '$lib/components/threads/ThreadTimeline.svelte';
 	import { THREAD_ICON } from '$lib/utils/iconHelpers';
 	import { IconButton, TextAction } from '$lib';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { notesStore } from '$lib/stores/notes.svelte';
-	import { tasksStore } from '$lib/stores/tasks.svelte';
 	import { thingsStore } from '$lib/stores/things.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { toast } from 'svelte-sonner';
 	import { onMount } from 'svelte';
-	import { ApiError, uploadDriveFile, addProjectItem, getProjectGraph, getThreadWeek } from '$lib/api/client';
-	import { projectColor } from '$lib/sidebar/pin-colors';
+	import { ApiError, uploadDriveFile, addProjectItem, getProjectGraph } from '$lib/api/client';
+	import { backendUrl } from '$lib/config/backend';
 	import { newTaskDialog } from '$lib/stores/newTask.svelte';
 	import { dropZone, hasFiles } from '$lib/actions/dropZone';
-	import { homeOf } from '$lib/tasks/homes';
 	import { droppedRefUrl, fileIntoProject, projectMemberUrl, REF_DRAG_TYPE } from '$lib/utils/projectActions';
 	import { openWebLink } from '$lib/utils/webLinks';
 
@@ -87,16 +83,11 @@
 	});
 
 	const archived = $derived(!!detail?.archived_at);
-	const color = $derived(detail ? projectColor(detail) : 'var(--color-foreground-muted)');
 
-	// Finished tasks, for the Timeline, and notes about the thread. The task
-	// list loads and refreshes the open ones.
+	// Notes about the thread. The task list loads and refreshes its own tasks.
 	onMount(() => {
 		notesStore.start();
 		thingsStore.ensure();
-		if (!tasksStore.closedLoaded) {
-			tasksStore.loadClosed().catch((e) => console.error('[ThreadView] finished tasks failed:', e));
-		}
 		return () => notesStore.stop();
 	});
 
@@ -122,29 +113,6 @@
 		if (threadId) loadLinks();
 	});
 
-	// ── this week ──────────────────────────────────────────────────────────
-	let week = $state<Week | null>(null);
-	$effect(() => {
-		void detail?.items.length;
-		if (!threadId) return;
-		getThreadWeek()
-			.then((w) => (week = w))
-			.catch((e) => {
-				// An aid, not the content: the page stands without it.
-				console.error('[ThreadView] week failed:', e);
-				week = null;
-			});
-	});
-	const weekDays = $derived(week?.threads.find((t) => t.id === threadId)?.days ?? null);
-
-	/** A task homed here, or homed elsewhere and also about this thread. */
-	function inThread(t: Task): boolean {
-		const home = homeOf(t);
-		if (home?.kind === 'thread' && home.id === threadId) return true;
-		return (t.also_about ?? []).some((l) => l.kind === 'thread' && l.id === threadId);
-	}
-	const doneTasks = $derived(tasksStore.closed.filter((t) => t.status === 'done' && t.closed_at && inThread(t)));
-
 	/** Open a member beside the thread, so the thread stays in reach. */
 	function openUrl(url: string) {
 		if (url.startsWith('http://') || url.startsWith('https://')) {
@@ -152,48 +120,6 @@
 			return;
 		}
 		windowShellStore.openRouteBeside(url);
-	}
-
-	/** A task opens in a tab, as it does from every list. */
-	function openTask(t: Task) {
-		windowShellStore.openTabFromRoute(`/task/${t.id}`, { label: t.title, focusExisting: true });
-	}
-
-	// ── tabs ───────────────────────────────────────────────────────────────
-	type View = 'folder' | 'timeline';
-	const VIEWS: { id: View; label: string }[] = [
-		{ id: 'folder', label: 'Folder' },
-		{ id: 'timeline', label: 'Timeline' },
-	];
-	/** The last tab used on this thread, kept in this browser only. */
-	function storedView(id: string | null): View {
-		if (!id) return 'folder';
-		try {
-			const v = localStorage.getItem(`thread-view:${id}`);
-			return v === 'timeline' ? 'timeline' : 'folder';
-		} catch {
-			return 'folder';
-		}
-	}
-	let view = $state<View>('folder');
-	$effect(() => {
-		view = storedView(threadId);
-	});
-	function pick(v: View) {
-		view = v;
-		try {
-			if (threadId) localStorage.setItem(`thread-view:${threadId}`, v);
-		} catch {
-			// Not kept in a private window; the page still works.
-		}
-	}
-	let tabEls = $state<Record<View, HTMLButtonElement | undefined>>({ folder: undefined, timeline: undefined });
-	function tabKey(e: KeyboardEvent) {
-		if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-		e.preventDefault();
-		const next: View = view === 'folder' ? 'timeline' : 'folder';
-		pick(next);
-		tabEls[next]?.focus();
 	}
 
 	// ── adding: drops, uploads and the picker ─────────────────────────────
@@ -242,9 +168,13 @@
 	}
 
 	let pickerPos = $state<{ x: number; y: number } | null>(null);
-	function openPicker(e: MouseEvent) {
+	/** The picker adds anything, or only a person, place or organization to link. */
+	let pickerLinks = $state(false);
+	function openPicker(e: MouseEvent, links = false) {
+		pickerLinks = links;
 		pickerPos = { x: e.clientX, y: e.clientY };
 	}
+	const LINKABLE = /^\/(person|place|org)\//;
 	async function addMember(entity: { url: string }) {
 		pickerPos = null;
 		// Only what can be filed: not a thread, not Setup or the interview.
@@ -270,11 +200,12 @@
 	{:else if error}
 		<div class="state">{error} <TextAction inline onclick={() => load(true)}>Try again</TextAction></div>
 	{:else if detail}
-		<DetailFrame single>
+		{#if detail.cover_url}
+			<div class="cover" style:background-image={`url(${backendUrl(detail.cover_url)})`} aria-hidden="true"></div>
+		{/if}
+		<DetailFrame single flush={!!detail.cover_url}>
 			<main class="main">
-				<ThreadHeader thread={detail} {links} onOpenLink={openUrl} />
-
-				<ThreadStatus thread={detail} />
+				<ThreadHeader thread={detail} {links} onOpenLink={openUrl} onAddLink={(e) => openPicker(e, true)} />
 
 				{#each notes as n (n.key)}
 					<div class="note"><NoteBox note={n} here={`/thread/${detail.id}`} /></div>
@@ -302,46 +233,15 @@
 					/>
 				</section>
 
-				<div class="tabs" role="tablist" aria-label="Thread views">
-					{#each VIEWS as v (v.id)}
-						<button
-							bind:this={tabEls[v.id]}
-							type="button"
-							class="tb"
-							class:on={view === v.id}
-							role="tab"
-							id={`thread-tab-${v.id}`}
-							aria-selected={view === v.id}
-							aria-controls={`thread-panel-${v.id}`}
-							tabindex={view === v.id ? 0 : -1}
-							onclick={() => pick(v.id)}
-							onkeydown={tabKey}>{v.label}</button
-						>
-					{/each}
-				</div>
-
-				<div class="panel" role="tabpanel" id={`thread-panel-${view}`} aria-labelledby={`thread-tab-${view}`}>
-					{#if view === 'folder'}
-						<ThreadFolder
-							thread={detail}
-							readonly={archived}
-							onOpen={openUrl}
-							onAdd={openPicker}
-							onUpload={upload}
-							onReorderDrag={(on) => (reordering = on)}
-						/>
-					{:else}
-						<ThreadTimeline
-							thread={detail}
-							{weekDays}
-							today={week?.today ?? null}
-							{color}
-							{doneTasks}
-							onOpen={openUrl}
-							onOpenTask={openTask}
-						/>
-					{/if}
-				</div>
+				<ThreadFolder
+					thread={detail}
+					readonly={archived}
+					{active}
+					onOpen={openUrl}
+					onAdd={(e) => openPicker(e)}
+					onUpload={upload}
+					onReorderDrag={(on) => (reordering = on)}
+				/>
 			</main>
 
 			{#if dropActive}
@@ -359,9 +259,9 @@
 	<RefPicker
 		mode="single"
 		position={pickerPos}
-		placeholder="Add a chat, page, person or link…"
+		placeholder={pickerLinks ? 'Link a person, place or organization…' : 'Add a chat, page, person or link…'}
 		excludeIds={detail.items.map((i) => i.url)}
-		filter={(e) => !!projectMemberUrl(e.url)}
+		filter={(e) => (pickerLinks ? LINKABLE.test(e.url) : !!projectMemberUrl(e.url))}
 		onSelect={addMember}
 		onClose={() => (pickerPos = null)}
 	/>
@@ -372,6 +272,13 @@
 		width: 100%;
 		height: 100%;
 		overflow-y: auto;
+	}
+	/* The cover runs edge to edge with no padding; the header's tile overlaps
+	   its bottom edge. */
+	.cover {
+		height: clamp(140px, 24vh, 230px);
+		background-size: cover;
+		background-position: center;
 	}
 	.main {
 		display: flex;
@@ -406,38 +313,6 @@
 		color: var(--color-foreground-muted);
 	}
 
-	/* The two views: real tabs, the chosen one darker and filled. */
-	.tabs {
-		display: flex;
-		gap: 4px;
-		margin-top: 36px;
-	}
-	.tb {
-		height: 34px;
-		padding: 0 14px;
-		border: 0;
-		border-radius: var(--radius-full);
-		background: transparent;
-		font: inherit;
-		font-size: var(--text-label);
-		color: var(--color-foreground-muted);
-		cursor: pointer;
-		transition: background-color var(--motion-hover-out) var(--ease-premium);
-	}
-	.tb:hover,
-	.tb:focus-visible {
-		background: var(--hover-bg);
-		color: var(--color-foreground);
-		transition-duration: var(--motion-hover-in);
-	}
-	.tb.on {
-		background: var(--active-bg);
-		color: var(--color-foreground);
-	}
-	.panel {
-		min-height: 120px;
-	}
-
 	/* Anything dragged over the page lands in the thread. */
 	.drop-over {
 		position: absolute;
@@ -468,9 +343,6 @@
 		}
 	}
 	@media (prefers-reduced-motion: reduce) {
-		.tb {
-			transition: none;
-		}
 		.drop-over {
 			animation: none;
 		}

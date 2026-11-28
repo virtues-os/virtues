@@ -12,18 +12,19 @@
 	 * 280px column beside a reading measure leaves the text too narrow.
 	 *
 	 * `single` is a page with no side column (a thread's), at the reading
-	 * measure unless the page bar says otherwise.
+	 * measure unless the page bar says otherwise. `flush` takes the space off
+	 * the top, for a page that puts a cover above the frame.
 	 */
 	import type { Snippet } from 'svelte';
 	import { usePageWidth } from '$lib/stores/pageWidth.svelte';
 
-	let { children, single = false }: { children: Snippet; single?: boolean } = $props();
+	let { children, single = false, flush = false }: { children: Snippet; single?: boolean; flush?: boolean } = $props();
 
 	const width = usePageWidth(() => (single ? 'reading' : 'full'));
 </script>
 
 <div class="detail-box">
-	<div class="detail-frame" class:stacked={single || width.width === 'reading'} style:--frame-width={width.css}>
+	<div class="detail-frame" class:stacked={single || width.width === 'reading'} class:flush style:--frame-width={width.css}>
 		{@render children()}
 	</div>
 </div>
@@ -60,6 +61,10 @@
 			--frame-gutter: 20px;
 			padding: 40px var(--frame-gutter) 64px;
 		}
+	}
+	/* After the narrow rule, so it wins there too. */
+	.detail-frame.flush {
+		padding-top: 0;
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.detail-frame {

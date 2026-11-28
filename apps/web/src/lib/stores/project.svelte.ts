@@ -225,6 +225,7 @@ export class ProjectStore {
 			name?: string;
 			icon?: string | null;
 			accent_color?: string | null;
+			cover_url?: string | null;
 			instructions?: string | null;
 			sort_order?: number;
 			thing_id?: string | null;
