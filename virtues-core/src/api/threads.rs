@@ -712,7 +712,21 @@ pub async fn add_thread_item(pool: &PgPool, thread_id: &str, req: AddThreadItemR
     .await
     .map_err(|e| Error::Database(format!("Failed to add thread item: {}", e)))?;
 
-    touch_thread(pool, thread_id).await.ok();
+    // A link is saved as a bookmark too, so it is fetched and indexed and a
+    // chat in the thread can search it (`search::query::resolve_project_scope`).
+    // The link is filed either way; a bookmark that fails is logged.
+    if url.starts_with("https://") || url.starts_with("http://") {
+        let req = crate::api::bookmarks::SaveBookmarkRequest { url: url.to_string(), note: None, tags: None };
+        if let Err(e) = crate::api::bookmarks::save_bookmark(pool, req).await {
+            tracing::warn!(thread = %thread_id, error = %e, "a link filed in a thread could not be saved as a bookmark");
+        }
+    }
+
+    // The item is filed; a thread whose last-changed time did not move is
+    // logged rather than turned into a failed add.
+    if let Err(e) = touch_thread(pool, thread_id).await {
+        tracing::warn!(thread = %thread_id, error = %e, "could not mark the thread as changed");
+    }
     Ok(item)
 }
 
@@ -760,7 +774,9 @@ pub async fn remove_thread_item(pool: &PgPool, thread_id: &str, url: &str) -> Re
         )));
     }
 
-    touch_thread(pool, thread_id).await.ok();
+    if let Err(e) = touch_thread(pool, thread_id).await {
+        tracing::warn!(thread = %thread_id, error = %e, "could not mark the thread as changed");
+    }
     Ok(())
 }
 
@@ -923,7 +939,9 @@ pub async fn set_thread_item_role(
     .map_err(|e| Error::Database(format!("Failed to set thread item role: {}", e)))?
     .ok_or_else(|| Error::NotFound(format!("Thread member not found: {}", req.url)))?;
 
-    touch_thread(pool, thread_id).await.ok();
+    if let Err(e) = touch_thread(pool, thread_id).await {
+        tracing::warn!(thread = %thread_id, error = %e, "could not mark the thread as changed");
+    }
     Ok(item)
 }
 
@@ -1364,6 +1382,21 @@ mod tests {
         let open = get_thread(&pool, &p.id).await.unwrap().thread;
         assert!(open.archived_at.is_none() && open.state == "active");
         assert!(archive_thread(&pool, "nb_missing", Outcome::Finished).await.is_err());
+    }
+
+    /// A link filed in a thread is saved as a bookmark, so it gets indexed
+    /// and the thread's chats can search it.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_filed_link_is_saved_as_a_bookmark(pool: PgPool) {
+        let t = create_thread(&pool, named("Read about tides")).await.unwrap();
+        let url = "https://example.com/tides";
+        add_thread_item(&pool, &t.id, AddThreadItemRequest { url: url.into() }).await.unwrap();
+        let saved: i64 = sqlx::query_scalar("SELECT count(*) FROM data_content_bookmark WHERE url = $1")
+            .bind(url)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(saved, 1);
     }
 
     /// A thread sits under a thing or alone, and reads back the thing's name.

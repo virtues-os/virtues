@@ -35,6 +35,7 @@
 	import { sidebarState } from "$lib/stores/sidebarState.svelte";
 	import { pageDisplay } from "$lib/stores/pageDisplay.svelte";
 	import Icon from "$lib/components/Icon.svelte";
+	import { startThreadTime } from "$lib/threads/timeTracker.svelte";
 	import { onMount, onDestroy } from "svelte";
 	import { markStartup } from "$lib/perf/startup";
 	import { createAIContext } from "@ai-sdk/svelte";
@@ -165,6 +166,9 @@
 	// A link to the web opens in the Browser tab or the default browser, in
 	// the app on a computer (`webLinks.ts`).
 	onMount(() => listenForWebLinks());
+
+	// Time spent on a thread's tabs, for its week (`lib/threads/timeTracker`).
+	onMount(() => startThreadTime());
 
 	// Glass catches the light where the pointer is: the glass under it keeps
 	// the pointer's place in --lq-x and --lq-y, which its glint is drawn at

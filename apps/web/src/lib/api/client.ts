@@ -2339,6 +2339,18 @@ export function updateProject(
 	return apiSend<Project>('PUT', `/threads/${encodeURIComponent(id)}`, patch);
 }
 
+/** One span of time spent in the app on a thread's tabs. */
+export interface ThreadTimeSpan {
+	thread_id: string;
+	started_at: string;
+	ended_at: string;
+}
+
+/** POST /api/threads/time — spans the week counts as time spent. */
+export function recordThreadTime(device_id: string, spans: ThreadTimeSpan[]): Promise<{ stored: number }> {
+	return apiSend<{ stored: number }>('POST', '/threads/time', { device_id, spans });
+}
+
 /** DELETE /api/threads/:id */
 export async function deleteProject(id: string): Promise<void> {
 	await apiSend('DELETE', `/threads/${encodeURIComponent(id)}`);

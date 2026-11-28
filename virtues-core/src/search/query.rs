@@ -118,6 +118,25 @@ pub struct SearchFilters {
     pub nb_records: Vec<String>,
     pub nb_entities: Vec<String>,
     pub scope_mode: ScopeMode,
+    /// The additive boost for the thread's members under `Weighted`. `None`
+    /// is [`PROJECT_BOOST`]; `prepare_filters` sets it from the thread's
+    /// `answers_from`.
+    pub project_boost: Option<f64>,
+}
+
+/// How far a thread's chats reach, from `app_threads.answers_from` (0 to 1):
+/// near 0 only the thread's items (`Exclusive`), near 1 everything with no
+/// boost, and between them the boost runs from twice [`PROJECT_BOOST`] down to
+/// none, with 0.5, the default, at exactly [`PROJECT_BOOST`].
+fn reach(answers_from: f32, asked: ScopeMode) -> (ScopeMode, f64) {
+    let a = f64::from(answers_from.clamp(0.0, 1.0));
+    if asked == ScopeMode::Exclusive || a <= 0.05 {
+        return (ScopeMode::Exclusive, PROJECT_BOOST);
+    }
+    if a >= 0.95 {
+        return (ScopeMode::Weighted, 0.0);
+    }
+    (ScopeMode::Weighted, 2.0 * (1.0 - a) * PROJECT_BOOST)
 }
 
 /// A search request as callers state it, before scope resolution. What
@@ -276,11 +295,23 @@ impl SemanticSearchEngine {
             Some(nb) => self.resolve_project_scope(nb).await?,
             None => (Vec::new(), Vec::new()),
         };
+        // The thread's own setting decides how far its chats reach. A thread
+        // that is gone reads as the default.
+        let (scope_mode, boost) = match &opts.thread_id {
+            Some(nb) => {
+                let answers_from: Option<f32> =
+                    sqlx::query_scalar("SELECT answers_from FROM app_threads WHERE id = $1")
+                        .bind(nb)
+                        .fetch_optional(self.pool.as_ref())
+                        .await
+                        .map_err(|e| anyhow::anyhow!("Failed to read the thread's reach: {e}"))?;
+                // absent-ok: a thread that is gone reads as the default reach; the query's own error is `?` above.
+                reach(answers_from.unwrap_or(0.5), opts.scope_mode)
+            }
+            None => (opts.scope_mode, PROJECT_BOOST),
+        };
         let project_scoped = !nb_records.is_empty() || !nb_entities.is_empty();
-        if opts.thread_id.is_some()
-            && opts.scope_mode == ScopeMode::Exclusive
-            && !project_scoped
-        {
+        if opts.thread_id.is_some() && scope_mode == ScopeMode::Exclusive && !project_scoped {
             return Ok(None);
         }
         Ok(Some(SearchFilters {
@@ -290,7 +321,8 @@ impl SemanticSearchEngine {
             entities: opts.entities.clone(),
             nb_records,
             nb_entities,
-            scope_mode: opts.scope_mode,
+            scope_mode,
+            project_boost: Some(boost),
         }))
     }
 
@@ -381,7 +413,8 @@ impl SemanticSearchEngine {
 
         let project_scoped =
             !filters.nb_records.is_empty() || !filters.nb_entities.is_empty();
-        let project_boost = project_scoped;
+        let boost = filters.project_boost.unwrap_or(PROJECT_BOOST);
+        let project_boost = project_scoped && (filters.scope_mode == ScopeMode::Exclusive || boost > 0.0);
 
         // Shared filters (applied to both arms). $1 = query vector, $2 = query
         // terms; filter placeholders start at $3; the final placeholder is the
@@ -452,7 +485,7 @@ impl SemanticSearchEngine {
                   AND er2.entity_id = ANY(${e})) THEN {boost} ELSE 0 END",
                 r = p_nb_rec,
                 e = p_nb_ent,
-                boost = PROJECT_BOOST,
+                boost = boost,
             )
         } else {
             String::new()
@@ -606,7 +639,8 @@ impl SemanticSearchEngine {
     /// matched via `wiki_refs`). Filters to `role='library'` (= grounds
     /// chat; nav-only 'pin' rows are ignored, and 'manuscript' rows are the
     /// user's own draft — retrieving them would cite their unfinished prose
-    /// back at them as a source). External URLs and nested projects aren't
+    /// back at them as a source). A link is searched through the bookmark it
+    /// was saved as. Nested projects aren't
     /// indexed and are skipped.
     async fn resolve_project_scope(&self, thread_id: &str) -> Result<(Vec<String>, Vec<String>)> {
         let urls: Vec<String> = sqlx::query_scalar(
@@ -618,13 +652,20 @@ impl SemanticSearchEngine {
         let mut records = Vec::new();
         let mut entities = Vec::new();
         let mut file_ids = Vec::new();
+        let mut links: Vec<String> = Vec::new();
         for url in urls {
             // One grammar, one parser: `refs::split_ref` is the same split the
             // prompt's member resolver uses. This chain used to be a third
             // hand-rolled copy of it. (No "thing" arm — wiki_things was
             // dropped by migration 0071 and its stored urls swept.)
+            if url.starts_with("https://") || url.starts_with("http://") {
+                // A link is saved as a bookmark when it joins a thread
+                // (`threads::add_thread_item`), and the bookmark is indexed.
+                links.push(url);
+                continue;
+            }
             let Some((kind, id)) = crate::api::refs::split_ref(&url) else {
-                continue; // external https://, /home → not indexed
+                continue; // /home → not indexed
             };
             match kind {
                 "page" | "day" | "source" | "chat" => records.push(id.to_string()),
@@ -637,6 +678,14 @@ impl SemanticSearchEngine {
                 }
                 _ => {} // /project/ → not indexed
             }
+        }
+        if !links.is_empty() {
+            let bookmark_ids: Vec<String> =
+                sqlx::query_scalar("SELECT id FROM data_content_bookmark WHERE url = ANY($1)")
+                    .bind(&links)
+                    .fetch_all(self.pool.as_ref())
+                    .await?;
+            records.extend(bookmark_ids);
         }
         if !file_ids.is_empty() {
             let chunk_ids: Vec<String> = sqlx::query_scalar(
@@ -701,6 +750,19 @@ impl SemanticSearchEngine {
 
 #[cfg(test)]
 mod tests {
+    /// The slider's ends and middle: only the thread at the left, today's
+    /// boost in the middle, no boost at the right.
+    #[test]
+    fn reach_follows_the_slider() {
+        assert_eq!(super::reach(0.0, super::ScopeMode::Weighted).0, super::ScopeMode::Exclusive);
+        let (mode, boost) = super::reach(0.5, super::ScopeMode::Weighted);
+        assert_eq!(mode, super::ScopeMode::Weighted);
+        assert!((boost - super::PROJECT_BOOST).abs() < 1e-9);
+        assert_eq!(super::reach(1.0, super::ScopeMode::Weighted).1, 0.0);
+        assert!(super::reach(0.25, super::ScopeMode::Weighted).1 > super::PROJECT_BOOST);
+        assert_eq!(super::reach(0.9, super::ScopeMode::Exclusive).0, super::ScopeMode::Exclusive);
+    }
+
     use super::*;
 
     fn sr(ontology: &str, record_id: &str) -> SearchResult {
@@ -807,6 +869,7 @@ mod live_filter_matrix {
                             nb_records: nb_r.clone(),
                             nb_entities: nb_e.clone(),
                             scope_mode: *mode,
+                            project_boost: None,
                         };
                         engine
                             .recall_and_fuse(&qv, &terms, &filters, 5)
@@ -897,6 +960,7 @@ mod entity_filter_tests {
             nb_records: vec![],
             nb_entities: vec![],
             scope_mode: ScopeMode::Weighted,
+            project_boost: None,
         };
         let hits = engine
             .recall_and_fuse(&qv, &["writes".to_string()], &filters, 10)
