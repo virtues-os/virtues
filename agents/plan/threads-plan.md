@@ -685,8 +685,9 @@ changed, and `cd apps/web && pnpm check`.
     target and opens "Aim for". The morning pass reads it: the pack carries
     "Target, set by the owner: …" in the words `target_words` gives, and the
     pass's prompt says to use it to judge what matters now and never to
-    count down to it or call it missed. A chat in the thread does not read
-    it yet: that line goes in `build_project_context` in `api/chat.rs`.
+    count down to it or call it missed. A chat in the thread reads it too:
+    `build_project_context` in `api/chat.rs` writes `<target>` in the
+    thread's block, and the block's preamble gives the same rule.
 
 Then a run on a copy of a real server's snapshot before the pull request.
 

@@ -1581,6 +1581,13 @@ async fn build_project_context(pool: &PgPool, thread_id: &str) -> Option<String>
         }
     }
 
+    if let (Some(on), Some(span)) = (detail.thread.target_on, detail.thread.target_span.as_deref()) {
+        out.push_str(&format!(
+            "\n  <target>{}</target>",
+            escape_attr(&crate::api::threads::target_words(on, span))
+        ));
+    }
+
     let total = detail.items.len();
     let shown: Vec<_> = detail
         .items
@@ -1625,7 +1632,7 @@ async fn build_project_context(pool: &PgPool, thread_id: &str) -> Option<String>
 
     out.push_str("\n</active_project>");
 
-    let preamble = "\n\n<active_project_preamble>\nThis chat lives in the Project (room) below — a collection the user returns to (an undertaking, a pet, a hobby, a goal, or a topic). Treat its members as high-salience: they are the user's actively curated focus for this room. <instructions>, if present, are standing directions for how you should behave in this project — follow them. Members are also boosted in semantic search while this project is active.\n\nThe member list below IS the project's contents — it is already complete (up to the cap noted at its end). When the user refers to something \"in this project,\" match it here first; do not go looking for the project's contents with other tools.\n\nEach member carries what it is: `title`, `kind`, and `role`. `role=\"library\"` grounds this chat; `role=\"manuscript\"` is the user's own draft, deliberately excluded from retrieval - never cite it back at them as a source; `role=\"pin\"` is navigation only. Files also carry `text`: `indexed` means its contents are searchable, `pending` means extraction has not finished yet, and `none` means no text was extracted — searching for its contents will find nothing, so say so plainly rather than reporting an empty search as an absence of the thing.\n</active_project_preamble>";
+    let preamble = "\n\n<active_project_preamble>\nThis chat lives in the Project (room) below — a collection the user returns to (an undertaking, a pet, a hobby, a goal, or a topic). Treat its members as high-salience: they are the user's actively curated focus for this room. <instructions>, if present, are standing directions for how you should behave in this project — follow them. <target>, if present, is the day, week, month or season the user is aiming for with this project; let it inform what matters now, and never count down to it or say it was missed. Members are also boosted in semantic search while this project is active.\n\nThe member list below IS the project's contents — it is already complete (up to the cap noted at its end). When the user refers to something \"in this project,\" match it here first; do not go looking for the project's contents with other tools.\n\nEach member carries what it is: `title`, `kind`, and `role`. `role=\"library\"` grounds this chat; `role=\"manuscript\"` is the user's own draft, deliberately excluded from retrieval - never cite it back at them as a source; `role=\"pin\"` is navigation only. Files also carry `text`: `indexed` means its contents are searchable, `pending` means extraction has not finished yet, and `none` means no text was extracted — searching for its contents will find nothing, so say so plainly rather than reporting an empty search as an absence of the thing.\n</active_project_preamble>";
 
     Some(format!("{}{}", preamble, out))
 }
@@ -3044,6 +3051,31 @@ mod live_project {
                 "member reached the prompt as a bare url: {line}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod project_target {
+    use sqlx::PgPool;
+
+    /// A chat in a thread is told what the thread aims for, and a thread
+    /// with no target says nothing about one.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn the_block_carries_the_target(pool: PgPool) {
+        sqlx::query("INSERT INTO app_threads (id, name) VALUES ('nb_race', 'City marathon')")
+            .execute(&pool)
+            .await
+            .expect("seed a thread");
+        let block = super::build_project_context(&pool, "nb_race").await.expect("a context block");
+        // The preamble names the tag, so look for a closed one.
+        assert!(!block.contains("</target>"), "{block}");
+
+        sqlx::query("UPDATE app_threads SET target_on = '2027-04-12', target_span = 'week' WHERE id = 'nb_race'")
+            .execute(&pool)
+            .await
+            .expect("set a target");
+        let block = super::build_project_context(&pool, "nb_race").await.expect("a context block");
+        assert!(block.contains("<target>the week of April 12, 2027</target>"), "{block}");
     }
 }
 
