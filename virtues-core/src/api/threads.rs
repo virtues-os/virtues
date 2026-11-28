@@ -293,6 +293,26 @@ pub fn target_start(day: NaiveDate, span: &str) -> NaiveDate {
     }
 }
 
+/// A target in the words a model reads: "April 18, 2027", "the week of April
+/// 12, 2027", "April 2027", "March to May 2027". A season is given by its
+/// months, since its name depends on the hemisphere. `on` is the span's first
+/// day, as stored.
+pub fn target_words(on: NaiveDate, span: &str) -> String {
+    match span {
+        "week" => format!("the week of {}", on.format("%B %-d, %Y")),
+        "month" => on.format("%B %Y").to_string(),
+        "season" => {
+            let last = on.checked_add_months(chrono::Months::new(2)).unwrap_or(on);
+            if last.year() == on.year() {
+                format!("{} to {}", on.format("%B"), last.format("%B %Y"))
+            } else {
+                format!("{} to {}", on.format("%B %Y"), last.format("%B %Y"))
+            }
+        }
+        _ => on.format("%B %-d, %Y").to_string(),
+    }
+}
+
 /// Update a Thread. `Option<Option<T>>` fields are tri-state: absent = leave,
 /// `Some(None)` = clear, `Some(Some(v))` = set.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -1607,6 +1627,16 @@ mod tests {
         assert_eq!(target_start(day(2027, 12, 31), "season"), day(2027, 12, 1));
         assert_eq!(target_start(day(2027, 1, 9), "season"), day(2026, 12, 1), "January belongs to the season December began");
         assert_eq!(target_start(day(2027, 3, 1), "week"), day(2027, 3, 1), "a Monday is its own week's start");
+    }
+
+    #[test]
+    fn a_target_is_put_in_words_for_a_model() {
+        let day = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        assert_eq!(target_words(day(2027, 4, 18), "day"), "April 18, 2027");
+        assert_eq!(target_words(day(2027, 4, 12), "week"), "the week of April 12, 2027");
+        assert_eq!(target_words(day(2027, 4, 1), "month"), "April 2027");
+        assert_eq!(target_words(day(2027, 3, 1), "season"), "March to May 2027");
+        assert_eq!(target_words(day(2026, 12, 1), "season"), "December 2026 to February 2027");
     }
 
     #[sqlx::test(migrations = "./migrations")]

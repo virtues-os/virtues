@@ -7,8 +7,8 @@
 //! filed into it), and at least twice a week when nothing did. A thread that
 //! is not due costs no model call.
 //!
-//! For a due thread, SQL first gathers a pack: the thread's description and
-//! status, its tasks, what is filed in it, records tied to the people and
+//! For a due thread, SQL first gathers a pack: the thread's description,
+//! target and status, its tasks, what is filed in it, records tied to the people and
 //! places in it since it was last looked at, and what was already suggested.
 //! Each record in the pack has a short handle (`e3`). The pack is the run's
 //! one message. The chat model then reads across the rest of the record with
@@ -201,8 +201,10 @@ async fn system_prompt(pool: &PgPool, thread_name: &str) -> String {
          something in their life they are following. Each morning you read what is new in it and decide \
          whether to do one of two things, or nothing.\n\n\
          Current date/time: {datetime}\n\n\
-         The message holds the thread: its description, its status, its tasks, what is filed in it, and \
-         records tied to it since it was last looked at. Each record has a handle such as e3. Use \
+         The message holds the thread: its description, its target when {user_name} set one, its \
+         status, its tasks, what is filed in it, and records tied to it since it was last looked at. A \
+         target is the day, week, month or season they are aiming for; use it to judge what matters \
+         now. Each record has a handle such as e3. Use \
          sql_query and semantic_search to look across the rest of {user_name}'s records for anything new \
          that bears on this thread. Look at what is recent, not at the whole history. A few calls are \
          enough.\n\n\
@@ -216,7 +218,8 @@ async fn system_prompt(pool: &PgPool, thread_name: &str) -> String {
          record. Never suggest what they already have as a task, and never repeat anything listed as \
          already suggested.\n\n\
          Most mornings the right answer is to do nothing. Never count days, never say a task is overdue or \
-         late, and never judge. When a date has passed, leave it; the task shows that itself. When you are \
+         late, and never judge. When a date has passed, leave it; the task shows that itself. The same \
+         holds for the target: never count down to it and never say it was missed. When you are \
          done, reply with one short line saying what you did, or \"Nothing to do.\""
     )
 }
@@ -234,9 +237,18 @@ pub(crate) async fn build_pack(pool: &PgPool, thread_id: &str) -> Result<Pack> {
         .await?
         .and_then(|z| z.parse::<chrono_tz::Tz>().ok())
         .unwrap_or(chrono_tz::Tz::UTC);
-    let (name, brief, status, status_by, looked): (String, Option<String>, Option<String>, Option<String>, Option<DateTime<Utc>>) =
-        sqlx::query_as(
-            "SELECT name, instructions, current_status, current_status_by, last_looked_at
+    #[allow(clippy::type_complexity)]
+    let (name, brief, status, status_by, looked, target_on, target_span): (
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<DateTime<Utc>>,
+        Option<chrono::NaiveDate>,
+        Option<String>,
+    ) = sqlx::query_as(
+            "SELECT name, instructions, current_status, current_status_by, last_looked_at,
+                    target_on, target_span
                FROM app_threads WHERE id = $1",
         )
         .bind(thread_id)
@@ -252,6 +264,9 @@ pub(crate) async fn build_pack(pool: &PgPool, thread_id: &str) -> Result<Pack> {
     out.push_str(&format!("<thread name=\"{name}\">\n"));
     if let Some(b) = brief.filter(|b| !b.trim().is_empty()) {
         out.push_str(&format!("Description: {}\n", b.trim()));
+    }
+    if let (Some(on), Some(span)) = (target_on, target_span.as_deref()) {
+        out.push_str(&format!("Target, set by the owner: {}\n", crate::api::threads::target_words(on, span)));
     }
     match (status.filter(|s| !s.trim().is_empty()), status_by.as_deref()) {
         (Some(s), Some("you")) => out.push_str(&format!("Status, written by the owner (leave it): {}\n", s.trim())),
@@ -595,6 +610,13 @@ mod tests {
         .await
         .unwrap();
         let pack = build_pack(&pool, "nb_sp").await.unwrap();
+        assert!(!pack.message.contains("Target"), "a thread with no target says nothing about one: {}", pack.message);
+        sqlx::query("UPDATE app_threads SET target_on = '2027-03-01', target_span = 'season' WHERE id = 'nb_sp'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let pack = build_pack(&pool, "nb_sp").await.unwrap();
+        assert!(pack.message.contains("Target, set by the owner: March to May 2027"), "{}", pack.message);
         assert!(pack.message.contains("Description: Lessons with Maya on Thursdays"), "{}", pack.message);
         assert!(pack.message.contains("- Book the next block"), "{}", pack.message);
         assert!(pack.message.contains("Reply to Maya? (set aside)"), "{}", pack.message);

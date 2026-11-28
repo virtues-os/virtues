@@ -682,8 +682,11 @@ changed, and `cd apps/web && pnpm check`.
 20. **The target.** Built. `target_on` and `target_span` on `app_threads`
     (migration 0117), `PUT /api/threads/:id` takes both, API version 8;
     `$lib/threads/target` names and offers the spans; the header shows the
-    target and opens "Aim for". The target reaches no prompt yet: a chat in
-    the thread and the morning pass do not read it.
+    target and opens "Aim for". The morning pass reads it: the pack carries
+    "Target, set by the owner: …" in the words `target_words` gives, and the
+    pass's prompt says to use it to judge what matters now and never to
+    count down to it or call it missed. A chat in the thread does not read
+    it yet: that line goes in `build_project_context` in `api/chat.rs`.
 
 Then a run on a copy of a real server's snapshot before the pull request.
 
