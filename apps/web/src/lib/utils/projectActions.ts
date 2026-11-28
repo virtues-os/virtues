@@ -167,9 +167,14 @@ export async function removeFromProject(
 		toast(`Removed from ${project.name}`);
 		return;
 	}
+	const url = t.url;
 	try {
-		await projectStore.removeItem(project.id, t.url);
-		toast(`Removed from ${project.name}`);
+		await projectStore.removeItem(project.id, url);
+		// Removing takes nothing away but the filing, so Undo files it again.
+		toast(`Removed from ${project.name}`, {
+			duration: 8000,
+			action: { label: 'Undo', onClick: () => void fileIntoProject({ ...project, archived_at: null }, url) },
+		});
 	} catch (e) {
 		console.error('[projectActions] Failed to remove from project:', e);
 		toast.error(...failure(e, `Your server couldn't remove this from ${project.name}`, "It's still there. Try again"));

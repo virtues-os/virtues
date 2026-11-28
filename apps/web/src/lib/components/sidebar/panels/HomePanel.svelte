@@ -216,7 +216,7 @@
 	// Recent: chats, pages, projects and applets, newest first, with
 	// pinned things left out (sidebar/recents).
 	loadRecentSources();
-	const recentsLive = $derived(recentRows());
+	const recentsLive = $derived(recentRows({ sidebar: true }));
 
 	// While the pointer or the keyboard is in the sidebar, Recent keeps the
 	// order it had when you arrived: opening a row moves it to the top a few

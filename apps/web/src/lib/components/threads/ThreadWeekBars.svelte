@@ -1,9 +1,10 @@
 <script lang="ts">
 	/**
 	 * A thread's week as seven small bars in its color: solid for time spent,
-	 * a tint for time ahead, with each day's letter under its bar and the
-	 * week's total under the chart. The preview column and the thread's page
-	 * both draw it.
+	 * a tint for time planned, with each day's letter under its bar, the time
+	 * spent under the chart, and a key when anything is planned. Spent and
+	 * planned are never set against each other. A screen reader hears each
+	 * day's time. The preview column and the thread's page both draw it.
 	 */
 	import type { ThreadWeekDay } from '$lib/api/client';
 
@@ -37,10 +38,11 @@
 
 	const line = $derived.by(() => {
 		const done = days.reduce((n, d) => n + d.done_minutes, 0);
-		const ahead = days.reduce((n, d) => n + d.ahead_minutes, 0);
-		const parts = [done > 0 ? `${hours(done)} spent` : null, ahead > 0 ? `${hours(ahead)} ahead` : null].filter(Boolean);
-		return parts.length ? parts.join(', ') : isThisWeek ? 'Nothing on it this week' : 'Nothing on it that week';
+		if (done > 0) return `${hours(done)} ${isThisWeek ? 'this week' : 'that week'}`;
+		return isThisWeek ? 'Nothing on it this week' : 'Nothing on it that week';
 	});
+	const planned = $derived(days.some((d) => d.ahead_minutes > 0));
+	const described = $derived(days.map(dayTip).join('; '));
 
 	function weekday(iso: string, style: 'narrow' | 'short'): string {
 		return new Date(`${iso}T12:00:00`).toLocaleDateString('en-US', { weekday: style });
@@ -50,15 +52,15 @@
 	function dayTip(d: ThreadWeekDay): string {
 		const parts = [
 			d.done_minutes ? `${hours(d.done_minutes)} spent` : null,
-			d.ahead_minutes ? `${hours(d.ahead_minutes)} ahead` : null,
+			d.ahead_minutes ? `${hours(d.ahead_minutes)} planned` : null,
 		].filter(Boolean);
 		return `${weekday(d.date, 'short')} · ${parts.length ? parts.join(', ') : 'nothing'}`;
 	}
 </script>
 
-<section aria-label={heading}>
+<section aria-label={heading} style={`--thread: ${color}`}>
 	<h3 class="label">{heading}</h3>
-	<div class="bars" style={`--thread: ${color}`}>
+	<div class="bars" role="img" aria-label={described}>
 		{#each days as d (d.date)}
 			{@const total = d.done_minutes + d.ahead_minutes}
 			<div class="day" class:today={d.date === today} data-tip={dayTip(d)}>
@@ -78,7 +80,12 @@
 			</div>
 		{/each}
 	</div>
-	<p class="sum">{line}</p>
+	<p class="sum">
+		{line}
+		{#if planned}
+			<span class="key" aria-hidden="true"><i class="sw done"></i>Spent<i class="sw ahead"></i>Planned</span>
+		{/if}
+	</p>
 </section>
 
 <style>
@@ -136,6 +143,24 @@
 	.today .wd {
 		color: var(--color-primary);
 		font-weight: 500;
+	}
+	.key {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		margin-left: 12px;
+		color: var(--color-foreground-muted);
+	}
+	.sw {
+		display: inline-block;
+		width: 8px;
+		height: 8px;
+		border-radius: var(--radius-sm);
+		background: var(--thread);
+	}
+	.sw.ahead {
+		margin-left: 8px;
+		background: color-mix(in srgb, var(--thread) 40%, transparent);
 	}
 	.sum {
 		margin: 8px 0 0;

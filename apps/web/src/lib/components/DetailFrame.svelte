@@ -10,17 +10,20 @@
 	 * You can change the width from the page bar (stores/pageWidth.svelte.ts).
 	 * At Reading the side column goes under the main column too, since a
 	 * 280px column beside a reading measure leaves the text too narrow.
+	 *
+	 * `single` is a page with no side column (a thread's), at the reading
+	 * measure unless the page bar says otherwise.
 	 */
 	import type { Snippet } from 'svelte';
 	import { usePageWidth } from '$lib/stores/pageWidth.svelte';
 
-	let { children }: { children: Snippet } = $props();
+	let { children, single = false }: { children: Snippet; single?: boolean } = $props();
 
-	const width = usePageWidth(() => 'full');
+	const width = usePageWidth(() => (single ? 'reading' : 'full'));
 </script>
 
 <div class="detail-box">
-	<div class="detail-frame" class:stacked={width.width === 'reading'} style:--frame-width={width.css}>
+	<div class="detail-frame" class:stacked={single || width.width === 'reading'} style:--frame-width={width.css}>
 		{@render children()}
 	</div>
 </div>

@@ -2272,6 +2272,8 @@ export interface ProjectChat {
 	icon: string | null;
 	message_count: number;
 	last_message_at: string;
+	/** When the chat began. Absent from a box below API 6. */
+	created_at?: string;
 }
 
 export interface ProjectDetail extends Project {

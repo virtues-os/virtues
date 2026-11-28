@@ -8,18 +8,17 @@
  * when you last opened it (the visits log). An applet has no edit time of
  * its own that is yours, so only opening it counts.
  *
- * Pinned things are left out: Pinned already shows them, and the same row
- * twice costs two of Recent's ten places. Archived projects and applets are
- * left out because they are put away.
+ * In the sidebar, chats filed in a thread and active threads are left out:
+ * the Threads section shows them, and the same row twice costs two of
+ * Recent's ten places. Ended threads are left out because they are put away.
  */
 import { chatSessions, type ChatSession } from '$lib/stores/chatSessions.svelte';
 import { pagesStore } from '$lib/stores/pages.svelte';
 import { projectStore } from '$lib/stores/project.svelte';
 import { appletsStore } from '$lib/stores/applets.svelte';
-import { pinsStore } from '$lib/stores/pins.svelte';
 import { visits } from '$lib/stores/visits.svelte';
 import { isUntitled, untitled } from '$lib/refs/identity.svelte';
-import type { Applet, PageSummary, ProjectSummary } from '$lib/api/client';
+import { threadState, type Applet, type PageSummary, type ProjectSummary } from '$lib/api/client';
 import { homeOf } from '$lib/applets/kind';
 
 export type RecentKind = 'chat' | 'page' | 'thread' | 'applet';
@@ -69,14 +68,15 @@ export function loadRecentSources() {
 }
 
 /**
- * Every recent thing, newest first. Not capped. Pinned ones are left out
- * unless `pinned` is set: search has to find them, and has no Pinned list
- * beside it.
+ * Every recent thing, newest first. Not capped. For the sidebar's Recent
+ * (`sidebar`), a chat filed in a thread and an active thread are left out:
+ * the Threads section above lists both. Search and the menus want them all.
  */
-export function recentRows({ pinned = false }: { pinned?: boolean } = {}): RecentRow[] {
+export function recentRows({ sidebar = false }: { sidebar?: boolean } = {}): RecentRow[] {
 	const rows: RecentRow[] = [];
 
 	for (const session of chatSessions.sessions) {
+		if (sidebar && session.thread_id) continue;
 		const id = session.conversation_id;
 		rows.push({
 			kind: 'chat',
@@ -101,6 +101,7 @@ export function recentRows({ pinned = false }: { pinned?: boolean } = {}): Recen
 
 	for (const project of projectStore.projects) {
 		if (project.archived_at) continue;
+		if (sidebar && threadState(project) === 'active') continue;
 		rows.push({
 			kind: 'thread',
 			url: `/thread/${project.id}`,
@@ -124,5 +125,5 @@ export function recentRows({ pinned = false }: { pinned?: boolean } = {}): Recen
 		});
 	}
 
-	return rows.filter((r) => r.ts > 0 && (pinned || !pinsStore.isPinned(r.url))).sort((a, b) => b.ts - a.ts);
+	return rows.filter((r) => r.ts > 0).sort((a, b) => b.ts - a.ts);
 }

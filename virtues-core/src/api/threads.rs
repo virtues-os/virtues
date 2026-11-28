@@ -214,6 +214,8 @@ pub struct ThreadChat {
     pub icon: Option<String>,
     pub message_count: i64,
     pub last_message_at: Timestamp,
+    /// When the chat began: its place on the thread's Timeline.
+    pub created_at: Timestamp,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -449,7 +451,8 @@ pub async fn get_thread(pool: &PgPool, id: &str) -> Result<ThreadDetail> {
                COALESCE(
                    (SELECT MAX(m.created_at) FROM app_chat_messages m WHERE m.chat_id = c.id),
                    c.created_at
-               ) AS last_message_at
+               ) AS last_message_at,
+               c.created_at
         FROM app_chats c
         WHERE thread_id = $1 AND deleted_at IS NULL
         ORDER BY last_message_at DESC
