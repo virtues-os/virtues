@@ -53,7 +53,7 @@
 	import ProjectGlyph from '$lib/components/ProjectGlyph.svelte';
 	import { projectColor } from '$lib/sidebar/pin-colors';
 	import { newThreadDialog } from '$lib/stores/newThread.svelte';
-	import { memberIcon, openProject } from '$lib/utils/projectActions';
+	import { memberIcon, memberName, openProject } from '$lib/utils/projectActions';
 	import { renameRef, ownedRef, untitled, isUntitled } from '$lib/refs/identity.svelte';
 	import {
 		loadRecentSources,
@@ -96,7 +96,7 @@
 	// added, and dragged from another thread's rows it moves unless Alt is
 	// held. Threads move by drag or by Alt and an arrow.
 	const activeThreads = $derived(projects.filter((p) => threadState(p) === 'active'));
-	const THREAD_CHILDREN = 6;
+	const THREAD_CHILDREN = 3;
 	function readOpenThread(): string | null {
 		try {
 			return localStorage.getItem('sidebar-open-thread');
@@ -119,18 +119,22 @@
 		const id = openThreadId;
 		if (id && !projectStore.getCached(id)) void projectStore.get(id).catch(() => {});
 	});
-	/** What an open thread shows: its Folder rows, newest first. */
+	/** What an open thread shows: the things in it, most recent first. A chat is as recent as its last message. */
 	function threadChildren(id: string): { url: string; title: string; icon: string }[] {
 		const d = projectStore.getCached(id);
 		if (!d) return [];
-		const chats = new Map((d.chats ?? []).map((c) => [`/chat/${c.id}`, c.title || 'Untitled chat']));
-		return [...d.items]
-			.sort((a, b) => b.sort_order - a.sort_order || b.added_at.localeCompare(a.added_at))
-			.map((i) => ({
-				url: i.url,
-				title: chats.get(i.url) ?? i.title ?? i.url,
-				icon: i.url.startsWith('/chat/') ? 'atlas:chats' : memberIcon(i.url),
-			}));
+		const chats = new Map((d.chats ?? []).map((c) => [`/chat/${c.id}`, c]));
+		return d.items
+			.map((i) => {
+				const chat = chats.get(i.url);
+				return {
+					url: i.url,
+					title: chat ? chat.title || 'Untitled chat' : memberName(i),
+					icon: chat ? 'atlas:chats' : memberIcon(i.url),
+					at: chat?.last_message_at ?? i.added_at,
+				};
+			})
+			.sort((a, b) => b.at.localeCompare(a.at));
 	}
 	let draggingThreadId = $state<string | null>(null);
 	let threadGap = $state<number | null>(null);
@@ -1124,21 +1128,26 @@
 						}}
 						oncontextmenu={(e) => showMenu(e, projectRowMenuItems(t, { rename: () => startRename(`/thread/${t.id}`, t.name, 'thread') }))}
 					>
-						<button
-							type="button"
-							class="thread-chev"
-							aria-expanded={open}
-							aria-label={open ? `Close ${t.name}` : `Open ${t.name}`}
-							onclick={(e) => {
-								e.stopPropagation();
-								toggleThread(t.id);
-							}}
-						>
-							<svg width="9" height="6" viewBox="0 0 10 6" fill="none" aria-hidden="true" class:turned={open}>
-								<path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
-							</svg>
-						</button>
-						<span class="thread-tile" style={`--tile: ${projectColor(t)}`}><ProjectGlyph project={t} size={12} inherit /></span>
+						<!-- The tile stands where a door's glyph does. Under the
+						     pointer, or with the keyboard on it, the chevron that
+						     opens the thread takes its place. -->
+						<span class="thread-lead">
+							<span class="thread-tile" style={`--tile: ${projectColor(t)}`}><ProjectGlyph project={t} size={12} inherit /></span>
+							<button
+								type="button"
+								class="thread-chev"
+								aria-expanded={open}
+								aria-label={open ? `Close ${t.name}` : `Open ${t.name}`}
+								onclick={(e) => {
+									e.stopPropagation();
+									toggleThread(t.id);
+								}}
+							>
+								<svg width="9" height="6" viewBox="0 0 10 6" fill="none" aria-hidden="true" class:turned={open}>
+									<path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+								</svg>
+							</button>
+						</span>
 						{@render rowTitle(`/thread/${t.id}`, t.name, false)}
 						<span class="row-actions">
 							<button
@@ -1191,7 +1200,7 @@
 							{#if kids.length === 0}
 								<div class="panel-row panel-empty thread-kid">Nothing in it yet</div>
 							{:else if kids.length > THREAD_CHILDREN}
-								<button type="button" class="panel-row panel-more thread-kid" onclick={() => openProject(t)}>Show all</button>
+								<button type="button" class="panel-row panel-more thread-kid" onclick={() => openProject(t)}>See all</button>
 							{/if}
 						</div>
 					{/if}
@@ -1236,32 +1245,47 @@
 <style>
 	/* Threads: the tile in the thread's color, a chevron that opens it, and
 	   its contents indented under it. The section scrolls on its own so
-	   Recent keeps its room. */
-	.threads-scroll.expanded {
+	   Recent keeps its room. The scroll is on the inner box, with its rows
+	   at the top: a fold pins its rows to the bottom of the clip, so a height
+	   limit on the fold itself cut the first rows off above the label. */
+	.threads-scroll.expanded > :global(.sidebar-expandable-inner) {
+		justify-content: flex-start;
 		max-height: 40vh;
 		overflow-y: auto;
+		overscroll-behavior: contain;
+		scrollbar-width: thin;
 	}
-	.thread-row {
-		gap: 6px;
-	}
-	.thread-chev {
+	.thread-lead {
+		position: relative;
 		display: grid;
 		place-items: center;
 		flex: none;
-		width: 16px;
-		height: 16px;
-		margin-left: -4px;
+		width: 18px;
+		height: 18px;
+	}
+	.thread-tile {
+		display: grid;
+		place-items: center;
+		width: 18px;
+		height: 18px;
+		border-radius: var(--radius-sm);
+		background: color-mix(in srgb, var(--tile) 16%, transparent);
+		color: var(--tile);
+		transition: opacity var(--motion-hover-out) var(--ease-premium);
+	}
+	.thread-chev {
+		position: absolute;
+		inset: 0;
+		display: grid;
+		place-items: center;
 		padding: 0;
 		border: 0;
 		border-radius: var(--radius-sm);
 		background: transparent;
-		color: var(--color-foreground-subtle);
+		color: var(--color-foreground-muted);
 		cursor: pointer;
-	}
-	.thread-chev:hover,
-	.thread-chev:focus-visible {
-		background: var(--hover-bg);
-		color: var(--color-foreground);
+		opacity: 0;
+		transition: opacity var(--motion-hover-out) var(--ease-premium);
 	}
 	.thread-chev svg {
 		transform: rotate(-90deg);
@@ -1270,27 +1294,32 @@
 	.thread-chev svg.turned {
 		transform: none;
 	}
-	.thread-tile {
-		display: grid;
-		place-items: center;
-		flex: none;
-		width: 18px;
-		height: 18px;
-		border-radius: var(--radius-sm);
-		background: color-mix(in srgb, var(--tile) 16%, transparent);
-		color: var(--tile);
+	/* The swap, in the open sidebar only: the rail has no room to open a thread. */
+	:global(.sidebar-column:not(.railed)) .thread-row:not(.stale-hover):hover .thread-tile,
+	:global(.sidebar-column:not(.railed)) .thread-row:has(.thread-chev:focus-visible) .thread-tile {
+		opacity: 0;
 	}
+	:global(.sidebar-column:not(.railed)) .thread-row:not(.stale-hover):hover .thread-chev,
+	:global(.sidebar-column:not(.railed)) .thread-chev:focus-visible {
+		opacity: 1;
+	}
+	.thread-chev:hover {
+		background: var(--hover-bg);
+		color: var(--color-foreground);
+	}
+	/* What is in an open thread starts under the thread's name. */
 	.thread-kids {
-		padding-left: 26px;
+		padding-left: calc(18px + var(--sidebar-interactive-gap));
 	}
 	.thread-kid {
-		gap: 8px;
 		color: var(--color-foreground-muted);
 	}
 	.thread-kid :global(svg) {
 		flex: none;
 	}
 	@media (prefers-reduced-motion: reduce) {
+		.thread-tile,
+		.thread-chev,
 		.thread-chev svg {
 			transition: none;
 		}
