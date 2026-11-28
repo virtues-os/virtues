@@ -88,6 +88,13 @@ describe('readReminder', () => {
 		expect(readReminder('tomorrow 9am', NOW)).toEqual(at(13, 9));
 	});
 
+	it('reads the short forms of am and pm', () => {
+		expect(readReminder('7:00p tomorrow', NOW)).toEqual(at(13, 19));
+		expect(readReminder('7p tomorrow', NOW)).toEqual(at(13, 19));
+		expect(readReminder('7p', NOW)).toEqual(at(12, 19));
+		expect(readReminder('9 a.m. fri', NOW)).toEqual(at(13, 9));
+	});
+
 	it('reads nothing from words that are not a time', () => {
 		expect(readReminder('soonish', NOW)).toBeNull();
 		expect(readReminder('', NOW)).toBeNull();

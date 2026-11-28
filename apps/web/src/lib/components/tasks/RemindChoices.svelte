@@ -3,10 +3,12 @@
 	 * When to be reminded of a task: a field for a typed day or time, and the
 	 * usual times under it. The Inbox's reminder bar and the task page's
 	 * reminder menu both draw this. A typed time is read the way the due
-	 * date field reads one ("fri 9am", "tomorrow", "5pm"), and Return takes
-	 * it.
+	 * date field reads one ("fri 9am", "tomorrow", "5pm", "7p"), and Return
+	 * takes it. Text that is not a day or a time says so, and a time that has
+	 * passed says that instead.
 	 */
 	import { onMount } from 'svelte';
+	import { readDue } from '$lib/tasks/due';
 	import { readReminder, remindChoices, remindLabel } from '$lib/tasks/reminders';
 
 	let { onPick, now = new Date() }: { onPick: (when: Date) => void; now?: Date } = $props();
@@ -14,6 +16,8 @@
 	let text = $state('');
 	let field = $state<HTMLInputElement | null>(null);
 	const typed = $derived(text.trim() ? readReminder(text, now) : null);
+	/** Why nothing was read: the text is a time that has gone by, or it is not a time. */
+	const unread = $derived(readDue(text, now) ? 'That time has passed' : "That isn't a day or a time");
 
 	onMount(() => field?.focus({ preventScroll: true }));
 </script>
@@ -33,7 +37,7 @@
 	/>
 	{#if text.trim()}
 		<button type="button" class="opt" disabled={!typed} onclick={() => typed && onPick(typed)}>
-			<span>{typed ? 'Remind me then' : "That isn't a time still to come"}</span>
+			<span>{typed ? 'Remind me then' : unread}</span>
 			{#if typed}<span class="at">{remindLabel(typed, now)}</span>{/if}
 		</button>
 	{/if}

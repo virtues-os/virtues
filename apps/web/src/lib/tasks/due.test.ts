@@ -69,6 +69,28 @@ describe('dueLabel and dueGroup', () => {
 	});
 });
 
+describe('short forms of am and pm', () => {
+	const at = (day: number, h: number, m = 0) => new Date(2030, 0, day, h, m).toISOString();
+
+	it('reads a lone a or p when the time has minutes or follows "at"', () => {
+		expect(parseDue('Call the movers 7:00p tomorrow', NOW)).toEqual({ title: 'Call the movers', due_on: '2030-01-03', due_at: at(3, 19) });
+		expect(parseDue('Stretch at 7a tomorrow', NOW)).toEqual({ title: 'Stretch', due_on: '2030-01-03', due_at: at(3, 7) });
+		expect(parseDue('Dinner fri 6:30 p.m.', NOW)).toEqual({ title: 'Dinner', due_on: '2030-01-04', due_at: at(4, 18, 30) });
+	});
+
+	it('leaves a bare number and letter in a title alone', () => {
+		expect(parseDue('Email the tenant in unit 4a', NOW)).toEqual({ title: 'Email the tenant in unit 4a', due_on: null, due_at: null });
+		expect(parseDue('Read section 3p', NOW).due_on).toBeNull();
+	});
+
+	it('reads a bare 7p in a field that holds only a date', () => {
+		expect(readDue('7p tomorrow', NOW)).toEqual({ due_on: '2030-01-03', due_at: at(3, 19) });
+		expect(readDue('7:00p tomorrow', NOW)).toEqual({ due_on: '2030-01-03', due_at: at(3, 19) });
+		expect(readDue('tomorrow 7p', NOW)).toEqual({ due_on: '2030-01-03', due_at: at(3, 19) });
+		expect(readDue('12a', NOW)).toEqual({ due_on: '2030-01-03', due_at: at(3, 0) });
+	});
+});
+
 describe('readDue', () => {
 	it('reads a date phrase on its own', () => {
 		expect(readDue('tomorrow', NOW)).toEqual({ due_on: '2030-01-03', due_at: null });
