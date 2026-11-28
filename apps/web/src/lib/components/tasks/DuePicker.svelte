@@ -3,10 +3,13 @@
 	 * Choosing a task's due date: type it the way the add row reads it
 	 * ("fri", "tomorrow 5pm"), or pick a day on the month below. A time
 	 * typed with a day is kept; picking a day on the grid keeps the time the
-	 * task already has.
+	 * task already has. A phrase the reader cannot read can be sent to your
+	 * server to read (`TimeAsk`): Return asks, the line under the field says
+	 * what it read, and Return again sets it.
 	 */
 	import { onMount, untrack } from "svelte";
-	import { fromIsoDay, isoDay, readDue } from "$lib/tasks/due";
+	import { TimeAsk } from "$lib/tasks/askTime.svelte";
+	import { dueLabel, fromIsoDay, isoDay, readDue } from "$lib/tasks/due";
 
 	let {
 		due_on,
@@ -25,6 +28,19 @@
 	// The picker opens in a floating layer, where `autofocus` does not take.
 	onMount(() => field?.focus());
 	const typed = $derived(readDue(phrase));
+
+	const ask = new TimeAsk();
+	const asked = $derived(ask.for(phrase));
+	/** The date in play: the reader's, or the one your server read. */
+	const read = $derived(typed ?? (asked.is === "read" ? asked.read : null));
+	const reading = $derived.by(() => {
+		if (typed) return "Press Return to set it";
+		if (asked.is === "read") return `Press Return to set it to ${dueLabel(asked.read.due_on, asked.read.due_at)}`;
+		if (asked.is === "asking") return "Your server is reading it…";
+		if (asked.is === "unread") return "Your server couldn't read that as a date";
+		if (asked.is === "failed") return `Your server couldn't read that. ${asked.why ?? "Press Return to try again"}`;
+		return ask.canAsk ? "Press Return to have your server read it" : "That isn't a date this reads";
+	});
 
 	const today = isoDay(new Date());
 	// Opens on the due month; the arrows move it from there.
@@ -57,7 +73,8 @@
 
 	function submit(e: SubmitEvent) {
 		e.preventDefault();
-		if (typed) onPick(typed.due_on, typed.due_at);
+		if (read) onPick(read.due_on, read.due_at);
+		else if (asked.is !== "unread") void ask.ask(phrase);
 	}
 </script>
 
@@ -72,7 +89,7 @@
 		/>
 	</form>
 	{#if phrase.trim()}
-		<p class="reading">{typed ? "Press Return to set it" : "That isn't a date this reads"}</p>
+		<p class="reading">{reading}</p>
 	{/if}
 
 	<div class="month-head">

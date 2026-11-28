@@ -30,7 +30,8 @@
 //! | 6 | threads carry `state` (`active`, `background`, `finished`, `dropped`), `current_status_by`, `current_status_refs`, `months`, `answers_from`, `is_suggesting` and `last_looked_at`; `PUT /api/threads/:id` takes `state`, `answers_from` and `is_suggesting`, and a status written there is marked as the owner's; `outcome` and `is_backlog` are still sent, worked out from `state`, and `is_backlog` is still taken |
 //! | 7 | threads carry `cover_url`, which `PUT /api/threads/:id` takes (`null` removes it); `GET /api/threads/:id/previews` gives the first words of each thing in a thread; `POST /api/threads/time` takes spans of time spent in the app; the thread state `dropped` is `archived`, and `outcome` and `POST /api/threads/:id/archive` keep `dropped` for older apps |
 //! | 8 | threads carry `target_on` and `target_span` (`day`, `week`, `month`, `season`): what a thread aims for, stored as the first day of the span; `PUT /api/threads/:id` takes both, and `target_on: null` removes the target |
-pub const API_VERSION: u32 = 8;
+//! | 9 | `POST /api/tasks/read-time` reads a day or time from a phrase the app's own reader could not, with one model call, and answers `{ read: { due_on, due_at } }` or `{ read: null }` |
+pub const API_VERSION: u32 = 9;
 
 #[cfg(test)]
 mod tests {

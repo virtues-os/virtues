@@ -10,6 +10,8 @@ use axum::{
 };
 use serde::Deserialize;
 
+mod time_phrase;
+
 use super::{api_response, error_response};
 use crate::api::tasks::{self, ListFilter, NewTask, Origin, TaskPatch, Writer};
 use crate::server::AppState;
@@ -19,6 +21,7 @@ use crate::server::AppState;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/tasks", get(list_tasks_handler).post(create_task_handler))
+        .route("/api/tasks/read-time", post(read_time_handler))
         .route("/api/tasks/:id", get(get_task_handler).patch(update_task_handler))
         .route("/api/tasks/:id/seen", post(seen_task_handler))
         .route("/api/tasks/:id/notes", post(add_note_handler))
@@ -127,6 +130,23 @@ async fn add_reminder_handler(
     Json(request): Json<ReminderRequest>,
 ) -> Response {
     api_response(tasks::add_reminder(state.db.pool(), &id, request.remind_at).await)
+}
+
+#[derive(Debug, Deserialize)]
+struct ReadTimeRequest {
+    text: String,
+}
+
+/// POST /api/tasks/read-time — read a day or time from a phrase the app's
+/// own reader could not. Answers `{ "read": { due_on, due_at } }`, or
+/// `{ "read": null }` when the phrase is not a day or a time. One model call;
+/// nothing is saved.
+async fn read_time_handler(State(state): State<AppState>, Json(request): Json<ReadTimeRequest>) -> Response {
+    api_response(
+        time_phrase::read(state.db.pool(), &request.text)
+            .await
+            .map(|read| serde_json::json!({ "read": read })),
+    )
 }
 
 /// DELETE /api/tasks/:id/reminders/:reminder_id — take one reminder off.

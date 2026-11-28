@@ -113,7 +113,11 @@ export function remindChoices(now: Date): RemindChoice[] {
  */
 export function readReminder(input: string, now: Date): Date | null {
 	const read = readDue(input, now);
-	if (!read) return null;
+	return read ? reminderFor(read, now) : null;
+}
+
+/** The moment a day, or a day and time, means for a reminder: still to come, or null. */
+export function reminderFor(read: { due_on: string; due_at: string | null }, now: Date): Date | null {
 	const day = fromIsoDay(read.due_on);
 	const when = read.due_at ? new Date(read.due_at) : new Date(day.getFullYear(), day.getMonth(), day.getDate(), MORNING_HOUR);
 	return when.getTime() > now.getTime() ? when : null;
