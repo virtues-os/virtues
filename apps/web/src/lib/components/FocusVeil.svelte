@@ -2,14 +2,14 @@
 	import { cubicIn, cubicOut, expoOut } from 'svelte/easing';
 	import { reducedMotion } from '$lib/stores/motion.svelte';
 
-	const FOCUS_MS = 290;
-	const RELEASE_MS = 210;
-	const CARD_OUT_MS = 145;
+	const FOCUS_MS = 340;
+	const RELEASE_MS = 245;
+	const CARD_OUT_MS = 170;
 	/** Handing off to a page: the card drops, the veil fades without its blur moving. */
 	const HANDOFF_CARD_MS = 160;
 	const HANDOFF_VEIL_MS = 260;
 	/** The window's blur behind the card, in px. */
-	const VEIL_BLUR = 7;
+	const VEIL_BLUR = 4;
 
 	const still = () => reducedMotion();
 
@@ -121,8 +121,8 @@
 		padding: calc(var(--chrome-row-h) + 8vh) var(--window-air) 16px;
 		z-index: var(--z-modal);
 		background: color-mix(in srgb, var(--color-background) 28%, transparent);
-		backdrop-filter: blur(7px) saturate(0.9);
-		-webkit-backdrop-filter: blur(7px) saturate(0.9);
+		backdrop-filter: blur(4px) saturate(0.9);
+		-webkit-backdrop-filter: blur(4px) saturate(0.9);
 	}
 
 	@media (prefers-reduced-transparency: reduce) {
