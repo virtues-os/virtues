@@ -681,6 +681,18 @@
 		});
 	});
 
+	/**
+	 * A task chosen in the thread beside the list. It shows here when the
+	 * Inbox lists it; one it does not list (a finished one, say) answers
+	 * false and opens on its own page.
+	 */
+	function pickTask(t: Task): boolean {
+		const key = `task:${t.id}`;
+		if (![...listOnly, ...items].some((i) => i.key === key)) return false;
+		pick(key);
+		return true;
+	}
+
 	function pickThread(id: string, el?: HTMLElement) {
 		const p = everyThread.find((t) => t.id === id);
 		if (linked && el && p) {
@@ -1155,7 +1167,7 @@
 				{:else if thread}
 					{#key thread.id}
 						<div class="block">
-							<ThreadPreview {thread} onOpen={() => openProject(thread)} onStep={stepThread} />
+							<ThreadPreview {thread} onOpen={() => openProject(thread)} onStep={stepThread} onTask={pickTask} />
 						</div>
 					{/key}
 				{:else if view === 'map'}

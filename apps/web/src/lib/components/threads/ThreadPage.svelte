@@ -21,7 +21,7 @@
 	 * paste, which belong to the view around it. The header leaves out Chat
 	 * there, since the Inbox has its own field for asking about the thread.
 	 */
-	import type { ProjectDetail, ProjectGraphNode } from '$lib/api/client';
+	import type { ProjectDetail, ProjectGraphNode, Task } from '$lib/api/client';
 	import DetailFrame from '$lib/components/DetailFrame.svelte';
 	import Icon from '$lib/components/Icon.svelte';
 	import RefPicker from '$lib/components/RefPicker.svelte';
@@ -48,6 +48,7 @@
 		active = false,
 		route,
 		embedded = false,
+		onPickTask,
 	}: {
 		threadId: string | null;
 		/** This page is the tab in front, so the keys and a paste are its. */
@@ -55,6 +56,12 @@
 		/** The tab's route, which can name a task to pick (`?task=`). */
 		route?: string;
 		embedded?: boolean;
+		/**
+		 * A task was chosen in the table. The view around the page answers
+		 * true when it shows the task itself; otherwise the task opens on its
+		 * own page.
+		 */
+		onPickTask?: (task: Task) => boolean;
 	} = $props();
 
 	/**
@@ -321,6 +328,7 @@
 							{active}
 							route={route ?? `/thread/${detail.id}`}
 							projectId={detail.id}
+							onPick={onPickTask}
 							readonly={archived}
 							hideNew
 							serif

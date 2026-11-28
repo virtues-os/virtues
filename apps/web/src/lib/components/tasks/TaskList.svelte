@@ -97,7 +97,7 @@
 		 * ask for them.
 		 */
 		finished?: "fold" | "shown" | "hidden";
-		onPick?: (t: Task) => void;
+		onPick?: (t: Task) => boolean | void;
 		onHover?: (t: Task | null) => void;
 	} = $props();
 
@@ -292,8 +292,8 @@
 		focused = t.id;
 		// Choosing a task that repeats is opening it: its new result stops waiting.
 		void tasksStore.seen(t);
-		if (onPick) onPick(t);
-		else openPage(t);
+		// A page that answers false did not take the task, so it opens on its own page.
+		if (!onPick || onPick(t) === false) openPage(t);
 	}
 
 	function newTask() {

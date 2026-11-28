@@ -2,9 +2,10 @@
 	/**
 	 * A thread beside the Inbox's list: the thread's own page (`ThreadPage`),
 	 * under a small bar that steps to the thread before or after it and opens
-	 * it in a tab of its own.
+	 * it in a tab of its own. A task chosen in the page goes to the Inbox
+	 * (`onTask`), which shows it in this same column when it lists it.
 	 */
-	import type { ProjectSummary } from '$lib/api/client';
+	import type { ProjectSummary, Task } from '$lib/api/client';
 	import { Button, IconButton } from '$lib';
 	import ThreadPage from '$lib/components/threads/ThreadPage.svelte';
 
@@ -12,10 +13,13 @@
 		thread,
 		onOpen,
 		onStep,
+		onTask,
 	}: {
 		thread: ProjectSummary;
 		onOpen: () => void;
 		onStep: (by: number) => void;
+		/** True when the Inbox took the task and shows it. */
+		onTask?: (task: Task) => boolean;
 	} = $props();
 </script>
 
@@ -25,7 +29,7 @@
 		<IconButton icon="mynaui:chevron-down" label="Next thread" onclick={() => onStep(1)} />
 		<Button variant="secondary" onclick={onOpen}>Open</Button>
 	</div>
-	<ThreadPage threadId={thread.id} embedded />
+	<ThreadPage threadId={thread.id} embedded onPickTask={onTask} />
 </div>
 
 <style>
