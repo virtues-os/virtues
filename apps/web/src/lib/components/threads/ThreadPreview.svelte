@@ -1,8 +1,8 @@
 <script lang="ts">
 	/**
-	 * A thread beside the Inbox's list: the thread's own page (`ThreadPage`),
-	 * under a small bar that steps to the thread before or after it and opens
-	 * it in a tab of its own. A task chosen in the page goes to the Inbox
+	 * A thread beside the Inbox's list: the thread's own page (`ThreadPage`).
+	 * Its header also steps to the thread before or after it and opens the
+	 * thread in a tab of its own. A task chosen in the page goes to the Inbox
 	 * (`onTask`), which shows it in this same column when it lists it.
 	 */
 	import type { ProjectSummary, Task } from '$lib/api/client';
@@ -24,12 +24,13 @@
 </script>
 
 <div class="preview">
-	<div class="bar">
-		<IconButton icon="mynaui:chevron-up" label="Previous thread" onclick={() => onStep(-1)} />
-		<IconButton icon="mynaui:chevron-down" label="Next thread" onclick={() => onStep(1)} />
-		<Button variant="secondary" onclick={onOpen}>Open</Button>
-	</div>
-	<ThreadPage threadId={thread.id} embedded onPickTask={onTask} />
+	<ThreadPage threadId={thread.id} embedded onPickTask={onTask}>
+		{#snippet headerExtra()}
+			<IconButton icon="mynaui:chevron-up" label="Previous thread" onclick={() => onStep(-1)} />
+			<IconButton icon="mynaui:chevron-down" label="Next thread" onclick={() => onStep(1)} />
+			<Button variant="secondary" onclick={onOpen}>Open</Button>
+		{/snippet}
+	</ThreadPage>
 </div>
 
 <style>
@@ -39,12 +40,5 @@
 		align-self: stretch;
 		min-width: 0;
 		max-width: var(--page-medium);
-	}
-	.bar {
-		display: flex;
-		align-items: center;
-		justify-content: flex-end;
-		gap: 4px;
-		margin-bottom: 12px;
 	}
 </style>

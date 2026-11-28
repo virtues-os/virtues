@@ -41,13 +41,14 @@
 	import { THREAD_ICON } from '$lib/utils/iconHelpers';
 	import { deleteProject, endProject, newChatInProject, openProjects, reopenProject } from '$lib/utils/projectActions';
 	import { toast } from 'svelte-sonner';
-	import { tick } from 'svelte';
+	import { tick, type Snippet } from 'svelte';
 
 	let {
 		thread,
 		links = [],
 		linksReady = false,
 		chat = true,
+		extra,
 		show,
 		onShow,
 		onFind,
@@ -65,6 +66,8 @@
 		linksReady?: boolean;
 		/** Show the Chat button. Off where the view around the page has its own field for asking. */
 		chat?: boolean;
+		/** Controls the view around the page adds after the page's own, such as the Inbox's previous, next and Open. */
+		extra?: Snippet;
 		/** Which kinds the list below is showing. */
 		show: ShowKind;
 		onShow: (kind: ShowKind) => void;
@@ -402,6 +405,9 @@
 					</div>
 				{/snippet}
 			</Popover>
+			{#if extra}
+				<span class="extra">{@render extra()}</span>
+			{/if}
 		</div>
 	</div>
 
@@ -579,6 +585,13 @@
 		align-items: center;
 		gap: 4px;
 		flex: none;
+	}
+	/* What the view around the page adds stands a little apart from the page's own controls. */
+	.extra {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		margin-left: 8px;
 	}
 	.tool {
 		display: inline-flex;

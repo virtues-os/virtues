@@ -36,7 +36,7 @@
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { threadViewPrefs, type ShowKind } from '$lib/threads/viewPrefs.svelte';
 	import { toast } from 'svelte-sonner';
-	import { onMount } from 'svelte';
+	import { onMount, type Snippet } from 'svelte';
 	import { ApiError, uploadDriveFile, addProjectItem, createPage, getProjectGraph } from '$lib/api/client';
 	import { backendUrl } from '$lib/config/backend';
 	import { dropZone, hasFiles } from '$lib/actions/dropZone';
@@ -49,6 +49,7 @@
 		route,
 		embedded = false,
 		onPickTask,
+		headerExtra,
 	}: {
 		threadId: string | null;
 		/** This page is the tab in front, so the keys and a paste are its. */
@@ -62,6 +63,8 @@
 		 * own page.
 		 */
 		onPickTask?: (task: Task) => boolean;
+		/** Controls the view around the page puts in the header, after the page's own. */
+		headerExtra?: Snippet;
 	} = $props();
 
 	/**
@@ -289,6 +292,7 @@
 				<ThreadHeader
 					thread={detail}
 					chat={!embedded}
+					extra={headerExtra}
 					links={linksFor === detail.id ? links : []}
 					{show}
 					onShow={(kind) => (show = kind)}

@@ -698,8 +698,8 @@ changed, and `cd apps/web && pnpm check`.
 21. **The Inbox shows the thread's page.** Built ("thread view in inbox
     should be this new view", 2026-11-28). `ThreadPage` holds the page's
     body; `ThreadView` is the tab around it and `ThreadPreview` puts it
-    beside the Inbox's list under a bar with previous, next and Open. There
-    it takes no keys and no paste, and leaves out Chat, since the Inbox has
+    beside the Inbox's list, with previous, next and Open in its header
+    after View, Add and settings. There it takes no keys and no paste, and leaves out Chat, since the Inbox has
     its own field for asking about the thread. The old preview's parts
     (its head, one-line note, Up next, week bars) are deleted.
 
