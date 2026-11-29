@@ -28,6 +28,7 @@
 	import { BUILD, buildLabel } from "$lib/build";
 	import { isIPad } from "$lib/utils/platform";
 	import { boxApiVersion } from "$lib/boxApi";
+	import { collectSheet, enableSheet, sheetStatus } from "$lib/tauri/devicePermissions";
 	import {
 		audioState,
 		type AudioStatus,
@@ -356,11 +357,11 @@
 				invoke<OutboxStats>("plugin:reach|outbox_stats", { stream: "location" }).catch(() => null),
 				invoke<HealthStatus>("plugin:health|status").catch(() => null),
 				invoke<OutboxStats>("plugin:reach|outbox_stats", { stream: "healthkit" }).catch(() => null),
-				invoke<StreamStatus>("plugin:eventkit|status").catch(() => null),
+				sheetStatus("calendar"),
 				invoke<OutboxStats>("plugin:reach|outbox_stats", { stream: "eventkit" }).catch(() => null),
-				invoke<StreamStatus>("plugin:contacts|status").catch(() => null),
+				sheetStatus("contacts"),
 				invoke<OutboxStats>("plugin:reach|outbox_stats", { stream: "contacts" }).catch(() => null),
-				invoke<PhotosStatus>("plugin:photos|status").catch(() => null),
+				sheetStatus("photos"),
 				invoke<OutboxStats>("plugin:reach|outbox_stats", { stream: "photos" }).catch(() => null),
 				invoke<StreamStatus>("plugin:finance|status").catch(() => null),
 				invoke<OutboxStats>("plugin:reach|outbox_stats", { stream: "financekit" }).catch(() => null),
@@ -462,7 +463,7 @@
 		enablingCal = true;
 		error = null;
 		try {
-			cal = await invoke<StreamStatus>("plugin:eventkit|enable");
+			cal = await enableSheet("calendar");
 			setTimeout(load, 1500);
 		} catch (e) {
 			error = String(e);
@@ -475,7 +476,7 @@
 		enablingContacts = true;
 		error = null;
 		try {
-			contacts = await invoke<StreamStatus>("plugin:contacts|enable");
+			contacts = await enableSheet("contacts");
 			setTimeout(load, 1500);
 		} catch (e) {
 			error = String(e);
@@ -488,16 +489,14 @@
 		enablingPhotos = true;
 		error = null;
 		try {
-			photos = await invoke<PhotosStatus>("plugin:photos|enable");
+			photos = await enableSheet("photos");
 			// iOS shows its sheet once, so after a refusal only Settings can change it.
 			if (photos && !photos.authorized) {
 				error = "Virtues can't see your photos. Allow it in the Settings app, under Virtues, then Photos.";
 			}
 			setTimeout(load, 1500);
 		} catch (e) {
-			error = String(e).includes("not allowed by ACL")
-				? "Photo favorites needs a newer version of the Virtues app. Update it, then try again."
-				: String(e);
+			error = e instanceof Error ? e.message : String(e);
 		} finally {
 			enablingPhotos = false;
 		}
@@ -625,9 +624,9 @@
 		try {
 			// One collector serves both opt-ins; cycle tracking can be on alone.
 			if (health?.authorized || health?.cycle) await invoke("plugin:health|collect").catch(() => {});
-			if (cal?.authorized) await invoke("plugin:eventkit|collect").catch(() => {});
-			if (contacts?.authorized) await invoke("plugin:contacts|collect").catch(() => {});
-			if (photos?.authorized) await invoke("plugin:photos|collect").catch(() => {});
+			if (cal?.authorized) await collectSheet("calendar");
+			if (contacts?.authorized) await collectSheet("contacts");
+			if (photos?.authorized) await collectSheet("photos");
 			if (finance?.authorized) await invoke("plugin:finance|collect").catch(() => {});
 			await invoke("plugin:reach|drain_now");
 			await load();

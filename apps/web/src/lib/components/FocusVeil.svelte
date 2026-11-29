@@ -120,7 +120,10 @@
 		justify-content: center;
 		padding: calc(var(--chrome-row-h) + 8vh) var(--window-air) 16px;
 		z-index: var(--z-modal);
-		background: color-mix(in srgb, var(--color-background) 28%, transparent);
+		/* The veil's shade over the tint dims the window a little. */
+		background:
+			linear-gradient(var(--veil-shade), var(--veil-shade)),
+			color-mix(in srgb, var(--color-background) 28%, transparent);
 		backdrop-filter: blur(4px) saturate(0.9);
 		-webkit-backdrop-filter: blur(4px) saturate(0.9);
 	}

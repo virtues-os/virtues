@@ -95,7 +95,7 @@
 		onDone?: (it: InboxItem) => void;
 		/** A right-click on a row, for the host's menu. */
 		onMenu?: (e: MouseEvent, it: InboxItem) => void;
-		/** Drawn under a chosen question, where the page has no room beside the list. */
+		/** Drawn under a chosen question or suggestion, where the page has no room beside the list. */
 		under?: Snippet<[InboxItem]>;
 		/** What the pointer is on, here or on the calendar beside: `k:` and a task's key, or `t:` and a thread's id. */
 		lit?: string | null;
@@ -335,7 +335,7 @@
 						{@const thread = threadOf(it)}
 						{@const mine = it.kind === 'task' && it.task}
 						{@const when = whenOf(it, s.name)}
-						{@const openUnder = !!under && !!it.question && it.key === picked}
+						{@const openUnder = !!under && !!(it.question || it.suggestion) && it.key === picked}
 						{@const canRemind = !!onRemind && !!it.task && !it.reminded}
 						<!-- Only a task under a thread's heading, or No thread, keeps an order you give it. -->
 						{@const movable = it.kind === 'task' && !!it.task && (!!s.thread || s.key === 'thread:')}

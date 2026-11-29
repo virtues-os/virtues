@@ -1,8 +1,9 @@
 <!--
   A Mac's permissions: Full Disk Access (required: Messages and Safari
   history), Accessibility (optional: window titles). The one place these rows
-  are drawn, so Setup, the devices list and a device's page cannot disagree
-  about what a permission is called, what it costs, or where to turn it on.
+  are drawn, so Setup and a device's page cannot disagree about what a
+  permission is called, what it costs, or where to turn it on. Each row says
+  its state in words.
 
   Two readings, never merged:
     - `status`: the collector running on THIS Mac (`get_collector_status`).
@@ -24,7 +25,6 @@
   The wording lives in `$lib/devices/shared.ts` (PERMISSION_COPY).
 -->
 <script lang="ts">
-	import Icon from "$lib/components/Icon.svelte";
 	import { Button, TextAction } from "$lib";
 	import { onMount } from "svelte";
 	import {
@@ -47,20 +47,17 @@
 		device?: Pick<Device, "permissions"> | null;
 		/** Show the "Open …" buttons. Defaults to true for a local reading. */
 		canOpen?: boolean;
-		/** Draw only what is off, as warnings. For a list row. */
-		deniedOnly?: boolean;
 		/** Ask the collector to check again (`recheckCollector`). Local only. */
 		onRecheck?: () => unknown;
 	}
 
-	let { status, device, canOpen, deniedOnly = false, onRecheck }: Props = $props();
+	let { status, device, canOpen, onRecheck }: Props = $props();
 
 	const local = $derived(status !== undefined);
 	const openable = $derived(canOpen ?? local);
 	const all = $derived<MacPermission[]>(
 		local ? macPermissionsFromStatus(status ?? null) : macPermissionsFromDevice(device ?? null),
 	);
-	const rows = $derived(deniedOnly ? all.filter((p) => p.granted === false) : all);
 	const missing = $derived(all.some((p) => p.granted !== true));
 
 	let checking = $state(false);
@@ -131,77 +128,48 @@
 		};
 	});
 
-	async function open(e: MouseEvent, perm: MacPermission) {
-		// Rows can sit inside a clickable list row; this must not also open it.
-		e.stopPropagation();
+	async function open(perm: MacPermission) {
 		const opened = await perm.open?.();
 		noTileShown = opened === "pane";
 		if (opened === "tile" && onRecheck) watch(perm.key);
 	}
 
-	function icon(p: MacPermission) {
-		if (p.granted === true) return "mynaui:check-circle";
-		if (p.granted === false) return p.required ? "mynaui:danger-circle" : "mynaui:info-circle";
-		return "mynaui:question-circle";
-	}
 </script>
 
-{#if rows.length}
+{#if all.length}
 	<ul>
-		{#each rows as perm (perm.key)}
-			<li
-				class={`flex items-start gap-3 ${
-					deniedOnly
-						? "mt-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2"
-						: "p-4"
-				}`}
-			>
-				<Icon
-					icon={icon(perm)}
-					class={`flex-none mt-0.5 ${
-						perm.granted === true
-							? "text-success"
-							: perm.granted === false && perm.required
-								? "text-warning"
-								: "text-foreground-muted"
-					}`}
-				/>
-				<div class="flex-1 min-w-0">
-					<div class="text-sm text-foreground">
-						{perm.label}
-						{#if !perm.required}
-							<span class="text-foreground-subtle"> · optional</span>
-						{/if}
-					</div>
-					{#if perm.granted === true && perm.reads}
-						<div class="text-xs text-foreground-muted mt-0.5">On. {perm.reads}.</div>
-					{:else if perm.granted === false}
-						<div class="text-xs text-foreground-muted mt-0.5">Off, so {perm.costs}.</div>
-						{#if openable && perm.open}
-							<div class="text-xs text-foreground-muted mt-1">
-								{hasTile && !noTileShown && perm.dragFix ? perm.dragFix : perm.fix}
-							</div>
-							<div class="mt-2">
-								<Button variant="secondary" onclick={(e) => open(e, perm)}>
-									Open {perm.pane}{local ? "" : " on this Mac"}
-								</Button>
-							</div>
-						{:else if !openable}
-							<div class="text-xs text-foreground-muted mt-0.5">
-								Someone at that Mac has to turn this on. macOS has no way to grant it remotely.
-							</div>
-						{/if}
-					{:else if perm.granted === null}
-						<div class="text-xs text-foreground-muted mt-0.5">Not reported yet</div>
-					{/if}
+		{#each all as perm (perm.key)}
+			<li class="p-4">
+				<div class="text-sm text-foreground">
+					{perm.label}{#if !perm.required}<span class="text-foreground-muted"> (optional)</span>{/if}
 				</div>
+				{#if perm.granted === true}
+					<div class="text-xs text-foreground-muted mt-0.5">On.{perm.reads ? ` ${perm.reads}.` : ""}</div>
+				{:else if perm.granted === false}
+					<div class="text-xs text-foreground-muted mt-0.5">Off, so {perm.costs}.</div>
+					{#if openable && perm.open}
+						<div class="text-xs text-foreground-muted mt-1">
+							{hasTile && !noTileShown && perm.dragFix ? perm.dragFix : perm.fix}
+						</div>
+						<div class="mt-2">
+							<Button variant="secondary" onclick={() => open(perm)}>
+								Open {perm.pane}{local ? "" : " on this Mac"}
+							</Button>
+						</div>
+					{:else if !openable}
+						<div class="text-xs text-foreground-muted mt-0.5">
+							Someone at that Mac has to turn this on. macOS has no way to grant it remotely.
+						</div>
+					{/if}
+				{:else}
+					<div class="text-xs text-foreground-muted mt-0.5">Not reported yet.</div>
+				{/if}
 			</li>
 		{/each}
 	</ul>
-	{#if local && onRecheck && missing && !deniedOnly}
+	{#if local && onRecheck && missing}
 		<div class="px-4 pb-4">
 			<TextAction onclick={recheck} loading={checking} loadingLabel="Checking…">Check again</TextAction>
 		</div>
 	{/if}
 {/if}
-
