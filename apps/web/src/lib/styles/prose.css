@@ -145,9 +145,10 @@
 /* ── Inline marks */
 
 /* Avenir's Medium, as chat sets bold: Avenir ships no 600, so 600 drew
-   its Bold, a step heavier than the same word in a reply. */
+   its Bold, a step heavier than the same word in a reply. A surface that
+   wants bold heavier sets --prose-strong-weight (a page sets 600). */
 .prose strong {
-	font-weight: 500;
+	font-weight: var(--prose-strong-weight, 500);
 }
 
 /* Inline code: code inside a block (`pre`) is the block's (MarkdownCodeBlock,

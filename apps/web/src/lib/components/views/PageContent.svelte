@@ -1448,8 +1448,8 @@
 
 	/* Bold in a page is a step heavier than in a chat reply. Avenir has no
 	   600, so this draws its Heavy. */
-	.page-content :global(.prose strong) {
-		font-weight: 600;
+	.page-content {
+		--prose-strong-weight: 600;
 	}
 
 	/* Editor Area */
