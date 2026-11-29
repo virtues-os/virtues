@@ -28,6 +28,23 @@ pub async fn turn_context_window(pool: &PgPool, model: &str) -> i64 {
         Err(_) => None,
     };
 
+    // On a ChatGPT plan the turn is answered by the plan's model, whose
+    // catalog entry gives its window.
+    let slot = crate::api::model_catalog::slot_for_model(model);
+    if crate::api::chatgpt_plan::is_text_slot(slot) {
+        match crate::api::chatgpt_plan::load(pool).await {
+            Ok(Some(plan)) => {
+                if let Some(w) = plan.context_window_for(slot) {
+                    return w;
+                }
+            }
+            Ok(None) => {}
+            // absent-ok: a read error is logged and sizes the window by our
+            // model, as for BYO below; nothing is billed on it.
+            Err(e) => tracing::warn!(error = %e, "ChatGPT plan unreadable; sizing the window by our model"),
+        }
+    }
+
     // absent-ok: a read error here is logged and means "not BYO" for the
     // purpose of a window estimate; nothing is billed on it.
     let byo = match crate::api::settings_byo::load_byo_credential(pool).await {

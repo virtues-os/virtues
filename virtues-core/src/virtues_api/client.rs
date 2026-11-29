@@ -28,6 +28,17 @@
 //! are per-user vendor bills that BYO says nothing about, so all of these
 //! keep going through the wallet. Plan of record: `agents/plan/byo-ai-plan.md`.
 //!
+//! ## The ChatGPT plan fork
+//!
+//! Ahead of the BYO fork, on the same route: while the person is signed in to
+//! a ChatGPT plan, a chat completion whose model fills a text slot goes to
+//! their plan instead, translated to the Responses API
+//! (`api/chatgpt_plan/responses.rs`) and recorded with route `chatgpt_plan`.
+//! A plan cannot answer image generation or audio, so those fall through to
+//! the BYO key or the wallet, and are refused with a sentence when there is
+//! neither. Like a BYO failure, a plan's refusal is never re-sent to the
+//! wallet.
+//!
 //! ## Purpose: who may start an auto top-up
 //!
 //! Calls carry an `X-Virtues-Purpose` header (`user`/`system`), which
@@ -65,6 +76,21 @@ fn is_ai_path(path: &str) -> bool {
 /// or a BYO call would go unrecorded in `app_ai_calls`.
 fn diverts_to_byo(path: &str) -> bool {
     path == "/v1/ai/chat/completions"
+}
+
+/// The code on the 402 for an image or audio call that a ChatGPT plan cannot
+/// answer, on a server with neither a subscription nor a BYO key to send it
+/// to instead. [`payment_required_message`] words it.
+pub const CHATGPT_PLAN_TEXT_ONLY: &str = "chatgpt_plan_text_only";
+
+/// Where a chat completion goes while a ChatGPT plan is in charge of text.
+enum PlanRoute {
+    /// To the plan, as this model.
+    Plan { plan: crate::api::chatgpt_plan::Plan, model: String },
+    /// Refused here, with this response.
+    Refuse(ApiResponse),
+    /// On to the BYO fork and the wallet, as if there were no plan.
+    Elsewhere,
 }
 
 /// How many times a chat completion may come back empty before we give up.
@@ -353,6 +379,9 @@ pub fn payment_required_message(body: &Value, feature: &str) -> String {
             "This server's Virtues key is not recognized — reconnect your account in Settings → Billing. {what} is paused."
         ),
         "call_too_expensive" => format!("{what} was refused: the call would exceed the wallet."),
+        CHATGPT_PLAN_TEXT_ONLY => format!(
+            "{what} can't use a ChatGPT plan, which covers text only. Subscribe in Settings → Billing, or bring your own AI key, to turn it on."
+        ),
         _ => format!("Payment required — {what} is paused."),
     };
     format!("{msg} [{code}]")
@@ -612,6 +641,8 @@ pub struct BearerClient {
     /// arrives in the SSE trailer), so this drives the non-streaming `post_json`
     /// capture.
     feature: Option<String>,
+    /// Where a ChatGPT plan's sign-in and API live: OpenAI's, except in tests.
+    chatgpt: crate::api::chatgpt_plan::Endpoints,
 }
 
 impl BearerClient {
@@ -628,6 +659,25 @@ impl BearerClient {
             // No-op now (single wallet); just the default telemetry tag.
             purpose: Purpose::User,
             feature: None,
+            chatgpt: crate::api::chatgpt_plan::Endpoints::openai(),
+        }
+    }
+
+    /// A client whose virtues-api and ChatGPT endpoints are local stubs, with
+    /// no proxy, for tests that drive the forks end to end.
+    #[cfg(test)]
+    pub(crate) fn for_tests(pool: PgPool, api_url: &str, chatgpt: crate::api::chatgpt_plan::Endpoints) -> Self {
+        let http = reqwest::Client::builder().no_proxy().build().expect("test HTTP client");
+        Self {
+            http: http.clone(),
+            completion_http: http.clone(),
+            stream_http: http,
+            pool,
+            api_url: api_url.to_string(),
+            atlas_url: String::new(),
+            purpose: Purpose::User,
+            feature: None,
+            chatgpt,
         }
     }
 
@@ -666,6 +716,11 @@ impl BearerClient {
     /// Web search and the non-AI routes never divert.
     pub async fn post_json(&self, path: &str, body: &Value) -> Result<ApiResponse> {
         if diverts_to_byo(path) {
+            match self.plan_route(body).await? {
+                PlanRoute::Plan { plan, model } => return self.post_chatgpt_plan(path, body, &plan, &model).await,
+                PlanRoute::Refuse(resp) => return Ok(resp),
+                PlanRoute::Elsewhere => {}
+            }
             if let Some(byo) = byo_or_refuse(&self.pool).await? {
                 return self.post_direct_upstream(path, body, &byo).await;
             }
@@ -737,6 +792,154 @@ impl BearerClient {
         self.record_ai_usage(path, &body, &resp, crate::api::ai_calls::Route::Byo)
             .await;
         Ok(resp)
+    }
+
+    /// Decide whether a chat completion goes to the person's ChatGPT plan.
+    ///
+    /// A failed read is an error, not "no plan": answering "no plan" would
+    /// send the person's text to their subscription without asking.
+    async fn plan_route(&self, body: &Value) -> Result<PlanRoute> {
+        use crate::api::chatgpt_plan;
+        let Some(plan) = chatgpt_plan::load(&self.pool)
+            .await
+            .map_err(|e| anyhow!("ChatGPT plan lookup: {e}"))?
+        else {
+            return Ok(PlanRoute::Elsewhere);
+        };
+        let requested = body.get("model").and_then(|m| m.as_str()).unwrap_or_default();
+        let role = chatgpt_plan::role_of(&self.pool, requested)
+            .await
+            .map_err(|e| anyhow!("ChatGPT plan routing: {e}"))?;
+        if chatgpt_plan::is_text_slot(role) && !chatgpt_plan::carries_media(body) {
+            if !plan.signed_in {
+                let failure = chatgpt_plan::sign_in_again();
+                return Ok(PlanRoute::Refuse(ApiResponse { status: failure.status, body: failure.body() }));
+            }
+            let plan = if plan.models.is_empty() {
+                // The list could not be read at sign-in. Read it now, and let
+                // the call fail with the plan's own reason if it still cannot.
+                match chatgpt_plan::refresh_models(&self.pool, &self.http, &self.chatgpt, &plan).await {
+                    Ok(fresh) => fresh,
+                    Err(chatgpt_plan::TokenError::Plan(failure)) => {
+                        return Ok(PlanRoute::Refuse(ApiResponse { status: failure.status, body: failure.body() }))
+                    }
+                    Err(e) => return Err(anyhow!("{e}")),
+                }
+            } else {
+                plan
+            };
+            let Some(model) = plan.model_for(role, requested) else {
+                let failure = chatgpt_plan::Failure {
+                    status: 503,
+                    code: "chatgpt_plan_no_models".into(),
+                    message: "Your ChatGPT plan didn't list a model your server can use. Try again in a few minutes.".into(),
+                };
+                return Ok(PlanRoute::Refuse(ApiResponse { status: failure.status, body: failure.body() }));
+            };
+            return Ok(PlanRoute::Plan { plan, model });
+        }
+
+        // Image or audio: the plan cannot answer it, so it goes where it
+        // would without a plan, when there is somewhere for it to go.
+        let byo = crate::api::settings_byo::byo_is_active_checked(&self.pool)
+            .await
+            .map_err(|e| anyhow!("BYO lookup: {e}"))?;
+        if byo || super::box_key(&self.pool).await?.is_some() {
+            return Ok(PlanRoute::Elsewhere);
+        }
+        Ok(PlanRoute::Refuse(ApiResponse {
+            status: 402,
+            body: json!({ "error": {
+                "code": CHATGPT_PLAN_TEXT_ONLY,
+                "message": "Image generation and audio can't use a ChatGPT plan. Subscribe in Settings → Billing, or bring your own AI key, to turn them on.",
+            } }),
+        }))
+    }
+
+    /// POST a translated request to the plan's Responses API, refreshing the
+    /// token and asking once more on a 401.
+    async fn send_to_plan(
+        &self,
+        http: &reqwest::Client,
+        request: &Value,
+        plan: &crate::api::chatgpt_plan::Plan,
+    ) -> Result<std::result::Result<reqwest::Response, ApiResponse>> {
+        use crate::api::chatgpt_plan::{self, TokenError};
+        let refused = |failure: chatgpt_plan::Failure| Ok(Err(ApiResponse { status: failure.status, body: failure.body() }));
+        let url = format!("{}/v1/responses", self.chatgpt.api);
+        let mut rejected: Option<String> = None;
+        loop {
+            let token = match chatgpt_plan::access_token(&self.pool, &self.http, &self.chatgpt, rejected.as_deref()).await {
+                Ok(token) => token,
+                Err(TokenError::Plan(failure)) => return refused(failure),
+                Err(TokenError::Internal(why)) => return Err(anyhow!(why)),
+            };
+            let resp = http
+                .post(&url)
+                .bearer_auth(&token)
+                .header("Accept", "text/event-stream")
+                .json(request)
+                .send()
+                .await
+                .map_err(|e| anyhow!("ChatGPT request failed: {e}"))?;
+            let status = resp.status().as_u16();
+            if (200..300).contains(&status) {
+                return Ok(Ok(resp));
+            }
+            if status == 401 && rejected.is_none() {
+                rejected = Some(token);
+                continue;
+            }
+            let text = resp.text().await.unwrap_or_default();
+            if status == 401 {
+                // Refused again with a token renewed for this call: the
+                // sign-in itself has ended.
+                if let Err(e) = chatgpt_plan::end_sign_in(&self.pool, &plan.id, "rejected_after_refresh").await {
+                    tracing::warn!(error = %e, "could not mark the ChatGPT sign-in ended");
+                }
+            }
+            return refused(chatgpt_plan::Failure::from_http(status, &text));
+        }
+    }
+
+    /// The plan path for non-streaming calls: the plan streams every answer,
+    /// so the stream is read whole and collapsed into one chat completion.
+    async fn post_chatgpt_plan(
+        &self,
+        path: &str,
+        body: &Value,
+        plan: &crate::api::chatgpt_plan::Plan,
+        model: &str,
+    ) -> Result<ApiResponse> {
+        let request = crate::api::chatgpt_plan::responses::to_responses_request(body, model);
+        let resp = match self.send_to_plan(&self.completion_http, &request, plan).await? {
+            Ok(resp) => {
+                let text = resp.text().await.map_err(|e| anyhow!("ChatGPT reply: {e}"))?;
+                let collapsed = crate::api::chatgpt_plan::responses::collapse(&text, model);
+                ApiResponse { status: collapsed.status, body: collapsed.body }
+            }
+            Err(refused) => refused,
+        };
+        // Tokens, the plan's model, and a cost of 0 meaning unknown: the
+        // plan reports none, and this call spent nothing from the wallet.
+        self.record_ai_usage(path, &json!({ "model": model }), &resp, crate::api::ai_calls::Route::ChatgptPlan)
+            .await;
+        Ok(resp)
+    }
+
+    /// The plan path for streaming calls. The caller reads chat-completion
+    /// chunks as it does from every other route.
+    async fn stream_chatgpt_plan(
+        &self,
+        body: &Value,
+        plan: &crate::api::chatgpt_plan::Plan,
+        model: &str,
+    ) -> Result<StreamOutcome> {
+        let request = crate::api::chatgpt_plan::responses::to_responses_request(body, model);
+        Ok(match self.send_to_plan(&self.stream_http, &request, plan).await? {
+            Ok(resp) => StreamOutcome::Stream(translated_stream(resp, model)),
+            Err(refused) => StreamOutcome::Error { status: refused.status, body: refused.body.to_string() },
+        })
     }
 
     /// Best-effort: record one `app_ai_calls` row for a successful `/v1/ai/*`
@@ -939,9 +1142,17 @@ impl BearerClient {
         body: &Value,
         session_affinity: Option<&str>,
     ) -> Result<StreamOutcome> {
-        // BYO fork — the streaming twin of the one in `post_json`. Gated on
-        // the same `diverts_to_byo` predicate so the two cannot drift.
+        // The plan and BYO forks, the streaming twins of the ones in
+        // `post_json`. Gated on the same `diverts_to_byo` predicate so the
+        // two cannot drift.
         if diverts_to_byo(path) {
+            match self.plan_route(body).await? {
+                PlanRoute::Plan { plan, model } => return self.stream_chatgpt_plan(body, &plan, &model).await,
+                PlanRoute::Refuse(resp) => {
+                    return Ok(StreamOutcome::Error { status: resp.status, body: resp.body.to_string() })
+                }
+                PlanRoute::Elsewhere => {}
+            }
             if let Some(byo) = byo_or_refuse(&self.pool).await? {
                 return self.stream_direct_upstream(body, &byo).await;
             }
@@ -1107,6 +1318,45 @@ impl BearerClient {
     }
 }
 
+/// A plan's Responses stream, read through the translator, as a response
+/// whose body is chat-completion SSE. An upstream read error ends the body
+/// with that error, which the reader reports as a dropped connection.
+fn translated_stream(upstream: reqwest::Response, model: &str) -> reqwest::Response {
+    use futures::StreamExt;
+    let model = model.to_string();
+    let body = async_stream::stream! {
+        let mut bytes = upstream.bytes_stream();
+        let mut translator = crate::api::chatgpt_plan::responses::StreamTranslator::new(&model);
+        while let Some(chunk) = bytes.next().await {
+            match chunk {
+                Ok(chunk) => {
+                    let out = translator.feed(&chunk);
+                    if !out.is_empty() {
+                        yield Ok::<Vec<u8>, std::io::Error>(out);
+                    }
+                    if translator.is_done() {
+                        return;
+                    }
+                }
+                Err(e) => {
+                    yield Err(std::io::Error::other(e.to_string()));
+                    return;
+                }
+            }
+        }
+        let tail = translator.finish();
+        if !tail.is_empty() {
+            yield Ok(tail);
+        }
+    };
+    let response = axum::http::Response::builder()
+        .status(200)
+        .header("content-type", "text/event-stream")
+        .body(reqwest::Body::wrap_stream(body))
+        .expect("a status and one static header always build");
+    reqwest::Response::from(response)
+}
+
 #[cfg(test)]
 mod byo_fork_tests {
     use super::*;
@@ -1185,6 +1435,7 @@ mod byo_fork_tests {
             atlas_url: String::new(),
             purpose: Purpose::User,
             feature: None,
+            chatgpt: crate::api::chatgpt_plan::Endpoints::openai(),
         };
 
         let chat = client
@@ -1227,6 +1478,7 @@ mod byo_fork_tests {
             atlas_url: String::new(),
             purpose: Purpose::User,
             feature: None,
+            chatgpt: crate::api::chatgpt_plan::Endpoints::openai(),
         };
 
         let Err(err) = client.post_json("/v1/ai/chat/completions", &json!({ "model": "m", "messages": [] })).await
@@ -1619,6 +1871,7 @@ mod payment_refusal_tests {
             atlas_url: atlas_url.clone(),
             purpose,
             feature: None,
+            chatgpt: crate::api::chatgpt_plan::Endpoints::openai(),
         };
 
         let body = json!({ "model": "m", "messages": [] });

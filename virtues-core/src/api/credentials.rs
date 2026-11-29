@@ -90,8 +90,7 @@ pub struct CredentialListItem {
 const INTERNAL_SOURCE_IDS: [&str; 3] = [
     crate::virtues_api::renew::SOURCE_ID,
     crate::api::settings_byo::BYO_SOURCE_ID,
-    // `api::chatgpt_plan::SOURCE_KEY`.
-    "__chatgpt_plan__",
+    crate::api::chatgpt_plan::SOURCE_KEY,
 ];
 
 /// List credentials, newest first. Pending rows are listed so the pairing

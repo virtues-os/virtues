@@ -187,13 +187,20 @@ pub struct DayShape {
     pub shaped: usize,
 }
 
+/// The registry type a day source's tag names. A tag may carry a qualifier
+/// after a colon (`message:imessage`, from the registry's `source_type_sql`),
+/// and the activation and span sets list only the bare type.
+fn base_source_type(source_type: &str) -> &str {
+    source_type.split_once(':').map_or(source_type, |(base, _)| base)
+}
+
 impl DayShape {
     pub fn of(sources: &[DaySource]) -> Self {
         let activation: Vec<&str> = virtues_registry::ontologies::activation_source_types();
         let spans: Vec<&str> = virtues_registry::ontologies::span_source_types();
         let acted = sources
             .iter()
-            .filter(|s| activation.contains(&s.source_type.as_str()))
+            .filter(|s| activation.contains(&base_source_type(&s.source_type)))
             .count();
         // Shape: something with a beginning and an end. An event IS a span, and you
         // cannot cut a day into spans using things that have no duration — a thousand
@@ -202,7 +209,7 @@ impl DayShape {
         // thing it must not invent.
         let shaped = sources
             .iter()
-            .filter(|s| spans.contains(&s.source_type.as_str()))
+            .filter(|s| spans.contains(&base_source_type(&s.source_type)))
             .count();
         Self { acted, shaped }
     }
@@ -248,7 +255,13 @@ pub async fn day_has_enough_to_segment(pool: &PgPool, date: NaiveDate) -> Result
 /// yesterday. This is a repair path for missed and failed nights, not a backfill
 /// tool: a box that imports a year of history should not silently spend a year
 /// of best-model calls writing an autobiography nobody asked for — that is an
-/// explicit-date decision (`config.date`, the chat tool, the CLI).
+/// explicit-date decision (`config.date`, the chat tool, the CLI, the setup
+/// pass through [`write_day_page`]).
+///
+/// The horizon alone does not keep imported history out, because an import
+/// fills the ninety days before the server existed as well. [`catchup_floor`]
+/// does: catch-up starts no earlier than
+/// [`DAYS_BEFORE_FIRST_COLLECTION`] days before the server began collecting.
 ///
 /// It was 14. A day that failed every hour for a fortnight then aged out of the
 /// window and was never tried again — on the box this was written against, a
@@ -258,6 +271,54 @@ pub async fn day_has_enough_to_segment(pool: &PgPool, date: NaiveDate) -> Result
 /// up. Ninety days is long enough that every day with evidence is either
 /// narrated or loudly parked long before it can fall off the edge.
 pub const CATCHUP_HORIZON_DAYS: i64 = 90;
+
+/// How many days before the server's first live collection automatic catch-up
+/// may reach. A day before that holds only what was imported, and a person
+/// asks for those days to be written, or they stay unwritten.
+pub const DAYS_BEFORE_FIRST_COLLECTION: i64 = 14;
+
+/// When this server began collecting the present: the first pairing of a
+/// device that collects, else the server's first boot, else now.
+///
+/// A device collects when its `source_id` names a catalog source (`ios`,
+/// `mac`). A viewer (the Tauri shell, a CLI, the local console) has none or
+/// the `__device__` sentinel. Revoked collectors count, because they collected
+/// while they were paired.
+///
+/// The signal is when data started ARRIVING, never when it happened: an
+/// import carries its rows' own dates, years back, but it arrives after the
+/// server exists, so no import can move this earlier. `paired_at` rather than
+/// `init_sync_started_at`: older servers never wrote that stamp and wrote it
+/// at their first sync after the fix, months late, while `paired_at` is set on
+/// every row and a re-pair keeps it. The data tables' own `created_at` says
+/// the same thing at the cost of scanning every one of them, every hour.
+///
+/// With no collecting device, `app_user_profile.created_at` is the server's
+/// first boot (the first migration writes the row), which is before any
+/// collection at all. Now is the answer for a server that has neither.
+pub async fn first_live_collection(pool: &PgPool) -> Result<chrono::DateTime<chrono::Utc>> {
+    let at: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
+        "SELECT COALESCE( \
+             (SELECT MIN(paired_at) FROM app_device \
+              WHERE source_id IS NOT NULL AND source_id <> '__device__'), \
+             (SELECT created_at FROM app_user_profile LIMIT 1), \
+             now())",
+    )
+    .fetch_one(pool)
+    .await?;
+    Ok(at)
+}
+
+/// The earliest day automatic catch-up may offer: the home-timezone date of
+/// [`first_live_collection`], less [`DAYS_BEFORE_FIRST_COLLECTION`].
+pub async fn catchup_floor(pool: &PgPool) -> Result<NaiveDate> {
+    let at = first_live_collection(pool).await?;
+    let zone = crate::timezone::home_timezone_or_utc(pool, at.date_naive()).await;
+    let first_day = zone
+        .parse::<Tz>()
+        .map_or_else(|_| at.date_naive(), |tz| at.with_timezone(&tz).date_naive());
+    Ok(first_day - chrono::Duration::days(DAYS_BEFORE_FIRST_COLLECTION))
+}
 
 /// Automatic attempts a day gets before the queue stops offering it.
 ///
@@ -286,7 +347,8 @@ const DUE_PREDICATE: &str = "w.narrated_at IS NULL \
              + interval '1 hour' * power(2, GREATEST(w.narration_attempts, 1) - 1) <= now())";
 
 /// Days strictly before `before` that are un-narrated and DUE — inside the
-/// horizon, not parked, and past their backoff — oldest first. Pure bookkeeping:
+/// horizon, on or after [`catchup_floor`], not parked, and past their
+/// backoff — oldest first. Pure bookkeeping:
 /// this says nothing about whether a day has evidence; [`next_catchup_day`]
 /// layers that on. Separated so the SQL can be tested against the real schema
 /// without ontology fixtures.
@@ -296,7 +358,7 @@ const DUE_PREDICATE: &str = "w.narrated_at IS NULL \
 /// only looked at existing rows could never find it.
 pub async fn catchup_candidates(pool: &PgPool, before: NaiveDate) -> Result<Vec<NaiveDate>> {
     let end = before - chrono::Duration::days(1);
-    let start = before - chrono::Duration::days(CATCHUP_HORIZON_DAYS);
+    let start = (before - chrono::Duration::days(CATCHUP_HORIZON_DAYS)).max(catchup_floor(pool).await?);
     if end < start {
         return Ok(Vec::new());
     }
@@ -539,27 +601,34 @@ pub async fn segment_day_events(pool: &PgPool, date: NaiveDate) -> Result<u32> {
     Ok(n)
 }
 
-/// What a forced re-cut of one day did.
+/// What a cut of one day did ([`cut_day`], [`recut_day`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Recut {
     /// Audio sessions rolled up first, so the dossier reads the day's own.
     pub sessions: u32,
-    /// Events the detective cut. Zero when the day has too little to cut or is
-    /// not over yet, and then no model was called.
+    /// Events the detective cut. Zero when the day has too little to cut, is
+    /// not over yet, or has not changed since its last cut, and then no model
+    /// was called.
     pub events: u32,
     /// Slivers absorbed and gaps labelled transit after the cut.
     pub gap_ops: u32,
 }
 
 /// Re-cut one day's events from scratch: forget its sources fingerprint so
-/// segmentation runs even when nothing changed, roll up its audio, cut it (one
-/// Standard call, when the day has enough to cut), then settle sleep and gaps.
-/// The new events carry no scores; `dayline::rescore_day` gives them theirs.
+/// segmentation runs even when nothing changed, then [`cut_day`].
 pub async fn recut_day(pool: &PgPool, date: NaiveDate) -> Result<Recut> {
     sqlx::query("UPDATE wiki_days SET sources_fingerprint = NULL WHERE date = $1")
         .bind(date)
         .execute(pool)
         .await?;
+    cut_day(pool, date).await
+}
+
+/// Cut one day's events the way the nightly chain does before its page: roll
+/// up its audio, cut it (one Standard call, when the day has enough to cut
+/// and its sources changed since the last cut), then settle sleep and gaps.
+/// The new events carry no scores; `dayline::rescore_day` gives them theirs.
+pub async fn cut_day(pool: &PgPool, date: NaiveDate) -> Result<Recut> {
     let sessions = crate::sessionize::audio::sessionize_day(pool, date).await?;
     let events = segment_day_events(pool, date).await?;
     crate::dayline::sleep::resolve_sleep_events(pool, date).await;
@@ -800,6 +869,38 @@ pub async fn narrate_day(pool: &PgPool, date: NaiveDate) -> Result<NarrateOutcom
     .await;
     lock.release().await;
     outcome
+}
+
+/// Write one finished day's page because a caller named the date. The setup
+/// pass uses it for the last 14 finished days.
+///
+/// It writes the page only. A written page stamps `narrated_at`, and the
+/// catch-up queue never offers a stamped day again, so a caller that wants
+/// the day's timeline cuts and scores it first ([`cut_day`], then
+/// `dayline::rescore_day`), as the nightly chain does.
+///
+/// It is [`narrate_day`] by explicit date: the same lock, guards, writer and
+/// outcomes. Like every explicit date it does not ask the catch-up queue's
+/// [`DayShape`] question, which is whether the day can be cut into events.
+/// The page asks only whether the day has substance (`has_substance` in
+/// [`crate::api::day_article`]): a day without it comes back `NotEnough`,
+/// with no model call and no stamp. It counts no attempt against the day,
+/// because the attempt budget belongs to the queue.
+///
+/// It has one guard of its own. A day that already has a page comes back
+/// `AlreadyWritten` and is left as it is, including the one page narration
+/// would replace: an unopened draft on a day whose `narrated_at` is unset,
+/// which is what an older server's page can look like.
+///
+/// Its model calls land in `app_ai_calls` under
+/// [`crate::api::day_article::AI_FEATURES`], the features the nightly page
+/// records too.
+pub async fn write_day_page(pool: &PgPool, date: NaiveDate) -> Result<NarrateOutcome> {
+    if day_page(pool, date).await?.is_some() {
+        tracing::debug!(date = %date, "the day already has a page - leaving it");
+        return Ok(NarrateOutcome::AlreadyWritten);
+    }
+    narrate_day(pool, date).await
 }
 
 async fn stamp_narrated<'e>(executor: impl sqlx::PgExecutor<'e>, date: NaiveDate) -> Result<()> {
@@ -2929,6 +3030,64 @@ mod queue_tests {
         NaiveDate::from_ymd_opt(y, m, day).unwrap()
     }
 
+    /// Pair a device at noon UTC on `on`. `source` is its catalog source, or
+    /// `None` for a viewer.
+    async fn pair_device(pool: &PgPool, id: &str, source: Option<&str>, on: NaiveDate, revoked: bool) {
+        sqlx::query(
+            "INSERT INTO app_device (id, user_id, kind, label, source_id, paired_at, revoked_at) \
+             VALUES ($1, $2, 'mobile_app', 'Phone', $3, $4, CASE WHEN $5 THEN now() END)",
+        )
+        .bind(id)
+        .bind(crate::middleware::http::OWNER_USER_ID)
+        .bind(source)
+        .bind(on.and_hms_opt(12, 0, 0).unwrap().and_utc())
+        .bind(revoked)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    /// A server that has been collecting since long before any day a test
+    /// asks about, so the horizon is the only bound on the queue.
+    async fn collecting_for_a_long_time(pool: &PgPool) {
+        pair_device(pool, "dev_phone", Some("ios"), d(2025, 1, 1), false).await;
+    }
+
+    fn source(source_type: &str) -> DaySource {
+        DaySource {
+            source_type: source_type.to_string(),
+            id: format!("{source_type}_1"),
+            timestamp: chrono::Utc::now(),
+            label: "Nick".to_string(),
+            preview: None,
+            continuous: false,
+        }
+    }
+
+    /// A message's tag carries its channel (`message:imessage`), and messages
+    /// are something you did. Compared whole, the tag matched nothing, so no
+    /// day ever counted a message.
+    #[test]
+    fn a_message_tagged_with_its_channel_is_something_you_did() {
+        let day = [
+            source("message:imessage"),
+            source("message:sms"),
+            source("message:imessage"),
+            source("calendar"),
+        ];
+        assert_eq!(DayShape::of(&day), DayShape { acted: 4, shaped: 1 });
+        assert!(DayShape::of(&day).is_enough());
+
+        // Messages are moments, so a day of them alone still has no shape.
+        let moments = [source("message:imessage"), source("message:imessage"), source("message:sms")];
+        assert_eq!(DayShape::of(&moments), DayShape { acted: 3, shaped: 0 });
+        assert!(!DayShape::of(&moments).is_enough());
+
+        // A sensor noticing you exist is not something you did, qualified or not.
+        let watch = [source("heart_rate"), source("steps"), source("email_sent"), source("calendar")];
+        assert_eq!(DayShape::of(&watch), DayShape { acted: 1, shaped: 1 });
+    }
+
     async fn set_attempts(pool: &PgPool, date: NaiveDate, attempts: i32, hours_ago: i64) {
         get_or_create_day(pool, date).await.unwrap();
         sqlx::query(
@@ -2950,6 +3109,7 @@ mod queue_tests {
     /// offered.
     #[sqlx::test]
     async fn catchup_candidates_are_due_un_narrated_days_oldest_first(pool: PgPool) {
+        collecting_for_a_long_time(&pool).await;
         let before = d(2026, 9, 9);
         let all = catchup_candidates(&pool, before).await.unwrap();
         assert_eq!(all.len(), CATCHUP_HORIZON_DAYS as usize);
@@ -3037,6 +3197,7 @@ mod queue_tests {
     /// would offer is a date `day_is_due` calls due, and the reverse.
     #[sqlx::test]
     async fn day_is_due_agrees_with_the_queue(pool: PgPool) {
+        collecting_for_a_long_time(&pool).await;
         let before = d(2026, 9, 9);
         let narrated = before - chrono::Duration::days(3);
         get_or_create_day(&pool, narrated).await.unwrap();
@@ -3067,8 +3228,57 @@ mod queue_tests {
     /// must be refused by the same gate the segmenter applies.
     #[sqlx::test]
     async fn next_catchup_day_refuses_days_without_evidence(pool: PgPool) {
+        collecting_for_a_long_time(&pool).await;
         let got = next_catchup_day(&pool, d(2026, 9, 9)).await.unwrap();
         assert_eq!(got, None);
+    }
+
+    /// Catch-up never reaches further back than a fortnight before the server
+    /// began collecting. An import fills years of days with messages and
+    /// calendar entries, and catch-up would otherwise write up every one of
+    /// them inside its horizon without anyone asking.
+    #[sqlx::test]
+    async fn catchup_never_reaches_before_collection_began(pool: PgPool) {
+        let before = d(2026, 9, 9);
+
+        // No collecting device: the server's first boot is the start.
+        sqlx::query("UPDATE app_user_profile SET created_at = $1")
+            .bind(d(2026, 8, 30).and_hms_opt(12, 0, 0).unwrap().and_utc())
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(catchup_floor(&pool).await.unwrap(), d(2026, 8, 16));
+        let c = catchup_candidates(&pool, before).await.unwrap();
+        assert_eq!(c.first(), Some(&d(2026, 8, 16)));
+
+        // A viewer that paired earlier collects nothing, so it moves nothing.
+        pair_device(&pool, "dev_shell", Some("__device__"), d(2026, 3, 1), false).await;
+        pair_device(&pool, "dev_cli", None, d(2026, 3, 2), false).await;
+        assert_eq!(catchup_floor(&pool).await.unwrap(), d(2026, 8, 16));
+
+        // The first collector's pairing is the start, once there is one.
+        pair_device(&pool, "dev_phone", Some("ios"), d(2026, 9, 1), false).await;
+        assert_eq!(catchup_floor(&pool).await.unwrap(), d(2026, 8, 18));
+        let c = catchup_candidates(&pool, before).await.unwrap();
+        assert_eq!(c.first(), Some(&d(2026, 8, 18)), "nothing older than a fortnight before collection");
+        assert_eq!(c.last(), Some(&d(2026, 9, 8)));
+        assert_eq!(c.len(), 22);
+
+        // A revoked collector still collected while it was paired.
+        pair_device(&pool, "dev_old_mac", Some("mac"), d(2026, 8, 25), true).await;
+        assert_eq!(catchup_floor(&pool).await.unwrap(), d(2026, 8, 11));
+    }
+
+    /// A server that began collecting today offers the fortnight before it
+    /// and nothing older, whatever the horizon would allow.
+    #[sqlx::test]
+    async fn a_new_server_offers_only_the_fortnight_before_it(pool: PgPool) {
+        let today = chrono::Utc::now().date_naive();
+        pair_device(&pool, "dev_phone", Some("ios"), today, false).await;
+        let c = catchup_candidates(&pool, today).await.unwrap();
+        assert_eq!(c.len(), DAYS_BEFORE_FIRST_COLLECTION as usize);
+        assert_eq!(c.first(), Some(&(today - chrono::Duration::days(DAYS_BEFORE_FIRST_COLLECTION))));
+        assert_eq!(c.last(), Some(&(today - chrono::Duration::days(1))));
     }
 
     #[sqlx::test]
@@ -3839,6 +4049,69 @@ mod dossier_tests {
         let out = narrate_day(&pool, opened).await.unwrap();
         assert!(matches!(out, NarrateOutcome::Kept(SaveOutcome::KeptOpened)), "{out:?}");
         assert!(stamped(opened).await);
+    }
+
+    /// The setup pass's write by explicit date: a day without substance is
+    /// skipped before any model call and left unstamped, and a day that has
+    /// a page keeps it, also the unopened draft narration would replace.
+    #[sqlx::test]
+    async fn a_requested_day_is_written_once_and_only_with_substance(pool: PgPool) {
+        let narrated_at = |date: NaiveDate| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_scalar::<_, Option<chrono::DateTime<chrono::Utc>>>(
+                    "SELECT narrated_at FROM wiki_days WHERE date = $1",
+                )
+                .bind(date)
+                .fetch_optional(&pool)
+                .await
+                .unwrap()
+                .flatten()
+            }
+        };
+        let ai_calls = || {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_scalar::<_, i64>("SELECT count(*) FROM app_ai_calls WHERE feature = ANY($1)")
+                    .bind(crate::api::day_article::AI_FEATURES.to_vec())
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap()
+            }
+        };
+
+        // Nothing to write from: no model call, and no stamp, so the day can
+        // still be written once its record arrives.
+        let thin = NaiveDate::from_ymd_opt(2026, 8, 12).unwrap();
+        let out = write_day_page(&pool, thin).await.unwrap();
+        assert!(matches!(out, NarrateOutcome::NotEnough), "{out:?}");
+        assert_eq!(narrated_at(thin).await, None);
+        assert_eq!(ai_calls().await, 0);
+
+        // A draft an older server wrote, never opened, and no stamp:
+        // narration would write over it; a requested write leaves it.
+        let drafted = NaiveDate::from_ymd_opt(2026, 8, 13).unwrap();
+        let day = get_or_create_day(&pool, drafted).await.unwrap();
+        save_day_article(&pool, &day.id, drafted, OLD_PAGE).await.unwrap();
+        sqlx::query("UPDATE wiki_days SET narrated_at = NULL WHERE id = $1")
+            .bind(&day.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let page = day_page(&pool, drafted).await.unwrap().unwrap();
+        let out = write_day_page(&pool, drafted).await.unwrap();
+        assert!(matches!(out, NarrateOutcome::AlreadyWritten), "{out:?}");
+        assert_eq!(page_row(&pool, &page.page_id).await.0, OLD_PAGE);
+
+        // Written already: left as it is.
+        sqlx::query("UPDATE wiki_days SET narrated_at = now() WHERE id = $1")
+            .bind(&day.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let out = write_day_page(&pool, drafted).await.unwrap();
+        assert!(matches!(out, NarrateOutcome::AlreadyWritten), "{out:?}");
+        assert_eq!(ai_calls().await, 0);
     }
 
     /// A day has one writer at a time, across connections, and a writer that

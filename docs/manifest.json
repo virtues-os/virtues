@@ -27,7 +27,8 @@
 						{ "slug": "setup/sources/apple-health", "title": "Apple Health", "planned": true },
 						{ "slug": "setup/sources/finance", "title": "Banks & cards", "planned": true }
 					]
-				}
+				},
+				{ "slug": "setup/meet-yourself", "title": "Meet yourself" }
 			]
 		},
 		{
@@ -78,7 +79,7 @@
 			"title": "Understand",
 			"pages": [
 				{ "slug": "understand/privacy", "title": "What leaves the box", "planned": true },
-				{ "slug": "understand/byo-ai", "title": "Bring your own AI", "planned": true },
+				{ "slug": "understand/byo-ai", "title": "Bring your own AI" },
 				{ "slug": "understand/glossary", "title": "Glossary" }
 			]
 		}

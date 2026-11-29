@@ -199,7 +199,10 @@ impl AgentLoop {
             // How this turn ends. Assigned at each break; reported once, below.
             let finish: FinishReason;
 
-            let byo = crate::api::settings_byo::byo_is_active(&pool).await;
+            // Off the gateway: the owner's own endpoint or their ChatGPT
+            // plan. Neither takes the gateway's fields.
+            let byo = crate::api::chatgpt_plan::route_for(&pool, None).await
+                != crate::api::ai_calls::Route::Wallet;
             // The model does not change mid-turn, so neither do these.
             let facts = crate::api::model_catalog::reasoning_facts(&model);
             let gateway_options = turn::gateway_options(facts.as_ref(), byo);

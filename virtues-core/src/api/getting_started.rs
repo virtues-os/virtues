@@ -62,7 +62,8 @@ pub struct Step {
     pub id: &'static str,
     pub title: &'static str,
     pub status: StepStatus,
-    /// How a done step got done, where it matters ("subscription" | "byo"),
+    /// How a done step got done, where it matters ("subscription" | "byo" |
+    /// "chatgpt_plan"),
     /// or, on an open `connect_ai`, "linked": signed in, with no
     /// subscription behind the account, or "unchecked": signed in, and the
     /// Virtues account service couldn't be asked whether the account pays.
@@ -207,7 +208,8 @@ fn connect_ai_reading(linked: bool, skip: bool, payment: Option<Payment>, byo: b
 }
 
 /// Can the box call a model right now. The light predicate for the chat
-/// turn: the subscription key or an active BYO row, plus the dev skip. It
+/// turn: the subscription key, an active BYO row or a signed-in ChatGPT
+/// plan, plus the dev skip. It
 /// counts a free account's link on purpose: asking atlas on every turn
 /// would slow each one, and the wallet refuses an unpaid call with a better
 /// reason than this could. Setup's stricter reading is
@@ -220,7 +222,9 @@ pub async fn ai_connected(pool: &PgPool) -> bool {
     let linked = crate::virtues_api::renew::has_api_key(pool)
         .await
         .unwrap_or(false);
-    linked || crate::api::settings_byo::byo_is_active(pool).await
+    linked
+        || crate::api::settings_byo::byo_is_active(pool).await
+        || crate::api::chatgpt_plan::is_signed_in(pool).await
 }
 
 fn dev_skip() -> bool {
@@ -246,6 +250,7 @@ pub async fn compute(pool: &PgPool) -> Result<GettingStartedState> {
     };
 
     let byo = crate::api::settings_byo::byo_is_active(pool).await;
+    let chatgpt_plan = crate::api::chatgpt_plan::is_signed_in(pool).await;
     // `account` is the link, or the dev skip marking every setup step done —
     // which is exactly the dev arm this needs. A link is identity, not
     // billing: Setup signs in before pairing, so a free account links too,
@@ -264,7 +269,8 @@ pub async fn compute(pool: &PgPool) -> Result<GettingStartedState> {
         None
     };
     let ai = connect_ai_reading(done("account"), dev_skip(), payment, byo);
-    let ai_connected = ai.connected;
+    // A signed-in ChatGPT plan answers every text turn, whatever else is set.
+    let ai_connected = ai.connected || chatgpt_plan;
 
     type ProfileRow = (
         Option<String>,
@@ -400,8 +406,8 @@ pub async fn compute(pool: &PgPool) -> Result<GettingStartedState> {
             id: "connect_ai",
             title: title("connect_ai"),
             status: status("connect_ai", ai_connected),
-            via: ai.via,
-            detail: ai.detail,
+            via: if chatgpt_plan { Some("chatgpt_plan") } else { ai.via },
+            detail: if chatgpt_plan { None } else { ai.detail },
             connected: None,
             sources: None,
             underway: false,

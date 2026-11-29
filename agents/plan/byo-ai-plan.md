@@ -6,8 +6,11 @@ resolver and per-route audio encoder (Phase 2), many credentials (3b), the
 "Test this slot" probes (4), and the per-slot route UI (6).
 
 A second kind of credential, a ChatGPT plan reached through OpenAI's sign-in,
-was spiked on 2026-11-18. It is proposed in its own section below, with nothing
-built and its decisions open.
+was spiked on 2026-11-18. Its server side and the app's side are built on
+`wave` and not yet run against OpenAI; the section below says what was built,
+what differs from the proposal, the first test with a real account, and which
+decisions are still open. Decision 1 blocks a release, and it is not code: see
+"What blocks a release".
 
 Shipped, and not re-described here: every chat completion forks at
 `BearerClient` (no per-caller opt-in, no fallback to the wallet on failure),
@@ -172,12 +175,132 @@ that would spend the user's money to paper over their misconfiguration.
   Omni as a "system slot."
 - Per-slot route selector, with the wallet as the visible default.
 
-## Signing in with a ChatGPT plan (proposed, nothing built)
+## Signing in with a ChatGPT plan (server side built, not released)
 
-Nothing in this section is decided. On 2026-11-18 the owner asked whether a
-person can bring their own OpenAI account, and a spike the same day showed the
-mechanism works. This section records what was measured, proposes a design, and
-lists the decisions that block it.
+On 2026-11-18 the owner asked whether a person can bring their own OpenAI
+account, and a spike the same day showed the mechanism works. This section
+records what was measured, the design, what the server now does, and the
+decisions still open.
+
+### What is built (2026-11-23, on `wave`)
+
+All of it is in `virtues-core/src/api/chatgpt_plan/` and tested against a
+local stub of OpenAI's token, models and Responses endpoints. None of it has
+been run against OpenAI.
+
+- **Routes.** `POST /api/ai/chatgpt/start` returns `{auth_url, state}`;
+  `POST /api/ai/chatgpt/finish` takes `{code, state, client_id?}`, or
+  `{state, error, error_description?}` when OpenAI's callback carried an OAuth
+  error, and returns `{connected, email, plan, confirmation_due}`;
+  `GET /api/ai/chatgpt` returns
+  `{connected, sign_in_ended, email, plan, models, slot_models, confirmation_due}`;
+  `POST /api/ai/chatgpt/confirmation` records that the one-time confirmation
+  was seen and returns `{}`, or 409 when no plan is signed in;
+  `DELETE /api/ai/chatgpt` signs out and returns `{}`, or `{warning}` when
+  OpenAI did not confirm it. Every write takes the owner proof, like the BYO
+  key. `plan` is read from the ID token's `chatgpt_plan_type` claim and is
+  often null, because OpenAI's published claims do not list it.
+  `sign_in_ended` means text is refused until the person signs in again or
+  signs out. `slot_models` maps `lite`, `standard` and `deep` to the plan's
+  `{slug, name}` for that slot, so the model picker names the model that
+  answers.
+- **The one-time confirmation.** OpenAI's UI guidelines ask for a message
+  after the first sign-in only, titled "You're using your ChatGPT plan" with
+  a "Got it" action, saying that eligible requests use the plan and that
+  usage is managed in ChatGPT's settings. They give no body text, so ours is
+  "Your assistant's chat and background writing now use your ChatGPT plan
+  and count against its limits. You can manage its usage in ChatGPT's
+  settings." The server stores `confirmation_seen_at` in the plan row's
+  metadata, and `confirmation_due` stays false while any plan row on the
+  server, signed in or retired, carries it. So it shows once per server, on
+  whichever device opens the page first, and a later sign-in does not show
+  it again, even for another ChatGPT account. It sits inline in the
+  component, not as a modal, so Setup's plain page and Settings style it like
+  the rest.
+- **A registration OpenAI no longer accepts.** The app relays a callback
+  that carried `error=` to finish instead of ending there, and the server
+  redeems the attempt, then words the refusal. For `invalid_client` or
+  `unauthorized_client` on an attempt that reused a saved client, it removes
+  that client id from every plan row, so the next start registers again. The
+  sign-in pages name no code for this; `unauthorized_client` is RFC 6749's
+  code for the authorize endpoint and `invalid_client` is the one OpenAI's
+  refresh errors name. RFC 6749 also says an authorization server must not
+  redirect for an unknown client at all. If OpenAI follows that, the person
+  sees OpenAI's own error page and the app's wait times out after five
+  minutes, with nothing forgotten. Only the first test with a real account
+  can say which happens (step 2 below).
+- **The issued client id has to reach the server.** A first registration's
+  callback carries it, and the code cannot be exchanged without it, so the
+  app relays `client_id` with `code` and `state`. A later sign-in reuses the
+  saved one and needs nothing extra.
+- **Sign-in.** Dynamic registration, PKCE S256, the `127.0.0.1:1455` callback,
+  an `ext_agent_host_id` made once (`box` secret `chatgpt_plan_host_id`), and
+  ID-token verification against OpenAI's JWKS (RS256, issuer, audience,
+  expiry, nonce) with `ring`. Attempts live in memory for ten minutes and are
+  redeemed once. A grant without `chatgpt.tokens.use.direct` stores nothing.
+- **Storage.** One `credentials` row (`key = '__chatgpt_plan__'`). The tokens
+  and the access token's expiry are sealed in the payload; `expires_at` and
+  `next_refresh_at` stay empty so Attention and the credential-refresh applet
+  leave the row alone. Sign-out revokes at OpenAI (three tries), then revokes
+  the row and empties it; the row keeps the client id, so the next sign-in
+  reuses the registration. The key is in `box_status::non_source_ids`, so it
+  never counts as a data source. No migration.
+- **One refresher.** `access_token` refreshes five minutes before expiry
+  under a `FOR UPDATE` lock on the row, so any process (the server, an
+  applet, transcription) that finds the token stale waits and reads the
+  replacement. A refresh error that ends the session marks the row
+  `reauth_required` and empties it; a network failure keeps the tokens.
+  Sign-out takes the same lock and retires the row before it lets go: a
+  refresh in flight finishes first, and the refresh token sign-out revokes is
+  the one that refresh stored.
+- **Routing.** At the door (`virtues_api/client.rs`), ahead of the BYO fork:
+  a chat completion whose model fills Lite, Standard or Deep (by slot default
+  or the owner's pin) and carries no audio goes to the plan. Image and Omni
+  calls go to the BYO key, else the wallet, else a 402
+  `chatgpt_plan_text_only`. `chatgpt_plan::answered_by_checked` gives the
+  chat and headless recorders the same answer per model, from the model's
+  slot and whether the turn's messages carried audio or video, so a turn with
+  audio is labelled with the key or the wallet that answered it. app_ai_calls
+  records `chatgpt_plan` with the plan's model, tokens, and cost 0.
+  `route_for` still answers by slot alone for the agent loop's choice of
+  gateway fields, so on a box with a signed-in plan a turn with audio reaches
+  the wallet without them. Getting started counts a signed-in plan as
+  `connect_ai` done (`via: "chatgpt_plan"`).
+- **Models.** Read from `/v1/models` at sign-in and on each status read,
+  keeping `visibility: "list"` in OpenAI's order. Each text slot keeps its
+  pick while it is listed, else takes the catalog's own model for the slot
+  when that is an `openai/` model the plan lists, else the first listed. The
+  map is stored on the row; nothing in code names a plan model. There is no
+  route yet for the person to change a pick.
+- **Translation** (`responses.rs`), as proposed, with three differences:
+  leading system messages become `instructions` and later ones become
+  `developer` input items; function tools go at the top level, because the
+  shape a namespaced call comes back in was not measured; and reasoning
+  items are echoed without their `id`, since nothing is stored. Effort folds
+  to `low`, `medium` or `high`, and thinking off becomes `low`. A
+  non-streaming caller gets the stream collapsed into one chat completion.
+- **Errors.** A 401 refreshes and asks once more; a second 401 ends the
+  sign-in. The three error shapes become one sentence each. The usage limit
+  is a 429 whose sentence links to ChatGPT's usage settings, with no reset
+  time, percent or count. `system_completion` shows the plan's sentence
+  instead of "virtues-api error".
+
+The app's side is built on `wave` too and not run against OpenAI: the
+desktop app's `chatgpt_sign_in` command (`apps/web/src-tauri/src/chatgpt_plan.rs`)
+and the component Settings and Setup mount
+(`apps/web/src/lib/components/ai/ChatGptPlan.svelte`), whose button reads
+"Continue with ChatGPT" as OpenAI's guidelines ask. The model picker
+(`settings/ModelRows.svelte`) shows "Using ChatGPT plan" under each text
+role's plan model, with OpenAI's "Manage usage" link. The model catalog
+(`components/ModelCatalog.svelte`) hides Virtues AI's retention and training
+columns while a plan holds the text roles, signed in or ended, and while the
+app cannot tell (`modelSlots.showsVirtuesPosture`). It says who answers those
+roles instead.
+
+Not built: the terminal sign-in path for a server with no app nearby, a
+route to change the slot map, the probes on a plan's models,
+`prompt_cache_key`, the Manage usage link on the Usage page, and the line on
+a pricing page that says which of our plans support it.
 
 OpenAI calls the feature Sign in with ChatGPT, with an optional capability
 named ChatGPT plan usage. It is a preview. The docs are at
@@ -185,6 +308,161 @@ named ChatGPT plan usage. It is a preview. The docs are at
 there is also served as markdown at the same URL with `.md` appended.
 Anthropic's terms forbid the equivalent for Claude plans, so this section
 covers OpenAI only.
+
+### What blocks a release
+
+Besides the first test below, a release needs OpenAI's permission, which no
+code change can supply. OpenAI's docs describe the self-serve sign-in for "open-source and locally hosted
+apps", and send a "paid or remotely hosted app" to an interest form
+(`https://openai.com/form/sign-in-with-chatgpt-interest/`). Virtues runs on
+the person's own server and charges a subscription, so only OpenAI can say
+which side of that line it is on. A release that offers Continue with ChatGPT
+needs OpenAI's go-ahead in writing first. This is decision 1 below, and it is
+open. This plan records no submission of the form and no answer from OpenAI.
+
+Until then the feature stays on `wave`. The manual page
+[`docs/understand/byo-ai.md`](../../docs/understand/byo-ai.md) already
+describes the ChatGPT sign-in, and the manual publishes from `main` and
+claims only what ships, so those sections must not reach `main` before
+OpenAI's go-ahead. The first test below can still run, since it uses the
+owner's own account on his own server.
+
+### First test with a real account
+
+A checklist for the owner to run once, on a Mac app and a server built from
+the same `wave` commit, with his own ChatGPT login. The account is his, so he
+signs in himself; nothing here asks anyone else to enter it. Each step says
+what should happen, what to read when it does not, and what to change. Run
+it once with the server on a different machine from the Mac, because the
+spike never exchanged the code anywhere but the computer the browser ran on.
+
+Read the server's log while you go: on a server, `sudo journalctl -u virtues
+-f`; in a dev checkout, the `make dev` output. This feature's lines start with
+`ChatGPT sign-in:`, `ChatGPT plan status:`, `ChatGPT sign-out:` or name "the
+ChatGPT plan". The row to look at is
+
+```sql
+SELECT status, status_reason, metadata->>'client_id' AS client,
+       metadata->'scopes' AS scopes, metadata->>'email' AS email,
+       metadata->>'plan' AS plan, metadata->'models' AS models,
+       metadata->'slot_models' AS slots,
+       metadata ? 'confirmation_seen_at' AS confirmed, updated_at
+  FROM credentials WHERE key = '__chatgpt_plan__' ORDER BY created_at;
+```
+
+and the calls are in
+
+```sql
+SELECT created_at, feature, route, model, prompt_tokens,
+       completion_tokens, cost_micros, status
+  FROM app_ai_calls ORDER BY created_at DESC LIMIT 10;
+```
+
+Paste neither a token nor the sealed payload anywhere. Every value above is
+safe to read on screen; the tokens are in `secrets_ciphertext` and stay
+there.
+
+1. **Sign-in round trip and the client id.** In Settings, open Models and
+   spending, then Your own AI provider, and choose Continue with ChatGPT.
+   OpenAI's page should suggest the name Virtues, then the browser should
+   say "You can close this window and go back to Virtues", and the app
+   should say Signed in as your email. The row should be `active`, its
+   client should start `oaiapp_` and never be `dynamic_agent_client`, and
+   its scopes should include `chatgpt.tokens.use.direct`.
+   - "OpenAI's sign-in didn't return the client id your server needs": the
+     callback names the issued id differently. Read the redirect address in
+     the browser's address bar and change `judge` in
+     `apps/web/src-tauri/src/chatgpt_plan.rs`, which reads `client_id`.
+   - "OpenAI didn't accept that sign-in": the log line `ChatGPT sign-in: the
+     code exchange was refused` carries OpenAI's code. `invalid_grant` from a
+     server on another machine means the code cannot travel, and the terminal
+     path and the plan's procedure for a remote host need rethinking.
+   - Sign out and choose Continue with ChatGPT again. OpenAI should show an
+     account choice with no consent screen, and the row should keep the same
+     client. A second Virtues among the apps in ChatGPT's settings means the
+     saved client was not reused.
+2. **A registration OpenAI no longer accepts.** Run this last, after step 11.
+   Disconnect Virtues in ChatGPT's settings, then choose Continue with
+   ChatGPT. OpenAI's docs say revoking a session does not delete the client,
+   and do not say what disconnecting does. Write down what happens:
+   - The app says "OpenAI no longer accepts the registration your server
+     saved…" and the log has `ChatGPT sign-in: OpenAI's callback carried an
+     error` with the code. The client is gone from the row, and the next
+     Continue with ChatGPT registers again. This is the case the code
+     handles.
+   - OpenAI shows its own error page and the app gives up after five
+     minutes. Note the page's words and the address. The server then never
+     hears the code, and needs another signal, such as forgetting a saved
+     client after a timed-out sign-in that reused it.
+   - The sign-in simply works with the old client. Disconnecting only ended
+     the grant, and nothing needs to change.
+3. **The ID token's claims.** The row's email should be the account's. Its
+   plan may be null, since OpenAI's published claims do not list
+   `chatgpt_plan_type`; a value there is a bonus. A failure reads "Your
+   server couldn't verify OpenAI's sign-in", and the log line `ChatGPT
+   sign-in: the ID token did not verify` names the check: the issuer
+   (`Endpoints::openai().issuer`, `https://auth.openai.com`), the audience,
+   the expiry or the nonce. Fix that check in `verify_with_keys` in
+   `oauth.rs`.
+4. **The one-time confirmation.** After the first sign-in the page shows
+   "You're using your ChatGPT plan" with Got it. Choose Got it, and the row's
+   `confirmed` turns true. Open the same page on the phone: it should not
+   show again.
+5. **`/v1/models` field names.** The row's models should list each model's
+   `slug`, `display_name` and `context_window`, in OpenAI's order, and every
+   text slot should name one of them. Models and spending should show the
+   plan's model names with "Using ChatGPT plan" under each. An empty list
+   with `ChatGPT sign-in: could not list the plan's models yet`, or slugs
+   where names belong, means the fields differ from what `fetch_models` in
+   `mod.rs` reads (`models[].slug`, `display_name`, `visibility`,
+   `context_window`). Change it there.
+6. **A streamed reply.** Start a chat and ask something short. The reply
+   should stream in, and the newest call should read `route = chatgpt_plan`,
+   the plan's model, real token counts and cost 0. "ChatGPT refused this
+   request (400): …" names a field the route does not take; drop it in
+   `to_responses_request` in `responses.rs`.
+7. **A tool call.** Ask something only the record can answer, such as what
+   you did yesterday, so the assistant runs a tool. The tool should run and
+   the reply should use what it found. If OpenAI refuses the top-level
+   function tools (a 400 with `subscription_sharing_unsupported_capability`
+   and a `param` such as `tools[0]`, which reads "Your ChatGPT plan can't take
+   part of this request (tools[0])"), switch to the namespace shape the
+   preview limits ask for:
+   - In `translate_tools`, send one tool
+     `{"type": "namespace", "name": "virtues", "description": "…", "tools": [ … ]}`
+     holding the function tools as they are translated now.
+   - A namespaced call comes back with a `namespace` field on its
+     `function_call` item. Keep it on the tool call the stream translator
+     builds, and send it back on the `function_call` input item next turn.
+   - Change the stub's `responses` handler in `stub.rs` and the tool
+     round-trip test in `tests.rs` to the same shape.
+8. **A JSON-schema background call.** No text job sends `response_format`
+   today. The only caller is the transcription applet, which carries audio
+   and never reaches the plan. The spike measured `text.format` with a JSON
+   schema at 200 on 2026-11-18, and the translation is tested against the
+   stub. So check that background writing runs on the plan instead: after a
+   day's summary or thread suggestions run, the calls should include rows
+   with those features and `route = chatgpt_plan`. When a text job first
+   asks for a JSON schema, run it once here before release.
+9. **Refresh after an hour.** Leave the server signed in for more than an
+   hour, then send a message. It should answer, and the row's `updated_at`
+   should move: the access token lasts an hour and renews five minutes
+   before it ends. `could not refresh the ChatGPT plan's token` is a network
+   or 5xx failure and keeps the tokens. `the ChatGPT plan's refresh token no
+   longer works` ends the sign-in, with OpenAI's code in the line, and the
+   next reply says to sign in again.
+10. **The usage-limit sentence.** It cannot be forced from Virtues. To see it,
+    set a small weekly limit for Virtues in ChatGPT's usage settings and use
+    it up. The reply should be "You've reached your ChatGPT plan's usage
+    limit for now. You can see your limits at
+    https://chatgpt.com/settings/usage.", and no call in that minute should
+    read `wallet`. Any other sentence names the code OpenAI sent; add it to
+    `from_error_object` in `responses.rs`.
+11. **Sign-out.** Choose Sign out. The page should say "Signed out. Your
+    assistant no longer uses your ChatGPT plan." rather than the warning that
+    OpenAI did not confirm it, and the row should be `revoked` with its
+    client kept. The next chat call should read `wallet` or `byo`. `ChatGPT
+    sign-out: OpenAI did not confirm the revocation` carries OpenAI's answer.
 
 ### What the app has today, the change, and why
 
@@ -372,9 +650,14 @@ support it. Decision 4 below covers the one that conflicts with our own rules.
 Slices 1 and 2 do not depend on each other. Nothing reaches a release before
 decision 1 has an answer.
 
-### Decisions that block it
+### Decisions still open
 
-1. **May a paid product use the self-serve sign-in?** OpenAI's docs describe
+The build sends all text work to the plan (the second answer to decision 3)
+and writes the translation (decision 2). Neither is recorded here as the
+owner's decision.
+
+1. **May a paid product use the self-serve sign-in?** This is what blocks a
+   release (see "What blocks a release"). OpenAI's docs describe
    it for "open-source and locally hosted apps" and send "paid or remotely
    hosted" apps to an interest form. Virtues runs on the person's own server
    and charges a subscription. Example: Nick pays for Virtues and for ChatGPT
@@ -485,8 +768,9 @@ What the probes showed:
 
 - **Per-provider request translation.** If a user wants Anthropic-native or
   Google-native shapes, they point BYO at a gateway that speaks them. We have
-  refused this twice and should keep refusing. The ChatGPT plan section
-  proposes one exception; this rule stands until the owner decides it.
+  refused this twice and should keep refusing. The ChatGPT plan's Responses
+  translation is built as one exception; this rule stands for every other
+  provider until the owner decides otherwise.
 - **Local chat models as a supported slot.** Enthusiast lane at most; tool
   calling through OpenAI-compat shims is exactly what `slot_model_smoke`
   exists to catch.

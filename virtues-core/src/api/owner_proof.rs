@@ -16,6 +16,11 @@
 //!   redeems into a full device, so leaving it open would undo the other two.
 //! - `POST` and `DELETE /api/settings/byo-key`, because whoever sets the AI key
 //!   receives every message the assistant sends out.
+//! - `POST /api/ai/chatgpt/start`, `POST /api/ai/chatgpt/finish` and
+//!   `DELETE /api/ai/chatgpt`, for the same reason: a finished ChatGPT
+//!   sign-in decides which account receives every text request. Its
+//!   `POST /api/ai/chatgpt/confirmation`, which records that the one-time
+//!   confirmation was seen, takes the proof too, like every write there.
 //! - `POST /api/billing/auto-topup`, because turning it on charges the owner's
 //!   card and clears the breaker that stops a failing card being retried.
 //! - `GET /ws/terminal` and `POST /api/terminal/paste`, a shell on the box as

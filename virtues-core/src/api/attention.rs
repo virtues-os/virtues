@@ -361,12 +361,17 @@ fn backup_items(items: &mut Vec<AttentionItem>, state: &str, _age_seconds: Optio
 }
 
 /// `(credential id, name, status)` for every connection that needs the owner.
+/// A ChatGPT plan whose sign-in ended is left out: it says so in the reply
+/// that needed it, and "Open Sources to reconnect" would send the owner to
+/// the wrong page.
 async fn broken_sources(db: &Database) -> Result<Vec<(String, String, String)>> {
     Ok(sqlx::query_as(
         "SELECT id, name, status FROM credentials \
          WHERE kind = 'source' AND status IN ('reauth_required', 'error') \
+           AND key <> $1 \
          ORDER BY name",
     )
+    .bind(crate::api::chatgpt_plan::SOURCE_KEY)
     .fetch_all(db.pool())
     .await?)
 }

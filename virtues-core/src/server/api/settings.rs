@@ -27,6 +27,16 @@ pub fn routes() -> Router<AppState> {
         .route("/api/settings/byo-key",   get(crate::api::settings_byo::status_handler)
                                           .post(crate::api::settings_byo::save_handler)
                                           .delete(crate::api::settings_byo::delete_handler))
+        // ─── Use your ChatGPT plan (api/chatgpt_plan) ────────────────
+        // The second kind of BYO credential: text goes to the person's plan
+        // while they are signed in. Start, finish and sign-out need the
+        // app's owner proof, as saving and clearing the BYO key do; the
+        // status is a non-secret read.
+        .route("/api/ai/chatgpt",         get(crate::api::chatgpt_plan::status_handler)
+                                          .delete(crate::api::chatgpt_plan::delete_handler))
+        .route("/api/ai/chatgpt/start",   post(crate::api::chatgpt_plan::start_handler))
+        .route("/api/ai/chatgpt/finish",  post(crate::api::chatgpt_plan::finish_handler))
+        .route("/api/ai/chatgpt/confirmation", post(crate::api::chatgpt_plan::confirmation_handler))
         // ─── Keys ─────────────────────────────────────────────────────
         // Names only, except `value`, which Settings calls when the owner
         // asks to see one, with the app's owner proof. No tool calls these
@@ -55,6 +65,10 @@ pub fn routes() -> Router<AppState> {
         // wizard reads progress from the public /api/setup/state.
         .route("/api/setup/login/start",       post(crate::api::setup::login_start_handler))
         .route("/api/setup/link/poll",         post(crate::api::setup::link_poll_handler))
+        // Meet yourself, Setup's last step: start the one-time setup pass
+        // (safe to call again) and read what it has made (api/setup_pass.rs).
+        .route("/api/setup/pass",              post(crate::api::setup_pass::start_handler))
+        .route("/api/setup/meet",              get(crate::api::setup_pass::meet_handler))
         // Profile API
         .route(
             "/api/profile",

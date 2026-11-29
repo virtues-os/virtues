@@ -113,16 +113,26 @@ pub async fn run_headless_with(
         .with_config(config)
         .with_budget(crate::agent::TurnBudget { max_cost_micros: job.max_cost_micros, ..Default::default() });
 
+    // Runs egress through `BearerClient`, which forks to the owner's ChatGPT
+    // plan or their own endpoint when one is set, so the purse is not always
+    // the wallet. Which one follows the door's rule: the slot the model
+    // fills, and whether the messages carry audio or video, which never go
+    // to a plan. An unreadable route is labelled BYO, as on the chat path:
+    // a turn shown in tokens is a gap, one shown at $0.00 would be wrong.
+    let media = crate::api::chatgpt_plan::messages_carry_media(&llm_messages);
+    let answered = match crate::api::chatgpt_plan::answered_by_checked(pool, &job.model, media).await {
+        Ok(answered) => answered,
+        Err(e) => {
+            tracing::warn!(label, error = %e, "AI route unreadable; labelling this run's spend as the owner's own");
+            crate::api::chatgpt_plan::Answered {
+                route: crate::api::ai_calls::Route::Byo,
+                model: job.model.clone(),
+            }
+        }
+    };
+
     tracing::info!(label, model = %job.model, chat_id = ?chat_id, "starting headless run");
     let mut stream = agent_loop.run(job.model.clone(), llm_messages, job.tools, job.tool_context, None);
-
-    // Runs egress through `BearerClient`, which forks to the owner's own
-    // endpoint when BYO is set, so the purse is not always the wallet.
-    let route = if crate::api::settings_byo::byo_is_active(pool).await {
-        crate::api::ai_calls::Route::Byo
-    } else {
-        crate::api::ai_calls::Route::Wallet
-    };
 
     let mut out = HeadlessOutcome::default();
     let mut reply = String::new();
@@ -155,12 +165,12 @@ pub async fn run_headless_with(
                 out.cost_micros += cost;
                 let call = crate::api::ai_calls::AiCall {
                     feature: job.feature.to_string(),
-                    model: job.model.clone(),
+                    model: answered.model.clone(),
                     prompt_tokens: prompt_tokens as i64,
                     completion_tokens: completion_tokens as i64,
                     reasoning_tokens: reasoning_tokens.unwrap_or(0) as i64,
                     cost_micros: cost,
-                    route,
+                    route: answered.route,
                     chat_id: chat_id.clone(),
                     applet_run_id: job.applet_run_id.clone(),
                 };

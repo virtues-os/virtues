@@ -25,8 +25,10 @@ calendar, contacts and messages resolves to one person with her own page.
 your tables, search over the record, and a sandbox. Its answers come from what
 is in your record.
 
-Each day is written after it ends, so the first page worth reading arrives
-tomorrow. `virtues status` shows what is coming in until then.
+Each day is written after it ends. At the end of Setup, your server also
+writes the last two weeks from what your devices and sources have sent
+([Meet yourself](/docs/setup/meet-yourself)). `virtues status` shows what is
+coming in.
 
 ## What leaves the server
 
@@ -40,9 +42,9 @@ recording goes out as audio, because the model does the transcription. If you
 point the writing slot at a model on your own hardware, neither of these
 leaves your network.
 
-Apart from your record, Setup asks one optional question: what excites you
-most about Virtues. If you pick one of its five answers and your server is
-linked to an account, your server sends that one answer to our account
+Apart from your record, Setup asks one optional question on its first page:
+what brings you to Virtues. If you pick one of its five answers and your
+server is linked to an account, your server sends that one answer to our account
 service, which keeps it with your account so we can learn who Virtues helps.
 Skip the question, or clear the answer in Settings, and nothing is kept.
 
