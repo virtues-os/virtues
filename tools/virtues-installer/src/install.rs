@@ -1,4 +1,5 @@
-//! The actual install steps — typed ports of bash install.sh's functions.
+//! The Linux backend's install steps (`platform::linux` runs them in order)
+//! — typed ports of bash install.sh's functions.
 //!
 //! Each function is one logical install operation that the bash version
 //! handled inside a `step "Label" cmd` invocation. The cliclack spinner
@@ -11,35 +12,42 @@
 //! enable is a no-op on enabled units); a few we guard explicitly
 //! (env file: skip if exists, never rotate the encryption key).
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use tokio::process::Command;
 
-use crate::config::InstallConfig;
+use crate::config::{InstallConfig, PostgresSource};
 use crate::mode::{InferenceMode, ValidationReport};
+use crate::platform::postgres as pg;
+use crate::platform::shell::{give_tree, owner, read_private, write_private};
 use crate::steps::{run_step, PkgMgr, Target};
 use crate::ui;
 
 // ────────────────────────────────────────────────────────────────────────
-// System dependencies (apt/dnf): Postgres, Avahi, ca-certs
+// System dependencies (apt/dnf): ca-certs, tmux, libgomp, and Postgres on a
+// box that keeps the distro's
 // ────────────────────────────────────────────────────────────────────────
 
-pub async fn install_deps(target: &Target) -> Result<()> {
+/// The system packages. `distro_postgres` is a box that keeps the distro's
+/// Postgres (`linux::choose_postgres`); every other install runs the bundled
+/// one (`platform::postgres`) and takes no Postgres package.
+pub async fn install_deps(target: &Target, distro_postgres: bool) -> Result<()> {
     match target.pkg_mgr {
-        PkgMgr::Apt => install_deps_apt(target).await,
-        PkgMgr::Dnf => install_deps_dnf().await,
+        PkgMgr::Apt => install_deps_apt(target, distro_postgres).await,
+        PkgMgr::Dnf => install_deps_dnf(distro_postgres).await,
+        PkgMgr::Pacman => install_deps_pacman(distro_postgres).await,
     }
 }
 
-async fn install_deps_apt(target: &Target) -> Result<()> {
+async fn install_deps_apt(target: &Target, distro_postgres: bool) -> Result<()> {
     // Pre-flight already refreshed the package lists and decided where
     // Postgres 18 comes from. add_pgdg_repo() is idempotent.
-    add_pgdg_repo(target).await?;
-
-    apt_install("Postgres 18 + pgvector", &["postgresql-18", "postgresql-18-pgvector"]).await?;
-    apt_install("Avahi (mDNS)", &["avahi-daemon", "avahi-utils", "libnss-mdns"]).await?;
+    if distro_postgres {
+        add_pgdg_repo(target).await?;
+        apt_install("Postgres 18 + pgvector", &["postgresql-18", "postgresql-18-pgvector"]).await?;
+    }
     apt_install("ca-certificates + curl", &["ca-certificates", "curl"]).await?;
     // The web terminal runs its shell inside tmux so a closed tab or a dropped
     // connection detaches instead of killing whatever is running. Without tmux
@@ -55,12 +63,13 @@ async fn install_deps_apt(target: &Target) -> Result<()> {
     // Found on a fresh 24.04 arm64 box on 2026-09-03, restart counter at 54.
     apt_install("libgomp (llama-server runtime)", &["libgomp1"]).await?;
 
-    systemctl(&["enable", "--now", "postgresql"], "Enable postgresql").await?;
-    systemctl(&["enable", "--now", "avahi-daemon"], "Enable avahi-daemon").await?;
+    if distro_postgres {
+        systemctl(&["enable", "--now", "postgresql"], "Enable postgresql").await?;
+    }
     Ok(())
 }
 
-/// Automatic OS security patching, on every install.
+/// Automatic OS security patching, with `--appliance`.
 ///
 /// The system layer (kernel, OpenSSL, Postgres, everything from the package
 /// manager) is not carried in a Virtues release, so `virtues upgrade` cannot
@@ -74,11 +83,26 @@ async fn install_deps_apt(target: &Target) -> Result<()> {
 ///
 /// Fedora is skipped with a pointer to `dnf-automatic`: its configuration has
 /// not been tested here.
-pub async fn enable_security_updates(target: &Target) -> Result<()> {
+///
+/// Without `--appliance` it changes nothing and says how to turn them on.
+/// A box an earlier run already set up keeps its updates either way.
+pub async fn enable_security_updates(target: &Target, appliance: bool) -> Result<()> {
+    if !appliance {
+        if target.pkg_mgr == PkgMgr::Apt && Path::new(UNATTENDED_CONF_PATH).exists() {
+            ui::skip("Automatic OS security updates are on, from an earlier install");
+        } else {
+            ui::skip(security_updates_advice(target.pkg_mgr));
+        }
+        return Ok(());
+    }
     match target.pkg_mgr {
         PkgMgr::Apt => enable_unattended_upgrades().await,
         PkgMgr::Dnf => {
             ui::skip("Automatic security updates: turn on dnf-automatic to have Fedora apply them");
+            Ok(())
+        }
+        PkgMgr::Pacman => {
+            ui::skip(security_updates_advice(PkgMgr::Pacman));
             Ok(())
         }
     }
@@ -94,8 +118,7 @@ async fn enable_unattended_upgrades() -> Result<()> {
          APT::Periodic::Unattended-Upgrade \"1\";\n",
     )
     .context("writing 20auto-upgrades")?;
-    fs::write("/etc/apt/apt.conf.d/52virtues-unattended", UNATTENDED_CONF)
-        .context("writing 52virtues-unattended")?;
+    fs::write(UNATTENDED_CONF_PATH, UNATTENDED_CONF).context("writing 52virtues-unattended")?;
 
     // The timers ship disabled on some server images; enable them explicitly.
     for timer in ["apt-daily.timer", "apt-daily-upgrade.timer"] {
@@ -103,6 +126,26 @@ async fn enable_unattended_upgrades() -> Result<()> {
     }
     ui::ok("Automatic OS security updates on (security fixes only, no automatic reboot)");
     Ok(())
+}
+
+const UNATTENDED_CONF_PATH: &str = "/etc/apt/apt.conf.d/52virtues-unattended";
+
+/// The line an install without `--appliance` prints instead of turning on
+/// security updates.
+fn security_updates_advice(pkg_mgr: PkgMgr) -> &'static str {
+    match pkg_mgr {
+        PkgMgr::Apt => {
+            "Automatic OS security updates: left as they are. To turn them on, run sudo apt install \
+             unattended-upgrades, or install again with --appliance."
+        }
+        PkgMgr::Dnf => "Automatic OS security updates: left as they are. To turn them on, set up dnf-automatic.",
+        // Arch has one rolling set of packages and no security-only updates,
+        // so there is nothing an unwatched server could safely apply itself.
+        PkgMgr::Pacman => {
+            "Automatic OS security updates: Arch has no security-only updates, so they stay yours to run \
+             (sudo pacman -Syu)."
+        }
+    }
 }
 
 const UNATTENDED_CONF: &str = r#"// Installed by virtues-installer.
@@ -119,7 +162,7 @@ Unattended-Upgrade::Remove-Unused-Kernel-Packages "true";
 Unattended-Upgrade::Remove-New-Unused-Dependencies "true";
 "#;
 
-async fn install_deps_dnf() -> Result<()> {
+async fn install_deps_dnf(distro_postgres: bool) -> Result<()> {
     // UNVERSIONED, unlike the apt path's pinned `postgresql-18`, so a Fedora
     // box gets whatever its release ships — 16 or 17 today. That asymmetry is
     // known and tolerated rather than accidental: Fedora is a DIY-only target,
@@ -130,8 +173,9 @@ async fn install_deps_dnf() -> Result<()> {
     // a newer server cannot be read by an older `pg_restore`. A backup taken on
     // a Debian or Ubuntu box (18) will not restore onto a Fedora box on 16. If that
     // ever needs to work, this is the line to change.
-    dnf_install("Postgres + pgvector", &["postgresql-server", "postgresql-contrib", "pgvector"]).await?;
-    dnf_install("Avahi (mDNS)", &["avahi", "nss-mdns"]).await?;
+    if distro_postgres {
+        dnf_install("Postgres + pgvector", &["postgresql-server", "postgresql-contrib", "pgvector"]).await?;
+    }
     dnf_install("ca-certificates + curl", &["ca-certificates", "curl"]).await?;
     // See the apt path: tmux is what makes web-terminal sessions survive a
     // dropped connection.
@@ -141,15 +185,31 @@ async fn install_deps_dnf() -> Result<()> {
     // Fedora spells the package without the soname suffix.
     dnf_install("libgomp (llama-server runtime)", &["libgomp"]).await?;
 
-    if !Path::new("/var/lib/pgsql/data/base").exists() {
-        let mut cmd = Command::new("postgresql-setup");
-        cmd.arg("--initdb");
-        run_step("Init Postgres cluster", cmd).await?;
+    if distro_postgres {
+        if !Path::new("/var/lib/pgsql/data/base").exists() {
+            let mut cmd = Command::new("postgresql-setup");
+            cmd.arg("--initdb");
+            run_step("Init Postgres cluster", cmd).await?;
+        }
+        systemctl(&["enable", "--now", "postgresql"], "Enable postgresql").await?;
     }
-
-    systemctl(&["enable", "--now", "postgresql"], "Enable postgresql").await?;
-    systemctl(&["enable", "--now", "avahi-daemon"], "Enable avahi-daemon").await?;
     Ok(())
+}
+
+async fn install_deps_pacman(distro_postgres: bool) -> Result<()> {
+    // A new install always runs the bundled Postgres, and this installer has
+    // never set up Arch's own, so there is no such box to keep.
+    if distro_postgres {
+        bail!("This machine's Virtues database is in Arch's own Postgres, which the installer doesn't manage.");
+    }
+    // sudo: the installer and the server run commands as the service user
+    // with it, and a minimal Arch has none.
+    pacman_install("ca-certificates, curl + sudo", &["ca-certificates", "curl", "sudo"]).await?;
+    // See the apt path: tmux is what makes web-terminal sessions survive a
+    // dropped connection.
+    pacman_install("tmux (terminal sessions)", &["tmux"]).await?;
+    // See the apt path: llama-server links libgomp. Arch ships it in gcc-libs.
+    pacman_install("gcc-libs (llama-server runtime)", &["gcc-libs"]).await
 }
 
 async fn add_pgdg_repo(target: &Target) -> Result<()> {
@@ -204,7 +264,36 @@ async fn dnf_install(label: &str, pkgs: &[&str]) -> Result<()> {
     run_step(label, cmd).await
 }
 
-async fn systemctl(args: &[&str], label: &str) -> Result<()> {
+/// Install the packages of `pkgs` this machine doesn't have. One it has is
+/// left at the version it is, because on Arch upgrading a single package
+/// ahead of the rest of the system (a partial upgrade) can leave it built
+/// against newer libraries than the machine has. For the same reason the
+/// package lists are not refreshed first (`-Sy`): a stale list fails here,
+/// and the person upgrades the whole system.
+async fn pacman_install(label: &str, pkgs: &[&str]) -> Result<()> {
+    let mut missing = Vec::new();
+    for pkg in pkgs {
+        // `-Q` succeeds for an installed package, or for one that another
+        // installed package provides.
+        let have = Command::new("pacman").args(["-Qq", pkg]).output().await.is_ok_and(|o| o.status.success());
+        if !have {
+            missing.push(*pkg);
+        }
+    }
+    if missing.is_empty() {
+        ui::skip(&format!("{label}: already installed"));
+        return Ok(());
+    }
+    let mut cmd = Command::new("pacman");
+    cmd.args(["-S", "--noconfirm"]);
+    cmd.args(&missing);
+    run_step(label, cmd).await.context(
+        "pacman couldn't install a package Virtues needs. If its package lists are out of date, run \
+         sudo pacman -Syu, then run the installer again",
+    )
+}
+
+pub(crate) async fn systemctl(args: &[&str], label: &str) -> Result<()> {
     let mut cmd = Command::new("systemctl");
     cmd.args(args);
     run_step(label, cmd).await
@@ -249,11 +338,12 @@ pub async fn install_inference(cfg: &InstallConfig) -> Result<()> {
     fs::create_dir_all(&models_dir)
         .with_context(|| format!("creating {}", models_dir.display()))?;
     crate::download::fetch_model(cfg, &cfg.embed_gguf).await?;
-    // The sidecars run as `virtues` (created earlier in the flow); the
-    // GGUFs only need to be readable, but keep ownership uniform.
-    let mut cmd = Command::new("chown");
-    cmd.args(["-R", "virtues:virtues", models_dir.to_str().unwrap()]);
-    let _ = cmd.output().await;
+    // The sidecars run as `virtues` (created earlier in the flow). The GGUFs
+    // only need to be readable, so a failure here doesn't stop the install;
+    // the ownership is kept uniform when it can be (`give_tree`).
+    if let Ok(service) = owner(cfg.service_user, cfg.service_user) {
+        let _ = give_tree(&models_dir, None, service);
+    }
 
     // GPU offload depends on the sidecar user being in the host's GPU groups
     // (create_user added `virtues` to them); the hardened unit drops all caps
@@ -267,10 +357,7 @@ pub async fn install_inference(cfg: &InstallConfig) -> Result<()> {
 
     // Write + (re)start the unit. restart rather than just enable --now so an
     // installer re-run picks up unit/binary changes.
-    let body = EMBED_UNIT_TEMPLATE
-        .replace("__SUPP_GROUPS__", &supp_groups)
-        .replace("__BIN__", &bin.display().to_string())
-        .replace("__MODEL__", &models_dir.join(&cfg.embed_gguf).display().to_string());
+    let body = embed_unit(&bin, &models_dir.join(&cfg.embed_gguf), &supp_groups);
     fs::write("/etc/systemd/system/virtues-embed.service", body)
         .context("writing virtues-embed.service")?;
     systemctl(&["daemon-reload"], "Install the inference sidecar unit").await?;
@@ -284,9 +371,10 @@ pub async fn install_inference(cfg: &InstallConfig) -> Result<()> {
 /// other model asset, skipped when already present.
 pub async fn install_pdfium(cfg: &InstallConfig) -> Result<()> {
     crate::download::fetch_asset(cfg, &cfg.pdfium_asset(), cfg.pdfium_lib_path()).await?;
-    let mut cmd = Command::new("chown");
-    cmd.args(["-R", "virtues:virtues", cfg.pdfium_dir().to_str().unwrap()]);
-    let _ = cmd.output().await;
+    // As for the models: readable is enough, so a failure doesn't stop it.
+    if let Ok(service) = owner(cfg.service_user, cfg.service_user) {
+        let _ = give_tree(&cfg.pdfium_dir(), None, service);
+    }
     Ok(())
 }
 
@@ -312,23 +400,18 @@ async fn gpu_access_groups() -> Vec<&'static str> {
     groups
 }
 
+/// The embedding sidecar's unit, for the sidecar at `bin` serving `model`.
+/// `supp_groups` is a `SupplementaryGroups=` line or empty.
+fn embed_unit(bin: &Path, model: &Path, supp_groups: &str) -> String {
+    EMBED_UNIT_TEMPLATE
+        .replace("__SUPP_GROUPS__", supp_groups)
+        .replace("__BIN__", &bin.display().to_string())
+        .replace("__ARGS__", &crate::platform::embed_sidecar_args(model).join(" "))
+}
+
 /// Shared shape: loopback-only, runs as `virtues`, read-only filesystem
-/// (the GGUF is mmap'd read-only; PrivateTmp covers scratch).
-///
-/// Flags:
-/// - **`-ngl 0` (CPU).** EmbeddingGemma's activations can't run fp16, so fp16
-///   GPU paths force fp32 and are *slower than CPU* (and CPU is fine for
-///   background embedding). `--pooling mean` is EmbeddingGemma's pooling.
-/// - `-c/-b/-ub 2048` right-sizes context. The model does longer, but our
-///   chunks are ≤512 tok, so 2048 is ample and 8K would just bloat KV +
-///   compute buffers (~0.5 GB) for unused reach.
-/// - `-np 1`: single-tenant box; 1 slot vs the auto-4 saves ~0.9 GB of
-///   per-slot buffers (the bigger memory win). Concurrent requests queue,
-///   which is fine here.
-/// - `--cache-ram 0`: disables the prompt cache (an up-to-8 GB reservation)
-///   — useless for embedding, where every input is unique.
-///
-/// Together these cut the sidecar from ~2.5 GB RSS to ~1 GB.
+/// (the GGUF is mmap'd read-only; PrivateTmp covers scratch). The
+/// sidecar's flags are `platform::embed_sidecar_args`, which explains each.
 ///
 /// `__SUPP_GROUPS__` is replaced at install time with a `SupplementaryGroups=`
 /// line for whatever GPU groups exist (see `gpu_access_groups`), or removed
@@ -348,7 +431,7 @@ StartLimitBurst=5
 Type=simple
 User=virtues
 Group=virtues
-__SUPP_GROUPS__ExecStart=__BIN__ --embedding --pooling mean -m __MODEL__ --host 127.0.0.1 --port 18181 -c 2048 -b 2048 -ub 2048 -np 1 --cache-ram 0 -ngl 0
+__SUPP_GROUPS__ExecStart=__BIN__ __ARGS__
 Restart=on-failure
 RestartSec=5
 
@@ -377,7 +460,13 @@ WantedBy=multi-user.target
 /// at the worst possible moment — onboarding. Provisioning the locale once
 /// keeps every render path single-path. (A terminal that still mangles
 /// glyphs after this has a client-side font problem the box can't fix.)
-pub async fn ensure_utf8_locale() -> Result<()> {
+///
+/// The system default is OS policy, so it is set only with `--appliance`.
+/// Neither Postgres nor the server depends on it: the bundled cluster is made
+/// with its own locale (`postgres::initdb_argv`), and a box on the distro's
+/// Postgres made its cluster long ago. This run's own children get `C.UTF-8`
+/// either way, which glibc always has and which changes nothing on disk.
+pub async fn ensure_utf8_locale(persist: bool) -> Result<()> {
     // `locale charmap` reports the charmap of the locale that ACTUALLY
     // resolved — not what the env claims. The distinction matters: ssh
     // forwards the client's LANG (e.g. en_US.UTF-8), but if the box never
@@ -403,6 +492,15 @@ pub async fn ensure_utf8_locale() -> Result<()> {
         ui::skip("Locale already UTF-8");
         return Ok(());
     }
+    if !persist {
+        ui::skip(
+            "System locale: left as it is, and it isn't UTF-8. To set it, run sudo localectl \
+             set-locale LANG=C.UTF-8, or install again with --appliance.",
+        );
+        std::env::set_var("LANG", "C.UTF-8");
+        std::env::set_var("LC_ALL", "C.UTF-8");
+        return Ok(());
+    }
 
     // Persist the system default. localectl writes /etc/default/locale (or
     // /etc/locale.conf); fall back to writing the file directly on images
@@ -415,10 +513,10 @@ pub async fn ensure_utf8_locale() -> Result<()> {
         ui::ok("System locale → C.UTF-8 (wrote /etc/default/locale)");
     }
 
-    // Make THIS run consistent too: the vars survive the exec into
-    // `virtues init` (sudo's default env_keep preserves LANG/LC_*), so the
-    // very first handoff already renders under a UTF-8 locale. LC_ALL too:
-    // a forwarded-but-ungenerated LC_ALL would otherwise override LANG.
+    // Make THIS run consistent too: the vars reach `virtues pair` at the end
+    // (sudo's default env_keep preserves LANG/LC_*), so the pairing code and
+    // its QR code render under a UTF-8 locale. LC_ALL too: a
+    // forwarded-but-ungenerated LC_ALL would otherwise override LANG.
     std::env::set_var("LANG", "C.UTF-8");
     std::env::set_var("LC_ALL", "C.UTF-8");
     Ok(())
@@ -434,20 +532,24 @@ pub async fn ensure_utf8_locale() -> Result<()> {
 const IROH_PORT: u16 = 51820;
 
 /// Open what a device on the same network needs when a firewall is on:
-/// TCP 8000 (pairing, the app's address), mDNS (finding `virtues.local`) and
-/// the iroh UDP port. Fedora Server and RHEL turn firewalld on by default,
-/// and with it closed, pairing fails while the install reports success.
+/// TCP 8000 (pairing, the app's address), mDNS on UDP 5353 (the server's own
+/// advertisement, `server::presence` in core, answers there) and the iroh UDP
+/// port. Fedora Server and RHEL turn firewalld on by default, and with it
+/// closed, pairing fails while the install reports success.
 ///
-/// Only firewalld or ufw that is already running is touched, and only to add
-/// these. A rule that is already open is left alone and not claimed, so
-/// uninstall (which closes exactly the returned rules, through the manifest)
-/// never closes something the owner opened. A failure warns and names the
-/// command, because the server still runs and a device away from home
-/// reaches it through the relay.
+/// Only firewalld or ufw that is already running is looked at. With `apply`
+/// (`--appliance`) it adds what is missing; without it, it changes nothing
+/// and prints the command that would. A rule that is already open is left
+/// alone and not claimed, so uninstall (which closes exactly the returned
+/// rules, through the manifest) never closes something the owner opened, and
+/// the manifest keeps the rules an earlier run claimed
+/// (`write_install_manifest`). A failure warns and names the command, because
+/// the server still runs and a device away from home reaches it through the
+/// relay.
 ///
 /// Returns what was added, as `firewalld:port:8000/tcp`,
 /// `firewalld:service:mdns` or `ufw:8000/tcp`.
-pub async fn open_firewall() -> Result<Vec<String>> {
+pub async fn open_firewall(apply: bool) -> Result<Vec<String>> {
     let quiet_ok = |prog: &str, args: &[&str]| {
         let mut c = std::process::Command::new(prog);
         c.args(args).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
@@ -458,25 +560,33 @@ pub async fn open_firewall() -> Result<Vec<String>> {
 
     if quiet_ok("firewall-cmd", &["--state"]) {
         let wanted = [("port", "8000/tcp".to_string()), ("service", "mdns".to_string()), ("port", iroh.clone())];
-        let mut ok = true;
-        for (kind, what) in &wanted {
-            if quiet_ok("firewall-cmd", &["--permanent", &format!("--query-{kind}={what}")]) {
-                continue;
-            }
-            let add = format!("--add-{kind}={what}");
-            let done = quiet_ok("firewall-cmd", &["--permanent", &add]) && quiet_ok("firewall-cmd", &[&add]);
-            if done {
-                added.push(format!("firewalld:{kind}:{what}"));
-            }
-            ok &= done;
-        }
-        if ok {
+        let missing: Vec<&(&str, String)> = wanted
+            .iter()
+            .filter(|(kind, what)| !quiet_ok("firewall-cmd", &["--permanent", &format!("--query-{kind}={what}")]))
+            .collect();
+        let command = format!(
+            "sudo firewall-cmd --permanent{} && sudo firewall-cmd --reload",
+            missing.iter().map(|(kind, what)| format!(" --add-{kind}={what}")).collect::<String>()
+        );
+        if missing.is_empty() {
             ui::ok(&format!("Firewall (firewalld): 8000/tcp, mDNS and {iroh} are open"));
+        } else if !apply {
+            ui::skip_and_keep(&firewall_advice(&command));
         } else {
-            ui::warn(&format!(
-                "Couldn't open the firewall for Virtues. Run: sudo firewall-cmd --permanent --add-port=8000/tcp \
-                 --add-service=mdns --add-port={iroh} && sudo firewall-cmd --reload"
-            ));
+            let mut ok = true;
+            for (kind, what) in missing {
+                let add = format!("--add-{kind}={what}");
+                let done = quiet_ok("firewall-cmd", &["--permanent", &add]) && quiet_ok("firewall-cmd", &[&add]);
+                if done {
+                    added.push(format!("firewalld:{kind}:{what}"));
+                }
+                ok &= done;
+            }
+            if ok {
+                ui::ok(&format!("Firewall (firewalld): 8000/tcp, mDNS and {iroh} are open"));
+            } else {
+                ui::warn(&format!("Couldn't open the firewall for Virtues. Run: {command}"));
+            }
         }
         return Ok(added);
     }
@@ -488,57 +598,78 @@ pub async fn open_firewall() -> Result<Vec<String>> {
         .filter(|s| s.contains("Status: active"));
     if let Some(status) = status {
         let open_already = |rule: &str| status.lines().any(|l| l.split_whitespace().next() == Some(rule));
-        let mut ok = true;
-        for rule in ["8000/tcp", "5353/udp", iroh.as_str()] {
-            if open_already(rule) {
-                continue;
-            }
-            if quiet_ok("ufw", &["allow", rule]) {
-                added.push(format!("ufw:{rule}"));
-            } else {
-                ok = false;
-            }
-        }
-        if ok {
+        let missing: Vec<&str> = ["8000/tcp", "5353/udp", iroh.as_str()].into_iter().filter(|r| !open_already(r)).collect();
+        let command = missing.iter().map(|r| format!("sudo ufw allow {r}")).collect::<Vec<_>>().join(" && ");
+        if missing.is_empty() {
             ui::ok(&format!("Firewall (ufw): 8000/tcp, mDNS (5353/udp) and {iroh} are open"));
+        } else if !apply {
+            ui::skip_and_keep(&firewall_advice(&command));
         } else {
-            ui::warn(&format!(
-                "Couldn't open the firewall for Virtues. Run: sudo ufw allow 8000/tcp && sudo ufw allow 5353/udp && sudo ufw allow {iroh}"
-            ));
+            let mut ok = true;
+            for rule in missing {
+                if quiet_ok("ufw", &["allow", rule]) {
+                    added.push(format!("ufw:{rule}"));
+                } else {
+                    ok = false;
+                }
+            }
+            if ok {
+                ui::ok(&format!("Firewall (ufw): 8000/tcp, mDNS (5353/udp) and {iroh} are open"));
+            } else {
+                ui::warn(&format!("Couldn't open the firewall for Virtues. Run: {command}"));
+            }
         }
     }
     Ok(added)
 }
 
+/// The line an install without `--appliance` prints for a running firewall
+/// that keeps devices on the network from the server.
+fn firewall_advice(command: &str) -> String {
+    format!(
+        "Firewall: left as it is, so devices on your network can't find or reach this server yet. \
+         To open what they need, run {command}, or install again with --appliance."
+    )
+}
+
 // ────────────────────────────────────────────────────────────────────────
-// mDNS — hostname + Avahi service advertisement
+// Hostname
 // ────────────────────────────────────────────────────────────────────────
 
-pub async fn configure_mdns() -> Result<()> {
+/// With `apply` (`--appliance`), name the machine `virtues`, so it answers
+/// as `virtues.local`. Without it the machine keeps its name, because it
+/// may be someone's own computer and not one given over to Virtues. The
+/// server advertises itself under whichever name the machine has
+/// (`server::presence` in core).
+pub async fn configure_hostname(apply: bool) -> Result<()> {
     let current = hostname().await?;
-    if current != "virtues" {
-        if std::env::var("VIRTUES_KEEP_HOSTNAME").as_deref() == Ok("1") {
-            ui::warn(&format!(
-                "Keeping hostname '{current}' (VIRTUES_KEEP_HOSTNAME=1). \
-                 Reachable at http://{current}.local:8000, not virtues.local."
-            ));
-        } else {
-            let mut cmd = Command::new("hostnamectl");
-            cmd.args(["set-hostname", "virtues"]);
-            run_step(&format!("Hostname → virtues (was {current})"), cmd).await?;
-        }
-    } else {
+    if current == "virtues" {
         ui::skip("Hostname already 'virtues'");
+        return Ok(());
     }
+    if !apply {
+        ui::skip(&hostname_advice(&current));
+        return Ok(());
+    }
+    if std::env::var("VIRTUES_KEEP_HOSTNAME").as_deref() == Ok("1") {
+        ui::warn(&format!(
+            "Keeping hostname '{current}' (VIRTUES_KEEP_HOSTNAME=1). \
+             Reachable at http://{current}.local:8000, not virtues.local."
+        ));
+        return Ok(());
+    }
+    let mut cmd = Command::new("hostnamectl");
+    cmd.args(["set-hostname", "virtues"]);
+    run_step(&format!("Hostname → virtues (was {current})"), cmd).await
+}
 
-    install_file("/etc/avahi/services/virtues.service", AVAHI_SERVICE)?;
-
-    let mut cmd = Command::new("bash");
-    cmd.args([
-        "-c",
-        "systemctl reload avahi-daemon 2>/dev/null || systemctl restart avahi-daemon",
-    ]);
-    run_step("Advertise _http._tcp via avahi-daemon", cmd).await
+/// The line an install without `--appliance` prints for a machine that
+/// keeps its name.
+fn hostname_advice(current: &str) -> String {
+    format!(
+        "Hostname: left as '{current}', so this server answers at http://{current}.local:8000. To name \
+         this machine virtues, run sudo hostnamectl set-hostname virtues, or install again with --appliance."
+    )
 }
 
 async fn hostname() -> Result<String> {
@@ -550,19 +681,6 @@ async fn hostname() -> Result<String> {
         Ok(String::from_utf8_lossy(&h.stdout).trim().to_string())
     }
 }
-
-const AVAHI_SERVICE: &str = r#"<?xml version="1.0" standalone='no'?>
-<!DOCTYPE service-group SYSTEM "avahi-service.dtd">
-<service-group>
-  <name replace-wildcards="yes">Virtues on %h</name>
-  <service>
-    <type>_http._tcp</type>
-    <port>8000</port>
-    <txt-record>path=/</txt-record>
-    <txt-record>service=virtues</txt-record>
-  </service>
-</service-group>
-"#;
 
 // ────────────────────────────────────────────────────────────────────────
 // System user + data directory
@@ -630,25 +748,34 @@ pub async fn create_user(cfg: &InstallConfig) -> Result<()> {
     // a fixed list (lake, models, applets, journal, backups, upgrade
     // staging, and whatever comes next), and enumerating them means the next
     // one added is silently left with root ownership.
-    let mut cmd = Command::new("find");
-    cmd.args([
-        cfg.data_dir.to_str().unwrap(),
-        "-path",
-        &cfg.data_dir.join("postgresql").display().to_string(),
-        "-prune",
-        "-o",
-        "-exec",
-        "chown",
-        "virtues:virtues",
-        "{}",
-        "+",
-    ]);
-    run_step("chown data dir (not the Postgres cluster)", cmd).await?;
+    //
+    // The service account owns this tree, so the walk follows no link it
+    // put there and leaves alone a file with a second name, which could be
+    // a root-owned file hard-linked in (`give_tree`). Linux turns on
+    // `fs.protected_hardlinks` by default, but a host can turn it off. Plain
+    // `chown -R` would hand whatever a planted link points at to the
+    // service account.
+    //
+    // The walk also skips what disappears under it. An install over a
+    // running server walks a tree the server is writing in, and `find` there
+    // failed the install when a temporary file was gone before its `chown`.
+    //
+    // The state root itself may be a link a person made to another disk, so
+    // it is resolved first. The service account has sudo on Linux, and could
+    // gain nothing by making that link itself.
+    let top = fs::canonicalize(&cfg.data_dir).unwrap_or_else(|_| cfg.data_dir.clone());
+    give_tree(&top, Some(&top.join("postgresql")), owner(cfg.service_user, cfg.service_user)?)
+        .context("giving the data dir to the service account")?;
+    ui::ok("chown data dir (not the Postgres cluster)");
 
     ui::ok(&format!("Data dir ready ({})", cfg.data_dir.display()));
 
-    // Passwordless sudo for the owner's admin shell. `virtues` is a system
-    // account with no password, so interactive sudo has nothing to authenticate
+    // Passwordless sudo, on every install: the server's own updates depend on
+    // it (`sudo -n systemd-run … virtues prepare`, core's
+    // `service::request_root_verb`), as do the sandbox for model code and the
+    // door, so it is part of the server rather than OS policy, and
+    // `--appliance` doesn't decide it. It also backs the owner's admin shell.
+    // `virtues` is a system account with no password, so interactive sudo has nothing to authenticate
     // against — NOPASSWD is the only thing that works, not just a convenience.
     // Safe here because the only way to reach a `virtues` shell is the web
     // terminal, which takes a paired device with the app's owner proof or
@@ -736,10 +863,7 @@ pub async fn provision_db() -> Result<()> {
 /// migration fails one line later on the GRANT — the same outage wearing a
 /// more confusing error.
 async fn provision_separation_roles() -> Result<()> {
-    // Must agree with virtues-core/migrations: 0052 (face reader), 0054
-    // (applet writer). A role declared there without a line here reintroduces
-    // exactly the failure this function exists to prevent.
-    for role in ["virtues_face_reader", "virtues_applet_writer"] {
+    for role in SEPARATION_ROLES {
         if !psql_exists(&format!("SELECT 1 FROM pg_roles WHERE rolname='{role}'")).await? {
             let mut cmd = Command::new("sudo");
             cmd.args(["-u", "postgres", "psql", "-v", "ON_ERROR_STOP=1", "-c"]);
@@ -760,6 +884,22 @@ async fn provision_separation_roles() -> Result<()> {
     }
     Ok(())
 }
+
+/// The NOLOGIN roles [`provision_separation_roles`] creates, on every
+/// platform. Must agree with virtues-core/migrations: 0052 (face reader),
+/// 0054 (applet writer). A role declared there without a line here
+/// reintroduces exactly the failure that function exists to prevent.
+pub(crate) const SEPARATION_ROLES: [&str; 2] = ["virtues_face_reader", "virtues_applet_writer"];
+
+/// The WAL and checkpoint settings [`harden_postgres`] explains, set with
+/// `ALTER SYSTEM` on every platform. All of them apply on a reload.
+pub(crate) const DURABILITY_SETTINGS: [(&str, &str); 5] = [
+    ("wal_compression", "lz4"),
+    ("checkpoint_timeout", "15min"),
+    ("checkpoint_completion_target", "0.9"),
+    ("max_wal_size", "4GB"),
+    ("min_wal_size", "1GB"),
+];
 
 /// Durability tuning for the Postgres cluster.
 ///
@@ -801,13 +941,7 @@ async fn harden_postgres() -> Result<()> {
 
     // WAL/checkpoint tuning via ALTER SYSTEM (writes postgresql.auto.conf).
     // All reloadable — no restart needed.
-    for (k, v) in [
-        ("wal_compression", "lz4"),
-        ("checkpoint_timeout", "15min"),
-        ("checkpoint_completion_target", "0.9"),
-        ("max_wal_size", "4GB"),
-        ("min_wal_size", "1GB"),
-    ] {
+    for (k, v) in DURABILITY_SETTINGS {
         let mut cmd = Command::new("sudo");
         cmd.args([
             "-u", "postgres", "psql", "-c",
@@ -944,19 +1078,21 @@ pub async fn write_env_file(
     mode: &InferenceMode,
     validation: Option<&ValidationReport>,
 ) -> Result<()> {
+    // The service account owns the folder, so the file is read and written
+    // without following a link it may have put in its place.
     let path = cfg.env_file_path();
-    if path.exists() {
+    if let Some(existing) = read_private(&path)? {
         // Existing file — append any missing required keys without touching
         // anything already in there. Critical: never rotate the encryption
         // key (would invalidate every stored credential).
-        return merge_env_file(&path, cfg, mode, validation).await;
+        return merge_env_file(&path, existing, cfg, mode, validation).await;
     }
     let key = openssl_rand_base64_32().await?;
     let now = chrono_utc_iso();
     let mut body = format!(
         "# Generated by virtues-installer on {now}.\n\
-         # DATABASE_URL omits host -> Unix socket -> peer auth, no password.\n\
-         DATABASE_URL=postgres:///virtues\n\
+         # DATABASE_URL names a Unix socket -> peer auth, no password.\n\
+         DATABASE_URL={database_url}\n\
          VIRTUES_ENCRYPTION_KEY={key}\n\
          ENVIRONMENT=production\n\
          STATIC_DIR={static_dir}\n\
@@ -970,6 +1106,7 @@ pub async fn write_env_file(
          VIRTUES_APPLETS_BIN_DIR={applets_bin_dir}\n\
          INSTALL_PREFIX={install_prefix}\n",
         install_prefix = cfg.install_prefix.display(),
+        database_url = cfg.database_url(),
         static_dir = cfg.web_dir().display(),
         pdfium_path = cfg.pdfium_lib_path().display(),
         storage_path = cfg.data_dir.join("lake").display(),
@@ -983,12 +1120,7 @@ pub async fn write_env_file(
     for (k, v) in inference_env_keys(mode, validation) {
         body.push_str(&format!("{k}={v}\n"));
     }
-    fs::write(&path, body).with_context(|| format!("writing {}", path.display()))?;
-    let mut cmd = Command::new("chown");
-    cmd.args(["virtues:virtues", path.to_str().unwrap()]);
-    let _ = cmd.output().await;
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
-        .with_context(|| format!("chmod 0600 {}", path.display()))?;
+    write_private(&path, &body, 0o600, Some(owner(cfg.service_user, cfg.service_user)?))?;
     ui::ok(&format!("Wrote {}", path.display()));
     Ok(())
 }
@@ -1002,12 +1134,11 @@ pub async fn write_env_file(
 /// VIRTUES_API_URL, added in v0.1.1.
 async fn merge_env_file(
     path: &std::path::Path,
+    existing: String,
     cfg: &InstallConfig,
     mode: &InferenceMode,
     validation: Option<&ValidationReport>,
 ) -> Result<()> {
-    let existing = fs::read_to_string(path)
-        .with_context(|| format!("reading {}", path.display()))?;
 
     // Parse keys present (lines like KEY=...). Comment lines + blanks
     // are ignored.
@@ -1025,7 +1156,7 @@ async fn merge_env_file(
     // The full list of keys this installer would write on a fresh
     // install. Anything missing gets appended.
     let mut want: Vec<(&str, String)> = vec![
-        ("DATABASE_URL", "postgres:///virtues".to_string()),
+        ("DATABASE_URL", cfg.database_url()),
         ("ENVIRONMENT", "production".to_string()),
         ("STATIC_DIR", cfg.web_dir().display().to_string()),
         ("STORAGE_PATH", cfg.data_dir.join("lake").display().to_string()),
@@ -1052,7 +1183,7 @@ async fn merge_env_file(
     for (k, v) in &missing {
         body.push_str(&format!("{k}={v}\n"));
     }
-    fs::write(path, body).with_context(|| format!("writing {}", path.display()))?;
+    write_private(path, &body, 0o600, Some(owner(cfg.service_user, cfg.service_user)?))?;
     ui::ok(&format!(
         "Added {} missing keys to {}",
         missing.len(),
@@ -1101,9 +1232,9 @@ pub async fn run_bringup(cfg: &InstallConfig) -> Result<()> {
         bin = bin.display(),
     );
     let mut cmd = Command::new("sudo");
-    cmd.args(["-u", "virtues", "bash", "-c", &cmd_str]);
+    cmd.args(["-u", cfg.service_user, "bash", "-c", &cmd_str]);
     run_step("Load env + run virtues bringup", cmd).await?;
-    set_db_logins(cfg).await;
+    run_root_repairs(cfg, &["migrate", "--check"], None).await;
     Ok(())
 }
 
@@ -1114,14 +1245,21 @@ pub async fn run_bringup(cfg: &InstallConfig) -> Result<()> {
 /// This runs core's own `db-logins` system repair, the one every upgrade
 /// runs, so the installer holds no second copy of it. `virtues migrate`
 /// started as root runs the system repairs before it drops to the service
-/// user, and `--check` applies no migration. It needs the key in the env
-/// file, which is why it comes after `write_env_file`, and root, because the
-/// server's role has no CREATEROLE. A failure is not fatal, since the box
-/// still serves everything else. `health_check` reports it.
-async fn set_db_logins(cfg: &InstallConfig) {
+/// user. Linux passes `--check`, which applies no migration; the Mac runs it
+/// whole. It needs the key in the env file, which is why it comes after
+/// `write_env_file`, and root, because the server's role has no CREATEROLE.
+/// A failure is not fatal, since the box still serves everything else.
+/// `health_check` reports it. `cwd` names the folder to run it from, since
+/// the CLI reads a `.env` in its working folder; `None` keeps the
+/// installer's own.
+pub(crate) async fn run_root_repairs(cfg: &InstallConfig, args: &[&str], cwd: Option<&Path>) {
     let bin = cfg.binary_path();
-    let out = Command::new(&bin)
-        .args(["migrate", "--check"])
+    let mut cmd = Command::new(&bin);
+    if let Some(dir) = cwd {
+        cmd.current_dir(dir);
+    }
+    let out = cmd
+        .args(args)
         .stdin(std::process::Stdio::null())
         .output()
         .await;
@@ -1135,13 +1273,14 @@ async fn set_db_logins(cfg: &InstallConfig) {
             if !o.status.success() {
                 let stderr = String::from_utf8_lossy(&o.stderr);
                 ui::warn(&format!(
-                    "`virtues migrate --check` failed ({}): {}",
+                    "`virtues {}` failed ({}): {}",
+                    args.join(" "),
                     o.status,
                     stderr.lines().last().unwrap_or("").trim()
                 ));
             }
         }
-        Err(e) => ui::warn(&format!("could not run {} migrate --check: {e}", bin.display())),
+        Err(e) => ui::warn(&format!("could not run {} {}: {e}", bin.display(), args.join(" "))),
     }
 }
 
@@ -1150,19 +1289,85 @@ async fn set_db_logins(cfg: &InstallConfig) {
 // ────────────────────────────────────────────────────────────────────────
 
 pub async fn install_systemd_unit(cfg: &InstallConfig) -> Result<()> {
-    let body = SYSTEMD_UNIT_TEMPLATE
-        .replace("__BIN__", &cfg.binary_path().display().to_string())
-        .replace("__DATA_DIR__", &cfg.data_dir.display().to_string());
-    fs::write("/etc/systemd/system/virtues.service", body)
+    fs::write("/etc/systemd/system/virtues.service", server_unit(cfg))
         .context("writing /etc/systemd/system/virtues.service")?;
     systemctl(&["daemon-reload"], "Install systemd unit").await
 }
 
+/// The server's unit. It waits for whichever Postgres the box runs: the
+/// distro's on its default socket, or the bundled one's unit and socket.
+fn server_unit(cfg: &InstallConfig) -> String {
+    let (pg_unit, pg_ready) = match cfg.postgres {
+        PostgresSource::Distro => ("postgresql.service".to_string(), "pg_isready -h /var/run/postgresql".to_string()),
+        PostgresSource::Bundled => (
+            format!("{BUNDLED_POSTGRES_UNIT}.service"),
+            format!(
+                "{} -h {}",
+                pg::tool(cfg, "pg_isready").display(),
+                pg::socket_dir(cfg).display()
+            ),
+        ),
+    };
+    SYSTEMD_UNIT_TEMPLATE
+        .replace("__BIN__", &cfg.binary_path().display().to_string())
+        .replace("__ARGS__", &crate::platform::SERVER_ARGS.join(" "))
+        .replace("__DATA_DIR__", &cfg.data_dir.display().to_string())
+        .replace("__PG_UNIT__", &pg_unit)
+        .replace("__PG_READY__", &pg_ready)
+}
+
+/// The bundled Postgres's systemd unit, without `.service`.
+pub(crate) const BUNDLED_POSTGRES_UNIT: &str = "virtues-postgres";
+
+/// The bundled Postgres's unit file.
+pub(crate) fn postgres_unit_path() -> &'static str {
+    "/etc/systemd/system/virtues-postgres.service"
+}
+
+/// The bundled Postgres's unit: its own account, its socket only, ordered
+/// before the server.
+pub(crate) fn postgres_unit(cfg: &InstallConfig) -> String {
+    POSTGRES_UNIT_TEMPLATE
+        .replace("__USER__", cfg.postgres_user)
+        .replace("__ROOT__", &cfg.postgres_root.display().to_string())
+        .replace("__EXEC__", &pg::server_argv(cfg).join(" "))
+}
+
+const POSTGRES_UNIT_TEMPLATE: &str = r#"[Unit]
+Description=Postgres for Virtues
+Documentation=https://virtues.com/docs
+Before=virtues.service
+# As in virtues.service: never start on an empty folder of the boot disk
+# when the data disk isn't mounted.
+RequiresMountsFor=__ROOT__
+
+[Service]
+Type=simple
+User=__USER__
+Group=__USER__
+ExecStart=__EXEC__
+ExecReload=/bin/kill -HUP $MAINPID
+# SIGINT is Postgres's fast shutdown, which ends sessions instead of waiting
+# for the server to close them. KillMode=mixed sends it to the postmaster
+# alone, which then stops its own processes.
+KillMode=mixed
+KillSignal=SIGINT
+# WAL replay after an unclean shutdown can take minutes on a large index, so
+# a start is never cut short.
+TimeoutStartSec=infinity
+TimeoutStopSec=120
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+"#;
+
 const SYSTEMD_UNIT_TEMPLATE: &str = r#"[Unit]
 Description=Virtues — your data, on your hardware
 Documentation=https://virtues.com/docs
-After=postgresql.service network-online.target
-Wants=postgresql.service network-online.target
+After=__PG_UNIT__ network-online.target
+Wants=__PG_UNIT__ network-online.target
 # Cap the restart loop. Without it, a box that cannot serve (a bad build, a
 # config it won't accept) burns one 120s TimeoutStartSec cycle after another
 # forever, with no `failed` unit to see. 5 in 600s, then park.
@@ -1182,8 +1387,8 @@ User=virtues
 Group=virtues
 WorkingDirectory=__DATA_DIR__
 EnvironmentFile=-__DATA_DIR__/virtues.env
-ExecStartPre=/bin/sh -c 'until pg_isready -h /var/run/postgresql -d virtues -U virtues -t 1 >/dev/null 2>&1; do sleep 1; done'
-ExecStart=__BIN__ server --host [::] --port 8000
+ExecStartPre=/bin/sh -c 'until __PG_READY__ -d virtues -U virtues -t 1 >/dev/null 2>&1; do sleep 1; done'
+ExecStart=__BIN__ __ARGS__
 ExecStopPost=__BIN__ report-crash
 TimeoutStartSec=120
 Restart=on-failure
@@ -1228,7 +1433,8 @@ pub async fn health_check(cfg: &InstallConfig, mode: &InferenceMode) -> Result<u
 
     // Postgres reachable via peer auth (no password prompt, no TCP).
     let pg = Command::new("sudo")
-        .args(["-u", "virtues", "psql", "-d", "virtues", "-c", "SELECT 1"])
+        .args(["-u", cfg.service_user])
+        .args(pg::server_check_argv(cfg))
         .stdin(std::process::Stdio::null())
         .output()
         .await?;
@@ -1239,24 +1445,41 @@ pub async fn health_check(cfg: &InstallConfig, mode: &InferenceMode) -> Result<u
         issues += 1;
     }
 
-    // Chat and applet SQL, run through the installed binary's own `query`
-    // verb, which takes the path chat's `sql_query` takes. A binary that runs
-    // that SQL on the restricted logins refuses without them, and its error
-    // names the fix. An older binary needs no login, so this reports a
-    // problem only where the installed version has one. Env loaded as
-    // `run_bringup` loads it.
-    let probe = format!(
+    let mut probe = Command::new("sudo");
+    probe.args(["-u", cfg.service_user, "bash", "-c", &query_probe(cfg)]);
+    issues += check_sql(probe).await?;
+
+    if let InferenceMode::Bundled = mode {
+        issues += check_embed(cfg, "virtues-embed", "journalctl -u virtues-embed").await?;
+    } else {
+        ui::skip("Manual inference — endpoints validated earlier, no local sidecars to probe");
+    }
+
+    issues += check_binary(cfg).await;
+    Ok(issues)
+}
+
+/// The shell program for [`check_sql`]: the env file loaded as `run_bringup`
+/// loads it, then the installed binary's `query` verb.
+pub(crate) fn query_probe(cfg: &InstallConfig) -> String {
+    format!(
         "set -a; . '{env_file}'; set +a; exec '{bin}' query 'SELECT 1'",
         env_file = cfg.env_file_path().display(),
         bin = cfg.binary_path().display(),
-    );
-    let sql = Command::new("sudo")
-        .args(["-u", "virtues", "bash", "-c", &probe])
-        .stdin(std::process::Stdio::null())
-        .output()
-        .await?;
+    )
+}
+
+/// Chat and applet SQL, run through the installed binary's own `query` verb
+/// as the service account (`probe` runs [`query_probe`]), which takes the
+/// path chat's `sql_query` takes. A binary that runs that SQL on the
+/// restricted logins refuses without them, and its error names the fix. An
+/// older binary needs no login, so this reports a problem only where the
+/// installed version has one. Returns the number of issues found.
+pub(crate) async fn check_sql(mut probe: Command) -> Result<u32> {
+    let sql = probe.stdin(std::process::Stdio::null()).output().await?;
     if sql.status.success() {
         ui::ok("Chat and applets can run SQL");
+        Ok(0)
     } else {
         let stderr = String::from_utf8_lossy(&sql.stderr);
         let why = stderr.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or("no error output");
@@ -1264,48 +1487,50 @@ pub async fn health_check(cfg: &InstallConfig, mode: &InferenceMode) -> Result<u
             "Chat and applets cannot run SQL. `virtues query 'SELECT 1'` failed: {}",
             why.trim_start_matches("error: ")
         ));
+        Ok(1)
+    }
+}
+
+/// The embedding sidecar responding, and its GGUF on disk. `unit` names the
+/// service and `logs` says where its log is. Returns the number of issues.
+pub(crate) async fn check_embed(cfg: &InstallConfig, unit: &str, logs: &str) -> Result<u32> {
+    let mut issues = 0;
+    // The inference sidecar responding. /health returns 200 only once the
+    // model is loaded, so this also catches a bad/missing GGUF. Model load
+    // can take a few seconds after the service starts — retry briefly.
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(3))
+        .build()?;
+    let port = 18181u16;
+    let url = format!("http://127.0.0.1:{port}/health");
+    let mut up = false;
+    for _ in 0..10 {
+        if matches!(client.get(&url).send().await, Ok(r) if r.status().is_success()) {
+            up = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+    if up {
+        ui::ok(&format!("{unit} responding on :{port}"));
+    } else {
+        ui::warn(&format!("{unit} not responding on :{port} — {logs}"));
         issues += 1;
     }
 
-    if let InferenceMode::Bundled = mode {
-        // The inference sidecar responding. /health returns 200 only once the
-        // model is loaded, so this also catches a bad/missing GGUF. Model load
-        // can take a few seconds after `systemctl start` — retry briefly.
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(3))
-            .build()?;
-        for (port, unit) in [(18181u16, "virtues-embed")] {
-            let url = format!("http://127.0.0.1:{port}/health");
-            let mut up = false;
-            for _ in 0..10 {
-                if matches!(client.get(&url).send().await, Ok(r) if r.status().is_success()) {
-                    up = true;
-                    break;
-                }
-                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-            }
-            if up {
-                ui::ok(&format!("{unit} responding on :{port}"));
-            } else {
-                ui::warn(&format!(
-                    "{unit} not responding on :{port} — journalctl -u {unit}"
-                ));
-                issues += 1;
-            }
-        }
-
-        // The GGUF on disk.
-        let p = cfg.models_dir().join(&cfg.embed_gguf);
-        if p.is_file() {
-            ui::ok(&format!("Model present: {}", cfg.embed_gguf));
-        } else {
-            ui::warn(&format!("Model missing: {} — re-run the installer", p.display()));
-            issues += 1;
-        }
+    // The GGUF on disk.
+    let p = cfg.models_dir().join(&cfg.embed_gguf);
+    if p.is_file() {
+        ui::ok(&format!("Model present: {}", cfg.embed_gguf));
     } else {
-        ui::skip("Manual inference — endpoints validated earlier, no local sidecars to probe");
+        ui::warn(&format!("Model missing: {} — re-run the installer", p.display()));
+        issues += 1;
     }
+    Ok(issues)
+}
 
+/// `virtues --version` on the installed binary. Returns the number of issues.
+pub(crate) async fn check_binary(cfg: &InstallConfig) -> u32 {
     // Binary --version (now clean, observability init is skipped for
     // trivial subcommands in v0.1.1).
     let ver = Command::new(cfg.binary_path()).arg("--version").output().await;
@@ -1313,14 +1538,13 @@ pub async fn health_check(cfg: &InstallConfig, mode: &InferenceMode) -> Result<u
         Ok(o) if o.status.success() => {
             let v = String::from_utf8_lossy(&o.stdout).trim().to_string();
             ui::ok(&format!("virtues binary OK: {v}"));
+            0
         }
         _ => {
             ui::warn("virtues --version probe failed");
-            issues += 1;
+            1
         }
     }
-
-    Ok(issues)
 }
 
 /// Write `install.json` — the box's topology manifest, the single place that
@@ -1338,25 +1562,29 @@ pub async fn health_check(cfg: &InstallConfig, mode: &InferenceMode) -> Result<u
 /// restarted a different subset. So the installer, the thing that actually
 /// creates the units, declares the full set once, and the others read it. A
 /// unit that stops being installed stops being listed.
-pub fn write_install_manifest(cfg: &InstallConfig, mode: &InferenceMode, firewall: &[String]) -> Result<()> {
-    let (profile, sidecars): (&str, Vec<&str>) = match mode {
-        InferenceMode::Bundled => ("bundled", vec!["virtues-embed"]),
-        InferenceMode::Manual { .. } => ("manual", vec![]),
+///
+/// `platform` and `service_user` say which operating system and account the
+/// server was set up with (core's `install_manifest`), and a platform's
+/// [`Services`] say what its service manager runs.
+pub fn write_install_manifest(
+    cfg: &InstallConfig,
+    mode: &InferenceMode,
+    firewall: &[String],
+    services: &Services,
+) -> Result<()> {
+    let profile = match mode {
+        InferenceMode::Bundled => "bundled",
+        InferenceMode::Manual { .. } => "manual",
     };
 
-    // Every unit this installer writes, in the order a teardown should stop
-    // them: the server first, then what the server depends on.
-    let mut units: Vec<&str> = vec!["virtues"];
-    units.extend(sidecars.iter().copied());
-
     let path = cfg.share_virtues_dir().join("install.json");
+    let earlier = fs::read(&path).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
     // Firewall rules this installer opened, across reinstalls: a reinstall
     // finds its own earlier rules already open and adds nothing, so what the
     // last manifest claimed is kept.
     let mut firewall: Vec<String> = firewall.to_vec();
-    if let Some(earlier) = fs::read(&path)
-        .ok()
-        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+    if let Some(earlier) = earlier
+        .as_ref()
         .and_then(|v| v.get("firewall").cloned())
         .and_then(|v| serde_json::from_value::<Vec<String>>(v).ok())
     {
@@ -1367,19 +1595,157 @@ pub fn write_install_manifest(cfg: &InstallConfig, mode: &InferenceMode, firewal
         }
     }
 
-    let manifest = serde_json::json!({
-        "profile": profile,
-        "sidecars": sidecars,
-        "units": units,
-        "firewall": firewall,
-        "data_dir": cfg.data_dir,
-        "models_dir": cfg.models_dir(),
-        "written_by": env!("CARGO_PKG_VERSION"),
-    });
+    let mut manifest = manifest_json(cfg, profile, &firewall, services);
+    // Where each state location is, for root (core's `paths::STATE_LOCATIONS`
+    // and `cli::storage`). The service account can write the env file, so a
+    // location set there and not here is only reported, and the operator
+    // moves it with `virtues storage set-path`. The one exception is in
+    // `state_paths_json`.
+    let env = read_private(&cfg.env_file_path())?;
+    let state_paths = state_paths_json(cfg, earlier.as_ref(), env.as_deref());
+    for line in env_location_warnings(&state_paths, env.as_deref()) {
+        ui::warn(&line);
+    }
+    manifest["state_paths"] = state_paths;
     fs::write(&path, serde_json::to_vec_pretty(&manifest).expect("manifest serializes"))
         .with_context(|| format!("writing {}", path.display()))?;
     ui::ok(&format!("Wrote topology manifest → {}", path.display()));
     Ok(())
+}
+
+/// The state locations core lets the env file move, each with its folder
+/// under the state root by default. Keep in step with core's
+/// `paths::STATE_LOCATIONS`.
+const STATE_LOCATIONS: &[(&str, &str)] = &[
+    ("STORAGE_PATH", "lake"),
+    ("VIRTUES_APPLET_STATE_DIR", "applets"),
+    ("VIRTUES_BACKUP_RECIPIENT", "backup-recipient"),
+    ("VIRTUES_BACKGROUNDS_DIR", "backgrounds"),
+    ("VIRTUES_CODE_DIR", "code"),
+    ("VIRTUES_MAPS_DIR", "maps"),
+    ("VIRTUES_MODELS_DIR", "models"),
+    ("VIRTUES_PAGE_CONVERSION_DIR", "page-conversion"),
+    ("VIRTUES_PUBLICATIONS_DIR", "publications"),
+];
+
+/// The manifest's `state_paths`: for each location, the absolute path the
+/// earlier manifest (`earlier`) recorded, so a re-run keeps what root
+/// already trusts, or else its folder under the state root.
+///
+/// One exception takes a path from the env file (`env`): a Linux box whose
+/// earlier manifest holds no locations at all, which is a box installed
+/// before the manifest recorded them. Its operator may have moved the lake
+/// by setting `STORAGE_PATH` there by hand, and the box runs on that today.
+/// Writing the default over it would leave root looking at an empty folder.
+/// Core's first update on such a box records the same values for the same
+/// reason (`cli::storage`). The service user has sudo on Linux, so the env
+/// file gains it nothing there. A Mac never takes one.
+pub(crate) fn state_paths_json(cfg: &InstallConfig, earlier: Option<&serde_json::Value>, env: Option<&str>) -> serde_json::Value {
+    let recorded = earlier.and_then(|m| m.get("state_paths")).and_then(|r| r.as_object()).filter(|r| !r.is_empty());
+    let from_env = if cfg.platform == "linux" && earlier.is_some() && recorded.is_none() { env_locations(env) } else { Vec::new() };
+    let mut out = serde_json::Map::new();
+    for (key, name) in STATE_LOCATIONS {
+        let value = recorded
+            .and_then(|r| r.get(*key))
+            .and_then(|v| v.as_str())
+            .or_else(|| from_env.iter().find(|(k, _)| k == key).map(|(_, v)| *v))
+            .filter(|v| Path::new(v).is_absolute())
+            .map(str::to_string)
+            .unwrap_or_else(|| cfg.data_dir.join(name).display().to_string());
+        out.insert(key.to_string(), serde_json::json!(value));
+    }
+    serde_json::Value::Object(out)
+}
+
+/// Each state location the env file text sets to something, as `(key, value)`.
+fn env_locations(env: Option<&str>) -> Vec<(&str, &str)> {
+    let mut out = Vec::new();
+    for line in env.unwrap_or_default().lines() {
+        let line = line.trim();
+        if line.starts_with('#') {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else { continue };
+        let (key, value) = (key.trim(), value.trim().trim_matches('"'));
+        if !value.is_empty() && STATE_LOCATIONS.iter().any(|(k, _)| *k == key) {
+            out.push((key, value));
+        }
+    }
+    out
+}
+
+/// A sentence for each location the env file (`env`) sets to something
+/// other than what `state_paths` records. Root goes by `state_paths`, so
+/// a box whose operator moved a location by hand in the env file needs it
+/// moved again with `virtues storage set-path`, which records it for root.
+pub(crate) fn env_location_warnings(state_paths: &serde_json::Value, env: Option<&str>) -> Vec<String> {
+    let mut out = Vec::new();
+    for (key, value) in env_locations(env) {
+        let Some(recorded) = state_paths.get(key).and_then(|v| v.as_str()) else { continue };
+        if Path::new(value) != Path::new(recorded) {
+            out.push(format!(
+                "The env file sets {key} to {value}, but install.json says {recorded}, so root uses {recorded}. \
+                 If {value} is where it really is, run: sudo virtues storage set-path {key} {value}"
+            ));
+        }
+    }
+    out
+}
+
+/// The manifest's contents, which [`write_install_manifest`] writes.
+pub(crate) fn manifest_json(cfg: &InstallConfig, profile: &str, firewall: &[String], services: &Services) -> serde_json::Value {
+    let mut manifest = serde_json::json!({
+        "profile": profile,
+        "sidecars": services.sidecars,
+        "units": services.units,
+        "firewall": firewall,
+        "data_dir": cfg.data_dir,
+        "models_dir": cfg.models_dir(),
+        "platform": cfg.platform,
+        "service_user": cfg.service_user,
+        "written_by": env!("CARGO_PKG_VERSION"),
+    });
+    if !services.extra_files.is_empty() {
+        manifest["extra_files"] = serde_json::json!(services.extra_files);
+    }
+    if let Some(postgres) = &services.postgres {
+        manifest["postgres"] = postgres.clone();
+    }
+    manifest
+}
+
+/// What a platform's service manager runs, for the install manifest.
+pub struct Services {
+    /// Every unit (systemd) or job label (launchd) the installer writes, in
+    /// the order a teardown should stop them: the server first, then what
+    /// the server depends on.
+    pub units: Vec<String>,
+    /// The inference sidecars among `units`.
+    pub sidecars: Vec<String>,
+    /// Files outside `/etc/systemd/system` that exist only because the
+    /// installer put them there, which uninstall removes after stopping
+    /// `units`.
+    pub extra_files: Vec<String>,
+    /// The manifest's `postgres` object, for the bundled Postgres
+    /// (`postgres::manifest_entry`). `None` is the distro's.
+    pub postgres: Option<serde_json::Value>,
+}
+
+/// The systemd units a Linux install writes: `virtues`, the embedding
+/// sidecar when search runs on this machine's CPU, and the bundled Postgres
+/// last, since the others depend on it.
+pub fn systemd_units(cfg: &InstallConfig, mode: &InferenceMode) -> Services {
+    let sidecars: Vec<String> = match mode {
+        InferenceMode::Bundled => vec!["virtues-embed".to_string()],
+        InferenceMode::Manual { .. } => Vec::new(),
+    };
+    let mut units = vec!["virtues".to_string()];
+    units.extend(sidecars.iter().cloned());
+    let postgres = (cfg.postgres == PostgresSource::Bundled).then(|| {
+        units.push(BUNDLED_POSTGRES_UNIT.to_string());
+        pg::manifest_entry(cfg, BUNDLED_POSTGRES_UNIT)
+    });
+    Services { units, sidecars, extra_files: Vec::new(), postgres }
 }
 
 /// One-time rescue: move authored applets out of the shipped tree.
@@ -1444,3 +1810,188 @@ fn migrate_applets_out_of_shipped_tree(cfg: &InstallConfig) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+
+    /// The units take their command lines from the arguments the launchd
+    /// plists also use. This pins the lines a Linux box runs.
+    #[test]
+    fn the_systemd_units_keep_their_command_lines() {
+        let embed = embed_unit(
+            Path::new("/usr/local/bin/llama-server"),
+            Path::new("/var/lib/virtues/models/embeddinggemma-2-Q8_0.gguf"),
+            "",
+        );
+        assert!(embed.contains(
+            "\nExecStart=/usr/local/bin/llama-server --embedding --pooling mean -m \
+             /var/lib/virtues/models/embeddinggemma-2-Q8_0.gguf --host 127.0.0.1 --port 18181 \
+             -c 2048 -b 2048 -ub 2048 -np 1 --cache-ram 0 -ngl 0\nRestart=on-failure\n"
+        ));
+        let grouped = embed_unit(Path::new("/b"), Path::new("/m.gguf"), "SupplementaryGroups=video\n");
+        assert!(grouped.contains("\nSupplementaryGroups=video\nExecStart=/b --embedding"));
+
+        let mut cfg = InstallConfig::at(
+            &<crate::platform::linux::Linux as crate::platform::Platform>::LAYOUT,
+            "/usr/local".into(),
+            "/var/lib/virtues".into(),
+        );
+        let server = server_unit(&cfg);
+        assert!(server.contains("\nExecStart=/usr/local/bin/virtues server --host [::] --port 8000\n"));
+        assert!(server.contains("\nRequiresMountsFor=/var/lib/virtues\n"));
+        assert!(server.contains("\nAfter=virtues-postgres.service network-online.target\nWants=virtues-postgres.service network-online.target\n"));
+        assert!(server.contains(
+            "\nExecStartPre=/bin/sh -c 'until /usr/local/share/virtues/postgres/18/bin/pg_isready -h /var/lib/virtues-postgres/run \
+             -d virtues -U virtues -t 1 >/dev/null 2>&1; do sleep 1; done'\n"
+        ));
+        assert!(!server.contains("__"), "every placeholder is filled");
+        assert!(!embed.contains("__"), "every placeholder is filled");
+
+        // A box on the distro's Postgres keeps the lines it always had.
+        cfg.postgres = PostgresSource::Distro;
+        let server = server_unit(&cfg);
+        assert!(server.contains("\nAfter=postgresql.service network-online.target\nWants=postgresql.service network-online.target\n"));
+        assert!(server.contains(
+            "\nExecStartPre=/bin/sh -c 'until pg_isready -h /var/run/postgresql -d virtues -U virtues -t 1 \
+             >/dev/null 2>&1; do sleep 1; done'\n"
+        ));
+        assert!(!server.contains("__"));
+    }
+
+    /// The whole manifest a new Linux install writes, and the one a distro
+    /// box writes, which differs from what it wrote before only by
+    /// `platform` and `service_user`.
+    #[test]
+    fn the_manifest_records_the_bundled_postgres() {
+        let mut cfg = InstallConfig::at(
+            &<crate::platform::linux::Linux as crate::platform::Platform>::LAYOUT,
+            "/usr/local".into(),
+            "/var/lib/virtues".into(),
+        );
+        let mut manifest = manifest_json(&cfg, "bundled", &[], &systemd_units(&cfg, &InferenceMode::Bundled));
+        manifest["written_by"] = "x".into();
+        assert_eq!(
+            manifest,
+            serde_json::json!({
+                "profile": "bundled",
+                "sidecars": ["virtues-embed"],
+                "units": ["virtues", "virtues-embed", "virtues-postgres"],
+                "firewall": [],
+                "data_dir": "/var/lib/virtues",
+                "models_dir": "/var/lib/virtues/models",
+                "platform": "linux",
+                "service_user": "virtues",
+                "written_by": "x",
+                "postgres": {
+                    "bundled": true,
+                    "bin_dir": "/usr/local/share/virtues/postgres/18/bin",
+                    "data_dir": "/var/lib/virtues-postgres/data",
+                    "socket_dir": "/var/lib/virtues-postgres/run",
+                    "os_user": "virtues-postgres",
+                    "root": "/var/lib/virtues-postgres",
+                    "unit": "virtues-postgres",
+                },
+            })
+        );
+
+        cfg.postgres = PostgresSource::Distro;
+        let manifest = manifest_json(&cfg, "bundled", &[], &systemd_units(&cfg, &InferenceMode::Bundled));
+        assert!(manifest.get("postgres").is_none(), "no object means the distro's Postgres");
+        assert!(manifest.get("extra_files").is_none());
+    }
+
+    #[test]
+    fn the_manifest_keeps_the_locations_root_already_recorded() {
+        let cfg = InstallConfig::at(
+            &<crate::platform::linux::Linux as crate::platform::Platform>::LAYOUT,
+            "/usr/local".into(),
+            "/var/lib/virtues".into(),
+        );
+        let fresh = state_paths_json(&cfg, None, None);
+        assert_eq!(fresh["STORAGE_PATH"], "/var/lib/virtues/lake");
+        assert_eq!(fresh["VIRTUES_MODELS_DIR"], "/var/lib/virtues/models");
+        assert_eq!(fresh.as_object().unwrap().len(), STATE_LOCATIONS.len());
+
+        let earlier = serde_json::json!({
+            "state_paths": { "STORAGE_PATH": "/mnt/archive/lake", "VIRTUES_MAPS_DIR": "maps" },
+        });
+        let rerun = state_paths_json(&cfg, Some(&earlier), Some("STORAGE_PATH=/mnt/other/lake\nVIRTUES_CODE_DIR=/mnt/other/code\n"));
+        assert_eq!(rerun["STORAGE_PATH"], "/mnt/archive/lake", "the recorded lake is kept");
+        assert_eq!(rerun["VIRTUES_MAPS_DIR"], "/var/lib/virtues/maps", "a relative value is not a location");
+        assert_eq!(rerun["VIRTUES_CODE_DIR"], "/var/lib/virtues/code", "a missing key is the default, whatever the env file says");
+        assert_eq!(state_paths_json(&cfg, Some(&serde_json::json!({})), None), fresh, "an older manifest has no locations");
+    }
+
+    /// The service account can write the env file, so a location set there
+    /// never reaches the manifest. It only produces a warning.
+    #[test]
+    fn the_manifest_never_takes_a_location_from_the_env_file() {
+        let cfg = InstallConfig::at(
+            &<crate::platform::linux::Linux as crate::platform::Platform>::LAYOUT,
+            "/usr/local".into(),
+            "/var/lib/virtues".into(),
+        );
+        let env = "# Generated\nSTORAGE_PATH=\"/mnt/archive/lake\"\nVIRTUES_CODE_DIR=\nVIRTUES_MODELS_DIR=/var/lib/virtues/models\nPORT=8000\n";
+        let paths = state_paths_json(&cfg, None, Some(env));
+        assert_eq!(paths["STORAGE_PATH"], "/var/lib/virtues/lake", "the env file's lake is not copied");
+
+        let warnings = env_location_warnings(&paths, Some(env));
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("sudo virtues storage set-path STORAGE_PATH /mnt/archive/lake"), "{}", warnings[0]);
+        assert!(env_location_warnings(&paths, None).is_empty());
+    }
+
+    /// A Linux box installed before the manifest recorded locations keeps a
+    /// lake its operator moved by hand. A Mac takes nothing from the env file.
+    #[test]
+    fn an_older_linux_box_keeps_the_lake_its_env_file_names() {
+        let linux = InstallConfig::at(
+            &<crate::platform::linux::Linux as crate::platform::Platform>::LAYOUT,
+            "/usr/local".into(),
+            "/var/lib/virtues".into(),
+        );
+        let env = "STORAGE_PATH=\"/mnt/archive/lake\"\nVIRTUES_MAPS_DIR=maps\n";
+        let older = serde_json::json!({ "profile": "bundled" });
+        let paths = state_paths_json(&linux, Some(&older), Some(env));
+        assert_eq!(paths["STORAGE_PATH"], "/mnt/archive/lake");
+        assert_eq!(paths["VIRTUES_MAPS_DIR"], "/var/lib/virtues/maps", "a relative value is not a location");
+        assert_eq!(paths["VIRTUES_CODE_DIR"], "/var/lib/virtues/code");
+        assert!(env_location_warnings(&paths, Some(env)).iter().all(|w| !w.contains("STORAGE_PATH")));
+
+        let mac = InstallConfig::at(
+            &<crate::platform::macos::MacOs as crate::platform::Platform>::LAYOUT,
+            "/usr/local".into(),
+            "/usr/local/var/virtues".into(),
+        );
+        let paths = state_paths_json(&mac, Some(&older), Some(env));
+        assert_eq!(paths["STORAGE_PATH"], "/usr/local/var/virtues/lake");
+    }
+
+    #[test]
+    fn the_bundled_postgres_runs_as_its_own_account_before_the_server() {
+        let cfg = InstallConfig::at(
+            &<crate::platform::linux::Linux as crate::platform::Platform>::LAYOUT,
+            "/usr/local".into(),
+            "/var/lib/virtues".into(),
+        );
+        let unit = postgres_unit(&cfg);
+        assert!(unit.contains("\nUser=virtues-postgres\nGroup=virtues-postgres\n"));
+        assert!(unit.contains("\nBefore=virtues.service\n"));
+        assert!(unit.contains(
+            "\nExecStart=/usr/local/share/virtues/postgres/18/bin/postgres -D /var/lib/virtues-postgres/data \
+             -k /var/lib/virtues-postgres/run -c listen_addresses=\n"
+        ));
+        assert!(unit.contains("\nRequiresMountsFor=/var/lib/virtues-postgres\n"));
+        assert!(unit.contains("\nKillSignal=SIGINT\n"));
+        assert!(!unit.contains("__"));
+
+        let bundled = systemd_units(&cfg, &InferenceMode::Bundled);
+        assert_eq!(bundled.units, ["virtues", "virtues-embed", "virtues-postgres"]);
+        assert_eq!(bundled.postgres.as_ref().unwrap()["unit"], "virtues-postgres");
+        let mut distro = cfg;
+        distro.postgres = PostgresSource::Distro;
+        let distro = systemd_units(&distro, &InferenceMode::Bundled);
+        assert_eq!(distro.units, ["virtues", "virtues-embed"], "a distro box's units are the ones it always had");
+        assert!(distro.postgres.is_none());
+    }
+}

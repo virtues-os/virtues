@@ -2,6 +2,8 @@
 //!
 //! Resolves "latest" via the GitHub Releases API when no version is pinned.
 //! SHA-verifies the tarball against the sidecar `.sha256` (CI uploads both).
+//! With `--artifacts <dir>` both come from that folder instead, under the
+//! same names, and the tag comes from the tarball's name when none is pinned.
 //! Extracts to a tempdir, stages the WHOLE release into
 //! `$INSTALL_PREFIX/share/virtues/releases/<slot>/`, flips the `current`
 //! symlink, and maintains the stable routing links every well-known path
@@ -19,11 +21,59 @@ use std::time::Duration;
 use tokio::process::Command;
 
 use crate::config::InstallConfig;
+use crate::platform::shell::Staged;
 use crate::steps::run_step;
 use crate::ui;
 
-pub async fn download_binary(cfg: &mut InstallConfig, arch: &str) -> Result<()> {
-    let version = resolve_version(cfg).await?;
+/// The release tarball for one platform: `virtues-<tag>-<arch>-<os>.tar.gz`,
+/// as the release workflows name it (`os` is `linux` or `darwin`).
+pub(crate) fn tarball_name(version: &str, arch: &str, os: &str) -> String {
+    format!("virtues-{version}-{arch}-{os}.tar.gz")
+}
+
+/// A release asset for `version`, checked against its `.sha256` sidecar:
+/// read from `cfg.artifacts_dir` when the install has one, downloaded from
+/// the release otherwise. Either way a missing or wrong checksum refuses.
+pub(crate) async fn fetch_release_asset(cfg: &InstallConfig, version: &str, name: &str) -> Result<Vec<u8>> {
+    let (bytes, expected) = match &cfg.artifacts_dir {
+        Some(dir) => {
+            let file = dir.join(name);
+            ui::skip(&format!("Reading {name} from {}", dir.display()));
+            let bytes = fs::read(&file).with_context(|| {
+                format!("{} isn't readable. --artifacts must hold the release's assets under their own names", file.display())
+            })?;
+            let sha = fs::read_to_string(dir.join(format!("{name}.sha256"))).with_context(|| {
+                format!("{name}.sha256 isn't in {} — every asset needs its checksum beside it", dir.display())
+            })?;
+            (bytes, sha)
+        }
+        None => download_with_sidecar(cfg, version, name).await?,
+    };
+    // This asset is extracted and installed as root, so it is the MOST
+    // privileged artifact we fetch — it gets the same hard-fail the model
+    // downloader below already uses, for the same reason: the release is
+    // ours, so a missing sidecar is a packaging bug, not an optional nicety.
+    //
+    // This previously warned and continued when the sidecar fetch failed,
+    // which meant anything that could suppress that one request (a captive
+    // portal, a CDN edge 404, or an attacker serving a swapped tarball while
+    // dropping the sidecar) silently downgraded verification to "HTTPS only"
+    // — the weakest guarantee of the three download paths in this file, on
+    // the one artifact that runs as root.
+    let expected = expected
+        .split_whitespace()
+        .next()
+        .ok_or_else(|| anyhow!("malformed sha256 sidecar"))?;
+    let actual = sha256_hex(&bytes);
+    if !expected.eq_ignore_ascii_case(&actual) {
+        return Err(anyhow!("SHA256 mismatch on {name} — refusing to install"));
+    }
+    ui::ok("SHA256 verified");
+    Ok(bytes)
+}
+
+/// `name` and its `.sha256` sidecar from the release for `version`.
+async fn download_with_sidecar(cfg: &InstallConfig, version: &str, name: &str) -> Result<(Vec<u8>, String)> {
     let base = match &cfg.download_base {
         Some(b) => b.clone(),
         None => format!(
@@ -32,39 +82,23 @@ pub async fn download_binary(cfg: &mut InstallConfig, arch: &str) -> Result<()> 
             repo = cfg.github_repo,
         ),
     };
-    let tar_name = format!("virtues-{version}-{arch}-linux.tar.gz");
-    let tar_url = format!("{base}/{tar_name}");
-    let sha_url = format!("{tar_url}.sha256");
-    let tmpdir = tempfile::tempdir().context("creating tempdir")?;
-
+    let url = format!("{base}/{name}");
+    let sha_url = format!("{url}.sha256");
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(120))
         .build()?;
 
-    ui::skip(&format!("Downloading {tar_name}"));
+    ui::skip(&format!("Downloading {name}"));
     let bytes = client
-        .get(&tar_url)
+        .get(&url)
         .send()
         .await
-        .with_context(|| format!("GET {tar_url}"))?
+        .with_context(|| format!("GET {url}"))?
         .error_for_status()?
         .bytes()
         .await?;
-    let tar_path = tmpdir.path().join(&tar_name);
-    fs::write(&tar_path, &bytes).context("writing tarball to tempdir")?;
     ui::ok(&format!("Downloaded ({} MB)", bytes.len() / 1024 / 1024));
 
-    // SHA verification. This tarball is extracted and installed as root, so it
-    // is the MOST privileged artifact we fetch — it gets the same hard-fail the
-    // model downloader below already uses, for the same reason: the release is
-    // ours, so a missing sidecar is a packaging bug, not an optional nicety.
-    //
-    // This previously warned and continued when the sidecar fetch failed, which
-    // meant anything that could suppress that one request (a captive portal, a
-    // CDN edge 404, or an attacker serving a swapped tarball while dropping the
-    // sidecar) silently downgraded verification to "HTTPS only" — the weakest
-    // guarantee of the three download paths in this file, on the one artifact
-    // that runs as root.
     let expected = client
         .get(&sha_url)
         .send()
@@ -73,17 +107,17 @@ pub async fn download_binary(cfg: &mut InstallConfig, arch: &str) -> Result<()> 
         .with_context(|| format!("GET {sha_url} — release must ship a .sha256 sidecar"))?
         .text()
         .await?;
-    let expected = expected
-        .split_whitespace()
-        .next()
-        .ok_or_else(|| anyhow!("malformed sha256 sidecar"))?;
-    let actual = sha256_hex(&bytes);
-    if !expected.eq_ignore_ascii_case(&actual) {
-        return Err(anyhow!(
-            "SHA256 mismatch on {tar_name} — refusing to install"
-        ));
-    }
-    ui::ok("SHA256 verified");
+    Ok((bytes.to_vec(), expected))
+}
+
+pub async fn download_binary(cfg: &mut InstallConfig, arch: &str, os: &str) -> Result<()> {
+    let version = resolve_version(cfg, arch, os).await?;
+    let tar_name = tarball_name(&version, arch, os);
+    let tmpdir = tempfile::tempdir().context("creating tempdir")?;
+
+    let bytes = fetch_release_asset(cfg, &version, &tar_name).await?;
+    let tar_path = tmpdir.path().join(&tar_name);
+    fs::write(&tar_path, &bytes).context("writing tarball to tempdir")?;
 
     // Extract.
     let mut cmd = Command::new("tar");
@@ -108,6 +142,13 @@ pub async fn download_binary(cfg: &mut InstallConfig, arch: &str) -> Result<()> 
         install_executable(&tmpdir.path().join("llama-server"), &slot.join("llama-server"))?;
     } else {
         ui::warn("llama-server not in tarball — inference sidecars unavailable from this release");
+    }
+    // The darwin tarball carries libpdfium itself (Linux fetches it from the
+    // models release, `install::install_pdfium`).
+    let has_pdfium = tmpdir.path().join(PDFIUM_DYLIB).is_file();
+    if has_pdfium {
+        fs::copy(tmpdir.path().join(PDFIUM_DYLIB), slot.join(PDFIUM_DYLIB))
+            .with_context(|| format!("staging {PDFIUM_DYLIB}"))?;
     }
     if tmpdir.path().join("BUILD.json").is_file() {
         let _ = fs::copy(tmpdir.path().join("BUILD.json"), slot.join("BUILD.json"));
@@ -172,6 +213,9 @@ pub async fn download_binary(cfg: &mut InstallConfig, arch: &str) -> Result<()> 
     if has_llama {
         force_symlink(&current.join("llama-server"), &cfg.llama_binary_path())?;
     }
+    if has_pdfium {
+        force_symlink(&current.join(PDFIUM_DYLIB), &cfg.pdfium_lib_path())?;
+    }
     if staged_bins {
         // The bin dir is a single filesystem path (libexec/virtues) regardless
         // of the env var name, so one symlink serves both schemes.
@@ -200,13 +244,24 @@ pub async fn fetch_model(cfg: &InstallConfig, name: &str) -> Result<()> {
 /// `dest`, SHA256-verified, skipping if already present. `fetch_model` is the
 /// common case (into the GGUF models dir).
 pub async fn fetch_asset(cfg: &InstallConfig, name: &str, dest: std::path::PathBuf) -> Result<()> {
-    if dest.is_file() && fs::metadata(&dest).map(|m| m.len() > 0).unwrap_or(false) {
-        ui::skip(&format!("Model already present: {name}"));
-        return Ok(());
-    }
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
     }
+    // The service account may own this folder, so root writes the download
+    // without following a link there (`Staged`). On Linux the folder itself
+    // may be a link: that account has sudo there, and a box can have its
+    // models folder linked onto another disk by hand.
+    let dest = match (cfg!(target_os = "linux"), dest.parent().and_then(|p| fs::canonicalize(p).ok()), dest.file_name()) {
+        (true, Some(parent), Some(name)) => parent.join(name),
+        _ => dest,
+    };
+    // For the same reason, on Linux a file that is itself a link to a real
+    // one counts as present.
+    let linked = cfg!(target_os = "linux") && dest.is_symlink() && fs::metadata(&dest).is_ok_and(|m| m.is_file() && m.len() > 0);
+    let Some(mut staged) = (if linked { None } else { Staged::begin(&dest)? }) else {
+        ui::skip(&format!("Model already present: {name}"));
+        return Ok(());
+    };
 
     let url = format!("{}/{name}", cfg.models_base);
     let client = reqwest::Client::builder()
@@ -239,17 +294,14 @@ pub async fn fetch_asset(cfg: &InstallConfig, name: &str, dest: std::path::PathB
 
     // Stream to a temp file in the destination dir (same-filesystem rename
     // at the end), hashing as we go — never the whole GGUF in memory.
-    let tmp = dest.with_extension("part");
-    let mut file = fs::File::create(&tmp).with_context(|| format!("creating {}", tmp.display()))?;
     let mut hasher = Sha256::new();
     {
         use std::io::Write;
         while let Some(chunk) = resp.chunk().await? {
             hasher.update(&chunk);
-            file.write_all(&chunk).context("writing model chunk")?;
+            staged.file().write_all(&chunk).context("writing model chunk")?;
             pb.inc(chunk.len() as u64);
         }
-        file.sync_all().ok();
     }
     pb.finish_and_clear();
     let actual = hex::encode(hasher.finalize());
@@ -270,11 +322,11 @@ pub async fn fetch_asset(cfg: &InstallConfig, name: &str, dest: std::path::PathB
         .next()
         .ok_or_else(|| anyhow!("malformed sha256 sidecar for {name}"))?;
     if !expected.eq_ignore_ascii_case(&actual) {
-        let _ = fs::remove_file(&tmp);
+        staged.discard();
         return Err(anyhow!("SHA256 mismatch on {name} — refusing to install"));
     }
 
-    fs::rename(&tmp, &dest).with_context(|| format!("install {}", dest.display()))?;
+    staged.install()?;
     ui::ok(&format!("Model downloaded + verified: {name}"));
     Ok(())
 }
@@ -304,7 +356,10 @@ fn install_executable(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
-async fn resolve_version(cfg: &InstallConfig) -> Result<String> {
+/// The release tag to install: `--version`, then `VIRTUES_VERSION`, then the
+/// tag in the server tarball's name when the assets come from a folder, then
+/// the newest release.
+pub(crate) async fn resolve_version(cfg: &InstallConfig, arch: &str, os: &str) -> Result<String> {
     if let Some(v) = &cfg.pinned_version {
         return Ok(v.clone());
     }
@@ -312,6 +367,13 @@ async fn resolve_version(cfg: &InstallConfig) -> Result<String> {
         if v != "latest" && !v.is_empty() {
             return Ok(v);
         }
+    }
+    if let Some(dir) = &cfg.artifacts_dir {
+        let names = fs::read_dir(dir)
+            .with_context(|| format!("reading {}", dir.display()))?
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok());
+        return tag_in_folder(names, arch, os).map_err(|why| anyhow!("{why} in {}. {}", dir.display(), PIN_HINT));
     }
     let api = format!(
         "https://api.github.com/repos/{}/{}/releases/latest",
@@ -334,7 +396,30 @@ async fn resolve_version(cfg: &InstallConfig) -> Result<String> {
     Ok(tag.to_string())
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+/// The darwin release's PDF library, at the top of its tarball.
+pub(crate) const PDFIUM_DYLIB: &str = "libpdfium.dylib";
+
+const PIN_HINT: &str = "Name the release with --version vX.Y.Z.";
+
+/// The one release tag among `names` that a server tarball for `arch` and
+/// `os` carries. The Postgres archive (`virtues-postgres-18-…`) has the same
+/// shape and is not a server tarball.
+fn tag_in_folder(names: impl Iterator<Item = String>, arch: &str, os: &str) -> Result<String, String> {
+    let suffix = format!("-{arch}-{os}.tar.gz");
+    let mut tags: Vec<String> = names
+        .filter_map(|n| n.strip_prefix("virtues-")?.strip_suffix(&suffix).map(str::to_string))
+        .filter(|tag| !tag.is_empty() && !tag.starts_with("postgres-"))
+        .collect();
+    tags.sort();
+    tags.dedup();
+    match tags.as_slice() {
+        [tag] => Ok(tag.clone()),
+        [] => Err(format!("There is no {}", tarball_name("<tag>", arch, os))),
+        many => Err(format!("There are several releases ({})", many.join(", "))),
+    }
+}
+
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     let mut h = Sha256::new();
     h.update(bytes);
     hex::encode(h.finalize())
@@ -481,6 +566,58 @@ fn prune_slots(share: &Path, keep: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folder_of_artifacts_names_its_release() {
+        let names = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>().into_iter();
+        let folder = names(&[
+            "virtues-v0.1.9-aarch64-darwin.tar.gz",
+            "virtues-v0.1.9-aarch64-darwin.tar.gz.sha256",
+            "virtues-installer-v0.1.9-aarch64-darwin",
+            "virtues-postgres-18-aarch64-darwin.tar.gz",
+        ]);
+        assert_eq!(tag_in_folder(folder, "aarch64", "darwin").unwrap(), "v0.1.9");
+
+        let none = names(&["virtues-postgres-18-aarch64-darwin.tar.gz"]);
+        assert!(tag_in_folder(none, "aarch64", "darwin").unwrap_err().contains("no virtues-<tag>-aarch64-darwin"));
+
+        let two = names(&["virtues-v0.1.8-aarch64-darwin.tar.gz", "virtues-v0.1.9-aarch64-darwin.tar.gz"]);
+        assert!(tag_in_folder(two, "aarch64", "darwin").unwrap_err().contains("v0.1.8, v0.1.9"));
+
+        let linux = names(&["virtues-v0.1.9-x86_64-linux.tar.gz"]);
+        assert!(tag_in_folder(linux, "aarch64", "darwin").is_err());
+    }
+
+    /// Assets from a folder are checked against their sidecars like a
+    /// download, and a wrong or missing checksum refuses.
+    #[tokio::test]
+    async fn assets_from_a_folder_are_checksummed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut cfg = InstallConfig::at(
+            &<crate::platform::macos::MacOs as crate::platform::Platform>::LAYOUT,
+            tmp.path().join("prefix"),
+            tmp.path().join("state"),
+        );
+        cfg.artifacts_dir = Some(tmp.path().to_path_buf());
+        let name = "virtues-postgres-18-aarch64-darwin.tar.gz";
+        fs::write(tmp.path().join(name), b"archive").unwrap();
+
+        let missing = fetch_release_asset(&cfg, "v0.1.9", name).await.unwrap_err();
+        assert!(format!("{missing:#}").contains(".sha256"), "{missing:#}");
+
+        fs::write(tmp.path().join(format!("{name}.sha256")), format!("{}  {name}\n", sha256_hex(b"archive"))).unwrap();
+        assert_eq!(fetch_release_asset(&cfg, "v0.1.9", name).await.unwrap(), b"archive");
+
+        fs::write(tmp.path().join(format!("{name}.sha256")), format!("{}  {name}\n", sha256_hex(b"other"))).unwrap();
+        assert!(fetch_release_asset(&cfg, "v0.1.9", name).await.unwrap_err().to_string().contains("mismatch"));
+    }
+
+    /// The name release-server.yml uploads, which `download_binary` fetches.
+    #[test]
+    fn tarball_names_follow_the_release_workflow() {
+        assert_eq!(tarball_name("v0.1.5", "x86_64", "linux"), "virtues-v0.1.5-x86_64-linux.tar.gz");
+        assert_eq!(tarball_name("edge", "aarch64", "darwin"), "virtues-edge-aarch64-darwin.tar.gz");
+    }
 
     /// The regression that matters: adopting the slot layout must not destroy
     /// a pre-slot `applets/` directory, because chat-authored applets live in

@@ -7,9 +7,34 @@
 
 use std::path::PathBuf;
 
+use crate::platform::Layout;
+
 pub struct InstallConfig {
     pub install_prefix: PathBuf,
     pub data_dir: PathBuf,
+    /// The platform's [`Layout::platform`], for the few paths and values that
+    /// differ by platform.
+    pub platform: &'static str,
+    /// The platform's [`Layout::service_user`]. Its group has the same name.
+    pub service_user: &'static str,
+    /// Where Postgres comes from. Pre-flight decides it on Linux.
+    pub postgres: PostgresSource,
+    /// The platform's [`Layout::postgres_user`], for the bundled Postgres.
+    pub postgres_user: &'static str,
+    /// The platform's [`Layout::postgres_root`], for the bundled Postgres.
+    pub postgres_root: PathBuf,
+    /// `--artifacts <dir>`: read the release's assets from this folder,
+    /// under the names the release gives them, instead of downloading them.
+    pub artifacts_dir: Option<PathBuf>,
+    /// `--from-app <login>`: the desktop app started this install for that
+    /// login, which joins the console group.
+    pub app_login: Option<String>,
+    /// `--appliance`: this machine is a dedicated server, so the install also
+    /// sets the operating system's policy for one: automatic security
+    /// updates and firewall rules on Linux, the application firewall on a
+    /// Mac, and a UTF-8 system locale on Linux. Without it each of those is
+    /// one line of advice, and a re-run changes none that is already set.
+    pub appliance: bool,
     pub github_owner: String,
     pub github_repo: String,
     /// Override the release-asset base URL (defaults to the GitHub
@@ -37,14 +62,35 @@ pub struct InstallConfig {
 }
 
 impl InstallConfig {
-    pub fn recommended_defaults() -> Self {
+    /// The platform's layout, unless `INSTALL_PREFIX` or `DATA_DIR` names
+    /// another place.
+    pub fn recommended_defaults(layout: &Layout) -> Self {
+        Self::at(
+            layout,
+            std::env::var_os("INSTALL_PREFIX")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(layout.prefix)),
+            std::env::var_os("DATA_DIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(layout.data_dir)),
+        )
+    }
+
+    /// The defaults, installed at `install_prefix` with its state in
+    /// `data_dir`. Tests use it so their paths don't depend on the
+    /// environment they run in.
+    pub fn at(layout: &Layout, install_prefix: PathBuf, data_dir: PathBuf) -> Self {
         Self {
-            install_prefix: std::env::var_os("INSTALL_PREFIX")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("/usr/local")),
-            data_dir: std::env::var_os("DATA_DIR")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("/var/lib/virtues")),
+            install_prefix,
+            data_dir,
+            platform: layout.platform,
+            service_user: layout.service_user,
+            postgres: PostgresSource::Bundled,
+            postgres_user: layout.postgres_user,
+            postgres_root: PathBuf::from(layout.postgres_root),
+            artifacts_dir: None,
+            app_login: None,
+            appliance: false,
             github_owner: std::env::var("VIRTUES_GITHUB_OWNER")
                 .unwrap_or_else(|_| "virtues-os".to_string()),
             github_repo: std::env::var("VIRTUES_GITHUB_REPO")
@@ -105,8 +151,33 @@ impl InstallConfig {
         self.models_dir().join("pdfium")
     }
 
+    /// On Linux the models release carries libpdfium. The darwin release
+    /// tarball carries `libpdfium.dylib` itself, so on a Mac it is reached
+    /// through the `current` release slot, like the binaries, and moves with
+    /// each release.
     pub fn pdfium_lib_path(&self) -> PathBuf {
-        self.pdfium_dir().join("libpdfium.so")
+        match self.platform {
+            "macos" => self.install_prefix.join("lib/virtues/libpdfium.dylib"),
+            _ => self.pdfium_dir().join("libpdfium.so"),
+        }
+    }
+
+
+    /// The env file's `DATABASE_URL`. For the distro's Postgres, no host
+    /// means its default socket and peer auth. The bundled Postgres listens
+    /// only on its socket in its own root (`postgres::socket_dir`), and the
+    /// server's OS user logs in as the role `virtues` through the cluster's
+    /// ident map, so the URL names both. The socket folder is percent-encoded
+    /// as the host, the form sqlx and libpq both read, which keeps the value
+    /// free of shell characters when the env file is sourced.
+    pub fn database_url(&self) -> String {
+        match self.postgres {
+            PostgresSource::Bundled => format!(
+                "postgres://virtues@{}/virtues",
+                percent_encode(&self.postgres_root.join("run").display().to_string())
+            ),
+            PostgresSource::Distro => "postgres:///virtues".to_string(),
+        }
     }
 
     pub fn env_file_path(&self) -> PathBuf {
@@ -154,8 +225,8 @@ impl InstallConfig {
     /// used to be the same directory, which meant the slot flip deleted
     /// authored applets and a fresh box couldn't create them at all (nothing
     /// made a service-writable directory). virtues-core reads this via
-    /// `VIRTUES_APPLET_STATE_DIR`; the default must match
-    /// `WELL_KNOWN_APPLET_STATE_DIR` in virtues-core.
+    /// `VIRTUES_APPLET_STATE_DIR`; the default must match `applets` under the
+    /// state root in virtues-core (`applet_templates::state_root`).
     pub fn applet_state_dir(&self) -> PathBuf {
         self.data_dir.join("applets")
     }
@@ -164,7 +235,7 @@ impl InstallConfig {
     /// binaries not meant for direct user invocation). virtues-core resolves
     /// action `command[0]` here via `VIRTUES_ACTIONS_BIN_DIR` (see
     /// `applet_runner::resolve_program`); the default must match
-    /// `WELL_KNOWN_ACTIONS_BIN_DIR` in virtues-core. Shipped as `actions-bin/`.
+    /// `WELL_KNOWN_APPLETS_BIN_DIR` in virtues-core. Shipped as `actions-bin/`.
     pub fn applets_bin_dir(&self) -> PathBuf {
         self.install_prefix.join("libexec/virtues")
     }
@@ -183,9 +254,44 @@ impl InstallConfig {
 
 }
 
+/// Where an install's Postgres comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PostgresSource {
+    /// The build our release ships (`platform::postgres`), every new
+    /// install's.
+    Bundled,
+    /// The distro's packages, which a Linux box installed before the
+    /// bundled Postgres keeps (`platform::linux::choose_postgres`).
+    Distro,
+}
+
+/// Every byte but ASCII letters, digits and `-._~` as `%XX`.
+pub(crate) fn percent_encode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::{linux::Linux, macos::MacOs, Platform};
+
+    #[test]
+    fn each_platform_names_its_database_and_pdfium() {
+        let mut linux = InstallConfig::at(&Linux::LAYOUT, "/usr/local".into(), "/var/lib/virtues".into());
+        assert_eq!(linux.database_url(), "postgres://virtues@%2Fvar%2Flib%2Fvirtues-postgres%2Frun/virtues");
+        linux.postgres = PostgresSource::Distro;
+        assert_eq!(linux.database_url(), "postgres:///virtues", "a distro box's URL is the one it always had");
+        assert_eq!(linux.pdfium_lib_path(), std::path::Path::new("/var/lib/virtues/models/pdfium/libpdfium.so"));
+
+        let mac = InstallConfig::at(&MacOs::LAYOUT, "/usr/local".into(), "/usr/local/var/virtues".into());
+        assert_eq!(mac.database_url(), "postgres://virtues@%2Fusr%2Flocal%2Fvar%2Fvirtues-postgres%2Frun/virtues");
+        assert_eq!(mac.pdfium_lib_path(), std::path::Path::new("/usr/local/lib/virtues/libpdfium.dylib"));
+    }
 
     /// Audit the live models release against `models_release_assets`: every
     /// asset must be downloadable WITH its `.sha256` sidecar (fetch_asset
@@ -201,7 +307,7 @@ mod tests {
         // without it, and the test binary never runs main().
         let _ = rustls::crypto::ring::default_provider().install_default();
 
-        let cfg = InstallConfig::recommended_defaults();
+        let cfg = InstallConfig::recommended_defaults(&<Linux as Platform>::LAYOUT);
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(60))
             .build()

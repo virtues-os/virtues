@@ -160,10 +160,12 @@ The NPU engine `virtues-qnnd` and the chat's Local mode were removed on
 
 ### 6. Servers on a Mac or Windows machine
 
-A separate plan. Needs a launchd and a Windows-service lifecycle, per-OS state
-and config roots, Postgres and search per OS, and checks that the machine
-stays on. The server and installer have a few hundred Linux and systemd
-assumptions.
+Planned in [macos-server-plan.md](macos-server-plan.md). A Mac server
+installs from the same one-liner as a set of LaunchDaemons, separate from the
+desktop app, which pairs with it like any other server. The same plan has the
+guided move from one machine to another, and Windows as a later backend of
+the same split. The server and installer have a few hundred Linux and systemd
+assumptions, counted there.
 
 ## Open decisions
 

@@ -96,7 +96,7 @@ pub async fn report(data_dir: &Path) -> Result<()> {
 /// Walk up from `p` to the nearest path that exists. `/var/lib/virtues` won't
 /// exist on a fresh box, but `/var/lib` (or at worst `/`) will, and it sits on
 /// the same filesystem the data dir will be created under.
-fn nearest_existing_ancestor(p: &Path) -> PathBuf {
+pub(crate) fn nearest_existing_ancestor(p: &Path) -> PathBuf {
     let mut cur = p;
     loop {
         if cur.exists() {

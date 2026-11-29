@@ -36,6 +36,24 @@ pub struct Target {
 pub enum PkgMgr {
     Apt,
     Dnf,
+    /// Arch and the systems built on it (Omarchy, EndeavourOS, CachyOS,
+    /// Manjaro).
+    Pacman,
+}
+
+/// The package manager for an `/etc/os-release` `ID`, or failing that its
+/// `ID_LIKE`, which a derivative uses to name the system it is built on.
+fn pkg_mgr_for(id: &str, id_like: &str) -> Option<PkgMgr> {
+    let like = |name: &str| id_like.split_whitespace().any(|l| l == name);
+    match id {
+        "debian" | "ubuntu" => Some(PkgMgr::Apt),
+        "fedora" | "rhel" | "centos" | "rocky" | "almalinux" => Some(PkgMgr::Dnf),
+        "arch" | "archarm" => Some(PkgMgr::Pacman),
+        _ if like("debian") || like("ubuntu") => Some(PkgMgr::Apt),
+        _ if like("fedora") || like("rhel") => Some(PkgMgr::Dnf),
+        _ if like("arch") => Some(PkgMgr::Pacman),
+        _ => None,
+    }
 }
 
 pub fn detect() -> Result<Target> {
@@ -51,22 +69,12 @@ pub fn detect() -> Result<Target> {
     let id_like = field(&release, "ID_LIKE").unwrap_or_default();
     let version = field(&release, "VERSION_ID").unwrap_or_else(|| "0".to_string());
 
-    let pkg_mgr = match id.as_str() {
-        "debian" | "ubuntu" => PkgMgr::Apt,
-        "fedora" | "rhel" | "centos" | "rocky" | "almalinux" => PkgMgr::Dnf,
-        _ => {
-            // Best-effort fallback via ID_LIKE.
-            if id_like.contains("debian") || id_like.contains("ubuntu") {
-                PkgMgr::Apt
-            } else if id_like.contains("fedora") || id_like.contains("rhel") {
-                PkgMgr::Dnf
-            } else {
-                return Err(anyhow!(
-                    "unsupported distro: {id} (need Debian/Ubuntu/Fedora-family for v1)"
-                ));
-            }
-        }
-    };
+    let pkg_mgr = pkg_mgr_for(&id, &id_like).ok_or_else(|| {
+        anyhow!(
+            "Virtues installs on Debian, Ubuntu, Fedora and Arch, and the systems built on them. \
+             This one calls itself '{id}' in /etc/os-release, so nothing was changed."
+        )
+    })?;
 
     Ok(Target {
         arch,
@@ -124,6 +132,27 @@ pub async fn run_step(label: &str, mut cmd: Command) -> Result<()> {
             eprintln!("    {line}");
         }
         Err(anyhow!("{label} failed"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_derivative_gets_the_package_manager_of_the_system_it_is_built_on() {
+        assert_eq!(pkg_mgr_for("ubuntu", "debian"), Some(PkgMgr::Apt));
+        assert_eq!(pkg_mgr_for("pop", "ubuntu debian"), Some(PkgMgr::Apt));
+        assert_eq!(pkg_mgr_for("fedora", ""), Some(PkgMgr::Dnf));
+        assert_eq!(pkg_mgr_for("rocky", "rhel centos fedora"), Some(PkgMgr::Dnf));
+        assert_eq!(pkg_mgr_for("arch", ""), Some(PkgMgr::Pacman));
+        assert_eq!(pkg_mgr_for("omarchy", "arch"), Some(PkgMgr::Pacman));
+        assert_eq!(pkg_mgr_for("endeavouros", "arch"), Some(PkgMgr::Pacman));
+        assert_eq!(pkg_mgr_for("cachyos", "arch"), Some(PkgMgr::Pacman));
+        // A whole word, so `ID_LIKE=archive` or `ID_LIKE=suse` names nothing.
+        assert_eq!(pkg_mgr_for("archive", "archive"), None);
+        assert_eq!(pkg_mgr_for("opensuse-leap", "suse opensuse"), None);
+        assert_eq!(pkg_mgr_for("alpine", ""), None);
     }
 }
 

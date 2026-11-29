@@ -7,6 +7,7 @@
 
 use console::style;
 use std::process;
+use std::sync::Mutex;
 
 use crate::brand;
 
@@ -24,6 +25,22 @@ pub fn ok(msg: &str) {
 /// A skipped/no-op step ("already configured").
 pub fn skip(msg: &str) {
     println!("  {}  {}", style("·").dim(), style(msg).dim());
+}
+
+/// Advice a step printed that the person still needs when the install ends.
+static KEPT: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// A skipped step whose advice decides whether pairing works, so the end of
+/// the install says it again ([`kept_advice`]). A step prints where it
+/// happens, which is many lines above the pairing code.
+pub fn skip_and_keep(msg: &str) {
+    skip(msg);
+    KEPT.lock().unwrap_or_else(|e| e.into_inner()).push(msg.to_string());
+}
+
+/// What [`skip_and_keep`] kept, taken out.
+pub fn kept_advice() -> Vec<String> {
+    std::mem::take(&mut *KEPT.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
 /// A non-fatal warning.
