@@ -9,7 +9,7 @@
  * the one list.
  */
 import type { AttentionItem, Note, Task, TaskLink } from '$lib/api/client';
-import { dueLabel, dueGroup } from '$lib/tasks/due';
+import { dueGroup, taskDay, taskWhen } from '$lib/tasks/due';
 import { remindLabel, reminderState } from '$lib/tasks/reminders';
 import type { Question } from './questions';
 
@@ -105,14 +105,14 @@ export const ARRANGE_LABEL: Record<Arrangement, string> = { time: 'Time', thread
 export const TRIAGE_SECTION = 'Triage';
 
 /**
- * A task with no place yet: no home, no day and no reminder, and you have
+ * A task with no place yet: no home, no day (due or planned) and no reminder, and you have
  * not said it is fine as it is (`is_triaged`). A server older than that
  * field does not send it, and its tasks count as sorted.
  */
 export function needsTriage(t: Task): boolean {
 	if (t.is_triaged !== false) return false;
 	const home = t.thread_id || t.thing_id || t.person_id || t.place_id || t.org_id;
-	return !home && !t.due_on && (t.reminders ?? []).length === 0;
+	return !home && !taskDay(t) && (t.reminders ?? []).length === 0;
 }
 /**
  * The last section in every arrangement: what your server needs to keep
@@ -287,10 +287,10 @@ export function listSections(src: {
 
 const KIND_ORDER: Record<ItemKind, number> = { needs: 0, insight: 1, task: 2 };
 
-/** A result to accept is for now. Otherwise a task sits on the ring of its due day. */
-export function taskRing(t: Pick<Task, 'status' | 'due_on'>, now: Date): Ring {
+/** A result to accept is for now. Otherwise a task sits on the ring of its day: the day it is planned for, else the day it is due. */
+export function taskRing(t: Pick<Task, 'status' | 'due_on'> & { planned_at?: string | null }, now: Date): Ring {
 	if (t.status === 'ready') return 0;
-	const group = dueGroup(t.due_on, now);
+	const group = dueGroup(taskDay(t), now);
 	return group === 'today' ? 1 : group === 'tomorrow' || group === 'week' ? 2 : 3;
 }
 
@@ -348,7 +348,7 @@ export function buildItems(src: {
 		// A result is the assistant's. A task you took back is yours again,
 		// whatever status it kept.
 		const ready = t.status === 'ready' && t.assignee === 'assistant';
-		const ring = ready ? 0 : taskRing({ status: 'open', due_on: t.due_on }, now);
+		const ring = ready ? 0 : taskRing({ status: 'open', due_on: t.due_on, planned_at: t.planned_at }, now);
 		items.push({
 			key: `task:${t.id}`,
 			kind: ready ? 'needs' : 'task',
@@ -358,7 +358,7 @@ export function buildItems(src: {
 			triage: ready || needsTriage(t) || undefined,
 			cameBackAt: reminders.cameBackAt ?? undefined,
 			title: t.title,
-			meta: ready ? 'Result ready' : t.due_on ? dueLabel(t.due_on, t.due_at, now) : 'No date',
+			meta: ready ? 'Result ready' : taskWhen(t, now) || 'No date',
 			threadId: home(t.thread_id),
 			task: t,
 		});
@@ -370,8 +370,8 @@ export function buildItems(src: {
 			a.ring - b.ring ||
 			(b.cameBackAt?.getTime() ?? 0) - (a.cameBackAt?.getTime() ?? 0) ||
 			KIND_ORDER[a.kind] - KIND_ORDER[b.kind] ||
-			(a.task?.due_on ?? '9').localeCompare(b.task?.due_on ?? '9') ||
-			(a.task?.due_at ?? '9').localeCompare(b.task?.due_at ?? '9') ||
+			((a.task && taskDay(a.task)) ?? '9').localeCompare((b.task && taskDay(b.task)) ?? '9') ||
+			(a.task?.planned_at ?? '9').localeCompare(b.task?.planned_at ?? '9') ||
 			a.title.localeCompare(b.title),
 	);
 }

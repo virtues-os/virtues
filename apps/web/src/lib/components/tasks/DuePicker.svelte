@@ -1,26 +1,49 @@
 <script lang="ts">
 	/**
-	 * Choosing a task's due date: type it the way the add row reads it
-	 * ("fri", "tomorrow 5pm"), or pick a day on the month below. A time
-	 * typed with a day is kept; picking a day on the grid keeps the time the
-	 * task already has. A phrase the reader cannot read can be sent to your
-	 * server to read (`TimeAsk`): Return asks, the line under the field says
-	 * what it read, and Return again sets it.
+	 * Choosing a task's due day or its planned time. Type it the way the add
+	 * row reads it ("fri", "tomorrow 5pm"), or pick a day on the month below.
+	 * A day alone is the due day; a time is the planned time, whichever row
+	 * opened the picker (`due.ts` has the rule). The planned row picks a day
+	 * on the grid at the time the plan already has, and sets the time under
+	 * it. A phrase the reader cannot read can be sent to your server to read
+	 * (`TimeAsk`): Return asks, the line under the field says what it read,
+	 * and Return again sets it.
 	 */
 	import { onMount, untrack } from "svelte";
 	import { TimeAsk } from "$lib/tasks/askTime.svelte";
-	import { dueLabel, fromIsoDay, isoDay, readDue } from "$lib/tasks/due";
+	import { fromIsoDay, isoDay, plannedDay, readDue, taskWhen } from "$lib/tasks/due";
+
+	type WhenPatch = { due_on?: string | null; planned_at?: string | null };
 
 	let {
+		kind = "due",
 		due_on,
-		due_at,
+		planned_at,
 		onPick,
 	}: {
+		/** Which row opened it: the due day, or the planned time. */
+		kind?: "due" | "planned";
 		due_on: string | null;
-		due_at: string | null;
-		/** The new due date, or nulls to clear it. */
-		onPick: (due_on: string | null, due_at: string | null) => void;
+		planned_at: string | null;
+		/** The fields to change; a null clears one. */
+		onPick: (patch: WhenPatch) => void;
 	} = $props();
+
+	/** The plan's start as a local time, `HH:MM`, 9:00 when there is none yet. */
+	const clock = $derived.by(() => {
+		if (!planned_at) return "09:00";
+		const at = new Date(planned_at);
+		return `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+	});
+	/** The day the grid marks: the due day, or the plan's day. */
+	const chosen = $derived(kind === "due" ? due_on : planned_at ? plannedDay(planned_at) : null);
+
+	function at(day: string, hhmm: string): string {
+		const [h, m] = hhmm.split(":").map(Number);
+		const d = fromIsoDay(day);
+		d.setHours(h || 0, m || 0);
+		return d.toISOString();
+	}
 
 	let phrase = $state("");
 	let field: HTMLInputElement | undefined = $state();
@@ -35,7 +58,7 @@
 	const read = $derived(typed ?? (asked.is === "read" ? asked.read : null));
 	const reading = $derived.by(() => {
 		if (typed) return "Press Return to set it";
-		if (asked.is === "read") return `Press Return to set it to ${dueLabel(asked.read.due_on, asked.read.due_at)}`;
+		if (asked.is === "read") return `Press Return to set it to ${taskWhen(asked.read)}`;
 		if (asked.is === "asking") return "Your server is reading it…";
 		if (asked.is === "unread") return "Your server couldn't read that as a date";
 		if (asked.is === "failed") return `Your server couldn't read that. ${asked.why ?? "Press Return to try again"}`;
@@ -44,7 +67,7 @@
 
 	const today = isoDay(new Date());
 	// Opens on the due month; the arrows move it from there.
-	let month = $state(untrack(() => startOfMonth(due_on ? fromIsoDay(due_on) : new Date())));
+	let month = $state(untrack(() => startOfMonth(chosen ? fromIsoDay(chosen) : new Date())));
 
 	function startOfMonth(d: Date): Date {
 		return new Date(d.getFullYear(), d.getMonth(), 1);
@@ -62,18 +85,29 @@
 		month = new Date(month.getFullYear(), month.getMonth() + by, 1);
 	}
 
-	/** A day from the grid, at the time the task already has. */
+	/** A day from the grid: the due day, or the plan's day at its time. */
 	function pickDay(day: string) {
-		if (!due_at) return onPick(day, null);
-		const at = new Date(due_at);
-		const d = fromIsoDay(day);
-		d.setHours(at.getHours(), at.getMinutes());
-		onPick(day, d.toISOString());
+		if (kind === "due") onPick({ due_on: day });
+		else onPick({ planned_at: at(day, clock) });
+	}
+
+	function pickTime(e: Event) {
+		const hhmm = (e.currentTarget as HTMLInputElement).value;
+		if (!hhmm) return;
+		onPick({ planned_at: at(chosen ?? isoDay(new Date()), hhmm) });
+	}
+
+	/** What a typed phrase changes: a day alone, the due day; a time, the plan. */
+	function fromRead(r: { due_on: string | null; planned_at: string | null }): WhenPatch {
+		if (r.planned_at) return { planned_at: r.planned_at };
+		// A day typed in the planned row keeps the plan's time.
+		if (kind === "planned" && r.due_on) return { planned_at: at(r.due_on, clock) };
+		return { due_on: r.due_on };
 	}
 
 	function submit(e: SubmitEvent) {
 		e.preventDefault();
-		if (read) onPick(read.due_on, read.due_at);
+		if (read) onPick(fromRead(read));
 		else if (asked.is !== "unread") void ask.ask(phrase);
 	}
 </script>
@@ -84,8 +118,8 @@
 			bind:this={field}
 			bind:value={phrase}
 			class="phrase"
-			placeholder="Fri, tomorrow 5pm, in 3 days"
-			aria-label="Due date"
+			placeholder={kind === "due" ? "Fri, in 3 days, tomorrow 5pm" : "Tomorrow 3pm, fri 9am"}
+			aria-label={kind === "due" ? "Due date" : "Planned time"}
 		/>
 	</form>
 	{#if phrase.trim()}
@@ -107,8 +141,8 @@
 					type="button"
 					class="day"
 					class:today={day === today}
-					class:chosen={day === due_on}
-					aria-pressed={day === due_on}
+					class:chosen={day === chosen}
+					aria-pressed={day === chosen}
 					aria-label={fromIsoDay(day).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}
 					onclick={() => pickDay(day)}
 				>
@@ -119,8 +153,16 @@
 			{/if}
 		{/each}
 	</div>
-	{#if due_on}
-		<button type="button" class="clear" onclick={() => onPick(null, null)}>No date</button>
+	{#if kind === "planned"}
+		<label class="time">
+			<span>Time</span>
+			<input type="time" value={clock} onchange={pickTime} />
+		</label>
+	{/if}
+	{#if kind === "due" && due_on}
+		<button type="button" class="clear" onclick={() => onPick({ due_on: null })}>No due date</button>
+	{:else if kind === "planned" && planned_at}
+		<button type="button" class="clear" onclick={() => onPick({ planned_at: null })}>Not planned</button>
 	{/if}
 </div>
 
@@ -196,6 +238,19 @@
 	.day.chosen {
 		background: var(--color-foreground);
 		color: var(--color-background);
+	}
+	.time {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		color: var(--color-foreground-muted);
+	}
+	.time input {
+		background: transparent;
+		border: none;
+		color: var(--color-foreground);
+		font: inherit;
+		font-variant-numeric: tabular-nums;
 	}
 	.clear {
 		align-self: flex-start;

@@ -43,7 +43,7 @@
 	import { fade, slide } from '$lib/utils/transitions';
 	import { readCapture } from '$lib/tasks/capture';
 	import { inComposition } from '$lib/utils/ime';
-	import { dueLabel } from '$lib/tasks/due';
+	import { taskWhen } from '$lib/tasks/due';
 	import ThreadPreview from '$lib/components/threads/ThreadPreview.svelte';
 	import InsightDetail from '$lib/components/threads/InsightDetail.svelte';
 	import { openInsight } from '$lib/components/threads/NoteBox.svelte';
@@ -210,7 +210,7 @@
 		const typed = captureText;
 		captureText = '';
 		try {
-			await tasksStore.create({ title: c.title, notes: null, assignee: 'owner', due_on: c.due_on, due_at: c.due_at });
+			await tasksStore.create({ title: c.title, notes: null, assignee: 'owner', due_on: c.due_on, planned_at: c.planned_at });
 		} catch (e) {
 			// What you typed comes back, day and all, unless you have started another.
 			if (!captureText) captureText = typed;
@@ -890,7 +890,7 @@
 			bind:value={captureText}
 			placeholder="Add a task, like “laundry next week”"
 			aria-label="Add a task"
-			aria-describedby={captured?.due_on ? 'capture-due' : undefined}
+			aria-describedby={captured && taskWhen(captured) ? 'capture-due' : undefined}
 			onkeydown={(e) => {
 				if (e.key === 'Enter' && !inComposition(e)) {
 					e.preventDefault();
@@ -901,8 +901,8 @@
 				}
 			}}
 		/>
-		{#if captured?.due_on}
-			<span id="capture-due" class="capture-due" transition:fade>{dueLabel(captured.due_on, captured.due_at)}</span>
+		{#if captured && taskWhen(captured)}
+			<span id="capture-due" class="capture-due" transition:fade>{taskWhen(captured)}</span>
 		{/if}
 	</div>
 {/snippet}

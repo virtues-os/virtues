@@ -176,11 +176,13 @@ async fn system_prompt(pool: &PgPool, task: &Task) -> String {
         .await
         .unwrap_or_else(|_| "there".to_string());
     let datetime = crate::api::profile::local_datetime_line(pool).await;
-    let due = match (task.due_on, task.due_at) {
-        (_, Some(at)) => format!("\nWanted by: {}", at.to_rfc3339()),
-        (Some(day), None) => format!("\nWanted by: {day}"),
-        _ => String::new(),
-    };
+    let mut due = String::new();
+    if let Some(day) = task.due_on {
+        due.push_str(&format!("\nWanted by: {day}"));
+    }
+    if let Some(at) = task.planned_at {
+        due.push_str(&format!("\nPlanned for: {}", at.to_rfc3339()));
+    }
 
     format!(
         "You are {assistant_name}, {user_name}'s personal AI assistant. {user_name} left you a \

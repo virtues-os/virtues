@@ -18,9 +18,10 @@ import { boxApiVersion } from '$lib/boxApi';
 /** The route came with API 9; an older server cannot be asked. */
 const ASK_MIN_API = 9;
 
+/** What your server read: a day alone is the deadline, a time the planned time (API 12). */
 export interface TimeRead {
-	due_on: string;
-	due_at: string | null;
+	due_on: string | null;
+	planned_at: string | null;
 }
 
 export type AskState =

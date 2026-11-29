@@ -22,10 +22,10 @@ const EVENING_HOUR = 18;
 
 const ms = (iso: string) => new Date(iso).getTime();
 
-/** The moment a task is due: its time, or the start of its day. */
-function dueMoment(task: Pick<Task, 'due_on' | 'due_at'>): number | null {
-	if (task.due_at) return ms(task.due_at);
-	return task.due_on ? fromIsoDay(task.due_on).getTime() : null;
+/** The first moment a task asks for you: its planned time or the start of its due day, whichever is sooner. */
+function dueMoment(task: Pick<Task, 'due_on' | 'planned_at'>): number | null {
+	const moments = [task.planned_at ? ms(task.planned_at) : null, task.due_on ? fromIsoDay(task.due_on).getTime() : null].filter((m): m is number => m !== null);
+	return moments.length ? Math.min(...moments) : null;
 }
 
 /**
@@ -39,7 +39,7 @@ function dueMoment(task: Pick<Task, 'due_on' | 'due_at'>): number | null {
  * A deadline wins: a task that was not yet due when you asked, and is due
  * before the reminder, comes back when it is due.
  */
-export function reminderState(task: Pick<Task, 'reminders' | 'due_on' | 'due_at'>, now: Date): ReminderState {
+export function reminderState(task: Pick<Task, 'reminders' | 'due_on' | 'planned_at'>, now: Date): ReminderState {
 	const at = now.getTime();
 	const all = [...(task.reminders ?? [])].sort((a, b) => ms(a.remind_at) - ms(b.remind_at));
 	const past = all.filter((r) => ms(r.remind_at) <= at);
@@ -117,8 +117,12 @@ export function readReminder(input: string, now: Date): Date | null {
 }
 
 /** The moment a day, or a day and time, means for a reminder: still to come, or null. */
-export function reminderFor(read: { due_on: string; due_at: string | null }, now: Date): Date | null {
-	const day = fromIsoDay(read.due_on);
-	const when = read.due_at ? new Date(read.due_at) : new Date(day.getFullYear(), day.getMonth(), day.getDate(), MORNING_HOUR);
+export function reminderFor(read: { due_on: string | null; planned_at: string | null }, now: Date): Date | null {
+	let when: Date;
+	if (read.planned_at) when = new Date(read.planned_at);
+	else if (read.due_on) {
+		const day = fromIsoDay(read.due_on);
+		when = new Date(day.getFullYear(), day.getMonth(), day.getDate(), MORNING_HOUR);
+	} else return null;
 	return when.getTime() > now.getTime() ? when : null;
 }

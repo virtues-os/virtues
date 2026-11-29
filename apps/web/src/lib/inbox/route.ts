@@ -308,7 +308,7 @@ export function itemTime(it: Pick<InboxItem, 'task' | 'note'>, day: DayBounds): 
 		const t = iso ? Date.parse(iso) : NaN;
 		return t >= day.startMs && t < day.endMs ? t : null;
 	};
-	return today(it.task?.due_at) ?? today(it.note?.until);
+	return today(it.task?.planned_at) ?? today(it.note?.until);
 }
 
 export const CLOCK_X0 = 24;

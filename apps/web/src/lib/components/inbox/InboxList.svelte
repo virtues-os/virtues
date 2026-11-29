@@ -37,7 +37,7 @@
 	import { toggleTaskDone } from '$lib/tasks/actions';
 	import { durationLabel } from '$lib/tasks/duration';
 	import { subjectIcon } from '$lib/tasks/homes';
-	import { isoDay } from '$lib/tasks/due';
+	import { isoDay, taskDay } from '$lib/tasks/due';
 	import { motionMs } from '$lib/utils/motion';
 	import { slide, type TransitionConfig } from '$lib/utils/transitions';
 	import InboxMark from './InboxMark.svelte';
@@ -254,8 +254,9 @@
 		// What your server needs sits under its own heading, which says where it is from.
 		if (it.attention) return '';
 		if (it.task && it.kind === 'needs') return it.meta;
-		if (it.task && !it.task.due_on) return '';
-		if (section === 'Today' && it.task?.due_on && it.task.due_on < isoDay(new Date())) return '';
+		const day = it.task ? taskDay(it.task) : null;
+		if (it.task && !day) return '';
+		if (section === 'Today' && day && day < isoDay(new Date())) return '';
 		if (it.meta === section) return '';
 		return it.meta.startsWith(`${section} `) ? it.meta.slice(section.length + 1) : it.meta;
 	}

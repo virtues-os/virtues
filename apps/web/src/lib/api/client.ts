@@ -11,6 +11,7 @@ import { noteRequestId } from '$lib/log';
 import { backendUrl } from '$lib/config/backend';
 import { isTauri } from '$lib/utils/platform';
 import { shellSupports } from '$lib/tauri/bridge';
+import { boxApiVersion } from '$lib/boxApi';
 
 const API_BASE = '/api';
 
@@ -2309,8 +2310,9 @@ export function unarchiveProject(id: string): Promise<void> {
 }
 
 /** GET /api/threads/:id — a Project with its ordered members. */
-export function getProject(id: string): Promise<ProjectDetail> {
-	return apiGet<ProjectDetail>(`/threads/${encodeURIComponent(id)}`);
+export async function getProject(id: string): Promise<ProjectDetail> {
+	const p = await apiGet<ProjectDetail>(`/threads/${encodeURIComponent(id)}`);
+	return { ...p, tasks: p.tasks?.map(taskIn), tasks_also_about: p.tasks_also_about?.map(taskIn) };
 }
 
 /** POST /api/threads — create a Project. */
@@ -2552,10 +2554,11 @@ export interface Task {
 	notes: string | null;
 	assignee: TaskActor;
 	status: TaskStatus;
-	/** The day it is due, `YYYY-MM-DD`; always set when `due_at` is. */
+	/** The deadline, a day, `YYYY-MM-DD`. */
 	due_on: string | null;
-	/** A time, only when one was given. */
-	due_at: string | null;
+	/** When it is planned to start, on the calendar. With `duration_minutes`
+	 *  it is the block the task fills. Independent of `due_on`. */
+	planned_at: string | null;
 	/** Its home, one at most of these five. Absent fields: a box older than them. */
 	thread_id: string | null;
 	thing_id?: string | null;
@@ -2633,7 +2636,7 @@ export interface NewTask {
 	notes?: string | null;
 	assignee?: TaskActor;
 	due_on?: string | null;
-	due_at?: string | null;
+	planned_at?: string | null;
 	thread_id?: string | null;
 	thing_id?: string | null;
 	person_id?: string | null;
@@ -2658,7 +2661,7 @@ export type TaskPatch = Partial<
 		| 'assignee'
 		| 'status'
 		| 'due_on'
-		| 'due_at'
+		| 'planned_at'
 		| 'thread_id'
 		| 'thing_id'
 		| 'person_id'
@@ -2673,38 +2676,61 @@ export type TaskPatch = Partial<
 	>
 >;
 
-export function listTasks(
+/** The API version from which a task's planned time is `planned_at` (`api_version.rs`, 12). */
+const PLANNED_AT_API = 12;
+
+/**
+ * A task as this app reads it. A server below API version 12 sends the
+ * planned time as `due_at`.
+ * TODO(2026-11-28): migrate: drop once MIN_BOX_API reaches 12.
+ */
+export function taskIn<T extends Task>(t: T): T {
+	if (t.planned_at !== undefined) return t;
+	const { due_at, ...rest } = t as T & { due_at?: string | null };
+	return { ...rest, planned_at: due_at ?? null } as T;
+}
+
+/** What to send for a new task or a change: a server below API version 12 takes the planned time as `due_at`. */
+async function taskOut<T extends { planned_at?: string | null }>(body: T): Promise<object> {
+	if (!('planned_at' in body)) return body;
+	const version = await boxApiVersion();
+	if (version === null || version >= PLANNED_AT_API) return body;
+	const { planned_at, ...rest } = body;
+	return { ...rest, due_at: planned_at };
+}
+
+export async function listTasks(
 	status: 'open' | 'closed' | 'all' = 'open',
 	filter: { assignee?: TaskActor; thread_id?: string; thing_id?: string } = {},
 ): Promise<Task[]> {
-	return apiGet('/tasks', { status, ...filter });
+	return (await apiGet<Task[]>('/tasks', { status, ...filter })).map(taskIn);
 }
 
 /** POST /api/tasks/:id/reminders — remind you of the task at a time still to come. */
-export function addTaskReminder(id: string, remind_at: string): Promise<Task> {
-	return apiSend('POST', `/tasks/${encodeURIComponent(id)}/reminders`, { remind_at });
+export async function addTaskReminder(id: string, remind_at: string): Promise<Task> {
+	return taskIn(await apiSend<Task>('POST', `/tasks/${encodeURIComponent(id)}/reminders`, { remind_at }));
 }
 
 /** DELETE /api/tasks/:id/reminders/:reminder_id — take one reminder off. */
-export function removeTaskReminder(id: string, reminderId: string): Promise<Task> {
-	return apiSend('DELETE', `/tasks/${encodeURIComponent(id)}/reminders/${encodeURIComponent(reminderId)}`);
+export async function removeTaskReminder(id: string, reminderId: string): Promise<Task> {
+	return taskIn(await apiSend<Task>('DELETE', `/tasks/${encodeURIComponent(id)}/reminders/${encodeURIComponent(reminderId)}`));
 }
 
-export function getTask(id: string): Promise<Task> {
-	return apiGet(`/tasks/${encodeURIComponent(id)}`);
+export async function getTask(id: string): Promise<Task> {
+	return taskIn(await apiGet<Task>(`/tasks/${encodeURIComponent(id)}`));
 }
 
-export function createTask(task: NewTask): Promise<Task> {
-	return apiSend('POST', '/tasks', task);
+export async function createTask(task: NewTask): Promise<Task> {
+	return taskIn(await apiSend<Task>('POST', '/tasks', await taskOut(task)));
 }
 
 /** The owner opened the task. A task that repeats stops waiting and keeps its result. */
-export function markTaskSeen(id: string): Promise<Task> {
-	return apiSend('POST', `/tasks/${encodeURIComponent(id)}/seen`, {});
+export async function markTaskSeen(id: string): Promise<Task> {
+	return taskIn(await apiSend<Task>('POST', `/tasks/${encodeURIComponent(id)}/seen`, {}));
 }
 
-export function updateTask(id: string, patch: TaskPatch): Promise<Task> {
-	return apiSend('PATCH', `/tasks/${id}`, patch);
+export async function updateTask(id: string, patch: TaskPatch): Promise<Task> {
+	return taskIn(await apiSend<Task>('PATCH', `/tasks/${id}`, await taskOut(patch)));
 }
 
 export function addTaskNote(id: string, text: string): Promise<TaskEvent> {

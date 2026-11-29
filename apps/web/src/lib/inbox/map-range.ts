@@ -52,7 +52,7 @@ export function weekStarts(span: Span): string[] {
 
 /** When a thing is for: a task's due time or day, or the moment a note stops mattering. Null when it has no date. */
 export function itemDate(it: Pick<InboxItem, 'task' | 'note'>): Date | null {
-	if (it.task?.due_at) return new Date(it.task.due_at);
+	if (it.task?.planned_at) return new Date(it.task.planned_at);
 	if (it.task?.due_on) return fromIsoDay(it.task.due_on);
 	if (it.note?.until) {
 		const t = new Date(it.note.until);

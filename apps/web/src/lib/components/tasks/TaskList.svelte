@@ -37,7 +37,7 @@
 	import TaskCheck from "$lib/components/tasks/TaskCheck.svelte";
 	import { TextAction } from "$lib";
 	import { isClosed, toggleTaskDone } from "$lib/tasks/actions";
-	import { dueGroup, dueLabel, isoDay, type DueGroup } from "$lib/tasks/due";
+	import { dueGroup, isoDay, taskDay, taskWhen, type DueGroup } from "$lib/tasks/due";
 	import { homeOf, subjectIcon, subjectName, subjectUrl } from "$lib/tasks/homes";
 	import { isRepeating, isRequest, requestState } from "$lib/tasks/requests";
 	import { toast } from "svelte-sonner";
@@ -152,8 +152,8 @@
 			.filter((t) => t.assignee === "owner")
 			.sort(
 				(a, b) =>
-					cmp(a.due_on ?? "~", b.due_on ?? "~") ||
-					cmp(a.due_at ?? "", b.due_at ?? "") ||
+					cmp(taskDay(a) ?? "~", taskDay(b) ?? "~") ||
+					cmp(a.planned_at ?? "", b.planned_at ?? "") ||
 					a.sort_order - b.sort_order ||
 					b.created_at.localeCompare(a.created_at),
 			);
@@ -167,7 +167,7 @@
 		return GROUPS.map((g) => ({
 			id: g.id as string,
 			label: g.label as string | null,
-			tasks: todos.filter((t) => dueGroup(t.due_on, now) === g.id),
+			tasks: todos.filter((t) => dueGroup(taskDay(t), now) === g.id),
 		})).filter((g) => g.tasks.length > 0);
 	});
 	/** The first `limit` open tasks: what is ready, then what is next. */
@@ -216,7 +216,7 @@
 		if (isRequest(t)) return requestState(t);
 		if (t.status === "dismissed") return "Put away";
 		if (isClosed(t)) return "";
-		return t.due_on ? dueLabel(t.due_on, t.due_at) : "";
+		return taskWhen(t);
 	}
 
 	// ── loading and live refresh ────────────────────────────────────────────

@@ -46,7 +46,7 @@ pub async fn create(pool: &PgPool, args: &Value, context: &ToolContext) -> ToolR
         let Some(title) = item.get("title").and_then(Value::as_str) else {
             return ToolResult::error("Every task needs a `title`.");
         };
-        let (due_on, due_at) = match item.get("due").and_then(Value::as_str) {
+        let (due_on, planned_at) = match item.get("due").and_then(Value::as_str) {
             Some(raw) => match parse_due(raw, context.timezone.as_deref()) {
                 Ok(due) => due,
                 Err(e) => return ToolResult::error(e),
@@ -69,7 +69,7 @@ pub async fn create(pool: &PgPool, args: &Value, context: &ToolContext) -> ToolR
             notes: item.get("notes").and_then(Value::as_str).map(str::to_string),
             assignee: Some(assignee),
             due_on,
-            due_at,
+            planned_at,
             thread_id: at(Subject::Thread),
             thing_id: at(Subject::Thing),
             person_id: at(Subject::Person),
@@ -114,12 +114,12 @@ pub async fn update(pool: &PgPool, args: &Value, context: &ToolContext) -> ToolR
     if let Some(raw) = args.get("due").and_then(Value::as_str) {
         if raw.trim().is_empty() || raw == "none" {
             patch.due_on = Some(None);
+            patch.planned_at = Some(None);
         } else {
+            // A day moves the deadline; a time moves the plan. Neither touches the other.
             match parse_due(raw, context.timezone.as_deref()) {
-                Ok((on, at)) => {
-                    patch.due_on = Some(on);
-                    patch.due_at = Some(at);
-                }
+                Ok((Some(on), _)) => patch.due_on = Some(Some(on)),
+                Ok((None, at)) => patch.planned_at = Some(at),
                 Err(e) => return ToolResult::error(e),
             }
         }
@@ -204,6 +204,8 @@ pub async fn update(pool: &PgPool, args: &Value, context: &ToolContext) -> ToolR
 
 /// A due date as the model writes it: a day (`2026-10-23`), or a day and a
 /// local time in the owner's zone (`2026-10-23T17:00`).
+/// `due` as the model passes it: a day is the deadline (`due_on`), a day with
+/// a time is when the task is planned (`planned_at`), in the owner's zone.
 fn parse_due(raw: &str, tz: Option<&str>) -> Result<(Option<NaiveDate>, Option<Timestamp>), String> {
     let raw = raw.trim();
     if let Ok(day) = NaiveDate::parse_from_str(raw, "%Y-%m-%d") {
@@ -218,7 +220,7 @@ fn parse_due(raw: &str, tz: Option<&str>) -> Result<(Option<NaiveDate>, Option<T
         .from_local_datetime(&local)
         .earliest()
         .ok_or_else(|| format!("{raw} does not exist in {zone} (the clocks skip it). Pick another time."))?;
-    Ok((Some(local.date()), Some(Timestamp::from_utc(at.with_timezone(&chrono::Utc)))))
+    Ok((None, Some(Timestamp::from_utc(at.with_timezone(&chrono::Utc)))))
 }
 
 #[cfg(test)]
@@ -226,14 +228,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn due_reads_a_day_or_a_local_time() {
+    fn due_reads_a_day_as_the_deadline_and_a_time_as_the_plan() {
         let (on, at) = parse_due("2030-01-04", None).unwrap();
         assert_eq!(on, NaiveDate::from_ymd_opt(2030, 1, 4));
         assert!(at.is_none());
 
-        // 17:00 in New York in January is 22:00 UTC, and the day stays local.
+        // 17:00 in New York in January is 22:00 UTC; a time is a plan, not a deadline.
         let (on, at) = parse_due("2030-01-04T17:00", Some("America/New_York")).unwrap();
-        assert_eq!(on, NaiveDate::from_ymd_opt(2030, 1, 4));
+        assert!(on.is_none());
         assert_eq!(at.unwrap().to_rfc3339(), "2030-01-04T22:00:00Z");
 
         assert!(parse_due("friday", None).is_err());

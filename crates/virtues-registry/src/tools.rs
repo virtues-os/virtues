@@ -119,7 +119,7 @@ fn create_task_tool() -> ToolConfig {
                         "properties": {
                             "title": { "type": "string" },
                             "notes": { "type": "string" },
-                            "due": { "type": "string", "description": "Only if said: 2026-10-23 or 2026-10-23T17:00, owner's time" },
+                            "due": { "type": "string", "description": "Only if said: 2026-10-23 (due) or 2026-10-23T17:00 (planned), owner's time" },
                             "for": { "type": "string", "enum": ["owner", "assistant"] },
                             "home": { "type": "string" },
                             "also_about": { "type": "array", "items": { "type": "string" } },

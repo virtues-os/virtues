@@ -19,7 +19,7 @@
  * The letter never counts what is late and never says how long ago a day
  * was. A task whose day has passed is written as one you meant to do today.
  */
-import { fromIsoDay } from '$lib/tasks/due';
+import { fromIsoDay, taskDay } from '$lib/tasks/due';
 import type { InboxItem } from './items';
 
 export const LETTER_RANGES = ['day', 'week', 'month'] as const;
@@ -185,7 +185,7 @@ function weekTasks(tasks: InboxItem[], src: ComposeSource): LetterPara[] {
 	const tomorrow = iso(addDays(src.now, 1));
 	const days = new Map<string, InboxItem[]>();
 	for (const it of tasks) {
-		const d = it.task?.due_on ?? '';
+		const d = (it.task && taskDay(it.task)) ?? '';
 		days.set(d, [...(days.get(d) ?? []), it]);
 	}
 	const pieces: Piece[] = [];
@@ -199,8 +199,8 @@ function weekTasks(tasks: InboxItem[], src: ComposeSource): LetterPara[] {
 
 /** Later tasks: the dated ones first, then the ones with no date. */
 function laterTasks(tasks: InboxItem[], src: ComposeSource): LetterPara[] {
-	const dated = tasks.filter((it) => it.task?.due_on);
-	const undated = tasks.filter((it) => !it.task?.due_on);
+	const dated = tasks.filter((it) => it.task && taskDay(it.task));
+	const undated = tasks.filter((it) => !(it.task && taskDay(it.task)));
 	const out: LetterPara[] = [];
 	if (dated.length) out.push({ pieces: taskSentences(dated, 'Further out, you plan to ', 'You also plan to ', src.names) });
 	if (undated.length) {

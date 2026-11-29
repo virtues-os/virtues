@@ -17,7 +17,7 @@ function task(over: Partial<Task>): Task {
 		assignee: 'owner',
 		status: 'open',
 		due_on: null,
-		due_at: null,
+		planned_at: null,
 		thread_id: null,
 		origin: 'owner',
 		source_url: null,
@@ -166,8 +166,8 @@ describe('buildItems', () => {
 		const items = buildItems({
 			tasks: [
 				task({ id: 'any', title: 'Buy seed trays', due_on: '2026-03-12' }),
-				task({ id: 'late', title: 'Pick up the wheel', due_on: '2026-03-12', due_at: '2026-03-12T22:00:00Z' }),
-				task({ id: 'early', title: 'Water the beds', due_on: '2026-03-12', due_at: '2026-03-12T15:00:00Z' }),
+				task({ id: 'late', title: 'Pick up the wheel', due_on: '2026-03-12', planned_at: '2026-03-12T22:00:00Z' }),
+				task({ id: 'early', title: 'Water the beds', due_on: '2026-03-12', planned_at: '2026-03-12T15:00:00Z' }),
 			],
 			notes: [],
 			attention: [],
@@ -476,9 +476,9 @@ describe('today as a route', () => {
 
 	it('puts a thing on the clock only when it has a time of its own today', () => {
 		const bounds = dayBounds(day({}));
-		expect(itemTime({ task: task({ due_on: '2026-03-12', due_at: iso(17) }) }, bounds)).toBe(at(17));
+		expect(itemTime({ task: task({ due_on: '2026-03-12', planned_at: iso(17) }) }, bounds)).toBe(at(17));
 		expect(itemTime({ task: task({ due_on: '2026-03-12' }) }, bounds)).toBeNull();
-		expect(itemTime({ task: task({ due_on: '2026-03-13', due_at: new Date(2026, 2, 13, 9).toISOString() }) }, bounds)).toBeNull();
+		expect(itemTime({ task: task({ due_on: '2026-03-13', planned_at: new Date(2026, 2, 13, 9).toISOString() }) }, bounds)).toBeNull();
 	});
 
 	it('starts the clock at 6 AM, or earlier when the day does', () => {

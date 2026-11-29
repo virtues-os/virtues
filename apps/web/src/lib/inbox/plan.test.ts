@@ -5,7 +5,7 @@ import type { InboxItem } from './items';
 import { freeSlot, proposePlan, zonedAt } from './plan';
 
 const task = (key: string, title: string, minutes: number | null, extra: Partial<Task> = {}): InboxItem =>
-	({ key, kind: 'task', title, threadId: null, task: { id: key, title, duration_minutes: minutes, due_on: '2026-11-24', due_at: null, ...extra } as Task }) as unknown as InboxItem;
+	({ key, kind: 'task', title, threadId: null, task: { id: key, title, duration_minutes: minutes, due_on: '2026-11-24', planned_at: null, ...extra } as Task }) as unknown as InboxItem;
 const ev = (day: string, start: number, end: number, title = 'Meeting'): Block => ({ key: `${day}|${title}|${start}`, day, start, end, title, threadId: null, url: '/x' });
 
 describe('freeSlot', () => {
