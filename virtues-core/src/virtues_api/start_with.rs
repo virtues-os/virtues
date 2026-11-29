@@ -1,5 +1,5 @@
 //! Sending the account service the one answer it keeps about why the owner
-//! came: what excites them most about Virtues
+//! came: their answer to Setup's Welcome question, "What brings you here?"
 //! (`app_user_profile.start_with`, `api::profile::StartWith`).
 //!
 //! The answer is sent when this server links to an account (`link::poll`)
@@ -81,9 +81,9 @@ mod tests {
         let http = http();
         let (url, seen) = atlas_recording(200).await;
 
-        sqlx::query("UPDATE app_user_profile SET start_with = 'memory'").execute(&pool).await.unwrap();
+        sqlx::query("UPDATE app_user_profile SET start_with = 'threads'").execute(&pool).await.unwrap();
         send(&pool, &http, &url, "vk-example").await.expect("send the answer");
-        assert_eq!(seen.lock().unwrap().take(), Some(json!({ "api_key": "vk-example", "start_with": "memory" })));
+        assert_eq!(seen.lock().unwrap().take(), Some(json!({ "api_key": "vk-example", "start_with": "threads" })));
 
         sqlx::query("UPDATE app_user_profile SET start_with = NULL").execute(&pool).await.unwrap();
         send(&pool, &http, &url, "vk-example").await.expect("send the clear");

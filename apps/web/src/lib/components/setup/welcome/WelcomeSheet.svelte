@@ -15,8 +15,9 @@
 	  - Ownership: the sheet goes dark and every piece gathers into the ∴.
 
 	The week is invented and belongs to Nick, a made-up person, so the
-	captions name him rather than "you", and a quiet "An example week" sits
-	under the sheet after every pick and at every size.
+	captions name him rather than "you", and a quiet "An example week ·
+	Nick" sits over the sheet at every size. The ownership picture shows no
+	week, so the label is hidden there (it keeps its space).
 
 	The sheet is drawn in its own 672 x 720 frame and scaled to fit the room
 	it is given. Below three quarters (a phone) its 12-13px labels would
@@ -66,7 +67,7 @@
 
 	let { pick, prev, at = 0, pictureAt = 0, maxHeight = SHEET_H }: Props = $props();
 
-	/** The example caption under the sheet: its 16px line and the 8px above it. */
+	/** The example label over the sheet: its 16px line and the 8px under it. */
 	const CAPTION_H = 24;
 
 	let avail = $state(0);
@@ -164,7 +165,7 @@
 		</div>
 	{:else if id === 'heard'}
 		<div class="slip">
-			<span class="lbl">Heard · Sat 9:40 pm</span>
+			<span class="lbl">Recording · Sat 9:40 pm</span>
 			<span class="serif t18">…forgot the laundry again, I'll do it Sunday.</span>
 		</div>
 	{:else if id === 'hr'}
@@ -210,6 +211,7 @@
 {/snippet}
 
 <div class="fit" bind:clientWidth={avail}>
+	<p class="example rise6" class:away={pick === 'ownership'} style:--d={s(at)}>An example week · Nick</p>
 	<div
 		class="sheet rise6"
 		role="img"
@@ -270,7 +272,7 @@
 				<div class="layer nums">
 					<span class="serif t48 fade3" style="left: 40px; top: 40px" style:--d=".55s">56</span>
 					<span class="t13 quiet rise4" style="left: 40px; top: 96px" style:--d=".1s"
-						>Resting heart rate · 4 below his usual</span
+						>Resting heart rate · 4 below his normal</span
 					>
 					{#each tiles as tile (tile.label)}
 						<div class="tile" style:left="{tile.x}px" style:top="{tile.y}px">
@@ -388,7 +390,7 @@
 						<text x="632" y="560" class="t12 quiet-fill fade3" text-anchor="end" style:--d="1.3s">Nov 10</text>
 					</svg>
 					<span class="t13 quiet rise4" style="left: 40px; top: 368px" style:--d=".95s"
-						>From his own nights, against his own usual. See <span class="ref" style:--d="1.05s">Nov 3</span>,
+						>From his own nights, against his normal. See <span class="ref" style:--d="1.05s">Nov 3</span>,
 						<span class="ref" style:--d="1.09s">Nov 8</span> and <span class="ref" style:--d="1.13s">Nov 10</span>.</span
 					>
 					<span class="serif t18 rise4" style="left: 40px; top: 440px" style:--d="1.15s"
@@ -444,7 +446,6 @@
 			{/each}
 		</div>
 	</div>
-	<p class="example rise6" style:--d={s(at)}>An example week</p>
 </div>
 
 <style>
@@ -457,10 +458,13 @@
 	}
 	/* Outside the scaled stage, so it reads at its own size at every scale. */
 	.example {
-		margin: 8px 0 0;
+		margin: 0 0 8px;
 		font-size: var(--text-caption);
 		line-height: 16px;
 		color: var(--color-foreground-subtle);
+	}
+	.example.away {
+		visibility: hidden;
 	}
 	.sheet.small .lbl,
 	.sheet.small .t12,
@@ -918,16 +922,16 @@
 		animation: draw 1.1s var(--ease-premium) calc(var(--d, 0s) + var(--o, 0s)) both;
 	}
 	.shrink-a {
-		animation: shrink-a 0.9s var(--ease-premium) calc(var(--d, 0s) + var(--o, 0s)) both;
+		animation: shrink-a 1.2s var(--ease-premium) calc(var(--d, 0s) + var(--o, 0s)) both;
 	}
 	.shrink-b {
-		animation: shrink-b 0.9s var(--ease-premium) calc(var(--d, 0s) + var(--o, 0s)) both;
+		animation: shrink-b 1.2s var(--ease-premium) calc(var(--d, 0s) + var(--o, 0s)) both;
 	}
 	.melt-a {
-		animation: melt-a 0.9s var(--ease-premium) calc(var(--d, 0s) + var(--o, 0s)) both;
+		animation: melt-a 1.2s var(--ease-premium) calc(var(--d, 0s) + var(--o, 0s)) both;
 	}
 	.melt-b {
-		animation: melt-b 0.9s var(--ease-premium) calc(var(--d, 0s) + var(--o, 0s)) both;
+		animation: melt-b 1.2s var(--ease-premium) calc(var(--d, 0s) + var(--o, 0s)) both;
 	}
 	.spark-a {
 		animation: spark-a 1.1s var(--ease-premium) calc(var(--d, 0s) + var(--o, 0s)) both;
@@ -1024,7 +1028,7 @@
 			opacity: 1;
 			transform: scale(1);
 		}
-		60% {
+		70% {
 			opacity: 1;
 			transform: scale(1);
 		}
@@ -1038,10 +1042,10 @@
 			opacity: 0;
 			transform: scale(1);
 		}
-		24% {
+		18% {
 			opacity: 1;
 		}
-		60% {
+		70% {
 			opacity: 1;
 			transform: scale(1);
 		}
@@ -1054,7 +1058,7 @@
 		0% {
 			opacity: 1;
 		}
-		60% {
+		70% {
 			opacity: 1;
 		}
 		100% {
@@ -1065,10 +1069,10 @@
 		0% {
 			opacity: 0;
 		}
-		24% {
+		18% {
 			opacity: 1;
 		}
-		60% {
+		70% {
 			opacity: 1;
 		}
 		100% {

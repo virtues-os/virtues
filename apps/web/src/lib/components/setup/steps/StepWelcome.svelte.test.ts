@@ -25,7 +25,7 @@ function render(onbegin = vi.fn()) {
 	return onbegin;
 }
 
-const example = () => [...target.querySelectorAll('p')].find((p) => p.textContent?.trim() === 'An example week');
+const example = () => [...target.querySelectorAll('p')].find((p) => p.textContent?.trim() === 'An example week · Nick');
 
 beforeEach(() => {
 	target = document.createElement('div');
@@ -68,7 +68,7 @@ describe('StepWelcome', () => {
 		expect(target.querySelector('.opts')?.hasAttribute('inert')).toBe(true);
 		expect(target.querySelector('.go')?.hasAttribute('inert')).toBe(true);
 
-		vi.advanceTimersByTime(3000);
+		vi.advanceTimersByTime(3500);
 		flushSync();
 		expect(target.querySelector('.sheet-area')?.hasAttribute('inert')).toBe(false);
 		expect(target.querySelector('.opts')?.hasAttribute('inert')).toBe(false);
@@ -95,5 +95,29 @@ describe('StepWelcome', () => {
 		expect(label!.hidden).toBe(false);
 		expect(getComputedStyle(label!).visibility).not.toBe('hidden');
 		expect(target.textContent).toContain('Threads, by week');
+	});
+
+	it('says beside Begin where Virtues opens, and nothing extra for ownership', () => {
+		render();
+		const pick = (v: string) => {
+			const radio = target.querySelector<HTMLInputElement>(`input[value="${v}"]`)!;
+			radio.checked = true;
+			radio.dispatchEvent(new Event('change', { bubbles: true }));
+			flushSync();
+		};
+		const line = () => target.querySelector('.go-time')?.textContent?.trim();
+		pick('days');
+		expect(line()).toBe('About ten minutes. You start with your days.');
+		pick('ownership');
+		expect(line()).toBe('About ten minutes');
+	});
+
+	it('hides the example label on the ownership picture, which shows no week', () => {
+		render();
+		const radio = target.querySelector<HTMLInputElement>('input[value="ownership"]')!;
+		radio.checked = true;
+		radio.dispatchEvent(new Event('change', { bubbles: true }));
+		flushSync();
+		expect(example()!.classList.contains('away')).toBe(true);
 	});
 });

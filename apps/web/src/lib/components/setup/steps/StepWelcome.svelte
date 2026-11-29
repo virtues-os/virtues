@@ -46,7 +46,7 @@
 	/** The opening plays until Welcome is passed on this device. */
 	const intro = !setup.passed("welcome") && !reduced;
 	/** When the note under the question arrives, in seconds. */
-	const T = intro ? 2.75 : 0;
+	const T = intro ? 3.05 : 0;
 
 	let pick = $state<StartWith | null>(setup.startWith);
 	let prev = $state<StartWith | null>(null);
@@ -100,7 +100,7 @@
 					{ opacity: 1, transform: at(0), offset: 0.7 / 1.4, easing: ARRIVE },
 					{ opacity: 1, transform: "translate(0px, 0px)" },
 				],
-				{ duration: 1400, delay: 1450, fill: "backwards" },
+				{ duration: 1400, delay: 1750, fill: "backwards" },
 			);
 			// Leaving mid-opening cancels it, which rejects `finished`.
 			anim.finished?.catch(() => {});
@@ -114,6 +114,18 @@
 	});
 
 	const s = (n: number) => `${n}s`;
+
+	/** Where Virtues opens after Setup, said beside Begin. Ownership has
+	    no view of its own to name. */
+	const STARTS: Partial<Record<StartWith, string>> = {
+		insights: "insights",
+		days: "your days",
+		threads: "your threads",
+		numbers: "your numbers",
+	};
+	const goLine = $derived(
+		pick && STARTS[pick] ? `About ten minutes. You start with ${STARTS[pick]}.` : "About ten minutes",
+	);
 </script>
 
 <svelte:window bind:innerWidth />
@@ -155,7 +167,7 @@
 
 		<div class="go rise5" style:--d={s(T + 0.4)} inert={!shown}>
 			<Button onclick={onbegin}>Begin Setup</Button>
-			<span class="go-time">About ten minutes</span>
+			<span class="go-time">{goLine}</span>
 		</div>
 	</div>
 </div>
