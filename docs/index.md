@@ -46,6 +46,12 @@ linked to an account, your server sends that one answer to our account
 service, which keeps it with your account so we can learn who Virtues helps.
 Skip the question, or clear the answer in Settings, and nothing is kept.
 
+The Mac app checks GitHub for a newer version of itself. It first checks 5
+seconds after it opens, before it is paired with a server, and then every 6
+hours. The request carries nothing about you or your server. When a newer
+version is listed, the app downloads it from GitHub, about 41 MB, and uses it
+after it next restarts.
+
 Nothing comes in. The server opens no inbound port. Your devices reach it by
 key, the server keeps the list of allowed keys, and we are not on that list.
 The relay forwards encrypted bytes it cannot read.

@@ -8,6 +8,7 @@
 #![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 
 mod browser;
+mod bundle_location;
 #[cfg(target_os = "macos")]
 mod browser_host;
 #[cfg(target_os = "macos")]
@@ -1032,6 +1033,9 @@ enum CheckOutcome {
     UpToDate,
     Staged { version: String },
     Failed { error: String },
+    /// This copy can't replace itself (`bundle_location`), so the updater
+    /// neither checks nor downloads until that changes.
+    CannotInstall { reason: bundle_location::CannotReplace },
 }
 
 struct ReadyUpdate {
@@ -1160,21 +1164,58 @@ fn dechunk(mut rest: &str) -> Option<String> {
 }
 
 /// Record a failed check or stage: bump the shared counter, remember the
-/// verdict, and speak exactly once at two consecutive failures.
+/// verdict, and speak exactly once at two consecutive failures. The error
+/// goes to the log and to `last_check`, never into the notification: an OS
+/// or HTTP error tells the person nothing they can act on.
 fn record_update_failure(app: &AppHandle, err: String) {
     use tauri_plugin_notification::NotificationExt;
+    eprintln!("[updater] {err}");
     let state = app.state::<std::sync::Mutex<UpdateState>>();
     let mut g = state.lock().unwrap();
     g.failures = g.failures.saturating_add(1);
-    g.last_check = Some(CheckOutcome::Failed { error: err.clone() });
+    g.last_check = Some(CheckOutcome::Failed { error: err });
     if g.failures == 2 {
         drop(g);
         let _ = app
             .notification()
             .builder()
-            .title("Virtues could not update itself")
-            .body(format!("{err}\n\nIt will keep trying."))
+            .title("Virtues couldn't download its update")
+            .body("It tries again every few hours. You can also get the latest version at virtues.com/downloads.")
             .show();
+    }
+}
+
+/// This copy can't replace itself: say why and what to do, once for each
+/// place the app runs from, and stop checking. A marker in the app's own
+/// folder remembers the notice across launches, so the 6-hour loop and every
+/// relaunch from the same disk image stay quiet.
+fn record_cannot_install(app: &AppHandle, bundle: &std::path::Path, why: bundle_location::CannotReplace) {
+    use tauri_plugin_notification::NotificationExt;
+    {
+        let state = app.state::<std::sync::Mutex<UpdateState>>();
+        let mut g = state.lock().unwrap();
+        g.failures = 0;
+        g.last_check = Some(CheckOutcome::CannotInstall { reason: why });
+    }
+    let marker = tauri_plugin_reach::virtues_dir().join("update-cannot-install");
+    // A translocated copy runs from a new random folder on every launch, so
+    // its place is the fact of being translocated, not the path.
+    let place = if bundle_location::is_translocated(bundle) {
+        "translocated".to_string()
+    } else {
+        bundle.display().to_string()
+    };
+    let seen = format!("{} {place}", why.key());
+    if std::fs::read_to_string(&marker).is_ok_and(|s| s == seen) {
+        return;
+    }
+    let (title, body) = why.notice();
+    let _ = app.notification().builder().title(title).body(body).show();
+    if let Some(dir) = marker.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Err(e) = std::fs::write(&marker, seen) {
+        eprintln!("[updater] could not remember the notice: {e}");
     }
 }
 
@@ -1191,8 +1232,9 @@ fn record_update_failure(app: &AppHandle, err: String) {
 /// current.
 ///
 /// Best-effort, but never silent about failure: every outcome — up to date,
-/// staged, couldn't check, couldn't download — lands in `last_check`, and two
-/// consecutive failures of either kind earn the one notification.
+/// staged, couldn't check, couldn't download, can't install from here —
+/// lands in `last_check`. Two consecutive failures earn one notification; a
+/// copy that can't install earns one notice per place it runs from.
 async fn check_for_update(app: &AppHandle) {
     use tauri_plugin_updater::UpdaterExt;
 
@@ -1202,6 +1244,17 @@ async fn check_for_update(app: &AppHandle) {
     // `debug/` directory with a copy of Virtues.app.
     if cfg!(debug_assertions) {
         return;
+    }
+
+    // A copy that can't replace itself never contacts the manifest. From a
+    // disk image or a translocated copy every install fails; from another
+    // user's copy the updater would ask for an administrator's password in
+    // the background.
+    if let Some(bundle) = bundle_location::running_bundle() {
+        if let Err(why) = bundle_location::replaceable(&bundle) {
+            record_cannot_install(app, &bundle, why);
+            return;
+        }
     }
 
     // ONE channel: the configured `mac-latest` manifest. This used to route by
