@@ -32,7 +32,8 @@
 //! | 8 | threads carry `target_on` and `target_span` (`day`, `week`, `month`, `season`): what a thread aims for, stored as the first day of the span; `PUT /api/threads/:id` takes both, and `target_on: null` removes the target |
 //! | 9 | `POST /api/tasks/read-time` reads a day or time from a phrase the app's own reader could not, with one model call, and answers `{ read: { due_on, due_at } }` or `{ read: null }` |
 //! | 10 | background threads are out for now: `PUT /api/threads/:id` reads `state: background` and `is_backlog` as active, and no thread is in the background, so a UI offers no such state; threads no longer carry `months`, which nothing wrote or read |
-pub const API_VERSION: u32 = 10;
+//! | 11 | threads carry `main_subject_url`, one person, place, organization or thing the thread is mainly about, which `PUT /api/threads/:id` takes (`null` takes it away); a thread's graph includes things |
+pub const API_VERSION: u32 = 11;
 
 #[cfg(test)]
 mod tests {

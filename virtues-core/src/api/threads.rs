@@ -83,6 +83,10 @@ pub struct Thread {
     /// One of [`TARGET_SPANS`], set whenever `target_on` is.
     #[serde(default)]
     pub target_span: Option<String>,
+    /// What the thread is mainly about: one person, place, organization or
+    /// thing, as its ref url. None is no main subject.
+    #[serde(default)]
+    pub main_subject_url: Option<String>,
     pub sort_order: i32,
     /// When the thread ended: kept, out of the working view. Distinct from
     /// `deleted_at` (the trash): an ended thread is one the owner closed, a
@@ -339,6 +343,10 @@ pub struct UpdateThreadRequest {
     /// One of [`TARGET_SPANS`]. Sent alone it widens or narrows the target
     /// the thread already has, and does nothing to a thread without one.
     pub target_span: Option<String>,
+    /// The main subject's ref url (`/person/<id>`, `/place/`, `/org/`,
+    /// `/thing/`). `null` takes it away.
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub main_subject_url: Option<Option<String>>,
     pub sort_order: Option<i32>,
     /// The thing this thread sits under. `null` takes it out from under one.
     #[serde(default, deserialize_with = "deserialize_double_option")]
@@ -416,7 +424,7 @@ pub struct ThreadGraph {
 /// thing's name is resolved here so no reader needs a second query to say
 /// what a thread sits under.
 const THREAD_COLUMNS: &str = "id, name, icon, accent_color, cover_url, instructions, \
-     target_on, target_span, sort_order, \
+     target_on, target_span, main_subject_url, sort_order, \
      archived_at, state, \
      CASE state WHEN 'finished' THEN 'finished' WHEN 'archived' THEN 'dropped' END AS outcome, \
      (state = 'background') AS is_backlog, thing_id, \
@@ -621,6 +629,19 @@ pub async fn update_thread(pool: &PgPool, id: &str, req: UpdateThreadRequest) ->
             TARGET_SPANS.join(", ")
         )));
     }
+    let main_subject_url = match req.main_subject_url {
+        Some(Some(url)) => {
+            let url = url.trim().to_string();
+            if !ENTITY_PREFIXES.iter().any(|p| url.starts_with(p) && url.len() > p.len()) {
+                return Err(Error::InvalidInput(
+                    "A thread's main subject is a person, place, organization or thing".into(),
+                ));
+            }
+            Some(url)
+        }
+        Some(None) => None,
+        None => existing.main_subject_url.clone(),
+    };
     let target_day = match req.target_on {
         Some(day) => day,
         None => existing.target_on,
@@ -638,7 +659,7 @@ pub async fn update_thread(pool: &PgPool, id: &str, req: UpdateThreadRequest) ->
              archived_at = CASE WHEN $8 IN ('finished', 'archived') THEN COALESCE(archived_at, now()) \
                                 ELSE NULL END, \
              answers_from = $11, is_suggesting = $12, cover_url = $14, \
-             target_on = $15, target_span = $16, \
+             target_on = $15, target_span = $16, main_subject_url = $17, \
              current_status = CASE WHEN $13 THEN $10 ELSE current_status END, \
              current_status_at = CASE WHEN $13 AND current_status IS DISTINCT FROM $10 THEN now() \
                                       ELSE current_status_at END, \
@@ -666,6 +687,7 @@ pub async fn update_thread(pool: &PgPool, id: &str, req: UpdateThreadRequest) ->
     .bind(&cover_url)
     .bind(target.as_ref().map(|(day, _)| *day))
     .bind(target.as_ref().map(|(_, span)| span.as_str()))
+    .bind(&main_subject_url)
     .fetch_one(pool)
     .await
     .map_err(|e| Error::Database(format!("Failed to update thread: {}", e)))?;
@@ -1168,10 +1190,8 @@ pub async fn set_thread_item_role(
 }
 
 /// Entity ref-URL prefixes that can appear as a thread member or inside a
-/// page's markdown. Kept in sync with the frontend's ref routes. (`/thing/`
-/// is gone: migration 0071 dropped wiki_things and swept every stored
-/// `/thing/` url — the stragglers here were what kept its ghost walking.)
-const ENTITY_PREFIXES: [&str; 3] = ["/person/", "/place/", "/org/"];
+/// page's markdown. Kept in sync with the frontend's ref routes.
+const ENTITY_PREFIXES: [&str; 4] = ["/person/", "/place/", "/org/", "/thing/"];
 
 /// Pull entity ref URLs out of markdown. Refs are stored inline as
 /// `[@Label](/person/pe_x)` — there is no link table — so this scans for the
@@ -1276,6 +1296,7 @@ pub async fn thread_graph(pool: &PgPool, thread_id: &str) -> Result<ThreadGraph>
             SELECT id, name AS name FROM wiki_people WHERE id = ANY($1)
             UNION ALL SELECT id, name FROM wiki_places WHERE id = ANY($1)
             UNION ALL SELECT id, name AS name FROM wiki_orgs WHERE id = ANY($1)
+            UNION ALL SELECT id, title AS name FROM wiki_things WHERE id = ANY($1)
             "#,
         )
         .bind(&entity_ids)
@@ -1670,6 +1691,32 @@ mod tests {
         assert_eq!(target_start(day(2027, 12, 31), "season"), day(2027, 12, 1));
         assert_eq!(target_start(day(2027, 1, 9), "season"), day(2026, 12, 1), "January belongs to the season December began");
         assert_eq!(target_start(day(2027, 3, 1), "week"), day(2027, 3, 1), "a Monday is its own week's start");
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_main_subject_is_set_kept_and_taken_away(pool: PgPool) {
+        let t = create_thread(&pool, named("Garden")).await.expect("create");
+        assert!(t.main_subject_url.is_none());
+        let set = UpdateThreadRequest { main_subject_url: Some(Some("/place/place_1".into())), ..Default::default() };
+        assert_eq!(update_thread(&pool, &t.id, set).await.unwrap().main_subject_url.as_deref(), Some("/place/place_1"));
+        let rename = UpdateThreadRequest { name: Some("Garden plan".into()), ..Default::default() };
+        assert_eq!(update_thread(&pool, &t.id, rename).await.unwrap().main_subject_url.as_deref(), Some("/place/place_1"));
+        let wrong = UpdateThreadRequest { main_subject_url: Some(Some("/page/page_1".into())), ..Default::default() };
+        assert!(update_thread(&pool, &t.id, wrong).await.is_err());
+        let clear = UpdateThreadRequest { main_subject_url: Some(None), ..Default::default() };
+        assert!(update_thread(&pool, &t.id, clear).await.unwrap().main_subject_url.is_none());
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_thing_filed_in_a_thread_is_on_its_graph(pool: PgPool) {
+        sqlx::query("INSERT INTO wiki_things (id, title) VALUES ('thing_1', 'The old greenhouse')")
+            .execute(&pool)
+            .await
+            .expect("seed a thing");
+        let t = create_thread(&pool, named("Garden")).await.expect("create");
+        add_thread_item(&pool, &t.id, AddThreadItemRequest { url: "/thing/thing_1".into() }).await.expect("add");
+        let graph = thread_graph(&pool, &t.id).await.expect("graph");
+        assert_eq!(graph.nodes.iter().map(|n| (n.entity_type.as_str(), n.name.as_str())).collect::<Vec<_>>(), [("thing", "The old greenhouse")]);
     }
 
     #[test]
