@@ -215,7 +215,8 @@ fn open_stage(purpose: &str) -> Result<Stage, crate::Error> {
         // Best-effort and quiet: off a box there is no service user, and
         // nothing needs one.
         let _ = Command::new("chown")
-            .args(["-h", "virtues:virtues"])
+            .arg("-h")
+            .arg(crate::install_manifest::service_owner())
             .arg(root)
             .output();
     }
@@ -453,23 +454,24 @@ fn psql_lines(database_url: &str, sql: &str) -> Result<Vec<String>, crate::Error
 /// Build a command that talks to Postgres as whoever can actually authenticate.
 ///
 /// On a box the cluster uses peer auth and restore runs as root, so the call has
-/// to drop to `virtues` or be refused. Anywhere else — a dev machine, CI, a test
-/// — there is no `virtues` user and the URL carries explicit credentials, so
-/// dropping would break what already works. Decide from the environment rather
-/// than assuming either one.
+/// to drop to the service user (`install_manifest::service_user`) or be
+/// refused. Anywhere else — a dev machine, CI, a test — there is no service
+/// user and the URL carries explicit credentials, so dropping would break what
+/// already works. Decide from the environment rather than assuming either one.
 fn db_command(program: &str) -> Command {
-    // Reuses upgrade's EUID probe rather than a second copy. It reads
-    // /proc/self/status, so it is false on macOS — which is the right answer
-    // there anyway, since a dev machine has no service user to drop to.
+    // Reuses upgrade's EUID probe rather than a second copy. A dev Mac run
+    // through sudo is root but has no service user, so it does not drop.
     let am_root = super::upgrade::running_as_root();
+    let service_user = crate::install_manifest::service_user();
     let service_user_exists = Command::new("id")
-        .args(["-u", "virtues"])
+        .args(["-u", service_user])
         .output()
         .map(|o| o.status.success())
         .unwrap_or(false);
+    let program = crate::database::cluster::get().tool(program);
     if am_root && service_user_exists {
         let mut c = Command::new("sudo");
-        c.args(["-u", "virtues", program]);
+        c.args(["-u", service_user]).arg(program);
         c
     } else {
         Command::new(program)
@@ -720,22 +722,12 @@ fn print_next_steps() {
     println!();
     println!("✓ restore complete.");
     println!("  Next steps:");
-    println!("    sudo systemctl start virtues");
-    println!("    sudo -u virtues virtues pair");
+    println!("    {}", crate::service::start_command("virtues"));
+    println!("    sudo -u {} virtues pair", crate::install_manifest::service_user());
 }
 
 fn check_service_inactive() -> Result<(), crate::Error> {
-    // `systemctl is-active virtues` exits 0 if active, 3 (or other) otherwise.
-    // If `systemctl` itself is missing (e.g. dev macOS), assume inactive.
-    let out = Command::new("systemctl").arg("is-active").arg("virtues").output();
-    match out {
-        Ok(o) if o.status.success() => Err(crate::Error::Other(
-            "virtues.service is running. Stop it first (`sudo systemctl stop virtues`) \
-             or re-run with --force."
-                .to_string(),
-        )),
-        _ => Ok(()),
-    }
+    crate::service::require_server_stopped()
 }
 
 fn read_manifest(staging: &Path) -> Result<Manifest, crate::Error> {
@@ -1029,27 +1021,31 @@ fn extract_into(reader: Box<dyn Read>, dest: &Path) -> Result<(), crate::Error> 
     Ok(())
 }
 
-/// `chown -R virtues:virtues <dir>`. Shells out to match how the installer
-/// does the same job; a pure-Rust walk would need the uid/gid lookup anyway.
+/// `chown -R <service user>:<service user> <dir>`. Shells out to match how the
+/// installer does the same job; a pure-Rust walk would need the uid/gid lookup
+/// anyway.
 pub(crate) fn give_to_service_user(dir: &Path) {
+    let user = crate::install_manifest::service_user();
+    let owner = crate::install_manifest::service_owner();
     let out = Command::new("chown")
-        .args(["-R", "virtues:virtues"])
+        .arg("-R")
+        .arg(&owner)
         .arg(dir)
         .output();
     match out {
         Ok(o) if o.status.success() => {
-            println!("→ handed {} back to the virtues user", dir.display());
+            println!("→ handed {} back to the {user} user", dir.display());
         }
         Ok(o) => eprintln!(
-            "warning: could not chown {} ({}). The service runs as `virtues` and \
-             will not be able to write there. Fix with:\n    sudo chown -R virtues:virtues {}",
+            "warning: could not chown {} ({}). The service runs as `{user}` and \
+             will not be able to write there. Fix with:\n    sudo chown -R {owner} {}",
             dir.display(),
             String::from_utf8_lossy(&o.stderr).trim(),
             dir.display()
         ),
         Err(e) => eprintln!(
             "warning: could not run chown on {dir:?} ({e}). Fix with:\n    \
-             sudo chown -R virtues:virtues {}",
+             sudo chown -R {owner} {}",
             dir.display()
         ),
     }

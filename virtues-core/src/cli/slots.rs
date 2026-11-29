@@ -60,6 +60,12 @@ impl SlotLayout {
         Self::new("/usr/local/share/virtues")
     }
 
+    /// Scratch space for unpacking a release, beside the slots and as
+    /// private as they are (`upgrade::mkstage`).
+    pub fn staging_dir(&self) -> PathBuf {
+        self.base.join("staging")
+    }
+
     pub fn releases_dir(&self) -> PathBuf {
         self.base.join("releases")
     }

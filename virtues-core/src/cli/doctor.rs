@@ -1,8 +1,8 @@
 //! `virtues doctor` — the box examined.
 //!
-//! Four ledgers (Inference, Reach, Data disk, Diagnostics) and one verdict.
-//! Data disk is printed only on a server whose Postgres cluster was moved to
-//! a data disk. The editorial rules:
+//! Five ledgers (Inference, Reach, Data disk, This Mac, Diagnostics) and one
+//! verdict. Data disk is printed only on a server whose Postgres cluster was
+//! moved to a data disk, and This Mac only on a Mac. The editorial rules:
 //!
 //! 1. **Say each fact once.** The old report printed the global IPv6 three
 //!    times (class line, headline, network line); here every fact has one row.
@@ -31,6 +31,7 @@ pub async fn run() -> i32 {
     probe_inference(&mut issues).await;
     print_reach(&mut issues).await;
     print_data_disk(&mut issues);
+    print_this_mac();
     print_diagnostics();
     issues.verdict()
 }
@@ -62,13 +63,59 @@ fn print_diagnostics() {
             "crash report",
             &format!("on — exit status and 50 journal lines to {host}"),
         );
-        ui::kv("turn off", "VIRTUES_DIAG=off in /var/lib/virtues/virtues.env");
+        ui::kv("turn off", &format!("VIRTUES_DIAG=off in {}", crate::box_env::installed_path().display()));
     } else {
         ui::kv("crash report", "off — VIRTUES_DIAG opts out of cloud diagnostics");
     }
     // True in both branches, and the point of saying it: opting out costs
     // you nothing locally.
-    ui::kv("local record", "always — journalctl -u virtues -g box.crashed");
+    ui::kv("local record", &format!("always — {}", crate::service::log_search_command("virtues", "box.crashed")));
+}
+
+/// What about the Mac itself decides when the server runs, on a server
+/// installed on a Mac. It reads settings and never changes them, and nothing
+/// here is an issue: each is the owner's choice for their own Mac.
+///
+/// FileVault: with it on, a Mac that restarts after a power cut waits at the
+/// unlock screen, and no LaunchDaemon on the data volume starts until someone
+/// logs in. A planned restart through a macOS update or `fdesetup
+/// authrestart` unlocks once by itself. Doctor says so and never suggests
+/// turning FileVault off.
+fn print_this_mac() {
+    if crate::install_manifest::platform() != crate::install_manifest::Platform::Macos {
+        return;
+    }
+    ui::subsection("This Mac");
+    let status = std::process::Command::new("/usr/bin/fdesetup")
+        .arg("status")
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    match status.as_deref().and_then(parse_filevault) {
+        Some(true) => ui::kv("FileVault", FILEVAULT_ON),
+        Some(false) => ui::kv("FileVault", "off"),
+        None => ui::kv("FileVault", "unknown (couldn't read fdesetup status)"),
+    }
+}
+
+const FILEVAULT_ON: &str = "on. After a power cut, Virtues starts only once someone logs in on this Mac, \
+     and a macOS update or `sudo fdesetup authrestart` restarts it without that wait.";
+
+/// Whether `fdesetup status` says FileVault is on. Its first line is
+/// `FileVault is On.` or `FileVault is Off.`, and progress lines can follow
+/// while the disk is encrypting or decrypting. The installer's pre-flight
+/// reads it the same way (`platform/macos.rs`).
+fn parse_filevault(s: &str) -> Option<bool> {
+    s.lines().map(str::trim).find_map(|l| {
+        if l.starts_with("FileVault is On") {
+            Some(true)
+        } else if l.starts_with("FileVault is Off") {
+            Some(false)
+        } else {
+            None
+        }
+    })
 }
 
 /// The data disk, on a server whose Postgres cluster was moved onto one.
@@ -238,7 +285,11 @@ async fn probe_inference(issues: &mut ui::Issues) {
         if let Some(what) = finding {
             issues.error(
                 format!("{what} — semantic search is unavailable"),
-                Some(&format!("systemctl status {unit}; journalctl -u {unit} -n 50")),
+                Some(&format!(
+                    "{}; {}",
+                    crate::service::status_command(&unit),
+                    crate::service::log_command(&unit, Some(50))
+                )),
             );
         }
     }
@@ -395,7 +446,10 @@ async fn print_reach(issues: &mut ui::Issues) {
         ui::kv("devices", "unknown");
         issues.error(
             "couldn't read the box database — reach state unknown",
-            Some("run as the box user: sudo -u virtues virtues doctor"),
+            Some(&format!(
+                "run as the box user: sudo -u {} virtues doctor",
+                crate::install_manifest::service_user()
+            )),
         );
         return;
     }
@@ -415,7 +469,7 @@ async fn print_reach(issues: &mut ui::Issues) {
             ui::kv("iroh node", "not provisioned");
             issues.warn(
                 "iroh identity not provisioned yet (first boot mints it)",
-                Some("start the service: sudo systemctl start virtues"),
+                Some(&format!("start the service: {}", crate::service::start_command("virtues"))),
             );
         }
     }
@@ -430,7 +484,10 @@ async fn print_reach(issues: &mut ui::Issues) {
                 ui::kv("relay", &format!("{u}  {}", style("⚠ not connected").yellow()));
                 issues.warn(
                     "the server isn't connected to its relay, so devices away from this network can't reach it",
-                    Some("check the internet connection; journalctl -u virtues -g iroh"),
+                    Some(&format!(
+                        "check the internet connection; {}",
+                        crate::service::log_search_command("virtues", "iroh")
+                    )),
                 );
             }
             (None, _) => ui::kv("relay", "off — devices reach this server on its own network only"),
@@ -439,14 +496,14 @@ async fn print_reach(issues: &mut ui::Issues) {
             ui::kv("relay", "unknown");
             issues.warn(
                 "the server didn't answer on this machine, so its relay state is unknown",
-                Some("systemctl status virtues"),
+                Some(&crate::service::status_command("virtues")),
             );
         }
         Err(Unread::OlderServer) => {
             ui::kv("relay", "unknown — the running server predates this reading");
             issues.warn(
                 "the running server is older than this command",
-                Some("restart it: sudo systemctl restart virtues"),
+                Some(&format!("restart it: {}", crate::service::restart_command("virtues"))),
             );
         }
     }
@@ -459,7 +516,7 @@ async fn print_reach(issues: &mut ui::Issues) {
             ui::kv("devices", "unknown");
             issues.error(
                 "couldn't read the device allowlist",
-                Some("check the box logs: journalctl -u virtues"),
+                Some(&format!("check the box logs: {}", crate::service::log_command("virtues", Some(200)))),
             );
         }
     }
@@ -470,5 +527,27 @@ async fn print_reach(issues: &mut ui::Issues) {
             "no devices on the allowlist",
             Some("pair one: virtues device add"),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filevault_state_parses() {
+        assert_eq!(parse_filevault("FileVault is On.\n"), Some(true));
+        assert_eq!(parse_filevault("FileVault is Off.\n"), Some(false));
+        assert_eq!(parse_filevault("FileVault is On.\nEncryption in progress: Percent completed = 41.2\n"), Some(true));
+        assert_eq!(parse_filevault(""), None);
+    }
+
+    /// The line explains the wait and the way past it, and never points at
+    /// turning FileVault off.
+    #[test]
+    fn the_filevault_line_never_suggests_turning_it_off() {
+        let line = FILEVAULT_ON.to_lowercase();
+        assert!(line.contains("authrestart"));
+        assert!(!line.contains("turn off") && !line.contains("disable"));
     }
 }

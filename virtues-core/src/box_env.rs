@@ -16,13 +16,10 @@ use std::path::{Path, PathBuf};
 
 use crate::error::{Error, Result};
 
-/// The data dir when the install manifest names none.
-const DEFAULT_DATA_DIR: &str = "/var/lib/virtues";
-
 /// The box env file: `<data dir>/virtues.env`, where the installer wrote it
-/// and where the server unit's `EnvironmentFile=` points. The data dir comes
-/// from the install manifest, since an install can put it elsewhere
-/// (`DATA_DIR`); `VIRTUES_ENV_FILE` overrides both, for tests.
+/// and where the server unit's `EnvironmentFile=` points. The data dir is
+/// `paths::data_dir`'s, since an install can put it elsewhere (`DATA_DIR`);
+/// `VIRTUES_ENV_FILE` overrides it, for tests.
 ///
 /// This answers "where is the file that holds `VIRTUES_ENCRYPTION_KEY`".
 /// Backup archives this file, restore writes it, the CLI loads it at start
@@ -31,19 +28,20 @@ const DEFAULT_DATA_DIR: &str = "/var/lib/virtues";
 /// with the server about which file holds the key: a backup then archives a
 /// file without the key, or a restore writes the key where systemd never
 /// reads it.
-///
-/// TODO(2026-10-27): migrate the applet runtime (`applets/src/lib.rs`) and
-/// `relay.rs` onto this. Both still read `/var/lib/virtues/virtues.env`
-/// directly, which is wrong on an install that moved its data dir.
 pub fn path() -> PathBuf {
     resolve(crate::install_manifest::get().as_ref())
 }
 
-/// [`path`] without the `VIRTUES_ENV_FILE` override: where the installer put
-/// the file on this machine. For questions about the install itself, such as
-/// whether this machine is a box, which a test's override must not answer.
+/// [`path`] without the `VIRTUES_ENV_FILE` and `VIRTUES_DATA_DIR` overrides:
+/// where the installer put the file on this machine. For questions about the
+/// install itself, such as whether this machine is a box, which a test's
+/// override must not answer.
 pub fn installed_path() -> PathBuf {
-    resolve_from(None, crate::install_manifest::get().as_ref())
+    installed_path_in(crate::install_manifest::get().as_ref())
+}
+
+fn installed_path_in(manifest: Option<&crate::install_manifest::InstallManifest>) -> PathBuf {
+    crate::paths::resolve_data_dir(None, manifest).join(ENV_FILE)
 }
 
 /// [`path`], for the CLI's own env load, which runs before anything else.
@@ -54,27 +52,76 @@ pub fn installed_path() -> PathBuf {
 /// early would fix the manifest as absent on a prefixed install. This reads
 /// the manifest without caching it.
 pub fn path_for_startup() -> PathBuf {
-    let manifest = crate::install_manifest::load_from(&crate::install_manifest::manifest_path());
+    let manifest = crate::install_manifest::load_trusted(&crate::install_manifest::manifest_path());
     resolve(manifest.as_ref())
 }
 
-fn resolve(manifest: Option<&crate::install_manifest::InstallManifest>) -> PathBuf {
-    resolve_from(std::env::var_os("VIRTUES_ENV_FILE"), manifest)
+/// Keys a root process takes only from its own environment, never from the
+/// env file, which the service user can write. Each one moves where root
+/// reads the install manifest or the state root, or where `virtues upgrade
+/// --only` writes shipped files. The state locations
+/// (`paths::STATE_LOCATIONS`) are not here: `cli::storage::settle_for_root`
+/// replaces each with the manifest's value, and has to see the env file's
+/// value to refuse it, or to record it on the first root upgrade.
+pub const ROOT_IGNORES: &[&str] = &[
+    "INSTALL_PREFIX",
+    "VIRTUES_DATA_DIR",
+    "VIRTUES_ENV_FILE",
+    "STATIC_DIR",
+    "VIRTUES_APPLETS_DIR",
+    "VIRTUES_ACTIONS_DIR",
+    "VIRTUES_APPLETS_BIN_DIR",
+    "VIRTUES_ACTIONS_BIN_DIR",
+    // A library the process loads.
+    "VIRTUES_PDFIUM_PATH",
+];
+
+/// Settings without the `VIRTUES_` prefix that a root process takes from the
+/// env file.
+const ROOT_TAKES: &[&str] = &["DATABASE_URL", "DATABASE_MAX_CONNECTIONS", "ENVIRONMENT", "STORAGE_PATH"];
+
+/// Whether a root process on a Mac takes `key` from the env file. The service
+/// user can write that file and can ask root for an update, and a process's
+/// environment also decides things that are not Virtues' settings: which
+/// certificates TLS trusts (`SSL_CERT_FILE`), which proxy a request goes
+/// through (`HTTPS_PROXY`), what the loader adds to a program root starts
+/// (`DYLD_INSERT_LIBRARIES`, `LD_PRELOAD`), where libpq connects (`PGHOST`).
+/// With those, the service user could hand root a release of its own. So
+/// root takes Virtues' own settings and nothing else. A new `VIRTUES_` key
+/// that names a path root reads or runs belongs in [`ROOT_IGNORES`].
+pub fn root_takes(key: &str) -> bool {
+    !ROOT_IGNORES.contains(&key) && (key.starts_with("VIRTUES_") || ROOT_TAKES.contains(&key))
 }
 
-/// The rule itself, with the override passed in so a test need not set a
+/// Put the env file's settings into a root process's environment: the keys
+/// [`root_takes`] allows, and only where the environment has no value yet.
+pub fn load_for_root(path: &Path) {
+    let Some(file) = read(path) else { return };
+    for (key, value) in file {
+        if root_takes(&key) && std::env::var_os(&key).is_none() {
+            std::env::set_var(&key, value);
+        }
+    }
+}
+
+/// The file's name in the data dir.
+const ENV_FILE: &str = "virtues.env";
+
+fn resolve(manifest: Option<&crate::install_manifest::InstallManifest>) -> PathBuf {
+    resolve_from(std::env::var_os("VIRTUES_ENV_FILE"), std::env::var_os("VIRTUES_DATA_DIR"), manifest)
+}
+
+/// The rule itself, with the overrides passed in so a test need not set a
 /// process-wide variable.
 fn resolve_from(
     explicit: Option<std::ffi::OsString>,
+    data_dir: Option<std::ffi::OsString>,
     manifest: Option<&crate::install_manifest::InstallManifest>,
 ) -> PathBuf {
     if let Some(p) = explicit.filter(|p| !p.is_empty()) {
         return PathBuf::from(p);
     }
-    manifest
-        .and_then(|m| m.data_dir.clone())
-        .unwrap_or_else(|| PathBuf::from(DEFAULT_DATA_DIR))
-        .join("virtues.env")
+    crate::paths::resolve_data_dir(data_dir, manifest).join(ENV_FILE)
 }
 
 /// Every `KEY=value` in the file, values unquoted. `None` when the file is
@@ -208,6 +255,11 @@ pub fn edit(path: &Path, set: &[(&str, String)], unset: &[&str]) -> Result<bool>
     // readable by anyone else, not even for a moment), takes the original's
     // owner, and has a name of its own so a writer that died leaves nothing in
     // another's way.
+    //
+    // The owner is set through the open file, not by its name. Root runs
+    // this in a folder the service user writes in (`virtues storage
+    // set-path`), and a name there can be swapped for a link between the
+    // write and the change.
     use std::io::Write;
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     let meta = file.metadata().map_err(|e| Error::Other(format!("stat {}: {e}", path.display())))?;
@@ -217,7 +269,7 @@ pub fn edit(path: &Path, set: &[(&str, String)], unset: &[&str]) -> Result<bool>
         let mut out = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
         out.write_all(body.as_bytes())?;
         out.sync_all()?;
-        std::os::unix::fs::chown(&tmp, Some(meta.uid()), Some(meta.gid()))?;
+        std::os::unix::fs::fchown(&out, Some(meta.uid()), Some(meta.gid()))?;
         std::fs::rename(&tmp, path)
     })();
     if let Err(e) = written {
@@ -277,16 +329,60 @@ mod tests {
     #[test]
     fn the_env_file_follows_the_manifest_data_dir_unless_overridden() {
         use crate::install_manifest::InstallManifest;
-        assert_eq!(resolve_from(None, None), PathBuf::from("/var/lib/virtues/virtues.env"));
+        assert_eq!(resolve_from(None, None, None), PathBuf::from("/var/lib/virtues/virtues.env"));
         let moved = InstallManifest { data_dir: Some(PathBuf::from("/srv/virtues")), ..Default::default() };
-        assert_eq!(resolve_from(None, Some(&moved)), PathBuf::from("/srv/virtues/virtues.env"));
+        assert_eq!(resolve_from(None, None, Some(&moved)), PathBuf::from("/srv/virtues/virtues.env"));
         let no_dir = InstallManifest::default();
-        assert_eq!(resolve_from(None, Some(&no_dir)), PathBuf::from("/var/lib/virtues/virtues.env"));
+        assert_eq!(resolve_from(None, None, Some(&no_dir)), PathBuf::from("/var/lib/virtues/virtues.env"));
         assert_eq!(
-            resolve_from(Some("/tmp/drill.env".into()), Some(&moved)),
+            resolve_from(Some("/tmp/drill.env".into()), Some("/tmp/root".into()), Some(&moved)),
             PathBuf::from("/tmp/drill.env")
         );
-        assert_eq!(resolve_from(Some("".into()), Some(&moved)), PathBuf::from("/srv/virtues/virtues.env"));
+        assert_eq!(
+            resolve_from(None, Some("/tmp/root".into()), Some(&moved)),
+            PathBuf::from("/tmp/root/virtues.env"),
+            "the env file moves with the state root override"
+        );
+        assert_eq!(resolve_from(Some("".into()), None, Some(&moved)), PathBuf::from("/srv/virtues/virtues.env"));
+    }
+
+    #[test]
+    fn the_installed_env_file_follows_the_manifest_and_nothing_else() {
+        use crate::install_manifest::InstallManifest;
+        assert_eq!(installed_path_in(None), PathBuf::from("/var/lib/virtues/virtues.env"));
+        let mac = InstallManifest {
+            data_dir: Some(PathBuf::from("/Library/Application Support/Virtues")),
+            ..Default::default()
+        };
+        assert_eq!(
+            installed_path_in(Some(&mac)),
+            PathBuf::from("/Library/Application Support/Virtues/virtues.env")
+        );
+    }
+
+    #[test]
+    fn root_takes_only_virtues_settings_from_the_env_file() {
+        for key in ["DATABASE_URL", "STORAGE_PATH", "VIRTUES_ENCRYPTION_KEY", "VIRTUES_INFERENCE"] {
+            assert!(root_takes(key), "{key}");
+        }
+        for key in [
+            "SSL_CERT_FILE",
+            "SSL_CERT_DIR",
+            "HTTPS_PROXY",
+            "https_proxy",
+            "ALL_PROXY",
+            "DYLD_INSERT_LIBRARIES",
+            "LD_PRELOAD",
+            "PATH",
+            "HOME",
+            "TMPDIR",
+            "PGHOST",
+            "VIRTUES_DATA_DIR",
+            "VIRTUES_PDFIUM_PATH",
+            "INSTALL_PREFIX",
+        ] {
+            assert!(!root_takes(key), "{key}");
+        }
     }
 
     #[test]

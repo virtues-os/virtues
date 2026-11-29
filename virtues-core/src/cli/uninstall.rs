@@ -34,12 +34,16 @@
 //!
 //! Everything is best-effort with per-item reporting: a missing artifact is a
 //! skip, not an error, so the command is idempotent and safe to re-run.
+//!
+//! A Mac install has its own layout and its own list (`mac` below), under the
+//! same rules and confirmation.
 
 use anyhow::{anyhow, Result};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::ui;
+use crate::install_manifest::Platform;
 
 /// Units to look for when `install.json` is absent or says nothing — a box
 /// installed before the manifest carried a unit list.
@@ -89,11 +93,90 @@ const BINARIES: &[&str] = &[
 ];
 const WEB_DIR: &str = "/usr/local/share/virtues";
 const AVAHI_SERVICE: &str = "/etc/avahi/services/virtues.service";
-const DATA_DIR: &str = "/var/lib/virtues";
+/// The state root the installer configured (`paths::installed_data_dir`).
+/// Not `paths::data_dir`: an override in root's environment must not change
+/// what this deletes.
+fn data_dir() -> PathBuf {
+    crate::paths::installed_data_dir()
+}
 /// Relocated on an appliance (a symlink into the data dir); a real,
 /// distro-owned directory everywhere else.
 const PG_LINK: &str = "/var/lib/postgresql";
-const MODELS_DIR: &str = "/var/lib/virtues/models";
+fn models_dir() -> PathBuf {
+    data_dir().join("models")
+}
+
+// ── What uninstall may delete ───────────────────────────────────────────
+//
+// Uninstall runs as root and takes its list from the install manifest. The
+// manifest is read only when root owns it (`install_manifest::load_trusted`),
+// and on top of that each path it names must be one Virtues installs, so a
+// damaged or hand-edited manifest cannot aim a delete anywhere else. A path
+// that fails is left and said so.
+
+/// The state roots Virtues installs: one per system.
+fn expected_state_root(path: &Path, platform: Platform) -> bool {
+    path == Path::new(match platform {
+        Platform::Linux => crate::paths::DEFAULT_DATA_DIR,
+        Platform::Macos => "/usr/local/var/virtues",
+    })
+}
+
+/// The bundled Postgres's folder (`database::cluster`): one per system.
+fn expected_postgres_root(path: &Path, platform: Platform) -> bool {
+    path == Path::new(match platform {
+        Platform::Linux => "/var/lib/virtues-postgres",
+        Platform::Macos => "/usr/local/var/virtues-postgres",
+    })
+}
+
+/// A plain name of ours, made only of lowercase letters, digits, `-` and `.`,
+/// so it cannot climb out of the folder it is joined onto.
+fn plain_name(name: &str) -> bool {
+    !name.is_empty() && !name.contains("..") && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '.'))
+}
+
+/// A systemd unit Virtues writes: `virtues*.service`.
+fn expected_unit(unit: &str) -> bool {
+    unit.starts_with("virtues") && unit.ends_with(".service") && plain_name(unit)
+}
+
+/// A LaunchDaemon label Virtues loads: `com.virtues.<name>`.
+fn expected_label(label: &str) -> bool {
+    label.strip_prefix("com.virtues.").is_some_and(|rest| plain_name(rest) && !rest.contains('.'))
+}
+
+/// A file outside the unit folder that the installer lists: one it has ever
+/// written on Linux, a unit of ours, or one of our plists on a Mac.
+fn expected_extra_file(path: &str, platform: Platform) -> bool {
+    match platform {
+        Platform::Linux => {
+            LEGACY_EXTRA_FILES.contains(&path)
+                || path.strip_prefix("/etc/systemd/system/").is_some_and(expected_unit)
+        }
+        Platform::Macos => path
+            .strip_prefix("/Library/LaunchDaemons/")
+            .and_then(|f| f.strip_suffix(".plist"))
+            .is_some_and(expected_label),
+    }
+}
+
+/// A program an upgrade or the installer let through the macOS firewall:
+/// the server in one of the release slots.
+fn expected_firewall_program(program: &str) -> bool {
+    program
+        .strip_prefix("/usr/local/share/virtues/releases/")
+        .and_then(|rest| rest.strip_suffix("/virtues"))
+        .is_some_and(|slot| !slot.is_empty() && !slot.contains('/') && !slot.contains(".."))
+}
+
+/// Say that `what` was left because it is not where Virtues installs.
+fn refuse(what: &Path) {
+    ui::warn(&format!(
+        "left {}: it is not a path Virtues installs, so uninstall won't delete it. Remove it yourself if it is yours to remove.",
+        what.display()
+    ));
+}
 
 struct Manifest {
     units: Vec<String>,
@@ -107,6 +190,11 @@ struct Manifest {
     avahi: bool,
     data_dir: bool,
     pg: bool,
+    /// The folder holding the bundled Postgres's cluster and socket
+    /// (`database::cluster`'s `root`), which is ours. The distro's never is.
+    pg_cluster: Option<PathBuf>,
+    /// The bundled Postgres's OS account, when it exists.
+    pg_user: Option<String>,
     system_user: bool,
     models_dir: bool,
 }
@@ -115,6 +203,9 @@ pub async fn run(keep_data: bool, purge_models: bool, force: bool) -> Result<()>
     // Root gate — we touch /usr/local, /etc/systemd, postgres, userdel.
     if !is_root() {
         return Err(anyhow!("uninstall must run as root: sudo virtues uninstall"));
+    }
+    if crate::install_manifest::platform() == crate::install_manifest::Platform::Macos {
+        return mac::run(keep_data, purge_models, force);
     }
 
     let m = probe(purge_models);
@@ -125,39 +216,21 @@ pub async fn run(keep_data: bool, purge_models: bool, force: bool) -> Result<()>
 
     print_manifest(&m, keep_data);
 
-    if !force {
-        let host = hostname();
-        println!();
-        println!("  This cannot be undone.{}", if keep_data {
-            "  (data is kept: re-install to recover the box)"
-        } else {
-            "  ALL box data — including the encryption key — will be destroyed."
-        });
-        if !keep_data {
-            println!("  Consider `virtues backup` first.");
-        }
-        let typed: String = dialoguer::Input::new()
-            .with_prompt(format!("Type this box's hostname ('{host}') to confirm"))
-            .allow_empty(true)
-            .interact_text()
-            .unwrap_or_default();
-        if typed.trim() != host {
-            println!("Hostname mismatch — aborting. Nothing was removed.");
-            return Ok(());
-        }
+    if !confirmed(force, keep_data) {
+        return Ok(());
     }
 
     println!();
 
     // ── Stop & remove systemd units ─────────────────────────────────────
     for unit in &m.units {
-        run_quiet("systemctl", &["stop", unit]);
-        run_quiet("systemctl", &["disable", unit]);
+        crate::service::stop(unit);
+        crate::service::disable(unit);
         let path = format!("/etc/systemd/system/{unit}");
         report(std::fs::remove_file(&path).is_ok(), &format!("removed {path}"));
     }
     if !m.units.is_empty() {
-        run_quiet("systemctl", &["daemon-reload"]);
+        crate::service::reload_definitions();
     }
 
     // ── Files the units point at ────────────────────────────────────────
@@ -188,7 +261,7 @@ pub async fn run(keep_data: bool, purge_models: bool, force: bool) -> Result<()>
     // would leave the machine's Postgres refusing to start until someone
     // reloaded by hand.
     if had_watchdog || m.extra_files.iter().any(|f| f.starts_with("/etc/systemd/")) {
-        run_quiet("systemctl", &["daemon-reload"]);
+        crate::service::reload_definitions();
     }
 
     // ── Binaries + web UI + mDNS advertisement ──────────────────────────
@@ -223,8 +296,8 @@ pub async fn run(keep_data: bool, purge_models: bool, force: bool) -> Result<()>
     //    data dir below anyway). They re-download on the next install. ────
     if m.models_dir {
         report(
-            std::fs::remove_dir_all(MODELS_DIR).is_ok(),
-            &format!("removed {MODELS_DIR} (GGUFs re-download on reinstall)"),
+            std::fs::remove_dir_all(models_dir()).is_ok(),
+            &format!("removed {} (GGUFs re-download on reinstall)", models_dir().display()),
         );
     }
 
@@ -257,27 +330,42 @@ pub async fn run(keep_data: bool, purge_models: bool, force: bool) -> Result<()>
 
     // ── Data tier (skipped with --keep-data) ────────────────────────────
     if keep_data {
-        ui::skip(&format!("kept {DATA_DIR} (env, encryption key, lake)"));
-        ui::skip("kept Postgres database/role 'virtues' + system user");
+        ui::skip(&format!("kept {} (env, encryption key, lake)", data_dir().display()));
+        ui::skip("kept the Postgres database and the system users");
     } else {
         if m.pg {
+            let cluster = crate::database::cluster::get();
             report(
-                run_quiet("sudo", &["-u", "postgres", "dropdb", "--if-exists", "virtues"]),
+                succeeds(cluster.as_superuser("dropdb").args(["--if-exists", "virtues"])),
                 "dropped Postgres database 'virtues'",
             );
             report(
-                run_quiet("sudo", &["-u", "postgres", "dropuser", "--if-exists", "virtues"]),
+                succeeds(cluster.as_superuser("dropuser").args(["--if-exists", "virtues"])),
                 "dropped Postgres role 'virtues'",
             );
         }
+        // The bundled Postgres is stopped with the units above, so its whole
+        // cluster goes, then its account.
+        if let Some(dir) = &m.pg_cluster {
+            report(remove_real_dir(dir), &format!("removed {} (the Postgres cluster)", dir.display()));
+        }
+        if let Some(user) = &m.pg_user {
+            report(run_quiet("userdel", &[user]), &format!("removed system user '{user}'"));
+            // `userdel` removes a same-named group only where USERGROUPS_ENAB
+            // says so.
+            if run_quiet("getent", &["group", user]) {
+                report(run_quiet("groupdel", &[user]), &format!("removed group '{user}'"));
+            }
+        }
         if m.data_dir {
             report(
-                std::fs::remove_dir_all(DATA_DIR).is_ok(),
-                &format!("removed {DATA_DIR} (env, encryption key, lake)"),
+                std::fs::remove_dir_all(data_dir()).is_ok(),
+                &format!("removed {} (env, encryption key, lake)", data_dir().display()),
             );
         }
         if m.system_user {
-            report(run_quiet("userdel", &["virtues"]), "removed system user 'virtues'");
+            let user = crate::install_manifest::service_user();
+            report(run_quiet("userdel", &[user]), &format!("removed system user '{user}'"));
         }
         let group = crate::console_socket::CONSOLE_GROUP;
         if run_quiet("getent", &["group", group]) {
@@ -285,6 +373,11 @@ pub async fn run(keep_data: bool, purge_models: bool, force: bool) -> Result<()>
         }
     }
 
+    print_done(keep_data);
+    Ok(())
+}
+
+fn print_done(keep_data: bool) {
     println!();
     if keep_data {
         ui::ok("Virtues removed (data kept). Reinstall any time:");
@@ -296,7 +389,6 @@ pub async fn run(keep_data: bool, purge_models: bool, force: bool) -> Result<()>
         console::style("curl -fsSL https://virtues.com/sh | sudo sh").cyan()
     );
     println!();
-    Ok(())
 }
 
 /// Every unit that might belong to us, declared list ∪ legacy list.
@@ -308,6 +400,12 @@ pub async fn run(keep_data: bool, purge_models: bool, force: bool) -> Result<()>
 /// is actually there and nothing that isn't.
 fn candidate_units() -> Vec<String> {
     let mut out: Vec<String> = LEGACY_UNITS.iter().map(|u| u.to_string()).collect();
+    // The bundled Postgres's unit, which the manifest's `postgres` object
+    // names. Stopped after the server's, which comes first in the list.
+    let cluster = crate::database::cluster::get();
+    if cluster.bundled {
+        out.push(format!("{}.service", cluster.unit.trim_end_matches(".service")));
+    }
     if let Some(m) = crate::install_manifest::get().as_ref() {
         for u in &m.units {
             // The manifest stores bare names; units are addressed with the
@@ -340,10 +438,11 @@ fn candidate_extra_files() -> Vec<String> {
 
 /// Probe every artifact; only existing ones enter the manifest.
 fn probe(purge_models: bool) -> Manifest {
+    let cluster = crate::database::cluster::get();
     Manifest {
         units: candidate_units()
             .into_iter()
-            .filter(|u| Path::new(&format!("/etc/systemd/system/{u}")).exists())
+            .filter(|u| expected_unit(u) && Path::new(&format!("/etc/systemd/system/{u}")).exists())
             .collect(),
         binaries: BINARIES
             .iter()
@@ -352,7 +451,7 @@ fn probe(purge_models: bool) -> Manifest {
             .collect(),
         extra_files: candidate_extra_files()
             .into_iter()
-            .filter(|f| Path::new(f).exists())
+            .filter(|f| expected_extra_file(f, Platform::Linux) && Path::new(f).exists())
             .collect(),
         web_dir: Path::new(WEB_DIR).exists(),
         avahi: Path::new(AVAHI_SERVICE).exists(),
@@ -362,20 +461,40 @@ fn probe(purge_models: bool) -> Manifest {
         pg_symlink: std::fs::symlink_metadata(PG_LINK)
             .map(|m| m.file_type().is_symlink())
             .unwrap_or(false),
-        data_dir: Path::new(DATA_DIR).exists(),
-        // Postgres db/role: probe via the postgres superuser; any failure
-        // (postgres not installed, etc.) just means "nothing to drop".
-        pg: Command::new("sudo")
-            .args(["-u", "postgres", "psql", "-tAc", "SELECT 1 FROM pg_database WHERE datname='virtues'"])
-            .output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "1")
-            .unwrap_or(false),
-        system_user: Command::new("id")
-            .arg("virtues")
+        data_dir: data_dir().exists() && {
+            let expected = expected_state_root(&data_dir(), Platform::Linux);
+            if !expected {
+                refuse(&data_dir());
+            }
+            expected
+        },
+        // Postgres db/role on the distro's cluster: probe via its superuser;
+        // any failure (postgres not installed, etc.) just means "nothing to
+        // drop". A bundled cluster goes whole instead (`pg_cluster`).
+        pg: !cluster.bundled
+            && cluster
+                .as_superuser("psql")
+                .args(["-tAc", "SELECT 1 FROM pg_database WHERE datname='virtues'"])
+                .output()
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "1")
+                .unwrap_or(false),
+        pg_cluster: cluster.root.clone().filter(|d| cluster.bundled && d.exists()).filter(|d| {
+            let expected = expected_postgres_root(d, Platform::Linux);
+            if !expected {
+                refuse(d);
+            }
+            expected
+        }),
+        pg_user: Some(cluster.os_user.clone())
+            .filter(|u| cluster.bundled && u == "virtues-postgres" && run_quiet("id", &[u])),
+        // Only the account the Linux installer makes, whatever the manifest says.
+        system_user: crate::install_manifest::service_user() == crate::install_manifest::DEFAULT_SERVICE_USER
+            && Command::new("id")
+            .arg(crate::install_manifest::service_user())
             .output()
             .map(|o| o.status.success())
             .unwrap_or(false),
-        models_dir: purge_models && Path::new(MODELS_DIR).exists(),
+        models_dir: purge_models && models_dir().exists() && expected_state_root(&data_dir(), Platform::Linux),
     }
 }
 
@@ -389,6 +508,8 @@ impl Manifest {
             && !self.avahi
             && !self.data_dir
             && !self.pg
+            && self.pg_cluster.is_none()
+            && self.pg_user.is_none()
             && !self.system_user
             && !self.models_dir
     }
@@ -425,38 +546,69 @@ fn print_manifest(m: &Manifest, keep_data: bool) {
         ui::kv_at(MANIFEST_COL, "Postgres path", &format!("{PG_LINK} symlink  (cluster moves back to its own path)"));
     }
     if m.models_dir {
-        ui::kv_at(MANIFEST_COL, "GGUF models", &format!("{MODELS_DIR}  (re-download on reinstall)"));
+        ui::kv_at(MANIFEST_COL, "GGUF models", &format!("{}  (re-download on reinstall)", models_dir().display()));
     }
     if keep_data {
-        if m.data_dir || m.pg || m.system_user {
+        if m.data_dir || m.pg || m.pg_cluster.is_some() || m.system_user {
             println!();
             ui::skip(&format!(
-                "kept (--keep-data): {DATA_DIR}, Postgres db/role, system user"
+                "kept (--keep-data): {}, the Postgres database, system users",
+                data_dir().display()
             ));
         }
     } else {
         if m.pg {
             ui::kv_at(MANIFEST_COL, "Postgres", "database + role 'virtues'  (server stays)");
         }
+        if let Some(dir) = &m.pg_cluster {
+            ui::kv_at(MANIFEST_COL, "Postgres", &format!("{}  (the whole cluster)", dir.display()));
+        }
+        if let Some(user) = &m.pg_user {
+            ui::kv_at(MANIFEST_COL, "system user", user);
+        }
         if m.data_dir {
             ui::kv_at(
                 MANIFEST_COL,
                 "data",
-                &format!("{DATA_DIR}  (env, ENCRYPTION KEY, lake)"),
+                &format!("{}  (env, ENCRYPTION KEY, lake)", data_dir().display()),
             );
         }
         if m.system_user {
-            ui::kv_at(MANIFEST_COL, "system user", "virtues");
+            ui::kv_at(MANIFEST_COL, "system user", crate::install_manifest::service_user());
         }
     }
 }
 
 fn is_root() -> bool {
-    Command::new("id")
-        .arg("-u")
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "0")
-        .unwrap_or(false)
+    crate::service::running_as_root()
+}
+
+/// Ask for the hostname unless `force`. `false` when the person typed
+/// something else, and nothing may be removed.
+fn confirmed(force: bool, keep_data: bool) -> bool {
+    if force {
+        return true;
+    }
+    let host = hostname();
+    println!();
+    println!("  This cannot be undone.{}", if keep_data {
+        "  (data is kept: re-install to recover the box)"
+    } else {
+        "  ALL box data — including the encryption key — will be destroyed."
+    });
+    if !keep_data {
+        println!("  Consider `virtues backup` first.");
+    }
+    let typed: String = dialoguer::Input::new()
+        .with_prompt(format!("Type this box's hostname ('{host}') to confirm"))
+        .allow_empty(true)
+        .interact_text()
+        .unwrap_or_default();
+    if typed.trim() != host {
+        println!("Hostname mismatch — aborting. Nothing was removed.");
+        return false;
+    }
+    true
 }
 
 fn hostname() -> String {
@@ -500,6 +652,19 @@ fn close_firewall() {
     }
 }
 
+/// Run a prepared command, swallowing output; true on exit 0.
+fn succeeds(cmd: &mut Command) -> bool {
+    cmd.output().map(|o| o.status.success()).unwrap_or(false)
+}
+
+/// Remove `dir` when it is a real folder and not a link to one elsewhere.
+fn remove_real_dir(dir: &Path) -> bool {
+    match std::fs::symlink_metadata(dir) {
+        Ok(m) if m.file_type().is_dir() => std::fs::remove_dir_all(dir).is_ok(),
+        _ => false,
+    }
+}
+
 /// Run a command, swallowing output; true on exit 0.
 fn run_quiet(bin: &str, args: &[&str]) -> bool {
     Command::new(bin)
@@ -516,5 +681,319 @@ fn report(ok: bool, what: &str) {
         ui::ok(what);
     } else {
         ui::skip(&format!("skipped: {what}"));
+    }
+}
+
+/// Uninstall on a Mac. The same tiers and confirmation as Linux, over the
+/// macOS layout (`tools/virtues-installer/src/platform/macos.rs`): four
+/// LaunchDaemons, the release under `/usr/local/share/virtues`, our own
+/// Postgres with its cluster and its own account (`database::cluster`), a
+/// hidden `_virtues` account, and the console group. Nothing here is shared with anything else
+/// on the Mac, so there is no distro Postgres or avahi to leave alone.
+mod mac {
+    use super::{
+        confirmed, data_dir, expected_extra_file, expected_firewall_program, expected_label, expected_postgres_root,
+        expected_state_root, models_dir, print_done, refuse, remove_real_dir, report, run_quiet, ui, MANIFEST_COL,
+        WEB_DIR,
+    };
+    use crate::install_manifest::Platform;
+    use anyhow::Result;
+    use std::path::Path;
+
+    /// The labels the installer loads, in the order to stop them: the server
+    /// before the Postgres it needs to shut down cleanly, and the updater
+    /// before anything it could start again.
+    const LABELS: &[&str] = &[
+        "com.virtues.updater",
+        "com.virtues.server",
+        "com.virtues.embed",
+        "com.virtues.postgres",
+    ];
+    /// The links the installer makes into the release (`download.rs`): the
+    /// binaries, the PDF library and the applet binaries. Each is a link, so
+    /// it is found even when it already dangles.
+    const BINARIES: &[&str] = &[
+        "/usr/local/bin/virtues",
+        "/usr/local/bin/llama-server",
+        "/usr/local/lib/virtues/libpdfium.dylib",
+        "/usr/local/libexec/virtues",
+    ];
+    /// The folder the PDF library's link is in, removed when it is empty.
+    const LIB_DIR: &str = "/usr/local/lib/virtues";
+    /// The accounts and groups the Mac installer makes, and only these are
+    /// ever deleted, whatever the manifest says.
+    const ACCOUNTS: &[&str] = &["_virtues", "_virtuespg"];
+    /// The updater's log folder, outside the state root because it runs as
+    /// root (`UPDATER_LOG` in the installer's `launchd.rs`).
+    const UPDATER_LOGS: &str = "/Library/Logs/Virtues";
+    use crate::cli::upgrade::SOCKETFILTERFW;
+
+    /// The manifest's labels, then any of [`LABELS`] it does not list, kept to
+    /// those with a plist on disk.
+    fn labels() -> Vec<String> {
+        let mut listed = crate::install_manifest::get().as_ref().map(|m| m.units.clone()).unwrap_or_default();
+        // Last, so the server is stopped before the Postgres it uses.
+        listed.push(crate::database::cluster::get().unit);
+        let mut out: Vec<String> = Vec::new();
+        for label in listed.iter().map(String::as_str).chain(LABELS.iter().copied()) {
+            let label = crate::service::name(label);
+            if !out.contains(&label) {
+                out.push(label);
+            }
+        }
+        out.retain(|l| expected_label(l) && crate::service::is_installed(l));
+        out
+    }
+
+    fn extra_files() -> Vec<String> {
+        let mut files = crate::install_manifest::get().as_ref().map(|m| m.extra_files.clone()).unwrap_or_default();
+        files.retain(|f| Path::new(f).exists() && expected_extra_file(f, Platform::Macos));
+        files
+    }
+
+    /// The manifest's firewall entries, `socketfilterfw:<program>` for the
+    /// program the installer let through. Upgrades let each new slot's server
+    /// through as well (`upgrade::let_through_firewall`) without rewriting
+    /// the manifest, so every slot's server binary is added when the manifest
+    /// has any such entry.
+    fn firewall_entries() -> Vec<String> {
+        let mut rules: Vec<String> = crate::install_manifest::get().as_ref().map(|m| m.firewall.clone()).unwrap_or_default();
+        // Every program an upgrade let through since (`upgrade::let_through_firewall`).
+        for program in crate::cli::upgrade::firewall_allowed() {
+            let rule = format!("socketfilterfw:{program}");
+            if !rules.contains(&rule) {
+                rules.push(rule);
+            }
+        }
+        if rules.iter().any(|r| r.starts_with("socketfilterfw:")) {
+            let releases = crate::cli::slots::SlotLayout::system().releases_dir();
+            for slot in std::fs::read_dir(releases).into_iter().flatten().flatten() {
+                let rule = format!("socketfilterfw:{}", slot.path().join("virtues").display());
+                if !rules.contains(&rule) {
+                    rules.push(rule);
+                }
+            }
+        }
+        rules
+    }
+
+    fn record_exists(kind: &str, name: &str) -> bool {
+        run_quiet("dscl", &[".", "-read", &format!("/{kind}/{name}")])
+    }
+
+    pub(super) fn run(keep_data: bool, purge_models: bool, force: bool) -> Result<()> {
+        let labels = labels();
+        let binaries: Vec<&str> =
+            BINARIES.iter().copied().filter(|b| std::fs::symlink_metadata(b).is_ok()).collect();
+        let files = extra_files();
+        let web = Path::new(WEB_DIR).exists();
+        let logs = Path::new(UPDATER_LOGS).exists();
+        let root = data_dir();
+        let data = root.exists() && {
+            let expected = expected_state_root(&root, Platform::Macos);
+            if !expected {
+                refuse(&root);
+            }
+            expected
+        };
+        let user = crate::install_manifest::service_user();
+        let ours = |name: &str| ACCOUNTS.contains(&name);
+        let has_user = ours(user) && record_exists("Users", user);
+        let has_group = ours(user) && record_exists("Groups", user);
+        let console_group = crate::console_socket::CONSOLE_GROUP;
+        let has_console_group = record_exists("Groups", console_group);
+        let cluster = crate::database::cluster::get();
+        let pg_cluster = cluster.root.clone().filter(|d| d.exists()).filter(|d| {
+            let expected = expected_postgres_root(d, Platform::Macos);
+            if !expected {
+                refuse(d);
+            }
+            expected
+        });
+        let pg_user = cluster.os_user.clone();
+        let has_pg_user = ours(&pg_user) && record_exists("Users", &pg_user);
+        let has_pg_group = ours(&pg_user) && record_exists("Groups", &pg_user);
+        let models = purge_models && data && models_dir().exists();
+        let firewall = firewall_entries();
+
+        let nothing = labels.is_empty()
+            && binaries.is_empty()
+            && files.is_empty()
+            && !web
+            && !logs
+            && !data
+            && pg_cluster.is_none()
+            && !has_pg_user
+            && !has_user
+            && !has_console_group
+            && firewall.is_empty();
+        if nothing {
+            ui::skip("nothing to remove — no Virtues install artifacts found");
+            return Ok(());
+        }
+
+        ui::section("Uninstall");
+        println!();
+        println!("    The following will be removed from this Mac:");
+        println!();
+        for label in &labels {
+            ui::kv_at(MANIFEST_COL, "LaunchDaemon", &format!("{}  (stopped)", crate::service::definition(label).display()));
+        }
+        for b in &binaries {
+            ui::kv_at(MANIFEST_COL, "binary", b);
+        }
+        if web {
+            ui::kv_at(MANIFEST_COL, "release", &format!("{WEB_DIR}  (web UI, releases, Postgres)"));
+        }
+        for f in &files {
+            ui::kv_at(MANIFEST_COL, "installed file", f);
+        }
+        if logs {
+            ui::kv_at(MANIFEST_COL, "updater log", UPDATER_LOGS);
+        }
+        if !firewall.is_empty() {
+            ui::kv_at(MANIFEST_COL, "firewall", &format!("{}  (what the installer allowed)", firewall.join(", ")));
+        }
+        if models {
+            ui::kv_at(MANIFEST_COL, "GGUF models", &format!("{}  (re-download on reinstall)", models_dir().display()));
+        }
+        if keep_data {
+            println!();
+            ui::skip(&format!("kept (--keep-data): {}, the Postgres cluster, the system users", root.display()));
+        } else {
+            if data {
+                ui::kv_at(MANIFEST_COL, "data", &format!("{}  (env, ENCRYPTION KEY, lake)", root.display()));
+            }
+            if let Some(dir) = &pg_cluster {
+                ui::kv_at(MANIFEST_COL, "Postgres", &format!("{}  (the whole cluster)", dir.display()));
+            }
+            if has_user {
+                ui::kv_at(MANIFEST_COL, "system user", user);
+            }
+            if has_pg_user {
+                ui::kv_at(MANIFEST_COL, "system user", &pg_user);
+            }
+            if has_console_group {
+                ui::kv_at(MANIFEST_COL, "group", console_group);
+            }
+        }
+
+        if !confirmed(force, keep_data) {
+            return Ok(());
+        }
+        println!();
+
+        // ── Stop and remove the LaunchDaemons ───────────────────────────
+        for label in &labels {
+            // Removed whether or not the stop worked, so launchd doesn't
+            // load it again at the next boot.
+            let stopped = crate::service::stop(label);
+            report(stopped, &format!("stopped {label}"));
+            let plist = crate::service::definition(label);
+            report(std::fs::remove_file(&plist).is_ok(), &format!("removed {}", plist.display()));
+        }
+
+        // ── Files, binaries, the release, the updater's log ─────────────
+        for f in &files {
+            report(std::fs::remove_file(f).is_ok(), &format!("removed {f}"));
+        }
+        // Before the release folder goes: the entries name programs in it.
+        for rule in &firewall {
+            let ok = match rule.split_once(':') {
+                Some(("socketfilterfw", program)) if expected_firewall_program(program) => {
+                    run_quiet(SOCKETFILTERFW, &["--remove", program])
+                }
+                _ => false,
+            };
+            report(ok, &format!("removed the firewall entry {rule}"));
+        }
+        for bin in &binaries {
+            report(std::fs::remove_file(bin).is_ok(), &format!("removed {bin}"));
+        }
+        // Only when empty: anything else in it is not ours.
+        if std::fs::remove_dir(LIB_DIR).is_ok() {
+            ui::ok(&format!("removed {LIB_DIR}"));
+        }
+        if web {
+            report(std::fs::remove_dir_all(WEB_DIR).is_ok(), &format!("removed {WEB_DIR}"));
+        }
+        if logs {
+            report(std::fs::remove_dir_all(UPDATER_LOGS).is_ok(), &format!("removed {UPDATER_LOGS}"));
+        }
+        if models {
+            report(
+                std::fs::remove_dir_all(models_dir()).is_ok(),
+                &format!("removed {} (GGUFs re-download on reinstall)", models_dir().display()),
+            );
+        }
+
+        // ── Data tier (skipped with --keep-data) ────────────────────────
+        if keep_data {
+            ui::skip(&format!("kept {} (env, encryption key, lake)", root.display()));
+            ui::skip("kept the Postgres cluster and the system users");
+        } else {
+            if data {
+                report(remove_real_dir(&root), &format!("removed {} (env, encryption key, lake)", root.display()));
+            }
+            if let Some(dir) = &pg_cluster {
+                report(remove_real_dir(dir), &format!("removed {} (the Postgres cluster)", dir.display()));
+            }
+            for (kind, present) in [("Users", has_pg_user), ("Groups", has_pg_group)] {
+                if present {
+                    report(
+                        run_quiet("dscl", &[".", "-delete", &format!("/{kind}/{pg_user}")]),
+                        &format!("removed {} '{pg_user}'", if kind == "Users" { "system user" } else { "group" }),
+                    );
+                }
+            }
+            if has_user {
+                report(run_quiet("dscl", &[".", "-delete", &format!("/Users/{user}")]), &format!("removed system user '{user}'"));
+            }
+            if has_group {
+                report(run_quiet("dscl", &[".", "-delete", &format!("/Groups/{user}")]), &format!("removed group '{user}'"));
+            }
+            if has_console_group {
+                report(
+                    run_quiet("dscl", &[".", "-delete", &format!("/Groups/{console_group}")]),
+                    &format!("removed group '{console_group}'"),
+                );
+            }
+        }
+
+        print_done(keep_data);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_paths_virtues_installs_can_be_deleted() {
+        assert!(expected_state_root(Path::new("/var/lib/virtues"), Platform::Linux));
+        assert!(expected_state_root(Path::new("/usr/local/var/virtues"), Platform::Macos));
+        for wrong in ["/", "/usr", "/etc", "/var/lib", "/home/nick", "/var/lib/virtues/../.."] {
+            assert!(!expected_state_root(Path::new(wrong), Platform::Linux), "{wrong}");
+            assert!(!expected_postgres_root(Path::new(wrong), Platform::Macos), "{wrong}");
+        }
+        assert!(expected_postgres_root(Path::new("/var/lib/virtues-postgres"), Platform::Linux));
+        assert!(!expected_postgres_root(Path::new("/var/lib/virtues-postgres/data"), Platform::Linux));
+
+        assert!(expected_unit("virtues-postgres.service"));
+        assert!(!expected_unit("../../etc/passwd"));
+        assert!(!expected_unit("sshd.service"));
+        assert!(expected_label("com.virtues.embed"));
+        assert!(!expected_label("com.virtues.../../x"));
+        assert!(!expected_label("com.apple.screensharing"));
+
+        assert!(expected_extra_file("/Library/LaunchDaemons/com.virtues.server.plist", Platform::Macos));
+        assert!(!expected_extra_file("/Library/LaunchDaemons/com.apple.foo.plist", Platform::Macos));
+        assert!(!expected_extra_file("/etc/sudoers", Platform::Linux));
+        assert!(expected_extra_file("/usr/local/sbin/virtues-firstboot.sh", Platform::Linux));
+
+        assert!(expected_firewall_program("/usr/local/share/virtues/releases/v0.2.0-abc1234/virtues"));
+        assert!(!expected_firewall_program("/usr/local/share/virtues/releases/../../../bin/sh/virtues"));
+        assert!(!expected_firewall_program("/Applications/Safari.app"));
     }
 }

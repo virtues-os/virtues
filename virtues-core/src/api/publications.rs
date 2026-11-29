@@ -71,24 +71,12 @@ fn findings(html: &str, keep: impl Fn(&str) -> bool) -> Vec<String> {
         .collect()
 }
 
-const WELL_KNOWN_DATA_DIR: &str = "/var/lib/virtues";
-const DEV_STATE_DIR_FROM_CORE: &str = "../.publication-state";
-
-/// Where publication state lives: `VIRTUES_PUBLICATIONS_DIR`, then the box's
-/// data directory, then a gitignored folder in a dev checkout. It holds the
-/// shared pages and the door's key file, so `crate::box_files` lists it for
-/// `reset`.
+/// Where publication state lives: `VIRTUES_PUBLICATIONS_DIR`, then
+/// `publications` under the state root, then a gitignored folder in a dev
+/// checkout (`paths::state_path`). It holds the shared pages and the door's
+/// key file, so `crate::box_files` lists it for `reset`.
 pub(crate) fn state_dir() -> PathBuf {
-    if let Ok(dir) = std::env::var("VIRTUES_PUBLICATIONS_DIR") {
-        if !dir.is_empty() {
-            return PathBuf::from(dir);
-        }
-    }
-    let installed = Path::new(WELL_KNOWN_DATA_DIR);
-    if installed.is_dir() {
-        return installed.join("publications");
-    }
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(DEV_STATE_DIR_FROM_CORE)
+    crate::paths::state_path("VIRTUES_PUBLICATIONS_DIR", "publications", "../.publication-state")
 }
 
 /// The bundle directory the door serves.

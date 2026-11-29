@@ -484,7 +484,7 @@ moves nothing, as it does a request naming none (`page_convert::apply_on`).
   (`<started>-<run>-<pages|articles>.json`), every page the run read with
   its notes, text lost, export differences, suggestions carried, restore
   point and version, under `page-conversion/` in the state root
-  (`data_disk::data_dir`, `/var/lib/virtues` on a box;
+  (`paths::data_dir`, `/var/lib/virtues` on a Linux box;
   `VIRTUES_PAGE_CONVERSION_DIR` overrides it, and a dev checkout uses
   `.page-conversion-state/`). The log has a line for each page with notes or
   a failure, and the run's counts.

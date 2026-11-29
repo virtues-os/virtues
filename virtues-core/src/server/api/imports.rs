@@ -133,7 +133,7 @@ impl Drop for StagedUpload {
 /// `virtues-<folder>` in the temp folder in a dev checkout with no state root.
 /// Each import applet reads only from a folder of one of its two names.
 pub(crate) fn staging_dir(folder: &str) -> PathBuf {
-    let root = crate::data_disk::data_dir();
+    let root = crate::paths::data_dir();
     if root.is_dir() {
         root.join(folder)
     } else {

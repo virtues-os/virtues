@@ -20,6 +20,13 @@
 //!
 //! Runs as root, from `virtues upgrade`, the nightly `virtues auto-update`, and
 //! `virtues configure-inference --recommended`.
+//!
+//! The units here are systemd units, written and edited as text. A Mac's
+//! sidecar is a LaunchDaemon plist, so on a Mac nothing here changes a model:
+//! [`start_recommended_change`] and [`settle_finished_change`] do nothing and
+//! [`use_recommended`] says it is not built.
+//! TODO(2026-11-23): write the next sidecar as a plist on a Mac
+//! (`agents/plan/macos-server-plan.md`, slice 3).
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -30,6 +37,7 @@ use sha2::{Digest, Sha256};
 
 use super::ui;
 use crate::box_env;
+use crate::service;
 use crate::inference_report::{EMBED_DOC_PROMPT, EMBED_GGUF, EMBED_GGUF_SHA256, EMBED_QUERY_PROMPT};
 
 const UNITS: &str = "/etc/systemd/system";
@@ -50,9 +58,7 @@ fn on_recommended_setup() -> bool {
 }
 
 fn models_dir() -> PathBuf {
-    box_env::get("VIRTUES_MODELS_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/var/lib/virtues/models"))
+    crate::paths::models_dir()
 }
 
 fn models_base() -> String {
@@ -116,14 +122,16 @@ fn retarget_unit(unit_text: &str, model: &Path, port: u16) -> String {
         + "\n"
 }
 
-fn systemctl(args: &[&str]) -> bool {
-    Command::new("systemctl").args(args).status().map(|s| s.success()).unwrap_or(false)
+/// Whether this machine's sidecars are systemd units, the only kind this
+/// module writes. See the module doc.
+fn units_are_systemd() -> bool {
+    crate::service::manager() == crate::service::Manager::Systemd
 }
 
 fn remove_unit(unit: &str) {
-    systemctl(&["disable", "--now", unit]);
+    service::disable_now(unit);
     let _ = std::fs::remove_file(unit_path(unit));
-    systemctl(&["daemon-reload"]);
+    service::reload_definitions();
 }
 
 /// Remove an older install's reranker sidecar, its model and its setting.
@@ -171,12 +179,13 @@ async fn stage_next(target: &Path) -> Result<(), String> {
         }
     };
     std::fs::write(unit_path(NEXT), body).map_err(|e| format!("write {NEXT}.service: {e}"))?;
-    systemctl(&["daemon-reload"]);
-    systemctl(&["enable", NEXT]);
-    systemctl(&["restart", NEXT]);
+    service::reload_definitions();
+    service::enable(NEXT);
+    service::restart(NEXT);
     if !wait_serving(NEXT_URL, target).await {
         return Err(format!(
-            "{NEXT} didn't start serving {EMBED_GGUF}; journalctl -u {NEXT} -n 50"
+            "{NEXT} didn't start serving {EMBED_GGUF}; {}",
+            service::log_command(NEXT, Some(50))
         ));
     }
     let set = [
@@ -196,7 +205,7 @@ async fn stage_next(target: &Path) -> Result<(), String> {
 /// Never fails an upgrade; a step that can't run says so and tries again on
 /// the next one.
 pub(crate) async fn start_recommended_change() {
-    if !on_recommended_setup() {
+    if !on_recommended_setup() || !units_are_systemd() {
         return;
     }
     retire_reranker();
@@ -244,6 +253,9 @@ fn remove_abandoned_next() {
 /// if a model change has finished (the indexer promoted the next endpoint),
 /// move the new model onto the usual unit and port and remove the old one.
 pub(crate) async fn settle_finished_change(restart_server: bool) {
+    if !units_are_systemd() {
+        return;
+    }
     remove_abandoned_next();
     if !on_recommended_setup() || !unit_path(NEXT).exists() {
         return;
@@ -259,7 +271,7 @@ pub(crate) async fn settle_finished_change(restart_server: bool) {
     };
     // An upgrade that replaces the sidecars stops this one before it settles.
     // Starting a running unit is a no-op.
-    systemctl(&["start", NEXT]);
+    let _ = service::start(NEXT);
     // The index was built for what :18183 actually serves, which is what moves.
     // If that isn't the model its unit names, moving the unit would put a model
     // the index wasn't built for behind search.
@@ -281,9 +293,9 @@ pub(crate) async fn settle_finished_change(restart_server: bool) {
         ui::warn(&format!("couldn't rewrite {EMBED}.service: {e}"));
         return;
     }
-    systemctl(&["daemon-reload"]);
-    systemctl(&["enable", EMBED]);
-    systemctl(&["restart", EMBED]);
+    service::reload_definitions();
+    service::enable(EMBED);
+    service::restart(EMBED);
     if !wait_serving(EMBED_URL, &new_model).await {
         ui::warn(&format!("{EMBED} didn't come up with the new model; search stays on {NEXT}"));
         return;
@@ -295,7 +307,7 @@ pub(crate) async fn settle_finished_change(restart_server: bool) {
     // Restart before stopping next: the running server may hold an embedder
     // pointed at :18183 for a few minutes.
     if restart_server {
-        systemctl(&["restart", "virtues"]);
+        service::restart("virtues");
     }
     remove_unit(NEXT);
     if let Some(old) = old_model.filter(|o| *o != new_model) {
@@ -345,8 +357,8 @@ fn embed_unit(llama_server: &Path, model: &Path, port: u16) -> String {
          \n\
          [Service]\n\
          Type=simple\n\
-         User=virtues\n\
-         Group=virtues\n\
+         User={user}\n\
+         Group={user}\n\
          ExecStart={bin} --embedding --pooling mean -m {model} --host 127.0.0.1 --port {port} -c 2048 -b 2048 -ub 2048 -np 1 --cache-ram 0 -ngl 0\n\
          Restart=on-failure\n\
          RestartSec=5\n\
@@ -367,6 +379,7 @@ fn embed_unit(llama_server: &Path, model: &Path, port: u16) -> String {
         stem = model.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
         bin = llama_server.display(),
         model = model.display(),
+        user = crate::install_manifest::service_user(),
     )
 }
 
@@ -379,6 +392,13 @@ fn embed_unit(llama_server: &Path, model: &Path, port: u16) -> String {
 /// replacing it in place would put a model the index wasn't built for behind
 /// search for the length of the rebuild. The next update moves it to :18181.
 pub async fn use_recommended() -> Result<(), crate::Error> {
+    if !units_are_systemd() {
+        return Err(crate::Error::Other(
+            "Going back to the recommended search model isn't built for a Mac yet. Search \
+             keeps using the server it uses now."
+                .into(),
+        ));
+    }
     if !super::upgrade::running_as_root() {
         return Err(crate::Error::Other(
             "going back to the recommended setup starts a system service; run it with sudo: \
@@ -433,7 +453,7 @@ async fn fetch_model(dest: &Path) -> Result<(), String> {
         let _ = std::fs::remove_file(&part);
         return result;
     }
-    let _ = Command::new("chown").args(["virtues:virtues"]).arg(dest).status();
+    let _ = Command::new("chown").arg(crate::install_manifest::service_owner()).arg(dest).status();
     Ok(())
 }
 

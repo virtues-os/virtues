@@ -35,38 +35,18 @@ mod mvt;
 pub(crate) mod naming;
 pub mod sync;
 
-/// Where the maps live on an installed box, beside the lake rather than in
-/// it: the archives are a regenerable cache, and `virtues backup` archives
-/// the whole lake.
-const WELL_KNOWN_MAPS_DIR: &str = "/var/lib/virtues/maps";
-
-/// Dev-only, relative to virtues-core, like the lake's (`data/` is gitignored).
-const DEV_MAPS_DIR_FROM_CORE: &str = "../data/maps";
-
 /// The credit on every map: Protomaps, whose basemap build and styles draw
 /// it, and OpenStreetMap, whose data it is. The second is the one the data's
 /// license (ODbL) requires, so it stays whatever draws the tiles.
 pub const ATTRIBUTION: &str = "<a href=\"https://protomaps.com\" target=\"_blank\">Protomaps</a> \
      <a href=\"https://www.openstreetmap.org/copyright\" target=\"_blank\">&copy; OpenStreetMap</a>";
 
-/// The maps directory: `VIRTUES_MAPS_DIR`, else the box path when
-/// `/var/lib/virtues` exists, else the dev path. Same precedence, for the same
-/// reasons, as `storage::lake::lake_root`.
+/// The maps directory: `VIRTUES_MAPS_DIR`, else `maps` under the state root,
+/// beside the lake rather than in it: the archives are a regenerable cache,
+/// and `virtues backup` archives the whole lake. A debug build without a
+/// state root uses `data/maps` in the checkout (`paths::state_path`).
 pub fn maps_root() -> PathBuf {
-    let on_a_box = FsPath::new(WELL_KNOWN_MAPS_DIR)
-        .parent()
-        .is_some_and(|p| p.is_dir());
-    resolve_maps_root(std::env::var("VIRTUES_MAPS_DIR").ok().as_deref(), on_a_box)
-}
-
-fn resolve_maps_root(configured: Option<&str>, on_a_box: bool) -> PathBuf {
-    if let Some(dir) = configured.filter(|d| !d.is_empty()) {
-        return PathBuf::from(dir);
-    }
-    if on_a_box {
-        return PathBuf::from(WELL_KNOWN_MAPS_DIR);
-    }
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(DEV_MAPS_DIR_FROM_CORE)
+    crate::paths::state_path("VIRTUES_MAPS_DIR", "maps", "../data/maps")
 }
 
 // ─── The archives on disk ───────────────────────────────────────────────────
@@ -504,12 +484,5 @@ mod tests {
         assert_eq!(sprite_type("dark.json"), Some("application/json"));
         assert_eq!(sprite_type("../light.json"), None);
         assert_eq!(sprite_type("light.svg"), None);
-    }
-
-    #[test]
-    fn the_maps_directory_follows_the_lake_precedence() {
-        assert_eq!(resolve_maps_root(Some("/srv/maps"), true), PathBuf::from("/srv/maps"));
-        assert_eq!(resolve_maps_root(Some(""), true), PathBuf::from(WELL_KNOWN_MAPS_DIR));
-        assert!(resolve_maps_root(None, false).ends_with("data/maps"));
     }
 }

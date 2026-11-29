@@ -334,7 +334,8 @@ impl HttpEmbedder {
                     format!(
                         "embedding endpoint unreachable at {base_url} — \
                          nothing accepted a connection; \
-                         check: systemctl status {unit}"
+                         check: {}",
+                        crate::service::status_command(&unit)
                     )
                 });
             }

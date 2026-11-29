@@ -52,7 +52,7 @@
 //! Firstboot carries the same sweep for boxes cut from new images; this is the
 //! vehicle for the fleet that already exists and only ever upgrades in place.
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn run() {
     // Root and a state root, or nothing to do. Keying "on a box" off the data
     // dir existing (not the install manifest) so a half-provisioned box still
@@ -60,7 +60,19 @@ pub fn run() {
     if unsafe { libc::geteuid() } != 0 {
         return;
     }
-    let data_dir = crate::data_disk::data_dir();
+    // A location the env file moved and install.json doesn't confirm: the
+    // repairs would act on paths the service user chose.
+    if !crate::paths::unconfirmed_locations().is_empty() {
+        super::ui::warn(&format!("system repairs skipped. {}", crate::paths::unconfirmed_refusal()));
+        return;
+    }
+    // A Mac's repairs are for a Mac install. A developer's Mac has no
+    // manifest, reads as Linux, and has nothing to repair.
+    #[cfg(target_os = "macos")]
+    if crate::install_manifest::platform() != crate::install_manifest::Platform::Macos {
+        return;
+    }
+    let data_dir = crate::paths::data_dir();
     if !data_dir.is_dir() {
         return;
     }
@@ -84,12 +96,12 @@ pub fn run() {
     }
 }
 
-/// Dev Macs (and anything else non-Linux) compile repairs out entirely; every
-/// invariant here is about an installed box's layout.
-#[cfg(not(target_os = "linux"))]
+/// Other systems compile repairs out entirely; every invariant here is about
+/// an installed server's layout.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub fn run() {}
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 enum Outcome {
     /// The invariant already held; say nothing.
     Converged,
@@ -97,6 +109,118 @@ enum Outcome {
     Repaired(String),
     /// The invariant does not hold and the repair could not make it hold.
     Failed(String),
+}
+
+/// A Mac's invariants. The installer makes the layout, the console group and
+/// the `pg_hba.conf` lines itself (`tools/virtues-installer/src/platform/
+/// macos.rs`), so what is left is the logins, which follow the key.
+#[cfg(target_os = "macos")]
+const REPAIRS: &[(&str, fn(&std::path::Path) -> Outcome)] = &[("db-logins", db_logins)];
+
+/// The restricted logins can log in with the passwords the server derives
+/// from the box key (`database::restricted`), on the Postgres this install
+/// uses (`database::cluster`): [`bundled_db_logins`] for the release's own,
+/// [`distro_db_logins`] for a Linux box on the distro's.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn db_logins(data_dir: &std::path::Path) -> Outcome {
+    let cluster = crate::database::cluster::get();
+    let Some(key) = crate::box_env::read(&data_dir.join("virtues.env"))
+        .and_then(|mut env| env.remove("VIRTUES_ENCRYPTION_KEY"))
+        .filter(|k| !k.is_empty())
+    else {
+        return Outcome::Failed("virtues.env has no VIRTUES_ENCRYPTION_KEY to derive the logins from".into());
+    };
+    if cluster.bundled {
+        return bundled_db_logins(&key, &cluster);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        distro_db_logins(&key, &cluster)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Outcome::Failed("this install has no bundled Postgres to set the logins on".into())
+    }
+}
+
+/// Run `sql` as the Postgres superuser on `cluster`, with the SQL on stdin
+/// because it carries a password and argv is readable in `ps`.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn superuser_sql(cluster: &crate::database::cluster::Cluster, sql: &str) -> Result<(), String> {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut child = cluster
+        .as_superuser("psql")
+        .args(["-X", "-v", "ON_ERROR_STOP=1", "-d", "postgres", "-q"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("could not run psql as {}: {e}", cluster.os_user))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(format!("{sql};\n").as_bytes()).map_err(|e| format!("could not write to psql: {e}"))?;
+    }
+    match child.wait_with_output() {
+        Ok(o) if o.status.success() => Ok(()),
+        Ok(o) => Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
+        Err(e) => Err(format!("psql as {} did not finish: {e}", cluster.os_user)),
+    }
+}
+
+/// Set the restricted logins on `cluster` from `key`, for a command that
+/// builds a bundled cluster outside the repairs (`cli::postgres_move`).
+/// `Ok` says what changed, if anything.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn set_bundled_logins(key: &str, cluster: &crate::database::cluster::Cluster) -> Result<Option<String>, String> {
+    match bundled_db_logins(key, cluster) {
+        Outcome::Converged => Ok(None),
+        Outcome::Repaired(what) => Ok(Some(what)),
+        Outcome::Failed(why) => Err(why),
+    }
+}
+
+/// [`db_logins`] on the release's own Postgres. It listens only on its socket
+/// and runs as its own account, which peer auth lets in as the superuser, and
+/// the installer's `pg_hba.conf` already takes both restricted logins'
+/// passwords on that socket. So this sets the passwords as that account and
+/// checks the logins work there, the way the server connects them.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn bundled_db_logins(key: &str, cluster: &crate::database::cluster::Cluster) -> Outcome {
+    use crate::database::restricted::{alter_login_sql, password, Login};
+    use std::process::Command;
+
+    let psql = cluster.tool("psql");
+    // The password goes through the environment, never argv.
+    let can_log_in = |login: Login| {
+        Command::new(&psql)
+            .arg("-X")
+            .arg("-h")
+            .arg(&cluster.socket_dir)
+            .args(["-U", login.role(), "-d", "virtues", "-w", "-tAc", "SELECT 1"])
+            .env("PGPASSWORD", password(key, login))
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    };
+    let missing: Vec<Login> = Login::ALL.into_iter().filter(|l| !can_log_in(*l)).collect();
+    if missing.is_empty() {
+        return Outcome::Converged;
+    }
+    for login in &missing {
+        if let Err(why) = superuser_sql(cluster, &alter_login_sql(key, *login)) {
+            return Outcome::Failed(format!("ALTER ROLE {} failed: {why}", login.role()));
+        }
+    }
+    let roles = missing.iter().map(|l| l.role()).collect::<Vec<_>>().join(", ");
+    if missing.iter().all(|l| can_log_in(*l)) {
+        Outcome::Repaired(format!("set the login for {roles}"))
+    } else {
+        Outcome::Failed(format!(
+            "set the login for {roles}, but Postgres still refuses it on its socket in {} (check the \
+             cluster's pg_hba.conf for the two `local virtues` scram-sha-256 lines)",
+            cluster.socket_dir.display()
+        ))
+    }
 }
 
 /// The invariants. Order is the run order; each entry must be safe to run on
@@ -206,12 +330,12 @@ fn retired_hardware(_data_dir: &std::path::Path) -> Outcome {
     if Path::new(UNIT_FILE).exists() {
         // Best-effort stop: a unit that is already stopped or broken still
         // has its file removed below.
-        let _ = Command::new("systemctl").args(["disable", "--now", UNIT]).status();
+        crate::service::disable_now(UNIT);
         if let Err(e) = std::fs::remove_file(UNIT_FILE) {
             return Outcome::Failed(format!("removing {UNIT_FILE}: {e}"));
         }
         let _ = std::fs::remove_file("/usr/local/lib/virtues/display.py");
-        let _ = Command::new("systemctl").arg("daemon-reload").status();
+        crate::service::reload_definitions();
         removed.push(UNIT);
     }
     for f in [
@@ -329,30 +453,24 @@ fn retired_npu(_data_dir: &std::path::Path) -> Outcome {
 /// users (`peer`), and the sandbox's throwaway user is no Postgres role, so
 /// the repair adds [`WRITER_SOCKET_LINE`] for that and checks the login works.
 #[cfg(target_os = "linux")]
-fn db_logins(data_dir: &std::path::Path) -> Outcome {
+fn distro_db_logins(key: &str, cluster: &crate::database::cluster::Cluster) -> Outcome {
     use crate::database::restricted::{alter_login_sql, password, Login};
-    use std::io::Write;
-    use std::process::{Command, Stdio};
+    use std::process::Command;
 
-    let Some(key) = crate::box_env::read(&data_dir.join("virtues.env"))
-        .and_then(|mut env| env.remove("VIRTUES_ENCRYPTION_KEY"))
-        .filter(|k| !k.is_empty())
-    else {
-        return Outcome::Failed("virtues.env has no VIRTUES_ENCRYPTION_KEY to derive the logins from".into());
-    };
     // The password goes through the environment, never argv, which any user
     // can read in `ps`.
     let can_log_in = |login: Login| {
-        Command::new("psql")
+        Command::new(cluster.tool("psql"))
             .args(["-h", "127.0.0.1", "-U", login.role(), "-d", "virtues", "-w", "-tAc", "SELECT 1"])
-            .env("PGPASSWORD", password(&key, login))
+            .env("PGPASSWORD", password(key, login))
             .output()
             .map(|o| o.status.success())
             .unwrap_or(false)
     };
     let as_postgres = |sql: &str| {
-        Command::new("runuser")
-            .args(["-u", "postgres", "--", "psql", "-d", "postgres", "-tAc", sql])
+        cluster
+            .as_superuser("psql")
+            .args(["-d", "postgres", "-tAc", sql])
             .output()
             .ok()
             .filter(|o| o.status.success())
@@ -380,31 +498,8 @@ fn db_logins(data_dir: &std::path::Path) -> Outcome {
     let missing: Vec<Login> = Login::ALL.into_iter().filter(|l| !can_log_in(*l)).collect();
     for login in &missing {
         // The SQL goes on stdin for the same reason.
-        let child = Command::new("runuser")
-            .args(["-u", "postgres", "--", "psql", "-v", "ON_ERROR_STOP=1", "-d", "postgres", "-q"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn();
-        let mut child = match child {
-            Ok(c) => c,
-            Err(e) => return Outcome::Failed(format!("could not run psql as postgres: {e}")),
-        };
-        if let Some(mut stdin) = child.stdin.take() {
-            if let Err(e) = stdin.write_all(format!("{};\n", alter_login_sql(&key, *login)).as_bytes()) {
-                return Outcome::Failed(format!("could not write to psql: {e}"));
-            }
-        }
-        match child.wait_with_output() {
-            Ok(o) if o.status.success() => {}
-            Ok(o) => {
-                return Outcome::Failed(format!(
-                    "ALTER ROLE {} failed: {}",
-                    login.role(),
-                    String::from_utf8_lossy(&o.stderr).trim()
-                ))
-            }
-            Err(e) => return Outcome::Failed(format!("psql as postgres did not finish: {e}")),
+        if let Err(why) = superuser_sql(cluster, &alter_login_sql(key, *login)) {
+            return Outcome::Failed(format!("ALTER ROLE {} failed: {why}", login.role()));
         }
     }
     if !missing.is_empty() {
@@ -430,14 +525,14 @@ fn db_logins(data_dir: &std::path::Path) -> Outcome {
     }
 
     let writer_on_socket = || {
-        Command::new("psql")
+        Command::new(cluster.tool("psql"))
             .arg(format!(
                 "host={} user={} dbname=virtues",
-                crate::database::restricted::SOCKET_DIR,
+                cluster.socket_dir.display(),
                 Login::Writer.role()
             ))
             .args(["-w", "-tAc", "SELECT 1"])
-            .env("PGPASSWORD", password(&key, Login::Writer))
+            .env("PGPASSWORD", password(key, Login::Writer))
             .output()
             .map(|o| o.status.success())
             .unwrap_or(false)
@@ -545,6 +640,8 @@ fn state_ownership(data_dir: &std::path::Path) -> Outcome {
     use std::process::Command;
 
     let dir = data_dir.display().to_string();
+    let user = crate::install_manifest::service_user();
+    let owner = crate::install_manifest::service_owner();
     let postgres = data_dir.join("postgresql").display().to_string();
     let journal = data_dir.join("journal").display().to_string();
     let journal_glob = format!("{journal}/*");
@@ -552,7 +649,7 @@ fn state_ownership(data_dir: &std::path::Path) -> Outcome {
         cmd.arg(&dir)
             .args(["-path", &postgres, "-prune", "-o"])
             .args(["(", "-path", &journal, "-o", "-path", &journal_glob, ")", "-prune", "-o"])
-            .args(["!", "-user", "virtues"]);
+            .args(["!", "-user", user]);
     };
 
     // Detect first, repair second, as two invocations: the log wants the list
@@ -588,7 +685,7 @@ fn state_ownership(data_dir: &std::path::Path) -> Outcome {
     // while leaving the link that failed the test untouched.
     let mut repair = Command::new("find");
     prunes(&mut repair);
-    repair.args(["-exec", "chown", "-h", "virtues:virtues", "{}", "+"]);
+    repair.args(["-exec", "chown", "-h", &owner, "{}", "+"]);
     match repair.output() {
         Ok(o) if o.status.success() => {
             let paths: Vec<&str> = found.lines().collect();

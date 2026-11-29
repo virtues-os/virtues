@@ -14,6 +14,15 @@
 //! not from `ensurepip`: stock Ubuntu ships `python3` without it unless
 //! `python3-venv` is installed, and a venv made `--without-pip` needs neither.
 //!
+//! **The interpreter** the venv is made from is the system `python3` on
+//! Linux. A Mac has none to rely on: without the Command Line Tools
+//! `/usr/bin/python3` only offers to install them, and with them it is 3.9,
+//! older than the lock's floor of 3.10. So a Mac uses a relocatable Python
+//! the release ships under `<prefix>/share/virtues/python`
+//! ([`base_python`]). Until a release ships it, a Mac server has no Python,
+//! builds no environment, and the `shell` tool says so instead of running
+//! Python.
+//!
 //! **A workspace** is a directory the sandbox sees as `/work`, its working
 //! directory. A saved chat's persists until the chat is purged, so files and
 //! query results carry between calls; a ghost chat, an applet run or a
@@ -41,26 +50,36 @@ const RETRY_AFTER: Duration = Duration::from_secs(3600);
 /// Past this, a workspace takes no more runs until files are deleted.
 pub const WORKSPACE_MAX_BYTES: u64 = 1024 * 1024 * 1024;
 
-const WELL_KNOWN_CODE_DIR: &str = "/var/lib/virtues/code";
-/// Dev-only, relative to virtues-core, like the lake's (`data/` is gitignored).
-const DEV_CODE_DIR_FROM_CORE: &str = "../data/code";
-
-/// `VIRTUES_CODE_DIR`, else the box path when `/var/lib/virtues` exists, else
-/// the dev path. Same precedence as `storage::lake::lake_root`.
+/// `VIRTUES_CODE_DIR`, else `code` under the state root, else, in a debug
+/// build without one, `data/code` in the checkout (gitignored). Same
+/// precedence as `storage::lake::lake_root` (`paths::state_path`).
 pub fn code_root() -> PathBuf {
-    if let Ok(dir) = std::env::var("VIRTUES_CODE_DIR") {
-        if !dir.is_empty() {
-            return PathBuf::from(dir);
-        }
-    }
-    let installed = PathBuf::from(WELL_KNOWN_CODE_DIR);
-    if installed.parent().is_some_and(|p| p.is_dir()) {
-        return installed;
-    }
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(DEV_CODE_DIR_FROM_CORE)
+    crate::paths::state_path("VIRTUES_CODE_DIR", "code", "../data/code")
 }
 
 // ─── The environment ────────────────────────────────────────────────────────
+
+/// Where a Mac release puts its Python, under the install prefix.
+const BUNDLED_PYTHON_DIR: &str = "share/virtues/python";
+
+/// The release's own Python on a Mac, when this release ships one.
+pub fn bundled_python_root() -> Option<PathBuf> {
+    if crate::install_manifest::platform() != crate::install_manifest::Platform::Macos {
+        return None;
+    }
+    let root = crate::paths::install_prefix().join(BUNDLED_PYTHON_DIR);
+    root.join("bin").join("python3").is_file().then_some(root)
+}
+
+/// The interpreter the environment is built from, and that a run falls back
+/// to while it builds: `python3` on `PATH` on Linux, the bundled one on a
+/// Mac, or `None` on a Mac whose release ships none.
+pub fn base_python() -> Option<PathBuf> {
+    match crate::install_manifest::platform() {
+        crate::install_manifest::Platform::Linux => Some(PathBuf::from("python3")),
+        crate::install_manifest::Platform::Macos => bundled_python_root().map(|r| r.join("bin").join("python3")),
+    }
+}
 
 fn env_dir() -> PathBuf {
     let digest = hex::encode(Sha256::digest(LOCK.as_bytes()));
@@ -84,7 +103,7 @@ static BUILD: Mutex<BuildState> = Mutex::new(BuildState { building: false, faile
 /// Returns at once; a caller that needs it now checks [`ready_env`].
 pub fn ensure_env() {
     let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
-    if ready_env().is_some() {
+    if ready_env().is_some() || base_python().is_none() {
         return;
     }
     {
@@ -122,8 +141,9 @@ async fn build_env() -> Result<(), String> {
         std::fs::remove_dir_all(&partial).map_err(|e| format!("clearing {}: {e}", partial.display()))?;
     }
 
+    let python = base_python().ok_or("this server has no Python to build the environment from")?;
     run_step(
-        Command::new("python3").args(["-m", "venv", "--without-pip"]).arg(&partial),
+        Command::new(python).args(["-m", "venv", "--without-pip"]).arg(&partial),
         Duration::from_secs(120),
         "python3 -m venv",
     )

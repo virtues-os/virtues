@@ -23,8 +23,17 @@
 //! beacon failed to send. systemd interprets a non-zero `ExecStopPost`
 //! exit as a "post-stop hook failed" event and logs it; the user
 //! shouldn't see noise just because their network blipped.
+//!
+//! **On a Mac** launchd has no hook that runs after a daemon exits, so the
+//! server reports the previous run's crash at its next start instead
+//! ([`note_server_start`]). A running server keeps a marker file, and a clean
+//! shutdown removes it ([`note_clean_exit`]). A marker found at start means the
+//! last run ended some other way. If the machine restarted in between (a power
+//! cut, a forced restart), it is not a crash of the server, as on Linux, where
+//! `ExecStopPost` does not run then either.
 
-use std::process::Command;
+use std::path::PathBuf;
+use std::time::Duration;
 
 use serde_json::json;
 
@@ -48,7 +57,13 @@ pub async fn run() -> Result<(), crate::Error> {
     if !is_crash {
         return Ok(());
     }
+    report(&service_result, &exit_code, &exit_status, crate::codename::version()).await;
+    Ok(())
+}
 
+/// Record a crash on this machine, then send the beacon if diagnostics are
+/// on. `version` is the release that died.
+async fn report(service_result: &str, exit_code: &str, exit_status: &str, version: &str) {
     let tail = tail_journal(50);
 
     // The local record. Unconditional, and before the beacon: a box always
@@ -65,17 +80,17 @@ pub async fn run() -> Result<(), crate::Error> {
         // "0.1.0" in Cargo.toml and told every crash record on a
         // v0.1.7-staging.78 box that it was 0.1.0. The first question about a
         // crash is which build died.
-        version = %crate::codename::version(),
+        version = %version,
         "the server exited abnormally"
     );
 
     if !diag::enabled() {
-        return Ok(());
+        return;
     }
 
     let payload = json!({
         "box_id": diag::box_id(),
-        "version": crate::codename::version(),
+        "version": version,
         "service_result": service_result,
         "exit_code": exit_code,
         "exit_status": exit_status,
@@ -90,7 +105,81 @@ pub async fn run() -> Result<(), crate::Error> {
     if let Err(e) = diag::send("/diag/crash", &payload).await {
         tracing::info!("crash beacon post failed: {e}");
     }
-    Ok(())
+}
+
+/// The marker a running server keeps on a Mac: `server.running` in the
+/// socket folder, holding the boot it started in and its release.
+fn run_marker() -> PathBuf {
+    crate::paths::run_dir().join("server.running")
+}
+
+/// When the server last reported a crash found at start. launchd restarts a
+/// crashing server every few seconds for good (it has no start limit), so
+/// the beacon goes at most once per [`REPORT_EVERY`]; the local record is
+/// written every time.
+fn last_report() -> PathBuf {
+    crate::paths::run_dir().join("crash.reported")
+}
+
+const REPORT_EVERY: Duration = Duration::from_secs(3600);
+
+/// What the marker says about the run before this one.
+#[derive(Debug, PartialEq, Eq)]
+enum PreviousRun {
+    /// It stopped cleanly, or there was none.
+    Clean,
+    /// The machine restarted under it.
+    Rebooted,
+    /// It ended without a clean shutdown in this boot: a crash. Carries the
+    /// release that was running.
+    Crashed(String),
+}
+
+fn previous_run(marker: Option<&str>, boot: &str) -> PreviousRun {
+    let Some(marker) = marker else { return PreviousRun::Clean };
+    let mut lines = marker.lines();
+    let started_in = lines.next().unwrap_or_default().trim();
+    let version = lines.next().unwrap_or_default().trim();
+    if started_in != boot {
+        return PreviousRun::Rebooted;
+    }
+    PreviousRun::Crashed(if version.is_empty() { "unknown".to_string() } else { version.to_string() })
+}
+
+/// At server start on a Mac: report the previous run if it crashed, and mark
+/// this one as running. Does nothing on Linux, where `ExecStopPost` runs
+/// `virtues report-crash`.
+pub fn note_server_start() {
+    if crate::service::manager() != crate::service::Manager::Launchd {
+        return;
+    }
+    let marker = run_marker();
+    crate::paths::ensure_run_dir();
+    let boot = crate::service::boot_id().unwrap_or_default();
+    let found = std::fs::read_to_string(&marker).ok();
+    let previous = previous_run(found.as_deref(), &boot);
+    if let Err(e) = std::fs::write(&marker, format!("{boot}\n{}\n", crate::codename::version())) {
+        tracing::warn!(path = %marker.display(), error = %e, "could not mark the server as running, so a crash of this run won't be reported");
+    }
+    let PreviousRun::Crashed(version) = previous else { return };
+    let due = std::fs::metadata(last_report())
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|at| at.elapsed().ok())
+        .is_none_or(|since| since >= REPORT_EVERY);
+    if !due {
+        tracing::error!(kind = "box.crashed", service_result = "unclean-exit", version = %version, "the server exited abnormally");
+        return;
+    }
+    let _ = std::fs::write(last_report(), b"");
+    tokio::spawn(async move { report("unclean-exit", "?", "?", &version).await });
+}
+
+/// At a clean shutdown on a Mac: the run ended the way it should.
+pub fn note_clean_exit() {
+    if crate::service::manager() == crate::service::Manager::Launchd {
+        let _ = std::fs::remove_file(run_marker());
+    }
 }
 
 /// The journal lines worth sending off the box after a crash.
@@ -117,24 +206,16 @@ pub async fn run() -> Result<(), crate::Error> {
 /// would therefore drop our own ERROR lines. The level we care about lives
 /// INSIDE the message, which is why this matches on content.
 ///
-/// Returns an empty string if `journalctl` isn't available (it won't be in
-/// dev) or errors — we never block on log capture.
+/// Returns an empty string if there is no log to read (a dev checkout) or
+/// reading it fails — we never block on log capture. On a Mac the log is the
+/// server's file (`service::recent_log`), written in the same JSON, since
+/// stderr is not a terminal there either.
 fn tail_journal(lines: usize) -> String {
     // Read well past what we intend to send: the filter is the point, and
     // after it a 50-line read might yield two lines.
     let scan = lines * 8;
-    let out = Command::new("journalctl")
-        .arg("-u")
-        .arg("virtues.service")
-        .arg("--no-pager")
-        .arg("-o")
-        .arg("cat") // the message only — journald's own prefix adds nothing here
-        .arg("-n")
-        .arg(scan.to_string())
-        .output();
-    let raw = match out {
-        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).to_string(),
-        _ => return String::new(),
+    let Some(raw) = crate::service::recent_log("virtues", scan) else {
+        return String::new();
     };
 
     let kept: Vec<&str> = raw.lines().filter(|l| keep_line(l)).collect();
@@ -198,6 +279,14 @@ fn keep_line(line: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_marker_from_this_boot_is_a_crash_and_one_from_another_is_not() {
+        assert_eq!(previous_run(None, "6921f0a3"), PreviousRun::Clean);
+        assert_eq!(previous_run(Some("6921f0a3\nv0.1.5\n"), "6921f0a3"), PreviousRun::Crashed("v0.1.5".into()));
+        assert_eq!(previous_run(Some("6921f0a3\n"), "6921f0a3"), PreviousRun::Crashed("unknown".into()));
+        assert_eq!(previous_run(Some("5f00aa10\nv0.1.5\n"), "6921f0a3"), PreviousRun::Rebooted);
+    }
 
     #[test]
     fn a_panic_survives_the_filter() {

@@ -239,6 +239,10 @@ hyper = { version = "1", features = ["http1", "server", "client"] }
 hyper-util = { version = "0.1", features = ["tokio", "server"] }
 http-body-util = "0.1"
 
+# The server's own mDNS advertisement (`server::presence`), the same service
+# Avahi's file used to carry.
+mdns-sd = "0.11"
+
 [target.'cfg(unix)'.dependencies]
 # getifaddrs(3) for the BYO-transport auto-notice in net_check, and the open(2)
 # flags restore uses to refuse links in its stage (already in the tree

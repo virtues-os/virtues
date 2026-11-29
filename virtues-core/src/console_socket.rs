@@ -7,8 +7,8 @@
 //! `UnixStream::peer_cred`), which no client can forge, and [`classify`]
 //! maps it:
 //!
-//! - root, the `virtues` service user, and members of the
-//!   [`CONSOLE_GROUP`] group are the owner;
+//! - root, the service user (`install_manifest::service_user`), and members
+//!   of the [`CONSOLE_GROUP`] group are the owner;
 //! - `virtues-agent`, the user an outside agent's SSH key runs as
 //!   (`cli/agent_key.rs`), reaches only the routes the data verbs use
 //!   ([`agent_may`]);
@@ -19,9 +19,12 @@
 //! host network, and any service that can be made to fetch a loopback URL
 //! all connect from there. The plan is agents/plan/local-access-plan.md.
 //!
-//! The socket's folder is made at boot by a tmpfiles rule the system repair
+//! The socket's path is `paths::console_socket`. On Linux its folder,
+//! `/run/virtues`, is made at boot by a tmpfiles rule the system repair
 //! writes (`cli/system_repairs.rs`, `console-socket`), because the server
-//! runs as `virtues` and cannot create a folder under `/run` itself. The
+//! runs as `virtues` and cannot create a folder under `/run` itself. On a Mac
+//! the socket is `<state root>/run/console.sock`, in a folder the installer
+//! makes 0750 for the service user and the console group. The
 //! socket file is world-connectable on purpose: the uid check is the
 //! boundary, so `virtues-agent` needs no group to reach it.
 //!
@@ -29,17 +32,12 @@
 //! `ssh -L 8000:/run/virtues/console.sock you@server`: sshd connects as the
 //! login, so it is the owner only for a login in [`CONSOLE_GROUP`].
 
-/// Where the server listens. `VIRTUES_CONSOLE_SOCKET` overrides it, for a
-/// test or a developer who runs a server of their own.
-pub const DEFAULT_PATH: &str = "/run/virtues/console.sock";
-
 /// The group whose members are the owner at the console. The system repair
 /// creates it and adds the login that ran `sudo virtues migrate` or the
 /// installer.
 pub const CONSOLE_GROUP: &str = "virtues-console";
 
-/// The service user, and the outside agent's user (`cli/agent_key.rs`).
-const SERVICE_USER: &str = "virtues";
+/// The outside agent's user (`cli/agent_key.rs`).
 const AGENT_USER: &str = "virtues-agent";
 
 /// Who a console connection is, stamped on each of its requests as an
@@ -50,10 +48,13 @@ pub enum ConsoleCaller {
     Agent,
 }
 
+/// Where the server listens: `VIRTUES_CONSOLE_SOCKET`, for a test or a
+/// developer who runs a server of their own, or `paths::console_socket`.
 pub fn path() -> std::path::PathBuf {
     std::env::var_os("VIRTUES_CONSOLE_SOCKET")
+        .filter(|p| !p.is_empty())
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from(DEFAULT_PATH))
+        .unwrap_or_else(crate::paths::console_socket)
 }
 
 /// The uids that matter to [`classify`], looked up when a connection comes
@@ -181,7 +182,7 @@ mod users {
 #[cfg(unix)]
 fn known() -> Known {
     Known {
-        service: users::uid_of(SERVICE_USER),
+        service: users::uid_of(crate::install_manifest::service_user()),
         agent: users::uid_of(AGENT_USER),
         console_members: users::members_of(CONSOLE_GROUP),
     }
@@ -196,6 +197,11 @@ pub fn spawn(app: axum::Router) {
     use std::os::unix::fs::PermissionsExt;
 
     let path = path();
+    // On a Mac the folder is under the state root, which the service user
+    // owns, so the server makes it if the installer's is gone
+    // (`paths::ensure_run_dir`). On Linux it is under `/run`, where only the
+    // tmpfiles rule can.
+    crate::paths::ensure_run_dir();
     // A socket left by the last run refuses the bind. Only a socket is
     // removed, never a file someone put there.
     if std::fs::symlink_metadata(&path).is_ok_and(|m| {

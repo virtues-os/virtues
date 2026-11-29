@@ -171,7 +171,7 @@ pub async fn handle_subscribe(virtues: &Virtues) -> Result<()> {
     println!("  Or enter code at:     {}   →  code: {}",
              start.verification_uri, start.user_code);
     println!();
-    println!("  Enter your email there, open the link we send, and choose Attach box.");
+    println!("  Enter your email there, open the link we send, and choose Connect this server.");
     println!("  Waiting… (Ctrl-C to cancel)");
 
     let interval = std::time::Duration::from_secs(start.interval.max(2));
@@ -268,7 +268,7 @@ pub async fn handle_login(virtues: &Virtues) -> Result<()> {
     println!();
     match link::login(pool, &http, &atlas_url, &email).await? {
         LoginStart::Sent => {
-            println!("  Sent a link to {email}. Open it and choose Attach box. Waiting… (Ctrl-C to cancel)");
+            println!("  Sent a link to {email}. Open it and choose Connect this server. Waiting… (Ctrl-C to cancel)");
         }
         LoginStart::RateLimited => {
             println!("  Too many login attempts for {email}. Try again later.");
@@ -339,9 +339,10 @@ fn print_welcome(_atlas_url: &str) {
 /// row is two QR-modules tall — keeps the QR compact enough to scan on
 /// reasonable terminals (~25 lines tall for typical link URLs).
 ///
-/// Assumes a UTF-8 terminal — the installer provisions a UTF-8 system locale
-/// (`ensure_utf8_locale`) precisely so box-side output never needs an ASCII
-/// fallback path. A terminal that still mangles this has a client-side font
+/// Assumes a UTF-8 terminal. Rust writes these bytes whatever the locale, and
+/// the installer runs `virtues pair` under `C.UTF-8` (`ensure_utf8_locale`,
+/// which with `--appliance` also sets the system's), so box-side output
+/// never needs an ASCII fallback path. A terminal that still mangles this has a client-side font
 /// problem no box-side rendering choice can detect or fix.
 pub fn print_qr_block(data: &str) {
     let qr = match qrcode::QrCode::new(data) {

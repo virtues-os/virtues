@@ -128,7 +128,7 @@ fn prepare_lake_folder(dir: &Path) -> Result<()> {
 pub(crate) fn start_proxy(run_id: &str) -> Result<crate::egress::Proxy> {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     let grant = crate::egress::Grant::new();
-    let dir = crate::data_disk::data_dir().join("egress");
+    let dir = crate::paths::data_dir().join("egress");
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -208,6 +208,7 @@ pub(super) fn command(
         egress: egress.map(Path::to_path_buf),
         postgres: true,
         extra,
+        ..Unit::default()
     };
     // systemd-run resolves argv[0] on the host, before the mounts exist, so
     // the program is reached through env inside the unit.

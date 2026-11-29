@@ -856,6 +856,41 @@ pub(crate) fn box_reach_fields() -> (Option<String>, Option<String>, Vec<String>
     }
 }
 
+/// The bucket a consume attempt counts against, or `None` for a request
+/// with no socket peer (one that arrived over iroh, from a device already on
+/// the allowlist, or the laptop pairing door, which caps its own attempts).
+///
+/// KEY ON THE SOCKET PEER, not the header. A stock box has no reverse proxy
+/// (the app answers `:8000` directly), so any `X-Forwarded-For` is entirely
+/// client-supplied — trusting it let a LAN attacker mint a fresh budget per
+/// request and brute-force the code at full speed, then enroll a PERMANENT
+/// allowlisted device reachable from anywhere via the relay. `rate_limit_ip`
+/// returns the header only when `VIRTUES_TRUSTED_PROXY` is set (the cloud
+/// deployment behind Caddy); on a box it returns None and we fall to the real
+/// socket peer, bucketed to a /64 for IPv6 (the box binds `[::]`, and one LAN
+/// host owns a whole /64 it could otherwise rotate within).
+///
+/// Loopback is limited like any other address, and every loopback address
+/// (all of 127.0.0.0/8, `::1`, and IPv4-mapped loopback) shares one bucket.
+/// On a Mac, or any machine other people or programs share, every local
+/// process connects from loopback, and a loopback request is not the owner's
+/// (`middleware/auth.rs`). Keyed per address, a local process could take a
+/// fresh budget from each of 127.0.0.2, 127.0.0.3, and so on. The one honest
+/// loopback redeemer, the Virtues app pairing with a server on its own Mac,
+/// needs one attempt.
+fn consume_rate_key(headers: &axum::http::HeaderMap, peer: Option<&std::net::SocketAddr>) -> Option<String> {
+    rate_limit_ip(headers).or_else(|| {
+        peer.map(|addr| match crate::peer_addr::canonical_peer(addr) {
+            ip if ip.is_loopback() => "loopback".to_string(),
+            std::net::IpAddr::V6(v6) => {
+                let s = v6.segments();
+                format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+            }
+            std::net::IpAddr::V4(v4) => v4.to_string(),
+        })
+    })
+}
+
 /// `POST /api/pair/consume` — anonymous, but valid token required.
 pub async fn consume_handler(
     State(pool): State<PgPool>,
@@ -870,37 +905,8 @@ pub async fn consume_handler(
     }
 
     // Per-IP rate limit: 10 attempts per 30-minute window, defending the 6-digit
-    // code space against LAN enumeration.
-    //
-    // KEY ON THE SOCKET PEER, not the header. A stock box has no reverse proxy
-    // (the app answers `:8000` directly), so any `X-Forwarded-For` is entirely
-    // client-supplied — trusting it let a LAN attacker mint a fresh budget per
-    // request and brute-force the code at full speed, then enroll a PERMANENT
-    // allowlisted device reachable from anywhere via the relay. `rate_limit_ip`
-    // now returns the header only when `VIRTUES_TRUSTED_PROXY` is set (the cloud
-    // deployment behind Caddy); on a box it returns None and we fall to the real
-    // socket peer, bucketed to a /64 for IPv6 (the box binds `[::]`, and one LAN
-    // host owns a whole /64 it could otherwise rotate within).
-    //
-    // Loopback stays exempt: `middleware/auth.rs` already treats an unforwarded
-    // loopback request as the owner, so a limit there protects nothing and would
-    // throttle the box's own BLE-driven setup consume.
-    let rl_key = rate_limit_ip(&headers).or_else(|| {
-        peer.as_ref().and_then(|axum::extract::ConnectInfo(addr)| {
-            let ip = crate::peer_addr::canonical_peer(addr);
-            // Bucket an IPv6 peer by its /64: the box binds `[::]`, and a single
-            // LAN host owns a whole /64 it can rotate source addresses within,
-            // which would otherwise each get a fresh budget. IPv4 is keyed whole.
-            let key = match ip {
-                std::net::IpAddr::V6(v6) => {
-                    let s = v6.segments();
-                    format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
-                }
-                std::net::IpAddr::V4(v4) => v4.to_string(),
-            };
-            (!ip.is_loopback()).then_some(key)
-        })
-    });
+    // code space against enumeration. See `consume_rate_key`.
+    let rl_key = consume_rate_key(&headers, peer.as_ref().map(|axum::extract::ConnectInfo(addr)| addr));
     if let Some(ip_key) = rl_key {
         if !crate::middleware::rate_limit::pair_limiter().check_and_record(&ip_key) {
             tracing::warn!(ip = %ip_key, "pair consume: rate-limited");
@@ -1510,6 +1516,39 @@ fn default_label_for(kind: &str, ua: Option<&str>, info: &Option<Value>) -> Stri
         "sensor" => "Sensor".to_string(),
         "agent" => "AI agent".to_string(),
         _ => "Device".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod consume_rate_tests {
+    use super::consume_rate_key;
+
+    fn key(peer: &str) -> Option<String> {
+        consume_rate_key(&axum::http::HeaderMap::new(), Some(&peer.parse().unwrap()))
+    }
+
+    /// Any local process on a Mac connects from loopback, so loopback counts
+    /// against one budget like a LAN address, in whichever form it arrives.
+    #[test]
+    fn loopback_is_limited_like_any_other_address() {
+        for peer in ["127.0.0.1:50000", "127.0.0.2:50000", "127.255.255.254:1", "[::1]:50000", "[::ffff:127.0.0.9]:50000"] {
+            assert_eq!(key(peer).as_deref(), Some("loopback"), "{peer}");
+        }
+        assert_eq!(key("192.168.1.20:50000").as_deref(), Some("192.168.1.20"));
+        assert_eq!(key("[fd00:1:2:3:aaaa::1]:50000").as_deref(), Some("fd00:1:2:3::/64"));
+
+        // Rotating loopback addresses does not buy a fresh budget.
+        let limiter = crate::middleware::rate_limit::pair_limiter();
+        let allowed = (0..20u8)
+            .take_while(|i| limiter.check_and_record(&key(&format!("127.0.0.{}:50001", i + 1)).unwrap()))
+            .count();
+        assert_eq!(allowed, 10, "the eleventh attempt from any loopback address is refused");
+        assert!(!limiter.check_and_record(&key("[::1]:50002").unwrap()), "::1 shares the bucket");
+    }
+
+    #[test]
+    fn a_request_with_no_socket_peer_has_no_bucket() {
+        assert_eq!(consume_rate_key(&axum::http::HeaderMap::new(), None), None);
     }
 }
 

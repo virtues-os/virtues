@@ -204,6 +204,34 @@ pub fn qr_pair_line(server_id: Option<&str>, host: &str, port: u16, display_code
     }
 }
 
+/// `virtues pair --json`: the code, the addresses another device on the
+/// network can reach this server at, and when the code expires.
+///
+/// The addresses are the LAN address first, because a phone or another
+/// computer may not resolve `.local`, then the `.local` name. Loopback is left
+/// out: a client on this same machine (the Mac app after an install) dials
+/// `http://127.0.0.1:8000` on its own, and the pair route takes the code from
+/// loopback like from anywhere else (`api::pair::consume_handler`).
+pub fn pair_json(minted: &crate::api::pair::MintedToken) -> serde_json::Value {
+    pair_json_with(minted, primary_ip(), &mdns_host())
+}
+
+fn pair_json_with(minted: &crate::api::pair::MintedToken, lan: Option<IpAddr>, mdns: &str) -> serde_json::Value {
+    let mut addresses = Vec::new();
+    if let Some(ip) = lan {
+        addresses.push(match ip {
+            IpAddr::V4(v4) => format!("http://{v4}:{INTERNAL_PORT}"),
+            IpAddr::V6(v6) => format!("http://[{v6}]:{INTERNAL_PORT}"),
+        });
+    }
+    addresses.push(format!("http://{mdns}:{INTERNAL_PORT}"));
+    serde_json::json!({
+        "code": minted.token,
+        "addresses": addresses,
+        "expires_at": minted.expires_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+    })
+}
+
 /// The host string for any handoff that must work without mDNS: the raw LAN
 /// IP ([bracketed] for v6), falling back to the mDNS name only when no
 /// address is discoverable at all. Shared by the QR URL and the SSH
@@ -519,6 +547,32 @@ pub async fn wait_for_new_device(pool: &sqlx::PgPool) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pair_json_is_the_shape_the_installer_reads() {
+        use chrono::TimeZone;
+        let minted = crate::api::pair::MintedToken {
+            id: "tok_1".into(),
+            token: "123456".into(),
+            expires_at: chrono::Utc.with_ymd_and_hms(2026, 11, 23, 18, 30, 0).unwrap(),
+            status: "authorized".into(),
+        };
+        let lan: IpAddr = "192.168.1.20".parse().unwrap();
+        assert_eq!(
+            pair_json_with(&minted, Some(lan), "studio.local"),
+            serde_json::json!({
+                "code": "123456",
+                "addresses": ["http://192.168.1.20:8000", "http://studio.local:8000"],
+                "expires_at": "2026-11-23T18:30:00Z",
+            })
+        );
+        let printed = pair_json_with(&minted, None, "studio.local").to_string();
+        assert!(!printed.contains('\n'), "one line: {printed}");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&printed).unwrap()["addresses"],
+            serde_json::json!(["http://studio.local:8000"])
+        );
+    }
 
     #[test]
     fn the_qr_line_carries_the_server_id_in_its_address() {

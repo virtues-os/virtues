@@ -45,11 +45,48 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         //   2. The box env file the installer wrote, wherever the install put
         //      its data dir (`box_env::path_for_startup`). Lets
         //      `sudo -u virtues virtues init` work without exporting it first.
-        //   3. ./.env in CWD (Mac/dev convention).
+        //   3. .env in the working folder or one above it (Mac/dev convention).
         //   4. ../.env (for running from virtues-core/ during dev).
-        let _ = dotenv::from_path(virtues::box_env::path_for_startup());
-        if dotenv::dotenv().is_err() {
+        //
+        // The box env file belongs to the service user. Root must not let it
+        // say where the install or its state is, or the service user could
+        // point root's `uninstall`, `restore` or `upgrade` at paths it picked
+        // (`virtues::box_env::ROOT_IGNORES`). On a Mac, root also takes only
+        // Virtues' own settings from it (`virtues::box_env::root_takes`). On
+        // Linux the service user has sudo, so the file could give it nothing
+        // more, and a box behind a proxy sets `HTTPS_PROXY` there for root's
+        // `virtues upgrade`.
+        let set_before: Vec<bool> =
+            virtues::box_env::ROOT_IGNORES.iter().map(|k| std::env::var_os(k).is_some()).collect();
+        #[cfg(unix)]
+        let is_root = unsafe { libc::geteuid() } == 0;
+        #[cfg(not(unix))]
+        let is_root = false;
+        let box_env = virtues::box_env::path_for_startup();
+        if is_root && cfg!(target_os = "macos") {
+            virtues::box_env::load_for_root(&box_env);
+        } else {
+            let _ = dotenv::from_path(&box_env);
+        }
+        // Root on a Mac stops there. `dotenv()` looks in the working folder
+        // and every folder above it, and `sudo virtues` can be run from a
+        // folder another account writes in.
+        if !(is_root && cfg!(target_os = "macos")) && dotenv::dotenv().is_err() {
             let _ = dotenv::from_path("../.env");
+        }
+        if is_root {
+            for (key, was_set) in virtues::box_env::ROOT_IGNORES.iter().zip(set_before) {
+                if !was_set {
+                    std::env::remove_var(key);
+                }
+            }
+            // The state locations come from install.json, never the env file
+            // (`cli::storage::settle_for_root`).
+            let cmd = std::env::args().nth(1).unwrap_or_default();
+            if let Err(why) = virtues::cli::storage::settle_for_root(&cmd) {
+                eprintln!("error: {why}");
+                std::process::exit(1);
+            }
         }
 
         // On a box install, DB-touching CLI commands must run as the `virtues`
@@ -223,7 +260,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // the server's addresses, then waits until a device pairs. The wait is
     // also the client-isolation detector: a code nobody manages to use is the
     // only box-side signal for a network that blocks device-to-device traffic.
-    if let Some(Commands::Pair { no_wait }) = &cli.command {
+    if let Some(Commands::Pair { no_wait, json }) = &cli.command {
         let database_url = virtues::database::normalize_database_url()?;
         let db = virtues::database::Database::new(&database_url)?;
         // On an UNCLAIMED box this shows the standing setup code (it rotates,
@@ -231,6 +268,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         // ONE-TIME code, consumed on use — the always-live standing code is
         // retired at claim. See `api::pair::cli_pair_code`.
         match virtues::api::pair::cli_pair_code(db.pool()).await {
+            Ok(minted) if *json => {
+                // Exactly one object on stdout; everything else goes to stderr.
+                println!("{}", virtues::cli::link::pair_json(&minted));
+                return Ok(());
+            }
             Ok(minted) => {
                 print_link_output(&minted, virtues::api::pair::server_id(db.pool()).await.as_deref());
                 if !*no_wait {
@@ -433,6 +475,35 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Destructive, root-gated, typed-hostname confirm. Handled here (not in
     // `cli::run`) because it must not require a healthy DB pool — uninstall
     // is exactly what you reach for when the install is broken.
+    if let Some(Commands::Postgres { cmd }) = &cli.command {
+        use virtues::cli::types::PostgresCmd;
+        let PostgresCmd::MoveToBundled { undo } = cmd;
+        let result = if *undo {
+            virtues::cli::postgres_move::undo().await
+        } else {
+            virtues::cli::postgres_move::move_to_bundled().await
+        };
+        if let Err(e) = result {
+            eprintln!("error: {e}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+
+    if let Some(Commands::Storage { cmd }) = &cli.command {
+        use virtues::cli::types::StorageCmd;
+        match cmd {
+            StorageCmd::Show => virtues::cli::storage::show(),
+            StorageCmd::SetPath { key, path } => {
+                if let Err(e) = virtues::cli::storage::set_path(key, path) {
+                    eprintln!("error: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        return Ok(());
+    }
+
     if let Some(Commands::Uninstall { keep_data, purge_models, force }) = &cli.command {
         match virtues::cli::uninstall::run(*keep_data, *purge_models, *force).await {
             Ok(()) => return Ok(()),
@@ -916,12 +987,13 @@ fn print_link_output(minted: &virtues::api::pair::MintedToken, server_id: Option
     println!("─────────────────────────────────────────────────────────");
 }
 
-/// Re-exec `sudo -u virtues <argv>` when a DB-touching CLI command runs as the
-/// wrong OS user on a box install.
+/// Re-exec `sudo -u <service user> <argv>` when a DB-touching CLI command runs
+/// as the wrong OS user on a box install. The service user is the install
+/// manifest's (`install_manifest::service_user`), `virtues` on a Linux box.
 ///
 /// Box installs talk to Postgres over the Unix socket with peer auth, so the
-/// OS user IS the database identity: only the `virtues` service user (and the
-/// systemd unit, which runs as it) can connect. A human SSH'd in as adam (or
+/// OS user IS the database identity: only the service user (and the systemd
+/// unit, which runs as it) can connect. A human SSH'd in as their own login (or
 /// root) typing `virtues init` would get an instant-but-permanent auth error.
 /// Rather than telling them to retype the command, become the right user.
 ///
@@ -929,7 +1001,7 @@ fn print_link_output(minted: &virtues::api::pair::MintedToken, server_id: Option
 ///   - argv[1] is one of the DB-touching interactive commands
 ///   - the box env file exists where the installer put it
 ///     (`box_env::installed_path`, the box-install marker)
-///   - the current user isn't already `virtues`
+///   - the current user isn't already the service user
 ///
 /// On exec failure (no sudo rights, etc.) we print the one-line manual hint
 /// and exit — never fall through to the misleading Postgres timeout.
@@ -949,13 +1021,14 @@ fn maybe_reexec_as_service_user() {
     if !virtues::box_env::installed_path().exists() {
         return;
     }
+    let service_user = virtues::install_manifest::service_user();
     let user = std::process::Command::new("id")
         .arg("-un")
         .output()
         .ok()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .unwrap_or_default();
-    if user.is_empty() || user == "virtues" {
+    if user.is_empty() || user == service_user {
         return;
     }
     // The one root moment the NEW binary gets during an upgrade, and the last
@@ -972,10 +1045,10 @@ fn maybe_reexec_as_service_user() {
     if cmd == "migrate" {
         virtues::cli::system_repairs::run();
     }
-    eprintln!("(running as '{user}' — switching to the 'virtues' service user)");
+    eprintln!("(running as '{user}', switching to the '{service_user}' service user)");
     use std::os::unix::process::CommandExt;
     let mut reexec = std::process::Command::new("sudo");
-    reexec.arg("-u").arg("virtues");
+    reexec.arg("-u").arg(service_user);
     // `SSH_CONNECTION` is set in this (login-user) process but stripped by
     // sudo's env_reset. It carries the box-side IP the client reached us on —
     // the only provably-reachable address for the SSH-forward handoff (the LAN
@@ -998,7 +1071,7 @@ fn maybe_reexec_as_service_user() {
     let program = std::env::current_exe().map_or_else(|_| std::path::PathBuf::from(argv0), |p| p);
     let err = reexec.arg(program).args(args).exec();
     eprintln!("could not switch user: {err}");
-    eprintln!("hint: run it as the service user yourself: sudo -u virtues /usr/local/bin/virtues {cmd}");
+    eprintln!("hint: run it as the service user yourself: sudo -u {service_user} /usr/local/bin/virtues {cmd}");
     std::process::exit(1);
 }
 

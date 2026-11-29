@@ -103,7 +103,7 @@ pub async fn run(reembed: bool, yes: bool) -> Result<()> {
          rescored across {days} days."
     );
     println!("Restart the box so the server serves search with the new model:");
-    println!("    sudo systemctl restart virtues");
+    println!("    {}", crate::service::restart_command("virtues"));
     Ok(())
 }
 
@@ -251,12 +251,12 @@ pub async fn switch(
         println!("✓ Switched. The index is kept.");
     }
     println!("Restart the box so search uses {embed_url}:");
-    println!("    sudo systemctl restart virtues");
+    println!("    {}", crate::service::restart_command("virtues"));
     if was_bundled {
         println!("The CPU engine Virtues installed is no longer used. To free its memory:");
-        println!("    sudo systemctl disable --now virtues-embed");
-        if std::path::Path::new("/etc/systemd/system/virtues-embed-next.service").exists() {
-            println!("    sudo systemctl disable --now virtues-embed-next");
+        println!("    {}", crate::service::disable_now_command("virtues-embed"));
+        if crate::service::is_installed("virtues-embed-next") {
+            println!("    {}", crate::service::disable_now_command("virtues-embed-next"));
         }
     }
     println!("To go back to the recommended setup later:");

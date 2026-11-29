@@ -28,27 +28,15 @@ use sqlx::PgPool;
 
 use crate::error::{Error, Result};
 
-const WELL_KNOWN_DATA_DIR: &str = "/var/lib/virtues";
-const DEV_STATE_DIR_FROM_CORE: &str = "../.background-state";
-
 /// The manifest version this server serves. A style built for another
 /// version is skipped, so an app never reads fields it does not know.
 const MANIFEST_VERSION: u64 = 1;
 
 /// Where installed styles live: `VIRTUES_BACKGROUNDS_DIR`, then
-/// `/var/lib/virtues/backgrounds` on a server install, then
-/// `.background-state/` in a dev checkout.
+/// `backgrounds` under the state root, then `.background-state/` in a dev
+/// checkout (`paths::state_path`).
 pub fn state_dir() -> PathBuf {
-    if let Ok(dir) = std::env::var("VIRTUES_BACKGROUNDS_DIR") {
-        if !dir.is_empty() {
-            return PathBuf::from(dir);
-        }
-    }
-    let installed = Path::new(WELL_KNOWN_DATA_DIR);
-    if installed.is_dir() {
-        return installed.join("backgrounds");
-    }
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(DEV_STATE_DIR_FROM_CORE)
+    crate::paths::state_path("VIRTUES_BACKGROUNDS_DIR", "backgrounds", "../.background-state")
 }
 
 #[derive(Debug, Serialize)]

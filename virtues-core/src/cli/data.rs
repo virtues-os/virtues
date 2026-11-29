@@ -81,8 +81,9 @@ impl Console {
         };
         if self.socket.is_none() && status == reqwest::StatusCode::UNAUTHORIZED {
             return Err(format!(
-                "the virtues server refused a local connection. An installed server is reached through its console socket at {}, which is missing: run `sudo virtues migrate`, then `sudo systemctl restart virtues`",
-                crate::console_socket::path().display()
+                "the virtues server refused a local connection. An installed server is reached through its console socket at {}, which is missing: run `sudo virtues migrate`, then `{}`",
+                crate::console_socket::path().display(),
+                crate::service::restart_command("virtues")
             ));
         }
         let body: Value = serde_json::from_slice(&bytes)
@@ -107,8 +108,9 @@ impl Console {
         let resp = req.send().await.map_err(|e| {
             if e.is_connect() {
                 format!(
-                    "couldn't reach the virtues server at {}. Writes go through it; check that it is running (systemctl status virtues)",
-                    self.base
+                    "couldn't reach the virtues server at {}. Writes go through it; check that it is running ({})",
+                    self.base,
+                    crate::service::status_command("virtues")
                 )
             } else {
                 e.to_string()
@@ -130,8 +132,9 @@ impl Console {
         use http_body_util::BodyExt;
         let unreachable = |e: &dyn std::fmt::Display| {
             format!(
-                "couldn't reach the virtues server at {}: {e}. Writes go through it; check that it is running (systemctl status virtues)",
-                socket.display()
+                "couldn't reach the virtues server at {}: {e}. Writes go through it; check that it is running ({})",
+                socket.display(),
+                crate::service::status_command("virtues")
             )
         };
         let stream = tokio::net::UnixStream::connect(socket).await.map_err(|e| unreachable(&e))?;
@@ -156,9 +159,10 @@ impl Console {
         // names both.
         let resp = sender.send_request(req).await.map_err(|_| {
             format!(
-                "the virtues server closed the connection at {} without answering. Either this user isn't allowed (run this as a login in the {} group, which sudo virtues migrate adds the login that runs it to, or with sudo), or the server stopped (systemctl status virtues)",
+                "the virtues server closed the connection at {} without answering. Either this user isn't allowed (run this as a login in the {} group, which the installer and sudo virtues migrate add the login that runs them to, or with sudo), or the server stopped ({})",
                 socket.display(),
-                crate::console_socket::CONSOLE_GROUP
+                crate::console_socket::CONSOLE_GROUP,
+                crate::service::status_command("virtues")
             )
         })?;
         let status = reqwest::StatusCode::from_u16(resp.status().as_u16()).map_err(|e| e.to_string())?;
