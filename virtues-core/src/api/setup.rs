@@ -84,10 +84,22 @@ pub async fn login_start_handler(
             tracing::warn!(error = %e, "setup login start failed");
             (
                 StatusCode::BAD_GATEWAY,
-                Json(json!({"error": "login_failed", "detail": e.to_string()})),
+                Json(json!({"error": login_error_code(&e), "detail": e.to_string()})),
             )
                 .into_response()
         }
+    }
+}
+
+/// The code a failed login start answers with. A request that never got an
+/// answer is `atlas_unreachable`, the same as a failed link start, so the page
+/// tells the owner to check the server's connection. An answer that refused
+/// the login (atlas couldn't send the email) is `login_failed`.
+fn login_error_code(e: &anyhow::Error) -> &'static str {
+    if e.chain().any(|c| c.downcast_ref::<reqwest::Error>().is_some_and(|r| r.status().is_none())) {
+        "atlas_unreachable"
+    } else {
+        "login_failed"
     }
 }
 
@@ -117,5 +129,22 @@ pub async fn link_poll_handler(
             )
                 .into_response()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// No answer from atlas is a connection to check; an answer that refused
+    /// the login is not.
+    #[tokio::test]
+    async fn a_login_that_got_no_answer_says_atlas_is_unreachable() {
+        let unreachable = reqwest::Client::new().post("http://127.0.0.1:1/init/login").send().await.unwrap_err();
+        let e = anyhow::Error::new(unreachable).context("POST /init/login");
+        assert_eq!(login_error_code(&e), "atlas_unreachable");
+
+        let refused = anyhow::anyhow!("login start failed: 500 — could not send login email");
+        assert_eq!(login_error_code(&refused), "login_failed");
     }
 }

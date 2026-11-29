@@ -135,13 +135,17 @@
 				toast.error('Context window must be a number of tokens, from 1,000 to 10,000,000.');
 				return;
 			}
-			await setByoKey({
+			const saved = await setByoKey<{ warning?: string } | null>({
 				api_key: apiKey,
 				endpoint_url: endpointUrl,
 				models: sent,
 				...(Number.isFinite(window) && window > 0 ? { context_window: window } : {}),
 			});
-			toast.success('Key saved. AI calls now go to your endpoint.');
+			// The server saves the key when the endpoint answers with an error
+			// that isn't a refused key (a 400 or 404 is often a model name), and
+			// says so in `warning` (api/settings_byo.rs `probe_warning`).
+			if (saved?.warning) toast.warning('Key saved, but the test call failed', { description: saved.warning });
+			else toast.success('Key saved. AI calls now go to your endpoint.');
 			apiKey = '';
 			await load();
 		} catch (e) {
@@ -154,7 +158,7 @@
 	async function remove() {
 		const ok = await confirmAction({
 			title: 'Stop using your own provider?',
-			body: 'Your server deletes the key, and AI calls go back through your Virtues subscription. You can add one again at any time.',
+			body: 'Your server deletes the key and stops sending AI calls to your endpoint. Your assistant answers again once AI is connected another way, such as a Virtues subscription. You can add a key again at any time.',
 			confirmLabel: 'Stop using it',
 			danger: true,
 		});
@@ -177,7 +181,7 @@
 			});
 			return;
 		}
-		toast.success('Key removed. AI calls are back on the subscription.', {
+		toast.success('Key removed. Your server no longer sends AI calls to your endpoint.', {
 			description: 'Your provider still accepts the key until you revoke it there.',
 		});
 	}
@@ -249,7 +253,10 @@
 
 		<section class="group">
 			<h2 class="settings-label">Model names</h2>
-			<p class="intro">Only if your provider names models differently. A blank one uses the name Virtues does.</p>
+			<p class="intro">
+				Leave these blank if your provider uses the names Virtues does. Once you enter one, a blank Deep research or
+				Background work uses your Chat model, and Audio and Pictures need a model of their own.
+			</p>
 			{#each SLOT_FIELDS as slot (slot.key)}
 				<SettingRow id="byo-model-{slot.key}" label={slot.label} forId="byo-model-{slot.key}-input" help={slot.note || undefined}>
 					<Input id="byo-model-{slot.key}-input" bind:value={models[slot.key]} placeholder="provider/model" />

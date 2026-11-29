@@ -37,13 +37,12 @@
 //! Bedrock alone is out, because SigV4 is not a bearer token; it is reached
 //! through a gateway that fronts it.
 //!
-//! Two honest gaps remain, both design rather than oversight: request bodies
-//! that pin a model send *our* gateway's id (`google/gemini-3-flash`), which
-//! another gateway may spell differently, and audio rides as an `image_url`
-//! data-URI, which is a Vercel quirk that OpenRouter will reject. Per-slot
-//! model ids and a per-route audio encoder fix them —
-//! `agents/plan/byo-ai-plan.md` phases 2 and 3. The Billing UI and
-//! `agents/build/virtues-api.md` are now true as written.
+//! Request bodies name *our* gateway's ids, which another endpoint may spell
+//! differently or not carry. The credential's slot map re-addresses them
+//! (`apply_byo_model` in `virtues_api/client.rs` holds the rules). One gap
+//! remains: audio rides as an `image_url` data-URI, which is a Vercel quirk
+//! that OpenRouter will reject; a per-route audio encoder fixes it
+//! (`agents/plan/byo-ai-plan.md` phase 3).
 //!
 //! The key is stored as a `credentials` row with `key = "__byo_ai_key__"`,
 //! encrypted at rest via the same `TokenEncryptor` that protects every other
@@ -242,16 +241,8 @@ pub async fn save_handler(
      * It is one request to a host they just named, under the scheme rules
      * `validate_endpoint` already enforced.
      */
-    let probe = probe_endpoint(
-        &endpoint_url,
-        req.api_key.trim(),
-        req.models
-            .as_ref()
-            .map(normalize_slot_keys)
-            .and_then(|m| m.get(virtues_registry::models::ModelSlot::Standard.as_str()).cloned())
-            .as_deref(),
-    )
-    .await;
+    let probe_model = probe_model(req.models.as_ref());
+    let probe = probe_endpoint(&endpoint_url, req.api_key.trim(), &probe_model).await;
     let host = endpoint_host(&endpoint_url).unwrap_or_else(|| "that endpoint".to_string());
     if let Some(refusal) = probe_refusal(probe, &host) {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": refusal }))).into_response();
@@ -389,12 +380,8 @@ pub async fn save_handler(
      * `validate_endpoint`), and a rule we cannot state correctly would refuse
      * working setups. The key is saved; the sentence rides along. */
     let mut ok = json!({ "ok": true });
-    if let Probe::Answered(status) = probe {
-        if !(200..300).contains(&status) {
-            ok["warning"] = json!(format!(
-                "Saved. {host} answered with {status} — if turns fail, check the path and the model id."
-            ));
-        }
+    if let Some(warning) = probe_warning(probe, &host, &probe_model) {
+        ok["warning"] = json!(warning);
     }
     (StatusCode::OK, Json(ok)).into_response()
 }
@@ -529,7 +516,10 @@ enum Probe {
 /// reported, not blocked.
 ///
 /// `max_tokens: 1` so a provider that does answer is charged for a syllable.
-async fn probe_endpoint(endpoint_url: &str, api_key: &str, model: Option<&str>) -> Probe {
+///
+/// It sends `model`, the id a chat turn would send ([`probe_model`]), so a 400
+/// or 404 here is what every turn would get, and the warning says so.
+async fn probe_endpoint(endpoint_url: &str, api_key: &str, model: &str) -> Probe {
     let client = match reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(PROBE_TIMEOUT_SECS))
         .build()
@@ -541,17 +531,11 @@ async fn probe_endpoint(endpoint_url: &str, api_key: &str, model: Option<&str>) 
         }
     };
 
-    let mut body = json!({
+    let body = json!({
+        "model": model,
         "messages": [{ "role": "user", "content": "ping" }],
         "max_tokens": 1,
     });
-    // Only when we know what THIS endpoint calls its chat model. Sending our
-    // gateway's spelling to someone else's gateway is the known gap at the
-    // top of this file, and guessing here would turn it into a save that
-    // fails for a reason the person cannot act on.
-    if let Some(m) = model.map(str::trim).filter(|m| !m.is_empty()) {
-        body["model"] = json!(m);
-    }
 
     match client
         .post(endpoint_url)
@@ -567,9 +551,35 @@ async fn probe_endpoint(endpoint_url: &str, api_key: &str, model: Option<&str>) 
         Err(e) if e.is_timeout() => Probe::Unreachable("it didn't answer in time"),
         Err(e) if e.is_connect() => Probe::Unreachable("nothing is listening there"),
         Err(e) => {
-            tracing::warn!("BYO probe: request failed: {e:#}");
+            // `without_url`: an endpoint may carry its key in the query string
+            // (`?key=` for Google, `api-key=` on some Azure setups), and the
+            // URL would put it in the log.
+            tracing::warn!("BYO probe: request failed: {:#}", e.without_url());
             Probe::Unreachable("the address didn't resolve, or the connection failed")
         }
+    }
+}
+
+/// The model a chat turn would send this endpoint: what the owner calls the
+/// Standard slot, or our own id when they named none (their endpoint is then
+/// taken to use our ids).
+fn probe_model(models: Option<&std::collections::BTreeMap<String, String>>) -> String {
+    use virtues_registry::models::ModelSlot;
+    models
+        .map(normalize_slot_keys)
+        .and_then(|m| m.get(ModelSlot::Standard.as_str()).map(|v| v.trim().to_string()))
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(|| crate::api::model_catalog::model_for_slot(ModelSlot::Standard))
+}
+
+/// What the save says when the endpoint answered the test call with an error
+/// that does not block it. `None` for a success or no answer to judge.
+fn probe_warning(probe: Probe, host: &str, model: &str) -> Option<String> {
+    match probe {
+        Probe::Answered(status) if !(200..300).contains(&status) => Some(format!(
+            "Your server saved the key, but {host} answered a test call for the model {model} with error {status}. If replies fail, check the address and the model names."
+        )),
+        _ => None,
     }
 }
 
@@ -862,6 +872,40 @@ mod tests {
         assert!(probe_refusal(Probe::Answered(200), "gw.example").is_none());
         // Our own HTTP client failing to build says nothing about their URL.
         assert!(probe_refusal(Probe::NotRun, "gw.example").is_none());
+    }
+
+    /// The test call sends the model a chat turn would send, so a 400 from a
+    /// provider that does not know our ids is reported, not hidden behind a
+    /// request that named no model at all.
+    #[test]
+    fn the_probe_asks_for_the_model_a_turn_would_send() {
+        use std::collections::BTreeMap;
+        use virtues_registry::models::ModelSlot;
+        let theirs: BTreeMap<String, String> = [("chat".to_string(), "gpt-example".to_string())].into();
+        assert_eq!(probe_model(Some(&theirs)), "gpt-example", "the legacy `chat` key is Standard");
+        let ours = crate::api::model_catalog::model_for_slot(ModelSlot::Standard);
+        assert_eq!(probe_model(None), ours);
+        let blank: BTreeMap<String, String> = [("standard".to_string(), "  ".to_string())].into();
+        assert_eq!(probe_model(Some(&blank)), ours);
+
+        let warning = probe_warning(Probe::Answered(400), "api.example.com", "gpt-example").unwrap();
+        assert!(warning.contains("api.example.com") && warning.contains("gpt-example") && warning.contains("400"));
+        assert!(!warning.contains('—'), "UI strings use no em dashes");
+        assert!(probe_warning(Probe::Answered(200), "api.example.com", "gpt-example").is_none());
+        assert!(probe_warning(Probe::NotRun, "api.example.com", "gpt-example").is_none());
+    }
+
+    /// A failed probe's log line carries no URL, so a key in the query string
+    /// stays out of the log.
+    #[tokio::test]
+    async fn a_failed_probe_logs_no_url() {
+        let err = reqwest::Client::new()
+            .post("http://127.0.0.1:1/v1/chat/completions?key=sk-example")
+            .send()
+            .await
+            .unwrap_err();
+        assert!(format!("{err:#}").contains("sk-example"), "reqwest's own message names the URL");
+        assert!(!format!("{:#}", err.without_url()).contains("sk-example"));
     }
 
     /// The person reads the refusal, so it names the host and says the key

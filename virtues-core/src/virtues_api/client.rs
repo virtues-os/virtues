@@ -169,34 +169,6 @@ fn normalize_upstream_error(resp: ApiResponse) -> ApiResponse {
     }
 }
 
-/// Re-address a request body for the user's endpoint.
-///
-/// **A model id is an address on one gateway, not a portable name.** Callers
-/// build bodies with ours — `spacexai/grok-4.5` is where *Vercel* keeps the
-/// chat model — and every caller names one explicitly. OpenRouter spells that
-/// same model `x-ai/grok-4.5` and does not carry `google/gemini-3-flash` at
-/// all. So
-/// sending our string to their endpoint is not a near miss; it is the wrong
-/// kind of thing.
-///
-/// The fix is to let the address belong to the route while the slot keeps only
-/// the role. We turn the body's model back into the slot it stands for, then
-/// look up what the user calls that slot. Nothing here knows or cares *which*
-/// slot — Omni is not special-cased, and must not be. Which model actually
-/// suits a role is advice, and advice belongs in the UI where it can change
-/// without a release.
-///
-/// Untranslated cases pass through deliberately:
-///
-/// - **The user's map has no entry for the slot.** Their endpoint may well use
-///   our ids (Vercel does; a LiteLLM can be aliased to). If it does not, the
-///   route answers with a loud 400 naming the model, which reads better than
-///   anything we could substitute.
-/// - **The body's model is not a slot default**, i.e. the user pinned an
-///   arbitrary model from the picker. That choice is theirs; we do not
-///   second-guess it.
-/// - **The body names no model at all.** No caller does this today, but the
-///   legacy `default_model` still fills it if set.
 /// Put the messages back into the plainest OpenAI-compatible shape before they
 /// leave for someone else's server.
 ///
@@ -242,10 +214,38 @@ fn plainest_messages(map: &mut serde_json::Map<String, Value>) {
     }
 }
 
-fn apply_byo_model(body: &Value, byo: &crate::api::settings_byo::ByoCredential) -> Value {
+/// Re-address a request body for the user's endpoint.
+///
+/// **A model id is an address on one gateway, not a portable name.** Callers
+/// build bodies with ours (`spacexai/grok-4.5` is where Vercel keeps the chat
+/// model), and every caller names one explicitly. OpenRouter spells that same
+/// model `x-ai/grok-4.5` and does not carry `google/gemini-3-flash` at all, and
+/// a provider's own API (OpenAI direct) carries none of them.
+///
+/// So the address belongs to the route and the slot keeps only the role. We
+/// turn the body's model back into the slot it stands for, then look up what
+/// the user calls that slot:
+///
+/// - **The slot is in the user's map:** their id goes.
+/// - **The map is empty:** their endpoint uses our ids (Vercel does; a LiteLLM
+///   can be aliased to), and the body passes through.
+/// - **A text slot (Lite, Deep) is not in a map that names Standard:** the
+///   Standard model goes. Setup asks for one model, and a credential saved
+///   there names only Standard; Lite and Deep work runs on any chat model,
+///   and the one they named is one their endpoint serves.
+/// - **Omni or Image is not in a map that names anything:** the call is
+///   refused with a sentence naming the row to fill. A map that names any
+///   model says the endpoint does not use our ids, and those two slots need a
+///   model that takes audio or draws pictures, which a chat model may not.
+///
+/// Two cases pass through untouched: a body whose model is not a slot default
+/// (the user pinned it from the picker; their choice stands), and a body that
+/// names no model, which the legacy `default_model` fills if set.
+fn apply_byo_model(body: &Value, byo: &crate::api::settings_byo::ByoCredential) -> Result<Value> {
+    use virtues_registry::models::ModelSlot;
     let mut body = body.clone();
     let Value::Object(map) = &mut body else {
-        return body;
+        return Ok(body);
     };
     plainest_messages(map);
 
@@ -256,16 +256,36 @@ fn apply_byo_model(body: &Value, byo: &crate::api::settings_byo::ByoCredential) 
         if let Some(fallback) = byo.default_model.as_deref() {
             map.insert("model".into(), Value::String(fallback.into()));
         }
-        return body;
+        return Ok(body);
     };
 
-    if let Some(slot) = crate::api::model_catalog::slot_for_model(&ours) {
-        if let Some(theirs) = byo.models.get(slot.as_str()) {
-            tracing::debug!(slot = slot.as_str(), ours = %ours, theirs = %theirs, "re-addressed for BYO route");
-            map.insert("model".into(), Value::String(theirs.clone()));
-        }
+    let Some(slot) = crate::api::model_catalog::slot_for_model(&ours) else {
+        return Ok(body);
+    };
+    let theirs = match byo.models.get(slot.as_str()) {
+        Some(theirs) => Some(theirs),
+        None if byo.models.is_empty() => None,
+        None => match slot {
+            ModelSlot::Lite | ModelSlot::Deep => byo.models.get(ModelSlot::Standard.as_str()),
+            ModelSlot::Standard => None,
+            ModelSlot::Omni => return Err(anyhow!(byo_slot_unset("audio and photos", "Audio"))),
+            ModelSlot::Image => return Err(anyhow!(byo_slot_unset("pictures", "Pictures"))),
+        },
+    };
+    if let Some(theirs) = theirs {
+        tracing::debug!(slot = slot.as_str(), ours = %ours, theirs = %theirs, "re-addressed for BYO route");
+        map.insert("model".into(), Value::String(theirs.clone()));
     }
-    body
+    Ok(body)
+}
+
+/// What a call says when the person's own AI names models but none for the
+/// work this call does. `row` is the row's name on Settings → Models → Your
+/// own AI provider (`ByoPage.svelte`).
+fn byo_slot_unset(what: &str, row: &str) -> String {
+    format!(
+        "Your own AI has no model set for {what}, so nothing was sent. Enter one under {row} in Settings → Models → Your own AI provider."
+    )
 }
 
 /// The applet run a subprocess's calls belong to. The runner sets it for
@@ -690,7 +710,7 @@ impl BearerClient {
         body: &Value,
         byo: &crate::api::settings_byo::ByoCredential,
     ) -> Result<ApiResponse> {
-        let body = apply_byo_model(body, byo);
+        let body = apply_byo_model(body, byo)?;
         // Always a chat completion (only `diverts_to_byo` routes reach here),
         // so it gets the completion timeout like the wallet path in `send`.
         let resp = self
@@ -701,7 +721,8 @@ impl BearerClient {
             .json(&body)
             .send()
             .await
-            .map_err(|e| anyhow!("BYO upstream request failed: {e}"))?;
+            // `without_url`: an endpoint may carry its key in the query string.
+            .map_err(|e| anyhow!("BYO upstream request failed: {}", e.without_url()))?;
         let status = resp.status().as_u16();
         let resp = normalize_upstream_error(ApiResponse {
             status,
@@ -1031,7 +1052,7 @@ impl BearerClient {
         body: &Value,
         byo: &crate::api::settings_byo::ByoCredential,
     ) -> Result<StreamOutcome> {
-        let body = apply_byo_model(body, byo);
+        let body = apply_byo_model(body, byo)?;
         let resp = self
             .stream_http
             .post(&byo.endpoint_url)
@@ -1040,7 +1061,8 @@ impl BearerClient {
             .json(&body)
             .send()
             .await
-            .map_err(|e| anyhow!("BYO upstream request failed: {e}"))?;
+            // `without_url`: an endpoint may carry its key in the query string.
+            .map_err(|e| anyhow!("BYO upstream request failed: {}", e.without_url()))?;
         Ok(Self::classify_stream(resp).await)
     }
 
@@ -1340,7 +1362,7 @@ mod byo_fork_tests {
                 }]
             }]
         });
-        let out = apply_byo_model(&body, &byo(Some("x-ai/grok-4.5")));
+        let out = apply_byo_model(&body, &byo(Some("x-ai/grok-4.5"))).unwrap();
         let content = &out["messages"][0]["content"];
         assert_eq!(
             content.as_str(),
@@ -1368,7 +1390,7 @@ mod byo_fork_tests {
                 ]
             }]
         });
-        let out = apply_byo_model(&body, &byo(Some("x-ai/grok-4.5")));
+        let out = apply_byo_model(&body, &byo(Some("x-ai/grok-4.5"))).unwrap();
         let content = &out["messages"][0]["content"];
         assert!(content.is_array(), "a multimodal message stays an array");
         assert_eq!(content.as_array().unwrap().len(), 2, "the image survives");
@@ -1381,20 +1403,61 @@ mod byo_fork_tests {
         use virtues_registry::models::{default_model_for_slot, ModelSlot};
         let ours = default_model_for_slot(ModelSlot::Standard);
         let body = json!({"model": ours, "messages": []});
-        let out = apply_byo_model(&body, &byo_with(None, &[("standard", "x-ai/grok-4.5")]));
+        let out = apply_byo_model(&body, &byo_with(None, &[("standard", "x-ai/grok-4.5")])).unwrap();
         assert_eq!(model_of(&out), "x-ai/grok-4.5");
     }
 
-    /// No entry for the slot means the route is assumed to use our ids — true
-    /// for Vercel. Substituting anything would be a guess; a 400 naming the
-    /// model is better than a wrong model answering.
+    /// No entry for Standard means the route is assumed to use our id for it,
+    /// which is true for Vercel.
     #[test]
     fn an_unmapped_slot_passes_through_untouched() {
         use virtues_registry::models::{default_model_for_slot, ModelSlot};
         let ours = default_model_for_slot(ModelSlot::Standard);
         let body = json!({"model": ours, "messages": []});
-        let out = apply_byo_model(&body, &byo_with(None, &[("omni", "google/gemini-3.5-flash")]));
+        let out = apply_byo_model(&body, &byo_with(None, &[("omni", "google/gemini-3.5-flash")])).unwrap();
         assert_eq!(model_of(&out), ours);
+    }
+
+    /// With no map at all, every slot keeps our id: the endpoint uses them.
+    #[test]
+    fn an_empty_map_passes_every_slot_through() {
+        use virtues_registry::models::{default_model_for_slot, ModelSlot};
+        for slot in ModelSlot::all() {
+            let ours = default_model_for_slot(slot);
+            let body = json!({"model": ours, "messages": []});
+            let out = apply_byo_model(&body, &byo_with(None, &[])).unwrap();
+            assert_eq!(model_of(&out), ours, "slot {}", slot.as_str());
+        }
+    }
+
+    /// Setup asks for one model and saves it as Standard. Lite and Deep calls
+    /// (day pages, suggestions, the setup pass) used to send our ids to a
+    /// provider's own API, which refused every one with a 400.
+    #[test]
+    fn text_slots_use_the_chat_model_when_only_it_is_named() {
+        use virtues_registry::models::{default_model_for_slot, ModelSlot};
+        let mine = byo_with(None, &[("standard", "gpt-example")]);
+        for slot in [ModelSlot::Lite, ModelSlot::Standard, ModelSlot::Deep] {
+            let body = json!({"model": default_model_for_slot(slot), "messages": []});
+            assert_eq!(model_of(&apply_byo_model(&body, &mine).unwrap()), "gpt-example", "slot {}", slot.as_str());
+        }
+        // A slot named on its own keeps its own model.
+        let both = byo_with(None, &[("standard", "gpt-example"), ("lite", "gpt-example-mini")]);
+        let body = json!({"model": default_model_for_slot(ModelSlot::Lite), "messages": []});
+        assert_eq!(model_of(&apply_byo_model(&body, &both).unwrap()), "gpt-example-mini");
+    }
+
+    /// Audio and pictures need a model that takes audio or draws, so a chat
+    /// model is not substituted. The call is refused with the row to fill.
+    #[test]
+    fn audio_and_pictures_are_refused_without_a_model_of_their_own() {
+        use virtues_registry::models::{default_model_for_slot, ModelSlot};
+        let mine = byo_with(None, &[("standard", "gpt-example")]);
+        for (slot, row) in [(ModelSlot::Omni, "under Audio"), (ModelSlot::Image, "under Pictures")] {
+            let body = json!({"model": default_model_for_slot(slot), "messages": []});
+            let err = apply_byo_model(&body, &mine).unwrap_err().to_string();
+            assert!(err.contains(row) && err.contains("nothing was sent"), "{err}");
+        }
     }
 
     /// A model the user pinned from the picker is not a slot default, so there
@@ -1402,7 +1465,7 @@ mod byo_fork_tests {
     #[test]
     fn a_hand_picked_model_is_never_rewritten() {
         let body = json!({"model": "some/exotic-model", "messages": []});
-        let out = apply_byo_model(&body, &byo_with(None, &[("standard", "x-ai/grok-4.5")]));
+        let out = apply_byo_model(&body, &byo_with(None, &[("standard", "x-ai/grok-4.5")])).unwrap();
         assert_eq!(model_of(&out), "some/exotic-model");
     }
 
@@ -1420,7 +1483,7 @@ mod byo_fork_tests {
         ] {
             let ours = default_model_for_slot(slot);
             let body = json!({"model": ours, "messages": []});
-            let out = apply_byo_model(&body, &byo_with(None, &[(slot.as_str(), theirs)]));
+            let out = apply_byo_model(&body, &byo_with(None, &[(slot.as_str(), theirs)])).unwrap();
             assert_eq!(model_of(&out), theirs, "slot {} did not re-address", slot.as_str());
         }
     }
@@ -1431,21 +1494,21 @@ mod byo_fork_tests {
     #[test]
     fn the_legacy_default_model_never_clobbers_a_pinned_one() {
         let body = json!({"model": "google/gemini-3-flash", "messages": []});
-        let out = apply_byo_model(&body, &byo(Some("x-ai/grok-4.5")));
+        let out = apply_byo_model(&body, &byo(Some("x-ai/grok-4.5"))).unwrap();
         assert_eq!(out["model"], "google/gemini-3-flash");
     }
 
     #[test]
     fn the_default_model_fills_an_unpinned_body() {
         let body = json!({"messages": []});
-        let out = apply_byo_model(&body, &byo(Some("x-ai/grok-4.5")));
+        let out = apply_byo_model(&body, &byo(Some("x-ai/grok-4.5"))).unwrap();
         assert_eq!(out["model"], "x-ai/grok-4.5");
     }
 
     #[test]
     fn no_default_model_leaves_the_body_alone() {
         let body = json!({"messages": []});
-        let out = apply_byo_model(&body, &byo(None));
+        let out = apply_byo_model(&body, &byo(None)).unwrap();
         assert!(out.get("model").is_none());
     }
 

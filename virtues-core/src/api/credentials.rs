@@ -79,19 +79,26 @@ pub struct CredentialListItem {
 }
 
 /// Credentials that are the box's own plumbing rather than a source the user
-/// connected: the subscription key that pays for inference (`virtues_api`) and
-/// the BYO provider key (`__byo_ai_key__`). Both are `credentials` rows because
-/// that is where encrypted secrets live, and neither has a `[[source]]` in the
-/// catalog — so the Sources room rendered them as orphaned connections whose
-/// "source is no longer installed", offering to disconnect the thing paying for
-/// the box. Each already has its own surface in Settings → Billing.
-const INTERNAL_SOURCE_IDS: [&str; 2] = [
+/// connected: the subscription key that pays for inference (`virtues_api`),
+/// the BYO provider key (`__byo_ai_key__`) and the ChatGPT plan sign-in
+/// (`__chatgpt_plan__`). They are `credentials` rows because that is where
+/// encrypted secrets live, and none has a `[[source]]` in the catalog, so the
+/// Sources room rendered them as orphaned connections whose "source is no
+/// longer installed", offering to disconnect the thing the box's AI runs on.
+/// Each has its own surface in Settings, and the ChatGPT plan's sign-out also
+/// revokes the grant at OpenAI, which a revoke here would skip.
+const INTERNAL_SOURCE_IDS: [&str; 3] = [
     crate::virtues_api::renew::SOURCE_ID,
     crate::api::settings_byo::BYO_SOURCE_ID,
+    // `api::chatgpt_plan::SOURCE_KEY`.
+    "__chatgpt_plan__",
 ];
 
-/// List credentials. Returns pending and revoked rows too so the UI can show
-/// them with a distinct status. Ordered newest first.
+/// List credentials, newest first. Pending rows are listed so the pairing
+/// modal can find its own. A revoked row is listed only when the box released
+/// it because the subscription ended, which is how Sources offers to connect
+/// that source again (`credentials::lapse`). Every other revoked row is a
+/// disconnect the owner already made.
 pub async fn list_credentials(db: &PgPool) -> Result<Vec<CredentialListItem>> {
     let rows: Vec<(
         String,
@@ -122,9 +129,11 @@ pub async fn list_credentials(db: &PgPool) -> Result<Vec<CredentialListItem>> {
                  WHERE a.credential_id = c.id AND r.status = 'success') AS success_runs
            FROM credentials c
           WHERE c.kind = 'source' AND c.key <> ALL($1)
+            AND (c.status <> 'revoked' OR c.status_reason = $2)
            ORDER BY c.created_at DESC"#,
     )
     .bind(&INTERNAL_SOURCE_IDS[..])
+    .bind(crate::credentials::lapse::RELEASE_REASON)
     .fetch_all(db)
     .await?;
 
@@ -451,8 +460,9 @@ mod tests {
         assert_eq!(value, r#"{"access_token":"at-example"}"#);
     }
 
-    /// The subscription key and the BYO key are removed from Billing only.
-    /// A revoke by id leaves them active and sealed as they were.
+    /// The subscription key, the BYO key and the ChatGPT plan are removed
+    /// from Settings only. A revoke by id leaves them active and sealed as
+    /// they were, and the list never shows them.
     #[sqlx::test(migrations = "./migrations")]
     async fn the_box_own_keys_are_not_revoked_by_id(pool: PgPool) {
         ensure_test_key();
@@ -460,6 +470,7 @@ mod tests {
         for (id, key) in [
             ("cred_subscription", INTERNAL_SOURCE_IDS[0]),
             ("cred_byo", INTERNAL_SOURCE_IDS[1]),
+            ("cred_chatgpt_plan", INTERNAL_SOURCE_IDS[2]),
         ] {
             sqlx::query(
                 "INSERT INTO credentials (id, key, name, status, secrets_ciphertext) \
@@ -483,6 +494,34 @@ mod tests {
             assert_eq!(status, "active", "{key}");
             assert_eq!(enc.decrypt(&ciphertext).unwrap(), r#"{"api_key":"vk-example"}"#, "{key}");
         }
+        assert!(list_credentials(&pool).await.unwrap().is_empty());
+    }
+
+    /// A disconnect the owner made is not listed again. A source released
+    /// when the subscription ended is, so Sources can offer it back.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn only_a_released_source_is_listed_once_revoked(pool: PgPool) {
+        for (id, key, status, reason) in [
+            ("cred_live", "google", "active", None),
+            ("cred_gone", "google", "revoked", Some("user_revoked")),
+            ("cred_released", "plaid", "revoked", Some(crate::credentials::lapse::RELEASE_REASON)),
+            ("cred_pairing", "ios", "pending", None),
+        ] {
+            sqlx::query(
+                "INSERT INTO credentials (id, key, name, status, status_reason, secrets_ciphertext) \
+                 VALUES ($1, $2, 'Example', $3, $4, 'x')",
+            )
+            .bind(id)
+            .bind(key)
+            .bind(status)
+            .bind(reason)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let mut ids: Vec<String> = list_credentials(&pool).await.unwrap().into_iter().map(|c| c.id).collect();
+        ids.sort();
+        assert_eq!(ids, ["cred_live", "cred_pairing", "cred_released"]);
     }
 
     #[test]

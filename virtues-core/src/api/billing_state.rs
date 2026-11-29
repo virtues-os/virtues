@@ -7,9 +7,13 @@
 //! its own endpoints. The UI assembles the full Billing view from both.
 //!
 //! Also exposes `POST /api/billing/auto-topup` for the user to flip auto-
-//! top-up on/off (no owner proof; it's a normal preference toggle). Enabling
-//! also clears the breaker counter — by re-enabling, the user is saying
-//! "I've fixed whatever was wrong with my card."
+//! top-up on/off. Enabling also clears the breaker counter — by re-enabling,
+//! the user is saying "I've fixed whatever was wrong with my card."
+//!
+//! The switch needs the app's owner proof (`api::owner_proof`), like the BYO
+//! key save. Turning it on spends money on the owner's card and resets the
+//! three-failure breaker, so a process on the owner's Mac must not be able to
+//! do it through the app's loopback port.
 
 use axum::{
     extract::State,
@@ -21,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::PgPool;
 
+use crate::api::owner_proof::OwnerProven;
 use crate::middleware::auth::AuthUser;
 
 #[derive(Debug, Serialize)]
@@ -140,7 +145,7 @@ pub async fn state_handler(
 
 pub async fn set_auto_topup_handler(
     State(pool): State<PgPool>,
-    _user: AuthUser,
+    OwnerProven(_user): OwnerProven,
     Json(req): Json<AutoTopupRequest>,
 ) -> impl IntoResponse {
     // Enabling auto-top-up also clears the breaker counter — by flipping

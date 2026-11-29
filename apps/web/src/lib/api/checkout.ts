@@ -17,7 +17,9 @@ export type CheckoutStart =
 	/** The server has no account yet: sign in, then try again. */
 	| { kind: "needs_signin" }
 	| { kind: "already_subscribed" }
-	| { kind: "error"; message: string };
+	/** `code` is the server's (`not_linked` aside): `atlas_unreachable` when
+	 *  your server couldn't reach Virtues, `vault_unreadable` and others. */
+	| { kind: "error"; message: string; code?: string };
 
 /** Ask the server for a checkout URL. The caller opens it. */
 export async function startCheckout(): Promise<CheckoutStart> {
@@ -25,5 +27,5 @@ export async function startCheckout(): Promise<CheckoutStart> {
 	if (d.url) return { kind: "opened", url: d.url };
 	if (d.code === "not_linked") return { kind: "needs_signin" };
 	if (d.code === "already_subscribed") return { kind: "already_subscribed" };
-	return { kind: "error", message: d.error || "Couldn't open checkout. Try again." };
+	return { kind: "error", message: d.error || "Couldn't open checkout. Try again.", code: d.code };
 }

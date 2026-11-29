@@ -16,6 +16,8 @@
 //!   redeems into a full device, so leaving it open would undo the other two.
 //! - `POST` and `DELETE /api/settings/byo-key`, because whoever sets the AI key
 //!   receives every message the assistant sends out.
+//! - `POST /api/billing/auto-topup`, because turning it on charges the owner's
+//!   card and clears the breaker that stops a failing card being retried.
 //! - `GET /ws/terminal` and `POST /api/terminal/paste`, a shell on the box as
 //!   the service user, who has passwordless sudo.
 //! - `POST /api/chat` when the turn resolves to the admin applet
