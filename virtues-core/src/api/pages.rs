@@ -646,6 +646,16 @@ pub struct PageVersionsListResponse {
 // CRUD Operations
 // ============================================================================
 
+/// The pages the Pages list shows, as a condition on `app_pages p`
+/// (`list_pages` says why each is left out).
+const LISTED_PAGES: &str = "p.kind = 'page' AND p.deleted_at IS NULL
+    AND NOT EXISTS (SELECT 1 FROM wiki_articles a WHERE a.page_id = p.id)
+    AND NOT EXISTS (
+        SELECT 1 FROM app_applet_run_outputs o
+          JOIN app_applet_runs r ON r.id = o.run_id
+         WHERE o.kind = 'page' AND o.ref_id = p.id
+           AND r.trigger = 'cron' AND p.created_at >= r.started_at)";
+
 /// List pages with pagination, ordered by updated_at descending
 pub async fn list_pages(
     pool: &PgPool,
@@ -655,9 +665,6 @@ pub async fn list_pages(
     let limit = limit.unwrap_or(50).min(100);
     let offset = offset.unwrap_or(0);
 
-    // Two exclusions, for two different reasons.
-    //
-    //
     // `kind = 'page'` drops ARTICLES (migration 0081). An article is a page in
     // storage — same table, same editor, same revision history — but it is not
     // a document a person made, and the Pages list is a list of things you
@@ -665,13 +672,21 @@ pub async fn list_pages(
     // hundreds of machine-written entity articles into it, and the destination
     // would be swallowed by an implementation detail. Articles remain in
     // SEARCH, because prose about your life is exactly what you want to find.
-    let total: i64 =
-        sqlx::query_scalar(r#"SELECT COUNT(*) FROM app_pages WHERE kind = 'page' AND deleted_at IS NULL"#)
+    //
+    // `LISTED_PAGES` drops two more kinds of page nobody made by hand. A page
+    // a `wiki_articles` row owns is an article whatever its kind says
+    // (`page_convert`'s `is_article`). A page a scheduled skill run created,
+    // such as the morning examen's page for each day, is the skill's output:
+    // its skill's page lists it and search finds it. A page a run only edited
+    // was made before the run started, so it stays.
+    let total: i64 = sqlx::query_scalar(&format!(
+        "SELECT COUNT(*) FROM app_pages p WHERE {LISTED_PAGES}"
+    ))
         .fetch_one(pool)
         .await
         .map_err(|e| Error::Database(format!("Failed to count pages: {}", e)))?;
 
-    let rows = sqlx::query_as::<_, PageSummaryRow>(
+    let rows = sqlx::query_as::<_, PageSummaryRow>(&format!(
         r#"
         SELECT p.id, p.title, p.content, p.icon, p.icon_color, p.cover_url, p.tags,
                COALESCE((
@@ -684,11 +699,11 @@ pub async fn list_pages(
                ), '[]'::json) AS threads,
                p.created_at, p.updated_at
         FROM app_pages p
-        WHERE p.kind = 'page' AND p.deleted_at IS NULL
+        WHERE {LISTED_PAGES}
         ORDER BY p.updated_at DESC
         LIMIT $1 OFFSET $2
         "#,
-    )
+    ))
     .bind(limit)
     .bind(offset)
     .fetch_all(pool)
@@ -2183,6 +2198,38 @@ mod tests {
         .await
         .unwrap()
         .id
+    }
+
+    /// The Pages list leaves out what nobody made by hand: an article, even
+    /// one whose kind still says 'page', and a page a scheduled skill run
+    /// created. A page a run only edited stays.
+    #[sqlx::test]
+    async fn the_list_leaves_out_articles_and_scheduled_runs_pages(pool: PgPool) {
+        let mine = page(&pool, "My own notes.").await;
+        let day = page(&pool, "You walked to the park.").await;
+        let examen = page(&pool, "What are you grateful for?").await;
+        let edited = page(&pool, "Plans for the weekend.").await;
+        sqlx::query("INSERT INTO wiki_days (id, date) VALUES ('day_2030-01-08', '2030-01-08')")
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO wiki_articles (id, subject_type, subject_id, page_id) VALUES ('art_d', 'day', 'day_2030-01-08', $1)")
+            .bind(&day).execute(&pool).await.unwrap();
+        // The examen's run started before its page was made; the edit's run after.
+        sqlx::query(
+            "INSERT INTO app_applet_runs (id, trigger, started_at) VALUES
+                ('run_examen', 'cron', now() - interval '1 minute'),
+                ('run_edit', 'cron', now() + interval '1 minute')",
+        )
+        .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO app_applet_run_outputs (run_id, kind, ref_id) VALUES ('run_examen', 'page', $1), ('run_edit', 'page', $2)")
+            .bind(&examen).bind(&edited).execute(&pool).await.unwrap();
+
+        let listed = list_pages(&pool, None, None).await.unwrap();
+        let mut ids: Vec<String> = listed.pages.into_iter().map(|p| p.id).collect();
+        ids.sort();
+        let mut want = vec![mine, edited];
+        want.sort();
+        assert_eq!(ids, want);
+        assert_eq!(listed.total, 2);
     }
 
     /// A page starts on the screen in one column with no masthead. Its
