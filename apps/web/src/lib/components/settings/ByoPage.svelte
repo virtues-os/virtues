@@ -104,6 +104,8 @@
 	const planConnected = $derived(modelSlots.plan === 'answering');
 	/** What goes to the key: every AI call, or what a plan can't answer. */
 	const keyGets = $derived(planConnected ? 'Image generation and transcription' : 'AI calls');
+	/** The same words inside a sentence. "AI" keeps its capitals. */
+	const keyGetsInline = $derived(planConnected ? 'image generation and transcription' : 'AI calls');
 
 	async function load() {
 		loading = true;
@@ -174,7 +176,7 @@
 	async function remove() {
 		const ok = await confirmAction({
 			title: 'Stop using your own provider?',
-			body: `Your server deletes the key and stops sending ${keyGets.toLowerCase()} to your endpoint. Your assistant answers again once AI is connected another way, such as a Virtues subscription. You can add a key again at any time.`,
+			body: `Your server deletes the key and stops sending ${keyGetsInline} to your endpoint. Your assistant answers again once AI is connected another way, such as a Virtues subscription. You can add a key again at any time.`,
 			confirmLabel: 'Stop using it',
 			danger: true,
 		});
@@ -193,11 +195,11 @@
 		// the status read afterwards decides which message is true.
 		if (!loadError && status?.configured) {
 			toast.error('Could not remove the key', {
-				description: `Your server still has it, and ${keyGets.toLowerCase()} still go to your endpoint. Try again.`,
+				description: `Your server still has it, and ${keyGetsInline} still go to your endpoint. Try again.`,
 			});
 			return;
 		}
-		toast.success(`Key removed. Your server no longer sends ${keyGets.toLowerCase()} to your endpoint.`, {
+		toast.success(`Key removed. Your server no longer sends ${keyGetsInline} to your endpoint.`, {
 			description: 'Your provider still accepts the key until you revoke it there.',
 		});
 	}
