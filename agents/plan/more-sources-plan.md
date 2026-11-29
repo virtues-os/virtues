@@ -177,10 +177,11 @@ after 99bea44ef). Left, none blocking a first real run:
   phone or download. Outlook also needs Truto's `outlook` integration
   installed in its Production environment and virtues-api deployed.
 - **Return addresses.** virtues-api accepts a return address only on a
-  private network, `localhost`, `.local` or `virtues.com`, the same rule
-  Google's sign-in has. A box reached at its own domain or a tailnet name
-  cannot sign in to Outlook or Spotify, and Outlook then says to link the
-  server, which is the wrong reason.
+  private network, `localhost`, `.local`, or a public hostname listed in its
+  `OAUTH_RETURN_HOSTS` (https only), the same rule Google's sign-in has. A
+  box reached at its own domain or a tailnet name cannot sign in to Outlook
+  or Spotify until its name is listed there, and Outlook then says to link
+  the server, which is the wrong reason.
 - **Spotify's redirect address** in the app window is written into the app
   (`auth.virtues.com`); a box pointed at another OAuth proxy would show the
   wrong one. Signing in again asks for the Client ID again although the box
