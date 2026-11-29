@@ -44,6 +44,7 @@ struct InitCommand: ParsableCommand {
                     deviceSeed: pair.seed
                 )
 
+                PrivateFiles.restrictNewFiles()
                 try config.save()
 
                 if config.appletIds["mac_ingest"] == nil {

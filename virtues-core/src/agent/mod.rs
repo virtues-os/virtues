@@ -149,6 +149,13 @@ impl AgentLoop {
         }
     }
 
+    /// Say what the loop's model calls are for. A run with nobody watching
+    /// is `Purpose::System`, which never starts an auto top-up.
+    pub fn with_purpose(mut self, purpose: crate::virtues_api::client::Purpose) -> Self {
+        self.llm_config.client = self.llm_config.client.with_purpose(purpose);
+        self
+    }
+
     /// Cap what one turn may spend. See `TurnBudget`.
     pub fn with_budget(mut self, budget: TurnBudget) -> Self {
         self.budget = budget;

@@ -272,8 +272,9 @@ pub async fn drain(db: &PgPool, batch_size: i64) -> Result<(usize, usize, usize)
             continue;
         }
 
-        // Lazy-init the api_key client. The device's own key funds this
-        // background call, with one auto-top-up-and-retry on a 402 wallet_empty.
+        // Lazy-init the api_key client. The wallet funds this background
+        // call, which never starts an auto top-up: on an empty wallet it is
+        // refused and the recording waits for the next run.
         if virtues_api.is_none() {
             virtues_api = Some(
                 BearerClient::from_env(db.clone())

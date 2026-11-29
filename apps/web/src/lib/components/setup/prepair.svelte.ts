@@ -19,6 +19,7 @@
  */
 import { serversOnNetwork, type NetworkServer } from '$lib/tauri/bridge';
 import { isTauri } from '$lib/utils/platform';
+import { forgetSetupMemory } from './memory';
 
 const FAKE_KEY = 'virtues-radio';
 const FAKE_NEARBY_KEY = 'virtues-fake-nearby';
@@ -181,9 +182,11 @@ class PrePair {
 	/**
 	 * This device just forgot its server (the recovery screen's "Pair again"
 	 * or "Forget this server"): the first half runs again from here, on this
-	 * launch, whatever the shell baked when it started.
+	 * launch, whatever the shell baked when it started. What this device
+	 * remembered about Setup goes with the server.
 	 */
 	startOver(): void {
+		forgetSetupMemory();
 		try {
 			sessionStorage.setItem(FORGOT_KEY, '1');
 			localStorage.removeItem(JUST_PAIRED_KEY);

@@ -2,7 +2,16 @@
 	/**
 	 * What a thread holds, as one table. Its open tasks come first, then a
 	 * line from your server when it has one, then everything else in the
-	 * thread: pages, files, links, chats, events and messages.
+	 * thread: pages, files, links, chats, events and messages. The people,
+	 * places and organizations a thread links are not rows here: the header's
+	 * line names them, and a name there opens or removes its link.
+	 *
+	 * A change your server suggests for the thread (`changes`, from the
+	 * morning pass) sits where it would land. A task it would add is a row
+	 * under the tasks, with the task's name and "Add task". Filing a record
+	 * or archiving the thread is a line with the other lines from your
+	 * server. Each has "Why?", which lists the records it rests on, and "Not
+	 * now", which sets it aside for good. Nothing changes until you accept.
 	 *
 	 * How it is shown comes from the header's View menu
 	 * (`threadViewPrefs`): as lines or as icons; in your order, newest first
@@ -12,7 +21,10 @@
 	 * Your order is `app_thread_items.sort_order`, highest first: a new thing
 	 * arrives at the top, a chat with no row of its own sits at the end, and a
 	 * row you drag (or move with Alt and an arrow key) stays where you put
-	 * it. Grouped by kind, the order holds inside each kind; newest first has
+	 * it. While you drag, the rows part to show where it would land (`preview`),
+	 * and letting go keeps that order. A moved row goes to its new place at
+	 * once, and it and the rows it passes glide there (`glide`), in lines and
+	 * in icons. Grouped by kind, the order holds inside each kind; newest first has
 	 * no order to keep, so nothing moves there.
 	 *
 	 * Space peeks at the row you are pointing at or have focused: its first
@@ -24,8 +36,8 @@
 	 * Its menu opens it, peeks, marks a page as your draft or a source, files
 	 * it in another thread, or takes it out of this one.
 	 */
-	import type { Snippet } from 'svelte';
-	import type { ItemPreview, Note, ProjectDetail, ProjectItemRole } from '$lib/api/client';
+	import { tick, type Snippet } from 'svelte';
+	import type { ItemPreview, Note, ProjectDetail, ProjectItemRole, Suggestion } from '$lib/api/client';
 	import { getThreadPreviews, reextractDriveFile } from '$lib/api/client';
 	import { boxApiVersion } from '$lib/boxApi';
 	import { backendUrl } from '$lib/config/backend';
@@ -37,6 +49,8 @@
 	import type { ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 	import { notesStore } from '$lib/stores/notes.svelte';
 	import { search } from '$lib/stores/search.svelte';
+	import { flip } from '$lib/utils/transitions';
+	import { dueLabel } from '$lib/tasks/due';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { threadViewPrefs, type ShowKind } from '$lib/threads/viewPrefs.svelte';
 	import { getProjectMenuItems } from '$lib/utils/contextMenuItems';
@@ -50,6 +64,9 @@
 		show,
 		finding = $bindable(false),
 		notes = [],
+		changes = [],
+		onAcceptChange,
+		onSetAsideChange,
 		tasks,
 		onOpen,
 		onReorderDrag,
@@ -64,6 +81,10 @@
 		finding?: boolean;
 		/** What your server noticed about the thread. */
 		notes?: Note[];
+		/** The changes your server suggests for this thread. */
+		changes?: Suggestion[];
+		onAcceptChange?: (change: Suggestion) => void;
+		onSetAsideChange?: (change: Suggestion) => void;
 		/** The thread's task list, given the text being looked for. */
 		tasks?: Snippet<[string]>;
 		onOpen: (url: string) => void;
@@ -121,7 +142,11 @@
 
 	let statusOverride = $state<Record<string, string>>({});
 
-	const rows = $derived.by<Row[]>(() => {
+	/** The groups the header's line names, which this table leaves out. */
+	const IN_THE_LINE = new Set(['People', 'Places', 'Organizations']);
+
+	/** Everything the thread holds, in your order. The order is kept across all of it. */
+	const allRows = $derived.by<Row[]>(() => {
 		const chats = new Map((thread.chats ?? []).map((c) => [`/chat/${c.id}`, c]));
 		const ordered = [...thread.items]
 			.sort((a, b) => b.sort_order - a.sort_order || b.added_at.localeCompare(a.added_at))
@@ -152,8 +177,15 @@
 				at: c.created_at ?? c.last_message_at,
 				ordered: false,
 			}));
+		if (preview) {
+			// The order being tried while a row is in the air.
+			const at = new Map(preview.map((url, i) => [url, i]));
+			ordered.sort((a, b) => (at.get(a.url) ?? Infinity) - (at.get(b.url) ?? Infinity));
+		}
 		return [...ordered, ...loose];
 	});
+	/** What the table lists. */
+	const rows = $derived(allRows.filter((r) => !IN_THE_LINE.has(r.group)));
 
 	// ── the first words of each thing ──────────────────────────────────────
 	let previews = $state<Record<string, ItemPreview>>({});
@@ -309,9 +341,24 @@
 	}
 
 	// ── your order ─────────────────────────────────────────────────────────
+	/**
+	 * How a row travels when the order changes. A longer trip takes a little
+	 * longer, between 160 and 320ms, so a row moved across the list does not
+	 * flash past. `flip` is still for someone who asked for less motion.
+	 */
+	const glide = (node: Element, rects: { from: DOMRect; to: DOMRect }) =>
+		flip(node, rects, { duration: (distance) => Math.min(320, Math.max(160, 120 + distance * 0.4)) });
+
 	let dragging = $state<string | null>(null);
-	/** A dragged row would land before this row, or after it. */
-	let dropAt = $state<{ url: string; after: boolean } | null>(null);
+	/**
+	 * The order being tried while a row is in the air: every ordered url, in
+	 * the order shown. The rows part as it changes, and a drop keeps it. Null
+	 * when nothing is being moved, or the pointer has left the list.
+	 */
+	let preview = $state<string[] | null>(null);
+	/** A change is not made again until the rows it moved have had time to travel. */
+	let settleUntil = 0;
+	const SETTLE_MS = 120;
 	const icons = $derived(threadViewPrefs.showAs === 'icons');
 	const canOrder = $derived(!readonly && !q && arrange !== 'recent');
 
@@ -324,10 +371,12 @@
 			toast.error("Your server couldn't keep that order", { description: 'Try moving it again' });
 		}
 	}
+	/** Every ordered url, in the order shown. */
+	const orderedUrls = () => allRows.filter((r) => r.ordered).map((r) => r.url);
 	/** Put `url` just before or after `target` in your order. */
 	function place(url: string, target: string, after: boolean) {
 		if (url === target) return;
-		const urls = rows.filter((r) => r.ordered).map((r) => r.url);
+		const urls = orderedUrls();
 		const from = urls.indexOf(url);
 		if (from < 0) return;
 		urls.splice(from, 1);
@@ -346,27 +395,63 @@
 	}
 	function endDrag() {
 		dragging = null;
-		dropAt = null;
+		preview = null;
 		onReorderDrag?.(false);
 	}
+	/**
+	 * The row in the air is over `r`. Once the pointer is past `r`'s middle
+	 * in the direction of travel, `r` gives way and the row takes its place.
+	 * The row then sits under the pointer, so nothing moves again until the
+	 * pointer reaches the next row's middle.
+	 */
 	function onDragOver(e: DragEvent, r: Row) {
-		const moving = rows.find((x) => x.url === dragging);
-		if (!moving || !r.ordered) return;
-		// Grouped by kind, a row moves among its own kind: that is where it is shown.
-		if (arrange === 'kind' && moving.group !== r.group) return;
+		const moving = allRows.find((x) => x.url === dragging);
+		if (!dragging || !moving) return;
+		// The list takes the drop wherever the pointer is, its own place included.
 		e.preventDefault();
 		e.stopPropagation();
 		if (e.dataTransfer) e.dataTransfer.dropEffect = 'link';
+		if (r.url === dragging || !r.ordered) return;
+		// Grouped by kind, a row moves among its own kind: that is where it is shown.
+		if (arrange === 'kind' && moving.group !== r.group) return;
+		if (performance.now() < settleUntil) return;
+		const urls = orderedUrls();
+		const from = urls.indexOf(dragging);
+		const to = urls.indexOf(r.url);
+		if (from < 0 || to < 0) return;
 		const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
 		// Icons run across, rows run down.
-		const after = icons ? e.clientX >= box.left + box.width / 2 : e.clientY >= box.top + box.height / 2;
-		dropAt = { url: r.url, after };
+		const past = icons ? e.clientX >= box.left + box.width / 2 : e.clientY >= box.top + box.height / 2;
+		if (from < to ? !past : past) return;
+		urls.splice(from, 1);
+		urls.splice(to, 0, dragging);
+		preview = urls;
+		settleUntil = performance.now() + SETTLE_MS;
 	}
-	function onDrop(e: DragEvent) {
-		if (!dragging || !dropAt) return;
+	/** Over the list but between rows: the drop is still the list's. */
+	function onListOver(e: DragEvent) {
+		if (!dragging) return;
 		e.preventDefault();
 		e.stopPropagation();
-		place(dragging, dropAt.url, dropAt.after);
+		if (e.dataTransfer) e.dataTransfer.dropEffect = 'link';
+	}
+	/**
+	 * The pointer left the list with the row, so the list goes back to how it
+	 * was. Leaving one row for the next also fires this, so the pointer's own
+	 * place decides: the element it moved to is not told in every browser.
+	 */
+	function onListLeave(e: DragEvent) {
+		if (!dragging || !preview) return;
+		const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
+		const inside = e.clientX >= box.left && e.clientX <= box.right && e.clientY >= box.top && e.clientY <= box.bottom;
+		if (!inside) preview = null;
+	}
+	function onDrop(e: DragEvent) {
+		if (!dragging) return;
+		e.preventDefault();
+		e.stopPropagation();
+		// The store takes the order before its save, so the rows stay where they are.
+		if (preview) void saveOrder(preview);
 		endDrag();
 	}
 
@@ -395,7 +480,12 @@
 		if (!target) return;
 		e.preventDefault();
 		if (e.altKey) {
-			if (canOrder && r.ordered && target.ordered) place(r.url, target.url, forward);
+			if (canOrder && r.ordered && target.ordered) {
+				place(r.url, target.url, forward);
+				// Moving a row in the page drops its focus; it is given back, so
+				// the same key moves the row again.
+				void tick().then(() => focusRow(r.url));
+			}
 			return;
 		}
 		focusRow(target.url);
@@ -445,6 +535,18 @@
 		windowShellStore.openTabFromRoute(n.action_route, { focusExisting: true });
 	}
 	const here = $derived(`/thread/${thread.id}`);
+
+	// ── what your server suggests ──────────────────────────────────────────
+	/** The pill that accepts, in the words of what it does. */
+	const ACCEPT: Record<Suggestion['kind'], string> = {
+		task: 'Add task',
+		file: 'Add to thread',
+		archive: 'Archive',
+	};
+	const taskChanges = $derived(readonly ? [] : changes.filter((c) => c.kind === 'task'));
+	const otherChanges = $derived(readonly ? [] : changes.filter((c) => c.kind !== 'task'));
+	/** The suggestion whose reasons are open under it. */
+	let whyOpen = $state<string | null>(null);
 </script>
 
 <svelte:window onkeydown={windowKey} />
@@ -471,9 +573,13 @@
 
 	{#if showTasks}
 		{@render tasks?.(q ? query.trim() : '')}
+		{#if !q}
+			{#each taskChanges as c (c.id)}{@render change(c)}{/each}
+		{/if}
 	{/if}
 
 	{#if show === 'all' && !q}
+		{#each otherChanges as c (c.id)}{@render change(c)}{/each}
 		{#each notes as n (n.key)}
 			<div class="row srv">
 				<Icon icon="mynaui:sparkles" width="16" />
@@ -498,14 +604,13 @@
 	{:else if shown.length === 0}
 		<p class="empty">{q ? `Nothing in this thread matches “${query.trim()}”.` : 'Nothing of that kind is in this thread.'}</p>
 	{:else if icons}
-		<ul class="icons" aria-label="In this thread" ondragleave={() => (dropAt = null)}>
+		<ul class="icons" aria-label="In this thread" ondragover={onListOver} ondragleave={onListLeave} ondrop={onDrop}>
 			{#each shown as r (r.url)}
 				{@const picture = pictureOf(r)}
 				{@const ext = extOf(r)}
 				<li
-					class:drop-before={dragging && dropAt?.url === r.url && !dropAt.after}
-					class:drop-after={dragging && dropAt?.url === r.url && dropAt.after}
 					class:dragging={dragging === r.url}
+					animate:glide
 				>
 					<button
 						type="button"
@@ -549,13 +654,27 @@
 	{:else if arrange === 'kind'}
 		{#each groups as g (g.name)}
 			<h3 class="kind">{g.name}</h3>
-			<ul class="rows" aria-label={g.name} ondragleave={() => (dropAt = null)}>
-				{#each g.rows as r (r.url)}{@render line(r, g.rows)}{/each}
+			<ul class="rows" aria-label={g.name} ondragover={onListOver} ondragleave={onListLeave} ondrop={onDrop}>
+				{#each g.rows as r (r.url)}
+					<li
+						class:dragging={dragging === r.url}
+						animate:glide
+					>
+						{@render line(r, g.rows)}
+					</li>
+				{/each}
 			</ul>
 		{/each}
 	{:else}
-		<ul class="rows" aria-label="In this thread" ondragleave={() => (dropAt = null)}>
-			{#each shown as r (r.url)}{@render line(r, shown)}{/each}
+		<ul class="rows" aria-label="In this thread" ondragover={onListOver} ondragleave={onListLeave} ondrop={onDrop}>
+			{#each shown as r (r.url)}
+				<li
+					class:dragging={dragging === r.url}
+					animate:glide
+				>
+					{@render line(r, shown)}
+				</li>
+			{/each}
 		</ul>
 	{/if}
 
@@ -567,13 +686,33 @@
 	{/if}
 </div>
 
+{#snippet change(c: Suggestion)}
+	<div class="row srv" class:of-task={c.kind === 'task'}>
+		<Icon icon="mynaui:sparkles" width="16" />
+		<span class="t" title={c.sentence}>{c.kind === 'task' ? (c.payload.title ?? c.sentence) : c.sentence}</span>
+		<button type="button" class="pill" onclick={() => onAcceptChange?.(c)}>{ACCEPT[c.kind]}</button>
+		<button type="button" class="pill q" aria-expanded={whyOpen === c.id} onclick={() => (whyOpen = whyOpen === c.id ? null : c.id)}>Why?</button>
+		<button type="button" class="pill q late" onclick={() => onSetAsideChange?.(c)}>Not now</button>
+		{#if c.kind === 'task' && c.payload.due_on}<span class="m">{dueLabel(c.payload.due_on, null)}</span>{/if}
+	</div>
+	{#if whyOpen === c.id}
+		<div class="why">
+			{#if c.kind === 'task'}<p>{c.sentence}</p>{/if}
+			{#if c.evidence.length > 0}
+				<ul aria-label="What it rests on">
+					{#each c.evidence as e, i (i)}
+						<li><button type="button" class="src" onclick={() => onOpen(e.route)}>{e.text}</button></li>
+					{/each}
+				</ul>
+			{/if}
+		</div>
+	{/if}
+{/snippet}
+
+<!-- What sits in a line's <li>. The <li> itself is written in each list,
+     since a row can only glide as the direct child of its keyed list. -->
 {#snippet line(r: Row, peers: Row[])}
 	{@const where = whereOf(r)}
-	<li
-		class:drop-before={dragging && dropAt?.url === r.url && !dropAt.after}
-		class:drop-after={dragging && dropAt?.url === r.url && dropAt.after}
-		class:dragging={dragging === r.url}
-	>
 		<button
 			type="button"
 			class="row"
@@ -602,7 +741,6 @@
 		{#if r.status === 'failed'}
 			<span class="retry">Reading failed. <TextAction inline onclick={() => retry(r.url)}>Try again</TextAction></span>
 		{/if}
-	</li>
 {/snippet}
 
 {#if peekRow}
@@ -717,25 +855,14 @@
 		gap: 8px;
 		margin: 0 -12px;
 	}
+	/* The row in the air dims where it stands, and comes back as it lands. */
+	.rows li,
+	.icons li {
+		transition: opacity var(--motion-hover-out) var(--ease-premium);
+	}
 	.rows li.dragging,
 	.icons li.dragging {
 		opacity: 0.4;
-	}
-	.rows li.drop-before::before,
-	.rows li.drop-after::after {
-		content: '';
-		position: absolute;
-		left: 12px;
-		right: 12px;
-		height: 2px;
-		border-radius: var(--radius-full);
-		background: var(--drop-line);
-	}
-	.rows li.drop-before::before {
-		top: -1px;
-	}
-	.rows li.drop-after::after {
-		bottom: -1px;
 	}
 	.row {
 		display: flex;
@@ -819,6 +946,42 @@
 	.srv > :global(svg) {
 		color: var(--color-primary);
 	}
+	/* A task your server would add sits with the tasks, as their next row. */
+	.srv.of-task {
+		margin-top: 0;
+	}
+	.srv.of-task .t {
+		color: var(--color-foreground-muted);
+	}
+	/* Why a suggestion was made: its sentence, and the records it rests on. */
+	.why {
+		margin: 0 0 8px 28px;
+		font-size: var(--text-small);
+		line-height: 20px;
+		color: var(--color-foreground-muted);
+	}
+	.why p {
+		margin: 0 0 4px;
+	}
+	.why ul {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.src {
+		padding: 0;
+		border: 0;
+		background: transparent;
+		font: inherit;
+		text-align: left;
+		color: var(--color-primary);
+		cursor: pointer;
+	}
+	.src:hover,
+	.src:focus-visible {
+		text-decoration: underline;
+		text-underline-offset: 3px;
+	}
 	.pill {
 		display: inline-flex;
 		align-items: center;
@@ -866,23 +1029,6 @@
 	.icons li {
 		position: relative;
 		min-width: 0;
-	}
-	/* Where a dragged icon would land: a line in the gap beside the cell. */
-	.icons li.drop-before::before,
-	.icons li.drop-after::after {
-		content: '';
-		position: absolute;
-		top: 12px;
-		bottom: 12px;
-		width: 2px;
-		border-radius: var(--radius-full);
-		background: var(--drop-line);
-	}
-	.icons li.drop-before::before {
-		left: -3px;
-	}
-	.icons li.drop-after::after {
-		right: -3px;
 	}
 	.cell {
 		display: flex;
@@ -1078,7 +1224,9 @@
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.row,
-		.cell {
+		.cell,
+		.rows li,
+		.icons li {
 			transition: none;
 		}
 	}

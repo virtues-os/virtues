@@ -9,6 +9,9 @@
   It is not the full reset. That drops every table and lives behind the CLI's
   typed-hostname confirmation, which is the right guard for it.
 
+  This device also forgets what it remembered about Setup (setup/memory.ts),
+  so the Setup that follows starts clean here.
+
   Two steps: the second says it signs out every device, this one included,
   which is the sentence that stops someone who meant to unpair one laptop.
 
@@ -21,6 +24,7 @@
 	import Icon from '$lib/components/Icon.svelte';
 	import Button from '$lib/components/Button.svelte';
 	import { reopenOnboarding } from '$lib/api/client';
+	import { forgetSetupMemory } from '$lib/components/setup/memory';
 
 	let armed = $state(false);
 	let busy = $state(false);
@@ -32,6 +36,7 @@
 		error = null;
 		try {
 			await reopenOnboarding();
+			forgetSetupMemory();
 			// This device is revoked now. A reload lands on the unpaired gate.
 			// Not `reloadApp`: no file a page has on its way can reach the
 			// server from a revoked device.

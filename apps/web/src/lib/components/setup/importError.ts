@@ -35,7 +35,11 @@ const CASES: { test: RegExp; say: Record<ImportKind, string> }[] = [
 		test: /not a chat export/i,
 		say: {
 			export: 'This file is not a chat export. Use the zip that ChatGPT or Claude emails you.',
-			agent: "This file is not the agent's chat file. Choose the file named above.",
+			// A server older than the agent imports says this of every agent
+			// file, the right one too. It is also the server's answer to a
+			// wrong file, so the sentence names both causes.
+			agent:
+				"Your server couldn't read this as the agent's chat file. Check it's the file named above. If it is, update your server, then try again.",
 		},
 	},
 	{

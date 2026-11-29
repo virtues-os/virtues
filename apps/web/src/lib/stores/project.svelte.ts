@@ -177,8 +177,8 @@ export class ProjectStore {
 
 	/**
 	 * POST /api/threads — create, refresh the list, return the new Project.
-	 * Why it exists, the backlog and automatic adding are not part of the
-	 * create request, so a second request sets them when they are given.
+	 * Why it exists and automatic adding are not part of the create
+	 * request, so a second request sets them when they are given.
 	 */
 	async create(
 		name: string,
@@ -187,7 +187,6 @@ export class ProjectStore {
 			accent_color?: string | null;
 			thing_id?: string | null;
 			instructions?: string | null;
-			state?: ThreadState;
 			is_adding_automatic?: boolean;
 		},
 	): Promise<Project> {
@@ -199,7 +198,6 @@ export class ProjectStore {
 		});
 		const rest = {
 			...(opts?.instructions ? { instructions: opts.instructions } : {}),
-			...(opts?.state && opts.state !== 'active' ? { state: opts.state } : {}),
 			...(opts?.is_adding_automatic ? { is_adding_automatic: true } : {}),
 		};
 		// The thread exists once the first call succeeds. If the rest fails it
@@ -289,6 +287,9 @@ export class ProjectStore {
 					? cached.items.map((i) => (i.url === item.url ? item : i))
 					: [...cached.items, item]
 			});
+			// A server that answers an add without the item's name would leave
+			// it listed by its kind ("Person"), so the thread is read again.
+			if (!item.title) void this.get(id, { force: true }).catch((e) => console.error('[projectStore] reading the thread again failed:', e));
 		}
 		await this.afterMembershipChange(url);
 	}
@@ -325,7 +326,8 @@ export class ProjectStore {
 
 	/** PUT /api/threads/:id/items/reorder — set the member order and update the cached detail. */
 	async reorderItems(id: string, urls: string[]): Promise<void> {
-		await reorderProjectItems(id, urls);
+		// The new order shows at once, so a moved row goes where it was dropped
+		// with no wait on the server. If the save fails the old order comes back.
 		const cached = this.details.get(id);
 		if (cached) {
 			const byUrl = new Map(cached.items.map((i) => [i.url, i]));
@@ -336,6 +338,12 @@ export class ProjectStore {
 				})
 				.filter((i): i is (typeof cached.items)[number] => i !== null);
 			this.setDetail({ ...cached, items: reordered });
+		}
+		try {
+			await reorderProjectItems(id, urls);
+		} catch (e) {
+			if (cached && this.details.has(id)) this.setDetail(cached);
+			throw e;
 		}
 	}
 

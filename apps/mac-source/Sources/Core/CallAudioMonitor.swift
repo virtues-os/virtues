@@ -429,7 +429,7 @@ final class ChunkWriter {
         owner = Track(role: "owner", converter: ownerConverter)
         remote = Track(role: "remote", converter: remoteConverter)
         do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try PrivateFiles.ensureDirectory(directory)
         } catch {
             print("⚠️ call audio: could not create \(directory.path): \(error.localizedDescription)")
             return nil

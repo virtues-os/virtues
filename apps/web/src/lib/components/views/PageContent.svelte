@@ -901,6 +901,7 @@
 			<div
 				class="page-content"
 				class:prose--article={pageDisplay.article}
+				class:on-sheet={width.width === "sheet" || onPaper}
 				bind:this={printRootEl}
 				onscroll={(e) => (scrolled = e.currentTarget.scrollTop > 0)}
 				style:--prose-family={pageDisplay.fontFamily}
@@ -929,13 +930,14 @@
 					class:paper-letter={paper === "letter"}
 					class:two-columns={onPaper && columnCount === 2}
 					class:paper-a4={paper === "a4"}
+					class:on-paper={onPaper}
 					class:has-masthead={!!shownMasthead}
 					style:max-width={width.width === "sheet" || onPaper ? undefined : width.css}
 					class:prose--marks-inline={marksInline}
 				>
 					{#if shownMasthead && pageData}
 						{#key pageId}
-							<PageMasthead masthead={shownMasthead} part="top" writtenAt={pageData.created_at} />
+							<PageMasthead masthead={shownMasthead} part="top" writtenAt={pageData.created_at} {onPaper} />
 						{/key}
 					{/if}
 					<!-- Header -->
@@ -1037,6 +1039,7 @@
 								masthead={shownMasthead}
 								part="below"
 								writtenAt={pageData.created_at}
+								{onPaper}
 								editable={!refusedReason}
 								onAbstract={(text) =>
 									shownMasthead ? saveLayout({ masthead: { ...shownMasthead, abstract: text || undefined } }, id) : Promise.resolve(false)}
@@ -1220,8 +1223,14 @@
 		max-width: 210mm;
 		min-height: 297mm;
 		padding: 20mm;
-		border: 1px solid var(--color-border-subtle, var(--color-border));
-		background: var(--color-background);
+		background: var(--color-page);
+		box-shadow:
+			0 1px 2px rgba(0, 0, 0, 0.06),
+			0 8px 28px rgba(0, 0, 0, 0.06);
+	}
+	/* The sheet lies on a gray ground, as a page on a desk. */
+	.page-content.on-sheet {
+		background: var(--color-surface-elevated);
 	}
 
 	/* US Letter: 8.5 by 11 inches, with the same margins. */
@@ -1247,6 +1256,10 @@
 	.page-inner.has-masthead .page-title-input {
 		text-align: center;
 	}
+	/* On paper a report's title sits flush left, as a journal sets it. */
+	.page-inner.has-masthead.on-paper .page-title-input {
+		text-align: left;
+	}
 
 	.page-inner.width-sheet :global(.doc-page-view) {
 		width: auto;
@@ -1258,8 +1271,11 @@
 	@media (max-width: 230mm) {
 		.page-inner.width-sheet {
 			padding: 16px;
-			border: none;
+			box-shadow: none;
 			min-height: 0;
+		}
+		.page-content.on-sheet {
+			background: var(--color-background);
 		}
 		.page-inner.width-sheet.paper-letter {
 			min-height: 0;
@@ -1487,7 +1503,10 @@
 			max-width: none;
 			min-height: 0;
 			padding: 0;
-			border: none;
+			box-shadow: none;
+		}
+		.page-content.on-sheet {
+			background: none;
 		}
 	}
 </style>

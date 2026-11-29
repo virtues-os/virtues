@@ -6,15 +6,11 @@
  *
  * A target is a date you set. It is shown as written whether or not it has
  * passed, with no countdown and no late state.
- *
- * TODO(2026-11-28): move `target_on` and `target_span` into `Project` and
- * `updateProject` in `$lib/api/client.ts`, and drop the cast in `targetOf`.
- * That file had another session's uncommitted work in it when this was built.
  */
-import type { Project } from '$lib/api/client';
+import type { Project, ThreadTargetSpan } from '$lib/api/client';
 import { getLocalDateSlug, parseDateSlug } from '$lib/utils/dateUtils';
 
-export type TargetSpan = 'day' | 'week' | 'month' | 'season';
+export type TargetSpan = ThreadTargetSpan;
 
 export interface ThreadTarget {
 	/** The span's first day, `YYYY-MM-DD`. */
@@ -25,9 +21,8 @@ export interface ThreadTarget {
 /** Targets came with API 8; an older server drops the two fields. */
 export const TARGET_MIN_API = 8;
 
-export function targetOf(thread: Project): ThreadTarget | null {
-	const t = thread as Project & { target_on?: string | null; target_span?: TargetSpan | null };
-	return t.target_on && t.target_span ? { on: t.target_on, span: t.target_span } : null;
+export function targetOf(thread: Pick<Project, 'target_on' | 'target_span'>): ThreadTarget | null {
+	return thread.target_on && thread.target_span ? { on: thread.target_on, span: thread.target_span } : null;
 }
 
 /** The first day of the span that holds `day`, as `target_start` does on the server. */

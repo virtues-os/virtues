@@ -27,7 +27,9 @@ pub struct ResolvedRef {
     pub url: String,
     /// `person` | `place` | `org` | `thing` | `page` | `drive` | `day` | `year` | `web`
     pub kind: String,
-    /// Display name. Never empty — falls back to the id, then the URL.
+    /// Display name. Never empty — falls back to the id, then the URL. A
+    /// link is called by the page's own title once it has been saved and
+    /// fetched as a bookmark, and by its host and path until then.
     pub title: String,
     /// Drive files only: the stored mime type, when known.
     pub mime: Option<String>,
@@ -163,19 +165,56 @@ pub async fn resolve_refs(pool: &PgPool, urls: &[String]) -> HashMap<String, Res
         }
     }
 
+    // A link saved as a bookmark has the page's own title once the page has
+    // been fetched. Two links from one site read the same without it.
+    let links: Vec<String> = out.values().filter(|r| r.kind == "web").map(|r| r.url.clone()).collect();
+    if !links.is_empty() {
+        let saved = sqlx::query_as::<_, (String, String)>(
+            "SELECT url, btrim(title) FROM data_content_bookmark
+              WHERE url = ANY($1) AND btrim(title) <> '' AND deleted_at_source IS NULL",
+        )
+        .bind(&links)
+        .fetch_all(pool)
+        .await;
+        match saved {
+            Ok(rows) => {
+                for (url, title) in rows {
+                    if let Some(r) = out.get_mut(&url) {
+                        r.title = title;
+                    }
+                }
+            }
+            // A missing name is a cosmetic loss (see the module note): the
+            // links keep their host and path.
+            Err(e) => tracing::warn!("[refs] saved link titles failed: {}", e),
+        }
+    }
+
     out
 }
 
-/// Hostname for an external link — `www.` stripped, since it is noise in a
-/// list and never the distinguishing part. Parsed with the `url` crate rather
-/// than by hand: the hand-rolled split kept userinfo (`https://user@host/…`
-/// titled as `user@host`, leaking credentials-shaped text into the prompt)
-/// and ports. Unparseable input falls back to itself.
+/// The longest a link's host and path run before they are cut.
+const WEB_TITLE_CHARS: usize = 80;
+
+/// What an external link is called before its page title is known: its host
+/// and path, so two links from one site read apart. `www.` is stripped, since
+/// it is noise in a list. The query and fragment are left out: they are where
+/// tokens and tracking ids sit. Parsed with the `url` crate rather than by
+/// hand: the hand-rolled split kept userinfo (`https://user@host/…` titled as
+/// `user@host`, leaking credentials-shaped text into the prompt) and ports.
+/// Unparseable input falls back to itself.
 fn web_title(url_str: &str) -> String {
-    match url::Url::parse(url_str).ok().and_then(|u| u.host_str().map(str::to_string)) {
-        Some(host) => host.strip_prefix("www.").unwrap_or(&host).to_string(),
-        None => url_str.to_string(),
+    let Some(parsed) = url::Url::parse(url_str).ok().filter(|u| u.host_str().is_some()) else {
+        return url_str.to_string();
+    };
+    // absent-ok: the filter above keeps only a url with a host.
+    let host = parsed.host_str().unwrap_or_default();
+    let host = host.strip_prefix("www.").unwrap_or(host);
+    let title = format!("{host}{}", parsed.path().trim_end_matches('/'));
+    if title.chars().count() <= WEB_TITLE_CHARS {
+        return title;
     }
+    format!("{}…", title.chars().take(WEB_TITLE_CHARS).collect::<String>())
 }
 
 /// One batched lookup for a single ref type.
@@ -494,13 +533,41 @@ mod tests {
     }
 
     #[test]
-    fn web_titles_are_bare_hostnames() {
-        assert_eq!(web_title("https://www.example.com/a/b?c=1"), "example.com");
+    fn web_titles_are_the_host_and_path() {
+        assert_eq!(web_title("https://www.example.com/a/b?c=1#top"), "example.com/a/b");
         assert_eq!(web_title("http://example.com"), "example.com");
+        assert_eq!(web_title("http://example.com/"), "example.com");
         // Userinfo and ports are not part of a title — the hand parser this
         // replaced surfaced `user@example.com`.
-        assert_eq!(web_title("https://user:pw@example.com/x"), "example.com");
-        assert_eq!(web_title("https://example.com:8443/x"), "example.com");
+        assert_eq!(web_title("https://user:pw@example.com/x"), "example.com/x");
+        assert_eq!(web_title("https://example.com:8443/x"), "example.com/x");
+        assert_eq!(web_title("not a url"), "not a url");
+        let long = format!("https://example.com/{}", "a".repeat(200));
+        assert_eq!(web_title(&long).chars().count(), WEB_TITLE_CHARS + 1, "cut, with an ellipsis");
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_saved_link_is_called_by_its_page_title(pool: PgPool) {
+        let bookmark = |id: &'static str, url: &'static str, title: &'static str| {
+            sqlx::query(
+                "INSERT INTO data_content_bookmark
+                   (id, url, title, occurred_at, source_stream_id, source_table, source_provider)
+                 VALUES ($1, $2, $3, now(), $1, 'test', 'test')",
+            )
+            .bind(id)
+            .bind(url)
+            .bind(title)
+        };
+        bookmark("b1", "https://example.com/tides", "How tides work").execute(&pool).await.unwrap();
+        bookmark("b2", "https://example.com/moon", "  ").execute(&pool).await.unwrap();
+
+        let urls: Vec<String> =
+            ["https://example.com/tides", "https://example.com/moon", "https://example.com/unsaved"].map(String::from).into();
+        let got = resolve_refs(&pool, &urls).await;
+        assert_eq!(got["https://example.com/tides"].title, "How tides work");
+        assert_eq!(got["https://example.com/moon"].title, "example.com/moon", "a blank title is no title");
+        assert_eq!(got["https://example.com/unsaved"].title, "example.com/unsaved");
+        assert!(got.values().all(|r| r.kind == "web"));
     }
 }
 

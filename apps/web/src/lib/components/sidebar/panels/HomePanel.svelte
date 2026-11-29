@@ -105,7 +105,10 @@
 		}
 	}
 	let openThreadId = $state<string | null>(readOpenThread());
+	/** The thread that was open before this one. Its rows stay in place while it folds shut. */
+	let closingThreadId = $state<string | null>(null);
 	function toggleThread(id: string) {
+		closingThreadId = openThreadId;
 		openThreadId = openThreadId === id ? null : id;
 		try {
 			if (openThreadId) localStorage.setItem('sidebar-open-thread', openThreadId);
@@ -1161,7 +1164,12 @@
 							</button>
 						</span>
 					</div>
-					{#if open}
+					<!-- A thread opens and shuts as a group does (.fold). A shut
+					     thread's rows are out of reach, and only the open thread
+					     and the one folding shut have rows at all. -->
+					<div class="sidebar-expandable fold" class:expanded={open} inert={!open} style={foldStyle(THREAD_CHILDREN + 1)}>
+						<div class="sidebar-expandable-inner">
+					{#if open || closingThreadId === t.id}
 						{@const kids = threadChildren(t.id)}
 						<div class="thread-kids" role="group" aria-label={`In ${t.name}`}>
 							{#each kids.slice(0, THREAD_CHILDREN) as kid (kid.url)}
@@ -1204,6 +1212,8 @@
 							{/if}
 						</div>
 					{/if}
+						</div>
+					</div>
 				</div>
 			{/each}
 		</div>

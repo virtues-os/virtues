@@ -8,7 +8,11 @@
 	 * one of the four spans set it. The line is there before either is set:
 	 * it then reads "Set a target" and "Link a person or place", each a
 	 * button, so a new thread shows where both go. Once the thread links
-	 * someone, a small plus after the names links another.
+	 * someone, a small plus after the names links another. A name opens that
+	 * page beside the thread; its menu (right-click) also removes the link,
+	 * when the person or place was added to the thread itself and not only
+	 * named by something in it. The thread's list leaves these out, so the
+	 * line is the one place they show.
 	 *
 	 * The controls: View (lines or icons, the order, which kinds, finished
 	 * tasks, find), Add (a task, a page, a chat, files, or something you
@@ -39,7 +43,9 @@
 	import { threadViewPrefs, type ShowKind } from '$lib/threads/viewPrefs.svelte';
 	import { getLocalDateSlug } from '$lib/utils/dateUtils';
 	import { THREAD_ICON } from '$lib/utils/iconHelpers';
-	import { deleteProject, endProject, newChatInProject, openProjects, reopenProject } from '$lib/utils/projectActions';
+	import { contextMenu } from '$lib/stores/contextMenu.svelte';
+	import type { ContextMenuItem } from '$lib/stores/contextMenu.svelte';
+	import { deleteProject, endProject, newChatInProject, openProjects, removeFromProject, reopenProject } from '$lib/utils/projectActions';
 	import { toast } from 'svelte-sonner';
 	import { tick, type Snippet } from 'svelte';
 
@@ -100,7 +106,6 @@
 		cover_url?: string | null;
 		target_on?: string | null;
 		target_span?: ThreadTarget['span'];
-		state?: 'active' | 'background';
 		answers_from?: number;
 		is_suggesting?: boolean;
 	};
@@ -169,6 +174,30 @@
 	});
 	/** The thread can take a link: offered in words while it has none, and as a plus after the names once it has. */
 	const canLink = $derived(!ended && linksReady && !!onAddLink);
+	// The line shows eight names until you ask for the rest.
+	const LINKS_SHOWN = 8;
+	let allLinks = $state(false);
+	const shownLinks = $derived(allLinks ? links : links.slice(0, LINKS_SHOWN));
+
+	/** A linked name's menu: open its page, and take it out when the thread holds it directly. */
+	function linkMenu(e: MouseEvent, link: ProjectGraphNode) {
+		e.preventDefault();
+		const items: ContextMenuItem[] = [
+			{ id: 'open', label: 'Open', icon: 'mynaui:external-link', action: () => onOpenLink?.(link.url) },
+		];
+		if (!ended && thread.items.some((i) => i.url === link.url)) {
+			items.push({
+				id: 'remove',
+				label: 'Remove from thread',
+				icon: 'mynaui:x',
+				dividerBefore: true,
+				variant: 'destructive',
+				action: () => void removeFromProject(thread, link.url),
+			});
+		}
+		contextMenu.show({ x: e.clientX, y: e.clientY }, items);
+	}
+
 	/** A date field can be cleared; the choices need a whole date. */
 	const choices = $derived(/^\d{4}-\d{2}-\d{2}$/.test(targetDay) ? targetChoices(targetDay) : []);
 
@@ -384,13 +413,6 @@
 								onclick={() => choose(close, () => endProject(thread, 'finished'))} />
 							<MenuItem icon="mynaui:archive" label="Archive" description="Put away without finishing. Everything in it stays."
 								onclick={() => choose(close, () => endProject(thread, 'archived'))} />
-							{#if current === 'background'}
-								<MenuItem icon="mynaui:arrow-up" label="Make active" description="Back in your sidebar and your week."
-									onclick={() => choose(close, () => save({ state: 'active' }))} />
-							{:else}
-								<MenuItem icon="mynaui:arrow-down" label="Move to background" description="Out of your way until something needs you."
-									onclick={() => choose(close, () => save({ state: 'background' }))} />
-							{/if}
 						{/if}
 						<MenuItem
 							icon="mynaui:trash"
@@ -483,9 +505,12 @@
 				</div>
 			{/snippet}
 		</Popover>{#if (target || canTarget) && (links.length > 0 || canLink)}<span class="sep" aria-hidden="true">·</span>{/if}
-		{#each links.slice(0, 8) as link, i (link.url)}
-			<button type="button" class="link" onclick={() => onOpenLink?.(link.url)}>{link.name}</button>{i < Math.min(links.length, 8) - 1 ? ', ' : ''}
+		{#each shownLinks as link, i (link.url)}
+			<button type="button" class="link" onclick={() => onOpenLink?.(link.url)} oncontextmenu={(e) => linkMenu(e, link)}>{link.name}</button>{i < shownLinks.length - 1 ? ', ' : ''}
 		{/each}
+		{#if links.length > shownLinks.length}
+			<button type="button" class="link" onclick={() => (allLinks = true)}>and {links.length - shownLinks.length} more</button>
+		{/if}
 		{#if canLink && links.length === 0}
 			<button type="button" class="link empty" onclick={(e) => onAddLink?.(e)}>Link a person or place</button>
 		{:else if canLink}

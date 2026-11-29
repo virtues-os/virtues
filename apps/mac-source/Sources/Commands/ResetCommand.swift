@@ -51,6 +51,10 @@ struct ResetCommand: ParsableCommand {
                 print("⚠️  Could not delete database: \(error)")
             }
         }
+        // In WAL mode the newest rows live in the -wal file.
+        for suffix in ["-wal", "-shm", "-journal"] {
+            try? FileManager.default.removeItem(atPath: dbPath.path + suffix)
+        }
         
         // The queue is gone, so every cursor pointing past it is now a lie.
         SyncCursors.clearAll()

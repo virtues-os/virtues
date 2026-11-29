@@ -3,8 +3,8 @@
  * beside it what the server has received, read off the server's streams
  * and nothing else. Continue waits until the Mac is ready; until then the
  * quiet way beside it moves on, and says so when Full Disk Access is
- * missing. On the Windows or Linux app the step can only be skipped, and on
- * an iPhone or in a browser it pairs a Mac.
+ * missing. From the Windows or Linux app, an iPhone or a browser it pairs a
+ * Mac.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -149,6 +149,26 @@ describe('Connect this Mac', () => {
 		expect(received()).toEqual([]);
 	});
 
+	it('says what this Mac sends, all of it, in its subtitle', async () => {
+		bridge.getCollectorStatus.mockResolvedValue(status({ running: false }));
+		await open();
+
+		expect(target.querySelector('.setup-lead')?.textContent).toBe(
+			'Your Mac sends all your messages, your browser history and bookmarks, the apps you use and when you step away.',
+		);
+		expect(text()).toContain('Messages, their attachments up to 10 MB each, and Safari history need it.');
+	});
+
+	it('says what Continue waits for beside it, as its description', async () => {
+		bridge.getCollectorStatus.mockResolvedValue(status({ running: false }));
+		await open();
+
+		const go = button('Continue')!;
+		const why = target.querySelector<HTMLElement>(`#${go.getAttribute('aria-describedby')}`);
+		expect(why?.textContent).toBe('Turn on collecting first, or skip this step for now.');
+		expect(why?.classList.contains('sr-only')).toBe(false);
+	});
+
 	it('skips without recording a Continue', async () => {
 		bridge.getCollectorStatus.mockResolvedValue(status({ running: false }));
 		const onnext = await open();
@@ -169,6 +189,28 @@ describe('Connect this Mac', () => {
 		button('Go on without Messages and Safari history')!.click();
 		expect(fake.pass).toHaveBeenCalledWith('mac', 'continued');
 		expect(onnext).toHaveBeenCalledTimes(1);
+	});
+
+	it('keeps the choice to go on without Messages while only the apps you use arrive', async () => {
+		bridge.getCollectorStatus.mockResolvedValue(status({ running: true, hasFullDiskAccess: false }));
+		fake.streams = [stream('activity_app_session')];
+		await open();
+
+		expect(said()).toContain('Your server is receiving the apps you use.');
+		expect(button('Continue')?.disabled).toBe(true);
+		expect(button('Go on without Messages and Safari history')).toBeTruthy();
+		expect(text()).toContain('Allow Full Disk Access first, or go on without it.');
+	});
+
+	it('lets Continue through once messages arrive, even when the collector is too old to report access', async () => {
+		bridge.getCollectorStatus.mockResolvedValue(
+			status({ running: true, hasFullDiskAccess: true, permissionsReportedByDaemon: false }),
+		);
+		fake.streams = [stream('communication_message')];
+		await open();
+
+		expect(button('Continue')?.disabled).toBe(false);
+		expect(button('Go on without Messages and Safari history')).toBeUndefined();
 	});
 
 	it('shows only what the server is receiving, and Continue records a Continue', async () => {
@@ -265,16 +307,29 @@ describe('Turning on this Mac', () => {
 });
 
 describe('Connect your Mac from a Windows or Linux computer', () => {
-	it('says collecting is Mac only, and skips', async () => {
+	it('says collecting is Mac only, offers to pair one, and skips', async () => {
 		platform.isMacOS = false;
 		const onnext = await open();
 
-		expect(text()).toContain('Collecting from a computer works on a Mac for now');
+		expect(text()).toContain('Collecting works on a Mac for now. Pair one here, or skip this step.');
 		expect(button('Collect from this Mac')).toBeUndefined();
 		expect(bridge.getCollectorStatus).not.toHaveBeenCalled();
+		expect(button('Pair a Mac')).toBeTruthy();
+		expect(button('Continue')?.disabled).toBe(true);
 
 		button('Skip for now')!.click();
 		expect(fake.pass).toHaveBeenCalledWith('mac');
+		expect(onnext).toHaveBeenCalledTimes(1);
+	});
+
+	it("shows a Mac that is already paired, and goes on", async () => {
+		platform.isMacOS = false;
+		fake.mac = { id: 'm1', permissions: { full_disk_access: true, accessibility: false } };
+		const onnext = await open();
+
+		expect(text()).toContain('Your Mac is paired.');
+		button('Continue')!.click();
+		expect(fake.pass).toHaveBeenCalledWith('mac', 'continued');
 		expect(onnext).toHaveBeenCalledTimes(1);
 	});
 });

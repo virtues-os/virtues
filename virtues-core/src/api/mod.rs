@@ -69,6 +69,7 @@ pub mod live_turn;
 pub mod turn_recorder;
 pub mod pins;
 pub mod tasks;
+pub mod suggestions;
 pub mod repeating_tasks;
 pub mod trash;
 pub mod visits;

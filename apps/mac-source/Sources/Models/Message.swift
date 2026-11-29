@@ -75,12 +75,14 @@ struct Message {
         self.uploaded = false
     }
     
-    var toDictionary: [String: Any] {
+    /// The wire record. `iso` is passed in so a batch shares one formatter:
+    /// making one costs ~70 µs, far more than formatting a date with it.
+    func toDictionary(_ iso: ISO8601DateFormatter) -> [String: Any] {
         var dict: [String: Any] = [
             "message_id": messageId,
             "chat_id": chatId,
             "is_from_me": isFromMe,
-            "timestamp": ISO8601DateFormatter().string(from: date),
+            "timestamp": iso.string(from: date),
             "service": service,
             "is_read": isRead,
             "is_delivered": isDelivered,
@@ -97,11 +99,11 @@ struct Message {
         }
         
         if let dateRead = dateRead {
-            dict["date_read"] = ISO8601DateFormatter().string(from: dateRead)
+            dict["date_read"] = iso.string(from: dateRead)
         }
         
         if let dateDelivered = dateDelivered {
-            dict["date_delivered"] = ISO8601DateFormatter().string(from: dateDelivered)
+            dict["date_delivered"] = iso.string(from: dateDelivered)
         }
 
         if let sendError = sendError, sendError != 0 {

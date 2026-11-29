@@ -122,10 +122,10 @@ struct CollectorHealth: Codable {
             encoder.dateEncodingStrategy = .iso8601
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             let data = try encoder.encode(self)
-            try FileManager.default.createDirectory(
-                at: Config.configDir, withIntermediateDirectories: true)
+            try PrivateFiles.ensureDirectory(Config.configDir)
             // Atomic: a reader must never see a half-written record.
             try data.write(to: Self.fileURL, options: .atomic)
+            PrivateFiles.restrict(file: Self.fileURL)
         } catch {
             // Health reporting must never take the collector down — losing the
             // record degrades diagnostics, which is strictly better than losing

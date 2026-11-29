@@ -87,25 +87,13 @@
 	let open = $state<ExportSite | null>(null);
 
 	// ── asked for, on this device ─────────────────────────────────────────
-	/** When an export was asked for, per site. A per-device convenience:
-	 *  losing it only shows "Request export" again. */
-	const ASKED_KEY = "virtues-setup-export-asked";
-	function readAsked(): Partial<Record<ExportSite, string>> {
-		try {
-			return JSON.parse(localStorage.getItem(ASKED_KEY) ?? "{}") ?? {};
-		} catch {
-			return {};
-		}
-	}
-	let asked = $state<Partial<Record<ExportSite, string>>>(readAsked());
+	/** When an export was asked for, per site, kept with the rest of what
+	 *  this device remembers about Setup for this pairing. Losing it only
+	 *  shows "Request export" again. */
+	const asked = $derived(setup.exportsAsked as Partial<Record<ExportSite, string>>);
 
 	async function requestExport(site: (typeof SITES)[number]) {
-		asked = { ...asked, [site.id]: new Date().toISOString() };
-		try {
-			localStorage.setItem(ASKED_KEY, JSON.stringify(asked));
-		} catch {
-			/* the row forgets on the next visit; the export is still coming */
-		}
+		setup.askedExport(site.id, new Date().toISOString());
 		await openExternal(site.url);
 	}
 

@@ -93,9 +93,12 @@ pub async fn run_headless(pool: &PgPool, yjs_state: &YjsState, job: HeadlessJob<
     // it is reached the loop takes one last step with tools off, so the run
     // ends in an answer rather than mid-task, which can spend one step past
     // the ceiling.
-    let agent_loop = crate::agent::AgentLoop::new_with_yjs(pool.clone(), yjs_state.clone()).with_budget(
-        crate::agent::TurnBudget { max_cost_micros: job.max_cost_micros, ..Default::default() },
-    );
+    //
+    // Nobody is watching a headless run, so it is background work: an empty
+    // wallet pauses it rather than charging the card (`Purpose::System`).
+    let agent_loop = crate::agent::AgentLoop::new_with_yjs(pool.clone(), yjs_state.clone())
+        .with_purpose(crate::virtues_api::client::Purpose::System)
+        .with_budget(crate::agent::TurnBudget { max_cost_micros: job.max_cost_micros, ..Default::default() });
 
     tracing::info!(label, model = %job.model, chat_id = ?chat_id, "starting headless run");
     let mut stream = agent_loop.run(job.model.clone(), llm_messages, job.tools, job.tool_context, None);

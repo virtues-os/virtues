@@ -7,10 +7,9 @@
 	    either, so the permissions (MacPermissions) open the right System
 	    Settings pane, with the drag tile on a shell that has it, and check
 	    again when the window comes back.
-	  - The Windows or Linux app: collecting is Mac only, said plainly, and
-	    the step can be skipped.
-	  - An iPhone or a browser: the Mac as the server's device list knows it,
-	    or a code to pair one.
+	  - The Windows or Linux app, an iPhone or a browser: the Mac as the
+	    server's device list knows it, or a code to pair one. Collecting is
+	    Mac only, so the Windows or Linux app says so first.
 
 	The page is two columns. On the left, what this Mac needs, in the app's
 	Card list: a row for collecting and a row per permission, each with its
@@ -22,9 +21,13 @@
 	On a narrow sheet the columns stack.
 
 	Continue waits until the Mac is ready and records that this device left
-	the step by Continue. Until then the quiet way beside it moves on. "Skip
-	for now" records a skip (`setup.pass`). "Go on without Messages and
-	Safari history" shows once this Mac collects, so it records a Continue.
+	the step by Continue. On this Mac that means Full Disk Access is on, or
+	messages are arriving: other data arriving is not enough, since the apps
+	you use arrive without it. Until then the quiet way beside it moves on,
+	and what Continue waits for is said beside it, in words a keyboard user
+	sees too. "Skip for now" records a skip (`setup.pass`). "Go on without
+	Messages and Safari history" shows once this Mac collects, so it records
+	a Continue.
 -->
 <script lang="ts">
 	import { onDestroy, onMount } from "svelte";
@@ -108,8 +111,10 @@
 	/** Collecting, but without Full Disk Access: going on loses Messages and
 	 *  Safari history, so the way on says so. */
 	const halfway = $derived(here === "mac" && !!mac?.running && !macReady(mac));
-	const ready = $derived(here === "mac" ? macReady(mac) || !!arrived : !!setup.mac || macPaired);
-	/** What Continue is waiting for, for a screen reader. */
+	const ready = $derived(
+		here === "mac" ? macReady(mac) || setup.receiving("communication_message") : !!setup.mac || macPaired,
+	);
+	/** What Continue is waiting for, beside it and as its description. */
 	const waitingFor = $derived(
 		here !== "mac"
 			? "Pair a Mac first, or skip this step for now."
@@ -138,107 +143,103 @@
 	}
 </script>
 
-{#if here === "computer"}
-	<StepFrame title="Connect your Mac" subtitle="Collecting from a computer works on a Mac for now, so you can skip this step.">
-		{#snippet actions()}
-			<Button onclick={skip}>Skip for now</Button>
-		{/snippet}
-	</StepFrame>
-{:else}
-	<StepFrame
-		title={here === "mac" ? "Connect this Mac" : "Connect your Mac"}
-		subtitle="Your Mac sends your messages, the apps you use and the pages you read."
-	>
-		<div class="mac">
-			<div class="mac-grid">
-				<div class="mac-left">
-					{#if here === "mac"}
-						<div class="mac-needs" role="group" aria-label="What this Mac needs">
-							<Card list>
-								<div class="mac-row">
-									<div class="mac-row-title">Collecting</div>
-									{#if mac?.running}
-										<div class="mac-row-line">It's on. Your Mac sends what it reads to your server.</div>
-									{:else}
-										<div class="mac-row-line">It's off. Turn it on so your Mac can send what it reads to your server.</div>
-										<div class="mac-row-act">
-											<Button variant="secondary" loading={turningOn} onclick={turnOnMac}>Collect from this Mac</Button>
-										</div>
-									{/if}
-								</div>
+<StepFrame
+	title={here === "mac" ? "Connect this Mac" : "Connect your Mac"}
+	subtitle={here === "computer"
+		? "Collecting works on a Mac for now. Pair one here, or skip this step."
+		: "Your Mac sends all your messages, your browser history and bookmarks, the apps you use and when you step away."}
+>
+	<div class="mac">
+		<div class="mac-grid">
+			<div class="mac-left">
+				{#if here === "mac"}
+					<div class="mac-needs" role="group" aria-label="What this Mac needs">
+						<Card list>
+							<div class="mac-row">
+								<div class="mac-row-title">Collecting</div>
 								{#if mac?.running}
-									<MacPermissions status={mac} onRecheck={recheckMac} />
+									<div class="mac-row-line">It's on. Your Mac sends what it reads to your server.</div>
 								{:else}
-									<!-- The permissions wait for collecting: the collector is what
-									     macOS grants them to, so there is nothing to open yet. -->
-									<div class="mac-row">
-										<div class="mac-row-title">Full Disk Access</div>
-										<div class="mac-row-line">It isn't on yet. Messages and Safari history need it.</div>
-									</div>
-									<div class="mac-row">
-										<div class="mac-row-title">Accessibility<span class="mac-row-optional"> (optional)</span></div>
-										<div class="mac-row-line">It isn't on yet. It adds window titles to the apps you use.</div>
+									<div class="mac-row-line">It's off. Turn it on so your Mac can send what it reads to your server.</div>
+									<div class="mac-row-act">
+										<Button variant="secondary" loading={turningOn} onclick={turnOnMac}>Collect from this Mac</Button>
 									</div>
 								{/if}
-							</Card>
-						</div>
-					{:else if setup.mac}
-						<p>Your Mac is paired.</p>
-						<!-- Nothing here can be pressed, so the rows are unframed. -->
-						<div class="mac-allowed" role="group" aria-label="What your Mac has allowed">
-							<MacPermissions device={setup.mac} canOpen={false} />
-						</div>
-					{:else if pairing}
-						<PairDevice
-							deviceType="mac"
-							onpaired={() => {
-								macPaired = true;
-								void setup.refresh();
-							}}
-						/>
-					{:else}
-						<p>Have a Mac? Pair it with your server to bring in what it holds.</p>
-						<p><Button variant="secondary" onclick={() => (pairing = true)}>Pair a Mac</Button></p>
-					{/if}
+							</div>
+							{#if mac?.running}
+								<MacPermissions status={mac} onRecheck={recheckMac} />
+							{:else}
+								<!-- The permissions wait for collecting: the collector is what
+								     macOS grants them to, so there is nothing to open yet. -->
+								<div class="mac-row">
+									<div class="mac-row-title">Full Disk Access</div>
+									<div class="mac-row-line">
+										It isn't on yet. Messages, their attachments up to 10 MB each, and Safari history need it.
+									</div>
+								</div>
+								<div class="mac-row">
+									<div class="mac-row-title">Accessibility<span class="mac-row-optional"> (optional)</span></div>
+									<div class="mac-row-line">It isn't on yet. It adds window titles to the apps you use.</div>
+								</div>
+							{/if}
+						</Card>
+					</div>
+				{:else if setup.mac}
+					<p>Your Mac is paired.</p>
+					<!-- Nothing here can be pressed, so the rows are unframed. -->
+					<div class="mac-allowed" role="group" aria-label="What your Mac has allowed">
+						<MacPermissions device={setup.mac} canOpen={false} />
+					</div>
+				{:else if pairing}
+					<PairDevice
+						deviceType="mac"
+						onpaired={() => {
+							macPaired = true;
+							void setup.refresh();
+						}}
+					/>
+				{:else}
+					<p>Have a Mac? Pair it with your server to bring in what it holds.</p>
+					<p><Button variant="secondary" onclick={() => (pairing = true)}>Pair a Mac</Button></p>
+				{/if}
 
-					{#if error}<p role="alert">{error}</p>{/if}
-				</div>
+				{#if error}<p role="alert">{error}</p>{/if}
+			</div>
 
-				<div class="mac-said" role="group" aria-label="What your server has received">
-					<!-- Only this sentence is live: the times below change every few
-					     seconds, and a screen reader would read each change. -->
-					<p class="mac-said-line" class:is-none={!arrived} aria-live="polite">
-						{arrived ?? `Your server hasn't received anything from ${theMac} yet.`}
-					</p>
-					{#if received.length}
-						<ul class="mac-received">
-							{#each received as r, i (r.stream)}
-								<li class="mac-received-row" style:--delay={`${i * 80}ms`}>
-									<span class="mac-received-noun">{r.noun}</span>
-									<span class="mac-received-when">{r.when}</span>
-								</li>
-							{/each}
-						</ul>
-					{/if}
-				</div>
+			<div class="mac-said" role="group" aria-label="What your server has received">
+				<!-- Only this sentence is live: the times below change every few
+				     seconds, and a screen reader would read each change. -->
+				<p class="mac-said-line" class:is-none={!arrived} aria-live="polite">
+					{arrived ?? `Your server hasn't received anything from ${theMac} yet.`}
+				</p>
+				{#if received.length}
+					<ul class="mac-received">
+						{#each received as r, i (r.stream)}
+							<li class="mac-received-row" style:--delay={`${i * 80}ms`}>
+								<span class="mac-received-noun">{r.noun}</span>
+								<span class="mac-received-when">{r.when}</span>
+							</li>
+						{/each}
+					</ul>
+				{/if}
 			</div>
 		</div>
+	</div>
 
-		{#snippet actions()}
-			{#if ready}
-				<Button onclick={next}>Continue</Button>
+	{#snippet actions()}
+		{#if ready}
+			<Button onclick={next}>Continue</Button>
+		{:else}
+			{#if halfway}
+				<TextAction quiet onclick={next}>Go on without Messages and Safari history</TextAction>
 			{:else}
-				{#if halfway}
-					<TextAction quiet onclick={next}>Go on without Messages and Safari history</TextAction>
-				{:else}
-					<TextAction quiet onclick={skip}>Skip for now</TextAction>
-				{/if}
-				<span id="mac-waiting" class="sr-only">{waitingFor}</span>
-				<Button disabled describedby="mac-waiting">Continue</Button>
+				<TextAction quiet onclick={skip}>Skip for now</TextAction>
 			{/if}
-		{/snippet}
-	</StepFrame>
-{/if}
+			<span id="mac-waiting" class="mac-waiting">{waitingFor}</span>
+			<Button disabled describedby="mac-waiting">Continue</Button>
+		{/if}
+	{/snippet}
+</StepFrame>
 
 <style>
 	/* The step's own width decides when the columns stack, not the window's. */
@@ -347,6 +348,12 @@
 	.mac-received-when {
 		font-size: var(--text-caption);
 		line-height: 16px;
+		color: var(--color-foreground-subtle);
+	}
+
+	.mac-waiting {
+		font-size: var(--text-small);
+		line-height: 20px;
 		color: var(--color-foreground-subtle);
 	}
 

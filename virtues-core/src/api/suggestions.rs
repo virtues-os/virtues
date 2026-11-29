@@ -352,10 +352,37 @@ async fn get_open(pool: &PgPool, id: &str) -> Result<Suggestion> {
     .ok_or_else(|| Error::NotFound(format!("No open suggestion {id}")))
 }
 
-/// Accept: do what the suggestion says, then mark it accepted.
+/// Accept: claim the suggestion, then do what it says. Claiming first is
+/// what keeps a double tap, or two devices, from making two tasks: only one
+/// claim finds it still open. If the change fails, the suggestion goes back
+/// to open, so trying again is safe.
 pub async fn accept(pool: &PgPool, id: &str) -> Result<Accepted> {
     let s = get_open(pool, id).await?;
     let kind = Kind::parse(&s.kind).ok_or_else(|| Error::InvalidInput(format!("Unknown kind {}", s.kind)))?;
+    let claimed: Option<String> = sqlx::query_scalar(
+        "UPDATE app_suggestions SET status = 'accepted', decided_at = now() \
+         WHERE id = $1 AND status = 'open' RETURNING id",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+    if claimed.is_none() {
+        return Err(Error::NotFound(format!("No open suggestion {id}")));
+    }
+    match act(pool, &s, kind).await {
+        Ok(task_id) => Ok(Accepted { kind: s.kind, task_id, thread_id: s.thread_id }),
+        Err(e) => {
+            sqlx::query("UPDATE app_suggestions SET status = 'open', decided_at = NULL WHERE id = $1 AND status = 'accepted'")
+                .bind(id)
+                .execute(pool)
+                .await?;
+            Err(e)
+        }
+    }
+}
+
+/// Do what an accepted suggestion says. Returns the task it made, if any.
+async fn act(pool: &PgPool, s: &Suggestion, kind: Kind) -> Result<Option<String>> {
     let mut task_id = None;
     match kind {
         Kind::Task => {
@@ -385,8 +412,7 @@ pub async fn accept(pool: &PgPool, id: &str) -> Result<Accepted> {
             crate::api::threads::archive_thread(pool, &s.thread_id, crate::api::threads::Outcome::Archived).await?;
         }
     }
-    decide(pool, id, "accepted").await?;
-    Ok(Accepted { kind: s.kind, task_id, thread_id: s.thread_id })
+    Ok(task_id)
 }
 
 /// Not now: set the suggestion aside. It is never made again.

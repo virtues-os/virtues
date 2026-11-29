@@ -126,6 +126,17 @@ describe('Starting over', () => {
 		prePair.startOver();
 		expect(prePair.active).toBe(false);
 	});
+
+	it('forgets what this device remembered about Setup with the server', async () => {
+		shell().__VIRTUES_PAIRED__ = true;
+		const prePair = await load();
+		localStorage.setItem('virtues-setup:dev-a', JSON.stringify({ passed: ['mac'], continued: ['mac'] }));
+		localStorage.setItem('virtues-setup-start-with', 'days');
+
+		prePair.startOver();
+		expect(localStorage.getItem('virtues-setup:dev-a')).toBeNull();
+		expect(localStorage.getItem('virtues-setup-start-with')).toBeNull();
+	});
 });
 
 describe('Joining a server someone already uses', () => {

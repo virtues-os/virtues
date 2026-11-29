@@ -182,6 +182,9 @@ describe('Connect this iPhone', () => {
 		// Location was refused, so its row opens Settings instead of asking.
 		expect(row('Location').textContent).toContain('Open Settings');
 		expect(row('Health').textContent).toContain('Turn on');
+		// What happens to a photo, without naming where it goes (the manual does).
+		expect(row('Photo favorites').textContent).toContain('Virtues describes each one so you can search them.');
+		expect(target.textContent).not.toMatch(/model provider/i);
 
 		button('Skip for now')!.click();
 		expect(fake.pass).toHaveBeenCalledWith('phone');

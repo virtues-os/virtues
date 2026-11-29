@@ -376,8 +376,7 @@ column, top to bottom:
    - **Settings** (⋯), in order: Add cover or Change cover and Remove cover,
      Icon and color, Answers from (a slider from 0 to 100 with its number and
      a line that says what search does there, decision 4), Suggestions and
-     insights, then Finish, Archive, Move to background or Make active, and
-     Delete thread. There is no Rename. The menu leaves out what the server
+     insights, then Finish, Archive and Delete thread. There is no Rename. The menu leaves out what the server
      is too old to keep (a cover needs API 7, the two settings API 6).
 
    Under the name: the description on one line, which opens to edit when
@@ -410,7 +409,18 @@ column, top to bottom:
    - **A line from your server**, when `api/notes.rs` has a note about the
      thread: a mark, the sentence, and its actions as pills (the note's own
      action, "Why?", and "Not now" when pointed at). It sits under the tasks.
+   - **What your server suggests** for the thread, from the morning pass
+     (`api::suggestions`), sits where it would land. A task it would add is
+     a row under the tasks with the task's name, its day and "Add task".
+     Filing a record or archiving the thread is a line with the other lines
+     from your server, with "Add to thread" or "Archive". Each has "Why?",
+     which opens its sentence and the records it rests on, and "Not now",
+     which sets it aside for good. Nothing changes until you accept.
    - **Everything else**: pages, files, links, chats, events and messages.
+     The people, places and organizations a thread links are not rows
+     ("Yes, line only", 2026-11-28): the line under the description names
+     them. A name opens its page, and its menu removes the link when the
+     thread holds it directly. Past eight names the line ends "and N more".
      Chats come from `app_chats.thread_id` and the rest from
      `app_thread_items`. A row is the kind's icon, the title in the serif and
      a quiet word when there is one ("Your draft", "Reading…"). Dates show
@@ -422,6 +432,14 @@ How the table behaves:
   in a folder on a desktop. A page or a file is a sheet with a folded corner;
   a file carries its type (PDF, DOCX); a picture shows itself; a link, chat,
   event, message, person or place is a tile with its kind's glyph.
+- **Moving a row**, by drag or by Alt and an arrow, shows the new order at
+  once, before the server answers, and the row and the ones it passes glide
+  to their places (160 to 320ms by distance), in lines and in icons. Focus
+  stays on the moved row. If the save fails, the old order comes back.
+- **While you drag**, the rows part to show where the row would land: a row
+  gives way once the pointer is past its middle. Nothing is saved until you
+  let go. Taking the row out of the list, or cancelling, puts the list back.
+  There is no drop line.
 - **Your order** is `app_thread_items.sort_order`: a new item arrives at the
   top, and a thing you drag, or move with Alt and an arrow key, stays where
   you put it. By kind groups rows under small labels and the order holds
@@ -443,8 +461,9 @@ How the table behaves:
 
 Drawn on the canvas and not built:
 
-- A suggestion as a pill on a task row ("Move to Saturday"). It needs the
-  morning pass's suggestions (`app_suggestions`) to reach the task list.
+- A suggestion about a task you already have, as a pill on its row ("Move
+  to Saturday"). The pass suggests adding a task, filing a record or
+  archiving a thread; it has no kind about an existing task.
 - Selecting several rows, with "Chat about these".
 - A sheet that lists the keys.
 - A switch for which fields the header shows, and the tile taking its color
@@ -455,14 +474,29 @@ Drawn on the canvas and not built:
 Share waits for a preview of exactly what would leave the server
 ([publishing-plan.md](publishing-plan.md)).
 
-`current_status`, its author and refs, and `months` stay on `app_threads`
-and the page does not show them. Whether the morning pass still writes them,
-and where they would show, is open (slice 14). Whether Background threads
-stay is also open: the owner leaned toward removing them on 2026-11-28 and
-has not decided.
+`current_status`, its author and refs stay on `app_threads` and the page
+does not show them. Whether the morning pass still writes a status, and where
+it would show, is open (slice 14).
+
+Two things were removed on 2026-11-28, both the owner's calls:
+
+- **The monthly paragraphs** ("rm monthly paragraphs? not sure why/when we
+  added that"). They came from his own line of 2026-11-26, "app_threads
+  should have status and months in it?", and nothing ever wrote or showed
+  one. Migration 0118 drops `months`.
+- **Background threads, for now** ("rm background threads for now"). No page
+  offers the state, the server reads a request for it as active
+  (`open_state`), and migration 0118 makes every background thread active so
+  none is hidden. The check on `state` still allows `background`, so it can
+  come back without a migration. A thread is active, finished or archived.
 
 ### The sidebar
 
+- **Recent starts folded** ("recents should be closed default on sidebar",
+  2026-11-28), so the sidebar opens on your threads. Opening it is
+  remembered, as every group's fold is.
+- **A thread's rows fold open and shut** on the same timing as the groups
+  (`.fold`), one thread at a time.
 - **Doors, then Threads, then Recent.** Pinned goes. The Threads section lists
   every active thread in your order (`sort_order`): drag to reorder, or
   Alt+Up and Alt+Down. + makes a new thread.
@@ -504,7 +538,7 @@ One new table, `app_thread_time` (decision 11). `app_threads` changes:
 | `current_status`, `current_status_at` | kept |
 | `current_status_by` | new: `you` or `server` |
 | `current_status_refs` | new: what the status cites |
-| `months` | new jsonb: month → text, refs, written by, written at |
+| `months` | added in migration 0113 and dropped in 0118: nothing wrote or showed a month's paragraph |
 | `is_suggesting` | new: Suggestions and insights On / Off, default on |
 | `answers_from` | new: 0 (only this thread) to 1 (everything, no boost), default 0.5 (everything, thread weighted) |
 | `last_looked_at` | new: when the morning pass last read the thread |
@@ -649,16 +683,12 @@ changed, and `cd apps/web && pnpm check`.
     where a chat builds its `SearchOptions`, the left end as
     `ScopeMode::Exclusive`, the middle as today's boost, the right end as no
     boost.
-14. **Writing.** Not built, and open since slice 17: the folder page shows
-    neither the status nor the month paragraphs, so the owner has to say
-    whether the pass still writes them and where they would show. It rides the morning pass, which is the
-    thread-agent plan's slice 1 and does not exist yet. The columns it writes
-    (`current_status_by`, `current_status_refs`, `months`) exist, and the page
-    shows what is written. The thread-agent plan's slice 1 writes `status` with
-    `status_by = 'server'` and its refs. Add a monthly step to the same pass:
-    after a month closes, if enough happened in a thread, write that month's
-    paragraph into `months` with its refs. Never overwrite a month you edited.
-    It rides the pass's budget.
+14. **Writing.** Open since slice 17: the page does not show a thread's
+    status, so the owner has to say whether the morning pass still writes
+    one and where it would show. The pass can write `current_status` with
+    `current_status_by = 'server'` and its refs, and only the Threads door's
+    list shows it. The monthly paragraphs that were also planned here were
+    removed on 2026-11-28 (migration 0118).
 15. **Time in the app.** Built (d13a0cb12). The route is with the task
     routes for now (dated TODO) because the thread routes file was open in
     another session. The tab shell reports which thread the focused tab
@@ -702,6 +732,18 @@ changed, and `cd apps/web && pnpm check`.
     after View, Add and settings. There it takes no keys and no paste, and leaves out Chat, since the Inbox has
     its own field for asking about the thread. The old preview's parts
     (its head, one-line note, Up next, week bars) are deleted.
+22. **Suggestions on the thread page.** Built ("fix so that a suggestion
+    reaching a task row", 2026-11-28). `ThreadPage` reads the suggestions
+    store the Inbox uses and `ThreadList` draws each one for this thread.
+    Accepting a task reloads the tasks; filing reloads the thread.
+23. **The morning pass and suggestions run in committed code.** The pass
+    (`thread_pass`) and the suggestions API were committed as files with
+    nothing connecting them. The connections are now committed too: the two
+    module declarations, the start at boot, the suggestions routes, the
+    pass's tool list and its two write tools (`set_thread_status`,
+    `make_suggestion`) in the executor, the tool registry, the tool id list
+    and the app's tool names. No pass has been run against a model on a
+    real server.
 
 Then a run on a copy of a real server's snapshot before the pull request.
 
@@ -709,7 +751,8 @@ Then a run on a copy of a real server's snapshot before the pull request.
 
 The owner answered the open list on 2026-11-27. His words are quoted.
 
-1. **Backlog folds into Background** ("fold it in"). `state` has four values,
+1. **Backlog folds into Background** ("fold it in"). Background itself is
+   out of the app since 2026-11-28 (see "The thread page"). `state` has four values,
    `active`, `background`, `finished`, `archived` (named `dropped` until
    2026-11-28), and the State row four choices.
    This also settles the thread-agent plan's decision 15.

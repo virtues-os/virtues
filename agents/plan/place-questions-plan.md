@@ -74,7 +74,7 @@ Each test reads the last 8 weeks only.
 |---|---|---|
 | You keep going back | stays on 3 or more separate local days | "You've been here on 6 days since Oct 3." |
 | You stayed a long time | one stay of 3 hours or more, or a stay through the small hours at a place that is not home | "You spent the night here on Nov 14." |
-| Something else marks it | a `data_content_photo` taken within 150 m during a stay, or a `data_calendar_event` that overlaps a stay | "You took photos here on Nov 9." |
+| Something else marks it | a `data_content_photo` taken within 150 m during a stay, or a `data_calendar_event` during a stay whose location starts with the name of a place the map has within 60 m | "You took photos here on Nov 9." |
 
 Tests over a weighted score: a score needs tuning and cannot explain itself,
 while each test is one sentence the question can show. The 8-week window is

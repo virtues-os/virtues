@@ -12,8 +12,8 @@
 <plist version="1.0">
 <dict>
     <key>NSAudioCaptureUsageDescription</key>
-    <string>Virtues records the other side of your calls and sends it to your box.</string>
+    <string>Virtues records the other side of your calls on this Mac.</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Virtues records your side of your calls and sends it to your box.</string>
+    <string>Virtues records your side of your calls on this Mac.</string>
 </dict>
 </plist>

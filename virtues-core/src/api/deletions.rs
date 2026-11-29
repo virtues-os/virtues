@@ -10,6 +10,9 @@
 //!     `data_*` table checks before an insert, so no sync brings it back;
 //!   - deletes the row;
 //!   - clears its search index rows and its `wiki_refs` links;
+//!   - takes its quoted line out of every suggestion that rests on it
+//!     (`forget_quotes`), and drops a suggestion still waiting on an answer
+//!     once too little of what it rests on is left;
 //!   - deletes the files it owns: a message's attachments, a recording's
 //!     audio.
 //!
@@ -611,6 +614,9 @@ pub struct Removed {
     pub search_entries: u64,
     /// `wiki_refs` rows.
     pub links: u64,
+    /// Suggestions whose evidence quoted a deleted record: the line taken
+    /// out, or the suggestion dropped.
+    pub quotes: u64,
     /// Attachment and audio files.
     pub files: u64,
     /// Tombstones written.
@@ -658,6 +664,7 @@ impl Removed {
             "records": self.records,
             "search_entries": self.search_entries,
             "links": self.links,
+            "quotes": self.quotes,
             "files": self.files,
             "tombstones": self.tombstones,
             "raw_records": self.raw_records,
@@ -924,6 +931,7 @@ async fn delete_batch(
         .execute(&mut *tx)
         .await?
         .rows_affected();
+    let quotes = forget_quotes(&mut tx, &record_routes(table, ids)).await?;
     let records = sqlx::query(&format!("DELETE FROM public.{} WHERE id = ANY($1)", table.name))
         .bind(ids)
         .execute(&mut *tx)
@@ -934,6 +942,7 @@ async fn delete_batch(
     removed.tombstones += tombstones;
     removed.search_entries += search_entries;
     removed.links += links;
+    removed.quotes += quotes;
     removed.records += records;
     removed.add_table(table, records);
     if records > 0 {
@@ -948,6 +957,73 @@ async fn delete_batch(
         }
     }
     Ok(())
+}
+
+/// The `/record/<ontology>/<id>` routes a suggestion's evidence names these
+/// rows by. The ontology is the one the table's rows are indexed under; the
+/// table's own name without `data_` covers a table no ontology names.
+fn record_routes(table: &Table, ids: &[String]) -> Vec<String> {
+    let mut kinds: Vec<String> = table.ontologies.iter().map(|o| o.to_string()).collect();
+    let plain = table.name.trim_start_matches("data_").to_string();
+    if !kinds.contains(&plain) {
+        kinds.push(plain);
+    }
+    kinds.iter().flat_map(|k| ids.iter().map(move |id| format!("/record/{k}/{id}"))).collect()
+}
+
+/// Take the deleted records' quoted lines out of every suggestion's
+/// evidence. A suggestion keeps a line of each record it rests on, with the
+/// record's own words, so without this a deleted message's text would stay in
+/// the database inside a suggestion, accepted or dismissed.
+///
+/// A suggestion is dropped once too little is left to show for it: a morning
+/// pass suggestion with no line left (its table refuses an empty list,
+/// whatever its status), and a setup pass suggestion still waiting on an
+/// answer with fewer than the two it needs. Any other keeps its row, without
+/// the lines.
+async fn forget_quotes(tx: &mut Transaction<'_, Postgres>, routes: &[String]) -> Result<u64> {
+    if routes.is_empty() {
+        return Ok(0);
+    }
+    const QUOTES: &str = "EXISTS (SELECT 1 FROM jsonb_array_elements(evidence) e WHERE e->>'route' = ANY($1))";
+    const LEFT: &str = "(SELECT coalesce(jsonb_agg(e), '[]'::jsonb) FROM jsonb_array_elements(evidence) e \
+                        WHERE NOT (coalesce(e->>'route', '') = ANY($1)))";
+    let mut changed = 0;
+    // `app_suggestions` may not hold an empty list, so a row that would be
+    // left with none goes first, whatever its status. Its record is gone, so
+    // the morning pass can't suggest it again.
+    changed += sqlx::query(&format!(
+        "DELETE FROM app_suggestions WHERE {QUOTES} AND jsonb_array_length({LEFT}) = 0"
+    ))
+    .bind(routes)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected();
+    changed += sqlx::query(&format!("UPDATE app_suggestions SET evidence = {LEFT} WHERE {QUOTES}"))
+        .bind(routes)
+        .execute(&mut **tx)
+        .await?
+        .rows_affected();
+    // The setup pass's suggestions arrive with migration 0103. A server that
+    // has not applied it has none to change.
+    // TODO(2026-11-28): drop this check once 0103 is committed and applied.
+    let has_setup_suggestions: bool =
+        sqlx::query_scalar("SELECT to_regclass('public.app_thread_suggestions') IS NOT NULL").fetch_one(&mut **tx).await?;
+    if has_setup_suggestions {
+        changed += sqlx::query(&format!(
+            "DELETE FROM app_thread_suggestions WHERE {QUOTES} AND status = 'open' AND jsonb_array_length({LEFT}) < 2"
+        ))
+        .bind(routes)
+        .execute(&mut **tx)
+        .await?
+        .rows_affected();
+        changed += sqlx::query(&format!("UPDATE app_thread_suggestions SET evidence = {LEFT} WHERE {QUOTES}"))
+            .bind(routes)
+            .execute(&mut **tx)
+            .await?
+            .rows_affected();
+    }
+    Ok(changed)
 }
 
 /// Delete the files a batch of rows owns. Returns how many went.
@@ -1121,6 +1197,48 @@ mod tests {
         assert!(receipt["lifted_at"].is_string(), "the receipt says when its records were let back: {receipt}");
         heart_rate(&pool, "hr_b", "ios:hr:b", "2026-03-03T10:05:00Z").await;
         assert_eq!(count(&pool, "SELECT count(*) FROM data_health_heart_rate").await, 2);
+    }
+
+    /// A suggestion stops quoting a deleted record. One still open is dropped
+    /// once it rests on nothing; one already answered keeps its row, without
+    /// the line.
+    #[sqlx::test]
+    async fn a_deletion_takes_the_record_out_of_every_suggestion_that_quotes_it(pool: PgPool) {
+        heart_rate(&pool, "hr_a", "ios:hr:a", "2026-03-03T10:00:00Z").await;
+        heart_rate(&pool, "hr_b", "ios:hr:b", "2026-03-03T10:05:00Z").await;
+        sqlx::query("INSERT INTO app_threads (id, name) VALUES ('th_run', 'Morning runs')").execute(&pool).await.unwrap();
+        let line = |id: &str| json!({ "text": format!("Mar 3: a reading ({id})"), "route": format!("/record/health_heart_rate/{id}") });
+        for (id, status, evidence) in [
+            ("s_open_only_a", "open", json!([line("hr_a")])),
+            ("s_open_both", "open", json!([line("hr_a"), line("hr_b")])),
+            ("s_done_only_a", "accepted", json!([line("hr_a")])),
+            ("s_done_both", "dismissed", json!([line("hr_a"), line("hr_b")])),
+        ] {
+            let decided = if status == "open" { None } else { Some(chrono::Utc::now()) };
+            sqlx::query(
+                "INSERT INTO app_suggestions (id, key, kind, thread_id, sentence, evidence, status, decided_at) \
+                 VALUES ($1, $1, 'task', 'th_run', 'Add a task for the next run.', $2, $3, $4)",
+            )
+            .bind(id)
+            .bind(&evidence)
+            .bind(status)
+            .bind(decided)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        let removed = delete_rows(&pool, "data_health_heart_rate", &["hr_a".to_string()]).await.unwrap();
+        assert_eq!(removed.quotes, 4);
+        let left: Vec<(String, Value)> = sqlx::query_as("SELECT id, evidence FROM app_suggestions ORDER BY id")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        let ids: Vec<&str> = left.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(ids, ["s_done_both", "s_open_both"], "a suggestion left with nothing to show is gone");
+        for (_, evidence) in &left {
+            assert_eq!(evidence, &json!([line("hr_b")]), "the deleted record's line is still quoted");
+        }
     }
 
     #[sqlx::test]

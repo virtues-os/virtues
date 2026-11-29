@@ -12,7 +12,9 @@
 //! history never turns into hundreds of questions: you keep going back (stays
 //! on `RETURN_DAYS` days or more), you stayed a long time (one stay of
 //! `LONG_STAY_MS` or a night away from home), or something else marks it (a
-//! photo taken there, or a calendar event, during a stay). A single stop under
+//! photo taken there during a stay, or a calendar event during one whose
+//! location names a place the map has right there; an event's location
+//! alone says little, since some calendars give every event one). A single stop under
 //! `SHORT_STOP_MS` is never asked about. Home and Work come first, then places
 //! you keep going back to by hours, then the other two tests, latest first.
 //!
@@ -393,7 +395,8 @@ pub struct Question {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Reason {
     /// `returns` (stays on several days), `long` (one long stay), `night` (a
-    /// night there, away from home), `photos` or `calendar`.
+    /// night there, away from home), `photos`, or `calendar` (an event whose
+    /// location names a place the map has there).
     pub test: &'static str,
     /// For `returns` the first of those days, otherwise the latest day that
     /// passed the test, in the place's own time.
@@ -439,9 +442,9 @@ fn window_ms(p: &Place, now: DateTime<Utc>) -> i64 {
     window_stays(p, now).map(|(s, e)| (*e - *s).num_milliseconds().max(0)).sum()
 }
 
-/// The third test, for `places`: a photo taken within `MARK_M` of a place
-/// during one of its stays in the window, else a calendar event during one,
-/// with the latest such day.
+/// The photo half of the third test, for `places`: a photo taken within
+/// `MARK_M` of a place during one of its stays in the window, with the
+/// latest such day. The calendar half is `calendar_match`.
 async fn marks(pool: &PgPool, places: &[&Place], now: DateTime<Utc>) -> Result<HashMap<String, Reason>> {
     let (mut ids, mut starts, mut ends, mut lats, mut lons) = (vec![], vec![], vec![], vec![], vec![]);
     for p in places {
@@ -461,16 +464,10 @@ async fn marks(pool: &PgPool, places: &[&Place], now: DateTime<Utc>) -> Result<H
     let rows = sqlx::query(
         "WITH s AS (SELECT * FROM unnest($1::text[], $2::timestamptz[], $3::timestamptz[], $4::float8[], $5::float8[]) \
          AS s(place, started_at, ended_at, lat, lon)) \
-         SELECT s.place, 'photos' AS test, max(ph.occurred_at) AS at FROM s \
+         SELECT s.place, max(ph.occurred_at) AS at FROM s \
          JOIN data_content_photo ph ON ph.occurred_at >= s.started_at AND ph.occurred_at < s.ended_at \
          AND ph.kind <> 'screenshot' AND ph.deleted_at_source IS NULL AND NOT ph.is_archived \
          AND abs(ph.latitude - s.lat) < $6 AND abs(ph.longitude - s.lon) < $6 / greatest(cos(radians(s.lat)), 0.01) \
-         GROUP BY s.place \
-         UNION ALL \
-         SELECT s.place, 'calendar', max(e.started_at) FROM s \
-         JOIN data_calendar_event e ON e.started_at < s.ended_at AND e.ended_at > s.started_at \
-         AND NOT e.is_all_day AND e.deleted_at_source IS NULL AND NOT e.is_archived \
-         AND lower(coalesce(e.status, '')) <> 'cancelled' AND lower(coalesce(e.response_status, '')) <> 'declined' \
          GROUP BY s.place",
     )
     .bind(&ids)
@@ -481,23 +478,54 @@ async fn marks(pool: &PgPool, places: &[&Place], now: DateTime<Utc>) -> Result<H
     .bind(deg)
     .fetch_all(pool)
     .await?;
-    let mut out: HashMap<String, Reason> = HashMap::new();
+    let mut out = HashMap::new();
     for r in rows {
         let id: String = r.try_get("place")?;
-        let test: String = r.try_get("test")?;
         let at: DateTime<Utc> = r.try_get("at")?;
+        // absent-ok: this is a lookup in `places`, not a query result. The ids
+        // sent to the query came from `places`, so the place is found.
         let tz = places.iter().find(|p| p.id == id).map(|p| p.tz).unwrap_or(chrono_tz::UTC);
-        let reason = Reason { test: if test == "photos" { "photos" } else { "calendar" }, day: local(at, tz).date(), days: 0 };
-        // A photo is the stronger mark: it was taken there.
-        match out.get(&id) {
-            Some(had) if had.test == "photos" => {}
-            _ if reason.test == "calendar" && out.contains_key(&id) => {}
-            _ => {
-                out.insert(id, reason);
-            }
-        }
+        out.insert(id, Reason { test: "photos", day: local(at, tz).date(), days: 0 });
     }
     Ok(out)
+}
+
+/// The calendar events that name a location during `stays` (`(place, start,
+/// end)`), as their location in lower case and their start, by place. Not
+/// cancelled, not declined, not all day.
+async fn located_events(pool: &PgPool, stays: &[(String, DateTime<Utc>, DateTime<Utc>)]) -> Result<HashMap<String, Vec<(String, DateTime<Utc>)>>> {
+    if stays.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let ids: Vec<&str> = stays.iter().map(|(p, _, _)| p.as_str()).collect();
+    let starts: Vec<DateTime<Utc>> = stays.iter().map(|(_, s, _)| *s).collect();
+    let ends: Vec<DateTime<Utc>> = stays.iter().map(|(_, _, e)| *e).collect();
+    let rows = sqlx::query(
+        "SELECT DISTINCT s.place, lower(trim(e.location_name)) AS location, e.started_at FROM data_calendar_event e \
+         JOIN unnest($1::text[], $2::timestamptz[], $3::timestamptz[]) AS s(place, a, b) ON e.started_at < s.b AND e.ended_at > s.a \
+         WHERE nullif(trim(e.location_name), '') IS NOT NULL AND NOT e.is_all_day \
+         AND e.deleted_at_source IS NULL AND NOT e.is_archived \
+         AND lower(coalesce(e.status, '')) <> 'cancelled' AND lower(coalesce(e.response_status, '')) <> 'declined'",
+    )
+    .bind(&ids)
+    .bind(&starts)
+    .bind(&ends)
+    .fetch_all(pool)
+    .await?;
+    let mut out: HashMap<String, Vec<(String, DateTime<Utc>)>> = HashMap::new();
+    for r in rows {
+        out.entry(r.try_get("place")?).or_default().push((r.try_get("location")?, r.try_get("started_at")?));
+    }
+    Ok(out)
+}
+
+/// The latest event whose location starts with the name of a place the map
+/// has near the stay, as that place's name and the event's start.
+fn calendar_match(naming: &Naming, events: &[(String, DateTime<Utc>)]) -> Option<(String, DateTime<Utc>)> {
+    events
+        .iter()
+        .filter_map(|(location, at)| naming.candidates.iter().find(|c| location.starts_with(&c.name.to_lowercase())).map(|c| (c.name.clone(), *at)))
+        .max_by_key(|(_, at)| *at)
 }
 
 /// Which of the queue to return, by index: the questions already shown keep
@@ -539,29 +567,6 @@ async fn stay_points(pool: &PgPool, p: &Place, now: DateTime<Utc>) -> Result<Vec
     .fetch_all(pool)
     .await?;
     rows.iter().map(|r| Ok([r.try_get("latitude")?, r.try_get("longitude")?])).collect()
-}
-
-/// A nearby place your calendar names during one of the place's stays: an
-/// event whose location starts with that place's name.
-async fn calendar_names(pool: &PgPool, p: &Place, naming: &Naming) -> Result<Option<String>> {
-    if naming.candidates.is_empty() {
-        return Ok(None);
-    }
-    let (starts, ends): (Vec<_>, Vec<_>) = p.stays.iter().copied().unzip();
-    let locations: Vec<String> = sqlx::query_scalar(
-        "SELECT DISTINCT lower(e.location_name) FROM data_calendar_event e \
-         JOIN unnest($1::timestamptz[], $2::timestamptz[]) AS s(a, b) ON e.started_at < s.b AND e.ended_at > s.a \
-         WHERE e.location_name IS NOT NULL AND NOT e.is_all_day AND e.deleted_at_source IS NULL AND NOT e.is_archived",
-    )
-    .bind(&starts)
-    .bind(&ends)
-    .fetch_all(pool)
-    .await?;
-    Ok(naming
-        .candidates
-        .iter()
-        .find(|c| locations.iter().any(|l| l.starts_with(&c.name.to_lowercase())))
-        .map(|c| c.name.clone()))
 }
 
 /// The start of today in the server's home zone.
@@ -669,6 +674,19 @@ pub async fn review(pool: &PgPool, more: bool) -> Result<Review> {
     for (id, r) in marks(pool, &unmarked, now).await? {
         reasons.insert(id, r);
     }
+    // The calendar half: an event during a recent stay that names a place the
+    // map has there. Only places with such an event are looked up.
+    let mut tiles = Tiles::default();
+    let unmarked: Vec<&Place> = unmarked.into_iter().filter(|p| !reasons.contains_key(&p.id)).collect();
+    let recent: Vec<(String, DateTime<Utc>, DateTime<Utc>)> =
+        unmarked.iter().flat_map(|p| window_stays(p, now).map(|&(s, e)| (p.id.clone(), s, e))).collect();
+    let located = located_events(pool, &recent).await?;
+    for p in unmarked.iter().filter(|p| located.contains_key(&p.id)) {
+        let naming = tiles.name(p.latitude, p.longitude).await;
+        if let Some((_, at)) = calendar_match(&naming, &located[&p.id]) {
+            reasons.insert(p.id.clone(), Reason { test: "calendar", day: local(at, p.tz).date(), days: 0 });
+        }
+    }
     let rank = |p: &Place| -> (u8, i64) {
         match (role(p).0, reasons.get(&p.id)) {
             ("home", _) => (0, 0),
@@ -684,7 +702,6 @@ pub async fn review(pool: &PgPool, more: bool) -> Result<Review> {
 
     // A place the map names clearly is not asked about; that takes a lookup,
     // so only places that would be asked are looked up.
-    let mut tiles = Tiles::default();
     let mut asked: Vec<(&Place, Naming, PlaceTitle)> = Vec::new();
     for p in queue {
         let naming = tiles.name(p.latitude, p.longitude).await;
@@ -739,6 +756,8 @@ pub async fn review(pool: &PgPool, more: bool) -> Result<Review> {
 
     let mut questions = Vec::new();
     for (p, naming, t) in chosen {
+        let all: Vec<(String, DateTime<Utc>, DateTime<Utc>)> = p.stays.iter().map(|&(s, e)| (p.id.clone(), s, e)).collect();
+        let suggested = located_events(pool, &all).await?.get(&p.id).and_then(|ev| calendar_match(&naming, ev)).map(|(name, _)| name);
         let (ask, changed) = role(p);
         let (recall, best_day) = recall_line(&p.stays, p.tz);
         let (hours_a_week, nights_a_week) = per_week(p);
@@ -751,7 +770,7 @@ pub async fn review(pool: &PgPool, more: bool) -> Result<Review> {
             hours: p.hours(),
             stop_count: p.stays.len(),
             overnight: p.night_ms > OVERNIGHT_MS,
-            suggested: calendar_names(pool, p, &naming).await?,
+            suggested,
             naming,
             rejected_match: p.rejected_match.clone(),
             title: t.title,
@@ -1527,5 +1546,33 @@ mod tests {
         assert!(review(&pool, false).await.unwrap().questions.iter().all(|q| q.id != id), "twice: not asked again");
         answer(&pool, &id, &Answer { kind: "reopen".into(), name: None, category: None, lat: None, lon: None, undoes: None }).await.unwrap();
         assert!(review(&pool, false).await.unwrap().questions.iter().any(|q| q.id == id), "reopened: asked again");
+    }
+
+    #[sqlx::test]
+    async fn a_calendar_location_alone_does_not_mark_a_place(pool: PgPool) {
+        // A one-hour stay passes neither of the first two tests, and out at
+        // sea the map names nothing the event's location could match.
+        sea_stay(&pool, "sea_meeting", -32.0, 3, 1).await;
+        sqlx::query(
+            "INSERT INTO data_calendar_event (id, title, location_name, started_at, ended_at, source_stream_id, source_table, source_provider) \
+             SELECT 'ev_meeting', 'Planning', 'Harbor Office, 4 Pier St', v.started_at + interval '10 minutes', v.started_at + interval '40 minutes', \
+             's_ev_meeting', 'data_calendar_event', 'test' FROM data_location_visit v WHERE v.id = 'v_sea_meeting'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let r = review(&pool, false).await.unwrap();
+        assert!(r.questions.iter().all(|q| q.id != "sea_meeting"), "a location the map does not have there marks nothing");
+    }
+
+    #[test]
+    fn a_calendar_event_marks_a_place_when_its_location_names_one_nearby() {
+        let near = |name: &str| Candidate { meters: 20.0, kind: "office".into(), category: "work", name: name.into(), lat: 0.0, lon: 0.0 };
+        let naming = Naming { candidates: vec![near("Harbor Office"), near("Corner Cup")], ..Default::default() };
+        let (early, late) = (at(11, 3, 9), at(11, 10, 9));
+        let events = vec![("harbor office, 4 pier st".to_string(), early), ("conference room b".to_string(), late), ("corner cup".to_string(), late)];
+        assert_eq!(calendar_match(&naming, &events), Some(("Corner Cup".to_string(), late)), "the latest matching event");
+        assert_eq!(calendar_match(&naming, &events[1..2]), None, "a room the map does not know marks nothing");
+        assert_eq!(calendar_match(&Naming::default(), &events), None);
     }
 }

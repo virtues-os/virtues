@@ -36,11 +36,17 @@ vi.mock('$lib/utils/platform', async (orig) => ({
 	},
 }));
 
-const fakeSetup = vi.hoisted(() => ({
-	chats: [] as ChatHistory[],
-	refresh: vi.fn(async () => {}),
-	pass: vi.fn(),
-}));
+/** The store's record of exports asked for, reactive as the store's is. */
+class FakeSetup {
+	chats: ChatHistory[] = [];
+	exportsAsked = $state<Record<string, string>>({});
+	askedExport = vi.fn((site: string, at: string) => {
+		this.exportsAsked = { ...this.exportsAsked, [site]: at };
+	});
+	refresh = vi.fn(async () => {});
+	pass = vi.fn();
+}
+const fakeSetup = new FakeSetup();
 vi.mock('../setup.svelte', async (orig) => ({ ...(await orig<Record<string, unknown>>()), setup: fakeSetup }));
 
 const { default: StepChats } = await import('./StepChats.svelte');
@@ -98,6 +104,7 @@ beforeEach(() => {
 	imports.importFile.mockImplementation(async () => 'Brought in your chats.');
 	localStorage.clear();
 	fakeSetup.chats = [];
+	fakeSetup.exportsAsked = {};
 	platform.isIOS = false;
 	platform.isPhoneBrowser = false;
 	platform.isAppleKeyboard = false;
@@ -148,6 +155,7 @@ describe('a site row', () => {
 		button('Request export')!.click();
 		await vi.waitFor(() => expect(bridge.openExternal).toHaveBeenCalledWith('https://chatgpt.com/#settings/DataControls'));
 		flushSync();
+		expect(fakeSetup.askedExport).toHaveBeenCalledWith('chatgpt', expect.any(String));
 		expect(text()).toContain('You asked for your export today.');
 		expect(button('Request export')).toBeUndefined();
 		expect(button('Continue')).toBeTruthy();
@@ -234,7 +242,7 @@ describe("the page's own import", () => {
 
 describe('moving on', () => {
 	it('records Continue as continued', () => {
-		localStorage.setItem('virtues-setup-export-asked', JSON.stringify({ chatgpt: new Date().toISOString() }));
+		fakeSetup.exportsAsked = { chatgpt: new Date().toISOString() };
 		show();
 		button('Continue')!.click();
 		expect(fakeSetup.pass).toHaveBeenCalledWith('chats', 'continued');

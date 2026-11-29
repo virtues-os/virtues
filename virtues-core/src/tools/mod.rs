@@ -33,6 +33,7 @@ pub(crate) mod google;
 pub(crate) mod sql_query;
 pub(crate) mod sql_write;
 pub(crate) mod tasks;
+pub(crate) mod thread_pass;
 pub(crate) mod sudo_shell;
 pub(crate) mod sql_sudo;
 pub(crate) mod sudo_gate;
@@ -202,6 +203,12 @@ const REQUEST_RUN_ALLOWED_TOOLS: &[&str] = &[
 /// Tools for a request's background run: the allowlist above.
 pub fn get_tools_for_request() -> Vec<serde_json::Value> {
     tools_named(REQUEST_RUN_ALLOWED_TOOLS)
+}
+
+/// Tools for the morning pass over one thread (`crate::thread_pass`): the
+/// chat's reads, and its two writes.
+pub fn get_tools_for_thread_pass() -> Vec<serde_json::Value> {
+    tools_named(crate::thread_pass::PASS_TOOLS)
 }
 
 /// The tools behind the CLI's data verbs (`virtues query`, `search`,

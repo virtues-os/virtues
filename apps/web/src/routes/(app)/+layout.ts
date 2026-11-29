@@ -1,6 +1,7 @@
 import { redirect } from '@sveltejs/kit';
 import type { LayoutLoad } from './$types';
 import { boxBelowFloor } from '$lib/boxApi';
+import { joinedDone } from '$lib/components/setup/memory';
 import type { SetupState } from '$lib/api/client';
 import { setupStateStore } from '$lib/stores/setupState.svelte';
 import { sidebarDoors } from '$lib/stores/sidebarDoors.svelte';
@@ -150,9 +151,14 @@ const loadShell: LayoutLoad = async ({ fetch, url }) => {
 				// {skipped:false}` sets, and the only way to walk Setup again on
 				// a box that has a source. Setup's close turns it `active`, so
 				// this cannot trap anyone.
+				//
+				// A device that joined Setup while another device was running
+				// it, and finished its own step, goes in: the server's Setup is
+				// the other device's to close (setup/memory.ts).
 				if (
-					setup.onboarding_status === 'onboarding' ||
-					(setup.onboarding_complete === false && setup.onboarding_status !== 'active')
+					!joinedDone(sessionData.user?.device_id) &&
+					(setup.onboarding_status === 'onboarding' ||
+						(setup.onboarding_complete === false && setup.onboarding_status !== 'active'))
 				) {
 					throw redirect(303, '/onboarding');
 				}

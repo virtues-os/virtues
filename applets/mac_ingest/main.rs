@@ -108,10 +108,28 @@ async fn main() -> Result<()> {
 
     // Sessions are held OPEN across batches, so the sessionizer must know whose
     // machine this is: two Macs would otherwise close each other's sessions.
-    let device_id = payload
-        .get("device_id")
-        .and_then(|v| v.as_str())
-        .unwrap_or("mac");
+    // The id comes from the device the server authenticated, never from the
+    // body: a body that names another Mac must not close that Mac's sessions,
+    // tombstone its bookmarks or overwrite its permissions.
+    let authenticated = authenticated_device_id(&pool).await?;
+    if let (Some(auth), Some(claimed)) = (
+        authenticated.as_deref(),
+        payload.get("device_id").and_then(|v| v.as_str()),
+    ) {
+        if auth != claimed {
+            tracing::warn!(
+                authenticated = auth,
+                claimed,
+                "mac_ingest: the payload names a different device; using the authenticated one"
+            );
+        }
+    }
+    let device_id = authenticated.as_deref().unwrap_or(UNANCHORED_DEVICE);
+
+    // Postgres text and jsonb cannot store U+0000. The lake above keeps the
+    // records as sent; what reaches the tables has it removed.
+    let app_events: Vec<Value> = app_events.iter().map(transform::without_nul).collect();
+    let bookmarks: Vec<Value> = bookmarks.iter().map(transform::without_nul).collect();
 
     let app_written = sessionize::ingest(&pool, device_id, &app_events).await?;
     let browser_written = transform::write_browser_history(&pool, &browser).await?;
@@ -135,7 +153,12 @@ async fn main() -> Result<()> {
     // `device_info` already carries the client's build identity the same way;
     // permissions belong beside it, as a property of the device rather than of
     // any one run — a run scrolls out of history, a revoked permission persists.
-    if let Some(health) = payload.get("collector_health").filter(|h| h.is_object()) {
+    // Only for an authenticated device: with none, there is no device row this
+    // run may write to.
+    if let (Some(device_id), Some(health)) = (
+        authenticated.as_deref(),
+        payload.get("collector_health").filter(|h| h.is_object()),
+    ) {
         if let Err(e) = record_device_permissions(&pool, device_id, health).await {
             // Never fail an ingest over telemetry — the records matter more.
             tracing::warn!(device_id, error = %e, "could not record collector permissions");
@@ -178,6 +201,44 @@ async fn main() -> Result<()> {
         )
     };
     output(&summary, &input.config)
+}
+
+/// The device id sessions and bookmarks are filed under when this run has no
+/// authenticated device: a run started on the server itself, or an applet with
+/// no device anchor.
+const UNANCHORED_DEVICE: &str = "mac";
+
+/// The device this run is for, as the server authenticated it.
+///
+/// The webhook lets a proven device drive only the applets anchored to it
+/// (`app_applets.device_id`), and every paired Mac gets its own `mac_ingest`
+/// anchored to its device. So the run's applet's anchor is the authenticated
+/// device. The runner names the run in `VIRTUES_APPLET_RUN_ID`.
+///
+/// `None` when there is no run id (the binary run by hand) or the applet has
+/// no anchor.
+async fn authenticated_device_id(pool: &sqlx::PgPool) -> Result<Option<String>> {
+    let Some(run_id) = std::env::var("VIRTUES_APPLET_RUN_ID")
+        .ok()
+        .filter(|v| !v.is_empty())
+    else {
+        return Ok(None);
+    };
+    device_for_run(pool, &run_id).await
+}
+
+async fn device_for_run(pool: &sqlx::PgPool, run_id: &str) -> Result<Option<String>> {
+    // `fetch_optional` then flatten: no row (an unknown run) and a NULL anchor
+    // both mean there is no authenticated device.
+    let anchor: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT a.device_id FROM app_applet_runs r
+           JOIN app_applets a ON a.id = r.applet_id
+          WHERE r.id = $1",
+    )
+    .bind(run_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(anchor.flatten())
 }
 
 /// Store the collector's self-reported permissions on its device row, beside
@@ -291,4 +352,43 @@ fn residual_envelope(payload: &Value) -> Value {
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
     Value::Object(residual)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[sqlx::test(migrations = "../virtues-core/migrations")]
+    async fn the_device_is_the_runs_applet_anchor(pool: sqlx::PgPool) {
+        sqlx::query(
+            "INSERT INTO app_device (id, user_id, kind, label)
+             VALUES ('dev_mac_a', '00000000-0000-0000-0000-000000000001', 'sensor', 'Mac')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app_applets (id, name, device_id) VALUES
+                ('applet_mac_a', 'mac_ingest', 'dev_mac_a'),
+                ('applet_free', 'mac_ingest', NULL)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app_applet_runs (id, applet_id, trigger) VALUES
+                ('run_a', 'applet_mac_a', 'webhook'),
+                ('run_free', 'applet_free', 'webhook')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        assert_eq!(
+            device_for_run(&pool, "run_a").await.unwrap().as_deref(),
+            Some("dev_mac_a")
+        );
+        assert_eq!(device_for_run(&pool, "run_free").await.unwrap(), None);
+        assert_eq!(device_for_run(&pool, "run_unknown").await.unwrap(), None);
+    }
 }

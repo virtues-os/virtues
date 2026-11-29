@@ -56,6 +56,7 @@ pub mod server;
 pub mod setup;
 pub mod storage;
 pub mod task_runner;
+pub mod thread_pass;
 pub mod timezone;
 pub mod virtues_api;
 pub mod tools;

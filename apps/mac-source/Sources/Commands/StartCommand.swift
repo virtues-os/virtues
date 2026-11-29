@@ -30,6 +30,11 @@ struct StartCommand: ParsableCommand {
         // "nothing is happening" when plenty was). Cheap to make it honest.
         setvbuf(stdout, nil, _IOLBF, 0)
 
+        // Everything the collector writes stays readable by this user only, and
+        // an install from before that rule is tightened here.
+        PrivateFiles.restrictNewFiles()
+        PrivateFiles.secureExisting()
+
         // Load config
         guard let config = Config.load() else {
             throw ConfigError.notConfigured
@@ -57,6 +62,8 @@ struct StartCommand: ParsableCommand {
         print("Accessibility:    \(WindowTitle.isTrusted ? "granted" : "DENIED (window titles will be empty)")")
         // Call recording is on by default, so ask for its two grants now. The
         // daemon starts during Setup; asking here keeps the prompts out of a call.
+        // The recordings stay in ~/.virtues/call-audio on this Mac: nothing
+        // uploads them yet.
         CallAudioPermission.requestIfNeeded()
         print("Press Ctrl+C to stop\n")
 
@@ -95,6 +102,9 @@ struct StartCommand: ParsableCommand {
         // indistinguishable from using it.
         let presenceMonitor = PresenceMonitor(queue: queue)
         let uploader = Uploader(queue: queue, config: config)
+        // A first sync queues a whole history in a minute or two. Send it as
+        // it is queued rather than on the uploader's next 5-minute tick.
+        messageMonitor.onBacklogQueued = { uploader.kick() }
 
         // Store globally for signal handlers
         globalMonitor = monitor

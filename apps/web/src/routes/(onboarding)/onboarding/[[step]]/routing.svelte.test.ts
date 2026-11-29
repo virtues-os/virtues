@@ -1,6 +1,7 @@
 /**
- * Where /onboarding sends a person: bare /onboarding, a step in the URL that
- * can't be shown, and the close bounced back by the app's gate. The routing
+ * Where /onboarding sends a person: bare /onboarding, the step after this
+ * one, a step in the URL that can't be shown, and the close bounced back by
+ * the app's gate. The routing
  * decisions live in ./routing.ts, so the page is not mounted; they are read
  * against the real Setup store, fed invented server rows.
  */
@@ -30,7 +31,7 @@ vi.mock('$lib/api/client', () => ({
 }));
 
 const { setup } = await import('$lib/components/setup/setup.svelte');
-const { bounceTarget, isBounceBack, redirectFor, serverAnswered, startAt } = await import('./routing');
+const { bounceTarget, isBounceBack, nextStep, redirectFor, serverAnswered, startAt } = await import('./routing');
 
 /** Where the page's `$effect` sends the step `param` in the URL. */
 function redirectFrom(param: string) {
@@ -81,6 +82,29 @@ describe('bare /onboarding', () => {
 		setup.pass('chats', 'continued');
 		setup.pass('meet');
 		expect(startAt(setup.resumeAt)).toBe('finish');
+	});
+});
+
+describe('the step after this one', () => {
+	it('passes over steps already done', () => {
+		requiredDone();
+		setup.pass('mac', 'continued');
+		expect(nextStep(setup.steps, 'welcome', false)).toBe('phone');
+		setup.pass('phone', 'continued');
+		setup.pass('chats', 'continued');
+		expect(nextStep(setup.steps, 'phone', false)).toBe('meet');
+		setup.pass('meet');
+		expect(nextStep(setup.steps, 'chats', false)).toBeNull();
+	});
+
+	it('walks every step again, done or not, when Settings asks for it, all but Server', () => {
+		requiredDone();
+		for (const id of ['mac', 'phone', 'chats'] as const) setup.pass(id, 'continued');
+		setup.pass('meet');
+		const walk: string[] = [];
+		let at: ReturnType<typeof nextStep> = 'welcome';
+		while ((at = nextStep(setup.steps, at, true))) walk.push(at);
+		expect(walk).toEqual(['names', 'ai', 'mac', 'phone', 'chats', 'more', 'meet']);
 	});
 });
 
