@@ -63,6 +63,8 @@
 		type OpenedPage,
 	} from "./pageDocument";
 	import { onDestroy, onMount, tick, untrack } from "svelte";
+	import { motionMs } from "$lib/utils/motion";
+	import { reducedMotion } from "$lib/stores/motion.svelte";
 	import { usePageActions, usePageStatus, type StatusMark } from "$lib/stores/paneActions.svelte";
 	import { aiSession } from "$lib/ai/aiSession.svelte";
 
@@ -225,6 +227,40 @@
 	// A removed cover is still sliding out; the icon keeps its place over it
 	// until it has gone.
 	let coverLeaving = $state(false);
+	let headerEl: HTMLDivElement | undefined = $state();
+
+	// With the cover gone the icon moves from over the title to beside it.
+	// The icon and title glide from where they were, and the header's
+	// margin takes up the height it lost, so the text below rises with them.
+	async function settleHeader() {
+		const icon = headerEl?.querySelector<HTMLElement>(".page-icon-btn");
+		const title = headerEl?.querySelector<HTMLElement>(".page-title-input");
+		if (!headerEl || !icon || !title || reducedMotion()) {
+			coverLeaving = false;
+			return;
+		}
+		const was = { icon: icon.getBoundingClientRect(), title: title.getBoundingClientRect(), height: headerEl.offsetHeight };
+		coverLeaving = false;
+		await tick();
+		const now = { icon: icon.getBoundingClientRect(), title: title.getBoundingClientRect(), height: headerEl.offsetHeight };
+		const timing = { duration: motionMs("--motion-state", 150) * 2, easing: "cubic-bezier(0.2, 0, 0, 1)" };
+		icon.animate(
+			[
+				{
+					transformOrigin: "left top",
+					transform: `translate(${was.icon.left - now.icon.left}px, ${was.icon.top - now.icon.top}px) scale(${was.icon.width / now.icon.width})`,
+				},
+				{ transformOrigin: "left top", transform: "none" },
+			],
+			timing,
+		);
+		title.animate(
+			[{ transform: `translate(${was.title.left - now.title.left}px, ${was.title.top - now.title.top}px)` }, { transform: "none" }],
+			timing,
+		);
+		const margin = parseFloat(getComputedStyle(headerEl).marginBottom);
+		headerEl.animate([{ marginBottom: `${margin + was.height - now.height}px` }, { marginBottom: `${margin}px` }], timing);
+	}
 	let showCoverPicker = $state(false);
 	let showIconPicker = $state(false);
 	let loading = $state(false);
@@ -921,7 +957,7 @@
 					<PageCoverImage
 						{coverUrl}
 						moves={coverMoves}
-						ongone={() => (coverLeaving = false)}
+						ongone={settleHeader}
 						onChangeCover={() => (showCoverPicker = true)}
 						onRemoveCover={() => {
 							coverLeaving = coverMoves;
@@ -949,7 +985,7 @@
 						{/key}
 					{/if}
 					<!-- Header -->
-					<div class="page-header" class:covered={(!!coverUrl || coverLeaving) && !!icon}>
+					<div bind:this={headerEl} class="page-header" class:covered={(!!coverUrl || coverLeaving) && !!icon}>
 						<!-- Add an icon or a cover, over the title as the pointer
 						     nears it. The cover's picker opens here for a change
 						     too (PageCoverImage), so its trigger always renders. -->
