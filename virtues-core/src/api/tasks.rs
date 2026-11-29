@@ -1219,10 +1219,55 @@ pub async fn finish_request_run(pool: &PgPool, id: &str, result: &str, writer: &
             .await?;
         return Ok(task);
     }
-    if current.status != "ready" {
+    // A request the run gave back already says why in its history; the
+    // run's closing words would only repeat it.
+    if current.status != "ready" && !given_back_last(pool, id).await? {
         add_note(pool, id, result, writer).await?;
     }
     get_task(pool, id).await
+}
+
+/// Whether the newest entry in a task's history is the assistant giving it back.
+async fn given_back_last(pool: &PgPool, id: &str) -> Result<bool> {
+    let given_back: Option<bool> = sqlx::query_scalar(
+        "SELECT kind = 'note' AND COALESCE((body->>'given_back')::boolean, false)
+         FROM app_task_events WHERE task_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+    // absent-ok: a task with no history has nothing given back; a failed
+    // query already returned through `?` above.
+    Ok(given_back.unwrap_or(false))
+}
+
+/// The assistant hands a request it cannot do back to the owner, from inside
+/// the request's own run: an errand in person, a call only they can make.
+/// The task becomes the owner's again and opens, out of the queue, and its
+/// history says why in the assistant's words. A task that repeats is never
+/// given back, since it belongs to the site that runs it.
+pub async fn give_back_request(pool: &PgPool, id: &str, reason: &str, writer: &Writer) -> Result<Task> {
+    let reason = reason.trim();
+    if reason.is_empty() {
+        return Err(Error::InvalidInput("say in one sentence why the owner has to do this".into()));
+    }
+    let mut tx = pool.begin().await?;
+    let sql = format!(
+        "UPDATE app_tasks
+         SET assignee = 'owner', status = 'open', next_run_at = NULL, attempts = 0, updated_at = now()
+         WHERE id = $1 AND assignee = 'assistant' AND status = 'active' AND applet_id IS NULL
+         RETURNING {TASK_COLUMNS}"
+    );
+    let Some(task) = sqlx::query_as::<_, Task>(&sql).bind(id).fetch_optional(&mut *tx).await? else {
+        return Err(Error::InvalidInput(
+            "only a request the assistant is working on now can be given back".into(),
+        ));
+    };
+    // One entry says it all: the task is the owner's again, open, and why.
+    // It is a note marked `given_back`, so the history shows it as such.
+    append_event(&mut tx, id, writer, "note", json!({ "text": reason, "given_back": true })).await?;
+    tx.commit().await?;
+    get_task(pool, &task.id).await
 }
 
 /// End a run that failed. The request goes back in the queue after a

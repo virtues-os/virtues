@@ -22,6 +22,7 @@
   "generate_image",
   "get_page_content",
   "get_project_item",
+  "give_back_task",
   "make_suggestion",
   "read_asset",
   "record_introductions",
