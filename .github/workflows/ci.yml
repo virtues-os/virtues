@@ -331,6 +331,11 @@ jobs:
       # release-linux); the live URL below is only for the test binaries.
       SQLX_OFFLINE: 'true'
       DATABASE_URL: postgres://virtues:virtues@localhost:5432/virtues
+      # A box always has a vault key. Without one, tests that seal set this
+      # same test key partway through the run, and the restricted Postgres
+      # logins, whose passwords derive from it, change under tests running
+      # beside them. Thirty-two zero bytes: a test value, not a secret.
+      VIRTUES_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
     steps:
       - uses: actions/checkout@v4
         with:
