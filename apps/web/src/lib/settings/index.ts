@@ -89,7 +89,7 @@ export const SETTINGS: readonly Setting[] = [
 	{ id: 'employer', title: 'Where you work', section: 'you', kind: 'control', words: ['employer', 'company', 'job'], route: '/virtues/profile' },
 	{ id: 'home', title: 'Location', section: 'you', kind: 'control', words: ['home', 'time zone', 'timezone', 'city', 'where you live'], route: '/virtues/profile' },
 	{ id: 'units', title: 'Units', section: 'you', kind: 'control', words: ['miles', 'kilometres', 'kilometers', 'km', 'fahrenheit', 'celsius', 'metric', 'imperial', 'pounds', 'temperature', 'distance'], route: '/virtues/profile' },
-	{ id: 'start-with', title: 'What excites you most', section: 'you', kind: 'control', words: ['start with', 'first', 'excites', 'why you are here', 'habit', 'vice', 'virtue', 'patterns', 'story', 'big tech'], route: '/virtues/profile' },
+	{ id: 'start-with', title: 'What brings you here', section: 'you', kind: 'control', words: ['start with', 'first', 'welcome', 'why you are here', 'insights', 'days', 'threads', 'numbers', 'ownership', 'taking my life back'], route: '/virtues/profile' },
 
 	// The assistant
 	{ id: 'assistant-name', title: "{name}'s name", section: 'assistant', kind: 'control', words: ['assistant', 'rename', 'call it'], route: '/virtues/assistant' },
@@ -106,7 +106,7 @@ export const SETTINGS: readonly Setting[] = [
 	{ id: 'limit-day', title: 'Most tasks can spend in a day', section: 'spending', kind: 'control', words: ['spending limit', 'daily limit', 'cap', 'budget', 'spend', 'request'], route: '/virtues/assistant/spending' },
 	{ id: 'limit-run', title: 'Most one task can spend', section: 'spending', kind: 'control', words: ['spending limit', 'per run', 'cap', 'budget', 'spend', 'request'], route: '/virtues/assistant/spending' },
 	{ id: 'ai-cost', title: 'What AI has cost', section: 'spending', kind: 'page', words: ['usage', 'spend', 'cost', 'calls', 'spending'], route: '/virtues/assistant/spending/cost' },
-	{ id: 'byo-ai', title: 'Your own AI provider', section: 'spending', kind: 'page', words: ['own key', 'bring your own', 'provider', 'endpoint', 'openai', 'openrouter', 'ollama', 'byo'], route: '/virtues/assistant/spending/provider' },
+	{ id: 'byo-ai', title: 'Your own AI provider', section: 'spending', kind: 'page', words: ['own key', 'bring your own', 'provider', 'endpoint', 'openai', 'openrouter', 'ollama', 'byo', 'chatgpt', 'chatgpt plan'], route: '/virtues/assistant/spending/provider' },
 
 	// Your data
 	{ id: 'backup', title: 'Backup', section: 'data', kind: 'page', words: ['backup', 'drive', 'restore', 'copy', 'recovery key', 'disaster'], route: '/virtues/backup' },
@@ -138,6 +138,7 @@ export const SETTINGS: readonly Setting[] = [
 	{ id: 'server-health', title: 'Your server', section: 'server', kind: 'page', words: ['status', 'system', 'storage', 'disk', 'memory', 'cpu', 'health', 'temperature'], route: '/virtues/system' },
 	{ id: 'search-runs-on', title: 'Where search runs', section: 'server', kind: 'page', words: ['search', 'accelerator', 'npu', 'cpu', 'index'], route: '/virtues/search' },
 	{ id: 'server-tasks', title: 'Server tasks', section: 'server', kind: 'page', words: ['scheduled', 'background', 'jobs', 'applets', 'syncs', 'runs', 'failed'], route: '/virtues/server-tasks' },
+	{ id: 'move-server', title: 'Move your server', section: 'server', kind: 'page', words: ['move', 'migrate', 'migration', 'transfer', 'new computer', 'another computer', 'mini computer', 'laptop', 'new machine', 'switch computers'], route: '/virtues/move' },
 
 	// Updates
 	{ id: 'updates', title: 'Check for updates', section: 'updates', kind: 'action', words: ['update', 'version', 'upgrade', 'release', 'install'], route: '/virtues/updates' },

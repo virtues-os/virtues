@@ -18,6 +18,9 @@
 		"arrow-left": {
 			"body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"1.875\" d=\"M19.5 12h-15m5.625 6L4.5 12l5.625-6\"/>"
 		},
+		"arrow-left-right": {
+			"body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"1.875\" d=\"M6.5 7.5h11M14 4l3.5 3.5L14 11m3.5 5.5h-11M10 13l-3.5 3.5L10 20\"/>"
+		},
 		"arrow-right": {
 			"body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"1.875\" d=\"M4.5 12h15m-5.625 6l5.625-6l-5.625-6\"/>"
 		},

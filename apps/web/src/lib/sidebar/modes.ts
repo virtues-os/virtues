@@ -85,6 +85,7 @@ const SETTINGS_ICONS: Record<string, { icon: string; glyph?: string }> = {
 	'/virtues/backup': { icon: 'mynaui:archive' },
 	'/virtues/search': { icon: 'mynaui:search', glyph: 'search' },
 	'/virtues/server-tasks': { icon: 'atlas:applets', glyph: 'applets' },
+	'/virtues/move': { icon: 'mynaui:arrow-left-right' },
 	'/virtues/developer/terminal': { icon: 'mynaui:terminal' },
 };
 
@@ -118,13 +119,14 @@ function settingsRows(): ModeRow[] {
 		}
 	}
 	// Pages another page links to rather than the site map: Skills (from
-	// Tools), and Search, Server tasks and Terminal (from
+	// Tools), and Search, Server tasks, Move your server and Terminal (from
 	// Server). This device's line appears only on a device with a page of
 	// its own, so its row is here rather than in LANDING.
 	rows.push(
 		settingsRow('/virtues/assistant/skills', 'Skills', 'Assistant'),
 		settingsRow('/virtues/search', 'Search', 'Server'),
 		settingsRow('/virtues/server-tasks', 'Server tasks', 'Server'),
+		settingsRow('/virtues/move', 'Move your server', 'Server'),
 		settingsRow('/virtues/developer/terminal', 'Terminal', 'Server'),
 		settingsRow('/virtues/devices/this', thisDevice, thisDevice),
 	);
