@@ -22,26 +22,28 @@ There is no Compose, no Quadlet, no Kubernetes, no Nomad anywhere in the product
 
 ## Home box: native install via `tools/bootstrap.sh` + `virtues-installer`
 
-`curl -sSL https://virtues.com/sh | sudo sh` runs the bootstrap, which is `tools/bootstrap.sh`. The website (`virtues.com`, SvelteKit on Vercel) serves `/sh` as a **302 redirect to the latest stable GitHub Release asset** (`bootstrap.sh`, uploaded by release-linux.yml), so the script and the binaries it fetches version together — gated on the same tag — and no server-side copy exists to drift. The canonical command uses `-sSL` because the endpoint is a redirect (`-L` follows it). The website route (`src/routes/sh/+server.ts`) is just:
+`curl -sSL https://virtues.com/sh | sudo sh` runs the bootstrap, which is `tools/bootstrap.sh`. The website (`virtues.com`, SvelteKit on Vercel) serves `/sh` as a **302 redirect to the latest stable GitHub Release asset** (`bootstrap.sh`, uploaded by release-server.yml), so the script and the binaries it fetches version together — gated on the same tag — and no server-side copy exists to drift. The canonical command uses `-sSL` because the endpoint is a redirect (`-L` follows it). The website route (`src/routes/sh/+server.ts`) is just:
 
 ```ts
 // virtues.com/sh
 redirect(302, 'https://github.com/virtues-os/virtues/releases/latest/download/bootstrap.sh');
 ```
 
-`releases/latest` is whichever release GitHub flags Latest. `release-linux.yml` claims that flag explicitly for a stable box tag, and the Mac, Windows and Linux-desktop workflows publish with `make_latest: false`, so the one-liner serves the newest stable box release and never a prerelease. Testers opt into prereleases with `virtues upgrade --pre` (or `virtues.com/sh-pre`).
+`releases/latest` is whichever release GitHub flags Latest. `release-server.yml` claims that flag explicitly for a stable box tag, and the Mac, Windows and Linux-desktop workflows publish with `make_latest: false`, so the one-liner serves the newest stable box release and never a prerelease. Testers opt into prereleases with `virtues upgrade --pre` (or `virtues.com/sh-pre`).
 
 Bootstrap downloads the platform-specific `virtues-installer` binary from the latest GitHub Release, sha-verifies it, and execs it. The installer is idempotent; its order is `tools/virtues-installer/src/flow.rs`:
 
-1. **System packages.** `apt` (Debian/Ubuntu, adding the PGDG repo) or `dnf` (Fedora): Postgres 18 + pgvector, `avahi-daemon`, `avahi-utils`, `libnss-mdns`. On apt systems, turn on security-only automatic updates with no automatic reboot (`enable_security_updates`).
-2. **mDNS.** Set the hostname to `virtues` (skip with `VIRTUES_KEEP_HOSTNAME=1`) and drop `/etc/avahi/services/virtues.service`, advertising `_http._tcp` on port 8000. When firewalld or ufw is running, open 8000/tcp, mDNS and the iroh port 51820/udp (`open_firewall`).
+1. **System packages.** `apt` (Debian/Ubuntu, adding the PGDG repo) or `dnf` (Fedora): tmux, libgomp, and Postgres 18 + pgvector on a box that keeps the distro's. With `--appliance`, on apt systems, turn on security-only automatic updates with no automatic reboot (`enable_security_updates`) and set the system locale to `C.UTF-8` (`ensure_utf8_locale`).
+2. **Network.** With `--appliance`, set the hostname to `virtues` (skip with `VIRTUES_KEEP_HOSTNAME=1`), and when firewalld or ufw is running, open 8000/tcp, mDNS (5353/udp) and the iroh port 51820/udp (`open_firewall`). The server advertises itself; see [Networking](#networking-mdns-on-the-lan).
 3. **User and database.** Create the `virtues` system user and the data dir (default `/var/lib/virtues`), then the Postgres role, database, `vector` extension and the NOLOGIN separation roles the migrations expect.
 4. **Binary.** Resolve the release, verify the tarball against its `.sha256`, stage it into a release slot under `/usr/local/share/virtues/releases/` and flip the `current` link (`download.rs`; `virtues upgrade` and `rollback` work within that layout).
 5. **Local inference.** The CPU llama-server sidecar (`virtues-embed`) in bundled mode, nothing for manual endpoints. Then libpdfium.
 6. **Config.** Write the install manifest and the env file `<data dir>/virtues.env` (generating `VIRTUES_ENCRYPTION_KEY` only if it is absent), run migrations, and write `/etc/systemd/system/virtues.service` (`User=virtues`, `EnvironmentFile=-<data dir>/virtues.env`, `server --port 8000`).
-7. **Start** with `systemctl enable` + `restart`, so a reinstall replaces a running old binary. Run the health check, then exec `virtues init` as the `virtues` user (skipped with `--no-init`).
+7. **Start** with `systemctl enable` + `restart`, so a reinstall replaces a running old binary. Run the health check, then print the pairing code with `virtues pair --no-wait` as the `virtues` user, and one line saying to enter it in the app or scan its QR code. `virtues init` stays a command, and the install doesn't run it; `--no-init` is accepted and ignored.
 
 No `make` commands and no `.env` editing. Subscription is opt-in and decoupled from install.
+
+**`--appliance`.** The operating system's policy for a dedicated server runs only with this flag: automatic security updates, firewall rules (ufw or firewalld, and the application firewall on a Mac) and the system locale. Without it the installer prints one line of advice for each and changes nothing, and a re-run leaves whatever an earlier run set. The sudoers file is not on that list: the server's updates (`sudo -n systemd-run`, `service::request_root_verb`), the sandbox and the door depend on it, so every Linux install writes it.
 
 ### Why native and not containers
 
@@ -77,11 +79,20 @@ remains.
 
 ## Networking: mDNS on the LAN
 
-`avahi-daemon` is a stock distro package the installer enables, and the
-installer drops `/etc/avahi/services/virtues.service` so the box advertises
-itself as `_http._tcp` on port 8000 at `virtues.local`. Discovery is therefore
-Avahi's job, not ours — there is no Virtues-owned multicast code. The app binds
-a single explicit port (`:8000` HTTP, no TLS surface), unicast only.
+The server advertises itself on every platform (`server::presence`, the
+`mdns-sd` crate): `_http._tcp` on its port, named `Virtues on <host name>`,
+with TXT `path=/` and `service=virtues`, under the name the machine already
+answers for (`virtues.local` on a Linux box installed with `--appliance`). The
+desktop app's browse keeps only answers with `service=virtues`; the phone
+and Mac apps scan the subnet on port 8000 instead. It runs only on an
+install, so a dev checkout stays quiet, and it withdraws the advertisement
+when the server stops.
+
+Boxes installed before this have Avahi and
+`/etc/avahi/services/virtues.service`. The installer leaves both, and the
+server does not advertise while that file exists, so a browser never sees
+two answers for one server. `virtues uninstall` removes the file. The
+server binds a single explicit port (`:8000` HTTP, no TLS surface).
 
 SSDP is gone with the pinhole wizard: there is no port to forward, so there is
 no router to detect.
@@ -128,7 +139,7 @@ into `provision_separation_roles()` in the same change as its migration.
 ## Release pipeline
 
 **Home-box releases:**
-- GitHub Actions workflow `release-linux.yml` builds the `virtues` binary on tag push (`v*`).
+- GitHub Actions workflow `release-server.yml` builds the `virtues` binary on tag push (`v*`).
 - Matrix: `x86_64-unknown-linux-gnu` + `aarch64-unknown-linux-gnu`, each built natively on its own Ubuntu 22.04 runner.
 - Each tarball + sha256 uploads to the GitHub Release as a draft. A publish job flips draft → live after both arches are built.
 - `tools/bootstrap.sh` discovers the latest release via the GitHub API at install time — no separate "manifest" or update server.

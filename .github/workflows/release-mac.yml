@@ -175,7 +175,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           # 22, not 20: @ai-sdk/svelte declares engines.node >=22, so pnpm hard-fails
-          # the install (ERR_PNPM_UNSUPPORTED_ENGINE). release-linux.yml was moved to 22
+          # the install (ERR_PNPM_UNSUPPORTED_ENGINE). release-server.yml was moved to 22
           # and this was left behind — which is why no Mac release has built since the
           # dependency landed, and why three weeks of collector work never shipped.
           node-version: '22'

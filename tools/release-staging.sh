@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Cut the next server prerelease: tag the tip of origin/staging as
-# vX.Y.Z-staging.N and push the tag, which starts release-linux.yml.
+# vX.Y.Z-staging.N and push the tag, which starts release-server.yml.
 #
 #   make release-staging              # tag and push
 #   make release-staging DRY_RUN=1    # say which tag and commit, push nothing
@@ -102,6 +102,6 @@ if [ "${DRY_RUN:-}" = 1 ]; then
 fi
 
 git push "$remote" "$commit:refs/tags/$tag"
-echo "pushed $tag. release-linux.yml builds it:"
-echo "  gh run list --workflow release-linux.yml --limit 1"
+echo "pushed $tag. release-server.yml builds it:"
+echo "  gh run list --workflow release-server.yml --limit 1"
 echo "then bring the merge back into wave:  git fetch $remote && git merge $remote/staging"

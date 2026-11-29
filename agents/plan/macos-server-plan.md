@@ -1,8 +1,11 @@
 # The server on a Mac, and moving a server to another machine
 
-Status: planned 2026-11-23. Slice 1 is partly built, and slice 4 has started
-with the installer's platform split, the Mac pre-flight and the LaunchDaemon
-plists. Nothing has run on a Mac. `git log` says what landed.
+Status: planned 2026-11-23. Slice 1 is partly built. Slice 4 is built: on
+2026-11-28 an unsigned build installed, paired, installed again over the
+top and uninstalled on a macOS 26 CI runner (`install-test.yml`). No signed
+release has been built, the release workflow has not run since it gained
+its macOS row, and nothing has run on a person's own Mac. `git log` says
+what landed.
 
 Two things in one plan, because the second depends on the first: the Virtues
 server running on a Mac, installed by the same one-liner as on Linux, and a
@@ -100,9 +103,8 @@ The ones that shape the design:
   (`socket_url`).
 - **The install is Linux only from the first line.** `tools/bootstrap.sh`
   stops on anything but `Linux`, and downloads
-  `virtues-installer-<tag>-<arch>-linux`. The release
-  (`.github/workflows/release-linux.yml`) builds `x86_64` and `aarch64` Linux
-  only.
+  `virtues-installer-<tag>-<arch>-linux`. The release workflow builds
+  `x86_64` and `aarch64` Linux only.
 - **Moving by hand already works.** [build/recovery.md](../build/recovery.md)
   ("Migrating to new hardware") is backup on the old box, install and restore
   on the new one. The restore brings the old box's iroh identity with it,
@@ -413,12 +415,13 @@ elsewhere, which several of these got wrong, works as a side effect.
 
 ### 4. Installer platform split and darwin artifacts
 
-Started: `flow::run` is generic over a `Platform` trait
-(`tools/virtues-installer/src/platform/`). The Linux backend runs today's
-steps in today's order. The macOS backend has the pre-flight, the layout and
-the LaunchDaemon plists, and every other step stops with an error naming
-what it waits for. `tools/bootstrap.sh` tells a Mac the server is not
-released yet and downloads nothing.
+Built: `flow::run` is generic over a `Platform` trait
+(`tools/virtues-installer/src/platform/`), with a Linux and a macOS backend.
+`tools/build-release.sh` builds the assets for either system,
+`release-server.yml` has a macOS row that a separate job signs, and
+`install-test.yml` installs the build on Ubuntu, Arch and macOS runners
+with `tools/install-test.sh`. The points below are what the slice set out
+to do.
 
 - `tools/bootstrap.sh` accepts Darwin on Apple silicon and downloads
   `virtues-installer-<tag>-aarch64-darwin`.
@@ -435,8 +438,8 @@ released yet and downloads nothing.
   Developer ID `release-mac.yml` uses and notarized, so the leg runs in the
   `release` environment where the Apple secrets are kept.
 - `download.rs` and `virtues upgrade` pick the darwin tarball on a Mac.
-- CI runs the whole install on a GitHub macOS runner, which has passwordless
-  sudo. Nobody runs it on the owner's Mac.
+- CI runs the whole install on a macOS runner, which has passwordless sudo.
+  Nobody runs it on the owner's Mac.
 
 ### 5. Mac mode runtime
 

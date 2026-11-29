@@ -510,7 +510,7 @@ exported to a model.
        `--burst`.
    - **The bump is therefore:**
      - `QAIRT_VERSION` 2.42 → 2.45.0.260326 in `qairt.rs` and
-       `release-linux.yml`, with new SHAs for the five libraries.
+       `release-server.yml`, with new SHAs for the five libraries.
      - The v68 Skel changes too: 9,459,724 bytes against 9,040,240.
      - gte and ColBERT binaries do not need recompiling.
      - It is backward-compatible, not forward: a box still on 2.42 must never

@@ -27,7 +27,7 @@ The screenshot that started this: "Virtues Desktop (This device)" showing
    loads the box-served SPA** (`WebviewUrl::External(localhost:7117)`,
    `main.rs:1583`), and that SPA's baked build identity is byte-for-byte the
    box's release identity (same `GIT_DESCRIBE`, same tarball,
-   `release-linux.yml:277-279`). The column works as written; it shows the box's
+   the web build step of the release workflow, now `tools/build-release.sh`). The column works as written; it shows the box's
    version because the window is running the box's SPA.
 3. **The collector row is "version unknown" permanently.** The collector HAS a
    CI-stamped version (`apps/mac-source/Sources/Version.swift`,
