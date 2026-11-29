@@ -201,7 +201,7 @@ offer Skip for now.
 | `server` | Server | `steps/StepServer.svelte` | this device has a server (`prePair.active` is false) |
 | `names` | You | `steps/StepNames.svelte` | the server's `introductions` step is done |
 | `ai` | Your AI | `steps/StepAi.svelte` | the server's `connect_ai` step is done |
-| `mac` | This Mac, or Your Mac | `steps/StepMac.svelte` | messages, browsing or app sessions are arriving, or this device left it by Continue |
+| `mac` | This Mac, or Your Mac | `steps/StepMac.svelte` | messages, browsing or app sessions are arriving, or this device left it by Continue for this pairing |
 | `phone` | This iPhone, This iPad, or Your phone | `steps/StepPhone.svelte` | locations, Health, recordings or photos are arriving, or this device left it by Continue |
 | `chats` | Chats | `steps/StepChats.svelte`, `LocalAgentImport.svelte` | chat history from any site has arrived, or this device left it by Continue |
 | `more` | Connections | `steps/StepMore.svelte` | the server's `connect_world` step is acknowledged |
@@ -417,11 +417,14 @@ sheet.
   Access, which Messages and Safari history need, and Accessibility, which is
   optional. macOS has no prompt for either, so each row opens its System
   Settings pane, with the drag tile on a shell that has it, and checks again
-  when the window comes back. Collecting without Full Disk Access offers "Go
-  on without Messages and Safari history". In the Windows or Linux app,
-  collecting is Mac only, said plainly, with Skip for now. On an iPhone or in
-  a browser, the step shows a paired Mac's permissions as the server knows
-  them, or **Pair a Mac** (`PairDevice.svelte`).
+  when the window comes back. Continue waits for Full Disk Access, or for
+  messages to arrive: the apps you use arrive without it, so they don't
+  count. Until then "Go on without Messages and Safari history" is the way
+  on, and what Continue waits for is written beside it. In the Windows or
+  Linux app, an iPhone or a browser, the step shows a paired Mac's
+  permissions as the server knows them, or **Pair a Mac**
+  (`PairDevice.svelte`); the Windows or Linux app first says collecting is
+  Mac only.
 - **The phone step** depends on the device in hand too (`StepPhone.svelte`). On
   the iPhone or iPad, one row each for Location, Health, Microphone, Photo favorites,
   Contacts and Calendar says what it brings and its state in words, with
@@ -434,7 +437,8 @@ sheet.
   pairing itself is `DevicePairing`, the one the Sources sheet runs.
 - **Chats** ("Import your AI chats") brings history from other assistants.
   For ChatGPT and Claude, **Request export** opens the site's own export
-  setting and is remembered on this device (`virtues-setup-export-asked`).
+  setting and is remembered on this device, for this pairing (see "Where
+  Setup resumes").
   When the zip arrives by email it is dropped anywhere on the page or chosen
   in the file field; the server reads one export at a time, and a second drop
   meanwhile is refused in words without hiding the running import's result.
@@ -474,13 +478,40 @@ sheet.
 ### A device that has just paired
 
 The connect page sends a phone to `/onboarding?paired` once it pairs, and an
-older shell's `/onboarding/connections` is read the same way. Setup then opens
-this device's own step (`OWN_STEP`: the phone step on a phone, the Mac step
+older shell's `/onboarding/connections` is read the same way. Pairing by
+address inside Setup goes through the same decision. Setup then opens this
+device's own step (`OWN_STEP`: the phone step on a phone, the Mac step
 elsewhere). On a new server that step is not reachable yet, so Setup goes on
-to the first step still open. When every required step was already done
-(`requiredDone`), the device's own step is its whole Setup: it ends on "This
-device is set up" with **Open Virtues**, because Meet yourself belongs to the
-first Setup on a server.
+to the first step still open.
+
+A device joins a Setup when another app of yours (a phone or a computer) is
+already paired to the server (`joinsSetup`). Then the device's own step is
+its whole Setup: it ends on "This device is set up" with **Open Virtues**,
+because Meet yourself belongs to the device running the owner's Setup. While
+You or Your AI is still open there, the joining device waits on "Setup is
+open on another device", with **Check again** and "Set up on this device
+instead", so two devices never edit the names at once. Its close does not
+release the server's gate, which would let the other device skip Meet
+yourself. It records that it finished its own step, and the app's gate
+(`(app)/+layout.ts`, `joinedDone`) lets this device alone in. A Welcome answer
+the joining device picked before it paired is dropped, so it never replaces
+the owner's.
+
+The first app after Start over runs Setup itself, since Start over unpaired
+every device, even though You and Your AI stay done.
+
+### Running it again from Settings
+
+Settings' "Run the introduction again" reopens the server's Setup and opens
+`/onboarding/welcome?replay`. The walk then shows every step in order, done or
+not, except Server (`nextStep` in `routing.ts`), and closes the server's Setup
+at the end on whichever device runs it.
+
+### A server too old for this app
+
+A server whose `api_version` is below `MIN_BOX_API` (`$lib/boxApi.ts`) goes to
+"Your server needs an update" (`/server-update`) before Setup starts, from the
+(onboarding) layout, or right after pairing by address.
 
 ### Where Setup resumes
 
@@ -491,24 +522,36 @@ steps, the profile, the device list, stream health and chat history. The getting
 `connect_ai` (Your AI) and `connect_world` (Connections). `STEP_IDS` still
 lists `timeline` and `interview` so older apps find every step they know.
 
-Four facts are stored in localStorage, on this device only:
+The rest is stored in localStorage, on this device only, one record per
+pairing (`setup/memory.ts`). A record is keyed by the id the server gave this
+device when it paired (`virtues-setup:<device id>`), so pairing another
+server, pairing again, or Start over, which revokes every device, starts with
+nothing remembered. What this device did before it had a server is in
+`virtues-setup:unpaired`, which its first pairing takes over. Start over
+(`ReopenSection.svelte`) and forgetting the server (`prePair.startOver`) drop
+every record. A record holds:
 
-- `virtues-setup-passed` lists the steps this device moved past, by Skip or
-  by Continue. It decides when Welcome and Meet yourself are done, and when
-  an optional step is set aside ("Not now").
-- `virtues-setup-continued` lists the steps of those that it left by
-  Continue. It makes the Mac, the phone and Chats done before their first
-  rows arrive, and decides whether the Setup bar says "Connected" or "Not
-  now" for Connections.
-- `virtues-setup-start-with` holds Welcome's answer while no server has
-  taken it. It is removed once a server saves the answer.
-- `virtues-setup-export-asked` records when this device asked ChatGPT or
-  Claude for an export (`StepChats.svelte`). It decides what a site's row
-  says, and lets Chats offer Continue before the export arrives.
+- `passed`, the steps this device moved past, by Skip or by Continue. It
+  decides when Welcome and Meet yourself are done, and when an optional step
+  is set aside ("Not now").
+- `continued`, the steps of those that it left by Continue. It makes the Mac,
+  the phone and Chats done before their first rows arrive, and decides
+  whether the Setup bar says "Connected" or "Not now" for Connections.
+- `joined` and `joinedDone`, for a device that joined a Setup under way on
+  another device (above).
+- `replay`, while Settings' walk runs.
+- `exportsAsked`, when this device asked ChatGPT or Claude for an export
+  (`StepChats.svelte`). It decides what a site's row says, and lets Chats
+  offer Continue before the export arrives.
 
-Losing one of the lists only shows those steps again, as still to do or set
-aside. Losing the export record shows "Request export" again. Losing
-Welcome's answer loses it only if it was picked before pairing.
+`virtues-setup-start-with` holds Welcome's answer while no server has taken
+it, and `virtues-setup-start-with-blind` marks one picked before this device
+paired, which waits until Setup knows whether this device joined. Both are
+removed once a server saves the answer.
+
+Losing a record only shows those steps again, as still to do or set aside,
+and "Request export" again. Losing Welcome's answer loses it only if it was
+picked before pairing.
 
 Chats is also set aside once Connections is done, because then Setup got
 past that point on another device, or before Chats existed.

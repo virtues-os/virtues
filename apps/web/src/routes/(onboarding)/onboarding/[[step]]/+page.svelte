@@ -32,10 +32,22 @@
   and pairing here by address does the same on a server whose You and Your
   AI steps are already done. While an earlier step is still open the
   device's step cannot be entered yet, so it lands on the first step still
-  open (`resumeAt`), which on a new server is Welcome or You. When every required
-  step was already done, the device's step is its whole Setup, and it closes
-  on a plain "Open Virtues": Meet yourself belongs to the first Setup on a
-  server.
+  open (`resumeAt`), which on a new server is Welcome or You.
+
+  A DEVICE THAT JOINS a Setup under way on another device (`joinsSetup`:
+  another app of yours is already paired to the server) sets up only its
+  own step, and closes on a plain "Open Virtues": Meet yourself belongs to
+  the device running the owner's Setup. Setup remembers this per
+  pairing, so a relaunch mid-step still knows. While You or Your AI is still
+  open on the other device, a joining device waits on "Setup is open on
+  another device" rather than editing the same names. Its close never
+  releases the server's gate, which would let the other device skip Meet
+  yourself; this device alone goes in (`finishJoined`, read by the app's
+  gate).
+
+  SETTINGS' "Run the introduction again" opens `/onboarding/welcome?replay`.
+  The walk then shows every step in order, done or not (`nextStep`), and
+  closes the server's Setup at the end, whichever device runs it.
 
   `/onboarding` alone decides where to begin: the first step still to do,
   which is Welcome on a new server. `/onboarding/{step}` is a step, so a
@@ -54,7 +66,7 @@
 	import { onMount, tick } from "svelte";
 	import "$lib/components/setup/setup.css";
 	import { isIOS, isMacOS } from "$lib/utils/platform";
-	import { setup, isSetupStep, OWN_STEP, type SetupStepId } from "$lib/components/setup/setup.svelte";
+	import { setup, isSetupStep, joinsSetup, OWN_STEP, type SetupStepId } from "$lib/components/setup/setup.svelte";
 	import { prePair } from "$lib/components/setup/prepair.svelte";
 	import StepFrame from "$lib/components/setup/StepFrame.svelte";
 	import SetupBar from "$lib/components/setup/SetupBar.svelte";
@@ -72,8 +84,9 @@
 	import { gettingStarted } from "$lib/stores/gettingStarted.svelte";
 	import { openApp } from "$lib/stores/appOpening";
 	import { getProfile, updateProfile, getSetupState, skipOnboarding } from "$lib/api/client";
+	import { boxBelowFloor } from "$lib/boxApi";
 	import ServerUnreachable from "./ServerUnreachable.svelte";
-	import { bounceTarget, isBounceBack, redirectFor, serverAnswered, startAt } from "./routing";
+	import { bounceTarget, isBounceBack, nextStep, redirectFor, serverAnswered, startAt } from "./routing";
 
 	let ready = $state(false);
 	let unreachable = $state(false);
@@ -87,9 +100,8 @@
 	/** The server step keeps its pairing flow through its paired moment,
 	 *  after pairing has made this device paired (StepServer's `onpairing`). */
 	let holdServer = $state(false);
-	/** This device paired to a server whose required steps were all done:
-	 *  its own step is the whole of its Setup. */
-	let solo = $state(false);
+	/** "Check again" on the waiting page is reading the server. */
+	let checking = $state(false);
 
 	// `/reconnect` runs on the app's own copy: the phone and the Mac.
 	const canDiagnose =
@@ -104,6 +116,9 @@
 	 *  the page knows which, it draws neither, so Welcome never opens on an
 	 *  empty sheet. */
 	const bare = $derived(ready && step === "welcome" && !closed && !unreachable);
+	/** This device joined a Setup whose You or Your AI is still open on the
+	 *  device running it. */
+	const waiting = $derived(ready && !step && !closed && !unreachable && setup.joining && !setup.requiredDone);
 	const framed = $derived((ready || unreachable) && !bare);
 	/** A bounce back from the app's gate says why; landing on the step it
 	 *  sends you to must not clear that. */
@@ -151,11 +166,16 @@
 				unreachable = true;
 				return;
 			}
+			// Settings asked for the whole walk again.
+			if (page.url.searchParams.has("replay")) {
+				setup.startReplay();
+				await goto(page.url.pathname, { replaceState: true });
+			}
 			// The connect page's hand-off after pairing: `?paired`, or the
 			// address a shell built before the device steps were split sends.
 			if (param === "connections" || page.url.searchParams.has("paired")) {
-				solo = setup.requiredDone;
-				await goto(`/onboarding/${OWN_STEP}`, { replaceState: true });
+				setup.arrive(joinsSetup(setup.devices));
+				await goto(ownStepOrWait(), { replaceState: true });
 			}
 			void captureTimezone();
 			ready = true;
@@ -171,8 +191,19 @@
 		if (to) void goto(to, { replaceState: true });
 	});
 
+	/** A joining device's place: its own step once the other device is past
+	 *  the required steps, the waiting page before. Anyone else's own step,
+	 *  which moves on to the first step still open while it can't be entered. */
+	function ownStepOrWait(): string {
+		return setup.joining && !setup.requiredDone ? "/onboarding" : `/onboarding/${OWN_STEP}`;
+	}
+
 	function route() {
 		if (step) return;
+		if (setup.joining) {
+			if (setup.requiredDone) void goto(`/onboarding/${OWN_STEP}`, { replaceState: true });
+			return;
+		}
 		const start = startAt(setup.resumeAt);
 		if (start === "finish") void finish();
 		else void goto(start.to, { replaceState: true });
@@ -198,17 +229,41 @@
 		void goto(`/onboarding/${id}`);
 	}
 
-	/** On to the next step still to do. Steps already done are passed over:
-	 *  in the web app Server always is, and AI connected before pairing is
-	 *  too. Any earlier step can still be opened from the list. */
+	/** On to the next step (`nextStep`). Any earlier step can still be
+	 *  opened from the list. A joining device closes after its own step. */
 	async function advance(from: SetupStepId) {
-		if (solo && from === OWN_STEP) return finish();
+		if (setup.joining && from === OWN_STEP) return finish();
 		await setup.refresh();
-		const steps = setup.steps;
-		const i = steps.findIndex((s) => s.id === from);
-		const next = steps.slice(i + 1).find((s) => s.status !== "done");
-		if (next) go(next.id);
+		const next = nextStep(setup.steps, from, setup.replaying);
+		if (next) go(next);
 		else await finish();
+	}
+
+	// While this device waits on the other one, it reads the server every
+	// few seconds and goes on to its own step once it can.
+	$effect(() => {
+		if (!waiting) return;
+		const t = setInterval(() => document.visibilityState === "visible" && void checkAgain(), 5000);
+		return () => clearInterval(t);
+	});
+
+	async function checkAgain() {
+		if (checking) return;
+		checking = true;
+		try {
+			await setup.refresh();
+			if (setup.requiredDone) await goto(`/onboarding/${OWN_STEP}`, { replaceState: true });
+		} finally {
+			checking = false;
+		}
+	}
+
+	/** The other device was set aside: this one runs the owner's Setup. */
+	function setUpHere() {
+		setup.leaveJoined();
+		const start = startAt(setup.resumeAt);
+		if (start === "finish") void finish();
+		else void goto(start.to, { replaceState: true });
 	}
 
 	/**
@@ -217,7 +272,9 @@
 	 * goes to You, and one with no AI yet to Your AI, since every device
 	 * step comes after it. A server that is already set up still gives this
 	 * device its own step, for its permissions. A server that never answers
-	 * reloads into Setup, which says it can't reach it.
+	 * reloads into Setup, which says it can't reach it. One below this app's
+	 * floor goes to "Your server needs an update", as the layout sends a
+	 * device paired before it opened Setup.
 	 */
 	async function pairedByAddress() {
 		const until = Date.now() + 60_000;
@@ -230,12 +287,18 @@
 			}
 			await new Promise((r) => setTimeout(r, 1500));
 		}
-		if (setup.status("names") === "open") {
+		if (await boxBelowFloor()) {
+			location.replace("/server-update");
+			return;
+		}
+		setup.arrive(joinsSetup(setup.devices));
+		if (setup.joining) {
+			await goto(ownStepOrWait());
+		} else if (setup.status("names") === "open") {
 			await goto("/onboarding/names");
 		} else if (setup.status("ai") === "open") {
 			await goto("/onboarding/ai");
 		} else {
-			solo = setup.requiredDone;
 			await goto(`/onboarding/${OWN_STEP}`);
 		}
 		holdServer = false;
@@ -256,13 +319,22 @@
 		}
 	}
 
-	/** The plain close: release the gate, then offer the app. */
+	/** The plain close: release the gate, then offer the app. A joining
+	 *  device leaves the server's gate to the device running Setup and lets
+	 *  only itself in. */
 	async function finish() {
 		if (closing) return;
 		closing = true;
 		closeError = null;
-		if (await release()) closed = true;
-		else closing = false;
+		if (setup.joining) {
+			setup.finishJoined();
+			closed = true;
+			return;
+		}
+		if (await release()) {
+			setup.endReplay();
+			closed = true;
+		} else closing = false;
 	}
 
 	/** Into the app at `to`: from the plain close, whose gate is already
@@ -279,6 +351,7 @@
 				return;
 			}
 			setup.pass("meet");
+			setup.endReplay();
 		}
 		try {
 			await openApp(to);
@@ -337,6 +410,18 @@
 	{#if unreachable}
 		<main>
 			<ServerUnreachable {canDiagnose} />
+		</main>
+	{:else if waiting}
+		<main>
+			<StepFrame
+				title="Setup is open on another device"
+				subtitle="Finish You and Your AI on that device. Then this one goes on to its own step."
+			>
+				{#snippet actions()}
+					<TextAction quiet onclick={setUpHere}>Set up on this device instead</TextAction>
+					<Button onclick={checkAgain} loading={checking}>Check again</Button>
+				{/snippet}
+			</StepFrame>
 		</main>
 	{:else if closed}
 		<main>

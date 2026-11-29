@@ -1,7 +1,9 @@
 <!--
   Settings · Profile, at the foot: run the introduction again. It walks
-  through setup (your names, your connected accounts, your subscription), and
-  Profile is where your names live.
+  through setup (your names, your AI, your devices, your other AI chats, your
+  other accounts), and Profile is where your names live. `?replay` makes
+  Setup show each of those steps, done or not, where it would otherwise pass
+  over every step already done (routing.ts, `nextStep`).
 
   It deletes nothing, so it runs in one click. Getting started's steps are
   derived from rows on every read, so a step that is done comes back as done;
@@ -25,25 +27,22 @@
 		busy = true;
 		error = null;
 		try {
-			// The steps first, so a failure here leaves the gate alone rather
-			// than dropping someone into a letter whose walk did not reopen.
-			// Absent is fine: an older box has no getting-started endpoint, and
-			// the letter is still worth replaying on one.
+			// The steps set aside come back first. Absent is fine: an older box
+			// has no getting-started endpoint, and Setup still replays on one.
 			try {
 				const gs = await getGettingStarted();
 				for (const step of gs.steps) {
 					if (step.status === 'skipped') await skipGettingStartedStep(step.id, false);
 				}
 			} catch {
-				/* no getting-started on this box — the letter still replays */
+				/* no getting-started on this box; Setup still replays */
 			}
 			// `onboarding` is what the app-shell guard reads; Setup's close
-			// sets it back to `active`, so this cannot strand anyone. From the
-			// first step: every step is done or reopened, so all are reachable.
-			// From Welcome, so the walk replays with the letter in it; it went
-			// to the Server receipt, past both.
+			// sets it back to `active`, so this cannot strand anyone. It opens
+			// on Welcome, so the walk replays from its first page rather than
+			// from the Server receipt.
 			await skipOnboarding(false);
-			await goto('/onboarding/welcome');
+			await goto('/onboarding/welcome?replay');
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
 			busy = false;
@@ -54,7 +53,7 @@
 <section>
 	<h2 class="settings-label">The introduction</h2>
 	<p class="sub">
-		Walks you through setup again: your names, your devices, your other AI chats and your subscription. Any step you set aside comes
+		Walks you through setup again: your names, your AI, your devices, your other AI chats and your other accounts. Any step you set aside comes
 		back, and nothing is deleted.
 	</p>
 	{#if error}

@@ -263,7 +263,7 @@
 							</div>
 						{/if}
 					</li>
-					{@render sheetRow("photos", "Photo favorites", "A copy of each photo you favorite, with when and where you took it. A model provider describes each one so you can search them.")}
+					{@render sheetRow("photos", "Photo favorites", "A copy of each photo you favorite, with when and where you took it. Virtues describes each one so you can search them.")}
 					{@render sheetRow("contacts", "Contacts", "The people in your contacts, so your server knows who is who.")}
 					{@render sheetRow("calendar", "Calendar", "The events on your calendar.")}
 				</ul>

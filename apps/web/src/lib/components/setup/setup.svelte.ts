@@ -17,10 +17,12 @@
  * steps, the profile, the paired devices and the streams arriving. A step
  * that is true elsewhere (a phone paired from Settings) is already done, and
  * reopening Setup lands on the first step still to do. This device also
- * stores, in localStorage, what no row can say: which steps it moved past
- * (`passed`), which of those it left by Continue (`continued`), and
- * Welcome's answer until a server takes it. Chats keeps its own record of
- * which exports were asked for (StepChats.svelte).
+ * remembers what no row can say, one record per pairing (`memory.ts`): which
+ * steps it moved past (`passed`), which of those it left by Continue
+ * (`continued`), whether it joined a Setup under way on another device
+ * (`joined`), whether Settings asked for the walk again (`replaying`), and
+ * which chat exports it asked for. Welcome's answer waits in localStorage
+ * until a server takes it.
  *
  * The server's getting-started steps (`STEP_IDS` in
  * virtues-core/src/api/getting_started.rs) carry three of these: You is
@@ -53,6 +55,7 @@ import { gettingStarted } from '$lib/stores/gettingStarted.svelte';
 import { isIOS, isIPad, isMacOS, isPhoneBrowser } from '$lib/utils/platform';
 import { prePair } from './prepair.svelte';
 import { isStartWith, type StartWith } from '$lib/settings/startWith';
+import { adoptUnpaired, dropLegacyMemory, forgetSetupMemory, readMemory, writeMemory, type SetupMemory } from './memory';
 
 export type SetupStepId =
 	| 'welcome'
@@ -157,7 +160,7 @@ export interface Sent {
 export const SENDS: Record<'mac' | 'phone', Sent[]> = {
 	mac: [
 		{ streams: ['communication_message'], name: 'Messages', words: 'your messages' },
-		{ streams: ['activity_web_browsing'], name: 'Safari', words: 'the pages you read' },
+		{ streams: ['activity_web_browsing'], name: 'Browser history', words: 'the pages you read' },
 		{ streams: ['activity_app_session'], name: 'Apps', words: 'the apps you use' },
 	],
 	phone: [
@@ -184,26 +187,16 @@ function collectorFor(devices: Device[], source: 'mac' | 'ios'): Device | null {
 	);
 }
 
-/** Which steps this device moved past. A per-device convenience in
- *  localStorage: losing it only shows those steps again. */
-const PASSED_KEY = 'virtues-setup-passed';
-/** Of those, the ones left by Continue rather than by Skip: a device set up
- *  here, whose data may take a minute to arrive, is not "Not now". */
-const CONTINUED_KEY = 'virtues-setup-continued';
-function readPassed(key = PASSED_KEY): SetupStepId[] {
-	try {
-		const list: unknown = JSON.parse(localStorage.getItem(key) ?? '[]');
-		return Array.isArray(list) ? list.filter(isSetupStep) : [];
-	} catch {
-		return [];
-	}
-}
-
 /** Welcome's answer while no server has it yet: picked before this device
  *  paired (on the Mac and the iPhone, Welcome comes first), or a save still
  *  on its way. Removed once a server takes it, so the server's copy, which
  *  Settings changes, is the answer from then on. */
 const START_WITH_KEY = 'virtues-setup-start-with';
+/** Set while the waiting answer was picked before this device paired. Such
+ *  a pick was made without knowing whose server this is, so it waits until
+ *  Setup knows whether this device is running the owner's Setup or joining
+ *  one (`arrive`). */
+const START_WITH_BLIND_KEY = 'virtues-setup-start-with-blind';
 function readPendingStartWith(): StartWith | null {
 	try {
 		const v = localStorage.getItem(START_WITH_KEY);
@@ -212,10 +205,19 @@ function readPendingStartWith(): StartWith | null {
 		return null;
 	}
 }
-function writePendingStartWith(v: StartWith | null): void {
+function readPendingBlind(): boolean {
+	try {
+		return localStorage.getItem(START_WITH_BLIND_KEY) === '1';
+	} catch {
+		return false;
+	}
+}
+function writePendingStartWith(v: StartWith | null, blind = false): void {
 	try {
 		if (v) localStorage.setItem(START_WITH_KEY, v);
 		else localStorage.removeItem(START_WITH_KEY);
+		if (v && blind) localStorage.setItem(START_WITH_BLIND_KEY, '1');
+		else localStorage.removeItem(START_WITH_BLIND_KEY);
 	} catch {
 		/* the pick lasts until this page closes */
 	}
@@ -242,12 +244,33 @@ class SetupStore {
 	loaded = $state(false);
 	/** What has arrived from other AI chat sites, by site and month. */
 	chats = $state<ChatHistory[]>([]);
-	passedSteps = $state<SetupStepId[]>(typeof window === 'undefined' ? [] : readPassed());
+	/** The id the server gave this device when it paired, once a device
+	 *  list has said which one is current. Null before pairing, and on a
+	 *  page the server lists no device for (the console). */
+	private deviceId: string | null = null;
+	/** The steps this device moved past. Losing them only shows those steps
+	 *  again. */
+	passedSteps = $state<SetupStepId[]>([]);
+	/** Of those, the ones left by Continue rather than by Skip: a device set
+	 *  up here, whose data may take a minute to arrive, is not "Not now". */
+	continuedSteps = $state<SetupStepId[]>([]);
+	/** This device paired to a server whose Setup was already under way on
+	 *  another device (`arrive`). Its own step is its whole Setup. */
+	joined = $state(false);
+	/** Settings' "Run the introduction again": the walk shows every step,
+	 *  done or not, and closes the server's Setup at the end. */
+	replaying = $state(false);
+	/** When an export was asked for, by chat site (StepChats). */
+	exportsAsked = $state<Record<string, string>>({});
 	/** Your own key was saved on this page. The server's read can lag behind
 	    the save, and this keeps the step done meanwhile. */
 	aiSavedHere = $state(false);
-	continuedSteps = $state<SetupStepId[]>(typeof window === 'undefined' ? [] : readPassed(CONTINUED_KEY));
 	private pendingStartWith = $state<StartWith | null>(typeof window === 'undefined' ? null : readPendingStartWith());
+	/** The waiting answer was picked before this device paired, and Setup
+	 *  doesn't know yet whether this device runs the owner's Setup. */
+	private pendingBlind = typeof window === 'undefined' ? false : readPendingBlind();
+	/** This joining device finished its own step (`finishJoined`). */
+	private joinedDoneHere = false;
 	private startWithTimer: ReturnType<typeof setTimeout> | null = null;
 	private startWithSaving: Promise<void> | null = null;
 	/** This server refused the pending answer (one older than the Welcome
@@ -256,16 +279,105 @@ class SetupStore {
 	private startWithRefused = false;
 	private inflight: Promise<void> | null = null;
 
+	constructor() {
+		if (typeof window === 'undefined') return;
+		dropLegacyMemory();
+		this.load(readMemory(null));
+	}
+
+	private load(m: SetupMemory): void {
+		this.passedSteps = m.passed.filter(isSetupStep);
+		this.continuedSteps = m.continued.filter(isSetupStep);
+		this.joined = m.joined;
+		this.joinedDoneHere = m.joinedDone;
+		this.replaying = m.replay;
+		this.exportsAsked = m.exportsAsked;
+	}
+
+	private save(): void {
+		writeMemory(this.deviceId, {
+			passed: this.passedSteps,
+			continued: this.continuedSteps,
+			joined: this.joined,
+			joinedDone: this.joinedDoneHere,
+			replay: this.replaying,
+			exportsAsked: this.exportsAsked,
+		});
+	}
+
+	/** The device list named this device: from now on Setup reads and
+	 *  writes this pairing's record. */
+	private useDevice(id: string): void {
+		if (id === this.deviceId) return;
+		this.deviceId = id;
+		this.load(adoptUnpaired(id));
+	}
+
 	/** This device moved past `id`, by Continue (`continued`) or by Skip. */
 	pass(id: SetupStepId, how: 'skipped' | 'continued' = 'skipped'): void {
 		if (!this.passedSteps.includes(id)) this.passedSteps = [...this.passedSteps, id];
 		if (how === 'continued' && !this.continuedSteps.includes(id)) this.continuedSteps = [...this.continuedSteps, id];
-		try {
-			localStorage.setItem(PASSED_KEY, JSON.stringify(this.passedSteps));
-			localStorage.setItem(CONTINUED_KEY, JSON.stringify(this.continuedSteps));
-		} catch {
-			/* the step shows again on the next visit; nothing else is lost */
+		this.save();
+	}
+
+	/**
+	 * This device has just paired, and Setup has read the server. `joined`
+	 * is true when another device was already set up or setting up
+	 * (`joinsSetup`): this device then sets up only its own step, and a
+	 * Welcome answer it picked before pairing is dropped, so it never
+	 * replaces the owner's. Otherwise that answer goes to the server now.
+	 */
+	arrive(joined: boolean): void {
+		this.joined = joined;
+		this.save();
+		if (this.pendingBlind) {
+			if (joined) this.pendingStartWith = null;
+			this.pendingBlind = false;
+			writePendingStartWith(this.pendingStartWith);
 		}
+		void this.savePendingStartWith();
+	}
+
+	/** Set this device up as the owner's after all ("Set up on this device
+	 *  instead" while another device holds Setup). */
+	leaveJoined(): void {
+		this.joined = false;
+		this.save();
+	}
+
+	/** A joining device finished its own step. The server's Setup stays open
+	 *  for the device running it; the app's gate lets this one in. */
+	finishJoined(): void {
+		this.joinedDoneHere = true;
+		this.save();
+	}
+
+	/** Walk every step again (Settings, "Run the introduction again"). */
+	startReplay(): void {
+		this.replaying = true;
+		this.save();
+	}
+
+	endReplay(): void {
+		if (!this.replaying) return;
+		this.replaying = false;
+		this.save();
+	}
+
+	/** This device asked `site` for an export, at `at`. */
+	askedExport(site: string, at: string): void {
+		this.exportsAsked = { ...this.exportsAsked, [site]: at };
+		this.save();
+	}
+
+	/** Forget what this device remembers about Setup, for every pairing:
+	 *  Start over, or forgetting the server. */
+	forget(): void {
+		forgetSetupMemory();
+		this.deviceId = null;
+		this.load(readMemory(null));
+		this.pendingStartWith = null;
+		this.pendingBlind = false;
 	}
 
 	/** This device left `id` by Continue. */
@@ -288,8 +400,9 @@ class SetupStore {
 	 *  `refresh` once this device has a server. */
 	setStartWith(v: StartWith): void {
 		this.pendingStartWith = v;
+		this.pendingBlind = prePair.active;
 		this.startWithRefused = false;
-		writePendingStartWith(v);
+		writePendingStartWith(v, this.pendingBlind);
 		if (this.startWithTimer) clearTimeout(this.startWithTimer);
 		this.startWithTimer = setTimeout(() => {
 			this.startWithTimer = null;
@@ -305,14 +418,19 @@ class SetupStore {
 	 *  a 400. It gets the old answer with the same meaning, when there is one
 	 *  (`LEGACY_START_WITH`). An answer it can't take at all is not stored for
 	 *  later: sent after the server updates, it would replace whatever the
-	 *  person chose in Settings by then. */
+	 *  person chose in Settings by then.
+	 *
+	 *  An answer picked before pairing waits for `arrive`, which says whether
+	 *  this device is running the owner's Setup. */
 	savePendingStartWith(): Promise<void> {
 		if (prePair.active || !this.pendingStartWith || this.startWithRefused) return Promise.resolve();
+		if (this.pendingBlind) return Promise.resolve();
 		if (this.startWithSaving) return this.startWithSaving.then(() => this.savePendingStartWith());
 		const v = this.pendingStartWith;
 		const settled = () => {
 			if (this.pendingStartWith === v) {
 				this.pendingStartWith = null;
+				this.pendingBlind = false;
 				writePendingStartWith(null);
 			}
 		};
@@ -370,11 +488,15 @@ class SetupStore {
 				gettingStarted.refresh(),
 			]);
 			if (profile.status === 'fulfilled') this.profile = profile.value;
-			// An answer picked before this device had a server goes to it now.
-			void this.savePendingStartWith();
 			if (assistant.status === 'fulfilled') this.assistantName = assistant.value.assistant_name || DEFAULT_ASSISTANT_NAME;
 			if (streams.status === 'fulfilled') this.streams = streams.value;
-			if (devices.status === 'fulfilled') this.devices = devices.value.devices ?? [];
+			if (devices.status === 'fulfilled') {
+				this.devices = devices.value.devices ?? [];
+				const me = this.devices.find((d) => d.is_current);
+				if (me) this.useDevice(me.id);
+			}
+			// An answer that a save failed to deliver goes again now.
+			void this.savePendingStartWith();
 			// A server older than the route rejects this read; the step then
 			// shows nothing as arrived, which is all it can know.
 			if (chats.status === 'fulfilled') this.chats = chats.value;
@@ -495,6 +617,23 @@ class SetupStore {
 	get requiredDone(): boolean {
 		return [...REQUIRED].every((id) => this.status(id) !== 'open');
 	}
+
+	/** This device joined a Setup under way elsewhere and is not walking it
+	 *  again from Settings: its own step is the whole of its Setup. */
+	get joining(): boolean {
+		return this.joined && !this.replaying;
+	}
+}
+
+/**
+ * Whether a device that has just paired joins a Setup under way on another
+ * device: another app of yours (a phone, a computer) is already paired to
+ * the server, and that device is the one walking Setup, or walked it. A
+ * server's first app runs Setup itself, and so does the first device after
+ * Start over, which unpairs them all, even though You and Your AI stay done.
+ */
+export function joinsSetup(devices: Pick<Device, 'is_current' | 'kind'>[]): boolean {
+	return devices.some((d) => !d.is_current && (d.kind === 'mobile_app' || d.kind === 'desktop_app'));
 }
 
 export const setup = new SetupStore();

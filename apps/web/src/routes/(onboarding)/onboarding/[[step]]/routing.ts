@@ -5,6 +5,23 @@
 */
 import type { SetupStepId } from '$lib/components/setup/setup.svelte';
 
+/**
+ * The step after `from`. Setup passes over steps already done: in the web app
+ * Server always is, and AI connected before pairing is too. Walking it again
+ * from Settings (`replay`) shows every step in order, done or not, except
+ * Server, which a paired device has nothing to do on. Null when nothing is
+ * left, and Setup closes.
+ */
+export function nextStep(
+	steps: { id: SetupStepId; status: string }[],
+	from: SetupStepId,
+	replay: boolean,
+): SetupStepId | null {
+	const after = steps.slice(steps.findIndex((s) => s.id === from) + 1);
+	const next = replay ? after.find((s) => s.id !== 'server') : after.find((s) => s.status !== 'done');
+	return next?.id ?? null;
+}
+
 /** Where bare `/onboarding` begins: the step Setup picks up at (the first
  *  still open, else the first set aside), or the close when there is none. */
 export function startAt(resumeAt: SetupStepId | null): { to: string } | 'finish' {
