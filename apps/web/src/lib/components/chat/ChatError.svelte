@@ -53,6 +53,7 @@
 		| "in_progress"
 		| "not_connected"
 		| "owner_proof"
+		| "chatgpt_plan"
 		| "generic";
 
 	// Billing states first and explicitly, so a 402 "wallet empty" is never
@@ -65,6 +66,12 @@
 		// An admin turn without the app's signature. The box's sentence says
 		// whether to update the app.
 		if (has(/owner_proof_required/)) return "owner_proof";
+		// The person's ChatGPT plan refused the call (api/chatgpt_plan): an
+		// ended sign-in, the plan's usage limit, or work the plan can't take.
+		// Checked before the status rules, because its 401, 402 and 429 mean
+		// something other than this server's billing or a busy provider.
+		if (has(/subscription_sharing_|chatgpt_sign_in_ended|chatgpt_plan_|chatgpt_refresh_|ChatGPT (plan|sign-in|refused|couldn't)/))
+			return "chatgpt_plan";
 		if (has(/wallet_empty|insufficient_budget/i)) return "wallet_empty";
 		if (has(/card_declined/i)) return "card_declined";
 		if (has(/monthly_cap_reached/i)) return "monthly_cap";
@@ -214,6 +221,11 @@
 			title: "Admin needs the Virtues app",
 			sentence: null,
 		},
+		chatgpt_plan: {
+			title: "Your ChatGPT plan couldn't answer",
+			// The server's sentence says why and what to do.
+			sentence: null,
+		},
 		generic: {
 			title: "The reply did not come through",
 			sentence: null,
@@ -248,6 +260,8 @@
 					<TextAction href="/">Reconnect</TextAction>
 				{:else if kind === "not_connected"}
 					<TextAction href="/">Connect an AI</TextAction>
+				{:else if kind === "chatgpt_plan" && /sign-in has ended|Sign out of it/.test(raw)}
+					<TextAction href="/virtues/assistant/spending/provider">Open settings</TextAction>
 				{:else if canSwitch}
 					<TextAction onclick={onSwitchAndRetry}>
 						Switch to {recommendedName} and try again

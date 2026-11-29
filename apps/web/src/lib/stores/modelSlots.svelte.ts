@@ -10,6 +10,11 @@
  * resolves through `slots` from `/models/recommended`, which the box
  * refreshes from virtues-api. Any other value is the person's choice, and
  * nothing changes it but them.
+ *
+ * It also holds whether the person's ChatGPT plan has the language roles
+ * (`/ai/chatgpt`, read by `loadPlan`). While it does, those roles' calls go
+ * to OpenAI under the person's ChatGPT account, not through Virtues AI, so
+ * the catalog's retention facts do not describe them.
  */
 import {
 	getRecommendedModels,
@@ -17,6 +22,7 @@ import {
 	getByoKey,
 	updateAssistantProfile,
 } from '$lib/api/client';
+import { getChatGptPlan, type ChatGptPlanModel } from '$lib/api/chatgptPlan';
 
 export type SlotKey = 'lite' | 'standard' | 'deep' | 'image';
 
@@ -119,6 +125,20 @@ let loaded = $state(false);
 let error = $state<string | null>(null);
 let saveErrors = $state<Partial<Record<SlotKey, SaveError>>>({});
 
+/**
+ * Where the person's ChatGPT plan stands, for the language roles:
+ * `none` (no plan, or a server without the route), `answering` (signed in,
+ * so the plan answers them), `ended` (its sign-in ended, and the server
+ * refuses them until the person signs in again or signs out), or `unknown`
+ * (the read failed, or has not come back yet).
+ */
+export type PlanState = 'none' | 'answering' | 'ended' | 'unknown';
+let plan = $state<PlanState>('unknown');
+/** The plan's model for each language role while it answers them. */
+let planModels = $state<Partial<Record<string, ChatGptPlanModel>>>({});
+/** The newest plan read. Only it may write. */
+let planSeq = 0;
+
 /** What the server last confirmed per role. A failed save rolls back to this,
  *  not to what the screen showed when that save began: arrowing through a
  *  select fires a save per step, and those overlap. */
@@ -166,6 +186,28 @@ async function load(force = false) {
 		error = LOAD_ERROR;
 	} finally {
 		loading = false;
+	}
+}
+
+/**
+ * Read where the person's ChatGPT plan stands. Every view that names the
+ * language roles' models calls it when it opens, since a sign-in on another
+ * page or device changes the answer.
+ */
+async function loadPlan() {
+	const seq = ++planSeq;
+	try {
+		const s = await getChatGptPlan();
+		if (seq !== planSeq) return;
+		plan = s.connected ? 'answering' : s.sign_in_ended ? 'ended' : 'none';
+		planModels = s.connected ? (s.slot_models ?? {}) : {};
+	} catch (e) {
+		if (seq !== planSeq) return;
+		// A server from before the route has no plan. Any other failure is
+		// not "no plan": the retention facts stay hidden rather than claim
+		// something about calls that may be going to OpenAI.
+		plan = (e as { status?: number } | null)?.status === 404 ? 'none' : 'unknown';
+		planModels = {};
 	}
 }
 
@@ -250,6 +292,23 @@ export const modelSlots = {
 	get byoKey() {
 		return byoKey;
 	},
+	/** Where the ChatGPT plan stands for the language roles. */
+	get plan() {
+		return plan;
+	},
+	/** The plan's model for each language role, while it answers them. */
+	get planModels() {
+		return planModels;
+	},
+	/**
+	 * Whether the catalog may show Virtues AI's retention and training facts:
+	 * only when the language roles it lists go through Virtues AI. Not on a
+	 * box with its own AI key, which takes every call, nor while a ChatGPT
+	 * plan holds those roles, nor before the plan's state is known.
+	 */
+	get showsVirtuesPosture() {
+		return !byoKey && plan === 'none';
+	},
 	get loading() {
 		return loading;
 	},
@@ -263,6 +322,7 @@ export const modelSlots = {
 		return saveErrors;
 	},
 	load,
+	loadPlan,
 	choose,
 	catalogName,
 	nameOf,
