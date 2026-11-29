@@ -29,7 +29,7 @@ use serde_json::Value;
 use sqlx::PgPool;
 use virtues_registry::models::ModelSlot;
 
-use crate::agent::headless::{model_for_slot, run_headless, HeadlessJob};
+use crate::agent::headless::{model_for_slot, run_headless_with, HeadlessJob};
 use crate::api::suggestions::{self, Evidence};
 use crate::error::Result;
 use crate::server::yjs::YjsState;
@@ -57,6 +57,32 @@ const PACK_RECORDS: i64 = 25;
 const PACK_CHATS: i64 = 10;
 /// Characters of a record quoted in a pack line or an evidence line.
 const QUOTE_CHARS: usize = 100;
+/// The most model steps one pass takes. Measured on the dev threads before
+/// this cap: 8 to 19 steps a thread, many of them spent guessing column
+/// names. The last step runs with tools off, so a pass still ends in a reply.
+const MAX_STEPS: u32 = 8;
+/// The tables a pass most often reads, whose columns the pack lists so the
+/// model does not spend steps finding them. Columns that hold no words or
+/// dates (embeddings, raw payloads, editor state) are left out.
+const PACK_TABLES: &[&str] = &[
+    "app_tasks",
+    "app_pages",
+    "app_chats",
+    "data_calendar_event",
+    "data_communication_email",
+    "data_communication_message",
+    "data_communication_transcription",
+    "data_location_visit",
+    "data_health_workout",
+    "data_financial_transaction",
+    "wiki_people",
+    "wiki_places",
+    "wiki_refs",
+];
+const PACK_SKIPPED_COLUMNS: &[&str] = &[
+    "embedding", "centroid", "yjs_state", "metadata", "raw", "tree_lineage", "source_stream_id", "source_table",
+    "source_provider", "deleted_at_source", "audio_url", "thumbnail_url",
+];
 
 /// The tools a pass may use: the chat's reads and the pass's two writes.
 pub const PASS_TOOLS: &[&str] = &["think", "sql_query", "semantic_search", "set_thread_status", "make_suggestion"];
@@ -233,7 +259,7 @@ async fn run_thread(
         turn: Some(crate::api::chat::generate_id()),
         ..Default::default()
     };
-    let outcome = run_headless(
+    let outcome = run_headless_with(
         pool,
         yjs_state,
         HeadlessJob {
@@ -248,6 +274,7 @@ async fn run_thread(
             feature: FEATURE,
             applet_run_id: None,
         },
+        crate::agent::AgentConfig { max_steps: MAX_STEPS, ..Default::default() },
     )
     .await;
     PACKS.lock().expect("pack map").remove(thread_id);
@@ -275,12 +302,16 @@ async fn system_prompt(pool: &PgPool, thread_name: &str) -> String {
          target is the day, week, month or season they are aiming for; use it to judge what matters \
          now. Each record has a handle such as e3. Use \
          sql_query and semantic_search to look across the rest of {user_name}'s records for anything new \
-         that bears on this thread. Look at what is recent, not at the whole history. A few calls are \
-         enough.\n\n\
+         that bears on this thread. Look at what is recent, not at the whole history. The message lists \
+         the columns of the tables you are most likely to need; use those names. You have at most five \
+         queries, so make each one count.\n\n\
          Then you may:\n\
-         1. Call set_thread_status with one to three sentences on where the thread stands, only when \
-         something meaningful changed. Write plain facts in the second person, with dates and numbers \
-         where they matter. Cite the records you rely on.\n\
+         1. Call set_thread_status with one to three short sentences on where the thread stands: what has \
+         happened, what is next, and what it is waiting on. Write one when the thread has no status yet and \
+         there is enough in it to say where it stands, and otherwise only when something meaningful \
+         changed. Never list what is filed in the thread, and never describe the app's own chats or \
+         pages about it. Write plain facts in the second person, with dates and numbers where they \
+         matter, and no dashes. Cite the records you rely on.\n\
          2. Call make_suggestion with one change {user_name} can accept in one tap: a task to add, a \
          record to file into the thread, or archiving a thread that has gone quiet. Only suggest \
          something they would otherwise miss and would be glad to see. Every suggestion cites at least one \
@@ -390,15 +421,24 @@ pub(crate) async fn build_pack(pool: &PgPool, thread_id: &str) -> Result<Pack> {
     .bind(thread_id)
     .fetch_all(pool)
     .await?;
+    // Each item is named with what it is and its day, and a record or page
+    // with a few of its words, so the model can tell what is in the thread
+    // without a query per item.
     let names = crate::api::refs::resolve_refs(pool, &urls).await;
     let mut n = 0;
     out.push_str("\nFiled in the thread:\n");
     for url in urls.iter().take(PACK_ITEMS) {
-        let Some(r) = names.get(url) else { continue };
+        let line = match filed_line(pool, &tz, url).await? {
+            Some(line) => line,
+            None => match names.get(url) {
+                Some(r) => format!("{} ({})", r.title, r.kind),
+                None => continue,
+            },
+        };
         n += 1;
         let handle = format!("f{n}");
-        out.push_str(&format!("- {handle}: {} ({})\n", r.title, r.kind));
-        handles.insert(handle, Evidence { text: format!("{} in the thread", r.title), route: url.clone() });
+        out.push_str(&format!("- {handle}: {line}\n"));
+        handles.insert(handle, Evidence { text: line, route: url.clone() });
     }
     if n == 0 {
         out.push_str("- nothing\n");
@@ -484,7 +524,59 @@ pub(crate) async fn build_pack(pool: &PgPool, thread_id: &str) -> Result<Pack> {
         }
     }
     out.push_str("</thread>\n");
+    out.push_str(&table_columns(pool).await?);
     Ok(Pack { message: out, handles })
+}
+
+/// A filed record or page as one pack line: what it is, its day and a few of
+/// its words. `None` for anything else, which is named by its title, and
+/// for a record or page that is gone.
+async fn filed_line(pool: &PgPool, tz: &chrono_tz::Tz, url: &str) -> Result<Option<String>> {
+    if let Some(rest) = url.strip_prefix("/record/") {
+        let Some((kind, id)) = rest.split_once('/') else { return Ok(None) };
+        return Ok(record_evidence(pool, tz, kind, id).await.map(|e| e.text));
+    }
+    let Some((kind, id)) = crate::api::refs::split_ref(url) else { return Ok(None) };
+    if kind != "page" {
+        return Ok(None);
+    }
+    let page: Option<(Option<String>, Option<String>, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT title, content, updated_at FROM app_pages WHERE id = $1 AND deleted_at IS NULL",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+    // A page deleted after it was filed has no line.
+    let Some((title, content, updated)) = page else { return Ok(None) };
+    // absent-ok: a page with no title is named the way the app names it.
+    let title = title.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "Untitled page".to_string());
+    let day = updated.with_timezone(tz).format("%b %-d");
+    Ok(Some(match content.map(|c| quote(&c, QUOTE_CHARS)).filter(|c| !c.is_empty()) {
+        Some(words) => format!("Page, edited {day}: {title}: {words}"),
+        None => format!("Page, edited {day}: {title}"),
+    }))
+}
+
+/// The columns of the tables a pass most often reads, one line a table, so
+/// its queries use real names.
+async fn table_columns(pool: &PgPool) -> Result<String> {
+    let rows: Vec<(String, Vec<String>)> = sqlx::query_as(
+        "SELECT table_name::text, array_agg(column_name::text ORDER BY ordinal_position)
+           FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = ANY($1) AND NOT (column_name = ANY($2))
+          GROUP BY table_name
+          ORDER BY array_position($1, table_name::text)",
+    )
+    .bind(PACK_TABLES)
+    .bind(PACK_SKIPPED_COLUMNS)
+    .fetch_all(pool)
+    .await?;
+    let mut out = String::from("\n<columns>\n");
+    for (table, cols) in rows {
+        out.push_str(&format!("{table}: {}\n", cols.join(", ")));
+    }
+    out.push_str("</columns>\n");
+    Ok(out)
 }
 
 /// One record as an evidence line: what kind of record, its day, and the
@@ -644,6 +736,22 @@ mod tests {
         assert!(due_threads(&pool, tomorrow).await.unwrap().is_empty(), "suggestions off");
     }
 
+    /// A page filed in the thread is named with its day and a few of its
+    /// words, so the model need not query it.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_filed_page_shows_its_day_and_words(pool: PgPool) {
+        thread(&pool, "nb_sp").await;
+        sqlx::query("INSERT INTO app_pages (id, title, content) VALUES ('pg_notes', 'Lesson notes', 'Past tense with Maya: preterite and imperfect.')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO app_thread_items (thread_id, url) VALUES ('nb_sp', '/page/pg_notes')").execute(&pool).await.unwrap();
+        let pack = build_pack(&pool, "nb_sp").await.unwrap();
+        assert!(pack.message.contains("- f1: Page, edited "), "{}", pack.message);
+        assert!(pack.message.contains("Lesson notes: Past tense with Maya: preterite and imperfect."), "{}", pack.message);
+        assert_eq!(pack.handles["f1"].route, "/page/pg_notes");
+    }
+
     /// Run now refuses a thread that is ended or missing before it spends
     /// anything.
     #[sqlx::test(migrations = "./migrations")]
@@ -701,5 +809,7 @@ mod tests {
         assert!(pack.message.contains("- Book the next block"), "{}", pack.message);
         assert!(pack.message.contains("Reply to Maya? (set aside)"), "{}", pack.message);
         assert!(pack.message.contains("first look"), "{}", pack.message);
+        assert!(pack.message.contains("<columns>") && pack.message.contains("\napp_tasks: id, title"), "{}", pack.message);
+        assert!(!pack.message.contains("embedding"), "columns that hold no words are left out: {}", pack.message);
     }
 }

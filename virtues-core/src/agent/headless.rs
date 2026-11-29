@@ -71,6 +71,18 @@ pub async fn model_for_slot(pool: &PgPool, slot: ModelSlot) -> String {
 }
 
 pub async fn run_headless(pool: &PgPool, yjs_state: &YjsState, job: HeadlessJob<'_>) -> Result<HeadlessOutcome> {
+    run_headless_with(pool, yjs_state, job, crate::agent::AgentConfig::default()).await
+}
+
+/// [`run_headless`] with the loop's own settings, for a caller that needs
+/// fewer steps than the default, such as the morning pass
+/// (`crate::thread_pass`).
+pub async fn run_headless_with(
+    pool: &PgPool,
+    yjs_state: &YjsState,
+    job: HeadlessJob<'_>,
+    config: crate::agent::AgentConfig,
+) -> Result<HeadlessOutcome> {
     let label = job.label;
     let chat_id = job.chat_id;
 
@@ -98,6 +110,7 @@ pub async fn run_headless(pool: &PgPool, yjs_state: &YjsState, job: HeadlessJob<
     // wallet pauses it rather than charging the card (`Purpose::System`).
     let agent_loop = crate::agent::AgentLoop::new_with_yjs(pool.clone(), yjs_state.clone())
         .with_purpose(crate::virtues_api::client::Purpose::System)
+        .with_config(config)
         .with_budget(crate::agent::TurnBudget { max_cost_micros: job.max_cost_micros, ..Default::default() });
 
     tracing::info!(label, model = %job.model, chat_id = ?chat_id, "starting headless run");

@@ -17,8 +17,15 @@ use crate::thread_pass::{self, StatusWrite};
 pub const STATUS_TOOL: &str = "set_thread_status";
 pub const SUGGEST_TOOL: &str = "make_suggestion";
 
-/// The longest status the pass may write: about three sentences.
-const MAX_STATUS_CHARS: usize = 480;
+/// The longest status the pass may write: three short sentences.
+const MAX_STATUS_CHARS: usize = 320;
+
+/// Why a sentence the person will read is refused, or `None` when it may
+/// stand. The app's copy uses periods or commas where a dash would go.
+fn refuse_dashes(text: &str) -> Option<&'static str> {
+    (text.contains('\u{2014}') || text.contains('\u{2013}'))
+        .then_some("Use a period or a comma instead of a dash, then call again.")
+}
 
 /// The thread this call may write to: the pass's own, and only during a pass.
 fn pass_thread(context: &ToolContext) -> Result<&str, ToolResult> {
@@ -46,7 +53,10 @@ pub async fn set_status(pool: &PgPool, args: &Value, context: &ToolContext) -> T
         return ToolResult::error("Pass `status`: one to three sentences.");
     }
     if text.chars().count() > MAX_STATUS_CHARS {
-        return ToolResult::error(format!("Keep the status to three sentences, under {MAX_STATUS_CHARS} characters."));
+        return ToolResult::error(format!("Keep the status to three short sentences, under {MAX_STATUS_CHARS} characters."));
+    }
+    if let Some(why) = refuse_dashes(&text) {
+        return ToolResult::error(why);
     }
     let evidence = thread_pass::resolve_evidence(pool, thread_id, &cited(args)).await;
     let refs: Vec<String> = evidence.into_iter().map(|e| e.route).collect();
@@ -68,6 +78,9 @@ pub async fn suggest(pool: &PgPool, args: &Value, context: &ToolContext) -> Tool
         return ToolResult::error("Pass `kind`: task, file or archive.");
     };
     let sentence = args.get("sentence").and_then(Value::as_str).unwrap_or_default().to_string();
+    if let Some(why) = refuse_dashes(&sentence) {
+        return ToolResult::error(why);
+    }
     let cited = cited(args);
     let evidence = thread_pass::resolve_evidence(pool, thread_id, &cited).await;
     if evidence.is_empty() {
