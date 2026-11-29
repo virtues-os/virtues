@@ -52,7 +52,7 @@
 	import { tick, type Snippet } from 'svelte';
 
 	let {
-		thread,
+		thread: given,
 		links = [],
 		linksReady = false,
 		chat = true,
@@ -95,6 +95,19 @@
 		/** Opens the picker for something you already have, or a link. */
 		onPick: (e: MouseEvent) => void;
 	} = $props();
+
+	/**
+	 * The thread, kept through a switch. The controls are drawn in the page
+	 * bar (`usePageActions`), which lets go of them a moment after this
+	 * header goes; in that moment the page has no thread to give, and the
+	 * controls would read a thread that is not there.
+	 */
+	// svelte-ignore state_referenced_locally
+	let kept: ProjectDetail = given;
+	const thread = $derived.by(() => {
+		if (given) kept = given;
+		return given ?? kept;
+	});
 
 	let nameDraft = $state('');
 	let briefDraft = $state('');

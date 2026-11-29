@@ -2119,6 +2119,8 @@ export interface Project {
 	target_on?: string | null;
 	/** Which span `target_on` starts. Set whenever `target_on` is. */
 	target_span?: ThreadTargetSpan | null;
+	/** What the thread is mainly about: a person, place, organization or thing, as its ref url. Absent from a box below API 11. */
+	main_subject_url?: string | null;
 	sort_order: number;
 	/** When the project ended: kept, out of the working view. Not the trash. */
 	archived_at: string | null;
@@ -2338,6 +2340,7 @@ export function updateProject(
 		/** A day inside the target's span; null removes the target. */
 		target_on?: string | null;
 		target_span?: ThreadTargetSpan;
+		main_subject_url?: string | null;
 		sort_order?: number;
 		thing_id?: string | null;
 		current_status?: string | null;
