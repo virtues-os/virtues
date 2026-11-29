@@ -382,6 +382,19 @@ describe('StepMeet', () => {
 		expect(api.getSetupMeet).toHaveBeenCalledTimes(1);
 	});
 
+	it('says the wallet ran out when that stopped the pass, instead of showing an empty page', async () => {
+		api.getSetupMeet.mockResolvedValue({
+			pass: { state: 'done', started_at: '2026-11-23T09:00:00Z', stopped_for_wallet: true },
+			days: [],
+			findings: [],
+			suggestions: { ordinary: [], sensitive: [] },
+		});
+		open();
+		await settle();
+		expect(text()).toContain('Your wallet ran out, so your server stopped writing your days.');
+		expect(text()).not.toContain('Your server writes a page for each day after it ends.');
+	});
+
 	it('reads once and does not wait when the pass could not start', async () => {
 		api.startSetupPass.mockRejectedValue(new Error('400: AI is not connected'));
 		api.getSetupMeet.mockResolvedValue({

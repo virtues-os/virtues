@@ -125,6 +125,8 @@
 	/** The setup limit stopped the pass before some days. A server older than
 	 *  the limit sends no field, which reads as false. */
 	const stoppedAtLimit = $derived(meet?.pass.stopped_at_limit === true);
+	/** The wallet was empty, so the pass stopped before some days. */
+	const stoppedForWallet = $derived(meet?.pass.stopped_for_wallet === true);
 	const findings = $derived(meet?.findings ?? []);
 
 	// ── suggestions ───────────────────────────────────────────────────────
@@ -380,11 +382,16 @@
 		{:else if !writing.length}
 			{#if running}
 				<p class="meet-sub">Reading your last two weeks.</p>
-			{:else if !stoppedAtLimit}
+			{:else if !stoppedAtLimit && !stoppedForWallet}
 				<p class="meet-sub">Your server writes a page for each day after it ends.</p>
 			{/if}
 		{/if}
-		{#if stoppedAtLimit}
+		{#if stoppedForWallet}
+			<p class="setup-quiet meet-later">
+				Your wallet ran out, so your server stopped writing your days here. It writes the rest once you top up in Settings
+				› Billing.
+			</p>
+		{:else if stoppedAtLimit}
 			<p class="setup-quiet meet-later">Your server writes more of your last two weeks later, one day at a time.</p>
 		{/if}
 	</section>
@@ -460,7 +467,11 @@
 		{#each connected as line (line)}
 			<p>{line}</p>
 		{/each}
-		<p>Your server writes a page for each day after it ends.</p>
+		{#if stoppedForWallet}
+			<p>Your wallet ran out, so your server stopped writing your days. It writes them once you top up in Settings › Billing.</p>
+		{:else}
+			<p>Your server writes a page for each day after it ends.</p>
+		{/if}
 	</StepFrame>
 {:else}
 	<StepFrame {title} subtitle="Here is what your server has found so far, and it keeps working after you go on." actions={ways}>

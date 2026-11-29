@@ -3722,8 +3722,15 @@ export interface ThreadSuggestion {
 export interface SetupMeet {
 	/** `stopped_at_limit`: on the wallet, the pass's own AI spend reached the
 	 *  server's setup limit, and it left the rest of its days to the hourly
-	 *  day writer. A server older than the limit leaves it out. */
-	pass: { state: SetupPassState; started_at: string | null; stopped_at_limit?: boolean };
+	 *  day writer. `stopped_for_wallet`: the wallet was empty, so the pass
+	 *  stopped and the hourly writer writes the rest once it is topped up. A
+	 *  server older than either leaves it out. */
+	pass: {
+		state: SetupPassState;
+		started_at: string | null;
+		stopped_at_limit?: boolean;
+		stopped_for_wallet?: boolean;
+	};
 	/** Newest first. */
 	days: SetupMeetDay[];
 	findings: SetupFinding[];
