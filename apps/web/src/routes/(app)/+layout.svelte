@@ -57,6 +57,8 @@
 	import { prefetchConverter } from "$lib/document/converter";
 	import { nothingToLose as reloadLosesNothing } from "$lib/tauri/quietReload";
 	import { reloadApp } from "$lib/reload";
+	import { threadState } from "$lib/api/client";
+	import { openProject } from "$lib/utils/projectActions";
 
 	// @ts-ignore — Vite compile-time constant (see vite.config.ts + app.d.ts)
 	const BUILD_COMMIT: string = __BUILD_COMMIT__;
@@ -270,17 +272,19 @@
 		// because they're about panes and tabs, and the sidebar isn't mounted on
 		// the phone shell.
 		//
-		// ⌘1-⌘9 address *tabs*, browser-style: leftmost tab is 1, counting
-		// across both panes left-to-right. Activating a tab focuses its pane,
-		// so pane switching falls out for free. Tab cycling takes ⌘⇧[ / ⌘⇧],
-		// which is the browser convention and collides with nothing.
+		// ⌘1-⌘9 open the threads in the sidebar, top to bottom: the first
+		// active thread is 1. Holding ⌘ shows each thread's number there.
+		// Tab cycling takes ⌘⇧[ / ⌘⇧], the browser convention.
 		shortcuts.register(
 			...Array.from({ length: 9 }, (_, i) => ({
-				id: `tab.focus-${i + 1}`,
+				id: `thread.open-${i + 1}`,
 				keys: `mod+${i + 1}`,
-				label: `Go to tab ${i + 1}`,
+				label: `Open thread ${i + 1}`,
 				group: "Window",
-				run: () => windowShellStore.activateTabByOrdinal(i + 1),
+				run: () => {
+					const thread = projectStore.projects.filter((p) => threadState(p) === "active")[i];
+					if (thread) openProject(thread);
+				},
 			})),
 			{
 				id: "tab.next",

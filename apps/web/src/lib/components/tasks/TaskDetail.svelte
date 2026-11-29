@@ -616,10 +616,12 @@
 <style>
 	/* Beside a list, the task reads as a page: one column at a reading
 	   measure, the title, its properties, the body, then its history. */
+	/* A task's own tab sets `--task-page-width` (the medium width, as a
+	   thread's page has); beside the Inbox's list it keeps the reading measure. */
 	.as-page {
 		display: flex;
 		flex-direction: column;
-		max-width: 720px;
+		max-width: var(--task-page-width, 720px);
 		margin: 0 auto;
 		padding: 40px 48px 64px;
 		box-sizing: border-box;

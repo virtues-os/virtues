@@ -496,7 +496,7 @@
 		class="dek open"
 		bind:value={briefDraft}
 		rows="1"
-		placeholder="What is this thread for? Every chat here follows it."
+		placeholder="What is this thread for?"
 		aria-label="Description"
 		onblur={commitBrief}
 		onkeydown={(e) => {
@@ -528,7 +528,6 @@
 		{/snippet}
 	</Popover>
 	{#if target || canTarget}
-		<span class="sep" aria-hidden="true">·</span>
 		<Popover bind:open={targetOpen} placement="bottom-start" offset={4}>
 			{#snippet trigger({ toggle }: { toggle: () => void })}
 				{#if target && canTarget}
@@ -563,7 +562,6 @@
 		</Popover>
 	{/if}
 	{#if links.length > 0 || canLink}
-		<span class="sep" aria-hidden="true">·</span>
 		{#each shownLinks as link, i (link.url)}
 			<button
 				type="button"
@@ -572,7 +570,7 @@
 				data-tip={link.url === main ? 'The main one' : undefined}
 				onclick={() => onOpenLink?.(link.url)}
 				oncontextmenu={(e) => linkMenu(e, link)}>{link.name}</button
-			>{i < shownLinks.length - 1 ? ', ' : ''}
+			>
 		{/each}
 		{#if ordered.length > shownLinks.length}
 			<button type="button" class="link" onclick={() => (allLinks = true)}>and {ordered.length - shownLinks.length} more</button>
@@ -724,7 +722,7 @@
 		display: block;
 		width: 100%;
 		max-width: 720px;
-		margin-top: 8px;
+		margin-top: 12px;
 		padding: 0;
 		border: 0;
 		background: transparent;
@@ -763,11 +761,19 @@
 	.aim-day {
 		padding: 4px 8px 8px;
 	}
+	/* The line under the description: a row of badges, each a button. */
 	.facts {
-		margin: 4px 0 0;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+		margin: 16px 0 0;
 		font-size: var(--text-small);
 		line-height: 24px;
 		color: var(--color-foreground-muted);
+	}
+	.facts :global(.popover-trigger) {
+		display: inline-flex;
 	}
 	.link {
 		padding: 0;
@@ -777,33 +783,45 @@
 		color: inherit;
 		cursor: pointer;
 	}
-	.link:hover,
-	.link:focus-visible {
-		color: var(--color-foreground);
-	}
-	/* Not set yet: as quiet as an empty description. */
-	.link.empty {
-		color: var(--color-foreground-subtle);
-	}
-	.link.empty:hover,
-	.link.empty:focus-visible {
-		color: var(--color-foreground-muted);
-	}
-	.sep {
-		margin: 0 8px;
-		color: var(--color-foreground-subtle);
-	}
-	/* The plus after the names: the line's height to press, and quiet until pointed at. */
-	.link.more {
+	.facts .link,
+	.facts > span {
 		display: inline-flex;
 		align-items: center;
 		height: 24px;
-		padding: 0 4px;
-		vertical-align: top;
+		padding: 0 12px;
+		border-radius: var(--radius-full);
+		background: var(--fill-bg);
+		transition: background-color var(--motion-hover-out) var(--ease-premium);
+	}
+	.facts .link:hover,
+	.facts .link:focus-visible,
+	.facts .link[aria-expanded='true'] {
+		background: var(--hover-bg);
+		color: var(--color-foreground);
+		transition-duration: var(--motion-hover-in);
+	}
+	/* Not set yet: the badge's outline only, as quiet as an empty description. */
+	.facts .link.empty {
+		background: transparent;
+		outline: 1px solid var(--color-border);
+		outline-offset: -1px;
 		color: var(--color-foreground-subtle);
 	}
-	.link.more:hover,
-	.link.more:focus-visible {
+	.facts .link.empty:hover,
+	.facts .link.empty:focus-visible {
+		color: var(--color-foreground-muted);
+	}
+	/* Add another: a round badge with a plus. */
+	.facts .link.more {
+		justify-content: center;
+		width: 24px;
+		padding: 0;
+		background: transparent;
+		color: var(--color-foreground-subtle);
+	}
+	.facts .link.more:hover,
+	.facts .link.more:focus-visible {
+		background: var(--hover-bg);
 		color: var(--color-foreground);
 	}
 	.menu {
@@ -850,9 +868,10 @@
 		font-size: var(--text-caption);
 		color: var(--color-foreground-muted);
 	}
-	/* The main subject reads as the line's lead, in the page's ink. */
-	.link.main {
+	/* The main subject leads the line, in the page's ink. */
+	.facts .link.main {
 		color: var(--color-foreground);
+		background: var(--active-bg, var(--hover-bg));
 	}
 	/* Ask about the thread: a box across the page, under the line. */
 	.ask {

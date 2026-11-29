@@ -37,6 +37,8 @@
 	import { onMount, tick, untrack } from 'svelte';
 	// crossfade has no reduced-motion version; `moving()` below stills it.
 	import { crossfade } from 'svelte/transition';
+	import { modifierHint } from '$lib/stores/modifierHint.svelte';
+	import { isAppleKeyboard } from '$lib/utils/platform';
 	import { flip, slide } from '$lib/utils/transitions';
 	import { reducedMotion } from '$lib/stores/motion.svelte';
 	import { easePremium, motionMs } from '$lib/utils/motion';
@@ -96,6 +98,11 @@
 	// added, and dragged from another thread's rows it moves unless Alt is
 	// held. Threads move by drag or by Alt and an arrow.
 	const activeThreads = $derived(projects.filter((p) => threadState(p) === 'active'));
+	// While ⌘ is held, each of the first nine threads shows the number that
+	// opens it (⌘1 to ⌘9, registered in the app layout): its name slides up
+	// and out, the number slides up and in.
+	const numbersShown = $derived(modifierHint.visible);
+	const modKey = isAppleKeyboard ? '⌘' : 'Ctrl ';
 	const THREAD_CHILDREN = 3;
 	function readOpenThread(): string | null {
 		try {
@@ -1152,7 +1159,14 @@
 								</svg>
 							</button>
 						</span>
-						{@render rowTitle(`/thread/${t.id}`, t.name, false)}
+						{#if index < 9 && renaming?.url !== `/thread/${t.id}`}
+							<span class="panel-row-text thread-name" class:flipping={numbersShown} data-tip-text>
+								<span class="thread-name-text">{t.name}</span>
+								<span class="thread-name-key" aria-hidden="true">{modKey}{index + 1}</span>
+							</span>
+						{:else}
+							{@render rowTitle(`/thread/${t.id}`, t.name, false)}
+						{/if}
 						<span class="row-actions">
 							<button
 								type="button"
@@ -1319,6 +1333,37 @@
 		color: var(--color-foreground);
 	}
 	/* What is in an open thread starts under the thread's name. */
+	/* The name and its number share one line; holding ⌘ swaps them. */
+	.thread-name {
+		position: relative;
+		overflow: hidden;
+	}
+	.thread-name-text,
+	.thread-name-key {
+		display: block;
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+		transition: transform var(--motion-state) var(--ease-premium);
+	}
+	.thread-name-key {
+		position: absolute;
+		inset: 0;
+		transform: translateY(100%);
+		color: var(--color-foreground-muted);
+	}
+	.thread-name.flipping .thread-name-text {
+		transform: translateY(-100%);
+	}
+	.thread-name.flipping .thread-name-key {
+		transform: translateY(0);
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.thread-name-text,
+		.thread-name-key {
+			transition: none;
+		}
+	}
 	.thread-kids {
 		padding-left: calc(18px + var(--sidebar-interactive-gap));
 	}

@@ -919,8 +919,11 @@
 
 	/* The field around the message as typed. The text itself is prose.css's
 	   (`prose prose--compact`), so it reads as it will in the chat. */
+	/* Avenir's letters sit about 1px low in their line, and EB Garamond's
+	   about 3px (their ascent is taller than their descent), so the text
+	   moves up by that much and reads centered in the box. */
 	.chat-input :global(.composer-field) {
-		padding: 0.125rem 0.25rem;
+		padding: 1px 0.25rem 3px;
 		outline: none;
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;

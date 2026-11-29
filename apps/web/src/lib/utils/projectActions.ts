@@ -15,7 +15,7 @@ import { untitled } from '$lib/refs/identity.svelte';
 import { chatSessions } from '$lib/stores/chatSessions.svelte';
 import { projectStore } from '$lib/stores/project.svelte';
 import { windowShellStore } from '$lib/stores/window-shell.svelte';
-import { chooseFrom, promptText } from '$lib/stores/dialog.svelte';
+import { chooseFrom } from '$lib/stores/dialog.svelte';
 import { newThreadDialog } from '$lib/stores/newThread.svelte';
 import { toast } from 'svelte-sonner';
 import { pendingPrompt } from '$lib/stores/pendingPrompt.svelte';
@@ -192,9 +192,9 @@ export async function removeFromProject(
  * changed others, up to MENU_THREADS. "All threads…" opens every one in a
  * list you search by typing, so a long list never fills the screen.
  */
-const MENU_THREADS = 6;
+const MENU_THREADS = 4;
 
-export function projectMenuItems(target: FileTarget | null): ContextMenuItem[] {
+export function projectMenuItems(target: FileTarget | null, opts: { recommended?: Project | null } = {}): ContextMenuItem[] {
 	if (!target) return [];
 	const projects = projectStore.projects;
 	const home = projectOfTarget(target);
@@ -205,19 +205,26 @@ export function projectMenuItems(target: FileTarget | null): ContextMenuItem[] {
 	);
 
 	const isIn = (p: Project) => p.id === home?.id || held.has(p.id);
-	const recent = [...projects].sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+	// A thread the caller recommends (the one your server suggested, or the
+	// one open beside) leads the menu, unless the thing is already in it.
+	const recommended = opts.recommended && !isIn(opts.recommended) ? opts.recommended : null;
+	const recent = [...projects].sort((a, b) => b.updated_at.localeCompare(a.updated_at)).filter((p) => p.id !== recommended?.id);
 	const shown = [...recent.filter(isIn), ...recent.filter((p) => !isIn(p))].slice(
 		0,
-		Math.max(MENU_THREADS, recent.filter(isIn).length),
+		Math.max(MENU_THREADS - (recommended ? 1 : 0), recent.filter(isIn).length),
 	);
 
-	const submenu: ContextMenuItem[] = shown.map((p) => ({
+	const row = (p: Project): ContextMenuItem => ({
 		id: `project-${p.id}`,
 		label: p.name || untitled('thread'),
 		icon: p.icon || THREAD_ICON,
 		checked: isIn(p),
 		action: () => fileIntoProject(p, target),
-	}));
+	});
+	const submenu: ContextMenuItem[] = [
+		...(recommended ? [{ ...row(recommended), description: 'Recommended' }] : []),
+		...shown.map((p, i) => ({ ...row(p), dividerBefore: i === 0 && !!recommended })),
+	];
 
 	if (projects.length > shown.length) {
 		submenu.push({
@@ -246,25 +253,9 @@ export function projectMenuItems(target: FileTarget | null): ContextMenuItem[] {
 		label: 'New thread…',
 		icon: 'mynaui:plus',
 		dividerBefore: projects.length > 0,
-		action: async () => {
-			const name = (
-				await promptText({
-					title: 'New thread',
-					placeholder: 'Name your thread',
-					confirmLabel: 'Create',
-				})
-			)?.trim();
-			if (!name) return;
-			try {
-				const project = await projectStore.create(name);
-				await fileIntoProject(project, target);
-			} catch (e) {
-				console.error('[projectActions] Failed to create project:', e);
-				toast.error("Your server couldn't create that thread", {
-					description: 'Nothing changed. Try again',
-				});
-			}
-		},
+		// The New thread dialog, made to file this thing once the thread
+		// exists. It stays where you are rather than opening the thread.
+		action: () => newThreadDialog.open({ onMade: (thread) => fileIntoProject(thread, target), onOpen: () => {} }),
 	});
 
 	if (home) {

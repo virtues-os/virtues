@@ -9,10 +9,14 @@
 	import TaskDetail from '$lib/components/tasks/TaskDetail.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { usePageCrumbs } from '$lib/stores/paneActions.svelte';
+	import { usePageWidth } from '$lib/stores/pageWidth.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { threadCrumb, threadsCrumb } from '$lib/tabs/crumbs';
 
 	let { tab }: { tab: Tab; active?: boolean } = $props();
+
+	// The medium width, as a thread's page has; the page bar can change it.
+	const width = usePageWidth(() => 'medium');
 
 	const taskId = $derived(tab.route.match(/^\/task\/([^/?#]+)/)?.[1] ?? null);
 	let task = $state<Task | null>(null);
@@ -38,7 +42,7 @@
 	);
 </script>
 
-<div class="task-page">
+<div class="task-page" style:--task-page-width={`calc(${width.css} + 96px)`}>
 	<TaskDetail {taskId} bind:current={task} />
 </div>
 

@@ -939,7 +939,7 @@
 						{/key}
 					{/if}
 					<!-- Header -->
-					<div class="page-header">
+					<div class="page-header" class:covered={!!coverUrl && !!icon}>
 						<!-- Add an icon or a cover, over the title as the pointer
 						     nears it. The cover's picker opens here for a change
 						     too (PageCoverImage), so its trigger always renders. -->
@@ -1001,7 +1001,7 @@
 										{#if icon && icon.includes(":")}
 											<Icon
 												{icon}
-												width="28"
+												width="24"
 												style={iconColor ? `color: ${accentCss(iconColor)}` : undefined}
 											/>
 										{:else if icon}
@@ -1398,28 +1398,58 @@
 	}
 
 	/* Page Icon Button */
+	/* The icon is a paper tile, as a thread's is: beside the title, or with a
+	   cover half over the cover's bottom edge, ringed in the page's ground. */
 	.page-icon-btn {
 		display: flex;
 		align-items: center;
 		justify-content: center;
+		flex-shrink: 0;
+		width: 44px;
+		height: 44px;
 		padding: 0;
-		border: none;
-		background: none;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-lg);
+		background: var(--color-page);
 		color: var(--color-foreground-muted);
 		cursor: pointer;
-		transition: all 150ms;
-		flex-shrink: 0;
-		/* Centres the 28px icon on the title's first line (2.25rem * 1.2 = 43.2px). */
-		margin-top: 8px;
+		transition: background-color var(--motion-hover-out) var(--ease-premium);
 	}
 
 	.page-icon-btn:hover {
+		background: var(--hover-bg);
 		color: var(--color-foreground);
+		transition-duration: var(--motion-hover-in);
 	}
 
 	.page-icon-emoji {
-		font-size: 1.75rem;
+		font-size: 1.5rem;
 		line-height: 1;
+	}
+
+	.page-header.covered {
+		flex-direction: column;
+		align-items: flex-start;
+	}
+
+	.page-header.covered .page-icon-btn {
+		position: relative;
+		z-index: 1;
+		width: 48px;
+		height: 48px;
+		margin-top: -24px;
+		outline: 3px solid var(--color-page);
+	}
+
+	/* With an icon the cover meets the title block, and the tile hangs over its edge. */
+	.page-content:has(.page-header.covered) :global(.cover-image-wrapper) {
+		margin-bottom: 0;
+	}
+
+	/* Bold in a page is a step heavier than in a chat reply. Avenir has no
+	   600, so this draws its Heavy. */
+	.page-content :global(.prose strong) {
+		font-weight: 600;
 	}
 
 	/* Editor Area */

@@ -62,8 +62,9 @@
 		overflow: hidden;
 	}
 
+	/* A thread's cover height, so the two read as one kind of page. */
 	.cover-image {
-		height: clamp(140px, 22vh, 220px);
+		height: clamp(96px, 16vh, 120px);
 		background-size: cover;
 		background-position: center;
 	}

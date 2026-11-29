@@ -1,28 +1,26 @@
 /**
  * Essay layout for chats: replies in the article serif under the chat's
  * name, with figures, tables and page cards framed like the Labs essay
- * pages. Set in Settings · Appearance and from a chat's menu; both read
- * and write this one store.
+ * pages. It is the default (the owner's call, 2026-11-28); Settings ·
+ * Appearance and a chat's menu turn it off, and both read and write this
+ * one store.
  *
  * Kept per browser, like Glass and the reading font, since it is about the
- * screen in front of you.
- *
- * TODO(2026-11-20): a prototype the owner is trying against today's chat.
- * Make it the default or delete it, with this store, once the owner picks.
+ * screen in front of you. Only turning it off is stored ('0').
  */
 
 const STORAGE_KEY = 'virtues-chat-essay';
 
 function readSaved(): boolean {
 	try {
-		return localStorage.getItem(STORAGE_KEY) === '1';
+		return localStorage.getItem(STORAGE_KEY) !== '0';
 	} catch {
-		return false;
+		return true;
 	}
 }
 
 class ChatEssay {
-	on = $state(false);
+	on = $state(true);
 
 	constructor() {
 		if (typeof window === 'undefined') return;
@@ -32,8 +30,8 @@ class ChatEssay {
 	set(next: boolean) {
 		this.on = next;
 		try {
-			if (next) localStorage.setItem(STORAGE_KEY, '1');
-			else localStorage.removeItem(STORAGE_KEY);
+			if (next) localStorage.removeItem(STORAGE_KEY);
+			else localStorage.setItem(STORAGE_KEY, '0');
 		} catch {
 			// No storage: the choice lasts until the page reloads.
 		}
