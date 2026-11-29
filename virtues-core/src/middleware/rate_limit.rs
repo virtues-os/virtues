@@ -3,9 +3,12 @@
 //! Two users, two very different reasons:
 //!
 //! - **`pair_limiter`**, keyed by source IP. The pair code is six digits
-//!   (1M combinations), so it holds only because attempts are capped per IP
-//!   and the code expires. Without this, anyone who can reach the server can
-//!   enumerate freely. This one is a security control.
+//!   (1M combinations), so it holds only because attempts are capped per IP,
+//!   each code dies after a fixed number of refusals from all addresses
+//!   together (`api::pair::note_refused_code`), and the code expires. Without
+//!   this, anyone who can reach the server can enumerate freely. This one is
+//!   a security control. It lives in memory, so a restart clears it; the
+//!   per-code limit is counted in the database and survives one.
 //! - **`event_limiter`**, keyed by device id. A client reporting its own
 //!   errors (`POST /api/events`) can get stuck in a render loop and report the
 //!   same failure thousands of times a minute. journald rate-limits per unit,

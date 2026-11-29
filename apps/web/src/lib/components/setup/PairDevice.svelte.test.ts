@@ -109,9 +109,26 @@ describe('PairDevice', () => {
 		flushSync();
 
 		expect(target.querySelector('.pair-qr [data-test="qr"]')).toBeTruthy();
-		expect(text()).toContain('Point your phone at this code.');
-		expect(text()).toContain("Can't scan? Choose Enter an address manually, and type these.");
+		// The iPhone's own words for the way there (StepServer).
+		expect(text()).toContain('choose I already have a server, then Find my server.');
+		expect(text()).toContain('Choose Open the camera, and point your phone at this code.');
+		expect(text()).not.toContain('Connect to an existing server');
+		expect(text()).toContain("Can't scan? On your phone, choose Type the address and code, and type these.");
 		expect(text()).toContain('123456');
+	});
+
+	it("shows the server's fingerprint beside the code, for the phone to compare", async () => {
+		api.initiatePairing.mockResolvedValue({
+			source_id: 'tok_1',
+			token: '123456',
+			pair_url: 'http://192.168.1.20:8000/pair',
+			server_fingerprint: '7KQM 2XFD 9HTR',
+		});
+		mounted = mount(PairDevice, { target, props: { deviceType: 'ios', onpaired: vi.fn() } });
+		await vi.advanceTimersByTimeAsync(0);
+		flushSync();
+		expect(text()).toContain('Server fingerprint');
+		expect(text()).toContain('7KQM 2XFD 9HTR');
 	});
 
 	it('says a phone pairs by typing when this computer could not make a code to scan', async () => {
@@ -121,6 +138,7 @@ describe('PairDevice', () => {
 		flushSync();
 
 		expect(target.querySelector('.pair-qr')).toBeNull();
+		expect(text()).toContain('Choose Type the address and code, and type the ones below.');
 		expect(text()).toContain("This computer couldn't make a code to scan");
 		expect(text()).not.toContain('enroll refused');
 	});

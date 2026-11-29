@@ -66,14 +66,19 @@ const CLI_REDEEM_TTL_MIN: i64 = 30;
 /// Generate a short human-typeable pair code: 6 digits. Digits (not letters)
 /// because the primary surface is someone reading a code off a screen and
 /// typing it on a numeric pad — far less error-prone than a 24-letter
-/// alphabet. 10^6 = 1M combinations: smaller than the old letter space, so the
-/// /api/pair/consume per-IP rate limit is load-bearing, especially for the
-/// standing code, which is live for the whole setup window. It holds because
-/// the standing code also ROTATES
-/// (~every 20 min, see `STANDING_TTL_MIN`): 10 guesses/30-min/IP against a
-/// target that changes every 20 min makes enumeration of a 1M space
-/// infeasible. (A box-wide lockout was considered and rejected — it hands an
-/// attacker a trivial DoS against the real owner.) Displayed as "123 456".
+/// alphabet. 10^6 = 1M combinations, so two limits on /api/pair/consume
+/// carry the defense, especially for the standing code, which is live for the
+/// whole setup window:
+///
+/// - per address: 10 guesses per 30 minutes (`middleware::rate_limit`);
+/// - per code: a code dies after `MAX_REFUSALS_PER_CODE` refused attempts
+///   from anywhere since it was minted (`note_refused_code`), so many
+///   addresses together still get at most that many guesses at one code.
+///
+/// A box-wide lockout was considered and rejected: it hands an attacker a
+/// trivial DoS against the real owner. The per-code limit gives an attacker
+/// a smaller lever: spending a code's guesses kills that code, and the person
+/// runs `virtues pair` again for a new one. Displayed as "123 456".
 fn random_pair_code() -> String {
     const DIGITS: &[u8] = b"0123456789";
     let mut code = String::with_capacity(6);
@@ -452,6 +457,12 @@ pub struct MintResponse {
     /// box, the user's browser, and the new device's camera.
     pub qr_svg: String,
     pub expires_at: String,
+    /// This server's fingerprint (`virtues_reach_client::pair::server_fingerprint`
+    /// of its id). The Add-device sheet shows it beside the code, so the new
+    /// device's person can compare it with the one that device shows after
+    /// pairing. Absent before the server's key exists.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server_fingerprint: Option<String>,
 }
 
 /// `POST /api/pair/reopen-onboarding` — revoke every paired device, keep
@@ -572,10 +583,16 @@ pub async fn mint_handler(
     )
     .await;
 
-    // No SPKI fingerprint in the relay model — device trust is the relay/box
-    // cert (or app pinning), not a WG server key.
-    let fpr: Option<String> = None;
-    let pair_url = format_pair_url(&minted.token, fpr.as_deref());
+    // Opening the Add-device sheet is also when a key it enrolled for an
+    // earlier phone, which never arrived, stops being allowed.
+    if let Err(e) = revoke_unarrived_peers(&pool).await {
+        tracing::warn!("pair mint: could not revoke unarrived devices: {e:#}");
+    }
+
+    // The pair URL carries no server id: nothing pairs from it (the `/pair`
+    // page only says a browser cannot pair). The QR `virtues pair` prints is
+    // the one that pins the server's id (`print_link_output` in main.rs).
+    let pair_url = format_pair_url(&minted.token);
     let qr_svg = render_qr_svg(&pair_url);
     (
         StatusCode::OK,
@@ -585,6 +602,9 @@ pub async fn mint_handler(
             pair_url,
             qr_svg,
             expires_at: minted.expires_at.to_rfc3339(),
+            server_fingerprint: crate::relay::box_endpoint_id()
+                .as_deref()
+                .and_then(virtues_reach_client::pair::server_fingerprint),
         }),
     )
         .into_response()
@@ -969,6 +989,12 @@ pub async fn consume_handler(
             // rejection left no trace here because the request timed out
             // on the wrong port, and a bad code would have looked the same.
             tracing::warn!(ip = ?ip, kind, "pair consume: refused — invalid or expired code");
+            drop(tx);
+            match note_refused_code(&pool, ip.clone(), user_agent.clone()).await {
+                Ok(0) => {}
+                Ok(n) => tracing::warn!(codes = n, "pair consume: retired codes that reached their limit of refused attempts"),
+                Err(e) => tracing::warn!("pair consume: could not count the refused attempt: {e:#}"),
+            }
             return (
                 StatusCode::UNAUTHORIZED,
                 Json(json!({"error": "invalid_or_expired_token"})),
@@ -1056,6 +1082,20 @@ pub async fn consume_handler(
         }
     };
 
+    // The same install pairing again (after "Forget this server", say) brings
+    // a new key, so it is a new row; the old one goes.
+    let install_id = device_info.get("install_id").and_then(|v| v.as_str()).map(str::to_string);
+    if let Some(install_id) = install_id.as_deref() {
+        if let Err(e) = retire_earlier_rows(&mut tx, &device_id, kind, install_id).await {
+            tracing::warn!("pair consume: could not retire the earlier row: {e:#}");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": "internal"})),
+            )
+                .into_response();
+        }
+    }
+
     // Back-fill the token → device link now that the device row exists.
     if let Err(e) = sqlx::query(
         "UPDATE app_pair_token SET consumed_by_device = $1 WHERE id = $2",
@@ -1129,6 +1169,12 @@ pub async fn consume_handler(
     )
     .await;
 
+    // A key enrolled for a phone that never arrived stops being allowed here
+    // too, before the allowlist below is rebuilt.
+    if let Err(e) = revoke_unarrived_peers(&pool).await {
+        tracing::warn!("pair consume: could not revoke unarrived devices: {e:#}");
+    }
+
     // Newly-paired device carries its iroh EndpointId → allowlist it now, BEFORE
     // the fan-out, so its ingest action is created against an allowlisted device.
     crate::relay::after_pairing_change(pool.clone());
@@ -1171,6 +1217,117 @@ pub async fn consume_handler(
         }),
     )
         .into_response()
+}
+
+/// Refused attempts a code survives, counted from every address together
+/// since it was minted. A person mistypes a few times; an attacker spread
+/// over many addresses gets this many guesses at one code, a chance of
+/// 20 in 10^6.
+pub(crate) const MAX_REFUSALS_PER_CODE: i64 = 20;
+
+/// The audit event a refused consume writes. Counting these rows is what
+/// makes the per-code limit outlast a restart of the server, which clears the
+/// per-address limiter.
+const REFUSED_EVENT: &str = "pair_code_refused";
+
+/// Record one refused consume, then retire every live code that has now seen
+/// `MAX_REFUSALS_PER_CODE` refusals since it was minted. Returns how many
+/// codes it retired.
+///
+/// A refused guess cannot say which code it aimed at, so it counts against
+/// every code that was live when it came. The review code is left out: it
+/// exists only on App Store review servers, which hold no one's data, and
+/// retiring it would end a review.
+pub(crate) async fn note_refused_code(
+    pool: &PgPool,
+    ip: Option<String>,
+    user_agent: Option<String>,
+) -> Result<u64, sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO app_auth_event (user_id, event_type, detail, ip, user_agent) \
+         VALUES ($1, $2, '{}'::jsonb, $3, $4)",
+    )
+    .bind(OWNER_USER_ID)
+    .bind(REFUSED_EVENT)
+    .bind(ip)
+    .bind(user_agent)
+    .execute(pool)
+    .await?;
+    let retired = sqlx::query(
+        "UPDATE app_pair_token t SET expires_at = now() \
+         WHERE t.status = 'authorized' AND t.expires_at > now() AND t.kind <> 'review' \
+           AND (SELECT count(*) FROM app_auth_event e \
+                WHERE e.event_type = $1 AND e.occurred_at >= t.created_at) >= $2",
+    )
+    .bind(REFUSED_EVENT)
+    .bind(MAX_REFUSALS_PER_CODE)
+    .execute(pool)
+    .await?
+    .rows_affected();
+    Ok(retired)
+}
+
+/// Revoke earlier device rows of the same install, the one `install_id`
+/// names, other than `keep`. An app mints a new key each time it pairs, so
+/// pairing again after "Forget this server" is a new row, and without this
+/// the old row and its key stay allowed beside it. Same kind only, so a Mac's
+/// app and its collector, which share a machine, never retire each other.
+pub(crate) async fn retire_earlier_rows(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    keep: &str,
+    kind: &str,
+    install_id: &str,
+) -> Result<u64, sqlx::Error> {
+    Ok(sqlx::query(
+        "UPDATE app_device SET revoked_at = now(), push_address = NULL, push_address_at = NULL \
+         WHERE revoked_at IS NULL AND id <> $1 AND kind = $2 AND device_info->>'install_id' = $3",
+    )
+    .bind(keep)
+    .bind(kind)
+    .bind(install_id)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected())
+}
+
+/// How long a key a paired computer enrolled for a phone (the handoff QR,
+/// `api::devices::enroll_peer`) may wait for the phone's first connection.
+/// The QR lasts five minutes; this leaves room for a slow first dial.
+const UNARRIVED_PEER_MIN: i64 = 15;
+
+/// Revoke every enrolled device that has never connected and is older than
+/// `UNARRIVED_PEER_MIN`. The Add-device sheet revokes the key it enrolled
+/// when it closes unused, but a sheet that never closes cleanly (the app
+/// quit, the computer slept) leaves it allowed; this is the backstop. Runs
+/// when a code is minted and when a device pairs. Returns how many it revoked.
+pub(crate) async fn revoke_unarrived_peers(pool: &PgPool) -> Result<u64, sqlx::Error> {
+    let revoked = sqlx::query(
+        "UPDATE app_device d SET revoked_at = now(), push_address = NULL, push_address_at = NULL \
+         WHERE d.revoked_at IS NULL AND d.last_seen_at IS NULL AND d.endpoint_id IS NOT NULL \
+           AND d.created_at < now() - make_interval(mins => $1::int) \
+           AND EXISTS (SELECT 1 FROM app_auth_event e \
+                       WHERE e.device_id = d.id AND e.event_type = 'peer_enrolled')",
+    )
+    .bind(UNARRIVED_PEER_MIN as i32)
+    .execute(pool)
+    .await?
+    .rows_affected();
+    if revoked > 0 {
+        tracing::info!(revoked, "pair: revoked enrolled devices that never connected");
+        crate::relay::after_pairing_change(pool.clone());
+    }
+    Ok(revoked)
+}
+
+/// This server's id (its iroh EndpointId, hex), for `virtues pair` to put in
+/// its QR and print as a fingerprint. In the server process it is known from
+/// startup; the CLI, which never binds the endpoint, derives it from the
+/// stored key. `None` before the server has first started and made its key.
+pub async fn server_id(pool: &PgPool) -> Option<String> {
+    match crate::relay::box_endpoint_id() {
+        Some(id) => Some(id),
+        None => crate::relay::reach_report(pool).await.endpoint_id,
+    }
 }
 
 // ─── Post-commit fan-out ────────────────────────────────────────────────────
@@ -1299,7 +1456,7 @@ pub(crate) fn render_qr_svg(data: &str) -> String {
     }
 }
 
-fn format_pair_url(token: &str, fpr: Option<&str>) -> String {
+fn format_pair_url(token: &str) -> String {
     // URL fragment (not query): fragments never leave the browser, so the
     // token doesn't end up in proxy logs or referer headers.
     //
@@ -1330,10 +1487,7 @@ fn format_pair_url(token: &str, fpr: Option<&str>) -> String {
             format!("http://localhost:{port}")
         }
     };
-    match fpr {
-        Some(fpr) => format!("{base}/pair#t={token}&fpr={fpr}"),
-        None => format!("{base}/pair#t={token}"),
-    }
+    format!("{base}/pair#t={token}")
 }
 
 fn default_label_for(kind: &str, ua: Option<&str>, info: &Option<Value>) -> String {
@@ -1458,6 +1612,111 @@ mod endpoint_id_conflict_tests {
             .await
             .expect("count");
         assert_eq!(count, 2, "NULLs are distinct - keyless devices do not collide");
+    }
+}
+
+#[cfg(test)]
+mod pairing_trust_tests {
+    use super::*;
+
+    async fn code(pool: &PgPool, id: &str, kind: &str, minted_ago_min: i64) {
+        sqlx::query(
+            "INSERT INTO app_pair_token \
+             (id, token_hash, minted_via, status, kind, authorized_at, expires_at, created_at) \
+             VALUES ($1, $1, 'cli', 'authorized', $2, now(), now() + interval '20 minutes', \
+                     now() - make_interval(mins => $3::int))",
+        )
+        .bind(id)
+        .bind(kind)
+        .bind(minted_ago_min as i32)
+        .execute(pool)
+        .await
+        .expect("insert a code");
+    }
+
+    async fn live(pool: &PgPool, id: &str) -> bool {
+        sqlx::query_scalar("SELECT expires_at > now() FROM app_pair_token WHERE id = $1")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .expect("read the code")
+    }
+
+    /// Guesses from many addresses together still reach a limit on one code,
+    /// and the count lives in the database, so a restart does not reset it.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_code_dies_after_its_refusals_from_every_address(pool: PgPool) {
+        code(&pool, "pt_standing", "standing", 0).await;
+        code(&pool, "pt_review", "review", 0).await;
+        for i in 0..MAX_REFUSALS_PER_CODE - 1 {
+            let retired = note_refused_code(&pool, Some(format!("192.168.1.{i}")), None).await.unwrap();
+            assert_eq!(retired, 0, "refusal {i} is under the limit");
+        }
+        assert!(live(&pool, "pt_standing").await);
+        assert_eq!(note_refused_code(&pool, Some("10.0.0.9".into()), None).await.unwrap(), 1);
+        assert!(!live(&pool, "pt_standing").await, "the limit counts every address together");
+        assert!(live(&pool, "pt_review").await, "the review code is left alone");
+
+        // A code minted after those refusals starts with its full budget.
+        code(&pool, "pt_fresh", "oneoff", -1).await;
+        assert_eq!(note_refused_code(&pool, None, None).await.unwrap(), 0);
+        assert!(live(&pool, "pt_fresh").await);
+    }
+
+    async fn device(pool: &PgPool, id: &str, endpoint: &str, info: Value, seen: bool) {
+        let mut tx = pool.begin().await.unwrap();
+        insert_device_row(&mut tx, id, "desktop_app", "Mac", &info, None, Some(endpoint), None, seen).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    async fn revoked(pool: &PgPool, id: &str) -> bool {
+        sqlx::query_scalar("SELECT revoked_at IS NOT NULL FROM app_device WHERE id = $1")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    /// Pairing again from the same install retires the row the earlier
+    /// pairing made, whose key would otherwise stay allowed.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn pairing_again_retires_the_earlier_row_of_that_install(pool: PgPool) {
+        device(&pool, "dev_old", &"a".repeat(64), json!({"install_id": "i1"}), true).await;
+        device(&pool, "dev_other", &"b".repeat(64), json!({"install_id": "i2"}), true).await;
+        device(&pool, "dev_new", &"c".repeat(64), json!({"install_id": "i1"}), true).await;
+        let mut tx = pool.begin().await.unwrap();
+        assert_eq!(retire_earlier_rows(&mut tx, "dev_new", "desktop_app", "i1").await.unwrap(), 1);
+        tx.commit().await.unwrap();
+        assert!(revoked(&pool, "dev_old").await);
+        assert!(!revoked(&pool, "dev_new").await);
+        assert!(!revoked(&pool, "dev_other").await, "another install is untouched");
+        let mut tx = pool.begin().await.unwrap();
+        assert_eq!(
+            retire_earlier_rows(&mut tx, "dev_x", "mobile_app", "i2").await.unwrap(),
+            0,
+            "another kind on the same install is untouched"
+        );
+    }
+
+    /// A key enrolled for a phone that never connected stops being allowed
+    /// once it is old enough. One that connected, or that is still new, stays.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn an_enrolled_key_that_never_connected_is_revoked(pool: PgPool) {
+        for (id, endpoint, seen) in [("dev_gone", "d", false), ("dev_came", "e", true), ("dev_new", "f", false), ("dev_paired", "g", false)] {
+            device(&pool, id, &endpoint.repeat(64), json!({}), seen).await;
+            if id != "dev_paired" {
+                crate::api::audit::record(&pool, Some(id), "peer_enrolled", json!({}), None, None).await;
+            }
+        }
+        sqlx::query("UPDATE app_device SET created_at = now() - interval '1 hour' WHERE id <> 'dev_new'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(revoke_unarrived_peers(&pool).await.unwrap(), 1);
+        assert!(revoked(&pool, "dev_gone").await);
+        assert!(!revoked(&pool, "dev_came").await, "it connected");
+        assert!(!revoked(&pool, "dev_new").await, "it may still arrive");
+        assert!(!revoked(&pool, "dev_paired").await, "not an enrolled key");
     }
 }
 

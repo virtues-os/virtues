@@ -205,7 +205,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         // standing setup code; if the box is already claimed it is a one-time
         // code — see `api::pair::cli_pair_code`.
         match virtues::api::pair::cli_pair_code(db.pool()).await {
-            Ok(minted) => print_link_output(&minted),
+            Ok(minted) => print_link_output(&minted, virtues::api::pair::server_id(db.pool()).await.as_deref()),
             Err(e) => {
                 println!();
                 println!("  ⚠  could not produce a pair code: {e}");
@@ -232,14 +232,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         // retired at claim. See `api::pair::cli_pair_code`.
         match virtues::api::pair::cli_pair_code(db.pool()).await {
             Ok(minted) => {
-                print_link_output(&minted);
+                print_link_output(&minted, virtues::api::pair::server_id(db.pool()).await.as_deref());
                 if !*no_wait {
                     use virtues::cli::link::wait_for_new_device;
                     println!("  Waiting for a device to connect… (Ctrl+C to exit)");
                     match wait_for_new_device(db.pool()).await {
                         Ok(()) => {
                             println!();
-                            println!("  ✓ connected — finish setup in the app.");
+                            println!("  ✓ Connected. Finish setup in the app.");
                         }
                         Err(e) => eprintln!("  (stopped waiting: {e})"),
                     }
@@ -324,7 +324,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             },
             DeviceCommands::Add => match virtues::api::pair::cli_pair_code(pool).await {
                 Ok(minted) => {
-                    print_link_output(&minted);
+                    print_link_output(&minted, virtues::api::pair::server_id(pool).await.as_deref());
                     return Ok(());
                 }
                 Err(e) => {
@@ -801,8 +801,12 @@ fn print_pair_hero(display: &str, minutes_left: i64) {
     println!("{bot}");
 }
 
-fn print_link_output(minted: &virtues::api::pair::MintedToken) {
-    use virtues::cli::link::{reachable_box_origins, ssh_context, ssh_forward_host, ssh_handoff_block};
+/// `server_id` is this server's id (`api::pair::server_id`): the QR carries
+/// it so the app can refuse any other server, and its fingerprint is printed
+/// for someone who types the code. `None` before the server has first
+/// started, and then the QR is the plain line.
+fn print_link_output(minted: &virtues::api::pair::MintedToken, server_id: Option<&str>) {
+    use virtues::cli::link::{reachable_box_origins, ssh_context, ssh_forward_host, ssh_handoff_block, THIS_MACHINE};
     let is_dev = std::env::var("ENVIRONMENT").map(|v| v == "dev").unwrap_or(false);
     let web_port = std::env::var("VIRTUES_WEB_PORT").unwrap_or_else(|_| "5173".to_string());
     let token = &minted.token;
@@ -828,19 +832,32 @@ fn print_link_output(minted: &virtues::api::pair::MintedToken) {
     let minutes_left = ((seconds_left + 59) / 60).max(1);
     print_pair_hero(&display, minutes_left);
 
-    // A QR of one "address   code" line, the same line printed below for
-    // pasting, so the iPhone app pairs from it exactly as from a paste. The
-    // raw LAN address, because a phone camera can't be assumed to resolve
-    // `.local`. It holds the short-lived code and no key.
-    let qr_line = format!(
-        "http://{}:{}   {display}",
-        virtues::cli::link::forward_host(),
-        virtues::cli::link::INTERNAL_PORT
+    // A QR of one "address   code" line, the shape printed below for
+    // pasting, so the iPhone app pairs from it as from a paste. The raw LAN
+    // address, because a phone camera can't be assumed to resolve `.local`.
+    //
+    // The address carries this server's id as its user part
+    // (`http://<id>@192.168.1.20:8000`), and the app refuses a server that
+    // answers with any other id (`virtues_reach_client::pair`). The user
+    // part is where an app from before the pin can carry it without harm: it
+    // reads the line the same way, and the request it sends works as before.
+    // The QR holds the short-lived code and the id, which is public. No key.
+    let qr_line = virtues::cli::link::qr_pair_line(
+        server_id,
+        &virtues::cli::link::forward_host(),
+        virtues::cli::link::INTERNAL_PORT,
+        &display,
     );
     println!();
     println!("  On an iPhone, scan this with the Virtues app:");
     println!();
     virtues::cli::commands::deploy::print_qr_block(&qr_line);
+    if let Some(fingerprint) = server_id.and_then(virtues_reach_client::pair::server_fingerprint) {
+        println!();
+        println!("  Server fingerprint:  {fingerprint}");
+        println!("    If you type the code, the app shows a fingerprint after it pairs.");
+        println!("    Check that it matches this one.");
+    }
 
     // On SSH: the desktop app needs a route to the box. On isolated networks
     // (office/hotel) mDNS is blocked, so the existing SSH session is the
@@ -866,22 +883,33 @@ fn print_link_output(minted: &virtues::api::pair::MintedToken) {
     // The honest fallback for "no app yet" is where to get one.
     println!();
     println!("  Don't have the app yet?  https://virtues.com/downloads");
-    println!("    Enter the code above in it. A browser cannot pair — pairing is");
-    println!("    a held key, and a browser tab has none.");
+    println!("    Enter the code above in it. A browser can't pair, because");
+    println!("    pairing needs a key that only the app holds.");
 
     // The server's addresses, for the app's "Enter address and code" form when
     // its network search comes up empty: an isolated office LAN, a server on
     // another subnet, a VM behind shared networking. Each line carries the
     // code too, so copying one line fills both fields of that form.
+    //
+    // The loopback line works only in an app on this same machine, so it is
+    // printed apart, under a line that says so.
     let urls = reachable_box_origins(is_dev, &web_port);
-    if !urls.is_empty() {
+    let (here, elsewhere): (Vec<_>, Vec<_>) = urls.iter().partition(|u| u.label == THIS_MACHINE);
+    if !elsewhere.is_empty() {
         println!();
         println!("  If the app can't find this server, paste one of these lines into it:");
-        for url in &urls {
+        for url in &elsewhere {
             println!("    {}   {display}", url.url);
         }
         if let Some(v6) = virtues::net_check::compute_net_status().ipv6_global {
             println!("    http://[{v6}]:8000   {display}");
+        }
+    }
+    if !here.is_empty() {
+        println!();
+        println!("  Only in the Virtues app on this same computer:");
+        for url in &here {
+            println!("    {}   {display}", url.url);
         }
     }
 

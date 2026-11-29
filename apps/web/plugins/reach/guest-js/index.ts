@@ -9,11 +9,16 @@ export interface ReachStatus {
   problem?: string | null
   /** The device key is gone, so pairing again is the only fix. */
   keyMissing?: boolean
+  /** The paired server's fingerprint ("7KQM 2XFD 9HTR"), to compare with
+   *  what `virtues pair` printed. Absent from an older plugin, null when the
+   *  server sent no id. */
+  serverFingerprint?: string | null
 }
 
-/** Pair with a box by LAN address + 6-digit code. */
-export async function pair(server: string, code: string): Promise<ReachStatus> {
-  return await invoke<ReachStatus>('plugin:reach|pair', { payload: { server, code } })
+/** Pair with a box by LAN address + 6-digit code. `serverId` is the id a
+ *  scanned QR carried; the plugin refuses a server that answers with another. */
+export async function pair(server: string, code: string, serverId?: string): Promise<ReachStatus> {
+  return await invoke<ReachStatus>('plugin:reach|pair', { payload: { server, code, serverId } })
 }
 
 /** Current reach state (paired? session authed/rejected/unknown?). */

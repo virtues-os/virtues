@@ -1187,6 +1187,9 @@ export interface PairMintResponse {
 	pair_url: string;
 	qr_svg: string;
 	expires_at: string;
+	/** The server's fingerprint, to show beside the code. Absent from an
+	 *  older server. */
+	server_fingerprint?: string | null;
 }
 
 /** POST /api/pair/mint — auth'd, with the owner proof. Mint a token to add a
@@ -1349,7 +1352,8 @@ export async function initiatePairing(
 	return {
 		source_id: minted.id,
 		token: minted.token,
-		pair_url: minted.pair_url
+		pair_url: minted.pair_url,
+		server_fingerprint: minted.server_fingerprint ?? null
 	};
 }
 

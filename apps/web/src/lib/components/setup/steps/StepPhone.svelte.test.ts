@@ -129,7 +129,7 @@ describe('Connect your phone', () => {
 		expect(text()).toContain('Install Virtues on your iPhone');
 		expect(text()).toContain('123456');
 		expect(text()).toContain('http://192.168.1.20:8000');
-		expect(target.querySelector('.phone-picture')?.textContent).toContain('Connect to an existing server');
+		expect(target.querySelector('.phone-picture')?.textContent).toContain("Scan your server's code");
 		expect(screenRows()).toEqual([]);
 
 		button('Skip for now')!.click();

@@ -11,10 +11,8 @@
 	                      Recommended: the guide to choosing a mini computer,
 	                      and the line that installs Virtues on one.
 	                here  "This Mac, for now": what installing here will do,
-	                      and "Install on this Mac" (live once the server for
-	                      macOS is released, and in dev builds; until then
-	                      a line says it isn't available yet and points to
-	                      a separate server).
+	                      and "Install on this Mac". The card shows once the
+	                      server for macOS is released, and in dev builds.
 	                have  "I already have a server": how the next step finds
 	                      it.
 	              mini and have both go on with "Find my server", to the scan
@@ -28,10 +26,11 @@
 	              (`server_install.rs`) and lists the installer's sections as
 	              they start. When the installer prints its pairing code, the
 	              page pairs with http://127.0.0.1:8000 on its own and goes on
-	              to pairing and paired. A failed install says why, with Try
-	              again and Back. The bar can leave the step mid-install, so a
+	              to paired. A failed install, or a failed pairing with the
+	              server it made, says why, with Try again (the whole install
+	              again) and Back. The bar can leave the step mid-install, so a
 	              page that opens while an install runs opens here and follows
-	              it.
+	              it, unless this device already used that install's code.
 	  scan        on an iPhone that can scan (`prePair.canJoinExisting`): the
 	              QR code the installer printed. The camera is the connect
 	              page's (`prePair.joinExisting`), which reads a server's code
@@ -47,8 +46,11 @@
 	              alone or picked from the list
 	  pairing     pairing by address (`prePair.pairByAddress`)
 	  paired      the server's name, held long enough to read, then Setup
-	              moves on by itself. This is the moment right after pairing
-	              here. A device that was paired before opens on where, above.
+	              moves on by itself. After a typed code it waits instead,
+	              showing the server's fingerprint to compare with the one
+	              `virtues pair` printed, with Continue and "It doesn't
+	              match", which forgets that server. This is the moment right
+	              after pairing here. A device that was paired before opens on where, above.
 	              When the server took the code but this device's side failed
 	              (another copy of Virtues holds the port), the page says what
 	              to do and Setup waits there.
@@ -134,11 +136,15 @@
 	let where = $state<Where>("mini");
 
 	type Where = "mini" | "here" | "have";
+	/** Whether this computer can be offered as the server: not a phone, and
+	 *  only once the server for macOS is released (or in a dev build). Until
+	 *  then the card is left out, not shown disabled. */
+	const offerHere = !phone && (MAC_SERVER_RELEASED || devBuild());
 	/** The cards, in order. A phone cannot be the server, so it has no card
 	 *  for itself. */
 	const choices: { id: Where; title: string; tag?: string; line: string }[] = [
 		{ id: "mini", title: "A separate server", tag: "Recommended", line: "A mini computer at home that stays on." },
-		...(phone ? [] : [{ id: "here" as const, title: `${ThisComputer}, for now`, line: `Start on ${thisComputer} and move to a mini computer later.` }]),
+		...(offerHere ? [{ id: "here" as const, title: `${ThisComputer}, for now`, line: `Start on ${thisComputer} and move to a mini computer later.` }] : []),
 		{ id: "have", title: "I already have a server", line: `Connect ${here} to a server you set up before.` },
 	];
 
@@ -195,6 +201,16 @@
 	 *  words for the person (`pairError` with `paired: true`). Setup waits
 	 *  on the paired page for it rather than moving on. */
 	let pairedNote = $state<string | null>(null);
+	/** The server id the pasted QR line carried, if any (`splitPasted`). */
+	let serverId = $state<string | undefined>(undefined);
+	/** The fingerprint of the server a typed code paired with, shown for the
+	 *  person to compare with the one `virtues pair` printed. Setup waits on
+	 *  the paired page while it shows. Null after a QR (the id was checked),
+	 *  after an install here, and from an older server or app. */
+	let fingerprint = $state<string | null>(null);
+	/** Pairing with the server an install here just made. The page stays on
+	 *  the install while it runs. */
+	let pairingInstall = $state(false);
 
 	/** The install line was just copied. */
 	let copied = $state(false);
@@ -234,21 +250,36 @@
 		return "The install didn't start. Check your connection and try again.";
 	}
 
-	/** The sentences `server_install.rs` writes for the person, which the page
-	 *  shows as they are. Anything else is the installer's own fatal line. */
-	const INSTALL_SENTENCES = [
-		/^You closed the password prompt/,
-		/^macOS didn't open its password prompt/,
-		/^The app couldn't /,
-		/^The server installed, but/,
-		/^The install stopped before it finished/,
-	];
-
-	/** Why a running install stopped, in words for the person. */
+	/** Why a running install stopped, in words for the person. The app
+	 *  (`server_install.rs`) and the installer both write their errors for
+	 *  people ("The server is installed, but…", "Virtues needs macOS 26.2 or
+	 *  later…"), so a line that reads as one sentence is shown as it is,
+	 *  less its backticks. Anything else, a lowercase fragment or a
+	 *  program's output, gets the general sentence. */
 	function installFailure(raw: string | null): string {
-		if (raw && INSTALL_SENTENCES.some((r) => r.test(raw))) return raw.replace(/`/g, "");
+		const line = raw?.trim().replace(/`/g, "") ?? "";
+		if (/^[A-Z][^\n]{8,400}[.!?]$/.test(line)) return line;
 		if (raw) console.error("[setup] the installer stopped", raw);
-		return "The install stopped before it finished. Check your connection and try again.";
+		return "The install stopped before it finished. Check your connection, then choose Try again.";
+	}
+
+	/** The install code this device already paired with, so a page that
+	 *  opens after "Forget this server" doesn't pair again with a code the
+	 *  server has used. */
+	const USED_INSTALL_CODE_KEY = "virtues-install-code-used";
+	function usedInstallCode(): string | null {
+		try {
+			return localStorage.getItem(USED_INSTALL_CODE_KEY);
+		} catch {
+			return null;
+		}
+	}
+	function markInstallCodeUsed(code: string) {
+		try {
+			localStorage.setItem(USED_INSTALL_CODE_KEY, code);
+		} catch {
+			/* without it, a later visit may try the used code once and say so */
+		}
 	}
 
 	async function installHere() {
@@ -288,6 +319,10 @@
 		}
 		if (my !== gen || phase !== "where" || !s) return;
 		if (s.state !== "running" && !(s.state === "done" && s.pair)) return;
+		// A finished install whose code this device already used. After
+		// "Forget this server" the code is spent, and pairing with it again
+		// would only fail.
+		if (s.state === "done" && s.pair && s.pair.code === usedInstallCode()) return;
 		const mine = ++gen;
 		install = s;
 		installError = null;
@@ -313,7 +348,8 @@
 			if (s.pair) {
 				address = LOCAL_SERVER;
 				code = s.pair.code;
-				await pairHere();
+				serverId = undefined;
+				await pairHere(true);
 				return;
 			}
 			if (s.state === "failed" || s.state === "done") {
@@ -379,6 +415,7 @@
 		if (!line) return false;
 		address = line.address;
 		code = line.code;
+		serverId = line.serverId;
 		return true;
 	}
 
@@ -402,27 +439,39 @@
 		}
 	}
 
-	async function pairHere() {
-		if (phase === "pairing") return;
+	/** Pair by the address and code. `fromInstall` is the install here,
+	 *  whose code the app read from the installer: the page stays on the
+	 *  install, and a failure says what to do without asking for a code the
+	 *  person never saw. */
+	async function pairHere(fromInstall = false) {
+		if (phase === "pairing" || pairingInstall) return;
 		if (!address.trim() || !codeOk) {
 			tried = true;
 			(address.trim() ? codeEl : addressEl)?.focus();
 			return;
 		}
-		phase = "pairing";
+		if (fromInstall) pairingInstall = true;
+		else phase = "pairing";
 		error = null;
 		onpairing?.();
+		let paired: { fingerprint: string | null };
 		try {
-			await prePair.pairByAddress(address.trim(), digits);
+			if (fromInstall) markInstallCodeUsed(digits);
+			paired = await prePair.pairByAddress(address.trim(), digits, serverId);
 		} catch (e) {
 			console.error("[setup] pairing by address failed", e);
-			const failure = pairError(e, { address, device: here });
+			pairingInstall = false;
+			const failure = pairError(e, { address, device: here, local: fromInstall });
 			if (failure.paired) {
 				// The server took the code. What is left is on this device,
 				// and the note says what to do.
 				pairedName = nameFor(address.trim());
 				pairedNote = failure.text;
 				phase = "paired";
+				return;
+			}
+			if (fromInstall) {
+				installError = failure.text;
 				return;
 			}
 			error = failure.text;
@@ -433,12 +482,36 @@
 			codeEl?.focus();
 			return;
 		}
+		pairingInstall = false;
 		pairedName = nameFor(address.trim());
 		pairedNote = null;
+		// A typed code carries no server id, so the person compares the
+		// fingerprint, and Setup waits for them.
+		fingerprint = !fromInstall && !serverId ? (paired?.fingerprint ?? null) : null;
 		phase = "paired";
+		if (fingerprint) return;
 		// Long enough to read the name.
 		await new Promise((r) => setTimeout(r, 1500));
 		await onpaired();
+	}
+
+	/** The fingerprint didn't match: forget that server and go back to the
+	 *  address and code. */
+	async function notMyServer() {
+		try {
+			await prePair.forget();
+		} catch (e) {
+			console.error("[setup] could not forget the server", e);
+			pairedNote = "Virtues couldn't forget that server. Quit and reopen Virtues, then try again.";
+			return;
+		}
+		fingerprint = null;
+		code = "";
+		serverId = undefined;
+		error = "Virtues forgot that server. Check the address, then run virtues pair on your server for a fresh code.";
+		phase = "address";
+		await tick();
+		addressEl?.focus();
 	}
 
 	onMount(() => {
@@ -467,6 +540,10 @@
 							? "Which server is yours?"
 							: "Find your server",
 	);
+	/** Where a computer can get a code besides `virtues pair`: a device that
+	 *  already uses the server makes one from its Devices page. */
+	const fromAnotherDevice =
+		"If your iPhone already uses your server, it can make a code for you. In Virtues on the iPhone, open Devices and choose Add a device.";
 	/** The one sentence under the title. */
 	const subtitle = $derived(
 		phase === "where"
@@ -474,7 +551,9 @@
 			: phase === "installing"
 				? `${asks} asks for your password once, and the install takes a few minutes.`
 				: phase === "paired"
-					? "Only the devices you pair can reach it."
+					? fingerprint
+						? "Check that this is your server before you go on."
+						: "Only the devices you pair can reach it, and any program on a paired computer."
 					: phase === "scan"
 						? "Your server printed a QR code when it finished installing."
 						: phase === "address" || phase === "pairing"
@@ -526,12 +605,8 @@
 					then {app} will pair with it. While {thisComputer} sleeps, your phone keeps what it collects and sends it later.
 				</p>
 				<p>You can move to a mini computer later, from Settings › Server › Move your server.</p>
-				{#if !canInstall}
-					<p class="setup-quiet">
-						{installSupport === "update" && MAC_SERVER_RELEASED
-							? "Update the Virtues app to install the server from here."
-							: "Installing on this Mac isn't available yet. Choose a separate server for now."}
-					</p>
+				{#if !canInstall && installSupport === "update"}
+					<p class="setup-quiet">Update the Virtues app to install the server from here.</p>
 				{/if}
 			{:else}
 				<p>
@@ -540,6 +615,9 @@
 						: "Next, find it on this network, or type its address and code."}
 				</p>
 				<p class="setup-quiet">A code works once, for a short while. For a new one, run <code>virtues pair</code> on your server.</p>
+				{#if !phone}
+					<p class="setup-quiet">{fromAnotherDevice}</p>
+				{/if}
 			{/if}
 			{#if paired}
 				<p>{cap(here)} is paired with your server{knownAt ? ` at ${knownAt}` : ""}.</p>
@@ -557,12 +635,21 @@
 		{/if}
 		{#if installError}
 			<p role="alert">{installError}</p>
+			<p class="setup-quiet">Try again runs the whole install again.</p>
+		{:else if pairingInstall}
+			<p class="setup-quiet">Pairing {app} with the server on {thisComputer}…</p>
 		{:else}
 			<p class="setup-quiet">Keep {thisComputer} awake until it finishes.</p>
 		{/if}
 	{:else if phase === "paired"}
 		{#if knownAt}
 			<p>Your server is at {knownAt}.</p>
+		{/if}
+		{#if fingerprint}
+			<p>Its fingerprint is <span class="server-fingerprint">{fingerprint}</span>.</p>
+			<p class="setup-quiet">
+				<code>virtues pair</code>, or the device that made the code, shows a fingerprint beside the code. If the two don't match, this isn't your server.
+			</p>
 		{/if}
 		{#if pairedNote}
 			<p>{pairedNote}</p>
@@ -619,6 +706,9 @@
 			</label>
 			<p class="setup-quiet">If you paste the whole line from <code>virtues pair</code>, both fields fill in.</p>
 			<p class="setup-quiet">A code works once, for a short while. For a new one, run <code>virtues pair</code> on your server.</p>
+			{#if !phone}
+				<p class="setup-quiet">{fromAnotherDevice}</p>
+			{/if}
 		</form>
 	{/if}
 
@@ -638,7 +728,10 @@
 	{#snippet actions()}
 		<!-- The secondary ways first and the main way last, so Tab reaches it
 		     last (setup.css). -->
-		{#if phase === "where" && paired}
+		{#if phase === "paired" && fingerprint}
+			<TextAction quiet onclick={notMyServer}>It doesn't match</TextAction>
+			<Button onclick={() => void onpaired()}>Continue</Button>
+		{:else if phase === "where" && paired}
 			<Button onclick={() => oncontinue?.()}>Continue</Button>
 		{:else if phase === "where" && where === "here"}
 			<Button disabled={!canInstall} onclick={installHere}>Install on {thisComputer}</Button>
@@ -789,6 +882,11 @@
 	}
 	.server-detail {
 		max-width: 640px;
+	}
+	/* The fingerprint reads in groups, with even digits. */
+	.server-fingerprint {
+		font-variant-numeric: lining-nums tabular-nums;
+		letter-spacing: 0.04em;
 	}
 	/* The install line with its Copy beside it. The row carries the block's
 	   bottom margin, so the frame and the button line up on their centers. */

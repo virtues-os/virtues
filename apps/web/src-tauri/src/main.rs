@@ -439,8 +439,9 @@ async fn discover_servers() -> Result<Vec<FoundServer>, String> {
 /// iroh reach ticket, and starts serving `:7117` in-process — no sidecar.
 #[tauri::command]
 async fn pair_with_code(app: AppHandle, server: String, code: String) -> Result<(), String> {
+    // A typed code: no server id to pin.
     app.reach()
-        .pair(&server, &code)
+        .pair(&server, &code, None)
         .await
         .map(|_| ())
         .map_err(|e| e.to_string())

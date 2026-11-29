@@ -71,12 +71,14 @@
 			</span>
 		</li>
 		{#if deviceType === "ios"}
-			<li><span>Open it and choose Connect to an existing server.</span></li>
+			<!-- The iPhone's own words: its Setup step's card and buttons
+			     (StepServer). -->
+			<li><span>Open it. Where it asks where Virtues runs, choose I already have a server, then Find my server.</span></li>
 			<li>
 				<span>
 					{session.handoffQr
-						? "Point your phone at this code."
-						: "Choose Enter an address manually, and type the address and code below."}
+						? "Choose Open the camera, and point your phone at this code."
+						: "Choose Type the address and code, and type the ones below."}
 				</span>
 			</li>
 		{:else}
@@ -93,7 +95,7 @@
 		{/if}
 		<div class="pair-typed">
 			{#if session.handoffQr}
-				<p class="pair-hint">Can't scan? Choose Enter an address manually, and type these.</p>
+				<p class="pair-hint">Can't scan? On your phone, choose Type the address and code, and type these.</p>
 			{:else if session.handoffUnavailable?.kind === "too-old"}
 				<p class="pair-hint">
 					Scanning needs a newer app on this Mac. Update Virtues here, then come back to this step. Until then your
@@ -110,6 +112,12 @@
 				<dd class="pair-digits">
 					{#if session.code}<span>{session.code.slice(0, 3)}</span><span>{session.code.slice(3)}</span>{:else}…{/if}
 				</dd>
+				{#if session.fingerprint}
+					<!-- A device that types the code shows the server's
+					     fingerprint after it pairs, to compare with this. -->
+					<dt>Server fingerprint</dt>
+					<dd class="pair-fingerprint">{session.fingerprint}</dd>
+				{/if}
 			</dl>
 		</div>
 	</div>
@@ -198,6 +206,13 @@
 		font-variant-numeric: lining-nums tabular-nums;
 		overflow-wrap: anywhere;
 		user-select: all;
+	}
+	/* In groups of four, with even digits, so it reads like the code above. */
+	.pair-fingerprint {
+		font-variant-numeric: lining-nums tabular-nums;
+		font-size: var(--text-label);
+		line-height: 20px;
+		letter-spacing: 0.04em;
 	}
 	.pair-digits {
 		display: flex;

@@ -13,12 +13,22 @@
  * One line copied from `virtues pair` ("http://192.168.1.20:8000   123 456"),
  * or read from its QR code, into its address and code. Null when the text is
  * not that shape, so whatever was typed stays as it is.
+ *
+ * The QR's address carries the server's id as its user part
+ * ("http://<id>@192.168.1.20:8000"). It comes back as `serverId`, and the
+ * address without it. Pairing with a `serverId` refuses a server that
+ * answers with any other id (virtues-reach-client `pair.rs`).
  */
-export function splitPasted(text: string): { address: string; code: string } | null {
+export function splitPasted(text: string): { address: string; code: string; serverId?: string } | null {
 	const m = String(text || '')
 		.trim()
 		.match(/^(\S+)\s+(\d{3})\s?(\d{3})$/);
-	return m ? { address: m[1], code: m[2] + m[3] } : null;
+	if (!m) return null;
+	const code = m[2] + m[3];
+	const pinned = m[1].match(/^(https?:\/\/)([0-9a-f]{64})@(.+)$/i);
+	return pinned
+		? { address: pinned[1] + pinned[3], code, serverId: pinned[2].toLowerCase() }
+		: { address: m[1], code };
 }
 
 /**
@@ -30,9 +40,16 @@ export function splitPasted(text: string): { address: string; code: string } | n
  */
 export function pairError(
 	raw: unknown,
-	{ address, device }: { address?: string; device: string },
+	{ address, device, local = false }: { address?: string; device: string; local?: boolean },
 ): { paired: boolean; text: string } {
 	const s = String(raw instanceof Error ? raw.message : (raw ?? ''));
+	if (/isn't the server whose code you scanned/.test(s)) {
+		return {
+			paired: false,
+			text: `The server that answered isn't the one whose code you scanned. Check that ${device} is on your server's network, then scan the code again.`,
+		};
+	}
+	if (local) return localPairError(s, device);
 	const at = String(address || 'that address')
 		.replace(/^https?:\/\//, '')
 		.replace(/\/+$/, '');
@@ -80,6 +97,37 @@ export function pairError(
 		return { paired: false, text: `Something answered at ${at}, but it isn't a Virtues server. Check the address and port.` };
 	}
 	return { paired: false, text: "Pairing didn't finish. Try again with a fresh code from virtues pair." };
+}
+
+/**
+ * A failure pairing with the server an install just put on this computer.
+ * The person never saw that code (the app read it from the installer), so
+ * nothing here asks them for one. Try again runs the whole install again,
+ * which makes a new code.
+ */
+function localPairError(s: string, device: string): { paired: boolean; text: string } {
+	if (/bind 127\.0\.0\.1:\d+/.test(s) && /in use|os error (48|98)\b/i.test(s)) {
+		return {
+			paired: true,
+			text: `Paired. Another copy of Virtues on ${device} is using the port it needs. Quit the other copy, then open Virtues again.`,
+		};
+	}
+	if (/too_many_attempts|\b429\b/.test(s)) {
+		return {
+			paired: false,
+			text: `The server on ${device} is refusing codes for now, after too many wrong ones. Wait 30 minutes, then choose Try again.`,
+		};
+	}
+	if (/connection refused|os error (61|111)\b|timed out|timeout/i.test(s)) {
+		return {
+			paired: false,
+			text: `The server on ${device} isn't answering yet. Wait a minute, then choose Try again to run the install again.`,
+		};
+	}
+	return {
+		paired: false,
+		text: `Virtues installed the server on ${device} but couldn't pair with it. Choose Try again to run the install again.`,
+	};
 }
 
 /**

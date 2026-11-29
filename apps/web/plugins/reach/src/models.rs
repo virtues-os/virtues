@@ -8,6 +8,11 @@ pub struct PairRequest {
   pub server: String,
   /// The 6-digit pair code (spaces allowed).
   pub code: String,
+  /// The server id a scanned QR carried. Pairing refuses a server that
+  /// answers with any other id (`virtues_reach_client::pair`). Absent for a
+  /// typed code, and from a page older than the field.
+  #[serde(default)]
+  pub server_id: Option<String>,
 }
 
 /// A Virtues box found on the LAN via Bonjour.
@@ -55,4 +60,9 @@ pub struct ReachStatus {
   /// reopening Virtues can bring it back. Pairing again would add a second
   /// device to the server's list while the first key still works.
   pub key_missing: bool,
+  /// The fingerprint of the server id this device is paired with
+  /// (`virtues_reach_client::pair::server_fingerprint`), for the person to
+  /// compare with what `virtues pair` printed. `None` when unpaired, or when
+  /// the server sent no id (an older server).
+  pub server_fingerprint: Option<String>,
 }

@@ -111,7 +111,9 @@ impl BoxStore for AgentStore {
 pub async fn pair(dir: &Path, origin: &str, token: &str, name: &str) -> Result<PathBuf> {
     let store = AgentStore::new(dir, name);
     let info = json!({ "client": CLIENT, "device_name": name.trim() });
-    crate::pair::consume(&store, origin, token, AGENT_KIND, info).await?;
+    // No server id to pin: `origin` is the app's loopback proxy, which reaches
+    // the server over the app's own pinned iroh connection.
+    crate::pair::consume(&store, origin, token, AGENT_KIND, info, None).await?;
     Ok(store.path)
 }
 
