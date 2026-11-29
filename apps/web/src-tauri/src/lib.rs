@@ -86,6 +86,22 @@ pub mod web_bundle;
 /// | 17 | `browser_login_user_agent` (desktop): the user agent a `browser_login`
 /// |   | session was made with, which the connect form sends to the server
 /// |   | beside the cookies so a sync replays the session as that browser |
+/// | 18 | `local_agent_stores` / `local_agent_snapshot` (desktop; Windows finds
+/// |   | none): a snapshot of the chats Hermes Agent or OpenClaw keep on this
+/// |   | computer, which Setup uploads through the chat import |
+/// | 19 | `chatgpt_sign_in` (desktop): open the server's ChatGPT authorize URL
+/// |   | in the system browser and return the `code` and `state` of OpenAI's
+/// |   | redirect to `127.0.0.1:1455`, for "Use your ChatGPT plan" |
+/// | 20 | `server_install_start` / `server_install_status` (desktop; the Mac
+/// |   | implements them): install the Virtues server on this Mac through
+/// |   | macOS's password prompt and report its progress and pairing code,
+/// |   | for Setup's "This Mac, for now" (`server_install.rs`) |
+/// | 21 | `finish_opening` / `move_to_applications` (desktop; the Mac plays
+/// |   | them): the first launch's opening over the desktop shows the app's
+/// |   | window (`opening.rs`), and its Begin moves an app opened from a disk
+/// |   | image or Downloads into Applications (`app_location.rs`) |
+/// | 22 | `stop_dictation` (desktop; the Mac implements it): a second ⌘D, or
+/// |   | sending the message, stops the dictation `start_dictation` began |
 ///
 /// `bundle-contract.json` requires 9. No shell below it has ever run a box
 /// bundle (they all boot white), so requiring it strands no client: they keep
@@ -93,7 +109,7 @@ pub mod web_bundle;
 ///
 /// Lives here rather than in main.rs so mobile can see it: main.rs is the
 /// desktop bin and is never compiled for iOS/Android.
-pub const COMMAND_SURFACE_VERSION: u32 = 17;
+pub const COMMAND_SURFACE_VERSION: u32 = 22;
 
 /// What the native shell knows about itself.
 ///

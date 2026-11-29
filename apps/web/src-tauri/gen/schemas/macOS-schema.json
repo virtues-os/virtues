@@ -609,6 +609,12 @@
           "markdownDescription": "Enables the bundle_update_ready command without any pre-configured scope."
         },
         {
+          "description": "Enables the chatgpt_sign_in command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-chatgpt-sign-in",
+          "markdownDescription": "Enables the chatgpt_sign_in command without any pre-configured scope."
+        },
+        {
           "description": "Enables the check_app_update_cmd command without any pre-configured scope.",
           "type": "string",
           "const": "allow-check-app-update-cmd",
@@ -645,6 +651,12 @@
           "markdownDescription": "Enables the discover_servers command without any pre-configured scope."
         },
         {
+          "description": "Enables the finish_opening command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-finish-opening",
+          "markdownDescription": "Enables the finish_opening command without any pre-configured scope."
+        },
+        {
           "description": "Enables the forget_pairing command without any pre-configured scope.",
           "type": "string",
           "const": "allow-forget-pairing",
@@ -673,6 +685,24 @@
           "type": "string",
           "const": "allow-install-helpers",
           "markdownDescription": "Enables the install_helpers command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the local_agent_snapshot command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-local-agent-snapshot",
+          "markdownDescription": "Enables the local_agent_snapshot command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the local_agent_stores command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-local-agent-stores",
+          "markdownDescription": "Enables the local_agent_stores command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the move_to_applications command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-move-to-applications",
+          "markdownDescription": "Enables the move_to_applications command without any pre-configured scope."
         },
         {
           "description": "Enables the open_accessibility_settings command without any pre-configured scope.",
@@ -729,6 +759,18 @@
           "markdownDescription": "Enables the resume_collector command without any pre-configured scope."
         },
         {
+          "description": "Enables the server_install_start command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-server-install-start",
+          "markdownDescription": "Enables the server_install_start command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the server_install_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-server-install-status",
+          "markdownDescription": "Enables the server_install_status command without any pre-configured scope."
+        },
+        {
           "description": "Enables the set_appearance command without any pre-configured scope.",
           "type": "string",
           "const": "allow-set-appearance",
@@ -757,6 +799,12 @@
           "type": "string",
           "const": "allow-stop-collector",
           "markdownDescription": "Enables the stop_collector command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the stop_dictation command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-stop-dictation",
+          "markdownDescription": "Enables the stop_dictation command without any pre-configured scope."
         },
         {
           "description": "Enables the uninstall_collector command without any pre-configured scope.",
@@ -831,6 +879,12 @@
           "markdownDescription": "Denies the bundle_update_ready command without any pre-configured scope."
         },
         {
+          "description": "Denies the chatgpt_sign_in command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-chatgpt-sign-in",
+          "markdownDescription": "Denies the chatgpt_sign_in command without any pre-configured scope."
+        },
+        {
           "description": "Denies the check_app_update_cmd command without any pre-configured scope.",
           "type": "string",
           "const": "deny-check-app-update-cmd",
@@ -867,6 +921,12 @@
           "markdownDescription": "Denies the discover_servers command without any pre-configured scope."
         },
         {
+          "description": "Denies the finish_opening command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-finish-opening",
+          "markdownDescription": "Denies the finish_opening command without any pre-configured scope."
+        },
+        {
           "description": "Denies the forget_pairing command without any pre-configured scope.",
           "type": "string",
           "const": "deny-forget-pairing",
@@ -895,6 +955,24 @@
           "type": "string",
           "const": "deny-install-helpers",
           "markdownDescription": "Denies the install_helpers command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the local_agent_snapshot command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-local-agent-snapshot",
+          "markdownDescription": "Denies the local_agent_snapshot command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the local_agent_stores command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-local-agent-stores",
+          "markdownDescription": "Denies the local_agent_stores command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the move_to_applications command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-move-to-applications",
+          "markdownDescription": "Denies the move_to_applications command without any pre-configured scope."
         },
         {
           "description": "Denies the open_accessibility_settings command without any pre-configured scope.",
@@ -951,6 +1029,18 @@
           "markdownDescription": "Denies the resume_collector command without any pre-configured scope."
         },
         {
+          "description": "Denies the server_install_start command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-server-install-start",
+          "markdownDescription": "Denies the server_install_start command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the server_install_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-server-install-status",
+          "markdownDescription": "Denies the server_install_status command without any pre-configured scope."
+        },
+        {
           "description": "Denies the set_appearance command without any pre-configured scope.",
           "type": "string",
           "const": "deny-set-appearance",
@@ -979,6 +1069,12 @@
           "type": "string",
           "const": "deny-stop-collector",
           "markdownDescription": "Denies the stop_collector command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the stop_dictation command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-stop-dictation",
+          "markdownDescription": "Denies the stop_dictation command without any pre-configured scope."
         },
         {
           "description": "Denies the uninstall_collector command without any pre-configured scope.",

@@ -7,10 +7,15 @@
 // than #[cfg]-gating ~20 definitions. Revisit when desktop collectors land.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 
+mod app_location;
 mod browser;
 mod bundle_location;
 #[cfg(target_os = "macos")]
 mod browser_host;
+mod chatgpt_plan;
+mod local_agents;
+mod opening;
+mod server_install;
 #[cfg(target_os = "macos")]
 mod messages_send;
 #[cfg(target_os = "macos")]
@@ -20,6 +25,11 @@ mod traffic_lights;
 #[cfg(target_os = "macos")]
 mod swipe_nav;
 use browser::{browser_login, browser_login_user_agent, browser_pane_agent, browser_pane_bounds, browser_pane_go, browser_pane_open};
+use chatgpt_plan::chatgpt_sign_in;
+use local_agents::{local_agent_snapshot, local_agent_stores};
+use app_location::move_to_applications;
+use opening::finish_opening;
+use server_install::{server_install_start, server_install_status};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
@@ -908,6 +918,29 @@ fn start_dictation(app: AppHandle) -> Result<(), String> {
             let ns_app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
             let none: *mut AnyObject = std::ptr::null_mut();
             let _: Bool = msg_send![ns_app, sendAction: sel!(startDictation:), to: none, from: none];
+        })
+        .map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        Err("dictation is the Mac's".into())
+    }
+}
+
+/// Stop the Mac's dictation, when ⌘D is pressed again or the message it was
+/// writing is sent. NSApplication answers `stopDictation:` beside
+/// `startDictation:`; with no dictation running it does nothing.
+#[tauri::command]
+fn stop_dictation(app: AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        app.run_on_main_thread(|| unsafe {
+            use objc2::runtime::{AnyObject, Bool};
+            use objc2::{class, msg_send, sel};
+            let ns_app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            let none: *mut AnyObject = std::ptr::null_mut();
+            let _: Bool = msg_send![ns_app, sendAction: sel!(stopDictation:), to: none, from: none];
         })
         .map_err(|e| e.to_string())
     }
@@ -1992,6 +2025,7 @@ fn main() {
             open_accessibility_settings,
             close_permission_tile,
             start_dictation,
+            stop_dictation,
             set_summon_shortcut,
             browser_login,
             browser_login_user_agent,
@@ -1999,6 +2033,13 @@ fn main() {
             browser_pane_bounds,
             browser_pane_go,
             browser_pane_agent,
+            local_agent_stores,
+            local_agent_snapshot,
+            chatgpt_sign_in,
+            server_install_start,
+            server_install_status,
+            finish_opening,
+            move_to_applications,
         ])
         .setup(|app| {
             // The owner's browser, as the assistant's hands: a connection to
@@ -2212,6 +2253,10 @@ fn main() {
                 tauri_plugin_reach::loopback_port()
             );
 
+            // The first launch of an unpaired Mac plays the opening over the
+            // desktop first, and the window waits hidden for it (opening.rs).
+            let play_opening = opening::wanted(is_paired());
+
             let mut builder = WebviewWindowBuilder::new(app, "main", url);
             // A dev profile gets its own web storage. The app's own copy is
             // `virtues://localhost` in every profile, and storage is per
@@ -2236,7 +2281,7 @@ fn main() {
                 .inner_size(1200.0, 800.0)
                 .min_inner_size(800.0, 600.0)
                 .center()
-                .visible(true)
+                .visible(!play_opening)
                 // WKWebView binds no zoom hotkeys of its own (unlike WebView2),
                 // and the app ships only a tray menu — no menu bar to hang a
                 // View → Zoom accelerator on. So ⌘+/⌘-/⌘0 land nowhere here
@@ -2289,9 +2334,20 @@ fn main() {
             #[cfg(target_os = "macos")]
             swipe_nav::install(&window);
 
+            if play_opening {
+                if let Err(e) = opening::open(app.handle(), &window, own_copy("opening.html")) {
+                    eprintln!("[opening] could not play the opening: {e}");
+                    window.show()?;
+                }
+            }
+
             // Only used in debug; silence the release-build unused warning.
+            // Opening the inspector shows its window, so a debug build that
+            // plays the opening skips it rather than show the app too soon.
             #[cfg(debug_assertions)]
-            window.open_devtools();
+            if !play_opening {
+                window.open_devtools();
+            }
             #[cfg(not(debug_assertions))]
             let _ = window;
 
