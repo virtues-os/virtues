@@ -669,7 +669,8 @@
 	/** A row's open: ⌘-click (Ctrl on Windows and Linux) opens it in a new tab. */
 	function openFromRow(e: MouseEvent, url: string, title: string, open: () => void) {
 		if (renaming?.url === url) return;
-		if ((e.metaKey || e.ctrlKey) && !isExternal(url)) windowShellStore.openInNewTab(url, title);
+		// ⌘-click opens it side by side, keeping what you were looking at.
+		if ((e.metaKey || e.ctrlKey) && !isExternal(url)) windowShellStore.openRouteBeside(url, title);
 		else open();
 	}
 

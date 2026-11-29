@@ -427,7 +427,6 @@
 	{/if}
 
 	{#if working.length > 0}
-		<h3 class="group-label">With the assistant</h3>
 		<ul class="rows" role="listbox" aria-label="Tasks">
 			{#each working as t (t.id)}{@render row(t)}{/each}
 		</ul>
@@ -491,7 +490,7 @@
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<span class="check" onclick={(e) => e.stopPropagation()} ondblclick={(e) => e.stopPropagation()}>
 			{#if request}
-				<span class="mark" class:working={t.status === "active"} aria-label="With the assistant" role="img">
+				<span class="mark" class:working={t.status === "active"} aria-label="Your assistant is on it" role="img">
 					<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
 						><circle cx="8" cy="4" r="2" /><circle cx="4" cy="11" r="2" /><circle cx="12" cy="11" r="2" /></svg
 					>

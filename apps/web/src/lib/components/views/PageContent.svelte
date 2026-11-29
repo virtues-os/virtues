@@ -913,8 +913,6 @@
 				{#if coverUrl}
 					<PageCoverImage
 						{coverUrl}
-						width={width.width}
-						{paper}
 						onChangeCover={() => (showCoverPicker = true)}
 						onRemoveCover={() => {
 							coverUrl = null;
@@ -1203,11 +1201,12 @@
 	}
 
 	/* Main Content Area - scrollable */
+	/* Room over the title for Add icon and Add cover, clear of the page bar. */
 	.page-content {
 		flex: 1;
 		min-width: 0;
 		overflow-y: auto;
-		padding: 2rem var(--reading-gutter) 4rem;
+		padding: 3rem var(--reading-gutter) 4rem;
 	}
 
 	.page-inner {
