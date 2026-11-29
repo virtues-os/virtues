@@ -62,6 +62,7 @@ pub mod backgrounds;
 pub mod bookmarks;
 pub mod page_convert;
 pub mod page_reads;
+pub mod default_pages;
 pub mod photos;
 pub mod pages;
 pub mod updates;

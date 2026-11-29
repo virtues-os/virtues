@@ -197,6 +197,15 @@ async fn preflight(client: &Virtues) {
     if let Err(e) = crate::api::repeating_tasks::ensure_all(pool).await {
         tracing::warn!("Failed to open the task rows of repeating tasks: {}", e);
     }
+
+    // The pages every server makes for its owner once, such as the founder's
+    // letter. A page that fails is made on a later start. See
+    // `api::default_pages`.
+    match crate::api::default_pages::ensure(pool).await {
+        Ok(made) if !made.is_empty() => tracing::info!(?made, "Made the default pages"),
+        Ok(_) => {}
+        Err(e) => tracing::warn!("Failed to make the default pages: {}", e),
+    }
 }
 
 /// Everything that runs beside the server for the life of the process.
