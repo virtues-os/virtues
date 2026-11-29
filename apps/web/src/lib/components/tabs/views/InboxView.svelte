@@ -156,8 +156,7 @@
 	});
 
 	// ── what is shown ──────────────────────────────────────────────────────
-	const activeThreads = $derived(projectStore.projects.filter((p) => !p.is_backlog));
-	const backlog = $derived(projectStore.projects.filter((p) => !!p.is_backlog));
+	const activeThreads = $derived(projectStore.projects);
 	const everyThread = $derived([...projectStore.projects, ...projectStore.archived]);
 	/** Whether the tasks you asked to be reminded of later are listed too, faint. */
 	let showReminded = $state(false);
@@ -713,7 +712,7 @@
 	/** The pager on a thread walks the threads it is listed with. */
 	function stepThread(by: number) {
 		if (!thread) return;
-		const peers = thread.archived_at ? projectStore.archived : thread.is_backlog ? backlog : activeThreads;
+		const peers = thread.archived_at ? projectStore.archived : activeThreads;
 		const i = peers.findIndex((p) => p.id === thread.id);
 		if (i >= 0) choice = { kind: 'thread', id: peers[(i + by + peers.length) % peers.length].id };
 	}
@@ -1429,7 +1428,6 @@
 		background: var(--fill-bg);
 	}
 
-	/* Threads that are not active: Backlog and Finished open a short list. */
 	/* The right side: the chosen thing, whole. */
 	/* Nothing needs you today: your background fills the right side, and
 	   one line stands on it in glass, which reads over any picture. */

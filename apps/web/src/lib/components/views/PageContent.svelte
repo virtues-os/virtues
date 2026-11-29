@@ -222,6 +222,9 @@
 	let coverUrl = $state<string | null>(null);
 	// The cover slides only when you add or remove it, not as a page opens.
 	let coverMoves = $state(false);
+	// A removed cover is still sliding out; the icon keeps its place over it
+	// until it has gone.
+	let coverLeaving = $state(false);
 	let showCoverPicker = $state(false);
 	let showIconPicker = $state(false);
 	let loading = $state(false);
@@ -918,8 +921,10 @@
 					<PageCoverImage
 						{coverUrl}
 						moves={coverMoves}
+						ongone={() => (coverLeaving = false)}
 						onChangeCover={() => (showCoverPicker = true)}
 						onRemoveCover={() => {
+							coverLeaving = coverMoves;
 							coverUrl = null;
 							save();
 						}}
@@ -944,7 +949,7 @@
 						{/key}
 					{/if}
 					<!-- Header -->
-					<div class="page-header" class:covered={!!coverUrl && !!icon}>
+					<div class="page-header" class:covered={(!!coverUrl || coverLeaving) && !!icon}>
 						<!-- Add an icon or a cover, over the title as the pointer
 						     nears it. The cover's picker opens here for a change
 						     too (PageCoverImage), so its trigger always renders. -->

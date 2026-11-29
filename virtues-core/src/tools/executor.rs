@@ -1224,11 +1224,18 @@ impl ToolExecutor {
                 Ok(detail) => {
                     let members: Vec<&str> =
                         detail.items.iter().map(|i| i.url.as_str()).collect();
+                    // The target with its span ("April 18, 2027", "the week
+                    // of April 12, 2027"), as the chat's thread context words it.
+                    let target = match (detail.thread.target_on, detail.thread.target_span.as_deref()) {
+                        (Some(on), Some(span)) => Some(crate::api::threads::target_words(on, span)),
+                        _ => None,
+                    };
                     Ok(ToolResult::success(serde_json::json!({
                         "type": "thread",
                         "id": detail.thread.id,
                         "name": detail.thread.name,
                         "brief": detail.thread.instructions,
+                        "target": target,
                         "members": members,
                     })))
                 }

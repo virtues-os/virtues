@@ -210,8 +210,12 @@
 	let allLinks = $state(false);
 	const shownLinks = $derived(allLinks ? ordered : ordered.slice(0, LINKS_SHOWN));
 
-	/** A name's menu: open it, make it the main subject, take it out of the thread. */
-	function linkMenu(e: MouseEvent, link: ProjectGraphNode) {
+	/**
+	 * A name's menu: open it, make it the main subject, take it out of the
+	 * thread. A click opens it under the badge, so it works by touch and
+	 * keyboard too; a right-click opens it at the pointer.
+	 */
+	function linkMenu(e: MouseEvent, link: ProjectGraphNode, under = false) {
 		e.preventDefault();
 		const items: ContextMenuItem[] = [
 			{ id: 'open', label: 'Open', icon: 'mynaui:external-link', action: () => onOpenLink?.(link.url) },
@@ -236,7 +240,8 @@
 				},
 			});
 		}
-		contextMenu.show({ x: e.clientX, y: e.clientY }, items);
+		const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
+		contextMenu.show(under ? { x: box.left, y: box.bottom + 4 } : { x: e.clientX, y: e.clientY }, items);
 	}
 
 	// ── the ask box ──────────────────────────────────────────────────────
@@ -568,7 +573,8 @@
 				class="link"
 				class:main={link.url === main}
 				data-tip={link.url === main ? 'The main one' : undefined}
-				onclick={() => onOpenLink?.(link.url)}
+				aria-haspopup="menu"
+				onclick={(e) => linkMenu(e, link, true)}
 				oncontextmenu={(e) => linkMenu(e, link)}>{link.name}</button
 			>
 		{/each}

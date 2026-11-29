@@ -13,11 +13,13 @@
 		coverUrl: string;
 		/** Slide in and out; false while the page is loading. */
 		moves?: boolean;
+		/** The cover has finished sliding out. */
+		ongone?: () => void;
 		onChangeCover: () => void;
 		onRemoveCover: () => void;
 	}
 
-	let { coverUrl, moves = true, onChangeCover, onRemoveCover }: Props = $props();
+	let { coverUrl, moves = true, ongone, onChangeCover, onRemoveCover }: Props = $props();
 
 	let coverHover = $state(false);
 </script>
@@ -26,6 +28,7 @@
 <div
 	class="cover-image-wrapper"
 	transition:slide={moves ? {} : { duration: 0 }}
+	onoutroend={() => ongone?.()}
 	onmouseenter={() => (coverHover = true)}
 	onmouseleave={() => (coverHover = false)}
 >
