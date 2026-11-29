@@ -436,6 +436,10 @@ How the table behaves:
   once, before the server answers, and the row and the ones it passes glide
   to their places (160 to 320ms by distance), in lines and in icons. Focus
   stays on the moved row. If the save fails, the old order comes back.
+- **While you drag**, the rows part to show where the row would land: a row
+  gives way once the pointer is past its middle. Nothing is saved until you
+  let go. Taking the row out of the list, or cancelling, puts the list back.
+  There is no drop line.
 - **Your order** is `app_thread_items.sort_order`: a new item arrives at the
   top, and a thing you drag, or move with Alt and an arrow key, stays where
   you put it. By kind groups rows under small labels and the order holds
