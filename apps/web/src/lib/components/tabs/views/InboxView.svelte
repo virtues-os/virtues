@@ -55,6 +55,8 @@
 	import InboxGraph from '$lib/components/inbox/InboxGraph.svelte';
 	import InboxMap from '$lib/components/inbox/InboxMap.svelte';
 	import QuestionDetail from '$lib/components/inbox/QuestionDetail.svelte';
+	import SuggestionDetail from '$lib/components/inbox/SuggestionDetail.svelte';
+	import ChangeDetail from '$lib/components/inbox/ChangeDetail.svelte';
 	import ReaderChat from '$lib/components/inbox/ReaderChat.svelte';
 	import InboxCalendar from '$lib/components/inbox/InboxCalendar.svelte';
 	import CalendarPopover from '$lib/components/inbox/CalendarPopover.svelte';
@@ -67,6 +69,8 @@
 		capSections,
 		listSections,
 		questionItem,
+		suggestionItem,
+		changeItem,
 		reorderValues,
 		RINGS,
 		type Arrangement,
@@ -82,6 +86,8 @@
 	import { notesStore } from '$lib/stores/notes.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { questionsStore } from '$lib/stores/questions.svelte';
+	import { threadSuggestionsStore } from '$lib/stores/thread-suggestions.svelte';
+	import { suggestionsStore } from '$lib/stores/suggestions.svelte';
 	import { tasksStore } from '$lib/stores/tasks.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { subjectName, subjectUrl } from '$lib/tasks/homes';
@@ -147,6 +153,8 @@
 		notesStore.start();
 		attention.start();
 		void questionsStore.load();
+		void threadSuggestionsStore.load();
+		void suggestionsStore.load();
 		const tick = setInterval(() => (now = new Date()), 60_000);
 		return () => {
 			notesStore.stop();
@@ -219,10 +227,14 @@
 
 	/** What your server asks you. Only the List draws these. */
 	const asks = $derived(questionsStore.items.map(questionItem));
+	/** The threads your server suggests. Only the List draws these. */
+	const suggests = $derived(threadSuggestionsStore.items.map(suggestionItem));
+	/** The changes the morning pass suggests. Only the List draws these. */
+	const changes = $derived(suggestionsStore.items.map(changeItem));
 	/** The rows that are not in `items`, which only the List draws. */
-	const listOnly = $derived([...asks]);
+	const listOnly = $derived([...asks, ...suggests, ...changes]);
 	/** Every part of the list has arrived once, so its rows do not move down as you start to read. */
-	const listReady = $derived(tasksStore.loaded && questionsStore.loaded && attention.loaded);
+	const listReady = $derived(tasksStore.loaded && questionsStore.loaded && threadSuggestionsStore.loaded && suggestionsStore.loaded && attention.loaded);
 
 	/**
 	 * How the list groups your own things. Each view that shows the list
@@ -282,6 +294,7 @@
 		listSections({
 			items: search ? items.filter(matches) : items,
 			questions: search ? asks.filter(matches) : asks,
+			suggestions: search ? [...suggests, ...changes].filter(matches) : [...suggests, ...changes],
 			arrange,
 			threads: activeThreads.map((p) => ({ id: p.id, name: nameOf(p) })),
 			nameOf: subjectName,
@@ -376,7 +389,19 @@
 		if (it.task && !it.reminded) menu.push({ id: 'remind', label: 'Remind me', icon: 'mynaui:bell-snooze', shortcut: 'H', action: () => askRemind(it.key) });
 		if (it.kind === 'task' && it.task) menu.push({ id: 'done', label: 'Mark done', icon: 'mynaui:check', shortcut: 'X', action: () => finish(it) });
 		if (it.kind === 'task' && it.task && it.triage) menu.push({ id: 'keep', label: 'Keep as is', icon: 'mynaui:archive', shortcut: 'E', action: () => void keepAsIs(it.task!) });
-		if (!it.question) menu.push({ id: 'open', label: 'Open on its own', icon: 'mynaui:arrow-up-right', shortcut: '↵', dividerBefore: menu.length > 0, action: () => openItem(it) });
+		if (it.suggestion) {
+			const s = it.suggestion;
+			menu.push(
+				{ id: 'start', label: 'Start this thread', icon: 'mynaui:layers-three', action: () => void threadSuggestionsStore.start(s) },
+				{ id: 'not-now', label: "Don't suggest this", icon: 'mynaui:x', action: () => void threadSuggestionsStore.setAside(s) },
+			);
+		} else if (it.change) {
+			const c = it.change;
+			menu.push(
+				{ id: 'accept', label: 'Accept', icon: 'mynaui:check', action: () => void suggestionsStore.accept(c) },
+				{ id: 'not-now', label: 'Not now', icon: 'mynaui:x', action: () => void suggestionsStore.setAside(c) },
+			);
+		} else if (!it.question) menu.push({ id: 'open', label: 'Open on its own', icon: 'mynaui:arrow-up-right', shortcut: '↵', dividerBefore: menu.length > 0, action: () => openItem(it) });
 		if (menu.length === 0) return;
 		e.preventDefault();
 		contextMenu.show({ x: e.clientX, y: e.clientY }, menu);
@@ -607,7 +632,7 @@
 	 * rest, mockups so far.
 	 */
 	/**
-	 * A question has no page of its own. In a narrow pane it
+	 * A question or a suggestion has no page of its own. In a narrow pane it
 	 * opens under its row, and choosing it again closes it.
 	 */
 	function pick(key: string, el?: HTMLElement) {
@@ -618,7 +643,7 @@
 			pop = { kind: 'item', key, anchor: el };
 			return;
 		}
-		const under = !!it.question;
+		const under = !!(it.question || it.suggestion || it.change);
 		if (!wide && under && pickedKey === key) {
 			choice = { kind: 'rest' };
 			return;
@@ -928,6 +953,12 @@
 {#snippet rowUnder(it: InboxItem)}
 	{#if it.question}
 		<QuestionDetail question={it.question} compact onAnswer={(a) => reply(it, a)} />
+	{:else if it.suggestion}
+		{@const s = it.suggestion}
+		<SuggestionDetail suggestion={s} compact onStart={() => void threadSuggestionsStore.start(s)} onNotNow={() => void threadSuggestionsStore.setAside(s)} />
+	{:else if it.change}
+		{@const c = it.change}
+		<ChangeDetail change={c} compact onAccept={() => void suggestionsStore.accept(c)} onNotNow={() => void suggestionsStore.setAside(c)} />
 	{/if}
 {/snippet}
 
@@ -978,7 +1009,7 @@
 			{#if current}
 				<IconButton icon="mynaui:chevron-up" label="Previous" shortcut="K" onclick={() => step(-1)} />
 				<IconButton icon="mynaui:chevron-down" label="Next" shortcut="J" onclick={() => step(1)} />
-				{#if !current.question}
+				{#if !current.question && !current.suggestion && !current.change}
 					<IconButton icon="mynaui:arrow-up-right" label="Open on its own" shortcut="↵" onclick={() => openItem(current)} />
 				{/if}
 			{/if}
@@ -1050,7 +1081,7 @@
 			{:else if view === 'map' && !wide}
 				<InboxMap stateKey={tab.id} {items} {now} picked={picked?.key ?? null} onPick={pick} {threadOf} />
 			{:else if view === 'letter'}
-				<InboxLetter items={[...asks, ...items]} picked={picked?.key ?? null} onPick={pick} {threadOf} threads={activeThreads} {now} onAnswer={reply} nameOf={subjectName} onNew={newTaskHere} />
+				<InboxLetter items={[...asks, ...suggests, ...items]} picked={picked?.key ?? null} onPick={pick} {threadOf} threads={activeThreads} {now} onAnswer={reply} nameOf={subjectName} onNew={newTaskHere} />
 			{:else if view === 'table'}
 				<InboxTable {items} bind:order={tableOrder} picked={picked?.key ?? null} {threadOf} {nameOf} onPick={pick} onDone={finish} onMenu={rowMenu} />
 			{:else if !listReady}
@@ -1142,6 +1173,16 @@
 				{:else if current?.question}
 					{@const q = current.question}
 					<div class="map-fill"><QuestionDetail question={q} onAnswer={(a) => reply(current, a)} /></div>
+				{:else if current?.suggestion}
+					{@const s = current.suggestion}
+					<div class="block">
+						<SuggestionDetail suggestion={s} onStart={() => void threadSuggestionsStore.start(s)} onNotNow={() => void threadSuggestionsStore.setAside(s)} />
+					</div>
+				{:else if current?.change}
+					{@const c = current.change}
+					<div class="block">
+						<ChangeDetail change={c} onAccept={() => void suggestionsStore.accept(c)} onNotNow={() => void suggestionsStore.setAside(c)} />
+					</div>
 				{:else if current?.attention}
 					{@const a = current.attention}
 					<div class="block">

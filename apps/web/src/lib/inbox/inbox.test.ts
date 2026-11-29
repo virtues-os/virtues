@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AttentionItem, Note, Task, TaskLink } from '$lib/api/client';
 import type { TimelineDay } from '$lib/timeline/day';
-import { buildItems, listSections, nextMove, noteRing, questionItem, reorderValues, SECTION_SHOWN, taskRing, type Arrangement, type InboxItem } from './items';
+import { buildItems, listSections, nextMove, noteRing, questionItem, reorderValues, SECTION_SHOWN, suggestionItem, taskRing, type Arrangement, type InboxItem } from './items';
 import { placeQuestion, reasonLine, type PlaceQuestion } from './questions';
 import { fitLabels, labelWidth, markBox } from './labels';
 import { CLOCK_X0, MAP_H, MAP_W, buildRoute, clockScale, dayBars, dayBounds, entriesAhead, geoBox, itemTime, stack } from './route';
@@ -88,10 +88,11 @@ describe('buildItems', () => {
 
 	/** The List's sections for these things, with invented names for the people and places. */
 	const NAMES: Record<string, string> = { p_nick: 'Nick', p_david: 'David Okafor', pl_shop: 'Bike shop', pl_garden: 'Garden center' };
-	const sectionsOf = (items: InboxItem[], arrange: Arrangement, over: { questions?: InboxItem[]; threads?: { id: string; name: string }[]; open?: Set<string> } = {}) =>
+	const sectionsOf = (items: InboxItem[], arrange: Arrangement, over: { questions?: InboxItem[]; suggestions?: InboxItem[]; threads?: { id: string; name: string }[]; open?: Set<string> } = {}) =>
 		listSections({
 			items,
 			questions: over.questions ?? [],
+			suggestions: over.suggestions,
 			arrange,
 			threads: over.threads ?? [],
 			nameOf: (link: TaskLink) => NAMES[link.id] ?? link.id,
@@ -124,6 +125,21 @@ describe('buildItems', () => {
 		]);
 	});
 
+	it('lists a suggested thread under Triage in every arrangement', () => {
+		const items = buildItems({ tasks: [task({ id: 'b', due_on: '2026-03-12' })], notes: [note], attention: [alert], active: new Set(), now: NOW });
+		const suggested = suggestionItem({
+			id: 'tsug_1',
+			name: 'Fix the bike before the spring ride',
+			brief: 'You wrote to the bike shop twice and put the ride on your calendar.',
+			evidence: [{ text: 'Spring ride, Saturday', route: '/day/2026-03-14' }],
+		});
+		expect(suggested).toMatchObject({ key: 'suggest:tsug_1', title: 'Fix the bike before the spring ride', meta: 'Suggested thread', glyph: 'mynaui:layers-three' });
+		for (const arrange of ['time', 'threads', 'people', 'places'] as const) {
+			const sections = shape(sectionsOf(items, arrange, { suggestions: [suggested] }));
+			expect(sections[0]).toEqual(['Triage', ['suggest:tsug_1']]);
+			expect(sections.at(-1)).toEqual(['Your server', ['attention:backup']]);
+		}
+	});
 
 	it('holds a task with no place under Triage until it gets one or is kept as it is', () => {
 		const sorted = (over: Partial<Task>) => sectionsOf(buildItems({ tasks: [task({ id: 'loose', title: 'Sharpen the kitchen knives', is_triaged: false, ...over })], notes: [], attention: [], active: new Set(['t_bike']), now: NOW }), 'time')[0].name;

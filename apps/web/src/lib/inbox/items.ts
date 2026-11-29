@@ -8,7 +8,7 @@
  * matters, and a kind, which picks its mark. Every view of the Inbox reads
  * the one list.
  */
-import type { AttentionItem, Note, Task, TaskLink } from '$lib/api/client';
+import type { AttentionItem, Note, Suggestion, Task, TaskLink, ThreadSuggestion } from '$lib/api/client';
 import { dueGroup, taskDay, taskWhen } from '$lib/tasks/due';
 import { remindLabel, reminderState } from '$lib/tasks/reminders';
 import type { Question } from './questions';
@@ -67,6 +67,9 @@ export interface InboxItem {
 	note?: Note;
 	attention?: AttentionItem;
 	question?: Question;
+	suggestion?: ThreadSuggestion;
+	/** A change the morning pass suggests for one thread (`Suggestion`). */
+	change?: Suggestion;
 }
 
 /**
@@ -89,6 +92,31 @@ export function questionItem(q: Question): InboxItem {
 	return { key: `ask:${q.key}`, kind: 'needs', ring: 0, title: q.text, glyph, meta: q.about, threadId: null, question: q };
 }
 
+/**
+ * A thread your server suggests as a thing in the list. It wears the
+ * thread's icon and says what it is where a task says when it is for.
+ * Only the List draws it.
+ */
+export function suggestionItem(s: ThreadSuggestion): InboxItem {
+	return { key: `suggest:${s.id}`, kind: 'insight', ring: 2, title: s.name, glyph: 'mynaui:layers-three', meta: 'Suggested thread', threadId: null, suggestion: s };
+}
+
+/** The mark a suggested change wears, by what accepting it does. */
+const CHANGE_GLYPH: Record<Suggestion['kind'], string> = {
+	task: 'mynaui:plus',
+	file: 'mynaui:folder-plus',
+	archive: 'mynaui:archive',
+};
+
+/**
+ * A change the morning pass suggests, as a thing in the list. It says what
+ * it would do and, where a task says when it is for, which thread it is for.
+ * Only the List draws it.
+ */
+export function changeItem(s: Suggestion): InboxItem {
+	return { key: `change:${s.id}`, kind: 'insight', ring: 2, title: s.sentence, glyph: CHANGE_GLYPH[s.kind], meta: s.thread_name, threadId: s.thread_id, change: s };
+}
+
 /** How many rows a section of the List shows before "Show all". */
 export const SECTION_SHOWN = 8;
 
@@ -99,7 +127,7 @@ export const ARRANGE_LABEL: Record<Arrangement, string> = { time: 'Time', thread
 
 /**
  * The first section in every arrangement: what nobody has decided about
- * yet. It holds your server's questions, results
+ * yet. It holds your server's questions, the threads it suggests, results
  * to accept, and tasks with no place. Each leaves once you decide.
  */
 export const TRIAGE_SECTION = 'Triage';
@@ -216,7 +244,7 @@ export function reorderValues(order: { id: string; sort_order: number }[], moved
  * The Inbox's List, section by section.
  *
  * "Triage" is first in every arrangement: your server's questions, then
- * then the results and tasks that wait to be
+ * the threads it suggests, then the results and tasks that wait to be
  * sorted. Your own things follow, grouped as `arrange` says: your sorted
  * tasks, and what your server noticed, which is read and asks nothing.
  * "Your server" is last in every arrangement: what your server needs to
@@ -238,6 +266,8 @@ export function reorderValues(order: { id: string; sort_order: number }[], moved
 export function listSections(src: {
 	items: InboxItem[];
 	questions: InboxItem[];
+	/** The threads your server suggests. */
+	suggestions?: InboxItem[];
 	arrange: Arrangement;
 	/** The threads to show sections for, in the order they are listed. */
 	threads: { id: string; name: string }[];
@@ -245,7 +275,7 @@ export function listSections(src: {
 	open: ReadonlySet<string>;
 }): ListSection[] {
 	const { items, arrange } = src;
-	const triage = [...src.questions, ...items.filter((it) => it.triage)];
+	const triage = [...src.questions, ...(src.suggestions ?? []), ...items.filter((it) => it.triage)];
 	const yours = items.filter((it) => (it.task && !it.triage) || it.note);
 	const out: Omit<ListSection, 'total'>[] = [{ key: 'triage', name: TRIAGE_SECTION, rows: triage }];
 
