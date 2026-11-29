@@ -52,9 +52,27 @@ public final class HealthCollector {
   private let store = HKHealthStore()
   private var timer: DispatchSourceTimer?
   private var collecting = false
+  /// The pass over the general types: its number, whether it is under way,
+  /// and when its last page came back. A first backfill takes many minutes,
+  /// and a second pass started beside it by the 5-minute timer would read the
+  /// same pages again and break the order.
+  private var currentPass = 0
+  private var passRunning = false
+  private var passPageAt = Date.distantPast
+  private let passLock = NSLock()
+  /// A pass with no page back for this long is given up on, so a query whose
+  /// answer never came cannot stop health collection until a relaunch. An
+  /// answer can also arrive late, after iOS suspended the app mid-pass. The
+  /// pass given up on then finishes the type it was on and stops.
+  private let passQuietLimit: TimeInterval = 600
 
   /// How far back to backfill (user-expandable later).
   private let backfillYears = 3
+  /// Sent newest first before a type's backfill starts. The backfill pages
+  /// oldest first and the outbox sends in the order it was queued, so without
+  /// this today's steps and heart rate reached the server hours after 2023.
+  /// Two weeks is what a day page, a week chart and "how did I sleep" read.
+  private let recentDays = 14
   /// Page size for the anchored backfill.
   private let pageLimit = 2000
   private let enabledKey = "virtues.health.enabled"
@@ -103,16 +121,20 @@ public final class HealthCollector {
     }
   }
 
+  /// The quantity types in the order they are read, after sleep. The outbox
+  /// sends health in the order it was queued, so this is the order the server
+  /// gets them. Heart rate goes last: it has by far the most samples and says
+  /// the least on its own.
   private let quantityTypes: [QType] = [
-    QType(id: .heartRate, metric: "heart_rate",
-          unit: HKUnit.count().unitDivided(by: .minute()), unitLabel: "bpm"),
-    QType(id: .restingHeartRate, metric: "resting_heart_rate",
-          unit: HKUnit.count().unitDivided(by: .minute()), unitLabel: "bpm"),
     QType(id: .stepCount, metric: "steps", unit: .count(), unitLabel: "steps"),
     QType(id: .activeEnergyBurned, metric: "active_energy", unit: .kilocalorie(), unitLabel: "kcal"),
+    QType(id: .distanceWalkingRunning, metric: "distance", unit: .meter(), unitLabel: "m"),
+    QType(id: .restingHeartRate, metric: "resting_heart_rate",
+          unit: HKUnit.count().unitDivided(by: .minute()), unitLabel: "bpm"),
     QType(id: .heartRateVariabilitySDNN, metric: "heart_rate_variability",
           unit: HKUnit.secondUnit(with: .milli), unitLabel: "ms"),
-    QType(id: .distanceWalkingRunning, metric: "distance", unit: .meter(), unitLabel: "m"),
+    QType(id: .heartRate, metric: "heart_rate",
+          unit: HKUnit.count().unitDivided(by: .minute()), unitLabel: "bpm"),
   ]
 
   private func readTypes() -> Set<HKObjectType> {
@@ -252,7 +274,7 @@ public final class HealthCollector {
     // to re-backfill (the box dedups on HKSample.uuid, so re-fetch is safe).
     let migKey = "virtues.health.sleep_refetch_v1"
     if !UserDefaults.standard.bool(forKey: migKey) {
-      UserDefaults.standard.removeObject(forKey: "virtues.health.anchor.HKCategoryTypeIdentifierSleepAnalysis")
+      UserDefaults.standard.removeObject(forKey: anchorKey(HKCategoryTypeIdentifier.sleepAnalysis.rawValue))
       UserDefaults.standard.set(true, forKey: migKey)
     }
 
@@ -273,69 +295,208 @@ public final class HealthCollector {
 
   /// Fetch new samples for every type (safe to call from any wake). No-op if
   /// not authorized.
+  ///
+  /// The general types are read one at a time, sleep first and then
+  /// `quantityTypes` in order, each finishing every page before the next
+  /// starts. Queries run side by side would queue their pages mixed together.
+  /// A call while a pass is under way leaves the general types to that pass.
+  /// Cycle types are small and run beside it.
+  ///
+  /// A type whose backfill has not finished first sends its last
+  /// `recentDays`, newest first (`sendRecent`), for every type before any
+  /// history. The backfill sends those samples again later. They keep their
+  /// ids, so the outbox and the server keep one copy.
   public func collectAll() {
-    if optedIn() {
-      for qt in quantityTypes { collectQuantity(qt) }
-      collectSleep()
+    if optedIn(), let pass = beginPass() {
+      sendRecent(from: 0, pass: pass) { [weak self] in
+        self?.collectSleep(pass: pass) { self?.collectQuantities(from: 0, pass: pass) }
+      }
     }
     if cycleOptedIn() { collectCycle() }
   }
 
+  /// Sleep, then `quantityTypes` in order: the general types, as one list.
+  private func generalTypes() -> [(type: HKSampleType, record: (HKSample) -> [String: Any]?)] {
+    var out: [(type: HKSampleType, record: (HKSample) -> [String: Any]?)] = []
+    if let sleep = HKObjectType.categoryType(forIdentifier: .sleepAnalysis) {
+      out.append((sleep, { [weak self] s in self?.sleepRecord(s) }))
+    }
+    for qt in quantityTypes {
+      guard let type = HKObjectType.quantityType(forIdentifier: qt.id) else { continue }
+      out.append((type, { [weak self] s in self?.quantityRecord(s, qt) }))
+    }
+    return out
+  }
+
+  /// Send the last `recentDays` of each general type whose backfill has not
+  /// finished, newest first, one type after another, then call `done`.
+  ///
+  /// This reads with a plain sample query and never touches the anchors, so
+  /// what the backfill sends, and when its anchor may advance, is unchanged.
+  /// A failed enqueue here only means the backfill delivers the sample in its
+  /// turn instead.
+  ///
+  /// A backfill takes many passes when iOS suspends the app. Each later pass
+  /// sends only what started after the previous one asked, less an hour for
+  /// samples a watch syncs late, so the same two weeks are not queued again
+  /// at every pass.
+  private func sendRecent(from index: Int, pass: Int, done: @escaping () -> Void) {
+    guard isCurrent(pass) else { return }
+    let types = generalTypes()
+    guard index < types.count else { done(); return }
+    let (type, record) = types[index]
+    guard backfillPending(type) else {
+      sendRecent(from: index + 1, pass: pass, done: done)
+      return
+    }
+    let sentKey = recentSentKey(type.identifier)
+    let floor = Calendar.current.date(byAdding: .day, value: -recentDays, to: Date()) ?? Date()
+    let start = max(floor, UserDefaults.standard.object(forKey: sentKey) as? Date ?? floor)
+    let askedAt = Date()
+    let predicate = HKQuery.predicateForSamples(withStart: start, end: nil, options: [])
+    let newestFirst = NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: false)
+    let query = HKSampleQuery(
+      sampleType: type, predicate: predicate, limit: HKObjectQueryNoLimit,
+      sortDescriptors: [newestFirst]
+    ) { [weak self] _, samples, _ in
+      guard let self = self else { return }
+      self.notePage(pass)
+      var allEnqueued = true
+      for s in samples ?? [] {
+        if let rec = record(s), !self.enqueue(rec) { allEnqueued = false }
+      }
+      if allEnqueued {
+        UserDefaults.standard.set(askedAt.addingTimeInterval(-3600), forKey: sentKey)
+      }
+      self.sendRecent(from: index + 1, pass: pass, done: done)
+    }
+    store.execute(query)
+  }
+
+  /// Whether `type`'s backfill has yet to finish: it never started (no
+  /// anchor), or it started and has not reached a short page. An install
+  /// that was mid-backfill before this flag existed reads as finished, and
+  /// its backfill goes on as before.
+  private func backfillPending(_ type: HKSampleType) -> Bool {
+    let d = UserDefaults.standard
+    if d.data(forKey: anchorKey(type.identifier)) == nil { return true }
+    return d.string(forKey: backfillKey(type.identifier)) == "running"
+  }
+
+  private func anchorKey(_ identifier: String) -> String { "virtues.health.anchor." + identifier }
+  private func backfillKey(_ identifier: String) -> String { "virtues.health.backfill." + identifier }
+  private func recentSentKey(_ identifier: String) -> String { "virtues.health.recentSent." + identifier }
+
+  /// Read `quantityTypes` from `index` on, one after another, then end the
+  /// pass. A pass that was given up on stops here.
+  private func collectQuantities(from index: Int, pass: Int) {
+    guard isCurrent(pass) else { return }
+    guard index < quantityTypes.count else { endPass(pass); return }
+    collectQuantity(quantityTypes[index], pass: pass) { [weak self] in
+      self?.collectQuantities(from: index + 1, pass: pass)
+    }
+  }
+
+  /// Start a pass and return its number, or nil while another is under way.
+  private func beginPass() -> Int? {
+    passLock.lock()
+    defer { passLock.unlock() }
+    if passRunning && Date().timeIntervalSince(passPageAt) < passQuietLimit { return nil }
+    currentPass += 1
+    passRunning = true
+    passPageAt = Date()
+    return currentPass
+  }
+
+  private func isCurrent(_ pass: Int) -> Bool {
+    passLock.lock()
+    defer { passLock.unlock() }
+    return passRunning && pass == currentPass
+  }
+
+  /// A page came back for `pass`. Only the current pass's pages count, so
+  /// the cycle types and a pass given up on cannot keep a stuck one alive.
+  private func notePage(_ pass: Int) {
+    passLock.lock()
+    if pass == currentPass { passPageAt = Date() }
+    passLock.unlock()
+  }
+
+  private func endPass(_ pass: Int) {
+    passLock.lock()
+    if pass == currentPass { passRunning = false }
+    passLock.unlock()
+  }
+
   // MARK: - Collection
 
-  private func collectQuantity(_ qt: QType) {
-    guard let type = HKObjectType.quantityType(forIdentifier: qt.id) else { return }
-    runAnchored(type: type) { [weak self] samples -> Bool in
+  private func collectQuantity(_ qt: QType, pass: Int, done: @escaping () -> Void) {
+    guard let type = HKObjectType.quantityType(forIdentifier: qt.id) else { done(); return }
+    runAnchored(type: type, done: done) { [weak self] samples -> Bool in
       guard let self = self else { return false }
+      self.notePage(pass)
       var allEnqueued = true
       for s in samples {
-        guard let q = s as? HKQuantitySample else { continue }
-        let value = q.quantity.doubleValue(for: qt.unit)
-        var raw = self.provenance(q)
-        if qt.metric == "heart_rate",
-          let ctx = q.metadata?[HKMetadataKeyHeartRateMotionContext] as? Int {
-          raw["activity_context"] = ctx == 1 ? "resting" : (ctx == 2 ? "active" : "unknown")
-        }
-        let rec: [String: Any] = [
-          "id": q.uuid.uuidString,
-          "timestamp": iso.string(from: q.startDate),
-          "metric_type": qt.metric,
-          "value": (value * 100).rounded() / 100,
-          "unit": qt.unitLabel,
-          "raw_data": raw,
-        ]
+        guard let rec = self.quantityRecord(s, qt) else { continue }
         if !self.enqueue(rec) { allEnqueued = false }
       }
       return allEnqueued
     }
   }
 
-  private func collectSleep() {
-    guard let type = HKObjectType.categoryType(forIdentifier: .sleepAnalysis) else { return }
-    runAnchored(type: type) { [weak self] samples -> Bool in
+  /// The record for one quantity sample. The backfill and `sendRecent` both
+  /// build it here, so a sample sent twice is the same record with the same id.
+  private func quantityRecord(_ s: HKSample, _ qt: QType) -> [String: Any]? {
+    guard let q = s as? HKQuantitySample else { return nil }
+    let value = q.quantity.doubleValue(for: qt.unit)
+    var raw = provenance(q)
+    if qt.metric == "heart_rate",
+      let ctx = q.metadata?[HKMetadataKeyHeartRateMotionContext] as? Int {
+      raw["activity_context"] = ctx == 1 ? "resting" : (ctx == 2 ? "active" : "unknown")
+    }
+    return [
+      "id": q.uuid.uuidString,
+      "timestamp": iso.string(from: q.startDate),
+      "metric_type": qt.metric,
+      "value": (value * 100).rounded() / 100,
+      "unit": qt.unitLabel,
+      "raw_data": raw,
+    ]
+  }
+
+  private func collectSleep(pass: Int, done: @escaping () -> Void) {
+    guard let type = HKObjectType.categoryType(forIdentifier: .sleepAnalysis) else { done(); return }
+    runAnchored(type: type, done: done) { [weak self] samples -> Bool in
       guard let self = self else { return false }
+      self.notePage(pass)
       var allEnqueued = true
       for s in samples {
-        guard let c = s as? HKCategorySample else { continue }
-        // Integer minutes — the box reads duration as i64 (a JSON float fails
-        // `as_i64()`); it wants top-level `sleep_duration` + `sleep_stage`.
-        let mins = Int((c.endDate.timeIntervalSince(c.startDate) / 60).rounded())
-        let stage = self.sleepStateName(c.value)
-        var raw = self.provenance(c)
-        raw["sleep_state"] = stage
-        raw["duration_minutes"] = mins
-        if !self.enqueue([
-          "id": c.uuid.uuidString,
-          "timestamp": iso.string(from: c.startDate),
-          "metric_type": "sleep",
-          "unit": "minutes",
-          "sleep_duration": mins,
-          "sleep_stage": stage,
-          "raw_data": raw,
-        ]) { allEnqueued = false }
+        guard let rec = self.sleepRecord(s) else { continue }
+        if !self.enqueue(rec) { allEnqueued = false }
       }
       return allEnqueued
     }
+  }
+
+  /// The record for one sleep sample, as `quantityRecord` is for a quantity.
+  private func sleepRecord(_ s: HKSample) -> [String: Any]? {
+    guard let c = s as? HKCategorySample else { return nil }
+    // Integer minutes — the box reads duration as i64 (a JSON float fails
+    // `as_i64()`); it wants top-level `sleep_duration` + `sleep_stage`.
+    let mins = Int((c.endDate.timeIntervalSince(c.startDate) / 60).rounded())
+    let stage = sleepStateName(c.value)
+    var raw = provenance(c)
+    raw["sleep_state"] = stage
+    raw["duration_minutes"] = mins
+    return [
+      "id": c.uuid.uuidString,
+      "timestamp": iso.string(from: c.startDate),
+      "metric_type": "sleep",
+      "unit": "minutes",
+      "sleep_duration": mins,
+      "sleep_stage": stage,
+      "raw_data": raw,
+    ]
   }
 
   // MARK: - Cycle collection
@@ -343,7 +504,7 @@ public final class HealthCollector {
   private func collectCycle() {
     for c in cycleTypes() {
       guard let type = HKObjectType.categoryType(forIdentifier: c.id) else { continue }
-      runAnchored(type: type, fullHistory: true) { [weak self] samples -> Bool in
+      runAnchored(type: type, fullHistory: true, done: {}) { [weak self] samples -> Bool in
         guard let self = self else { return false }
         var allEnqueued = true
         for s in samples {
@@ -370,7 +531,7 @@ public final class HealthCollector {
 
     for (id, name) in symptomTypes {
       guard let type = HKObjectType.categoryType(forIdentifier: id) else { continue }
-      runAnchored(type: type, fullHistory: true) { [weak self] samples -> Bool in
+      runAnchored(type: type, fullHistory: true, done: {}) { [weak self] samples -> Bool in
         guard let self = self else { return false }
         var allEnqueued = true
         for s in samples {
@@ -387,7 +548,7 @@ public final class HealthCollector {
     }
 
     if let type = HKObjectType.quantityType(forIdentifier: .basalBodyTemperature) {
-      runAnchored(type: type, fullHistory: true) { [weak self] samples -> Bool in
+      runAnchored(type: type, fullHistory: true, done: {}) { [weak self] samples -> Bool in
         guard let self = self else { return false }
         var allEnqueued = true
         for s in samples {
@@ -403,7 +564,7 @@ public final class HealthCollector {
 
     if #available(iOS 16.0, *),
       let type = HKObjectType.quantityType(forIdentifier: .appleSleepingWristTemperature) {
-      runAnchored(type: type, fullHistory: true) { [weak self] samples -> Bool in
+      runAnchored(type: type, fullHistory: true, done: {}) { [weak self] samples -> Bool in
         guard let self = self else { return false }
         var allEnqueued = true
         for s in samples {
@@ -488,14 +649,25 @@ public final class HealthCollector {
   /// moves past a sample, the only recovery is resetting it to nil and
   /// re-backfilling everything. So an anchor that advances past a failed
   /// enqueue is permanent, silent data loss — which has already happened once
-  /// here (see the `sleep_refetch_v1` migration key below: an earlier build
+  /// here (see the `sleep_refetch_v1` migration key in `start`: an earlier build
   /// sent sleep in a shape the box dropped while the anchor advanced through
   /// it, and recovery required shipping code). Paging also stops on failure —
   /// pulling more history we cannot store just widens the hole.
+  ///
+  /// `done` runs once, after the last page or after a page that failed. A
+  /// failed type ends there and the pass goes on to the next type, so one
+  /// type that cannot be stored never holds back the others.
   private func runAnchored(
-    type: HKSampleType, fullHistory: Bool = false, handle: @escaping ([HKSample]) -> Bool
+    type: HKSampleType, fullHistory: Bool = false, done: @escaping () -> Void,
+    handle: @escaping ([HKSample]) -> Bool
   ) {
-    let key = "virtues.health.anchor." + type.identifier
+    let key = anchorKey(type.identifier)
+    let anchor = loadAnchor(key)
+    // A backfill starting from nothing is running until a short page.
+    // `sendRecent` reads this to send the newest weeks first.
+    if anchor == nil {
+      UserDefaults.standard.set("running", forKey: backfillKey(type.identifier))
+    }
     // Cycle types take the whole history: years of cycles are what make a
     // person's own pattern, and the rows are small.
     let predicate: NSPredicate? = fullHistory
@@ -505,9 +677,9 @@ public final class HealthCollector {
           end: nil, options: [])
 
     let query = HKAnchoredObjectQuery(
-      type: type, predicate: predicate, anchor: loadAnchor(key), limit: pageLimit
+      type: type, predicate: predicate, anchor: anchor, limit: pageLimit
     ) { [weak self] _, samples, deleted, newAnchor, _ in
-      guard let self = self else { return }
+      guard let self = self else { done(); return }
       let samples = samples ?? []
       let deleted = deleted ?? []
       // Deletions ride the same anchor as samples, so they count toward
@@ -517,12 +689,16 @@ public final class HealthCollector {
       guard durable else {
         NSLog("[Health] enqueue failed for %@ — anchor HELD, will retry this page",
               type.identifier)
+        done()
         return
       }
       if let a = newAnchor { self.saveAnchor(key, a) }
       // A full page means there may be more history — page again.
       if samples.count + deleted.count >= self.pageLimit {
-        self.runAnchored(type: type, fullHistory: fullHistory, handle: handle)
+        self.runAnchored(type: type, fullHistory: fullHistory, done: done, handle: handle)
+      } else {
+        UserDefaults.standard.set("done", forKey: self.backfillKey(type.identifier))
+        done()
       }
     }
     store.execute(query)

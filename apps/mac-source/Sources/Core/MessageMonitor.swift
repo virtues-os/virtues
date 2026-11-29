@@ -4,33 +4,47 @@ import SQLite3
 
 class MessageMonitor {
     private let queue: Queue
-    /// The sync cursor: the highest chat.db `message.ROWID` that is safely in
-    /// the local queue. See `syncMessages` for why it is a ROWID, not a date.
+    /// The forward cursor: the highest chat.db `message.ROWID` that is safely
+    /// in the local queue. See `MessageCursors` for why it is a ROWID, not a
+    /// date.
     private var lastRowId: Int64?
-    /// The newest message date synced. No longer the cursor; kept to move an
-    /// install that synced by date onto the ROWID cursor (`startingRowId`).
+    /// The history cursor: rows below this ROWID are not read yet. `nil` when
+    /// no history is left, which is also the state of an install that started
+    /// before the history walk existed and read forward from the first row.
+    private var historyBelow: Int64?
+    /// The newest message date an install that synced by date reached. Read
+    /// once, to move that install onto the ROWID cursor (`startingCursors`).
     private var lastSyncDate: Date?
     private static let rowCursorKey = "virtues.messages.lastRowId"
+    private static let historyCursorKey = "virtues.messages.historyBelowRowId"
     private let dbPath = NSString(string: "~/Library/Messages/chat.db").expandingTildeInPath
     private var timer: DispatchSourceTimer?
-    /// Every sync runs here, one at a time: the timer, the startup sync and a
-    /// signalled re-check (`recheckPermissions`) would otherwise overlap on a
-    /// concurrent queue and race on the cursor.
+    /// Every sync runs here, one at a time: the timer, the startup sync, a
+    /// signalled re-check (`recheckPermissions`) and the passes of a catch-up
+    /// would otherwise overlap on a concurrent queue and race on the cursors.
     private let syncQueue = DispatchQueue(label: "com.virtues.collector.messages", qos: .background)
     private let syncInterval: TimeInterval = 300 // 5 minutes
-    
-    // Configuration
+
+    /// Called after a catch-up pass queued messages, so the uploader can send
+    /// them now instead of on its next 5-minute tick. Set before `start()`.
+    var onBacklogQueued: (() -> Void)?
+    /// Whether the next catch-up pass is already queued on `syncQueue`. A tick
+    /// or a re-check that lands during a catch-up then adds no second run of
+    /// passes beside it. Only touched on `syncQueue`.
+    private var catchUpQueued = false
+
+    // The whole of chat.db is read, not a recent window. It holds years, often
+    // the richest record a person has of their own relationships, and the
+    // messages are already on this disk. The box dedups on GUID, so a re-read
+    // costs nothing.
     //
-    // Backfill ALL of it. chat.db holds years — often the single richest record a
-    // person has of their own relationships — and we were taking the last week, which
-    // meant the most valuable stream in the system had an 8-day memory. There is no
-    // reason for the floor: the messages are already on this disk, we are not
-    // re-fetching them from anyone, and the box dedups on GUID so a re-read is free.
-    //
-    // It grinds rather than gulps: `batchSize` per 5-minute tick, cursor advancing, so
-    // a decade of history lands over a day or so of background sync without ever
-    // blocking a live message. Bumped to 1000 so the catch-up isn't glacial.
-    private let batchSize = 1000
+    // A first run reads the last `MessageReadPolicy.recentDays` first, then
+    // older history, newest first, in reads of `MessageReadPolicy.batchSize`
+    // rows. Each pass is queued straight after the one before until nothing is
+    // left. Each pass reads new messages before history, so during a catch-up
+    // a live message waits behind at most one history read. Once caught up,
+    // the 5-minute tick picks up new messages.
+
     /// How far before the old date watermark an install moving off the date
     /// cursor re-reads, once. It recovers the late arrivals the date cursor
     /// skipped (see `syncMessages`); the box dedups on GUID.
@@ -50,7 +64,7 @@ class MessageMonitor {
     init(queue: Queue) {
         self.queue = queue
         loadLastSyncDate()
-        loadLastRowId()
+        loadCursors()
         // Check initial permission state, and publish it: this process is the
         // daemon, so its probe is the only one that describes the daemon. See
         // CollectorHealth.
@@ -64,10 +78,13 @@ class MessageMonitor {
         print("  Has Full Disk Access: \(hasFullDiskAccess)")
         if let rowId = lastRowId {
             print("  Sync cursor: message row \(rowId)")
+            if let below = historyBelow {
+                print("  History left to read: rows below \(below)")
+            }
         } else if let lastSync = lastSyncDate {
             print("  Last sync date: \(ISO8601DateFormatter().string(from: lastSync)) (moving to the row cursor)")
         } else {
-            print("  Sync cursor: none (will perform initial sync of all messages)")
+            print("  Sync cursor: none (first sync: the last \(MessageReadPolicy.recentDays) days, then all older messages)")
         }
 
         // Perform initial sync asynchronously to avoid blocking caller
@@ -87,11 +104,10 @@ class MessageMonitor {
         print("Message monitor started (syncing every \(Int(syncInterval)) seconds)")
     }
     
+    /// The cursors need no saving here: every pass saves them as it moves them.
     func stop() {
         timer?.cancel()
         timer = nil
-        saveLastSyncDate()
-        saveLastRowId()
         print("Message monitor stopped")
     }
     
@@ -105,7 +121,12 @@ class MessageMonitor {
         }
     }
 
-    private func syncMessages() {
+    /// One pass over chat.db (see `MessageReadPolicy.pass`). When rows are
+    /// left to read, the next pass is queued straight away with `continuing`
+    /// set, so a catch-up runs back to back instead of one batch per tick.
+    private func syncMessages(continuing: Bool = false) {
+        if continuing { catchUpQueued = false }
+
         // Republish permissions FIRST, on every tick, before any early return.
         //
         // This used to live inside the `!hasFullDiskAccess` branch below, which
@@ -186,163 +207,124 @@ class MessageMonitor {
         defer { runAttachmentJobs(db: db) }
         defer { recheckRecentOwnMessages(db: db) }
         
-        // The cursor is chat.db's ROWID, not the message date.
+        // The cursors are chat.db ROWIDs, not message dates.
         //
-        // It used to be the newest `message.date` seen, read forward with
-        // `date > ?`. A message keeps the date it was SENT, not the date it
-        // reached this Mac: a text from the phone that iCloud delivered after
-        // a newer message had already been read sat behind the watermark and
-        // was never read at all, while the collector reported itself healthy.
-        // ROWID is assigned on insert and only grows (the table is
-        // AUTOINCREMENT), so whatever lands after the last tick is read on the
-        // next one, whatever its date.
-        guard let fromRowId = startingRowId(db: db) else { return }
-        print("Syncing messages after row \(fromRowId)")
+        // The cursor used to be the newest `message.date` seen, read forward
+        // with `date > ?`. A message keeps the date it was SENT, not the date
+        // it reached this Mac: a text from the phone that iCloud delivered
+        // after a newer message had already been read sat behind the watermark
+        // and was never read at all, while the collector reported itself
+        // healthy. ROWID is assigned on insert and only grows, so whatever
+        // lands after the last pass is read on the next one, whatever its date.
+        guard let start = startingCursors(db: db) else { return }
 
-        // Query for messages
-        let query = Self.messageSelect + "\n" + """
-            WHERE m.ROWID > ?
-            ORDER BY m.ROWID ASC
-            LIMIT ?
-        """
-        
+        var queued = 0
+        let (cursors, more) = MessageReadPolicy.pass(from: start) { window, limit in
+            guard let read = readWindow(window, limit: limit, db: db) else { return nil }
+            queued += read.queued
+            return read.rowIds
+        }
+        saveCursors(cursors)
+
+        if queued > 0 && (more || continuing) {
+            onBacklogQueued?()
+        }
+        if more {
+            if !catchUpQueued {
+                catchUpQueued = true
+                syncQueue.async { [weak self] in
+                    self?.syncMessages(continuing: true)
+                }
+            }
+        } else if continuing {
+            print("✓ Messages caught up at row \(cursors.forwardAfter)")
+        }
+    }
+
+    /// Read one window of chat.db into the local queue: the ROWIDs read and
+    /// how many messages were queued, or `nil` when the window could not be
+    /// read in full or stored, so its cursor holds and the rows are read again.
+    private func readWindow(
+        _ window: MessageWindow, limit: Int, db: OpaquePointer?
+    ) -> (rowIds: [Int64], queued: Int)? {
+        let query = Self.messageSelect + "\n" + window.sql
         var statement: OpaquePointer?
-        defer {
-            if statement != nil {
-                sqlite3_finalize(statement)
-            }
-        }
-        
-        if sqlite3_prepare_v2(db, query, -1, &statement, nil) != SQLITE_OK {
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_prepare_v2(db, query, -1, &statement, nil) == SQLITE_OK, let statement else {
             print("Failed to prepare query: \(String(cString: sqlite3_errmsg(db)))")
-            return
+            return nil
         }
-        
-        // Bind parameters
-        sqlite3_bind_int64(statement, 1, fromRowId)
-        sqlite3_bind_int(statement, 2, Int32(batchSize))
-        
+        sqlite3_bind_int64(statement, 1, window.bound)
+        sqlite3_bind_int(statement, 2, Int32(limit))
+
         var messages: [Message] = []
-        var rowIds: [Int64] = []   // parallel to `messages`; chat.db-local, never uploaded
-        var latestMessageDate: Date?
-        // Every row read, valid date or not: a malformed row is dropped below
-        // and must not hold the cursor.
-        var highestRowId: Int64 = fromRowId
-
-        // Execute query and collect results
-        var rowCount = 0
-        while sqlite3_step(statement) == SQLITE_ROW {
-            guard let stmt = statement else { continue }
-
-            rowCount += 1
-            if rowCount % 100 == 0 {
-                print("Processing message \(rowCount)...")
-            }
-
-            let message = parseMessageRow(statement: stmt)
-            messages.append(message)
-            let rowId = sqlite3_column_int64(stmt, 19)
-            rowIds.append(rowId)
-            highestRowId = max(highestRowId, rowId)
-
-            // Track the latest message date for next sync (only if valid)
-            let calendar = Calendar.current
-            let year = calendar.component(.year, from: message.date)
-            if year >= 2000 && year <= 2100 {
-                if latestMessageDate == nil || message.date > latestMessageDate! {
-                    latestMessageDate = message.date
-                }
-            } else {
-                print("⚠️ Skipping message with invalid date: \(message.date) (year: \(year))")
-            }
+        // Parallel to `messages`; chat.db-local, never uploaded. Every row
+        // read, valid date or not: a malformed row is dropped below and must
+        // not hold the cursor.
+        var rowIds: [Int64] = []
+        var rc = sqlite3_step(statement)
+        while rc == SQLITE_ROW {
+            messages.append(parseMessageRow(statement: statement))
+            rowIds.append(sqlite3_column_int64(statement, 19))
+            rc = sqlite3_step(statement)
         }
-        
-        if messages.isEmpty {
-            print("No new messages to sync")
-            // Pin the cursor an install moving off the date cursor just placed,
-            // so the next tick doesn't place it again.
-            if lastRowId == nil {
-                lastRowId = fromRowId
-                saveLastRowId()
-            }
-        } else {
-            print("Found \(messages.count) messages to sync")
-
-            // Enrich with attachment metadata. A message whose only content is a photo
-            // arrives as a single U+FFFC — an invisible box — so without this, 7% of the
-            // thread is literally blank.
-            let attachmentsByRow = fetchAttachments(db: db, rowIds: rowIds)
-            if !attachmentsByRow.isEmpty {
-                for i in messages.indices {
-                    messages[i].attachmentInfo = attachmentsByRow[rowIds[i]]
-                }
-                let enriched = messages.filter { $0.attachmentInfo != nil }.count
-                print("  Attachments: \(attachmentsByRow.count) found, \(enriched) attached to messages")
-            }
-
-            // The watermark is a DURABILITY claim, so it may only advance past a
-            // message once that message is actually in the local queue.
-            //
-            // `addMessage` is `queue.async`: calling it in a loop and saving the
-            // date immediately persisted "handled" before the INSERT had even
-            // been dispatched, let alone stepped. A prepare/step failure — disk
-            // full during a long backfill, a corrupt db — then silently ate up
-            // to a full batch per tick, permanently, because chat.db is only
-            // ever re-read forward from this date. `addBrowserVisits` already
-            // has the right shape (synchronous, throwing, commit-then-advance);
-            // this waits for the same guarantee.
-            //
-            // Messages whose date is outside the plausible window are dropped
-            // here rather than passed down: `addMessage` rejects them too, and
-            // counting that rejection as a storage failure would wedge the
-            // watermark forever on one malformed row.
-            let calendar = Calendar.current
-            let storable = messages.filter { m in
-                let year = calendar.component(.year, from: m.date)
-                return year >= 2000 && year <= 2100
-            }
-
-            let group = DispatchGroup()
-            let lock = NSLock()
-            var allStored = true
-            for message in storable {
-                group.enter()
-                queue.addMessage(message) { result in
-                    if case .failure = result {
-                        lock.lock(); allStored = false; lock.unlock()
-                    }
-                    group.leave()
-                }
-            }
-            group.wait()
-
-            guard allStored else {
-                // Hold the cursor: these messages are still in chat.db, so
-                // the next tick re-reads the same window and tries again. The
-                // box dedups on GUID, so a retry costs nothing.
-                print("⚠️ Some messages failed to queue — holding the cursor so they are re-read")
-                return
-            }
-
-            // Queue their attachments. They are sent only once the message
-            // itself has reached the box (see Queue.getSendableAttachments).
-            // A failure here is logged, not fatal: attachments enrich
-            // messages and must never hold the message watermark.
-            do {
-                try queue.enqueueAttachments(storable.flatMap(Self.queuedAttachments(of:)))
-            } catch {
-                print("⚠️ Could not queue attachments (messages unaffected): \(error)")
-            }
-
-            lastRowId = highestRowId
-            saveLastRowId()
-            // A late arrival is older than the newest date already synced, so
-            // the date only ever moves forward.
-            if let latestDate = latestMessageDate, lastSyncDate.map({ latestDate > $0 }) ?? true {
-                lastSyncDate = latestDate
-                saveLastSyncDate()
-            }
+        // A read that stopped early looks like a short one, and a short
+        // history read means the walk reached the first row. Treat it as a
+        // failure, or the history below it would never be read.
+        guard rc == SQLITE_DONE else {
+            print("⚠️ Message read stopped early (\(window)): \(String(cString: sqlite3_errmsg(db)))")
+            return nil
         }
+        guard !messages.isEmpty else { return ([], 0) }
+
+        // Enrich with attachment metadata. A message whose only content is a photo
+        // arrives as a single U+FFFC — an invisible box — so without this, 7% of the
+        // thread is literally blank.
+        let attachmentsByRow = fetchAttachments(db: db, rowIds: rowIds)
+        for i in messages.indices {
+            messages[i].attachmentInfo = attachmentsByRow[rowIds[i]]
+        }
+
+        // Messages whose date is outside the plausible window are dropped
+        // here. `addMessages` skips them too, and their attachments must not
+        // be queued without them: a message that is not in the queue reads as
+        // delivered, so the attachment would go to a box that has no message
+        // to hang it on.
+        let calendar = Calendar.current
+        let storable = messages.filter { m in
+            let year = calendar.component(.year, from: m.date)
+            guard year >= 2000 && year <= 2100 else {
+                print("⚠️ Skipping message with invalid date: \(m.date) (year: \(year))")
+                return false
+            }
+            return true
+        }
+
+        // A cursor is a durability claim: it may only pass a message once that
+        // message is committed to the local queue. `addMessages` is one
+        // synchronous transaction, so a failure (disk full, a corrupt queue)
+        // holds the cursor and the next pass reads the same rows again. The
+        // box dedups on GUID, so the retry costs nothing.
+        do {
+            try queue.addMessages(storable)
+        } catch {
+            print("⚠️ Messages failed to queue (\(window)), holding the cursor so they are read again: \(error)")
+            return nil
+        }
+
+        // Queue their attachments. They are sent only once the message
+        // itself has reached the box (see Queue.getSendableAttachments).
+        // A failure here is logged, not fatal: attachments enrich
+        // messages and must never hold the message cursor.
+        do {
+            try queue.enqueueAttachments(storable.flatMap(Self.queuedAttachments(of:)))
+        } catch {
+            print("⚠️ Could not queue attachments (messages unaffected): \(error)")
+        }
+
+        let withAttachments = storable.filter { $0.attachmentInfo != nil }.count
+        print("Queued \(storable.count) messages, \(withAttachments) with attachments (\(window), rows \(rowIds.min() ?? 0)–\(rowIds.max() ?? 0))")
+        return (rowIds, storable.count)
     }
     
     static func queuedAttachments(of message: Message) -> [QueuedAttachment] {
@@ -378,6 +360,11 @@ class MessageMonitor {
     /// Only messages at or before the sync cursor: those are the ones
     /// already in (or through) the message queue. A later one in the same
     /// window is skipped here and queued when it syncs.
+    ///
+    /// An install whose first sync reads history newest first never needs
+    /// this walk, and must not run it: history below the history cursor is
+    /// not in the queue yet, so its attachments would be sent before their
+    /// messages. `startingCursors` marks the walk done on a first sync.
     private func backfillAttachments(db: OpaquePointer) {
         let defaults = UserDefaults.standard
         guard !defaults.bool(forKey: Self.backfillDoneKey), let watermark = lastRowId else { return }
@@ -544,9 +531,9 @@ class MessageMonitor {
 
         var out: [Int64: [[String: Any]]] = [:]
 
-        // Chunked: SQLITE_MAX_VARIABLE_NUMBER is 999 on older SQLite, and `batchSize` is
-        // 1000 — one over the line, which would have failed on exactly the older Macs
-        // this fallback exists for.
+        // Chunked: SQLITE_MAX_VARIABLE_NUMBER is 999 on older SQLite, and one read is
+        // `MessageReadPolicy.batchSize` rows, far over the line on exactly the older
+        // Macs this fallback exists for.
         for chunk in stride(from: 0, to: rowIds.count, by: 500).map({
             Array(rowIds[$0..<min($0 + 500, rowIds.count)])
         }) {
@@ -680,8 +667,10 @@ class MessageMonitor {
         for i in messages.indices {
             messages[i].attachmentInfo = attachmentsByRow[rowIds[i]]
         }
-        for message in messages {
-            queue.addMessage(message)
+        do {
+            try queue.addMessages(messages)
+        } catch {
+            print("⚠️ Delivery recheck could not queue: \(error)")
         }
     }
 
@@ -848,52 +837,81 @@ class MessageMonitor {
         return secondsSince2001 * 1_000_000_000
     }
     
-    /// Where this tick reads from: the stored cursor; for an install that
-    /// synced by date, the row just before the first message dated within
-    /// `dateCursorRescanDays` of that date; on a first run, the beginning.
-    /// `nil` when chat.db can't answer, so the tick ends and the next one
+    /// Where this pass reads from.
+    ///
+    /// - The stored cursors. An install that read forward from the first row
+    ///   before the history walk existed has no history cursor and carries on
+    ///   forward.
+    /// - For an install that synced by date, the row just before the first
+    ///   message dated within `dateCursorRescanDays` of that date, read
+    ///   forward. Everything below it was read by date already.
+    /// - On a first run, `MessageReadPolicy.firstRun`: the recent window
+    ///   forward, then history newest first.
+    ///
+    /// `nil` when chat.db can't answer, so the pass ends and the next tick
     /// tries again.
-    private func startingRowId(db: OpaquePointer?) -> Int64? {
-        if let rowId = lastRowId { return rowId }
-        guard let lastSync = lastSyncDate else {
-            print("Initial sync: all messages")
-            return 0
+    private func startingCursors(db: OpaquePointer?) -> MessageCursors? {
+        if let rowId = lastRowId {
+            return MessageCursors(forwardAfter: rowId, historyBelow: historyBelow)
         }
-        let rescanFrom = Calendar.current.date(byAdding: .day, value: -dateCursorRescanDays, to: lastSync) ?? lastSync
-        // With no message dated after that point, everything is behind it:
-        // start after the last row.
-        let sql = """
-            SELECT COALESCE(
-                (SELECT MIN(ROWID) - 1 FROM message WHERE date > ?),
-                (SELECT COALESCE(MAX(ROWID), 0) FROM message))
-        """
+        if let lastSync = lastSyncDate {
+            let rescanFrom = Calendar.current.date(byAdding: .day, value: -dateCursorRescanDays, to: lastSync) ?? lastSync
+            guard let rowId = rowBefore(date: rescanFrom, db: db) else { return nil }
+            print("Moving to the row cursor: re-reading from row \(rowId) (\(dateCursorRescanDays) days before \(ISO8601DateFormatter().string(from: lastSync)))")
+            return MessageCursors(forwardAfter: rowId, historyBelow: nil)
+        }
+        let since = Calendar.current.date(byAdding: .day, value: -MessageReadPolicy.recentDays, to: Date()) ?? Date()
+        guard let rowId = rowBefore(date: since, db: db) else { return nil }
+        // Every message this sync reads queues its own attachments, so the
+        // one-time attachment walk has nothing to do (see backfillAttachments).
+        UserDefaults.standard.set(true, forKey: Self.backfillDoneKey)
+        print("First sync: the last \(MessageReadPolicy.recentDays) days (rows after \(rowId)), then older history")
+        return MessageReadPolicy.firstRun(rowBeforeRecent: rowId)
+    }
+
+    /// The row just before the first message dated after `date`
+    /// (`MessageReadPolicy.rowBeforeDateSQL`).
+    private func rowBefore(date: Date, db: OpaquePointer?) -> Int64? {
         var stmt: OpaquePointer?
         defer { sqlite3_finalize(stmt) }
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+        guard sqlite3_prepare_v2(db, MessageReadPolicy.rowBeforeDateSQL, -1, &stmt, nil) == SQLITE_OK else {
             print("⚠️ Cannot place the message cursor: \(String(cString: sqlite3_errmsg(db)))")
             return nil
         }
-        sqlite3_bind_int64(stmt, 1, Int64(dateToCoreDateTimestamp(rescanFrom)))
+        sqlite3_bind_int64(stmt, 1, Int64(dateToCoreDateTimestamp(date)))
         guard sqlite3_step(stmt) == SQLITE_ROW else {
             print("⚠️ Cannot place the message cursor: \(String(cString: sqlite3_errmsg(db)))")
             return nil
         }
-        let rowId = max(0, sqlite3_column_int64(stmt, 0))
-        print("Moving to the row cursor: re-reading from row \(rowId) (\(dateCursorRescanDays) days before \(ISO8601DateFormatter().string(from: lastSync)))")
-        return rowId
+        return max(0, sqlite3_column_int64(stmt, 0))
     }
 
-    private func loadLastRowId() {
-        if let stored = UserDefaults.standard.object(forKey: Self.rowCursorKey) as? NSNumber,
+    private func loadCursors() {
+        let defaults = UserDefaults.standard
+        if let stored = defaults.object(forKey: Self.rowCursorKey) as? NSNumber,
            stored.int64Value >= 0 {
             lastRowId = stored.int64Value
         }
+        if let stored = defaults.object(forKey: Self.historyCursorKey) as? NSNumber,
+           stored.int64Value > 1 {
+            historyBelow = stored.int64Value
+        }
     }
 
-    private func saveLastRowId() {
-        if let rowId = lastRowId {
-            UserDefaults.standard.set(NSNumber(value: rowId), forKey: Self.rowCursorKey)
+    /// The history cursor is written before the forward cursor. A forward
+    /// cursor saved without it would read as an install with no history left,
+    /// and the history would never be read; the reverse order only repeats a
+    /// first run.
+    private func saveCursors(_ cursors: MessageCursors) {
+        let defaults = UserDefaults.standard
+        historyBelow = cursors.historyBelow
+        if let below = cursors.historyBelow {
+            defaults.set(NSNumber(value: below), forKey: Self.historyCursorKey)
+        } else {
+            defaults.removeObject(forKey: Self.historyCursorKey)
         }
+        lastRowId = cursors.forwardAfter
+        defaults.set(NSNumber(value: cursors.forwardAfter), forKey: Self.rowCursorKey)
     }
 
     private func loadLastSyncDate() {
@@ -911,21 +929,6 @@ class MessageMonitor {
                 // Clear the corrupted value
                 UserDefaults.standard.removeObject(forKey: "virtues.messages.lastSyncDate")
                 lastSyncDate = nil
-            }
-        }
-    }
-    
-    private func saveLastSyncDate() {
-        if let date = lastSyncDate {
-            // Validate before saving
-            let calendar = Calendar.current
-            let year = calendar.component(.year, from: date)
-            
-            if year >= 2000 && year <= 2100 {
-                UserDefaults.standard.set(date, forKey: "virtues.messages.lastSyncDate")
-                print("Saved last sync date: \(ISO8601DateFormatter().string(from: date))")
-            } else {
-                print("⚠️ Refusing to save invalid sync date (year \(year))")
             }
         }
     }

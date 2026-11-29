@@ -18,6 +18,7 @@ struct CallAudioCommand: ParsableCommand {
 
     func run() throws {
         setvbuf(stdout, nil, _IOLBF, 0)
+        PrivateFiles.restrictNewFiles()
         guard #available(macOS 14.4, *) else {
             print("Call recording needs macOS 14.4 or later.")
             throw ExitCode.failure

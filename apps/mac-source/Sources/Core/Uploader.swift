@@ -1,4 +1,6 @@
+import CollectorPolicy
 import Foundation
+import Network
 
 class Uploader {
     private let queue: Queue
@@ -22,18 +24,14 @@ class Uploader {
 
     // Thread-safe state management
     private let stateQueue = DispatchQueue(label: "com.virtues.uploader.state")
-    private var _retryDelay: TimeInterval = 60 // Start with 1 minute
-    private let maxRetryDelay: TimeInterval = 960 // Max 16 minutes
     private var _consecutive401Errors = 0
     private let max401Errors = 3 // Pause after 3 consecutive 401s (~15 minutes)
     private var _isAuthPaused = false
     private var _authPauseUntil: Date?
     private var _authPauseDuration: TimeInterval = 3600 // Start with 1 hour
-
-    private var retryDelay: TimeInterval {
-        get { stateQueue.sync { _retryDelay } }
-        set { stateQueue.sync(flags: .barrier) { _retryDelay = newValue } }
-    }
+    /// One cycle at a time (see `runCycles`).
+    private var _cycleRunning = false
+    private var _cycleRequested = false
 
     private var consecutive401Errors: Int {
         get { stateQueue.sync { _consecutive401Errors } }
@@ -55,11 +53,45 @@ class Uploader {
         set { stateQueue.sync(flags: .barrier) { _authPauseDuration = newValue } }
     }
 
+    /// Messages per post. A first sync queues a whole history at once, and
+    /// the cycle posts back to back until it is sent. A message is under 1 KB
+    /// on the wire, so a post is at most about 2.5 MB: a few seconds over the
+    /// relay and the box's insert, inside the iroh client's 30-second request
+    /// cap with room for a slow link.
+    private static let messagesPerPost = 2500
+    /// The size the next post uses (`UploadPolicy.MessageBatchSizer`). A post
+    /// that fails to arrive halves it down to 250, since on a link too slow
+    /// for 2 MB inside the cap a fixed size would time out on the same batch
+    /// at every tick. A 5xx halves it down to one message, so a message the
+    /// server refuses can be set aside. Each delivered post doubles it back.
+    /// Only used inside a cycle.
+    private var batchSizer = UploadPolicy.MessageBatchSizer(
+        maximum: Uploader.messagesPerPost, transportFloor: 250)
+    /// App events and browser visits per post.
+    private let recordsPerPost = 500
+
+    /// Attachments go at most once per 5-minute tick. The extra cycles a
+    /// backlog asks for skip them, so a first sync does not send gigabytes at
+    /// once. The spacing is a little under five minutes so the ticks keep
+    /// sending them.
+    private let attachmentSpacing: TimeInterval = 240
+    /// Only read and written inside a cycle, and cycles never overlap.
+    private var lastAttachmentRun = Date.distantPast
+
     /// Callback invoked after successful upload
     var onUploadComplete: (() -> Void)?
 
     /// Callback invoked when auth fails repeatedly
     var onAuthFailure: (() -> Void)?
+
+    /// Whether the current network path is expensive or constrained, for
+    /// holding attachment bytes (`UploadPolicy.mayUploadAttachments`).
+    private let pathMonitor = NWPathMonitor()
+    private var _linkIsMetered = false
+    private var linkIsMetered: Bool {
+        get { stateQueue.sync { _linkIsMetered } }
+        set { stateQueue.sync(flags: .barrier) { _linkIsMetered = newValue } }
+    }
 
     init(queue: Queue, config: Config) {
         self.queue = queue
@@ -69,9 +101,22 @@ class Uploader {
     func start() {
         print("Starting uploader (5-minute intervals)...")
 
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            guard let self else { return }
+            let metered = !UploadPolicy.mayUploadAttachments(
+                isExpensive: path.isExpensive, isConstrained: path.isConstrained)
+            if metered != self.linkIsMetered {
+                print(metered
+                    ? "📎 This network is metered or in Low Data Mode: attachments wait until it isn't"
+                    : "📎 Network no longer metered: attachments resume")
+            }
+            self.linkIsMetered = metered
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "com.virtues.uploader.path"))
+
         // Upload immediately on start
         Task {
-            await upload()
+            await runCycles()
         }
 
         // Create dispatch timer for reliable firing in menu bar app
@@ -81,7 +126,7 @@ class Uploader {
         newTimer.setEventHandler { [weak self] in
             guard let self = self else { return }
             Task {
-                await self.upload()
+                await self.runCycles()
             }
         }
         newTimer.resume()
@@ -91,11 +136,48 @@ class Uploader {
     func stop() {
         timer?.cancel()
         timer = nil
+        pathMonitor.cancel()
         print("Uploader stopped")
     }
 
-    func uploadNow() async -> (uploaded: Int, failed: Int) {
-        return await upload()
+    /// Upload now rather than on the next tick: the message monitor calls this
+    /// while it is queueing a backlog. A cycle already running goes round once
+    /// more instead of a second one starting beside it.
+    func kick() {
+        Task {
+            await runCycles()
+        }
+    }
+
+    /// Run cycles until no one asked for another.
+    ///
+    /// Cycles never overlap. Two at once would read the same pending rows and
+    /// post them twice, and the box runs one `mac_ingest` at a time, so the
+    /// second post would be refused anyway. A tick or kick that arrives while
+    /// a cycle runs asks for one more pass instead.
+    private func runCycles() async {
+        let claimed: Bool = stateQueue.sync {
+            if _cycleRunning {
+                _cycleRequested = true
+                return false
+            }
+            _cycleRunning = true
+            _cycleRequested = false
+            return true
+        }
+        guard claimed else { return }
+        while true {
+            await upload()
+            let again: Bool = stateQueue.sync {
+                if _cycleRequested {
+                    _cycleRequested = false
+                    return true
+                }
+                _cycleRunning = false
+                return false
+            }
+            if !again { return }
+        }
     }
 
     @discardableResult
@@ -118,14 +200,42 @@ class Uploader {
         var totalUploaded = 0
         var totalFailed = 0
 
-        // One combined batch → the single `mac_ingest` webhook applet.
-        let result = await uploadBatch()
-        totalUploaded += result.uploaded
-        totalFailed += result.failed
+        // Combined batches → the single `mac_ingest` webhook applet, posted
+        // back to back while any stream filled its batch. A post that fails
+        // ends the run of posts and the next tick tries again, except while a
+        // 5xx is being narrowed to one message: those posts go at once, up to
+        // `UploadPolicy.maxNarrowingPostsPerCycle`.
+        var narrowingPosts = 0
+        while true {
+            let result = await uploadBatch()
+            totalUploaded += result.uploaded
+            totalFailed += result.failed
+            guard result.backlog else { break }
+            if result.failed > 0 {
+                narrowingPosts += 1
+                if narrowingPosts >= UploadPolicy.maxNarrowingPostsPerCycle { break }
+            }
+        }
+        // Once per cycle rather than per post: each one walks every uploaded
+        // row, and a first sync leaves a whole history of them.
+        if totalUploaded > 0 {
+            do {
+                try queue.cleanupOldEvents()
+                try queue.cleanupOldMessages()
+                try queue.cleanupOldBrowserVisits()
+                try queue.cleanupOldBookmarkSnapshots()
+            } catch {
+                print("⚠️ Queue cleanup failed (uploads unaffected): \(error)")
+            }
+        }
 
         // Then attachment bytes and deletions, on posts of their own, after
         // the messages they belong to (see uploadAttachments).
-        if !isAuthPaused {
+        // Not on a metered link: a cycle can send 48 MB of attachments.
+        if !isAuthPaused && !linkIsMetered
+            && Date().timeIntervalSince(lastAttachmentRun) >= attachmentSpacing
+        {
+            lastAttachmentRun = Date()
             await uploadAttachments()
         }
 
@@ -142,28 +252,43 @@ class Uploader {
         return (totalUploaded, totalFailed)
     }
 
-    /// Upload all pending app events + iMessages as ONE batch to the
-    /// `mac_ingest` webhook applet, authenticated with the device bearer.
+    /// Upload pending app events + iMessages as ONE batch to the
+    /// `mac_ingest` webhook applet, authenticated by this device's iroh key.
     /// The action expects a flat payload with top-level `app_events` /
-    /// `browser_history` / `imessages` arrays (see `actions/mac_ingest`).
-    private func uploadBatch() async -> (uploaded: Int, failed: Int) {
+    /// `browser_history` / `imessages` arrays (see `applets/mac_ingest`).
+    /// `backlog` is true when the next post should go at once: this one
+    /// succeeded and a stream filled its batch, so more are probably waiting,
+    /// or a 5xx is being narrowed to one message.
+    private func uploadBatch() async -> (uploaded: Int, failed: Int, backlog: Bool) {
         do {
-            let eventsWithIds = try queue.getPendingEvents()
-            let messagesWithIds = try queue.getPendingMessages()
-            let visitsWithIds = try queue.getPendingBrowserVisits()
-            let snapshotsWithIds = try queue.getPendingBookmarkSnapshots()
+            // While a 5xx is narrowed, posts carry messages only, so a refused
+            // app event or visit cannot make a message look like the cause.
+            let isolating = batchSizer.isolating
+            let messageBatch = batchSizer.size
+            let messagesWithIds = try queue.getPendingMessages(limit: messageBatch)
+            if isolating && messagesWithIds.isEmpty {
+                batchSizer.queueEmpty()
+            }
+            let messagesOnly = isolating && !messagesWithIds.isEmpty
+            let eventsWithIds = messagesOnly ? [] : try queue.getPendingEvents(limit: recordsPerPost)
+            let visitsWithIds = messagesOnly ? [] : try queue.getPendingBrowserVisits(limit: recordsPerPost)
+            let snapshotsWithIds = messagesOnly ? [] : try queue.getPendingBookmarkSnapshots()
             let pending =
                 eventsWithIds.count + messagesWithIds.count + visitsWithIds.count
                 + snapshotsWithIds.count
             if pending == 0 {
-                return (0, 0)
+                return (0, 0, false)
             }
+            let full =
+                messagesWithIds.count >= messageBatch
+                || eventsWithIds.count >= recordsPerPost
+                || visitsWithIds.count >= recordsPerPost
 
             // Resolve the webhook target (from pair, else a one-shot refetch).
             guard let appletId = await macActivityAppletId() else {
                 print("⚠️ No 'mac_ingest' action id — re-pair this collector " +
                       "(`virtues-collector init <token>`). Skipping upload.")
-                return (0, pending)
+                return (0, pending, false)
             }
 
             print(
@@ -175,7 +300,8 @@ class Uploader {
             // `message_id`→`guid` and `handle_id`→`from_handle`. Browser visits
             // already match (`url`, `title`, `timestamp`, `browser`).
             let appEvents = eventsWithIds.map { $0.event.toDictionary }
-            let imessages = messagesWithIds.map { mapMessageForWebhook($0.message.toDictionary) }
+            let iso = ISO8601DateFormatter()
+            let imessages = messagesWithIds.map { mapMessageForWebhook($0.message.toDictionary(iso)) }
             let browserHistory = visitsWithIds.map { $0.visit.toDictionary() }
             // Per-browser FULL snapshots (absence is the delete signal on the
             // box, so a snapshot must never be sent partially). Rarely present —
@@ -221,7 +347,7 @@ class Uploader {
             // the path matters. Auth is this device's allowlisted key — no bearer.
             guard let url = URL(string: "\(config.apiEndpoint)/webhook/\(appletId)") else {
                 print("Invalid API endpoint")
-                return (0, pending)
+                return (0, pending, false)
             }
 
             var request = URLRequest(url: url)
@@ -240,53 +366,102 @@ class Uploader {
                 try queue.markMessagesAsUploaded(messagesWithIds.map { $0.id })
                 try queue.markBrowserVisitsUploaded(ids: visitsWithIds.map { $0.id })
                 try queue.markBookmarkSnapshotsUploaded(ids: sentSnapshotIds)
-                try queue.cleanupOldEvents()
-                try queue.cleanupOldMessages()
-                try queue.cleanupOldBrowserVisits()
-                try queue.cleanupOldBookmarkSnapshots()
 
                 print(
                     "✓ Uploaded \(eventsWithIds.count) events + \(visitsWithIds.count) visits "
                         + "+ \(messagesWithIds.count) messages")
-                retryDelay = 60
                 consecutive401Errors = 0
+                batchSizer.delivered()
                 if isAuthPaused {
                     print("🔄 Auth successful - resuming normal uploads")
                     isAuthPaused = false
                     authPauseUntil = nil
                     authPauseDuration = 3600
                 }
-                return (pending, 0)
+                return (pending, 0, full)
             } else if httpResponse.statusCode == 401 {
                 handle401(data)
-                return (0, pending)
+                return (0, pending, false)
             } else if httpResponse.statusCode == 404 {
                 // The box does not know this applet id. That is terminal for
                 // the id, not for the upload: nothing is dropped, the records
                 // stay pending, and the next cycle resolves a fresh id rather
-                // than posting to the same dead one. Backoff is deliberately
-                // NOT escalated — the retry will differ, so waiting longer
-                // buys nothing.
+                // than posting to the same dead one.
                 print(
                     "⚠️ Webhook 404 for applet id \(appletId) — it no longer exists on the box. "
                         + "Refetching on the next cycle; \(pending) records held.")
                 appletIdIsStale = true
                 cachedAppletId = nil
                 consecutive401Errors = 0
-                return (0, pending)
+                return (0, pending, false)
+            } else if httpResponse.statusCode >= 500 {
+                print("Upload failed with status: \(httpResponse.statusCode)")
+                if let body = String(data: data, encoding: .utf8) {
+                    print("Response: \(body)")
+                }
+                consecutive401Errors = 0
+                let others = eventsWithIds.count + visitsWithIds.count + sentSnapshotIds.count
+                switch batchSizer.serverFailed(
+                    postedMessages: messagesWithIds.count, postedOtherRecords: others > 0)
+                {
+                case .narrowing:
+                    print("  Next post carries up to \(batchSizer.size) messages, to find one the server refuses")
+                    return (0, pending, true)
+                case .suspectRecord:
+                    guard let only = messagesWithIds.first else { return (0, pending, false) }
+                    // The server refused this one message. Before blaming it,
+                    // check the server takes a post with no records: if that
+                    // fails too, the server is the problem and nothing is set aside.
+                    guard await serverTakesAnEmptyPost(url) else {
+                        print("  The server refuses an empty post too; holding everything until the next tick")
+                        return (0, pending, false)
+                    }
+                    try queue.setMessageAside(only.id)
+                    batchSizer.setAside()
+                    print("⚠️ Set aside message \(only.message.messageId): the server refuses it on its own. "
+                        + "It is tried again when the collector restarts.")
+                    return (0, pending, true)
+                case .notMessages:
+                    return (0, pending, false)
+                }
             } else {
                 print("Upload failed with status: \(httpResponse.statusCode)")
                 if let body = String(data: data, encoding: .utf8) {
                     print("Response: \(body)")
                 }
                 consecutive401Errors = 0
-                retryDelay = min(retryDelay * 2, maxRetryDelay)
-                return (0, pending)
+                return (0, pending, false)
             }
         } catch {
-            print("Upload error: \(error)")
-            retryDelay = min(retryDelay * 2, maxRetryDelay)
-            return (0, 0)
+            // Mostly the transport: no answer inside the iroh client's 30 s.
+            batchSizer.transportFailed()
+            print("Upload error (next post carries up to \(batchSizer.size) messages): \(error)")
+            return (0, 0, false)
+        }
+    }
+
+    /// Whether the server answers 200 to a post that carries no records.
+    /// Tells "the server refuses this message" apart from "the server refuses
+    /// everything right now".
+    private func serverTakesAnEmptyPost(_ url: URL) async -> Bool {
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(Version.clientHeader, forHTTPHeaderField: "X-Virtues-Client")
+        request.setValue(Version.userAgent, forHTTPHeaderField: "User-Agent")
+        let payload: [String: Any] = [
+            "device_id": config.deviceId,
+            "app_events": [] as [Any],
+            "browser_history": [] as [Any],
+            "imessages": [] as [Any],
+        ]
+        guard let body = try? JSONSerialization.data(withJSONObject: payload) else { return false }
+        request.httpBody = body
+        do {
+            let (_, http) = try await BoxTransport.shared.send(request)
+            return http.statusCode == 200
+        } catch {
+            return false
         }
     }
 

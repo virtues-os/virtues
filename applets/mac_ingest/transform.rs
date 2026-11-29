@@ -43,6 +43,43 @@ fn event_time(record: &Value) -> Option<DateTime<Utc>> {
         .and_then(|s| s.parse::<DateTime<Utc>>().ok())
 }
 
+/// `record` with every U+0000 removed, from keys and string values at any depth.
+///
+/// Postgres text and jsonb cannot hold U+0000, and chat.db can: a message
+/// body with one in it failed its whole insert, which failed the run, and
+/// the Mac sent the same batch again on every tick. Removing the character
+/// changes nothing a person reads.
+pub fn without_nul(record: &Value) -> Value {
+    fn clean(s: &str) -> String {
+        s.replace('\0', "")
+    }
+    match record {
+        Value::String(s) if s.contains('\0') => Value::String(clean(s)),
+        Value::Array(items) => Value::Array(items.iter().map(without_nul).collect()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(k, v)| (clean(k), without_nul(v)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+/// Whether Postgres refused this write because of what was in a row, rather
+/// than because the database is unreachable or broken: SQLSTATE class 22 (data
+/// exception: a value out of range, an invalid character) or 23 (a constraint
+/// the row breaks). Only these are worth retrying row by row, and only a row
+/// that fails this way is skipped. Any other error fails the run, so the Mac
+/// keeps the batch and sends it again.
+fn is_row_data_error(e: &sqlx::Error) -> bool {
+    match e {
+        sqlx::Error::Database(db) => db
+            .code()
+            .is_some_and(|c| c.starts_with("22") || c.starts_with("23")),
+        _ => false,
+    }
+}
+
 // NOTE: app-event aggregation used to live here. It grouped events into sessions
 // WITHIN a single upload batch, which is structurally incapable of recording a
 // session longer than the upload interval — a 40-minute focus produced no row at
@@ -66,6 +103,7 @@ pub async fn write_browser_history(db: &PgPool, visits: &[Value]) -> Result<usiz
     let mut written = 0;
 
     for visit in visits {
+        let visit = &without_nul(visit);
         let url = visit.get("url").and_then(|v| v.as_str()).unwrap_or("");
         if url.is_empty() {
             continue;
@@ -289,6 +327,7 @@ pub async fn write_imessages(db: &PgPool, messages: &[Value]) -> Result<usize> {
     let mut written = 0;
 
     for m in messages {
+        let m = &without_nul(m);
         let guid = m.get("guid").and_then(|v| v.as_str()).unwrap_or("");
         if guid.is_empty() {
             continue;
@@ -443,6 +482,12 @@ pub async fn write_imessages(db: &PgPool, messages: &[Value]) -> Result<usize> {
     Ok(written)
 }
 
+/// Write one batch of messages. When Postgres refuses the batch because of
+/// what one row holds, the rows are written one at a time and the rows it
+/// still refuses are skipped and logged. Without that, one bad message failed
+/// every post the Mac made, and the newest messages queued behind it never
+/// arrived. A skipped message's raw record is still in the lake, so a fixed
+/// transform can replay it.
 async fn flush_imessage(db: &PgPool, rows: &[Msg]) -> Result<usize> {
     if rows.is_empty() {
         return Ok(0);
@@ -451,6 +496,35 @@ async fn flush_imessage(db: &PgPool, rows: &[Msg]) -> Result<usize> {
     // same GUID twice in one batch; collapse to the last so the ON CONFLICT DO UPDATE
     // doesn't abort the whole flush ("cannot affect row a second time").
     let rows = dedup_refs_keep_last(rows, |r| &r.guid);
+    match upsert_imessages(db, &rows).await {
+        Ok(n) => Ok(n),
+        Err(e) if is_row_data_error(&e) => {
+            if rows.len() > 1 {
+                tracing::warn!(
+                    rows = rows.len(),
+                    error = %e,
+                    "an iMessage batch was refused for its data; writing its rows one at a time"
+                );
+            }
+            let mut written = 0;
+            for row in &rows {
+                match upsert_imessages(db, std::slice::from_ref(row)).await {
+                    Ok(n) => written += n,
+                    Err(e) if is_row_data_error(&e) => tracing::warn!(
+                        guid = %row.guid,
+                        error = %e,
+                        "iMessage skipped: the database refused it (its raw record is in the lake)"
+                    ),
+                    Err(e) => return Err(e.into()),
+                }
+            }
+            Ok(written)
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+async fn upsert_imessages(db: &PgPool, rows: &[&Msg]) -> std::result::Result<usize, sqlx::Error> {
     // UPSERT, not DO NOTHING — the one stream where that matters.
     //
     // There is no upstream to re-fetch a message from: chat.db is the only copy, and a
@@ -782,6 +856,104 @@ mod tests {
         assert_eq!(render_attachments("\u{FFFC}", &[sticker]), "[Sticker]");
         let gif = json!({"mime_type": "image/gif"});
         assert_eq!(render_attachments("\u{FFFC}", &[gif]), "[GIF]");
+    }
+
+    /// While a history drains, the Mac collector posts up to 2,500 messages
+    /// at once, and the transform writes them 500 rows per statement. A post
+    /// resent after the Mac gave up waiting must land on the same rows.
+    #[sqlx::test(migrations = "../virtues-core/migrations")]
+    async fn a_full_collector_post_lands_and_a_resend_adds_nothing(pool: PgPool) {
+        let messages: Vec<Value> = (0..2_500)
+            .map(|i| {
+                json!({
+                    "guid": format!("MSG-{i:05}"),
+                    "text": format!("invented message {i}"),
+                    "timestamp": format!("2024-05-01T{:02}:{:02}:{:02}Z", i / 3600, (i / 60) % 60, i % 60),
+                    "from_handle": "+15125550164",
+                    "chat_id": "any;-;+15125550164",
+                    "is_from_me": i % 2 == 0,
+                })
+            })
+            .collect();
+        let count = || async {
+            sqlx::query_scalar::<_, i64>(
+                "SELECT COUNT(*) FROM data_communication_message WHERE source_table = 'mac_imessage'",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        };
+
+        assert_eq!(write_imessages(&pool, &messages).await.unwrap(), 2_500);
+        assert_eq!(count().await, 2_500);
+
+        assert_eq!(
+            write_imessages(&pool, &messages).await.unwrap(),
+            2_500,
+            "every row is corrected in place"
+        );
+        assert_eq!(count().await, 2_500, "and none is added");
+    }
+
+    #[test]
+    fn nul_is_removed_from_keys_and_values_at_any_depth() {
+        let rec = json!({"text": "a\u{0}b", "attachment_info": [{"filename": "x\u{0}.png"}],
+                         "k\u{0}": 1, "n": 2});
+        assert_eq!(
+            without_nul(&rec),
+            json!({"text": "ab", "attachment_info": [{"filename": "x.png"}], "k": 1, "n": 2})
+        );
+    }
+
+    fn invented_message(guid: &str, text: &str, timestamp: &str) -> Value {
+        json!({
+            "guid": guid,
+            "text": text,
+            "timestamp": timestamp,
+            "from_handle": "+15125550164",
+            "chat_id": "any;-;+15125550164",
+            "is_from_me": false,
+            "group_title": "Dinner\u{0}",
+        })
+    }
+
+    /// Postgres refuses U+0000 in text and jsonb. One such message used to
+    /// fail the whole post, so every later message waited behind it.
+    #[sqlx::test(migrations = "../virtues-core/migrations")]
+    async fn a_nul_in_a_message_body_does_not_fail_the_batch(pool: PgPool) {
+        let messages = vec![
+            invented_message("NUL-1", "see you at\u{0} six", "2024-05-01T10:00:00Z"),
+            invented_message("NUL-2", "on my way", "2024-05-01T10:01:00Z"),
+        ];
+        assert_eq!(write_imessages(&pool, &messages).await.unwrap(), 2);
+        let body: String = sqlx::query_scalar(
+            "SELECT body FROM data_communication_message WHERE message_id = 'NUL-1'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(body, "see you at six");
+    }
+
+    /// A row Postgres still refuses is skipped, and the rest of its batch lands.
+    #[sqlx::test(migrations = "../virtues-core/migrations")]
+    async fn a_row_the_database_refuses_is_skipped_and_the_rest_land(pool: PgPool) {
+        // Before 4713 BC: chrono parses it, Postgres refuses it as out of range.
+        let refused = "-5000-01-01T00:00:00Z";
+        assert!(refused.parse::<DateTime<Utc>>().is_ok(), "the row must reach the database");
+        let messages = vec![
+            invented_message("OK-1", "first", "2024-05-01T10:00:00Z"),
+            invented_message("BAD-1", "out of range", refused),
+            invented_message("OK-2", "second", "2024-05-01T10:02:00Z"),
+        ];
+        assert_eq!(write_imessages(&pool, &messages).await.unwrap(), 2);
+        let guids: Vec<String> = sqlx::query_scalar(
+            "SELECT message_id FROM data_communication_message ORDER BY message_id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(guids, vec!["OK-1".to_string(), "OK-2".to_string()]);
     }
 
     #[test]

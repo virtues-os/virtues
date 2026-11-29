@@ -128,10 +128,7 @@ struct Config: Codable {
     }
 
     func save() throws {
-        try FileManager.default.createDirectory(
-            at: Config.configDir,
-            withIntermediateDirectories: true
-        )
+        try PrivateFiles.ensureDirectory(Config.configDir)
         try Self.saveSeedToKeychain(deviceSeed)
 
         let cf = ConfigFile(
@@ -147,6 +144,7 @@ struct Config: Codable {
         encoder.outputFormatting = .prettyPrinted
         let data = try encoder.encode(cf)
         try data.write(to: Config.configFile)
+        PrivateFiles.restrict(file: Config.configFile)
 
         print("✅ Config saved (iroh seed stored securely in Keychain)")
     }

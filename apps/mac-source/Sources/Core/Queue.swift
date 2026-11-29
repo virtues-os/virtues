@@ -13,11 +13,17 @@ class Queue {
     
     init() throws {
         let dbDir = Config.configDir
-        try FileManager.default.createDirectory(at: dbDir, withIntermediateDirectories: true)
+        try PrivateFiles.ensureDirectory(dbDir)
         self.dbPath = dbDir.appendingPathComponent("activity.db").path
         
         try openDatabase()
         try createTable()
+        // The queue holds copies of Messages and browser history, which macOS
+        // keeps behind Full Disk Access. SQLite gives -wal and -shm the main
+        // file's mode when it creates them; existing ones are fixed here too.
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            PrivateFiles.restrict(file: URL(fileURLWithPath: dbPath + suffix))
+        }
     }
     
     deinit {
@@ -114,17 +120,30 @@ class Queue {
                 uploaded INTEGER DEFAULT 0,
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP
             );
-            CREATE INDEX IF NOT EXISTS idx_messages_uploaded ON messages(uploaded);
-            CREATE INDEX IF NOT EXISTS idx_messages_date ON messages(date);
-            CREATE INDEX IF NOT EXISTS idx_messages_message_id ON messages(message_id);
+            CREATE INDEX IF NOT EXISTS idx_messages_pending ON messages(uploaded, date);
         """
-        
+
         if sqlite3_exec(db, createMessagesTableSQL, nil, nil, nil) != SQLITE_OK {
             throw QueueError.cannotCreateTable
         }
 
+        // `idx_messages_pending` serves the uploader's "pending, newest first"
+        // read without a sort, which matters with a whole history queued, and
+        // covers what the single-column indexes did. The message_id index
+        // repeated the UNIQUE constraint's own. Each index costs every insert.
+        sqlite3_exec(db, """
+            DROP INDEX IF EXISTS idx_messages_uploaded;
+            DROP INDEX IF EXISTS idx_messages_date;
+            DROP INDEX IF EXISTS idx_messages_message_id;
+            """, nil, nil, nil)
+
         // `error` came later than the table, as `window_title` did above.
         sqlite3_exec(db, "ALTER TABLE messages ADD COLUMN error INTEGER", nil, nil, nil)
+
+        // `uploaded = 2` is a message the server refused on its own
+        // (`setMessageAside`). Each start gives those one more try, since a
+        // new collector or server may take them.
+        sqlite3_exec(db, "UPDATE messages SET uploaded = 0 WHERE uploaded = 2", nil, nil, nil)
 
         // Bookmark snapshots. Unlike the row-per-event tables above, a snapshot
         // is one browser's ENTIRE bookmark state as a JSON records array — the
@@ -517,6 +536,29 @@ class Queue {
         }
     }
 
+    /// Delete the rows of `table` the server acknowledged more than
+    /// `UploadPolicy.sentRowRetention` ago (see there for the number).
+    ///
+    /// The cutoff is computed by SQLite in the format `created_at` is written
+    /// in (`CURRENT_TIMESTAMP`, "YYYY-MM-DD HH:MM:SS"). An ISO 8601 cutoff
+    /// ("...T...Z") compared as text sorts after every row of its own day,
+    /// so it deleted rows minutes old.
+    private func deleteSentRows(from table: String, error: QueueError) throws {
+        try queue.sync {
+            var statement: OpaquePointer?
+            defer { sqlite3_finalize(statement) }
+            let sql = "DELETE FROM \(table) WHERE uploaded = 1 AND created_at < datetime('now', ?)"
+            guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+                throw QueueError.cannotPrepareStatement
+            }
+            let modifier = "-\(Int(UploadPolicy.sentRowRetention)) seconds"
+            sqlite3_bind_text(statement, 1, (modifier as NSString).utf8String, -1, SQLITE_TRANSIENT)
+            guard sqlite3_step(statement) == SQLITE_DONE else {
+                throw error
+            }
+        }
+    }
+
     func cleanupOldBookmarkSnapshots() throws {
         try queue.sync {
             var statement: OpaquePointer?
@@ -531,52 +573,12 @@ class Queue {
         }
     }
 
-    func cleanupOldBrowserVisits(olderThanHours: Int = 168) throws {
-        try queue.sync {
-            let cutoff = Date().addingTimeInterval(TimeInterval(-olderThanHours * 3600))
-            let cutoffString = ISO8601DateFormatter().string(from: cutoff)
-            var statement: OpaquePointer?
-            defer { if statement != nil { sqlite3_finalize(statement) } }
-            guard sqlite3_prepare_v2(
-                db, "DELETE FROM browser_visits WHERE uploaded = 1 AND created_at < ?",
-                -1, &statement, nil) == SQLITE_OK
-            else { throw QueueError.cannotPrepareStatement }
-            sqlite3_bind_text(statement, 1, (cutoffString as NSString).utf8String, -1, SQLITE_TRANSIENT)
-            guard sqlite3_step(statement) == SQLITE_DONE else {
-                throw QueueError.cannotDeleteEvents
-            }
-        }
+    func cleanupOldBrowserVisits() throws {
+        try deleteSentRows(from: "browser_visits", error: .cannotDeleteEvents)
     }
 
-    func cleanupOldEvents(olderThanHours: Int = 168) throws {
-        try queue.sync {
-            // Calculate cutoff date in Swift to avoid string interpolation in SQL
-            let cutoffDate = Date().addingTimeInterval(TimeInterval(-olderThanHours * 3600))
-            let cutoffString = ISO8601DateFormatter().string(from: cutoffDate)
-
-            let deleteSQL = """
-                DELETE FROM events
-                WHERE uploaded = 1
-                AND created_at < ?
-            """
-
-            var statement: OpaquePointer?
-            defer {
-                if statement != nil {
-                    sqlite3_finalize(statement)
-                }
-            }
-
-            guard sqlite3_prepare_v2(db, deleteSQL, -1, &statement, nil) == SQLITE_OK else {
-                throw QueueError.cannotPrepareStatement
-            }
-
-            sqlite3_bind_text(statement, 1, (cutoffString as NSString).utf8String, -1, SQLITE_TRANSIENT)
-
-            guard sqlite3_step(statement) == SQLITE_DONE else {
-                throw QueueError.cannotDeleteEvents
-            }
-        }
+    func cleanupOldEvents() throws {
+        try deleteSentRows(from: "events", error: .cannotDeleteEvents)
     }
     
     func getStats() throws -> (pending: Int, uploaded: Int, total: Int) {
@@ -683,179 +685,129 @@ class Queue {
     
     // MARK: - Message Methods
     
-    func addMessage(_ message: Message, completion: ((Result<Void, Error>) -> Void)? = nil) {
-        queue.async {
-            // Validate date is reasonable (between 2000 and 2100)
-            let calendar = Calendar.current
-            let year = calendar.component(.year, from: message.date)
-            guard year >= 2000 && year <= 2100 else {
-                print("⚠️ Skipping message with invalid date: \(message.date) (year: \(year))")
-                completion?(.failure(QueueError.cannotInsertEvent))
-                return
-            }
-            
-            // UPSERT, not `INSERT OR IGNORE`.
-            //
-            // `OR IGNORE` made this queue write-once: tens of thousands of messages were
-            // already staged here, so when the collector learned to read attachment metadata
-            // and re-walked chat.db, every one of those rows was silently discarded on
-            // arrival. The correction could be *computed* and never *accepted* — the fix
-            // reached only messages that happened to be new.
-            //
-            // A queue that cannot take a correction is a queue that permanently encodes
-            // whatever bug shipped first.
-            //
-            // `uploaded = 0` re-queues the row for upload, but only via the WHERE below —
-            // if nothing actually changed we leave it alone, so an ordinary re-walk doesn't
-            // re-send tens of thousands of identical messages.
-            let insertSQL = """
-                INSERT INTO messages (
-                        message_id, chat_id, handle_id, text, service, is_from_me,
-                        date, date_read, date_delivered, is_read, is_delivered, is_sent,
-                        cache_has_attachments, attachment_count, attachment_info,
-                        group_title, associated_message_guid, associated_message_type,
-                        expressive_send_style_id, error, uploaded
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
-                ON CONFLICT(message_id) DO UPDATE SET
-                        text = excluded.text,
-                        attachment_info = excluded.attachment_info,
-                        attachment_count = excluded.attachment_count,
-                        cache_has_attachments = excluded.cache_has_attachments,
-                        is_sent = excluded.is_sent,
-                        is_delivered = excluded.is_delivered,
-                        date_delivered = excluded.date_delivered,
-                        error = excluded.error,
-                        uploaded = 0
-                    WHERE messages.attachment_info IS NOT excluded.attachment_info
-                       OR messages.text IS NOT excluded.text
-                       -- Delivery lands on a row already read: the owner's own
-                       -- message is written, then marked delivered or failed.
-                       OR messages.is_sent IS NOT excluded.is_sent
-                       OR messages.is_delivered IS NOT excluded.is_delivered
-                       OR messages.error IS NOT excluded.error
-                """
-                
+    /// Queue messages in one transaction: all of them or none. A caller may
+    /// move its chat.db cursor past these messages once this returns.
+    ///
+    /// A message dated outside 2000-2100 is skipped rather than an error, so
+    /// one malformed row cannot hold a cursor forever.
+    func addMessages(_ messages: [Message]) throws {
+        guard !messages.isEmpty else { return }
+        try withDB { db in
+            try Queue.transaction(db) {
+                // UPSERT, not `INSERT OR IGNORE`.
+                //
+                // `OR IGNORE` made this queue write-once: tens of thousands of messages were
+                // already staged here, so when the collector learned to read attachment metadata
+                // and re-walked chat.db, every one of those rows was silently discarded on
+                // arrival. The correction could be *computed* and never *accepted* — the fix
+                // reached only messages that happened to be new.
+                //
+                // A queue that cannot take a correction is a queue that permanently encodes
+                // whatever bug shipped first.
+                //
+                // `uploaded = 0` re-queues the row for upload, but only via the WHERE below —
+                // if nothing actually changed we leave it alone, so an ordinary re-walk doesn't
+                // re-send tens of thousands of identical messages.
+                let insertSQL = """
+                    INSERT INTO messages (
+                            message_id, chat_id, handle_id, text, service, is_from_me,
+                            date, date_read, date_delivered, is_read, is_delivered, is_sent,
+                            cache_has_attachments, attachment_count, attachment_info,
+                            group_title, associated_message_guid, associated_message_type,
+                            expressive_send_style_id, error, uploaded
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                    ON CONFLICT(message_id) DO UPDATE SET
+                            text = excluded.text,
+                            attachment_info = excluded.attachment_info,
+                            attachment_count = excluded.attachment_count,
+                            cache_has_attachments = excluded.cache_has_attachments,
+                            is_sent = excluded.is_sent,
+                            is_delivered = excluded.is_delivered,
+                            date_delivered = excluded.date_delivered,
+                            error = excluded.error,
+                            uploaded = 0
+                        WHERE messages.attachment_info IS NOT excluded.attachment_info
+                           OR messages.text IS NOT excluded.text
+                           -- Delivery lands on a row already read: the owner's own
+                           -- message is written, then marked delivered or failed.
+                           OR messages.is_sent IS NOT excluded.is_sent
+                           OR messages.is_delivered IS NOT excluded.is_delivered
+                           OR messages.error IS NOT excluded.error
+                    """
                 var statement: OpaquePointer?
                 defer { sqlite3_finalize(statement) }
-                
-                guard sqlite3_prepare_v2(self.db, insertSQL, -1, &statement, nil) == SQLITE_OK else {
+                guard sqlite3_prepare_v2(db, insertSQL, -1, &statement, nil) == SQLITE_OK else {
                     print("Failed to prepare message insert statement")
-                    completion?(.failure(QueueError.cannotPrepareStatement))
-                    return
-                }
-                
-                // Bind all parameters
-                let messageIdNS = message.messageId as NSString
-                let chatIdNS = message.chatId as NSString
-                let serviceNS = message.service as NSString
-                let dateNS = ISO8601DateFormatter().string(from: message.date) as NSString
-                
-                sqlite3_bind_text(statement, 1, messageIdNS.utf8String, -1, SQLITE_TRANSIENT)
-                sqlite3_bind_text(statement, 2, chatIdNS.utf8String, -1, SQLITE_TRANSIENT)
-                
-                if let handleId = message.handleId {
-                    let handleIdNS = handleId as NSString
-                    sqlite3_bind_text(statement, 3, handleIdNS.utf8String, -1, SQLITE_TRANSIENT)
-                } else {
-                    sqlite3_bind_null(statement, 3)
-                }
-                
-                if let text = message.text {
-                    let textNS = text as NSString
-                    sqlite3_bind_text(statement, 4, textNS.utf8String, -1, SQLITE_TRANSIENT)
-                } else {
-                    sqlite3_bind_null(statement, 4)
-                }
-                
-                sqlite3_bind_text(statement, 5, serviceNS.utf8String, -1, SQLITE_TRANSIENT)
-                sqlite3_bind_int(statement, 6, message.isFromMe ? 1 : 0)
-                sqlite3_bind_text(statement, 7, dateNS.utf8String, -1, SQLITE_TRANSIENT)
-                
-                if let dateRead = message.dateRead {
-                    let dateReadNS = ISO8601DateFormatter().string(from: dateRead) as NSString
-                    sqlite3_bind_text(statement, 8, dateReadNS.utf8String, -1, SQLITE_TRANSIENT)
-                } else {
-                    sqlite3_bind_null(statement, 8)
-                }
-                
-                if let dateDelivered = message.dateDelivered {
-                    let dateDeliveredNS = ISO8601DateFormatter().string(from: dateDelivered) as NSString
-                    sqlite3_bind_text(statement, 9, dateDeliveredNS.utf8String, -1, SQLITE_TRANSIENT)
-                } else {
-                    sqlite3_bind_null(statement, 9)
-                }
-                
-                sqlite3_bind_int(statement, 10, message.isRead ? 1 : 0)
-                sqlite3_bind_int(statement, 11, message.isDelivered ? 1 : 0)
-                sqlite3_bind_int(statement, 12, message.isSent ? 1 : 0)
-                sqlite3_bind_int(statement, 13, message.cacheHasAttachments ? 1 : 0)
-                
-                if let attachmentCount = message.attachmentCount {
-                    sqlite3_bind_int(statement, 14, Int32(attachmentCount))
-                } else {
-                    sqlite3_bind_null(statement, 14)
-                }
-                
-                if let attachmentInfo = message.attachmentInfo {
-                    // A silent `try?` here would bind NULL on failure and look exactly like
-                    // "this message has no attachments" — indistinguishable, and therefore
-                    // undebuggable. If we cannot serialize what we collected, say so.
-                    do {
-                        let jsonData = try JSONSerialization.data(withJSONObject: attachmentInfo)
-                        let jsonString = String(data: jsonData, encoding: .utf8)!
-                        let jsonNS = jsonString as NSString
-                        sqlite3_bind_text(statement, 15, jsonNS.utf8String, -1, SQLITE_TRANSIENT)
-                    } catch {
-                        print("⚠️ Could not serialize attachment metadata: \(error)")
-                        sqlite3_bind_null(statement, 15)
-                    }
-                } else {
-                    sqlite3_bind_null(statement, 15)
-                }
-                
-                if let groupTitle = message.groupTitle {
-                    let groupTitleNS = groupTitle as NSString
-                    sqlite3_bind_text(statement, 16, groupTitleNS.utf8String, -1, SQLITE_TRANSIENT)
-                } else {
-                    sqlite3_bind_null(statement, 16)
-                }
-                
-                if let associatedMessageGuid = message.associatedMessageGuid {
-                    let guidNS = associatedMessageGuid as NSString
-                    sqlite3_bind_text(statement, 17, guidNS.utf8String, -1, SQLITE_TRANSIENT)
-                } else {
-                    sqlite3_bind_null(statement, 17)
-                }
-                
-                if let associatedMessageType = message.associatedMessageType {
-                    sqlite3_bind_int(statement, 18, Int32(associatedMessageType))
-                } else {
-                    sqlite3_bind_null(statement, 18)
-                }
-                
-                if let expressiveSendStyleId = message.expressiveSendStyleId {
-                    let styleIdNS = expressiveSendStyleId as NSString
-                    sqlite3_bind_text(statement, 19, styleIdNS.utf8String, -1, SQLITE_TRANSIENT)
-                } else {
-                    sqlite3_bind_null(statement, 19)
+                    throw QueueError.cannotPrepareStatement
                 }
 
-                if let sendError = message.sendError {
-                    sqlite3_bind_int(statement, 20, Int32(sendError))
-                } else {
-                    sqlite3_bind_null(statement, 20)
+                // One formatter for the batch: making one costs ~70 µs, far
+                // more than formatting a date with it.
+                let iso = ISO8601DateFormatter()
+                let calendar = Calendar.current
+                for message in messages {
+                    let year = calendar.component(.year, from: message.date)
+                    guard year >= 2000 && year <= 2100 else {
+                        print("⚠️ Skipping message with invalid date: \(message.date) (year: \(year))")
+                        continue
+                    }
+
+                    sqlite3_reset(statement)
+                    sqlite3_clear_bindings(statement)
+                    Queue.bind(statement, 1, message.messageId)
+                    Queue.bind(statement, 2, message.chatId)
+                    Queue.bind(statement, 3, message.handleId)
+                    Queue.bind(statement, 4, message.text)
+                    Queue.bind(statement, 5, message.service)
+                    sqlite3_bind_int(statement, 6, message.isFromMe ? 1 : 0)
+                    Queue.bind(statement, 7, iso.string(from: message.date))
+                    Queue.bind(statement, 8, message.dateRead.map(iso.string(from:)))
+                    Queue.bind(statement, 9, message.dateDelivered.map(iso.string(from:)))
+                    sqlite3_bind_int(statement, 10, message.isRead ? 1 : 0)
+                    sqlite3_bind_int(statement, 11, message.isDelivered ? 1 : 0)
+                    sqlite3_bind_int(statement, 12, message.isSent ? 1 : 0)
+                    sqlite3_bind_int(statement, 13, message.cacheHasAttachments ? 1 : 0)
+                    if let attachmentCount = message.attachmentCount {
+                        sqlite3_bind_int(statement, 14, Int32(attachmentCount))
+                    } else {
+                        sqlite3_bind_null(statement, 14)
+                    }
+                    if let attachmentInfo = message.attachmentInfo {
+                        // A silent `try?` here would bind NULL on failure and look exactly like
+                        // "this message has no attachments" — indistinguishable, and therefore
+                        // undebuggable. If we cannot serialize what we collected, say so.
+                        do {
+                            let jsonData = try JSONSerialization.data(withJSONObject: attachmentInfo)
+                            Queue.bind(statement, 15, String(data: jsonData, encoding: .utf8))
+                        } catch {
+                            print("⚠️ Could not serialize attachment metadata: \(error)")
+                            sqlite3_bind_null(statement, 15)
+                        }
+                    }
+                    Queue.bind(statement, 16, message.groupTitle)
+                    Queue.bind(statement, 17, message.associatedMessageGuid)
+                    if let associatedMessageType = message.associatedMessageType {
+                        sqlite3_bind_int(statement, 18, Int32(associatedMessageType))
+                    } else {
+                        sqlite3_bind_null(statement, 18)
+                    }
+                    Queue.bind(statement, 19, message.expressiveSendStyleId)
+                    if let sendError = message.sendError {
+                        sqlite3_bind_int(statement, 20, Int32(sendError))
+                    } else {
+                        sqlite3_bind_null(statement, 20)
+                    }
+
+                    guard sqlite3_step(statement) == SQLITE_DONE else {
+                        print("Failed to insert message: \(String(cString: sqlite3_errmsg(db)))")
+                        throw QueueError.cannotInsertEvent
+                    }
                 }
-                
-            if sqlite3_step(statement) != SQLITE_DONE {
-                print("Failed to insert message: \(String(cString: sqlite3_errmsg(self.db)))")
-                completion?(.failure(QueueError.cannotInsertEvent))
-            } else {
-                completion?(.success(()))
             }
         }
     }
-    
-    func getPendingMessages(limit: Int = 500) throws -> [(id: Int64, message: Message)] {
+
+    func getPendingMessages(limit: Int) throws -> [(id: Int64, message: Message)] {
         try queue.sync {
             let querySQL = """
                 SELECT id, message_id, chat_id, handle_id, text, service, is_from_me,
@@ -888,6 +840,7 @@ class Queue {
             sqlite3_bind_int(statement, 1, Int32(limit))
             
             var messages: [(id: Int64, message: Message)] = []
+            let iso = ISO8601DateFormatter()
             
             while sqlite3_step(statement) == SQLITE_ROW {
                 let id = sqlite3_column_int64(statement, 0)
@@ -907,14 +860,14 @@ class Queue {
                 let isFromMe = sqlite3_column_int(statement, 6) != 0
                 
                 let dateString = String(cString: sqlite3_column_text(statement, 7))
-                let date = ISO8601DateFormatter().date(from: dateString) ?? Date()
+                let date = iso.date(from: dateString) ?? Date()
                 
                 let dateRead: Date? = sqlite3_column_type(statement, 8) != SQLITE_NULL
-                    ? ISO8601DateFormatter().date(from: String(cString: sqlite3_column_text(statement, 8)))
+                    ? iso.date(from: String(cString: sqlite3_column_text(statement, 8)))
                     : nil
                 
                 let dateDelivered: Date? = sqlite3_column_type(statement, 9) != SQLITE_NULL
-                    ? ISO8601DateFormatter().date(from: String(cString: sqlite3_column_text(statement, 9)))
+                    ? iso.date(from: String(cString: sqlite3_column_text(statement, 9)))
                     : nil
                 
                 let isRead = sqlite3_column_int(statement, 10) != 0
@@ -1033,35 +986,26 @@ class Queue {
         }
     }
     
-    func cleanupOldMessages(olderThanHours: Int = 168) throws {
+    /// Set aside a message the server refused when it was posted alone, so
+    /// the messages behind it can go. It is not sent again until the
+    /// collector restarts or the message changes in chat.db (the upsert in
+    /// `addMessage` re-queues a changed row).
+    func setMessageAside(_ id: Int64) throws {
         try queue.sync {
-            // Calculate cutoff date in Swift to avoid string interpolation in SQL
-            let cutoffDate = Date().addingTimeInterval(TimeInterval(-olderThanHours * 3600))
-            let cutoffString = ISO8601DateFormatter().string(from: cutoffDate)
-
-            let deleteSQL = """
-                DELETE FROM messages
-                WHERE uploaded = 1
-                AND created_at < ?
-            """
-
             var statement: OpaquePointer?
-            defer {
-                if statement != nil {
-                    sqlite3_finalize(statement)
-                }
-            }
-
-            guard sqlite3_prepare_v2(db, deleteSQL, -1, &statement, nil) == SQLITE_OK else {
+            defer { sqlite3_finalize(statement) }
+            guard sqlite3_prepare_v2(db, "UPDATE messages SET uploaded = 2 WHERE id = ?", -1, &statement, nil) == SQLITE_OK else {
                 throw QueueError.cannotPrepareStatement
             }
-
-            sqlite3_bind_text(statement, 1, (cutoffString as NSString).utf8String, -1, SQLITE_TRANSIENT)
-
+            sqlite3_bind_int64(statement, 1, id)
             guard sqlite3_step(statement) == SQLITE_DONE else {
-                throw QueueError.cannotDeleteMessages
+                throw QueueError.cannotUpdateMessage
             }
         }
+    }
+
+    func cleanupOldMessages() throws {
+        try deleteSentRows(from: "messages", error: .cannotDeleteMessages)
     }
 }
 
@@ -1163,7 +1107,7 @@ extension Queue {
     /// photos before 2014's).
     ///
     /// Only for messages already delivered: a message still waiting in the
-    /// `messages` queue is not on the box yet, and the box keeps attachments
+    /// `messages` queue, or set aside there, is not on the box yet, and the box keeps attachments
     /// only for messages it has. A message not in the queue at all was
     /// delivered and cleaned up (the queue's watermark only passes a message
     /// once it is queued).
@@ -1176,7 +1120,7 @@ extension Queue {
                 WHERE (a.state = 'pending'
                        OR (a.state = 'unavailable' AND (a.next_attempt_at IS NULL OR a.next_attempt_at <= ?)))
                   AND NOT EXISTS (SELECT 1 FROM messages m
-                                   WHERE m.message_id = a.message_guid AND m.uploaded = 0)
+                                   WHERE m.message_id = a.message_guid AND m.uploaded IN (0, 2))
                 ORDER BY a.message_date DESC
                 LIMIT ?
             """
@@ -1297,7 +1241,7 @@ extension Queue {
         }
     }
 
-    // Small SQLite helpers for the attachment queries.
+    // Small SQLite helpers for the message and attachment queries.
 
     fileprivate static func bind(_ stmt: OpaquePointer?, _ idx: Int32, _ value: String?) {
         if let value {

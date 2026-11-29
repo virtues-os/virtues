@@ -119,14 +119,11 @@ export async function audioStatus(): Promise<AudioStatus | null> {
 }
 
 /** Show the microphone sheet if unanswered and start recording on a grant.
- * Asks for nothing else. Resolves after the answer. */
+ * Asks for nothing else. Resolves after the answer. Null off iOS. Throws
+ * when the phone could not turn it on, so a screen can say so. */
 export async function enableAudio(): Promise<AudioStatus | null> {
 	if (!onIOS) return null;
-	try {
-		return await invokeIOS<AudioStatus>('plugin:audio|enable');
-	} catch {
-		return null;
-	}
+	return enableOrThrow<AudioStatus>('plugin:audio|enable');
 }
 
 /** The microphone permission alone, from `audio.status`. */
@@ -150,14 +147,11 @@ export async function healthStatus(): Promise<HealthStatus | null> {
 }
 
 /** Show the Health sheet (iOS shows it only while some type is unasked) and
- * start collecting. Resolves once it closes. */
+ * start collecting. Resolves once it closes. Null off iOS. Throws when the
+ * phone could not turn it on, so a screen can say so. */
 export async function enableHealth(): Promise<HealthStatus | null> {
 	if (!onIOS) return null;
-	try {
-		return await invokeIOS<HealthStatus>('plugin:health|enable');
-	} catch {
-		return null;
-	}
+	return enableOrThrow<HealthStatus>('plugin:health|enable');
 }
 
 /** Health's `permission`, reading a native build that predates it as `unknown`. */
@@ -203,8 +197,14 @@ export async function sheetStatus<S extends SheetStream>(stream: S): Promise<She
  *  threw, so a screen can say it. */
 export async function enableSheet<S extends SheetStream>(stream: S): Promise<SheetStatus<S> | null> {
 	if (!onIOS) return null;
+	return enableOrThrow<SheetStatus<S>>(`plugin:${SHEET_PLUGIN[stream]}|enable`);
+}
+
+/** Run an `enable` command and pass its failure on. Swallowing it made a
+ *  failed turn-on look like a finished one, so a screen never said it. */
+async function enableOrThrow<T>(cmd: string): Promise<T> {
 	try {
-		return await invokeIOS<SheetStatus<S>>(`plugin:${SHEET_PLUGIN[stream]}|enable`);
+		return await invokeIOS<T>(cmd);
 	} catch (e) {
 		// An app built before the plugin refuses its every command this way.
 		if (String(e).includes('not allowed by ACL')) {
