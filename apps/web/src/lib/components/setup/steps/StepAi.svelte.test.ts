@@ -27,7 +27,7 @@ const gettingStarted = vi.hoisted(() => ({
   aiConnected: false,
   step: (() => null) as (
     id: string,
-  ) => { via?: string; status?: string } | null,
+  ) => { via?: string; status?: string; detail?: string } | null,
   refresh: vi.fn(async () => {}),
 }));
 vi.mock("$lib/stores/gettingStarted.svelte", () => ({ gettingStarted }));
@@ -177,10 +177,9 @@ describe("Connect your AI", () => {
       target.querySelector('[aria-label="What this choice means"]')
         ?.textContent ?? "";
     expect(means()).toContain("Sol answers with Virtues AI.");
-    expect(means()).toContain(
-      "Each one runs under zero data retention: your server's requests go only to providers that agree not to keep them.",
-    );
-    expect(means()).not.toMatch(/training/);
+    // Retention is a per-model choice, and where data goes is the manual's
+    // to say, not this page's.
+    expect(means()).not.toMatch(/retention|training|providers that agree/);
     expect(text()).not.toMatch(/librarian|\(ZDR\)|in your home|hardware/);
 
     choose("chatgpt");
@@ -226,9 +225,69 @@ describe("A subscription", () => {
     open();
 
     await press("Continue to checkout");
+    expect(alert()).toBe("Virtues couldn't open checkout. Try again in a minute.");
+
+    checkout.startCheckout.mockResolvedValueOnce({
+      kind: "error",
+      message: "Couldn't reach the Virtues billing service.",
+      code: "atlas_unreachable",
+    });
+    await press("Continue to checkout");
     expect(alert()).toBe(
       "Virtues couldn't open checkout. Check your server's internet connection and try again.",
     );
+  });
+
+  it("says the server couldn't check the account, in the server's words, and offers no second sign-in", () => {
+    gettingStarted.step = (id) =>
+      id === "connect_ai"
+        ? {
+            via: "unchecked",
+            status: "open",
+            detail: "Your server couldn't check your subscription with Virtues.",
+          }
+        : null;
+    open();
+
+    expect(target.querySelector("h1")?.textContent).toBe("Connect your AI");
+    expect(text()).toContain("Your server couldn't check your subscription with Virtues.");
+    expect(text()).not.toContain("I already have an account");
+  });
+
+  it("says a finished sign-in that didn't link the server needs a new link", async () => {
+    vi.useFakeTimers();
+    open();
+    await mailLink();
+
+    api.setupLinkPoll.mockResolvedValueOnce({ status: "ready" });
+    checkout.startCheckout.mockResolvedValueOnce({ kind: "needs_signin" });
+    await vi.advanceTimersByTimeAsync(3000);
+    await settle();
+    expect(alert()).toBe(
+      "Your sign-in finished, but your server didn't get linked to the account. Ask for a new link and open it again.",
+    );
+    expect(alert()).not.toMatch(/internet connection/);
+    expect(target.querySelector("#setup-email")).not.toBeNull();
+  });
+
+  it("stops checking the link after repeated failures, and says why", async () => {
+    vi.useFakeTimers();
+    open();
+    await mailLink();
+
+    api.setupLinkPoll.mockRejectedValue(new ApiError(502, "poll_failed"));
+    await vi.advanceTimersByTimeAsync(4 * 3000);
+    await settle();
+    expect(alert()).toBeNull();
+    await vi.advanceTimersByTimeAsync(3000);
+    await settle();
+    expect(alert()).toBe(
+      "Your server couldn't reach Virtues to check the sign-in link. Check your server's internet connection, then ask for a new link.",
+    );
+    expect(target.querySelector("#setup-email")).not.toBeNull();
+    api.setupLinkPoll.mockClear();
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(api.setupLinkPoll).not.toHaveBeenCalled();
   });
 
   it("asks for an email first when the server has no account, and Back leaves the form", async () => {
@@ -317,7 +376,25 @@ describe("A subscription", () => {
     );
     await submit("ai-signin");
     expect(alert()).toBe(
-      "Your server couldn't reach the Virtues billing service. Check your server's internet connection, then try again.",
+      "Your server couldn't reach Virtues to send the link. Check your server's internet connection, then try again.",
+    );
+
+    api.setupLoginStart.mockRejectedValueOnce(new ApiError(400, "invalid_email"));
+    await submit("ai-signin");
+    expect(alert()).toBe(
+      "That isn't an email address Virtues can send to. Check it and try again.",
+    );
+
+    api.setupLoginStart.mockRejectedValueOnce(new ApiError(502, "login_failed"));
+    await submit("ai-signin");
+    expect(alert()).toBe(
+      "Virtues couldn't send a link to that email. Wait a minute, then try again.",
+    );
+
+    api.setupLoginStart.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await submit("ai-signin");
+    expect(alert()).toBe(
+      "This page couldn't reach your server. Check that it's on, then try again.",
     );
   });
 
@@ -524,6 +601,16 @@ describe("Your own AI", () => {
     expect(onnext).not.toHaveBeenCalled();
     expect(text()).toContain(
       "Your server saved the key but hasn't confirmed it yet. Wait a moment, then choose Continue again.",
+    );
+  });
+
+  it("says when the address refused the test call, naming the model sent", async () => {
+    api.setByoKey.mockResolvedValueOnce({ ok: true, warning: "answered 400" });
+    open();
+    fillByo();
+    await submit("ai-byo");
+    expect(text()).toContain(
+      "Your server saved the key, but the address refused a test call with Virtues' model name.",
     );
   });
 

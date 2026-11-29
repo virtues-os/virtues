@@ -373,7 +373,7 @@
 	/** How long a task is on the grid, in hours. */
 	const lengthOf = (it: InboxItem) => (it.task?.duration_minutes && it.task.duration_minutes > 0 ? it.task.duration_minutes : DEFAULT_MINUTES) / 60;
 	/** The hour a task already has on this calendar's clock, or null for a task with no time. */
-	const hourOf = (it: InboxItem) => (it.task?.due_at ? wallClock(new Date(it.task.due_at), zone).hour : null);
+	const hourOf = (it: InboxItem) => (it.task?.planned_at ? wallClock(new Date(it.task.planned_at), zone).hour : null);
 
 	/** The day column, all-day cell or month cell under a point on this calendar. */
 	function cellAt(x: number, y: number): { day: string; el: HTMLElement } | null {
@@ -402,13 +402,18 @@
 
 	const landed = (l: Block) => `${fromIsoDay(l.day).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}${l.start >= 0 ? `, ${clock(l.start)}` : ''}`;
 
-	/** Give a task the day, and the time if it has one, it was dropped on. Undo puts back what it had. */
+	/**
+	 * Dropped on an hour, a task is planned for it and its due day stays.
+	 * Dropped on the all-day row, the row of due days, it is due that day and
+	 * no longer planned. Undo puts back what it had.
+	 */
 	async function place(it: InboxItem, l: Block) {
 		const task = it.task;
 		if (!task) return;
-		const patch = l.start >= 0 ? movePatch(l, zone) : { due_on: l.day, due_at: null };
 		const before = dueBefore(it);
-		if (patch.due_on === before.due_on && (patch.due_at === null ? before.due_at === null : !!before.due_at && Date.parse(before.due_at) === Date.parse(patch.due_at))) return;
+		const patch = l.start >= 0 ? movePatch(l, zone) : { due_on: l.day, planned_at: null };
+		const same = (a: string | null, b: string | null) => (a === null ? b === null : b !== null && Date.parse(a) === Date.parse(b));
+		if ('due_on' in patch ? patch.due_on === before.due_on && before.planned_at === null : same(patch.planned_at, before.planned_at)) return;
 		try {
 			await tasksStore.update(task.id, patch);
 		} catch (e) {
@@ -416,7 +421,7 @@
 			toast.error("Your server couldn't move that task", { description: 'It is back where it was. Try again' });
 			return;
 		}
-		toast(`Moved to ${landed(l)}.`, {
+		toast(l.start >= 0 ? `Planned for ${landed(l)}.` : `Due ${landed(l)} now.`, {
 			description: task.title,
 			action: { label: 'Undo', onClick: () => void tasksStore.update(task.id, before).catch(() => toast.error("Your server couldn't move it back", { description: 'Check its day on the calendar' })) },
 		});

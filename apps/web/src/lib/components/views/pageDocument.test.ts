@@ -192,20 +192,19 @@ describe('PageContent, in its source', () => {
 		expect(page).toMatch(/class:width-sheet=/);
 	});
 
-	it('the cover is as wide as the text in every width, the A4 and Letter sheets included', () => {
+	it('the cover runs edge to edge in every width, and the text keeps the width it is set to', () => {
 		const cover = source('../pages/PageCoverImage.svelte');
-		// The column widths come from one table, for the cover and the text alike.
-		// On paper the text is the sheet whatever the width, and so is the cover.
+		// The cover is a band across the pane: it takes neither the page's
+		// width nor its paper, and reaches out through the scroller's padding.
+		expect(page).toMatch(/<PageCoverImage\s+\{coverUrl\}/);
+		expect(page).not.toMatch(/<PageCoverImage[^>]*\{paper\}/);
+		expect(cover).not.toMatch(/PAGE_WIDTH_CSS|PagePaper/);
+		expect(cover).toMatch(/margin: -3rem calc\(-1 \* var\(--reading-gutter\)\) 3rem;/);
+		// On paper the text is the sheet whatever the width.
 		expect(page).toMatch(/style:max-width=\{width\.width === "sheet" \|\| onPaper \? undefined : width\.css\}/);
-		expect(cover).toMatch(/const sheet = \$derived\(width === "sheet" \|\| paper !== "screen"\)/);
-		expect(cover).toMatch(/style:max-width=\{sheet \? undefined : PAGE_WIDTH_CSS\[width\]\}/);
-		expect(page).toMatch(/width=\{width\.width\}\s+\{paper\}/);
-		// The sheets are the widths the CSS sets, and both set them the same.
 		const widthOf = (css: string, selector: string) =>
 			new RegExp(`${selector.replace(/\./g, '\\.')} \\{[^}]*max-width: ([^;]+);`).exec(css)?.[1];
-		expect(widthOf(cover, '.cover-image-wrapper.width-sheet')).toBe('210mm');
 		expect(widthOf(page, '.page-inner.width-sheet')).toBe('210mm');
-		expect(widthOf(cover, '.cover-image-wrapper.width-sheet.paper-letter')).toBe('8.5in');
 		expect(widthOf(page, '.page-inner.width-sheet.paper-letter')).toBe('8.5in');
 	});
 

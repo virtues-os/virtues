@@ -115,7 +115,6 @@
 	import { mobileLayout } from "$lib/stores/mobileLayout.svelte";
 	import { projectStore } from "$lib/stores/project.svelte";
 	import TextAction from "$lib/components/TextAction.svelte";
-	import { createPage } from "$lib/api/client";
 	import { fileIntoProject, projectChipMenuItems, projectMenuItems, targetForTab } from "$lib/utils/projectActions";
 	import { chatInstances } from "$lib/stores/chatInstances.svelte";
 	import { pendingPrompt } from "$lib/stores/pendingPrompt.svelte";
@@ -352,9 +351,18 @@
 
 	/** The project's own menu, from the chip: right-click here, a tap on the phone's bar. */
 	/** The essay layout's "Add to thread": the thread list from the chat menu's filing item. */
+	/** The thread open in another pane, which is the likeliest home for this chat. */
+	const threadBeside = $derived.by(() => {
+		for (const pane of windowShellStore.panes) {
+			const open = pane.tabs.find((t) => t.id === pane.activeTabId);
+			const id = open && open.id !== tab.id ? open.route.match(/^\/thread\/([^/?#]+)/)?.[1] : undefined;
+			if (id) return projectStore.byId(id);
+		}
+		return undefined;
+	});
 	function openAddToThread(e: MouseEvent) {
 		const target = targetForTab(tab);
-		const items = projectMenuItems(target)[0]?.submenu ?? [];
+		const items = projectMenuItems(target, { recommended: suggestedThread ?? threadBeside })[0]?.submenu ?? [];
 		if (!items.length) return;
 		const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
 		contextMenu.show({ x: rect.left, y: rect.bottom }, items, {
@@ -1129,34 +1137,6 @@
 			.filter((p: any) => p.type === "text")
 			.map((p: any) => p.text)
 			.join("");
-	}
-
-	// ── Save to folder ─────────────────────────────────────────────────────
-	// A reply in a chat that is in a thread can be kept as a page in that
-	// thread's Folder. The page holds the reply's text as written, so its
-	// citations stay links to what it drew on.
-	let savedReplies = $state<Set<string>>(new Set());
-	/** A page title from a reply's first line, without markdown marks. */
-	function replyTitle(text: string): string {
-		const line = text.split("\n").find((l) => l.trim()) ?? "Saved reply";
-		const plain = line.replace(/[#*_`>\[\]]/g, "").replace(/\(([^)]*)\)/g, "").trim();
-		return plain.length > 60 ? `${plain.slice(0, 57).trimEnd()}…` : plain || "Saved reply";
-	}
-	async function saveToFolder(message: any) {
-		const thread = chatProject;
-		const text = messageText(message).trim();
-		if (!thread || !text || savedReplies.has(message.id)) return;
-		try {
-			const page = await createPage(replyTitle(text), text, thread.id);
-			savedReplies = new Set([...savedReplies, message.id]);
-			void projectStore.get(thread.id, { force: true }).catch(() => {});
-			toast(`Saved to ${thread.name}`, {
-				action: { label: "Open", onClick: () => windowShellStore.openRouteBeside(`/page/${page.id}`) },
-			});
-		} catch (e) {
-			console.error("[ChatView] saving a reply to the folder failed:", e);
-			toast.error("Your server couldn't save that reply", { description: "Nothing changed. Try again" });
-		}
 	}
 
 	// Local input state
@@ -2537,13 +2517,6 @@
 											{#if stop}
 												<StoppedNotice reason={stop} />
 											{/if}
-											{#if chatProject && savedProjectId && !isStreaming && !inRoom && !inInterview && messageText(message).trim()}
-												<div class="reply-actions">
-													<TextAction inline onclick={() => saveToFolder(message)}>
-														{savedReplies.has(message.id) ? `Saved to ${chatProject.name}` : "Save to folder"}
-													</TextAction>
-												</div>
-											{/if}
 
 										{:else}
 											{@const fileParts = message.parts.filter((p: any) => p.type === "file")}
@@ -3445,7 +3418,7 @@
 
 
 
-	/* ── Essay layout (prototype; stores/chatEssay.svelte.ts) ──
+	/* ── Essay layout (the default; stores/chatEssay.svelte.ts) ──
 	   The reply is set like the Labs essay pages: the article serif a step
 	   up, the chat's name as one title with a details line, and figures,
 	   tables and page cards in the card-in-card frame. Your turns keep their
@@ -3482,7 +3455,7 @@
 		transition: background-color var(--motion-hover-out) var(--ease-premium), color var(--motion-hover-out) var(--ease-premium);
 	}
 	.page-container.essay .essay-add-thread:hover {
-		background: var(--color-surface-overlay);
+		background: var(--hover-bg);
 		color: var(--color-foreground);
 		transition-duration: var(--motion-hover-in);
 	}
@@ -3589,8 +3562,9 @@
 		font-family: var(--font-serif);
 		font-size: 1.125rem;
 	}
-	.reply-actions {
-		margin-top: 8px;
-		font-size: var(--text-small);
+	/* EB Garamond sits about 3px low in its line: 2px more lift than the sans gets in ChatInput. */
+	.page-container.essay :global(.composer-field) {
+		padding-top: 0;
+		padding-bottom: 4px;
 	}
 </style>

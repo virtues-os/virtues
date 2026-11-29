@@ -27,7 +27,7 @@ use crate::error::{Error, Result};
 use crate::ids::{generate_id, TASK_PREFIX};
 use crate::types::Timestamp;
 
-const TASK_COLUMNS: &str = "id, title, notes, assignee, status, due_on, due_at, thread_id, \
+const TASK_COLUMNS: &str = "id, title, notes, assignee, status, due_on, planned_at, thread_id, \
      thing_id, person_id, place_id, org_id, recur_every, recur_unit, recurred_from_id, \
      origin, source_url, sort_order, closed_at, created_at, updated_at, result, result_url, \
      chat_id, next_run_at, attempts, applet_id, duration_minutes, is_duration_estimated, \
@@ -176,8 +176,11 @@ pub struct Task {
     pub notes: Option<String>,
     pub assignee: String,
     pub status: String,
+    /// The deadline, a day.
     pub due_on: Option<NaiveDate>,
-    pub due_at: Option<Timestamp>,
+    /// When it is planned to start, on the calendar; with `duration_minutes`
+    /// it is the block the task fills. Independent of `due_on`.
+    pub planned_at: Option<Timestamp>,
     /// Its home: at most one of `thread_id`, `thing_id`, `person_id`,
     /// `place_id` and `org_id` is set.
     pub thread_id: Option<String>,
@@ -328,7 +331,9 @@ pub struct NewTask {
     pub notes: Option<String>,
     pub assignee: Option<Actor>,
     pub due_on: Option<NaiveDate>,
-    pub due_at: Option<Timestamp>,
+    /// Apps older than API version 12 send the planned time as `due_at`.
+    #[serde(alias = "due_at")]
+    pub planned_at: Option<Timestamp>,
     /// Its home, one at most.
     pub thread_id: Option<String>,
     pub thing_id: Option<String>,
@@ -359,8 +364,9 @@ pub struct TaskPatch {
     pub status: Option<Status>,
     #[serde(default, deserialize_with = "double_option")]
     pub due_on: Option<Option<NaiveDate>>,
-    #[serde(default, deserialize_with = "double_option")]
-    pub due_at: Option<Option<Timestamp>>,
+    /// Apps older than API version 12 send the planned time as `due_at`.
+    #[serde(default, deserialize_with = "double_option", alias = "due_at")]
+    pub planned_at: Option<Option<Timestamp>>,
     /// Its home. Giving it one new home takes it out of the old one.
     #[serde(default, deserialize_with = "double_option")]
     pub thread_id: Option<Option<String>>,
@@ -423,8 +429,8 @@ pub async fn list_tasks(pool: &PgPool, filter: &ListFilter) -> Result<Vec<Task>>
            AND ($5::text IS NULL OR person_id = $5)
            AND ($6::text IS NULL OR place_id = $6)
            AND ($7::text IS NULL OR org_id = $7)
-         ORDER BY closed_at DESC NULLS FIRST, due_on ASC NULLS LAST,
-                  due_at ASC NULLS LAST, sort_order ASC, created_at DESC
+         ORDER BY closed_at DESC NULLS FIRST, coalesce(planned_at::date, due_on) ASC NULLS LAST,
+                  planned_at ASC NULLS LAST, sort_order ASC, created_at DESC
          LIMIT 1000"
     );
     let mut tasks = sqlx::query_as::<_, Task>(&sql)
@@ -459,7 +465,7 @@ pub async fn get_task(pool: &PgPool, id: &str) -> Result<Task> {
 /// ones homed elsewhere that are also about it.
 pub async fn open_tasks_about(pool: &PgPool, kind: Subject, id: &str) -> Result<(Vec<Task>, Vec<Task>)> {
     let column = kind.column();
-    let order = "ORDER BY due_on ASC NULLS LAST, due_at ASC NULLS LAST, sort_order ASC, created_at DESC";
+    let order = "ORDER BY coalesce(planned_at::date, due_on) ASC NULLS LAST, planned_at ASC NULLS LAST, sort_order ASC, created_at DESC";
     let open = "status IN ('open', 'active', 'ready')";
     let mut home = sqlx::query_as::<_, Task>(&format!(
         "SELECT {TASK_COLUMNS}, {RUN_COLUMNS} FROM app_tasks WHERE {column} = $1 AND {open} {order}"
@@ -647,7 +653,7 @@ pub async fn create_tasks(
     let count = tasks.len();
     for (i, new) in tasks.into_iter().enumerate() {
         let title = clean_title(&new.title)?;
-        let due_on = due_day(new.due_on, new.due_at);
+        let due_on = new.due_on;
         let id = generate_id(TASK_PREFIX, &[&uuid::Uuid::new_v4().to_string()]);
         let assignee = new.assignee.unwrap_or(Actor::Owner);
         if assignee == Actor::Assistant && writer.from_request {
@@ -655,7 +661,7 @@ pub async fn create_tasks(
                 "a request's run can add tasks for the owner only, not new requests".into(),
             ));
         }
-        let next_run_at = (assignee == Actor::Assistant).then(|| queue_time(new.due_at));
+        let next_run_at = (assignee == Actor::Assistant).then(|| queue_time(new.planned_at));
         let thread_id = clean_text(new.thread_id);
         let thing_id = clean_text(new.thing_id);
         let person_id = clean_text(new.person_id);
@@ -684,7 +690,7 @@ pub async fn create_tasks(
         // Keep the order they were given: the first ends up on top.
         let sort_order = top - (count - i) as f64;
         let sql = format!(
-            "INSERT INTO app_tasks (id, title, notes, assignee, due_on, due_at, thread_id,
+            "INSERT INTO app_tasks (id, title, notes, assignee, due_on, planned_at, thread_id,
                                     origin, source_url, sort_order, next_run_at,
                                     thing_id, recur_every, recur_unit,
                                     person_id, place_id, org_id,
@@ -699,7 +705,7 @@ pub async fn create_tasks(
             .bind(clean_text(new.notes))
             .bind(assignee.as_str())
             .bind(due_on)
-            .bind(new.due_at)
+            .bind(new.planned_at)
             .bind(&thread_id)
             .bind(origin.as_str())
             .bind(clean_text(new.source_url))
@@ -793,17 +799,13 @@ pub async fn update_task(
         }
         next.assignee = assignee.as_str().into();
     }
-    if let Some(due_at) = patch.due_at {
-        next.due_at = due_at;
+    // The deadline and the planned time are set apart: one never moves the other.
+    if let Some(planned_at) = patch.planned_at {
+        next.planned_at = planned_at;
     }
     if let Some(due_on) = patch.due_on {
         next.due_on = due_on;
-        // Clearing the day clears the time with it.
-        if due_on.is_none() {
-            next.due_at = None;
-        }
     }
-    next.due_on = due_day(next.due_on, next.due_at);
     let home_patches = [
         (Subject::Thread, patch.thread_id),
         (Subject::Thing, patch.thing_id),
@@ -883,8 +885,8 @@ pub async fn update_task(
     // A request queues when a write leaves it open and it was not already
     // waiting on the same time. A request that is not open never runs.
     if next.is_queued() {
-        if !before.is_queued() || before.due_at != next.due_at || start {
-            next.next_run_at = Some(queue_time(next.due_at));
+        if !before.is_queued() || before.planned_at != next.planned_at || start {
+            next.next_run_at = Some(queue_time(next.planned_at));
             next.attempts = 0;
         }
     } else {
@@ -906,7 +908,7 @@ pub async fn update_task(
 
     let sql = format!(
         "UPDATE app_tasks
-         SET title = $2, notes = $3, assignee = $4, status = $5, due_on = $6, due_at = $7,
+         SET title = $2, notes = $3, assignee = $4, status = $5, due_on = $6, planned_at = $7,
              thread_id = $8, sort_order = $9, closed_at = $10, result = $11,
              result_url = $12, next_run_at = $13, attempts = $14,
              thing_id = $15, recur_every = $16, recur_unit = $17,
@@ -923,7 +925,7 @@ pub async fn update_task(
         .bind(&next.assignee)
         .bind(&next.status)
         .bind(next.due_on)
-        .bind(next.due_at)
+        .bind(next.planned_at)
         .bind(&next.thread_id)
         .bind(next.sort_order)
         .bind(next.closed_at)
@@ -1151,12 +1153,12 @@ async fn take_back_next_occurrence(tx: &mut Transaction<'_, Postgres>, id: &str)
     Ok(())
 }
 
-/// When a newly queued request may run: at its due time when it has one
-/// still ahead, otherwise now. A date with no time says when the owner
-/// wants the answer, not when to start.
-fn queue_time(due_at: Option<Timestamp>) -> Timestamp {
+/// When a newly queued request may run: at its planned time when it has one
+/// still ahead, otherwise now. A due day says when the owner wants the
+/// answer, not when to start.
+fn queue_time(planned_at: Option<Timestamp>) -> Timestamp {
     let now = Timestamp::now();
-    due_at.filter(|at| *at > now).unwrap_or(now)
+    planned_at.filter(|at| *at > now).unwrap_or(now)
 }
 
 // ── the request worker's writes ─────────────────────────────────────────────
@@ -1217,10 +1219,55 @@ pub async fn finish_request_run(pool: &PgPool, id: &str, result: &str, writer: &
             .await?;
         return Ok(task);
     }
-    if current.status != "ready" {
+    // A request the run gave back already says why in its history; the
+    // run's closing words would only repeat it.
+    if current.status != "ready" && !given_back_last(pool, id).await? {
         add_note(pool, id, result, writer).await?;
     }
     get_task(pool, id).await
+}
+
+/// Whether the newest entry in a task's history is the assistant giving it back.
+async fn given_back_last(pool: &PgPool, id: &str) -> Result<bool> {
+    let given_back: Option<bool> = sqlx::query_scalar(
+        "SELECT kind = 'note' AND COALESCE((body->>'given_back')::boolean, false)
+         FROM app_task_events WHERE task_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+    // absent-ok: a task with no history has nothing given back; a failed
+    // query already returned through `?` above.
+    Ok(given_back.unwrap_or(false))
+}
+
+/// The assistant hands a request it cannot do back to the owner, from inside
+/// the request's own run: an errand in person, a call only they can make.
+/// The task becomes the owner's again and opens, out of the queue, and its
+/// history says why in the assistant's words. A task that repeats is never
+/// given back, since it belongs to the site that runs it.
+pub async fn give_back_request(pool: &PgPool, id: &str, reason: &str, writer: &Writer) -> Result<Task> {
+    let reason = reason.trim();
+    if reason.is_empty() {
+        return Err(Error::InvalidInput("say in one sentence why the owner has to do this".into()));
+    }
+    let mut tx = pool.begin().await?;
+    let sql = format!(
+        "UPDATE app_tasks
+         SET assignee = 'owner', status = 'open', next_run_at = NULL, attempts = 0, updated_at = now()
+         WHERE id = $1 AND assignee = 'assistant' AND status = 'active' AND applet_id IS NULL
+         RETURNING {TASK_COLUMNS}"
+    );
+    let Some(task) = sqlx::query_as::<_, Task>(&sql).bind(id).fetch_optional(&mut *tx).await? else {
+        return Err(Error::InvalidInput(
+            "only a request the assistant is working on now can be given back".into(),
+        ));
+    };
+    // One entry says it all: the task is the owner's again, open, and why.
+    // It is a note marked `given_back`, so the history shows it as such.
+    append_event(&mut tx, id, writer, "note", json!({ "text": reason, "given_back": true })).await?;
+    tx.commit().await?;
+    get_task(pool, &task.id).await
 }
 
 /// End a run that failed. The request goes back in the queue after a
@@ -1525,7 +1572,7 @@ fn edited_fields(before: &Task, after: &Task) -> Map<String, Value> {
     put("notes", json!(before.notes), json!(after.notes));
     put("assignee", json!(before.assignee), json!(after.assignee));
     put("due_on", json!(before.due_on), json!(after.due_on));
-    put("due_at", json!(before.due_at), json!(after.due_at));
+    put("planned_at", json!(before.planned_at), json!(after.planned_at));
     put("thread_id", json!(before.thread_id), json!(after.thread_id));
     put("thing_id", json!(before.thing_id), json!(after.thing_id));
     put("person_id", json!(before.person_id), json!(after.person_id));
@@ -1646,12 +1693,6 @@ fn clean_title(title: &str) -> Result<String> {
 
 fn clean_text(text: Option<String>) -> Option<String> {
     text.map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
-}
-
-/// A time implies its day. Without a stated day, the day is the time's UTC
-/// date, which the client avoids by always sending both.
-fn due_day(due_on: Option<NaiveDate>, due_at: Option<Timestamp>) -> Option<NaiveDate> {
-    due_on.or_else(|| due_at.map(|at| at.date_naive()))
 }
 
 #[cfg(test)]
@@ -1986,7 +2027,7 @@ mod tests {
     #[sqlx::test(migrations = "./migrations")]
     async fn a_request_with_a_time_waits_for_it(pool: PgPool) {
         let later = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::hours(3));
-        let timed = NewTask { due_at: Some(later), ..request("Check whether the reply came in") };
+        let timed = NewTask { planned_at: Some(later), ..request("Check whether the reply came in") };
         let dated = NewTask { due_on: NaiveDate::from_ymd_opt(2030, 1, 4), ..request("Plan the trip") };
         create_tasks(&pool, vec![timed, dated], Origin::Owner, &Writer::owner()).await.unwrap();
         let first = claim_next_request(&pool).await.unwrap().unwrap();

@@ -361,46 +361,23 @@ column, top to bottom:
    runs edge to edge and stays short (96 to 120px), so the list starts high
    on the page. With a cover the tile overlaps its bottom edge; without one
    the tile stands beside the name.
-3. **Header** (`ThreadHeader`). The tile is paper with its glyph in the
-   thread's color (a click opens the icon and color picker). Then the name,
-   edited in place, with four controls beside it:
-   - **View**: Show as (Lines, Icons), Arrange (Your order, Most recent
-     first, By kind), Show (Everything, Tasks, Pages, Files, Links, Chats),
-     Finished tasks, and Find in this thread. Show as, Arrange and Finished
-     tasks are remembered in the browser for every thread
-     (`threadViewPrefs`); Show starts at Everything each time.
-   - **Add**: Task, Page, Chat, Upload files, and "A link, or something you
-     already have".
-   - **Chat** opens a new chat in this thread in the other pane
-     (`newChatInProject(detail, { beside: true })`).
-   - **Settings** (⋯), in order: Add cover or Change cover and Remove cover,
-     Icon and color, Answers from (a slider from 0 to 100 with its number and
-     a line that says what search does there, decision 4), Suggestions and
-     insights, then Finish, Archive and Delete thread. There is no Rename. The menu leaves out what the server
-     is too old to keep (a cover needs API 7, the two settings API 6).
+3. **Header** (`ThreadHeader`), changed on 2026-11-28 from the owner's
+   notes. The controls sit in the page bar: View (lines or icons), Arrange
+   (your order, newest first, by kind), Filter (which kinds, finished tasks),
+   Find, Add and the settings menu. Inside the Inbox, and on a phone, they
+   sit beside the name with what the Inbox adds. Under the name: the
+   description on one line, then one quiet line: where the thread stands
+   (Active, Finished or Archived, a menu), its **target date**, and who and
+   what it is about, the people, places, organizations and things its items
+   link. Each shows before it is set as a quiet button ("Target date", "Who
+   or what it's about"). One of them can be the **main one**
+   (`main_subject_url`, migration 0119, API 11), set from a name's menu, and
+   it leads the line. Under the line, a box across the page asks about the
+   thread: what you type starts a chat in the thread beside the page. There
+   is no Chat button. Settings holds the cover, icon and color, Answers from
+   (a slider with its number and two ends, no sentence), Suggestions and
+   Delete thread, each without a line of explanation.
 
-   Under the name: the description on one line, which opens to edit when
-   pressed. It is also what every chat in the thread follows
-   (`instructions`). Then one quiet line: the thread's target when it has
-   one, and the people, places and organizations its items link (decision
-   3); a name opens that page beside the thread. The line is there before
-   either is set ("the links & due date should be underneath description
-   even in null", 2026-11-28): it then reads "Set a target" and "Link a
-   person or place", each a quiet button. The first opens "Aim for" and
-   needs API 8; the second opens the picker for a person, place or
-   organization. Once the thread links someone, a small plus after the
-   names opens the same picker to link another. An ended thread shows none
-   of these.
-
-   The **target** is a day, a week, a month or a season: "By Apr 18, 2027",
-   "Week of Apr 12", "April 2027", "Spring 2027". Pressing it opens "Aim
-   for": a date, the four spans that date sits in, and No target. The server
-   stores the span's first day (`target_on`) and which span it is
-   (`target_span`); the app names it, and names a season by the hemisphere
-   of the browser's time zone. A target is shown as written whether or not
-   it has passed: no countdown, no red, no late state. The page shows no state row: state is changed in
-   Settings. An ended thread shows "You finished this thread on {date}.
-   Reopen it to add more." with Reopen, and the page is read-only until then.
 4. **The table** (`ThreadList`), with no headings and no lines between rows:
    - **Tasks first.** Every open task in the thread, homed here or linked
      from another thread, with a small ring and its date at the right. A

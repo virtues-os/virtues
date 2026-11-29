@@ -1,0 +1,155 @@
+name: Install test
+
+# Builds the server with the steps a release uses (.github/actions/build-server
+# and tools/build-release.sh), then installs it on a runner the way a
+# person's machine gets it: install, health, doctor, the same install again
+# over the top, uninstall (tools/install-test.sh).
+#
+#   build     x86_64-linux, aarch64-darwin        one build per target
+#   install   Ubuntu, Arch, macOS                 each installs its target's build
+#
+# Arch installs the build Ubuntu made. That is the point of building on
+# Ubuntu 22.04: one Linux build runs on every system the installer supports,
+# and a new one is a row here, not a build of its own.
+#
+# The macOS build is unsigned: no secrets, no `release` environment, and
+# nothing is uploaded to a release. Nobody runs the install on a person's own
+# machine; this is where it runs.
+#
+# It runs when someone dispatches it, and on a push to the throwaway branch
+# `ci/install-test`. A dispatch needs this file on the default branch, so the
+# branch is how a change is tried before it lands there: push a commit to
+# it, read the run, delete the branch.
+
+on:
+  push:
+    branches: [ci/install-test]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Tag the test assets are named for (vX.Y.Z or vX.Y.Z-staging.N; staging builds faster)'
+        required: false
+        default: 'v0.0.0-staging.0'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: install-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-linux
+            runner: blacksmith-16vcpu-ubuntu-2204
+          - target: aarch64-darwin
+            runner: blacksmith-6vcpu-macos-26
+    env:
+      VERSION: ${{ inputs.version || 'v0.0.0-staging.0' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Check the version input
+        run: |
+          if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::'$VERSION' is not a box release tag (want vX.Y.Z or vX.Y.Z-staging.N)"
+            exit 1
+          fi
+
+      - uses: ./.github/actions/build-server
+        with:
+          version: ${{ env.VERSION }}
+
+      - name: Package the assets
+        id: dist
+        run: tools/build-release.sh pack "$VERSION" "$RUNNER_TEMP/release"
+
+      - name: The assets start
+        run: tools/build-release.sh verify "$RUNNER_TEMP/release/dist"
+
+      # What the tarball holds, for comparing against a release's.
+      - name: List the server tarball
+        run: tar -tzf "${{ steps.dist.outputs.tarball }}" | sed -E 's#^(web/_app/immutable/[a-z]+/).*#\1…#' | sort -u | head -200
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dist-${{ matrix.target }}
+          path: ${{ runner.temp }}/release/dist
+          if-no-files-found: error
+          retention-days: 1
+
+  install:
+    name: Install on ${{ matrix.name }}
+    needs: [build]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Ubuntu 22.04
+            runner: blacksmith-4vcpu-ubuntu-2204
+            dist: dist-x86_64-linux
+          - name: Arch
+            runner: blacksmith-4vcpu-ubuntu-2404
+            dist: dist-x86_64-linux
+            container: archlinux:latest
+          # Above the installer's floor (MIN_MACOS in
+          # tools/virtues-installer/src/platform/macos.rs).
+          - name: macOS 26
+            runner: blacksmith-6vcpu-macos-26
+            dist: dist-aarch64-darwin
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ matrix.dist }}
+          path: ${{ runner.temp }}/dist
+
+      - name: Install, check, install again, uninstall
+        if: ${{ !matrix.container }}
+        run: |
+          sw_vers 2>/dev/null || cat /etc/os-release
+          tools/install-test.sh "$RUNNER_TEMP/dist"
+
+      # The installer needs systemd as the machine's first process, which a
+      # job container doesn't have. So the Arch row starts its own container
+      # with systemd running in it and runs the test inside.
+      #
+      # `pacman -Syu` first stands in for a machine that is up to date: the
+      # image ships with no package lists, and the installer never refreshes
+      # them itself (see `pacman_install` in the installer).
+      - name: Install, check, install again, uninstall (in a ${{ matrix.container }} container)
+        if: ${{ matrix.container }}
+        env:
+          IMAGE: ${{ matrix.container }}
+        run: |
+          docker run -d --name target --privileged --cgroupns=host \
+            --tmpfs /run --tmpfs /tmp \
+            -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
+            -v "$RUNNER_TEMP/dist:/dist" \
+            -v "$PWD/tools:/tools:ro" \
+            "$IMAGE" /sbin/init
+          for _ in $(seq 1 30); do
+            state=$(docker exec target systemctl is-system-running 2>/dev/null || true)
+            case "$state" in running|degraded) break ;; esac
+            sleep 2
+          done
+          echo "systemd in the container: ${state:-no answer}"
+          case "$state" in running|degraded) ;; *) docker logs target | tail -40; exit 1 ;; esac
+          docker exec target cat /etc/os-release
+          docker exec target pacman -Syu --noconfirm
+          docker exec target bash /tools/install-test.sh /dist

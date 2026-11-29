@@ -58,10 +58,13 @@
 
 	/**
 	 * What a call cost. Only the Virtues gateway reports a price, so a call on
-	 * your own key has none to show: "$0.00" there would read as free.
+	 * your own key or your ChatGPT plan has none to show: "$0.00" there would
+	 * read as free.
 	 */
 	function cost(c: AiCallRow): string {
-		return c.route === 'byo' ? 'on your key' : formatMicrosPrecise(c.cost_micros);
+		if (c.route === 'byo') return 'on your key';
+		if (c.route === 'chatgpt_plan') return 'on your plan';
+		return formatMicrosPrecise(c.cost_micros);
 	}
 </script>
 
@@ -83,7 +86,7 @@
 				<span class="when">{whenAt(c.created_at)}</span>
 				<span class="what">{c.feature ? featureLabel(c.feature) : 'Other'}</span>
 				<span class="model">{c.route === 'byo' ? 'Your own key' : c.model ? modelSlots.nameOf(c.model) : '—'}</span>
-				<span class="cost" class:muted={c.route === 'byo'}>{cost(c)}</span>
+				<span class="cost" class:muted={c.route !== 'wallet'}>{cost(c)}</span>
 			</li>
 		{/each}
 	</ul>

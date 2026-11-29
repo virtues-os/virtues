@@ -22,15 +22,15 @@ export interface StartWithChoice {
 }
 
 export const START_WITH: readonly StartWithChoice[] = [
-	{ id: 'insights', title: 'Insights about my life', line: 'Patterns I would not spot myself.', icon: 'mynaui:eye' },
-	{ id: 'days', title: 'My days, written', line: 'A page for every day.', icon: 'mynaui:file-text' },
+	{ id: 'insights', title: 'Insights about my life', line: "Patterns I wouldn't spot myself.", icon: 'mynaui:eye' },
+	{ id: 'days', title: 'My days, written', line: 'Every day, written from how I spent it.', icon: 'mynaui:file-text' },
 	{
 		id: 'threads',
 		title: 'Keeping up with everything',
-		line: 'What I am in the middle of, and what is next.',
+		line: "What I'm in the middle of, and what is next.",
 		icon: 'mynaui:layers-three',
 	},
-	{ id: 'numbers', title: 'My own numbers', line: 'Against what is normal for me.', icon: 'mynaui:chart-bar' },
+	{ id: 'numbers', title: 'My own numbers', line: "Against what's normal for me.", icon: 'mynaui:chart-bar' },
 	{ id: 'ownership', title: 'Taking my life back', line: 'My server keeps my data. Nobody sells it.', icon: 'mynaui:lock' },
 ];
 

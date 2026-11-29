@@ -72,7 +72,7 @@ lto = "thin"
 # optimizer so CI turns around quicker. Runtime is marginally slower than
 # `release` (negligible for this I/O- and network-bound workload), so it's only
 # used for `*-staging.*` tags — production `v*` tags still build `release`.
-# release-linux.yml selects this via `--profile staging` (CARGO_PROFILE env).
+# tools/build-release.sh selects this via `--profile staging` (`profile_for`).
 [profile.staging]
 inherits = "release"
 opt-level = 2

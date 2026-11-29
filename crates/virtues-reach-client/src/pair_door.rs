@@ -43,7 +43,7 @@
 //! # Why the door carries its own rate limit
 //!
 //! The box rate-limits `consume` on the socket peer to defend the 6-digit code
-//! space — and explicitly exempts loopback. Requests arriving over iroh carry
+//! space, with every loopback address sharing one budget. Requests arriving over iroh carry
 //! no `ConnectInfo` at all (the server stamps `ProvenPeer` and nothing else),
 //! so **the box's limiter does not run on anything this door forwards**. That
 //! is harmless for the loopback proxy, where the only callers are already

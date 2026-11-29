@@ -418,16 +418,17 @@ fn relay_disabled_by_env(raw: &str) -> bool {
 ///
 /// **Stored beats env, and that order is deliberate** — Settings writes the
 /// off word into the stored slot so the owner's choice survives an upgrade
-/// that rewrites `/var/lib/virtues/virtues.env`. The consequence to know
+/// that rewrites the box env file (`box_env::path`). The consequence to know
 /// before debugging it: on a box that has ever been linked (so a stored config
 /// exists), `VIRTUES_RELAY_URL` is never consulted, and setting it there —
 /// including setting it to `off` — does nothing at all, silently. The env var
 /// is the override for a box with no stored config; the switch for every other
 /// box is `PUT /api/network/relay`.
 ///
-/// The default is gated on the box-install marker: a dev checkout on a
-/// laptop must not home on the production relay just because someone ran
-/// `make dev` (same guard, same reasoning as the sudo re-exec in main.rs).
+/// The default is gated on the box-install marker, the env file at
+/// `box_env::installed_path`: a dev checkout on a laptop must not home on the
+/// production relay just because someone ran `make dev` (same guard, same
+/// reasoning as the sudo re-exec in main.rs).
 async fn resolve_relay_url(db: &PgPool) -> Option<RelayUrl> {
     // Self-heal a missing relay config (box claimed before the relay existed, or
     // a claim-time fetch that 503'd) before we bind — but on a BUDGET. This
@@ -465,7 +466,15 @@ async fn resolve_relay_url(db: &PgPool) -> Option<RelayUrl> {
             }
         }
     }
-    if std::path::Path::new("/var/lib/virtues/virtues.env").exists() {
+    default_relay(&crate::box_env::installed_path())
+}
+
+/// [`DEFAULT_RELAY_URL`] on a box install, which is when the box env file is
+/// where the install manifest says the installer put it. The
+/// `VIRTUES_ENV_FILE` override does not count, so a test's env file never
+/// homes a dev machine on the production relay.
+fn default_relay(installed_env_file: &std::path::Path) -> Option<RelayUrl> {
+    if installed_env_file.exists() {
         return RelayUrl::from_str(DEFAULT_RELAY_URL).ok();
     }
     None
@@ -636,6 +645,20 @@ pub async fn reconcile(db: &PgPool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The relay is on by default only where the installed env file exists,
+    /// wherever the manifest put the data dir (`box_env::installed_path`).
+    #[test]
+    fn the_default_relay_is_on_only_on_a_box_install() {
+        let dir = tempfile::tempdir().unwrap();
+        let env_file = dir.path().join("virtues.env");
+        assert!(default_relay(&env_file).is_none(), "a dev machine has no env file");
+        std::fs::write(&env_file, "VIRTUES_ENCRYPTION_KEY=k\n").unwrap();
+        assert_eq!(
+            default_relay(&env_file).map(|u| u.to_string()),
+            RelayUrl::from_str(DEFAULT_RELAY_URL).ok().map(|u| u.to_string()),
+        );
+    }
 
     /// A database error must reach the caller, not arrive disguised as "no
     /// devices are paired". Every installer of the allowlist branches on this

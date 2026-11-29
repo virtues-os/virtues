@@ -325,6 +325,7 @@ pub fn content_type(resolved: &str) -> &'static str {
         Some("ttf") => "font/ttf",
         Some("wasm") => "application/wasm",
         Some("mp3") => "audio/mpeg",
+        Some("m4a") => "audio/mp4",
         Some("mp4") => "video/mp4",
         Some("txt") => "text/plain",
         _ => "application/octet-stream",

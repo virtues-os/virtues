@@ -176,8 +176,9 @@
 						<li>
 							<span class="kind-name">{k.name}</span>
 							<span class="track"><span class="fill" style:width="{(k.cost_micros / kindMax) * 100}%"></span></span>
-							<!-- All on your key: a count of nothing priced, so no amount. -->
-							<span class="kind-amount">{k.byo_calls === k.calls ? 'on your key' : formatMicrosPrecise(k.cost_micros)}</span>
+							<!-- byo_calls counts every call off the wallet (your key or your
+							     ChatGPT plan). None of them is priced, so no amount. -->
+							<span class="kind-amount">{k.byo_calls === k.calls ? 'not charged' : formatMicrosPrecise(k.cost_micros)}</span>
 						</li>
 					{/each}
 				</ul>

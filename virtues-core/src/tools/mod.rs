@@ -198,6 +198,7 @@ const REQUEST_RUN_ALLOWED_TOOLS: &[&str] = &[
     "shell",
     "create_task",
     "update_task",
+    "give_back_task",
 ];
 
 /// Tools for a request's background run: the allowlist above.

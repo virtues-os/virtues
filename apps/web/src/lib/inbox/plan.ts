@@ -153,10 +153,10 @@ export function zonedAt(day: string, hour: number, zone?: string | null): Date {
 	return new Date(guess);
 }
 
-/** The patch that gives a task the time a move shows. */
-export function movePatch(mv: Pick<PlanMove, 'day' | 'start'>, zone?: string | null): { due_on: string; due_at: string } {
-	return { due_on: mv.day, due_at: zonedAt(mv.day, mv.start, zone).toISOString() };
+/** The patch that plans a task for the time a move shows. Its due day stays as it is. */
+export function movePatch(mv: Pick<PlanMove, 'day' | 'start'>, zone?: string | null): { planned_at: string } {
+	return { planned_at: zonedAt(mv.day, mv.start, zone).toISOString() };
 }
 
-/** What a task's due fields were, to put back on Undo. */
-export const dueBefore = (it: InboxItem) => ({ due_on: it.task?.due_on ?? null, due_at: it.task?.due_at ?? null });
+/** What a task's due day and planned time were, to put back on Undo. */
+export const dueBefore = (it: InboxItem) => ({ due_on: it.task?.due_on ?? null, planned_at: it.task?.planned_at ?? null });

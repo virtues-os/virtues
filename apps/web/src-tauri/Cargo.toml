@@ -139,6 +139,13 @@ lto = true
 opt-level = "s"
 strip = true
 
+# Build scripts and proc-macros run on this machine at build time, not in the
+# app. A stripped proc-macro has no metadata left, and rustc fails with "can't
+# find crate for `time_macros`" (seen with rustc 1.97 on macOS). The app's own
+# binary is still stripped.
+[profile.release.build-override]
+strip = false
+
 # Same dev debug info as the repo workspace's Cargo.toml, which explains why.
 [profile.dev]
 debug = "line-tables-only"

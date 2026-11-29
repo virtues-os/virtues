@@ -33,7 +33,7 @@
     <key>NSAppleEventsUsageDescription</key>
     <string>Virtues sends the messages you ask your assistant to send through Messages.</string>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>Virtues finds your box on this network so it can connect to it directly.</string>
+    <string>Virtues finds your server on this network so it can connect to it directly.</string>
     <key>NSBonjourServices</key>
     <array>
         <string>_virtues._tcp</string>

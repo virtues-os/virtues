@@ -99,18 +99,30 @@ pub fn verdict_means_online(verdict: &str) -> bool {
 /// with Avahi, so this resolves on the LAN — it's the name we lead with in
 /// every cross-device handoff (onboarding doctrine: `virtues.local`, never
 /// `localhost`, for anything meant to be opened on another device).
+///
+/// On a Mac the name the Mac answers for on the network is its Local Hostname
+/// (`scutil --get LocalHostName`, set in System Settings › Sharing), which
+/// can differ from `hostname`: `hostname` follows whatever name the network's
+/// DHCP or DNS last handed the Mac.
 pub fn mdns_host() -> String {
-    let host = std::fs::read_to_string("/proc/sys/kernel/hostname")
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+    let output = |program: &str, args: &[&str]| {
+        std::process::Command::new(program)
+            .args(args)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+    let mac = if cfg!(target_os = "macos") { output("scutil", &["--get", "LocalHostName"]) } else { None };
+    let host = mac
         .or_else(|| {
-            std::process::Command::new("hostname")
-                .output()
+            std::fs::read_to_string("/proc/sys/kernel/hostname")
                 .ok()
-                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
         })
+        .or_else(|| output("hostname", &[]))
         .unwrap_or_else(|| "virtues".to_string());
     mdns_name(&host)
 }
@@ -146,7 +158,8 @@ fn mdns_name(host: &str) -> String {
 ///   1. the mDNS name, what a human should use from another machine here
 ///   2. the raw LAN IP, because mDNS is flaky on some clients and filtered on
 ///      some networks
-///   3. loopback, for something running on the box itself
+///   3. loopback, for something running on the box itself ([`THIS_MACHINE`]),
+///      which a device anywhere else cannot use
 pub fn reachable_box_origins(is_dev: bool, web_port: &str) -> Vec<ReachableUrl> {
     if is_dev {
         return vec![ReachableUrl {
@@ -169,10 +182,54 @@ pub fn reachable_box_origins(is_dev: bool, web_port: &str) -> Vec<ReachableUrl> 
         });
     }
     urls.push(ReachableUrl {
-        label: "This machine",
+        label: THIS_MACHINE,
         url: format!("http://localhost:{INTERNAL_PORT}"),
     });
     urls
+}
+
+/// The label of the one [`reachable_box_origins`] entry that works only on
+/// this machine, which `virtues pair` prints apart from the others.
+pub const THIS_MACHINE: &str = "This machine";
+
+/// The line the pairing QR `virtues pair` prints holds: the address, with
+/// this server's id as its user part when there is one, then the code. The
+/// app reads the id and refuses a server that answers with any other
+/// (`virtues_reach_client::pair`); an app from before that reads the same
+/// line as a plain address.
+pub fn qr_pair_line(server_id: Option<&str>, host: &str, port: u16, display_code: &str) -> String {
+    match server_id.filter(|id| !id.is_empty()) {
+        Some(id) => format!("http://{id}@{host}:{port}   {display_code}"),
+        None => format!("http://{host}:{port}   {display_code}"),
+    }
+}
+
+/// `virtues pair --json`: the code, the addresses another device on the
+/// network can reach this server at, and when the code expires.
+///
+/// The addresses are the LAN address first, because a phone or another
+/// computer may not resolve `.local`, then the `.local` name. Loopback is left
+/// out: a client on this same machine (the Mac app after an install) dials
+/// `http://127.0.0.1:8000` on its own, and the pair route takes the code from
+/// loopback like from anywhere else (`api::pair::consume_handler`).
+pub fn pair_json(minted: &crate::api::pair::MintedToken) -> serde_json::Value {
+    pair_json_with(minted, primary_ip(), &mdns_host())
+}
+
+fn pair_json_with(minted: &crate::api::pair::MintedToken, lan: Option<IpAddr>, mdns: &str) -> serde_json::Value {
+    let mut addresses = Vec::new();
+    if let Some(ip) = lan {
+        addresses.push(match ip {
+            IpAddr::V4(v4) => format!("http://{v4}:{INTERNAL_PORT}"),
+            IpAddr::V6(v6) => format!("http://[{v6}]:{INTERNAL_PORT}"),
+        });
+    }
+    addresses.push(format!("http://{mdns}:{INTERNAL_PORT}"));
+    serde_json::json!({
+        "code": minted.token,
+        "addresses": addresses,
+        "expires_at": minted.expires_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+    })
 }
 
 /// The host string for any handoff that must work without mDNS: the raw LAN
@@ -490,6 +547,47 @@ pub async fn wait_for_new_device(pool: &sqlx::PgPool) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pair_json_is_the_shape_the_installer_reads() {
+        use chrono::TimeZone;
+        let minted = crate::api::pair::MintedToken {
+            id: "tok_1".into(),
+            token: "123456".into(),
+            expires_at: chrono::Utc.with_ymd_and_hms(2026, 11, 23, 18, 30, 0).unwrap(),
+            status: "authorized".into(),
+        };
+        let lan: IpAddr = "192.168.1.20".parse().unwrap();
+        assert_eq!(
+            pair_json_with(&minted, Some(lan), "studio.local"),
+            serde_json::json!({
+                "code": "123456",
+                "addresses": ["http://192.168.1.20:8000", "http://studio.local:8000"],
+                "expires_at": "2026-11-23T18:30:00Z",
+            })
+        );
+        let printed = pair_json_with(&minted, None, "studio.local").to_string();
+        assert!(!printed.contains('\n'), "one line: {printed}");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&printed).unwrap()["addresses"],
+            serde_json::json!(["http://studio.local:8000"])
+        );
+    }
+
+    #[test]
+    fn the_qr_line_carries_the_server_id_in_its_address() {
+        let id = "ab".repeat(32);
+        assert_eq!(
+            qr_pair_line(Some(&id), "192.168.1.20", 8000, "123 456"),
+            format!("http://{id}@192.168.1.20:8000   123 456")
+        );
+        assert_eq!(qr_pair_line(None, "192.168.1.20", 8000, "123 456"), "http://192.168.1.20:8000   123 456");
+        assert_eq!(qr_pair_line(Some(""), "192.168.1.20", 8000, "123 456"), "http://192.168.1.20:8000   123 456");
+        // An app from before the pin sends its request to the same server.
+        let u = url::Url::parse(&format!("http://{id}@192.168.1.20:8000/api/pair/consume")).unwrap();
+        assert_eq!(u.host_str(), Some("192.168.1.20"));
+        assert_eq!(u.path(), "/api/pair/consume");
+    }
 
     #[test]
     fn mdns_name_adds_local_once() {

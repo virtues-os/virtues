@@ -72,7 +72,7 @@ pub const EMBED_DOC_PROMPT: &str = "title: none | text: ";
 fn models_dir() -> PathBuf {
     std::env::var("VIRTUES_MODELS_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("/var/lib/virtues/models"))
+        .unwrap_or_else(|_| crate::paths::data_dir().join("models"))
 }
 
 /// The unit that serves search's embedding endpoint at `base_url`, for a

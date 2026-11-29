@@ -80,7 +80,10 @@ pub async fn add(pool: &PgPool, path: &Path, name: Option<String>) -> Result<(),
     ui::kv("box directory", &prefix);
     println!();
     println!("  Nothing outside {prefix} on that volume is ever touched.");
-    println!("  Back up with:  sudo -u virtues virtues backup --volume all");
+    println!(
+        "  Back up with:  sudo -u {} virtues backup --volume all",
+        crate::install_manifest::service_user()
+    );
     Ok(())
 }
 

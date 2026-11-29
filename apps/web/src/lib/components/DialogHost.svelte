@@ -1,8 +1,8 @@
 <script lang="ts">
 	/**
-	 * DialogHost — renders whatever confirm, prompt or choice is pending on
+	 * DialogHost — renders whatever confirm or choice is pending on
 	 * dialogStore. Mounted once in the app layout; call sites use
-	 * confirmAction/promptText/chooseFrom and never touch this component.
+	 * confirmAction/chooseFrom and never touch this component.
 	 */
 	import Modal from '$lib/components/Modal.svelte';
 	import Button from '$lib/components/Button.svelte';
@@ -16,13 +16,10 @@
 	let value = $state('');
 	let inputEl = $state<HTMLInputElement | null>(null);
 
-	// Seed + focus the field each time a text dialog or a choice opens.
+	// Clear and focus the field each time a choice opens.
 	$effect(() => {
 		const p = dialogStore.pending;
-		if (p?.kind === 'prompt') {
-			value = p.initialValue ?? '';
-			tick().then(() => inputEl?.select());
-		} else if (p?.kind === 'choose') {
+		if (p?.kind === 'choose') {
 			value = '';
 			active = 0;
 			tick().then(() => inputEl?.focus());
@@ -61,31 +58,13 @@
 		if (dialogStore.pending) contextMenu.hide();
 	});
 
-	/** A confirm marked danger; a prompt never is. */
+	/** A confirm marked danger. */
 	const isDanger = $derived(pending?.kind === 'confirm' && !!pending.danger);
-
-	function accept() {
-		dialogStore.accept(pending?.kind === 'prompt' ? value : undefined);
-	}
 </script>
 
 <Modal open={!!pending} title={pending?.title} width="sm" onClose={() => dialogStore.cancel()}>
 	{#if pending?.body}
 		<p class="dialog-body">{pending.body}</p>
-	{/if}
-	{#if pending?.kind === 'prompt'}
-		<!-- svelte-ignore a11y_autofocus -->
-		<input
-			bind:this={inputEl}
-			bind:value
-			class="modal-input"
-			class:with-body={!!pending.body}
-			placeholder={pending.placeholder ?? ''}
-			autofocus
-			onkeydown={(e) => {
-				if (e.key === 'Enter') { e.preventDefault(); accept(); }
-			}}
-		/>
 	{/if}
 	{#if pending?.kind === 'choose'}
 		<!-- svelte-ignore a11y_autofocus -->
@@ -127,12 +106,8 @@
 			{pending?.cancelLabel ?? 'Cancel'}
 		</Button>
 		{#if pending?.kind !== 'choose'}
-		<Button
-			variant={isDanger ? 'danger' : 'primary'}
-			disabled={pending?.kind === 'prompt' && !value.trim()}
-			onclick={accept}
-		>
-			{pending?.confirmLabel ?? (pending?.kind === 'prompt' ? 'Create' : 'Confirm')}
+		<Button variant={isDanger ? 'danger' : 'primary'} onclick={() => dialogStore.accept()}>
+			{pending?.confirmLabel ?? 'Confirm'}
 		</Button>
 		{/if}
 	{/snippet}
@@ -145,7 +120,6 @@
 		line-height: 1.55;
 		color: var(--color-foreground-muted);
 	}
-	.with-body { margin-top: 14px; }
 	.choices {
 		display: flex;
 		flex-direction: column;

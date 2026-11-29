@@ -327,8 +327,9 @@ const SOURCES_TOML: &str = include_str!("../../../applets/sources.toml");
 /// 2. The well-known install location (`/usr/local/share/virtues/actions`,
 ///    mirroring where the installer drops `web/`) — used only if it exists, so
 ///    dev builds fall through to (3).
-/// 3. The in-tree `actions/` relative to this crate, via `CARGO_MANIFEST_DIR`,
-///    so `cargo run`/tests work regardless of the user's CWD.
+/// 3. In a debug build, the in-tree `applets/` relative to this crate
+///    (`paths::dev_checkout`), so `cargo run`/tests work regardless of the
+///    user's CWD. A release build names (2) even when it is missing.
 ///
 /// Only the installer writes here. Everything else is in the state root
 /// ([`state_root`]), and a folder there with a shipped folder's name is read
@@ -352,8 +353,7 @@ pub fn shipped_root() -> std::path::PathBuf {
     if installed.is_dir() {
         return installed;
     }
-    let core_manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    core_manifest.join(ACTIONS_DIR_FROM_CORE)
+    crate::paths::dev_checkout(ACTIONS_DIR_FROM_CORE).unwrap_or(installed)
 }
 
 /// The WRITABLE applet tree: per-box state that must survive upgrades.
@@ -370,31 +370,22 @@ pub fn shipped_root() -> std::path::PathBuf {
 /// shipped tree with `user/` inside it, and applet authoring failed outright
 /// on a fresh box because nothing ever created a service-writable directory.
 ///
-/// `/var/lib/virtues` is where the service's other durable state already lives
+/// The state root is where the service's other durable state already lives
 /// (the lake, models), so this follows the existing convention rather than
 /// inventing one.
-/// Resolution mirrors [`shipped_root`]: explicit env var, then the deployed
-/// location, then an in-tree path so `cargo run` works. Without that last tier
-/// a dev box resolved to `/var/lib/virtues/applets`, which is root-owned and
-/// not creatable — authoring failed with a permission error on a machine that
+/// Resolution: `VIRTUES_APPLET_STATE_DIR`, then `applets` under the state
+/// root, then, in a debug build without a state root, an in-tree path so
+/// `cargo run` works (`paths::state_path`). Without that last tier a dev
+/// machine resolved to `/var/lib/virtues/applets`, which is root-owned and not
+/// creatable, so authoring failed with a permission error on a machine that
 /// has no box install at all.
 ///
-/// The box-vs-dev discriminator is `/var/lib/virtues` existing, the same
-/// marker `main.rs` uses to detect a box install. Keying on the applets dir
-/// itself would be wrong: it legitimately doesn't exist yet on a box that has
-/// never authored anything, and falling back to a source path there would
-/// write applets somewhere production never reads.
+/// The box-vs-dev discriminator is the state root existing. Keying on the
+/// applets dir itself would be wrong: it legitimately doesn't exist yet on a
+/// box that has never authored anything, and falling back to a source path
+/// there would write applets somewhere production never reads.
 pub fn state_root() -> std::path::PathBuf {
-    if let Ok(dir) = std::env::var("VIRTUES_APPLET_STATE_DIR") {
-        if !dir.is_empty() {
-            return std::path::PathBuf::from(dir);
-        }
-    }
-    let installed = std::path::PathBuf::from(WELL_KNOWN_APPLET_STATE_DIR);
-    if installed.parent().is_some_and(|p| p.is_dir()) {
-        return installed;
-    }
-    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(DEV_APPLET_STATE_DIR_FROM_CORE)
+    crate::paths::state_path("VIRTUES_APPLET_STATE_DIR", "applets", DEV_APPLET_STATE_DIR_FROM_CORE)
 }
 
 /// Resolve a `dir` (as recorded on an `app_applets` row) to its folder on
@@ -452,10 +443,6 @@ fn write_atomic(path: &std::path::Path, text: &str) -> Result<()> {
 /// convention (`InstallConfig::web_dir`). Kept in sync with the path the
 /// installer copies `actions/` to and sets `VIRTUES_ACTIONS_DIR` to.
 const WELL_KNOWN_APPLETS_DIR: &str = "/usr/local/share/virtues/applets";
-/// Writable applet state, alongside the lake and models under the service's
-/// data dir. The installer creates it `virtues:virtues`; systemd's
-/// `StateDirectory=` would be the more idiomatic owner of that guarantee.
-const WELL_KNOWN_APPLET_STATE_DIR: &str = "/var/lib/virtues/applets";
 /// Dev-only applet state, relative to virtues-core. Deliberately NOT
 /// `applets/user/` — that lives inside the shipped tree, which is the mixing
 /// this split exists to undo. Gitignored.
@@ -463,9 +450,9 @@ const DEV_APPLET_STATE_DIR_FROM_CORE: &str = "../.applet-state";
 /// Pre-rename deployments (transition fallback; removed once the fleet moves).
 const WELL_KNOWN_APPLETS_DIR_LEGACY: &str = "/usr/local/share/virtues/actions";
 
-/// The actions directory, relative to the repo root. Resolved against
-/// `CARGO_MANIFEST_DIR`'s parent at runtime so `cargo run` works regardless
-/// of the user's CWD.
+/// The shipped applets directory, relative to virtues-core. Resolved by
+/// `paths::dev_checkout` in a debug build so `cargo run` works regardless of
+/// the user's CWD.
 const ACTIONS_DIR_FROM_CORE: &str = "../applets";
 
 /// Cached merged catalog. Initialized lazily on first access; the inner

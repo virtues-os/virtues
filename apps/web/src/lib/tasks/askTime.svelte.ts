@@ -18,9 +18,10 @@ import { boxApiVersion } from '$lib/boxApi';
 /** The route came with API 9; an older server cannot be asked. */
 const ASK_MIN_API = 9;
 
+/** What your server read: a day alone is the deadline, a time the planned time (API 12). */
 export interface TimeRead {
-	due_on: string;
-	due_at: string | null;
+	due_on: string | null;
+	planned_at: string | null;
 }
 
 export type AskState =
@@ -56,8 +57,14 @@ export class TimeAsk {
 		if (!phrase || !this.canAsk || (stands && stands !== 'failed')) return;
 		this.#asks[phrase] = { is: 'asking' };
 		try {
-			const got = await apiSend<{ read: TimeRead | null }>('POST', '/tasks/read-time', { text: phrase });
-			this.#asks[phrase] = got.read ? { is: 'read', read: got.read } : { is: 'unread' };
+			// Servers on API 9 to 11 call the planned time `due_at`.
+			const got = await apiSend<{ read: (TimeRead & { due_at?: string | null }) | null }>('POST', '/tasks/read-time', {
+				text: phrase,
+			});
+			const r = got.read;
+			this.#asks[phrase] = r
+				? { is: 'read', read: { due_on: r.due_on, planned_at: r.planned_at ?? r.due_at ?? null } }
+				: { is: 'unread' };
 		} catch (e) {
 			console.error('[askTime] reading a phrase failed:', e);
 			this.#asks[phrase] = { is: 'failed', why: e instanceof Error && e.message ? e.message : null };

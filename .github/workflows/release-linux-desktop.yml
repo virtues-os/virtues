@@ -3,7 +3,7 @@ name: Release Linux Desktop App
 # Builds the Tauri desktop app (apps/web/src-tauri) into AppImage + .deb bundles
 # and attaches them to a GitHub Release. VIEWS-ONLY for v1: no collector sidecar
 # (macOS-only), reach runs in-process, no self-update, UNSIGNED. Distinct from
-# release-linux.yml, which builds the BOX (virtues-core server), not this app.
+# release-server.yml, which builds the BOX (virtues-core server), not this app.
 # Cross-platform config comes from tauri.linux.conf.json.
 #
 # Tag prefix `linux-desktop-*` avoids colliding with the box's `v*` tags.

@@ -12,7 +12,7 @@ function task(id: string, more: Partial<Task> = {}): Task {
 		status: 'open',
 		assignee: 'you',
 		due_on: null,
-		due_at: null,
+		planned_at: null,
 		thread_id: null,
 		sort_order: 0,
 		created_at: '2026-11-01T00:00:00Z',

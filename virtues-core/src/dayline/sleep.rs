@@ -5,6 +5,8 @@
 //! wiki_event per day from it. Called as a deterministic pre-step in the EOD
 //! maintenance flow.
 
+use std::collections::BTreeMap;
+
 use chrono::{DateTime, Duration, NaiveDate, TimeZone, Timelike, Utc};
 use chrono_tz::Tz;
 use serde_json::Value;
@@ -107,8 +109,9 @@ pub async fn nights_ending_between(
         .collect())
 }
 
-/// A recorded night shorter than this is a nap, and doesn't shape the usual
-/// night.
+/// A recorded night shorter than this is a nap, or a night with records
+/// missing. It doesn't shape the usual night, and it stands for no day in
+/// [`full_night_per_day`].
 const USUAL_NIGHT_MIN_HOURS: i64 = 3;
 /// How far back the recorded nights that shape the usual night go.
 const USUAL_NIGHT_LOOKBACK_DAYS: i64 = 60;
@@ -129,7 +132,9 @@ pub struct UsualNight {
     pub nights: usize,
 }
 
-fn since_noon(t: DateTime<Utc>, tz: Tz) -> i64 {
+/// The wall-clock time of `t` in `tz` as minutes after local noon, so a
+/// night across midnight reads as one span (22:30 is 630, 00:15 is 735).
+pub fn since_noon(t: DateTime<Utc>, tz: Tz) -> i64 {
     let l = t.with_timezone(&tz);
     (i64::from(l.hour()) * 60 + i64::from(l.minute()) + 720) % 1440
 }
@@ -160,6 +165,20 @@ impl UsualNight {
         let at = |m: i64| tz.from_local_datetime(&(noon + Duration::minutes(m))).earliest().map(|t| t.with_timezone(&Utc));
         Some((at(self.bed)?, at(self.wake)?))
     }
+}
+
+/// The night each day woke up from, read in `tz`: of the full nights that
+/// ended that day, the longest, as [`night_for_day`] picks. Every day is read
+/// in the one zone, so a comparison over years needs no lookup per day.
+pub fn full_night_per_day(nights: Vec<Night>, tz: Tz) -> BTreeMap<NaiveDate, Night> {
+    let mut by_day: BTreeMap<NaiveDate, Night> = BTreeMap::new();
+    for n in nights.into_iter().filter(|n| n.end - n.start >= Duration::hours(USUAL_NIGHT_MIN_HOURS)) {
+        let day = n.end.with_timezone(&tz).date_naive();
+        if by_day.get(&day).is_none_or(|kept| n.asleep_minutes > kept.asleep_minutes) {
+            by_day.insert(day, n);
+        }
+    }
+    by_day
 }
 
 /// The usual night of the nights recorded in the 60 days before `before`.
@@ -406,6 +425,25 @@ mod tests {
         assert_eq!((s.date_naive().to_string(), e.date_naive().to_string()), ("2026-01-19".to_string(), "2026-01-20".to_string()));
         // Too few nights estimate nothing.
         assert!(usual_night(&ns[..5], chrono_tz::UTC).is_none());
+    }
+
+    #[test]
+    fn each_day_keeps_its_longest_full_night_in_the_zone_given() {
+        // Two nights end on the 2nd in UTC (one short of a full night), and
+        // a nap ends on the 3rd.
+        let ns = vec![
+            night(at(23, 0, 1), at(6, 0, 2)),
+            night(at(1, 0, 2), at(3, 30, 2)),
+            night(at(21, 30, 2), at(5, 0, 3)),
+            night(at(13, 0, 3), at(14, 0, 3)),
+        ];
+        let by_day = full_night_per_day(ns.clone(), chrono_tz::UTC);
+        assert_eq!(by_day.len(), 2);
+        assert_eq!(by_day[&NaiveDate::from_ymd_opt(2026, 1, 2).unwrap()].start, at(23, 0, 1));
+        // In Chicago the night ending at 05:00 UTC on the 3rd ended on the 2nd,
+        // and is longer than the night ending at 06:00 UTC (00:00 there).
+        let chicago = full_night_per_day(ns, chrono_tz::America::Chicago);
+        assert_eq!(chicago[&NaiveDate::from_ymd_opt(2026, 1, 2).unwrap()].start, at(21, 30, 2));
     }
 
     fn rec(start: DateTime<Utc>, end: DateTime<Utc>) -> SleepRecord {

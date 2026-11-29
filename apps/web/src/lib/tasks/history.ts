@@ -9,8 +9,10 @@ const FIELD_NAMES: Record<string, string> = {
 	title: 'the title',
 	notes: 'the description',
 	assignee: 'who it is for',
-	due_on: 'the date',
-	due_at: 'the time',
+	due_on: 'the due date',
+	planned_at: 'the planned time',
+	// Older servers wrote the planned time under this name.
+	due_at: 'the planned time',
 	thread_id: 'its home',
 	thing_id: 'its home',
 	person_id: 'its home',

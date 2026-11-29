@@ -2,30 +2,36 @@
 //!
 //! This runs commands the model wrote at runtime, so it is the path most
 //! exposed to prompt injection: the same turn can have read a third party's
-//! email. On the appliance it runs in the sandbox ([`crate::sandbox`]): a
-//! transient systemd unit with no network, a throwaway user, the box's data
-//! hidden, and memory, CPU, process, file-size and time limits.
+//! email. On a server it runs in the sandbox ([`crate::sandbox`]): no
+//! network, the server's data hidden, and memory, CPU, process, file-size and
+//! time limits. On Linux that is a transient systemd unit with a throwaway
+//! user; on a Mac, a Seatbelt profile around the service account.
 //!
-//! The command runs with `bash -c` and no stdin. Its working directory is
-//! `/work`, the run's workspace bind-mounted in, and the pinned Python
-//! environment is bind-mounted read-only at `/opt/py`, first on `PATH` (both
-//! in `api/code_env.rs`). An applet's run also gets its folder read-only at
-//! `/skill`. The shell has no network, in chat and in a run. Everything
-//! else of the box's stays hidden, other chats' workspaces included.
+//! The command runs with `bash -c` and no stdin. Its working directory is the
+//! run's workspace, and the pinned Python environment is first on `PATH`
+//! (both in `api/code_env.rs`). Under systemd they are mounted at `/work` and
+//! `/opt/py`; under Seatbelt the code sees their real paths. An applet's run
+//! also gets its folder read-only (`/skill` under systemd). The shell has no
+//! network, in chat and in a run. Everything else of the server's stays
+//! hidden, other chats' workspaces included.
 //!
 //! ## Refusal vs. dev fallback
 //!
-//! In a release build (the appliance) we **refuse to run** if systemd-run is
-//! unavailable rather than silently dropping the sandbox. In a debug build
-//! (dev/CI, incl. macOS which has no systemd) we run the code directly — that's
-//! the developer's own trusted machine.
+//! In a release build we **refuse to run** when the sandbox's program
+//! (systemd-run, or sandbox-exec on a Mac) is unavailable, rather than
+//! silently dropping the sandbox. In a debug build without it (a dev
+//! checkout, a Mac one included) we run the code directly: that's the
+//! developer's own trusted machine.
 //!
 //! ## Deployment requirements
 //!
-//! - The box user needs passwordless `sudo` (the installer grants it) so that
-//!   `sudo -n systemd-run` can create a system unit without a polkit agent.
+//! - On Linux the box user needs passwordless `sudo` (the installer grants
+//!   it) so that `sudo -n systemd-run` can create a system unit without a
+//!   polkit agent. A Mac needs no root: `sandbox-exec` runs as the service
+//!   account.
 //! - The package environment builds itself on first use and needs the network
-//!   once; until then a run gets the standard library and is told so.
+//!   once; until then a run gets the standard library and is told so. A Mac
+//!   has Python only once the release ships it (`code_env::base_python`).
 
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -35,7 +41,7 @@ use tokio::process::Command;
 use tokio::time::{timeout, Duration};
 
 use crate::api::code_env::{self, Workspace};
-use crate::sandbox::{Bind, Unit};
+use crate::sandbox::{Backend, Bind, Running, Sandbox, Unit};
 use crate::tools::sudo_shell::{keep_only_basics, read_capped, Captured};
 
 /// One `shell` call.
@@ -104,26 +110,32 @@ pub async fn run_shell(request: ShellRequest, ws: &Workspace) -> ShellResponse {
         };
     }
 
-    let out_before = snapshot_out(ws);
-    let run = if cfg!(target_os = "linux") {
-        match sandboxed_command(timeout_secs, ws, env.as_deref(), &request) {
-            Some(cmd) => run(cmd, timeout_secs).await,
-            // systemd-run missing: refuse in release (appliance) so we never run
-            // LLM code unsandboxed; allow a direct run only in debug (dev/CI).
-            None if cfg!(debug_assertions) => {
-                tracing::warn!("systemd-run unavailable; running directly (debug build only)");
-                run(direct_command(ws, env.as_deref(), &request.command), timeout_secs).await
-            }
-            None => Err(
-                "the shell sandbox (systemd-run) is unavailable; refusing to run unsandboxed"
+    if code_env::base_python().is_none() && request.command.contains("python") {
+        return ShellResponse {
+            error: Some(
+                "This server has no Python yet, so python3 cannot run here. Commands without Python still run."
                     .to_string(),
             ),
+            ..ShellResponse::failed(packages_ready, 0)
+        };
+    }
+
+    let out_before = snapshot_out(ws);
+    let unit = sandbox_unit(timeout_secs, &ws.dir, env.as_deref(), &request);
+    let run = match unit.sandbox().and_then(|sb| sandboxed_command(&sb, env.as_deref(), &request).map(|c| (sb, c))) {
+        Some((sb, cmd)) => run(cmd, timeout_secs, Some(sb)).await,
+        // The sandbox's program is missing: refuse in a release build so model
+        // code never runs unsandboxed; run directly only in debug (dev/CI).
+        None if cfg!(debug_assertions) => {
+            if cfg!(target_os = "linux") {
+                tracing::warn!("systemd-run unavailable; running directly (debug build only)");
+            }
+            run(direct_command(ws, env.as_deref(), &request.command), timeout_secs, None).await
         }
-    } else if cfg!(debug_assertions) {
-        // No systemd off Linux: a debug build here is a developer machine.
-        run(direct_command(ws, env.as_deref(), &request.command), timeout_secs).await
-    } else {
-        Err("the shell sandbox needs systemd, which this platform does not have; refusing to run unsandboxed".to_string())
+        None => Err(format!(
+            "the shell sandbox ({}) is unavailable; refusing to run unsandboxed",
+            Backend::for_this_server().program()
+        )),
     };
 
     let elapsed_ms = start.elapsed().as_millis() as u64;
@@ -132,6 +144,7 @@ pub async fn run_shell(request: ShellRequest, ws: &Workspace) -> ShellResponse {
             // systemd's RuntimeMaxSec kills the unit and systemd-run just
             // exits non-zero, so a timeout is recognised by the clock.
             let timed_out = r.backstop_fired
+                || r.stopped_at == Some(crate::sandbox::seatbelt::Stop::Time)
                 || (!r.success && elapsed_ms + 500 >= timeout_secs as u64 * 1000);
             let stderr = r.stderr.render();
             // The last line of stderr is usually what went wrong: the
@@ -141,6 +154,8 @@ pub async fn run_shell(request: ShellRequest, ws: &Workspace) -> ShellResponse {
             // refusal) sees it; the full traceback is in `stderr` beside it.
             let error = if timed_out {
                 Some(format!("The command timed out after {timeout_secs}s"))
+            } else if r.stopped_at == Some(crate::sandbox::seatbelt::Stop::Memory) {
+                Some(format!("The command was stopped at its {MEMORY_MAX} memory limit"))
             } else {
                 (!r.success).then(|| {
                     stderr
@@ -236,40 +251,62 @@ pub fn image_type(name: &str) -> Option<&'static str> {
 const SANDBOX_PATH: &str = "/opt/py/bin:/usr/local/bin:/usr/bin:/bin";
 const SANDBOX_PATH_WITHOUT_PACKAGES: &str = "/usr/local/bin:/usr/bin:/bin";
 
+/// Where a bundled Python is seen inside the unit. Under Seatbelt, which
+/// cannot move a path, the code sees it where it is.
+const BUNDLED_PYTHON: &str = "/opt/python";
+
 /// The sandboxed unit for one run: the workspace at `/work`, the package
-/// environment read-only at `/opt/py`, and for an applet its folder at
-/// `/skill`.
+/// environment read-only at `/opt/py`, a bundled Python read-only, and for
+/// an applet its folder at `/skill`.
 fn sandbox_unit(timeout_secs: u32, workspace: &Path, env: Option<&Path>, request: &ShellRequest) -> Unit {
     let mut binds = vec![Bind { host: workspace.to_path_buf(), inside: "/work".into(), writable: true }];
     if let Some(env) = env {
         binds.push(Bind { host: env.to_path_buf(), inside: "/opt/py".into(), writable: false });
     }
+    if let Some(root) = code_env::bundled_python_root() {
+        // The environment's interpreter is a link into it.
+        binds.push(Bind { host: root, inside: BUNDLED_PYTHON.into(), writable: false });
+    }
     if let Some(folder) = &request.folder {
         binds.push(Bind { host: folder.clone(), inside: "/skill".into(), writable: false });
     }
-    Unit {
-        timeout_secs,
-        memory_max: MEMORY_MAX,
-        working_directory: "/work",
-        binds,
-        egress: None,
-        postgres: false,
-        extra: Vec::new(),
-    }
+    Unit { timeout_secs, memory_max: MEMORY_MAX, working_directory: "/work", binds, ..Unit::default() }
 }
 
-/// `sudo -n systemd-run …` running the command, or None when systemd-run is
-/// not installed.
-fn sandboxed_command(timeout_secs: u32, ws: &Workspace, env: Option<&Path>, request: &ShellRequest) -> Option<Command> {
+/// `PATH` inside the sandbox: the pinned packages first when they are ready,
+/// then a bundled Python, then the system's. Under Seatbelt `/usr/local/bin`
+/// is left out: on a Mac it holds the person's own tools, which the profile
+/// does not let the run read.
+fn sandbox_path(sb: &Sandbox, env: Option<&Path>) -> String {
+    let mut path = Vec::new();
+    if env.is_some() {
+        path.push(format!("{}/bin", sb.seen("/opt/py")));
+    }
+    if code_env::bundled_python_root().is_some() {
+        path.push(format!("{}/bin", sb.seen(BUNDLED_PYTHON)));
+    }
+    match sb.backend() {
+        Backend::Systemd if env.is_some() => return SANDBOX_PATH.to_string(),
+        Backend::Systemd => return SANDBOX_PATH_WITHOUT_PACKAGES.to_string(),
+        Backend::Seatbelt => path.push("/usr/bin:/bin".to_string()),
+    }
+    path.join(":")
+}
+
+/// The command that runs the request in the sandbox, or None when the
+/// sandbox cannot build it.
+fn sandboxed_command(sb: &Sandbox, env: Option<&Path>, request: &ShellRequest) -> Option<Command> {
     let argv = ["/bin/bash".to_string(), "-c".to_string(), request.command.clone()];
-    let path = if env.is_some() { SANDBOX_PATH } else { SANDBOX_PATH_WITHOUT_PACKAGES };
-    sandbox_unit(timeout_secs, &ws.dir, env, request).command(
+    let path = sandbox_path(sb, env);
+    // Give libs a writable home inside the private /tmp.
+    let home = sb.seen("/tmp");
+    sb.command(
         &argv,
         &[
-            ("PATH", path),
-            // Give libs a writable home inside the private /tmp.
-            ("HOME", "/tmp"),
-            ("MPLCONFIGDIR", "/tmp"),
+            ("PATH", &path),
+            ("HOME", &home),
+            ("TMPDIR", &home),
+            ("MPLCONFIGDIR", &home),
             // No display: charts render to files.
             ("MPLBACKEND", "Agg"),
             // The pinned packages, not whatever a home directory would add.
@@ -301,18 +338,25 @@ struct Run {
     success: bool,
     exit_code: Option<i32>,
     backstop_fired: bool,
+    /// The Seatbelt watchdog's reason for stopping the run, if it did.
+    stopped_at: Option<crate::sandbox::seatbelt::Stop>,
 }
 
 /// Spawn with no stdin, and read both streams to their end with their head
 /// and tail kept — reading past the cap so a chatty program never blocks on a
-/// full pipe.
-async fn run(mut cmd: Command, timeout_secs: u32) -> Result<Run, String> {
+/// full pipe. `sandbox` spawns it when it runs sandboxed.
+async fn run(mut cmd: Command, timeout_secs: u32, sandbox: Option<Sandbox>) -> Result<Run, String> {
     cmd.stdin(Stdio::null());
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
     cmd.kill_on_drop(true); // the backstop drops the future → kills the child
 
-    let mut child = cmd.spawn().map_err(|e| format!("failed to start the command: {e}"))?;
+    let mut running = match sandbox {
+        Some(sb) => sb.spawn(cmd),
+        None => Running::direct(cmd),
+    }
+    .map_err(|e| format!("failed to start the command: {e}"))?;
+    let child = &mut running.child;
 
     let stdout = child.stdout.take().expect("stdout is piped");
     let stderr = child.stderr.take().expect("stderr is piped");
@@ -322,16 +366,20 @@ async fn run(mut cmd: Command, timeout_secs: u32) -> Result<Run, String> {
         (out, err, status)
     };
 
-    // systemd enforces RuntimeMaxSec in the sandbox; this is the timeout for a
-    // direct run and a backstop for a unit that hangs.
+    // systemd's RuntimeMaxSec and the Seatbelt watchdog enforce the limit in
+    // the sandbox; this is the timeout for a direct run and a backstop for a
+    // run that hangs.
     let backstop = Duration::from_secs(timeout_secs as u64 + 10);
-    match timeout(backstop, collect).await {
+    let result = timeout(backstop, collect).await;
+    let stopped_at = running.stopped_at();
+    match result {
         Ok((out, err, Ok(status))) => Ok(Run {
             stdout: out,
             stderr: err,
             success: status.success(),
             exit_code: status.code(),
             backstop_fired: false,
+            stopped_at,
         }),
         Ok((_, _, Err(e))) => Err(format!("process error: {e}")),
         Err(_) => Ok(Run {
@@ -340,6 +388,7 @@ async fn run(mut cmd: Command, timeout_secs: u32) -> Result<Run, String> {
             success: false,
             exit_code: None,
             backstop_fired: true,
+            stopped_at,
         }),
     }
 }
@@ -384,7 +433,7 @@ mod tests {
     #[tokio::test]
     async fn a_direct_run_leaves_the_server_environment_behind() {
         let ws = Workspace::temporary().unwrap();
-        let r = run(direct_command(&ws, None, "compgen -e"), 10).await.unwrap();
+        let r = run(direct_command(&ws, None, "compgen -e"), 10, None).await.unwrap();
         assert!(r.success);
         // bash exports these itself.
         let from_bash = ["PWD", "OLDPWD", "SHLVL", "_"];

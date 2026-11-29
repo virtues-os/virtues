@@ -2,7 +2,7 @@
 	/**
 	 * The Threads page: every thread you have, under two tabs.
 	 *
-	 *   Active    open threads (background included)
+	 *   Active    open threads
 	 *   Archived  threads you finished or archived
 	 *
 	 * Tasks and insights live in the Inbox. A click opens a thread, J and K

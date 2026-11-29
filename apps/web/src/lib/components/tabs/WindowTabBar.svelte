@@ -20,9 +20,7 @@
 	import { projectMenuItems, targetForTab } from "$lib/utils/projectActions";
 	import { identityOf, ownedRef, renameRef, setRefLook } from "$lib/refs/identity.svelte";
 	import { accentCss } from "$lib/sidebar/pin-colors";
-	import { modifierHint } from "$lib/stores/modifierHint.svelte";
 	import { isEmoji, kindIcon } from "$lib/utils/iconHelpers";
-	import { isAppleKeyboard } from "$lib/utils/platform";
 	import type { ContextMenuItem } from "$lib/stores/contextMenu.svelte";
 	import { newTabMenuItems } from "$lib/utils/newActions";
 	import { canBrowserPane } from "$lib/tauri/bridge";
@@ -97,22 +95,6 @@
 
 	const isSplitMode = $derived(windowShellStore.isSplit);
 
-	// ⌘N badges, shown only while ⌘ is held. Tabs number left-to-right across
-	// the whole window, so the right pane's tabs continue where the left
-	// pane's leave off. Only the first nine tabs get a badge — ⌘0 and beyond
-	// don't exist as shortcuts.
-	const ordinalOffset = $derived(
-		paneId === "right" ? (windowShellStore.leftPane?.tabs.length ?? 0) : 0,
-	);
-	const showPaneHint = $derived(
-		modifierHint.visible && !mobileLayout.isMobile,
-	);
-
-	// The word, not the glyph. ⌘1 is four pixels of symbol in a slot the width
-	// of a tab label — it read as an artefact rather than as an instruction,
-	// and the space was already paid for. Keyed off the keyboard layout, not
-	// the OS shell: a Mac user in a browser still presses Command.
-	const modKeyWord = isAppleKeyboard ? "Command" : "Ctrl";
 
 	// The + starts a chat. When the pane already has an empty one, that would
 	// only bring it to the front, so the + offers every kind of new tab
@@ -482,8 +464,8 @@
 	}
 
 	/**
-	 * A strip that scrolls brings the tab you switch to into view (⌘9, a
-	 * link that opens an existing tab), as a browser's does, clear of the
+	 * A strip that scrolls brings the tab you switch to into view (a link
+	 * that opens an existing tab), as a browser's does, clear of the
 	 * strip's edges (its scroll-padding). A tab that is still opening
 	 * is 0px wide, so the strip waits for it to finish opening first.
 	 */
@@ -752,7 +734,6 @@
 	>
 		{#each dndItems as item, tabIndex (item.id)}
 			{@const tab = item.tab}
-			{@const tabOrdinal = ordinalOffset + tabIndex + 1}
 			{@const identity = tabLook(tab)}
 			{@const glyph = identity.icon || (ownedRef(tab.route) ? kindIcon(tab.route) : item.icon) || getDefaultIcon(tab.type)}
 			{@const chatId = chatOf(tab)}
@@ -826,22 +807,8 @@
 							/>
 						</span>
 					{:else}
-						<!-- On a ⌘ hold each tab's own label becomes its number:
-						     the title slides up and out, ⌘N slides up and in.
-						     Nothing new enters the screen, which is the point —
-						     the old version floated a saturated blue chip into the
-						     toolbar, the loudest object in an otherwise quiet
-						     window, and it announced the shortcut instead of
-						     teaching which label it belongs to. Every tab flips
-						     because every tab has its own number, browser-style:
-						     leftmost is ⌘1, counting across both panes. -->
-						<span
-							class="tab-label"
-							class:flipping={showPaneHint && tabOrdinal <= 9}
-							use:fadeWhenClipped={identity.title}
-						>
+						<span class="tab-label" use:fadeWhenClipped={identity.title}>
 							<span class="tab-label-text" data-tip-text>{identity.title}</span>
-							<span class="tab-label-hint" aria-hidden="true">{modKeyWord} + {tabOrdinal}</span>
 						</span>
 					{/if}
 				{/if}
@@ -1188,24 +1155,10 @@
 		line-height: 1.35em;
 	}
 
-	.tab-label-text,
-	.tab-label-hint {
+	.tab-label-text {
 		display: block;
 		overflow: hidden;
 		white-space: nowrap;
-		transition: transform var(--motion-state) var(--ease-premium);
-	}
-
-	/* Same face, size AND weight as the label it replaces. It was monospace,
-	   then semibold — both decoration standing in for meaning. The shortcut
-	   isn't code and it isn't emphasis; it's the same label saying something
-	   else for as long as you hold the key, so it should look like the label. */
-	.tab-label-hint {
-		position: absolute;
-		inset: 0;
-		transform: translateY(100%);
-		font-weight: inherit;
-		color: inherit;
 	}
 
 	/* A title that does not fit fades out over its last 24px. */
@@ -1213,19 +1166,7 @@
 		mask-image: linear-gradient(to right, black calc(100% - 24px), transparent);
 	}
 
-	.tab-label.flipping .tab-label-text {
-		transform: translateY(-100%);
-	}
-
-	.tab-label.flipping .tab-label-hint {
-		transform: translateY(0);
-	}
-
-	/* Reduced motion still swaps — the information matters — it just doesn't
-	   travel to get there. */
 	@media (prefers-reduced-motion: reduce) {
-		.tab-label-text,
-		.tab-label-hint,
 		.tab,
 		.tab-close,
 		.new-tab-btn {

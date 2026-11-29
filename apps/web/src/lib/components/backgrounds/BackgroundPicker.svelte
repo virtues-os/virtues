@@ -17,26 +17,13 @@
 	import { background } from '$lib/stores/background.svelte';
 	import Icon from '$lib/components/Icon.svelte';
 	import { parseSetting, pictureTitle, siteSetting, type Picture, type StyleManifest } from '$lib/backgrounds/resolve';
-	import { download, megabytes, thumbnail } from '$lib/backgrounds/controls';
-	import type { AvailableStyle } from '$lib/backgrounds/resolve';
-
-	/** How often, and how many times, the picker asks again while the server fetches its catalog. */
-	const CATALOG_POLL_MS = 1500;
-	const CATALOG_POLLS = 20;
+	import { downloadNote, readStyles, startDownload, thumbnail } from '$lib/backgrounds/controls';
 
 	onMount(() => {
 		background.start();
 		void background.ensureSites();
 		let stopped = false;
-		void (async () => {
-			// Fresh on every visit: styles the server learned of since the app
-			// loaded, and a first catalog the server is still fetching.
-			await background.refresh();
-			for (let i = 0; i < CATALOG_POLLS && background.catalogPending && !stopped; i++) {
-				await new Promise((resolve) => setTimeout(resolve, CATALOG_POLL_MS));
-				if (!stopped) await background.refresh();
-			}
-		})();
+		void readStyles(() => stopped);
 		return () => (stopped = true);
 	});
 
@@ -55,19 +42,6 @@
 	}
 
 	const firsts = (s: StyleManifest) => s.collections.map((c) => c.pictures[0]).filter(Boolean);
-
-	/** What a style not on the server says under its name. */
-	function downloadNote(a: AvailableStyle): string {
-		const p = background.installing[a.style];
-		if (p) return `Downloading, ${Math.floor((100 * p.received_bytes) / Math.max(1, p.total_bytes))}%`;
-		if (background.failed[a.style]) return background.failed[a.style];
-		return `${megabytes(a.bytes)} to download`;
-	}
-
-	function startDownload(style: string) {
-		if (background.installing[style]) return;
-		download(style).catch((error) => console.warn('Background download did not start:', error));
-	}
 </script>
 
 {#snippet card(label: string, picked: boolean, onclick: () => void, images: string[], kind: 'one' | 'many' | 'plain' | 'site' = 'one', note = '')}
@@ -93,7 +67,7 @@
 		{/each}
 		{#each background.available as a (a.style)}
 			{@const preview = a.preview[background.appearance] ?? a.preview.light}
-			{@render card(a.title, false, () => startDownload(a.style), preview ? [preview] : [], 'one', downloadNote(a))}
+			{@render card(a.title, false, () => void startDownload(a.style), preview ? [preview] : [], 'one', downloadNote(a))}
 		{/each}
 	</div>
 

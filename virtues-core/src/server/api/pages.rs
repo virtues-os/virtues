@@ -46,6 +46,8 @@ where
             "/api/pages/search/refs",
             get(search_refs_handler),
         )
+        // The pages the server made for its owner once, by key.
+        .route("/api/default-pages", get(list_default_pages_handler))
         .route(
             "/api/pages/:id",
             get(get_page_handler)
@@ -102,6 +104,13 @@ pub async fn list_pages_handler(
 ) -> Response {
     // Note: workspace_id filter removed - views handle filtering now
     api_response(crate::api::pages::list_pages(&pool, query.limit, query.offset).await)
+}
+
+/// GET /api/default-pages - the pages the server made for its owner once
+/// (`api::default_pages`) that still exist, as `[{ key, page_id, title }]`.
+/// A trashed or purged one is left out.
+pub async fn list_default_pages_handler(State(pool): State<PgPool>) -> Response {
+    api_response(crate::api::default_pages::list(&pool).await)
 }
 
 /// A page, with the document contract it is written under and the one this
@@ -861,5 +870,30 @@ mod tests {
             call(&mut app, Method::GET, &format!("/api/pages/{}/markdown", article.page_id), None).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert_eq!(body, json!({ "format": "tree", "markdown": "R\\&B night.\n" }));
+    }
+
+    /// The default pages answer by key, and a trashed one is left out.
+    #[sqlx::test]
+    async fn default_pages_list_the_ones_that_still_exist(pool: PgPool) {
+        let (mut app, _) = app(&pool);
+        crate::api::default_pages::ensure(&pool).await.unwrap();
+
+        let (status, body) = call(&mut app, Method::GET, "/api/default-pages", None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let keys: Vec<&str> = body.as_array().unwrap().iter().map(|p| p["key"].as_str().unwrap()).collect();
+        assert_eq!(keys, ["founders_letter", "about_virtues", "how_to_use"]);
+        assert_eq!(body[0]["title"], "A note from us");
+
+        let letter = body[0]["page_id"].as_str().unwrap().to_string();
+        let (status, _) = call(&mut app, Method::DELETE, &format!("/api/pages/{letter}"), None).await;
+        assert_eq!(status, StatusCode::OK);
+        let (_, body) = call(&mut app, Method::GET, "/api/default-pages", None).await;
+        assert_eq!(
+            body,
+            json!([
+                { "key": "about_virtues", "page_id": body[0]["page_id"], "title": "About Virtues" },
+                { "key": "how_to_use", "page_id": body[1]["page_id"], "title": "How to use Virtues" },
+            ])
+        );
     }
 }

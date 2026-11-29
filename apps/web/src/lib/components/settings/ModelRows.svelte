@@ -9,12 +9,20 @@
 	 * Pictures is a system role, so it shows only while a model is pinned to
 	 * it, with a way back to the recommended one (the list has no picture
 	 * models to choose from).
+	 *
+	 * While the person's ChatGPT plan answers the text roles, each of those
+	 * rows names the plan's model for the role (the server's `slot_models`,
+	 * read through `modelSlots.loadPlan`) and says "Using ChatGPT plan" under
+	 * it in place of the choice and the cost, with OpenAI's "Manage usage"
+	 * link under the rows. OpenAI asks for both near the model selector.
 	 */
 	import { onMount } from 'svelte';
 	import Button from '$lib/components/Button.svelte';
 	import LoadError from './LoadError.svelte';
 	import { modelSlots, type SlotConfig } from '$lib/stores/modelSlots.svelte';
 	import { getUsageSummary } from '$lib/api/client';
+	import { CHATGPT_USAGE_URL } from '$lib/api/chatgptPlan';
+	import { openExternal } from '$lib/tauri/bridge';
 	import { formatMicrosPrecise } from '$lib/utils/currency';
 	import { openSettingsPage } from '$lib/settings/focus';
 
@@ -23,6 +31,10 @@
 	type Bucket = { label: string; calls: number; cost_micros: number; byo_calls: number };
 	/** Null until the month's usage loads. */
 	let byModel = $state<Bucket[] | null>(null);
+	/** The person's ChatGPT plan answers every text role. Any other state,
+	 *  including one the server couldn't report, reads as it does without a
+	 *  plan until the page opens again. */
+	const onPlan = $derived(modelSlots.plan === 'answering');
 
 	onMount(() => {
 		void modelSlots.load();
@@ -32,6 +44,7 @@
 				// The rows stand without a cost line.
 				byModel = null;
 			});
+		void modelSlots.loadPlan();
 	});
 
 	const roles = $derived(modelSlots.slots.filter((s) => s.language));
@@ -43,6 +56,8 @@
 	}
 
 	function nameOf(slot: SlotConfig): string {
+		const onPlanModel = onPlan ? modelSlots.planModels[slot.key] : undefined;
+		if (onPlanModel) return onPlanModel.name;
 		const id = inUse(slot);
 		return id ? modelSlots.nameOf(id) : 'The recommended model';
 	}
@@ -82,7 +97,11 @@
 					</span>
 					<span class="model">
 						<span class="model-name">{modelSlots.loaded ? nameOf(slot) : ' '}</span>
-						<span class="model-sub">{modelSlots.chosen[slot.key] ? 'Your choice' : 'Recommended'}{cost ? ` · ${cost}` : ''}</span>
+						<span class="model-sub"
+							>{onPlan
+								? 'Using ChatGPT plan'
+								: `${modelSlots.chosen[slot.key] ? 'Your choice' : 'Recommended'}${cost ? ` · ${cost}` : ''}`}</span
+						>
 					</span>
 					<svg class="chev" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="m9 18l6-6l-6-6" /></svg>
 				</button>
@@ -98,6 +117,11 @@
 				</div>
 			{/if}
 		</div>
+		{#if onPlan}
+			<p class="sec-hint">
+				<button type="button" class="settings-link" onclick={() => void openExternal(CHATGPT_USAGE_URL)}>Manage usage</button>
+			</p>
+		{/if}
 	{/if}
 </section>
 

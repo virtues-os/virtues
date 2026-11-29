@@ -43,7 +43,7 @@ describe('pairing a phone', () => {
 		p.cancel();
 	});
 
-	it('succeeds when the handoff device dials in, and undoes nothing', async () => {
+	it('succeeds when the handoff device dials in, and denies only the unused code', async () => {
 		const paired = vi.fn();
 		const p = new DevicePairing(paired);
 		await p.start('ios', 'iPhone');
@@ -52,8 +52,21 @@ describe('pairing a phone', () => {
 		expect(paired).toHaveBeenCalledWith('dev_1');
 		expect(p.phase).toBe('idle');
 		p.cancel();
-		expect(api.pairDeny).not.toHaveBeenCalled();
+		expect(api.pairDeny).toHaveBeenCalledWith('tok_1');
 		expect(api.revokeDevice).not.toHaveBeenCalled();
+	});
+
+	it('revokes the key shown as a QR when the phone types the code instead', async () => {
+		const paired = vi.fn();
+		const p = new DevicePairing(paired);
+		await p.start('ios', 'iPhone');
+		api.getPairingStatus.mockResolvedValue({ status: 'active' });
+		await vi.advanceTimersByTimeAsync(2000);
+		expect(paired).toHaveBeenCalledWith('tok_1');
+		expect(api.revokeDevice).toHaveBeenCalledWith('dev_1');
+		expect(api.pairDeny).not.toHaveBeenCalled();
+		p.cancel();
+		expect(api.revokeDevice).toHaveBeenCalledTimes(1);
 	});
 
 	it('denies the code and revokes the handoff device when cancelled', async () => {

@@ -1,5 +1,5 @@
 /**
- * Promise-based confirm/prompt dialogs.
+ * Promise-based confirm and choice dialogs.
  *
  * Replaces `window.confirm()` / `window.prompt()`, which are unreliable in the
  * Tauri/WKWebView shell — `prompt()` is a no-op there, and a swallowed
@@ -8,7 +8,6 @@
  *
  * Usage (anywhere, including plain .ts):
  *     if (!(await confirmAction({ title: 'Delete page?', danger: true }))) return;
- *     const name = await promptText({ title: 'Project name' });
  *     const id = await chooseFrom({ title: 'All threads', options });
  *
  * A single <DialogHost /> in the app layout renders whatever is pending.
@@ -22,15 +21,6 @@ export interface ConfirmOptions {
 	cancelLabel?: string;
 	/** Red confirm button, for destructive actions. */
 	danger?: boolean;
-}
-
-export interface PromptOptions {
-	title: string;
-	body?: string;
-	placeholder?: string;
-	initialValue?: string;
-	confirmLabel?: string;
-	cancelLabel?: string;
 }
 
 export interface ChoiceOption {
@@ -54,10 +44,6 @@ type PendingConfirm = ConfirmOptions & {
 	kind: 'confirm';
 	resolve: (ok: boolean) => void;
 };
-type PendingPrompt = PromptOptions & {
-	kind: 'prompt';
-	resolve: (value: string | null) => void;
-};
 
 type PendingChoose = ChooseOptions & {
 	kind: 'choose';
@@ -65,7 +51,7 @@ type PendingChoose = ChooseOptions & {
 };
 
 export class DialogStore {
-	pending = $state<PendingConfirm | PendingPrompt | PendingChoose | null>(null);
+	pending = $state<PendingConfirm | PendingChoose | null>(null);
 
 	/** Ask for confirmation. Resolves true only on an explicit confirm. */
 	confirm(options: ConfirmOptions): Promise<boolean> {
@@ -77,14 +63,6 @@ export class DialogStore {
 		});
 	}
 
-	/** Ask for a line of text. Resolves null on cancel or an empty entry. */
-	prompt(options: PromptOptions): Promise<string | null> {
-		this.settle();
-		return new Promise((resolve) => {
-			this.pending = { kind: 'prompt', ...options, resolve };
-		});
-	}
-
 	/** Pick one from a list you can search by typing. Resolves its id, or null on cancel. */
 	choose(options: ChooseOptions): Promise<string | null> {
 		this.settle();
@@ -93,14 +71,13 @@ export class DialogStore {
 		});
 	}
 
-	/** Confirm the open dialog with `value` (text dialogs, the chosen id) or true. */
+	/** Confirm the open dialog: true for a confirm, `value` (the chosen id) for a choice. */
 	accept(value?: string): void {
 		const p = this.pending;
 		if (!p) return;
 		this.pending = null;
 		if (p.kind === 'confirm') p.resolve(true);
-		else if (p.kind === 'choose') p.resolve(value ?? null);
-		else p.resolve(value?.trim() ? value.trim() : null);
+		else p.resolve(value ?? null);
 	}
 
 	/** Dismiss the open dialog — cancel, backdrop click, or Escape. */
@@ -122,10 +99,6 @@ export const dialogStore = new DialogStore();
 /** Shorthand: `if (!(await confirmAction({ title: '…' }))) return;` */
 export const confirmAction = (options: ConfirmOptions): Promise<boolean> =>
 	dialogStore.confirm(options);
-
-/** Shorthand: `const name = await promptText({ title: '…' });` */
-export const promptText = (options: PromptOptions): Promise<string | null> =>
-	dialogStore.prompt(options);
 
 /** Shorthand: `const id = await chooseFrom({ title: '…', options });` */
 export const chooseFrom = (options: ChooseOptions): Promise<string | null> =>

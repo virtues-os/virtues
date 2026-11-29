@@ -21,7 +21,9 @@ describe('eventLine', () => {
 		expect(eventLine(event('edited', { person_id: null, thread_id: 'nb_1', also_about: [] }))).toBe(
 			'You changed its home and its links',
 		);
-		expect(eventLine(event('edited', { due_on: '2030-01-03', due_at: null }))).toBe('You changed the date and the time');
+		expect(eventLine(event('edited', { due_on: '2030-01-03', planned_at: null }))).toBe('You changed the due date and the planned time');
+		// Events from before the planned time had its own name.
+		expect(eventLine(event('edited', { due_at: null }))).toBe('You changed the planned time');
 	});
 
 	it('says who handed a task over', () => {

@@ -11,6 +11,7 @@ use sqlx::PgPool;
 
 use crate::error::{Error, Result};
 
+pub mod cluster;
 pub mod restricted;
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -349,7 +350,8 @@ impl Database {
                         return Err(Error::Database(format!(
                             "Postgres refused the connection: {msg}\n  \
                              hint: on a box install, CLI commands must run as the \
-                             service user — try: sudo -u virtues virtues <command>"
+                             service user. Try: sudo -u {} virtues <command>",
+                            crate::install_manifest::service_user()
                         )));
                     }
                     if start.elapsed() >= budget {

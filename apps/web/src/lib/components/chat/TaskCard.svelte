@@ -6,13 +6,15 @@
 	 * is the same act as finishing it from Tasks. The rows read the shared
 	 * store once it holds the task, so a tick in either place shows in both.
 	 */
-	import type { Task } from "$lib/api/client";
+	import { taskIn, type Task } from "$lib/api/client";
 	import { tasksStore } from "$lib/stores/tasks.svelte";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
-	import { dueLabel } from "$lib/tasks/due";
+	import { taskWhen } from "$lib/tasks/due";
 	import { toast } from "svelte-sonner";
 
-	let { tasks, verb }: { tasks: Task[]; verb: "added" | "updated" } = $props();
+	let { tasks: given, verb }: { tasks: Task[]; verb: "added" | "updated" } = $props();
+	// A tool result from a server below API version 12 names the planned time `due_at`.
+	const tasks = $derived(given.map(taskIn));
 
 	const rows = $derived(tasks.map((t) => tasksStore.find(t.id) ?? t));
 	const heading = $derived(
@@ -75,8 +77,8 @@
 				{:else if t.assignee === "assistant" && t.next_run_at}
 					<span class="chip">Queued</span>
 				{/if}
-				{#if t.due_on && !closed}
-					<span class="chip">{dueLabel(t.due_on, t.due_at)}</span>
+				{#if taskWhen(t) && !closed}
+					<span class="chip">{taskWhen(t)}</span>
 				{/if}
 				{#if t.assignee === "assistant"}
 					<span class="chip">Assistant</span>

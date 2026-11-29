@@ -89,12 +89,11 @@ pub(crate) async fn indexer_lock(pool: &PgPool) -> Result<crate::search::indexer
         .await
         .map_err(|e| Error::Database(format!("taking the indexer lock: {e:#}")))?
         .ok_or_else(|| {
-            Error::Other(
+            Error::Other(format!(
                 "the box's indexer is running right now. Nothing was changed. Wait for it \
-                 to finish and run this again, or stop the server first \
-                 (sudo systemctl stop virtues)."
-                    .into(),
-            )
+                 to finish and run this again, or stop the server first ({}).",
+                crate::service::stop_command("virtues")
+            ))
         })
 }
 

@@ -1,8 +1,8 @@
 <!--
 	The drawing beside the phone step's pairing code: a phone in one line
 	weight, showing the app's own screen. Before the phone pairs, the screen
-	it opens on (Connect to an existing server, with the frame it scans
-	through). Once paired, the phone's own step, with a row per thing it can
+	it scans from (its Setup step's "Scan your server's code", with the frame
+	it scans through). Once paired, the phone's own step, with a row per thing it can
 	share and the word the server's streams support: On once that data is
 	arriving, Not yet before. The drawing invents nothing the server does not
 	report.
@@ -32,7 +32,7 @@
 					{/each}
 				</span>
 			{:else}
-				<span class="phone-picture-title">Connect to an existing server</span>
+				<span class="phone-picture-title">Scan your server's code</span>
 				<svg class="phone-picture-scan" viewBox="0 0 88 88" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
 					<path d="M2 22V8a6 6 0 0 1 6-6h14 M66 2h14a6 6 0 0 1 6 6v14 M86 66v14a6 6 0 0 1-6 6H66 M22 86H8a6 6 0 0 1-6-6V66" />
 				</svg>

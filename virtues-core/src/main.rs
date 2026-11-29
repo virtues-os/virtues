@@ -45,11 +45,48 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         //   2. The box env file the installer wrote, wherever the install put
         //      its data dir (`box_env::path_for_startup`). Lets
         //      `sudo -u virtues virtues init` work without exporting it first.
-        //   3. ./.env in CWD (Mac/dev convention).
+        //   3. .env in the working folder or one above it (Mac/dev convention).
         //   4. ../.env (for running from virtues-core/ during dev).
-        let _ = dotenv::from_path(virtues::box_env::path_for_startup());
-        if dotenv::dotenv().is_err() {
+        //
+        // The box env file belongs to the service user. Root must not let it
+        // say where the install or its state is, or the service user could
+        // point root's `uninstall`, `restore` or `upgrade` at paths it picked
+        // (`virtues::box_env::ROOT_IGNORES`). On a Mac, root also takes only
+        // Virtues' own settings from it (`virtues::box_env::root_takes`). On
+        // Linux the service user has sudo, so the file could give it nothing
+        // more, and a box behind a proxy sets `HTTPS_PROXY` there for root's
+        // `virtues upgrade`.
+        let set_before: Vec<bool> =
+            virtues::box_env::ROOT_IGNORES.iter().map(|k| std::env::var_os(k).is_some()).collect();
+        #[cfg(unix)]
+        let is_root = unsafe { libc::geteuid() } == 0;
+        #[cfg(not(unix))]
+        let is_root = false;
+        let box_env = virtues::box_env::path_for_startup();
+        if is_root && cfg!(target_os = "macos") {
+            virtues::box_env::load_for_root(&box_env);
+        } else {
+            let _ = dotenv::from_path(&box_env);
+        }
+        // Root on a Mac stops there. `dotenv()` looks in the working folder
+        // and every folder above it, and `sudo virtues` can be run from a
+        // folder another account writes in.
+        if !(is_root && cfg!(target_os = "macos")) && dotenv::dotenv().is_err() {
             let _ = dotenv::from_path("../.env");
+        }
+        if is_root {
+            for (key, was_set) in virtues::box_env::ROOT_IGNORES.iter().zip(set_before) {
+                if !was_set {
+                    std::env::remove_var(key);
+                }
+            }
+            // The state locations come from install.json, never the env file
+            // (`cli::storage::settle_for_root`).
+            let cmd = std::env::args().nth(1).unwrap_or_default();
+            if let Err(why) = virtues::cli::storage::settle_for_root(&cmd) {
+                eprintln!("error: {why}");
+                std::process::exit(1);
+            }
         }
 
         // On a box install, DB-touching CLI commands must run as the `virtues`
@@ -205,7 +242,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         // standing setup code; if the box is already claimed it is a one-time
         // code — see `api::pair::cli_pair_code`.
         match virtues::api::pair::cli_pair_code(db.pool()).await {
-            Ok(minted) => print_link_output(&minted),
+            Ok(minted) => print_link_output(&minted, virtues::api::pair::server_id(db.pool()).await.as_deref()),
             Err(e) => {
                 println!();
                 println!("  ⚠  could not produce a pair code: {e}");
@@ -223,7 +260,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // the server's addresses, then waits until a device pairs. The wait is
     // also the client-isolation detector: a code nobody manages to use is the
     // only box-side signal for a network that blocks device-to-device traffic.
-    if let Some(Commands::Pair { no_wait }) = &cli.command {
+    if let Some(Commands::Pair { no_wait, json }) = &cli.command {
         let database_url = virtues::database::normalize_database_url()?;
         let db = virtues::database::Database::new(&database_url)?;
         // On an UNCLAIMED box this shows the standing setup code (it rotates,
@@ -231,15 +268,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         // ONE-TIME code, consumed on use — the always-live standing code is
         // retired at claim. See `api::pair::cli_pair_code`.
         match virtues::api::pair::cli_pair_code(db.pool()).await {
+            Ok(minted) if *json => {
+                // Exactly one object on stdout; everything else goes to stderr.
+                println!("{}", virtues::cli::link::pair_json(&minted));
+                return Ok(());
+            }
             Ok(minted) => {
-                print_link_output(&minted);
+                print_link_output(&minted, virtues::api::pair::server_id(db.pool()).await.as_deref());
                 if !*no_wait {
                     use virtues::cli::link::wait_for_new_device;
                     println!("  Waiting for a device to connect… (Ctrl+C to exit)");
                     match wait_for_new_device(db.pool()).await {
                         Ok(()) => {
                             println!();
-                            println!("  ✓ connected — finish setup in the app.");
+                            println!("  ✓ Connected. Finish setup in the app.");
                         }
                         Err(e) => eprintln!("  (stopped waiting: {e})"),
                     }
@@ -324,7 +366,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             },
             DeviceCommands::Add => match virtues::api::pair::cli_pair_code(pool).await {
                 Ok(minted) => {
-                    print_link_output(&minted);
+                    print_link_output(&minted, virtues::api::pair::server_id(pool).await.as_deref());
                     return Ok(());
                 }
                 Err(e) => {
@@ -433,6 +475,35 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Destructive, root-gated, typed-hostname confirm. Handled here (not in
     // `cli::run`) because it must not require a healthy DB pool — uninstall
     // is exactly what you reach for when the install is broken.
+    if let Some(Commands::Postgres { cmd }) = &cli.command {
+        use virtues::cli::types::PostgresCmd;
+        let PostgresCmd::MoveToBundled { undo } = cmd;
+        let result = if *undo {
+            virtues::cli::postgres_move::undo().await
+        } else {
+            virtues::cli::postgres_move::move_to_bundled().await
+        };
+        if let Err(e) = result {
+            eprintln!("error: {e}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+
+    if let Some(Commands::Storage { cmd }) = &cli.command {
+        use virtues::cli::types::StorageCmd;
+        match cmd {
+            StorageCmd::Show => virtues::cli::storage::show(),
+            StorageCmd::SetPath { key, path } => {
+                if let Err(e) = virtues::cli::storage::set_path(key, path) {
+                    eprintln!("error: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        return Ok(());
+    }
+
     if let Some(Commands::Uninstall { keep_data, purge_models, force }) = &cli.command {
         match virtues::cli::uninstall::run(*keep_data, *purge_models, *force).await {
             Ok(()) => return Ok(()),
@@ -801,8 +872,12 @@ fn print_pair_hero(display: &str, minutes_left: i64) {
     println!("{bot}");
 }
 
-fn print_link_output(minted: &virtues::api::pair::MintedToken) {
-    use virtues::cli::link::{reachable_box_origins, ssh_context, ssh_forward_host, ssh_handoff_block};
+/// `server_id` is this server's id (`api::pair::server_id`): the QR carries
+/// it so the app can refuse any other server, and its fingerprint is printed
+/// for someone who types the code. `None` before the server has first
+/// started, and then the QR is the plain line.
+fn print_link_output(minted: &virtues::api::pair::MintedToken, server_id: Option<&str>) {
+    use virtues::cli::link::{reachable_box_origins, ssh_context, ssh_forward_host, ssh_handoff_block, THIS_MACHINE};
     let is_dev = std::env::var("ENVIRONMENT").map(|v| v == "dev").unwrap_or(false);
     let web_port = std::env::var("VIRTUES_WEB_PORT").unwrap_or_else(|_| "5173".to_string());
     let token = &minted.token;
@@ -828,19 +903,32 @@ fn print_link_output(minted: &virtues::api::pair::MintedToken) {
     let minutes_left = ((seconds_left + 59) / 60).max(1);
     print_pair_hero(&display, minutes_left);
 
-    // A QR of one "address   code" line, the same line printed below for
-    // pasting, so the iPhone app pairs from it exactly as from a paste. The
-    // raw LAN address, because a phone camera can't be assumed to resolve
-    // `.local`. It holds the short-lived code and no key.
-    let qr_line = format!(
-        "http://{}:{}   {display}",
-        virtues::cli::link::forward_host(),
-        virtues::cli::link::INTERNAL_PORT
+    // A QR of one "address   code" line, the shape printed below for
+    // pasting, so the iPhone app pairs from it as from a paste. The raw LAN
+    // address, because a phone camera can't be assumed to resolve `.local`.
+    //
+    // The address carries this server's id as its user part
+    // (`http://<id>@192.168.1.20:8000`), and the app refuses a server that
+    // answers with any other id (`virtues_reach_client::pair`). The user
+    // part is where an app from before the pin can carry it without harm: it
+    // reads the line the same way, and the request it sends works as before.
+    // The QR holds the short-lived code and the id, which is public. No key.
+    let qr_line = virtues::cli::link::qr_pair_line(
+        server_id,
+        &virtues::cli::link::forward_host(),
+        virtues::cli::link::INTERNAL_PORT,
+        &display,
     );
     println!();
     println!("  On an iPhone, scan this with the Virtues app:");
     println!();
     virtues::cli::commands::deploy::print_qr_block(&qr_line);
+    if let Some(fingerprint) = server_id.and_then(virtues_reach_client::pair::server_fingerprint) {
+        println!();
+        println!("  Server fingerprint:  {fingerprint}");
+        println!("    If you type the code, the app shows a fingerprint after it pairs.");
+        println!("    Check that it matches this one.");
+    }
 
     // On SSH: the desktop app needs a route to the box. On isolated networks
     // (office/hotel) mDNS is blocked, so the existing SSH session is the
@@ -866,34 +954,46 @@ fn print_link_output(minted: &virtues::api::pair::MintedToken) {
     // The honest fallback for "no app yet" is where to get one.
     println!();
     println!("  Don't have the app yet?  https://virtues.com/downloads");
-    println!("    Enter the code above in it. A browser cannot pair — pairing is");
-    println!("    a held key, and a browser tab has none.");
+    println!("    Enter the code above in it. A browser can't pair, because");
+    println!("    pairing needs a key that only the app holds.");
 
     // The server's addresses, for the app's "Enter address and code" form when
     // its network search comes up empty: an isolated office LAN, a server on
     // another subnet, a VM behind shared networking. Each line carries the
     // code too, so copying one line fills both fields of that form.
+    //
+    // The loopback line works only in an app on this same machine, so it is
+    // printed apart, under a line that says so.
     let urls = reachable_box_origins(is_dev, &web_port);
-    if !urls.is_empty() {
+    let (here, elsewhere): (Vec<_>, Vec<_>) = urls.iter().partition(|u| u.label == THIS_MACHINE);
+    if !elsewhere.is_empty() {
         println!();
         println!("  If the app can't find this server, paste one of these lines into it:");
-        for url in &urls {
+        for url in &elsewhere {
             println!("    {}   {display}", url.url);
         }
         if let Some(v6) = virtues::net_check::compute_net_status().ipv6_global {
             println!("    http://[{v6}]:8000   {display}");
         }
     }
+    if !here.is_empty() {
+        println!();
+        println!("  Only in the Virtues app on this same computer:");
+        for url in &here {
+            println!("    {}   {display}", url.url);
+        }
+    }
 
     println!("─────────────────────────────────────────────────────────");
 }
 
-/// Re-exec `sudo -u virtues <argv>` when a DB-touching CLI command runs as the
-/// wrong OS user on a box install.
+/// Re-exec `sudo -u <service user> <argv>` when a DB-touching CLI command runs
+/// as the wrong OS user on a box install. The service user is the install
+/// manifest's (`install_manifest::service_user`), `virtues` on a Linux box.
 ///
 /// Box installs talk to Postgres over the Unix socket with peer auth, so the
-/// OS user IS the database identity: only the `virtues` service user (and the
-/// systemd unit, which runs as it) can connect. A human SSH'd in as adam (or
+/// OS user IS the database identity: only the service user (and the systemd
+/// unit, which runs as it) can connect. A human SSH'd in as their own login (or
 /// root) typing `virtues init` would get an instant-but-permanent auth error.
 /// Rather than telling them to retype the command, become the right user.
 ///
@@ -901,7 +1001,7 @@ fn print_link_output(minted: &virtues::api::pair::MintedToken) {
 ///   - argv[1] is one of the DB-touching interactive commands
 ///   - the box env file exists where the installer put it
 ///     (`box_env::installed_path`, the box-install marker)
-///   - the current user isn't already `virtues`
+///   - the current user isn't already the service user
 ///
 /// On exec failure (no sudo rights, etc.) we print the one-line manual hint
 /// and exit — never fall through to the misleading Postgres timeout.
@@ -921,13 +1021,14 @@ fn maybe_reexec_as_service_user() {
     if !virtues::box_env::installed_path().exists() {
         return;
     }
+    let service_user = virtues::install_manifest::service_user();
     let user = std::process::Command::new("id")
         .arg("-un")
         .output()
         .ok()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .unwrap_or_default();
-    if user.is_empty() || user == "virtues" {
+    if user.is_empty() || user == service_user {
         return;
     }
     // The one root moment the NEW binary gets during an upgrade, and the last
@@ -944,10 +1045,10 @@ fn maybe_reexec_as_service_user() {
     if cmd == "migrate" {
         virtues::cli::system_repairs::run();
     }
-    eprintln!("(running as '{user}' — switching to the 'virtues' service user)");
+    eprintln!("(running as '{user}', switching to the '{service_user}' service user)");
     use std::os::unix::process::CommandExt;
     let mut reexec = std::process::Command::new("sudo");
-    reexec.arg("-u").arg("virtues");
+    reexec.arg("-u").arg(service_user);
     // `SSH_CONNECTION` is set in this (login-user) process but stripped by
     // sudo's env_reset. It carries the box-side IP the client reached us on —
     // the only provably-reachable address for the SSH-forward handoff (the LAN
@@ -970,7 +1071,7 @@ fn maybe_reexec_as_service_user() {
     let program = std::env::current_exe().map_or_else(|_| std::path::PathBuf::from(argv0), |p| p);
     let err = reexec.arg(program).args(args).exec();
     eprintln!("could not switch user: {err}");
-    eprintln!("hint: run it as the service user yourself: sudo -u virtues /usr/local/bin/virtues {cmd}");
+    eprintln!("hint: run it as the service user yourself: sudo -u {service_user} /usr/local/bin/virtues {cmd}");
     std::process::exit(1);
 }
 

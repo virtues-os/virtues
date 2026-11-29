@@ -94,6 +94,12 @@ describe('matchSettings', () => {
 		expect(found).toEqual(expect.arrayContaining(['limit-day', 'limit-run', 'ai-cost']));
 	});
 
+	it('finds moving your server for the words people use for a move', () => {
+		for (const q of ['move', 'migrate', 'transfer', 'new computer', 'mini computer', 'laptop']) {
+			expect(ids(q), q).toContain('move-server');
+		}
+	});
+
 	it("matches on the assistant's name as written in titles", () => {
 		expect(ids('ari calls', 'Ari')).toEqual(['preferred-name']);
 		expect(ids('what ari', 'Ari')).toEqual(expect.arrayContaining(['preferred-name']));

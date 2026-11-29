@@ -19,7 +19,7 @@
  * The letter never counts what is late and never says how long ago a day
  * was. A task whose day has passed is written as one you meant to do today.
  */
-import { fromIsoDay } from '$lib/tasks/due';
+import { fromIsoDay, taskDay } from '$lib/tasks/due';
 import type { InboxItem } from './items';
 
 export const LETTER_RANGES = ['day', 'week', 'month'] as const;
@@ -166,6 +166,13 @@ function noticedPara(notes: InboxItem[], src: ComposeSource): LetterPara[] {
 	return [{ pieces }];
 }
 
+/** A thread your server suggests you start. */
+function suggestionPara(suggestions: InboxItem[]): LetterPara[] {
+	if (!suggestions.length) return [];
+	const lead = suggestions.length === 1 ? 'Your server suggests a new thread, ' : 'Your server suggests new threads: ';
+	return [{ pieces: [{ text: lead }, ...listOf(suggestions, (it) => bare(it.title)), { text: '.' }] }];
+}
+
 /** Each question your server asks, in a paragraph of its own so its answers can follow it. */
 function questionParas(questions: InboxItem[]): LetterPara[] {
 	return questions.map((it) => {
@@ -185,7 +192,7 @@ function weekTasks(tasks: InboxItem[], src: ComposeSource): LetterPara[] {
 	const tomorrow = iso(addDays(src.now, 1));
 	const days = new Map<string, InboxItem[]>();
 	for (const it of tasks) {
-		const d = it.task?.due_on ?? '';
+		const d = (it.task && taskDay(it.task)) ?? '';
 		days.set(d, [...(days.get(d) ?? []), it]);
 	}
 	const pieces: Piece[] = [];
@@ -199,8 +206,8 @@ function weekTasks(tasks: InboxItem[], src: ComposeSource): LetterPara[] {
 
 /** Later tasks: the dated ones first, then the ones with no date. */
 function laterTasks(tasks: InboxItem[], src: ComposeSource): LetterPara[] {
-	const dated = tasks.filter((it) => it.task?.due_on);
-	const undated = tasks.filter((it) => !it.task?.due_on);
+	const dated = tasks.filter((it) => it.task && taskDay(it.task));
+	const undated = tasks.filter((it) => !(it.task && taskDay(it.task)));
 	const out: LetterPara[] = [];
 	if (dated.length) out.push({ pieces: taskSentences(dated, 'Further out, you plan to ', 'You also plan to ', src.names) });
 	if (undated.length) {
@@ -286,8 +293,9 @@ export function composeLetter(src: ComposeSource): Letter {
 	const { range, now } = src;
 	const items = src.items.filter((it) => !it.reminded);
 	const asks = items.filter((it) => it.question);
+	const suggestions = items.filter((it) => it.suggestion);
 	const needs = items.filter((it) => it.attention);
-	const rest = items.filter((it) => !it.question && !it.attention);
+	const rest = items.filter((it) => !it.question && !it.suggestion && !it.attention);
 	const ready = rest.filter((it) => it.kind === 'needs' && it.task);
 	const tasks = rest.filter((it) => it.kind === 'task');
 	const notes = rest.filter((it) => it.kind === 'insight');
@@ -299,6 +307,7 @@ export function composeLetter(src: ComposeSource): Letter {
 		...readyPara(ready, src),
 		...todayTasks(today.tasks, src),
 		...noticedPara(today.notes, src),
+		...suggestionPara(suggestions),
 		...questionParas(asks),
 	];
 	if (todayParas.length) parts.push({ key: 'today', name: 'Today', paras: todayParas });
@@ -316,7 +325,7 @@ export function composeLetter(src: ComposeSource): Letter {
 	const server = serverPara(needs);
 	if (server.length) parts.push({ key: 'server', name: 'Your server', paras: server });
 
-	const shown = [...ready, ...today.tasks, ...today.notes, ...asks];
+	const shown = [...ready, ...today.tasks, ...today.notes, ...suggestions, ...asks];
 	if (range !== 'day') shown.push(...week.tasks, ...week.notes);
 	if (range === 'month') shown.push(...later.tasks, ...later.notes);
 	return { stamp: letterStamp(range, now), lede: lede(range, shown, src), parts };
@@ -329,5 +338,5 @@ export function composeLetter(src: ComposeSource): Letter {
 export function moreBeyond(items: InboxItem[], range: LetterRange): boolean {
 	if (range === 'month') return false;
 	const limit = range === 'day' ? 1 : 2;
-	return items.some((it) => !it.reminded && !it.attention && !it.question && (it.kind === 'task' || it.kind === 'insight') && it.ring > limit);
+	return items.some((it) => !it.reminded && !it.attention && !it.question && !it.suggestion && (it.kind === 'task' || it.kind === 'insight') && it.ring > limit);
 }

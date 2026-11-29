@@ -702,8 +702,9 @@ pub async fn set_onboarding_done(pool: &PgPool, done: bool) -> Result<()> {
 
 /// Source ids whose credentials are not a connected data source: every
 /// device source (self-issued bearer: iPhone, Mac, sensor), the pre-iroh
-/// `'__device__'` sentinel, the BYO-AI pseudo-source and the billing
-/// credential. One list, so "connected" means the same thing everywhere.
+/// `'__device__'` sentinel, the BYO-AI pseudo-source, the ChatGPT plan and
+/// the billing credential. One list, so "connected" means the same thing
+/// everywhere.
 pub fn non_source_ids() -> Vec<String> {
     let mut ids: Vec<String> = crate::applet_templates::list_sources_sorted()
         .into_iter()
@@ -712,6 +713,7 @@ pub fn non_source_ids() -> Vec<String> {
         .collect();
     ids.push("__device__".to_string());
     ids.push(crate::api::settings_byo::BYO_SOURCE_ID.to_string());
+    ids.push(crate::api::chatgpt_plan::SOURCE_KEY.to_string());
     ids.push(crate::virtues_api::renew::SOURCE_ID.to_string());
     ids
 }
@@ -930,6 +932,7 @@ mod tests {
         for (id, source) in [
             ("cred_dev", "__device__"),
             ("cred_byo", crate::api::settings_byo::BYO_SOURCE_ID),
+            ("cred_plan", crate::api::chatgpt_plan::SOURCE_KEY),
             ("cred_bill", crate::virtues_api::renew::SOURCE_ID),
             ("cred_ios", "ios"),
         ] {

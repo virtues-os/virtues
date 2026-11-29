@@ -33,6 +33,7 @@
 	               /virtues/devices/:id    — another device, as the box knows it
 	                                         (an iPhone or Mac forwards to Sources)
 	  Server tasks /virtues/server-tasks   — what runs on its own, and how its last runs went
+	  Move         /virtues/move           — moving your server to another computer (coming soon)
 	  Terminal     /virtues/developer/terminal — a shell on your server, from Your server or ⌘K
 
 	There is no "Sign out": auth is the device's proven iroh key, not a server
@@ -69,6 +70,7 @@
 	import DeletedRecordsPage from '$lib/components/settings/DeletedRecordsPage.svelte';
 	import DeletionPage from '$lib/components/settings/DeletionPage.svelte';
 	import SearchPage from '$lib/components/settings/SearchPage.svelte';
+	import MovePage from '$lib/components/settings/MovePage.svelte';
 
 	let { tab, active }: { tab: Tab; active: boolean } = $props();
 
@@ -184,6 +186,7 @@
 		| 'search'
 		| 'devices'
 		| 'server-tasks'
+		| 'move'
 		| 'developer';
 
 	const SECTIONS = [
@@ -198,6 +201,7 @@
 		'search',
 		'devices',
 		'server-tasks',
+		'move',
 		'developer',
 	];
 
@@ -275,6 +279,8 @@
 			<SearchPage />
 		{:else if section === 'server-tasks'}
 			<AppletsPage />
+		{:else if section === 'move'}
+			<MovePage />
 		{:else if section === 'devices'}
 			{#if !sub}
 				<DevicesView {tab} {active} />

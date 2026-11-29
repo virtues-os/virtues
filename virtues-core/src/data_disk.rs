@@ -27,32 +27,6 @@ pub enum DataDisk {
     Missing,
 }
 
-/// The state root this box is configured with.
-///
-/// **From the install manifest, because nothing sets an env var for it.** This
-/// read `VIRTUES_DATA_DIR` first, which no part of the system writes — the
-/// installer takes `DATA_DIR` at install time and bakes the *derived* absolute
-/// paths (`STORAGE_PATH`, `VIRTUES_MODELS_DIR`, …) into the env file, never the
-/// root itself. So on a box installed with a custom `DATA_DIR` this fell back to
-/// `/var/lib/virtues`, found it was not a mount point, and reported an appliance
-/// as having lost its disk — a false "Storage disconnected" on the panel, which
-/// is the single most alarming thing this module can say.
-///
-/// The env var is still honored first as an override for tests and odd layouts;
-/// it just is not the source of truth any more.
-pub(crate) fn data_dir() -> PathBuf {
-    if let Some(v) = std::env::var_os("VIRTUES_DATA_DIR") {
-        return PathBuf::from(v);
-    }
-    if let Some(d) = crate::install_manifest::get()
-        .as_ref()
-        .and_then(|m| m.data_dir.clone())
-    {
-        return d;
-    }
-    PathBuf::from("/var/lib/virtues")
-}
-
 /// `/var/lib/postgresql`, which on a server with a moved cluster is a symlink
 /// into the data dir.
 pub const PG_LINK: &str = "/var/lib/postgresql";
@@ -70,7 +44,7 @@ pub fn relocated_cluster_dir() -> Option<PathBuf> {
         return None;
     }
     let target = std::fs::read_link(PG_LINK).ok()?;
-    moved_into(&target, &data_dir()).then_some(target)
+    moved_into(&target, &crate::paths::data_dir()).then_some(target)
 }
 
 /// Whether a `/var/lib/postgresql` link to `target` is the cluster moved
@@ -87,7 +61,7 @@ fn moved_into(target: &Path, data_dir: &Path) -> bool {
 /// directory on the root filesystem, and reporting that as a fault would
 /// condemn every correct install.
 pub fn status() -> DataDisk {
-    status_of(&data_dir(), relocated_cluster_dir().is_some())
+    status_of(&crate::paths::data_dir(), relocated_cluster_dir().is_some())
 }
 
 /// The decision, with its inputs passed in so it is testable without a mount.

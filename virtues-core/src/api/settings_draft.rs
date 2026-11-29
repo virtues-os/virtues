@@ -734,11 +734,11 @@ mod tests {
     /// The Settings agent's prompt carries every listed value and recent
     /// change; `api::profile::StartWith` says why this one stays out.
     #[test]
-    fn what_excites_them_is_not_shown_to_the_settings_agent() {
+    fn what_brings_them_is_not_shown_to_the_settings_agent() {
         assert!(field("start_with").is_none());
         assert!(!PROFILE_FIELDS.iter().any(|&(f, _)| f == "start_with"));
-        let prompt = draft_prompt(&json!({"start_with": "habit"}), &[]);
-        assert!(!prompt.contains("start_with") && !prompt.contains("habit"), "{prompt}");
+        let prompt = draft_prompt(&json!({"start_with": "insights"}), &[]);
+        assert!(!prompt.contains("start_with") && !prompt.contains("insights"), "{prompt}");
     }
 
     #[test]

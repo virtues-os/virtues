@@ -113,7 +113,7 @@
 						<TextAction quiet onclick={() => r.openApp()}>Open the app anyway</TextAction>
 					{/if}
 					<TextAction quiet onclick={forget}>
-						{forgetArmed ? "Press again to forget. Nothing on your server changes" : `Forget this server on ${device}`}
+						{forgetArmed ? "Press again to forget. Nothing on your server changes." : `Forget this server on ${device}`}
 					</TextAction>
 				{/if}
 			{/snippet}

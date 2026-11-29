@@ -86,7 +86,7 @@ async fn run_request(pool: &PgPool, yjs_state: &YjsState, task: Task, run_limit:
     let message = if first_run {
         brief(&task)
     } else {
-        owner_replies(pool, &task.id).await?.unwrap_or_else(|| CARRY_ON.to_string())
+        owner_replies(pool, &task).await?.unwrap_or_else(|| CARRY_ON.to_string())
     };
 
     let tool_context = crate::tools::ToolContext {
@@ -148,10 +148,12 @@ fn brief(task: &Task) -> String {
     out
 }
 
-/// What the owner said since the last run started: their notes, in order.
-/// `None` when they said nothing new, as on a retry after a failed run.
-async fn owner_replies(pool: &PgPool, task_id: &str) -> Result<Option<String>> {
-    let events = tasks::list_events(pool, task_id).await?;
+/// What the owner said since the last run started: their notes, in order,
+/// and the request as it reads now when they changed its title or
+/// description, which is how they answer from the task's page. `None` when
+/// they said nothing new, as on a retry after a failed run.
+async fn owner_replies(pool: &PgPool, task: &Task) -> Result<Option<String>> {
+    let events = tasks::list_events(pool, &task.id).await?;
     // The newest start is this run's own; the one before it is the last run.
     let starts: Vec<_> = events
         .iter()
@@ -159,13 +161,21 @@ async fn owner_replies(pool: &PgPool, task_id: &str) -> Result<Option<String>> {
         .map(|e| e.created_at)
         .collect();
     let since = starts.len().checked_sub(2).map(|i| starts[i]);
-    let notes: Vec<&str> = events
+    let fresh = |e: &&tasks::TaskEvent| e.author == "owner" && since.map_or(true, |at| e.created_at > at);
+    let mut said: Vec<String> = events
         .iter()
-        .filter(|e| e.kind == "note" && e.author == "owner")
-        .filter(|e| since.map_or(true, |at| e.created_at > at))
-        .filter_map(|e| e.body.get("text").and_then(|v| v.as_str()))
+        .filter(fresh)
+        .filter(|e| e.kind == "note")
+        .filter_map(|e| e.body.get("text").and_then(|v| v.as_str()).map(str::to_string))
         .collect();
-    Ok((!notes.is_empty()).then(|| notes.join("\n\n")))
+    let rewrote = events
+        .iter()
+        .filter(fresh)
+        .any(|e| e.kind == "edited" && (e.body.get("title").is_some() || e.body.get("notes").is_some()));
+    if rewrote {
+        said.push(format!("I changed the request. It now reads:\n\n{}", brief(task)));
+    }
+    Ok((!said.is_empty()).then(|| said.join("\n\n")))
 }
 
 async fn system_prompt(pool: &PgPool, task: &Task) -> String {
@@ -176,11 +186,13 @@ async fn system_prompt(pool: &PgPool, task: &Task) -> String {
         .await
         .unwrap_or_else(|_| "there".to_string());
     let datetime = crate::api::profile::local_datetime_line(pool).await;
-    let due = match (task.due_on, task.due_at) {
-        (_, Some(at)) => format!("\nWanted by: {}", at.to_rfc3339()),
-        (Some(day), None) => format!("\nWanted by: {day}"),
-        _ => String::new(),
-    };
+    let mut due = String::new();
+    if let Some(day) = task.due_on {
+        due.push_str(&format!("\nWanted by: {day}"));
+    }
+    if let Some(at) = task.planned_at {
+        due.push_str(&format!("\nPlanned for: {}", at.to_rfc3339()));
+    }
 
     format!(
         "You are {assistant_name}, {user_name}'s personal AI assistant. {user_name} left you a \
@@ -190,8 +202,8 @@ async fn system_prompt(pool: &PgPool, task: &Task) -> String {
          Use your tools to do the work. Your final reply is the result {user_name} reads on their task \
          list, so write it to them in plain prose. Start with the answer or what you did, in a sentence \
          or two, then give only the detail they need to act on it: a few short paragraphs at most. If \
-         the request is something only {user_name} can do, such as an errand in person, say so in one \
-         sentence and stop. This run marks the request ready with your reply, so do not change its \
+         only {user_name} can do it, such as an errand in person or a call they must make, call \
+         give_back_task with one sentence on why, and stop. This run marks the request ready with your reply, so do not change its \
          status yourself. If you wrote a page for it, call update_task with only result_url, and keep \
          the detail on the page. If you cannot finish without something from them, say exactly what \
          you need. {user_name} accepts the result.",
@@ -211,4 +223,47 @@ async fn spend_last_day(pool: &PgPool) -> Result<i64> {
     .fetch_one(pool)
     .await?;
     Ok(total)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::tasks::TaskPatch;
+    use crate::tools::ToolContext;
+    use serde_json::json;
+
+    async fn claim(pool: &PgPool, id: &str) -> Task {
+        sqlx::query("UPDATE app_tasks SET next_run_at = now() - interval '1 minute' WHERE id = $1")
+            .bind(id)
+            .execute(pool)
+            .await
+            .unwrap();
+        tasks::claim_next_request(pool).await.unwrap().expect("the request is due")
+    }
+
+    /// The owner answers a result by rewriting the request on its page and
+    /// sending it back. The next run hears the request as it reads now; a
+    /// retry with nothing new from them hears nothing.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_rerun_reads_the_request_as_the_owner_rewrote_it(pool: PgPool) {
+        let chat = ToolContext { chat_id: Some("chat_r".into()), ..Default::default() };
+        let made = crate::tools::tasks::create(&pool, &json!({ "tasks": [{ "title": "Find a low-odor primer", "for": "assistant" }] }), &chat).await;
+        let id = made.data["tasks"][0]["id"].as_str().unwrap().to_string();
+        let assistant = Writer { author: Actor::Assistant, chat_id: Some("chat_r".into()), from_request: true };
+        let owner = Writer { author: Actor::Owner, chat_id: None, from_request: false };
+
+        let first = claim(&pool, &id).await;
+        assert_eq!(owner_replies(&pool, &first).await.unwrap(), None);
+        tasks::finish_request_run(&pool, &id, "Two primers are low-odor.", &assistant).await.unwrap();
+
+        let patch = TaskPatch { notes: Some(Some("The hallway has no window.".into())), ..Default::default() };
+        tasks::update_task(&pool, &id, patch, &owner).await.unwrap();
+        let reopen = TaskPatch { status: Some(tasks::Status::Open), ..Default::default() };
+        tasks::update_task(&pool, &id, reopen, &owner).await.unwrap();
+
+        let second = claim(&pool, &id).await;
+        let said = owner_replies(&pool, &second).await.unwrap().expect("the rewrite is heard");
+        assert!(said.starts_with("I changed the request. It now reads:"), "{said}");
+        assert!(said.contains("Find a low-odor primer\n\nThe hallway has no window."), "{said}");
+    }
 }

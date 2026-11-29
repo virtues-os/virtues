@@ -229,6 +229,7 @@ export class ProjectStore {
 			/** A day inside the target's span; null removes the target (`$lib/threads/target`). */
 			target_on?: string | null;
 			target_span?: TargetSpan;
+			main_subject_url?: string | null;
 			sort_order?: number;
 			thing_id?: string | null;
 			current_status?: string | null;

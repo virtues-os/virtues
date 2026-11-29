@@ -4,7 +4,7 @@ import type { InboxItem } from './items';
 import { DEFAULT_SORT, pressSort, tableRows } from './table';
 
 const row = (id: string, over: Partial<Task>, thread: string | null = null): InboxItem =>
-	({ key: `task:${id}`, kind: 'task', ring: 3, title: over.title ?? id, meta: '', threadId: thread, task: { id, title: id, due_on: null, due_at: null, ...over } as Task }) as InboxItem;
+	({ key: `task:${id}`, kind: 'task', ring: 3, title: over.title ?? id, meta: '', threadId: thread, task: { id, title: id, due_on: null, planned_at: null, ...over } as Task }) as InboxItem;
 
 const NAMES: Record<string, string> = { t_bike: 'Fix the bike', t_garden: 'Plan the garden' };
 const keys = (rows: InboxItem[]) => rows.map((r) => r.key);

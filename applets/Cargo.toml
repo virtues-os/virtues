@@ -203,6 +203,11 @@ rustls = { version = "0.23", default-features = false, features = ["ring"] }
 base64 = "0.22"
 # chat_import reads the export zip Claude and ChatGPT email (same build as virtues-core).
 zip = { version = "2", default-features = false, features = ["deflate"] }
+# chat_import reads the SQLite files Hermes Agent and OpenClaw keep their chats
+# in (same build as virtues-reach-client), and OpenClaw's zstd-compressed
+# transcript events and cold archives.
+rusqlite = { version = "0.32", features = ["bundled"] }
+zstd = { version = "0.14", default-features = false }
 urlencoding = "2.1"
 # On-box voice-activity gate (transcription_resolution): decode m4a → mel → run
 # NVIDIA MarbleNet VAD, all pure-Rust so nothing native ships in the appliance.

@@ -14,7 +14,7 @@
 	import type { InboxItem } from '$lib/inbox/items';
 	import { projectColor } from '$lib/sidebar/pin-colors';
 	import { tasksStore } from '$lib/stores/tasks.svelte';
-	import { dueLabel } from '$lib/tasks/due';
+	import { taskWhen } from '$lib/tasks/due';
 	import { durationLabel } from '$lib/tasks/duration';
 	import { whenSentence } from '$lib/inbox/calendar';
 	import { toast } from 'svelte-sonner';
@@ -54,7 +54,14 @@
 	} = $props();
 
 	let card = $state<HTMLElement | null>(null);
-	useClickOutside(() => [anchor, card], () => onClose());
+	// The press that closes the popover can reach this listener after the
+	// host has dropped it, when reading `anchor` from the host throws. The last
+	// anchor seen stands in.
+	let lastAnchor: HTMLElement | null = null;
+	$effect.pre(() => {
+		lastAnchor = anchor;
+	});
+	useClickOutside(() => [lastAnchor, card], () => onClose());
 	useEscapeKey(() => onClose());
 	// A row that leaves the List (done, moved to another heading) takes the popover with it.
 	$effect(() => {
@@ -65,16 +72,16 @@
 	const task = $derived(item?.task ?? null);
 
 	async function removeTime() {
-		if (!task?.due_at) return;
-		const before = { due_on: task.due_on, due_at: task.due_at };
+		if (!task?.planned_at) return;
+		const before = { planned_at: task.planned_at };
 		try {
-			await tasksStore.update(task.id, { due_at: null });
+			await tasksStore.update(task.id, { planned_at: null });
 		} catch (e) {
 			console.error('[CalendarPopover] remove time failed:', e);
 			toast.error("Your server couldn't take the time off", { description: 'Try again' });
 			return;
 		}
-		toast('Time removed. It stays on its day.', {
+		toast(task.due_on ? 'Plan removed. It is still due that day.' : 'Plan removed.', {
 			description: task.title,
 			action: { label: 'Undo', onClick: () => void tasksStore.update(task.id, before).catch(() => toast.error("Your server couldn't put the time back")) },
 		});
@@ -101,8 +108,8 @@
 				{#if task && item.kind === 'task' && task.status !== 'done'}
 					<Button variant="ghost" icon="mynaui:check" onclick={() => onDone(item)}>Done</Button>
 				{/if}
-				{#if task?.due_at}
-					<span class="end"><TextAction quiet onclick={removeTime}>Remove time</TextAction></span>
+				{#if task?.planned_at}
+					<span class="end"><TextAction quiet onclick={removeTime}>Remove plan</TextAction></span>
 				{/if}
 			</div>
 		{:else if thread}
@@ -118,7 +125,7 @@
 							<button type="button" class="task" onclick={() => onPickItem(it.key)}>
 								<span class="edge" style:background={projectColor(thread)}></span>
 								<span class="tname">{it.title}</span>
-								{#if it.task?.due_on}<span class="due">{dueLabel(it.task.due_on, it.task.due_at)}</span>{/if}
+								{#if it.task && taskWhen(it.task)}<span class="due">{taskWhen(it.task)}</span>{/if}
 							</button>
 						</li>
 					{/each}

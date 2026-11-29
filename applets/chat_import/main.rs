@@ -1,21 +1,32 @@
-//! Chat import: one-time ingest of a Claude or ChatGPT conversation export
-//! into the AI-chat ontology.
+//! Chat import: one-time ingest of past AI chats into the AI-chat ontology,
+//! from a Claude or ChatGPT export, or from the chats Hermes Agent or
+//! OpenClaw keep on the person's computer.
 //!
 //! Manual-trigger only (no cron). The `/api/chat-import/upload` route streams
 //! the upload into its staging folder and starts this action with
-//! `payload = { "file_path": "..." }`. Each conversation's shape says which
-//! site it came from.
+//! `payload = { "file_path": "..." }`. The file's content says what it is:
 //!
-//! The file is either the zip the site emails or a conversations JSON file
-//! from inside it. ChatGPT splits a large export into numbered files
-//! (`conversations-000.json`, ...), and every one in the zip is read. The JSON
-//! is read one conversation at a time on a blocking thread and written in
-//! batches as it goes, so memory stays flat however large the export is, and
-//! a file cut off partway still keeps what came before the cut.
+//!   - a zip: the export a site emails, or a zipped Hermes or OpenClaw
+//!     folder. Every part of it that holds chats is read.
+//!   - a JSON array: the conversations file from inside an export. Each
+//!     conversation's shape says which site it came from. ChatGPT splits a
+//!     large export into numbered files (`conversations-000.json`, ...).
+//!   - a SQLite database: Hermes Agent's `state.db` or an OpenClaw agent's
+//!     `openclaw-agent.sqlite` (`hermes.rs`, `openclaw.rs`), told apart by
+//!     their tables. The Mac app uploads a snapshot of the live file.
+//!   - JSONL: an older OpenClaw's transcripts, or a zstd-compressed one of
+//!     its cold archives.
 //!
-//! Rows dedup on `source_stream_id`, so importing a fresher export later only
+//! Everything is read on a blocking thread and written in batches as it goes,
+//! so memory stays flat however large the file is, and a file cut off partway
+//! still keeps what came before the cut.
+//!
+//! Rows dedup on `source_stream_id`, so importing a fresher file later only
 //! adds the new messages (`ON CONFLICT DO NOTHING`).
 
+mod hermes;
+mod openclaw;
+mod sqlite;
 mod transform;
 
 use std::collections::BTreeSet;
@@ -63,15 +74,74 @@ async fn main() -> Result<()> {
     if let Err(e) = std::fs::remove_file(&file_path) {
         tracing::warn!("chat_import: could not remove the upload {}: {e}", file_path.display());
     }
-    let tally = result?;
+    let (tally, found) = result?;
     if tally.parsed == 0 {
-        bail!(
-            "This file has no chats in it. Use the zip that Claude or ChatGPT emails you, \
-             or the conversations.json inside it."
-        );
+        bail!("{}", found.nothing_in_it());
     }
     output_with_records(&tally.summary(), &input.config, tally.written as i64)?;
     Ok(())
+}
+
+/// What an upload turned out to hold, for the sentence when it has no chats.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Found {
+    Export,
+    Hermes,
+    OpenClaw,
+}
+
+impl Found {
+    fn nothing_in_it(self) -> &'static str {
+        match self {
+            Found::Export => {
+                "This file has no chats in it. Use the zip that Claude or ChatGPT emails you, \
+                 or the conversations.json inside it."
+            }
+            Found::Hermes => {
+                "This Hermes Agent file has no chats in it. Group chats, scheduled runs and \
+                 subagents are left out."
+            }
+            Found::OpenClaw => {
+                "This OpenClaw file has no chats in it. Group chats, scheduled runs and \
+                 subagents are left out."
+            }
+        }
+    }
+}
+
+/// Hands parsed messages to the writer in batches of [`BATCH`].
+pub(crate) struct Batch<'a> {
+    sink: &'a mut dyn FnMut(Vec<ConversationMsg>) -> Result<()>,
+    rows: Vec<ConversationMsg>,
+    pushed: usize,
+}
+
+impl<'a> Batch<'a> {
+    pub(crate) fn new(sink: &'a mut dyn FnMut(Vec<ConversationMsg>) -> Result<()>) -> Self {
+        Self { sink, rows: Vec::new(), pushed: 0 }
+    }
+
+    pub(crate) fn push(&mut self, m: ConversationMsg) -> Result<()> {
+        self.pushed += 1;
+        self.rows.push(m);
+        if self.rows.len() >= BATCH {
+            self.flush()?;
+        }
+        Ok(())
+    }
+
+    fn flush(&mut self) -> Result<()> {
+        if self.rows.is_empty() {
+            return Ok(());
+        }
+        (self.sink)(std::mem::take(&mut self.rows))
+    }
+
+    /// Hand on what is left. A reader that failed partway still calls this,
+    /// so what it read before the failure is kept.
+    pub(crate) fn finish(mut self) -> Result<()> {
+        self.flush()
+    }
 }
 
 /// A file inside one of the upload route's staging folders, ending `.upload`,
@@ -128,7 +198,7 @@ impl Tally {
 }
 
 /// Parse on a blocking thread and write each batch as it arrives.
-async fn import(path: &Path, pool: &sqlx::PgPool) -> Result<Tally> {
+async fn import(path: &Path, pool: &sqlx::PgPool) -> Result<(Tally, Found)> {
     let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<ConversationMsg>>(2);
     let owned = path.to_path_buf();
     let parser = tokio::task::spawn_blocking(move || {
@@ -143,53 +213,120 @@ async fn import(path: &Path, pool: &sqlx::PgPool) -> Result<Tally> {
         tally.add(&batch);
         tally.written += conversations::write_messages(pool, &batch).await?;
     }
-    parser.await.context("the export reader stopped unexpectedly")??;
-    Ok(tally)
+    let found = parser.await.context("the export reader stopped unexpectedly")??;
+    Ok((tally, found))
 }
 
-/// Read every message in the export at `path`, a zip or a bare JSON array,
-/// handing them to `sink` in batches.
-fn read_export(path: &Path, sink: &mut dyn FnMut(Vec<ConversationMsg>) -> Result<()>) -> Result<()> {
-    let mut file = File::open(path).with_context(|| format!("could not open {}", path.display()))?;
-    let mut magic = [0u8; 4];
-    let is_zip = file.read(&mut magic)? == 4 && magic == *b"PK\x03\x04";
-    file.seek(SeekFrom::Start(0))?;
+/// A zstd frame's first four bytes: an OpenClaw cold archive.
+const ZSTD_MAGIC: [u8; 4] = [0x28, 0xB5, 0x2F, 0xFD];
 
-    if !is_zip {
-        let mut reader = BufReader::new(file);
-        if !starts_with_array(&mut reader)? {
-            bail!("This file is not a chat export. Use the zip that Claude or ChatGPT emails you.");
-        }
-        return stream_elements(reader, sink).context(
-            "This file stops partway through. Download the export again and retry; \
-             the chats before the break were kept.",
+/// Read every message in the file at `path`, handing them to `sink` in
+/// batches, and say what the file held.
+fn read_export(path: &Path, sink: &mut dyn FnMut(Vec<ConversationMsg>) -> Result<()>) -> Result<Found> {
+    let mut file = File::open(path).with_context(|| format!("could not open {}", path.display()))?;
+    let mut head = [0u8; 16];
+    let n = read_head(&mut file, &mut head)?;
+    file.seek(SeekFrom::Start(0))?;
+    let head = &head[..n];
+
+    if head.starts_with(b"PK\x03\x04") {
+        return read_zip(file, sink);
+    }
+    if head == sqlite::MAGIC {
+        let conn = sqlite::open(path, true)?;
+        let mut out = Batch::new(sink);
+        let found = read_database(&conn, &mut openclaw::Sessions::default(), &mut out);
+        out.finish()?;
+        return found?.context(
+            "This database is not one Hermes Agent or OpenClaw keeps its chats in. \
+             Choose state.db from Hermes Agent, or openclaw-agent.sqlite from OpenClaw.",
         );
     }
+    if head.starts_with(&ZSTD_MAGIC) {
+        let mut out = Batch::new(sink);
+        let read = openclaw::read_cold_from(file, &openclaw::Sessions::default(), &mut out);
+        out.finish()?;
+        read?;
+        return Ok(Found::OpenClaw);
+    }
 
+    let mut reader = BufReader::new(file);
+    match first_byte(&mut reader)? {
+        Some(b'[') => {
+            stream_elements(reader, sink).context(
+                "This file stops partway through. Download the export again and retry; \
+                 the chats before the break were kept.",
+            )?;
+            Ok(Found::Export)
+        }
+        Some(b'{') => {
+            let mut out = Batch::new(sink);
+            let read = openclaw::read_jsonl(reader, "openclaw", &openclaw::Sessions::default(), &mut out);
+            out.finish()?;
+            read?;
+            Ok(Found::OpenClaw)
+        }
+        _ => bail!(
+            "This file is not a chat export. Use the zip that Claude or ChatGPT emails you, \
+             or the file Hermes Agent or OpenClaw keeps its chats in."
+        ),
+    }
+}
+
+/// Fill `buf` from the start of `file`, as far as the file goes.
+fn read_head(file: &mut File, buf: &mut [u8]) -> Result<usize> {
+    let mut n = 0;
+    while n < buf.len() {
+        match file.read(&mut buf[n..])? {
+            0 => break,
+            read => n += read,
+        }
+    }
+    Ok(n)
+}
+
+/// Read a Hermes Agent or OpenClaw database, or say it is neither.
+fn read_database(conn: &rusqlite::Connection, sessions: &mut openclaw::Sessions, out: &mut Batch) -> Result<Option<Found>> {
+    let tables = sqlite::tables(conn)?;
+    // OpenClaw first: its transcript table is the one neither shares.
+    if openclaw::is_openclaw(conn, &tables)? {
+        openclaw::read_sqlite(conn, &tables, sessions, out)?;
+        Ok(Some(Found::OpenClaw))
+    } else if hermes::is_hermes(conn, &tables)? {
+        hermes::read(conn, out)?;
+        Ok(Some(Found::Hermes))
+    } else {
+        Ok(None)
+    }
+}
+
+/// Read a zip: an export a site emails, or a zipped Hermes or OpenClaw
+/// folder. Databases are read first, so the sessions they pass over are
+/// passed over in the archives and transcripts beside them too.
+fn read_zip(file: File, sink: &mut dyn FnMut(Vec<ConversationMsg>) -> Result<()>) -> Result<Found> {
     let mut archive = zip::ZipArchive::new(file).context(
         "This zip could not be opened. It may not have finished downloading. \
          Download it again and retry.",
     )?;
-    let names: Vec<String> = archive
-        .file_names()
-        .filter(|n| is_conversations_file(n))
-        .map(str::to_string)
-        .collect();
-    if names.is_empty() {
-        bail!(
-            "This zip has no conversations.json in it. Use the export zip that \
-             Claude or ChatGPT emails you."
-        );
-    }
+    // Finder adds a `__MACOSX` folder of file metadata to a zip it makes.
+    let names: Vec<String> =
+        archive.file_names().filter(|n| !n.starts_with("__MACOSX/")).map(str::to_string).collect();
+    let mut found: Option<Found> = None;
+
+    let mut out = Batch::new(sink);
+    let local = read_zip_local(&mut archive, &names, &mut out, &mut found);
+    out.finish()?;
+    local?;
+
     let mut read_any = false;
-    for name in names {
+    for name in names.iter().filter(|n| is_conversations_file(n)) {
         let entry = archive
-            .by_name(&name)
+            .by_name(name)
             .context("Part of this zip is damaged. Download the export again and retry.")?;
         let mut reader = BufReader::new(entry);
         // A split export carries an index file beside its numbered parts;
         // anything that is not a list of conversations is passed over.
-        if !starts_with_array(&mut reader)? {
+        if first_byte(&mut reader)? != Some(b'[') {
             tracing::info!("chat_import: {name} is not a list of conversations; skipping it");
             continue;
         }
@@ -199,32 +336,138 @@ fn read_export(path: &Path, sink: &mut dyn FnMut(Vec<ConversationMsg>) -> Result
         )?;
         read_any = true;
     }
-    if !read_any {
-        bail!(
-            "This zip has no conversations in it. Use the export zip that \
-             Claude or ChatGPT emails you."
-        );
+    if read_any {
+        found.get_or_insert(Found::Export);
+    }
+    found.context(
+        "This zip has no chats in it. Use the export zip that Claude or ChatGPT emails you, \
+         or a zip of the folder Hermes Agent or OpenClaw keeps its chats in.",
+    )
+}
+
+/// The Hermes and OpenClaw parts of a zip: databases (with the `-wal` beside
+/// each), a legacy `sessions.json` index, cold archives and transcripts.
+fn read_zip_local(
+    archive: &mut zip::ZipArchive<File>,
+    names: &[String],
+    out: &mut Batch,
+    found: &mut Option<Found>,
+) -> Result<()> {
+    let damaged = "Part of this zip is damaged. Copy the folder again and retry.";
+    let mut sessions = openclaw::Sessions::default();
+
+    let databases: Vec<&String> = names.iter().filter(|n| is_database_name(n)).collect();
+    if !databases.is_empty() {
+        let scratch = Scratch::new()?;
+        for name in databases {
+            let db = scratch.0.join("store.db");
+            let wal = scratch.0.join("store.db-wal");
+            extract(archive, name, &db).context(damaged)?;
+            let wal_name = format!("{name}-wal");
+            if names.contains(&wal_name) {
+                extract(archive, &wal_name, &wal).context(damaged)?;
+            }
+            let mut head = [0u8; 16];
+            if read_head(&mut File::open(&db)?, &mut head)? == head.len() && head == *sqlite::MAGIC {
+                let conn = sqlite::open(&db, false)?;
+                match read_database(&conn, &mut sessions, out)? {
+                    Some(f) => {
+                        found.get_or_insert(f);
+                    }
+                    None => tracing::info!("chat_import: {name} holds no agent's chats; skipping it"),
+                }
+            }
+            for leftover in ["store.db", "store.db-wal", "store.db-shm"] {
+                let _ = std::fs::remove_file(scratch.0.join(leftover));
+            }
+        }
+    }
+
+    for name in names.iter().filter(|n| base_name(n) == "sessions.json") {
+        let entry = archive.by_name(name).context(damaged)?;
+        match serde_json::from_reader::<_, serde_json::Value>(BufReader::new(entry)) {
+            Ok(index) => sessions.add_index(&index),
+            Err(e) => tracing::info!("chat_import: {name} is not a sessions index ({e}); skipping it"),
+        }
+    }
+
+    for name in names {
+        let base = base_name(name);
+        // A deleted session's archive, or one a reset set aside, is not
+        // part of any chat the person kept.
+        if base.contains(".deleted.") || base.contains(".reset.") {
+            continue;
+        }
+        let before = out.pushed;
+        if base.ends_with(".jsonl.zst") {
+            let entry = archive.by_name(name).context(damaged)?;
+            openclaw::read_cold_from(entry, &sessions, out)?;
+        } else if base.ends_with(".jsonl") {
+            let entry = archive.by_name(name).context(damaged)?;
+            let fallback = base.trim_end_matches(".jsonl").to_string();
+            openclaw::read_jsonl(BufReader::new(entry), &fallback, &sessions, out)?;
+        }
+        if out.pushed > before {
+            found.get_or_insert(Found::OpenClaw);
+        }
     }
     Ok(())
+}
+
+/// A file in a zip that may be an agent's database.
+fn is_database_name(name: &str) -> bool {
+    let base = base_name(name);
+    [".db", ".sqlite", ".sqlite3"].iter().any(|ext| base.ends_with(ext))
+}
+
+fn base_name(name: &str) -> &str {
+    name.rsplit('/').next().unwrap_or(name)
+}
+
+/// Copy one zip entry to `to`, readable only by this user.
+fn extract(archive: &mut zip::ZipArchive<File>, name: &str, to: &Path) -> Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut entry = archive.by_name(name)?;
+    let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(to)?;
+    std::io::copy(&mut entry, &mut file)?;
+    Ok(())
+}
+
+/// A private folder for databases taken out of a zip, removed when dropped.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Result<Self> {
+        use std::os::unix::fs::DirBuilderExt;
+        let dir = std::env::temp_dir().join(format!("virtues-chat-import-scratch-{}", uuid::Uuid::new_v4()));
+        std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+        Ok(Self(dir))
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// `conversations.json`, or a numbered part of it (`conversations-000.json`),
 /// in any folder of the zip.
 fn is_conversations_file(name: &str) -> bool {
-    let base = name.rsplit('/').next().unwrap_or(name);
+    let base = base_name(name);
     base.starts_with("conversations") && base.ends_with(".json")
 }
 
-/// Whether the next non-blank character is `[`, without consuming it.
-fn starts_with_array<R: Read>(reader: &mut BufReader<R>) -> Result<bool> {
+/// The next non-blank byte, without consuming it.
+fn first_byte<R: Read>(reader: &mut BufReader<R>) -> Result<Option<u8>> {
     loop {
         let buf = reader.fill_buf()?;
         let Some(&first) = buf.first() else {
-            return Ok(false);
+            return Ok(None);
         };
         let blank = buf.iter().take_while(|b| b.is_ascii_whitespace()).count();
         if blank == 0 {
-            return Ok(first == b'[');
+            return Ok(Some(first));
         }
         reader.consume(blank);
     }
@@ -297,6 +540,8 @@ fn display_name(provider: &str) -> &str {
     match provider {
         "chatgpt" => "ChatGPT",
         "claude" => "Claude",
+        hermes::PROVIDER => "Hermes Agent",
+        openclaw::PROVIDER => "OpenClaw",
         other => other,
     }
 }
@@ -392,12 +637,127 @@ mod tests {
     }
 
     #[test]
-    fn a_zip_without_conversations_fails_with_a_reason() {
+    fn a_zip_without_chats_fails_with_a_reason() {
         let path = temp_path("other.zip");
         zip_with(&path, &[("notes.txt", b"hello")]);
         let err = collect(&path).unwrap_err().to_string();
         std::fs::remove_file(&path).unwrap();
-        assert!(err.contains("no conversations.json"), "{err}");
+        assert!(err.contains("has no chats"), "{err}");
+    }
+
+    /// A Hermes database in WAL mode whose last message is still only in the
+    /// `-wal`, as a live one often is: the main file and the `-wal` bytes.
+    fn hermes_with_wal() -> (Vec<u8>, Vec<u8>) {
+        let dir = std::env::temp_dir().join(format!("chat_import_test_wal_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("state.db");
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT NOT NULL, started_at REAL NOT NULL);
+             CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT, timestamp REAL);
+             INSERT INTO sessions VALUES ('s', 'cli', 1700000000);
+             INSERT INTO messages VALUES (1, 's', 'user', 'Plan a picnic', 1700000000);
+             PRAGMA wal_checkpoint(TRUNCATE);
+             PRAGMA wal_autocheckpoint = 0;
+             INSERT INTO messages VALUES (2, 's', 'assistant', 'Bring a blanket.', 1700000001);",
+        )
+        .unwrap();
+        let main = std::fs::read(&db).unwrap();
+        let wal = std::fs::read(dir.join("state.db-wal")).unwrap();
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+        (main, wal)
+    }
+
+    #[test]
+    fn reads_a_bare_hermes_database() {
+        let (main, _) = hermes_with_wal();
+        let path = temp_path("state.upload");
+        std::fs::write(&path, main).unwrap();
+        let mut rows = Vec::new();
+        let found = read_export(&path, &mut |b| {
+            rows.extend(b);
+            Ok(())
+        })
+        .unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(found, Found::Hermes);
+        // The main file alone has only what was checkpointed into it.
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].content, "Plan a picnic");
+    }
+
+    #[test]
+    fn a_zipped_hermes_folder_reads_its_wal_too() {
+        let (main, wal) = hermes_with_wal();
+        let path = temp_path("hermes.zip");
+        zip_with(
+            &path,
+            &[
+                (".hermes/state.db", &main),
+                (".hermes/state.db-wal", &wal),
+                ("__MACOSX/.hermes/._state.db", b"\x00\x05\x16\x07 resource fork"),
+                (".hermes/logs/agent.log", b"started"),
+            ],
+        );
+        let rows = collect(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let said: Vec<_> = rows.iter().map(|r| r.content.as_str()).collect();
+        assert_eq!(said, ["Plan a picnic", "Bring a blanket."]);
+    }
+
+    #[test]
+    fn a_zipped_legacy_openclaw_folder_honors_its_index() {
+        let header = |id: &str| serde_json::json!({ "type": "session", "id": id, "timestamp": "2026-01-01T10:00:00Z", "cwd": "/" }).to_string();
+        let said = |text: &str, ms: i64| {
+            serde_json::json!({ "type": "message", "id": "e1", "parentId": null, "timestamp": "2026-01-01T10:00:00Z",
+                "message": { "role": "user", "content": text, "timestamp": ms } })
+            .to_string()
+        };
+        let direct = format!("{}\n{}\n", header("a1"), said("Find me a recipe for dal", 1_767_261_600_000));
+        let group = format!("{}\n{}\n", header("b2"), said("Nick: who is bringing snacks", 1_767_261_700_000));
+        let index = serde_json::json!({
+            "agent:main:main": { "sessionId": "a1", "chatType": "direct" },
+            "agent:main:telegram:group:7": { "sessionId": "b2", "chatType": "group" }
+        })
+        .to_string();
+        let path = temp_path("openclaw.zip");
+        zip_with(
+            &path,
+            &[
+                ("sessions/sessions.json", index.as_bytes()),
+                ("sessions/a1.jsonl", direct.as_bytes()),
+                ("sessions/b2.jsonl", group.as_bytes()),
+                ("sessions/a1.jsonl.deleted.2026-01-02", direct.as_bytes()),
+            ],
+        );
+        let mut rows = Vec::new();
+        let found = read_export(&path, &mut |b| {
+            rows.extend(b);
+            Ok(())
+        })
+        .unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(found, Found::OpenClaw);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].content, "Find me a recipe for dal");
+        assert_eq!(rows[0].conversation_id, "a1");
+    }
+
+    #[test]
+    fn an_unknown_file_and_a_database_of_something_else_say_why() {
+        let path = temp_path("notes.upload");
+        std::fs::write(&path, "just some notes").unwrap();
+        let err = collect(&path).unwrap_err().to_string();
+        std::fs::remove_file(&path).unwrap();
+        assert!(err.contains("not a chat export"), "{err}");
+
+        let path = temp_path("other.upload");
+        rusqlite::Connection::open(&path).unwrap().execute_batch("CREATE TABLE photos (id INTEGER);").unwrap();
+        let err = collect(&path).unwrap_err().to_string();
+        std::fs::remove_file(&path).unwrap();
+        assert!(err.contains("not one Hermes Agent or OpenClaw keeps"), "{err}");
     }
 
     #[test]
@@ -457,5 +817,10 @@ mod tests {
             tally.summary(),
             "Your ChatGPT and Claude chats from November 2023 to December 2024 were already here."
         );
+        let mut agent = rows.clone();
+        agent[0].provider = hermes::PROVIDER.into();
+        tally.add(&agent);
+        tally.written = 1;
+        assert!(tally.summary().starts_with("Brought in your ChatGPT, Claude and Hermes Agent chats"));
     }
 }

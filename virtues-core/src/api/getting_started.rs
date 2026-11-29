@@ -17,6 +17,7 @@ use axum::{extract::State, http::StatusCode, response::IntoResponse, Json};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 
+use crate::api::subscription::Payment;
 use crate::error::{Error, Result};
 use crate::middleware::auth::AuthUser;
 use crate::server::webhook::AppState;
@@ -31,7 +32,7 @@ pub const AGENT_MODE: &str = "getting_started";
 /// The steps, in walking order. `timeline` was split out of `interview` on
 /// 2026-09-24 for Setup (agents/build/onboarding.md), where drawing the
 /// chapters and the interview are separate, separately skippable steps. The
-/// retiring chat room never asks it (see [`script`]).
+/// retiring chat room's prompt block leaves it out.
 pub const STEP_IDS: [&str; 5] = [
     "connect_ai",
     "introductions",
@@ -61,9 +62,11 @@ pub struct Step {
     pub id: &'static str,
     pub title: &'static str,
     pub status: StepStatus,
-    /// How a done step got done, where it matters ("subscription" | "byo"),
+    /// How a done step got done, where it matters ("subscription" | "byo" |
+    /// "chatgpt_plan"),
     /// or, on an open `connect_ai`, "linked": signed in, with no
-    /// subscription behind the account.
+    /// subscription behind the account, or "unchecked": signed in, and the
+    /// Virtues account service couldn't be asked whether the account pays.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub via: Option<&'static str>,
     /// Server-authored copy for the step's current state — render verbatim.
@@ -92,8 +95,10 @@ pub struct Step {
 #[derive(Debug, Clone, Serialize)]
 pub struct GettingStartedState {
     /// Setup's answer to "can this box call a model": a link atlas says is
-    /// paid (or can't be asked about), or an active BYO route. The dev skip
-    /// (`VIRTUES_DEV_SKIP_SETUP`) counts, or every checkout would open locked.
+    /// paid, or an active BYO route. A link atlas can't be asked about is not
+    /// counted: the step stays open and says the server couldn't check. The
+    /// dev skip (`VIRTUES_DEV_SKIP_SETUP`) counts, or every checkout would
+    /// open locked.
     /// Stricter than `ai_connected()`, the per-turn gate, which counts any
     /// link: a free account's turns reach the gateway and are refused there
     /// with the wallet's own reason, while Setup keeps the step open.
@@ -127,7 +132,7 @@ impl GettingStartedState {
     pub fn render_prompt_block(&self) -> String {
         let mut out = String::from("<getting_started>\n");
         // The room's prompt names four steps; the timeline is Setup's, and
-        // the room never asks it (see [`script`]).
+        // the room never asks it.
         for s in self.steps.iter().filter(|s| s.id != "timeline") {
             let status = match s.status {
                 StepStatus::Done => "done",
@@ -166,8 +171,45 @@ fn title(id: &str) -> &'static str {
     }
 }
 
+/// What the open `connect_ai` step says when the server couldn't ask the
+/// Virtues account service whether the account pays.
+pub const UNCHECKED_DETAIL: &str = "Your server couldn't check your subscription with Virtues. Check your server's internet connection. This step updates once your server can check.";
+
+/// How `connect_ai` reads: whether AI is connected, how, and what the step
+/// says. `linked` is the account step being done, `payment` what atlas says
+/// stands behind it (`None` when nothing was asked).
+struct ConnectAi {
+    connected: bool,
+    via: Option<&'static str>,
+    detail: Option<String>,
+}
+
+fn connect_ai_reading(linked: bool, skip: bool, payment: Option<Payment>, byo: bool) -> ConnectAi {
+    let account = linked && (skip || payment == Some(Payment::Paid));
+    let via = if account {
+        Some("subscription")
+    } else if byo {
+        Some("byo")
+    } else {
+        match payment {
+            // Signed in, nothing paid: the step says so instead of offering a
+            // sign-in they already did.
+            Some(Payment::Free) => Some("linked"),
+            Some(Payment::Unknown) => Some("unchecked"),
+            // A dead key gets no `via`, so the step offers signing in again.
+            _ => None,
+        }
+    };
+    ConnectAi {
+        connected: account || byo,
+        detail: (via == Some("unchecked")).then(|| UNCHECKED_DETAIL.to_string()),
+        via,
+    }
+}
+
 /// Can the box call a model right now. The light predicate for the chat
-/// turn: the subscription key or an active BYO row, plus the dev skip. It
+/// turn: the subscription key, an active BYO row or a signed-in ChatGPT
+/// plan, plus the dev skip. It
 /// counts a free account's link on purpose: asking atlas on every turn
 /// would slow each one, and the wallet refuses an unpaid call with a better
 /// reason than this could. Setup's stricter reading is
@@ -180,7 +222,9 @@ pub async fn ai_connected(pool: &PgPool) -> bool {
     let linked = crate::virtues_api::renew::has_api_key(pool)
         .await
         .unwrap_or(false);
-    linked || crate::api::settings_byo::byo_is_active(pool).await
+    linked
+        || crate::api::settings_byo::byo_is_active(pool).await
+        || crate::api::chatgpt_plan::is_signed_in(pool).await
 }
 
 fn dev_skip() -> bool {
@@ -206,21 +250,27 @@ pub async fn compute(pool: &PgPool) -> Result<GettingStartedState> {
     };
 
     let byo = crate::api::settings_byo::byo_is_active(pool).await;
+    let chatgpt_plan = crate::api::chatgpt_plan::is_signed_in(pool).await;
     // `account` is the link, or the dev skip marking every setup step done —
     // which is exactly the dev arm this needs. A link is identity, not
     // billing: Setup signs in before pairing, so a free account links too,
     // and counting that as AI passed the person over Subscription onto an
-    // empty wallet. So a link counts only when atlas says it pays, or when
-    // atlas can't be asked (an outage must not reopen a paid step).
+    // empty wallet. So a link counts only when atlas says it pays.
+    //
+    // When atlas can't be asked and nothing is cached (`Payment::Unknown`),
+    // the link does not count either. The account may be free, and moving it
+    // past the step would leave every wallet call refused with
+    // `no_subscription`. The step stays open and says the server couldn't
+    // check. `pays` keeps the last answer it had, so this happens only when
+    // the server has had no answer since it started.
     let payment = if done("account") && !dev_skip() {
         Some(crate::api::subscription::pays(pool).await)
     } else {
         None
     };
-    use crate::api::subscription::Payment;
-    let account = done("account")
-        && (dev_skip() || matches!(payment, Some(Payment::Paid | Payment::Unknown)));
-    let ai_connected = account || byo;
+    let ai = connect_ai_reading(done("account"), dev_skip(), payment, byo);
+    // A signed-in ChatGPT plan answers every text turn, whatever else is set.
+    let ai_connected = ai.connected || chatgpt_plan;
 
     type ProfileRow = (
         Option<String>,
@@ -356,19 +406,8 @@ pub async fn compute(pool: &PgPool) -> Result<GettingStartedState> {
             id: "connect_ai",
             title: title("connect_ai"),
             status: status("connect_ai", ai_connected),
-            via: if account {
-                Some("subscription")
-            } else if byo {
-                Some("byo")
-            } else if payment == Some(Payment::Free) {
-                // Signed in, nothing paid: the step says so instead of
-                // offering a sign-in they already did. A dead key gets no
-                // `via`, so the step offers signing in again.
-                Some("linked")
-            } else {
-                None
-            },
-            detail: None,
+            via: if chatgpt_plan { Some("chatgpt_plan") } else { ai.via },
+            detail: if chatgpt_plan { None } else { ai.detail },
             connected: None,
             sources: None,
             underway: false,
@@ -521,276 +560,6 @@ pub async fn set_skipped(pool: &PgPool, step: &str, skipped: bool) -> Result<()>
     Ok(())
 }
 
-// ─── The room's voice ────────────────────────────────────────────────────
-//
-// Everything the room says is a real message in the transcript, appended
-// once, in order, and marked by `subject` so it is never said twice. This
-// replaced a client that re-rendered its lines from state on every change
-// and so asked a question again underneath the answer to it (2026-09-14).
-// Because the lines are turns, the model reading this chat sees exactly what
-// the room said, and the client has nothing to place.
-
-/// The marker on every line the room speaks: `gs:<id>`.
-fn subject_of(line: &str) -> String {
-    format!("gs:{line}")
-}
-
-const WELCOME: &str = "# Getting started\n\nWelcome in. Virtues records, remembers, and recounts your life.\n\nFour things have to be in place before it can start: connecting AI, introductions, your integrations, and your story.";
-
-/// The ending. Four steps close and nothing used to happen — Adam, having
-/// finished: "the end of the chat was uneventful and i didnt know where to go
-/// next as a user." This is the one moment the whole room was for, so it says
-/// what now EXISTS rather than that the setup is over, and the client puts a
-/// door under it to each thing named.
-fn graduated_line(state: &GettingStartedState) -> String {
-    let mut has: Vec<String> = Vec::new();
-    if state.step("interview").map(|s| s.status == StepStatus::Done).unwrap_or(false) {
-        has.push("your story, written down in your own words".to_string());
-    }
-    let sources = state
-        .step("connect_world")
-        .and_then(|s| s.sources.as_deref())
-        .filter(|v| !v.is_empty());
-    if let Some(v) = sources {
-        has.push(format!("a record being written from {}", list(v)));
-    }
-
-    let mut out = if has.is_empty() {
-        "That is all four, and your server is yours to use.".to_string()
-    } else {
-        format!("That is all four. Your server now holds {}.", list(&has))
-    };
-    out.push(' ');
-    out.push_str(match state.first_day {
-        Some(_) => "Your server wrote up your first day, and Home links to it.",
-        None if sources.is_some() => {
-            "From tomorrow morning, your server writes up each day it has enough of, mostly from your messages and recordings."
-        }
-        None => "Connect something in Sources whenever you like, and the pages begin the next morning.",
-    });
-    out.push_str(" This room stays here for anything about the setup.");
-    out
-}
-
-/// What a step says once it is settled — done or set aside. Two names and
-/// only two: "your server" is the box, "your assistant" is who you talk to
-/// (Virtues, unless renamed). "AI" survives in the step's title and the
-/// subscription's pitch; "the model", "it can think", and the rest are out.
-fn settled_line(s: &Step) -> String {
-    match (s.id, s.status) {
-        ("connect_ai", StepStatus::Skipped) => "You went on without connecting AI. Your server can still show you its record, but your assistant can't answer until you connect AI in Settings.".into(),
-        ("introductions", StepStatus::Skipped) => "You set introductions aside for now. Your name and birth date are in Settings whenever you want them, or say the word here and this step comes back.".into(),
-        ("connect_world", StepStatus::Skipped) => "You set your integrations aside for now. They are waiting in Sources whenever you want them.".into(),
-        ("interview", StepStatus::Skipped) => "You set your story aside for now. The interview is waiting here whenever you want it.".into(),
-        ("connect_ai", _) if s.via == Some("byo") => "Your server is connected to your own models. Your assistant can answer now.".into(),
-        ("connect_ai", _) => "Your server is connected to your Virtues subscription. Your assistant can answer now.".into(),
-        ("introductions", _) => "Introductions are made.".into(),
-        ("connect_world", _) => {
-            let from = s
-                .sources
-                .as_deref()
-                .filter(|v| !v.is_empty())
-                .map(|v| format!("The record is being written from {}.", list(v)))
-                .unwrap_or_else(|| "Your server is writing the record from what you connected.".to_string());
-            match &s.detail {
-                Some(d) => format!("{from} One thing still to see to: {d}."),
-                None => format!("{from} You can add more in Settings whenever you like."),
-            }
-        }
-        ("interview", _) => "You've written your story down, in your own words.".into(),
-        _ => String::new(),
-    }
-}
-
-/// What a step asks when its turn comes.
-fn ask_line(s: &Step) -> String {
-    match s.id {
-        // The buttons under this say Subscribe, Sign in and My own models, so
-        // the prose does not enumerate the doors. It spends its words on the
-        // one thing that needs arguing.
-        "connect_ai" => "Connect AI first; nothing else works until you do. A Virtues subscription gives you the best of Claude, Gemini, GPT, and Grok under zero data retention. Nothing you send is stored or trained on, by them or by us. One day these models should run on your server itself; the hardware has to get cheaper first.".into(),
-        // Plainly, as a list: these five are the most important thing on the
-        // screen, and buried in a sentence they read as decoration. The
-        // person still answers in one message, in their own order.
-        "introductions" => "Your assistant would like to know who it is talking to. Answer in one message, however you like to write it:\n\n- Your name, first and last\n- What you would like to be called\n- What to call your assistant, which answers to Ari unless you say otherwise\n- The city you live in\n- Your birth date, with the year\n\nYour birth date matters because your server lays out your whole history by your age.".into(),
-        /* What each of the three actually BUYS, because "connect your
-         * integrations" is a chore and "years of your own messages" is a
-         * reason. One is enough to begin; the record is only as full as what
-         * feeds it, and that is the honest argument for a second. */
-        "connect_world" => match s.connected {
-            Some(n) if n > 0 => format!(
-                "Next, your integrations: the sources your server writes your history from. You have {n} connected, and you can add as many as you like. Your computer holds years of your messages and browsing and needs no account. Your phone holds where you went and who you called. Google holds your mail and calendar. What they hold comes to your server and stays there. Only the part your assistant needs to answer you goes out, under zero data retention."
-            ),
-            _ => "Next, your integrations: the sources your server writes your history from. Your computer holds years of your messages and browsing and needs no account. Your phone holds where you went and who you called. Google holds your mail and calendar. One is enough to begin, and each one you add fills in more of your life. What they hold comes to your server and stays there. Only the part your assistant needs to answer you goes out, under zero data retention.".into(),
-        },
-        "interview" => "Last comes your story. Your integrations show what happened, and the interview asks you what it meant. This is an interview with your assistant of about twenty minutes, one question at a time. You can stop at any point, and your progress is saved.".into(),
-        _ => String::new(),
-    }
-}
-
-fn promise_line(first_day: Option<chrono::NaiveDate>) -> String {
-    match first_day {
-        Some(d) => format!(
-            "Your server wrote up your first day, {}, from what your integrations hold. Home links to it.",
-            d.format("%A, %B %-d")
-        ),
-        None => "From tomorrow morning, your server writes up each day it has enough of, mostly from your messages and recordings.".into(),
-    }
-}
-
-/// "Google", "Google and this Mac", "Google, your iPhone and this Mac".
-fn list(items: &[String]) -> String {
-    match items {
-        [] => String::new(),
-        [one] => one.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    }
-}
-
-/// The lines the room should have spoken by now, in order.
-fn script(state: &GettingStartedState) -> Vec<(String, String)> {
-    let mut out = vec![("welcome".to_string(), WELCOME.to_string())];
-    for s in &state.steps {
-        // The chat room predates the timeline step and is retiring with the
-        // Start room; it never learned to ask for it, and an open timeline
-        // must not stall its walk before the interview.
-        if s.id == "timeline" {
-            continue;
-        }
-        match s.status {
-            StepStatus::Open => {
-                out.push((format!("ask:{}", s.id), ask_line(s)));
-                // One ask at a time: the room says nothing past the step it
-                // is waiting on.
-                return out;
-            }
-            _ => {
-                out.push((format!("done:{}", s.id), settled_line(s)));
-                // Only a real connection earns the promise: nothing is written
-                // overnight for someone who set their integrations aside.
-                if s.id == "connect_world" && s.status == StepStatus::Done && state.ai_connected {
-                    out.push(("promise".to_string(), promise_line(state.first_day)));
-                }
-            }
-        }
-    }
-    out.push(("graduated".to_string(), graduated_line(state)));
-    out
-}
-
-/// Speak whatever the room owes, and UNSAY whatever is no longer true.
-///
-/// The room's lines are a function of the walk, exactly as its steps are, so
-/// this reconciles the thread to [`script`] rather than only appending to it.
-/// Appending alone was a one-way ratchet: a step that REGRESSES — a lapsed
-/// subscription, a credential revoked, an integration disconnected — left its
-/// settled line standing and put the new ask at the bottom, so the room said
-/// "your server is connected" near the top and "nothing begins until AI is
-/// connected" underneath, with the buttons. Seen on the dev box when the core
-/// restarted without `VIRTUES_DEV_SKIP_SETUP`; a lapsed subscription does the
-/// same thing to a real box.
-///
-/// Only the room's own lines are touched (`gs:` subjects). The person's turns
-/// carry no subject, and other subjects — a stopped turn's `cancelled`, a
-/// truncated one's `length` — are not the room's to remove.
-///
-/// RETIRED FROM EVERY CALLER (2026-09-27). Setup replaced the room, and the
-/// interview it hosts shares this chat, so the script kept landing between
-/// the interview's turns: "Getting started… Four things" after every skip
-/// and every reply, hidden by Setup's filter but read by the chapter
-/// extractor and shown to anyone who opened the old room. Kept, with its
-/// tests, until the room's chat mode is removed with it.
-pub async fn narrate(pool: &PgPool, state: &GettingStartedState) -> Result<()> {
-    let lines = script(state);
-    /* THE FLOOR. Reconciling to the script alone can rewind the room past
-     * work that is already done: a rule change reopened introductions after
-     * the interview had been written, so the thread deleted everything below
-     * it and came to read "next, your integrations" followed by an entire
-     * life story. The person's own turns cannot be deleted and should not be;
-     * the room's lines must not contradict them. So every settled step keeps
-     * BOTH its lines, wherever it sits in the walk — the script decides what
-     * to add next, never what to take back from a step that is finished.
-     */
-    let mut wanted: Vec<String> = lines
-        .iter()
-        .filter(|(_, text)| !text.is_empty())
-        .map(|(line, _)| subject_of(line))
-        .collect();
-    // A question that has been answered STAYS. The script only ever carries
-    // the ask for the step being waited on, so reconciling to it alone
-    // deleted each ask the moment its step settled — and a transcript of a
-    // conversation with all the questions removed reads as a list of
-    // announcements, with the person's own replies sitting under nothing.
-    // Settled steps therefore keep whatever ask they were given. They are
-    // not re-spoken: a step that was already done on arrival was never
-    // asked, and should not gain a question it never had.
-    for step in &state.steps {
-        if step.status != StepStatus::Open {
-            wanted.push(subject_of(&format!("ask:{}", step.id)));
-            wanted.push(subject_of(&format!("done:{}", step.id)));
-        }
-    }
-
-    // Unsay first, so what remains is only ever a prefix of the script and the
-    // appends below land in the script's own order.
-    let stale: Vec<String> = sqlx::query_scalar(
-        "DELETE FROM app_chat_messages \
-         WHERE chat_id = $1 AND subject LIKE 'gs:%' AND subject <> ALL($2) \
-         RETURNING subject",
-    )
-    .bind(GETTING_STARTED_CHAT_ID)
-    .bind(&wanted)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| Error::Database(format!("the room could not unsay a line: {e}")))?;
-    if !stale.is_empty() {
-        sqlx::query(
-            "UPDATE app_chats SET message_count = GREATEST(message_count - $2, 0), \
-             updated_at = now() WHERE id = $1",
-        )
-        .bind(GETTING_STARTED_CHAT_ID)
-        .bind(stale.len() as i32)
-        .execute(pool)
-        .await
-        .map_err(|e| Error::Database(format!("the room's count: {e}")))?;
-    }
-
-    let said: Vec<String> = sqlx::query_scalar(
-        "SELECT subject FROM app_chat_messages \
-         WHERE chat_id = $1 AND subject IS NOT NULL",
-    )
-    .bind(GETTING_STARTED_CHAT_ID)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| Error::Database(format!("read what the room has said: {e}")))?;
-
-    for (line, text) in lines {
-        let subject = subject_of(&line);
-        if text.is_empty() || said.iter().any(|s| *s == subject) {
-            continue;
-        }
-        let msg = crate::api::chats::ChatMessage {
-            id: None,
-            role: "assistant".to_string(),
-            content: text,
-            timestamp: crate::types::Timestamp::now(),
-            model: None,
-            provider: None,
-            agent_id: Some("getting_started".to_string()),
-            tool_calls: None,
-            reasoning: None,
-            intent: None,
-            subject: Some(subject),
-            reasoning_details: None,
-            parts: None,
-        };
-        crate::api::chats::append_message(pool, GETTING_STARTED_CHAT_ID.to_string(), msg)
-            .await
-            .map_err(|e| Error::Database(format!("the room could not speak: {e}")))?;
-    }
-    Ok(())
-}
-
 fn answer(r: Result<GettingStartedState>) -> axum::response::Response {
     match r {
         Ok(s) => (StatusCode::OK, Json(s)).into_response(),
@@ -898,64 +667,6 @@ mod tests {
         assert!(block.contains("- introductions: Introductions (open)"));
         assert!(block.contains("- connect_world: Integrations (skipped)"));
         assert!(block.contains("first day written up: not yet"));
-    }
-
-    /// A step that regresses must not leave its settled line standing: the
-    /// script is the whole truth, so what the room has said is reconciled to
-    /// it, not merely added to. (The delete itself is exercised by the
-    /// endpoint; this pins the script, which is what drives it.)
-    #[test]
-    fn a_regressed_step_drops_the_lines_after_it() {
-        use StepStatus::*;
-        let forward = state([Done, Open, Open, Open], true, false);
-        let subjects = |st: &GettingStartedState| -> Vec<String> {
-            script(st).into_iter().map(|(l, _)| l).collect()
-        };
-        assert_eq!(
-            subjects(&forward),
-            vec!["welcome", "done:connect_ai", "ask:introductions"]
-        );
-
-        // AI goes away again: the settled line and the next ask are no longer
-        // in the script, so narrate() removes them.
-        let back = state([Open, Open, Open, Open], false, false);
-        assert_eq!(subjects(&back), vec!["welcome", "ask:connect_ai"]);
-    }
-
-    /// A question that has been answered is still part of the conversation.
-    /// The script carries only the current ask, so reconciling to the script
-    /// alone erased each one as its step settled.
-    #[test]
-    fn an_answered_ask_is_not_unsaid() {
-        use StepStatus::*;
-        let s = state([Done, Open, Open, Open], true, false);
-        // The script itself moves on ...
-        let script_subjects: Vec<String> = script(&s).into_iter().map(|(l, _)| l).collect();
-        assert!(!script_subjects.iter().any(|l| l == "ask:connect_ai"));
-        // ... but a settled step keeps BOTH its lines, so they survive
-        // narrate()'s reconciliation — the floor that stops the room rewinding
-        // past work already done. A rule change once reopened introductions
-        // after the interview was written, and the thread deleted everything
-        // below it: "next, your integrations" above an entire life story.
-        let kept: Vec<String> = s
-            .steps
-            .iter()
-            .filter(|st| st.status != StepStatus::Open)
-            .flat_map(|st| [format!("gs:ask:{}", st.id), format!("gs:done:{}", st.id)])
-            .collect();
-        assert!(kept.iter().any(|l| l == "gs:ask:connect_ai"));
-        assert!(kept.iter().any(|l| l == "gs:done:connect_ai"));
-
-        // A step finished LOW in the walk keeps its lines when one above it
-        // reopens — the case that produced the incoherent transcript.
-        let rewound = state([Done, Open, Skipped, Done], true, false);
-        let floor: Vec<String> = rewound
-            .steps
-            .iter()
-            .filter(|st| st.status != StepStatus::Open)
-            .map(|st| format!("gs:done:{}", st.id))
-            .collect();
-        assert!(floor.iter().any(|l| l == "gs:done:interview"));
     }
 
     /// A name can arrive without anyone being asked — signing in to a
@@ -1067,6 +778,35 @@ mod tests {
         assert_eq!(s.step("interview").unwrap().status, StepStatus::Open);
         assert!(!s.interview_underway(), "a drawn timeline is not an interview in progress");
         Ok(())
+    }
+
+    /// An account service that can't be asked is not a paid account. Counted
+    /// as one, a free account moved past Setup's AI step during an outage and
+    /// every wallet call after it was refused.
+    #[test]
+    fn an_unchecked_account_is_not_connected() {
+        let r = connect_ai_reading(true, false, Some(Payment::Unknown), false);
+        assert!(!r.connected);
+        assert_eq!(r.via, Some("unchecked"));
+        assert_eq!(r.detail.as_deref(), Some(UNCHECKED_DETAIL));
+
+        let paid = connect_ai_reading(true, false, Some(Payment::Paid), false);
+        assert!(paid.connected);
+        assert_eq!((paid.via, paid.detail), (Some("subscription"), None));
+
+        let free = connect_ai_reading(true, false, Some(Payment::Free), false);
+        assert!(!free.connected);
+        assert_eq!(free.via, Some("linked"));
+
+        // Their own AI answers whatever atlas says.
+        let byo = connect_ai_reading(true, false, Some(Payment::Unknown), true);
+        assert!(byo.connected);
+        assert_eq!((byo.via, byo.detail), (Some("byo"), None));
+
+        // The dev skip counts the link without asking.
+        assert!(connect_ai_reading(true, true, None, false).connected);
+        assert!(!connect_ai_reading(false, false, None, false).connected);
+        assert_eq!(connect_ai_reading(true, false, Some(Payment::DeadKey), false).via, None);
     }
 
     #[test]

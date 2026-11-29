@@ -11,8 +11,8 @@
 //! upgrade path has been battle-tested.
 
 use std::fs::{self, File};
-use std::io::{Read, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::io::{Seek, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -134,8 +134,7 @@ pub async fn run(
     // leaves a stale lock, which we reclaim once its PID is gone.
     let _lock = acquire_lock()?;
 
-    let arch = host_arch();
-    let asset_name = format!("virtues-{target_tag}-{arch}-linux.tar.gz");
+    let asset_name = host_asset_name(&target_tag);
     let sha_name = format!("{asset_name}.sha256");
     let base = format!("https://github.com/{RELEASE_REPO}/releases/download/{target_tag}");
     let asset_url = format!("{base}/{asset_name}");
@@ -146,19 +145,14 @@ pub async fn run(
     let asset_path = work_path.join(&asset_name);
 
     ui::step(&format!("downloading {asset_name}…"));
-    download(&asset_url, &asset_path).await?;
-
-    ui::step("verifying sha256…");
-    let expected = fetch_text(&sha_url).await?;
-    let expected_hex = expected.split_whitespace().next().unwrap_or("").to_string();
-    verify_sha(&asset_path, &expected_hex)?;
+    let tarball = download_verified(&asset_url, &sha_url, &asset_path).await?;
     ui::ok("sha256 verified");
 
     ui::step("extracting…");
     // Unpacks the whole tarball under `work_path/extracted/` and returns the
     // `virtues` binary; the sibling artifacts (sidecars, web/, actions/,
     // actions-bin/) are pulled out of the same tree below.
-    let new_binary = extract_binary(&asset_path, work_path)?;
+    let new_binary = extract_binary(tarball, work_path)?;
     let extracted = work_path.join("extracted");
 
     // Which artifacts this tarball actually carries. Older releases ship a
@@ -172,6 +166,7 @@ pub async fn run(
         .or_else(|_| find_dir_named(&extracted, "actions-bin"))
         .ok();
     let build_json = find_named(&extracted, "BUILD.json").ok();
+    let new_pdfium = find_named(&extracted, PDFIUM_DYLIB).ok();
 
     // Build identity from the tarball's BUILD.json (releases since the slot
     // era carry one). The SHA is the only honest identity for prerelease
@@ -252,6 +247,7 @@ pub async fn run(
         &actions_src,
         &actions_bin_src,
         &build_json,
+        &new_pdfium,
         force,
     )?;
 
@@ -311,6 +307,7 @@ fn stage_and_preflight(
     actions: &Option<PathBuf>,
     applets_bin: &Option<PathBuf>,
     build_json: &Option<PathBuf>,
+    pdfium: &Option<PathBuf>,
     force: bool,
 ) -> Result<(), crate::Error> {
     // The scratch filesystem already proved it could hold the unpack; the slots
@@ -324,7 +321,7 @@ fn stage_and_preflight(
     }
 
     ui::step(&format!("staging release into {}…", slot.display()));
-    stage_slot(slot, binary, llama, web, actions, applets_bin, build_json)?;
+    stage_slot(slot, binary, llama, web, actions, applets_bin, build_json, pdfium)?;
     preflight(slot, force)
 }
 
@@ -417,7 +414,7 @@ async fn activate(
     // ── Stop → flip → migrate → start ───────────────────────────────────────
     // Sidecars restart only when the release replaces their binaries
     // (reloading multi-GB GGUFs is slow; don't pay it for an app-only bump).
-    ui::step("stopping virtues.service…");
+    ui::step("stopping the server…");
     service_stop("virtues");
     let sidecars = if replaces_sidecars {
         installed_inference_units()
@@ -454,6 +451,7 @@ async fn activate(
     if let Err(e) = layout.flip(slot) {
         return Err(flip_back(layout, format!("could not flip current → {slot_id}: {e}")));
     }
+    let_through_firewall(slot);
 
     ui::step("running migrations under the new binary…");
     // The child starts as root but demotes itself to `virtues` almost
@@ -485,19 +483,19 @@ async fn activate(
     // usual sidecar while the server is down. Never fails the upgrade.
     super::model_set::settle_finished_change(false).await;
 
-    ui::step("starting virtues.service…");
+    ui::step("starting the server…");
     match service_start("virtues") {
         Ok(true) => {}
         _ => {
             return Err(flip_back(
                 layout,
-                "systemctl start virtues failed on the new release — rolled back".to_string(),
+                "the server did not start on the new release — rolled back".to_string(),
             ))
         }
     }
 
-    // `systemctl start` on a Type=simple unit returns as soon as the process is
-    // SPAWNED — it proves nothing about whether the new release can actually
+    // Starting a service (a Type=simple unit, or a LaunchDaemon) returns as
+    // soon as the process is SPAWNED — it proves nothing about whether the new release can actually
     // serve. A binary that panics on a migration it doesn't understand, or that
     // can't reach Postgres, "starts" cleanly and then fails every request; with
     // `Restart=on-failure` it crash-loops while the upgrade reports success.
@@ -522,10 +520,11 @@ async fn activate(
 
     // A unit retired since the list was taken (a finished model change's
     // temporary sidecar) is gone, not failed.
-    for unit in sidecars.iter().filter(|u| Path::new(&format!("/etc/systemd/system/{u}.service")).exists()) {
+    for unit in sidecars.iter().filter(|u| crate::service::is_installed(u)) {
         if let Ok(false) | Err(_) = service_start(unit) {
             ui::warn(&format!(
-                "{unit} did not start — search/embeddings degraded; check `systemctl status {unit}`"
+                "{unit} did not start — search/embeddings degraded; check `{}`",
+                crate::service::status_command(unit)
             ));
         }
     }
@@ -734,7 +733,7 @@ pub async fn prepare(force: bool) -> Result<Prepared, crate::Error> {
     sweep_stale_staging();
 
     let arch = host_arch();
-    let asset_name = format!("virtues-{target_tag}-{arch}-linux.tar.gz");
+    let asset_name = format!("virtues-{target_tag}-{arch}-{}.tar.gz", host_os());
     let base = format!("https://github.com/{RELEASE_REPO}/releases/download/{target_tag}");
     let work = mkstage()?;
     let work_path: &Path = work.as_ref();
@@ -744,16 +743,12 @@ pub async fn prepare(force: bool) -> Result<Prepared, crate::Error> {
     ui::kv("channel", channel.as_str());
     ui::kv("target", target);
     ui::step(&format!("downloading {asset_name}…"));
-    download(&format!("{base}/{asset_name}"), &asset_path).await?;
-
-    ui::step("verifying sha256…");
-    let expected = fetch_text(&format!("{base}/{asset_name}.sha256")).await?;
-    let expected_hex = expected.split_whitespace().next().unwrap_or("").to_string();
-    verify_sha(&asset_path, &expected_hex)?;
+    let tarball =
+        download_verified(&format!("{base}/{asset_name}"), &format!("{base}/{asset_name}.sha256"), &asset_path).await?;
     ui::ok("sha256 verified");
 
     ui::step("extracting…");
-    let new_binary = extract_binary(&asset_path, work_path)?;
+    let new_binary = extract_binary(tarball, work_path)?;
     let extracted = work_path.join("extracted");
     let new_llama = find_named(&extracted, "llama-server").ok();
     let web_src = find_dir_named(&extracted, "web").ok();
@@ -764,6 +759,7 @@ pub async fn prepare(force: bool) -> Result<Prepared, crate::Error> {
         .or_else(|_| find_dir_named(&extracted, "actions-bin"))
         .ok();
     let build_json = find_named(&extracted, "BUILD.json").ok();
+    let new_pdfium = find_named(&extracted, PDFIUM_DYLIB).ok();
     let build = read_build_manifest(&extracted);
 
     let slot_id = slot_id_for(&build, &target_tag);
@@ -789,6 +785,7 @@ pub async fn prepare(force: bool) -> Result<Prepared, crate::Error> {
         &actions_src,
         &actions_bin_src,
         &build_json,
+        &new_pdfium,
         force,
     )?;
 
@@ -943,6 +940,7 @@ pub async fn rollback() -> Result<(), crate::Error> {
     layout
         .flip(&previous)
         .map_err(|e| crate::Error::Other(format!("flip failed: {e}")))?;
+    let_through_firewall(&previous);
 
     ui::step("starting services…");
     match service_start("virtues") {
@@ -976,7 +974,9 @@ pub async fn rollback() -> Result<(), crate::Error> {
         ui::warn("the schema was NOT rolled back — migrations only roll forward.");
         println!("  If a migration is what went wrong, restore the pre-upgrade dump:");
         println!(
-            "    sudo -u virtues pg_restore --clean --if-exists --no-owner --no-acl \\\n       -d \"$DATABASE_URL\" {}",
+            "    sudo -u {} {} --clean --if-exists --no-owner --no-acl \\\n       -d \"$DATABASE_URL\" {}",
+            crate::install_manifest::service_user(),
+            crate::database::cluster::get().tool("pg_restore").display(),
             dump.display()
         );
     }
@@ -1010,6 +1010,7 @@ fn read_build_manifest(extracted: &Path) -> Option<BuildManifest> {
 /// Copy one whole release into its slot dir. The slot is the unit of
 /// activation and rollback, so it carries EVERYTHING the tarball shipped;
 /// only `virtues` itself is mandatory.
+#[allow(clippy::too_many_arguments)]
 fn stage_slot(
     slot: &Path,
     binary: &Path,
@@ -1018,6 +1019,7 @@ fn stage_slot(
     actions: &Option<PathBuf>,
     applets_bin: &Option<PathBuf>,
     build_manifest: &Option<PathBuf>,
+    pdfium: &Option<PathBuf>,
 ) -> Result<(), crate::Error> {
     // Re-staging the same slot id (a retried upgrade) starts clean.
     let _ = fs::remove_dir_all(slot);
@@ -1050,8 +1052,20 @@ fn stage_slot(
     if let Some(src) = build_manifest {
         let _ = fs::copy(src, slot.join("BUILD.json"));
     }
+    // A Mac release carries libpdfium, and `<prefix>/lib/virtues/
+    // libpdfium.dylib` links to it through `current`, so a slot without it
+    // leaves that link dangling after the flip. Linux fetches it separately,
+    // into the models folder, and its tarball has none.
+    if let Some(src) = pdfium {
+        fs::copy(src, slot.join(PDFIUM_DYLIB))
+            .map_err(|e| crate::Error::Other(format!("stage {PDFIUM_DYLIB}: {e}")))?;
+    }
     Ok(())
 }
+
+/// The PDF library a Mac release ships beside the binary (`PDFIUM_DYLIB` in
+/// the installer's `download.rs`).
+const PDFIUM_DYLIB: &str = "libpdfium.dylib";
 
 /// Resolve a well-known path through its symlinks to the real directory —
 /// `--only` must write INTO the current slot, not replace the routing link.
@@ -1138,7 +1152,10 @@ fn refresh_named(label: &str, src: &Path, dst: &Path) {
 /// still answer where the command was typed, and before [`acquire_lock`],
 /// which the re-launched copy has to take.
 pub(super) fn relaunched_outside_service(unit: &str) -> Result<bool, crate::Error> {
-    // No cgroup file (not Linux) means no service to be inside of.
+    // No cgroup file (not Linux) means no service to be inside of. On a Mac a
+    // root upgrade is typed in a login's own session or run by the
+    // `com.virtues.updater` job, and neither is part of the server's job, so
+    // stopping the server leaves it running.
     let in_service = fs::read_to_string("/proc/self/cgroup")
         .is_ok_and(|cgroups| in_unit_cgroup(&cgroups, "virtues.service"));
     // Without root, the caller refuses before it touches the service.
@@ -1201,7 +1218,7 @@ fn installed_inference_units() -> Vec<String> {
 }
 
 fn service_stop(unit: &str) {
-    let _ = Command::new("systemctl").arg("stop").arg(unit).status();
+    crate::service::stop(unit);
 }
 
 /// Relay migration: retire a leftover `virtues-wireguard.service` from a
@@ -1214,57 +1231,22 @@ fn disable_legacy_wireguard() {
         return;
     }
     ui::step("retiring legacy virtues-wireguard.service (relay model)…");
-    let _ = Command::new("systemctl").arg("stop").arg(UNIT).status();
-    let _ = Command::new("systemctl").arg("disable").arg(UNIT).status();
+    crate::service::stop(UNIT);
+    crate::service::disable(UNIT);
     let _ = std::fs::remove_file("/etc/systemd/system/virtues-wireguard.service");
     let _ = std::fs::remove_file("/usr/local/bin/virtues-wireguard");
-    let _ = Command::new("systemctl").arg("daemon-reload").status();
+    crate::service::reload_definitions();
 }
 
-/// `systemctl start <unit>` — `Ok(true)` on success, `Ok(false)` on non-zero
-/// exit, `Err` if systemctl couldn't be invoked.
+/// Start `unit` (`service::start`): `Ok(true)` on success, `Ok(false)` when
+/// the service manager refused, `Err` if it couldn't be invoked.
 fn service_start(unit: &str) -> std::io::Result<bool> {
-    Command::new("systemctl")
-        .arg("start")
-        .arg(unit)
-        .status()
-        .map(|s| s.success())
+    crate::service::start(unit)
 }
 
-/// The port `virtues.service` actually serves on, read from the installed
-/// unit's `ExecStart` (`… server --host [::] --port 8000`).
-///
-/// Parsed rather than hardcoded because the probe's failure mode is asymmetric:
-/// probing the wrong port would roll back a perfectly good upgrade. If the unit
-/// is unreadable or its ExecStart has no `--port`, fall back to the same 8000
-/// the installer writes.
+/// The port the server serves on (`service::server_port`).
 pub(super) fn service_port() -> u16 {
-    fs::read_to_string("/etc/systemd/system/virtues.service")
-        .ok()
-        .and_then(|u| parse_port_from_unit(&u))
-        .unwrap_or(DEFAULT_SERVICE_PORT)
-}
-
-/// The port the installer writes into `virtues.service`.
-const DEFAULT_SERVICE_PORT: u16 = 8000;
-
-/// Pull `--port N` (or `--port=N`) out of a unit file's `ExecStart` line.
-/// Split out from [`service_port`] so it can be tested without a real
-/// `/etc/systemd/system`.
-fn parse_port_from_unit(unit: &str) -> Option<u16> {
-    let line = unit
-        .lines()
-        .find(|l| l.trim_start().starts_with("ExecStart="))?;
-    let mut it = line.split_whitespace();
-    while let Some(tok) = it.next() {
-        if tok == "--port" {
-            return it.next().and_then(|p| p.parse().ok());
-        }
-        if let Some(p) = tok.strip_prefix("--port=") {
-            return p.parse().ok();
-        }
-    }
-    None
+    crate::service::server_port()
 }
 
 /// Poll the box's own `/health` until it answers 200, or the budget runs out.
@@ -1275,7 +1257,7 @@ fn parse_port_from_unit(unit: &str) -> Option<u16> {
 /// from a slow-but-healthy start. 60s covers a cold start comfortably (the unit
 /// itself allows `TimeoutStartSec=120`) without hanging a broken upgrade for
 /// minutes before rolling it back.
-async fn wait_healthy(port: u16) -> bool {
+pub(super) async fn wait_healthy(port: u16) -> bool {
     const ATTEMPTS: u32 = 30;
     const EVERY: Duration = Duration::from_secs(2);
 
@@ -1309,13 +1291,19 @@ async fn wait_healthy(port: u16) -> bool {
 /// Exclusive process lock for the duration of an upgrade. Created with
 /// `create_new` (atomic O_EXCL), removed on drop. Lives in `/run` (tmpfs →
 /// auto-cleared on reboot) so a power-loss mid-upgrade never leaves a
-/// permanently-stuck lock.
-const LOCK_PATH: &str = "/run/virtues-upgrade.lock";
+/// permanently-stuck lock. A Mac has no `/run`; its `/var/run` is root's and
+/// cleared at boot the same way, and not the service user's to fill.
+fn lock_path() -> &'static Path {
+    match crate::service::manager() {
+        crate::service::Manager::Systemd => Path::new("/run/virtues-upgrade.lock"),
+        crate::service::Manager::Launchd => Path::new("/var/run/virtues-upgrade.lock"),
+    }
+}
 
 pub(super) struct UpgradeLock;
 impl Drop for UpgradeLock {
     fn drop(&mut self) {
-        let _ = fs::remove_file(LOCK_PATH);
+        let _ = fs::remove_file(lock_path());
     }
 }
 
@@ -1333,7 +1321,7 @@ pub fn is_lock_held(err: &crate::Error) -> bool {
 }
 
 pub(super) fn acquire_lock() -> Result<UpgradeLock, crate::Error> {
-    let path = Path::new(LOCK_PATH);
+    let path = lock_path();
     loop {
         match fs::OpenOptions::new().write(true).create_new(true).open(path) {
             Ok(mut f) => {
@@ -1341,13 +1329,13 @@ pub(super) fn acquire_lock() -> Result<UpgradeLock, crate::Error> {
                 return Ok(UpgradeLock);
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                // A live holder keeps the lock; a dead one's PID is gone from
-                // /proc, so we reclaim it and retry. An unreadable/corrupt lock
-                // is treated as held (safer to refuse than to clobber).
+                // A live holder keeps the lock; a dead one's PID no longer
+                // exists, so we reclaim it and retry. An unreadable/corrupt
+                // lock is treated as held (safer to refuse than to clobber).
                 let holder_alive = fs::read_to_string(path)
                     .ok()
                     .and_then(|s| s.trim().parse::<u32>().ok())
-                    .map(|pid| Path::new(&format!("/proc/{pid}")).exists())
+                    .map(crate::service::process_exists)
                     .unwrap_or(true);
                 if holder_alive {
                     // Name the scheduled prepare explicitly. It is now the most
@@ -1356,9 +1344,9 @@ pub(super) fn acquire_lock() -> Result<UpgradeLock, crate::Error> {
                     // — and "another upgrade is already running" would send
                     // someone looking for an upgrade nobody started.
                     return Err(crate::Error::Other(format!(
-                        "{LOCK_HELD} (possibly the scheduled prepare — `journalctl -u \
-                         virtues-prepare`). It releases the lock when it finishes; try \
-                         again shortly."
+                        "{LOCK_HELD} (possibly the scheduled prepare — `{}`). It releases \
+                         the lock when it finishes; try again shortly.",
+                        prepare_log_command()
                     )));
                 }
                 let _ = fs::remove_file(path); // stale — reclaim and retry
@@ -1370,24 +1358,96 @@ pub(super) fn acquire_lock() -> Result<UpgradeLock, crate::Error> {
     }
 }
 
+/// Whether this process runs as root, from the effective uid
+/// (`service::running_as_root`).
 pub(crate) fn running_as_root() -> bool {
-    // Avoids pulling in `nix` or `libc` crates — we read EUID from the
-    // `/proc/self/status` file. Falls back to false (refuse to run) if
-    // we can't tell.
-    let Ok(s) = fs::read_to_string("/proc/self/status") else {
-        return false;
-    };
-    for line in s.lines() {
-        if let Some(rest) = line.strip_prefix("Uid:") {
-            // Format: `Uid:\t<real>\t<effective>\t<saved>\t<fs>`
-            let mut parts = rest.split_whitespace();
-            let _real = parts.next();
-            if let Some(euid) = parts.next() {
-                return euid == "0";
-            }
+    crate::service::running_as_root()
+}
+
+/// Where the scheduled prepare's output goes: its transient unit's journal on
+/// Linux, the updater's log on a Mac.
+fn prepare_log_command() -> String {
+    match crate::service::manager() {
+        crate::service::Manager::Systemd => {
+            crate::service::log_command(crate::service::RootVerb::Prepare.unit(), Some(50))
+        }
+        crate::service::Manager::Launchd => {
+            crate::service::log_command(crate::service::UPDATER_LABEL, Some(50))
         }
     }
-    false
+}
+
+/// macOS's application firewall, which allows programs rather than ports.
+pub(crate) const SOCKETFILTERFW: &str = "/usr/libexec/ApplicationFirewall/socketfilterfw";
+
+/// The programs upgrades let through the macOS firewall, one per line, in a
+/// file beside the release slots that only root can write. Uninstall removes
+/// each (`cli::uninstall`).
+fn firewall_list() -> PathBuf {
+    slots::SlotLayout::system().releases_dir().with_file_name("firewall-allowed")
+}
+
+/// The programs [`let_through_firewall`] recorded.
+pub(crate) fn firewall_allowed() -> Vec<String> {
+    fs::read_to_string(firewall_list())
+        .map(|t| t.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
+/// On a Mac whose installer let the server through the application firewall
+/// (a `socketfilterfw:<program>` entry in the manifest), let `slot`'s server
+/// binary through too. The firewall allows a program by its path, and each
+/// release is its own slot, so without this the next release's server would
+/// be blocked. The earlier slots keep their entries, so a rollback to one
+/// still serves. Each program is recorded in [`firewall_list`]; an entry for
+/// a slot that has since been pruned is removed from the firewall and the
+/// list here.
+fn let_through_firewall(slot: &Path) {
+    let allowed_one = crate::install_manifest::get()
+        .as_ref()
+        .is_some_and(|m| m.firewall.iter().any(|r| r.starts_with("socketfilterfw:")));
+    if !allowed_one || crate::install_manifest::platform() != crate::install_manifest::Platform::Macos {
+        return;
+    }
+    let program = slot.join("virtues");
+    let ok = [["--add"], ["--unblockapp"]].iter().all(|flag| {
+        Command::new(SOCKETFILTERFW)
+            .args(flag)
+            .arg(&program)
+            .output()
+            .is_ok_and(|o| o.status.success())
+    });
+    if !ok {
+        ui::warn(&format!(
+            "couldn't let {} through the macOS firewall; devices on your network may not reach the server",
+            program.display()
+        ));
+    }
+    let program = program.display().to_string();
+    let mut kept: Vec<String> = Vec::new();
+    for listed in firewall_allowed().into_iter().chain(std::iter::once(program)) {
+        if kept.contains(&listed) {
+            continue;
+        }
+        if Path::new(&listed).exists() {
+            kept.push(listed);
+        } else {
+            let _ = Command::new(SOCKETFILTERFW).arg("--remove").arg(&listed).output();
+        }
+    }
+    let list = firewall_list();
+    let tmp = list.with_extension("tmp");
+    let written = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o644)
+        .open(&tmp)
+        .and_then(|mut f| f.write_all((kept.join("\n") + "\n").as_bytes()))
+        .and_then(|()| fs::rename(&tmp, &list));
+    if let Err(e) = written {
+        ui::warn(&format!("couldn't record the firewall entries in {}: {e}", list.display()));
+    }
 }
 
 /// Remove the dead `/etc/sudoers.d/virtues-setup` grant from boxes installed
@@ -1404,7 +1464,22 @@ fn remove_stale_setup_sudoers() {
     }
 }
 
-fn host_arch() -> &'static str {
+/// The server tarball a release carries for this machine.
+fn host_asset_name(tag: &str) -> String {
+    format!("virtues-{tag}-{}-{}.tar.gz", host_arch(), host_os())
+}
+
+/// The operating system part of a release tarball's name, as the release
+/// workflows and the installer's `download::tarball_name` spell it.
+fn host_os() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "darwin"
+    } else {
+        "linux"
+    }
+}
+
+pub(super) fn host_arch() -> &'static str {
     if cfg!(target_arch = "x86_64") {
         "x86_64"
     } else if cfg!(target_arch = "aarch64") {
@@ -1627,10 +1702,23 @@ fn is_draft(r: &serde_json::Value) -> bool {
 /// `.9` was the newest. `published_at` is an ISO 8601 UTC time, so the
 /// strings order as the times do. A release without one sorts last, and the
 /// list's order breaks a tie.
-fn newest_box_tag(rels: &[serde_json::Value], prerelease: bool) -> Option<String> {
+///
+/// Only a release that carries this machine's tarball (`asset_for`) counts.
+/// A release ships without its macOS assets when the macOS build fails, and
+/// a Mac that took it as the newest would fail every upgrade with a 404
+/// until the next tag.
+fn newest_box_tag(rels: &[serde_json::Value], prerelease: bool, asset_for: impl Fn(&str) -> String) -> Option<String> {
+    let has_asset = |r: &serde_json::Value, name: &str| {
+        r.get("assets")
+            .and_then(|a| a.as_array())
+            .is_some_and(|a| a.iter().any(|x| x.get("name").and_then(|n| n.as_str()) == Some(name)))
+    };
     let mut best: Option<(&str, &str)> = None;
     for r in rels.iter().filter(|r| !is_draft(r) && is_prerelease(r) == prerelease) {
         let Some(tag) = release_tag(r).filter(|t| is_box_tag(t)) else { continue };
+        if !has_asset(r, &asset_for(tag)) {
+            continue;
+        }
         let published = r.get("published_at").and_then(|v| v.as_str()).unwrap_or("");
         if best.is_none_or(|(_, at)| published > at) {
             best = Some((tag, published));
@@ -1641,14 +1729,14 @@ fn newest_box_tag(rels: &[serde_json::Value], prerelease: bool) -> Option<String
 
 /// Newest stable (non-prerelease) box release tag.
 pub(crate) async fn fetch_latest_tag() -> Result<String, crate::Error> {
-    newest_box_tag(&list_releases().await?, false)
-        .ok_or_else(|| crate::Error::Other("no stable Linux release found".to_string()))
+    newest_box_tag(&list_releases().await?, false, host_asset_name)
+        .ok_or_else(|| crate::Error::Other("no stable release for this machine found".to_string()))
 }
 
 /// Newest *prerelease* box tag (the staging/edge channel).
 pub(crate) async fn fetch_latest_prerelease() -> Result<String, crate::Error> {
-    newest_box_tag(&list_releases().await?, true).ok_or_else(|| {
-        crate::Error::Other("no Linux prerelease found in the latest 30 releases".to_string())
+    newest_box_tag(&list_releases().await?, true, host_asset_name).ok_or_else(|| {
+        crate::Error::Other("no prerelease for this machine found in the latest 30 releases".to_string())
     })
 }
 
@@ -1776,7 +1864,13 @@ async fn fetch_text(url: &str) -> Result<String, crate::Error> {
     Ok(body)
 }
 
-async fn download(url: &str, dest: &Path) -> Result<(), crate::Error> {
+/// Download `url` to `dest`, checking it against the sha256 published at
+/// `sha_url` as it arrives, and hand back the open file, rewound. The caller
+/// unpacks exactly the bytes that were checked, from this handle, and never
+/// opens `dest` by name again.
+pub(super) async fn download_verified(url: &str, sha_url: &str, dest: &Path) -> Result<File, crate::Error> {
+    let expected = fetch_text(sha_url).await?;
+    let expected_hex = expected.split_whitespace().next().unwrap_or("").to_lowercase();
     let mut resp = send_get(url).await?;
     // Refuse before writing rather than after: the failure we're avoiding is a
     // disk filled to zero by a ~120MB download that was never going to fit its
@@ -1784,31 +1878,33 @@ async fn download(url: &str, dest: &Path) -> Result<(), crate::Error> {
     if let (Some(len), Some(dir)) = (resp.content_length(), dest.parent()) {
         ensure_space(dir, len * SCRATCH_HEADROOM, "download and unpack this release")?;
     }
-    let mut file = File::create(dest)
+    let mut file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(dest)
         .map_err(|e| crate::Error::Other(format!("create {}: {e}", dest.display())))?;
+    let mut hash = Sha256::new();
     while let Some(chunk) = resp
         .chunk()
         .await
         .map_err(|e| crate::Error::Other(format!("download chunk: {e}")))?
     {
+        hash.update(&chunk);
         file.write_all(&chunk)
             .map_err(|e| crate::Error::Other(format!("write chunk: {e}")))?;
     }
     file.flush()
         .map_err(|e| crate::Error::Other(format!("flush {}: {e}", dest.display())))?;
-    Ok(())
+    check_sha(&format!("{:x}", hash.finalize()), &expected_hex)?;
+    file.seek(std::io::SeekFrom::Start(0))
+        .map_err(|e| crate::Error::Other(format!("rewind {}: {e}", dest.display())))?;
+    Ok(file)
 }
 
-fn verify_sha(path: &Path, expected_hex: &str) -> Result<(), crate::Error> {
-    let mut f = File::open(path)
-        .map_err(|e| crate::Error::Other(format!("open {}: {e}", path.display())))?;
-    let mut buf = vec![];
-    f.read_to_end(&mut buf)
-        .map_err(|e| crate::Error::Other(format!("read for sha: {e}")))?;
-    let mut h = Sha256::new();
-    h.update(&buf);
-    let got = format!("{:x}", h.finalize());
-    if got != expected_hex.to_lowercase() {
+fn check_sha(got: &str, expected_hex: &str) -> Result<(), crate::Error> {
+    if got != expected_hex {
         return Err(crate::Error::Other(format!(
             "sha256 mismatch (expected {expected_hex}, got {got}) — refusing to install"
         )));
@@ -1816,9 +1912,7 @@ fn verify_sha(path: &Path, expected_hex: &str) -> Result<(), crate::Error> {
     Ok(())
 }
 
-fn extract_binary(tarball: &Path, work: &Path) -> Result<PathBuf, crate::Error> {
-    let file = File::open(tarball)
-        .map_err(|e| crate::Error::Other(format!("open tarball: {e}")))?;
+fn extract_binary(file: File, work: &Path) -> Result<PathBuf, crate::Error> {
     let gz = flate2::read::GzDecoder::new(file);
     let mut t = tar::Archive::new(gz);
     let extract_dir = work.join("extracted");
@@ -1836,7 +1930,7 @@ fn extract_binary(tarball: &Path, work: &Path) -> Result<PathBuf, crate::Error> 
 /// A top-level directory of the extracted release (`web/`, `applets/`, …).
 ///
 /// Top level only: the release tarball lays its components out flat
-/// (`release-linux.yml`), and a search that descends would take any nested
+/// (`release-server.yml`), and a search that descends would take any nested
 /// directory of the same name — a route folder called `web` inside the SPA
 /// build, say — for the component.
 fn find_dir_named(dir: &Path, name: &str) -> Result<PathBuf, crate::Error> {
@@ -1936,7 +2030,7 @@ fn find_named(dir: &Path, name: &str) -> Result<PathBuf, crate::Error> {
     )))
 }
 
-struct Stage(PathBuf);
+pub(super) struct Stage(PathBuf);
 impl Drop for Stage {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
@@ -1948,7 +2042,13 @@ impl AsRef<Path> for Stage {
     }
 }
 
-/// Scratch space for a download + unpack, in the state root.
+/// Scratch space for a download + unpack: `staging` beside the release
+/// slots, a folder only root can write, made 0700.
+///
+/// Not under the state root: the service user owns that, so it could rename
+/// a stage after the checksum and put its own files where root copies the
+/// release from. The slots are on this filesystem anyway, so the unpack costs
+/// no space the release would not need.
 ///
 /// Deliberately NOT `std::env::temp_dir()`. On the boxes we ship, `/tmp` is
 /// frequently tmpfs — so the old path spooled a ~120MB tarball and its ~350MB
@@ -1956,14 +2056,46 @@ impl AsRef<Path> for Stage {
 /// least of it to spare. That was survivable when an upgrade only ever ran
 /// because a human typed it and watched. It is not survivable unattended, which
 /// is what [`prepare`] does.
-const STAGING_DIR: &str = "/var/lib/virtues/upgrade-staging";
+fn staging_dir() -> PathBuf {
+    slots::SlotLayout::system().staging_dir()
+}
 
-fn mkstage() -> Result<Stage, crate::Error> {
+pub(super) fn mkstage() -> Result<Stage, crate::Error> {
+    let root = staging_dir();
+    private_dir(&root)?;
     let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%S%f");
-    let path = Path::new(STAGING_DIR).join(format!("upgrade-{stamp}"));
-    fs::create_dir_all(&path)
+    let path = root.join(format!("upgrade-{stamp}"));
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&path)
         .map_err(|e| crate::Error::Other(format!("staging dir {}: {e}", path.display())))?;
     Ok(Stage(path))
+}
+
+/// Make `dir` if it is missing, then refuse unless it is a real folder (not a
+/// link), owned by this process's user, that nobody else can open.
+fn private_dir(dir: &Path) -> Result<(), crate::Error> {
+    use std::os::unix::fs::MetadataExt;
+    match fs::DirBuilder::new().mode(0o700).create(dir) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(crate::Error::Other(format!("staging dir {}: {e}", dir.display()))),
+    }
+    let meta = fs::symlink_metadata(dir)
+        .map_err(|e| crate::Error::Other(format!("staging dir {}: {e}", dir.display())))?;
+    // SAFETY: geteuid cannot fail.
+    let me = unsafe { libc::geteuid() };
+    if !meta.file_type().is_dir() || meta.uid() != me {
+        return Err(crate::Error::Other(format!(
+            "{} is not a folder this user owns, so nothing is staged in it",
+            dir.display()
+        )));
+    }
+    if meta.mode() & 0o077 != 0 {
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+            .map_err(|e| crate::Error::Other(format!("chmod {}: {e}", dir.display())))?;
+    }
+    Ok(())
 }
 
 /// Sweep scratch dirs left by a killed or crashed run. `Stage` removes its own
@@ -1971,7 +2103,10 @@ fn mkstage() -> Result<Stage, crate::Error> {
 /// `/tmp` location nothing here is cleared by a reboot — the same durability
 /// that keeps us off tmpfs also means nobody else takes out the garbage.
 fn sweep_stale_staging() {
-    let Ok(entries) = fs::read_dir(STAGING_DIR) else { return };
+    // Where stages went before they moved out of the state root. Removing it
+    // never follows a link inside it or in its place.
+    let _ = fs::remove_dir_all(crate::paths::data_dir().join("upgrade-staging"));
+    let Ok(entries) = fs::read_dir(staging_dir()) else { return };
     for e in entries.flatten().filter(|e| e.path().is_dir()) {
         let _ = fs::remove_dir_all(e.path());
     }
@@ -2130,18 +2265,39 @@ mod tests {
     /// GitHub listed `.9` ahead of `.10`; the later publish time decides.
     #[test]
     fn the_newest_release_is_the_one_published_last_whatever_the_list_order() {
+        let linux = |tag: &str| format!("virtues-{tag}-x86_64-linux.tar.gz");
+        let assets = |tag: &str| serde_json::json!([{ "name": linux(tag) }, { "name": format!("{}.sha256", linux(tag)) }]);
         let rels = serde_json::json!([
-            { "tag_name": "v0.2.0-staging.9", "prerelease": true, "draft": false, "published_at": "2026-11-20T03:31:04Z" },
-            { "tag_name": "v0.2.0-staging.10", "prerelease": true, "draft": false, "published_at": "2026-11-20T18:06:59Z" },
-            { "tag_name": "v0.2.0-staging.11", "prerelease": true, "draft": true, "published_at": null },
-            { "tag_name": "mac-v9.9.9", "prerelease": true, "draft": false, "published_at": "2026-11-21T00:00:00Z" },
-            { "tag_name": "v0.1.1", "prerelease": false, "draft": false, "published_at": "2026-10-01T00:00:00Z" },
-            { "tag_name": "v0.1.0", "prerelease": false, "draft": false, "published_at": "2026-09-01T00:00:00Z" },
+            { "tag_name": "v0.2.0-staging.9", "prerelease": true, "draft": false, "published_at": "2026-11-20T03:31:04Z", "assets": assets("v0.2.0-staging.9") },
+            { "tag_name": "v0.2.0-staging.10", "prerelease": true, "draft": false, "published_at": "2026-11-20T18:06:59Z", "assets": assets("v0.2.0-staging.10") },
+            { "tag_name": "v0.2.0-staging.11", "prerelease": true, "draft": true, "published_at": null, "assets": assets("v0.2.0-staging.11") },
+            { "tag_name": "mac-v9.9.9", "prerelease": true, "draft": false, "published_at": "2026-11-21T00:00:00Z", "assets": [] },
+            { "tag_name": "v0.1.1", "prerelease": false, "draft": false, "published_at": "2026-10-01T00:00:00Z", "assets": assets("v0.1.1") },
+            { "tag_name": "v0.1.0", "prerelease": false, "draft": false, "published_at": "2026-09-01T00:00:00Z", "assets": assets("v0.1.0") },
         ]);
         let rels = rels.as_array().unwrap();
-        assert_eq!(newest_box_tag(rels, true).as_deref(), Some("v0.2.0-staging.10"));
-        assert_eq!(newest_box_tag(rels, false).as_deref(), Some("v0.1.1"));
-        assert_eq!(newest_box_tag(&[], true), None);
+        assert_eq!(newest_box_tag(rels, true, linux).as_deref(), Some("v0.2.0-staging.10"));
+        assert_eq!(newest_box_tag(rels, false, linux).as_deref(), Some("v0.1.1"));
+        assert_eq!(newest_box_tag(&[], true, linux), None);
+    }
+
+    /// A release that shipped without this machine's tarball is passed over
+    /// for the newest one that has it.
+    #[test]
+    fn a_release_without_this_machines_tarball_is_not_the_newest() {
+        let linux = |tag: &str| format!("virtues-{tag}-x86_64-linux.tar.gz");
+        let mac = |tag: &str| format!("virtues-{tag}-aarch64-darwin.tar.gz");
+        let rels = serde_json::json!([
+            { "tag_name": "v0.3.0", "prerelease": false, "draft": false, "published_at": "2026-12-02T00:00:00Z",
+              "assets": [{ "name": linux("v0.3.0") }] },
+            { "tag_name": "v0.2.0", "prerelease": false, "draft": false, "published_at": "2026-12-01T00:00:00Z",
+              "assets": [{ "name": linux("v0.2.0") }, { "name": mac("v0.2.0") }] },
+            { "tag_name": "v0.1.0", "prerelease": false, "draft": false, "published_at": "2026-11-01T00:00:00Z" },
+        ]);
+        let rels = rels.as_array().unwrap();
+        assert_eq!(newest_box_tag(rels, false, linux).as_deref(), Some("v0.3.0"));
+        assert_eq!(newest_box_tag(rels, false, mac).as_deref(), Some("v0.2.0"));
+        assert_eq!(newest_box_tag(rels, true, mac), None);
     }
 
     #[test]
@@ -2294,51 +2450,64 @@ mod tests {
         }
     }
 
-    /// The unit the installer actually writes today.
-    const REAL_UNIT: &str = "\
-[Service]
-Type=simple
-ExecStartPre=/bin/sh -c 'until pg_isready -t 1; do sleep 1; done'
-ExecStart=/usr/local/bin/virtues server --host [::] --port 8000
-TimeoutStartSec=120
-";
-
+    /// A Mac release's libpdfium goes into the slot, where the routing link
+    /// `<prefix>/lib/virtues/libpdfium.dylib -> current/libpdfium.dylib`
+    /// expects it after the flip. A Linux tarball has none, and the slot
+    /// gets none.
     #[test]
-    fn reads_the_port_the_installer_writes() {
-        assert_eq!(parse_port_from_unit(REAL_UNIT), Some(8000));
+    fn a_slot_carries_libpdfium_when_the_release_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("extracted");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("virtues"), b"bin").unwrap();
+        fs::write(src.join(PDFIUM_DYLIB), b"dylib").unwrap();
+        let layout = slots::SlotLayout::new(dir.path().join("share"));
+        let slot = layout.slot_dir("v0.2.0-abc1234");
+        let none = None;
+        stage_slot(&slot, &src.join("virtues"), &none, &none, &none, &none, &none, &Some(src.join(PDFIUM_DYLIB)))
+            .unwrap();
+        assert_eq!(fs::read(slot.join(PDFIUM_DYLIB)).unwrap(), b"dylib");
+
+        layout.flip(&slot).unwrap();
+        let link = dir.path().join("lib/virtues").join(PDFIUM_DYLIB);
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(layout.current_link().join(PDFIUM_DYLIB), &link).unwrap();
+        let next = layout.slot_dir("v0.2.1-def5678");
+        stage_slot(&next, &src.join("virtues"), &none, &none, &none, &none, &none, &Some(src.join(PDFIUM_DYLIB)))
+            .unwrap();
+        layout.flip(&next).unwrap();
+        assert_eq!(fs::read(&link).unwrap(), b"dylib", "the link resolves after the flip");
+
+        let linux = layout.slot_dir("v0.2.2-0123456");
+        stage_slot(&linux, &src.join("virtues"), &none, &none, &none, &none, &none, &none).unwrap();
+        assert!(!linux.join(PDFIUM_DYLIB).exists());
+    }
+
+    /// Stages live in a folder only this user can open, and a link or a
+    /// folder someone else could open is refused or closed.
+    #[test]
+    fn the_staging_folder_is_private_and_never_a_link() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = tempfile::tempdir().unwrap();
+        let staging = dir.path().join("staging");
+        private_dir(&staging).unwrap();
+        assert_eq!(fs::metadata(&staging).unwrap().mode() & 0o777, 0o700);
+
+        fs::set_permissions(&staging, fs::Permissions::from_mode(0o755)).unwrap();
+        private_dir(&staging).unwrap();
+        assert_eq!(fs::metadata(&staging).unwrap().mode() & 0o777, 0o700, "opened up, then closed again");
+
+        let elsewhere = dir.path().join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        let linked = dir.path().join("linked");
+        std::os::unix::fs::symlink(&elsewhere, &linked).unwrap();
+        assert!(private_dir(&linked).is_err());
     }
 
     #[test]
-    fn reads_a_hand_edited_port() {
-        // The whole reason this is parsed and not hardcoded: probing the wrong
-        // port would roll back a healthy upgrade.
-        let unit = REAL_UNIT.replace("--port 8000", "--port 9123");
-        assert_eq!(parse_port_from_unit(&unit), Some(9123));
-    }
-
-    #[test]
-    fn accepts_the_equals_form() {
-        let unit = REAL_UNIT.replace("--port 8000", "--port=9123");
-        assert_eq!(parse_port_from_unit(&unit), Some(9123));
-    }
-
-    #[test]
-    fn ignores_a_port_outside_execstart() {
-        // ExecStartPre mentions no port, but a sloppier scan of the whole file
-        // could pick up an unrelated one. Only ExecStart counts.
-        let unit = "[Service]\nEnvironment=SOME_PORT=--port 1234\nExecStart=/usr/local/bin/virtues server --port 8000\n";
-        assert_eq!(parse_port_from_unit(unit), Some(8000));
-    }
-
-    #[test]
-    fn no_port_falls_back_to_the_caller_default() {
-        let unit = "[Service]\nExecStart=/usr/local/bin/virtues server\n";
-        assert_eq!(parse_port_from_unit(unit), None);
-    }
-
-    #[test]
-    fn no_execstart_at_all() {
-        assert_eq!(parse_port_from_unit("[Unit]\nDescription=x\n"), None);
+    fn a_checksum_must_match_exactly() {
+        assert!(check_sha("ab12", "ab12").is_ok());
+        assert!(check_sha("ab12", "ab13").is_err());
     }
 
     #[test]
@@ -2362,7 +2531,9 @@ TimeoutStartSec=120
 
 /// Pre-upgrade dumps live beside `virtues backup`'s output: an operator hunting
 /// for "the thing that can undo this" should find both in one directory.
-const PRE_UPGRADE_DIR: &str = "/var/lib/virtues/backups";
+fn pre_upgrade_dir() -> PathBuf {
+    crate::cli::backup::default_dir()
+}
 
 /// Floor for the free-space guard when the database size cannot be measured.
 /// Filling the disk and *then* failing a migration is strictly worse than not
@@ -2387,10 +2558,10 @@ const PRE_UPGRADE_MIN_FREE: u64 = 2 * 1024 * 1024 * 1024;
 /// process's identity would authenticate to a peer-auth cluster as `root` and be
 /// refused.
 fn pre_migration_dump(from: &str, to: &str) -> Result<PathBuf, crate::Error> {
-    let dir = PathBuf::from(PRE_UPGRADE_DIR);
+    let dir = pre_upgrade_dir();
     let existed = dir.is_dir();
     fs::create_dir_all(&dir)
-        .map_err(|e| crate::Error::Other(format!("creating {PRE_UPGRADE_DIR}: {e}")))?;
+        .map_err(|e| crate::Error::Other(format!("creating {}: {e}", dir.display())))?;
     // `upgrade` runs as root, so a directory it creates lands root-owned — but
     // the dump below is written by `pg_dump` running as `virtues` (peer auth
     // requires it), which then cannot write there. Every sibling under the data
@@ -2424,7 +2595,10 @@ fn pre_migration_dump(from: &str, to: &str) -> Result<PathBuf, crate::Error> {
     ));
     ui::step("preflight: dumping database before migration…");
     let status = Command::new("sudo")
-        .args(["-u", "virtues", "pg_dump", "--format=custom", "--no-owner", "--no-acl", "-f"])
+        .args(["-u", crate::install_manifest::service_user()])
+        .arg(crate::database::cluster::get().tool("pg_dump"))
+        .args(crate::database::cluster::get().local_args())
+        .args(["--format=custom", "--no-owner", "--no-acl", "-f"])
         .arg(&dest)
         .status()
         .map_err(|e| crate::Error::Other(format!("invoking pg_dump: {e}")))?;
@@ -2454,7 +2628,7 @@ fn dir_is_service_owned(dir: &Path) -> bool {
             return false;
         };
         let uid = Command::new("id")
-            .args(["-u", "virtues"])
+            .args(["-u", crate::install_manifest::service_user()])
             .output()
             .ok()
             .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<u32>().ok());
@@ -2469,13 +2643,10 @@ fn dir_is_service_owned(dir: &Path) -> bool {
 /// check.
 fn database_size_bytes() -> Option<u64> {
     let out = Command::new("sudo")
-        .args([
-            "-u",
-            "virtues",
-            "psql",
-            "-tAc",
-            "SELECT pg_database_size(current_database())",
-        ])
+        .args(["-u", crate::install_manifest::service_user()])
+        .arg(crate::database::cluster::get().tool("psql"))
+        .args(crate::database::cluster::get().local_args())
+        .args(["-tAc", "SELECT pg_database_size(current_database())"])
         .output()
         .ok()?;
     if !out.status.success() {
@@ -2494,7 +2665,7 @@ fn sanitize_tag(tag: &str) -> String {
 /// Keep the same number of dumps as release slots. They are two halves of one
 /// thing: a slot you can flip back to, and the data that slot expects.
 fn prune_pre_upgrade_dumps(keep: usize) {
-    prune_dumps_in(Path::new(PRE_UPGRADE_DIR), keep)
+    prune_dumps_in(&pre_upgrade_dir(), keep)
 }
 
 /// Split from `prune_pre_upgrade_dumps` so it can be tested against a scratch
@@ -2528,7 +2699,7 @@ fn prune_dumps_in(dir: &Path, keep: usize) {
 /// binary while leaving a bad migration in place is exactly the case where the
 /// operator needs to know this file exists.
 fn newest_pre_upgrade_dump() -> Option<PathBuf> {
-    let entries = fs::read_dir(PRE_UPGRADE_DIR).ok()?;
+    let entries = fs::read_dir(pre_upgrade_dir()).ok()?;
     entries
         .flatten()
         .map(|e| e.path())

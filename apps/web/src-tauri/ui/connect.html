@@ -342,11 +342,18 @@
         /**
          * One line copied from `virtues pair` ("http://192.168.1.20:8000   123 456")
          * into its address and code. Null when the text is not that shape, so
-         * whatever was typed stays as it is.
+         * whatever was typed stays as it is. The QR's address carries the
+         * server's id as its user part ("http://<id>@192.168.1.20:8000"): it
+         * comes back as `serverId`, and the address without it.
          */
         splitPasted(text) {
           const m = String(text || '').trim().match(/^(\S+)\s+(\d{3})\s?(\d{3})$/);
-          return m ? { address: m[1], code: m[2] + m[3] } : null;
+          if (!m) return null;
+          const code = m[2] + m[3];
+          const pinned = m[1].match(/^(https?:\/\/)([0-9a-f]{64})@(.+)$/i);
+          return pinned
+            ? { address: pinned[1] + pinned[3], code, serverId: pinned[2].toLowerCase() }
+            : { address: m[1], code };
         },
 
         /**
@@ -361,6 +368,9 @@
           const s = String(raw || '');
           const at = String(address || 'that address').replace(/^https?:\/\//, '').replace(/\/+$/, '');
           const Device = device[0].toUpperCase() + device.slice(1);
+          if (/isn't the server whose code you scanned/.test(s)) {
+            return { paired: false, text: `The server that answered isn't the one whose code you scanned. Check that ${device} is on your server's network, then scan the code again.` };
+          }
           if (/bind 127\.0\.0\.1:\d+/.test(s) && /in use|os error (48|98)\b/i.test(s)) {
             return { paired: true, text: `Paired. Another copy of Virtues on ${device} is using the port it needs. Quit the other copy, then open Virtues again.` };
           }
@@ -630,12 +640,13 @@
             localStorage.setItem('virtues-just-paired', 'true');
             sessionStorage.removeItem('virtues-forgot-server');
           } catch { /* best effort */ }
-          // Give the loopback a beat, then open this device's step in the
-          // bundled SPA. On a new server that step isn't reachable yet and
-          // Setup sends the phone to the first step still open; on a server
-          // that is already set up, this phone still gets its own permissions
-          // instead of going straight into the app.
-          setTimeout(() => window.location.replace('/onboarding/connections'), 400);
+          // Give the loopback a beat, then open Setup in the bundled SPA,
+          // which `?paired` sends to this device's own step. On a new server
+          // that step isn't reachable yet and Setup sends the phone to the
+          // first step still open; on a server that is already set up, this
+          // phone still gets its own permissions instead of going straight
+          // into the app.
+          setTimeout(() => window.location.replace('/onboarding?paired'), 400);
           return;
         }
         try {
@@ -886,14 +897,15 @@
           <div class="wait"><span class="pip"></span><span>Setting this phone up</span></div>`;
         let line = null;
         try {
-          // Two codes reach this scanner. The server's own QR holds the same
+          // Two codes reach this scanner. The server's own QR holds the
           // line `virtues pair` prints (address and six-digit code, no key),
-          // so it pairs by address exactly as a pasted line would. Anything
-          // else is a connected computer's handoff.
+          // with the server's id in the address, so it pairs by address as a
+          // pasted line would, and the plugin refuses a server that answers
+          // with another id. Anything else is a connected computer's handoff.
           line = Router.splitPasted(payload);
           if (line) {
             const status = await invoke('plugin:reach|pair', {
-              payload: { server: line.address, code: line.code },
+              payload: { server: line.address, code: line.code, serverId: line.serverId },
             });
             if (!status.paired) throw new Error('Pairing did not complete. Run virtues pair on your server and scan the new code.');
           } else {

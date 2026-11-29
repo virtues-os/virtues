@@ -734,57 +734,6 @@ html.app-opening::view-transition-new(main-content) {
 	}
 }
 
-/* ── Setup: the theme turned through the ∴ (setup/themeReveal.ts) ──────────
-   The new theme is revealed through three circles centered on the mark's
-   dots: a breath in, a pop past their size, then a push until they cover
-   the window. The old frame holds still underneath. */
-@property --vr {
-	syntax: '<length>';
-	inherits: false;
-	initial-value: 0px;
-}
-html.theme-reveal::view-transition-old(root) {
-	animation: none;
-}
-html.theme-reveal::view-transition-new(root) {
-	animation: theme-reveal 1250ms both;
-	-webkit-mask:
-		radial-gradient(circle at var(--rx1) var(--ry1), #000 var(--vr), transparent calc(var(--vr) + 1px)),
-		radial-gradient(circle at var(--rx2) var(--ry2), #000 var(--vr), transparent calc(var(--vr) + 1px)),
-		radial-gradient(circle at var(--rx3) var(--ry3), #000 var(--vr), transparent calc(var(--vr) + 1px));
-	mask:
-		radial-gradient(circle at var(--rx1) var(--ry1), #000 var(--vr), transparent calc(var(--vr) + 1px)),
-		radial-gradient(circle at var(--rx2) var(--ry2), #000 var(--vr), transparent calc(var(--vr) + 1px)),
-		radial-gradient(circle at var(--rx3) var(--ry3), #000 var(--vr), transparent calc(var(--vr) + 1px));
-}
-@keyframes theme-reveal {
-	0% {
-		--vr: var(--r0);
-		animation-timing-function: cubic-bezier(0.4, 0, 0.6, 1);
-	}
-	/* the breath in */
-	14% {
-		--vr: calc(var(--r0) * 0.55);
-		animation-timing-function: cubic-bezier(0.3, 1.6, 0.5, 1);
-	}
-	/* the pop */
-	32% {
-		--vr: calc(var(--r0) * 1.5);
-		animation-timing-function: cubic-bezier(0.7, 0, 0.84, 0);
-	}
-	/* the push */
-	100% {
-		--vr: 150vmax;
-	}
-}
-@media (prefers-reduced-motion: reduce) {
-	html.theme-reveal::view-transition-new(root) {
-		animation: none;
-		-webkit-mask: none;
-		mask: none;
-	}
-}
-
 /* ===================================
    Map credit
    =================================== */

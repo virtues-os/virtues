@@ -37,7 +37,7 @@
 	import { toggleTaskDone } from '$lib/tasks/actions';
 	import { durationLabel } from '$lib/tasks/duration';
 	import { subjectIcon } from '$lib/tasks/homes';
-	import { isoDay } from '$lib/tasks/due';
+	import { isoDay, taskDay } from '$lib/tasks/due';
 	import { motionMs } from '$lib/utils/motion';
 	import { slide, type TransitionConfig } from '$lib/utils/transitions';
 	import InboxMark from './InboxMark.svelte';
@@ -95,7 +95,7 @@
 		onDone?: (it: InboxItem) => void;
 		/** A right-click on a row, for the host's menu. */
 		onMenu?: (e: MouseEvent, it: InboxItem) => void;
-		/** Drawn under a chosen question, where the page has no room beside the list. */
+		/** Drawn under a chosen question or suggestion, where the page has no room beside the list. */
 		under?: Snippet<[InboxItem]>;
 		/** What the pointer is on, here or on the calendar beside: `k:` and a task's key, or `t:` and a thread's id. */
 		lit?: string | null;
@@ -254,8 +254,9 @@
 		// What your server needs sits under its own heading, which says where it is from.
 		if (it.attention) return '';
 		if (it.task && it.kind === 'needs') return it.meta;
-		if (it.task && !it.task.due_on) return '';
-		if (section === 'Today' && it.task?.due_on && it.task.due_on < isoDay(new Date())) return '';
+		const day = it.task ? taskDay(it.task) : null;
+		if (it.task && !day) return '';
+		if (section === 'Today' && day && day < isoDay(new Date())) return '';
 		if (it.meta === section) return '';
 		return it.meta.startsWith(`${section} `) ? it.meta.slice(section.length + 1) : it.meta;
 	}
@@ -334,7 +335,7 @@
 						{@const thread = threadOf(it)}
 						{@const mine = it.kind === 'task' && it.task}
 						{@const when = whenOf(it, s.name)}
-						{@const openUnder = !!under && !!it.question && it.key === picked}
+						{@const openUnder = !!under && !!(it.question || it.suggestion) && it.key === picked}
 						{@const canRemind = !!onRemind && !!it.task && !it.reminded}
 						<!-- Only a task under a thread's heading, or No thread, keeps an order you give it. -->
 						{@const movable = it.kind === 'task' && !!it.task && (!!s.thread || s.key === 'thread:')}

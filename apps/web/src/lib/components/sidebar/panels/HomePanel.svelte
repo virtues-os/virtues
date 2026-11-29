@@ -37,6 +37,8 @@
 	import { onMount, tick, untrack } from 'svelte';
 	// crossfade has no reduced-motion version; `moving()` below stills it.
 	import { crossfade } from 'svelte/transition';
+	import { modifierHint } from '$lib/stores/modifierHint.svelte';
+	import { isAppleKeyboard } from '$lib/utils/platform';
 	import { flip, slide } from '$lib/utils/transitions';
 	import { reducedMotion } from '$lib/stores/motion.svelte';
 	import { easePremium, motionMs } from '$lib/utils/motion';
@@ -96,6 +98,11 @@
 	// added, and dragged from another thread's rows it moves unless Alt is
 	// held. Threads move by drag or by Alt and an arrow.
 	const activeThreads = $derived(projects.filter((p) => threadState(p) === 'active'));
+	// While ⌘ is held, each of the first nine threads shows the number that
+	// opens it (⌘1 to ⌘9, registered in the app layout): its name slides up
+	// and out, the number slides up and in.
+	const numbersShown = $derived(modifierHint.visible);
+	const modKey = isAppleKeyboard ? '⌘' : 'Ctrl ';
 	const THREAD_CHILDREN = 3;
 	function readOpenThread(): string | null {
 		try {
@@ -141,6 +148,52 @@
 	}
 	let draggingThreadId = $state<string | null>(null);
 	let threadGap = $state<number | null>(null);
+	let threadsInner: HTMLDivElement | undefined = $state();
+	// Where each row sat when the drag began. The rows part while you drag,
+	// so the gap is read against these places; reading it against the moving
+	// rows would chase the cursor.
+	let dragSlots: { top: number; height: number }[] = [];
+	function captureSlots() {
+		const inner = threadsInner;
+		if (!inner) return void (dragSlots = []);
+		const box = inner.getBoundingClientRect();
+		dragSlots = [...inner.querySelectorAll<HTMLElement>(':scope > .row-slot')].map((el) => {
+			const r = el.getBoundingClientRect();
+			return { top: r.top - box.top + inner.scrollTop, height: r.height };
+		});
+	}
+	function gapAt(clientY: number): number {
+		const inner = threadsInner;
+		if (!inner) return 0;
+		const y = clientY - inner.getBoundingClientRect().top + inner.scrollTop;
+		return dragSlots.filter((s) => s.top + s.height / 2 < y).length;
+	}
+	/** How far row `i` stands aside so the row in hand shows where it will land. */
+	function partShift(i: number): number {
+		if (draggingThreadId === null || threadGap === null || !dragSlots.length) return 0;
+		const from = activeThreads.findIndex((x) => x.id === draggingThreadId);
+		if (from < 0) return 0;
+		const to = from < threadGap ? threadGap - 1 : threadGap;
+		const h = (k: number) => dragSlots[k]?.height ?? 0;
+		if (i === from) {
+			let d = 0;
+			for (let k = from + 1; k <= to; k++) d += h(k);
+			for (let k = to; k < from; k++) d -= h(k);
+			return d;
+		}
+		if (from < i && i <= to) return -h(from);
+		if (to <= i && i < from) return h(from);
+		return 0;
+	}
+	function dropThread(e: DragEvent) {
+		if (draggingThreadId === null) return;
+		e.preventDefault();
+		const from = activeThreads.findIndex((x) => x.id === draggingThreadId);
+		const gap = threadGap;
+		draggingThreadId = null;
+		threadGap = null;
+		if (from >= 0 && gap !== null) moveThread(from, from < gap ? gap - 1 : gap);
+	}
 	let threadDropTarget = $state<string | null>(null);
 	/** A child row in the air: which thread it came from, so a drop elsewhere moves it. */
 	let childFrom: { thread: string; url: string } | null = null;
@@ -669,7 +722,9 @@
 	/** A row's open: ⌘-click (Ctrl on Windows and Linux) opens it in a new tab. */
 	function openFromRow(e: MouseEvent, url: string, title: string, open: () => void) {
 		if (renaming?.url === url) return;
-		if ((e.metaKey || e.ctrlKey) && !isExternal(url)) windowShellStore.openInNewTab(url, title);
+		// ⌘-click opens it side by side, keeping what you were looking at. On a
+		// Mac, Ctrl-click is a right-click and opens the row's menu instead.
+		if ((isAppleKeyboard ? e.metaKey : e.ctrlKey) && !isExternal(url)) windowShellStore.openRouteBeside(url, title);
 		else open();
 	}
 
@@ -1050,16 +1105,27 @@
 <div class="threads-zone" role="group" aria-label="Threads">
 	{@render groupHead('threads', 'Threads', Math.max(1, activeThreads.length), threadHeadActions, false)}
 	<div class="sidebar-expandable fold threads-scroll" class:expanded={!folded('threads')}>
-		<div class="sidebar-expandable-inner">
+		<!-- svelte-ignore a11y_no_static_element_interactions -->
+		<div
+			class="sidebar-expandable-inner"
+			class:parting={draggingThreadId !== null && moving()}
+			bind:this={threadsInner}
+			ondragover={(e) => {
+				if (draggingThreadId === null) return;
+				e.preventDefault();
+				threadGap = gapAt(e.clientY);
+				if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+			}}
+			ondrop={dropThread}
+		>
 			{#each activeThreads as t, index (t.id)}
 				{@const open = openThreadId === t.id}
-				<div class="row-slot" animate:rowFlip>
+				{@const shift = partShift(index)}
+				<div class="row-slot" animate:rowFlip style:transform={shift ? `translateY(${shift}px)` : null}>
 					<div
-						class="panel-row panel-row-has-actions drop-slot thread-row"
+						class="panel-row panel-row-has-actions thread-row"
 						class:active={activeRoute === `/thread/${t.id}`}
 						class:drop-target={threadDropTarget === t.id || dndManager.projectTarget === t.id}
-						class:drop-before={threadGap === index && draggingThreadId !== null}
-						class:drop-after={threadGap === activeThreads.length && index === activeThreads.length - 1 && draggingThreadId !== null}
 						class:dragging={draggingThreadId === t.id}
 						class:stale-hover={staleHover}
 						{...{ [PROJECT_DROP_ATTR]: t.id }}
@@ -1072,6 +1138,7 @@
 						draggable="true"
 						ondragstart={(e) => {
 							liftRow(e);
+							captureSlots();
 							draggingThreadId = t.id;
 							if (e.dataTransfer) {
 								e.dataTransfer.setData('text/plain', t.name);
@@ -1085,13 +1152,8 @@
 							endDrag();
 						}}
 						ondragover={(e) => {
-							const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
-							if (draggingThreadId !== null) {
-								e.preventDefault();
-								threadGap = e.clientY - box.top < box.height / 2 ? index : index + 1;
-								if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
-								return;
-							}
+							// A thread in hand is placed by the list around it.
+							if (draggingThreadId !== null) return;
 							if (isRefDrag(e)) {
 								e.preventDefault();
 								threadDropTarget = t.id;
@@ -1102,15 +1164,7 @@
 							if (threadDropTarget === t.id) threadDropTarget = null;
 						}}
 						ondrop={(e) => {
-							if (draggingThreadId !== null) {
-								const from = activeThreads.findIndex((x) => x.id === draggingThreadId);
-								const gap = threadGap;
-								e.preventDefault();
-								draggingThreadId = null;
-								threadGap = null;
-								if (from >= 0 && gap !== null) moveThread(from, from < gap ? gap - 1 : gap);
-								return;
-							}
+							if (draggingThreadId !== null) return;
 							void dropOnThread(e, t);
 						}}
 						onclick={(e) => openFromRow(e, `/thread/${t.id}`, t.name, () => openProject(t))}
@@ -1151,7 +1205,14 @@
 								</svg>
 							</button>
 						</span>
-						{@render rowTitle(`/thread/${t.id}`, t.name, false)}
+						{#if index < 9 && renaming?.url !== `/thread/${t.id}`}
+							<span class="panel-row-text thread-name" class:flipping={numbersShown} data-tip-text>
+								<span class="thread-name-text">{t.name}</span>
+								<span class="thread-name-key" aria-hidden="true">{modKey}{index + 1}</span>
+							</span>
+						{:else}
+							{@render rowTitle(`/thread/${t.id}`, t.name, false)}
+						{/if}
 						<span class="row-actions">
 							<button
 								type="button"
@@ -1257,10 +1318,15 @@
 	   its contents indented under it. The section scrolls on its own so
 	   Recent keeps its room. The scroll is on the inner box, with its rows
 	   at the top: a fold pins its rows to the bottom of the clip, so a height
-	   limit on the fold itself cut the first rows off above the label. */
-	.threads-scroll.expanded > :global(.sidebar-expandable-inner) {
+	   limit on the fold itself cut the first rows off above the label. The
+	   limit and the alignment hold while folded too, or the box changes size
+	   on the fold's first frame and the rows jump instead of folding. */
+	.threads-scroll > :global(.sidebar-expandable-inner) {
 		justify-content: flex-start;
 		max-height: 40vh;
+		overflow-y: hidden;
+	}
+	.threads-scroll.expanded > :global(.sidebar-expandable-inner) {
 		overflow-y: auto;
 		overscroll-behavior: contain;
 		scrollbar-width: thin;
@@ -1318,6 +1384,37 @@
 		color: var(--color-foreground);
 	}
 	/* What is in an open thread starts under the thread's name. */
+	/* The name and its number share one line; holding ⌘ swaps them. */
+	.thread-name {
+		position: relative;
+		overflow: hidden;
+	}
+	.thread-name-text,
+	.thread-name-key {
+		display: block;
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+		transition: transform var(--motion-state) var(--ease-premium);
+	}
+	.thread-name-key {
+		position: absolute;
+		inset: 0;
+		transform: translateY(100%);
+		color: var(--color-foreground-muted);
+	}
+	.thread-name.flipping .thread-name-text {
+		transform: translateY(-100%);
+	}
+	.thread-name.flipping .thread-name-key {
+		transform: translateY(0);
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.thread-name-text,
+		.thread-name-key {
+			transition: none;
+		}
+	}
 	.thread-kids {
 		padding-left: calc(18px + var(--sidebar-interactive-gap));
 	}
@@ -1610,7 +1707,13 @@
 		transition-duration: var(--motion-hover-in);
 	}
 
-	/* The row in hand stays in its place, dimmed, until it lands. */
+	/* While a thread is in hand the other rows part to show where it will
+	   land, and the row in hand, dimmed, moves into that place. */
+	.parting > .row-slot {
+		transition: transform var(--motion-state) var(--ease-premium);
+	}
+
+	/* The row in hand stays dimmed until it lands. */
 	.panel-row.dragging {
 		opacity: var(--drag-source-opacity);
 	}

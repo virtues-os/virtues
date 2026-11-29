@@ -960,7 +960,7 @@ impl RunFile {
     /// The folder every run file lives in. `crate::box_files` lists it, so
     /// `reset` removes it.
     pub(crate) fn dir() -> std::path::PathBuf {
-        crate::data_disk::data_dir().join("applet-env")
+        crate::paths::data_dir().join("applet-env")
     }
 
     /// Remove the run files an earlier server process left behind, once per

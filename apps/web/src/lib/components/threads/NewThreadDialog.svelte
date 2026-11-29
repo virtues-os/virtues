@@ -63,6 +63,7 @@
 				thing_id: draft.under,
 				instructions: draft.why.trim() || null,
 			});
+			await newThreadDialog.onMade?.(made);
 			const show = newThreadDialog.onOpen ?? ((route: string, label: string) => windowShellStore.openTabFromRoute(route, { label }));
 			draft = blank(null);
 			newThreadDialog.close();

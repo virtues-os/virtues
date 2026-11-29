@@ -91,6 +91,7 @@ const APP_COMMANDS: &[&str] = &[
     "connect_agent",
     // The composer's mic: the Mac's own dictation (desktop).
     "start_dictation",
+    "stop_dictation",
     // Window chrome (desktop).
     "set_summon_shortcut",
     // Logging in to a source in a window of its own (desktop, browser.rs).
@@ -101,6 +102,23 @@ const APP_COMMANDS: &[&str] = &[
     "browser_pane_bounds",
     "browser_pane_go",
     "browser_pane_agent",
+    // Copying the chats an AI agent keeps on this computer for the chat
+    // import (desktop, local_agents.rs).
+    "local_agent_stores",
+    "local_agent_snapshot",
+    // The loopback callback of signing in with ChatGPT, for "Use your
+    // ChatGPT plan" (desktop, chatgpt_plan.rs).
+    "chatgpt_sign_in",
+    // Installing the server on this Mac for Setup's "This Mac, for now"
+    // (macOS, server_install.rs).
+    "server_install_start",
+    "server_install_status",
+    // The first launch's opening hands over to the app's window (desktop,
+    // opening.rs).
+    "finish_opening",
+    // Begin in the opening moves the app into Applications (macOS,
+    // app_location.rs).
+    "move_to_applications",
 ];
 
 fn main() {

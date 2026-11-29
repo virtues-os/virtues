@@ -473,8 +473,10 @@ pub(crate) mod tests {
             ("search", &["semantic_search", "web_search"], 2_000),
             // Raised 450 on 2026-11-16 for a task's thing and its
             // recurrence: three parameters on each tool, and the sentence in
-            // each description that says what they do.
-            ("tasks", &["create_task", "update_task"], 1_950),
+            // each description that says what they do. Rose 50 on
+            // 2026-11-28 with the tools' own growth and `due` saying a day is
+            // the deadline and a time the plan.
+            ("tasks", &["create_task", "update_task"], 2_000),
             ("sql_write", &["sql_write"], 600),
             // Proposes a deletion of ingested records. How to scope one is in
             // the delete-data skill, which the model loads first; this is
@@ -550,7 +552,8 @@ pub(crate) mod tests {
             ("deep-research", 14_600),
             // sql_query, search and delete_data. Just above its size when it
             // shipped on 2026-11-18.
-            ("delete-data", 9_950),
+            // Rose 50 on 2026-11-28 with sql_query's threads columns.
+            ("delete-data", 10_000),
             // Just above its size when it shipped on 2026-11-20. Rose 50 on
             // 2026-11-28 with sql_query, which is inside its own group's
             // ceiling.

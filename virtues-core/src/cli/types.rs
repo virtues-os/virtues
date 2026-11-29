@@ -373,6 +373,13 @@ pub enum Commands {
         /// to be used (scripts, copy-paste workflows).
         #[arg(long)]
         no_wait: bool,
+
+        /// Print one JSON object on stdout and nothing else:
+        /// `{"code":"123456","addresses":["http://<lan ip>:8000",...],"expires_at":"<rfc3339>"}`.
+        /// For the installer, which hands the code to the Mac app at the end
+        /// of an install. Never waits, with or without `--no-wait`.
+        #[arg(long)]
+        json: bool,
     },
 
     /// Manage the devices allowed to reach this box.
@@ -400,7 +407,7 @@ pub enum Commands {
     /// Snapshot the box's state into a single tarball.
     ///
     /// Includes the Postgres database (full `pg_dump`), the data-lake (action
-    /// stream archives + drive files at `/var/lib/virtues/lake/`), and the env
+    /// stream archives + drive files in `lake/` under the state root), and the env
     /// file holding the encryption key — required to decrypt credentials in
     /// the DB. Refuses to produce a backup when no env file can be found,
     /// since the result would be an undecryptable dump.
@@ -409,7 +416,8 @@ pub enum Commands {
     /// the box itself**. Store backups with the same care.
     Backup {
         /// Output path. Defaults to
-        /// `/var/lib/virtues/backups/virtues-<utc-iso>.tar.gz.age` — the
+        /// `backups/virtues-<utc-iso>.tar.gz.age` under the state root
+        /// (`/var/lib/virtues` on Linux, `/usr/local/var/virtues` on a Mac) — the
         /// archive is `tar -> gzip -> age`, so the `.age` is not decoration.
         #[arg(long)]
         output: Option<std::path::PathBuf>,
@@ -458,7 +466,7 @@ pub enum Commands {
     ///
     /// Destructive. The current Postgres DB is dropped + recreated; the lake
     /// directory is replaced; the env file is overwritten. Refuses to run if
-    /// `systemctl is-active virtues` returns active (unless `--force`), or
+    /// the server is running (unless `--force`), or
     /// if the tarball was produced by a binary newer than this one (upgrade
     /// the binary first; we never restore-into-older-schema).
     Restore {
@@ -490,6 +498,22 @@ pub enum Commands {
         key_file: Option<std::path::PathBuf>,
     },
 
+    /// The Postgres this server runs on.
+    Postgres {
+        #[command(subcommand)]
+        cmd: PostgresCmd,
+    },
+
+    /// Show or change where this server keeps its state: the lake, authored
+    /// applets, models and the other state folders.
+    ///
+    /// A location set here is written to install.json and the env file
+    /// together, so root commands and the server agree. Requires root.
+    Storage {
+        #[command(subcommand)]
+        cmd: StorageCmd,
+    },
+
     /// Register and inspect backup destinations.
     Volumes {
         #[command(subcommand)]
@@ -503,13 +527,13 @@ pub enum Commands {
     /// hostname. Shared infra (Postgres server, Avahi) stays; the inference
     /// sidecars (llama-server + units) are ours and go.
     Uninstall {
-        /// Keep all data: /var/lib/virtues (env + ENCRYPTION KEY + lake),
+        /// Keep all data: the state root (env + ENCRYPTION KEY + lake),
         /// the Postgres db/role, and the system user. A later reinstall
         /// picks the box back up. This is the dev-loop tier.
         #[arg(long)]
         keep_data: bool,
 
-        /// Also remove the downloaded GGUF models (/var/lib/virtues/models)
+        /// Also remove the downloaded GGUF models (`models` in the state root)
         /// when using --keep-data. They re-download on reinstall.
         #[arg(long)]
         purge_models: bool,
@@ -775,9 +799,10 @@ pub enum Commands {
     /// `$EXIT_CODE` from the unit environment, tails the last 50 journal
     /// lines, and POSTs JSON to `https://atlas.virtues.com/diag/crash`.
     /// Honors `VIRTUES_DIAG=off` in the env file systemd loads
-    /// (`/var/lib/virtues/virtues.env` on installer-built boxes) — when
+    /// (`virtues.env` in the state root on installer-built boxes) — when
     /// disabled, exits silently with code 0 so systemd doesn't log a failed
-    /// post-stop.
+    /// post-stop. A Mac has no such hook; there the server reports the
+    /// previous run's crash at its next start.
     ///
     /// Never run this by hand. Service-internal hook.
     #[command(hide = true)]
@@ -799,7 +824,7 @@ pub enum Commands {
     #[command(alias = "claim", hide = true)]
     Subscribe,
 
-    /// Attach this box to an existing Virtues subscription via the
+    /// Connect this server to an existing Virtues subscription via the
     /// magic-link login flow. Standalone, for retries.
     ///
     /// Hidden power-user command, and the distinction it turns on is worth
@@ -846,7 +871,7 @@ pub enum Commands {
     /// Keys, passwords and sign-ins stay out. The folder is not encrypted.
     Export {
         /// Where to write; it must be new or empty. Defaults to
-        /// `/var/lib/virtues/exports/virtues-export-<utc>` on a box.
+        /// `exports/virtues-export-<utc>` under the state root on a box.
         folder: Option<std::path::PathBuf>,
 
         /// Leave out the lake's files (recordings, photos, documents, raw streams).
@@ -954,6 +979,40 @@ pub enum Commands {
         /// Lookback window in hours (default: 24)
         #[arg(long, default_value_t = 24)]
         hours: i64,
+    },
+}
+
+/// `virtues postgres <action>`.
+#[derive(Subcommand)]
+pub enum PostgresCmd {
+    /// Move this Linux box from the distro's Postgres 18 onto the Postgres
+    /// the release bundles, which new installs run. Requires root.
+    ///
+    /// The server stops, its database is copied into a new cluster and checked
+    /// table by table, and it starts on the new one. The distro's Postgres is
+    /// left in place, stopped and turned off.
+    MoveToBundled {
+        /// Switch back to the distro's Postgres while its cluster is still
+        /// there. What the server wrote since the move stays in the bundled
+        /// cluster.
+        #[arg(long)]
+        undo: bool,
+    },
+}
+
+/// `virtues storage <action>`.
+#[derive(Subcommand)]
+pub enum StorageCmd {
+    /// Each location, and whether root takes it from install.json or the
+    /// default.
+    Show,
+
+    /// Point one location somewhere else. Nothing is moved on disk.
+    SetPath {
+        /// The location, by env key (`STORAGE_PATH`) or by name (`lake`).
+        key: String,
+        /// Its new absolute path.
+        path: std::path::PathBuf,
     },
 }
 

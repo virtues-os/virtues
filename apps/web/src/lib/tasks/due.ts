@@ -5,15 +5,19 @@
  * undone rather than saved. Nothing here is clever on purpose: a phrase it
  * does not know stays in the title.
  *
- * Days are the owner's local days. `due_on` is a `YYYY-MM-DD` string and is
- * always sent with `due_at`, so the server never has to guess a day from a
- * UTC instant.
+ * Days are the owner's local days. A day alone is a task's deadline,
+ * `due_on`, a `YYYY-MM-DD` string; a time is when it is planned,
+ * `planned_at`, an instant. Setting one never moves the other.
  */
 
+/**
+ * What a phrase set: a day alone is the deadline (`due_on`); a time, with or
+ * without a day, is when the task is planned (`planned_at`). At most one is set.
+ */
 export interface ParsedDue {
 	title: string;
 	due_on: string | null;
-	due_at: string | null;
+	planned_at: string | null;
 }
 
 const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -125,7 +129,8 @@ function matchTime(text: string, alone: boolean): TimeMatch | null {
 }
 
 /**
- * Read a due date off the end of `input`. The day and the time may come in
+ * Read a day or a time off the end of `input`. A day alone is the deadline;
+ * a time is when the task is planned. The day and the time may come in
  * either order ("tomorrow 5pm", "5pm tomorrow"). A time with no day is today
  * if it is still ahead, else tomorrow. When nothing would be left of the
  * title, nothing is read. `alone` says the input is a date and nothing
@@ -158,38 +163,58 @@ export function parseDue(input: string, now: Date = new Date(), alone = false): 
 		break;
 	}
 
-	if (!day && !time) return { title: original, due_on: null, due_at: null };
+	if (!day && !time) return { title: original, due_on: null, planned_at: null };
+	if (!time) return { title: text.trim(), due_on: isoDay(day!), planned_at: null };
 
 	if (!day) {
-		const at = new Date(today.getFullYear(), today.getMonth(), today.getDate(), time!.hours, time!.minutes);
+		const at = new Date(today.getFullYear(), today.getMonth(), today.getDate(), time.hours, time.minutes);
 		day = at > now ? today : addDays(today, 1);
 	}
-	let due_at: string | null = null;
-	if (time) {
-		due_at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), time.hours, time.minutes).toISOString();
-	}
-	return { title: text.trim(), due_on: isoDay(day), due_at };
+	const planned_at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), time.hours, time.minutes).toISOString();
+	return { title: text.trim(), due_on: null, planned_at };
 }
 
 /**
  * A date phrase on its own ("fri", "tomorrow 5pm"), as the date picker
  * reads it. `null` when the whole phrase is not a date.
  */
-export function readDue(input: string, now: Date = new Date()): { due_on: string; due_at: string | null } | null {
+export function readDue(input: string, now: Date = new Date()): { due_on: string | null; planned_at: string | null } | null {
 	const phrase = input.trim();
 	if (!phrase) return null;
 	// The parser keeps a title back, so a placeholder stands in for one.
 	const parsed = parseDue(`x ${phrase}`, now, true);
-	if (parsed.title !== 'x' || !parsed.due_on) return null;
-	return { due_on: parsed.due_on, due_at: parsed.due_at };
+	if (parsed.title !== 'x' || (!parsed.due_on && !parsed.planned_at)) return null;
+	return { due_on: parsed.due_on, planned_at: parsed.planned_at };
+}
+
+/** The local day a planned time falls on, `YYYY-MM-DD`. */
+export function plannedDay(planned_at: string): string {
+	return isoDay(new Date(planned_at));
+}
+
+/** The day a task is filed under: the day it is planned for, else the day it is due. */
+export function taskDay(t: { due_on: string | null; planned_at?: string | null }): string | null {
+	return t.planned_at ? plannedDay(t.planned_at) : t.due_on;
 }
 
 /**
- * How a due date reads on a row: "Today", "Tomorrow", a weekday inside the
- * coming week, else a short date (a day gone by included), with the time
- * when there is one.
+ * How a task's time reads on a row: its planned time, then "due" and its
+ * deadline when that is another day ("Tuesday 3:00 PM, due Fri"); else its
+ * due day; else nothing.
  */
-export function dueLabel(due_on: string, due_at: string | null, now: Date = new Date()): string {
+export function taskWhen(t: { due_on: string | null; planned_at?: string | null }, now: Date = new Date()): string {
+	if (!t.planned_at) return t.due_on ? dueLabel(t.due_on, null, now) : '';
+	const planned = dueLabel(plannedDay(t.planned_at), t.planned_at, now);
+	if (!t.due_on || t.due_on === plannedDay(t.planned_at)) return planned;
+	return `${planned}, due ${dueLabel(t.due_on, null, now)}`;
+}
+
+/**
+ * How a day reads on a row: "Today", "Tomorrow", a weekday inside the
+ * coming week, else a short date (a day gone by included), with the time
+ * of `at` when one is given.
+ */
+export function dueLabel(due_on: string, at: string | null, now: Date = new Date()): string {
 	const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
 	const day = fromIsoDay(due_on);
 	const diff = Math.round((day.getTime() - today.getTime()) / 86_400_000);
@@ -206,8 +231,8 @@ export function dueLabel(due_on: string, due_at: string | null, now: Date = new 
 			day: 'numeric',
 			year: day.getFullYear() !== today.getFullYear() ? 'numeric' : undefined,
 		});
-	if (due_at) {
-		label += ` ${new Date(due_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`;
+	if (at) {
+		label += ` ${new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`;
 	}
 	return label;
 }

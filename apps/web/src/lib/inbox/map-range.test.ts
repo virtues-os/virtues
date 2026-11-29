@@ -6,7 +6,7 @@ import { inSpan, itemDate, namedPlace, placeOf, spanDays, spanOf, weekStarts } f
 // Tuesday, November 24, 2026, mid-afternoon.
 const NOW = new Date(2026, 10, 24, 14, 30);
 
-const task = (over: Partial<Task>): Task => ({ id: 't1', title: 'Order the cake', notes: null, assignee: 'owner', status: 'open', due_on: null, due_at: null, thread_id: null, ...over }) as Task;
+const task = (over: Partial<Task>): Task => ({ id: 't1', title: 'Order the cake', notes: null, assignee: 'owner', status: 'open', due_on: null, planned_at: null, thread_id: null, ...over }) as Task;
 const note = (over: Partial<Note>): Note => ({ key: 'n1', kind: 'clash', text: 'Two plans at once.', subjects: [], about: '', when: 'Today', action: '', action_route: '', until: '', ...over });
 
 describe('the map range', () => {
@@ -29,7 +29,7 @@ describe('the map range', () => {
 
 describe('what the map shows for a range', () => {
 	it('dates a thing by its due time, its due day, or when a note stops mattering', () => {
-		expect(itemDate({ task: task({ due_on: '2026-11-27', due_at: new Date(2026, 10, 27, 18).toISOString() }) })).toEqual(new Date(2026, 10, 27, 18));
+		expect(itemDate({ task: task({ due_on: '2026-11-27', planned_at: new Date(2026, 10, 27, 18).toISOString() }) })).toEqual(new Date(2026, 10, 27, 18));
 		expect(itemDate({ task: task({ due_on: '2026-11-27' }) })).toEqual(new Date(2026, 10, 27));
 		expect(itemDate({ note: note({ until: new Date(2026, 10, 25).toISOString() }) })).toEqual(new Date(2026, 10, 25));
 		expect(itemDate({ task: task({}) })).toBeNull();

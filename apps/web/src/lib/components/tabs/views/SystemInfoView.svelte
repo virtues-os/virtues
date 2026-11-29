@@ -7,7 +7,8 @@
 	 * (`serverLead` in lib/settings/serverStatus.ts). Below it: the disk and
 	 * the backup, a row each for Updates, Search and Applets with where each
 	 * stands, the last 24 hours from the server's stored samples
-	 * (`/system/history`), and the machine's name, system and uptime. For
+	 * (`/system/history`), and the machine's name, system and uptime, with a
+	 * row for moving your server to another computer (coming soon). For
 	 * developers, at the foot: Terminal, and Query and Streams in Sources.
 	 *
 	 * Nothing outside the troubleshooting fold changes while you read: the
@@ -428,15 +429,22 @@
 			{/if}
 		</section>
 
-		{#if t?.host}
-			<section class="group">
-				<h2 class="settings-label">The machine</h2>
+		<section class="group">
+			<h2 class="settings-label">The machine</h2>
+			{#if t?.host}
 				{#if t.host.hostname}{@render fact('Name', t.host.hostname)}{/if}
 				{#if t.host.os}{@render fact('System', t.host.os)}{/if}
 				{#if t.cpu?.brand}{@render fact('Processor', t.cpu.brand)}{/if}
 				{@render fact('Up for', upFor(t.host.uptime_secs))}
-			</section>
-		{/if}
+			{/if}
+			<LinkRow
+				id="move-server"
+				label="Move your server"
+				help="Copy your server to another computer, and your devices follow it there."
+				href="/virtues/move"
+				value="Coming soon"
+			/>
+		</section>
 
 		<div class="trouble">
 			<Fold

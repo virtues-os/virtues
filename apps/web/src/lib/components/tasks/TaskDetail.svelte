@@ -17,7 +17,7 @@
 	import type { Task, TaskEvent, TaskPatch } from '$lib/api/client';
 	import { addTaskReminder, ApiError, getTask, listTaskEvents, removeTaskReminder, updateTask } from '$lib/api/client';
 	import { stateWord } from '$lib/tasks/standing';
-	import { dueLabel } from '$lib/tasks/due';
+	import { dueLabel, plannedDay } from '$lib/tasks/due';
 	import TextAction from '$lib/components/TextAction.svelte';
 	import Icon from '$lib/components/Icon.svelte';
 	import Markdown from '$lib/components/Markdown.svelte';
@@ -261,6 +261,14 @@
 	const notes = $derived(task ? notesStore.about(`/task/${task.id}`).slice(0, 2) : []);
 
 	let dueOpen = $state(false);
+	let plannedOpen = $state(false);
+	/** "Tuesday 3:00 PM", with "after it's due" when the plan falls past the due day. */
+	function plannedText(t: Task): string {
+		if (!t.planned_at) return 'Not planned';
+		const day = plannedDay(t.planned_at);
+		const label = dueLabel(day, t.planned_at);
+		return t.due_on && day > t.due_on ? `${label}, after it's due` : label;
+	}
 	let threadOpen = $state(false);
 	/**
 	 * An ask opens a picker once, for the task on show when it was made. One
@@ -299,6 +307,7 @@
 		void taskId;
 		historyOpen = false;
 		dueOpen = false;
+		plannedOpen = false;
 		threadOpen = false;
 		shownAt = Date.now();
 	});
@@ -442,18 +451,18 @@
 				<dt>Due</dt>
 				<dd>
 					{#if closed}
-						<span class="plain">{task.due_on ? dueLabel(task.due_on, task.due_at) : 'No date'}</span>
+						<span class="plain">{task.due_on ? dueLabel(task.due_on, null) : 'No date'}</span>
 					{:else}
 						<Popover bind:open={dueOpen} placement="bottom-start" offset={4}>
 							{#snippet trigger({ toggle: toggleDue })}
-								<button type="button" class="val" class:unset={!task.due_on} onclick={toggleDue}>{task.due_on ? dueLabel(task.due_on, task.due_at) : 'No date'}</button>
+								<button type="button" class="val" class:unset={!task.due_on} onclick={toggleDue}>{task.due_on ? dueLabel(task.due_on, null) : 'No date'}</button>
 							{/snippet}
 							{#snippet children({ close })}
 								<DuePicker
 									due_on={task.due_on}
-									due_at={task.due_at}
-									onPick={(on, at) => {
-										void save({ due_on: on, due_at: at }, "Your server couldn't change that date");
+									planned_at={task.planned_at}
+									onPick={(patch) => {
+										void save(patch, "Your server couldn't change that date");
 										close();
 									}}
 								/>
@@ -472,6 +481,34 @@
 						</Popover>
 					{/if}
 				</dd>
+
+				<!-- When you mean to do it: a time on the calendar, apart from the due
+				     day. A plan after the due day is allowed and said in words. -->
+				{#if !closed || task.planned_at}
+					<dt>Planned</dt>
+					<dd>
+						{#if closed}
+							<span class="plain">{plannedText(task)}</span>
+						{:else}
+							<Popover bind:open={plannedOpen} placement="bottom-start" offset={4}>
+								{#snippet trigger({ toggle: togglePlanned })}
+									<button type="button" class="val" class:unset={!task.planned_at} onclick={togglePlanned}>{plannedText(task)}</button>
+								{/snippet}
+								{#snippet children({ close })}
+									<DuePicker
+										kind="planned"
+										due_on={task.due_on}
+										planned_at={task.planned_at}
+										onPick={(patch) => {
+											void save(patch, "Your server couldn't change the planned time");
+											close();
+										}}
+									/>
+								{/snippet}
+							</Popover>
+						{/if}
+					</dd>
+				{/if}
 			{/if}
 
 			{#if !asked && !repeating && (!closed || task.duration_minutes)}
@@ -616,10 +653,12 @@
 <style>
 	/* Beside a list, the task reads as a page: one column at a reading
 	   measure, the title, its properties, the body, then its history. */
+	/* A task's own tab sets `--task-page-width` (the medium width, as a
+	   thread's page has); beside the Inbox's list it keeps the reading measure. */
 	.as-page {
 		display: flex;
 		flex-direction: column;
-		max-width: 720px;
+		max-width: var(--task-page-width, 720px);
 		margin: 0 auto;
 		padding: 40px 48px 64px;
 		box-sizing: border-box;

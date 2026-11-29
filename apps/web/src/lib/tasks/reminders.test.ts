@@ -9,7 +9,7 @@ const reminder = (when: Date, asked: Date, id = 'r'): TaskReminder => ({ id, rem
 const task = (reminders: TaskReminder[], due: { on?: string; at?: Date } = {}) => ({
 	reminders,
 	due_on: due.on ?? null,
-	due_at: due.at ? due.at.toISOString() : null,
+	planned_at: due.at ? due.at.toISOString() : null,
 });
 
 describe('reminderState', () => {
@@ -40,8 +40,8 @@ describe('reminderState', () => {
 		expect(reminderState(again, NOW).hiddenUntil).toEqual(at(12, 17));
 	});
 
-	it('lets a deadline win over a later reminder', () => {
-		// Not yet due when you asked, and due before the reminder.
+	it('lets a planned time win over a later reminder', () => {
+		// Planned before the reminder, and not yet come when you asked.
 		const due = task([reminder(at(16, 8), at(12, 13))], { at: at(13, 9) });
 		expect(reminderState(due, NOW).hiddenUntil).toEqual(at(13, 9));
 		expect(reminderState(due, at(13, 10)).hiddenUntil).toBeNull();

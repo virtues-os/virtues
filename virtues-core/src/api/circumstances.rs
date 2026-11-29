@@ -502,8 +502,15 @@ async fn build_section(
             // Epistemic fact about right now: what the record can and cannot
             // currently see.
             let rows = sqlx::query_as::<_, (String,)>(
-                "SELECT name FROM credentials WHERE kind = 'source' AND status = 'active' ORDER BY name LIMIT 12",
+                "SELECT name FROM credentials WHERE kind = 'source' AND status = 'active' \
+                   AND key <> ALL($1) ORDER BY name LIMIT 12",
             )
+            // An AI credential or the billing key is not something the record sees.
+            .bind(vec![
+                crate::api::settings_byo::BYO_SOURCE_ID,
+                crate::api::chatgpt_plan::SOURCE_KEY,
+                crate::virtues_api::renew::SOURCE_ID,
+            ])
             .fetch_all(pool)
             .await?;
             let names: Vec<String> = rows.iter().map(|r| clip(&r.0, 32)).collect();

@@ -808,6 +808,11 @@
 	--z-tooltip: 1400;       /* tooltips and the label that follows a drag   */
 }
 
+/* The shade a veil lays over the window to dim it a little, on every theme. */
+:root {
+	--veil-shade: rgb(0 0 0 / 0.05);
+}
+
 /* The reading column, shared by a chat's messages and a page's text: the
    measure is the text's width (about 80 characters of 16px body), and the
    gutter is the room either side of it inside the pane. */

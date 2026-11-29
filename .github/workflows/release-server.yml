@@ -1,0 +1,430 @@
+name: Release server
+
+# Builds the Virtues server for every target and attaches the assets to the
+# GitHub Release for the tag. Triggered by a tag push (`v0.1.0`, `edge`) or a
+# manual dispatch.
+#
+# One matrix, one script. Each row runs tools/build-release.sh on a runner of
+# its own kind, natively, through the shared steps in
+# .github/actions/build-server. The script's header says what the assets are:
+#
+#     virtues-<tag>-<arch>-<os>.tar.gz
+#     virtues-installer-<tag>-<arch>-<os>
+#     virtues-postgres-18-<arch>-<os>.tar.gz
+#
+#   x86_64-linux, aarch64-linux   every run
+#   aarch64-darwin                a `v*` version built from a `v*` tag only
+#                                 (it needs the Apple secrets to ship, and the
+#                                 `release` environment that keeps them admits
+#                                 `v*` tags only)
+#
+# install-test.yml builds with the same script and installs the result on
+# Ubuntu, Arch and macOS runners, so a change to the build is tried there
+# before a tag is cut.
+#
+# Why Ubuntu 22.04 for the Linux rows: its glibc (2.35) is the oldest among
+# the systems the server supports (Jetson JetPack 6.x, Debian 13, Ubuntu
+# 22.04+, Fedora 40+, Arch), so a binary built there runs on all of them.
+# Local ML runs in llama-server sidecars, so `virtues` itself needs only
+# glibc 2.31+.
+
+on:
+  push:
+    tags:
+      # Stable releases: `v0.1.0` (bare semver → prerelease:false, what
+      # virtues.com/sh + `virtues upgrade` serve). Pre-1.0 staging tags
+      # `v0.1.0-staging.N` still work (any `-` identifier → prerelease).
+      - 'v*'
+      # Edge channel: the rolling `edge` tag, force-pushed each test build →
+      # one prerelease release that overwrites itself (`virtues upgrade --pre`).
+      - 'edge'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version tag (e.g. v0.1.0 or edge)'
+        required: true
+        type: string
+
+# Read-only unless a job says otherwise. The jobs that write to the release
+# (prepare, upload-linux, sign-darwin, publish) run none of the code a build
+# runs, and `build` and `verify-darwin`, which do, can't write.
+permissions:
+  contents: read
+
+jobs:
+  # The draft exists BEFORE any row uploads into it.
+  #
+  # The rows used to create it themselves, concurrently, with the same tag, so
+  # each made a draft and the loser deleted its own and adopted the winner's
+  # mid-flight:
+  #
+  #   ↪️ Using release 390984748 instead of duplicate draft 390988159
+  #   🧹 Removing duplicate draft release 390988159...
+  #   ⬆️ Uploading virtues-v0.1.7-staging.79-aarch64-linux.tar.gz...
+  #   ##[error] Error saving asset
+  #
+  # One creator, then N uploaders, has no race in it. This job also decides
+  # the version and the rows once, and every later job reads them from here.
+  prepare:
+    name: Create the draft release
+    runs-on: blacksmith-4vcpu-ubuntu-2204
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+      matrix: ${{ steps.rows.outputs.matrix }}
+      darwin: ${{ steps.rows.outputs.darwin }}
+    steps:
+      - name: Resolve version tag
+        id: tag
+        # The dispatch input arrives through env, never spliced into the
+        # script, and only a box tag gets past this job: every later job
+        # waits on this one and takes the version from it.
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            V="$INPUT_VERSION"
+          else
+            V="${GITHUB_REF#refs/tags/}"
+          fi
+          if [[ ! "$V" =~ ^(edge|v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?)$ ]]; then
+            echo "::error::'$V' is not a box release tag (want vX.Y.Z, vX.Y.Z-staging.N or edge)"
+            exit 1
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+
+      # A row is a runner. The build reads its target off the machine it
+      # runs on, so a row says only what the workflow needs to know.
+      - name: Choose the rows
+        id: rows
+        env:
+          V: ${{ steps.tag.outputs.version }}
+        run: |
+          LINUX='{"os":"linux","arch":"x86_64","runner":"blacksmith-16vcpu-ubuntu-2204"},{"os":"linux","arch":"aarch64","runner":"blacksmith-16vcpu-ubuntu-2204-arm"}'
+          DARWIN='{"os":"darwin","arch":"aarch64","runner":"blacksmith-6vcpu-macos-15"}'
+          if [[ "$V" == v* && "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "matrix={\"include\":[$LINUX,$DARWIN]}" >> "$GITHUB_OUTPUT"
+            echo "darwin=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "matrix={\"include\":[$LINUX]}" >> "$GITHUB_OUTPUT"
+            echo "darwin=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create the draft (no assets yet)
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          tag_name: ${{ steps.tag.outputs.version }}
+          draft: true
+
+  # One row per target. This job runs other people's build code (cargo build
+  # scripts, pnpm install scripts, cmake) and starts what it built, so it
+  # holds no secret and a read-only token. It hands its output on as an
+  # artifact: a Linux row its packed assets, for `upload-linux`, and the
+  # macOS row its staged tree, for `sign-darwin`.
+  #
+  # A Mac build never decides whether the Linux release ships, so the macOS
+  # row may fail (`continue-on-error`) and `publish` still runs. Its shorter
+  # timeout bounds how long a stuck Mac build can hold the Linux release.
+  build:
+    name: Build ${{ matrix.arch }}-${{ matrix.os }}
+    needs: [prepare]
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.os == 'darwin' }}
+    timeout-minutes: ${{ matrix.os == 'darwin' && 60 || 120 }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      # The toolchain, the caches, llama-server, Postgres, the web app and
+      # the server itself, staged in $RUNNER_TEMP/release/stage.
+      - uses: ./.github/actions/build-server
+        with:
+          version: ${{ needs.prepare.outputs.version }}
+
+      # ── Linux: pack, start, hand on ──────────────────────────────────────
+      - name: Package release artifacts
+        if: matrix.os == 'linux'
+        run: tools/build-release.sh pack "$VERSION" "$RUNNER_TEMP/release"
+
+      # The packed assets, unpacked somewhere else, start.
+      - name: The assets start
+        if: matrix.os == 'linux'
+        run: tools/build-release.sh verify "$RUNNER_TEMP/release/dist"
+
+      - name: Hand the assets to upload-linux
+        if: matrix.os == 'linux'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dist-${{ matrix.arch }}-linux
+          path: ${{ runner.temp }}/release/dist
+          if-no-files-found: error
+          retention-days: 7
+
+      # ── macOS: hand the staged tree to sign-darwin ───────────────────────
+      # A tar, because an uploaded artifact loses file modes.
+      - name: Archive the staged tree (macOS)
+        if: matrix.os == 'darwin'
+        run: COPYFILE_DISABLE=1 tar --no-mac-metadata -cf "$RUNNER_TEMP/darwin-stage.tar" -C "$RUNNER_TEMP/release" stage
+
+      - name: Upload the staged tree (macOS)
+        if: matrix.os == 'darwin'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: darwin-stage
+          path: ${{ runner.temp }}/darwin-stage.tar
+          if-no-files-found: error
+          # Long enough to re-run `sign-darwin` after a bad day at the notary.
+          retention-days: 7
+
+  # Uploads the Linux assets and bootstrap.sh into the draft. It builds and
+  # starts nothing: it checks out this repo for bootstrap.sh and downloads
+  # what the Linux rows packed.
+  upload-linux:
+    name: Upload the Linux assets
+    needs: [prepare, build]
+    runs-on: blacksmith-4vcpu-ubuntu-2204
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: dist-*-linux
+          merge-multiple: true
+          path: dist
+
+      # Both architectures, each with its three assets and their checksums,
+      # or the upload doesn't start.
+      - name: Every Linux asset is here
+        run: |
+          for arch in x86_64 aarch64; do
+            for a in "virtues-$VERSION-$arch-linux.tar.gz" "virtues-installer-$VERSION-$arch-linux" "virtues-postgres-18-$arch-linux.tar.gz"; do
+              for f in "dist/$a" "dist/$a.sha256"; do
+                [ -s "$f" ] || { echo "::error::$f is missing"; exit 1; }
+              done
+            done
+          done
+          ls -l dist
+
+      # The bootstrap script ships WITH the release so virtues.com/sh (stable,
+      # → releases/latest/download/bootstrap.sh) and virtues.com/sh-pre (edge,
+      # → releases/download/edge/bootstrap.sh) each serve the copy bundled with
+      # the matching binaries. They version together, gated on the same tag,
+      # with no server-side copy to drift.
+      #
+      # Channel stamping: a release's bundled script should default to installing
+      # ITS OWN binaries. Bare stable `v*` keeps the source default `latest` so it
+      # auto-tracks the newest stable via the API. Pre-release tags (`edge`, any
+      # `-` semver like v0.1.0-staging.N) pin VIRTUES_VERSION to their own tag, so
+      # `curl virtues.com/sh-pre | sh` installs edge, not stable, which a bare
+      # `latest` default would otherwise resolve to.
+      - name: Stamp channel into bootstrap.sh
+        run: |
+          if [ "$VERSION" = "edge" ] || printf '%s' "$VERSION" | grep -q -- '-'; then
+            sed "s/{VIRTUES_VERSION:-latest}/{VIRTUES_VERSION:-$VERSION}/" tools/bootstrap.sh > dist/bootstrap.sh
+            grep -q "{VIRTUES_VERSION:-$VERSION}" dist/bootstrap.sh \
+              || (echo "channel stamp failed for $VERSION: placeholder not found" >&2 && exit 1)
+          else
+            cp tools/bootstrap.sh dist/bootstrap.sh
+          fi
+          echo "bootstrap.sh default channel:"; grep 'VIRTUES_VERSION:-' dist/bootstrap.sh
+
+      # `draft: true` on every upload, so no step can publish early. `publish`
+      # flips the release live once everything is in.
+      - name: Upload to GitHub Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          tag_name: ${{ needs.prepare.outputs.version }}
+          files: dist/*
+          fail_on_unmatched_files: true
+          draft: true
+
+  # Signs, notarizes, packs and uploads the macOS assets. It runs no build
+  # and starts nothing that `build` made: it checks out this repo for the
+  # two scripts and downloads the staged tree, so the Apple secrets meet only
+  # our own shell scripts and Apple's tools. `verify-darwin` starts the
+  # signed programs afterwards, with no secret.
+  #
+  # The `release` environment keeps the APPLE_* secrets and admits `v*` tags
+  # only, so `prepare` leaves the macOS jobs out for anything else (an `edge`
+  # tag, a dispatch from a branch) instead of having them refused. When the
+  # macOS row failed there is no staged tree, and this job fails at the
+  # download.
+  sign-darwin:
+    name: Sign aarch64-darwin
+    needs: [prepare, build]
+    if: needs.prepare.outputs.darwin == 'true'
+    runs-on: blacksmith-6vcpu-macos-15
+    environment: release
+    # `sign` waits at most 30 minutes for the notary.
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: darwin-stage
+          path: ${{ runner.temp }}
+
+      - name: Unpack the staged tree
+        run: |
+          mkdir -p "$RUNNER_TEMP/release"
+          tar -xf "$RUNNER_TEMP/darwin-stage.tar" -C "$RUNNER_TEMP/release"
+
+      # Fails when any APPLE_* secret is missing, so this job never uploads
+      # an unsigned build.
+      - name: Sign + notarize
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_DEVELOPER_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: tools/build-release.sh sign "$RUNNER_TEMP/release"
+
+      - name: Package release artifacts
+        id: dist
+        run: tools/build-release.sh pack "$VERSION" "$RUNNER_TEMP/release"
+
+      - name: Upload to GitHub Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          tag_name: ${{ needs.prepare.outputs.version }}
+          files: |
+            ${{ steps.dist.outputs.tarball }}
+            ${{ steps.dist.outputs.tarball }}.sha256
+            ${{ steps.dist.outputs.installer }}
+            ${{ steps.dist.outputs.installer }}.sha256
+            ${{ steps.dist.outputs.postgres }}
+            ${{ steps.dist.outputs.postgres }}.sha256
+          fail_on_unmatched_files: true
+          draft: true
+
+      - name: Hand the signed assets to verify-darwin
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: darwin-dist
+          path: ${{ runner.temp }}/release/dist
+          if-no-files-found: error
+          retention-days: 1
+
+  # Starts the signed macOS programs, unpacked somewhere other than where
+  # they were built: `virtues`, `llama-server` and Postgres with pgvector.
+  # A job of its own with no secret and a read-only token, because it runs
+  # what the build made. When it fails, `publish` takes the macOS assets
+  # back out of the release.
+  verify-darwin:
+    name: Verify aarch64-darwin
+    needs: [prepare, sign-darwin]
+    runs-on: blacksmith-6vcpu-macos-15
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: darwin-dist
+          path: ${{ runner.temp }}/dist
+
+      - name: The signed assets start
+        run: tools/build-release.sh verify "$RUNNER_TEMP/dist"
+
+  # After the Linux assets are uploaded, flip the draft release to live. A
+  # separate job, so a Linux row's failure doesn't ship a half-built release.
+  # It also waits for the macOS jobs, but only `upload-linux` gates it:
+  # `!cancelled()` lets this run when the macOS jobs were skipped or failed.
+  # It is not `always()`, which also runs after someone cancels the run, and
+  # cancelling during the macOS build is how a bad tag gets stopped.
+  #
+  # The macOS jobs' timeouts (60, 45 and 20 minutes) are the longest a Mac
+  # build can hold a Linux release.
+  publish:
+    name: Publish release
+    needs: [prepare, upload-linux, sign-darwin, verify-darwin]
+    if: ${{ !cancelled() && needs.upload-linux.result == 'success' }}
+    runs-on: blacksmith-4vcpu-ubuntu-2204
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      V: ${{ needs.prepare.outputs.version }}
+    steps:
+      # A failed macOS job can still have uploaded its assets (signing can
+      # upload partway, and verifying runs after the upload). A release
+      # carries all the Mac assets, verified, or none, so they are removed
+      # here, and the summary says the release shipped without them.
+      #
+      # Only when this run built for macOS. A run that didn't (a dispatch
+      # from a branch for a version already released) leaves that release's
+      # Mac assets alone.
+      - name: Darwin assets, all or none
+        env:
+          BUILT: ${{ needs.prepare.outputs.darwin }}
+          DARWIN: ${{ needs.verify-darwin.result }}
+        run: |
+          if [ "$BUILT" != "true" ]; then
+            echo "### This run built no macOS assets" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ "$DARWIN" = "success" ]; then
+            echo "### macOS server assets included" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # Listed into a variable first, so a failed listing stops the step
+          # instead of leaving partial assets in place.
+          partial=$(gh release view "$V" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name | select(contains("-aarch64-darwin"))')
+          for a in $partial; do
+            echo "removing partial darwin asset $a"
+            gh release delete-asset "$V" "$a" --repo "$GITHUB_REPOSITORY" --yes
+          done
+          {
+            echo "### Published without the macOS server assets"
+            echo ""
+            echo "The macOS jobs ended as \`$DARWIN\`, so $V has no \`*-aarch64-darwin\` assets and a Mac can't install it."
+            echo "Fix the macOS jobs and re-run them, or cut the next tag, to ship them."
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$DARWIN" = "failure" ] || [ "$DARWIN" = "cancelled" ]; then
+            echo "::warning::published $V without the macOS assets (verify-darwin: $DARWIN)"
+          fi
+
+      # Channel = the GitHub `prerelease` flag, derived from the tag:
+      #   • `edge` or any `-` semver identifier (e.g. v0.1.0-staging.5) → edge
+      #     channel, prerelease:true. `releases/latest` skips these; they're
+      #     served by `virtues upgrade --pre` + virtues.com/sh-pre.
+      #   • bare `v0.1.0` → stable, prerelease:false → CLAIMS `releases/latest`,
+      #     served by virtues.com/sh + `virtues upgrade`.
+      #
+      # --latest is claimed EXPLICITLY (not left to GitHub's auto algorithm) so
+      # this is the sole owner of the repo-global pointer. The Mac app uploads
+      # with make_latest:false (see release-mac.yml) precisely so a newer mac-v*
+      # can't drift the pointer onto a DMG release that has no bootstrap.sh →
+      # `curl virtues.com/sh` 404. Edge/staging stay prerelease and never claim it.
+      - name: Flip draft → published (channel from tag)
+        run: |
+          if [[ "$V" == "edge" || "$V" == *-* ]]; then PRE=true; LATEST=false; else PRE=false; LATEST=true; fi
+          echo "tag=$V → prerelease=$PRE latest=$LATEST"
+          gh release edit "$V" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease="$PRE" --latest="$LATEST"

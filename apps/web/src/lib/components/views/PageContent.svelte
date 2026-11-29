@@ -63,6 +63,8 @@
 		type OpenedPage,
 	} from "./pageDocument";
 	import { onDestroy, onMount, tick, untrack } from "svelte";
+	import { motionMs } from "$lib/utils/motion";
+	import { reducedMotion } from "$lib/stores/motion.svelte";
 	import { usePageActions, usePageStatus, type StatusMark } from "$lib/stores/paneActions.svelte";
 	import { aiSession } from "$lib/ai/aiSession.svelte";
 
@@ -220,6 +222,45 @@
 	/** `--cat-*` token key for the icon, or null. Migration 0079. */
 	let iconColor = $state<string | null>(null);
 	let coverUrl = $state<string | null>(null);
+	// The cover slides only when you add or remove it, not as a page opens.
+	let coverMoves = $state(false);
+	// A removed cover is still sliding out; the icon keeps its place over it
+	// until it has gone.
+	let coverLeaving = $state(false);
+	let headerEl: HTMLDivElement | undefined = $state();
+
+	// With the cover gone the icon moves from over the title to beside it.
+	// The icon and title glide from where they were, and the header's
+	// margin takes up the height it lost, so the text below rises with them.
+	async function settleHeader() {
+		const icon = headerEl?.querySelector<HTMLElement>(".page-icon-btn");
+		const title = headerEl?.querySelector<HTMLElement>(".page-title-input");
+		if (!headerEl || !icon || !title || reducedMotion()) {
+			coverLeaving = false;
+			return;
+		}
+		const was = { icon: icon.getBoundingClientRect(), title: title.getBoundingClientRect(), height: headerEl.offsetHeight };
+		coverLeaving = false;
+		await tick();
+		const now = { icon: icon.getBoundingClientRect(), title: title.getBoundingClientRect(), height: headerEl.offsetHeight };
+		const timing = { duration: motionMs("--motion-state", 150) * 2, easing: "cubic-bezier(0.2, 0, 0, 1)" };
+		icon.animate(
+			[
+				{
+					transformOrigin: "left top",
+					transform: `translate(${was.icon.left - now.icon.left}px, ${was.icon.top - now.icon.top}px) scale(${was.icon.width / now.icon.width})`,
+				},
+				{ transformOrigin: "left top", transform: "none" },
+			],
+			timing,
+		);
+		title.animate(
+			[{ transform: `translate(${was.title.left - now.title.left}px, ${was.title.top - now.title.top}px)` }, { transform: "none" }],
+			timing,
+		);
+		const margin = parseFloat(getComputedStyle(headerEl).marginBottom);
+		headerEl.animate([{ marginBottom: `${margin + was.height - now.height}px` }, { marginBottom: `${margin}px` }], timing);
+	}
 	let showCoverPicker = $state(false);
 	let showIconPicker = $state(false);
 	let loading = $state(false);
@@ -559,7 +600,9 @@
 			title = data.title;
 			icon = data.icon;
 			iconColor = data.icon_color ?? null;
+			coverMoves = false;
 			coverUrl = data.cover_url;
+			void tick().then(() => (coverMoves = true));
 			// The page as just read is newer than the page list, which may have
 			// loaded before an icon was changed in another window. Without this
 			// the heading would follow the list's stale icon below.
@@ -913,10 +956,11 @@
 				{#if coverUrl}
 					<PageCoverImage
 						{coverUrl}
-						width={width.width}
-						{paper}
+						moves={coverMoves}
+						ongone={settleHeader}
 						onChangeCover={() => (showCoverPicker = true)}
 						onRemoveCover={() => {
+							coverLeaving = coverMoves;
 							coverUrl = null;
 							save();
 						}}
@@ -941,7 +985,7 @@
 						{/key}
 					{/if}
 					<!-- Header -->
-					<div class="page-header">
+					<div bind:this={headerEl} class="page-header" class:covered={(!!coverUrl || coverLeaving) && !!icon}>
 						<!-- Add an icon or a cover, over the title as the pointer
 						     nears it. The cover's picker opens here for a change
 						     too (PageCoverImage), so its trigger always renders. -->
@@ -1003,7 +1047,7 @@
 										{#if icon && icon.includes(":")}
 											<Icon
 												{icon}
-												width="28"
+												width="24"
 												style={iconColor ? `color: ${accentCss(iconColor)}` : undefined}
 											/>
 										{:else if icon}
@@ -1203,11 +1247,12 @@
 	}
 
 	/* Main Content Area - scrollable */
+	/* Room over the title for Add icon and Add cover, clear of the page bar. */
 	.page-content {
 		flex: 1;
 		min-width: 0;
 		overflow-y: auto;
-		padding: 2rem var(--reading-gutter) 4rem;
+		padding: 3rem var(--reading-gutter) 4rem;
 	}
 
 	.page-inner {
@@ -1399,28 +1444,58 @@
 	}
 
 	/* Page Icon Button */
+	/* The icon is a paper tile, as a thread's is: beside the title, or with a
+	   cover half over the cover's bottom edge, ringed in the page's ground. */
 	.page-icon-btn {
 		display: flex;
 		align-items: center;
 		justify-content: center;
+		flex-shrink: 0;
+		width: 44px;
+		height: 44px;
 		padding: 0;
-		border: none;
-		background: none;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-lg);
+		background: var(--color-page);
 		color: var(--color-foreground-muted);
 		cursor: pointer;
-		transition: all 150ms;
-		flex-shrink: 0;
-		/* Centres the 28px icon on the title's first line (2.25rem * 1.2 = 43.2px). */
-		margin-top: 8px;
+		transition: background-color var(--motion-hover-out) var(--ease-premium);
 	}
 
 	.page-icon-btn:hover {
+		background: var(--hover-bg);
 		color: var(--color-foreground);
+		transition-duration: var(--motion-hover-in);
 	}
 
 	.page-icon-emoji {
-		font-size: 1.75rem;
+		font-size: 1.5rem;
 		line-height: 1;
+	}
+
+	.page-header.covered {
+		flex-direction: column;
+		align-items: flex-start;
+	}
+
+	.page-header.covered .page-icon-btn {
+		position: relative;
+		z-index: 1;
+		width: 48px;
+		height: 48px;
+		margin-top: -24px;
+		outline: 3px solid var(--color-page);
+	}
+
+	/* With an icon the cover meets the title block, and the tile hangs over its edge. */
+	.page-content:has(.page-header.covered) :global(.cover-image-wrapper) {
+		margin-bottom: 0;
+	}
+
+	/* Bold in a page is a step heavier than in a chat reply (500). Avenir
+	   has no 600, so this draws its Bold, 700. */
+	.page-content {
+		--prose-strong-weight: 600;
 	}
 
 	/* Editor Area */

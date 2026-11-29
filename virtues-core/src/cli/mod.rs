@@ -22,6 +22,8 @@ pub mod report_crash;
 pub mod reset;
 pub mod restore;
 pub mod slots;
+pub mod storage;
+pub mod postgres_move;
 pub mod system_repairs;
 pub mod types;
 pub mod ui;
@@ -141,6 +143,14 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
             // box whose database is down, which is a common reason to be
             // changing channel in the first place.
             unreachable!("Channel command should be handled in main.rs");
+        }
+
+        Commands::Postgres { .. } => {
+            unreachable!("Postgres command should be handled in main.rs");
+        }
+
+        Commands::Storage { .. } => {
+            unreachable!("Storage command should be handled in main.rs");
         }
 
         Commands::Uninstall { .. } => {

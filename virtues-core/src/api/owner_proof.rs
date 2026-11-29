@@ -16,6 +16,13 @@
 //!   redeems into a full device, so leaving it open would undo the other two.
 //! - `POST` and `DELETE /api/settings/byo-key`, because whoever sets the AI key
 //!   receives every message the assistant sends out.
+//! - `POST /api/ai/chatgpt/start`, `POST /api/ai/chatgpt/finish` and
+//!   `DELETE /api/ai/chatgpt`, for the same reason: a finished ChatGPT
+//!   sign-in decides which account receives every text request. Its
+//!   `POST /api/ai/chatgpt/confirmation`, which records that the one-time
+//!   confirmation was seen, takes the proof too, like every write there.
+//! - `POST /api/billing/auto-topup`, because turning it on charges the owner's
+//!   card and clears the breaker that stops a failing card being retried.
 //! - `GET /ws/terminal` and `POST /api/terminal/paste`, a shell on the box as
 //!   the service user, who has passwordless sudo.
 //! - `POST /api/chat` when the turn resolves to the admin applet
@@ -34,8 +41,10 @@
 //! (`virtues_reach_client::owner::sign_http_owner_proof`), so a process that
 //! can only open the loopback port cannot answer.
 //!
-//! The box's own console (a process on the box's loopback, and the dev
-//! fallback) is exempt: it can already read `virtues.env`. An agent device is
+//! The box's own console is exempt: a request on the console socket from a
+//! user who can already read `virtues.env` (`crate::console_socket`), and on
+//! a developer's stack the loopback fallback (`middleware::auth`). A TCP
+//! request from the box's loopback is not the console. An agent device is
 //! never accepted.
 //!
 //! Nonces live in memory. The server is one process, a nonce lasts a minute,

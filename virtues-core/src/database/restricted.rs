@@ -18,6 +18,8 @@
 //! because a box's own login uses peer auth on the socket and these two roles
 //! have no OS user. Debian's default `pg_hba.conf` accepts a password on
 //! `127.0.0.1`; where a cluster's does not, the repair adds a line that does.
+//! A bundled Postgres (`database::cluster`) listens on its socket only, so
+//! there the logins use the socket with their passwords ([`options`]).
 //!
 //! When the login does not connect, [`begin`] refuses on a box and returns an
 //! error that says how to set the login. It does not drop the main pool into
@@ -77,9 +79,12 @@ fn secret() -> Option<String> {
     (!password.is_empty()).then_some(password)
 }
 
-/// Where a sandboxed run finds the Postgres socket. The box's own socket
-/// directory; the sandbox leaves it reachable for applet code.
-pub const SOCKET_DIR: &str = "/run/postgresql";
+/// Where a sandboxed run finds the Postgres socket: the box's own socket
+/// directory (`database::cluster`), which the sandbox leaves reachable for
+/// applet code.
+pub fn socket_dir() -> std::path::PathBuf {
+    super::cluster::get().socket_dir
+}
 
 /// A URL for `login` over the Postgres socket, for a process with no network
 /// (a sandboxed applet run). The box's `pg_hba.conf` takes a password for
@@ -90,9 +95,10 @@ pub fn socket_url(login: Login) -> Option<String> {
     let database = url.path().trim_start_matches('/');
     let database = if database.is_empty() { "virtues" } else { database };
     Some(format!(
-        "postgres://{}:{}@localhost/{database}?host={SOCKET_DIR}",
+        "postgres://{}:{}@localhost/{database}?host={}",
         login.role(),
-        password(&secret, login)
+        password(&secret, login),
+        socket_dir().display()
     ))
 }
 
@@ -176,15 +182,29 @@ fn key(main: &PgPool, login: Login) -> Key {
 }
 
 fn options(main: &PgConnectOptions, secret: &str, login: Login) -> PgConnectOptions {
-    // A socket path means peer auth, which these roles cannot use: go over
-    // TCP to the same machine instead.
-    let host = if main.get_socket().is_some() || main.get_host().starts_with('/') {
-        "127.0.0.1"
+    options_on(main, secret, login, super::cluster::get().bundled)
+}
+
+/// [`options`], for a bundled Postgres or the distro's.
+///
+/// With the distro's Postgres a socket path in the main URL means peer auth,
+/// which these roles cannot use, so they go over TCP to the same machine
+/// instead. A bundled Postgres has no TCP listener, so they log in with their
+/// passwords (`scram-sha-256`) on the same socket as the server, which the
+/// installer's `pg_hba.conf` allows for these two roles.
+fn options_on(main: &PgConnectOptions, secret: &str, login: Login, bundled: bool) -> PgConnectOptions {
+    let on_socket = main.get_socket().is_some() || main.get_host().starts_with('/');
+    let host = if !on_socket {
+        main.get_host().to_string()
+    } else if bundled {
+        main.get_socket()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| main.get_host().to_string())
     } else {
-        main.get_host()
+        "127.0.0.1".to_string()
     };
     let mut opts = PgConnectOptions::new_without_pgpass()
-        .host(host)
+        .host(&host)
         .port(main.get_port())
         .username(login.role())
         .password(&password(secret, login))
@@ -439,5 +459,32 @@ mod tests {
         assert_ne!(a, password("box-one", Login::Writer));
         assert_ne!(a, password("box-two", Login::Reader));
         assert_eq!(a, password("box-one", Login::Reader));
+    }
+
+    /// A bundled Postgres has no TCP listener, so the logins stay on the
+    /// server's socket there. The distro's keeps going over 127.0.0.1.
+    #[test]
+    fn the_logins_use_the_socket_on_a_bundled_postgres_and_tcp_on_the_distros() {
+        use std::str::FromStr;
+        let main = PgConnectOptions::from_str("postgres://virtues@localhost/virtues?host=/usr/local/var/virtues-postgres/run")
+            .expect("parses");
+        let socket = options_on(&main, "k", Login::Reader, true);
+        assert_eq!(socket.get_host(), "/usr/local/var/virtues-postgres/run");
+        assert_eq!(socket.get_username(), "virtues_face_reader");
+        let tcp_login = options_on(&main, "k", Login::Reader, false);
+        assert_eq!(tcp_login.get_host(), "127.0.0.1");
+
+        // The URL the installer writes names the socket folder as the host.
+        let encoded = PgConnectOptions::from_str("postgres://virtues@%2Fusr%2Flocal%2Fvar%2Fvirtues-postgres%2Frun/virtues")
+            .expect("parses");
+        assert_eq!(
+            options_on(&encoded, "k", Login::Writer, true).get_host(),
+            "/usr/local/var/virtues-postgres/run"
+        );
+
+        let tcp = PgConnectOptions::from_str("postgres://virtues:pw@db.example.com:5433/virtues").expect("parses");
+        for bundled in [false, true] {
+            assert_eq!(options_on(&tcp, "k", Login::Writer, bundled).get_host(), "db.example.com");
+        }
     }
 }

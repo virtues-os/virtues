@@ -85,11 +85,11 @@ Keys, passwords and sign-ins are not included. This folder is not\n\
 encrypted: keep it somewhere only you can read.\n";
 
 /// Where an export goes when no folder is named: the box's exports folder,
-/// which the `virtues` user can write, or the current folder off a box.
+/// which the service user can write, or the current folder off a box.
 pub fn default_folder() -> PathBuf {
     let name = format!("virtues-export-{}", chrono::Utc::now().format("%Y%m%dT%H%M%SZ"));
-    let on_a_box = Path::new("/var/lib/virtues").is_dir();
-    if on_a_box { Path::new("/var/lib/virtues/exports").join(name) } else { PathBuf::from(name) }
+    let root = crate::paths::data_dir();
+    if root.is_dir() { root.join("exports").join(name) } else { PathBuf::from(name) }
 }
 
 pub async fn run(folder: &Path, skip_files: bool) -> Result<()> {

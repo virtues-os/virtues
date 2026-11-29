@@ -15,7 +15,11 @@
 
 	On a box with its own AI key every AI call skips virtues-api
 	(virtues_api/client.rs), so retention and training are hidden there, not
-	shown wrong.
+	shown wrong. The same goes while the person's ChatGPT plan holds the
+	language roles this page lists: their calls go to OpenAI under the
+	person's ChatGPT account, which Virtues' zero-retention requests do not
+	cover. Until the store knows where the plan stands, the facts stay
+	hidden too (`modelSlots.showsVirtuesPosture`).
 -->
 <script lang="ts">
 	import { onMount } from "svelte";
@@ -35,7 +39,10 @@
 	/** A role picked from Models and spending: only its choice is offered. */
 	let { role }: { role?: string } = $props();
 
-	onMount(() => modelSlots.load());
+	onMount(() => {
+		void modelSlots.load();
+		void modelSlots.loadPlan();
+	});
 
 	/** Grid rows need an `id`; the model id is one. */
 	type ModelRow = CatalogModel & { id: string };
@@ -70,8 +77,9 @@
 	}
 
 	// ── Retention and training ───────────────────────────────────────────
-	/** Hidden on a box with its own AI key: none of it reaches those calls. */
-	const showPosture = $derived(!modelSlots.byoKey);
+	/** Hidden on a box with its own AI key or while a ChatGPT plan holds
+	 *  the language roles: none of it reaches those calls. */
+	const showPosture = $derived(modelSlots.showsVirtuesPosture);
 
 	type Posture = "zero" | "open" | "unknown";
 	function retention(v: string | null | undefined): Posture {
@@ -260,7 +268,17 @@
 </script>
 
 <div class="catalog">
-	{#if modelSlots.byoKey}
+	{#if modelSlots.plan === "answering"}
+		<p class="note">
+			Your ChatGPT plan answers chat, deep research and background work with
+			its own models, under your ChatGPT account's terms.
+		</p>
+	{:else if modelSlots.plan === "ended"}
+		<p class="note">
+			Your ChatGPT sign-in has ended, so chat, deep research and background
+			work wait until you sign in again or sign out of your plan.
+		</p>
+	{:else if modelSlots.byoKey}
 		<p class="note">
 			Your own AI key is on, so your provider runs every AI request, at its own
 			prices and under its own retention terms.

@@ -92,7 +92,7 @@ pub fn default_tools() -> Vec<ToolConfig> {
     ]
     .into_iter()
     .chain(browser_tools())
-    .chain([connection_tool(), send_imessage_tool(), create_task_tool(), update_task_tool()])
+    .chain([connection_tool(), send_imessage_tool(), create_task_tool(), update_task_tool(), give_back_task_tool()])
     .chain([set_thread_status_tool(), make_suggestion_tool()])
     .chain(google_tools())
     .collect()
@@ -119,7 +119,7 @@ fn create_task_tool() -> ToolConfig {
                         "properties": {
                             "title": { "type": "string" },
                             "notes": { "type": "string" },
-                            "due": { "type": "string", "description": "Only if said: 2026-10-23 or 2026-10-23T17:00, owner's time" },
+                            "due": { "type": "string", "description": "Only if said: 2026-10-23 (due) or 2026-10-23T17:00 (planned), owner's time" },
                             "for": { "type": "string", "enum": ["owner", "assistant"] },
                             "home": { "type": "string" },
                             "also_about": { "type": "array", "items": { "type": "string" } },
@@ -170,6 +170,30 @@ fn update_task_tool() -> ToolConfig {
         icon: "ri:checkbox-circle-line".to_string(),
         display_order: 47,
         is_system: false,
+    }
+}
+
+/// Hand a request back to the owner from inside its own run (virtues-core
+/// `tools/tasks.rs`). System-only: chat never sees it, and only a request's
+/// background run is given it.
+fn give_back_task_tool() -> ToolConfig {
+    ToolConfig {
+        id: "give_back_task".to_string(),
+        name: "Give a task back".to_string(),
+        description: "Hand a task back to you".to_string(),
+        llm_description: r#"Give the request you are working on back to the owner when only they can do it, such as an errand in person or a call they must make. reason: one sentence they read, saying why. The task becomes theirs again. Then stop."#.to_string(),
+        parameters: serde_json::json!({
+            "type": "object",
+            "required": ["reason"],
+            "properties": {
+                "reason": { "type": "string" }
+            }
+        }),
+        tool_type: ToolType::Builtin,
+        category: ToolCategory::Edit,
+        icon: "ri:arrow-go-back-line".to_string(),
+        display_order: 48,
+        is_system: true,
     }
 }
 

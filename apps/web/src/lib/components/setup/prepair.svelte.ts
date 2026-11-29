@@ -151,17 +151,24 @@ class PrePair {
 	 * Pair with a server by its address and the code `virtues pair` printed,
 	 * here in Setup, then leave the first half. Throws what the reach plugin
 	 * threw; `pairError` (pairing.ts) puts it in words.
+	 *
+	 * `serverId` is the id a scanned QR carried: the plugin refuses a server
+	 * that answers with any other. Returns the paired server's fingerprint,
+	 * for the person to compare with what `virtues pair` printed, or null
+	 * where there is none (an older server, an older app, the dev fake).
 	 */
-	async pairByAddress(address: string, code: string): Promise<void> {
+	async pairByAddress(address: string, code: string, serverId?: string): Promise<{ fingerprint: string | null }> {
+		let fingerprint: string | null = null;
 		if (isFake()) {
 			await new Promise((r) => setTimeout(r, 900));
 			sessionStorage.setItem(FAKE_PAIRED_KEY, '1');
 		} else {
 			const { invoke } = await import('@tauri-apps/api/core');
-			const status = await invoke<{ paired?: boolean }>('plugin:reach|pair', {
-				payload: { server: address, code: code.replace(/\s+/g, '') },
+			const status = await invoke<{ paired?: boolean; serverFingerprint?: string | null }>('plugin:reach|pair', {
+				payload: { server: address, code: code.replace(/\s+/g, ''), serverId },
 			});
 			if (!status?.paired) throw new Error('Pairing did not complete.');
+			fingerprint = status.serverFingerprint ?? null;
 			const shell = window as unknown as Shell;
 			if (!shell.__VIRTUES_MOBILE__) {
 				// Pairing starts this computer's connection to the server; this
@@ -177,6 +184,26 @@ class PrePair {
 		}
 		this.pairedAt = address.trim().replace(/^https?:\/\//, '').replace(/\/+$/, '') || null;
 		this.active = false;
+		return { fingerprint };
+	}
+
+	/**
+	 * Forget the server this device just paired with, from Setup: the
+	 * person saw a fingerprint that did not match. Nothing on the server
+	 * changes. Then the first half runs again, as after `startOver`.
+	 */
+	async forget(): Promise<void> {
+		if (isFake()) {
+			try {
+				sessionStorage.removeItem(FAKE_PAIRED_KEY);
+			} catch {
+				/* the fake pairing lives only in this tab */
+			}
+		} else {
+			const { invoke } = await import('@tauri-apps/api/core');
+			await invoke('plugin:reach|forget');
+		}
+		this.startOver();
 	}
 
 	/**

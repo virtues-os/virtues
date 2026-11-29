@@ -3,7 +3,7 @@
 # Exists primarily to compile the Linux-only code paths (the getifaddrs
 # BYO-transport detection in net_check, the /proc SSH-ancestry walk in
 # cli/link, the kernel WG manager) that a macOS dev machine never builds —
-# release-linux.yml only fires on version tags, so without this workflow
+# release-server.yml only fires on version tags, so without this workflow
 # nothing checks Linux until release time.
 
 name: CI
@@ -57,7 +57,7 @@ jobs:
   # Validates the workflow files themselves. A YAML parse is NOT a validation:
   # `0b7b4bb5` duplicated a `draft` key inside one `with:` block, which YAML
   # accepts (keeping the last value) and GitHub Actions rejects — taking the
-  # whole file with it. `release-linux.yml` was unparseable for six hours, no
+  # whole file with it. The release workflow was unparseable for six hours, no
   # release could be cut, and v0.1.7 got a tag with no binaries behind it while
   # virtues.com/sh kept serving v0.1.6.
   #
@@ -103,7 +103,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # Versions pinned to match release-linux.yml — CI that passes on a
+      # Versions pinned to match the release (.github/actions/build-server) — CI that passes on a
       # different toolchain than the one that ships is CI about a different
       # program.
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
@@ -328,7 +328,7 @@ jobs:
     env:
       # Sqlx queries are checked against the recorded schema under .sqlx/ —
       # offline mode keeps the BUILD from needing a DB (same as
-      # release-linux); the live URL below is only for the test binaries.
+      # the release build); the live URL below is only for the test binaries.
       SQLX_OFFLINE: 'true'
       DATABASE_URL: postgres://virtues:virtues@localhost:5432/virtues
       # A box always has a vault key. Without one, tests that seal set this

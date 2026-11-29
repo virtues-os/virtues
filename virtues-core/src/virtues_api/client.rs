@@ -28,6 +28,17 @@
 //! are per-user vendor bills that BYO says nothing about, so all of these
 //! keep going through the wallet. Plan of record: `agents/plan/byo-ai-plan.md`.
 //!
+//! ## The ChatGPT plan fork
+//!
+//! Ahead of the BYO fork, on the same route: while the person is signed in to
+//! a ChatGPT plan, a chat completion whose model fills a text slot goes to
+//! their plan instead, translated to the Responses API
+//! (`api/chatgpt_plan/responses.rs`) and recorded with route `chatgpt_plan`.
+//! A plan cannot answer image generation or audio, so those fall through to
+//! the BYO key or the wallet, and are refused with a sentence when there is
+//! neither. Like a BYO failure, a plan's refusal is never re-sent to the
+//! wallet.
+//!
 //! ## Purpose: who may start an auto top-up
 //!
 //! Calls carry an `X-Virtues-Purpose` header (`user`/`system`), which
@@ -65,6 +76,21 @@ fn is_ai_path(path: &str) -> bool {
 /// or a BYO call would go unrecorded in `app_ai_calls`.
 fn diverts_to_byo(path: &str) -> bool {
     path == "/v1/ai/chat/completions"
+}
+
+/// The code on the 402 for an image or audio call that a ChatGPT plan cannot
+/// answer, on a server with neither a subscription nor a BYO key to send it
+/// to instead. [`payment_required_message`] words it.
+pub const CHATGPT_PLAN_TEXT_ONLY: &str = "chatgpt_plan_text_only";
+
+/// Where a chat completion goes while a ChatGPT plan is in charge of text.
+enum PlanRoute {
+    /// To the plan, as this model.
+    Plan { plan: crate::api::chatgpt_plan::Plan, model: String },
+    /// Refused here, with this response.
+    Refuse(ApiResponse),
+    /// On to the BYO fork and the wallet, as if there were no plan.
+    Elsewhere,
 }
 
 /// How many times a chat completion may come back empty before we give up.
@@ -169,34 +195,6 @@ fn normalize_upstream_error(resp: ApiResponse) -> ApiResponse {
     }
 }
 
-/// Re-address a request body for the user's endpoint.
-///
-/// **A model id is an address on one gateway, not a portable name.** Callers
-/// build bodies with ours — `spacexai/grok-4.5` is where *Vercel* keeps the
-/// chat model — and every caller names one explicitly. OpenRouter spells that
-/// same model `x-ai/grok-4.5` and does not carry `google/gemini-3-flash` at
-/// all. So
-/// sending our string to their endpoint is not a near miss; it is the wrong
-/// kind of thing.
-///
-/// The fix is to let the address belong to the route while the slot keeps only
-/// the role. We turn the body's model back into the slot it stands for, then
-/// look up what the user calls that slot. Nothing here knows or cares *which*
-/// slot — Omni is not special-cased, and must not be. Which model actually
-/// suits a role is advice, and advice belongs in the UI where it can change
-/// without a release.
-///
-/// Untranslated cases pass through deliberately:
-///
-/// - **The user's map has no entry for the slot.** Their endpoint may well use
-///   our ids (Vercel does; a LiteLLM can be aliased to). If it does not, the
-///   route answers with a loud 400 naming the model, which reads better than
-///   anything we could substitute.
-/// - **The body's model is not a slot default**, i.e. the user pinned an
-///   arbitrary model from the picker. That choice is theirs; we do not
-///   second-guess it.
-/// - **The body names no model at all.** No caller does this today, but the
-///   legacy `default_model` still fills it if set.
 /// Put the messages back into the plainest OpenAI-compatible shape before they
 /// leave for someone else's server.
 ///
@@ -242,10 +240,38 @@ fn plainest_messages(map: &mut serde_json::Map<String, Value>) {
     }
 }
 
-fn apply_byo_model(body: &Value, byo: &crate::api::settings_byo::ByoCredential) -> Value {
+/// Re-address a request body for the user's endpoint.
+///
+/// **A model id is an address on one gateway, not a portable name.** Callers
+/// build bodies with ours (`spacexai/grok-4.5` is where Vercel keeps the chat
+/// model), and every caller names one explicitly. OpenRouter spells that same
+/// model `x-ai/grok-4.5` and does not carry `google/gemini-3-flash` at all, and
+/// a provider's own API (OpenAI direct) carries none of them.
+///
+/// So the address belongs to the route and the slot keeps only the role. We
+/// turn the body's model back into the slot it stands for, then look up what
+/// the user calls that slot:
+///
+/// - **The slot is in the user's map:** their id goes.
+/// - **The map is empty:** their endpoint uses our ids (Vercel does; a LiteLLM
+///   can be aliased to), and the body passes through.
+/// - **A text slot (Lite, Deep) is not in a map that names Standard:** the
+///   Standard model goes. Setup asks for one model, and a credential saved
+///   there names only Standard; Lite and Deep work runs on any chat model,
+///   and the one they named is one their endpoint serves.
+/// - **Omni or Image is not in a map that names anything:** the call is
+///   refused with a sentence naming the row to fill. A map that names any
+///   model says the endpoint does not use our ids, and those two slots need a
+///   model that takes audio or draws pictures, which a chat model may not.
+///
+/// Two cases pass through untouched: a body whose model is not a slot default
+/// (the user pinned it from the picker; their choice stands), and a body that
+/// names no model, which the legacy `default_model` fills if set.
+fn apply_byo_model(body: &Value, byo: &crate::api::settings_byo::ByoCredential) -> Result<Value> {
+    use virtues_registry::models::ModelSlot;
     let mut body = body.clone();
     let Value::Object(map) = &mut body else {
-        return body;
+        return Ok(body);
     };
     plainest_messages(map);
 
@@ -256,16 +282,36 @@ fn apply_byo_model(body: &Value, byo: &crate::api::settings_byo::ByoCredential) 
         if let Some(fallback) = byo.default_model.as_deref() {
             map.insert("model".into(), Value::String(fallback.into()));
         }
-        return body;
+        return Ok(body);
     };
 
-    if let Some(slot) = crate::api::model_catalog::slot_for_model(&ours) {
-        if let Some(theirs) = byo.models.get(slot.as_str()) {
-            tracing::debug!(slot = slot.as_str(), ours = %ours, theirs = %theirs, "re-addressed for BYO route");
-            map.insert("model".into(), Value::String(theirs.clone()));
-        }
+    let Some(slot) = crate::api::model_catalog::slot_for_model(&ours) else {
+        return Ok(body);
+    };
+    let theirs = match byo.models.get(slot.as_str()) {
+        Some(theirs) => Some(theirs),
+        None if byo.models.is_empty() => None,
+        None => match slot {
+            ModelSlot::Lite | ModelSlot::Deep => byo.models.get(ModelSlot::Standard.as_str()),
+            ModelSlot::Standard => None,
+            ModelSlot::Omni => return Err(anyhow!(byo_slot_unset("audio and photos", "Audio"))),
+            ModelSlot::Image => return Err(anyhow!(byo_slot_unset("pictures", "Pictures"))),
+        },
+    };
+    if let Some(theirs) = theirs {
+        tracing::debug!(slot = slot.as_str(), ours = %ours, theirs = %theirs, "re-addressed for BYO route");
+        map.insert("model".into(), Value::String(theirs.clone()));
     }
-    body
+    Ok(body)
+}
+
+/// What a call says when the person's own AI names models but none for the
+/// work this call does. `row` is the row's name on Settings → Models → Your
+/// own AI provider (`ByoPage.svelte`).
+fn byo_slot_unset(what: &str, row: &str) -> String {
+    format!(
+        "Your own AI has no model set for {what}, so nothing was sent. Enter one under {row} in Settings → Models → Your own AI provider."
+    )
 }
 
 /// The applet run a subprocess's calls belong to. The runner sets it for
@@ -333,6 +379,9 @@ pub fn payment_required_message(body: &Value, feature: &str) -> String {
             "This server's Virtues key is not recognized — reconnect your account in Settings → Billing. {what} is paused."
         ),
         "call_too_expensive" => format!("{what} was refused: the call would exceed the wallet."),
+        CHATGPT_PLAN_TEXT_ONLY => format!(
+            "{what} can't use a ChatGPT plan, which covers text only. Subscribe in Settings → Billing, or bring your own AI key, to turn it on."
+        ),
         _ => format!("Payment required — {what} is paused."),
     };
     format!("{msg} [{code}]")
@@ -592,6 +641,8 @@ pub struct BearerClient {
     /// arrives in the SSE trailer), so this drives the non-streaming `post_json`
     /// capture.
     feature: Option<String>,
+    /// Where a ChatGPT plan's sign-in and API live: OpenAI's, except in tests.
+    chatgpt: crate::api::chatgpt_plan::Endpoints,
 }
 
 impl BearerClient {
@@ -608,6 +659,25 @@ impl BearerClient {
             // No-op now (single wallet); just the default telemetry tag.
             purpose: Purpose::User,
             feature: None,
+            chatgpt: crate::api::chatgpt_plan::Endpoints::openai(),
+        }
+    }
+
+    /// A client whose virtues-api and ChatGPT endpoints are local stubs, with
+    /// no proxy, for tests that drive the forks end to end.
+    #[cfg(test)]
+    pub(crate) fn for_tests(pool: PgPool, api_url: &str, chatgpt: crate::api::chatgpt_plan::Endpoints) -> Self {
+        let http = reqwest::Client::builder().no_proxy().build().expect("test HTTP client");
+        Self {
+            http: http.clone(),
+            completion_http: http.clone(),
+            stream_http: http,
+            pool,
+            api_url: api_url.to_string(),
+            atlas_url: String::new(),
+            purpose: Purpose::User,
+            feature: None,
+            chatgpt,
         }
     }
 
@@ -646,6 +716,11 @@ impl BearerClient {
     /// Web search and the non-AI routes never divert.
     pub async fn post_json(&self, path: &str, body: &Value) -> Result<ApiResponse> {
         if diverts_to_byo(path) {
+            match self.plan_route(body).await? {
+                PlanRoute::Plan { plan, model } => return self.post_chatgpt_plan(path, body, &plan, &model).await,
+                PlanRoute::Refuse(resp) => return Ok(resp),
+                PlanRoute::Elsewhere => {}
+            }
             if let Some(byo) = byo_or_refuse(&self.pool).await? {
                 return self.post_direct_upstream(path, body, &byo).await;
             }
@@ -690,7 +765,7 @@ impl BearerClient {
         body: &Value,
         byo: &crate::api::settings_byo::ByoCredential,
     ) -> Result<ApiResponse> {
-        let body = apply_byo_model(body, byo);
+        let body = apply_byo_model(body, byo)?;
         // Always a chat completion (only `diverts_to_byo` routes reach here),
         // so it gets the completion timeout like the wallet path in `send`.
         let resp = self
@@ -701,7 +776,8 @@ impl BearerClient {
             .json(&body)
             .send()
             .await
-            .map_err(|e| anyhow!("BYO upstream request failed: {e}"))?;
+            // `without_url`: an endpoint may carry its key in the query string.
+            .map_err(|e| anyhow!("BYO upstream request failed: {}", e.without_url()))?;
         let status = resp.status().as_u16();
         let resp = normalize_upstream_error(ApiResponse {
             status,
@@ -716,6 +792,154 @@ impl BearerClient {
         self.record_ai_usage(path, &body, &resp, crate::api::ai_calls::Route::Byo)
             .await;
         Ok(resp)
+    }
+
+    /// Decide whether a chat completion goes to the person's ChatGPT plan.
+    ///
+    /// A failed read is an error, not "no plan": answering "no plan" would
+    /// send the person's text to their subscription without asking.
+    async fn plan_route(&self, body: &Value) -> Result<PlanRoute> {
+        use crate::api::chatgpt_plan;
+        let Some(plan) = chatgpt_plan::load(&self.pool)
+            .await
+            .map_err(|e| anyhow!("ChatGPT plan lookup: {e}"))?
+        else {
+            return Ok(PlanRoute::Elsewhere);
+        };
+        let requested = body.get("model").and_then(|m| m.as_str()).unwrap_or_default();
+        let role = chatgpt_plan::role_of(&self.pool, requested)
+            .await
+            .map_err(|e| anyhow!("ChatGPT plan routing: {e}"))?;
+        if chatgpt_plan::is_text_slot(role) && !chatgpt_plan::carries_media(body) {
+            if !plan.signed_in {
+                let failure = chatgpt_plan::sign_in_again();
+                return Ok(PlanRoute::Refuse(ApiResponse { status: failure.status, body: failure.body() }));
+            }
+            let plan = if plan.models.is_empty() {
+                // The list could not be read at sign-in. Read it now, and let
+                // the call fail with the plan's own reason if it still cannot.
+                match chatgpt_plan::refresh_models(&self.pool, &self.http, &self.chatgpt, &plan).await {
+                    Ok(fresh) => fresh,
+                    Err(chatgpt_plan::TokenError::Plan(failure)) => {
+                        return Ok(PlanRoute::Refuse(ApiResponse { status: failure.status, body: failure.body() }))
+                    }
+                    Err(e) => return Err(anyhow!("{e}")),
+                }
+            } else {
+                plan
+            };
+            let Some(model) = plan.model_for(role, requested) else {
+                let failure = chatgpt_plan::Failure {
+                    status: 503,
+                    code: "chatgpt_plan_no_models".into(),
+                    message: "Your ChatGPT plan didn't list a model your server can use. Try again in a few minutes.".into(),
+                };
+                return Ok(PlanRoute::Refuse(ApiResponse { status: failure.status, body: failure.body() }));
+            };
+            return Ok(PlanRoute::Plan { plan, model });
+        }
+
+        // Image or audio: the plan cannot answer it, so it goes where it
+        // would without a plan, when there is somewhere for it to go.
+        let byo = crate::api::settings_byo::byo_is_active_checked(&self.pool)
+            .await
+            .map_err(|e| anyhow!("BYO lookup: {e}"))?;
+        if byo || super::box_key(&self.pool).await?.is_some() {
+            return Ok(PlanRoute::Elsewhere);
+        }
+        Ok(PlanRoute::Refuse(ApiResponse {
+            status: 402,
+            body: json!({ "error": {
+                "code": CHATGPT_PLAN_TEXT_ONLY,
+                "message": "Image generation and audio can't use a ChatGPT plan. Subscribe in Settings → Billing, or bring your own AI key, to turn them on.",
+            } }),
+        }))
+    }
+
+    /// POST a translated request to the plan's Responses API, refreshing the
+    /// token and asking once more on a 401.
+    async fn send_to_plan(
+        &self,
+        http: &reqwest::Client,
+        request: &Value,
+        plan: &crate::api::chatgpt_plan::Plan,
+    ) -> Result<std::result::Result<reqwest::Response, ApiResponse>> {
+        use crate::api::chatgpt_plan::{self, TokenError};
+        let refused = |failure: chatgpt_plan::Failure| Ok(Err(ApiResponse { status: failure.status, body: failure.body() }));
+        let url = format!("{}/v1/responses", self.chatgpt.api);
+        let mut rejected: Option<String> = None;
+        loop {
+            let token = match chatgpt_plan::access_token(&self.pool, &self.http, &self.chatgpt, rejected.as_deref()).await {
+                Ok(token) => token,
+                Err(TokenError::Plan(failure)) => return refused(failure),
+                Err(TokenError::Internal(why)) => return Err(anyhow!(why)),
+            };
+            let resp = http
+                .post(&url)
+                .bearer_auth(&token)
+                .header("Accept", "text/event-stream")
+                .json(request)
+                .send()
+                .await
+                .map_err(|e| anyhow!("ChatGPT request failed: {e}"))?;
+            let status = resp.status().as_u16();
+            if (200..300).contains(&status) {
+                return Ok(Ok(resp));
+            }
+            if status == 401 && rejected.is_none() {
+                rejected = Some(token);
+                continue;
+            }
+            let text = resp.text().await.unwrap_or_default();
+            if status == 401 {
+                // Refused again with a token renewed for this call: the
+                // sign-in itself has ended.
+                if let Err(e) = chatgpt_plan::end_sign_in(&self.pool, &plan.id, "rejected_after_refresh").await {
+                    tracing::warn!(error = %e, "could not mark the ChatGPT sign-in ended");
+                }
+            }
+            return refused(chatgpt_plan::Failure::from_http(status, &text));
+        }
+    }
+
+    /// The plan path for non-streaming calls: the plan streams every answer,
+    /// so the stream is read whole and collapsed into one chat completion.
+    async fn post_chatgpt_plan(
+        &self,
+        path: &str,
+        body: &Value,
+        plan: &crate::api::chatgpt_plan::Plan,
+        model: &str,
+    ) -> Result<ApiResponse> {
+        let request = crate::api::chatgpt_plan::responses::to_responses_request(body, model);
+        let resp = match self.send_to_plan(&self.completion_http, &request, plan).await? {
+            Ok(resp) => {
+                let text = resp.text().await.map_err(|e| anyhow!("ChatGPT reply: {e}"))?;
+                let collapsed = crate::api::chatgpt_plan::responses::collapse(&text, model);
+                ApiResponse { status: collapsed.status, body: collapsed.body }
+            }
+            Err(refused) => refused,
+        };
+        // Tokens, the plan's model, and a cost of 0 meaning unknown: the
+        // plan reports none, and this call spent nothing from the wallet.
+        self.record_ai_usage(path, &json!({ "model": model }), &resp, crate::api::ai_calls::Route::ChatgptPlan)
+            .await;
+        Ok(resp)
+    }
+
+    /// The plan path for streaming calls. The caller reads chat-completion
+    /// chunks as it does from every other route.
+    async fn stream_chatgpt_plan(
+        &self,
+        body: &Value,
+        plan: &crate::api::chatgpt_plan::Plan,
+        model: &str,
+    ) -> Result<StreamOutcome> {
+        let request = crate::api::chatgpt_plan::responses::to_responses_request(body, model);
+        Ok(match self.send_to_plan(&self.stream_http, &request, plan).await? {
+            Ok(resp) => StreamOutcome::Stream(translated_stream(resp, model)),
+            Err(refused) => StreamOutcome::Error { status: refused.status, body: refused.body.to_string() },
+        })
     }
 
     /// Best-effort: record one `app_ai_calls` row for a successful `/v1/ai/*`
@@ -918,9 +1142,17 @@ impl BearerClient {
         body: &Value,
         session_affinity: Option<&str>,
     ) -> Result<StreamOutcome> {
-        // BYO fork — the streaming twin of the one in `post_json`. Gated on
-        // the same `diverts_to_byo` predicate so the two cannot drift.
+        // The plan and BYO forks, the streaming twins of the ones in
+        // `post_json`. Gated on the same `diverts_to_byo` predicate so the
+        // two cannot drift.
         if diverts_to_byo(path) {
+            match self.plan_route(body).await? {
+                PlanRoute::Plan { plan, model } => return self.stream_chatgpt_plan(body, &plan, &model).await,
+                PlanRoute::Refuse(resp) => {
+                    return Ok(StreamOutcome::Error { status: resp.status, body: resp.body.to_string() })
+                }
+                PlanRoute::Elsewhere => {}
+            }
             if let Some(byo) = byo_or_refuse(&self.pool).await? {
                 return self.stream_direct_upstream(body, &byo).await;
             }
@@ -1031,7 +1263,7 @@ impl BearerClient {
         body: &Value,
         byo: &crate::api::settings_byo::ByoCredential,
     ) -> Result<StreamOutcome> {
-        let body = apply_byo_model(body, byo);
+        let body = apply_byo_model(body, byo)?;
         let resp = self
             .stream_http
             .post(&byo.endpoint_url)
@@ -1040,7 +1272,8 @@ impl BearerClient {
             .json(&body)
             .send()
             .await
-            .map_err(|e| anyhow!("BYO upstream request failed: {e}"))?;
+            // `without_url`: an endpoint may carry its key in the query string.
+            .map_err(|e| anyhow!("BYO upstream request failed: {}", e.without_url()))?;
         Ok(Self::classify_stream(resp).await)
     }
 
@@ -1083,6 +1316,45 @@ impl BearerClient {
         let body = resp.json::<Value>().await.unwrap_or_else(|_| json!({}));
         Ok(ApiResponse { status, body })
     }
+}
+
+/// A plan's Responses stream, read through the translator, as a response
+/// whose body is chat-completion SSE. An upstream read error ends the body
+/// with that error, which the reader reports as a dropped connection.
+fn translated_stream(upstream: reqwest::Response, model: &str) -> reqwest::Response {
+    use futures::StreamExt;
+    let model = model.to_string();
+    let body = async_stream::stream! {
+        let mut bytes = upstream.bytes_stream();
+        let mut translator = crate::api::chatgpt_plan::responses::StreamTranslator::new(&model);
+        while let Some(chunk) = bytes.next().await {
+            match chunk {
+                Ok(chunk) => {
+                    let out = translator.feed(&chunk);
+                    if !out.is_empty() {
+                        yield Ok::<Vec<u8>, std::io::Error>(out);
+                    }
+                    if translator.is_done() {
+                        return;
+                    }
+                }
+                Err(e) => {
+                    yield Err(std::io::Error::other(e.to_string()));
+                    return;
+                }
+            }
+        }
+        let tail = translator.finish();
+        if !tail.is_empty() {
+            yield Ok(tail);
+        }
+    };
+    let response = axum::http::Response::builder()
+        .status(200)
+        .header("content-type", "text/event-stream")
+        .body(reqwest::Body::wrap_stream(body))
+        .expect("a status and one static header always build");
+    reqwest::Response::from(response)
 }
 
 #[cfg(test)]
@@ -1163,6 +1435,7 @@ mod byo_fork_tests {
             atlas_url: String::new(),
             purpose: Purpose::User,
             feature: None,
+            chatgpt: crate::api::chatgpt_plan::Endpoints::openai(),
         };
 
         let chat = client
@@ -1205,6 +1478,7 @@ mod byo_fork_tests {
             atlas_url: String::new(),
             purpose: Purpose::User,
             feature: None,
+            chatgpt: crate::api::chatgpt_plan::Endpoints::openai(),
         };
 
         let Err(err) = client.post_json("/v1/ai/chat/completions", &json!({ "model": "m", "messages": [] })).await
@@ -1340,7 +1614,7 @@ mod byo_fork_tests {
                 }]
             }]
         });
-        let out = apply_byo_model(&body, &byo(Some("x-ai/grok-4.5")));
+        let out = apply_byo_model(&body, &byo(Some("x-ai/grok-4.5"))).unwrap();
         let content = &out["messages"][0]["content"];
         assert_eq!(
             content.as_str(),
@@ -1368,7 +1642,7 @@ mod byo_fork_tests {
                 ]
             }]
         });
-        let out = apply_byo_model(&body, &byo(Some("x-ai/grok-4.5")));
+        let out = apply_byo_model(&body, &byo(Some("x-ai/grok-4.5"))).unwrap();
         let content = &out["messages"][0]["content"];
         assert!(content.is_array(), "a multimodal message stays an array");
         assert_eq!(content.as_array().unwrap().len(), 2, "the image survives");
@@ -1381,20 +1655,61 @@ mod byo_fork_tests {
         use virtues_registry::models::{default_model_for_slot, ModelSlot};
         let ours = default_model_for_slot(ModelSlot::Standard);
         let body = json!({"model": ours, "messages": []});
-        let out = apply_byo_model(&body, &byo_with(None, &[("standard", "x-ai/grok-4.5")]));
+        let out = apply_byo_model(&body, &byo_with(None, &[("standard", "x-ai/grok-4.5")])).unwrap();
         assert_eq!(model_of(&out), "x-ai/grok-4.5");
     }
 
-    /// No entry for the slot means the route is assumed to use our ids — true
-    /// for Vercel. Substituting anything would be a guess; a 400 naming the
-    /// model is better than a wrong model answering.
+    /// No entry for Standard means the route is assumed to use our id for it,
+    /// which is true for Vercel.
     #[test]
     fn an_unmapped_slot_passes_through_untouched() {
         use virtues_registry::models::{default_model_for_slot, ModelSlot};
         let ours = default_model_for_slot(ModelSlot::Standard);
         let body = json!({"model": ours, "messages": []});
-        let out = apply_byo_model(&body, &byo_with(None, &[("omni", "google/gemini-3.5-flash")]));
+        let out = apply_byo_model(&body, &byo_with(None, &[("omni", "google/gemini-3.5-flash")])).unwrap();
         assert_eq!(model_of(&out), ours);
+    }
+
+    /// With no map at all, every slot keeps our id: the endpoint uses them.
+    #[test]
+    fn an_empty_map_passes_every_slot_through() {
+        use virtues_registry::models::{default_model_for_slot, ModelSlot};
+        for slot in ModelSlot::all() {
+            let ours = default_model_for_slot(slot);
+            let body = json!({"model": ours, "messages": []});
+            let out = apply_byo_model(&body, &byo_with(None, &[])).unwrap();
+            assert_eq!(model_of(&out), ours, "slot {}", slot.as_str());
+        }
+    }
+
+    /// Setup asks for one model and saves it as Standard. Lite and Deep calls
+    /// (day pages, suggestions, the setup pass) used to send our ids to a
+    /// provider's own API, which refused every one with a 400.
+    #[test]
+    fn text_slots_use_the_chat_model_when_only_it_is_named() {
+        use virtues_registry::models::{default_model_for_slot, ModelSlot};
+        let mine = byo_with(None, &[("standard", "gpt-example")]);
+        for slot in [ModelSlot::Lite, ModelSlot::Standard, ModelSlot::Deep] {
+            let body = json!({"model": default_model_for_slot(slot), "messages": []});
+            assert_eq!(model_of(&apply_byo_model(&body, &mine).unwrap()), "gpt-example", "slot {}", slot.as_str());
+        }
+        // A slot named on its own keeps its own model.
+        let both = byo_with(None, &[("standard", "gpt-example"), ("lite", "gpt-example-mini")]);
+        let body = json!({"model": default_model_for_slot(ModelSlot::Lite), "messages": []});
+        assert_eq!(model_of(&apply_byo_model(&body, &both).unwrap()), "gpt-example-mini");
+    }
+
+    /// Audio and pictures need a model that takes audio or draws, so a chat
+    /// model is not substituted. The call is refused with the row to fill.
+    #[test]
+    fn audio_and_pictures_are_refused_without_a_model_of_their_own() {
+        use virtues_registry::models::{default_model_for_slot, ModelSlot};
+        let mine = byo_with(None, &[("standard", "gpt-example")]);
+        for (slot, row) in [(ModelSlot::Omni, "under Audio"), (ModelSlot::Image, "under Pictures")] {
+            let body = json!({"model": default_model_for_slot(slot), "messages": []});
+            let err = apply_byo_model(&body, &mine).unwrap_err().to_string();
+            assert!(err.contains(row) && err.contains("nothing was sent"), "{err}");
+        }
     }
 
     /// A model the user pinned from the picker is not a slot default, so there
@@ -1402,7 +1717,7 @@ mod byo_fork_tests {
     #[test]
     fn a_hand_picked_model_is_never_rewritten() {
         let body = json!({"model": "some/exotic-model", "messages": []});
-        let out = apply_byo_model(&body, &byo_with(None, &[("standard", "x-ai/grok-4.5")]));
+        let out = apply_byo_model(&body, &byo_with(None, &[("standard", "x-ai/grok-4.5")])).unwrap();
         assert_eq!(model_of(&out), "some/exotic-model");
     }
 
@@ -1420,7 +1735,7 @@ mod byo_fork_tests {
         ] {
             let ours = default_model_for_slot(slot);
             let body = json!({"model": ours, "messages": []});
-            let out = apply_byo_model(&body, &byo_with(None, &[(slot.as_str(), theirs)]));
+            let out = apply_byo_model(&body, &byo_with(None, &[(slot.as_str(), theirs)])).unwrap();
             assert_eq!(model_of(&out), theirs, "slot {} did not re-address", slot.as_str());
         }
     }
@@ -1431,21 +1746,21 @@ mod byo_fork_tests {
     #[test]
     fn the_legacy_default_model_never_clobbers_a_pinned_one() {
         let body = json!({"model": "google/gemini-3-flash", "messages": []});
-        let out = apply_byo_model(&body, &byo(Some("x-ai/grok-4.5")));
+        let out = apply_byo_model(&body, &byo(Some("x-ai/grok-4.5"))).unwrap();
         assert_eq!(out["model"], "google/gemini-3-flash");
     }
 
     #[test]
     fn the_default_model_fills_an_unpinned_body() {
         let body = json!({"messages": []});
-        let out = apply_byo_model(&body, &byo(Some("x-ai/grok-4.5")));
+        let out = apply_byo_model(&body, &byo(Some("x-ai/grok-4.5"))).unwrap();
         assert_eq!(out["model"], "x-ai/grok-4.5");
     }
 
     #[test]
     fn no_default_model_leaves_the_body_alone() {
         let body = json!({"messages": []});
-        let out = apply_byo_model(&body, &byo(None));
+        let out = apply_byo_model(&body, &byo(None)).unwrap();
         assert!(out.get("model").is_none());
     }
 
@@ -1556,6 +1871,7 @@ mod payment_refusal_tests {
             atlas_url: atlas_url.clone(),
             purpose,
             feature: None,
+            chatgpt: crate::api::chatgpt_plan::Endpoints::openai(),
         };
 
         let body = json!({ "model": "m", "messages": [] });

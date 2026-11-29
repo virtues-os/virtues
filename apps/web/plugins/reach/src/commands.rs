@@ -10,7 +10,7 @@ pub(crate) async fn pair<R: Runtime>(
   app: AppHandle<R>,
   payload: PairRequest,
 ) -> Result<ReachStatus> {
-  app.reach().pair(&payload.server, &payload.code).await
+  app.reach().pair(&payload.server, &payload.code, payload.server_id.as_deref()).await
 }
 
 #[command]

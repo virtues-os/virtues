@@ -138,7 +138,7 @@ struct ReadTimeRequest {
 }
 
 /// POST /api/tasks/read-time — read a day or time from a phrase the app's
-/// own reader could not. Answers `{ "read": { due_on, due_at } }`, or
+/// own reader could not. Answers `{ "read": { due_on, planned_at } }` (a day alone is the due day, a time the planned time), or
 /// `{ "read": null }` when the phrase is not a day or a time. One model call;
 /// nothing is saved.
 async fn read_time_handler(State(state): State<AppState>, Json(request): Json<ReadTimeRequest>) -> Response {

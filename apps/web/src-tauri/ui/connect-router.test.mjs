@@ -145,6 +145,22 @@ test('the server QR and a computer handoff are told apart', () => {
   assert.equal(Router.splitPasted('{"v":1,"seed":"x","box_json":"{}"}'), null);
 });
 
+test("the server QR carries the server's id, and a server that answers with another is said plainly", () => {
+  const id = 'ab'.repeat(32);
+  assert.deepEqual(Router.splitPasted(`http://${id.toUpperCase()}@192.168.1.20:8000   482 913`), {
+    address: 'http://192.168.1.20:8000',
+    code: '482913',
+    serverId: id,
+  });
+  const said = Router.pairError(
+    "pair refused: the server at http://192.168.1.20:8000 isn't the server whose code you scanned (it answered with a different server id)",
+    { address: 'http://192.168.1.20:8000', device: 'this iPhone' },
+  );
+  assert.equal(said.paired, false);
+  assert.match(said.text, /isn't the one whose code you scanned/);
+  assert.match(said.text, /scan the code again\.$/);
+});
+
 test('a pairing failure says which part failed, never the raw error', () => {
   const say = (raw) => Router.pairError(raw, { address: 'http://192.168.1.20:8000', device: 'this computer' });
   const dns = say('POST http://virtues.local:8000/api/pair/consume: error sending request: client error (Connect): dns error: failed to lookup address information: nodename nor servname provided, or not known');

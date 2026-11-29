@@ -45,7 +45,7 @@ hosted AI stops.
   setup's only questions are network and ownership, and the subscription is
   offered the first time hosted AI is invoked. `agents/archive/setup-plan.md`
   and the built stepper (`routes/(onboarding)/onboarding/[[step]]/+page.svelte`,
-  `StepSubscription.svelte`) make Subscription a required step with no skip,
+  `StepAi.svelte`, the Connect your AI step) make it a required step with no skip,
   passable by subscribing, signing in, or bringing your own AI. Either the
   airlock comment and the open-relay record's principle are narrowed to "the
   airlock never mentions money," or the step gains a skip. Decide, then change

@@ -48,8 +48,10 @@ pub enum InferenceMode {
 impl InferenceMode {
     /// Decide the mode, in order: env override (scripted installs, CI, no TTY
     /// needed) → the box's own `manual` setup on a re-run → interactive
-    /// prompts.
-    pub fn resolve(box_env: &std::path::Path) -> Result<Self> {
+    /// prompts. With `ask` false (an install the
+    /// desktop app started, which has no terminal and must never wait on
+    /// one), the last step is the default instead of a prompt.
+    pub fn resolve(box_env: &std::path::Path, ask: bool) -> Result<Self> {
         // 1. Env override — the non-interactive path for image builds and
         //    scripted installs.
         match std::env::var("VIRTUES_INFERENCE").ok().as_deref() {
@@ -87,6 +89,11 @@ impl InferenceMode {
         if let Some(own) = own_server(box_env) {
             ui::ok(&format!("Inference mode: manual, keeping your embedding server at {}", own.0));
             return Ok(Self::Manual { embed_url: own.0, embed_model: own.1 });
+        }
+
+        if !ask {
+            ui::ok("Inference mode: bundled local CPU engine (the default)");
+            return Ok(Self::Bundled);
         }
 
         // 3. Interactive flow. cliclack reads /dev/tty directly, so this works
@@ -336,7 +343,8 @@ fn confirm_destination(url: &str, label: &str) -> Result<()> {
 
     let host = host_of(url);
     // localhost + mDNS names are LAN by definition (and .local may not resolve
-    // yet — avahi is installed after this check runs).
+    // here at all: the installer adds no mDNS resolver, so it is the distro's
+    // nss-mdns or nothing).
     if host.eq_ignore_ascii_case("localhost") || host.to_lowercase().ends_with(".local") {
         return Ok(());
     }

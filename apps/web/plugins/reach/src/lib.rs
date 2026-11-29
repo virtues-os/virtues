@@ -746,7 +746,14 @@ impl ReachState {
   }
 
   pub async fn status(&self) -> ReachStatus {
-    let (paired, unusable) = read_pairing(self.store.load());
+    let loaded = self.store.load();
+    let server_fingerprint = loaded
+      .as_ref()
+      .ok()
+      .and_then(|r| r.as_ref())
+      .and_then(|r| r.box_node_id.as_deref())
+      .and_then(virtues_reach_client::pair::server_fingerprint);
+    let (paired, unusable) = read_pairing(loaded);
     // A launch that couldn't bring the loopback up (no network yet, no relay)
     // has no warm client, so every probe below would say "unknown" forever.
     // `/reconnect` asks for status on a timer, which makes this the retry.
@@ -804,6 +811,7 @@ impl ReachState {
       path,
       problem,
       key_missing,
+      server_fingerprint,
     }
   }
 
@@ -831,28 +839,32 @@ impl ReachState {
       .map_err(|e| Error::Reach(format!("{e:#}")))
   }
 
-  pub async fn pair(&self, server: &str, code: &str) -> Result<ReachStatus> {
+  /// Pair with the server at `server` using `code`. `server_id` is the id a
+  /// scanned QR carried: a server that answers with any other id is refused
+  /// (`virtues_reach_client::pair`).
+  pub async fn pair(&self, server: &str, code: &str, server_id: Option<&str>) -> Result<ReachStatus> {
     let origin = normalize_server(server);
-    // Label the device by the platform it's actually pairing from, so the box's
-    // device list shows a Mac as desktop and a phone as mobile (was hardcoded to
-    // ios/mobile). `std::env::consts::OS` = "macos"/"windows"/"linux"/"ios"/
-    // "android"; `client_kind` picks the box's device class.
-    let (client_kind, device_name, client_id) = if cfg!(mobile) {
-      ("mobile_app", "Virtues Mobile", "virtues-mobile")
+    // `client_kind` picks the box's device class; the name is what Devices
+    // lists it under until the owner renames it.
+    let (client_kind, client_id) = if cfg!(mobile) {
+      ("mobile_app", "virtues-mobile")
     } else {
-      ("desktop_app", "Virtues Desktop", "virtues-desktop")
+      ("desktop_app", "virtues-desktop")
     };
     // No version field here: this crate's own version was a never-bumped 0.1.0
     // that identified nothing, written to a key nothing read. The device's
     // real build identity arrives on its first request — the SPA stamps
     // X-Virtues-Client (with the shell's `app=` release) and the box records
     // it under `device_info.build`, the key the Devices page actually reads.
-    let device_info = serde_json::json!({
-      "device_name": device_name,
+    let mut device_info = serde_json::json!({
+      "device_name": device_name(),
       "os": std::env::consts::OS,
       "client": client_id,
     });
-    virtues_reach_client::pair::consume(self.store.as_ref(), &origin, code, client_kind, device_info)
+    if let Some(id) = virtues_reach_client::pair::install_id(&virtues_dir()) {
+      device_info["install_id"] = serde_json::Value::String(id);
+    }
+    virtues_reach_client::pair::consume(self.store.as_ref(), &origin, code, client_kind, device_info, server_id)
       .await?;
     self.ensure_serving().await?;
     Ok(self.status().await)
@@ -1111,6 +1123,48 @@ mod pairing_tests {
     let (paired, unusable) = read_pairing(Ok(Some(record(None))));
     assert!(paired);
     assert_eq!(unusable, Some(Unusable { message: KEY_MISSING.into(), key_missing: true }));
+  }
+}
+
+/// The name a device pairs under, which the server's Devices list shows until
+/// the owner renames it: a Mac's own name from System Settings (`scutil --get
+/// ComputerName`), another computer's host name, and the kind of phone.
+fn device_name() -> String {
+  if cfg!(target_os = "ios") {
+    return "iPhone".into();
+  }
+  if cfg!(mobile) {
+    return "Phone".into();
+  }
+  let named = |program: &str, args: &[&str]| {
+    std::process::Command::new(program)
+      .args(args)
+      .output()
+      .ok()
+      .filter(|o| o.status.success())
+      .and_then(|o| computer_name_from(&String::from_utf8_lossy(&o.stdout)))
+  };
+  let fallback = if cfg!(target_os = "macos") { "Mac" } else { "Computer" };
+  if cfg!(target_os = "macos") { named("scutil", &["--get", "ComputerName"]) } else { named("hostname", &[]) }
+    .unwrap_or_else(|| fallback.into())
+}
+
+/// A computer's name as a command printed it, or `None` when it printed
+/// nothing usable.
+fn computer_name_from(out: &str) -> Option<String> {
+  let name = out.trim();
+  (!name.is_empty() && name.chars().count() <= 64 && !name.chars().any(char::is_control)).then(|| name.to_string())
+}
+
+#[cfg(test)]
+mod device_name_tests {
+  use super::computer_name_from;
+
+  #[test]
+  fn a_computer_name_is_one_short_line() {
+    assert_eq!(computer_name_from("Nick's MacBook Air\n").as_deref(), Some("Nick's MacBook Air"));
+    assert_eq!(computer_name_from("  \n"), None);
+    assert_eq!(computer_name_from(&"x".repeat(65)), None);
   }
 }
 

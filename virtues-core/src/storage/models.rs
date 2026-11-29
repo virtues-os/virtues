@@ -76,8 +76,8 @@ pub struct UserProfile {
     /// How long audio recordings are kept, in days; None keeps them forever
     /// (`api::recordings`).
     pub keep_recordings_days: Option<i32>,
-    /// What excites the owner most about Virtues, as one of
-    /// `api::profile::StartWith`'s ids; None when they have not said.
+    /// What brings the owner to Virtues (Setup's Welcome question), as one
+    /// of `api::profile::StartWith`'s ids; None when they have not said.
     pub start_with: Option<String>,
     /// Getting-started sections the owner dismissed from Home (section ids).
     /// Dismissed means gone, not collapsed — the features stay reachable where
@@ -139,6 +139,9 @@ pub struct AssistantProfile {
     /// Whether the server fills in how long a task takes when one is made
     /// without a time (`crate::api::tasks::estimate_duration`).
     pub is_estimating_task_time: bool,
+    /// Whether the morning pass runs at all (`crate::thread_pass`). Each
+    /// thread also has its own switch, `app_threads.is_suggesting`.
+    pub is_suggesting: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

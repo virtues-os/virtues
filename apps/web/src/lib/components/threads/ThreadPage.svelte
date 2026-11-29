@@ -2,8 +2,9 @@
 	/**
 	 * A thread's page, wherever it is shown: in its own tab (`ThreadView`) and
 	 * beside the Inbox's list (`ThreadPreview`, `embedded`). One column: a
-	 * short cover across the top when the thread has one, the header (tile, name, the View, Add, Chat and settings
-	 * controls, the description on one line, and what the thread links), then
+	 * short cover across the top when the thread has one, the header (tile,
+	 * name, the description, a line of badges for status, target date and what
+	 * the thread links, and a box to ask about it), then
 	 * one table of what it holds (`ThreadList`): its open tasks, a line from
 	 * your server when it has one, and every page, file, link and chat.
 	 *
@@ -39,6 +40,7 @@
 	import { threadViewPrefs, type ShowKind } from '$lib/threads/viewPrefs.svelte';
 	import { toast } from 'svelte-sonner';
 	import { onMount, type Snippet } from 'svelte';
+	import { slide } from '$lib/utils/transitions';
 	import { ApiError, uploadDriveFile, addProjectItem, createPage, getProjectGraph } from '$lib/api/client';
 	import { backendUrl } from '$lib/config/backend';
 	import { dropZone, hasFiles } from '$lib/actions/dropZone';
@@ -133,7 +135,7 @@
 		try {
 			const graph = await getProjectGraph(id);
 			if (id !== threadId) return;
-			links = graph.nodes.filter((n) => ['person', 'place', 'org'].includes(n.entity_type));
+			links = graph.nodes.filter((n) => ['person', 'place', 'org', 'thing'].includes(n.entity_type));
 			linksFor = id;
 		} catch (e) {
 			// An aid, not the content: the page stands without it, and without
@@ -208,7 +210,7 @@
 		pickerLinks = linksOnly;
 		pickerPos = { x: e.clientX, y: e.clientY };
 	}
-	const LINKABLE = /^\/(person|place|org)\//;
+	const LINKABLE = /^\/(person|place|org|thing)\//;
 	async function addMember(entity: { url: string }) {
 		pickerPos = null;
 		// Only what can be filed: not a thread, not Setup or the interview.
@@ -287,7 +289,7 @@
 		<div class="state">{error} <TextAction inline onclick={() => load(true)}>Try again</TextAction></div>
 	{:else if detail}
 		{#if detail.cover_url}
-			<div class="cover" style:background-image={`url(${backendUrl(detail.cover_url)})`} aria-hidden="true"></div>
+			<div class="cover" transition:slide style:background-image={`url(${backendUrl(detail.cover_url)})`} aria-hidden="true"></div>
 		{/if}
 		{#if embedded}
 			<div class="embed">{@render body(detail)}</div>
@@ -304,11 +306,13 @@
 				<ThreadHeader
 					thread={detail}
 					chat={!embedded}
+					inBar={!embedded}
+					{finding}
 					extra={headerExtra}
 					links={linksFor === detail.id ? links : []}
 					{show}
 					onShow={(kind) => (show = kind)}
-					onFind={() => (finding = true)}
+					onFind={() => (finding = !finding)}
 					linksReady={linksFor === detail.id}
 					onOpenLink={openUrl}
 					onAddLink={(e) => openPicker(e, true)}
@@ -370,7 +374,7 @@
 	<RefPicker
 		mode="single"
 		position={pickerPos}
-		placeholder={pickerLinks ? 'Link a person, place or organization…' : 'Add a chat, page, person or link…'}
+		placeholder={pickerLinks ? 'A person, place, organization or thing…' : 'Add a chat, page, person or link…'}
 		excludeIds={detail.items.map((i) => i.url)}
 		filter={(e) => (pickerLinks ? LINKABLE.test(e.url) : !!projectMemberUrl(e.url))}
 		onSelect={addMember}

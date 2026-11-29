@@ -78,6 +78,11 @@ export class DevicePairing {
 		return this.pairing?.token ?? null;
 	}
 
+	/** The server's fingerprint, to show beside the code. */
+	get fingerprint(): string | null {
+		return this.pairing?.server_fingerprint ?? null;
+	}
+
 	/** Mint a code for a new device, undoing any earlier one. */
 	async start(deviceType: 'ios' | 'mac', displayName: string): Promise<void> {
 		this.cancel();
@@ -145,11 +150,15 @@ export class DevicePairing {
 		}
 	}
 
+	/** One way in was used, so the other is undone: a phone that typed the
+	 *  code leaves the key enrolled for the QR unused, and that key is
+	 *  revoked; a phone that scanned leaves the code, which is denied. The
+	 *  door has done its job either way. */
 	private succeed(id: string): void {
 		this.run++;
 		this.stop();
-		// Redeemed: nothing left to undo, and the door has done its job.
-		void closePairDoor();
+		const viaHandoff = id === this.handoffDeviceId;
+		this.undo(viaHandoff ? (this.pairing?.source_id ?? null) : null, viaHandoff ? null : this.handoffDeviceId);
 		this.reset();
 		this.onPaired(id);
 	}

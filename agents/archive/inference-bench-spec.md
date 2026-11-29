@@ -216,7 +216,7 @@ needed; out of scope here.)
 ### Appendix — repo facts (for the fresh-chat reader)
 
 - Engine: `llama-server` from llama.cpp tag `b9606`, built per-arch in
-  `.github/workflows/release-linux.yml` (CPU for x86_64 + generic aarch64;
+  `.github/workflows/release-server.yml` (CPU for x86_64 + generic aarch64;
   separate `GGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=87` build for Jetson).
 - Sidecar `ExecStart`s carry **no `-ngl`** today → add `-ngl 99` before claiming
   GPU inference.

@@ -1,9 +1,9 @@
 <script lang="ts">
 	/**
 	 * New task, on the frame New thread shares: where it will live, a title,
-	 * a description, then chips for its home, due day, duration and links
-	 * (what else it is about). A date at the end of the title, like "fri" or
-	 * "tomorrow 5pm", sets the due day.
+	 * a description, then chips for its home, due day or planned time,
+	 * duration and links (what else it is about). A date at the end of the
+	 * title sets it: "fri" is the due day, "tomorrow 5pm" the planned time.
 	 *
 	 * Closing keeps the draft. The next open picks it up again; once it is
 	 * empty, the next open starts fresh with the opener's home.
@@ -22,7 +22,7 @@
 	import { tasksStore } from '$lib/stores/tasks.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { projectColor } from '$lib/sidebar/pin-colors';
-	import { dueLabel, parseDue } from '$lib/tasks/due';
+	import { parseDue, taskWhen } from '$lib/tasks/due';
 	import { DURATION_CHOICES, durationLabel } from '$lib/tasks/duration';
 	import { homePatch, linkFromUrl, sameLink, subjectIcon, subjectName } from '$lib/tasks/homes';
 	import { THREAD_ICON } from '$lib/utils/iconHelpers';
@@ -34,7 +34,7 @@
 		notes: string;
 		home: TaskLink | null;
 		/** A picked day, `'none'` for No date picked over a typed one, or null to use what the title says. */
-		due: { on: string; at: string | null } | 'none' | null;
+		due: { due_on: string | null; planned_at: string | null } | 'none' | null;
 		/** How long it takes, in minutes, when you say. */
 		minutes: number | null;
 		also: TaskLink[];
@@ -59,7 +59,9 @@
 	/** The date typed at the end of the title, when there is one. */
 	const typed = $derived(parseDue(draft.title));
 	const due = $derived(
-		draft.due === 'none' ? null : (draft.due ?? (typed.due_on ? { on: typed.due_on, at: typed.due_at } : null)),
+		draft.due === 'none'
+			? null
+			: (draft.due ?? (typed.due_on || typed.planned_at ? { due_on: typed.due_on, planned_at: typed.planned_at } : null)),
 	);
 	/** The title without a typed date, unless a date or No date was picked instead. */
 	const cleanTitle = $derived((draft.due ? draft.title : typed.title).trim());
@@ -107,8 +109,8 @@
 				title,
 				notes: draft.notes.trim() || null,
 				assignee: 'owner',
-				due_on: due?.on ?? null,
-				due_at: due?.at ?? null,
+				due_on: due?.due_on ?? null,
+				planned_at: due?.planned_at ?? null,
 				duration_minutes: draft.minutes,
 				...homePatch(draft.home),
 				also_about: draft.also,
@@ -180,14 +182,15 @@
 			</CreateChip>
 		</span>
 
-		<CreateChip icon="mynaui:calendar" label={due ? dueLabel(due.on, due.at) : 'No date'} quiet={!due} surface={false}>
+		<CreateChip icon="mynaui:calendar" label={due ? taskWhen(due) : 'No date'} quiet={!due} surface={false}>
 			{#snippet menu({ close })}
 				<DuePicker
-					due_on={due?.on ?? null}
-					due_at={due?.at ?? null}
-					onPick={(on, at) => {
+					due_on={due?.due_on ?? null}
+					planned_at={due?.planned_at ?? null}
+					onPick={(patch) => {
+						const next = { due_on: due?.due_on ?? null, planned_at: due?.planned_at ?? null, ...patch };
 						// No date wins over a date typed in the title.
-						draft.due = on ? { on, at } : 'none';
+						draft.due = next.due_on || next.planned_at ? next : 'none';
 						close();
 					}}
 				/>

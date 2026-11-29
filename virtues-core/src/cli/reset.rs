@@ -11,7 +11,7 @@
 //! re-pair every device afterward.
 //!
 //! Guards mirror `restore`/`uninstall`:
-//!   1. Refuses if `systemctl is-active virtues` (unless `--force`) — a live
+//!   1. Refuses while the server runs (unless `--force`) — a live
 //!      server holds locks on the tables we're dropping.
 //!   2. Typed-hostname confirmation (unless `--yes`) — proves WHICH box.
 //!
@@ -161,7 +161,7 @@ pub async fn run(keep_data: bool, yes: bool, force: bool) -> Result<(), crate::E
     println!();
     println!("✓ reset complete — box is back to a fresh state.");
     println!("  Next steps:");
-    println!("    sudo systemctl start virtues   # seeds defaults on boot");
+    println!("    {}   # seeds defaults on boot", crate::service::start_command("virtues"));
     println!("    virtues pair                   # re-pair this + other devices");
     Ok(())
 }
@@ -219,21 +219,8 @@ async fn run_keep_data(database_url: &str, yes: bool) -> Result<(), crate::Error
 }
 
 /// Refuse while the server is up — it holds locks on the tables we drop.
-/// Mirrors `restore::check_service_inactive`. Missing `systemctl` (dev macOS)
-/// reads as inactive.
 fn check_service_inactive() -> Result<(), crate::Error> {
-    let out = Command::new("systemctl")
-        .arg("is-active")
-        .arg("virtues")
-        .output();
-    match out {
-        Ok(o) if o.status.success() => Err(crate::Error::Other(
-            "virtues.service is running. Stop it first (`sudo systemctl stop virtues`) \
-             or re-run with --force."
-                .to_string(),
-        )),
-        _ => Ok(()),
-    }
+    crate::service::require_server_stopped()
 }
 
 fn hostname() -> String {

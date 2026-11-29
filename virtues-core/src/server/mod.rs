@@ -2,6 +2,7 @@
 
 pub mod api;
 pub mod faces;
+mod presence;
 pub mod webhook;
 pub mod yjs;
 
@@ -29,6 +30,16 @@ pub async fn run(client: Virtues, host: &str, port: u16) -> Result<()> {
     // Before anything can answer a request: the Host check accepts the box's
     // own name on this port.
     crate::middleware::security::set_listen_port(port);
+
+    // On a Mac: keep what this server makes in its 0711 state root private
+    // (`paths::keep_state_root_private`), then report the last run if it
+    // crashed, since launchd has no hook after a daemon exits.
+    crate::paths::keep_state_root_private();
+    crate::cli::report_crash::note_server_start();
+
+    // On a Mac on power, stay awake while the server runs
+    // (`presence::keep_awake_on_power`).
+    presence::keep_awake_on_power();
 
     // Awaited before anything is spawned: the scheduler resolves cron
     // timezones from home_timezone and schedules the templates reconciled here.
@@ -67,6 +78,10 @@ pub async fn run(client: Virtues, host: &str, port: u16) -> Result<()> {
 
     tracing::info!("Server listening on {}", transport.describe());
 
+    // Once the port is ours: announce the server on the network so the apps
+    // find it by name (`presence::advertise`).
+    let advertisement = presence::advertise(port);
+
     // A pointer for whoever installed the server. An unspecified bind address
     // (`0.0.0.0`, `::` or `[::]`) means every interface, so they reach it at
     // this machine's LAN address.
@@ -92,10 +107,15 @@ pub async fn run(client: Virtues, host: &str, port: u16) -> Result<()> {
     .with_graceful_shutdown(shutdown_signal())
     .await?;
 
+    if let Some(advertisement) = advertisement {
+        advertisement.withdraw();
+    }
+
     // The Yjs save queue holds the owner's most recent typing for up to
     // ~2.5s; flush it so a restart or self-update doesn't drop it.
     yjs_state.flush_pending_saves().await;
     tracing::info!("Server shutting down gracefully");
+    crate::cli::report_crash::note_clean_exit();
 
     // The scheduler and other background tasks stop when the process exits.
     Ok(())
@@ -197,6 +217,15 @@ async fn preflight(client: &Virtues) {
     if let Err(e) = crate::api::repeating_tasks::ensure_all(pool).await {
         tracing::warn!("Failed to open the task rows of repeating tasks: {}", e);
     }
+
+    // The pages every server makes for its owner once, such as the founder's
+    // letter. A page that fails is made on a later start. See
+    // `api::default_pages`.
+    match crate::api::default_pages::ensure(pool).await {
+        Ok(made) if !made.is_empty() => tracing::info!(?made, "Made the default pages"),
+        Ok(_) => {}
+        Err(e) => tracing::warn!("Failed to make the default pages: {}", e),
+    }
 }
 
 /// Everything that runs beside the server for the life of the process.
@@ -274,6 +303,9 @@ fn spawn_background(client: &Virtues, yjs_state: &yjs::YjsState) {
     // raise was first seen, so reading one writes nothing.
     crate::api::notes::spawn(pool.clone());
 
+    // The setup pass, if it started and did not finish: it carries on where
+    // its rows say it stopped. See `api::setup_pass`.
+    crate::api::setup_pass::resume(pool.clone());
 }
 
 fn spawn_scheduler(pool: sqlx::PgPool, yjs_state: yjs::YjsState) {
@@ -578,7 +610,9 @@ fn cors_layer() -> tower_http::cors::CorsLayer {
 /// Ctrl+C / SIGTERM. SIGTERM is the one that matters: systemd sends it on
 /// every `systemctl restart virtues` (so every self-update), and its default
 /// action kills the process outright, skipping the Yjs flush after `serve`.
-async fn shutdown_signal() {
+/// Background work that should stop between steps waits on it too
+/// (`api::setup_pass`).
+pub(crate) async fn shutdown_signal() {
     #[cfg(unix)]
     {
         use tokio::signal::unix::{signal, SignalKind};
@@ -1699,6 +1733,11 @@ mod owner_proof_route_tests {
         ("POST", "/api/pair/mint-collector"),
         ("POST", "/api/settings/byo-key"),
         ("DELETE", "/api/settings/byo-key"),
+        ("POST", "/api/ai/chatgpt/start"),
+        ("POST", "/api/ai/chatgpt/finish"),
+        ("DELETE", "/api/ai/chatgpt"),
+        ("POST", "/api/ai/chatgpt/confirmation"),
+        ("POST", "/api/billing/auto-topup"),
         ("POST", "/api/pair/reopen-onboarding"),
     ];
 

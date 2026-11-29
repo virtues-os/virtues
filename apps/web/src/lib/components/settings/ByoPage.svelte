@@ -21,6 +21,12 @@
 	 *
 	 * Save and Delete carry the app's owner proof (`setByoKey`,
 	 * `deleteByoKey`); the app signs it, so neither has an extra step.
+	 *
+	 * The second way is a ChatGPT plan (`ChatGptPlan`, which Setup's Connect
+	 * your AI step also mounts): a sign-in in place of a key, for the text
+	 * work only. It is plain markup, so this page styles it. While the plan
+	 * is signed in it takes the text work ahead of the key, so this page's
+	 * lines about where calls go name only what the key still gets.
 	 */
 	import { onMount } from 'svelte';
 	import { Button, Input } from '$lib';
@@ -29,6 +35,8 @@
 	import { getByoKey, setByoKey, deleteByoKey } from '$lib/api/client';
 	import { toast } from 'svelte-sonner';
 	import { confirmAction } from '$lib/stores/dialog.svelte';
+	import { modelSlots } from '$lib/stores/modelSlots.svelte';
+	import ChatGptPlan from '$lib/components/ai/ChatGptPlan.svelte';
 
 	type ByoStatus = {
 		configured: boolean;
@@ -91,6 +99,13 @@
 	let models = $state<Record<string, string>>(blankSlots());
 	/** A save or a removal is in flight. A save asks the endpoint first. */
 	let busy = $state(false);
+	/** A ChatGPT plan answers the text work, so the key gets only the rest.
+	 *  A state the server couldn't report reads as no plan here. */
+	const planConnected = $derived(modelSlots.plan === 'answering');
+	/** What goes to the key: every AI call, or what a plan can't answer. */
+	const keyGets = $derived(planConnected ? 'Image generation and transcription' : 'AI calls');
+	/** The same words inside a sentence. "AI" keeps its capitals. */
+	const keyGetsInline = $derived(planConnected ? 'image generation and transcription' : 'AI calls');
 
 	async function load() {
 		loading = true;
@@ -109,7 +124,10 @@
 		}
 	}
 
-	onMount(load);
+	onMount(() => {
+		void load();
+		void modelSlots.loadPlan();
+	});
 
 	async function save() {
 		if (!endpointUrl.trim()) {
@@ -135,13 +153,17 @@
 				toast.error('Context window must be a number of tokens, from 1,000 to 10,000,000.');
 				return;
 			}
-			await setByoKey({
+			const saved = await setByoKey<{ warning?: string } | null>({
 				api_key: apiKey,
 				endpoint_url: endpointUrl,
 				models: sent,
 				...(Number.isFinite(window) && window > 0 ? { context_window: window } : {}),
 			});
-			toast.success('Key saved. AI calls now go to your endpoint.');
+			// The server saves the key when the endpoint answers with an error
+			// that isn't a refused key (a 400 or 404 is often a model name), and
+			// says so in `warning` (api/settings_byo.rs `probe_warning`).
+			if (saved?.warning) toast.warning('Key saved, but the test call failed', { description: saved.warning });
+			else toast.success(`Key saved. ${keyGets} now go to your endpoint.`);
 			apiKey = '';
 			await load();
 		} catch (e) {
@@ -154,7 +176,7 @@
 	async function remove() {
 		const ok = await confirmAction({
 			title: 'Stop using your own provider?',
-			body: 'Your server deletes the key, and AI calls go back through your Virtues subscription. You can add one again at any time.',
+			body: `Your server deletes the key and stops sending ${keyGetsInline} to your endpoint. Your assistant answers again once AI is connected another way, such as a Virtues subscription. You can add a key again at any time.`,
 			confirmLabel: 'Stop using it',
 			danger: true,
 		});
@@ -173,11 +195,11 @@
 		// the status read afterwards decides which message is true.
 		if (!loadError && status?.configured) {
 			toast.error('Could not remove the key', {
-				description: 'Your server still has it, and AI calls still go to your endpoint. Try again.',
+				description: `Your server still has it, and ${keyGetsInline} still go to your endpoint. Try again.`,
 			});
 			return;
 		}
-		toast.success('Key removed. AI calls are back on the subscription.', {
+		toast.success(`Key removed. Your server no longer sends ${keyGetsInline} to your endpoint.`, {
 			description: 'Your provider still accepts the key until you revoke it there.',
 		});
 	}
@@ -186,7 +208,9 @@
 <SettingsPage
 	title="Your own AI provider"
 	lede={status?.configured && status.endpoint_url
-		? `Every AI call goes to ${byoHost(status.endpoint_url)}.`
+		? planConnected
+			? `Your ChatGPT plan answers the text work, and image generation and transcription go to ${byoHost(status.endpoint_url)}.`
+			: `Every AI call goes to ${byoHost(status.endpoint_url)}.`
 		: "Send your server's AI calls to a provider and key of your own, instead of through Virtues."}
 	back={{ route: '/virtues/assistant/spending', label: 'Models and spending' }}
 >
@@ -249,7 +273,10 @@
 
 		<section class="group">
 			<h2 class="settings-label">Model names</h2>
-			<p class="intro">Only if your provider names models differently. A blank one uses the name Virtues does.</p>
+			<p class="intro">
+				Leave these blank if your provider uses the names Virtues does. Once you enter one, a blank Deep research or
+				Background work uses your Chat model, and Audio and Pictures need a model of their own.
+			</p>
 			{#each SLOT_FIELDS as slot (slot.key)}
 				<SettingRow id="byo-model-{slot.key}" label={slot.label} forId="byo-model-{slot.key}-input" help={slot.note || undefined}>
 					<Input id="byo-model-{slot.key}-input" bind:value={models[slot.key]} placeholder="provider/model" />
@@ -264,6 +291,17 @@
 			</p>
 		</div>
 	{/if}
+
+	<!-- The models a role runs on can change with the sign-in. -->
+	<section class="group plan">
+		<ChatGptPlan
+			onconnected={() => {
+				void modelSlots.load(true);
+				void modelSlots.loadPlan();
+			}}
+			onsignedout={() => void modelSlots.loadPlan()}
+		/>
+	</section>
 </SettingsPage>
 
 <style>
@@ -316,6 +354,54 @@
 		color: var(--color-error);
 		border-color: color-mix(in srgb, var(--color-error) 22%, transparent);
 		background: var(--color-error-subtle);
+	}
+	/* ChatGptPlan is plain markup: its heading reads as this page's section
+	   headings, its text as the intro, and its buttons as secondary ones. */
+	.plan :global(h2) {
+		margin: 0 0 8px;
+		font-family: var(--font-serif);
+		font-size: var(--text-heading);
+		font-weight: 400;
+		line-height: 1.3;
+		color: var(--color-foreground);
+	}
+	/* The one-time "You're using your ChatGPT plan" confirmation's title. */
+	.plan :global(h3) {
+		margin: 16px 0 4px;
+		font-family: var(--font-serif);
+		font-size: var(--text-lead);
+		font-weight: 400;
+		line-height: 1.35;
+		color: var(--color-foreground);
+	}
+	.plan :global(p) {
+		margin: 0 0 12px;
+		max-width: 68ch;
+		font-size: var(--text-small);
+		line-height: 1.55;
+		color: var(--color-foreground-muted);
+	}
+	.plan :global([role='alert']) {
+		color: var(--color-error);
+	}
+	.plan :global(button) {
+		height: var(--control-h);
+		padding: 0 16px;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-md);
+		background: var(--color-surface);
+		font: inherit;
+		font-size: var(--text-label);
+		color: var(--color-foreground);
+		cursor: pointer;
+	}
+	.plan :global(button:hover:not(:disabled)) {
+		background: var(--hover-bg);
+		border-color: var(--color-border-strong);
+	}
+	.plan :global(button:disabled) {
+		opacity: 0.5;
+		cursor: default;
 	}
 	.error-code {
 		font-family: var(--font-mono, ui-monospace, monospace);

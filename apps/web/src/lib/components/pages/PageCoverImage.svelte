@@ -1,22 +1,25 @@
 <script lang="ts">
+	/**
+	 * A page's cover: a band across the whole pane, edge to edge, the same
+	 * height whatever width or paper the page is set to. It opens and closes
+	 * as it is added and removed (`slide`), and simply appears with a page
+	 * that already has one (`moves` false).
+	 */
 	import Icon from "$lib/components/Icon.svelte";
 	import { backendUrl } from "$lib/config/backend";
-	import { PAGE_WIDTH_CSS, type PageWidthChoice } from "$lib/stores/pageWidth.svelte";
-	import type { PagePaper } from "$lib/api/client";
+	import { slide } from "$lib/utils/transitions";
 
 	interface Props {
 		coverUrl: string;
-		/** The page's width, so the cover is as wide as the text under it. */
-		width: PageWidthChoice;
-		/** On paper the text is the printed sheet, so the cover is too. */
-		paper?: PagePaper;
+		/** Slide in and out; false while the page is loading. */
+		moves?: boolean;
+		/** The cover has finished sliding out. */
+		ongone?: () => void;
 		onChangeCover: () => void;
 		onRemoveCover: () => void;
 	}
 
-	let { coverUrl, width, paper = "screen", onChangeCover, onRemoveCover }: Props = $props();
-
-	const sheet = $derived(width === "sheet" || paper !== "screen");
+	let { coverUrl, moves = true, ongone, onChangeCover, onRemoveCover }: Props = $props();
 
 	let coverHover = $state(false);
 </script>
@@ -24,9 +27,8 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
 	class="cover-image-wrapper"
-	class:width-sheet={sheet}
-	class:paper-letter={paper === "letter"}
-	style:max-width={sheet ? undefined : PAGE_WIDTH_CSS[width]}
+	transition:slide={moves ? {} : { duration: 0 }}
+	onoutroend={() => ongone?.()}
 	onmouseenter={() => (coverHover = true)}
 	onmouseleave={() => (coverHover = false)}
 >
@@ -58,29 +60,17 @@
 </div>
 
 <style>
+	/* Out through the scroller's padding (`.page-content`) to its edges,
+	   with room under it for the title's Add icon. */
 	.cover-image-wrapper {
 		position: relative;
-		margin-left: auto;
-		margin-right: auto;
-		margin-bottom: 1.5rem;
-		border-radius: var(--radius-lg);
+		margin: -3rem calc(-1 * var(--reading-gutter)) 3rem;
 		overflow: hidden;
-		transition: max-width 0.2s ease-out;
 	}
 
-	/* As wide as the A4 sheet below it (`.page-inner.width-sheet`), or the
-	   US Letter one on Letter paper. */
-	.cover-image-wrapper.width-sheet {
-		max-width: 210mm;
-	}
-
-	.cover-image-wrapper.width-sheet.paper-letter {
-		max-width: 8.5in;
-	}
-
+	/* A thread's cover height, so the two read as one kind of page. */
 	.cover-image {
-		width: 100%;
-		aspect-ratio: 3 / 1;
+		height: clamp(96px, 16vh, 120px);
 		background-size: cover;
 		background-position: center;
 	}

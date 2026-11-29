@@ -331,9 +331,10 @@ dev-web: ## Run the SvelteKit dev server on :$(DEV_WEB_PORT)
 # rather than racing the cargo/vite output.
 #
 # llama-server is llama.cpp's own release build at the SAME tag CI compiles for
-# boxes (LLAMA_CPP_TAG in .github/workflows/release-linux.yml), unpacked under
-# .data/. Homebrew's build trails it: EmbeddingGemma 2 needs b11507 or later.
-LLAMA_CPP_TAG := b11507
+# boxes (LLAMA_CPP_TAG in tools/build-release.sh, read from there so the two
+# can't drift), unpacked under .data/. Homebrew's build trails it:
+# EmbeddingGemma 2 needs b11507 or later.
+LLAMA_CPP_TAG := $(shell sed -n 's/^LLAMA_CPP_TAG=//p' tools/build-release.sh)
 LLAMA_DIR     := $(CURDIR)/.data/llama/llama-$(LLAMA_CPP_TAG)
 LLAMA_SERVER  := $(LLAMA_DIR)/llama-server
 _embed-ensure:
@@ -478,7 +479,7 @@ iroh-ffi-mac: ## Build VirtuesIrohMac.xcframework for the Mac collector
 
 # ── Server prerelease ───────────────────────────────────────────────────────
 # Tags origin/staging (never HEAD) as the next vX.Y.Z-staging.N and pushes the
-# tag, which starts release-linux.yml. tools/release-staging.sh holds the rules:
+# tag, which starts release-server.yml. tools/release-staging.sh holds the rules:
 # the prefix is the NEXT stable, N counts up across prefixes, and ci.yml must
 # have passed on the commit.
 release-staging: ## Tag origin/staging as the next vX.Y.Z-staging.N and push it (DRY_RUN=1 to preview, NEXT=X.Y.Z for a new series)

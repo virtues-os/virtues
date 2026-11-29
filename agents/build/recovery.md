@@ -61,18 +61,19 @@ nothing on every real box.
 | The binary | `/usr/local/bin/virtues` → symlink into the live slot |
 
 The installer writes `<data_dir>/virtues.env` (`env_file_path` in
-`tools/virtues-installer/src/config.rs:136`) and points the server unit's
-`EnvironmentFile=` there (`tools/virtues-installer/src/install.rs:2246`). The
-display unit reads the same file (`:1832`).
+`tools/virtues-installer/src/config.rs`) and points the server unit's
+`EnvironmentFile=` there (`SYSTEMD_UNIT_TEMPLATE` in
+`tools/virtues-installer/src/install.rs`).
 
 `box_env::path` (`virtues-core/src/box_env.rs`) is the one resolver for that
-file. It reads the data dir from the install manifest, so an install that
-moved `DATA_DIR` is found without any setting, and backup, restore and the
-CLI's own env load all go through it. `VIRTUES_ENV_FILE` still overrides it,
-but it is a test override, not an operator setting. The applet runtime
-(`applets/src/lib.rs`) and `relay.rs` still read the literal
-`/var/lib/virtues/virtues.env`; a dated TODO in `box_env.rs` tracks moving
-them.
+file. It reads the data dir from the install manifest (`paths::data_dir`),
+so an install that moved `DATA_DIR` is found without any setting, and
+backup, restore, the CLI's own env load and the applet runtime
+(`applets/src/lib.rs`) all go through it. `VIRTUES_ENV_FILE` and
+`VIRTUES_DATA_DIR` still override it, but they are test overrides, not
+operator settings. `box_env::installed_path` ignores both. It answers
+whether this machine is an install, for the CLI's switch to the service
+user and for `relay.rs`'s default relay.
 
 **Two doc comments in the tree still say `/etc/virtues/env`**
 (`middleware/auth.rs:68`, `api/pair.rs:1349`). They describe a layout no real

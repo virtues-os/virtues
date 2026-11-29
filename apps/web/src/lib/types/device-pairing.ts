@@ -27,6 +27,10 @@ export interface PairingInitResponse {
 	/** The server's `/pair#t=<token>` URL. The sheet shows only its origin,
 	 *  as the address to type when this computer has no pairing door. */
 	pair_url?: string;
+	/** The server's fingerprint, shown beside the code so the new device's
+	 *  person can compare it with the one that device shows after pairing.
+	 *  Null from an older server. */
+	server_fingerprint?: string | null;
 }
 
 // Pairing status variants

@@ -44,8 +44,13 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 
-const DEFAULT_BACKUP_DIR: &str = "/var/lib/virtues/backups";
 const MANIFEST_VERSION: u32 = 1;
+
+/// Where a backup goes when no `--output` is named, and where `virtues
+/// upgrade` keeps its pre-upgrade dumps: `backups` under the state root.
+pub(crate) fn default_dir() -> PathBuf {
+    crate::paths::data_dir().join("backups")
+}
 
 /// Public manifest persisted at the root of the tarball. Format is stable —
 /// `virtues restore` of older binaries must parse it. Bump `manifest_version`
@@ -162,8 +167,8 @@ pub(crate) async fn write_archive(
         Some(p) => p,
         None => {
             let stamp = now.format("%Y%m%dT%H%M%SZ");
-            let dir = Path::new(DEFAULT_BACKUP_DIR);
-            fs::create_dir_all(dir)
+            let dir = default_dir();
+            fs::create_dir_all(&dir)
                 .map_err(|e| crate::Error::Other(format!("creating backup dir: {e}")))?;
             dir.join(format!("virtues-{stamp}.tar.gz.age"))
         }
@@ -271,7 +276,7 @@ fn pg_dump_into(dest: &Path, database_url: &str) -> Result<(), crate::Error> {
     if let Some(free) = free_bytes_under(watched).filter(|f| *f < STAGE_FLOOR_BYTES) {
         return Err(too_full(free));
     }
-    let mut child = Command::new("pg_dump")
+    let mut child = Command::new(crate::database::cluster::get().tool("pg_dump"))
         .arg("--format=custom")
         .arg("--no-owner")
         .arg("--no-acl")
@@ -336,30 +341,19 @@ fn read_distro() -> Option<String> {
     }
 }
 
-/// The box's age recipient — a **public** key. The matching secret is printed
-/// once, when it is minted, and never written here.
-const WELL_KNOWN_RECIPIENT_PATH: &str = "/var/lib/virtues/backup-recipient";
-/// Dev-only, relative to virtues-core. Gitignored alongside `.applet-state`.
-const DEV_RECIPIENT_PATH_FROM_CORE: &str = "../.backup-recipient";
-
-/// Where this box keeps its backup recipient.
+/// Where this box keeps its backup recipient, the box's age recipient — a
+/// **public** key. The matching secret is printed once, when it is minted,
+/// and never written here.
 ///
-/// Same precedence as `storage::lake::lake_root` and
-/// `applet_templates::state_root`, and for the same reason: a hardcoded box path
-/// makes the command unusable anywhere else. `/var/lib` is root-owned, so a dev
-/// machine cannot even create the directory — `virtues backup --output /tmp/x`
-/// failed outright until this resolved properly.
+/// `VIRTUES_BACKUP_RECIPIENT`, then `backup-recipient` under the state root,
+/// then, in a debug build without one, `.backup-recipient` in the checkout
+/// (gitignored alongside `.applet-state`). Same precedence as
+/// `storage::lake::lake_root` (`paths::state_path`), and for the same reason:
+/// a hardcoded box path makes the command unusable anywhere else. `/var/lib`
+/// is root-owned, so a dev machine cannot even create the directory, and
+/// `virtues backup --output /tmp/x` would fail outright.
 pub(crate) fn recipient_path() -> PathBuf {
-    if let Ok(explicit) = std::env::var("VIRTUES_BACKUP_RECIPIENT") {
-        if !explicit.is_empty() {
-            return PathBuf::from(explicit);
-        }
-    }
-    let installed = PathBuf::from(WELL_KNOWN_RECIPIENT_PATH);
-    if installed.parent().is_some_and(|p| p.is_dir()) {
-        return installed;
-    }
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(DEV_RECIPIENT_PATH_FROM_CORE)
+    crate::paths::state_path("VIRTUES_BACKUP_RECIPIENT", "backup-recipient", "../.backup-recipient")
 }
 
 /// Load the recipient every backup encrypts to. Never mints — see `init_key`.
@@ -841,7 +835,7 @@ fn stream_archive_inner(
 /// carries the uid, and [`Stage::create_in`] refuses a folder there that
 /// another user made.
 pub(crate) fn staging_root() -> PathBuf {
-    let data_dir = crate::data_disk::data_dir();
+    let data_dir = crate::paths::data_dir();
     if data_dir.is_dir() {
         return data_dir.join("staging");
     }
@@ -953,8 +947,9 @@ impl Stage {
     /// and read whatever that code chose. On Linux this path goes through
     /// `/proc/self/fd`, which always leads to the folder this process opened,
     /// wherever it has been moved. The folder is root's and 0700 for the whole
-    /// restore, so nothing inside it can change either. Elsewhere, on a dev
-    /// machine with no service user, it is the name.
+    /// restore, so nothing inside it can change either. Elsewhere it is the
+    /// name, which is safe on a dev machine with no service user and is not
+    /// yet on a Mac server (see the note in [`reach`]).
     ///
     /// Only for this process: a child resolves `/proc/self` to itself. Give a
     /// child an open file instead, as restore gives `pg_restore` the dump.
@@ -972,6 +967,11 @@ pub(crate) fn reach(path: &Path, dir: &File) -> PathBuf {
         let _ = path;
         PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()))
     }
+    // TODO(2026-11-23): on a Mac, which has a service user, reach the folder
+    // through `dir` with `openat`-style calls instead of its name, before a
+    // Mac can receive a move (`agents/plan/macos-server-plan.md`, slice 5).
+    // Until then a restore on a Mac follows the name, which code running as
+    // the service user could swap.
     #[cfg(not(target_os = "linux"))]
     {
         let _ = dir;
@@ -1052,7 +1052,9 @@ fn in_shared_folder(path: &Path) -> bool {
         .is_some_and(|m| m.permissions().mode() & 0o002 != 0)
 }
 
-/// This boot of the machine: the first part of Linux's boot id.
+/// This boot of the machine: the first part of Linux's boot id, or on a Mac
+/// the boot time in hex (`kern.boottime`), which also changes at every boot.
+/// Neither contains a `-`, which separates the parts of a stage's name.
 ///
 /// A restart gives old pids to new processes, so a stage made before it can
 /// carry the pid of an unrelated process that is running now. Comparing boots
@@ -1060,14 +1062,7 @@ fn in_shared_folder(path: &Path) -> bool {
 /// battery-backed clock sets late. Other systems have no boot id to read, and
 /// there the pid alone decides.
 fn this_boot() -> String {
-    #[cfg(target_os = "linux")]
-    if let Ok(id) = fs::read_to_string("/proc/sys/kernel/random/boot_id") {
-        let first = id.trim().split('-').next().unwrap_or_default();
-        if !first.is_empty() {
-            return first.to_string();
-        }
-    }
-    "noboot".to_string()
+    crate::service::boot_id().unwrap_or_else(|| "noboot".to_string())
 }
 
 /// Remove stages left by runs that ended without removing their own: a
@@ -1115,21 +1110,7 @@ fn process_alive(pid: u32) -> bool {
     if pid == 0 {
         return false;
     }
-    #[cfg(target_os = "linux")]
-    {
-        Path::new("/proc").join(pid.to_string()).exists()
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        // Off Linux this only runs on a dev machine. When `ps` cannot be run,
-        // the folder is kept, so a run in progress never loses its stage. The
-        // next sweep that can run `ps` removes it.
-        Command::new("ps")
-            .args(["-p", &pid.to_string()])
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(true)
-    }
+    crate::service::process_exists(pid)
 }
 
 /// Names earlier releases gave the stage they made beside an archive.

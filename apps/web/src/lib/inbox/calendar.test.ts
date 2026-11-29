@@ -5,7 +5,7 @@ import { firstHour, itemDay, layoutDay, monthDays, placeTasks, rangeLabel, shift
 import type { InboxItem } from './items';
 
 const item = (over: Partial<InboxItem>): InboxItem => ({ key: 'k', kind: 'task', ring: 2, title: 'Oil the hinges', meta: '', threadId: null, ...over });
-const task = (over: Partial<Task>) => ({ due_on: null, due_at: null, ...over }) as Task;
+const task = (over: Partial<Task>) => ({ due_on: null, planned_at: null, ...over }) as Task;
 const block = (key: string, start: number, end: number): Block => ({ key, day: '2026-11-24', start, end, title: key, threadId: null });
 
 describe('itemDay', () => {
@@ -60,9 +60,9 @@ describe('placeTasks', () => {
 	it('draws a task with a time at its hours, and one with only a day in the all-day strip', () => {
 		const at = new Date(2026, 10, 24, 14, 30).toISOString();
 		const { timed, allDay } = placeTasks([
-			item({ key: 'task:a', title: 'Call David Okafor', task: task({ due_on: '2026-11-24', due_at: at, duration_minutes: 90 }) }),
+			item({ key: 'task:a', title: 'Call David Okafor', task: task({ due_on: '2026-11-24', planned_at: at, duration_minutes: 90 }) }),
 			item({ key: 'task:b', title: 'Buy packing tape', task: task({ due_on: '2026-11-24' }) }),
-			item({ key: 'task:c', title: 'Fix the hallway door', task: task({ due_on: '2026-11-25', due_at: new Date(2026, 10, 25, 9).toISOString() }) }),
+			item({ key: 'task:c', title: 'Fix the hallway door', task: task({ due_on: '2026-11-25', planned_at: new Date(2026, 10, 25, 9).toISOString() }) }),
 		]);
 		expect(timed.get('2026-11-24')).toMatchObject([{ key: 'task:a', start: 14.5, end: 16 }]);
 		expect(timed.get('2026-11-25')).toMatchObject([{ key: 'task:c', start: 9, end: 9.5 }]);
@@ -71,7 +71,7 @@ describe('placeTasks', () => {
 
 	it('places a task with a time in the zone given', () => {
 		const at = new Date(Date.UTC(2026, 10, 24, 23, 0)).toISOString();
-		const { timed } = placeTasks([item({ key: 'task:e', task: task({ due_on: '2026-11-24', due_at: at }) })], 'Asia/Tokyo');
+		const { timed } = placeTasks([item({ key: 'task:e', task: task({ due_on: '2026-11-24', planned_at: at }) })], 'Asia/Tokyo');
 		expect(timed.get('2026-11-25')).toMatchObject([{ key: 'task:e', start: 8, end: 8.5 }]);
 	});
 
@@ -155,9 +155,9 @@ describe('snapHour', () => {
 describe('whenSentence', () => {
 	const now = new Date(2026, 10, 25, 9);
 	it('says the day, the time and how long in one sentence', () => {
-		expect(whenSentence({ due_on: '2026-11-27', due_at: new Date(2026, 10, 27, 10).toISOString(), duration_minutes: 60 }, now)).toBe('Friday at 10:00 AM, for an hour.');
-		expect(whenSentence({ due_on: '2026-11-26', due_at: null, duration_minutes: null }, now)).toBe('Tomorrow, no time set.');
-		expect(whenSentence({ due_on: null, due_at: null, duration_minutes: 30 }, now)).toBe('No day yet. It takes 30 minutes.');
+		expect(whenSentence({ due_on: null, planned_at: new Date(2026, 10, 27, 10).toISOString(), duration_minutes: 60 }, now)).toBe('Planned Friday at 10:00 AM, for an hour.');
+		expect(whenSentence({ due_on: '2026-11-26', planned_at: null, duration_minutes: null }, now)).toBe('Due tomorrow, no time planned.');
+		expect(whenSentence({ due_on: null, planned_at: null, duration_minutes: 30 }, now)).toBe('No day yet. It takes 30 minutes.');
 	});
 	it('names lengths as a sentence would', () => {
 		expect([lengthWords(45), lengthWords(60), lengthWords(120)]).toEqual(['45 minutes', 'an hour', '2 hours']);

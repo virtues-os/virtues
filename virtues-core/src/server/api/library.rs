@@ -107,6 +107,11 @@ pub fn routes() -> Router<AppState> {
         .route("/api/threads/:id/items/reorder", put(reorder_thread_items_handler))
         .route("/api/threads/:id/items/role", put(set_thread_item_role_handler))
         .route("/api/threads/:id/graph", get(thread_graph_handler))
+        // Threads your server suggests after Setup (`api::thread_suggestions`).
+        // Saying yes makes the thread; the open ones come back in GET /api/setup/meet.
+        .route("/api/thread-suggestions", get(list_thread_suggestions_handler))
+        .route("/api/thread-suggestions/:id/accept", post(crate::api::thread_suggestions::accept_handler))
+        .route("/api/thread-suggestions/:id/dismiss", post(crate::api::thread_suggestions::dismiss_handler))
 }
 
 
@@ -453,6 +458,17 @@ pub async fn remove_thread_item_handler(
         Ok(_) => success_message("Item removed from thread"),
         Err(e) => error_response(e),
     }
+}
+
+/// GET /api/thread-suggestions — the open suggestions the Inbox lists. The
+/// ones marked sensitive are left out: Setup keeps those closed until the
+/// person opens them, and a list they glance at must not show one by name.
+pub async fn list_thread_suggestions_handler(State(state): State<AppState>) -> Response {
+    api_response(
+        crate::api::thread_suggestions::list_open(state.db.pool())
+            .await
+            .map(|(ordinary, _sensitive)| ordinary),
+    )
 }
 
 /// PUT /api/threads/reorder — put threads in the order of the supplied ids.

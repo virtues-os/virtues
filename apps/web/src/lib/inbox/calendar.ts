@@ -7,7 +7,7 @@
 import type { CalendarWeek, Task } from '$lib/api/client';
 import { durationLabel } from '$lib/tasks/duration';
 import { weekMonday } from '$lib/components/chat/sky';
-import { dueLabel, fromIsoDay, isoDay } from '$lib/tasks/due';
+import { dueLabel, fromIsoDay, isoDay, plannedDay } from '$lib/tasks/due';
 import type { InboxItem } from './items';
 
 export type CalendarRange = 'day' | 'week' | 'month';
@@ -47,8 +47,9 @@ export function wallClock(at: Date, zone?: string | null): { day: string; hour: 
 	return { day: `${part.year}-${part.month}-${part.day}`, hour: (Number(part.hour) % 24) + Number(part.minute) / 60 };
 }
 
-/** The day a task falls on, YYYY-MM-DD: its due day, or for a request with none, the day it runs in `zone`. */
+/** The day a task falls on, YYYY-MM-DD: the day it is planned for, its due day, or for a request with neither, the day it runs, in `zone`. */
 export function itemDay(it: Pick<InboxItem, 'task'>, zone?: string | null): string | null {
+	if (it.task?.planned_at) return wallClock(new Date(it.task.planned_at), zone).day;
 	if (it.task?.due_on) return it.task.due_on;
 	if (it.task?.next_run_at) return wallClock(new Date(it.task.next_run_at), zone).day;
 	return null;
@@ -136,7 +137,7 @@ export function placeTasks(items: InboxItem[], zone?: string | null): { timed: M
 	for (const it of items) {
 		const t = it.task;
 		if (!t) continue;
-		const at = t.due_at ?? (t.due_on ? null : t.next_run_at);
+		const at = t.planned_at ?? (t.due_on ? null : t.next_run_at);
 		const startAt = at ? new Date(at) : null;
 		if (startAt && !Number.isNaN(startAt.getTime())) {
 			const { day, hour: start } = wallClock(startAt, zone);
@@ -224,15 +225,26 @@ export function lengthWords(minutes: number): string {
 }
 
 /**
- * When a task is, and for how long, in one sentence: "Friday at 10:00 AM,
- * for an hour." A day gone by reads as its date, as `dueLabel` has it.
+ * When a task is planned and when it is due, in a sentence or two:
+ * "Planned Tuesday at 3:00 PM, for an hour. Due Friday." A plan after the
+ * deadline is said plainly ("Planned after it's due Friday."), never as a
+ * warning. A day gone by reads as its date, as `dueLabel` has it.
  */
-export function whenSentence(task: Pick<Task, 'due_on' | 'due_at' | 'duration_minutes'>, now: Date = new Date()): string {
+export function whenSentence(task: Pick<Task, 'due_on' | 'planned_at' | 'duration_minutes'>, now: Date = new Date()): string {
 	const length = task.duration_minutes && task.duration_minutes > 0 ? lengthWords(task.duration_minutes) : null;
-	if (!task.due_on) return length ? `No day yet. It takes ${length}.` : 'No day yet.';
-	const time = task.due_at ? new Date(task.due_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : null;
-	const day = dueLabel(task.due_on, null, now);
-	return `${day}${time ? ` at ${time}` : ', no time set'}${length ? `, for ${length}` : ''}.`;
+	// Mid-sentence, Today and Tomorrow take a small letter; weekdays and dates keep theirs.
+	const inSentence = (day: string) => dueLabel(day, null, now).replace(/^(Today|Tomorrow)$/, (w) => w.toLowerCase());
+	const due = task.due_on ? inSentence(task.due_on) : null;
+	if (task.planned_at) {
+		const day = plannedDay(task.planned_at);
+		const time = new Date(task.planned_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+		const planned = `Planned ${inSentence(day)} at ${time}${length ? `, for ${length}` : ''}.`;
+		if (!task.due_on) return planned;
+		if (task.due_on === day) return `${planned} Due that day.`;
+		return task.due_on < day ? `${planned} Planned after it's due ${due}.` : `${planned} Due ${due}.`;
+	}
+	if (due) return `Due ${due}, no time planned.${length ? ` It takes ${length}.` : ''}`;
+	return length ? `No day yet. It takes ${length}.` : 'No day yet.';
 }
 
 /** How finely a block lands when you drag it, in hours: a quarter hour. */

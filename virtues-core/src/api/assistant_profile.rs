@@ -60,6 +60,8 @@ pub struct UpdateAssistantProfileRequest {
     /// Whether your server fills in how long a task takes when a task is
     /// made without a time (`tasks::estimate_duration`).
     pub is_estimating_task_time: Option<bool>,
+    /// Whether the morning pass runs at all (`crate::thread_pass`).
+    pub is_suggesting: Option<bool>,
 }
 
 /// Longest the style notes may be, in characters. They ride in every chat's
@@ -137,6 +139,7 @@ pub async fn update_assistant_profile(
     add_field!(request.request_run_limit_micros, "request_run_limit_micros");
     add_field!(request.request_day_limit_micros, "request_day_limit_micros");
     add_field!(request.is_estimating_task_time, "is_estimating_task_time");
+    add_field!(request.is_suggesting, "is_suggesting");
 
     if set_clauses.is_empty() {
         // No updates requested, just return current profile
@@ -189,6 +192,9 @@ pub async fn update_assistant_profile(
         q = q.bind(v);
     }
     if let Some(v) = request.is_estimating_task_time {
+        q = q.bind(v);
+    }
+    if let Some(v) = request.is_suggesting {
         q = q.bind(v);
     }
     q = q.bind(profile_id);

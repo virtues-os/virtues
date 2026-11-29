@@ -2431,6 +2431,9 @@ fn create_agent_stream(
         yield (serialize_event(&StreamEvent::StartStep));
 
         let mut recorder = TurnRecorder::new(msg_id.clone());
+        // A turn carrying audio or video never goes to a ChatGPT plan, so its
+        // usage is labelled with where the door sends it instead.
+        let sent_media = crate::api::chatgpt_plan::messages_carry_media(&api_messages);
 
         // Run the agent loop with cancellation support
         let mut agent_stream = agent.run(
@@ -2477,7 +2480,7 @@ fn create_agent_stream(
         let delegated = recorder.delegated_usage().to_vec();
         let subject = recorder.subject(was_cancelled, was_unattended);
         let message = recorder.into_message(&model, agent_id, subject);
-        persist_turn(&pool, &chat_id, &model, mode.wire_name(), temporary, message, usage, &delegated, Some(started_at)).await;
+        persist_turn(&pool, &chat_id, &model, mode.wire_name(), temporary, message, usage, &delegated, sent_media, Some(started_at)).await;
 
         // Clean up cancellation token when stream ends
         cancel_state.remove(&chat_id, &cancel_token);
@@ -2488,6 +2491,10 @@ fn create_agent_stream(
 /// cost, which it always has. A ghost chat writes neither the row nor the
 /// per-chat usage; its cost still goes to `app_ai_calls`, with no content
 /// and no chat id.
+///
+/// `sent_media` says the turn's messages carried audio or video
+/// (`chatgpt_plan::messages_carry_media`), which the door never sends to a
+/// ChatGPT plan.
 async fn persist_turn(
     pool: &PgPool,
     chat_id: &str,
@@ -2497,6 +2504,7 @@ async fn persist_turn(
     message: Option<ChatMessage>,
     usage: TurnUsage,
     delegated: &[crate::agent::DelegatedUsage],
+    sent_media: bool,
     started_at: Option<crate::types::Timestamp>,
 ) {
     if let Some(assistant_message) = message {
@@ -2555,35 +2563,12 @@ async fn persist_turn(
     // recorded in app_ai_calls below, and the one the wallet was actually
     // debited for. No estimating. Cache writes are 0 on every turn today
     // because nothing reports one, not because this assumes it.
-    // Read once and shared by every row below, so the usage table and the
-    // cost log cannot disagree about which route paid for this turn.
-    //
-    // The CHECKED form, because this value decides whether the box prices
-    // the turn from its own catalog: a swallowed error would read as "not
-    // BYO" and write real dollars into estimated_cost_usd for tokens the
-    // owner had already paid their own provider for.
-    //
-    // Unknown is treated as BYO, i.e. do not price it ourselves. Of the two
-    // ways to be wrong, under-reporting a wallet turn is a gap in a display
-    // figure that app_ai_calls still records properly, while over-reporting
-    // invents a charge the person never incurred. A fabricated number is
-    // worse than a missing one.
-    let byo = match crate::api::settings_byo::byo_is_active_checked(pool).await {
-        Ok(active) => active,
-        Err(e) => {
-            tracing::warn!(
-                chat_id = %chat_id,
-                error = %e,
-                "BYO status unreadable; not pricing this turn rather than guessing a cost"
-            );
-            true
-        }
-    };
-    let spend = Spend { pool, chat_id, temporary, byo };
+    let spend = Spend { pool, chat_id, temporary };
     spend
         .record(
             model,
             agent_mode,
+            sent_media,
             UsageData {
                 input_tokens: usage.input_tokens as i64,
                 output_tokens: usage.output_tokens as i64,
@@ -2595,12 +2580,14 @@ async fn persist_turn(
         )
         .await;
     // What the turn's tools spent on its behalf, each under the model that
-    // spent it: a browsing task on Lite is not the chat model's spend.
+    // spent it: a browsing task on Lite is not the chat model's spend. Those
+    // tools run loops of their own, which carry no audio.
     for spent in delegated {
         spend
             .record(
                 &spent.model,
                 spent.feature.as_deref().unwrap_or(agent_mode),
+                false,
                 UsageData {
                     input_tokens: spent.input_tokens as i64,
                     output_tokens: spent.output_tokens as i64,
@@ -2619,21 +2606,59 @@ struct Spend<'a> {
     pool: &'a PgPool,
     chat_id: &'a str,
     temporary: bool,
-    byo: bool,
 }
 
 impl Spend<'_> {
     /// One model's share of the turn: its row in the chat's usage, and its
-    /// line in the cost log.
-    async fn record(&self, model: &str, feature: &str, usage: UsageData) {
+    /// line in the cost log. `media` says its messages carried audio or video.
+    async fn record(&self, model: &str, feature: &str, media: bool, usage: UsageData) {
         let (pool, chat_id) = (self.pool, self.chat_id);
         let (prompt_tokens, completion_tokens, reasoning_tokens) =
             (usage.input_tokens, usage.output_tokens, usage.reasoning_tokens);
         let cost_micros = usage.cost_micros.unwrap_or(0);
+
+        // Which purse answered, by the door's own rule: the slot the model
+        // fills and whether the call carried media. On the plan, the model
+        // that answered is the plan's, not the gateway id the turn was built
+        // with. Read once per model and shared by both rows below, so the
+        // usage table and the cost log cannot disagree.
+        //
+        // The CHECKED form, because the route decides whether the box prices
+        // the turn from its own catalog: a swallowed error would read as "the
+        // wallet" and write real dollars into estimated_cost_usd for tokens
+        // the owner had already paid their own provider or plan for.
+        //
+        // Unknown is treated as BYO, i.e. do not price it ourselves. Of the
+        // two ways to be wrong, under-reporting a wallet turn is a gap in a
+        // display figure that app_ai_calls still records properly, while
+        // over-reporting invents a charge the person never incurred. A
+        // fabricated number is worse than a missing one.
+        let answered = match crate::api::chatgpt_plan::answered_by_checked(pool, model, media).await {
+            Ok(answered) => answered,
+            Err(e) => {
+                tracing::warn!(
+                    chat_id = %chat_id,
+                    error = %e,
+                    "AI route unreadable; not pricing this turn rather than guessing a cost"
+                );
+                crate::api::chatgpt_plan::Answered {
+                    route: crate::api::ai_calls::Route::Byo,
+                    model: model.to_string(),
+                }
+            }
+        };
+
         if self.temporary {
             // Ghost: app_chat_usage keys on a chat row that does not exist.
             // app_ai_calls below still records cost and counts, no content.
-        } else if let Err(e) = record_chat_usage(pool, chat_id.to_string(), model, usage, self.byo).await {
+        } else if let Err(e) = record_chat_usage(
+            pool,
+            chat_id.to_string(),
+            model,
+            usage,
+            answered.route != crate::api::ai_calls::Route::Wallet,
+        )
+        .await {
             tracing::warn!(
                 chat_id = %chat_id,
                 error = %e,
@@ -2650,20 +2675,17 @@ impl Spend<'_> {
                 // this handler) or the tool that spent it, so spend
                 // attributes correctly.
                 feature: feature.to_string(),
-                model: model.to_string(),
+                model: answered.model,
                 prompt_tokens,
                 completion_tokens,
                 reasoning_tokens,
                 cost_micros,
-                // `stream()` diverts to the user's endpoint when BYO is set, and
-                // no upstream but our own gateway sends a cost trailer — so the
-                // cost is 0-as-unknown there, and the Usage tab must show tokens
+                // `stream()` diverts to the user's endpoint when BYO is set,
+                // and to their plan when one is signed in, and no upstream but
+                // our own gateway sends a cost trailer, so the cost is
+                // 0-as-unknown there and the Usage tab must show tokens
                 // instead of "$0.00".
-                route: if self.byo {
-                    crate::api::ai_calls::Route::Byo
-                } else {
-                    crate::api::ai_calls::Route::Wallet
-                },
+                route: answered.route,
                 chat_id: (!self.temporary).then(|| chat_id.to_string()),
                 applet_run_id: None,
             },
@@ -3502,7 +3524,7 @@ mod persist_turn_tests {
             cost_micros: 3_500,
             ..Default::default()
         };
-        persist_turn(&pool, "chat_b", "anthropic/claude-x", "chat", false, message, usage, &[browsing], None).await;
+        persist_turn(&pool, "chat_b", "anthropic/claude-x", "chat", false, message, usage, &[browsing], false, None).await;
 
         let rows: Vec<(String, i64)> = sqlx::query_as(
             "SELECT model, input_tokens FROM app_chat_usage WHERE chat_id = 'chat_b' ORDER BY model",
@@ -3530,7 +3552,7 @@ mod persist_turn_tests {
             .unwrap();
         let began = crate::types::Timestamp::now();
         let (message, usage) = recorded_turn("Hello.");
-        persist_turn(&pool, "chat_p", "anthropic/claude-x", "chat", false, message, usage, &[], Some(began)).await;
+        persist_turn(&pool, "chat_p", "anthropic/claude-x", "chat", false, message, usage, &[], false, Some(began)).await;
 
         let (role, content, model): (String, String, Option<String>) =
             sqlx::query_as("SELECT role, content, model FROM app_chat_messages WHERE chat_id = 'chat_p'")
@@ -3577,7 +3599,7 @@ mod persist_turn_tests {
     async fn a_temporary_turn_writes_only_its_ai_call(pool: PgPool) {
         let (message, usage) = recorded_turn("Off the record.");
         assert!(message.is_some(), "the turn said something; only `temporary` keeps it out");
-        persist_turn(&pool, "chat_ghost", "anthropic/claude-x", "sudo", true, message, usage, &[], None).await;
+        persist_turn(&pool, "chat_ghost", "anthropic/claude-x", "sudo", true, message, usage, &[], false, None).await;
 
         assert_eq!(count(&pool, MESSAGES, "chat_ghost").await, 0);
         assert_eq!(count(&pool, USAGE, "chat_ghost").await, 0);
@@ -3587,6 +3609,47 @@ mod persist_turn_tests {
             .await
             .unwrap();
         assert_eq!(cost, 4_321);
+    }
+
+    /// With a ChatGPT plan signed in, each row is labelled where the door
+    /// sent it: a text turn on the plan, under the plan's model; a turn that
+    /// carried audio, and a spend on an image model, off it.
+    #[sqlx::test]
+    async fn persist_turn_labels_each_row_where_the_door_sent_it(pool: PgPool) {
+        crate::credentials::ensure_test_key();
+        crate::api::chatgpt_plan::sign_in_for_tests(&pool).await;
+        let chat = crate::api::model_catalog::model_for_slot(virtues_registry::models::ModelSlot::Standard);
+        let image = crate::api::model_catalog::model_for_slot(virtues_registry::models::ModelSlot::Image);
+        let route_and_model = |feature: &'static str| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_as::<_, (String, String)>("SELECT route, model FROM app_ai_calls WHERE feature = $1")
+                    .bind(feature)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap()
+            }
+        };
+
+        let (message, usage) = recorded_turn("Hello.");
+        let painting = crate::agent::DelegatedUsage {
+            model: image.clone(),
+            feature: Some("paint".into()),
+            input_tokens: 10,
+            output_tokens: 1,
+            ..Default::default()
+        };
+        persist_turn(&pool, "chat_ghost", &chat, "chat", true, message, usage, &[painting], false, None).await;
+        assert_eq!(route_and_model("chat").await, ("chatgpt_plan".into(), "plan-sol".into()));
+        assert_eq!(route_and_model("paint").await, ("wallet".into(), image));
+
+        let (message, usage) = recorded_turn("I heard it.");
+        persist_turn(&pool, "chat_ghost", &chat, "voice", true, message, usage, &[], true, None).await;
+        assert_eq!(
+            route_and_model("voice").await,
+            ("wallet".into(), chat.clone()),
+            "a turn with audio never went to the plan"
+        );
     }
 
     /// Nothing said and no tool called: no row — but the tokens were spent,
@@ -3599,7 +3662,7 @@ mod persist_turn_tests {
             .unwrap();
         let (message, usage) = recorded_turn("");
         assert!(message.is_none(), "no text and no tools is no message");
-        persist_turn(&pool, "chat_e", "anthropic/claude-x", "deep_research", false, message, usage, &[], None).await;
+        persist_turn(&pool, "chat_e", "anthropic/claude-x", "deep_research", false, message, usage, &[], false, None).await;
 
         assert_eq!(count(&pool, MESSAGES, "chat_e").await, 0);
         assert_eq!(count(&pool, USAGE, "chat_e").await, 1);

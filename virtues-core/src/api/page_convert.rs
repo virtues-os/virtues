@@ -390,18 +390,11 @@ fn converts_on_startup(value: Option<&str>) -> bool {
 }
 
 /// Where each run's report is kept: `VIRTUES_PAGE_CONVERSION_DIR` when
-/// set, else `page-conversion` under the box's state root
-/// (`data_disk::data_dir`), else, in a dev checkout with no state root, a
-/// gitignored folder beside the code.
+/// set, else `page-conversion` under the box's state root, else, in a debug
+/// build with no state root, a gitignored folder beside the code
+/// (`paths::state_path`).
 pub fn report_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("VIRTUES_PAGE_CONVERSION_DIR").filter(|d| !d.is_empty()) {
-        return PathBuf::from(dir);
-    }
-    let root = crate::data_disk::data_dir();
-    if root.is_dir() {
-        return root.join("page-conversion");
-    }
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.page-conversion-state")
+    crate::paths::state_path("VIRTUES_PAGE_CONVERSION_DIR", "page-conversion", "../.page-conversion-state")
 }
 
 /// The switches a run of each kind waits on: block pages for any, block

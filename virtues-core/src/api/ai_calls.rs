@@ -35,7 +35,7 @@ pub struct AiCall {
     /// `route == "wallet"`.** No upstream but our own gateway reports a price,
     /// so a BYO row lands at 0, and 0 there means unknown — never free.
     pub cost_micros: i64,
-    /// Which purse paid: `wallet` or `byo`. See [`Route`].
+    /// Which purse paid: `wallet`, `byo` or `chatgpt_plan`. See [`Route`].
     pub route: Route,
     /// The chat the call was made for. A request's cost is the sum over its
     /// work chat. `None` for a temporary chat, which leaves no trace.
@@ -56,6 +56,9 @@ pub enum Route {
     Wallet,
     /// Direct to the user's own endpoint. Tokens are known; cost is not.
     Byo,
+    /// To the person's ChatGPT plan (`api::chatgpt_plan`). Tokens are known;
+    /// cost is not, since the plan reports none and bills its own limits.
+    ChatgptPlan,
 }
 
 impl Route {
@@ -63,6 +66,7 @@ impl Route {
         match self {
             Route::Wallet => "wallet",
             Route::Byo => "byo",
+            Route::ChatgptPlan => "chatgpt_plan",
         }
     }
 }
@@ -77,9 +81,10 @@ pub struct AiSpendBucket {
     /// Wallet spend only. BYO calls contribute tokens to this bucket but never
     /// money, because their price is unknown to us — see [`Route`].
     pub cost_micros: i64,
-    /// How many of `calls` went out on the user's own key. When this equals
-    /// `calls`, `cost_micros` is 0 because we cannot know it, and the UI must
-    /// say so rather than render "$0.00".
+    /// How many of `calls` went out off the wallet: on the user's own key or
+    /// their ChatGPT plan. When this equals `calls`, `cost_micros` is 0
+    /// because we cannot know it, and the UI must say so rather than render
+    /// "$0.00".
     pub byo_calls: i64,
 }
 
@@ -154,7 +159,7 @@ pub async fn spend_by_feature(
                -- Wallet rows only. Summing BYO cost would report someone
                -- else's bill as Virtues spend, at a value we invented.
                COALESCE(SUM(cost_micros) FILTER (WHERE route = 'wallet'), 0)::bigint AS cost_micros,
-               COUNT(*) FILTER (WHERE route = 'byo')                         AS byo_calls
+               COUNT(*) FILTER (WHERE route <> 'wallet')                     AS byo_calls
         FROM app_ai_calls
         WHERE created_at >= $1
         GROUP BY COALESCE(feature, 'other')
@@ -229,7 +234,7 @@ pub async fn spend_by_model(
                -- Wallet rows only. Summing BYO cost would report someone
                -- else's bill as Virtues spend, at a value we invented.
                COALESCE(SUM(cost_micros) FILTER (WHERE route = 'wallet'), 0)::bigint AS cost_micros,
-               COUNT(*) FILTER (WHERE route = 'byo')                         AS byo_calls
+               COUNT(*) FILTER (WHERE route <> 'wallet')                     AS byo_calls
         FROM app_ai_calls
         WHERE created_at >= $1
         GROUP BY COALESCE(model, 'unknown')
@@ -255,8 +260,8 @@ pub struct AiCallRow {
     pub completion_tokens: i64,
     pub reasoning_tokens: i64,
     pub cost_micros: i64,
-    /// `wallet` | `byo`. On a byo row `cost_micros` is 0-as-unknown, and the
-    /// grid shows the token counts instead of a price.
+    /// `wallet` | `byo` | `chatgpt_plan`. Off the wallet `cost_micros` is
+    /// 0-as-unknown, and the grid shows the token counts instead of a price.
     pub route: String,
 }
 

@@ -17,7 +17,7 @@
 //! the channel lives there: this runs as root with no database.
 
 use std::fs;
-use std::path::Path;
+use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -26,27 +26,32 @@ use super::upgrade::{self, Prepared};
 
 /// `off` turns the nightly pass off. Absent, or anything else, means on — the
 /// default for every box, including ones that predate the setting.
-const ENABLED_PATH: &str = "/var/lib/virtues/auto-update";
+fn enabled_path() -> PathBuf {
+    crate::paths::data_dir().join("auto-update")
+}
 
 /// What the last nightly pass did. Written by this command (root), read by the
 /// server for Settings.
-const LAST_PATH: &str = "/var/lib/virtues/auto-update.json";
+fn last_path() -> PathBuf {
+    crate::paths::data_dir().join("auto-update.json")
+}
 
 pub fn enabled() -> bool {
-    fs::read_to_string(ENABLED_PATH)
+    fs::read_to_string(enabled_path())
         .map(|s| s.trim() != "off")
         .unwrap_or(true)
 }
 
-/// Persist the setting. The server calls this as `virtues`, which owns the
-/// state root.
+/// Persist the setting. The server calls this as the service user, which owns
+/// the state root.
 pub fn set_enabled(on: bool) -> Result<(), crate::Error> {
-    if let Some(dir) = Path::new(ENABLED_PATH).parent() {
+    let path = enabled_path();
+    if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)
             .map_err(|e| crate::Error::Other(format!("create {}: {e}", dir.display())))?;
     }
-    fs::write(ENABLED_PATH, if on { "on\n" } else { "off\n" })
-        .map_err(|e| crate::Error::Other(format!("write {ENABLED_PATH}: {e}")))
+    fs::write(&path, if on { "on\n" } else { "off\n" })
+        .map_err(|e| crate::Error::Other(format!("write {}: {e}", path.display())))
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -75,7 +80,7 @@ pub struct Install {
 /// The record, or an empty one. A missing or corrupt file means "never ran",
 /// which is the truth on every box until its first night.
 pub fn last() -> LastRun {
-    fs::read(LAST_PATH)
+    fs::read(last_path())
         .ok()
         .and_then(|raw| serde_json::from_slice(&raw).ok())
         .unwrap_or_default()
@@ -83,11 +88,12 @@ pub fn last() -> LastRun {
 
 fn save(run: &LastRun) {
     let Ok(body) = serde_json::to_vec_pretty(run) else { return };
-    let tmp = format!("{LAST_PATH}.tmp");
+    let path = last_path();
+    let tmp = path.with_extension("json.tmp");
     // Best-effort: a record that fails to write must never fail an upgrade
     // that succeeded. The journal still has the whole story.
     if fs::write(&tmp, body).is_ok() {
-        let _ = fs::rename(&tmp, LAST_PATH);
+        let _ = fs::rename(&tmp, &path);
     }
 }
 

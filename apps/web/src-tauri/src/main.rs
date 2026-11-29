@@ -7,9 +7,15 @@
 // than #[cfg]-gating ~20 definitions. Revisit when desktop collectors land.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 
+mod app_location;
 mod browser;
+mod bundle_location;
 #[cfg(target_os = "macos")]
 mod browser_host;
+mod chatgpt_plan;
+mod local_agents;
+mod opening;
+mod server_install;
 #[cfg(target_os = "macos")]
 mod messages_send;
 #[cfg(target_os = "macos")]
@@ -19,6 +25,11 @@ mod traffic_lights;
 #[cfg(target_os = "macos")]
 mod swipe_nav;
 use browser::{browser_login, browser_login_user_agent, browser_pane_agent, browser_pane_bounds, browser_pane_go, browser_pane_open};
+use chatgpt_plan::chatgpt_sign_in;
+use local_agents::{local_agent_snapshot, local_agent_stores};
+use app_location::move_to_applications;
+use opening::finish_opening;
+use server_install::{server_install_start, server_install_status};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
@@ -438,8 +449,9 @@ async fn discover_servers() -> Result<Vec<FoundServer>, String> {
 /// iroh reach ticket, and starts serving `:7117` in-process — no sidecar.
 #[tauri::command]
 async fn pair_with_code(app: AppHandle, server: String, code: String) -> Result<(), String> {
+    // A typed code: no server id to pin.
     app.reach()
-        .pair(&server, &code)
+        .pair(&server, &code, None)
         .await
         .map(|_| ())
         .map_err(|e| e.to_string())
@@ -916,6 +928,29 @@ fn start_dictation(app: AppHandle) -> Result<(), String> {
     }
 }
 
+/// Stop the Mac's dictation, when ⌘D is pressed again or the message it was
+/// writing is sent. NSApplication answers `stopDictation:` beside
+/// `startDictation:`; with no dictation running it does nothing.
+#[tauri::command]
+fn stop_dictation(app: AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        app.run_on_main_thread(|| unsafe {
+            use objc2::runtime::{AnyObject, Bool};
+            use objc2::{class, msg_send, sel};
+            let ns_app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            let none: *mut AnyObject = std::ptr::null_mut();
+            let _: Bool = msg_send![ns_app, sendAction: sel!(stopDictation:), to: none, from: none];
+        })
+        .map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        Err("dictation is the Mac's".into())
+    }
+}
+
 // ============================================================================
 // Global summon shortcut
 // ============================================================================
@@ -1032,6 +1067,9 @@ enum CheckOutcome {
     UpToDate,
     Staged { version: String },
     Failed { error: String },
+    /// This copy can't replace itself (`bundle_location`), so the updater
+    /// neither checks nor downloads until that changes.
+    CannotInstall { reason: bundle_location::CannotReplace },
 }
 
 struct ReadyUpdate {
@@ -1160,21 +1198,58 @@ fn dechunk(mut rest: &str) -> Option<String> {
 }
 
 /// Record a failed check or stage: bump the shared counter, remember the
-/// verdict, and speak exactly once at two consecutive failures.
+/// verdict, and speak exactly once at two consecutive failures. The error
+/// goes to the log and to `last_check`, never into the notification: an OS
+/// or HTTP error tells the person nothing they can act on.
 fn record_update_failure(app: &AppHandle, err: String) {
     use tauri_plugin_notification::NotificationExt;
+    eprintln!("[updater] {err}");
     let state = app.state::<std::sync::Mutex<UpdateState>>();
     let mut g = state.lock().unwrap();
     g.failures = g.failures.saturating_add(1);
-    g.last_check = Some(CheckOutcome::Failed { error: err.clone() });
+    g.last_check = Some(CheckOutcome::Failed { error: err });
     if g.failures == 2 {
         drop(g);
         let _ = app
             .notification()
             .builder()
-            .title("Virtues could not update itself")
-            .body(format!("{err}\n\nIt will keep trying."))
+            .title("Virtues couldn't download its update")
+            .body("It tries again every few hours. You can also get the latest version at virtues.com/downloads.")
             .show();
+    }
+}
+
+/// This copy can't replace itself: say why and what to do, once for each
+/// place the app runs from, and stop checking. A marker in the app's own
+/// folder remembers the notice across launches, so the 6-hour loop and every
+/// relaunch from the same disk image stay quiet.
+fn record_cannot_install(app: &AppHandle, bundle: &std::path::Path, why: bundle_location::CannotReplace) {
+    use tauri_plugin_notification::NotificationExt;
+    {
+        let state = app.state::<std::sync::Mutex<UpdateState>>();
+        let mut g = state.lock().unwrap();
+        g.failures = 0;
+        g.last_check = Some(CheckOutcome::CannotInstall { reason: why });
+    }
+    let marker = tauri_plugin_reach::virtues_dir().join("update-cannot-install");
+    // A translocated copy runs from a new random folder on every launch, so
+    // its place is the fact of being translocated, not the path.
+    let place = if bundle_location::is_translocated(bundle) {
+        "translocated".to_string()
+    } else {
+        bundle.display().to_string()
+    };
+    let seen = format!("{} {place}", why.key());
+    if std::fs::read_to_string(&marker).is_ok_and(|s| s == seen) {
+        return;
+    }
+    let (title, body) = why.notice();
+    let _ = app.notification().builder().title(title).body(body).show();
+    if let Some(dir) = marker.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Err(e) = std::fs::write(&marker, seen) {
+        eprintln!("[updater] could not remember the notice: {e}");
     }
 }
 
@@ -1191,8 +1266,9 @@ fn record_update_failure(app: &AppHandle, err: String) {
 /// current.
 ///
 /// Best-effort, but never silent about failure: every outcome — up to date,
-/// staged, couldn't check, couldn't download — lands in `last_check`, and two
-/// consecutive failures of either kind earn the one notification.
+/// staged, couldn't check, couldn't download, can't install from here —
+/// lands in `last_check`. Two consecutive failures earn one notification; a
+/// copy that can't install earns one notice per place it runs from.
 async fn check_for_update(app: &AppHandle) {
     use tauri_plugin_updater::UpdaterExt;
 
@@ -1202,6 +1278,17 @@ async fn check_for_update(app: &AppHandle) {
     // `debug/` directory with a copy of Virtues.app.
     if cfg!(debug_assertions) {
         return;
+    }
+
+    // A copy that can't replace itself never contacts the manifest. From a
+    // disk image or a translocated copy every install fails; from another
+    // user's copy the updater would ask for an administrator's password in
+    // the background.
+    if let Some(bundle) = bundle_location::running_bundle() {
+        if let Err(why) = bundle_location::replaceable(&bundle) {
+            record_cannot_install(app, &bundle, why);
+            return;
+        }
     }
 
     // ONE channel: the configured `mac-latest` manifest. This used to route by
@@ -1938,6 +2025,7 @@ fn main() {
             open_accessibility_settings,
             close_permission_tile,
             start_dictation,
+            stop_dictation,
             set_summon_shortcut,
             browser_login,
             browser_login_user_agent,
@@ -1945,6 +2033,13 @@ fn main() {
             browser_pane_bounds,
             browser_pane_go,
             browser_pane_agent,
+            local_agent_stores,
+            local_agent_snapshot,
+            chatgpt_sign_in,
+            server_install_start,
+            server_install_status,
+            finish_opening,
+            move_to_applications,
         ])
         .setup(|app| {
             // The owner's browser, as the assistant's hands: a connection to
@@ -2158,6 +2253,10 @@ fn main() {
                 tauri_plugin_reach::loopback_port()
             );
 
+            // The first launch of an unpaired Mac plays the opening over the
+            // desktop first, and the window waits hidden for it (opening.rs).
+            let play_opening = opening::wanted(is_paired());
+
             let mut builder = WebviewWindowBuilder::new(app, "main", url);
             // A dev profile gets its own web storage. The app's own copy is
             // `virtues://localhost` in every profile, and storage is per
@@ -2182,7 +2281,7 @@ fn main() {
                 .inner_size(1200.0, 800.0)
                 .min_inner_size(800.0, 600.0)
                 .center()
-                .visible(true)
+                .visible(!play_opening)
                 // WKWebView binds no zoom hotkeys of its own (unlike WebView2),
                 // and the app ships only a tray menu — no menu bar to hang a
                 // View → Zoom accelerator on. So ⌘+/⌘-/⌘0 land nowhere here
@@ -2235,9 +2334,20 @@ fn main() {
             #[cfg(target_os = "macos")]
             swipe_nav::install(&window);
 
+            if play_opening {
+                if let Err(e) = opening::open(app.handle(), &window, own_copy("opening.html")) {
+                    eprintln!("[opening] could not play the opening: {e}");
+                    window.show()?;
+                }
+            }
+
             // Only used in debug; silence the release-build unused warning.
+            // Opening the inspector shows its window, so a debug build that
+            // plays the opening skips it rather than show the app too soon.
             #[cfg(debug_assertions)]
-            window.open_devtools();
+            if !play_opening {
+                window.open_devtools();
+            }
             #[cfg(not(debug_assertions))]
             let _ = window;
 

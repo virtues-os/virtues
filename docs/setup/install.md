@@ -66,17 +66,13 @@ question with three answers instead:
 
 After you answer, the installer finishes the install, which takes about ten
 minutes, and ends by printing a six-digit pairing code, your server's
-addresses, and a QR code the iPhone app can scan.
+addresses, and a QR code. Open the Virtues app and enter the code, or scan
+the QR code with it.
 
-On Ubuntu and Debian, the installer also turns on your distribution's
-automatic security updates. They apply security fixes only, never feature
-updates, and never restart the server on their own; a kernel fix waits for
-the next time you restart it.
-
-If a firewall is on (firewalld, as on Fedora Server and RHEL, or ufw), the
-installer opens what your devices need to find and reach the server on your
-network: TCP port 8000, mDNS, and UDP port 51820. It changes nothing else in
-the firewall, and nothing at all when no firewall is running.
+The installer leaves your system's own settings as they are: automatic
+updates, the firewall and the system locale. For each one that a dedicated
+server needs, it prints a line saying how to set it. To have the installer
+set them, install with `--appliance`, as described below.
 
 ## Next steps
 
@@ -125,6 +121,19 @@ To install differently, run one of these instead of the recommended command:
 
   ```bash
   curl -sSL https://virtues.com/sh | sudo DATA_DIR=/path/to/disk sh
+  ```
+
+- **On a machine that is only your server.** `--appliance` also sets what
+  a dedicated server needs. On Ubuntu and Debian it turns on automatic
+  security updates, which apply security fixes only, never feature updates,
+  and never restart the server on their own. If a firewall is on (firewalld,
+  as on Fedora Server and RHEL, or ufw), it opens what your devices need to
+  find and reach the server on your network: TCP port 8000, mDNS, and UDP
+  port 51820. It sets the system locale to `C.UTF-8` when it isn't UTF-8
+  already. Installing again without `--appliance` keeps these settings.
+
+  ```bash
+  curl -sSL https://virtues.com/sh | sudo sh -s -- --appliance
   ```
 
 - **Unattended, without answering "How should search run?"** Add

@@ -31,12 +31,13 @@ const DAYS_LISTED: i64 = 70;
 /// How many months ahead have their first day listed, for a date past the days listed.
 const MONTHS_LISTED: u32 = 18;
 
-/// A day, and the moment on it when the phrase gave a time.
+/// What a phrase set: a day alone is the deadline (`due_on`); a day with a
+/// time is when the task is planned (`planned_at`). One of the two is set.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TimeRead {
-    /// The owner's local day.
-    pub due_on: NaiveDate,
-    pub due_at: Option<DateTime<Utc>>,
+    /// The owner's local day, when the phrase gave no time.
+    pub due_on: Option<NaiveDate>,
+    pub planned_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -115,19 +116,19 @@ fn parse_reply(reply: &str, today: NaiveDate, tz: Tz) -> Option<TimeRead> {
     let start = reply.find('{')?;
     let end = reply.rfind('}')?;
     let parsed: Reply = serde_json::from_str(reply.get(start..=end)?).ok()?;
-    let due_on = NaiveDate::parse_from_str(parsed.date?.trim(), "%Y-%m-%d").ok()?;
-    if due_on < today {
+    let day = NaiveDate::parse_from_str(parsed.date?.trim(), "%Y-%m-%d").ok()?;
+    if day < today {
         return None;
     }
-    let due_at = match parsed.time.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
-        None => None,
+    match parsed.time.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+        None => Some(TimeRead { due_on: Some(day), planned_at: None }),
         Some(t) => {
             let time = NaiveTime::parse_from_str(t, "%H:%M").ok()?;
             // A time the clocks skip that day has no moment; one they repeat takes the first.
-            Some(tz.from_local_datetime(&due_on.and_time(time)).earliest()?.with_timezone(&Utc))
+            let at = tz.from_local_datetime(&day.and_time(time)).earliest()?.with_timezone(&Utc);
+            Some(TimeRead { due_on: None, planned_at: Some(at) })
         }
-    };
-    Some(TimeRead { due_on, due_at })
+    }
 }
 
 #[cfg(test)]
@@ -142,20 +143,21 @@ mod tests {
     #[test]
     fn a_day_with_no_time_is_read() {
         let got = parse_reply(r#"{"date":"2030-01-17","time":null}"#, day(2030, 1, 2), CHICAGO);
-        assert_eq!(got, Some(TimeRead { due_on: day(2030, 1, 17), due_at: None }));
+        assert_eq!(got, Some(TimeRead { due_on: Some(day(2030, 1, 17)), planned_at: None }));
     }
 
     #[test]
     fn a_time_is_placed_in_the_owners_zone() {
         let got = parse_reply(r#"{"date":"2030-01-17","time":"19:30"}"#, day(2030, 1, 2), CHICAGO).unwrap();
         // Chicago is six hours behind UTC in January.
-        assert_eq!(got.due_at.unwrap().to_rfc3339(), "2030-01-18T01:30:00+00:00");
+        assert_eq!(got.planned_at.unwrap().to_rfc3339(), "2030-01-18T01:30:00+00:00");
+        assert_eq!(got.due_on, None, "a time is a plan, not a deadline");
     }
 
     #[test]
     fn a_reply_wrapped_in_words_or_a_fence_is_still_read() {
         let got = parse_reply("```json\n{\"date\":\"2030-01-17\"}\n```", day(2030, 1, 2), CHICAGO);
-        assert_eq!(got.map(|r| r.due_on), Some(day(2030, 1, 17)));
+        assert_eq!(got.and_then(|r| r.due_on), Some(day(2030, 1, 17)));
     }
 
     #[test]

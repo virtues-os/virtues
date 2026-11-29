@@ -17,6 +17,7 @@ use crate::types::Timestamp;
 
 pub const CREATE_TOOL: &str = "create_task";
 pub const UPDATE_TOOL: &str = "update_task";
+pub const GIVE_BACK_TOOL: &str = "give_back_task";
 
 /// More than anyone asks for in one breath; a longer list is a loop.
 const MAX_PER_CALL: usize = 20;
@@ -46,7 +47,7 @@ pub async fn create(pool: &PgPool, args: &Value, context: &ToolContext) -> ToolR
         let Some(title) = item.get("title").and_then(Value::as_str) else {
             return ToolResult::error("Every task needs a `title`.");
         };
-        let (due_on, due_at) = match item.get("due").and_then(Value::as_str) {
+        let (due_on, planned_at) = match item.get("due").and_then(Value::as_str) {
             Some(raw) => match parse_due(raw, context.timezone.as_deref()) {
                 Ok(due) => due,
                 Err(e) => return ToolResult::error(e),
@@ -69,7 +70,7 @@ pub async fn create(pool: &PgPool, args: &Value, context: &ToolContext) -> ToolR
             notes: item.get("notes").and_then(Value::as_str).map(str::to_string),
             assignee: Some(assignee),
             due_on,
-            due_at,
+            planned_at,
             thread_id: at(Subject::Thread),
             thing_id: at(Subject::Thing),
             person_id: at(Subject::Person),
@@ -114,12 +115,12 @@ pub async fn update(pool: &PgPool, args: &Value, context: &ToolContext) -> ToolR
     if let Some(raw) = args.get("due").and_then(Value::as_str) {
         if raw.trim().is_empty() || raw == "none" {
             patch.due_on = Some(None);
+            patch.planned_at = Some(None);
         } else {
+            // A day moves the deadline; a time moves the plan. Neither touches the other.
             match parse_due(raw, context.timezone.as_deref()) {
-                Ok((on, at)) => {
-                    patch.due_on = Some(on);
-                    patch.due_at = Some(at);
-                }
+                Ok((Some(on), _)) => patch.due_on = Some(Some(on)),
+                Ok((None, at)) => patch.planned_at = Some(at),
                 Err(e) => return ToolResult::error(e),
             }
         }
@@ -202,8 +203,25 @@ pub async fn update(pool: &PgPool, args: &Value, context: &ToolContext) -> ToolR
     }
 }
 
+/// Hand the request this run is working on back to the owner, with one
+/// sentence on why. Only a request's own run has a task to give back.
+pub async fn give_back(pool: &PgPool, args: &Value, context: &ToolContext) -> ToolResult {
+    let Some(id) = context.task_id.as_deref() else {
+        return ToolResult::error("Only a request's own run can give it back.");
+    };
+    let Some(reason) = args.get("reason").and_then(Value::as_str) else {
+        return ToolResult::error("Pass `reason`: one sentence on why the owner has to do this.");
+    };
+    match tasks::give_back_request(pool, id, reason, &writer(context)).await {
+        Ok(task) => ToolResult::success(json!({ "task": task, "next": "Stop here. The owner sees your reason." })),
+        Err(e) => ToolResult::error(e.to_string()),
+    }
+}
+
 /// A due date as the model writes it: a day (`2026-10-23`), or a day and a
 /// local time in the owner's zone (`2026-10-23T17:00`).
+/// `due` as the model passes it: a day is the deadline (`due_on`), a day with
+/// a time is when the task is planned (`planned_at`), in the owner's zone.
 fn parse_due(raw: &str, tz: Option<&str>) -> Result<(Option<NaiveDate>, Option<Timestamp>), String> {
     let raw = raw.trim();
     if let Ok(day) = NaiveDate::parse_from_str(raw, "%Y-%m-%d") {
@@ -218,7 +236,7 @@ fn parse_due(raw: &str, tz: Option<&str>) -> Result<(Option<NaiveDate>, Option<T
         .from_local_datetime(&local)
         .earliest()
         .ok_or_else(|| format!("{raw} does not exist in {zone} (the clocks skip it). Pick another time."))?;
-    Ok((Some(local.date()), Some(Timestamp::from_utc(at.with_timezone(&chrono::Utc)))))
+    Ok((None, Some(Timestamp::from_utc(at.with_timezone(&chrono::Utc)))))
 }
 
 #[cfg(test)]
@@ -226,14 +244,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn due_reads_a_day_or_a_local_time() {
+    fn due_reads_a_day_as_the_deadline_and_a_time_as_the_plan() {
         let (on, at) = parse_due("2030-01-04", None).unwrap();
         assert_eq!(on, NaiveDate::from_ymd_opt(2030, 1, 4));
         assert!(at.is_none());
 
-        // 17:00 in New York in January is 22:00 UTC, and the day stays local.
+        // 17:00 in New York in January is 22:00 UTC; a time is a plan, not a deadline.
         let (on, at) = parse_due("2030-01-04T17:00", Some("America/New_York")).unwrap();
-        assert_eq!(on, NaiveDate::from_ymd_opt(2030, 1, 4));
+        assert!(on.is_none());
         assert_eq!(at.unwrap().to_rfc3339(), "2030-01-04T22:00:00Z");
 
         assert!(parse_due("friday", None).is_err());
@@ -291,6 +309,51 @@ mod tests {
         let bad = update(&pool, &json!({ "id": id, "status": "finished" }), &ctx).await;
         assert!(!bad.success);
         assert!(!create(&pool, &json!({ "tasks": [] }), &ctx).await.success);
+    }
+
+    /// A run that finds only the owner can do the request gives it back:
+    /// the task is theirs again, open and out of the queue, its history says
+    /// why in one entry, and the run's closing words add nothing after it.
+    /// Chat has no request to give back, and nothing else can be.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_run_gives_back_what_only_the_owner_can_do(pool: PgPool) {
+        let chat = ToolContext { chat_id: Some("chat_g".into()), ..Default::default() };
+        let made = create(&pool, &json!({ "tasks": [{ "title": "Return the library books", "for": "assistant" }] }), &chat).await;
+        let id = made.data["tasks"][0]["id"].as_str().unwrap().to_string();
+        let mine = create(&pool, &json!({ "tasks": [{ "title": "Oil the hinges" }] }), &chat).await;
+        let mine_id = mine.data["tasks"][0]["id"].as_str().unwrap().to_string();
+
+        assert!(!give_back(&pool, &json!({ "reason": "Not from chat." }), &chat).await.success);
+
+        sqlx::query("UPDATE app_tasks SET next_run_at = now() - interval '1 minute' WHERE id = $1")
+            .bind(&id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let claimed = crate::api::tasks::claim_next_request(&pool).await.unwrap().expect("the request is due");
+        assert_eq!(claimed.id, id);
+
+        let run = ToolContext { chat_id: Some("chat_run".into()), task_id: Some(id.clone()), ..Default::default() };
+        assert!(!give_back(&pool, &json!({}), &run).await.success, "a reason is required");
+        let back = give_back(&pool, &json!({ "reason": "It needs you at the library in person." }), &run).await;
+        assert!(back.success, "{:?}", back.error);
+        assert_eq!(back.data["task"]["assignee"], "owner");
+        assert_eq!(back.data["task"]["status"], "open");
+        assert!(back.data["task"]["next_run_at"].is_null());
+
+        let writer = Writer { author: Actor::Assistant, chat_id: Some("chat_run".into()), from_request: true };
+        crate::api::tasks::finish_request_run(&pool, &id, "I gave this back because it is an errand.", &writer)
+            .await
+            .unwrap();
+        let events = crate::api::tasks::list_events(&pool, &id).await.unwrap();
+        let last = events.last().unwrap();
+        assert_eq!((last.kind.as_str(), last.author.as_str()), ("note", "assistant"));
+        assert_eq!(last.body["given_back"], true);
+        assert_eq!(last.body["text"], "It needs you at the library in person.");
+
+        assert!(!give_back(&pool, &json!({ "reason": "Again." }), &run).await.success, "once it is the owner's, it stays");
+        let other = ToolContext { task_id: Some(mine_id), ..run.clone() };
+        assert!(!give_back(&pool, &json!({ "reason": "Not a request." }), &other).await.success);
     }
 
     /// A request's own run can add to-dos for the owner but cannot start

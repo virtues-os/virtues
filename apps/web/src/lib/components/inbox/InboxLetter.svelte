@@ -156,11 +156,11 @@
 	async function later(it: InboxItem) {
 		const task = it.task;
 		if (!task || busy) return;
-		const before = { due_on: task.due_on, due_at: task.due_at };
+		const before = { due_on: task.due_on, planned_at: task.planned_at };
 		const day = laterDay(task.due_on, now);
 		busy = it.key;
 		try {
-			await tasksStore.update(task.id, { due_on: day, due_at: null });
+			await tasksStore.update(task.id, { due_on: day, planned_at: null });
 			remember(it, 'later', day, async () => {
 				await tasksStore.update(task.id, before);
 			});

@@ -1,5 +1,8 @@
 //! Parsers for chat exports → `data_content_conversation`.
 //!
+//! The chats Hermes Agent and OpenClaw keep on the person's computer are read
+//! by `hermes.rs` and `openclaw.rs`, which build rows with [`local_msg`].
+//!
 //! The export is read one conversation at a time (see `main.rs`), so every
 //! parser here takes a single top-level element of the export's array. The
 //! provider comes from the element's shape: a ChatGPT conversation carries a
@@ -31,6 +34,40 @@ fn msg(
 ) -> ConversationMsg {
     ConversationMsg {
         stream_id: stream_id(provider, conversation_id, &message_id),
+        conversation_id: conversation_id.to_string(),
+        message_id,
+        role: role.to_string(),
+        content,
+        provider: provider.to_string(),
+        timestamp,
+        source_table: SOURCE_TABLE.to_string(),
+    }
+}
+
+/// One message from an agent that keeps its chats on the person's computer
+/// (`hermes`, `openclaw`) as a row.
+///
+/// Those agents copy a message under a new row id whenever they compact,
+/// branch, fork or rewrite a transcript, and the copy keeps the message's
+/// role, time and text. So those make the message's id, and the stream id
+/// leaves the conversation out (its conversation part is the word `local`):
+/// a copy in a branch is the same message, and the row goes to the first
+/// conversation the import reads it in, which the readers make the oldest
+/// session where they can tell. The id is taken over the text as the
+/// agent stored it (`raw`), before anything is stripped from it, so a change
+/// to what is stripped does not make a re-import add the messages again.
+pub(crate) fn local_msg(
+    provider: &str,
+    conversation_id: &str,
+    role: &str,
+    raw: &str,
+    content: String,
+    timestamp: DateTime<Utc>,
+) -> ConversationMsg {
+    let key = format!("{provider}\n{role}\n{}\n{raw}", timestamp.timestamp_micros());
+    let message_id = uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, key.as_bytes()).to_string();
+    ConversationMsg {
+        stream_id: stream_id(provider, "local", &message_id),
         conversation_id: conversation_id.to_string(),
         message_id,
         role: role.to_string(),

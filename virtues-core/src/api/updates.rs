@@ -42,7 +42,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::cli::channel::{self, Channel};
-use crate::cli::upgrade::UPGRADE_UNIT;
+use crate::service::RootVerb;
 use crate::error::{Error, Result};
 
 #[derive(Debug, Serialize)]
@@ -84,6 +84,9 @@ pub struct UpdateStatus {
     pub check_error: Option<String>,
     /// The nightly pass: whether it is on, and what it last did.
     pub auto_update: AutoUpdateStatus,
+    /// On a Mac, how the last update the server asked the updater for ended
+    /// (`service::last_root_result`). Always `None` on Linux.
+    pub last_request: Option<crate::service::RootResult>,
 }
 
 /// Body of `PUT /api/system/update/channel`, which carries both update
@@ -164,6 +167,7 @@ pub async fn status() -> UpdateStatus {
                 staged,
                 check_error: None,
                 auto_update: auto_update_status(),
+                last_request: crate::service::last_root_result(),
             }
         }
         Err(e) => UpdateStatus {
@@ -179,6 +183,7 @@ pub async fn status() -> UpdateStatus {
             staged,
             check_error: Some(e.to_string()),
             auto_update: auto_update_status(),
+            last_request: crate::service::last_root_result(),
         },
     }
 }
@@ -225,17 +230,12 @@ pub struct UpdateChannelResponse {
 // Apply
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Transient unit a background prepare runs under. Distinct from
-/// [`UPGRADE_UNIT`] so the two can't be confused in `journalctl`, and so a
-/// running prepare doesn't make an operator's apply look like it collided with
-/// itself. They still serialise against each other on the upgrade lock.
-const PREPARE_UNIT: &str = "virtues-prepare";
-
 const BINARY_PATH: &str = "/usr/local/bin/virtues";
 
 #[derive(Debug, Serialize)]
 pub struct ApplyResponse {
-    /// Transient unit the upgrade is running under, for `journalctl -u`.
+    /// Where the upgrade runs: its transient unit on Linux, for
+    /// `journalctl -u`, or the updater job on a Mac.
     pub unit: String,
     /// Whether this is activating an already-staged release (seconds) or
     /// fetching one first (minutes). The client's waiting copy depends on it —
@@ -261,9 +261,6 @@ pub const PREPARE_INTERVAL: std::time::Duration = std::time::Duration::from_secs
 /// whole mechanism exists to avoid.
 pub const PREPARE_FIRST_DELAY: std::time::Duration = std::time::Duration::from_secs(300);
 
-/// Transient unit the nightly pass runs under — `journalctl -u virtues-auto-update`.
-const AUTO_UPDATE_UNIT: &str = "virtues-auto-update";
-
 /// Local hour the nightly pass starts, in the box's own timezone. Before the
 /// 04:00 backup applet, so the night's backup captures the release the box
 /// will actually run tomorrow — and the activation takes its own pre-migration
@@ -280,13 +277,14 @@ const NIGHTLY_JITTER_SECS: i64 = 30 * 60;
 /// on a channel that doesn't auto-fetch — so the caller can stay quiet about
 /// the normal case instead of logging a failure that isn't one.
 ///
-/// ## Why `systemd-run` and not a direct call
+/// ## Why a root verb and not a direct call
 ///
 /// Two reasons, either sufficient. `prepare` writes into
-/// `/usr/local/share/virtues` and needs root; this server runs as `virtues`.
-/// And a ~120MB transfer has no business living inside the request-serving
-/// process — in its own transient unit it can be inspected with `journalctl -u
-/// virtues-prepare`, killed on its own, and cannot take the server down with it.
+/// `/usr/local/share/virtues` and needs root; this server runs as the service
+/// user. And a ~120MB transfer has no business living inside the
+/// request-serving process. `service::request_root_verb` runs it in its own
+/// transient unit on Linux, where `journalctl -u virtues-prepare` shows it and
+/// it can be killed on its own, and in the `com.virtues.updater` job on a Mac.
 ///
 /// Unlike [`apply`], nothing here restarts the box, so there is no cgroup
 /// hazard to design around; this is about privilege and isolation only.
@@ -307,30 +305,7 @@ pub fn spawn_prepare() -> Result<bool> {
         return Ok(false);
     }
 
-    let output = std::process::Command::new("sudo")
-        .args([
-            "-n",
-            "systemd-run",
-            "--unit",
-            PREPARE_UNIT,
-            "--collect",
-            "--description",
-            "virtues prepare (scheduled)",
-            BINARY_PATH,
-            "prepare",
-        ])
-        .output()
-        .map_err(|e| Error::Other(format!("could not invoke sudo systemd-run: {e}")))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let detail = stderr.trim();
-        return Err(Error::Other(if detail.is_empty() {
-            format!("systemd-run exited {}", output.status)
-        } else {
-            detail.to_string()
-        }));
-    }
+    crate::service::request_root_verb(RootVerb::Prepare, "virtues prepare (scheduled)")?;
     Ok(true)
 }
 
@@ -345,30 +320,7 @@ pub fn spawn_auto_update() -> Result<bool> {
         return Ok(false);
     }
 
-    let output = std::process::Command::new("sudo")
-        .args([
-            "-n",
-            "systemd-run",
-            "--unit",
-            AUTO_UPDATE_UNIT,
-            "--collect",
-            "--description",
-            "virtues auto-update (nightly)",
-            BINARY_PATH,
-            "auto-update",
-        ])
-        .output()
-        .map_err(|e| Error::Other(format!("could not invoke sudo systemd-run: {e}")))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let detail = stderr.trim();
-        return Err(Error::Other(if detail.is_empty() {
-            format!("systemd-run exited {}", output.status)
-        } else {
-            detail.to_string()
-        }));
-    }
+    crate::service::request_root_verb(RootVerb::AutoUpdate, "virtues auto-update (nightly)")?;
     Ok(true)
 }
 
@@ -411,7 +363,7 @@ pub fn spawn() {
     tokio::spawn(async move {
         tokio::time::sleep(PREPARE_FIRST_DELAY).await;
         loop {
-            // `systemd-run` returns as soon as the unit is queued, but it is
+            // Asking returns as soon as the work is queued, but on Linux it is
             // still a fork+exec, and a request-serving runtime thread is not
             // the place to do one.
             match tokio::task::spawn_blocking(spawn_prepare).await {
@@ -508,9 +460,14 @@ mod tests {
 ///
 /// `systemd-run` puts it in its own transient unit and therefore its own
 /// cgroup, which survives the restart of ours. That is the whole reason it is
-/// here; it is not a stylistic choice.
+/// here; it is not a stylistic choice. On a Mac the `com.virtues.updater` job
+/// runs it, which launchd keeps apart from the server's job in the same way
+/// (`service::request_root_verb`).
 ///
 /// ## Privilege
+///
+/// On a Mac the service user has no sudo, and the updater accepts only the
+/// four verbs in `service::RootVerb`. The rest of this section is Linux.
 ///
 /// The `virtues` account already holds `NOPASSWD: ALL`
 /// (`/etc/sudoers.d/virtues`, written by the installer) because the auth-gated
@@ -544,42 +501,14 @@ pub fn apply() -> Result<ApplyResponse> {
     // endpoint working exactly as before on a box that has never prepared —
     // including one that just switched channels and hasn't checked yet.
     let staged = crate::cli::upgrade::staged_release().is_some();
-    let subcommand = if staged { "activate" } else { "upgrade" };
-
-    let output = std::process::Command::new("sudo")
-        // -n: never prompt. Without a grant this fails immediately with a
-        // readable error instead of blocking on a password prompt that no one
-        // is there to answer.
-        .args([
-            "-n",
-            "systemd-run",
-            "--unit",
-            UPGRADE_UNIT,
-            // Let systemd clean the unit up once it exits, so the next apply
-            // isn't refused by a leftover failed unit of the same name.
-            "--collect",
-            "--description",
-            "virtues upgrade (started from Settings)",
-            BINARY_PATH,
-            subcommand,
-        ])
-        .output()
-        .map_err(|e| Error::Other(format!("could not invoke sudo systemd-run: {e}")))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let detail = stderr.trim();
-        // Surface the actual reason. "Update failed" with nothing behind it is
-        // the thing that sends someone to SSH into the box to find out why.
-        return Err(Error::Other(if detail.is_empty() {
-            format!("systemd-run exited {}", output.status)
-        } else {
-            detail.to_string()
-        }));
-    }
+    let verb = if staged { RootVerb::Activate } else { RootVerb::Upgrade };
+    // Surfaces the actual reason on failure. "Update failed" with nothing
+    // behind it is the thing that sends someone to SSH into the box to find
+    // out why.
+    let unit = crate::service::request_root_verb(verb, "virtues upgrade (started from Settings)")?;
 
     Ok(ApplyResponse {
-        unit: UPGRADE_UNIT.to_string(),
+        unit,
         staged,
         detail: if staged {
             "The release is already downloaded, so this is a restart and a \

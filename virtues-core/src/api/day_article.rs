@@ -70,6 +70,17 @@ const MAX_PASSAGES: usize = 6;
 /// Three previous pages carry a thread forward; more is prompt weight.
 const RECENT_PAGES: i64 = 3;
 
+/// The `app_ai_calls.feature` of each model call [`write_day`] makes.
+const SCOUT_FEATURE: &str = "day_article_scout";
+const WRITER_FEATURE: &str = "day_article";
+/// One call per batch of sentences, so a page can record several.
+const CHECK_FEATURE: &str = "day_article_check";
+
+/// Every `app_ai_calls.feature` that writing a day's page records. What a set
+/// of pages cost the wallet is the sum of `cost_micros` over these on
+/// `route = 'wallet'`; a BYO row records tokens and no price.
+pub const AI_FEATURES: [&str; 3] = [SCOUT_FEATURE, WRITER_FEATURE, CHECK_FEATURE];
+
 // ── What the writer reads ───────────────────────────────────────────────────
 
 #[derive(Debug, Clone)]
@@ -827,7 +838,7 @@ pub(crate) async fn write_day(pool: &PgPool, date: NaiveDate, tz: Option<&Tz>, s
     let raw = crate::virtues_api::completion::system_completion(
         pool,
         ModelSlot::Lite,
-        "day_article_scout",
+        SCOUT_FEATURE,
         SCOUT_PROMPT,
         &input.user_prompt,
         Thinking::Low,
@@ -843,7 +854,7 @@ pub(crate) async fn write_day(pool: &PgPool, date: NaiveDate, tz: Option<&Tz>, s
     let draft = crate::virtues_api::completion::system_completion(
         pool,
         ModelSlot::Standard,
-        "day_article",
+        WRITER_FEATURE,
         &writer_system,
         &writer_prompt(&brief, &input),
         Thinking::Low,
@@ -1410,7 +1421,7 @@ async fn check_batch(
     let raw = crate::virtues_api::completion::system_completion(
         pool,
         ModelSlot::Lite,
-        "day_article_check",
+        CHECK_FEATURE,
         "",
         &format!("{CHECK_PROMPT}{numbered}\nPEOPLE:\n{people}{owner}"),
         Thinking::Low,

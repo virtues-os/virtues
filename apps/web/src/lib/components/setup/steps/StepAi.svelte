@@ -107,8 +107,12 @@
 	/** ChatGptPlan's main button, drawn with the ways on. */
 	let planButton = $state<ChatGptPlanButton | null>(null);
 	/** Signed in already (before pairing, or earlier), with no subscription on
-	 *  the account: signing in again would change nothing. */
-	const signedIn = $derived(via === "linked");
+	 *  the account, or with the account service out of reach: signing in
+	 *  again would change nothing. */
+	const signedIn = $derived(via === "linked" || via === "unchecked");
+	/** The server couldn't ask Virtues whether the account pays. It says so
+	 *  in the step's own words (getting_started.rs `UNCHECKED_DETAIL`). */
+	const unchecked = $derived(via === "unchecked" ? (gettingStarted.step("connect_ai")?.detail ?? null) : null);
 	/** Named on You, the step before. */
 	const name = $derived(setup.assistantName);
 
@@ -150,13 +154,18 @@
 		timer = null;
 		pollGen += 1;
 	}
+	/** Polls in a row that failed before this page stops and says so: about
+	 *  fifteen seconds of a server that can't reach Virtues. */
+	const POLL_FAILURES = 5;
 	function poll() {
 		stop();
 		const gen = pollGen;
+		let failures = 0;
 		timer = setInterval(async () => {
 			try {
 				const d = await setupLinkPoll<{ status: string }>();
 				if (gen !== pollGen) return;
+				failures = 0;
 				if (d.status === "ready") {
 					stop();
 					// Paid accounts resolve as already subscribed; a new or
@@ -168,8 +177,15 @@
 					intent = "signin";
 					error = "That sign-in link expired. Ask for a new one to go on.";
 				}
-			} catch {
-				/* next tick */
+			} catch (e) {
+				if (gen !== pollGen) return;
+				failures += 1;
+				console.warn("[setup] checking the sign-in link failed", e);
+				if (failures < POLL_FAILURES) return;
+				stop();
+				mode = "signin";
+				error =
+					"Your server couldn't reach Virtues to check the sign-in link. Check your server's internet connection, then ask for a new link.";
 			}
 		}, 3000);
 	}
@@ -228,20 +244,29 @@
 				intent = "subscribe";
 				mode = "signin";
 				focusField("setup-email");
+			} else if (r.kind === "needs_signin") {
+				// The link said ready, but the server holds no account key: the
+				// sign-in didn't reach it. Another link is the fix.
+				mode = "signin";
+				intent = "subscribe";
+				error = "Your sign-in finished, but your server didn't get linked to the account. Ask for a new link and open it again.";
 			} else if (r.kind === "already_subscribed") {
 				await gettingStarted.refresh();
 			} else {
-				if (r.kind === "error") console.error("[setup] checkout did not open:", r.message);
+				console.error("[setup] checkout did not open:", r.message, r.code);
 				mode = "choose";
 				intent = "signin";
-				error = "Virtues couldn't open checkout. Check your server's internet connection and try again.";
+				error =
+					r.code === "atlas_unreachable"
+						? "Virtues couldn't open checkout. Check your server's internet connection and try again."
+						: "Virtues couldn't open checkout. Try again in a minute.";
 			}
 		} catch (e) {
 			if (mine !== gen) return;
 			console.error("[setup] checkout did not open", e);
 			mode = "choose";
 			intent = "signin";
-			error = UNREACHABLE;
+			error = NO_SERVER;
 		} finally {
 			starting = false;
 		}
@@ -269,7 +294,22 @@
 			if (mine !== gen) return;
 			console.error("[setup] the sign-in link was not sent", e);
 			mode = "signin";
-			error = UNREACHABLE;
+			error = signInError(e);
+		}
+	}
+	/** Why the sign-in link wasn't sent, by the code the server answered
+	 *  with (api/setup.rs). */
+	function signInError(e: unknown): string {
+		if (!(e instanceof ApiError) || e.status === 0) return NO_SERVER;
+		switch (e.message) {
+			case "invalid_email":
+				return "That isn't an email address Virtues can send to. Check it and try again.";
+			case "atlas_unreachable":
+				return "Your server couldn't reach Virtues to send the link. Check your server's internet connection, then try again.";
+			case "login_failed":
+				return "Virtues couldn't send a link to that email. Wait a minute, then try again.";
+			default:
+				return "Your server couldn't send the sign-in link. Try again.";
 		}
 	}
 	async function saveEndpoint() {
@@ -298,7 +338,9 @@
 		setup.aiSavedHere = true;
 		if (saved?.warning) {
 			console.warn("[setup] your own AI saved with a warning:", saved.warning);
-			byoWarning = "Your server saved the key, but the address answered with an error. If replies fail, check the address and the chat model in Settings.";
+			byoWarning = chatModel.trim()
+				? `Your server saved the key, but the address refused a test call for ${chatModel.trim()}. If replies fail, check the address and the model name in Settings → Models → Your own AI provider.`
+				: "Your server saved the key, but the address refused a test call with Virtues' model name. If replies fail, enter your provider's model name under Chat in Settings → Models → Your own AI provider.";
 		}
 		mode = "endpoint";
 		await gettingStarted.refresh().catch((e) => console.warn("[setup] reading the server after saving failed", e));
@@ -348,13 +390,12 @@
 	const MEANS: Record<Pick, { who: string; lines: string[] }> = $derived({
 		sub: {
 			who: `${name} answers with Virtues AI.`,
-			// Checked against the build: every default model runs under zero
-			// data retention, enforced per request at the gateway (`enforce_zdr`).
-			// The providers' side is their promise, so the line says "agree"
-			// and claims nothing about training (privacy-boundary.md).
+			// No line about where requests go or what providers keep: retention
+			// is a per-model choice (privacy-boundary.md), and the manual is
+			// where that is written down, not this page.
 			lines: [
 				"Virtues AI is the set of models your server uses to read each day, write it up and find what you ask for.",
-				"Each one runs under zero data retention: your server's requests go only to providers that agree not to keep them.",
+				"Your server picks a model for each kind of work. You can change any of them in Settings.",
 			],
 		},
 		chatgpt: {
@@ -373,8 +414,8 @@
 		},
 	});
 
-	const UNREACHABLE =
-		"Your server couldn't reach the Virtues billing service. Check your server's internet connection, then try again.";
+	/** The page itself couldn't reach the server. */
+	const NO_SERVER = "This page couldn't reach your server. Check that it's on, then try again.";
 
 	onDestroy(() => {
 		stop();
@@ -436,9 +477,11 @@
 					</p>
 				{:else if pick === "sub" && mode === "choose"}
 					<p class="ai-follow ai-note">
-						{signedIn
-							? "You're signed in, and your account has no subscription yet. You'll confirm in your browser."
-							: "Virtues confirms your email first, then you confirm in your browser."}
+						{unchecked
+							? unchecked
+							: signedIn
+								? "You're signed in, and your account has no subscription yet. You'll confirm in your browser."
+								: "Virtues confirms your email first, then you confirm in your browser."}
 					</p>
 				{/if}
 
@@ -514,7 +557,7 @@
 								Chat model
 								<input bind:value={chatModel} placeholder="Leave empty for the default" disabled={mode === "saving"} />
 							</label>
-							<p class="ai-help">Only if this address uses a different name for its chat model.</p>
+							<p class="ai-help">Only if this address uses a different name for its model. Your server uses it for chat, background work and deep research.</p>
 						{:else}
 							<p class="ai-wide"><TextAction quiet onclick={() => (moreOptions = true)}>More options</TextAction></p>
 						{/if}
