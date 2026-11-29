@@ -18,7 +18,7 @@ import { projectStore } from '$lib/stores/project.svelte';
 import { appletsStore } from '$lib/stores/applets.svelte';
 import { visits } from '$lib/stores/visits.svelte';
 import { isUntitled, untitled } from '$lib/refs/identity.svelte';
-import { threadState, type Applet, type PageSummary, type ProjectSummary } from '$lib/api/client';
+import { type Applet, type PageSummary, type ProjectSummary } from '$lib/api/client';
 import { homeOf } from '$lib/applets/kind';
 
 export type RecentKind = 'chat' | 'page' | 'thread' | 'applet';
@@ -68,9 +68,10 @@ export function loadRecentSources() {
 }
 
 /**
- * Every recent thing, newest first. Not capped. For the sidebar's Recent
- * (`sidebar`), a chat filed in a thread and an active thread are left out:
- * the Threads section above lists both. Search and the menus want them all.
+ * Every recent thing, newest first. Not capped. The sidebar's Recent
+ * (`sidebar`) lists only chats that are in no thread: the Threads section
+ * above holds the rest, and Pages has its own door. Search and the menus
+ * want them all.
  */
 export function recentRows({ sidebar = false }: { sidebar?: boolean } = {}): RecentRow[] {
 	const rows: RecentRow[] = [];
@@ -89,6 +90,8 @@ export function recentRows({ sidebar = false }: { sidebar?: boolean } = {}): Rec
 		});
 	}
 
+	if (sidebar) return rows.filter((r) => r.ts > 0).sort((a, b) => b.ts - a.ts);
+
 	for (const page of pagesStore.pages) {
 		rows.push({
 			kind: 'page',
@@ -101,7 +104,6 @@ export function recentRows({ sidebar = false }: { sidebar?: boolean } = {}): Rec
 
 	for (const project of projectStore.projects) {
 		if (project.archived_at) continue;
-		if (sidebar && threadState(project) === 'active') continue;
 		rows.push({
 			kind: 'thread',
 			url: `/thread/${project.id}`,

@@ -329,7 +329,7 @@
 				</div>
 			{/snippet}
 		</Popover>
-		<IconButton icon="mynaui:search" label="Find in this thread" pressed={finding} onclick={onFind} />
+		<IconButton icon="mynaui:search" label="Search" pressed={finding} onclick={onFind} />
 
 		{#if !ended}
 			<Popover placement="bottom-end" offset={4}>

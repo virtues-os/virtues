@@ -1,8 +1,8 @@
 /**
  * "Press ⌘ to see what the number keys do."
  *
- * Reveals the ⌘1/⌘2 pane labels while the accelerator is down, so the shortcut
- * is discoverable without a permanent badge cluttering the toolbar.
+ * Shows ⌘1 to ⌘9 on the sidebar's thread rows while the accelerator is down,
+ * so the shortcut is discoverable without a permanent badge.
  *
  * FIRES ON KEYDOWN, with no hold delay. A hint you have to wait for isn't a
  * hint — by the time a 400ms gate opened, anyone reaching for ⌘1 had already

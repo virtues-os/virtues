@@ -2,7 +2,8 @@
 	/**
 	 * A page's cover: a band across the whole pane, edge to edge, the same
 	 * height whatever width or paper the page is set to. It opens and closes
-	 * as it is added and removed (`slide`).
+	 * as it is added and removed (`slide`), and simply appears with a page
+	 * that already has one (`moves` false).
 	 */
 	import Icon from "$lib/components/Icon.svelte";
 	import { backendUrl } from "$lib/config/backend";
@@ -10,11 +11,13 @@
 
 	interface Props {
 		coverUrl: string;
+		/** Slide in and out; false while the page is loading. */
+		moves?: boolean;
 		onChangeCover: () => void;
 		onRemoveCover: () => void;
 	}
 
-	let { coverUrl, onChangeCover, onRemoveCover }: Props = $props();
+	let { coverUrl, moves = true, onChangeCover, onRemoveCover }: Props = $props();
 
 	let coverHover = $state(false);
 </script>
@@ -22,7 +25,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
 	class="cover-image-wrapper"
-	transition:slide
+	transition:slide={moves ? {} : { duration: 0 }}
 	onmouseenter={() => (coverHover = true)}
 	onmouseleave={() => (coverHover = false)}
 >

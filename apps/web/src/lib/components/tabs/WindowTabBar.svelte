@@ -464,8 +464,8 @@
 	}
 
 	/**
-	 * A strip that scrolls brings the tab you switch to into view (⌘9, a
-	 * link that opens an existing tab), as a browser's does, clear of the
+	 * A strip that scrolls brings the tab you switch to into view (a link
+	 * that opens an existing tab), as a browser's does, clear of the
 	 * strip's edges (its scroll-padding). A tab that is still opening
 	 * is 0px wide, so the strip waits for it to finish opening first.
 	 */

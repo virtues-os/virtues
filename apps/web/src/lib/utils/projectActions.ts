@@ -196,7 +196,7 @@ const MENU_THREADS = 4;
 
 export function projectMenuItems(target: FileTarget | null, opts: { recommended?: Project | null } = {}): ContextMenuItem[] {
 	if (!target) return [];
-	const projects = projectStore.projects;
+	const projects = projectStore.projects.filter((p) => !p.archived_at);
 	const home = projectOfTarget(target);
 	// Things that can be in several projects are ticked in each that holds
 	// them, where the view showing them has asked (`loadHolders`).
@@ -226,7 +226,7 @@ export function projectMenuItems(target: FileTarget | null, opts: { recommended?
 		...shown.map((p, i) => ({ ...row(p), dividerBefore: i === 0 && !!recommended })),
 	];
 
-	if (projects.length > shown.length) {
+	if (projects.length > shown.length + (recommended ? 1 : 0)) {
 		submenu.push({
 			id: 'all-threads',
 			label: 'All threads…',

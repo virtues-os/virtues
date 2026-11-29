@@ -3418,7 +3418,7 @@
 
 
 
-	/* ── Essay layout (prototype; stores/chatEssay.svelte.ts) ──
+	/* ── Essay layout (the default; stores/chatEssay.svelte.ts) ──
 	   The reply is set like the Labs essay pages: the article serif a step
 	   up, the chat's name as one title with a details line, and figures,
 	   tables and page cards in the card-in-card frame. Your turns keep their

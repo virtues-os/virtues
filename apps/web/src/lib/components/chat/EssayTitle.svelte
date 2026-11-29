@@ -107,7 +107,9 @@
 			{ duration: IN_MS, delay: IN_DELAY_MS, easing: "cubic-bezier(0.2, 0, 0, 1)", fill: "backwards" },
 		);
 		swaps = [out, rise].filter((a): a is Animation => !!a);
-		const done = () => (leaving = null);
+		const done = () => {
+			if (swaps.includes(out!)) leaving = null;
+		};
 		if (out) {
 			out.onfinish = done;
 			out.oncancel = done;

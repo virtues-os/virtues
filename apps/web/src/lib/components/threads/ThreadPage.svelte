@@ -2,8 +2,9 @@
 	/**
 	 * A thread's page, wherever it is shown: in its own tab (`ThreadView`) and
 	 * beside the Inbox's list (`ThreadPreview`, `embedded`). One column: a
-	 * short cover across the top when the thread has one, the header (tile, name, the View, Add, Chat and settings
-	 * controls, the description on one line, and what the thread links), then
+	 * short cover across the top when the thread has one, the header (tile,
+	 * name, the description, a line of badges for status, target date and what
+	 * the thread links, and a box to ask about it), then
 	 * one table of what it holds (`ThreadList`): its open tasks, a line from
 	 * your server when it has one, and every page, file, link and chat.
 	 *

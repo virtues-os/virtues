@@ -143,7 +143,7 @@
 	let statusOverride = $state<Record<string, string>>({});
 
 	/** The groups the header's line names, which this table leaves out. */
-	const IN_THE_LINE = new Set(['People', 'Places', 'Organizations']);
+	const IN_THE_LINE = new Set(['People', 'Places', 'Organizations', 'Things']);
 
 	/** Everything the thread holds, in your order. The order is kept across all of it. */
 	const allRows = $derived.by<Row[]>(() => {

@@ -220,6 +220,8 @@
 	/** `--cat-*` token key for the icon, or null. Migration 0079. */
 	let iconColor = $state<string | null>(null);
 	let coverUrl = $state<string | null>(null);
+	// The cover slides only when you add or remove it, not as a page opens.
+	let coverMoves = $state(false);
 	let showCoverPicker = $state(false);
 	let showIconPicker = $state(false);
 	let loading = $state(false);
@@ -559,7 +561,9 @@
 			title = data.title;
 			icon = data.icon;
 			iconColor = data.icon_color ?? null;
+			coverMoves = false;
 			coverUrl = data.cover_url;
+			void tick().then(() => (coverMoves = true));
 			// The page as just read is newer than the page list, which may have
 			// loaded before an icon was changed in another window. Without this
 			// the heading would follow the list's stale icon below.
@@ -913,6 +917,7 @@
 				{#if coverUrl}
 					<PageCoverImage
 						{coverUrl}
+						moves={coverMoves}
 						onChangeCover={() => (showCoverPicker = true)}
 						onRemoveCover={() => {
 							coverUrl = null;
@@ -1446,8 +1451,8 @@
 		margin-bottom: 0;
 	}
 
-	/* Bold in a page is a step heavier than in a chat reply. Avenir has no
-	   600, so this draws its Heavy. */
+	/* Bold in a page is a step heavier than in a chat reply (500). Avenir
+	   has no 600, so this draws its Bold, 700. */
 	.page-content {
 		--prose-strong-weight: 600;
 	}
