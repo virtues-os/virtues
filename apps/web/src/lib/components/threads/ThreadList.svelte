@@ -21,7 +21,8 @@
 	 * Your order is `app_thread_items.sort_order`, highest first: a new thing
 	 * arrives at the top, a chat with no row of its own sits at the end, and a
 	 * row you drag (or move with Alt and an arrow key) stays where you put
-	 * it. Grouped by kind, the order holds inside each kind; newest first has
+	 * it. A moved row goes to its new place at once, and it and the rows it
+	 * passes glide there (`glide`), in lines and in icons. Grouped by kind, the order holds inside each kind; newest first has
 	 * no order to keep, so nothing moves there.
 	 *
 	 * Space peeks at the row you are pointing at or have focused: its first
@@ -33,7 +34,7 @@
 	 * Its menu opens it, peeks, marks a page as your draft or a source, files
 	 * it in another thread, or takes it out of this one.
 	 */
-	import type { Snippet } from 'svelte';
+	import { tick, type Snippet } from 'svelte';
 	import type { ItemPreview, Note, ProjectDetail, ProjectItemRole, Suggestion } from '$lib/api/client';
 	import { getThreadPreviews, reextractDriveFile } from '$lib/api/client';
 	import { boxApiVersion } from '$lib/boxApi';
@@ -46,6 +47,7 @@
 	import type { ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 	import { notesStore } from '$lib/stores/notes.svelte';
 	import { search } from '$lib/stores/search.svelte';
+	import { flip } from '$lib/utils/transitions';
 	import { dueLabel } from '$lib/tasks/due';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { threadViewPrefs, type ShowKind } from '$lib/threads/viewPrefs.svelte';
@@ -332,6 +334,14 @@
 	}
 
 	// ── your order ─────────────────────────────────────────────────────────
+	/**
+	 * How a row travels when the order changes. A longer trip takes a little
+	 * longer, between 160 and 320ms, so a row moved across the list does not
+	 * flash past. `flip` is still for someone who asked for less motion.
+	 */
+	const glide = (node: Element, rects: { from: DOMRect; to: DOMRect }) =>
+		flip(node, rects, { duration: (distance) => Math.min(320, Math.max(160, 120 + distance * 0.4)) });
+
 	let dragging = $state<string | null>(null);
 	/** A dragged row would land before this row, or after it. */
 	let dropAt = $state<{ url: string; after: boolean } | null>(null);
@@ -418,7 +428,12 @@
 		if (!target) return;
 		e.preventDefault();
 		if (e.altKey) {
-			if (canOrder && r.ordered && target.ordered) place(r.url, target.url, forward);
+			if (canOrder && r.ordered && target.ordered) {
+				place(r.url, target.url, forward);
+				// Moving a row in the page drops its focus; it is given back, so
+				// the same key moves the row again.
+				void tick().then(() => focusRow(r.url));
+			}
 			return;
 		}
 		focusRow(target.url);
@@ -545,6 +560,7 @@
 					class:drop-before={dragging && dropAt?.url === r.url && !dropAt.after}
 					class:drop-after={dragging && dropAt?.url === r.url && dropAt.after}
 					class:dragging={dragging === r.url}
+					animate:glide
 				>
 					<button
 						type="button"
@@ -589,12 +605,30 @@
 		{#each groups as g (g.name)}
 			<h3 class="kind">{g.name}</h3>
 			<ul class="rows" aria-label={g.name} ondragleave={() => (dropAt = null)}>
-				{#each g.rows as r (r.url)}{@render line(r, g.rows)}{/each}
+				{#each g.rows as r (r.url)}
+					<li
+						class:drop-before={dragging && dropAt?.url === r.url && !dropAt.after}
+						class:drop-after={dragging && dropAt?.url === r.url && dropAt.after}
+						class:dragging={dragging === r.url}
+						animate:glide
+					>
+						{@render line(r, g.rows)}
+					</li>
+				{/each}
 			</ul>
 		{/each}
 	{:else}
 		<ul class="rows" aria-label="In this thread" ondragleave={() => (dropAt = null)}>
-			{#each shown as r (r.url)}{@render line(r, shown)}{/each}
+			{#each shown as r (r.url)}
+				<li
+					class:drop-before={dragging && dropAt?.url === r.url && !dropAt.after}
+					class:drop-after={dragging && dropAt?.url === r.url && dropAt.after}
+					class:dragging={dragging === r.url}
+					animate:glide
+				>
+					{@render line(r, shown)}
+				</li>
+			{/each}
 		</ul>
 	{/if}
 
@@ -629,13 +663,10 @@
 	{/if}
 {/snippet}
 
+<!-- What sits in a line's <li>. The <li> itself is written in each list,
+     since a row can only glide as the direct child of its keyed list. -->
 {#snippet line(r: Row, peers: Row[])}
 	{@const where = whereOf(r)}
-	<li
-		class:drop-before={dragging && dropAt?.url === r.url && !dropAt.after}
-		class:drop-after={dragging && dropAt?.url === r.url && dropAt.after}
-		class:dragging={dragging === r.url}
-	>
 		<button
 			type="button"
 			class="row"
@@ -664,7 +695,6 @@
 		{#if r.status === 'failed'}
 			<span class="retry">Reading failed. <TextAction inline onclick={() => retry(r.url)}>Try again</TextAction></span>
 		{/if}
-	</li>
 {/snippet}
 
 {#if peekRow}
@@ -778,6 +808,11 @@
 		align-items: center;
 		gap: 8px;
 		margin: 0 -12px;
+	}
+	/* The row in the air dims where it stands, and comes back as it lands. */
+	.rows li,
+	.icons li {
+		transition: opacity var(--motion-hover-out) var(--ease-premium);
 	}
 	.rows li.dragging,
 	.icons li.dragging {
@@ -1176,7 +1211,9 @@
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.row,
-		.cell {
+		.cell,
+		.rows li,
+		.icons li {
 			transition: none;
 		}
 	}

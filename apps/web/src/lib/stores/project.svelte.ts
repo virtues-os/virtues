@@ -326,7 +326,8 @@ export class ProjectStore {
 
 	/** PUT /api/threads/:id/items/reorder — set the member order and update the cached detail. */
 	async reorderItems(id: string, urls: string[]): Promise<void> {
-		await reorderProjectItems(id, urls);
+		// The new order shows at once, so a moved row goes where it was dropped
+		// with no wait on the server. If the save fails the old order comes back.
 		const cached = this.details.get(id);
 		if (cached) {
 			const byUrl = new Map(cached.items.map((i) => [i.url, i]));
@@ -337,6 +338,12 @@ export class ProjectStore {
 				})
 				.filter((i): i is (typeof cached.items)[number] => i !== null);
 			this.setDetail({ ...cached, items: reordered });
+		}
+		try {
+			await reorderProjectItems(id, urls);
+		} catch (e) {
+			if (cached && this.details.has(id)) this.setDetail(cached);
+			throw e;
 		}
 	}
 
