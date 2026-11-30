@@ -1,16 +1,24 @@
 <!--
 	Connections: every other account the server can connect to, from the
-	source catalog, less the two devices (their own steps) and past chats
-	(the Chats step). They stand in one framed list per kind (accounts,
-	meetings, bookmarks, data downloads), with the app's Segmented control
+	source catalog, less the two devices (their own steps), past chats
+	(the Chats step) and Outlook, whose sign-in fails today. They stand in
+	one framed list per kind (accounts, meetings, bookmarks, data
+	downloads), with the app's Segmented control
 	to pick the kind when there is more than one. Beside them, once anything
 	is connected, a second column lists what each connected source gives
 	the server, from the catalog's `provides`. Before that it is empty.
 
+	Each row leads with the source's mark, the one Sources shows
+	(`sourceMark`, lib/sources/brands.ts). A connected row names its
+	accounts where the description was, as a source's page in Sources does.
+
 	Each row connects the way Sources does
 	(`connectIntent`, connectDispatch.ts): an account signs in through its
 	provider, a key opens the key form, and a download opens the import form
-	under its row.
+	under its row. A connected account or key source also offers "Add another
+	account", which starts a fresh sign-in. The server keeps each sign-in as
+	its own credential, through virtues-api's Truto route as well, so a second
+	Google account sits beside the first.
 
 	A failed connect is said in the step's own words, and the error itself
 	goes to the console.
@@ -28,6 +36,7 @@
 	import { onMount } from "svelte";
 	import Button from "$lib/components/Button.svelte";
 	import Card from "$lib/components/Card.svelte";
+	import Icon from "$lib/components/Icon.svelte";
 	import Segmented from "$lib/components/Segmented.svelte";
 	import TextAction from "$lib/components/TextAction.svelte";
 	import ApiKeyConnectModal from "$lib/components/sources/ApiKeyConnectModal.svelte";
@@ -41,6 +50,7 @@
 		type SourceCatalogItem,
 	} from "$lib/api/client";
 	import { isImportSource } from "$lib/imports";
+	import { sourceMark } from "$lib/sources/brands";
 	import { gettingStarted } from "$lib/stores/gettingStarted.svelte";
 	import { setup } from "../setup.svelte";
 	import StepFrame from "../StepFrame.svelte";
@@ -49,6 +59,11 @@
 
 	/** Asked on their own steps. */
 	const ELSEWHERE = new Set(["mac", "ios", "chat_import"]);
+	/** Not offered in Setup: signing in to Outlook fails today, because
+	 *  virtues-api in production has no Outlook routes yet and the server
+	 *  then answers 503.
+	 *  TODO(2026-11-29): offer it again once its sign-in works. */
+	const NOT_IN_SETUP = new Set(["outlook"]);
 
 	let catalog = $state<SourceCatalogItem[]>([]);
 	let credentials = $state<Credential[]>([]);
@@ -62,7 +77,7 @@
 	async function load() {
 		try {
 			const [sources, creds] = await Promise.all([listSourceCatalog(), listCredentials()]);
-			catalog = sources.filter((s) => !ELSEWHERE.has(s.id));
+			catalog = sources.filter((s) => !ELSEWHERE.has(s.id) && !NOT_IN_SETUP.has(s.id));
 			credentials = creds;
 		} catch (e) {
 			console.error("[setup] reading the source catalog failed", e);
@@ -73,11 +88,20 @@
 	}
 	onMount(() => void load());
 
-	/** "Connected" or "Connected as you@example.com" */
-	function connectedLine(s: SourceCatalogItem): string | null {
-		if (s.credential_count === 0) return null;
-		const names = [...new Set(credentials.filter((c) => c.provider === s.id && c.is_active).map((c) => c.name))];
-		return names.length === 1 ? `Connected as ${names[0]}` : "Connected";
+	/** The names of a source's working accounts, each once. A name that only
+	 *  repeats the source is left out: the key form names a key after its
+	 *  source, and a sign-in whose address the server could not look up is
+	 *  "Google account". */
+	function accountNames(s: SourceCatalogItem): string[] {
+		const generic = new Set([s.name, `${s.name} account`]);
+		const names = credentials.filter((c) => c.provider === s.id && c.is_active && !generic.has(c.name)).map((c) => c.name);
+		return [...new Set(names)];
+	}
+
+	/** A sign-in or key source takes a second account. A download is
+	 *  imported again from its own form. */
+	function takesAnother(s: SourceCatalogItem): boolean {
+		return !isImportSource(s.id) && (s.auth_kind === "via_proxy" || s.auth_kind === "api_key");
 	}
 
 	// ── kinds ─────────────────────────────────────────────────────────────
@@ -176,16 +200,38 @@
 							<Card list>
 								<ul aria-label={label}>
 									{#each shown as s, i (s.id)}
-										{@const line = connectedLine(s)}
+										{@const on = s.credential_count > 0}
+										{@const names = on ? accountNames(s) : []}
+										{@const mark = sourceMark(s.id, s.icon)}
 										<li class="more-row" style="--more-d: {0.04 + i * 0.04}s">
 											<div class="more-head">
+												<span class="more-tile" aria-hidden="true">
+													<Icon icon={mark.icon} width="20" style={mark.color ? `color: ${mark.color}` : undefined} />
+												</span>
 												<span class="more-words">
 													<span class="more-name">{s.name}</span>
-													{#if s.description}<span class="more-desc">{s.description}</span>{/if}
+													{#if names.length}
+														{#each names as n (n)}
+															<span class="more-desc more-account" title={n}>{n}</span>
+														{/each}
+													{:else if s.description}
+														<span class="more-desc">{s.description}</span>
+													{/if}
+													{#if on && takesAnother(s)}
+														<span class="more-another">
+															<TextAction
+																disabled={!!busy && busy !== s.id}
+																loading={busy === s.id}
+																onclick={() => connect(s)}
+															>
+																<span>Add another <span class="sr-only">{s.name}</span> account</span>
+															</TextAction>
+														</span>
+													{/if}
 												</span>
-												<span class="more-end">
-													{#if line}
-														<span class="more-on" title={line}>{line}</span>
+												<span class="more-end" class:more-end-on={on}>
+													{#if on}
+														<span class="more-on">Connected</span>
 													{:else if importing !== s.id}
 														<Button
 															variant="secondary"
@@ -199,7 +245,7 @@
 													{/if}
 												</span>
 											</div>
-											{#if !line && importing === s.id}
+											{#if !on && importing === s.id}
 												<div class="more-import">
 													<ImportCard sourceId={s.id} />
 													<p><TextAction quiet onclick={() => (importing = null)}>Close</TextAction></p>
@@ -291,6 +337,21 @@
 		min-height: 64px;
 		padding: 12px 16px;
 	}
+	/* The source's mark, in the tile Sources draws it in. */
+	.more-tile {
+		flex: none;
+		align-self: flex-start;
+		width: 40px;
+		height: 40px;
+		box-sizing: border-box;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-lg);
+		background: var(--color-background);
+		color: var(--color-foreground);
+	}
 	.more-words {
 		flex: 1;
 		min-width: 0;
@@ -308,12 +369,26 @@
 		color: var(--color-foreground-subtle);
 		text-wrap: pretty;
 	}
+	/* One account per line. An address has no spaces to wrap at, so a long
+	   one ends in an ellipsis and its title holds the whole. */
+	.more-account {
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+	}
+	.more-another {
+		margin-top: 4px;
+	}
 	.more-end {
 		flex: none;
 		display: grid;
 		justify-items: end;
 		min-width: 92px;
 		max-width: 240px;
+	}
+	/* "Connected" needs no room held for a button. */
+	.more-end-on {
+		min-width: 0;
 	}
 	.more-on {
 		display: block;
