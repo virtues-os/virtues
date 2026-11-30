@@ -32,6 +32,7 @@
 	import { setup } from "../setup.svelte";
 	import MeetWait from "../meet/MeetWait.svelte";
 	import MeetWall from "../meet/MeetWall.svelte";
+	import { markMeetSeen } from "../meet/MeetReadyNotice.svelte";
 	import MeetThreads from "../meet/MeetThreads.svelte";
 
 	interface Props {
@@ -94,7 +95,7 @@
 		meet?.pass.stopped_for_wallet
 			? "Your wallet ran out, so your server stopped writing your days. It writes the rest once you top up in Settings › Billing."
 			: meet?.pass.stopped_at_limit
-				? "Your server writes more of your last two weeks later, one day at a time."
+				? "Your server writes more of your last week later, one day at a time."
 				: null,
 	);
 
@@ -140,6 +141,12 @@
 			}
 			if (live) await read();
 		})();
+	});
+
+	// The wall on screen means this device has seen its pass's page, so the
+	// app shell's notice (MeetReadyNotice) has nothing to say about it.
+	$effect(() => {
+		if (phase === "wall") markMeetSeen(meet?.pass.started_at);
 	});
 
 	onDestroy(() => {

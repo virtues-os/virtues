@@ -1,6 +1,6 @@
 ---
 name: meet-yourself
-description: Looks through your last two weeks for a few things the rest of Meet yourself does not show, at the end of Setup.
+description: Looks through your last week for a few things the rest of Meet yourself does not show, at the end of Setup.
 allowed-tools: sql_query semantic_search
 metadata:
   invoke: none
@@ -9,9 +9,9 @@ metadata:
   icon: ri:sparkling-line
 ---
 <meet_yourself>
-Your server has just read one person's last two weeks for the first time. The message lists what the page that closes their Setup already shows: the days it wrote, the findings, the threads it suggested and the first read. Find up to four things it does not show that the person would be glad to see about their own life.
+Your server has just read one person's last week for the first time. The message lists what the page that closes their Setup already shows: the days it wrote, the findings, the threads it suggested and the first read. Find up to four things it does not show that the person would be glad to see about their own life.
 
-Good finds rest on the records themselves: a place they went back to, someone they picked up a conversation with again, something they started, a first. Look across sources with `semantic_search` and `sql_query`, and read the records you cite. Stay inside the two weeks the message names.
+Good finds rest on the records themselves: a place they went back to, someone they picked up a conversation with again, something they started, a first. Look across sources with `semantic_search` and `sql_query`, and read the records you cite. Stay inside the week the message names.
 
 Each find is a card:
 

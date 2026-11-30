@@ -488,11 +488,11 @@ sheet.
     that says reading or read, with no number. "Open Virtues now" leaves.
   - **Wall** (`MeetWall`): glass cards on one draggable plane, one column
     below 900px. "Meet yourself" stands in the middle with the compose
-    step's two sentences (`now_line`, `always_line`), the two weeks as day
+    step's two sentences (`now_line`, `always_line`), the week as day
     tiles above it and the first read below. The left side is "Over the
     years": favorites from any year, `compose.years` (calendar places you
     go back to, people who have written for years, with the year), and the
-    findings. The right side is "These two weeks": `wall.sleep` (each night
+    findings. The right side is "This week": `wall.sleep` (each night
     beside your usual range), named places, the skill's discoveries,
     threads, the quote, coming up and the days' people. Welcome's answer
     orders each side (`YEARS_ORDER`, `WEEKS_ORDER`). **Get started** goes
@@ -669,7 +669,7 @@ yourself calls it again. The pass:
 3. asks once for thread suggestions over the last 30 days
    (`api/thread_suggestions.rs`, table `app_thread_suggestions`), in one
    list;
-4. writes each of the last 14 finished days, oldest first, through the
+4. writes each of the last 7 finished days, oldest first, through the
    nightly chain. A day with too little in it gets no page, and a day that
    already has a page keeps it.
 

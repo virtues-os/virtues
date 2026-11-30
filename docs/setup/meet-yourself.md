@@ -1,6 +1,6 @@
 ---
 title: Meet yourself
-description: The last step of Setup in Virtues, where your server reads your last two weeks, shows what it found and suggests threads to start with.
+description: The last step of Setup in Virtues, where your server reads your last week, shows what it found and suggests threads to start with.
 updated: 2026-11-29
 ---
 
@@ -15,15 +15,16 @@ The first screen lists what your server is doing, in order:
 
 1. Matching the people across your contacts, calendar and mail.
 2. Finding what you're in the middle of.
-3. Writing your last two weeks, one day at a time, oldest first. The screen
+3. Writing your last week, one day at a time, oldest first. The screen
    says which day is written and which is next.
 4. Looking for patterns in your own history.
 5. Putting together Meet yourself.
 
 Under the list, a ring for each source you connected shows whether your
-server is still reading it. This takes a few minutes. Choose **Open Virtues
-now** to go into the app while it works. Your server keeps going, and Meet
-yourself waits for you.
+server is still reading it. The screen says about how many minutes are
+left, usually about fifteen. Choose **Open Virtues now** to go into the
+app while it works. Your server keeps going, and when Meet yourself is
+ready, Virtues says so with **Open**.
 
 ## What your server found
 
@@ -33,8 +34,8 @@ one column you scroll. Choose a card to open what it rests on.
 
 **Meet yourself** stands in the middle with two sentences under it: what
 your life is about right now, and what has run through it for years. Above
-it are your last two weeks, one day at a time, and each written day opens
-its page. Below it is your first read: a short piece about your two weeks,
+it is your last week, one day at a time, and each written day opens
+its page. Below it is your first read: a short piece about your week,
 written from your day pages and findings and saved as a page you can keep,
 edit or delete.
 
@@ -54,9 +55,9 @@ On one side, **Over the years**:
   December to February. A finding shows only when the difference is clear,
   with a small chart and a line that says what was compared.
 
-On the other side, **These two weeks**:
+On the other side, **This week**:
 
-- **Sleep each night.** Each night of the two weeks beside your usual
+- **Sleep each night.** Each night of the week beside your usual
   range, the middle half of your nights in the three months before. The
   range shows once there are enough of those nights.
 - **Where you went**, from the places you named.

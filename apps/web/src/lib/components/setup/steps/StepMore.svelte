@@ -285,7 +285,7 @@
 	{#if error}<p role="alert">{error}</p>{/if}
 
 	{#snippet actions()}
-		<p class="more-note">When you go on, your server starts writing up your last two weeks.</p>
+		<p class="more-note">When you go on, your server starts writing up your last week.</p>
 		{#if anyConnected}
 			<Button disabled={moving} onclick={() => moveOn("continued")}>Continue</Button>
 		{:else}

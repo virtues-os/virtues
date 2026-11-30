@@ -173,10 +173,12 @@ describe('StepMeet, while the pass runs', () => {
 	it('waits while the wall is composed, saying what your server is doing', async () => {
 		const onenter = open();
 		await settle();
-		expect(h1()).toBe('Reading your last two weeks');
-		expect(text()).toContain('Writing your last two weeks, one day at a time');
+		expect(h1()).toBe('Reading your last week');
+		expect(text()).toContain('Writing your last week, one day at a time');
 		expect(text()).toContain('Friday, November 20 is written. Saturday is next.');
 		expect(text()).toContain('Putting together Meet yourself');
+		// How long is left, in minutes, from the days still to write.
+		expect(text()).toMatch(/About \d+ minutes left\./);
 		// The rings name each source, with no numbers.
 		expect(target.querySelector('[aria-label="Messages: reading"]')).not.toBeNull();
 		expect(text()).not.toMatch(/\d+%/);
@@ -245,13 +247,13 @@ describe('StepMeet, the wall', () => {
 		expect(text()).toContain('For years: long walks by the river and dinners with David.');
 		expect(text()).not.toContain('This is what it found');
 		expect(text()).toContain('Over the years');
-		expect(text()).toContain('These two weeks');
+		expect(text()).toContain('This week');
 		expect(text()).toContain('Friends around a long table · Nov 20');
 		expect(text()).toContain('Blue Lake · 2023');
 		expect(text()).toContain('Café Rosa');
 		expect(text()).toContain('since 2020');
 		expect(text()).toContain('since 2016');
-		expect(target.querySelector('[aria-label="Hours asleep each night for two weeks, beside your usual range"]')).not.toBeNull();
+		expect(target.querySelector('[aria-label="Hours asleep each night this week, beside your usual range"]')).not.toBeNull();
 		expect(target.querySelectorAll('svg.sleep rect.night')).toHaveLength(14);
 		expect(text()).not.toMatch(/\b\d+ (days|people|places|messages|times|visits|nights)\b/);
 	});
@@ -278,7 +280,7 @@ describe('StepMeet, the wall', () => {
 		);
 		open();
 		await settle();
-		expect(text()).toContain('Your server writes more of your last two weeks later, one day at a time.');
+		expect(text()).toContain('Your server writes more of your last week later, one day at a time.');
 	});
 });
 

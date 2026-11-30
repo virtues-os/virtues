@@ -7,11 +7,11 @@
 
 	"Meet yourself" stands in the middle with two sentences under it: your
 	life right now, and what has run through it for years (`now_line`,
-	`always_line`, from the compose step). Above it are the two weeks a day
+	`always_line`, from the compose step). Above it is the week a day
 	at a time, and below it the first read. The left side is "Over the
 	years": favorite photos from any year, the places your calendar goes
 	back to, the people you have messaged for years, and the findings, which
-	compare years of nights. The right side is "These two weeks": each
+	compare years of nights. The right side is "This week": each
 	night's sleep beside your usual range, where you went, what your server
 	noticed (the skill's cards fade in when they arrive), the threads you're
 	in the middle of, a line from a day page, what's coming up, and who the
@@ -122,7 +122,7 @@
 		return ordered(out, WEEKS_ORDER[answer]);
 	});
 
-	/** The two weeks, oldest first: written days open their page. */
+	/** The week, oldest first: written days open their page. */
 	const days = $derived([...meet.days].reverse());
 	const firstRead = $derived(compose?.first_read ?? null);
 	const nowLine = $derived(compose?.now_line ?? null);
@@ -341,7 +341,7 @@
 		{@const c = sleepChart(it.sleep)}
 		<section class="lq g" aria-label="Sleep each night">
 			<span class="sleep-head"><span class="t ink">Sleep each night</span>{#if c.band}<span class="k legend"><span class="swatch"></span>Your usual</span>{/if}</span>
-			<svg class="sleep" viewBox="0 0 {SLEEP_W} {SLEEP_H}" role="img" aria-label="Hours asleep each night for two weeks{c.band ? ', beside your usual range' : ''}">
+			<svg class="sleep" viewBox="0 0 {SLEEP_W} {SLEEP_H}" role="img" aria-label="Hours asleep each night this week{c.band ? ', beside your usual range' : ''}">
 				{#if c.band}<rect class="band" x="0" y={c.band.y} width={SLEEP_W} height={c.band.h} />{/if}
 				{#each c.bars as b (b.key)}<rect class="night" x={b.x} y={b.y} width={b.w} height={b.h} rx="1.5" />{/each}
 				<line class="base" x1="0" x2={SLEEP_W} y1={SLEEP_H - 1.5} y2={SLEEP_H - 1.5} />
@@ -350,7 +350,7 @@
 		</section>
 	{:else if it.kind === "map"}
 		<section class="lq g g-tight" aria-label="Where you went">
-			<svg class="map" viewBox="0 0 284 124" role="img" aria-label="Where you went these two weeks: {andList(it.places.slice(0, 5).map((p) => p.name))}">
+			<svg class="map" viewBox="0 0 284 124" role="img" aria-label="Where you went this week: {andList(it.places.slice(0, 5).map((p) => p.name))}">
 				<rect width="284" height="124" rx="7" />
 				{#each dots(it.places) as dot (dot.name)}
 					<circle cx={dot.cx} cy={dot.cy} r="5" />
@@ -386,7 +386,7 @@
 		</div>
 	{:else if it.kind === "people"}
 		<div class="lq g">
-			<span class="k">Around your two weeks</span>
+			<span class="k">Around your week</span>
 			<span class="s">
 				{#each it.people as p, i (p.route)}<a href={p.route} onclick={(e) => open(e, p.route)}>{p.name}</a>{i < it.people.length - 2 ? ", " : i === it.people.length - 2 ? " and " : ""}{/each}
 			</span>
@@ -395,8 +395,8 @@
 {/snippet}
 
 {#snippet strip(list: SetupMeetDay[])}
-	<section class="strip" aria-label="Your two weeks, a day at a time">
-		<span class="k">Your two weeks</span>
+	<section class="strip" aria-label="Your week, a day at a time">
+		<span class="k">Your week</span>
 		<span class="tiles">
 			{#each list as d (d.date)}
 				{#if d.state === "written" && d.route}
@@ -428,7 +428,7 @@
 		{#if nowLine}
 			<p class="now">{nowLine}</p>
 		{:else}
-			<p class="lead">Your server read your last two weeks. This is what it found, and it keeps reading.</p>
+			<p class="lead">Your server read your last week. This is what it found, and it keeps reading.</p>
 		{/if}
 		{#if alwaysLine}<p class="always">{alwaysLine}</p>{/if}
 		<button type="button" class="start" onclick={onstart} disabled={entering}>{startLabel}</button>
@@ -462,7 +462,7 @@
 				{#each yearsItems as it, i (it.key)}<div class="cell" style:--i={i}>{@render card(it)}</div>{/each}
 			{/if}
 			{#if weeksItems.length}
-				<h2 class="side">These two weeks</h2>
+				<h2 class="side">This week</h2>
 				{#each weeksItems as it, i (it.key)}<div class="cell" style:--i={i}>{@render card(it)}</div>{/each}
 			{/if}
 		</div>
@@ -482,7 +482,7 @@
 				</div>
 				{#each rightCols as col, c (c)}
 					<div class="col" style:width="{COL}px">
-						{#if c === 0 && weeksItems.length}<h2 class="side">These two weeks</h2>{:else}<span class="side-space"></span>{/if}
+						{#if c === 0 && weeksItems.length}<h2 class="side">This week</h2>{:else}<span class="side-space"></span>{/if}
 						{#each col as it, i (it.key)}<div class="cell" style:--i={i + c}>{@render card(it)}</div>{/each}
 					</div>
 				{/each}

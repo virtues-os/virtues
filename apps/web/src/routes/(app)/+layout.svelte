@@ -10,6 +10,7 @@
 	import { ContextMenuProvider } from "$lib/components/contextMenu";
 	import { listenForWebLinks } from "$lib/utils/webLinks";
 	import SearchModal from "$lib/components/sidebar/SearchModal.svelte";
+	import MeetReadyNotice from "$lib/components/setup/meet/MeetReadyNotice.svelte";
 	import { search } from "$lib/stores/search.svelte";
 	import Background from "$lib/components/Background.svelte";
 	import DialogHost from "$lib/components/DialogHost.svelte";
@@ -460,6 +461,9 @@
 <svelte:head>
 	<title>{windowTitle}</title>
 </svelte:head>
+
+<!-- Says when Meet yourself is ready, after "Open Virtues now" left its wait. -->
+<MeetReadyNotice />
 
 <!-- Top-center everywhere, as onboarding and auth already are. On desktop the
      offset drops the toast just below the chrome row (tab bar + pane toolbar),

@@ -1,7 +1,7 @@
 //! Meet yourself: the wall the setup pass ends on, and the pass's compose
 //! step that writes the parts of it code can't.
 //!
-//! The wall has two sides. "These two weeks" is the pass's window: the day
+//! The wall has two sides. "This week" is the pass's window: the day
 //! pages, each night's sleep beside your usual range, the named places you
 //! went, what's coming up on the calendar, the suggested threads. "Over the
 //! years" is your longer history: favorite photos from any year, the people
@@ -25,7 +25,7 @@
 //! - two sentences for the middle of the wall: what your life is about right
 //!   now, citing the days, findings or threads, and what has run through it
 //!   for years, citing the longer history (`y1`);
-//! - the first read: a short piece about the two weeks, two or three
+//! - the first read: a short piece about the week, two or three
 //!   paragraphs, each citing the days or findings it rests on, saved as a
 //!   page;
 //! - a pull quote, one sentence copied from a day page;
@@ -94,10 +94,10 @@ const RECENT_DAYS: i64 = 90;
 /// standing meeting room), not a place you go back to.
 const ROUTINE_EVENTS: usize = 80;
 /// Your usual sleep is the middle half of the nights in the [`USUAL_DAYS`]
-/// before the two weeks, when there are at least [`USUAL_MIN_NIGHTS`].
+/// before the week, when there are at least [`USUAL_MIN_NIGHTS`].
 const USUAL_DAYS: i64 = 90;
 const USUAL_MIN_NIGHTS: usize = 30;
-/// The two weeks' sleep shows with at least this many nights in it.
+/// The week's sleep shows with at least this many nights in it.
 const MIN_WINDOW_NIGHTS: usize = 5;
 
 // ── What the page reads ─────────────────────────────────────────────────────
@@ -109,7 +109,7 @@ pub struct Wall {
     pub people: Vec<Person>,
     pub photos: Vec<Photo>,
     pub sources: Vec<Source>,
-    /// Each night of the two weeks, beside your usual range.
+    /// Each night of the week, beside your usual range.
     pub sleep: Option<SleepWeeks>,
 }
 
@@ -152,7 +152,7 @@ pub struct Photo {
 pub struct SleepWeeks {
     /// By the day you woke, oldest first.
     pub nights: Vec<SleepNight>,
-    /// Null until there are enough nights before the two weeks.
+    /// Null until there are enough nights before the week.
     pub usual: Option<UsualRange>,
 }
 
@@ -251,7 +251,7 @@ pub struct Discovery {
     pub routes: Vec<String>,
 }
 
-/// The wall's cards from existing tables, for the pass whose two weeks
+/// The wall's cards from existing tables, for the pass whose week
 /// begin at `since`. `tz` is the home zone days are read in.
 pub async fn wall(pool: &PgPool, since: DateTime<Utc>, tz: Tz) -> Result<Wall> {
     let now = Utc::now();
@@ -362,9 +362,9 @@ fn photo_when(day: NaiveDate, today: NaiveDate) -> String {
     if day.year() == today.year() { day.format("%b %-d").to_string() } else { day.year().to_string() }
 }
 
-/// Each night of the two weeks from `since`, by the day you woke, and your
+/// Each night of the week from `since`, by the day you woke, and your
 /// usual range from the nights before. None with fewer than
-/// [`MIN_WINDOW_NIGHTS`] nights in the two weeks.
+/// [`MIN_WINDOW_NIGHTS`] nights in the week.
 async fn sleep_weeks(pool: &PgPool, since: DateTime<Utc>, now: DateTime<Utc>, tz: Tz) -> Result<Option<SleepWeeks>> {
     use crate::dayline::sleep;
     let from = since - chrono::Duration::days(USUAL_DAYS);
@@ -845,13 +845,13 @@ pub async fn compose(pool: &PgPool, tz: Tz) -> Result<()> {
     Ok(())
 }
 
-const SYSTEM_PROMPT: &str = r#"You read what one person's server made in its first pass over their last two weeks, with a little of their longer history, and write a few small things for the page that closes their setup, called Meet yourself.
+const SYSTEM_PROMPT: &str = r#"You read what one person's server made in its first pass over their last week, with a little of their longer history, and write a few small things for the page that closes their setup, called Meet yourself.
 
 Each line in the digest starts with a handle in brackets: days [d1], findings [f1], suggested threads [s1], each thread's evidence [s1.e1], and the longer history [y1]. Cite by handle only, and only handles that are in the digest. Never describe anything the cited lines do not show.
 
-1. now: one sentence that starts "Right now you're" and says what this person's life is about these two weeks, with the specific things in it: what they are in the middle of, where their days went. 30 words at most. Cite the days, findings or threads it rests on.
+1. now: one sentence that starts "Right now you're" and says what this person's life is about this week, with the specific things in it: what they are in the middle of, where their days went. 30 words at most. Cite the days, findings or threads it rests on.
 2. always: one sentence that starts "For years:" and names the people, places or habits that run through the [y] lines. 25 words at most. Cite the [y] lines it rests on. Return null if there are no [y] lines or nothing clear runs through them.
-3. first_read: what these two weeks were like, written to the person as "you". A title of four to ten words, sentence case, with no period. Then two or three short paragraphs, 220 words at most in all. Each paragraph cites the days or findings it rests on. Be plain, warm and specific, and do not flatter. If the digest has fewer than three days, return null for first_read.
+3. first_read: what this week was like, written to the person as "you". A title of four to ten words, sentence case, with no period. Then two or three short paragraphs, 220 words at most in all. Each paragraph cites the days or findings it rests on. Be plain, warm and specific, and do not flatter. If the digest has fewer than three days, return null for first_read.
 4. quote: one sentence copied exactly, character for character, from one day's text: a vivid, ordinary moment, never a judgment of the person. Give the day's handle and the sentence. Return null if none fits.
 5. tasks: for each thread, up to three first steps the person could take next, each resting on one evidence line of that same thread. A title of two to eight words that starts with a verb, sentence case, with no period. No dates, deadlines or reminders. Leave a thread without tasks when nothing is clear.
 
@@ -1310,7 +1310,7 @@ fn skill_brief(input: &Input, first_read: Option<&str>) -> String {
         (Some(a), Some(b)) => (a.date, b.date),
         _ => return String::new(),
     };
-    let mut out = format!("The two weeks: {from} to {to}.\n\nThe page already shows:\n<days>\n");
+    let mut out = format!("The week: {from} to {to}.\n\nThe page already shows:\n<days>\n");
     for d in &input.days {
         out.push_str(&format!("- {} ({}): {}\n", d.date, d.date.weekday_name(), d.title));
     }
@@ -1464,7 +1464,7 @@ mod tests {
     fn checks_keep_only_what_rests_on_the_digest() {
         let r = reply(
             r#"```json
-{"first_read":{"title":"Two weeks of walks and boxes","paragraphs":[
+{"first_read":{"title":"A week of walks and boxes","paragraphs":[
   {"text":"You started your days on the river path.","cite":["d1","f1"]},
   {"text":"Invented paragraph.","cite":["d9"]},
   {"text":"You texted Nick five times about the couch.","cite":["d2"]},
@@ -1482,7 +1482,7 @@ mod tests {
         );
         let c = check(r, &input());
         let (title, paragraphs) = c.read.expect("a first read");
-        assert_eq!(title, "Two weeks of walks and boxes");
+        assert_eq!(title, "A week of walks and boxes");
         let texts: Vec<&str> = paragraphs.iter().map(|(t, _)| t.as_str()).collect();
         assert_eq!(texts, ["You started your days on the river path.", "The weekend went to the market and to packing."]);
         assert_eq!(paragraphs[1].1, [1, 2]);
@@ -1501,7 +1501,7 @@ mod tests {
     fn too_few_days_write_no_first_read() {
         let mut few = input();
         few.days.truncate(2);
-        let r = reply(r#"{"first_read":{"title":"Two weeks of walks and boxes","paragraphs":[{"text":"You walked.","cite":["d1"]}]}}"#);
+        let r = reply(r#"{"first_read":{"title":"A week of walks and boxes","paragraphs":[{"text":"You walked.","cite":["d1"]}]}}"#);
         assert_eq!(check(r, &few).read, None);
     }
 
@@ -1511,7 +1511,7 @@ mod tests {
         assert!(counts("You ran 3 runs this week."));
         assert!(counts("You walked every morning."));
         assert!(!counts("You walked the river path before nine."));
-        assert!(!counts("Two weeks of walks and boxes"));
+        assert!(!counts("A week of walks and boxes"));
     }
 
     #[test]
@@ -1553,12 +1553,12 @@ mod tests {
 
     #[test]
     fn the_brief_lists_what_the_page_shows() {
-        let brief = skill_brief(&input(), Some("Two weeks of walks and boxes"));
-        assert!(brief.starts_with("The two weeks: 2030-03-01 to 2030-03-03."));
+        let brief = skill_brief(&input(), Some("A week of walks and boxes"));
+        assert!(brief.starts_with("The week: 2030-03-01 to 2030-03-03."));
         assert!(brief.contains("- 2030-03-01 (Friday): A slow Friday"));
         assert!(brief.contains("- You sleep longer after an early walk."));
         assert!(brief.contains("- Moving house: Boxes and a lease."));
-        assert!(brief.contains("<first_read>Two weeks of walks and boxes</first_read>"));
+        assert!(brief.contains("<first_read>A week of walks and boxes</first_read>"));
         assert!(!brief.contains("Lease draft"), "evidence lines stay out");
     }
 
