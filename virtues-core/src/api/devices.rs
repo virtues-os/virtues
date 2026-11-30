@@ -481,6 +481,9 @@ pub async fn enroll_peer(
                 StatusCode::OK,
                 Json(json!({
                     "device_id": p.device_id,
+                    "skill_ids": p.applet_ids,
+                    // For an app built before the rename to skills.
+                    // TODO(2026-11-30): drop once no app older than release A is in use.
                     "applet_ids": p.applet_ids,
                     "box_node_id": box_node_id,
                     "relay_url": relay_url,

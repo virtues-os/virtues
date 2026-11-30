@@ -8,9 +8,9 @@ class Uploader {
     private var timer: DispatchSourceTimer?
 
     /// Resolved `mac_ingest` webhook applet id. Normally comes from
-    /// `config.appletIds`; refetched into here when that one is dead.
+    /// `config.skillIds`; refetched into here when that one is dead.
     ///
-    /// Takes precedence over `config.appletIds` once set. It has to: the
+    /// Takes precedence over `config.skillIds` once set. It has to: the
     /// config is a `let` read from disk at pair time, so if the id there ever
     /// stops existing box-side there is no other way to move off it.
     private var cachedAppletId: String?
@@ -640,7 +640,7 @@ class Uploader {
         if !appletIdIsStale, let id = cachedAppletId {
             return id
         }
-        if !appletIdIsStale, let id = config.appletIds["mac_ingest"] {
+        if !appletIdIsStale, let id = config.skillIds["mac_ingest"] {
             return id
         }
         if let id = await refetchMacActivityAppletId() {
@@ -665,14 +665,14 @@ class Uploader {
     /// Best-effort: a failed write costs one more recovery cycle next launch,
     /// which is strictly better than taking collection down over it.
     private func persistAppletId(_ id: String) {
-        var ids = config.appletIds
+        var ids = config.skillIds
         guard ids["mac_ingest"] != id else { return }
         ids["mac_ingest"] = id
         do {
             try Config(
                 deviceId: config.deviceId,
                 apiEndpoint: config.apiEndpoint,
-                appletIds: ids,
+                skillIds: ids,
                 boxNodeId: config.boxNodeId,
                 relayUrl: config.relayUrl,
                 createdAt: config.createdAt,
@@ -695,7 +695,8 @@ class Uploader {
             let (data, http) = try await BoxTransport.shared.send(request)
             guard http.statusCode == 200,
                   let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let ids = json["applet_ids"] as? [String: String] else {
+                  // `applet_ids` is all a server from before the rename to skills sends.
+                  let ids = (json["skill_ids"] as? [String: String]) ?? (json["applet_ids"] as? [String: String]) else {
                 return nil
             }
             return ids["mac_ingest"]

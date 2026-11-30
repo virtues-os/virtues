@@ -416,7 +416,7 @@ mod tests {
       relay_url: Some("https://relay.example.com/".into()),
       box_direct_addrs: vec!["192.168.1.20:7300".into()],
       device_secret_hex: seed.map(str::to_string),
-      applet_ids: Default::default(),
+      skill_ids: Default::default(),
     }
   }
 

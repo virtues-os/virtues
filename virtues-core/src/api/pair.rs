@@ -813,6 +813,12 @@ pub struct ConsumeResponse {
     /// so the device knows which webhook id to POST each stream flush to. Empty
     /// for non-collector devices.
     #[serde(skip_serializing_if = "std::collections::HashMap::is_empty", default)]
+    pub skill_ids: std::collections::HashMap<String, String>,
+    /// The same map under its name before the rename to skills, which an app
+    /// built before release A reads.
+    // TODO(2026-11-30): drop once no app older than release A is in use
+    // (agents/plan/applet-removal-plan.md, the stored names).
+    #[serde(skip_serializing_if = "std::collections::HashMap::is_empty", default)]
     pub applet_ids: std::collections::HashMap<String, String>,
     /// The box's iroh **EndpointId** (hex) — the device dials this to reach the
     /// box. Present once the box's iroh endpoint is up; `None` otherwise.
@@ -1228,6 +1234,7 @@ pub async fn consume_handler(
         Json(ConsumeResponse {
             device_id,
             redirect: "/".to_string(),
+            skill_ids: applet_ids.clone(),
             applet_ids,
             box_node_id,
             relay_url,

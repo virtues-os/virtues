@@ -129,7 +129,7 @@
         "ref": { "type": "string", "required": true, "html": "ref" },
         "height": { "type": "int", "default": null, "html": "height" }
       },
-      "html": [{ "tag": "virtues-applet" }]
+      "html": [{ "tag": "virtues-site" }, { "tag": "virtues-applet", "parseOnly": true }]
     },
     "figure": {
       "group": "block", "atom": true, "id": true,

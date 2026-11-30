@@ -348,6 +348,15 @@ In order.
       `enabled_tools` move with piece 5.
    3. **What a device or page keeps**: the pairing key `skill_ids` beside
       `applet_ids`, and the page block `virtues-site`, read in both forms.
+      Built on `wave`: the pairing replies and the device-ids route send
+      both keys; the reach client and the Mac collector read `skill_ids`
+      and fall back to `applet_ids`, and save the map as `skill_ids` while
+      still reading records saved as `applet_ids` or `action_ids`. The
+      document contract writes `<virtues-site>` and still reads
+      `<virtues-applet>`, so the model's tag guide names the new tag. The
+      node's own name, `applet`, is stored in each page's document state;
+      it is renamed with piece 5 through a contract version, since an app on
+      the older contract drops a node it cannot name.
    4. **Routes**: the `/` menu moves to its own path, then `/api/skills`,
       with the old routes answering too.
    5. **The code's names**: Rust modules and types, the repo folder, the

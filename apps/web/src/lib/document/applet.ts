@@ -10,12 +10,13 @@ import { getApplet } from '$lib/api/client';
 export const DEFAULT_APPLET_HEIGHT = 420;
 
 /**
- * An applet block as page text, for a page that starts with one. The tag and
- * its attribute are the document contract's (`contract.json`, `applet`).
+ * A site block as page text, for a page that starts with one. The tag and
+ * its attribute are the document contract's (`contract.json`, `applet`),
+ * which also reads the tag it had before the rename, `virtues-applet`.
  */
 export function appletBlockText(ref: string): string {
 	const safe = ref.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
-	return `<virtues-applet ref="${safe}"></virtues-applet>`;
+	return `<virtues-site ref="${safe}"></virtues-site>`;
 }
 
 const names = new Map<string, Promise<string | null>>();

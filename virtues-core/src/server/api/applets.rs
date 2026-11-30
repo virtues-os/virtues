@@ -1053,6 +1053,9 @@ pub async fn device_applet_ids_handler(
             StatusCode::OK,
             Json(serde_json::json!({
                 "device_id": user.device_id,
+                "skill_ids": applet_ids,
+                // For an app built before the rename to skills.
+                // TODO(2026-11-30): drop once no app older than release A is in use.
                 "applet_ids": applet_ids,
             })),
         )

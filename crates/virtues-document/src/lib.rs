@@ -714,6 +714,15 @@ mod tests {
         assert_eq!(contract().version, 3);
     }
 
+    /// A page saved before the rename to skills holds `<virtues-applet>`,
+    /// which still reads; a page is written with `<virtues-site>`.
+    #[test]
+    fn a_site_block_reads_the_old_tag_and_writes_the_new_one() {
+        let o = parse_html("<virtues-applet ref=\"tea-log\" height=\"240\"></virtues-applet>", "doc");
+        assert!(o.errors.is_empty(), "{:?}", o.errors);
+        assert_eq!(to_html(&o.nodes, false), "<virtues-site ref=\"tea-log\" height=\"240\"></virtues-site>");
+    }
+
     #[test]
     fn the_tag_guide_names_what_a_writer_may_use() {
         assert_eq!(
@@ -722,7 +731,7 @@ mod tests {
              <ul data-type=\"taskList\"> <li data-type=\"taskItem\" data-checked=\"true|false\"> <pre data-language> \
              <hr> <img src alt width> <audio src data-name></audio> <video src data-name></video> \
              <virtues-file src data-name></virtues-file> <table> <tr> <th colspan rowspan align=\"left|center|right\"> \
-             <td colspan rowspan align=\"left|center|right\"> <virtues-applet ref height></virtues-applet> \
+             <td colspan rowspan align=\"left|center|right\"> <virtues-site ref height></virtues-site> \
              <virtues-figure kind=\"quote|thread|route|picture|chart\" text who ref refs src caption data-style time chart sql data-rows></virtues-figure>\n\
              Inline: <br> <virtues-mention to label></virtues-mention> <virtues-footnote label note></virtues-footnote>\n\
              Marks: <a href> <strong> <em> <u> <s> <mark> <virtues-veil> <code>"

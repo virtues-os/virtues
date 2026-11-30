@@ -31,11 +31,14 @@ pub struct PairedBox {
     /// reach layer builds its iroh endpoint from this. `None` for legacy pairings.
     #[serde(default)]
     pub device_secret_hex: Option<String>,
-    /// Device-anchored webhook applet ids from consume, e.g.
-    /// `{"ios_ingest": "applet_…"}`. The upload coordinator POSTs collector
-    /// batches to `/webhook/{applet_id}`. Empty on the desktop (it only proxies).
+    /// Device-anchored webhook skill ids from consume, e.g.
+    /// `{"ios_ingest": "ios-ingest.dev_…"}`. The upload coordinator POSTs
+    /// collector batches to `/webhook/{id}`. Empty on the desktop (it only
+    /// proxies).
     ///
-    /// `alias = "action_ids"` is not decoration — it is a data migration.
+    /// The aliases are not decoration — they are data migrations. Records
+    /// written before the rename to skills (agents/plan/applet-removal-plan.md,
+    /// slice 7) say `applet_ids`, and older ones `action_ids`.
     /// `e174f130` renamed this field on 2026-07-30 ("drop the deprecation shims
     /// — break it properly"), reasoning that nothing pre-launch needed
     /// humouring. That was true of the wire and false of every pairing record
@@ -48,8 +51,8 @@ pub struct PairedBox {
     ///
     /// Keep the alias. Renaming a stored field costs one line to carry the old
     /// records across, and a re-pair from every device if you skip it.
-    #[serde(default, alias = "action_ids")]
-    pub applet_ids: std::collections::HashMap<String, String>,
+    #[serde(default, alias = "applet_ids", alias = "action_ids")]
+    pub skill_ids: std::collections::HashMap<String, String>,
 }
 
 #[cfg(test)]
@@ -67,19 +70,31 @@ mod tests {
         }"#;
         let rec: PairedBox = serde_json::from_str(legacy).expect("legacy record");
         assert_eq!(
-            rec.applet_ids.get("ios_ingest").map(String::as_str),
+            rec.skill_ids.get("ios_ingest").map(String::as_str),
             Some("applet_ios_ingest_dev_abc"),
             "the alias is what keeps an existing pairing working"
         );
     }
 
     #[test]
-    fn current_applet_ids_load() {
-        let current = r#"{
+    fn applet_ids_from_before_the_rename_to_skills_load() {
+        let before = r#"{
             "box_url": "http://10.0.0.5:8000",
             "applet_ids": {"ios_ingest": "applet_x"}
         }"#;
+        let rec: PairedBox = serde_json::from_str(before).expect("record from before the rename");
+        assert_eq!(rec.skill_ids.get("ios_ingest").map(String::as_str), Some("applet_x"));
+    }
+
+    #[test]
+    fn skill_ids_load_and_are_written_under_that_name() {
+        let current = r#"{
+            "box_url": "http://10.0.0.5:8000",
+            "skill_ids": {"ios_ingest": "ios-ingest.dev_x"}
+        }"#;
         let rec: PairedBox = serde_json::from_str(current).expect("current record");
-        assert_eq!(rec.applet_ids.get("ios_ingest").map(String::as_str), Some("applet_x"));
+        assert_eq!(rec.skill_ids.get("ios_ingest").map(String::as_str), Some("ios-ingest.dev_x"));
+        let written = serde_json::to_value(&rec).unwrap();
+        assert!(written.get("skill_ids").is_some() && written.get("applet_ids").is_none(), "{written}");
     }
 }
