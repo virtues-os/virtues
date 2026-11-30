@@ -100,6 +100,15 @@ WRITTEN_BY_DDL = {
 CATALOG_SRC = "crates/virtues-registry/src/sql_catalog.rs"
 
 
+# Columns a writer names only in a statement it builds at run time, which the
+# text scan above cannot read. Every entry names the writer.
+WRITTEN_BY_BUILT_SQL = {
+    # sessionize/threads.rs: `INSERT INTO {table} (...{extra_cols})`, where
+    # extra_cols is ", subject, is_automated" for email threads.
+    ("data_email_session", "subject"),
+}
+
+
 def catalog(root):
     src = (root / CATALOG_SRC).read_text()
     out = {}
@@ -128,7 +137,8 @@ def check_catalog(url, written, cache, bad):
                 bad.append(f"catalog: {table}.{c} advertised but does not exist")
             elif (c not in written.get(table, set())
                   and c not in defaulted
-                  and (table, c) not in WRITTEN_BY_DDL):
+                  and (table, c) not in WRITTEN_BY_DDL
+                  and (table, c) not in WRITTEN_BY_BUILT_SQL):
                 bad.append(f"catalog: {table}.{c} advertised but NO writer names it")
     return n
 
