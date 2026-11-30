@@ -2,7 +2,7 @@
 
 **Status:** Proposed 2026-11-29, revised the same day after an audit. The word,
 the page's main choices and three of the plan's decisions are the project
-owner's. Slices 0 to 5 are built on wave and have not been run on a real
+owner's. Slices 0 to 6 are built on wave and have not been run on a real
 server.
 
 ## Why records need a session
@@ -550,7 +550,32 @@ phone number or an address, and is sent as "Them". Nothing on a page marks it.
    within a chunk. Call start and stop has no source yet: no call recordings
    reach the server. Turning any boundary on waits for the numbers from a real
    server.
-6. **Email conversations and AI chats.**
+6. **Email conversations and AI chats. Built 2026-11-30, not yet run on a
+   real server.** The project owner's picks, 11-30: revived threads "Measure
+   first", AI chats "Pairs as exchanges", scope "your recommendation" (titles
+   and summaries, and the page). Migration 0132 adds `data_email_session` (one
+   per thread, with `subject` and `is_automated`) and `data_ai_chat_session`
+   (one per imported chat), and lets `data_session_exchange` hold AI chat
+   exchanges: a question and the answers to it. `sessionize/threads.rs` rolls
+   both up from their `conversation_id`, carries ids like the other kinds,
+   splits each email's quoted replies and signature off its own words, and
+   marks a thread only automated senders wrote to (`is_automated_address`
+   moved to `virtues_helpers::handles`). A conversation closes a day after its
+   last member. `sessionize::Kind` names the three kinds; one background loop
+   (`sessionize::spawn`) keeps all three current and titles what closed. The
+   Lite call takes an email thread email by email (no headings) and an AI chat
+   exchange by exchange; an automated thread gets no call, and one email or
+   one question and answer is enough for a call. Both kinds are searchable
+   once closed, and their search hits link to the conversation page, which
+   shows an email thread one section per email with the rest of each email
+   folded, and an AI chat question by question. "Part of" covers emails and
+   AI chat turns (`/api/conversations/of/:id`), a person's conversations
+   include email threads, and deleting an email or a turn re-cuts its
+   conversation. `virtues session-check` adds a histogram of the gaps inside
+   email threads and how many conversations a 7, 30 or 90 day split would
+   add. The semantic search domain "email" now means email; it pointed at
+   messages before. Tried on the real Lite model with invented threads and
+   chats; not run on a real server.
 7. **Threads.** Items that link conversations and exchanges, magnets filing
    them, the Lite call filing into Automatic threads and suggesting the rest,
    arcs as suggestions, links moved on a merge.
@@ -559,7 +584,9 @@ phone number or an address, and is sent as "Them". Nothing on a page marks it.
 ## Open decisions
 
 1. **The exchange gap.** The labels decide.
-2. **When a revived email thread** becomes a new conversation.
+2. **When a revived email thread** becomes a new conversation. Each thread is
+   one conversation until `virtues session-check`'s email gap histogram has
+   been read on a real server (the project owner, 11-30: "Measure first").
 3. **Speaker continuity in transcription:** pass the previous chunk's summary
    and speakers into the next chunk's call, at a higher cost per chunk.
 4. **Conversations of one or two messages:** a row for each (built that way,

@@ -467,12 +467,20 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
         Commands::SummarizeConversations { days, limit } => {
             virtues.database.connect().await?;
             let since = chrono::Utc::now() - chrono::Duration::days(days);
-            let o = crate::sessionize::summaries::run_pass(virtues.database.pool(), since, limit, false).await?;
-            println!(
-                "Asked about {} conversations: {} titled, {} changed while asked and left for later, {} failed.",
-                o.asked, o.written, o.moved, o.failed
-            );
-            if o.failed > 0 {
+            let mut failed = 0;
+            for kind in crate::sessionize::Kind::ALL {
+                let o = crate::sessionize::summaries::run_pass(virtues.database.pool(), kind, since, limit, false).await?;
+                println!(
+                    "{}: asked about {} conversations, {} titled, {} changed while asked and left for later, {} failed.",
+                    kind.ontology(),
+                    o.asked,
+                    o.written,
+                    o.moved,
+                    o.failed
+                );
+                failed += o.failed;
+            }
+            if failed > 0 {
                 std::process::exit(1);
             }
         }

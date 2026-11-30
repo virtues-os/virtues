@@ -78,11 +78,11 @@ const RECUT_SLACK: Duration = Duration::hours(48);
 const CLOSE_AFTER_QUIET: Duration = Duration::hours(48);
 
 /// How often the background pass runs.
-const TICK: std::time::Duration = std::time::Duration::from_secs(900);
+pub(super) const TICK: std::time::Duration = std::time::Duration::from_secs(900);
 
 /// A pass reads rows changed since the last pass started, less this, so a row
 /// committed while the last pass was reading is not missed.
-const SINCE_SLACK: Duration = Duration::minutes(5);
+pub(super) const SINCE_SLACK: Duration = Duration::minutes(5);
 
 /// One message, as the sessionizer reads it.
 #[derive(Debug, Clone)]
@@ -739,52 +739,6 @@ pub async fn rebuild_span(pool: &PgPool, from: DateTime<Utc>, to: DateTime<Utc>)
         outcome.conversations += 1;
     }
     Ok(outcome)
-}
-
-/// Run the pass every [`TICK`] in the background, then title what closed
-/// ([`super::summaries`]). The first pass runs at once; on a server with no
-/// sessions it cuts every conversation from its start.
-pub fn spawn(pool: PgPool) {
-    tokio::spawn(async move {
-        let mut ticker = tokio::time::interval(TICK);
-        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        let mut since: Option<DateTime<Utc>> = None;
-        loop {
-            ticker.tick().await;
-            let started = Utc::now();
-            let scope = since.map_or(Scope::Auto, Scope::Since);
-            match run_pass(&pool, scope).await {
-                Ok(o) => {
-                    since = Some(started - SINCE_SLACK);
-                    if o.conversations > 0 || o.failed > 0 {
-                        tracing::info!(
-                            conversations = o.conversations,
-                            failed = o.failed,
-                            sessions = o.written.sessions,
-                            exchanges = o.written.exchanges,
-                            "message sessions rebuilt"
-                        );
-                    }
-                }
-                // `since` stays where it was, so the next pass covers this one.
-                Err(e) => tracing::warn!(error = %e, "message session pass failed"),
-            }
-            // Then title what closed, on the Lite slot. A failure leaves the
-            // conversations untitled and is tried again later.
-            let since = Utc::now() - super::summaries::RECENT;
-            match super::summaries::run_pass(&pool, since, super::summaries::PER_PASS, true).await {
-                Ok(o) if o.asked > 0 => tracing::info!(
-                    asked = o.asked,
-                    written = o.written,
-                    moved = o.moved,
-                    failed = o.failed,
-                    "message conversations titled"
-                ),
-                Ok(_) => {}
-                Err(e) => tracing::warn!(error = %e, "message conversation titles failed"),
-            }
-        }
-    });
 }
 
 #[cfg(test)]

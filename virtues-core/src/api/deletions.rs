@@ -143,6 +143,12 @@ async fn table(pool: &PgPool, name: &str) -> Result<Table> {
                 "`{name}` is rebuilt from messages. Delete the messages (data_communication_message) \
                  instead, and the sessions follow."
             ),
+            "data_email_session" => "data_email_session is rebuilt from email. Delete the emails \
+                 (data_communication_email) instead, and the conversations follow."
+                .to_string(),
+            "data_ai_chat_session" => "data_ai_chat_session is rebuilt from imported AI chats. Delete their turns \
+                 (data_content_conversation) instead, and the conversations follow."
+                .to_string(),
             _ => format!("`{name}` has no source id, so its rows cannot be kept from coming back."),
         }));
     }
@@ -641,6 +647,11 @@ pub struct Removed {
     /// The span whose message sessions are rebuilt from what is left.
     #[serde(skip)]
     message_span: Option<(DateTime<Utc>, DateTime<Utc>)>,
+    /// The spans whose email and AI chat conversations are rebuilt.
+    #[serde(skip)]
+    email_span: Option<(DateTime<Utc>, DateTime<Utc>)>,
+    #[serde(skip)]
+    ai_chat_span: Option<(DateTime<Utc>, DateTime<Utc>)>,
     /// The `source_provider` of every row deleted, which says whose raw files
     /// to read.
     #[serde(skip)]
@@ -724,6 +735,7 @@ async fn run(pool: &PgPool, id: &str) -> Result<Value> {
     remove_raw_copies(pool, id, &mut removed).await?;
     rebuild_audio_sessions(pool, &removed).await;
     rebuild_message_sessions(pool, &removed).await;
+    rebuild_thread_sessions(pool, &removed).await;
     Ok(removed.receipt())
 }
 
@@ -787,6 +799,7 @@ pub async fn delete_rows(pool: &PgPool, table_name: &str, ids: &[String]) -> Res
     }
     rebuild_audio_sessions(pool, &removed).await;
     rebuild_message_sessions(pool, &removed).await;
+    rebuild_thread_sessions(pool, &removed).await;
 
     let (status, error) = match &outcome {
         Ok(()) => ("done", None),
@@ -966,8 +979,11 @@ async fn delete_batch(
             if matches!(table.name.as_str(), "data_audio_recording" | "data_communication_transcription") {
                 removed.audio_span = widen(removed.audio_span, e, l);
             }
-            if table.name == "data_communication_message" {
-                removed.message_span = widen(removed.message_span, e, l);
+            match table.name.as_str() {
+                "data_communication_message" => removed.message_span = widen(removed.message_span, e, l),
+                "data_communication_email" => removed.email_span = widen(removed.email_span, e, l),
+                "data_content_conversation" => removed.ai_chat_span = widen(removed.ai_chat_span, e, l),
+                _ => {}
             }
         }
     }
@@ -1156,6 +1172,20 @@ async fn rebuild_audio_sessions(pool: &PgPool, removed: &Removed) {
         }
         let Some(next) = day.succ_opt() else { break };
         day = next;
+    }
+}
+
+/// Email and AI chat conversations carry their members' words, and later a
+/// title and summary written from them. Rebuild every one overlapping the
+/// deleted span; one with no members left is removed. A failure is logged,
+/// and the next background pass redoes it.
+async fn rebuild_thread_sessions(pool: &PgPool, removed: &Removed) {
+    use crate::sessionize::{threads, Kind};
+    for (kind, span) in [(Kind::Email, removed.email_span), (Kind::AiChat, removed.ai_chat_span)] {
+        let Some((earliest, latest)) = span else { continue };
+        if let Err(e) = threads::rebuild_span(pool, kind, earliest, latest).await {
+            tracing::warn!(kind = kind.ontology(), error = %e, "deletion: conversations not rebuilt");
+        }
     }
 }
 

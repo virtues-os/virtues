@@ -18,6 +18,7 @@ use sqlx::{PgPool, Row};
 
 use crate::error::{Error, Result};
 use crate::sessionize::messages::{day_tz, ONTOLOGY};
+use crate::sessionize::Kind;
 
 /// The longest title you can give a conversation, in characters.
 const TITLE_MAX: usize = 120;
@@ -54,6 +55,9 @@ pub struct Turn {
     pub from_me: bool,
     pub who: String,
     pub body: Option<String>,
+    /// What was split off an email: its quoted replies and signature, shown
+    /// folded under it.
+    pub quoted: Option<String>,
     pub attachments: Vec<Attachment>,
     pub reactions: Vec<Reaction>,
 }
@@ -90,6 +94,10 @@ pub struct Link {
 #[derive(Debug, Serialize)]
 pub struct Conversation {
     pub id: String,
+    /// "messages", "email" or "ai_chat".
+    pub kind: &'static str,
+    /// An email thread's subject, without its reply prefixes.
+    pub subject: Option<String>,
     /// The title, or the fixed label ("Tuesday evening") while it has none.
     pub label: String,
     pub title: Option<String>,
@@ -133,22 +141,28 @@ pub struct PartOf {
     pub label: String,
 }
 
-/// The id a conversation has now: `id` itself, or where a merge sent it.
-/// NotFound when neither exists.
-pub async fn resolve(pool: &PgPool, id: &str) -> Result<String> {
-    let found: Option<String> = sqlx::query_scalar(
-        "SELECT id FROM data_message_session WHERE id = $1 \
-         UNION ALL \
-         SELECT r.to_id FROM wiki_session_redirects r \
-           JOIN data_message_session s ON s.id = r.to_id \
-         WHERE r.from_ontology = $2 AND r.from_id = $1 \
-         LIMIT 1",
-    )
-    .bind(id)
-    .bind(ONTOLOGY)
-    .fetch_optional(pool)
-    .await?;
-    found.ok_or_else(|| Error::NotFound("That conversation isn't on your server. Its messages may have been deleted.".into()))
+/// What kind of conversation `id` is, and the id it has now: `id` itself, or
+/// where a merge sent it. NotFound when neither exists.
+pub async fn resolve(pool: &PgPool, id: &str) -> Result<(Kind, String)> {
+    for kind in Kind::ALL {
+        let found: Option<String> = sqlx::query_scalar(&format!(
+            "SELECT id FROM {table} WHERE id = $1 \
+             UNION ALL \
+             SELECT r.to_id FROM wiki_session_redirects r \
+               JOIN {table} s ON s.id = r.to_id \
+             WHERE r.from_ontology = $2 AND r.from_id = $1 \
+             LIMIT 1",
+            table = kind.table()
+        ))
+        .bind(id)
+        .bind(kind.ontology())
+        .fetch_optional(pool)
+        .await?;
+        if let Some(found) = found {
+            return Ok((kind, found));
+        }
+    }
+    Err(Error::NotFound("That conversation isn't on your server. Its messages may have been deleted.".into()))
 }
 
 /// The label a conversation shows while it has no title: the day and the part
@@ -204,7 +218,15 @@ impl Zones {
 /// One conversation, whole, for its page. Opening it marks it opened, which
 /// keeps its title from changing if a backfill later adds messages to it.
 pub async fn get_conversation(pool: &PgPool, id: &str) -> Result<Conversation> {
-    let id = resolve(pool, id).await?;
+    let (kind, id) = resolve(pool, id).await?;
+    match kind {
+        Kind::Messages => message_conversation(pool, id).await,
+        Kind::Email | Kind::AiChat => thread_conversation(pool, kind, id).await,
+    }
+}
+
+/// A message conversation, whole.
+async fn message_conversation(pool: &PgPool, id: String) -> Result<Conversation> {
     let row = sqlx::query(
         "UPDATE data_message_session SET opened_at = COALESCE(opened_at, now()) WHERE id = $1 \
          RETURNING conversation_id, is_group_message, started_at, ended_at, participant_ids, title, \
@@ -284,6 +306,7 @@ pub async fn get_conversation(pool: &PgPool, id: &str) -> Result<Conversation> {
             from_me,
             who,
             body: r.try_get::<Option<String>, _>("body")?.filter(|b| !b.trim().is_empty()),
+            quoted: None,
             attachments: read_attachments(attachments.as_ref()),
             reactions: Vec::new(),
         });
@@ -327,12 +350,14 @@ pub async fn get_conversation(pool: &PgPool, id: &str) -> Result<Conversation> {
     let exchanges: Vec<Exchange> = exchanges.into_iter().map(|(e, _)| e).collect();
 
     let with = people(pool, &participant_ids, &exchanges).await?;
-    let earlier = neighbor(pool, &mut zones, &conversation_id, started_at, true).await?;
-    let later = neighbor(pool, &mut zones, &conversation_id, started_at, false).await?;
+    let earlier = neighbor(pool, &mut zones, Kind::Messages, &conversation_id, started_at, true).await?;
+    let later = neighbor(pool, &mut zones, Kind::Messages, &conversation_id, started_at, false).await?;
     let links = links(pool, &mut zones, &id).await?;
 
     Ok(Conversation {
         id,
+        kind: "messages",
+        subject: None,
         label,
         title,
         is_title_yours: row.try_get("is_title_yours")?,
@@ -351,6 +376,110 @@ pub async fn get_conversation(pool: &PgPool, id: &str) -> Result<Conversation> {
         earlier,
         later,
         links,
+    })
+}
+
+/// An email thread or an AI chat, whole. Each email is a section of its own,
+/// its quoted replies and signature kept apart to be shown folded. Each
+/// question and its answers in an AI chat is an exchange.
+async fn thread_conversation(pool: &PgPool, kind: Kind, id: String) -> Result<Conversation> {
+    let subject_col = if kind == Kind::Email { "subject" } else { "NULL::text AS subject" };
+    let row = sqlx::query(&format!(
+        "UPDATE {} SET opened_at = COALESCE(opened_at, now()) WHERE id = $1 \
+         RETURNING conversation_id, started_at, ended_at, participant_ids, title, is_title_yours, summary, \
+                   summary_model, is_open, source_provider, {subject_col}",
+        kind.table()
+    ))
+    .bind(&id)
+    .fetch_one(pool)
+    .await?;
+    let conversation_id: String = row.try_get("conversation_id")?;
+    let started_at: DateTime<Utc> = row.try_get("started_at")?;
+    let participant_ids: Vec<String> = row.try_get("participant_ids")?;
+    let title: Option<String> = row.try_get("title")?;
+    let subject: Option<String> = row.try_get("subject")?;
+    let provider: String = row.try_get("source_provider")?;
+
+    let mut zones = Zones::default();
+    let tz = zones.of(pool, started_at).await?;
+    let label = zones.label(pool, title.as_deref().or(subject.as_deref()), started_at).await?;
+    let members = crate::sessionize::threads::load_members(pool, kind, &conversation_id).await?;
+    let turn = |m: &crate::sessionize::threads::Member| Turn {
+        id: m.id.clone(),
+        at: m.at,
+        from_me: m.from_me,
+        who: m.who.clone(),
+        body: (!m.text.is_empty()).then(|| m.text.clone()),
+        quoted: m.quoted.clone(),
+        attachments: Vec::new(),
+        reactions: Vec::new(),
+    };
+
+    let mut exchanges = Vec::new();
+    if kind == Kind::Email {
+        for (n, m) in members.iter().enumerate() {
+            exchanges.push(Exchange { id: m.id.clone(), ordinal: n as i32, heading: None, started_at: m.at, turns: vec![turn(m)] });
+        }
+    } else {
+        for r in sqlx::query(
+            "SELECT id, ordinal, heading, started_at, ended_at FROM data_session_exchange \
+             WHERE session_ontology = $1 AND session_id = $2 ORDER BY ordinal",
+        )
+        .bind(kind.ontology())
+        .bind(&id)
+        .fetch_all(pool)
+        .await?
+        {
+            let (from, to): (DateTime<Utc>, DateTime<Utc>) = (r.try_get("started_at")?, r.try_get("ended_at")?);
+            exchanges.push(Exchange {
+                id: r.try_get("id")?,
+                ordinal: r.try_get("ordinal")?,
+                heading: r.try_get("heading")?,
+                started_at: from,
+                turns: members.iter().filter(|m| m.at >= from && m.at <= to).map(turn).collect(),
+            });
+        }
+    }
+
+    let assistant = members.iter().find(|m| !m.from_me).map_or("an AI assistant".to_string(), |m| m.who.clone());
+    let how = match kind {
+        Kind::Email => match provider.to_ascii_lowercase().as_str() {
+            "gmail" | "google" => "Gmail".to_string(),
+            "outlook" | "microsoft" => "Outlook".to_string(),
+            _ => "Email".to_string(),
+        },
+        _ => format!("Imported from {}", assistant),
+    };
+    let with = if kind == Kind::AiChat {
+        vec![Person { id: None, name: assistant.clone() }]
+    } else {
+        people(pool, &participant_ids, &exchanges).await?
+    };
+    let earlier = neighbor(pool, &mut zones, kind, &conversation_id, started_at, true).await?;
+    let later = neighbor(pool, &mut zones, kind, &conversation_id, started_at, false).await?;
+
+    Ok(Conversation {
+        id,
+        kind: if kind == Kind::Email { "email" } else { "ai_chat" },
+        subject,
+        label,
+        title,
+        is_title_yours: row.try_get("is_title_yours")?,
+        summary: row.try_get("summary")?,
+        summary_model: row.try_get("summary_model")?,
+        started_at,
+        ended_at: row.try_get("ended_at")?,
+        timezone: tz.name().to_string(),
+        day: started_at.with_timezone(&tz).date_naive(),
+        is_open: row.try_get("is_open")?,
+        is_group: false,
+        group_title: None,
+        how,
+        with,
+        exchanges,
+        earlier,
+        later,
+        links: Vec::new(),
     })
 }
 
@@ -415,18 +544,25 @@ async fn people(pool: &PgPool, ids: &[String], exchanges: &[Exchange]) -> Result
 async fn neighbor(
     pool: &PgPool,
     zones: &mut Zones,
+    kind: Kind,
     conversation_id: &str,
     started_at: DateTime<Utc>,
     earlier: bool,
 ) -> Result<Option<Neighbor>> {
     let sql = if earlier {
-        "SELECT id, title, started_at FROM data_message_session \
-         WHERE conversation_id = $1 AND started_at < $2 ORDER BY started_at DESC LIMIT 1"
+        format!(
+            "SELECT id, title, started_at FROM {} \
+             WHERE conversation_id = $1 AND started_at < $2 ORDER BY started_at DESC LIMIT 1",
+            kind.table()
+        )
     } else {
-        "SELECT id, title, started_at FROM data_message_session \
-         WHERE conversation_id = $1 AND started_at > $2 ORDER BY started_at LIMIT 1"
+        format!(
+            "SELECT id, title, started_at FROM {} \
+             WHERE conversation_id = $1 AND started_at > $2 ORDER BY started_at LIMIT 1",
+            kind.table()
+        )
     };
-    let Some(r) = sqlx::query(sql).bind(conversation_id).bind(started_at).fetch_optional(pool).await? else {
+    let Some(r) = sqlx::query(&sql).bind(conversation_id).bind(started_at).fetch_optional(pool).await? else {
         return Ok(None);
     };
     let at: DateTime<Utc> = r.try_get("started_at")?;
@@ -468,14 +604,15 @@ async fn links(pool: &PgPool, zones: &mut Zones, id: &str) -> Result<Vec<Link>> 
 /// Give a conversation your own title, or with `None` (or only spaces) give
 /// it back to the fixed label until the Lite slot titles it again.
 pub async fn rename(pool: &PgPool, id: &str, title: Option<&str>) -> Result<Conversation> {
-    let id = resolve(pool, id).await?;
+    let (kind, id) = resolve(pool, id).await?;
+    let table = kind.table();
     let title = title.map(|t| t.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|t| !t.is_empty());
     if title.as_ref().is_some_and(|t| t.chars().count() > TITLE_MAX) {
         return Err(Error::InvalidInput(format!("A conversation's title can be up to {TITLE_MAX} characters.")));
     }
     match &title {
         Some(t) => {
-            sqlx::query("UPDATE data_message_session SET title = $2, is_title_yours = true WHERE id = $1")
+            sqlx::query(&format!("UPDATE {table} SET title = $2, is_title_yours = true WHERE id = $1"))
                 .bind(&id)
                 .bind(t)
                 .execute(pool)
@@ -483,11 +620,11 @@ pub async fn rename(pool: &PgPool, id: &str, title: Option<&str>) -> Result<Conv
         }
         // The model's title comes back on the next pass that reaches it.
         None => {
-            sqlx::query(
-                "UPDATE data_message_session \
+            sqlx::query(&format!(
+                "UPDATE {table} \
                  SET title = NULL, is_title_yours = false, summarized_at = NULL, summary_tried_at = NULL \
-                 WHERE id = $1",
-            )
+                 WHERE id = $1"
+            ))
             .bind(&id)
             .execute(pool)
             .await?;
@@ -496,17 +633,27 @@ pub async fn rename(pool: &PgPool, id: &str, title: Option<&str>) -> Result<Conv
     get_conversation(pool, &id).await
 }
 
-/// The conversation a message belongs to, if it has been cut into one.
-pub async fn part_of(pool: &PgPool, message_id: &str) -> Result<Option<PartOf>> {
-    let row = sqlx::query(
-        "SELECT s.id, s.title, s.started_at FROM data_communication_message m \
-         JOIN data_message_session s \
-           ON s.conversation_id = m.conversation_id AND m.occurred_at BETWEEN s.started_at AND s.ended_at \
-         WHERE m.id = $1 LIMIT 1",
-    )
-    .bind(message_id)
-    .fetch_optional(pool)
-    .await?;
+/// The conversation a message, an email or an AI chat turn belongs to, if it
+/// has been rolled up into one.
+pub async fn part_of(pool: &PgPool, member_id: &str) -> Result<Option<PartOf>> {
+    let mut row = None;
+    for kind in Kind::ALL {
+        let title = if kind == Kind::Email { "COALESCE(s.title, s.subject)" } else { "s.title" };
+        row = sqlx::query(&format!(
+            "SELECT s.id, {title} AS title, s.started_at FROM {members} m \
+             JOIN {table} s \
+               ON s.conversation_id = m.conversation_id AND m.occurred_at BETWEEN s.started_at AND s.ended_at \
+             WHERE m.id = $1 LIMIT 1",
+            members = kind.member_table(),
+            table = kind.table(),
+        ))
+        .bind(member_id)
+        .fetch_optional(pool)
+        .await?;
+        if row.is_some() {
+            break;
+        }
+    }
     let Some(r) = row else { return Ok(None) };
     let at: DateTime<Utc> = r.try_get("started_at")?;
     let title: Option<String> = r.try_get("title")?;
@@ -518,11 +665,14 @@ pub async fn part_of(pool: &PgPool, message_id: &str) -> Result<Option<PartOf>> 
 pub async fn labels(pool: &PgPool, ids: &[String]) -> Result<Vec<(String, String)>> {
     let rows = sqlx::query(
         "SELECT asked.id, s.title, s.started_at FROM unnest($1::text[]) AS asked(id) \
-         LEFT JOIN wiki_session_redirects r ON r.from_ontology = $2 AND r.from_id = asked.id \
-         JOIN data_message_session s ON s.id = COALESCE(r.to_id, asked.id)",
+         LEFT JOIN wiki_session_redirects r ON r.from_id = asked.id \
+         JOIN ( \
+           SELECT id, title, started_at FROM data_message_session \
+           UNION ALL SELECT id, COALESCE(title, subject), started_at FROM data_email_session \
+           UNION ALL SELECT id, title, started_at FROM data_ai_chat_session \
+         ) s ON s.id = COALESCE(r.to_id, asked.id)",
     )
     .bind(ids)
-    .bind(ONTOLOGY)
     .fetch_all(pool)
     .await?;
     let mut zones = Zones::default();
@@ -649,8 +799,13 @@ pub async fn for_person(
     limit: i64,
 ) -> Result<Vec<ConversationRow>> {
     let rows = sqlx::query(
-        "SELECT id, title, summary, started_at, ended_at, is_group_message FROM data_message_session \
-         WHERE $1 = ANY(participant_ids) AND ($2::timestamptz IS NULL OR started_at < $2) \
+        "SELECT * FROM ( \
+           SELECT id, title, summary, started_at, ended_at, is_group_message FROM data_message_session \
+           WHERE $1 = ANY(participant_ids) \
+           UNION ALL \
+           SELECT id, COALESCE(title, subject), summary, started_at, ended_at, false FROM data_email_session \
+           WHERE $1 = ANY(participant_ids) \
+         ) c WHERE ($2::timestamptz IS NULL OR started_at < $2) \
          ORDER BY started_at DESC LIMIT $3",
     )
     .bind(person_id)
@@ -836,6 +991,66 @@ mod db_tests {
     }
 
     #[sqlx::test]
+    async fn an_email_thread_opens_email_by_email_with_its_quotes_folded(pool: PgPool) {
+        for sql in [
+            "INSERT INTO wiki_people (id, name) VALUES ('person_david', 'David Okafor')",
+            "INSERT INTO data_communication_email
+               (id, message_id, conversation_id, subject, body, from_email, from_name, direction, occurred_at,
+                source_stream_id, source_table, source_provider)
+             VALUES ('e1', 'e1', 'thread-1', 'The lease', 'Can you read clause 9?', 'david@example.com', 'David Okafor',
+                     'received', '2026-03-03T09:00:00Z', 'test:e1', 'test', 'gmail'),
+                    ('e2', 'e2', 'thread-1', 'Re: The lease', E'Yes.\n\nOn Tue David wrote:\n> Can you read clause 9?',
+                     'me@example.com', NULL, 'sent', '2026-03-05T10:00:00Z', 'test:e2', 'test', 'gmail')",
+            "INSERT INTO wiki_refs (id, entity_type, entity_id, source_table, source_id, role)
+             VALUES ('r1', 'person', 'person_david', 'data_communication_email', 'e1', 'sender')",
+        ] {
+            sqlx::query(sql).execute(&pool).await.unwrap();
+        }
+        crate::sessionize::threads::resessionize(&pool, Kind::Email, "thread-1").await.unwrap();
+        let id: String = sqlx::query_scalar("SELECT id FROM data_email_session").fetch_one(&pool).await.unwrap();
+
+        let c = get_conversation(&pool, &id).await.unwrap();
+        assert_eq!((c.kind, c.label.as_str(), c.how.as_str()), ("email", "The lease", "Gmail"), "untitled, it reads as its subject");
+        assert_eq!(c.with, vec![Person { id: Some("person_david".into()), name: "David Okafor".into() }]);
+        assert_eq!(c.exchanges.len(), 2, "one section per email");
+        let reply = &c.exchanges[1].turns[0];
+        assert_eq!((reply.body.as_deref(), reply.from_me), (Some("Yes."), true));
+        assert!(reply.quoted.as_deref().is_some_and(|q| q.starts_with("On Tue")), "the quote is kept, apart");
+
+        assert_eq!(part_of(&pool, "e2").await.unwrap().map(|p| p.id), Some(id.clone()));
+        let rows = for_person(&pool, "person_david", None, 10).await.unwrap();
+        assert_eq!(rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), vec![id.as_str()]);
+        assert_eq!(labels(&pool, &[id.clone()]).await.unwrap(), vec![(id.clone(), "The lease".to_string())]);
+
+        let renamed = rename(&pool, &id, Some("Clause 9")).await.unwrap();
+        assert_eq!(renamed.label, "Clause 9");
+    }
+
+    #[sqlx::test]
+    async fn an_ai_chat_opens_question_by_question(pool: PgPool) {
+        for (i, (role, at)) in [("user", "09:00"), ("assistant", "09:01"), ("user", "09:05"), ("assistant", "09:06")].iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO data_content_conversation \
+                   (id, conversation_id, message_id, role, content, provider, occurred_at, source_stream_id, source_table, source_provider) \
+                 VALUES ($1, 'chat-1', $1, $2, 'An invented turn.', 'claude', $3::timestamptz, 'test:' || $1, 'test', 'claude')",
+            )
+            .bind(format!("c{i}"))
+            .bind(role)
+            .bind(format!("2026-03-03T{at}:00Z"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        crate::sessionize::threads::resessionize(&pool, Kind::AiChat, "chat-1").await.unwrap();
+        let id: String = sqlx::query_scalar("SELECT id FROM data_ai_chat_session").fetch_one(&pool).await.unwrap();
+        let c = get_conversation(&pool, &id).await.unwrap();
+        assert_eq!((c.kind, c.how.as_str()), ("ai_chat", "Imported from Claude"));
+        assert_eq!(c.with, vec![Person { id: None, name: "Claude".into() }]);
+        assert_eq!(c.exchanges.iter().map(|e| e.turns.len()).collect::<Vec<_>>(), vec![2, 2]);
+        assert_eq!(c.exchanges[0].turns[1].who, "Claude");
+    }
+
+    #[sqlx::test]
     async fn a_merged_id_still_opens_the_conversation(pool: PgPool) {
         let svc = serde_json::json!({});
         message(&pool, "m1", "2026-03-03T22:00:00Z", false, "Late one", svc.clone()).await;
@@ -858,7 +1073,7 @@ mod db_tests {
             .await
             .unwrap();
         assert_eq!(ids(&pool).await, vec![night.clone()], "the two are one");
-        assert_eq!(resolve(&pool, &morning).await.unwrap(), night, "the merged id redirects");
+        assert_eq!(resolve(&pool, &morning).await.unwrap(), (Kind::Messages, night.clone()), "the merged id redirects");
         assert_eq!(get_conversation(&pool, &morning).await.unwrap().id, night);
     }
 }

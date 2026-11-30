@@ -172,15 +172,16 @@ impl SemanticSearchTool {
             .map_err(|e| ToolError::ExecutionFailed(format!("Semantic search failed: {}", e)))?;
         let conversation_of = |r: &crate::search::query::SearchResult| match r.ontology.as_str() {
             "communication_message" => contexts.get(&r.record_id).map(|c| c.id.clone()),
-            "message_session" => Some(r.record_id.clone()),
+            "message_session" | "email_session" | "ai_chat_session" | "audio_session" => Some(r.record_id.clone()),
             _ => None,
         };
         results = collapse(results, conversation_of, CONVERSATION_SLOTS);
         results.truncate(want);
         // An untitled conversation hit is named by its day, as its page is.
+        let is_conversation = |o: &str| matches!(o, "message_session" | "email_session" | "ai_chat_session");
         let session_ids: Vec<String> = results
             .iter()
-            .filter(|r| r.ontology == "message_session")
+            .filter(|r| is_conversation(&r.ontology))
             .map(|r| r.record_id.clone())
             .collect();
         let session_labels: std::collections::HashMap<String, String> =
@@ -228,13 +229,13 @@ impl SemanticSearchTool {
                     }
                     route.push_str(&format!("{sep}hl={}", r.record_id));
                     route
-                } else if r.ontology == "message_session" {
+                } else if is_conversation(&r.ontology) {
                     format!("/conversation/{}", r.record_id)
                 } else {
                     format!("/record/{}/{}", r.ontology, r.record_id)
                 };
                 let title = match r.ontology.as_str() {
-                    "message_session" => session_labels.get(&r.record_id).cloned().or_else(|| r.title.clone()),
+                    o if is_conversation(o) => session_labels.get(&r.record_id).cloned().or_else(|| r.title.clone()),
                     _ => r.title.clone(),
                 };
                 let mut hit = serde_json::json!({
@@ -320,7 +321,7 @@ fn normalize_domain(raw: &str) -> Vec<String> {
         "message" | "messages" | "sms" | "text" | "texts" | "imessage" => {
             &["communication_message", "message_session"]
         }
-        "email" | "emails" => &["communication_message"],
+        "email" | "emails" | "mail" => &["communication_email", "email_session"],
         "transcription" | "transcript" | "transcripts" | "audio" | "recording" => {
             &["communication_transcription"]
         }
@@ -362,7 +363,7 @@ mod tests {
     #[test]
     fn messages_include_their_conversations() {
         assert_eq!(normalize_domain("messages"), vec!["communication_message", "message_session"]);
-        assert_eq!(normalize_domain("email"), vec!["communication_message"]);
+        assert_eq!(normalize_domain("email"), vec!["communication_email", "email_session"]);
     }
 
     #[test]

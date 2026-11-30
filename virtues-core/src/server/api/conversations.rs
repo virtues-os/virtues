@@ -1,5 +1,6 @@
-//! Message conversations: the conversation page, its rename, the "Part of"
-//! line on a message, and a person's conversations (`api::conversations`).
+//! Conversations (message, email and AI chat): the conversation page, its
+//! rename, the "Part of" line on a member, and a person's conversations
+//! (`api::conversations`).
 
 use axum::{
     extract::{Path, Query, State},
@@ -17,7 +18,7 @@ use crate::server::AppState;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/conversations/:id", get(get_handler).patch(rename_handler))
-        .route("/api/messages/:id/conversation", get(part_of_handler))
+        .route("/api/conversations/of/:id", get(part_of_handler))
         .route("/api/wiki/person/:id/conversations", get(for_person_handler))
 }
 
@@ -38,8 +39,8 @@ async fn rename_handler(State(state): State<AppState>, Path(id): Path<String>, J
     api_response(crate::api::conversations::rename(state.db.pool(), &id, body.title.as_deref()).await)
 }
 
-/// GET /api/messages/:id/conversation — the conversation a message is part
-/// of, or null before the message has been cut into one.
+/// GET /api/conversations/of/:id — the conversation a message, an email or
+/// an AI chat turn is part of, or null before it has been rolled into one.
 async fn part_of_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     api_response(crate::api::conversations::part_of(state.db.pool(), &id).await)
 }

@@ -1,11 +1,15 @@
 <!--
 	ConversationView.svelte
 
-	One message conversation: one chat's messages between two nights, cut into
-	exchanges where the talk paused (`sessionize::messages`). Read top to
-	bottom: the title and its properties, the summary, then the turns under a
-	heading per exchange. Earlier and Later step through the same chat; the
-	arrow keys do the same.
+	One conversation, read top to bottom: the title and its properties, the
+	summary, then the turns under a heading per exchange. Three kinds:
+	- a message chat's messages between two nights, cut into exchanges where
+	  the talk paused (`sessionize::messages`); Earlier and Later step through
+	  the same chat, and so do the arrow keys;
+	- an email thread, one section per email, its quoted replies and signature
+	  folded under it (`sessionize::threads`);
+	- a chat imported from another assistant, one exchange per question and
+	  its answers.
 
 	The path is the person it was with (a group sits under its name). The last
 	segment is the title, renamed in place from the page bar. No counts and no
@@ -31,6 +35,7 @@
 		clock,
 		conversationRoute,
 		getConversation,
+		shortDay,
 		whenInWords,
 		type Conversation,
 		type ConversationTurn,
@@ -167,7 +172,7 @@
 				label: 'Show the record',
 				icon: 'mynaui:database',
 				action: () => {
-					windowShellStore.openTabFromRoute(`/record/message_session/${c.id}`);
+					windowShellStore.openTabFromRoute(`/record/${RECORD_ONTOLOGY[c.kind]}/${c.id}`);
 				},
 			},
 		];
@@ -185,6 +190,13 @@
 	}
 
 	const isPicture = (mime: string | null) => !!mime && mime.startsWith('image/');
+
+	/** Where each kind's raw row opens. */
+	const RECORD_ONTOLOGY = { messages: 'message_session', email: 'email_session', ai_chat: 'ai_chat_session' } as const;
+
+	/** An email thread runs over days, so its sections say the day too. */
+	const sectionTime = (c: Conversation, at: string) =>
+		c.kind === 'email' ? `${shortDay(at, c.timezone)}, ${clock(at, c.timezone)}` : clock(at, c.timezone);
 	const modelName = (m: string | null) => m?.split('/').pop() ?? null;
 </script>
 
@@ -225,6 +237,10 @@
 						</dd>
 						<dt>When</dt>
 						<dd>{whenInWords(c)}</dd>
+						{#if c.subject && c.subject !== label}
+							<dt>Subject</dt>
+							<dd>{c.subject}</dd>
+						{/if}
 						<dt>How</dt>
 						<dd>{c.how}</dd>
 					</dl>
@@ -250,7 +266,7 @@
 						<section class="exchange" id={`exchange-${exchange.ordinal}`}>
 							{#if c.exchanges.length > 1 || exchange.heading}
 								<h2 class="exchange-heading">
-									<span class="at">{clock(exchange.started_at, c.timezone)}</span>
+									<span class="at">{sectionTime(c, exchange.started_at)}</span>
 									{#if exchange.heading}<span class="dot">·</span> {exchange.heading}{/if}
 								</h2>
 							{/if}
@@ -261,6 +277,12 @@
 									{/if}
 									{#if turn.body}
 										<p class="words">{turn.body}</p>
+									{/if}
+									{#if turn.quoted}
+										<details class="quoted">
+											<summary>The rest of this email</summary>
+											<p class="words">{turn.quoted}</p>
+										</details>
 									{/if}
 									{#each turn.attachments as a (a.index)}
 										{#if isPicture(a.mime_type)}
@@ -493,6 +515,21 @@
 	/* Your own turns sit back a step in ink, so the other side reads first. */
 	.turn.mine .words {
 		color: var(--color-foreground-muted);
+	}
+
+	.quoted {
+		margin-top: 4px;
+	}
+
+	.quoted summary {
+		font-size: var(--text-small);
+		color: var(--color-foreground-subtle, var(--color-foreground-muted));
+		cursor: pointer;
+	}
+
+	.quoted .words {
+		color: var(--color-foreground-muted);
+		margin-top: 4px;
 	}
 
 	.picture {

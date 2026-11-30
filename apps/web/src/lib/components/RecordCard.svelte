@@ -22,7 +22,7 @@
 <script lang="ts" module>
 	import { getRecord, type OntologyRecord } from "$lib/api/client";
 	import type { QueryResult, WebSource } from "$lib/types/Citation";
-	import { conversationRoute, getMessageConversation } from "$lib/conversations/api";
+	import { CONVERSATION_MEMBERS, conversationRoute, getConversationOf } from "$lib/conversations/api";
 
 	export type CardMode = "margin" | "popover" | "sheet";
 
@@ -55,14 +55,14 @@
 	const records = new Map<string, OntologyRecord>();
 	const loading = new Map<string, Promise<OntologyRecord>>();
 
-	/** The conversation each message is part of, asked once per message. */
+	/** The conversation each member is part of, asked once per member. */
 	const conversations = new Map<string, Promise<{ id: string; label: string } | null>>();
 
-	function conversationOf(messageId: string): Promise<{ id: string; label: string } | null> {
-		let p = conversations.get(messageId);
+	function conversationOf(memberId: string): Promise<{ id: string; label: string } | null> {
+		let p = conversations.get(memberId);
 		if (!p) {
-			p = getMessageConversation(messageId).catch(() => null);
-			conversations.set(messageId, p);
+			p = getConversationOf(memberId).catch(() => null);
+			conversations.set(memberId, p);
 		}
 		return p;
 	}
@@ -182,16 +182,20 @@
 	type Loaded = { source: CardSource; kind: RecordKind; record: OntologyRecord | null; failed: boolean };
 	let loaded = $state<Loaded[]>([]);
 
-	// A message's conversation, for its "Part of" line, keyed by message id.
+	// The conversation of a message, an email or an AI chat turn, for its
+	// "Part of" line, keyed by the record's id.
 	let partOf = $state<Record<string, { id: string; label: string } | null>>({});
 	$effect(() => {
 		for (const s of loaded) {
-			const id = s.kind === "message" && s.source.ref ? parseRecordRef(s.source.ref)?.id : undefined;
+			const id = messageIdOf(s);
 			if (!id || id in partOf) continue;
 			void conversationOf(id).then((c) => (partOf = { ...partOf, [id]: c }));
 		}
 	});
-	const messageIdOf = (s: Loaded) => (s.kind === "message" && s.source.ref ? parseRecordRef(s.source.ref)?.id : undefined);
+	function messageIdOf(s: Loaded): string | undefined {
+		const ref = s.source.ref ? parseRecordRef(s.source.ref) : null;
+		return ref && CONVERSATION_MEMBERS.has(ref.ontology) ? ref.id : undefined;
+	}
 	// Which set of sources a fetch belongs to. `loaded` holds its sources as
 	// state proxies, so a fetch can't tell its own source by identity.
 	let generation = 0;

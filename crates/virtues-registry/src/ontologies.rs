@@ -1209,12 +1209,84 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
             continuous_agg: None,
             is_activation_signal: false,
         },
+        // An EMAIL conversation: one thread, rolled up by `sessionize::threads`.
+        // Like message conversations it has no lane (it would count the emails
+        // twice). Searchable once closed: a header (who, the subject, the day
+        // in the home zone), the title and summary once written, then each
+        // email's own words, quoted replies and signatures left out.
+        OntologyDescriptor {
+            name: "email_session",
+            display_name: "Email conversations",
+            description: "One email thread, each email's own words in order (rollup of email)",
+            domain: "communication",
+            lane: None,
+            table_name: "data_email_session",
+            source_streams: vec!["stream_google_gmail"],
+            timestamp_column: "started_at",
+            end_timestamp_column: Some("ended_at"),
+            embedding: Some(EmbeddingConfig {
+                embed_text_sql: "'Email with ' || COALESCE( \
+                      (SELECT string_agg(p.name, ', ' ORDER BY p.name) FROM wiki_people p \
+                       WHERE p.id = ANY(t.participant_ids) AND p.name <> ''), 'someone') \
+                    || COALESCE(', about ' || t.subject, '') \
+                    || ', ' || to_char(t.started_at AT TIME ZONE COALESCE( \
+                      (SELECT u.home_timezone FROM app_user_profile u \
+                       WHERE u.home_timezone IN (SELECT name FROM pg_timezone_names) LIMIT 1), 'UTC'), \
+                      'FMDay, FMMonth FMDD, YYYY') \
+                    || E'\n' || COALESCE(t.title || E'\n', '') || COALESCE(t.summary || E'\n', '') \
+                    || t.content",
+                content_type: "conversation",
+                title_sql: Some("COALESCE(t.title, t.subject)"),
+                preview_sql: "COALESCE(t.summary, SUBSTR(t.content, 1, 200))",
+                author_sql: None,
+                timestamp_sql: "t.started_at",
+                embed_where: Some("AND NOT t.is_open AND t.content <> ''"),
+            }),
+            extraction: None,
+            temporal_type: TemporalType::Discrete,
+            day_source: None,
+            continuous_agg: None,
+            is_activation_signal: false,
+        },
+        // An AI CHAT conversation: one chat imported from another assistant,
+        // rolled up by `sessionize::threads`, with each question and its
+        // answers as an exchange. Searchable once closed.
+        OntologyDescriptor {
+            name: "ai_chat_session",
+            display_name: "AI chat conversations",
+            description: "One chat imported from another assistant, questions and answers in order (rollup of AI conversations)",
+            domain: "content",
+            lane: None,
+            table_name: "data_ai_chat_session",
+            source_streams: vec!["stream_chat_import"],
+            timestamp_column: "started_at",
+            end_timestamp_column: Some("ended_at"),
+            embedding: Some(EmbeddingConfig {
+                embed_text_sql: "'A chat with an AI assistant, ' || to_char(t.started_at AT TIME ZONE COALESCE( \
+                      (SELECT u.home_timezone FROM app_user_profile u \
+                       WHERE u.home_timezone IN (SELECT name FROM pg_timezone_names) LIMIT 1), 'UTC'), \
+                      'FMDay, FMMonth FMDD, YYYY') \
+                    || E'\n' || COALESCE(t.title || E'\n', '') || COALESCE(t.summary || E'\n', '') \
+                    || t.content",
+                content_type: "conversation",
+                title_sql: Some("t.title"),
+                preview_sql: "COALESCE(t.summary, SUBSTR(t.content, 1, 200))",
+                author_sql: None,
+                timestamp_sql: "t.started_at",
+                embed_where: Some("AND NOT t.is_open AND t.content <> ''"),
+            }),
+            extraction: None,
+            temporal_type: TemporalType::Discrete,
+            day_source: None,
+            continuous_agg: None,
+            is_activation_signal: false,
+        },
         // An EXCHANGE: a stretch of back and forth inside a session, cut at a
         // long gap. What a thread links. One table for every conversation kind.
         OntologyDescriptor {
             name: "session_exchange",
             display_name: "Exchanges",
-            description: "A stretch of back and forth inside a conversation (part of a message session)",
+            description: "A stretch of back and forth inside a conversation, or a question and its answers in an AI chat",
             domain: "communication",
             lane: None,
             table_name: "data_session_exchange",

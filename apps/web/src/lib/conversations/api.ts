@@ -1,7 +1,8 @@
 /**
- * Message conversations (`virtues-core/src/api/conversations.rs`): one
- * conversation-day of one chat, cut into exchanges, as `/conversation/<id>`
- * shows it.
+ * Conversations (`virtues-core/src/api/conversations.rs`) as
+ * `/conversation/<id>` shows them: one conversation-day of a message chat cut
+ * into exchanges, one email thread email by email, or one chat imported from
+ * another assistant, question by question.
  */
 
 import { ApiError, apiGet, apiSend, request } from '$lib/api/client';
@@ -30,6 +31,8 @@ export interface ConversationTurn {
 	from_me: boolean;
 	who: string;
 	body: string | null;
+	/** An email's quoted replies and signature, shown folded. */
+	quoted: string | null;
 	attachments: ConversationAttachment[];
 	reactions: ConversationReaction[];
 }
@@ -56,6 +59,9 @@ export interface ConversationLink extends ConversationNeighbor {
 
 export interface Conversation {
 	id: string;
+	kind: 'messages' | 'email' | 'ai_chat';
+	/** An email thread's subject. */
+	subject: string | null;
 	/** The title, or "Tuesday evening" while it has none. */
 	label: string;
 	title: string | null;
@@ -118,10 +124,23 @@ export function renameConversation(id: string, title: string | null): Promise<Co
 	);
 }
 
-/** The conversation a message is part of, or null before it is cut into one. */
-export function getMessageConversation(messageId: string): Promise<{ id: string; label: string } | null> {
-	return apiGet(`/messages/${encodeURIComponent(messageId)}/conversation`);
+/**
+ * The conversation a message, an email or an AI chat turn is part of, or
+ * null before it has been rolled into one.
+ */
+export function getConversationOf(memberId: string): Promise<{ id: string; label: string } | null> {
+	return apiGet(`/conversations/of/${encodeURIComponent(memberId)}`);
 }
+
+/** The record ontologies whose rows belong to a conversation. */
+export const CONVERSATION_MEMBERS = new Set([
+	'communication_message',
+	'communication_email',
+	'content_conversation',
+	'data_communication_message',
+	'data_communication_email',
+	'data_content_conversation',
+]);
 
 export function getPersonConversations(personId: string, before?: string): Promise<ConversationRow[]> {
 	return apiGet(`/wiki/person/${encodeURIComponent(personId)}/conversations`, before ? { before } : undefined);
@@ -151,6 +170,10 @@ export function whenInWords(c: Pick<Conversation, 'started_at' | 'ended_at' | 't
 		year: start.getFullYear() === new Date().getFullYear() ? undefined : 'numeric',
 		timeZone: c.timezone,
 	});
+	const endDay = end.toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: c.timezone });
+	const startDay = start.toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: c.timezone });
+	// An email thread can run for weeks: then it is its first and last day.
+	if (endDay !== startDay) return `${shortDay(c.started_at, c.timezone)} to ${shortDay(c.ended_at, c.timezone)}`;
 	const from = clock(c.started_at, c.timezone);
 	const to = clock(c.ended_at, c.timezone);
 	if (from === to) return `${day}, ${from}`;

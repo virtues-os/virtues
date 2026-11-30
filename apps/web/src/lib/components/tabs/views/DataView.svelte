@@ -4,7 +4,7 @@
 	import Icon from "$lib/components/Icon.svelte";
 	import { getRecord, type OntologyRecord } from "$lib/api/client";
 	import { formatRecordDate, recordFields, recordTitle, renderValue } from "$lib/utils/recordFields";
-	import { conversationRoute, getMessageConversation } from "$lib/conversations/api";
+	import { CONVERSATION_MEMBERS, conversationRoute, getConversationOf } from "$lib/conversations/api";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 
 	let { tab }: { tab: Tab } = $props();
@@ -56,14 +56,15 @@
 
 	const fields = $derived(record ? recordFields(record, title) : []);
 
-	// A message names the conversation it is part of. The records API takes a
-	// table name in place of an ontology name, so either may be in the route.
+	// A message, an email or an AI chat turn names the conversation it is part
+	// of. The records API takes a table name in place of an ontology name, so
+	// either may be in the route.
 	let partOf = $state<{ id: string; label: string } | null>(null);
 	$effect(() => {
 		const { ontology, recordId } = parsed;
 		partOf = null;
-		if (ontology !== "communication_message" && ontology !== "data_communication_message") return;
-		getMessageConversation(recordId)
+		if (!CONVERSATION_MEMBERS.has(ontology)) return;
+		getConversationOf(recordId)
 			.then((c) => (partOf = c))
 			.catch(() => (partOf = null));
 	});

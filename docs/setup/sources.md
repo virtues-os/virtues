@@ -45,7 +45,10 @@ yet. Your iPhone sends more than any account.
   conversations, one per chat per day. For each one with three or more
   messages, a model provider reads its messages and the names in it and
   writes a title and a short summary, which your server keeps.
-- **Google:** your mail and calendar.
+- **Google:** your mail and calendar. Your server groups each email thread
+  into a conversation. For a thread that isn't only from automated senders,
+  a model provider reads its emails and the names in it and writes a title
+  and a short summary, which your server keeps.
 - **Notion:** your pages and databases.
 - **Strava:** your runs, rides and swims.
 - **Banks:** spending, balances and investments, through Plaid.
@@ -66,7 +69,9 @@ yet. Your iPhone sends more than any account.
 - **Instagram:** the posts you save. In the Mac app you sign in to Instagram
   in a window. In a browser you paste its cookies.
 - **Past chats:** your conversations from a Claude or ChatGPT export. A newer
-  export adds only what is new.
+  export adds only what is new. For chats from the last two weeks, a model
+  provider reads each chat and writes a title and a short summary, which your
+  server keeps.
 - **Spotify, Amazon and Discord:** a data download you request from each
   service and import here, the same way as past chats. Spotify's extended
   streaming history brings every song, podcast and audiobook you played.

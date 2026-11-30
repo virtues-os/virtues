@@ -33,7 +33,8 @@ use serde::Deserialize;
 use sqlx::{PgPool, Row};
 use virtues_registry::models::ModelSlot;
 
-use super::messages::{content, day_tz, load_messages, Msg, ONTOLOGY};
+use super::messages::{content, day_tz, load_messages, Msg};
+use super::Kind;
 use crate::error::{Error, Result};
 
 /// The spend tag on each call, for Usage.
@@ -60,12 +61,12 @@ const EXCHANGE_FLOOR: usize = 600;
 /// The longest title kept, in characters.
 const TITLE_MAX: usize = 80;
 
-const SYSTEM_PROMPT: &str = r#"You title one conversation from someone's messages. The person whose messages these are is "you": their turns start with "You:". Other turns start with the sender's name.
+const SYSTEM_PROMPT: &str = r#"You title one conversation from someone's record: their messages with people, an email thread, or a chat they had with an AI assistant. The person whose record this is is "you": their turns start with "You:". Other turns start with the sender's name or the assistant's.
 
 Write:
 - title: what the conversation was about, in two to six words, sentence case, with no names, dates, quotes or emoji. For example "Moving dinner to Friday".
 - summary: one to three short, plain sentences, under 50 words in all, about what happened and who was there, written to "you". For example "You and David Okafor moved Thursday's dinner to Friday because David's flight was late. David offered to book the table."
-- headings: one for each exchange, in the order given, each two to six words in sentence case, naming what that exchange covered.
+- headings: one for each part marked "Exchange", in the order given, each two to six words in sentence case, naming what that exchange covered. [] when there are none.
 - continues: when a previous conversation is shown and this one picks up its subject, one sentence saying how. Otherwise null.
 
 Describe what was said and done. Do not judge, score, diagnose, give advice, or guess at feelings nobody wrote. Never write he, she, him, her, his or hers: use the person's name, or "they". Say when things happen by day name ("on Friday", "that evening"), never "today", "tonight" or "tomorrow", because the summary is read later. Write only from the turns shown. A long exchange may be cut short, marked […].
@@ -86,20 +87,26 @@ pub struct PassOutcome {
     pub failed: usize,
 }
 
-/// Title the newest `limit` closed, untitled conversations that ended after
-/// `since`, oldest of them first. With `wait_after_failure`, a conversation
-/// whose last call failed less than a day ago is left alone.
-pub async fn run_pass(pool: &PgPool, since: DateTime<Utc>, limit: i64, wait_after_failure: bool) -> Result<PassOutcome> {
+/// Title the newest `limit` closed, untitled conversations of `kind` that
+/// ended after `since`, oldest of them first. With `wait_after_failure`, a
+/// conversation whose last call failed less than a day ago is left alone.
+pub async fn run_pass(
+    pool: &PgPool,
+    kind: Kind,
+    since: DateTime<Utc>,
+    limit: i64,
+    wait_after_failure: bool,
+) -> Result<PassOutcome> {
     let mut outcome = PassOutcome::default();
-    for id in due(pool, since, limit, wait_after_failure).await? {
+    for id in due(pool, kind, since, limit, wait_after_failure).await? {
         outcome.asked += 1;
-        match summarize(pool, &id).await {
+        match summarize(pool, kind, &id).await {
             Ok(true) => outcome.written += 1,
             Ok(false) => outcome.moved += 1,
             Err(e) => {
                 outcome.failed += 1;
                 tracing::debug!(session = %id, error = %e, "conversation not titled");
-                sqlx::query("UPDATE data_message_session SET summary_tried_at = now() WHERE id = $1")
+                sqlx::query(&format!("UPDATE {} SET summary_tried_at = now() WHERE id = $1", kind.table()))
                     .bind(&id)
                     .execute(pool)
                     .await?;
@@ -109,19 +116,31 @@ pub async fn run_pass(pool: &PgPool, since: DateTime<Utc>, limit: i64, wait_afte
     Ok(outcome)
 }
 
+/// Which conversations of a kind are worth a call. A message conversation
+/// needs [`MIN_TURNS`] turns; one email, or one question and its answer,
+/// already says enough. A thread only automated senders wrote gets no call.
+fn worth_a_call(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Messages => "cardinality(string_to_array(content, E'\\n')) >= $2",
+        Kind::Email => "member_count >= 1 AND $2 > 0 AND NOT is_automated AND content <> ''",
+        Kind::AiChat => "member_count >= 2 AND $2 > 0 AND content <> ''",
+    }
+}
+
 /// The conversations [`run_pass`] asks about: the newest `limit` that are
 /// due, in the order they happened, so a conversation is titled before the
 /// one that may continue it.
-async fn due(pool: &PgPool, since: DateTime<Utc>, limit: i64, wait_after_failure: bool) -> Result<Vec<String>> {
-    Ok(sqlx::query_scalar(
+async fn due(pool: &PgPool, kind: Kind, since: DateTime<Utc>, limit: i64, wait_after_failure: bool) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar(&format!(
         "SELECT id FROM ( \
-           SELECT id, ended_at FROM data_message_session \
-           WHERE NOT is_open AND summarized_at IS NULL AND ended_at >= $1 \
-             AND cardinality(string_to_array(content, E'\\n')) >= $2 \
+           SELECT id, ended_at FROM {} \
+           WHERE NOT is_open AND summarized_at IS NULL AND ended_at >= $1 AND {} \
              AND (NOT $3 OR summary_tried_at IS NULL OR summary_tried_at < now() - $4::interval) \
            ORDER BY ended_at DESC LIMIT $5 \
          ) newest ORDER BY ended_at",
-    )
+        kind.table(),
+        worth_a_call(kind),
+    ))
     .bind(since)
     .bind(MIN_TURNS)
     .bind(wait_after_failure)
@@ -165,9 +184,144 @@ pub struct Answer {
     pub continues: Option<String>,
 }
 
+/// What one call needs: the conversation as the write checks it, the
+/// exchanges the headings go to, the previous conversation a link may point
+/// at, and the user turn.
+struct Brief {
+    session: Session,
+    exchanges: Vec<Exchange>,
+    previous: Option<Previous>,
+    prompt: String,
+}
+
 /// Title one conversation. Ok(false) when it was re-cut while the model
 /// answered, so nothing was written.
-pub async fn summarize(pool: &PgPool, id: &str) -> Result<bool> {
+pub async fn summarize(pool: &PgPool, kind: Kind, id: &str) -> Result<bool> {
+    let brief = match kind {
+        Kind::Messages => message_brief(pool, id).await?,
+        Kind::Email | Kind::AiChat => thread_brief(pool, kind, id).await?,
+    };
+    // A re-cut between choosing it and reading it removed it.
+    let Some(Brief { session, exchanges, previous, prompt }) = brief else { return Ok(false) };
+
+    let ask = |prompt: String| async move {
+        crate::virtues_api::completion::system_completion(
+            pool,
+            ModelSlot::Lite,
+            FEATURE,
+            SYSTEM_PROMPT,
+            &prompt,
+            crate::virtues_api::request::Thinking::Off,
+            0.2,
+        )
+        .await
+    };
+    let mut answer = read_answer(&ask(prompt.clone()).await?)?;
+    // The turns rarely say anyone's pronouns, so a gendered one is a guess
+    // from a name. That answer is asked for once more, told the rule; a Lite
+    // call costs a fraction of a cent.
+    if guesses_pronouns(&answer) {
+        let again = format!(
+            "{prompt}\nYour last answer used he, she, him, her, his or hers. Write it again \
+             with each person's name, or \"they\"."
+        );
+        answer = read_answer(&ask(again).await?)?;
+    }
+    let model = crate::virtues_api::completion::background_model_for_slot(pool, ModelSlot::Lite).await?;
+
+    let mut tx = pool.begin().await?;
+    // `updated_at` is left alone: it is when the cut last wrote the row, and
+    // the pass resumes from it. `summarized_at` says when this was written.
+    let written = sqlx::query(&format!(
+        "UPDATE {} \
+         SET title = CASE WHEN is_title_yours THEN title ELSE $2 END, summary = $3, summary_model = $4, summarized_at = now(), summary_tried_at = NULL \
+         WHERE id = $1 AND summarized_at IS NULL AND NOT is_open \
+           AND started_at = $5 AND ended_at = $6 AND member_count = $7",
+        kind.table()
+    ))
+    .bind(&session.id)
+    .bind(&answer.title)
+    .bind(&answer.summary)
+    .bind(&model)
+    .bind(session.started_at)
+    .bind(session.ended_at)
+    .bind(session.member_count)
+    .execute(&mut *tx)
+    .await?;
+    if written.rows_affected() == 0 {
+        return Ok(false);
+    }
+
+    for (exchange, heading) in exchanges.iter().zip(&answer.headings) {
+        if heading.is_empty() {
+            continue;
+        }
+        sqlx::query(
+            "UPDATE data_session_exchange SET heading = $3 \
+             WHERE id = $1 AND session_ontology = $2 AND session_id = $4 AND heading IS NULL",
+        )
+        .bind(&exchange.id)
+        .bind(kind.ontology())
+        .bind(heading)
+        .bind(&session.id)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    // The model's link from this conversation is the one it gives now. An
+    // older one it made (from before a re-cut) goes; yours and the rules' stay.
+    let to = previous.as_ref().filter(|_| answer.continues.is_some()).map(|p| p.id.as_str());
+    sqlx::query(
+        "DELETE FROM wiki_session_links \
+         WHERE from_ontology = $1 AND from_id = $2 AND kind = 'continues' AND made_by = 'model' \
+           AND ($3::text IS NULL OR to_id <> $3)",
+    )
+    .bind(kind.ontology())
+    .bind(&session.id)
+    .bind(to)
+    .execute(&mut *tx)
+    .await?;
+    if let (Some(to), Some(reason)) = (to, answer.continues.as_deref()) {
+        sqlx::query(
+            "INSERT INTO wiki_session_links \
+               (id, from_ontology, from_id, to_ontology, to_id, kind, reason, made_by) \
+             VALUES ($1, $2, $3, $2, $4, 'continues', $5, 'model') \
+             ON CONFLICT (from_ontology, from_id, to_ontology, to_id, kind) DO UPDATE \
+               SET reason = EXCLUDED.reason, updated_at = now() \
+               WHERE wiki_session_links.made_by = 'model' OR wiki_session_links.reason IS NULL",
+        )
+        .bind(crate::ids::generate_id("slink", &[&session.id, to]))
+        .bind(kind.ontology())
+        .bind(&session.id)
+        .bind(to)
+        .bind(reason)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(true)
+}
+
+/// The exchanges of a session, in order.
+async fn load_exchanges(pool: &PgPool, kind: Kind, session_id: &str) -> Result<Vec<Exchange>> {
+    let mut out = Vec::new();
+    for r in sqlx::query(
+        "SELECT id, started_at, ended_at FROM data_session_exchange \
+         WHERE session_ontology = $1 AND session_id = $2 ORDER BY ordinal",
+    )
+    .bind(kind.ontology())
+    .bind(session_id)
+    .fetch_all(pool)
+    .await?
+    {
+        out.push(Exchange { id: r.try_get("id")?, started_at: r.try_get("started_at")?, ended_at: r.try_get("ended_at")? });
+    }
+    Ok(out)
+}
+
+/// A message conversation's brief: its exchanges, the previous titled
+/// conversation in the same chat, and the turns.
+async fn message_brief(pool: &PgPool, id: &str) -> Result<Option<Brief>> {
     let row = sqlx::query(
         "SELECT id, conversation_id, is_group_message, started_at, ended_at, member_count \
          FROM data_message_session WHERE id = $1",
@@ -175,8 +329,7 @@ pub async fn summarize(pool: &PgPool, id: &str) -> Result<bool> {
     .bind(id)
     .fetch_optional(pool)
     .await?;
-    // A re-cut between choosing it and reading it removed it.
-    let Some(row) = row else { return Ok(false) };
+    let Some(row) = row else { return Ok(None) };
     let session = Session {
         id: row.try_get("id")?,
         conversation_id: row.try_get("conversation_id")?,
@@ -185,23 +338,7 @@ pub async fn summarize(pool: &PgPool, id: &str) -> Result<bool> {
         ended_at: row.try_get("ended_at")?,
         member_count: row.try_get("member_count")?,
     };
-
-    let mut exchanges = Vec::new();
-    for r in sqlx::query(
-        "SELECT id, started_at, ended_at FROM data_session_exchange \
-         WHERE session_ontology = $1 AND session_id = $2 ORDER BY ordinal",
-    )
-    .bind(ONTOLOGY)
-    .bind(&session.id)
-    .fetch_all(pool)
-    .await?
-    {
-        exchanges.push(Exchange {
-            id: r.try_get("id")?,
-            started_at: r.try_get("started_at")?,
-            ended_at: r.try_get("ended_at")?,
-        });
-    }
+    let exchanges = load_exchanges(pool, Kind::Messages, &session.id).await?;
 
     let previous = sqlx::query(
         "SELECT id, started_at, title, summary FROM data_message_session \
@@ -231,103 +368,97 @@ pub async fn summarize(pool: &PgPool, id: &str) -> Result<bool> {
     }
     let tz = day_tz(pool, session.started_at.date_naive()).await?;
     let prompt = user_prompt(&session, &exchanges, &msgs, previous.as_ref(), tz);
+    Ok(Some(Brief { session, exchanges, previous, prompt }))
+}
 
-    let ask = |prompt: String| async move {
-        crate::virtues_api::completion::system_completion(
-            pool,
-            ModelSlot::Lite,
-            FEATURE,
-            SYSTEM_PROMPT,
-            &prompt,
-            crate::virtues_api::request::Thinking::Off,
-            0.2,
-        )
-        .await
+/// An email thread's or an AI chat's brief. An email thread is shown email
+/// by email and has no exchanges to head; an AI chat is shown exchange by
+/// exchange. Neither has a previous conversation to continue.
+async fn thread_brief(pool: &PgPool, kind: Kind, id: &str) -> Result<Option<Brief>> {
+    let subject = if kind == Kind::Email { ", subject" } else { ", NULL::text AS subject" };
+    let row = sqlx::query(&format!(
+        "SELECT id, conversation_id, started_at, ended_at, member_count{subject} FROM {} WHERE id = $1",
+        kind.table()
+    ))
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+    let Some(row) = row else { return Ok(None) };
+    let session = Session {
+        id: row.try_get("id")?,
+        conversation_id: row.try_get("conversation_id")?,
+        is_group: false,
+        started_at: row.try_get("started_at")?,
+        ended_at: row.try_get("ended_at")?,
+        member_count: row.try_get("member_count")?,
     };
-    let mut answer = read_answer(&ask(prompt.clone()).await?)?;
-    // The turns rarely say anyone's pronouns, so a gendered one is a guess
-    // from a name. That answer is asked for once more, told the rule; a Lite
-    // call costs a fraction of a cent.
-    if guesses_pronouns(&answer) {
-        let again = format!(
-            "{prompt}\nYour last answer used he, she, him, her, his or hers. Write it again \
-             with each person's name, or \"they\"."
-        );
-        answer = read_answer(&ask(again).await?)?;
-    }
-    let model = crate::virtues_api::completion::background_model_for_slot(pool, ModelSlot::Lite).await?;
-
-    let mut tx = pool.begin().await?;
-    // `updated_at` is left alone: it is when the cut last wrote the row, and
-    // the pass resumes from it (`Scope::Auto`). `summarized_at` says when this
-    // was written.
-    let written = sqlx::query(
-        "UPDATE data_message_session \
-         SET title = CASE WHEN is_title_yours THEN title ELSE $2 END, summary = $3, summary_model = $4, summarized_at = now(), summary_tried_at = NULL \
-         WHERE id = $1 AND summarized_at IS NULL AND NOT is_open \
-           AND started_at = $5 AND ended_at = $6 AND member_count = $7",
-    )
-    .bind(&session.id)
-    .bind(&answer.title)
-    .bind(&answer.summary)
-    .bind(&model)
-    .bind(session.started_at)
-    .bind(session.ended_at)
-    .bind(session.member_count)
-    .execute(&mut *tx)
-    .await?;
-    if written.rows_affected() == 0 {
-        return Ok(false);
-    }
-
-    for (exchange, heading) in exchanges.iter().zip(&answer.headings) {
-        if heading.is_empty() {
-            continue;
+    let subject: Option<String> = row.try_get("subject")?;
+    let mut members = super::threads::load_members(pool, kind, &session.conversation_id).await?;
+    // An address in place of a name is not sent.
+    for m in &mut members {
+        if !m.from_me {
+            m.who = crate::api::day_article::name_to_send(&m.who).unwrap_or_else(|| "Someone".into());
         }
-        sqlx::query(
-            "UPDATE data_session_exchange SET heading = $3 \
-             WHERE id = $1 AND session_ontology = $2 AND session_id = $4 AND heading IS NULL",
-        )
-        .bind(&exchange.id)
-        .bind(ONTOLOGY)
-        .bind(heading)
-        .bind(&session.id)
-        .execute(&mut *tx)
-        .await?;
     }
+    let exchanges = if kind == Kind::AiChat { load_exchanges(pool, kind, &session.id).await? } else { Vec::new() };
+    let tz = day_tz(pool, session.started_at.date_naive()).await?;
+    let prompt = thread_prompt(kind, subject.as_deref(), &members, &exchanges, tz);
+    Ok(Some(Brief { session, exchanges, previous: None, prompt }))
+}
 
-    // The model's link from this conversation is the one it gives now. An
-    // older one it made (from before a re-cut) goes; yours and the rules' stay.
-    let to = previous.as_ref().filter(|_| answer.continues.is_some()).map(|p| p.id.as_str());
-    sqlx::query(
-        "DELETE FROM wiki_session_links \
-         WHERE from_ontology = $1 AND from_id = $2 AND kind = 'continues' AND made_by = 'model' \
-           AND ($3::text IS NULL OR to_id <> $3)",
-    )
-    .bind(ONTOLOGY)
-    .bind(&session.id)
-    .bind(to)
-    .execute(&mut *tx)
-    .await?;
-    if let (Some(to), Some(reason)) = (to, answer.continues.as_deref()) {
-        sqlx::query(
-            "INSERT INTO wiki_session_links \
-               (id, from_ontology, from_id, to_ontology, to_id, kind, reason, made_by) \
-             VALUES ($1, $2, $3, $2, $4, 'continues', $5, 'model') \
-             ON CONFLICT (from_ontology, from_id, to_ontology, to_id, kind) DO UPDATE \
-               SET reason = EXCLUDED.reason, updated_at = now() \
-               WHERE wiki_session_links.made_by = 'model' OR wiki_session_links.reason IS NULL",
-        )
-        .bind(crate::ids::generate_id("slink", &[&session.id, to]))
-        .bind(ONTOLOGY)
-        .bind(&session.id)
-        .bind(to)
-        .bind(reason)
-        .execute(&mut *tx)
-        .await?;
+/// The user turn for an email thread or an AI chat.
+fn thread_prompt(
+    kind: Kind,
+    subject: Option<&str>,
+    members: &[super::threads::Member],
+    exchanges: &[Exchange],
+    tz: chrono_tz::Tz,
+) -> String {
+    let day = |t: DateTime<Utc>| t.with_timezone(&tz).format("%A, %B %-d, %Y").to_string();
+    let (Some(first), Some(last)) = (members.first(), members.last()) else { return String::new() };
+    let mut out = match kind {
+        Kind::Email => {
+            let mut names: Vec<&str> = members.iter().filter(|m| !m.from_me).map(|m| m.who.as_str()).collect();
+            names.sort_unstable();
+            names.dedup();
+            let with = if names.is_empty() { "nobody else".to_string() } else { names.join(", ") };
+            let about = subject.map(|s| format!(" about \"{s}\"")).unwrap_or_default();
+            format!("An email thread{about} with {with}, from {} to {}. It has no exchanges: answer headings as [].\n", day(first.at), day(last.at))
+        }
+        _ => {
+            let assistant = members.iter().find(|m| !m.from_me).map_or("an assistant", |m| m.who.as_str());
+            format!("A chat between you and {assistant}, on {}.\n", day(first.at))
+        }
+    };
+    out.push_str("\nThere is no previous conversation to continue.\n");
+    match kind {
+        Kind::Email => {
+            let share = (TEXT_BUDGET / members.len().max(1)).max(EXCHANGE_FLOOR);
+            for (n, m) in members.iter().enumerate() {
+                out.push_str(&format!(
+                    "\nEmail {}, from {}, {}:\n{}\n",
+                    n + 1,
+                    m.who,
+                    m.at.with_timezone(&tz).format("%B %-d, %-I:%M %P"),
+                    clip(&m.text, share)
+                ));
+            }
+        }
+        _ => {
+            let share = (TEXT_BUDGET / exchanges.len().max(1)).max(EXCHANGE_FLOOR);
+            for (n, ex) in exchanges.iter().enumerate() {
+                let turns: Vec<super::threads::Member> =
+                    members.iter().filter(|m| m.at >= ex.started_at && m.at <= ex.ended_at).cloned().collect();
+                out.push_str(&format!(
+                    "\nExchange {}, {}:\n{}\n",
+                    n + 1,
+                    ex.started_at.with_timezone(&tz).format("%-I:%M %P"),
+                    clip(&super::threads::content(&turns), share)
+                ));
+            }
+        }
     }
-    tx.commit().await?;
-    Ok(true)
+    out
 }
 
 /// The user turn: who, when, the previous conversation, then each exchange's
@@ -500,6 +631,43 @@ mod tests {
         assert!(p.contains("Exchange 2, 10:00 pm:\nDavid Okafor: Booked"), "{p}");
     }
 
+    fn member(id: &str, at: &str, from_me: bool, who: &str, text: &str) -> super::super::threads::Member {
+        super::super::threads::Member {
+            id: id.into(),
+            at: t(at),
+            from_me,
+            who: who.into(),
+            address: None,
+            subject: None,
+            text: text.into(),
+            quoted: None,
+            provider: "test".into(),
+        }
+    }
+
+    #[test]
+    fn an_email_thread_is_shown_email_by_email_with_no_exchanges() {
+        let ms = [
+            member("e1", "2026-03-03T09:00:00Z", false, "David Okafor", "Can you read clause 9?"),
+            member("e2", "2026-03-05T10:00:00Z", true, "You", "Yes."),
+        ];
+        let p = thread_prompt(Kind::Email, Some("The lease"), &ms, &[], chrono_tz::UTC);
+        assert!(p.starts_with("An email thread about \"The lease\" with David Okafor, from Tuesday, March 3, 2026 to Thursday, March 5, 2026. It has no exchanges"), "{p}");
+        assert!(p.contains("Email 2, from You, March 5, 10:00 am:\nYes."), "{p}");
+    }
+
+    #[test]
+    fn an_ai_chat_is_shown_exchange_by_exchange() {
+        let ms = [
+            member("c1", "2026-03-03T09:00:00Z", true, "You", "Which tomatoes grow in shade?"),
+            member("c2", "2026-03-03T09:01:00Z", false, "Claude", "Cherry tomatoes cope best."),
+        ];
+        let ex = [Exchange { id: "x1".into(), started_at: t("2026-03-03T09:00:00Z"), ended_at: t("2026-03-03T09:01:00Z") }];
+        let p = thread_prompt(Kind::AiChat, None, &ms, &ex, chrono_tz::UTC);
+        assert!(p.starts_with("A chat between you and Claude, on Tuesday, March 3, 2026."), "{p}");
+        assert!(p.contains("Exchange 1, 9:00 am:\nYou: Which tomatoes grow in shade?\n\nClaude: Cherry tomatoes cope best."), "{p}");
+    }
+
     #[test]
     fn a_number_or_address_is_not_a_name_to_send() {
         use crate::api::day_article::name_to_send;
@@ -595,23 +763,48 @@ mod db_tests {
         let (first, second) = two_evenings(&pool).await;
         let all = at("2026-01-01T00:00:00Z");
         assert_eq!(
-            due(&pool, all, 10, true).await.unwrap(),
+            due(&pool, Kind::Messages, all, 10, true).await.unwrap(),
             vec![first.clone(), second.clone()],
             "in the order they happened, and the one-message conversation is not due"
         );
-        assert_eq!(due(&pool, at("2026-03-04T00:00:00Z"), 10, true).await.unwrap(), vec![second.clone()]);
-        assert_eq!(due(&pool, all, 1, true).await.unwrap(), vec![second.clone()], "the newest when there are more");
+        assert_eq!(due(&pool, Kind::Messages, at("2026-03-04T00:00:00Z"), 10, true).await.unwrap(), vec![second.clone()]);
+        assert_eq!(due(&pool, Kind::Messages, all, 1, true).await.unwrap(), vec![second.clone()], "the newest when there are more");
 
         sqlx::query("UPDATE data_message_session SET summary_tried_at = now() WHERE id = $1")
             .bind(&second)
             .execute(&pool)
             .await
             .unwrap();
-        assert_eq!(due(&pool, all, 10, true).await.unwrap(), vec![first.clone()], "a failed call waits a day");
-        assert_eq!(due(&pool, all, 10, false).await.unwrap().len(), 2, "the command asks again at once");
+        assert_eq!(due(&pool, Kind::Messages, all, 10, true).await.unwrap(), vec![first.clone()], "a failed call waits a day");
+        assert_eq!(due(&pool, Kind::Messages, all, 10, false).await.unwrap().len(), 2, "the command asks again at once");
 
         write(&pool, &first, "Planning dinner", None).await;
-        assert_eq!(due(&pool, all, 10, false).await.unwrap(), vec![second], "a titled conversation is done");
+        assert_eq!(due(&pool, Kind::Messages, all, 10, false).await.unwrap(), vec![second], "a titled conversation is done");
+    }
+
+    #[sqlx::test]
+    async fn an_automated_thread_is_never_due(pool: PgPool) {
+        for (id, from) in [("e1", "noreply@shop.example.com"), ("e2", "david@example.com")] {
+            sqlx::query(
+                "INSERT INTO data_communication_email \
+                   (id, message_id, conversation_id, subject, body, from_email, direction, occurred_at, \
+                    source_stream_id, source_table, source_provider) \
+                 VALUES ($1, $1, 'thread-' || $1, 'Invented', 'Invented words.', $2, 'received', \
+                         '2026-03-03T09:00:00Z', 'test:' || $1, 'test', 'gmail')",
+            )
+            .bind(id)
+            .bind(from)
+            .execute(&pool)
+            .await
+            .unwrap();
+            super::super::threads::resessionize(&pool, Kind::Email, &format!("thread-{id}")).await.unwrap();
+        }
+        let due = due(&pool, Kind::Email, at("2026-01-01T00:00:00Z"), 10, true).await.unwrap();
+        let person: String = sqlx::query_scalar("SELECT id FROM data_email_session WHERE conversation_id = 'thread-e2'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(due, vec![person], "the receipt gets no call");
     }
 
     #[sqlx::test]

@@ -10,13 +10,14 @@
 //! and each submodule applies it to one modality: [`audio`] over loudness and
 //! speaker count. [`messages`] cuts message conversations into
 //! conversation-days at each night, with exchanges inside, and reads the gap
-//! labels in [`labels`]. (Location visits live in `entity_resolution::places`
-//! for historical reasons.)
+//! labels in [`labels`]. [`threads`] rolls up email threads and chats imported
+//! from other assistants, whose source already groups them. (Location visits
+//! live in `entity_resolution::places` for historical reasons.)
 //!
 //! Every sessionizer is **mechanical**: it finds boundaries and stitches content,
-//! with no model call. Words written about a session come afterwards: message
-//! conversations get a title, a summary and exchange headings from the Lite slot
-//! in [`summaries`]. Audio sessions are still labeled by the day pipeline. See
+//! with no model call. Words written about a session come afterwards: message,
+//! email and AI chat conversations get a title, a summary and exchange headings
+//! from the Lite slot in [`summaries`]. Audio sessions are still labeled by the day pipeline. See
 //! `agents/build/event-timeline.md`.
 
 pub mod audio;
@@ -25,3 +26,133 @@ pub mod changepoint;
 pub mod labels;
 pub mod messages;
 pub mod summaries;
+pub mod threads;
+
+use std::collections::HashMap;
+
+use chrono::{DateTime, Utc};
+use sqlx::PgPool;
+
+/// The kinds of conversation a person reads on the conversation page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Kind {
+    /// One chat's messages between two nights (`messages`).
+    Messages,
+    /// One email thread (`threads`).
+    Email,
+    /// One chat imported from another assistant (`threads`).
+    AiChat,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 3] = [Kind::Messages, Kind::Email, Kind::AiChat];
+
+    /// The ontology name, as the registry, links and redirects name it.
+    pub fn ontology(self) -> &'static str {
+        match self {
+            Kind::Messages => "message_session",
+            Kind::Email => "email_session",
+            Kind::AiChat => "ai_chat_session",
+        }
+    }
+
+    pub fn table(self) -> &'static str {
+        match self {
+            Kind::Messages => "data_message_session",
+            Kind::Email => "data_email_session",
+            Kind::AiChat => "data_ai_chat_session",
+        }
+    }
+
+    /// The table its members live in.
+    pub fn member_table(self) -> &'static str {
+        match self {
+            Kind::Messages => "data_communication_message",
+            Kind::Email => "data_communication_email",
+            Kind::AiChat => "data_content_conversation",
+        }
+    }
+
+    pub(crate) fn id_prefix(self) -> &'static str {
+        match self {
+            Kind::Messages => "msess",
+            Kind::Email => "esess",
+            Kind::AiChat => "csess",
+        }
+    }
+
+    pub fn from_ontology(ontology: &str) -> Option<Kind> {
+        Kind::ALL.into_iter().find(|k| k.ontology() == ontology)
+    }
+}
+
+/// Keep every conversation kind current in the background, every
+/// `messages::TICK`: cut message conversations, roll up email threads and AI
+/// chats, then title what closed on the Lite slot. The first pass runs at
+/// once; on a server with no conversations it builds them all from the start.
+pub fn spawn(pool: PgPool) {
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(messages::TICK);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut message_since: Option<DateTime<Utc>> = None;
+        let mut thread_since: HashMap<Kind, DateTime<Utc>> = HashMap::new();
+        loop {
+            ticker.tick().await;
+            let started = Utc::now();
+            let scope = message_since.map_or(messages::Scope::Auto, messages::Scope::Since);
+            match messages::run_pass(&pool, scope).await {
+                Ok(o) => {
+                    message_since = Some(started - messages::SINCE_SLACK);
+                    if o.conversations > 0 || o.failed > 0 {
+                        tracing::info!(
+                            conversations = o.conversations,
+                            failed = o.failed,
+                            sessions = o.written.sessions,
+                            exchanges = o.written.exchanges,
+                            "message sessions rebuilt"
+                        );
+                    }
+                }
+                // `message_since` stays where it was, so the next pass covers this one.
+                Err(e) => tracing::warn!(error = %e, "message session pass failed"),
+            }
+            for kind in [Kind::Email, Kind::AiChat] {
+                let started = Utc::now();
+                let since = match thread_since.get(&kind) {
+                    Some(t) => Ok(Some(*t)),
+                    None => threads::resume_from(&pool, kind).await,
+                };
+                let pass = match since {
+                    Ok(since) => threads::run_pass(&pool, kind, since).await,
+                    Err(e) => Err(e),
+                };
+                match pass {
+                    Ok(o) => {
+                        thread_since.insert(kind, started - messages::SINCE_SLACK);
+                        if o.conversations > 0 || o.failed > 0 {
+                            tracing::info!(kind = kind.ontology(), conversations = o.conversations, failed = o.failed, "conversations rebuilt");
+                        }
+                    }
+                    Err(e) => tracing::warn!(kind = kind.ontology(), error = %e, "conversation pass failed"),
+                }
+            }
+            // Then title what closed. A failure leaves the conversations
+            // untitled and is tried again later.
+            let since = Utc::now() - summaries::RECENT;
+            for kind in Kind::ALL {
+                match summaries::run_pass(&pool, kind, since, summaries::PER_PASS, true).await {
+                    Ok(o) if o.asked > 0 => tracing::info!(
+                        kind = kind.ontology(),
+                        asked = o.asked,
+                        written = o.written,
+                        moved = o.moved,
+                        failed = o.failed,
+                        "conversations titled"
+                    ),
+                    Ok(_) => {}
+                    Err(e) => tracing::warn!(kind = kind.ontology(), error = %e, "conversation titles failed"),
+                }
+            }
+        }
+    });
+}

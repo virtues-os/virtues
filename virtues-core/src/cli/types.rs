@@ -934,12 +934,11 @@ pub enum Commands {
     #[command(hide = true)]
     SessionizeMessages,
 
-    /// Write titles, summaries and exchange headings for closed message
-    /// conversations that have none, on the Lite slot, the newest of them in
-    /// the order they happened. The
-    /// server does the last two weeks by itself; this reaches further back.
-    /// Each conversation is one call, which sends its turns to the Lite
-    /// slot's provider.
+    /// Write titles, summaries and exchange headings for closed message, email
+    /// and AI chat conversations that have none, on the Lite slot, the newest
+    /// of them in the order they happened. The server does the last two weeks
+    /// by itself; this reaches further back. Each conversation is one call,
+    /// which sends its words to the Lite slot's provider.
     #[command(hide = true)]
     SummarizeConversations {
         /// Conversations that ended in the last this many days.
