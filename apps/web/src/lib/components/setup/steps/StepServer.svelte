@@ -81,7 +81,7 @@
 		type ServerChannel,
 		type ServerInstallStatus,
 	} from "$lib/tauri/bridge";
-	import { RELEASED, EARLY } from "$lib/settings/updateChannels";
+	import { RELEASED, BETA } from "$lib/settings/updateChannels";
 	import { getBackendOrigin } from "$lib/config/backend";
 	import { isIOS, isIPad, isMacOS, isPhoneBrowser } from "$lib/utils/platform";
 	import { pairError, servedFrom, serverLabel, splitPasted } from "../pairing";
@@ -190,10 +190,6 @@
 	 *  installer printed: scanning it is what the person expects to do, and
 	 *  it needs nothing typed. */
 	const scanFirst = isIOS && prePair.canJoinExisting;
-	/** What the band under the cards says the next step does. */
-	const findLine = scanFirst
-		? "Scan its code, find it on this network, or type its address and code."
-		: "Find it on this network, or type its address and code.";
 	let phase = $state<Phase>("where");
 	let network = $state<NetworkServer[]>([]);
 	let error = $state<string | null>(null);
@@ -315,7 +311,7 @@
 		// The released install script before the server ran on a Mac says only
 		// which system it wants.
 		if (/Linux-only/i.test(line)) {
-			return "The released server doesn't run on a Mac yet. Go back and choose Early to install an early build.";
+			return "The released server doesn't run on a Mac yet. Go back and choose Beta to install a beta build.";
 		}
 		if (/^[A-Z][^\n]{8,400}[.!?]$/.test(line)) return line;
 		if (raw) console.error("[setup] the installer stopped", raw);
@@ -675,12 +671,24 @@
 				</p>
 				<div class="server-install-line">
 					<pre><code>{INSTALL_LINE}</code></pre>
-					<Button variant="secondary" onclick={copyInstallLine}>{copied ? "Copied" : "Copy"}</Button>
+					<button type="button" class="server-copy" onclick={copyInstallLine}>{copied ? "Copied" : "Copy"}</button>
 				</div>
+				{#if !paired}
+					<p class="server-have-line">
+						Already set one up?
+						<TextAction inline onclick={haveServer}>I already have a server</TextAction>
+					</p>
+				{/if}
 			{:else}
 				<p>
 					Virtues will download its server to {thisComputer} and install it. {asks} will ask for your password once,
-					then {app} will pair with it. While {thisComputer} sleeps, your phone keeps what it collects and sends it later.
+					then {app} will pair with it.
+				</p>
+				<p class="server-why">
+					It works, but not for lasting use. Your server writes each day after it ends and answers your phone when you're
+					away, so it needs to stay on. A laptop sleeps, travels and runs low on battery: while {thisComputer} sleeps,
+					nothing new is written and your phone can't reach your server. Your phone keeps what it collects and sends it
+					when {thisComputer} wakes.
 				</p>
 				<p>You can move to a mini computer later, from Settings › Server › Move your server.</p>
 				{#if canInstall && takesChannel}
@@ -695,8 +703,8 @@
 						<label class="server-build">
 							<input type="radio" name="server-build" checked={channel === "prerelease"} onchange={() => (channel = "prerelease")} />
 							<span>
-								<span class="server-build-name">Early</span>
-								<span class="server-build-sub">{EARLY}</span>
+								<span class="server-build-name">Beta</span>
+								<span class="server-build-sub">{BETA}</span>
 							</span>
 						</label>
 					</div>
@@ -708,17 +716,6 @@
 		</div>
 		{#if paired}
 			<p>{cap(here)} is paired with your server{knownAt ? ` at ${knownAt}` : ""}.</p>
-		{:else}
-			<!-- Someone with a server already, or with the mini computer just
-			     installed, goes on from here. -->
-			<div class="server-have">
-				<span class="server-have-pic"><ServerPicture kind="have" /></span>
-				<span class="server-have-words">
-					<span class="server-have-title">Already have a server?</span>
-					<span class="server-have-line">{findLine}</span>
-				</span>
-				<button type="button" class="server-have-find" onclick={haveServer}>Find my server</button>
-			</div>
 		{/if}
 	{:else if phase === "installing"}
 		<div class="server-install">
@@ -772,9 +769,9 @@
 				<span class="server-install-pic"><ServerPicture kind="here" /></span>
 				<section class="server-wait" aria-labelledby="server-wait-title">
 					<span class="server-wait-label">While you wait</span>
-					<h2 id="server-wait-title">A server that stays on</h2>
-					<p>A mini computer at home keeps Virtues running while {thisComputer} sleeps. You can move to one later.</p>
-					<TextAction href={SERVER_GUIDE_URL} onclick={openGuide}>See mini computers</TextAction>
+					<h2 id="server-wait-title">Look at our recommended servers</h2>
+					<p>Pick a mini computer that stays on at home. It keeps Virtues running while {thisComputer} sleeps, and you can move to it later.</p>
+					<TextAction href={SERVER_GUIDE_URL} onclick={openGuide}>See recommended servers</TextAction>
 				</section>
 			</aside>
 		</div>
@@ -793,6 +790,14 @@
 		{:else if connecting}
 			<p class="setup-quiet server-connecting"><svg class="server-install-spin" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="10" cy="10" r="8" /><path d="M10 2a8 8 0 0 1 8 8" /></svg> Connecting to {pairedName === "Your server" ? "your server" : pairedName}. This can take a minute.</p>
 		{/if}
+	{:else if phase === "scan"}
+		<!-- Three ways in, each a button: the camera first, since scanning
+		     needs nothing typed. -->
+		<div class="server-ways">
+			<Button onclick={() => prePair.joinExisting()}>Open the camera</Button>
+			<Button variant="secondary" onclick={look}>Find it on this network</Button>
+			<Button variant="secondary" onclick={() => toAddress()}>Type the address and code</Button>
+		</div>
 	{:else if phase === "looking"}
 		<p class="setup-quiet">If {here} asks to find devices on your network, allow it.</p>
 	{:else if phase === "choose" && nothing}
@@ -879,9 +884,6 @@
 			<Button onclick={installHere}>Try again</Button>
 		{:else if phase === "scan"}
 			<TextAction quiet onclick={toWhere}>{backLabel}</TextAction>
-			<TextAction quiet onclick={() => toAddress()}>Type the address and code</TextAction>
-			<TextAction quiet onclick={look}>Find it on this network</TextAction>
-			<Button onclick={() => prePair.joinExisting()}>Open the camera</Button>
 		{:else if phase === "looking"}
 			<TextAction quiet onclick={toWhere}>{backLabel}</TextAction>
 		{:else if phase === "choose" && nothing}
@@ -1073,61 +1075,47 @@
 		margin: 0;
 		min-width: 0;
 	}
-	/* Already have a server: the band under the cards, in the accent, with
-	   its button in the surface color. */
-	.server-have {
-		display: flex;
-		align-items: center;
-		gap: 24px;
-		margin-top: 12px;
-		padding: 20px 20px 20px 24px;
+	/* The install command is the way on for a separate server, so it carries
+	   the accent: the command on the primary color, its Copy in the surface. */
+	.server-install-line {
+		padding: 12px 12px 12px 16px;
 		border-radius: var(--radius-xl);
 		background: var(--color-primary);
 		color: var(--color-surface);
 	}
-	.server-have-pic {
-		flex: none;
-		display: flex;
-		width: 72px;
-	}
-	.server-have-pic :global(.server-picture) {
-		width: 72px;
-		height: auto;
-		color: var(--color-surface);
-	}
-	.server-have-words {
+	.server-install-line pre,
+	.server-install-line code {
 		flex: 1;
-		display: flex;
-		flex-direction: column;
-		gap: 4px;
-		min-width: 0;
+		background: transparent;
+		color: inherit;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
 	}
-	.server-have-title {
-		font-family: var(--font-serif);
-		font-size: var(--text-heading);
-		line-height: 28px;
-	}
-	.server-have-line {
-		font-size: var(--text-small);
-		line-height: 20px;
-		opacity: 0.8;
-	}
-	.server-have-find {
+	.server-copy {
 		flex: none;
-		min-width: 180px;
-		min-height: 44px;
-		padding: 0 22px;
+		min-height: 36px;
+		padding: 0 16px;
 		border: 0;
 		border-radius: var(--radius-md);
 		background: var(--color-surface);
 		color: var(--color-primary);
 		font: inherit;
+		font-size: var(--text-small);
 		cursor: pointer;
 		transition: opacity var(--motion-hover-out) var(--ease-premium);
 	}
-	.server-have-find:hover {
+	.server-copy:hover {
 		opacity: 0.9;
 		transition-duration: var(--motion-hover-in);
+	}
+	.server-have-line {
+		margin: 0;
+		font-size: var(--text-small);
+		line-height: 20px;
+		color: var(--color-foreground-muted);
+	}
+	.server-why {
+		color: var(--color-foreground-muted);
 	}
 	@media (max-width: 720px) {
 		.server-card {
@@ -1140,15 +1128,6 @@
 		}
 		.server-card-pic :global(.server-picture) {
 			width: 68px;
-		}
-		.server-have {
-			flex-wrap: wrap;
-		}
-		.server-have-pic {
-			display: none;
-		}
-		.server-have-find {
-			flex: 1 0 100%;
 		}
 	}
 
@@ -1180,6 +1159,15 @@
 		color: var(--color-foreground-muted);
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
+	}
+	.server-ways {
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+		max-width: 420px;
+	}
+	.server-ways :global(button) {
+		width: 100%;
 	}
 	.server-connecting {
 		display: flex;
@@ -1321,7 +1309,7 @@
 		.server-card,
 		.server-card-radio,
 		.server-card-radio::after,
-		.server-have-find {
+		.server-copy {
 			transition: none;
 		}
 		.server-install-spin,

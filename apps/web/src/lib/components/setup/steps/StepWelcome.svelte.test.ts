@@ -56,11 +56,11 @@ describe('StepWelcome', () => {
 		expect(target.querySelector('.opts svg, .opts iconify-icon')).toBeNull();
 	});
 
-	it('shows one caption over the example week and no second line inside it', () => {
+	it('puts no caption over the example week', () => {
 		render();
-		expect(example()).toBeDefined();
-		expect(target.textContent).not.toContain('An example week · Nick');
-		expect(target.textContent).not.toContain('makes of a week like this');
+		expect(example()).toBeUndefined();
+		expect(target.textContent).not.toContain('Pick an answer');
+		expect(target.textContent).not.toContain('This sets what you see first');
 	});
 
 	it('calls onbegin when Begin Setup is pressed', () => {
@@ -102,19 +102,6 @@ describe('StepWelcome', () => {
 		expect(fakeSetup.setStartWith).toHaveBeenCalledWith('numbers');
 	});
 
-	it('keeps the example label visible after a pick', () => {
-		render();
-		expect(example()).toBeDefined();
-		const radio = target.querySelector<HTMLInputElement>('input[value="threads"]')!;
-		radio.checked = true;
-		radio.dispatchEvent(new Event('change', { bubbles: true }));
-		flushSync();
-		const label = example();
-		expect(label).toBeDefined();
-		expect(label!.hidden).toBe(false);
-		expect(getComputedStyle(label!).visibility).not.toBe('hidden');
-		expect(target.textContent).toContain('Threads, by week');
-	});
 
 	it('says beside Begin where Virtues opens, and nothing extra for ownership', () => {
 		render();
@@ -131,12 +118,4 @@ describe('StepWelcome', () => {
 		expect(line()).toBe('About ten minutes');
 	});
 
-	it('hides the example label on the ownership picture, which shows no week', () => {
-		render();
-		const radio = target.querySelector<HTMLInputElement>('input[value="ownership"]')!;
-		radio.checked = true;
-		radio.dispatchEvent(new Event('change', { bubbles: true }));
-		flushSync();
-		expect(example()!.classList.contains('away')).toBe(true);
-	});
 });

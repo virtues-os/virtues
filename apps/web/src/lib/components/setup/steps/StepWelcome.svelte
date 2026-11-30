@@ -154,7 +154,7 @@
 	<div class="frame" bind:this={frame} bind:clientHeight={frameH}>
 		<h1 id="welcome-question" bind:this={heading} bind:clientHeight={headH} style:opacity={held ? 0 : null}>What brings you here?</h1>
 
-		<p class="note rise5" style:--d={s(T)} bind:clientHeight={noteH}>You get all of Virtues either way. This sets what you see first.</p>
+		<p class="note rise5" style:--d={s(T)} bind:clientHeight={noteH}>You get all of Virtues either way.</p>
 
 		<div class="sheet-area" inert={!shown}>
 			<WelcomeSheet {pick} {prev} at={T + 0.15} pictureAt={chosen ? 0 : T + 0.65} maxHeight={sheetMax} />

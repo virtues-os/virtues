@@ -451,7 +451,8 @@
 					<legend>How {name} thinks</legend>
 					<label>
 						<input type="radio" name="how" value="sub" checked={pick === "sub"} onchange={() => choose("sub")} />
-						<span class="ai-q">A Virtues subscription, $29 a month</span>
+						<span class="ai-q">A Virtues subscription, $29 a month<span class="ai-tag">Recommended</span></span>
+						<span class="ai-sub">Virtues is tuned for the models it picks: their system prompts, evals and benchmarks, with official support. You can still use any model.</span>
 						<span class="ai-sub">Includes $20 of AI each month, plus bank data, places, maps and remote access. Need more? Top up anytime, with no markup on AI.</span>
 					</label>
 					{#if chatgptPlanOffer.shown}
@@ -614,6 +615,16 @@
 </StepFrame>
 
 <style>
+	.ai-tag {
+		margin-left: 8px;
+		padding: 0 8px;
+		border-radius: var(--radius-full);
+		background: color-mix(in srgb, var(--color-primary) 14%, transparent);
+		color: var(--color-primary);
+		font-size: var(--text-caption);
+		line-height: 20px;
+		vertical-align: middle;
+	}
 	/* The choices on the left, what the chosen one means on the right, as
 	   the 1280 x 800 design: 560 and 440 across the 1040px column. */
 	.ai {
