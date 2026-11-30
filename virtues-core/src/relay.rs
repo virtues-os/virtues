@@ -84,11 +84,16 @@ fn rebind_notify() -> Arc<Notify> {
 /// is stored if the loop is busy (the request is never lost), and the loop
 /// drops requests whose resolved relay matches the one it is already on.
 /// Whether this server pins the iroh UDP port. An install does, so its
-/// `IP:port` stays the same across restarts. A dev checkout does not unless
-/// `VIRTUES_IROH_PORT` says so, because it shares the machine with an
-/// installed server that needs that port.
+/// `IP:port` stays the same across restarts. A dev run (`ENVIRONMENT=dev`,
+/// or a machine with no install) does not unless `VIRTUES_IROH_PORT` says
+/// so, because it can share the machine with an installed server that
+/// needs that port. The install's env file alone does not say which this
+/// is: a dev checkout on a Mac that also runs the installed server sees it.
 fn pins_iroh_port() -> bool {
-    crate::box_env::installed_path().exists() || std::env::var_os("VIRTUES_IROH_PORT").is_some()
+    if std::env::var_os("VIRTUES_IROH_PORT").is_some() {
+        return true;
+    }
+    !crate::middleware::auth::is_dev() && crate::box_env::installed_path().exists()
 }
 
 /// Bind the box's endpoint. When the pinned port is taken (another program
