@@ -22,6 +22,13 @@ download. Dots drift, swell or fall slowly. ASCII draws a scene in
 characters: sharks or a whale swimming past, or a turning moon. Both use
 the color of your text and stay still when Reduce motion is on.
 
+One picture from each **Watercolors** collection comes with Virtues too, in
+Light and Dark, so you can pick Watercolors during setup, before your server
+can download anything. Once your Virtues subscription lets it download, your
+server downloads the rest of Watercolors on its own, usually before setup
+ends, or the next time you open Virtues or the backgrounds. Your choice then
+covers every painting.
+
 The button in the bottom right corner of a new chat does the same things
 from home. When your background changes daily, the arrows show the picture
 before or after for the rest of the day, and **Keep this picture** makes
@@ -54,14 +61,15 @@ laptop load these pictures from your server.
 
 ## What your server downloads
 
-The lake, Dots and ASCII are part of Virtues. Every other style is downloaded by
-your server the first time you pick it, and the card shows its size before
-you do.
+The lake, Dots, ASCII and the first picture of each Watercolors collection
+are part of Virtues. Every other style is downloaded by your server the
+first time you pick it, and the card shows its size before you do.
 
 - **What is sent:** when an app opens the backgrounds, your server asks
   Virtues for the list of styles if its copy is a day old, and at most once
   an hour while it cannot get one. It asks for a style's archive when you
-  pick the style, and again when Virtues publishes a newer version of a
+  pick the style, for Watercolors once it can if you picked them before it
+  could, and again when Virtues publishes a newer version of a
   style you have. These requests carry your server's Virtues key, as every
   request to Virtues does, so Virtues can tell which account downloaded
   which style. They carry nothing from your records, and the service that
@@ -70,10 +78,10 @@ you do.
   everyone. Your server checks its size and checksum before it installs
   anything, and refuses an archive that does not match.
 - **Where it goes:** `/var/lib/virtues/backgrounds/<style>` on your server.
-  Your phone and laptop load the pictures from your server only, never from
-  Virtues.
+  Your phone and laptop load the pictures from your server, or the
+  Watercolors that come with Virtues from their own copy, never from Virtues.
 
 A downloaded style stays on your server until you delete its folder, and
 keeps showing while a newer version downloads. A server with no Virtues
 subscription cannot download styles; it keeps the ones it has and offers
-Plain.
+Plain, Dots, ASCII and the Watercolors that come with Virtues.

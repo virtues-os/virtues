@@ -1,10 +1,18 @@
 /**
- * Styles the app draws itself and ships with, so nothing is downloaded for
- * them: Dots and ASCII (agents/plan/backgrounds-plan.md, "Moving styles"). They resolve
+ * Styles the app ships with: Dots and ASCII, which it draws itself
+ * (agents/plan/backgrounds-plan.md, "Moving styles"), and the starter part
+ * of Watercolors, whose pictures are in static/backgrounds/. They resolve
  * like any installed style (lib/backgrounds/resolve.ts), and the store lists
  * them before the server's.
+ *
+ * A starter is the first picture of each collection of a style the server
+ * downloads (tools/backgrounds/starter.py cuts it). It is there so a new
+ * server can show that style during Setup, before its account can download
+ * anything. Once the server has the whole style, the server's copy takes the
+ * starter's place (agents/build/backgrounds.md, "The starter set").
  */
-import type { AsciiStyle, DotsStyle, StyleManifest } from './resolve';
+import { filesOf, type AsciiStyle, type DotsStyle, type ImageStyle, type StyleManifest } from './resolve';
+import watercolorsStarter from './watercolors-starter.json';
 
 export const DOTS: DotsStyle = {
 	version: 1,
@@ -61,9 +69,36 @@ export const ASCII: AsciiStyle = {
 	],
 };
 
+/** The starter parts of downloaded styles the app ships. */
+// starter.py writes the manifest build.py wrote, cut down. A JSON import
+// types `focus` as number[] rather than the four-number tuple, hence the
+// cast through unknown.
+export const STARTER_STYLES: ImageStyle[] = [watercolorsStarter as unknown as ImageStyle];
+
 /** Every built-in style, in the order the pickers list them. */
-export const BUILTIN_STYLES: StyleManifest[] = [DOTS, ASCII];
+export const BUILTIN_STYLES: StyleManifest[] = [DOTS, ASCII, ...STARTER_STYLES];
 
 export function isBuiltin(style: string): boolean {
 	return BUILTIN_STYLES.some((s) => s.style === style);
+}
+
+/** Whether the app ships only a starter part of this style. */
+export function isStarter(style: string): boolean {
+	return STARTER_STYLES.some((s) => s.style === style);
+}
+
+/** Every file each starter style ships, by style. */
+const STARTER_FILES = new Map(
+	STARTER_STYLES.map((s) => [
+		s.style,
+		new Set(s.collections.flatMap((c) => c.pictures.flatMap((p) => [p.light, p.dark].flatMap((v) => filesOf(v).map((f) => f.rel))))),
+	]),
+);
+
+/** A starter style's file URL: the app's own copy when the starter ships
+ *  that file, else `elsewhere` (a picture of the whole style, cached from
+ *  an earlier day, which only the server has). */
+export function starterFileUrl(style: string, elsewhere: (rel: string) => string): (rel: string) => string {
+	const own = STARTER_FILES.get(style);
+	return (rel) => (own?.has(rel) ? `/backgrounds/${style}/${rel}` : elsewhere(rel));
 }

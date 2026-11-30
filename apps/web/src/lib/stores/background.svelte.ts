@@ -21,7 +21,7 @@ import { backendUrl } from '$lib/config/backend';
 import { getAssistantProfile, listApplets, request, updateUiPreferences } from '$lib/api/client';
 import { isYours } from '$lib/applets/kind';
 import { getTheme, isThemeDark } from '$lib/utils/theme';
-import { BUILTIN_STYLES, isBuiltin } from '$lib/backgrounds/builtin';
+import { BUILTIN_STYLES, isBuiltin, isStarter, starterFileUrl } from '$lib/backgrounds/builtin';
 import {
 	DIM_LUMINANCE,
 	dayNumber,
@@ -100,9 +100,15 @@ interface CachedPicture {
 	picture: Picture;
 }
 
-/** The URL of a style's file, from its path in the manifest. */
+/** The URL of a style's file, from its path in the manifest. The server's
+ *  copy, unless the style is a starter the server isn't known to have: then
+ *  a file the starter ships comes from the app, and any other file (a
+ *  cached picture of the whole style, before the styles have loaded) still
+ *  from the server. */
 export function fileUrl(style: string) {
-	return (rel: string) => backendUrl(`/api/backgrounds/files/${style}/${rel}`);
+	const server = (rel: string) => backendUrl(`/api/backgrounds/files/${style}/${rel}`);
+	if (!isStarter(style) || background.styles?.some((s) => s.style === style)) return server;
+	return starterFileUrl(style, server);
 }
 
 function readStorage(key: string): string | null {
@@ -142,7 +148,10 @@ class BackgroundStore {
 	appearance = $state<Appearance>(appearance());
 	day = $state(dayNumber(new Date()));
 	dayChoice = $state<DayChoice | null>(null);
-	/** Styles the server can download, downloads in progress, and failed ones. */
+	/** Styles the server can download, downloads in progress, and failed ones.
+	 *  A starter style is not listed here: the pickers list it with the
+	 *  styles the app ships, and the server downloads it whole on its own
+	 *  (`#completeStarter`). */
 	available = $state<AvailableStyle[]>([]);
 	installing = $state<Record<string, DownloadProgress>>({});
 	failed = $state<Record<string, string>>({});
@@ -159,12 +168,25 @@ class BackgroundStore {
 	/** Set once the person changes the setting here, so a late profile does not undo it. */
 	#changedHere = false;
 	#midnight: ReturnType<typeof setTimeout> | null = null;
+	/** Starter styles the server's catalog offers whole. */
+	#wholeOffered: string[] = [];
+	/** Starter styles this app has asked the server to download whole, once
+	 *  each while it runs, so a download that keeps failing isn't retried in
+	 *  a loop. */
+	#completing = new Set<string>();
+	/** Listings made again while the server fetched its catalog, with a
+	 *  starter style in use. */
+	#relists = 0;
 
 	/** Today's picture for the setting, or null when the setting has none. */
 	readonly today = $derived.by((): { address: string; picture: Picture } | null => {
 		const setting = parseSetting(this.setting);
 		if (setting.kind !== 'path') return null;
-		if (this.styles === null && !isBuiltin(setting.style)) {
+		// A starter style waits for the server too, which may have the whole
+		// style and pick another picture from it. If the server can't be
+		// read, the starter draws.
+		const waits = !isBuiltin(setting.style) || (isStarter(setting.style) && !this.stylesUnavailable);
+		if (this.styles === null && waits) {
 			// Not loaded yet: the picture cached for this setting today, if any.
 			const c = this.#cached;
 			return c && c.setting === this.setting && c.day === this.day ? { address: c.address, picture: c.picture } : null;
@@ -181,8 +203,16 @@ class BackgroundStore {
 		return picture ? { address: formatAddress(address), picture } : null;
 	});
 
-	/** The styles the app draws itself, then the ones installed on the server. */
-	readonly allStyles = $derived.by((): StyleManifest[] => [...BUILTIN_STYLES, ...(this.styles ?? [])]);
+	/** The styles the app ships, then the ones installed on the server. A
+	 *  starter style the server has whole is the server's, in the starter's
+	 *  place. */
+	readonly allStyles = $derived.by((): StyleManifest[] => {
+		const installed = this.styles ?? [];
+		return [
+			...BUILTIN_STYLES.map((b) => installed.find((s) => s.style === b.style) ?? b),
+			...installed.filter((s) => !isBuiltin(s.style)),
+		];
+	});
 
 	/** Every picture the setting covers. */
 	readonly pool = $derived.by((): Address[] => pool(this.allStyles, parseSetting(this.setting)));
@@ -297,12 +327,16 @@ class BackgroundStore {
 				catalog_pending?: boolean;
 			}>('/backgrounds');
 			this.styles = res.styles;
-			this.available = res.available ?? [];
+			const offered = res.available ?? [];
+			this.available = offered.filter((a) => !isStarter(a.style));
+			this.#wholeOffered = offered.filter((a) => isStarter(a.style)).map((a) => a.style);
 			this.installing = res.installing ?? {};
 			this.failed = res.failed ?? {};
 			this.catalogPending = res.catalog_pending ?? false;
 			this.stylesUnavailable = false;
 			this.#cacheToday();
+			void this.#completeStarter();
+			this.#relistWhileFetching();
 		} catch (error) {
 			// Styles that loaded before stay as they are, so the picture does not
 			// change. With none loaded yet, home shows today's cached picture, or
@@ -311,6 +345,45 @@ class BackgroundStore {
 			console.warn('Background styles not loaded:', error);
 			if (this.styles === null) this.stylesUnavailable = true;
 		}
+	}
+
+	/**
+	 * When the setting is a starter style and the server's catalog now offers
+	 * it whole, have the server download it. That happens once its account
+	 * can download, which on a new server is after Setup's Your AI. Until the
+	 * download finishes the starter draws; then the server's copy takes its
+	 * place and the setting rotates through every picture.
+	 */
+	async #completeStarter(): Promise<void> {
+		const setting = parseSetting(this.setting);
+		if (setting.kind !== 'path' || !isStarter(setting.style)) return;
+		const style = setting.style;
+		if (!this.#wholeOffered.includes(style) || this.#completing.has(style) || this.installing[style]) return;
+		this.#completing.add(style);
+		try {
+			await request(`/backgrounds/install/${encodeURIComponent(style)}`, { method: 'POST' });
+			do {
+				await new Promise((resolve) => setTimeout(resolve, 2000));
+				await this.refreshDownloads();
+			} while (this.installing[style]);
+		} catch (error) {
+			console.warn(`Downloading all of ${style} did not finish:`, error);
+			return;
+		}
+		await this.#loadStyles();
+	}
+
+	/**
+	 * A server that has just become able to download fetches its catalog in
+	 * the background and lists nothing to download until it lands. With a
+	 * starter style in use, list again every few seconds for a minute, so the
+	 * whole style starts downloading without waiting for a picker to open.
+	 */
+	#relistWhileFetching(): void {
+		const setting = parseSetting(this.setting);
+		if (!this.catalogPending || setting.kind !== 'path' || !isStarter(setting.style) || this.#relists >= 20) return;
+		this.#relists++;
+		setTimeout(() => void this.#loadStyles(), 3000);
 	}
 
 	/** Downloads in progress and failed, without the manifests, while a download runs. */
@@ -378,9 +451,11 @@ class BackgroundStore {
 		const value = parsed.kind === 'default' ? '' : setting;
 		this.#changedHere = true;
 		this.#remember(value);
-		if (parsed.kind === 'path' && this.styles === null && !isBuiltin(parsed.style)) await this.#loadStyles();
+		const fromServer = parsed.kind === 'path' && (!isBuiltin(parsed.style) || isStarter(parsed.style));
+		if (fromServer && this.styles === null) await this.#loadStyles();
 		else this.#cacheToday();
 		await updateUiPreferences({ background: value });
+		void this.#completeStarter();
 	}
 }
 

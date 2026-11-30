@@ -41,16 +41,39 @@ names it.
 | Kind | Where it lives | Example |
 |---|---|---|
 | Built in | `lib/backgrounds/builtin.ts`, shipped with the app | Dots, ASCII |
+| Starter | a part of a downloaded style, its manifest in `lib/backgrounds/<style>-starter.json` and its files in `static/backgrounds/<style>/` | Watercolors |
 | Downloaded | the server's `/var/lib/virtues/backgrounds/<style>/`, fetched once from the catalog when picked | Watercolors, Oil paintings, Photographs |
 
 The store (`lib/stores/background.svelte.ts`) lists built-in styles first,
-then the server's (`allStyles`). A built-in style resolves at once; a
-downloaded one needs `GET /api/backgrounds`, and until it answers home shows
-today's cached picture.
+then the server's (`allStyles`). A drawn built-in style resolves at once; a
+downloaded one, or a starter, needs `GET /api/backgrounds`, and until it
+answers home shows today's cached picture.
 
-**A drawn style is built in. A style of files is downloaded.** Files never
-ship in the app bundle beyond the lake: every image style would grow every
-update for everyone.
+**A drawn style is built in. A style of files is downloaded,** except for
+one starter set. Files ship in the app bundle only for the lake and the
+starter, because every image in the bundle grows every update for everyone.
+
+### The starter set
+
+The catalog answers only a server whose account pays, and a new server's
+account can't pay until Setup's Your AI, which comes after You, where the
+background is picked. So the app ships the first picture of each Watercolors
+collection, 8 pictures and 3.8 MB, cut by `tools/backgrounds/starter.py` from
+the built style. The Watercolors are Virtues' own paintings, so they can be
+published in this repo. A style made from licensed or credited work, such as
+Photographs from Unsplash, never gets a starter here. Its paths are the full style's, so a setting that names a
+starter picture names the same picture in the whole style.
+
+- Until the server has Watercolors, the starter is the style: the pickers
+  list it with the built-in styles, its files load from the app
+  (`fileUrl`), and the catalog's Watercolors entry is left out of
+  `available` so it doesn't show twice.
+- When the setting names Watercolors and the catalog offers it whole, the
+  store has the server download it (`#completeStarter`), once per app
+  session. When it is installed, the server's copy takes the starter's place
+  in `allStyles`.
+- Rebuilding Watercolors means running `starter.py` again and committing its
+  two outputs.
 
 ## Renderers
 
