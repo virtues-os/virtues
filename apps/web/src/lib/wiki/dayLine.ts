@@ -16,7 +16,7 @@ export interface DayWindow {
 }
 
 /** A zone the browser can format in, else null (the browser's own zone). */
-function usableZone(zone: string | null): string | null {
+export function usableZone(zone: string | null): string | null {
 	if (!zone) return null;
 	try {
 		new Intl.DateTimeFormat("en-US", { timeZone: zone });

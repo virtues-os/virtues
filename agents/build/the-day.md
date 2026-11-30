@@ -23,7 +23,7 @@ The day page answers four questions about a single day. Each question has a diff
 ## Page Layout (top to bottom)
 
 This is the layout the page was designed from; the page as built differs
-(Article and Data views, `DayPage.svelte`). §4 and §10 describe what is
+(the story and the day's records, `DayPage.svelte`). §4 and §10 describe what is
 built.
 
 ### 1. Navigation Bar (sticky)
@@ -53,28 +53,30 @@ built.
 - Serif title: "Friday, February 13, 2026"
 - Subtitle: relative badge ("Today", "Yesterday", "3 days ago") + timezone
 
-### 4. The day line (built, in Data)
+### 4. The day line (built, under the story)
 
 One instrument with no modes: no pills, no Sleep or Autonomic view, no
-"heard N of 24 hours" bar. It is the first section of the day page's Data
-view, headed "The day line" (`DaylineChart.svelte`, `lib/wiki/dayLine.ts`).
+"heard N of 24 hours" bar, and no coverage lanes. It sits under the day's
+story, headed "The day, hour by hour" (`DayHours.svelte`,
+`lib/wiki/dayHours.ts`), and is drawn by the chart kit's `dayline` mark
+(`chat/show/marks/dayline.js`), the one a chat reply draws.
 
-- **The day's own clock** across, local midnight to local midnight: a
-  daylight-saving day is 23 or 25 hours wide, and an event that ends at
-  midnight ends at the right edge. On today, a line marks now.
-- **Each known event is a block** from its start to its end, as tall as it
-  was unlike the owner's usual: above the line when unlike, below when more
-  usual than usual, clamped at ±3. The score is `local_novelty_z`, else
-  `novelty_z` (`usualScore`). Unknown stretches stay empty; an event nobody
-  scored is an outline on the line.
-- **Hover** gives the label, the times, and "Unlike your usual" (z ≥ 1),
-  "Like your usual", "Your server hasn't scored this", or "Most unlike your
-  usual" for the event furthest out, the one the event timeline below opens
-  and badges.
-- **Coverage lanes** under it, one thin lane per stream (Audio, Location,
-  Messages, Health, Screen), filled where that stream recorded something,
-  from the day's lifeline lanes. What was heard is read here.
-- Sleep, heart rate and `autonomic_z` are not drawn.
+- **The day's own clock** across, midnight to midnight, read as the clock
+  wrote it. An event that began the day before or runs past midnight is cut
+  to the day.
+- **Each known event is a stretch** from its start to its end; travel is a
+  thin line. Unknown stretches stay bare track, and a hidden event is left
+  out.
+- **The readout** gives the time recorded and the time with nothing
+  recorded, or the stretch the pointer or the arrow keys rest on. On today
+  the hours still to come are not counted as unrecorded.
+- **"Show it as a list"** opens the same stretches as rows, with the
+  unrecorded hours named. A day with more stretches than the chart reads
+  (60) shows the list alone.
+- **With names hidden** the chart and the list are blurred and inert.
+- How unlike the owner's usual an event was (`usualScore`) is not drawn
+  here; the event timeline in the day's records opens and badges the one
+  furthest out. Sleep, heart rate and `autonomic_z` are not drawn.
 
 Dimensions (a radar of user-defined axes) and a topology view are not built.
 
@@ -253,7 +255,7 @@ See the **Dayline Scoring** section below for the full novelty signal specificat
 
 **Why a timeline, not an arc**: There's no single "Y axis" for a day's narrative. Importance? Heart rate? Productivity? Energy? Moral weight? There are too many competing dimensions. A flat timeline with labeled events shows the day without inventing a single measure; the sequence along the X axis is the shape.
 
-**Implementation**: LLM identifies 8-16 events during virtues-api summary generation. Stored in `wiki_events` with `auto_label`, `start_time`, `end_time`, `auto_location`. Displayed in the day page's Data view as:
+**Implementation**: LLM identifies 8-16 events during virtues-api summary generation. Stored in `wiki_events` with `auto_label`, `start_time`, `end_time`, `auto_location`. Displayed among the day page's records as:
 
 - **The day line**: the day's clock with each event as a block, as tall as it was unlike the owner's usual (see §4)
 - **The event timeline**: time, label, duration, the event's people and its place when the place has a real name; an unknown stretch reads "Not recorded"
@@ -619,8 +621,8 @@ UI hover explanation: *"The autonomic line shows how your body is responding com
 - Composite kernel: embedding_similarity x recency (spacetime, 2 factors)
 - Produces `autonomic_z` per event, clamped to +/-3 sigma
 
-### Chart (DaylineChart.svelte)
-- One signal: each event a block by `local_novelty_z`, else `novelty_z`, clamped to +/-3 sigma, with coverage lanes under it (§4)
+### Chart (DayHours.svelte)
+- The day's events as stretches on one line, by the chart kit's `dayline` mark (§4)
 - The autonomic line is not drawn, and neither is any treatment for "surprise divergence" moments
 
 ### Seed Data (for demo/testing)
@@ -688,8 +690,8 @@ The impulse to decompose human acts into these questions is ancient. The *septem
 | `virtues-core/src/api/wiki.rs` | Day data API: sources, events, day CRUD |
 | `virtues-core/src/api/day_summary.rs` | virtues-api LLM call, event parsing |
 | `virtues-core/src/dayline/autonomic_scoring.rs` | Context-gated HR/HRV autonomic scoring |
-| `apps/web/src/lib/components/wiki/DayPage.svelte` | Main day page component: Article and Data |
-| `apps/web/src/lib/components/wiki/DaylineChart.svelte` | The day line (§4); its geometry is `apps/web/src/lib/wiki/dayLine.ts` |
+| `apps/web/src/lib/components/wiki/DayPage.svelte` | Main day page component: the story and the day's records |
+| `apps/web/src/lib/components/wiki/DayHours.svelte` | The day line (§4); its rows are built in `apps/web/src/lib/wiki/dayHours.ts` |
 | `apps/web/src/lib/components/wiki/EventTimeline.svelte` | The event timeline |
 | `apps/web/src/lib/components/wiki/DayPlaces.svelte` | Places: the stops strip and the map |
 | `apps/web/src/lib/wiki/types/day.ts` | Frontend types: DayPage, DayEvent |

@@ -168,8 +168,9 @@ export function figureRefs(fields: Record<string, string>): string[] {
 
 /**
  * A paragraph that only says what wasn't recorded ("Nothing was recorded
- * between 7:41 and 12:39.") is the margin's to say: its gap mark is computed
- * from the day's coverage, so the paragraph goes.
+ * between 7:41 and 12:39.") is the day line's to say: the bare track and the
+ * list under the story (DayHours) show the unrecorded hours, so the
+ * paragraph goes.
  */
 const PROSE_TIME = String.raw`\d{1,2}(?::\d{2})?(?:\s*[ap]\.?\s?m\.?)?`;
 const GAP_PARAGRAPH = new RegExp(
@@ -292,6 +293,18 @@ export function abstractOf(markdown: string | null | undefined): string {
 }
 
 // ── The margin's computed marks ──────────────────────────────────────────
+
+/**
+ * The one paragraph of a short page, which the Abstract runs into so the day
+ * reads as one entry: block 0 when the page opens on its only paragraph and
+ * has no heading, else -1. A page that opens on a figure or a table keeps
+ * the Abstract above it, so the Abstract is still read first.
+ */
+export function runInBlock(blocks: ArticleBlock[]): number {
+	if (blocks[0]?.kind !== "paragraph") return -1;
+	if (blocks.some((b) => b.kind === "heading")) return -1;
+	return blocks.filter((b) => b.kind === "paragraph").length === 1 ? 0 : -1;
+}
 
 /** No more than this many "new" marks on a page. */
 export const FIRSTS_PER_PAGE = 3;

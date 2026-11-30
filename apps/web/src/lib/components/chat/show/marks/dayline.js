@@ -28,6 +28,9 @@
    offset, so the day drawn is the owner's day on a device in any zone. The day is the first stretch's; a stretch
    that runs past midnight is cut there.
 
+   A day still going: the result may carry `until`, a time written like the rows' own. When it falls on the day
+   drawn, the hours after it have not happened and are not counted as nothing recorded.
+
    Columns, found by name: start, end and label (started_at, ended_at, name, title, place and what work too), and
    an optional mode (or travel). 1 to 60 rows. Stretches are drawn in time order on one line, so one that begins
    before the last ended starts where that one ended.
@@ -134,7 +137,10 @@ function model(out) {
     return true;
   });
   const recorded = Math.min(DAY_MIN, Math.round(S.reduce((sum, s) => sum + (s.t1 - s.t0), 0)));
-  return { S, base, recorded, bare: DAY_MIN - recorded };
+  /* the day so far, when it is still going */
+  const now = wall(out && out.until);
+  const lived = now && base && now.day === base.day ? kit.clamp(Math.round(now.min), 0, DAY_MIN) : DAY_MIN;
+  return { S, base, recorded, bare: Math.max(0, lived - recorded) };
 }
 
 function ariaLabel(M) {

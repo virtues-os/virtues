@@ -651,6 +651,8 @@
 		scrollContainerEl?.scrollTo({ top: 0 });
 	}
 
+	let hours: { focusRecords: () => void } | null = $state(null);
+
 	function showRecord() {
 		view = "record";
 		scrollContainerEl?.scrollTo({ top: 0 });
@@ -663,8 +665,12 @@
 		view = "article";
 		citedRef = null;
 		citedAt = null;
-		if (!ref) return;
 		await tick();
+		if (!ref) {
+			// From "See all records": back at the link, with focus on it.
+			hours?.focusRecords();
+			return;
+		}
 		// The sentence that was clicked, by its place; several sentences in
 		// one scene often cite the same recording, so the ref alone is not
 		// enough. A table or photo has no place, so it goes by its ref.
@@ -1449,11 +1455,9 @@
 					{:else}
 						{#if currentDateSlug <= todaySlug}
 							<!-- No page yet, but the day still has your notes. -->
-							{#snippet noLead()}{/snippet}
 							<DayArticleBody
 								bind:this={body}
 								blocks={[]}
-								lead={noLead}
 								date={currentDateSlug}
 								timezone={page.start_timezone}
 								notes={dayNotes}
@@ -1492,6 +1496,7 @@
 					{/if}
 
 					<DayHours
+						bind:this={hours}
 						events={dayEvents}
 						date={currentDateSlug}
 						timezone={page.start_timezone}
@@ -1969,7 +1974,8 @@
 		padding-left: max(0px, min((100% - var(--day-col)) / 2, 100% - var(--day-col) - 13.25rem));
 	}
 
-	.day-content.reading > :global(.day-hours) {
+	.day-content.reading > :global(.day-hours),
+	.day-content.reading > .empty-state {
 		max-width: var(--day-col);
 	}
 

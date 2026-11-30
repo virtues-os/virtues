@@ -6,6 +6,7 @@ import {
 	figureRefs,
 	parseDayArticle,
 	placeMarks,
+	runInBlock,
 	veilMarks,
 	type FirstMark,
 } from "./dayArticle";
@@ -352,5 +353,28 @@ describe("placeMarks", () => {
 
 	it("has nowhere to go without a paragraph", () => {
 		expect(placeMarks(parseDayArticle("Lede.\n\n## Only a heading").blocks, [first(60)]).size).toBe(0);
+	});
+});
+
+describe("runInBlock", () => {
+	it("is the one paragraph of a page with no headings", () => {
+		expect(runInBlock(parseDayArticle("A quiet Sunday.\n\nYou set dinner with Nick for six thirty.").blocks)).toBe(0);
+	});
+
+	it("is none when a figure comes first, so the Abstract stays above it", () => {
+		const page = parseDayArticle("A quiet Sunday.\n\n```figure\nkind: route\n```\n\nYou set dinner with Nick for six thirty.");
+		expect(page.blocks.map((b) => b.kind)).toEqual(["figure", "paragraph"]);
+		expect(runInBlock(page.blocks)).toBe(-1);
+	});
+
+	it("still runs in when a figure follows the paragraph", () => {
+		const page = parseDayArticle("A quiet Sunday.\n\nYou set dinner with Nick for six thirty.\n\n```figure\nkind: route\n```");
+		expect(runInBlock(page.blocks)).toBe(0);
+	});
+
+	it("is none on a page with a heading, with two paragraphs, or with none", () => {
+		expect(runInBlock(parseDayArticle("Lede.\n\n## Dinner at the Foxglove\n\nYou ate late.").blocks)).toBe(-1);
+		expect(runInBlock(parseDayArticle("Lede.\n\nYou ate late.\n\nYou walked home.").blocks)).toBe(-1);
+		expect(runInBlock(parseDayArticle("Lede.").blocks)).toBe(-1);
 	});
 });
