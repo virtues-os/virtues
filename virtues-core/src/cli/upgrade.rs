@@ -1209,7 +1209,7 @@ pub(super) fn relaunched_outside_service(unit: &str) -> Result<bool, crate::Erro
     ui::kv("log", &format!("journalctl -u {unit} -f"));
     // Scripts and captured output get the old behavior and return at once.
     if ui::tty() {
-        follow_unit(unit, since_epoch);
+        follow_unit(unit, since_epoch)?;
     }
     Ok(true)
 }
@@ -1225,7 +1225,14 @@ pub(super) fn relaunched_outside_service(unit: &str) -> Result<bool, crate::Erro
 /// ends while this process is still here, the server did not restart, and
 /// the unit's last lines say why. Ctrl-C ends this process and `journalctl`,
 /// not the unit, which `systemd-run` already handed to systemd.
-fn follow_unit(unit: &str, since_epoch: u64) {
+///
+/// A unit that failed returns an error, so the command exits non-zero.
+/// `--collect` unloads the unit as it exits, which leaves nothing for
+/// `systemctl show -p Result` to read, so the result comes from systemd's own
+/// journal entry. The unit stays collected because Settings starts
+/// `virtues-upgrade` under the same name, and a failed unit left loaded would
+/// make its next `systemd-run` fail.
+fn follow_unit(unit: &str, since_epoch: u64) -> Result<(), crate::Error> {
     let service = format!("{unit}.service");
     println!();
     ui::skip("its output follows. Ctrl-C stops watching, and the work carries on");
@@ -1241,7 +1248,7 @@ fn follow_unit(unit: &str, since_epoch: u64) {
         Ok(child) => child,
         Err(e) => {
             ui::warn(&format!("could not run journalctl ({e}). The log command above shows the output."));
-            return;
+            return Ok(());
         }
     };
     while unit_running(&service) {
@@ -1252,9 +1259,40 @@ fn follow_unit(unit: &str, since_epoch: u64) {
     let _ = journal.kill();
     let _ = journal.wait();
     println!();
+    if let Some(result) = unit_failure(&service, since_epoch) {
+        return Err(crate::Error::Other(format!(
+            "{unit} stopped with an error ({result}). The lines above show why."
+        )));
+    }
     ui::skip(&format!(
         "{unit} has ended and the server did not restart. The lines above show what it did."
     ));
+    Ok(())
+}
+
+/// The `MESSAGE_ID` systemd logs when a unit fails, beside `UNIT_RESULT`
+/// (`exit-code`, `signal`, `timeout`, …). A unit that exits 0 gets no such
+/// entry.
+const UNIT_FAILED_MESSAGE_ID: &str = "d9b373ed55a64feb8242e02dbe79a49c";
+
+/// How `service` failed since `since_epoch`, from systemd's journal entry.
+/// `None` when it did not fail, or when the journal cannot be read; the
+/// caller's message then says only that the unit ended.
+fn unit_failure(service: &str, since_epoch: u64) -> Option<String> {
+    let out = Command::new("journalctl")
+        .args(["--quiet", "--no-pager", "--output=export"])
+        .arg(format!("--since=@{since_epoch}"))
+        // Two fields: journalctl matches entries that carry both.
+        .arg(format!("UNIT={service}"))
+        .arg(format!("MESSAGE_ID={UNIT_FAILED_MESSAGE_ID}"))
+        .output()
+        .ok()?;
+    unit_result_from_export(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// The last `UNIT_RESULT` in `journalctl --output=export` text.
+fn unit_result_from_export(export: &str) -> Option<String> {
+    export.lines().rev().find_map(|line| line.strip_prefix("UNIT_RESULT=")).map(str::to_string)
 }
 
 /// Whether systemd still runs `service`. A `--collect` unit is unloaded once
@@ -2277,6 +2315,15 @@ const SLOT_HEADROOM: u64 = UNPACK_INFLATION;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_unit_is_read_from_systemds_journal_entry() {
+        let export = "__CURSOR=s=1\nMESSAGE_ID=d9b373ed55a64feb8242e02dbe79a49c\n\
+                      MESSAGE=virtues-upgrade.service: Failed with result 'exit-code'.\n\
+                      UNIT=virtues-upgrade.service\nUNIT_RESULT=exit-code\n\n";
+        assert_eq!(unit_result_from_export(export).as_deref(), Some("exit-code"));
+        assert_eq!(unit_result_from_export(""), None);
+    }
 
     #[test]
     fn a_unit_counts_as_running_until_systemd_has_finished_with_it() {
