@@ -299,14 +299,17 @@
 	 * goes to You, and one with no AI yet to Your AI, since every device
 	 * step comes after it. A server that is already set up still gives this
 	 * device its own step, for its permissions. A server that never answers
-	 * reloads into Setup, which says it can't reach it. One below this app's
+	 * reloads into Setup, which says it can't reach it. Each read is cut off
+	 * after five seconds: a connection that accepts the request and never
+	 * answers would otherwise hold the page on "paired" with nothing to
+	 * press, past the minute. One below this app's
 	 * floor goes to "Your server needs an update", as the layout sends a
 	 * device paired before it opened Setup.
 	 */
 	async function pairedByAddress() {
 		const until = Date.now() + 60_000;
 		for (;;) {
-			await setup.refresh();
+			await Promise.race([setup.refresh(), new Promise((r) => setTimeout(r, 5000))]);
 			if (serverAnswered(gettingStarted)) break;
 			if (Date.now() > until) {
 				location.replace("/onboarding");

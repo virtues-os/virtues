@@ -545,6 +545,9 @@ export interface ServerInstallStatus {
 	pair: { code: string; addresses: string[]; expires_at: string | null } | null;
 	/** What went wrong, in a sentence, once it failed. */
 	error: string | null;
+	/** The installer's last lines, for "Show details". An app before 1.0.36
+	 *  sends none. */
+	log?: string[];
 }
 
 /** The surface where `server_install_start` takes a channel

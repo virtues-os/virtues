@@ -336,6 +336,55 @@ describe('Install on this Mac', () => {
 		expect(onpaired).toHaveBeenCalledOnce();
 	});
 
+	it('never moves the bar back when the installer names an earlier section again', async () => {
+		await chooseHere();
+		bridge.serverInstallStatus
+			.mockResolvedValueOnce(status({ phases: ['Checking this Mac', 'Installing the server'] }))
+			.mockResolvedValue(status({ phases: ['Checking this Mac', 'Installing the server', 'Setting up search'] }));
+		button('Install on this Mac')!.click();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(current()).toBe('Installing the server');
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(current()).toBe('Installing the server');
+	});
+
+	it("shows the installer's output only when asked", async () => {
+		await chooseHere();
+		bridge.serverInstallStatus.mockResolvedValue(status({ phases: ['Checking this Mac'], log: ['  ∴  Pre-flight', 'macOS 26.2 on arm64'] }));
+		button('Install on this Mac')!.click();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(target.querySelector('.server-install-log')).toBeNull();
+		button('Show details')!.click();
+		flushSync();
+		expect(target.querySelector('.server-install-log')?.textContent).toBe('  ∴  Pre-flight\nmacOS 26.2 on arm64');
+		button('Hide details')!.click();
+		flushSync();
+		expect(target.querySelector('.server-install-log')).toBeNull();
+	});
+
+	it('says it is connecting while Setup waits for the server it just paired with', async () => {
+		const onpaired = await chooseHere();
+		onpaired.mockReturnValue(new Promise(() => {}));
+		bridge.serverInstallStatus.mockResolvedValue(
+			status({ state: 'done', phases: ['Checking this Mac'], pair: { code: '123456', addresses: [], expires_at: null } }),
+		);
+		button('Install on this Mac')!.click();
+		await vi.advanceTimersByTimeAsync(0);
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(text()).not.toContain('Connecting to your server');
+		await vi.advanceTimersByTimeAsync(1500);
+		expect(onpaired).toHaveBeenCalledOnce();
+		expect(text()).toContain('Connecting to your server. This can take a minute.');
+	});
+
+	it('offers no details when the app sends no output', async () => {
+		await chooseHere();
+		bridge.serverInstallStatus.mockResolvedValue(status({ phases: ['Checking this Mac'] }));
+		button('Install on this Mac')!.click();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(button('Show details')).toBeUndefined();
+	});
+
 	it("says what to do when this Mac can't pair with the server it installed, without asking for a code", async () => {
 		vi.spyOn(console, 'error').mockImplementation(() => {});
 		await chooseHere();
