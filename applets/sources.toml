@@ -40,12 +40,19 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
 # verified app we do not run yet (`api::vendor_api`). The sign-in asks to read
 # mail and calendars only. There is no direct sign-in, so `start_path` is
 # never sent to the OAuth proxy.
+#
+# Hidden because the sign-in cannot work yet: Truto's Production environment
+# does not have its `outlook` integration installed.
+# TODO(2026-11-30): offer Outlook again once a real sign-in works. Remove
+# `hidden` here and `NOT_IN_SETUP` in StepMore.svelte, and put Outlook back
+# in docs/setup/sources.md (the commit that added this line took it out).
 [[source]]
 id = "outlook"
 display_name = "Outlook"
 icon = "ri:mail-line"
 description = "Your mail and calendar."
 auth = { kind = "via_proxy", start_path = "/outlook/start" }
+hidden = true
 
 [[source]]
 id = "notion"

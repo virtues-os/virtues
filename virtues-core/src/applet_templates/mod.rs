@@ -69,6 +69,12 @@ pub struct Source {
     /// exists (Plaid charges per linked bank). See `credentials::lapse`.
     #[serde(default)]
     pub release_on_lapse: bool,
+    /// Left out of the catalog the app offers (Sources, Setup, the
+    /// getting-started picker) while its sign-in cannot work. A server that
+    /// already has a connection to it still lists it, so the connection can
+    /// be seen and removed. Everything else about the source keeps working.
+    #[serde(default)]
+    pub hidden: bool,
     /// Which package contributed this row, relative to whichever root it was
     /// found in. Empty for the box's own top-level `sources.toml`. Populated by
     /// the loader from the on-disk path, never read from TOML — a file cannot
@@ -1959,6 +1965,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
             repo_ref: None,
             login: None,
             release_on_lapse: false,
+            hidden: false,
             dir: String::new(),
         }];
         for s in found {

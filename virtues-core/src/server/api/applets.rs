@@ -809,13 +809,26 @@ pub async fn list_sources_handler(State(state): State<AppState>) -> Response {
     // One COUNT query per source — cheap; the catalog has at most a handful
     // of entries even at scale.
     for s in sources {
-        let credential_count: i64 = sqlx::query_scalar(
+        let credential_count: i64 = match sqlx::query_scalar(
             "SELECT COUNT(*) FROM credentials WHERE kind = 'source' AND key = $1 AND status = 'active'",
         )
         .bind(&s.id)
         .fetch_one(pool)
         .await
-        .unwrap_or(0);
+        {
+            Ok(n) => n,
+            Err(e) => {
+                tracing::error!(source = %s.id, error = %e, "source catalog: counting connections failed");
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({ "error": "Your server couldn't read its connections. Try again." })),
+                )
+                    .into_response();
+            }
+        };
+        if s.hidden && credential_count == 0 {
+            continue;
+        }
 
         let written = crate::applet_templates::ontologies_written_by(&s.id);
         items.push(SourceCatalogItem {
