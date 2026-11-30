@@ -312,9 +312,9 @@ In order.
    skill the converter refuses. That refusal predates this plan: a
    `manifest.toml` with only a view and tables converts to a `SKILL.md`
    that says `invoke: assistant` with nothing to run, which the reader
-   refuses, so the folder has not loaded since the converter shipped. Once
-   the converter writes such a folder as a plain site, the next reconcile
-   moves its row.
+   refuses, so the folder has not loaded since the converter shipped. The
+   converter now writes such a folder as a plain site (`invoke: none`), so
+   it loads and the next reconcile moves its row.
 7. **The rename, in two releases.** See [The rename](#the-rename).
 
 What stays in code, in the server's own loops (`server/mod.rs`,
