@@ -1,0 +1,329 @@
+# Inbox, Tasks and Threads: one home each
+
+**Status:** open. Nothing is built. Written 2026-11-30 against `wave`, and
+revised the same day after an audit of the first draft.
+
+Today the Inbox is the only home for tasks and insights. It lists every open
+task by time, holds Triage and "Your server", and carries six views. Tasks,
+threads and insights each need editing, ordering, history and deleting, and one
+list cannot do that cleanly for three kinds of thing.
+
+## The three rules
+
+1. **Everything has a home.** A task lives in Tasks. An insight lives on its
+   thread. A message lives with the person who sent it.
+2. **The Inbox shows a thing while it waits on you.** It leaves when you
+   answer it, or when life answers for you.
+3. **You correct the Inbox from the item itself.** There is no settings page
+   to learn first.
+
+The rest of this plan follows from those three.
+
+The design was drawn on a Claude Design canvas, "Inbox, Tasks, Threads"
+(private to the owner). Every board on it uses invented data.
+
+## Decided
+
+All on 2026-11-30.
+
+1. **Homes.** Tasks live in Tasks. Threads, and the insights about them, live
+   in Threads. An Inbox item names its home and links to it, so it can be
+   found again after it leaves. Linear, GitHub, Slack and Apple split it the
+   same way.
+2. **The sidebar.** The doors read Create, Inbox, Tasks, Pages, Wiki,
+   Bookmarks. The active threads stay listed below the doors. Clicking the
+   "Threads" heading opens the Threads page, archived threads included. This
+   brings back a Tasks door, which was removed on 2026-11-16.
+3. **A task enters the Inbox on its day.** A task due today comes in that
+   morning. A task for tomorrow, or with no date, is only in Tasks.
+4. **Views go to the home of what they draw.** Inbox: List and Letter. Tasks:
+   List, Table, Calendar, Map. Threads: List and Graph. No view is deleted.
+5. **An item page shows the thing itself.** A message shows the last three or
+   four messages as a conversation. An email shows the email. An invite shows
+   the event. No server-written headline and no "Messages, Sunday 6:12 pm"
+   line sits above it.
+6. **Why an item is here lives behind a ⋯ menu** at the top right of every
+   item page, with the controls that change it.
+7. **No checklist of kinds.** You shape the Inbox by correcting it from an
+   item ("Don't bring messages from Maya").
+8. **The first sources** are texts and iMessage, Slack, email, and calendar.
+   Discord is out.
+9. **Items clear themselves.** Anything a source or your server put in the
+   Inbox leaves on its own when life settles it: you replied in Messages, you
+   answered the invite in Google Calendar, you did what a suggestion asked
+   for, or it stopped mattering.
+
+## What the app has today
+
+**Sidebar.** `stores/sidebarDoors.svelte.ts` ships five doors (Create, Inbox,
+Pages, Wiki, Bookmarks). The Inbox door's saved id is `threads`. A door missing
+from a saved arrangement takes its shipped place, so adding one needs no
+migration. `components/sidebar/panels/HomePanel.svelte` draws the active
+threads under a "Threads" group heading, which folds the group when clicked.
+`/threads` opens `ThreadsView.svelte` (Active and Archived tabs) and has no
+sidebar row. There is no `/tasks` route; `/task/{id}` deserializes to `/inbox`.
+
+**Inbox.** `components/tabs/views/InboxView.svelte` (about 1,700 lines) draws
+List, Table, Calendar, Graph, Map and Letter. `lib/inbox/items.ts` builds one
+list (`buildItems`) from every open task, the notes (insights) and the
+attention items, then `listSections` groups it: Triage first (questions,
+suggested threads, tasks with no home), then the arrangement (Time, Threads,
+People or Places), then "Your server". A section shows its first eight rows
+and "Show all" opens the rest (`SECTION_SHOWN`). Today holds anything for
+today or earlier, so an unfinished task stays there. The Letter looks a day, a
+week or a month ahead (`LETTER_RANGES`).
+
+**Later.** A task takes reminders (`app_task_reminders`,
+`tasks/reminders.ts`). A future reminder hides the task from the Inbox until
+it fires. The task's due date does not move. Nothing else in the Inbox can be
+set aside.
+
+**Insights.** A note can be dismissed (`notesStore.dismiss`).
+`components/threads/ThreadPage.svelte` already reads its thread's notes
+(`notesStore.about('/thread/{id}')`).
+
+**Messages, mail and calendar on the server.**
+- `data_communication_message`: one row per message, with `channel`,
+  `from_identifier`, `is_read`, `is_group_message`, and `metadata.is_from_me`.
+  `data_message_session` groups messages into conversations.
+- `data_communication_email`: `direction` is `sent` or `received`, plus
+  `is_read`. `data_email_session` groups mail into conversations.
+- `data_calendar_event`: `response_status` holds your answer to an invite.
+  Google Calendar write scopes are live on the proxy
+  ([google-write-access-plan.md](google-write-access-plan.md)). Whether
+  answering an invite is wired has not been checked.
+- Slack is imported from a workspace export
+  ([more-sources-plan.md](more-sources-plan.md), slice 5). An export is not
+  live, so it cannot say who is waiting on you today.
+- Messages reach the server through the Mac collector. A reply sent from the
+  phone is seen only once the Mac has synced it.
+
+**Suggestions.** The morning pass writes `app_suggestions` rows with a key and
+a gate ([thread-agent-plan.md](thread-agent-plan.md)). Nothing withdraws an
+open suggestion when it stops applying. That plan places suggested threads in
+"the Inbox's Triage section", which this plan removes.
+
+**Switches that exist.** A thread has "Suggestions and insights: On / Off",
+and Settings → Assistant has one switch for all suggestions.
+
+## The design
+
+### What waits on you
+
+| Thing | Comes in when | Leaves when |
+|---|---|---|
+| Your task | its day arrives, or a reminder fires | you check it off or set it for later |
+| A message or email | someone is waiting on your reply (see "Which messages count") | you reply anywhere your server can see, or you mark it done |
+| An invite | you have not answered it and it is still ahead | you answer it anywhere, or it passes |
+| An insight | your server writes it | you open it |
+| A suggestion or question | your server raises it | you answer it, or it stops applying |
+| A result | the work you asked for is ready | you accept it or send it back |
+| A server problem | only you can fix it, such as signing in again | it is fixed |
+
+A task you did not finish stays until you check it off or set it for later.
+Its past date reads as a plain date with no mark.
+
+An insight asks nothing of you, so it has no button. Reading it is the act: it
+leaves the Inbox once you open it and stays on its thread's page.
+
+### The list
+
+A flat list with no section headings. A row is its mark, its title, and its
+thread's dot and name when it has a thread. A task's mark is its ring, so it
+can be checked off from the row. A message row leads with the person's name in
+gray, then their words.
+
+The list folds after about ten rows with "Show the rest", as sections do
+today. Nothing that waits on you is hidden without a way to see it, and the
+row never shows a count.
+
+When the list is empty, the left side says "Nothing is waiting for you." and
+lists what is coming back later. The right side says "Your Inbox is empty."
+
+### The item page
+
+The page shows the thing itself. You settle the item from its page, with as
+many answers as the thing has: Yes, Maybe and No for an invite, Accept and
+Send back for a result, Add and Not now for a suggestion. The row carries the
+most common answer and Later.
+
+A message or email has Open in Messages (or Mail), Done, and Later. Done is
+for a reply your server cannot see, such as one given in person or by phone.
+
+### Later
+
+Later works the same on every item: pick a time, the item leaves, and it comes
+back then. On a task it is a reminder, as today, and the task's due date does
+not move. On anything else it is stored by the item's key. The person sees one
+Later.
+
+### The ⋯ menu
+
+At the top right of every item page. It starts with one sentence, "Here
+because Maya is linked to Marathon in April.", then the controls: Don't bring
+messages from Maya, Don't bring messages for this thread, Don't bring messages
+waiting on a reply.
+
+### Two places to change what comes
+
+1. The ⋯ menu on an item.
+2. Settings → Inbox, which lists what you have told your Inbox, newest first,
+   each with Undo. It starts empty.
+
+There are no switches per source. Turning a whole kind off is a rule made from
+the ⋯ menu, and it shows in the Settings list like any other. The per-thread
+switch and the Assistant switch that exist today stay where they are.
+
+### Which messages count
+
+This is the part of the plan with the least known about it. Two simple rules
+fail in opposite directions:
+
+- "The last word is theirs" is true of most finished conversations, because
+  they end with a thank-you. It would fill the Inbox.
+- "The sender is linked to an active thread" is true of very few people,
+  because linking is rarely used, and it leaves out family. It would leave the
+  Inbox empty.
+
+So slice 0 measures before anything is built. The candidates:
+
+- A: the last word is theirs, the conversation is one-to-one, you have written
+  to this person before, and the message is recent.
+- B: A, and the last message reads as a question or a request by simple
+  tests.
+- C: A, and a small model call says whether the message asks something of
+  you.
+
+A thread link decides an item's home and its place in the order. It does not
+decide whether the item comes in.
+
+If C is chosen, message text goes to the model, so
+[privacy-boundary.md](../build/privacy-boundary.md) gains a row and the call
+rides the morning pass.
+
+### Tasks
+
+Every task, under Today, This week, Later, No date, and a folded Done. The
+arrange menu (Time, Threads, People, Places) moves here unchanged. The task
+page keeps its History. A task due today shows in both Tasks and the Inbox; it
+is one task seen from two places.
+
+### Threads
+
+The Threads page lists active threads with one line each: the next task, or the
+newest insight. A thread's page lists its insights above Tasks and Folder. An
+insight you have not opened yet says "In your Inbox".
+
+A suggested thread is an Inbox item like any other suggestion. The thread
+state that [thread-agent-plan.md](thread-agent-plan.md) calls Triage means
+"suggested, and waiting in the Inbox"; its text changes when slice 3 lands.
+
+### The Letter
+
+The Letter reads the same items as the List, so it is a letter about today.
+Its Week and Month ranges go.
+
+## Open decisions
+
+Each has a default, which is what gets built if nothing else is said.
+
+1. **The row.** Three versions are drawn. v1 shows the answer only on the
+   item's page. v2 puts the answer and Later on every row. v3 shows them only
+   on the hovered row and the selected row. Default: v3, with E for the answer
+   and H for Later.
+2. **A captured task with no date.** It is not due today, so by rule 2 it
+   would only be in Tasks. Should it come to the Inbox once? For example, "Buy
+   stamps" typed with no date appears once with File and Later. Default: yes,
+   once.
+3. **More calendar items.** Beyond invites, should an event someone else moved
+   or cancelled ("Nick moved dinner to 8 pm") and two of your events that
+   overlap come in? Default: yes to both.
+4. **How a self-cleared item leaves.** Default: no toast and no mark; the
+   item's home gets one history line, "Left your Inbox: you replied in
+   Messages".
+5. **Order.** Default: your tasks for today first, then people waiting on you,
+   then what your server noticed, each group in your thread order.
+6. **Which items send a notification.** Not every Inbox item should reach the
+   phone. Default: a reminder you set, and a message from a person you chose
+   with "Always notify me" in the ⋯ menu. Nothing else.
+7. **Live Slack.** Waiting-on-a-reply needs a live connection, and Slack's
+   limit for apps outside its Marketplace makes a live sync unusable. Default:
+   do the Marketplace review after iMessage, email and calendar ship.
+8. **The old List plan.** [inbox-list-plan.md](inbox-list-plan.md) describes
+   the List's sections that slice 3 replaces. Default: delete it when slice 3
+   lands, and move anything still true into this plan.
+
+## Slices
+
+0. **Measure which messages count.** On a private copy of a real record, read
+   only, count how many items candidates A, B and C would raise on an ordinary
+   day, and read a sample of each for wrong ones. The numbers and the samples
+   go to the owner and stay out of this repo. This plan then records only the
+   rule that was chosen.
+1. **Nav and homes.** Web only, and safe to ship alone. Add a `tasks` door to
+   `DOORS` with the check-circle glyph, after Inbox. Add a `tasks` tab type at
+   `/tasks` and a `TasksView` that reuses `InboxList`, `InboxTable`,
+   `InboxCalendar` and `InboxMap` over every open task, with the arrange menu.
+   `/task/{id}` deserializes to `/tasks`. The sidebar's "Threads" heading
+   opens `/threads`; its chevron folds. `ThreadsView` gains a List / Graph
+   switch using `InboxGraph`. `InboxView` keeps List and Letter. Remove the
+   `TODO(2026-11-19)` in `InboxView` about moving `ThreadsView` onto it, which
+   this replaces.
+2. **Waiting on you.** Server. A route, `GET /api/inbox/waiting`, works out
+   the message, email and invite items with the rule from slice 0. Because it
+   works them out on each read, an item clears itself as soon as its condition
+   stops holding. Done and Later on these items need storage keyed by the
+   item; claim a migration number when this slice starts. The route also
+   returns the last few messages of each conversation from the session
+   tables.
+3. **The Inbox rule.** Web. A new `inboxItems` in `lib/inbox/items.ts` builds
+   the flat list from "What waits on you"; `listSections` stays for Tasks. The
+   chosen row. An insight leaves when opened (`notesStore.dismiss`). The item
+   pages, the ⋯ menu, the fold after ten rows, the empty state, and the Letter
+   over today's items. Slices 2 and 3 release together, so the Inbox gains
+   messages in the same release that takes the rest of your tasks out of it.
+4. **Threads.** One line per thread on the Threads page. Insights above Tasks
+   on the thread page, marked "In your Inbox" until opened.
+5. **Suggestions withdraw themselves.** The morning pass re-checks each open
+   suggestion against its gate and withdraws one whose condition no longer
+   holds, writing the history line from decision 4.
+6. **Why, and what you told it.** Each item carries a `why` sentence and its
+   subjects (person, thread, kind). A rules table holds what you told your
+   Inbox; the route and `inboxItems` apply it. Settings → Inbox lists the
+   rules with Undo.
+7. **The phone.** The Inbox in the phone's layout, where most messages get
+   answered: swipe one way for the answer and the other for Later, and Open in
+   Messages as a link into the Messages app.
+8. **Notifications.** After decision 6. A push needs phase 2 of
+   [reminders-plan.md](reminders-plan.md); nothing sends today.
+9. **Slack, live.** After decision 7.
+
+## Considered, not in the slices
+
+**A suggested reply.** Open in Messages could carry a draft, such as "Sunday at
+8 works", written from what your server knows about your Sunday. Virtues would
+send nothing; the person sends it from Messages. It needs a model to read the
+conversation, so it waits on the same privacy decision as candidate C.
+
+## What each persona gets
+
+- **Narrative seeker:** insights stay on the thread's page as written
+  sentences, and the Letter is a short letter about today.
+- **Quantified self:** an insight's page keeps its dates and figures, and
+  Table and Calendar sit with the tasks.
+- **Tech prosumer:** an Inbox that can be emptied in a few minutes, keys for
+  every answer, and the Graph in Threads.
+- **Recovery:** no counts, no ages on people waiting, no overdue marks; a past
+  date reads as a plain date. Items leave quietly.
+- **Data sovereign:** the ⋯ menu says why each item is there, and Settings
+  lists every rule you made. If a model ever reads message text for this, the
+  privacy boundary says so before it ships.
+
+## How to test
+
+Each slice's tests use invented people and threads (Maya, Nick, David Okafor;
+Moving, Marathon in April). For slice 2, seed a dev database with invented
+conversations: one where the last word is theirs and asks something, one that
+ends with their thank-you, one where the last word is yours, one group
+conversation that does not name you, and an unanswered invite. Then add your
+reply to the seed and check that the item is gone on the next read.
