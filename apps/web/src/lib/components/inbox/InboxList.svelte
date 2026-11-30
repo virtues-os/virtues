@@ -408,6 +408,7 @@
 							class:reminded={!!it.reminded}
 							class:offers={canLater}
 							class:later-open={laterOpen(it.key)}
+							class:sweeping={sweeping === it.key}
 							class:lit={lit === `k:${it.key}`}
 							data-inbox-key={it.key}
 							onmouseenter={() => onLink?.(`k:${it.key}`)}
@@ -673,12 +674,14 @@
 	}
 	/* While its Later times are open, the row keeps its clock and shows the
 	   time beside it: the one it has, or the one you point at. */
-	.row.later-open .remind {
+	.row.later-open .remind,
+	.row.sweeping .remind {
 		opacity: 1;
 		color: var(--color-foreground);
 		background: var(--active-bg);
 	}
-	.row.offers.later-open .when {
+	.row.offers.later-open .when,
+	.row.offers.sweeping .when {
 		visibility: visible;
 		margin-right: 28px;
 	}
