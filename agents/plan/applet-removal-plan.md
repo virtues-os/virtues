@@ -400,7 +400,15 @@ In order.
          app binds. Apps on contract 3 are refused a page at 4, as with
          every bump, and take the new web bundle from their server.
       4. Rust modules and types, and the command `virtues skill`.
-      5. The web app's identifiers.
+      5. The web app's identifiers. Built on `wave`: `lib/skills/`,
+         `components/skills/`, `stores/skills.svelte.ts`, the components
+         named Skill… and `ServerTasksPage`; the `/` menu's store is
+         `skillMenu`. Data keys keep their old names (retired tool names,
+         search words, icon names, the `applet_id` old chats hold). Tab
+         types are `skill` and `skills`, and a tab saved under `applet`,
+         `applets` or `applet-view` restores as one of them. The setup
+         tool's result and the run trigger's reply say `skill_id`. Left:
+         the word in comments and messages, in the server and the app.
       6. The repo folder and the crate, with piece 6's paths, and the lints
          and docs.
    6. **What the upgrade moves**: the environment variables, the installed
