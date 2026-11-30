@@ -906,6 +906,11 @@ mod tests {
         /// In the registry, deliberately NOT in the SQL catalog. Reason required.
         const REGISTRY_ONLY: &[(&str, &str)] = &[
             (
+                "data_browsing_session",
+                "a rollup of data_activity_web_browsing that no model reads (migration 0137); \
+                 the visits themselves are cataloged, so SQL reaches the same pages",
+            ),
+            (
                 "data_health_cycle_log",
                 "GAP: collected, no catalog description yet, so list_tables does not name it",
             ),
