@@ -1,7 +1,7 @@
 //! `sql_write` — the scoped write path into applet-owned tables.
 //!
 //! Runs one statement logged in as the `virtues_applet_writer` PG role
-//! (`database::restricted`), whose grants cover DML **inside `applet_*`
+//! (`database::restricted`), whose grants cover DML **inside `skill_*`
 //! schemas only** (migration 0054 + the boot grants in `server::faces`).
 //! Scope is enforced by Postgres, not by parsing
 //! the SQL: a statement touching `data_*` / `app_*` / anything else fails
@@ -146,7 +146,7 @@ fn fail(msg: &str) -> ToolResult {
     ToolResult::success(serde_json::json!({
         "status": "error",
         "error": msg,
-        "hint": "sql_write can only touch tables in applet_* schemas (create them with the applet tool's setup action, tables)",
+        "hint": "sql_write can only touch tables in skill_* schemas (create them with the applet tool's setup action, tables)",
     }))
 }
 
@@ -156,10 +156,10 @@ mod tests {
 
     #[test]
     fn the_table_a_write_names() {
-        assert_eq!(target_table("INSERT INTO applet_water.drinks (ml) VALUES (250)").as_deref(), Some("applet_water.drinks"));
-        assert_eq!(target_table("insert into applet_water.drinks(ml) values (1)").as_deref(), Some("applet_water.drinks"));
-        assert_eq!(target_table("UPDATE applet_water.drinks SET ml = 1").as_deref(), Some("applet_water.drinks"));
-        assert_eq!(target_table("DELETE FROM applet_water.drinks WHERE true").as_deref(), Some("applet_water.drinks"));
+        assert_eq!(target_table("INSERT INTO skill_water.drinks (ml) VALUES (250)").as_deref(), Some("skill_water.drinks"));
+        assert_eq!(target_table("insert into skill_water.drinks(ml) values (1)").as_deref(), Some("skill_water.drinks"));
+        assert_eq!(target_table("UPDATE skill_water.drinks SET ml = 1").as_deref(), Some("skill_water.drinks"));
+        assert_eq!(target_table("DELETE FROM skill_water.drinks WHERE true").as_deref(), Some("skill_water.drinks"));
         assert_eq!(target_table("WITH x AS (SELECT 1) INSERT INTO t VALUES (1)"), None);
     }
 
@@ -167,8 +167,8 @@ mod tests {
     /// `public` is still out of reach.
     #[sqlx::test]
     async fn an_applets_write_names_its_own_tables_without_the_schema(pool: PgPool) {
-        sqlx::query("CREATE SCHEMA applet_water").execute(&pool).await.unwrap();
-        sqlx::query("CREATE TABLE applet_water.drinks (ml integer)").execute(&pool).await.unwrap();
+        sqlx::query("CREATE SCHEMA skill_water").execute(&pool).await.unwrap();
+        sqlx::query("CREATE TABLE skill_water.drinks (ml integer)").execute(&pool).await.unwrap();
         crate::server::faces::ensure_applet_db_grants(&pool).await.unwrap();
         crate::database::restricted::ensure_logins(&pool).await;
         let write = |sql: &str, schema: Option<&'static str>| {
@@ -176,10 +176,10 @@ mod tests {
             let args = serde_json::json!({ "sql": sql });
             async move { execute(&pool, args, None, None, schema).await.unwrap().data }
         };
-        assert_eq!(write("INSERT INTO drinks (ml) VALUES (250)", Some("applet_water")).await["rows_affected"], 1);
+        assert_eq!(write("INSERT INTO drinks (ml) VALUES (250)", Some("skill_water")).await["rows_affected"], 1);
         assert_eq!(write("INSERT INTO drinks (ml) VALUES (250)", None).await["status"], "error");
-        assert_eq!(write("DELETE FROM data_calendar_event", Some("applet_water")).await["status"], "error");
-        let n: i64 = sqlx::query_scalar("SELECT count(*) FROM applet_water.drinks").fetch_one(&pool).await.unwrap();
+        assert_eq!(write("DELETE FROM data_calendar_event", Some("skill_water")).await["status"], "error");
+        let n: i64 = sqlx::query_scalar("SELECT count(*) FROM skill_water.drinks").fetch_one(&pool).await.unwrap();
         assert_eq!(n, 1);
     }
 }

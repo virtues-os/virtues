@@ -120,7 +120,7 @@ pub(crate) const SUDO_ONLY_TOOLS: &[&str] = &["sudo"];
 /// The explicit allowlist for a headless applet run — the runtime capability
 /// table from agents/record/applets.md, enforced. What an applet's
 /// agent may do: think, read (sql_query/semantic_search/web_search), write
-/// its own applet_* tables (sql_write), keep notes (update_applet_memory),
+/// its own skill_* tables (sql_write), keep notes (update_applet_memory),
 /// write pages, run commands in the sandbox (`shell`), and introspect applets read-only. Its
 /// run RESULT posts to the linked chat — that's the delivery verb, not a
 /// tool. Everything else — applet management (self-modification), memory/

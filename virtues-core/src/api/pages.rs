@@ -651,8 +651,8 @@ pub struct PageVersionsListResponse {
 const LISTED_PAGES: &str = "p.kind = 'page' AND p.deleted_at IS NULL
     AND NOT EXISTS (SELECT 1 FROM wiki_articles a WHERE a.page_id = p.id)
     AND NOT EXISTS (
-        SELECT 1 FROM app_applet_run_outputs o
-          JOIN app_applet_runs r ON r.id = o.run_id
+        SELECT 1 FROM app_skill_run_outputs o
+          JOIN app_skill_runs r ON r.id = o.run_id
          WHERE o.kind = 'page' AND o.ref_id = p.id
            AND r.trigger = 'cron' AND p.created_at >= r.started_at)";
 
@@ -2215,12 +2215,12 @@ mod tests {
             .bind(&day).execute(&pool).await.unwrap();
         // The examen's run started before its page was made; the edit's run after.
         sqlx::query(
-            "INSERT INTO app_applet_runs (id, trigger, started_at) VALUES
+            "INSERT INTO app_skill_runs (id, trigger, started_at) VALUES
                 ('run_examen', 'cron', now() - interval '1 minute'),
                 ('run_edit', 'cron', now() + interval '1 minute')",
         )
         .execute(&pool).await.unwrap();
-        sqlx::query("INSERT INTO app_applet_run_outputs (run_id, kind, ref_id) VALUES ('run_examen', 'page', $1), ('run_edit', 'page', $2)")
+        sqlx::query("INSERT INTO app_skill_run_outputs (run_id, kind, ref_id) VALUES ('run_examen', 'page', $1), ('run_edit', 'page', $2)")
             .bind(&examen).bind(&edited).execute(&pool).await.unwrap();
 
         let listed = list_pages(&pool, None, None).await.unwrap();

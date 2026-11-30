@@ -440,7 +440,7 @@ pub async fn compute_setup_state(pool: &PgPool) -> Result<SetupState> {
     // recoverable from the dashboard backlog and survives a refresh. The applet
     // row's id is `chat-import` (see server::api::chat_import_upload).
     let chat_imported: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM app_applet_runs \
+        "SELECT EXISTS(SELECT 1 FROM app_skill_runs \
          WHERE applet_id = 'chat-import' AND status = 'success')",
     )
     .fetch_one(pool)
@@ -448,7 +448,7 @@ pub async fn compute_setup_state(pool: &PgPool) -> Result<SetupState> {
 
     // First sync = any action run has ever succeeded (data actually landed).
     let first_sync: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM app_applet_runs WHERE status = 'success'",
+        "SELECT count(*) FROM app_skill_runs WHERE status = 'success'",
     )
     .fetch_one(pool)
     .await?;
@@ -469,13 +469,13 @@ pub async fn compute_setup_state(pool: &PgPool) -> Result<SetupState> {
     // non-device, non-BYO credential with at least one successful run. Stronger
     // than `first_source` (which only means "connected"): this means data flows.
     // Same exclusion list and same phantom-`device_id` fix as `first_source`
-    // above (the join on `app_applets.credential_id` already can't reach
+    // above (the join on `app_skills.credential_id` already can't reach
     // device-anchored applets — their `credential_id` is NULL).
     let living_source: bool = sqlx::query_scalar(
         "SELECT EXISTS( \
            SELECT 1 FROM credentials c \
-           JOIN app_applets a ON a.credential_id = c.id \
-           JOIN app_applet_runs r ON r.applet_id = a.id AND r.status = 'success' \
+           JOIN app_skills a ON a.credential_id = c.id \
+           JOIN app_skill_runs r ON r.applet_id = a.id AND r.status = 'success' \
            WHERE c.kind = 'source' AND c.status = 'active' AND c.key <> ALL($1))",
     )
     .bind(&non_source_ids)
@@ -502,8 +502,8 @@ pub async fn compute_setup_state(pool: &PgPool) -> Result<SetupState> {
         "SELECT EXISTS(SELECT 1 FROM app_device d \
          WHERE d.revoked_at IS NULL AND ( \
            d.init_sync_completed_at IS NOT NULL \
-           OR EXISTS(SELECT 1 FROM app_applets a \
-                     JOIN app_applet_runs r ON r.applet_id = a.id \
+           OR EXISTS(SELECT 1 FROM app_skills a \
+                     JOIN app_skill_runs r ON r.applet_id = a.id \
                      WHERE a.device_id = d.id AND r.status = 'success')))",
     )
     .fetch_one(pool)

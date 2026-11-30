@@ -390,7 +390,7 @@ async fn missing_or_revoked(db: &PgPool, credential_id: &str) -> AuthError {
     }
 }
 
-/// Return the per-device fan-out map: `command-name → app_applets.id` for every
+/// Return the per-device fan-out map: `command-name → app_skills.id` for every
 /// ingest action row anchored to this device. The key is `command[0]` (the
 /// action's program name, e.g. `ios_ingest`), which the device uses to route a
 /// flush to `POST /webhook/{applet_id}`. All iOS streams share the single
@@ -400,7 +400,7 @@ pub async fn fanout_applet_ids(
     device_id: &str,
 ) -> Result<HashMap<String, String>> {
     let rows: Vec<(Option<String>, String)> = sqlx::query_as(
-        r#"SELECT command::jsonb->>0, id FROM app_applets
+        r#"SELECT command::jsonb->>0, id FROM app_skills
            WHERE device_id = $1 AND command IS NOT NULL"#,
     )
     .bind(device_id)

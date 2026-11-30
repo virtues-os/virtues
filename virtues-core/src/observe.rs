@@ -27,7 +27,7 @@
 //! | `kind` | what happened, dotted, noun first: `box.crashed`, `applet.run.failed` |
 //! | `source` | which process or device produced it: `box`, `applet:<id>`, `device:<id>` |
 //! | `request_id` | one HTTP request; also returned as the `x-request-id` header |
-//! | `run_id` | one applet run (`app_applet_runs.id`) |
+//! | `run_id` | one applet run (`app_skill_runs.id`) |
 //! | `applet_id` | which applet the run belongs to |
 //! | `chat_id` / `turn_id` | a chat and one turn within it |
 //! | `device_id` | the paired device acting |
@@ -141,7 +141,7 @@ pub fn request_span(request_id: &str, method: &str, path: &str) -> Span {
     tracing::info_span!("request", request_id, method, path)
 }
 
-/// One applet run. `run_id` is `app_applet_runs.id`, so a row in the run log
+/// One applet run. `run_id` is `app_skill_runs.id`, so a row in the run log
 /// and the lines that produced it share a key.
 pub fn run_span(run_id: &str, applet_id: &str) -> Span {
     tracing::info_span!("applet_run", run_id, applet_id)

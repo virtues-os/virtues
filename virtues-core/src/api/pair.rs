@@ -535,7 +535,7 @@ pub async fn revoke_all_devices(pool: &PgPool) -> Result<u64, sqlx::Error> {
     // This used to also run `UPDATE credentials … WHERE device_id IS NOT NULL`,
     // against a column `credentials` HAS NEVER HAD — `0004` created that table
     // without it and no migration ever added it. `device_id` is real on
-    // `app_auth_event`, `app_applets` and `link_session`; on `credentials` it
+    // `app_auth_event`, `app_skills` and `link_session`; on `credentials` it
     // was only ever a wrong idea about the schema.
     //
     // The error propagated, so the transaction rolled back and NOTHING was
@@ -809,7 +809,7 @@ pub struct ConsumeRequest {
 pub struct ConsumeResponse {
     pub device_id: String,
     pub redirect: String,
-    /// Map of `binary-name → app_applets.id` for the per-device ingest fan-out,
+    /// Map of `binary-name → app_skills.id` for the per-device ingest fan-out,
     /// so the device knows which webhook id to POST each stream flush to. Empty
     /// for non-collector devices.
     #[serde(skip_serializing_if = "std::collections::HashMap::is_empty", default)]
@@ -1207,7 +1207,7 @@ pub async fn consume_handler(
     }
 
     // Assemble the per-device action fan-out so the device knows which
-    // `app_applets.id` to POST each stream flush to. Post-commit best-effort: a
+    // `app_skills.id` to POST each stream flush to. Post-commit best-effort: a
     // failure here doesn't undo the pairing — the device shows up paired but with
     // no ingest actions until the next reconcile.
     let applet_ids = match assemble_applet_fanout(&pool, &device_id).await {
@@ -1354,7 +1354,7 @@ pub async fn server_id(pool: &PgPool) -> Option<String> {
 // the pairing. Shaped as its own helper so the consume handler stays the
 // easy-to-read top-level flow.
 
-/// Reconcile action templates (so per-credential `app_applets` rows are
+/// Reconcile action templates (so per-credential `app_skills` rows are
 /// fanned out) and read back the binary-name → action-id map the device
 /// uses to route stream flushes to `POST /webhook/<applet_id>`. Lifted
 /// out of the legacy `pair_complete_handler` so the unified pair flow

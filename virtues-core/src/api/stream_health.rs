@@ -344,9 +344,9 @@ pub async fn stream_health(db: &Database) -> Result<Vec<StreamHealth>> {
 async fn blocked_streams(db: &Database) -> Result<Vec<(String, String)>> {
     let rows = sqlx::query(
         "SELECT a.id AS applet_id, r.error AS error
-           FROM app_applets a
+           FROM app_skills a
            JOIN LATERAL (
-                SELECT status, error FROM app_applet_runs
+                SELECT status, error FROM app_skill_runs
                  WHERE applet_id = a.id
                  ORDER BY created_at DESC LIMIT 1
            ) r ON TRUE

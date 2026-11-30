@@ -144,7 +144,7 @@ pub struct AppletRun {
 
 /// Get all actions (for API listing).
 pub async fn get_all_applets(db: &PgPool) -> Result<Vec<Applet>> {
-    let rows = sqlx::query("SELECT * FROM app_applets ORDER BY name")
+    let rows = sqlx::query("SELECT * FROM app_skills ORDER BY name")
         .fetch_all(db)
         .await?;
 
@@ -153,11 +153,11 @@ pub async fn get_all_applets(db: &PgPool) -> Result<Vec<Applet>> {
 
 /// Get an action by ID.
 /// The id a request names, as the row has it now. An id from before ids
-/// became skill names (`app_applets.former_id`), which a paired device or a
+/// became skill names (`app_skills.former_id`), which a paired device or a
 /// page may still hold, gives the current one. Any other id comes back as it
 /// was, so a lookup after this fails the way it always did.
 pub async fn current_id(db: &PgPool, id: &str) -> Result<String> {
-    let current: Option<String> = sqlx::query_scalar("SELECT id FROM app_applets WHERE former_id = $1")
+    let current: Option<String> = sqlx::query_scalar("SELECT id FROM app_skills WHERE former_id = $1")
         .bind(id)
         .fetch_optional(db)
         .await?;
@@ -166,7 +166,7 @@ pub async fn current_id(db: &PgPool, id: &str) -> Result<String> {
 }
 
 pub async fn get_applet(db: &PgPool, applet_id: &str) -> Result<Applet> {
-    let row = sqlx::query("SELECT * FROM app_applets WHERE id = $1")
+    let row = sqlx::query("SELECT * FROM app_skills WHERE id = $1")
         .bind(applet_id)
         .fetch_optional(db)
         .await?
@@ -178,7 +178,7 @@ pub async fn get_applet(db: &PgPool, applet_id: &str) -> Result<Applet> {
 /// Update an action's persistent memory (markdown scratchpad across runs).
 pub async fn update_memory(db: &PgPool, applet_id: &str, memory: &str) -> Result<()> {
     let affected = sqlx::query(
-        "UPDATE app_applets SET memory = $1, updated_at = now() WHERE id = $2",
+        "UPDATE app_skills SET memory = $1, updated_at = now() WHERE id = $2",
     )
     .bind(memory)
     .bind(applet_id)
@@ -194,13 +194,13 @@ pub async fn update_memory(db: &PgPool, applet_id: &str, memory: &str) -> Result
 /// Delete an action. Nullifies applet_id on existing runs first (FK safety).
 /// Delete a user-owned applet: its row, its run-history linkage, its on-disk
 /// folder (so reconcile won't resurrect it), and — only when `drop_data` — the
-/// private `applet_<slug>` schema it owns. System rows are refused.
+/// private `skill_<slug>` schema it owns. System rows are refused.
 ///
 /// Folder + schema teardown live here so BOTH the HTTP delete and the chat
 /// applet tool's delete tear down identically (one door). `drop_data` defaults
 /// to keeping data: an applet's tables outlive it unless the user opts in.
 pub async fn delete_applet(db: &PgPool, applet_id: &str, drop_data: bool) -> Result<()> {
-    let owner: Option<String> = sqlx::query_scalar("SELECT owner FROM app_applets WHERE id = $1")
+    let owner: Option<String> = sqlx::query_scalar("SELECT owner FROM app_skills WHERE id = $1")
         .bind(applet_id)
         .fetch_optional(db)
         .await?;
@@ -214,11 +214,11 @@ pub async fn delete_applet(db: &PgPool, applet_id: &str, drop_data: bool) -> Res
     let dir =
         crate::applet_templates::dir_for_applet_id(applet_id).filter(|d| d.starts_with("user/"));
 
-    sqlx::query("UPDATE app_applet_runs SET applet_id = NULL WHERE applet_id = $1")
+    sqlx::query("UPDATE app_skill_runs SET applet_id = NULL WHERE applet_id = $1")
         .bind(applet_id)
         .execute(db)
         .await?;
-    sqlx::query("DELETE FROM app_applets WHERE id = $1")
+    sqlx::query("DELETE FROM app_skills WHERE id = $1")
         .bind(applet_id)
         .execute(db)
         .await?;
@@ -264,18 +264,22 @@ pub async fn delete_applet(db: &PgPool, applet_id: &str, drop_data: bool) -> Res
 /// schema — which is exactly the bug the single constant exists to prevent.
 pub const USER_APPLET_PREFIX: &str = "applet_user__";
 
-/// The Postgres schema a user applet owns for its private tables, or `None` for
-/// non-user applets — only `applet_user__<slug>` applets own an `applet_`
-/// schema. Slugs are `[a-z0-9_]`, so the result is a safe unquoted identifier.
+/// What a skill's own schema is called: this and its slug, `skill_water_log`.
+/// Every place that builds, checks or lists one reads it from here.
+pub const SKILL_SCHEMA_PREFIX: &str = "skill_";
+
+/// The Postgres schema a skill owns for its private tables, or `None` when its
+/// id has no slug. Slugs are `[a-z0-9_]`, so the result is a safe unquoted
+/// identifier.
 pub(crate) fn applet_schema_name(applet_id: &str) -> Option<String> {
-    applet_slug(applet_id).map(|slug| format!("applet_{slug}"))
+    applet_slug(applet_id).map(|slug| format!("{SKILL_SCHEMA_PREFIX}{slug}"))
 }
 
 /// The bare slug behind a user applet's id, or `None` for anything else.
 ///
 /// Same parse and same identifier-safety check as [`applet_schema_name`] —
 /// callers that need to build a name other than the schema (the DDL guard
-/// wants `<slug>`, not `applet_<slug>`) take it from here rather than
+/// wants `<slug>`, not `skill_<slug>`) take it from here rather than
 /// stripping the prefix back off, which is how the two spellings drifted
 /// apart the last time.
 pub(crate) fn applet_slug(applet_id: &str) -> Option<String> {
@@ -313,7 +317,7 @@ pub(crate) fn applet_slug(applet_id: &str) -> Option<String> {
     Some(slug)
 }
 
-/// List the base tables in a user applet's owned `applet_<slug>` schema. Empty
+/// List the base tables in a user applet's owned `skill_<slug>` schema. Empty
 /// when the applet owns no schema (never created one, or isn't a user applet) —
 /// used by the delete confirm to show exactly what `drop_data` would remove.
 pub async fn applet_data_tables(db: &PgPool, applet_id: &str) -> Result<Vec<String>> {
@@ -439,7 +443,7 @@ pub async fn update_applet(
         // FALSE precisely so the scheduler skips it, and leaving archived_at
         // behind would show a running applet as finished on its own page.
         let res = sqlx::query(
-            "UPDATE app_applets SET enabled = $1, \
+            "UPDATE app_skills SET enabled = $1, \
              archived_at = CASE WHEN $1 THEN NULL ELSE archived_at END, updated_at = now() WHERE id = $2",
         )
         .bind(enabled)
@@ -456,7 +460,7 @@ pub async fn update_applet(
             serde_json::Value::String(s) => Some(s.clone()),
             _ => return Err(Error::InvalidInput("memory must be a string or null".into())),
         };
-        sqlx::query("UPDATE app_applets SET memory = $1, updated_at = now() WHERE id = $2")
+        sqlx::query("UPDATE app_skills SET memory = $1, updated_at = now() WHERE id = $2")
             .bind(memory)
             .bind(applet_id)
             .execute(db)
@@ -497,7 +501,7 @@ pub async fn create_run(
     );
 
     let row = sqlx::query(
-        r#"INSERT INTO app_applet_runs (id, applet_id, trigger)
+        r#"INSERT INTO app_skill_runs (id, applet_id, trigger)
            VALUES ($1, $2, $3)
            RETURNING *"#,
     )
@@ -508,7 +512,7 @@ pub async fn create_run(
     .await?;
 
     // Onboarding: stamp the first init-sync start on the device this applet
-    // collects for. A device's applets carry it as `app_applets.device_id`
+    // collects for. A device's applets carry it as `app_skills.device_id`
     // (the pairing fan-out); cloud sources and transforms have none, so the
     // subquery is NULL and nothing changes. Logged, not raised: the run itself
     // stands either way, but a failure here must not be silent. (It once read
@@ -517,7 +521,7 @@ pub async fn create_run(
     if let Some(aid) = applet_id {
         if let Err(e) = sqlx::query(
             "UPDATE app_device SET init_sync_started_at = now() \
-             WHERE id = (SELECT a.device_id FROM app_applets a WHERE a.id = $1) \
+             WHERE id = (SELECT a.device_id FROM app_skills a WHERE a.id = $1) \
                AND init_sync_started_at IS NULL",
         )
         .bind(aid)
@@ -544,7 +548,7 @@ pub async fn complete_run(
     let result_summary = result_summary.map(|s| truncate_utf8_bytes(s, RESULT_SUMMARY_MAX_BYTES));
 
     sqlx::query(
-        r#"UPDATE app_applet_runs
+        r#"UPDATE app_skill_runs
            SET status = $1, completed_at = now(),
                records_processed = $2, error = $3, result_summary = $4
            WHERE id = $5"#,
@@ -566,8 +570,8 @@ pub async fn complete_run(
     if status == "success" {
         if let Err(e) = sqlx::query(
             "UPDATE app_device SET init_sync_completed_at = now() \
-             WHERE id = (SELECT a.device_id FROM app_applet_runs r \
-                         JOIN app_applets a ON a.id = r.applet_id WHERE r.id = $1) \
+             WHERE id = (SELECT a.device_id FROM app_skill_runs r \
+                         JOIN app_skills a ON a.id = r.applet_id WHERE r.id = $1) \
                AND init_sync_completed_at IS NULL",
         )
         .bind(run_id)
@@ -593,7 +597,7 @@ const RUN_STALE_TTL_SECS: f64 = 600.0;
 /// `running` longer than [`RUN_STALE_TTL_SECS`] (treated as dead).
 pub async fn has_active_run(db: &PgPool, applet_id: &str) -> Result<bool> {
     let result = sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT 1 FROM app_applet_runs \
+        "SELECT EXISTS(SELECT 1 FROM app_skill_runs \
          WHERE applet_id = $1 AND status = 'running' \
          AND started_at > now() - make_interval(secs => $2))",
     )
@@ -608,7 +612,7 @@ pub async fn has_active_run(db: &PgPool, applet_id: &str) -> Result<bool> {
 /// Get the most recent run for an action.
 pub async fn last_run(db: &PgPool, applet_id: &str) -> Result<Option<AppletRun>> {
     let row = sqlx::query(
-        "SELECT * FROM app_applet_runs WHERE applet_id = $1 ORDER BY created_at DESC LIMIT 1",
+        "SELECT * FROM app_skill_runs WHERE applet_id = $1 ORDER BY created_at DESC LIMIT 1",
     )
     .bind(applet_id)
     .fetch_optional(db)
@@ -627,7 +631,7 @@ fn requests_by_host(runs: &str) -> String {
            SELECT q.host, count(*) AS requests, count(q.refused_reason) AS refused, \
                   sum(q.sent_bytes)::bigint AS sent_bytes, \
                   sum(q.received_bytes)::bigint AS received_bytes \
-             FROM app_applet_run_requests q WHERE {runs} GROUP BY q.host) h), '[]'::json)"
+             FROM app_skill_run_requests q WHERE {runs} GROUP BY q.host) h), '[]'::json)"
     )
 }
 
@@ -648,7 +652,7 @@ pub async fn query_runs(
                   WHERE c.applet_run_id = r.id
                ), 0)::bigint AS cost_micros,
                {} AS requests
-             FROM app_applet_runs r
+             FROM app_skill_runs r
             WHERE ($1 IS NULL OR r.applet_id = $2)
               AND ($3 IS NULL OR r.status = $4)
             ORDER BY r.created_at DESC
@@ -722,7 +726,7 @@ pub async fn collapsed_log(db: &PgPool, applet_id: &str, limit: i64) -> Result<V
                                        coalesce(r.result_summary, ''),
                                        coalesce(r.message, '')
                           ORDER BY r.started_at DESC) AS grp
-                 FROM app_applet_runs r
+                 FROM app_skill_runs r
                 WHERE r.applet_id = $1
            ),
            grouped AS (
@@ -782,7 +786,7 @@ pub async fn collapsed_log(db: &PgPool, applet_id: &str, limit: i64) -> Result<V
 }
 
 /// Whether a run made the thing an output names or changed something that
-/// was already there (`app_applet_run_outputs.change`).
+/// was already there (`app_skill_run_outputs.change`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunChange {
     Made,
@@ -803,7 +807,7 @@ impl RunChange {
 /// stands, so a page a run made and then edited reads as made.
 pub async fn record_page_output(db: &PgPool, run_id: &str, page_id: &str, change: RunChange) -> Result<()> {
     sqlx::query(
-        "INSERT INTO app_applet_run_outputs (run_id, kind, ref_id, change) VALUES ($1, 'page', $2, $3) \
+        "INSERT INTO app_skill_run_outputs (run_id, kind, ref_id, change) VALUES ($1, 'page', $2, $3) \
          ON CONFLICT DO NOTHING",
     )
     .bind(run_id)
@@ -821,8 +825,8 @@ pub async fn record_rows_output(db: &PgPool, run_id: &str, table: &str, rows: i6
         return Ok(());
     }
     sqlx::query(
-        "INSERT INTO app_applet_run_outputs (run_id, kind, ref_id, item_count) VALUES ($1, 'rows', $2, $3) \
-         ON CONFLICT (run_id, kind, ref_id) DO UPDATE SET item_count = app_applet_run_outputs.item_count + EXCLUDED.item_count",
+        "INSERT INTO app_skill_run_outputs (run_id, kind, ref_id, item_count) VALUES ($1, 'rows', $2, $3) \
+         ON CONFLICT (run_id, kind, ref_id) DO UPDATE SET item_count = app_skill_run_outputs.item_count + EXCLUDED.item_count",
     )
     .bind(run_id)
     .bind(table)
@@ -835,7 +839,7 @@ pub async fn record_rows_output(db: &PgPool, run_id: &str, table: &str, rows: i6
 /// Record that a run added a task, or changed one that was there.
 pub async fn record_task_output(db: &PgPool, run_id: &str, task_id: &str, change: RunChange) -> Result<()> {
     sqlx::query(
-        "INSERT INTO app_applet_run_outputs (run_id, kind, ref_id, change) VALUES ($1, 'task', $2, $3) \
+        "INSERT INTO app_skill_run_outputs (run_id, kind, ref_id, change) VALUES ($1, 'task', $2, $3) \
          ON CONFLICT DO NOTHING",
     )
     .bind(run_id)
@@ -850,7 +854,7 @@ pub async fn record_task_output(db: &PgPool, run_id: &str, task_id: &str, change
 /// besides a page and what it says.
 pub async fn run_made_rows(db: &PgPool, run_id: &str) -> Result<bool> {
     Ok(sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM app_applet_run_outputs WHERE run_id = $1 AND kind IN ('rows', 'task'))",
+        "SELECT EXISTS (SELECT 1 FROM app_skill_run_outputs WHERE run_id = $1 AND kind IN ('rows', 'task'))",
     )
     .bind(run_id)
     .fetch_one(db)
@@ -874,7 +878,7 @@ pub struct RunMade {
 pub async fn made_by_runs(db: &PgPool, run_ids: &[String]) -> Result<std::collections::HashMap<String, Vec<RunMade>>> {
     let rows = sqlx::query(
         r#"SELECT o.run_id, o.kind, o.ref_id, o.item_count::bigint AS item_count, o.change, p.title
-             FROM app_applet_run_outputs o
+             FROM app_skill_run_outputs o
              LEFT JOIN app_pages p ON o.kind = 'page' AND p.id = o.ref_id AND p.deleted_at IS NULL
             WHERE o.run_id = ANY($1) AND (o.kind <> 'page' OR p.id IS NOT NULL)
             ORDER BY o.created_at"#,
@@ -898,7 +902,7 @@ pub async fn made_by_runs(db: &PgPool, run_ids: &[String]) -> Result<std::collec
 /// Note that the owner opened an applet's page, which clears its "new"
 /// Inbox item.
 pub async fn mark_seen(db: &PgPool, applet_id: &str) -> Result<()> {
-    let res = sqlx::query("UPDATE app_applets SET seen_at = now() WHERE id = $1")
+    let res = sqlx::query("UPDATE app_skills SET seen_at = now() WHERE id = $1")
         .bind(applet_id)
         .execute(db)
         .await?;
@@ -923,8 +927,8 @@ pub async fn applet_pages(db: &PgPool, applet_id: &str, limit: i64) -> Result<Ve
     let rows = sqlx::query(
         r#"SELECT DISTINCT ON (o.ref_id)
                   o.ref_id AS page_id, p.title, r.started_at AS written_at, r.id AS run_id
-             FROM app_applet_run_outputs o
-             JOIN app_applet_runs r ON r.id = o.run_id
+             FROM app_skill_run_outputs o
+             JOIN app_skill_runs r ON r.id = o.run_id
              JOIN app_pages p ON p.id = o.ref_id AND p.deleted_at IS NULL
             WHERE o.kind = 'page' AND r.applet_id = $1
             ORDER BY o.ref_id, r.started_at DESC"#,
@@ -951,7 +955,7 @@ pub async fn applet_pages(db: &PgPool, applet_id: &str, limit: i64) -> Result<Ve
 
 /// Record what the user said on a `message` run.
 pub async fn set_run_message(db: &PgPool, run_id: &str, message: &str) -> Result<()> {
-    sqlx::query("UPDATE app_applet_runs SET message = $1 WHERE id = $2")
+    sqlx::query("UPDATE app_skill_runs SET message = $1 WHERE id = $2")
         .bind(truncate_utf8_bytes(message, RESULT_SUMMARY_MAX_BYTES))
         .bind(run_id)
         .execute(db)
@@ -962,7 +966,7 @@ pub async fn set_run_message(db: &PgPool, run_id: &str, message: &str) -> Result
 /// Mark all stale running runs as error (called on startup).
 pub async fn cleanup_stale_runs(db: &PgPool) -> Result<u64> {
     let affected = sqlx::query(
-        r#"UPDATE app_applet_runs
+        r#"UPDATE app_skill_runs
            SET status = 'error', error = 'interrupted by restart', completed_at = now()
            WHERE status = 'running'"#,
     )
@@ -1090,7 +1094,7 @@ pub fn derived_kind(a: &Applet, has_view: bool) -> &'static str {
 /// completed applet (re-arm). Distinct from reconcile, which must NOT
 /// un-archive (that would resurrect completed one-shots on every boot).
 pub async fn unarchive_applet(db: &PgPool, applet_id: &str) -> Result<()> {
-    sqlx::query("UPDATE app_applets SET archived_at = NULL WHERE id = $1")
+    sqlx::query("UPDATE app_skills SET archived_at = NULL WHERE id = $1")
         .bind(applet_id)
         .execute(db)
         .await
@@ -1103,7 +1107,7 @@ pub async fn unarchive_applet(db: &PgPool, applet_id: &str) -> Result<()> {
 /// applet stops waking without any scheduler-side special case).
 pub async fn archive_applet(db: &PgPool, applet_id: &str) -> Result<()> {
     sqlx::query(
-        "UPDATE app_applets SET archived_at = now(), enabled = FALSE \
+        "UPDATE app_skills SET archived_at = now(), enabled = FALSE \
          WHERE id = $1 AND archived_at IS NULL",
     )
     .bind(applet_id)
@@ -1165,14 +1169,14 @@ mod tests {
     /// A run's requests show per host on the run and its log line.
     #[sqlx::test]
     async fn a_runs_requests_are_summed_per_host(pool: PgPool) {
-        sqlx::query("INSERT INTO app_applets (id, name, owner) VALUES ('applet_tides', 'Tides', 'user')")
+        sqlx::query("INSERT INTO app_skills (id, name, owner) VALUES ('applet_tides', 'Tides', 'user')")
             .execute(&pool)
             .await
             .unwrap();
         seed_run(&pool, "applet_tides", "success", "ok", 10).await;
-        let run_id: String = sqlx::query_scalar("SELECT id FROM app_applet_runs LIMIT 1").fetch_one(&pool).await.unwrap();
+        let run_id: String = sqlx::query_scalar("SELECT id FROM app_skill_runs LIMIT 1").fetch_one(&pool).await.unwrap();
         for (host, refused, sent) in [("api.weather.gov", None, 100i64), ("api.weather.gov", None, 50), ("inside.example.com", Some("resolves to a private network address"), 0)] {
-            sqlx::query("INSERT INTO app_applet_run_requests (run_id, host, method, sent_bytes, refused_reason) VALUES ($1, $2, 'CONNECT', $3, $4)")
+            sqlx::query("INSERT INTO app_skill_run_requests (run_id, host, method, sent_bytes, refused_reason) VALUES ($1, $2, 'CONNECT', $3, $4)")
                 .bind(&run_id).bind(host).bind(sent).bind(refused).execute(&pool).await.unwrap();
         }
         let runs = query_runs(&pool, Some("applet_tides"), None, 5).await.unwrap();
@@ -1189,7 +1193,7 @@ mod tests {
 
     async fn seed_run(pool: &PgPool, applet: &str, status: &str, summary: &str, secs: i64) {
         sqlx::query(
-            "INSERT INTO app_applet_runs (id, applet_id, status, result_summary, trigger, started_at) \
+            "INSERT INTO app_skill_runs (id, applet_id, status, result_summary, trigger, started_at) \
              VALUES ($1, $2, $3, $4, 'cron', now() - make_interval(secs => $5))",
         )
         .bind(format!("run_{applet}_{secs}"))
@@ -1204,7 +1208,7 @@ mod tests {
 
     async fn applet_row(pool: &PgPool, id: &str) {
         sqlx::query(
-            "INSERT INTO app_applets (id, name, owner, agent) VALUES ($1, $1, 'user', 'x')",
+            "INSERT INTO app_skills (id, name, owner, agent) VALUES ($1, $1, 'user', 'x')",
         )
         .bind(id)
         .execute(pool)
@@ -1268,7 +1272,7 @@ mod tests {
     /// a day boundary whatever time it runs.
     async fn seed_run_on_day(pool: &PgPool, id: &str, applet: &str, status: &str, days_ago: i32) {
         sqlx::query(
-            "INSERT INTO app_applet_runs (id, applet_id, status, trigger, started_at) \
+            "INSERT INTO app_skill_runs (id, applet_id, status, trigger, started_at) \
              VALUES ($1, $2, $3, 'cron', \
                      (date_trunc('day', now() AT TIME ZONE 'UTC') + interval '12 hours' \
                       - make_interval(days => $4)) AT TIME ZONE 'UTC')",
@@ -1334,7 +1338,7 @@ mod tests {
     #[sqlx::test]
     async fn enabling_a_finished_applet_clears_the_finish(pool: PgPool) {
         sqlx::query(
-            "INSERT INTO app_applets (id, name, owner, agent, enabled, archived_at) \
+            "INSERT INTO app_skills (id, name, owner, agent, enabled, archived_at) \
              VALUES ('applet_x', 'X', 'user', 'do a thing', FALSE, now())",
         )
         .execute(&pool)
@@ -1352,7 +1356,7 @@ mod tests {
     #[sqlx::test]
     async fn disabling_does_not_finish_an_applet(pool: PgPool) {
         sqlx::query(
-            "INSERT INTO app_applets (id, name, owner, agent, enabled) \
+            "INSERT INTO app_skills (id, name, owner, agent, enabled) \
              VALUES ('applet_y', 'Y', 'user', 'do a thing', TRUE)",
         )
         .execute(&pool)
@@ -1384,7 +1388,7 @@ mod tests {
         assert_eq!(minted, "applet_user__heart_rate_explorer");
         assert_eq!(
             applet_schema_name(&minted).as_deref(),
-            Some("applet_heart_rate_explorer"),
+            Some("skill_heart_rate_explorer"),
             "an id this codebase mints must parse back — if this fails the \
              writer and the parser have drifted apart again"
         );
@@ -1407,7 +1411,7 @@ mod tests {
     #[test]
     fn a_name_and_its_old_id_own_the_same_schema() {
         assert_eq!(applet_schema_name("water-log"), applet_schema_name("applet_user__water_log"));
-        assert_eq!(applet_schema_name("daily-readings"), applet_schema_name("applet_daily_readings"));
+        assert_eq!(applet_schema_name("meeting-prep"), applet_schema_name("applet_meeting_prep"));
         assert_eq!(applet_schema_name("google-mail.cred_1"), applet_schema_name("applet_google_mail_cred_1"));
         assert_eq!(applet_schema_name("Water Log"), None);
     }
@@ -1416,7 +1420,7 @@ mod tests {
     /// any other id comes back as it was.
     #[sqlx::test]
     async fn a_former_id_resolves_to_the_current_one(pool: PgPool) {
-        sqlx::query("INSERT INTO app_applets (id, name, owner, former_id) VALUES ('water-log', 'Water log', 'user', 'applet_user__water_log')")
+        sqlx::query("INSERT INTO app_skills (id, name, owner, former_id) VALUES ('water-log', 'Water log', 'user', 'applet_user__water_log')")
             .execute(&pool)
             .await
             .unwrap();
@@ -1429,11 +1433,11 @@ mod tests {
     fn an_applet_owns_the_schema_named_after_it() {
         assert_eq!(
             applet_schema_name("applet_calorie_tracker").as_deref(),
-            Some("applet_calorie_tracker"),
+            Some("skill_calorie_tracker"),
         );
         assert_eq!(
             applet_schema_name(&format!("{USER_APPLET_PREFIX}calorie_tracker")).as_deref(),
-            Some("applet_calorie_tracker"),
+            Some("skill_calorie_tracker"),
             "authored and shipped must agree, or the same applet would own two schemas",
         );
         assert_eq!(applet_schema_name(""), None);
@@ -1464,7 +1468,7 @@ mod tests {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO app_applets (id, name, owner, agent, device_id) \
+            "INSERT INTO app_skills (id, name, owner, agent, device_id) \
              VALUES ('applet_mac', 'applet_mac', 'user', 'x', 'dev_mac')",
         )
         .execute(&pool)

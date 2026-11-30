@@ -6,7 +6,7 @@
 //! - Ontologies (normalized data schemas)
 //!
 //! Source/stream catalog data lives in `actions/` (TOML manifests reconciled
-//! into the `app_applets` table), not here.
+//! into the `app_skills` table), not here.
 //!
 //! # Design Principles
 //!

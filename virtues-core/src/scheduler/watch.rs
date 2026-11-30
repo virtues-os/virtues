@@ -177,7 +177,7 @@ pub async fn claim(db: &PgPool, applet: &Applet) -> Result<Option<Batch>> {
         return Ok(None);
     };
     let moved: Option<DateTime<Utc>> = sqlx::query_scalar(&format!(
-        "UPDATE app_applets SET watched_through = now() - {SETTLE} \
+        "UPDATE app_skills SET watched_through = now() - {SETTLE} \
          WHERE id = $1 AND watched_through IS NOT DISTINCT FROM $2 \
            AND (watched_through IS NULL OR watched_through < now() - {SETTLE}) \
          RETURNING watched_through"
@@ -197,7 +197,7 @@ pub async fn claim(db: &PgPool, applet: &Applet) -> Result<Option<Batch>> {
 /// once a minute by the scheduler.
 pub async fn poll(deps: &RunnerDeps) -> Result<()> {
     let rows = sqlx::query(
-        "SELECT * FROM app_applets \
+        "SELECT * FROM app_skills \
          WHERE enabled AND archived_at IS NULL AND watch IS NOT NULL AND triggers @> '[\"data\"]'::jsonb",
     )
     .fetch_all(&deps.db)
@@ -235,7 +235,7 @@ async fn due(db: &PgPool, applet: &Applet) -> Result<bool> {
     };
     let Some(after) = applet.watched_through else {
         sqlx::query(&format!(
-            "UPDATE app_applets SET watched_through = now() - {SETTLE} WHERE id = $1 AND watched_through IS NULL"
+            "UPDATE app_skills SET watched_through = now() - {SETTLE} WHERE id = $1 AND watched_through IS NULL"
         ))
         .bind(&applet.id)
         .execute(db)
@@ -279,7 +279,7 @@ mod tests {
 
     async fn applet(pool: &PgPool, kind: &str) {
         sqlx::query(
-            "INSERT INTO app_applets (id, name, owner, run_sql, triggers, watch) \
+            "INSERT INTO app_skills (id, name, owner, run_sql, triggers, watch) \
              VALUES ('applet_w', 'Watcher', 'user', 'select * from new_rows', '[\"manual\",\"data\"]', $1::jsonb)",
         )
         .bind(format!(r#"{{"table":"data_calendar_event","kind":"{kind}","minutes":30,"label":"calendar events"}}"#))
@@ -303,7 +303,7 @@ mod tests {
     }
 
     async fn set_watched_through(pool: &PgPool, minutes_ago: i64) {
-        sqlx::query("UPDATE app_applets SET watched_through = now() - make_interval(mins => $1::int) WHERE id = 'applet_w'")
+        sqlx::query("UPDATE app_skills SET watched_through = now() - make_interval(mins => $1::int) WHERE id = 'applet_w'")
             .bind(minutes_ago)
             .execute(pool)
             .await
@@ -374,7 +374,7 @@ mod tests {
         applet(&pool, "new").await;
         set_watched_through(&pool, 10).await;
         event(&pool, "ev_new", 600, 5).await;
-        sqlx::query("UPDATE app_applets SET config = '{\"limits\": {\"max_runs_per_hour\": 1}}' WHERE id = 'applet_w'")
+        sqlx::query("UPDATE app_skills SET config = '{\"limits\": {\"max_runs_per_hour\": 1}}' WHERE id = 'applet_w'")
             .execute(&pool)
             .await
             .unwrap();

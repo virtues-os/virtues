@@ -743,7 +743,7 @@ pub enum Commands {
 
     /// Insert, update or delete rows in an applet's own tables.
     ///
-    /// Runs as the applet writer role: `applet_*` schemas only, never your
+    /// Runs as the applet writer role: `skill_*` schemas only, never your
     /// record. Pass `-` to read the SQL from stdin. Needs the virtues server
     /// running on this machine.
     Write {

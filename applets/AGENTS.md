@@ -38,7 +38,7 @@ folder through the same setup.
 | `model` | `metadata.model` | `standard`, `deep` or `lite`; an unattended prompt starts on `lite` |
 
 An applet the assistant makes starts on. Its tables are in schema
-`applet_<name with underscores>`. Its prompt, its `run` and its view name
+`skill_<name with underscores>`. Its prompt, its `run` and its view name
 them without the schema, as `drinks`, and its prompt writes them with
 `sql_write`. A chat that loads its prompt with `use_applet` is told the
 schema to add.
@@ -152,7 +152,7 @@ A check on new data, with no model call unless a reading is high:
   tick.
 - **A threshold stays true.** "No workout in 3 days" fires every day of the
   lapse. To fire once, add a cooldown on its own runs to its `gate`:
-  `and not exists (select 1 from app_applet_runs r where r.applet_id = 'workout-nudge' and r.status = 'success' and r.started_at > now() - interval '1 day')`.
+  `and not exists (select 1 from app_skill_runs r where r.applet_id = 'workout-nudge' and r.status = 'success' and r.started_at > now() - interval '1 day')`.
 - **A data trigger takes what came since its last run.** Each run reads every
   row that arrived since the one before, as `new_rows`; a gate that reads
   the table itself sees every row and is refused. Rows already there

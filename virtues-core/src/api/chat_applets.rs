@@ -98,7 +98,7 @@ pub fn menu(off: &std::collections::HashSet<String>) -> Menu {
 
 /// The applets turned off, which the menu leaves out.
 pub async fn off_applets(pool: &sqlx::PgPool) -> crate::error::Result<std::collections::HashSet<String>> {
-    let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM app_applets WHERE NOT enabled OR archived_at IS NOT NULL")
+    let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM app_skills WHERE NOT enabled OR archived_at IS NOT NULL")
         .fetch_all(pool)
         .await?;
     Ok(ids.into_iter().collect())

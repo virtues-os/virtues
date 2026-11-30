@@ -14,7 +14,7 @@
 //! 5. Resolve credentials from the `credentials` Vault and decrypt secrets
 //!    (if `credential_id` set). Subprocess receives plaintext JSON.
 //! 6. **Subprocess phase**: if `command` set, resolve argv[0] + spawn, pipe stdin
-//!    JSON, read stdout JSON, save returned config to `app_applets.state`.
+//!    JSON, read stdout JSON, save returned config to `app_skills.state`.
 //! 7. **Agent phase**: if `agent` (instruction) set, run LLM agent loop with the
 //!    subprocess result as context.
 //! 8. Complete run row with final status + result summary.
@@ -976,7 +976,7 @@ fn subprocess_timeout(action: &Applet) -> std::time::Duration {
 }
 
 /// What a successful subprocess phase produced: the one-line summary plus the
-/// processed-record count (for `app_applet_runs.records_processed`).
+/// processed-record count (for `app_skill_runs.records_processed`).
 struct SubprocessOutcome {
     summary: String,
     records: i64,
@@ -1258,7 +1258,7 @@ fn missing_secrets_sentence(missing: &[String]) -> String {
 /// laid over it, so a sync gets its cursor back and a manifest change (a new
 /// limit) still wins over a stale copy the code returned.
 async fn input_config(db: &PgPool, action: &Applet) -> Result<serde_json::Value> {
-    let state: serde_json::Value = sqlx::query_scalar("SELECT state FROM app_applets WHERE id = $1")
+    let state: serde_json::Value = sqlx::query_scalar("SELECT state FROM app_skills WHERE id = $1")
         .bind(&action.id)
         .fetch_one(db)
         .await
@@ -1432,7 +1432,7 @@ async fn run_subprocess(
     // What the code hands back is its state for the next run. It goes in
     // `state`, never `config`: reconcile replaces a shipped applet's config
     // with the manifest's, and a cursor kept there was wiped on every boot.
-    sqlx::query("UPDATE app_applets SET state = $1, updated_at = now() WHERE id = $2")
+    sqlx::query("UPDATE app_skills SET state = $1, updated_at = now() WHERE id = $2")
         .bind(&applet_output.config)
         .bind(&action.id)
         .execute(db)
@@ -1773,7 +1773,7 @@ mod tests {
     /// message is skipped.
     async fn applet_that_finds_nothing(pool: &sqlx::PgPool, id: &str, triggers: &str) {
         sqlx::query(
-            "INSERT INTO app_applets (id, name, owner, agent, run_sql, triggers, enabled) \
+            "INSERT INTO app_skills (id, name, owner, agent, run_sql, triggers, enabled) \
              VALUES ($1, $1, 'user', 'Say hello.', 'select 1 where false', $2::jsonb, TRUE)",
         )
         .bind(id)
@@ -1784,7 +1784,7 @@ mod tests {
     }
 
     async fn run_count(pool: &sqlx::PgPool, id: &str) -> i64 {
-        sqlx::query_scalar("SELECT count(*) FROM app_applet_runs WHERE applet_id = $1")
+        sqlx::query_scalar("SELECT count(*) FROM app_skill_runs WHERE applet_id = $1")
             .bind(id)
             .fetch_one(pool)
             .await
@@ -1797,7 +1797,7 @@ mod tests {
     async fn run_sql_with_no_rows_skips_the_prompt(pool: sqlx::PgPool) {
         let deps = RunnerDeps { db: pool.clone(), yjs: YjsState::new(pool.clone()) };
         sqlx::query(
-            "INSERT INTO app_applets (id, name, owner, agent, run_sql, triggers, enabled) VALUES \
+            "INSERT INTO app_skills (id, name, owner, agent, run_sql, triggers, enabled) VALUES \
              ('applet_quiet', 'Quiet', 'user', 'Say what happened.', 'select 1 where false', '[\"cron\",\"manual\"]', TRUE), \
              ('applet_count', 'Count', 'user', NULL, 'select g from generate_series(1, 3) g', '[\"cron\",\"manual\"]', TRUE)",
         )
@@ -1808,14 +1808,14 @@ mod tests {
         let quiet = run_applet(&deps, "applet_quiet", "cron", None).await.unwrap();
         assert_eq!(quiet.status, AppletRunStatus::Skipped);
         let (status, summary): (String, Option<String>) =
-            sqlx::query_as("SELECT status, result_summary FROM app_applet_runs WHERE applet_id = 'applet_quiet'")
+            sqlx::query_as("SELECT status, result_summary FROM app_skill_runs WHERE applet_id = 'applet_quiet'")
                 .fetch_one(&pool)
                 .await
                 .unwrap();
         assert_eq!(status, "skipped", "the skip is recorded, unlike a falsy condition");
         assert!(summary.unwrap().contains("no rows"));
         let calls: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM app_ai_calls c JOIN app_applet_runs r ON r.id = c.applet_run_id WHERE r.applet_id = 'applet_quiet'",
+            "SELECT count(*) FROM app_ai_calls c JOIN app_skill_runs r ON r.id = c.applet_run_id WHERE r.applet_id = 'applet_quiet'",
         )
         .fetch_one(&pool)
         .await
@@ -1831,7 +1831,7 @@ mod tests {
     /// `run_sql` and `agent` as given.
     async fn watching_applet(pool: &sqlx::PgPool, id: &str, agent: Option<&str>, run_sql: Option<&str>) {
         sqlx::query(
-            "INSERT INTO app_applets (id, name, owner, agent, run_sql, triggers, watch, watched_through) \
+            "INSERT INTO app_skills (id, name, owner, agent, run_sql, triggers, watch, watched_through) \
              VALUES ($1, $1, 'user', $2, $3, '[\"manual\",\"data\"]', \
                      '{\"table\":\"data_calendar_event\",\"kind\":\"new\",\"minutes\":0,\"label\":\"calendar events\"}', \
                      now() - interval '10 minutes')",
@@ -1934,7 +1934,7 @@ mod tests {
         assert_eq!(run_count(&pool, "applet_m").await, before + 1);
 
         let said: Option<String> =
-            sqlx::query_scalar("SELECT message FROM app_applet_runs WHERE applet_id = 'applet_m' AND trigger = 'message'")
+            sqlx::query_scalar("SELECT message FROM app_skill_runs WHERE applet_id = 'applet_m' AND trigger = 'message'")
                 .fetch_one(&pool)
                 .await
                 .unwrap();
@@ -1948,7 +1948,7 @@ mod tests {
     async fn a_shipped_applets_state_survives_a_reconcile(pool: sqlx::PgPool) {
         crate::applet_templates::reconcile_templates(&pool).await.expect("reconcile");
         let set = sqlx::query(
-            "UPDATE app_applets SET state = '{\"cursor\": \"c-41\"}'::jsonb \
+            "UPDATE app_skills SET state = '{\"cursor\": \"c-41\"}'::jsonb \
              WHERE id = 'embedding-index' AND owner = 'system'",
         )
         .execute(&pool)
@@ -1958,7 +1958,7 @@ mod tests {
 
         crate::applet_templates::reconcile_templates(&pool).await.expect("reconcile");
         let (state, config): (serde_json::Value, serde_json::Value) =
-            sqlx::query_as("SELECT state, config FROM app_applets WHERE id = 'embedding-index'")
+            sqlx::query_as("SELECT state, config FROM app_skills WHERE id = 'embedding-index'")
                 .fetch_one(&pool)
                 .await
                 .unwrap();
@@ -1981,7 +1981,7 @@ mod tests {
         crate::applet_templates::reconcile_templates(&pool).await.expect("reconcile");
         let id = "embedding-index";
         let set = sqlx::query(
-            "UPDATE app_applets SET command = $1::jsonb, triggers = '[\"manual\"]', enabled = TRUE WHERE id = $2",
+            "UPDATE app_skills SET command = $1::jsonb, triggers = '[\"manual\"]', enabled = TRUE WHERE id = $2",
         )
         .bind(serde_json::json!(["/usr/bin/python3", "-c", script]))
         .bind(id)
@@ -1993,14 +1993,14 @@ mod tests {
         for _ in 0..2 {
             let run = run_applet(&deps, id, "manual", None).await.unwrap();
             assert_eq!(run.status, AppletRunStatus::Success, "{run:?}");
-            sqlx::query("UPDATE app_applets SET config = '{\"limits\": {}}' WHERE id = $1")
+            sqlx::query("UPDATE app_skills SET config = '{\"limits\": {}}' WHERE id = $1")
                 .bind(id)
                 .execute(&pool)
                 .await
                 .unwrap();
         }
         let state: serde_json::Value =
-            sqlx::query_scalar("SELECT state FROM app_applets WHERE id = 'embedding-index'")
+            sqlx::query_scalar("SELECT state FROM app_skills WHERE id = 'embedding-index'")
                 .fetch_one(&pool)
                 .await
                 .unwrap();
@@ -2013,7 +2013,7 @@ mod tests {
     #[sqlx::test]
     async fn migration_0092_moves_a_stale_cursor_out_of_config(pool: sqlx::PgPool) {
         sqlx::query(
-            "INSERT INTO app_applets (id, name, owner, command, config, state) VALUES \
+            "INSERT INTO app_skills (id, name, owner, command, config, state) VALUES \
              ('applet_sync_cred_x', 'Sync', 'system', '[\"x\"]', \
               '{\"limits\": {\"timeout_s\": 60}, \"last_sync_unix\": 1, \"newest_id\": \"a\"}', \
               '{\"last_sync_unix\": 2}')",
@@ -2021,12 +2021,14 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
-        sqlx::raw_sql(include_str!("../../migrations/0092_move_applet_cursors_to_state.sql"))
+        // The migration as written names the table before migration 0128.
+        let migration = include_str!("../../migrations/0092_move_applet_cursors_to_state.sql").replace("app_applets", "app_skills");
+        sqlx::raw_sql(&migration)
             .execute(&pool)
             .await
             .unwrap();
         let (config, state): (serde_json::Value, serde_json::Value) =
-            sqlx::query_as("SELECT config, state FROM app_applets WHERE id = 'applet_sync_cred_x'")
+            sqlx::query_as("SELECT config, state FROM app_skills WHERE id = 'applet_sync_cred_x'")
                 .fetch_one(&pool)
                 .await
                 .unwrap();

@@ -2,7 +2,7 @@
 //! database role, with none of the guards those tools carry in chat.
 //!
 //! In chat `sql_query` is read-only and drops to a reader role, and
-//! `sql_write` only reaches `applet_*` schemas. Those guards exist because the
+//! `sql_write` only reaches `skill_*` schemas. Those guards exist because the
 //! tools also run unattended over content nobody reviewed. A sudo turn is the
 //! owner, present, who already holds a root shell — so the database tools stop
 //! being the narrow door and become the convenient one: DDL, DML, anything on

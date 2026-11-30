@@ -121,7 +121,7 @@ inp = json.load(sys.stdin)
 # do the work...
 result = "synced 42 records"
 
-print(json.dumps({"result": result, "config": inp["config"], "wrote": {"applet_tides.tides": 42}}))
+print(json.dumps({"result": result, "config": inp["config"], "wrote": {"skill_tides.tides": 42}}))
 ```
 
 `config` comes back as the applet's state for its next run. `wrote`, optional,
@@ -138,7 +138,7 @@ throwaway user, and sees:
 | `/skill` | its folder, read-only; the working directory |
 | `/lake`, `STORAGE_PATH` | its own lake folder, writable; indexed after each run, refused while over 2 GB |
 | `/data/lake` | the whole lake, read-only, only when `allowed-tools` lists `lake` |
-| `DATABASE_URL` | the Postgres socket as `virtues_applet_writer`, which writes applet schemas only |
+| `DATABASE_URL` | the Postgres socket as `virtues_applet_writer`, which writes skill schemas only |
 | `$CREDENTIALS_DIRECTORY/credentials.json` | its credentials; `inp["credentials"]` is `None` |
 | `HTTPS_PROXY`, `HTTP_PROXY` | the box's egress proxy, which reaches any public host and refuses the box and its network. Every request is recorded on the run |
 
@@ -192,7 +192,7 @@ A `manifest.toml` folder in the state root (an import, a restore from an older b
 
 ## Field ownership
 
-`SKILL.md` is **declarative** — what the applet *is*. SQL (`app_applets`) holds **runtime state** — what it's doing right now:
+`SKILL.md` is **declarative** — what the applet *is*. SQL (`app_skills`) holds **runtime state** — what it's doing right now:
 
 | Field | Lives in | Wins on conflict |
 |---|---|---|
@@ -212,7 +212,7 @@ metadata:
   source: google
 ```
 
-Reconcile materializes one `app_applets` row per active credential of that source. Each row gets `credential_id` set; runtime auto-injects the matching credential into `AppletInput.credentials` when the applet fires.
+Reconcile materializes one `app_skills` row per active credential of that source. Each row gets `credential_id` set; runtime auto-injects the matching credential into `AppletInput.credentials` when the applet fires.
 
 A `webhook` trigger **requires** a `source`, so the post resolves to an identity.
 

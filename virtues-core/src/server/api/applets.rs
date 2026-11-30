@@ -146,7 +146,7 @@ pub async fn trigger_applet_handler(
     // Detach the heavy phase (subprocess + agent) onto a tokio task so a
     // client disconnect can't drop the future mid-run and leave the row
     // stuck in `running`. The handler returns 202 with the run_id as soon
-    // as the row is created; the UI polls `app_applet_runs` for the final
+    // as the row is created; the UI polls `app_skill_runs` for the final
     // status.
     let result = match crate::applet_runner::run_applet_detached(
         &deps,
@@ -263,15 +263,15 @@ pub async fn list_applets_handler(State(state): State<AppState>) -> Response {
             p.pulse,
             s.summary AS last_success_summary,
             w.cost_micros AS spend_week_micros
-           FROM app_applets t
+           FROM app_skills t
            LEFT JOIN LATERAL (
                SELECT array_agg(status ORDER BY started_at DESC) AS pulse
-                 FROM (SELECT status, started_at FROM app_applet_runs
+                 FROM (SELECT status, started_at FROM app_skill_runs
                         WHERE applet_id = t.id
                         ORDER BY started_at DESC LIMIT 10) recent
            ) p ON TRUE
            LEFT JOIN LATERAL (
-               SELECT result_summary AS summary FROM app_applet_runs
+               SELECT result_summary AS summary FROM app_skill_runs
                 WHERE applet_id = t.id AND status = 'success'
                   AND result_summary IS NOT NULL AND btrim(result_summary) <> ''
                 ORDER BY started_at DESC LIMIT 1
@@ -289,12 +289,12 @@ pub async fn list_applets_handler(State(state): State<AppState>) -> Response {
            LEFT JOIN LATERAL (
                SELECT COALESCE(SUM(c.cost_micros), 0)::bigint AS cost_micros
                  FROM app_ai_calls c
-                 JOIN app_applet_runs ar ON ar.id = c.applet_run_id
+                 JOIN app_skill_runs ar ON ar.id = c.applet_run_id
                 WHERE ar.applet_id = t.id
                   AND c.created_at > now() - interval '7 days'
            ) w ON TRUE
-           LEFT JOIN app_applet_runs r ON r.id = (
-               SELECT id FROM app_applet_runs
+           LEFT JOIN app_skill_runs r ON r.id = (
+               SELECT id FROM app_skill_runs
                WHERE applet_id = t.id
                ORDER BY created_at DESC LIMIT 1
            )
@@ -674,7 +674,7 @@ mod agent_patch_tests {
 }
 
 /// DELETE /api/applets/:id?drop_data= — delete a user-owned applet. System rows
-/// refused. `drop_data=true` also drops the applet's private `applet_<slug>`
+/// refused. `drop_data=true` also drops the applet's private `skill_<slug>`
 /// schema; the default keeps its data.
 #[derive(Debug, Deserialize)]
 pub struct DeleteAppletQuery {
@@ -692,7 +692,7 @@ pub async fn delete_applet_handler(
 }
 
 /// GET /api/applets/:id/data — the tables an applet owns in its private
-/// `applet_<slug>` schema, so the delete confirm can show what `drop_data`
+/// `skill_<slug>` schema, so the delete confirm can show what `drop_data`
 /// would remove. Empty `tables` (and null `schema`) when it owns none.
 pub async fn get_applet_data_handler(
     State(state): State<AppState>,
@@ -967,7 +967,7 @@ pub async fn delete_credential_handler(
 /// `POST /api/admin/reconcile`
 ///
 /// Re-reads `actions/sources.toml` + every `actions/<name>/manifest.toml` from
-/// disk and upserts `app_applets` rows accordingly.
+/// disk and upserts `app_skills` rows accordingly.
 ///
 /// This is the LLM-authoring on-ramp: an LLM creates a new action folder,
 /// hits this endpoint, and the action is live without restarting core.
@@ -979,7 +979,7 @@ pub async fn admin_reconcile_handler(State(state): State<AppState>) -> Response 
     //    reconcile calls see the new data.
     crate::applet_templates::reload_catalog();
 
-    // 2. Reconcile `app_applets` SQL rows against the fresh catalog. Manifest
+    // 2. Reconcile `app_skills` SQL rows against the fresh catalog. Manifest
     //    fields overwrite for system actions; user-managed runtime state
     //    (enabled, schedule, config) is preserved per the field-ownership
     //    rule documented in applet_templates/mod.rs.

@@ -315,7 +315,43 @@ In order.
    refuses, so the folder has not loaded since the converter shipped. The
    converter now writes such a folder as a plain site (`invoke: none`), so
    it loads and the next reconcile moves its row.
-7. **The rename, in two releases.** See [The rename](#the-rename).
+7. **The rename, in two releases.** See [The rename](#the-rename). Release
+   A is built in this order, each piece on its own, because the word appears
+   about 4,400 times across 330 files and several agents work in them:
+   1. **The database's names.** One claimed migration renames the five
+      tables to `app_skills`, `app_skill_runs`, `app_skill_run_outputs`,
+      `app_skill_run_requests` and `app_skill_schema_migrations`, and each
+      `applet_<name>` schema to `skill_<name>`; the Rust and the SQL catalog
+      the model reads move with it. The saved-file rewrite ships in the
+      same piece, because a skill's gate, prompt, view and table files name
+      its schema and the tables: it rewrites them once, keeping a copy of
+      each file it changes, and also rewrites a skill's own former id.
+      Built on `wave` with migration 0128 and
+      `applet_templates/skill_rename.rs`: the rewrite runs before every
+      reconcile, keeps copies under `.before-skill-rename/` in the state
+      root, and a table file changed only by the rename keeps its applied
+      version (`tools::applet_schema::replay_pending` turns the text back to
+      compare checksums). The migration also rewrites a skill's memory and
+      the queries published pages run. A schema the server's login does not
+      own keeps its name, with a warning. The column `applet_id` in the runs
+      and table-version tables is renamed with piece 5, where the JSON keys
+      and Rust names it maps to change.
+   2. **Stored values**: `applet` in `app_ai_calls.feature`,
+      `producer_kind`, `app_visits.kind` and attention keys, the lake's kind
+      and folder, and the crash reporter's tag.
+   3. **What a device or page keeps**: the pairing key `skill_ids` beside
+      `applet_ids`, and the page block `virtues-site`, read in both forms.
+   4. **Routes**: the `/` menu moves to its own path, then `/api/skills`,
+      with the old routes answering too.
+   5. **The code's names**: Rust modules and types, the repo folder, the
+      crate, the web app's identifiers, the tool names (old names stay
+      readable in stored chats and in a saved skill's `allowed-tools`), the
+      command `virtues skill`, the lints and the docs.
+   6. **What the upgrade moves**: the environment variables, the installed
+      paths, the archive's folders, and the two roles, which only `postgres`
+      can rename. This piece needs a run on each platform the release script
+      targets.
+   7. **The stop**: an upgrade from before release A installs A first.
 
 What stays in code, in the server's own loops (`server/mod.rs`,
 `spawn_background`):

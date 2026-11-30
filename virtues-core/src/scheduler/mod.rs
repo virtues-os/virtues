@@ -1,6 +1,6 @@
-//! Cron scheduler for app_applets.
+//! Cron scheduler for app_skills.
 //!
-//! Reads every enabled action with a cron schedule from `app_applets` and
+//! Reads every enabled action with a cron schedule from `app_skills` and
 //! registers a job with `tokio-cron-scheduler`. Each firing calls
 //! [`crate::applet_runner::run_applet`] with `trigger = "cron"`; the unified
 //! runner handles triggers validation, condition evaluation, concurrency, and
@@ -44,7 +44,7 @@ use crate::applet_runner::RunnerDeps;
 use crate::error::{Error, Result};
 use crate::server::yjs::YjsState;
 
-/// How often the registered job set is re-derived from `app_applets`.
+/// How often the registered job set is re-derived from `app_skills`.
 ///
 /// Cron granularity is one minute, so a minute of latency between a row
 /// appearing and its job existing costs nothing in practice.
@@ -95,7 +95,7 @@ impl Scheduler {
         let rows: Vec<(String, String, String, Option<chrono::DateTime<chrono::Utc>>)> =
             sqlx::query_as(
                 r#"SELECT id, name, schedule, next_due_at
-               FROM app_applets
+               FROM app_skills
                WHERE enabled = TRUE
                  AND archived_at IS NULL
                  AND schedule IS NOT NULL
@@ -439,7 +439,7 @@ mod tests {
     /// twice; the next new slot still runs.
     #[sqlx::test]
     async fn a_slot_is_claimed_once(pool: PgPool) {
-        sqlx::query("INSERT INTO app_applets (id, name, owner, schedule, command) VALUES ('applet_tick', 'Tick', 'user', '0 30 1 * * *', '[\"true\"]')")
+        sqlx::query("INSERT INTO app_skills (id, name, owner, schedule, command) VALUES ('applet_tick', 'Tick', 'user', '0 30 1 * * *', '[\"true\"]')")
             .execute(&pool)
             .await
             .unwrap();
@@ -476,7 +476,7 @@ mod tests {
 
     async fn insert_applet(pool: &PgPool, id: &str, cron: &str) {
         sqlx::query(
-            "INSERT INTO app_applets (id, name, owner, schedule, command)
+            "INSERT INTO app_skills (id, name, owner, schedule, command)
              VALUES ($1, $1, 'system', $2, 'echo')",
         )
         .bind(id)
@@ -514,7 +514,7 @@ mod tests {
         insert_applet(&pool, "applet_a", "0 0 * * * *").await;
         assert_eq!(sched.sync_jobs().await.unwrap(), 1);
 
-        sqlx::query("UPDATE app_applets SET schedule = '0 */5 * * * *' WHERE id = 'applet_a'")
+        sqlx::query("UPDATE app_skills SET schedule = '0 */5 * * * *' WHERE id = 'applet_a'")
             .execute(&pool)
             .await
             .unwrap();
@@ -565,7 +565,7 @@ mod tests {
     type Utc0 = chrono::DateTime<chrono::Utc>;
 
     async fn pointer(pool: &PgPool, id: &str) -> (Option<Utc0>, Option<Utc0>) {
-        sqlx::query_as("SELECT last_slot_at, next_due_at FROM app_applets WHERE id = $1")
+        sqlx::query_as("SELECT last_slot_at, next_due_at FROM app_skills WHERE id = $1")
             .bind(id)
             .fetch_one(pool)
             .await
@@ -573,7 +573,7 @@ mod tests {
     }
 
     async fn set_due(pool: &PgPool, id: &str, due: chrono::DateTime<chrono::Utc>) {
-        sqlx::query("UPDATE app_applets SET next_due_at = $2 WHERE id = $1")
+        sqlx::query("UPDATE app_skills SET next_due_at = $2 WHERE id = $1")
             .bind(id)
             .bind(due)
             .execute(pool)
@@ -658,7 +658,7 @@ mod tests {
         sched.sync_jobs().await.unwrap();
         let (_, before) = pointer(&pool, "applet_a").await;
 
-        sqlx::query("UPDATE app_applets SET schedule = '0 0 22 * * *' WHERE id = 'applet_a'")
+        sqlx::query("UPDATE app_skills SET schedule = '0 0 22 * * *' WHERE id = 'applet_a'")
             .execute(&pool)
             .await
             .unwrap();
@@ -680,7 +680,7 @@ mod tests {
         assert_eq!(sched.sync_jobs().await.unwrap(), 1);
 
         sqlx::query(
-            "UPDATE app_applets SET archived_at = now(), enabled = FALSE WHERE id = 'applet_a'",
+            "UPDATE app_skills SET archived_at = now(), enabled = FALSE WHERE id = 'applet_a'",
         )
         .execute(&pool)
         .await
@@ -690,7 +690,7 @@ mod tests {
 
         // Enabled again but still archived — the belt-and-braces case, and the
         // one the enabled-only query would have re-scheduled.
-        sqlx::query("UPDATE app_applets SET enabled = TRUE WHERE id = 'applet_a'")
+        sqlx::query("UPDATE app_skills SET enabled = TRUE WHERE id = 'applet_a'")
             .execute(&pool)
             .await
             .unwrap();
@@ -706,11 +706,11 @@ mod tests {
         insert_applet(&pool, "applet_b", "0 0 * * * *").await;
         assert_eq!(sched.sync_jobs().await.unwrap(), 2);
 
-        sqlx::query("UPDATE app_applets SET enabled = FALSE WHERE id = 'applet_a'")
+        sqlx::query("UPDATE app_skills SET enabled = FALSE WHERE id = 'applet_a'")
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query("DELETE FROM app_applets WHERE id = 'applet_b'")
+        sqlx::query("DELETE FROM app_skills WHERE id = 'applet_b'")
             .execute(&pool)
             .await
             .unwrap();

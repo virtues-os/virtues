@@ -211,7 +211,7 @@ const UNANCHORED_DEVICE: &str = "mac";
 /// The device this run is for, as the server authenticated it.
 ///
 /// The webhook lets a proven device drive only the applets anchored to it
-/// (`app_applets.device_id`), and every paired Mac gets its own `mac_ingest`
+/// (`app_skills.device_id`), and every paired Mac gets its own `mac_ingest`
 /// anchored to its device. So the run's applet's anchor is the authenticated
 /// device. The runner names the run in `VIRTUES_APPLET_RUN_ID`.
 ///
@@ -231,8 +231,8 @@ async fn device_for_run(pool: &sqlx::PgPool, run_id: &str) -> Result<Option<Stri
     // `fetch_optional` then flatten: no row (an unknown run) and a NULL anchor
     // both mean there is no authenticated device.
     let anchor: Option<Option<String>> = sqlx::query_scalar(
-        "SELECT a.device_id FROM app_applet_runs r
-           JOIN app_applets a ON a.id = r.applet_id
+        "SELECT a.device_id FROM app_skill_runs r
+           JOIN app_skills a ON a.id = r.applet_id
           WHERE r.id = $1",
     )
     .bind(run_id)
@@ -368,7 +368,7 @@ mod tests {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO app_applets (id, name, device_id) VALUES
+            "INSERT INTO app_skills (id, name, device_id) VALUES
                 ('applet_mac_a', 'mac_ingest', 'dev_mac_a'),
                 ('applet_free', 'mac_ingest', NULL)",
         )
@@ -376,7 +376,7 @@ mod tests {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO app_applet_runs (id, applet_id, trigger) VALUES
+            "INSERT INTO app_skill_runs (id, applet_id, trigger) VALUES
                 ('run_a', 'applet_mac_a', 'webhook'),
                 ('run_free', 'applet_free', 'webhook')",
         )

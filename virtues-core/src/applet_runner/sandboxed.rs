@@ -13,7 +13,7 @@
 //!   over [`LAKE_FOLDER_LIMIT_BYTES`];
 //! - the whole lake read-only at `/data/lake`;
 //! - the Postgres socket, with `DATABASE_URL` logged in as the shared applet
-//!   writer (`virtues_applet_writer`), which writes applet schemas and
+//!   writer (`virtues_applet_writer`), which writes skill schemas and
 //!   nothing else;
 //! - its credentials as a file, `$CREDENTIALS_DIRECTORY/credentials.json`
 //!   (systemd `LoadCredential=`), which only the run can read. The stdin
@@ -145,7 +145,7 @@ pub(crate) fn start_proxy(run_id: &str) -> Result<crate::egress::Proxy> {
 pub(crate) async fn record_requests(db: &PgPool, run_id: &str, requests: &[crate::egress::Request]) -> Result<()> {
     for r in requests {
         sqlx::query(
-            "INSERT INTO app_applet_run_requests (run_id, host, method, sent_bytes, received_bytes, refused_reason)
+            "INSERT INTO app_skill_run_requests (run_id, host, method, sent_bytes, received_bytes, refused_reason)
              VALUES ($1, $2, $3, $4, $5, $6)",
         )
         .bind(run_id)

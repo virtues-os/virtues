@@ -919,7 +919,7 @@ fn entries_name(entries: &[String], id: &str, tool: &str) -> bool {
 
 /// The applet's `allowed-tools`.
 async fn applet_grant(pool: &PgPool, applet_id: &str) -> Result<Vec<String>, sqlx::Error> {
-    let listed: Option<Value> = sqlx::query_scalar("SELECT config->'allowed_tools' FROM app_applets WHERE id = $1")
+    let listed: Option<Value> = sqlx::query_scalar("SELECT config->'allowed_tools' FROM app_skills WHERE id = $1")
         .bind(applet_id)
         .fetch_one(pool)
         .await?;
@@ -1319,7 +1319,7 @@ mod tests {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO app_applets (id, name, owner, config) \
+            "INSERT INTO app_skills (id, name, owner, config) \
              VALUES ('applet_triage', 'Triage', 'ai', '{\"allowed_tools\": [\"sql_query\", \"linear__save_comment\"]}'), \
                     ('applet_quiet', 'Quiet', 'ai', '{\"allowed_tools\": [\"sql_query\"]}')",
         )

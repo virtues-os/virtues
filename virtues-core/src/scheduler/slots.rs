@@ -122,7 +122,7 @@ pub async fn mark_slot_handled(
     next: Option<DateTime<Utc>>,
 ) -> Result<()> {
     sqlx::query(
-        "UPDATE app_applets SET last_slot_at = $2, next_due_at = $3 WHERE id = $1",
+        "UPDATE app_skills SET last_slot_at = $2, next_due_at = $3 WHERE id = $1",
     )
     .bind(applet_id)
     .bind(slot)
@@ -144,7 +144,7 @@ pub async fn claim_slot(
     next: Option<DateTime<Utc>>,
 ) -> Result<bool> {
     let claimed = sqlx::query(
-        "UPDATE app_applets SET last_slot_at = $2, next_due_at = $3 \
+        "UPDATE app_skills SET last_slot_at = $2, next_due_at = $3 \
          WHERE id = $1 AND (last_slot_at IS NULL OR last_slot_at < $2)",
     )
     .bind(applet_id)
@@ -166,7 +166,7 @@ pub async fn seed_next_due(
     applet_id: &str,
     next: Option<DateTime<Utc>>,
 ) -> Result<()> {
-    sqlx::query("UPDATE app_applets SET next_due_at = $2 WHERE id = $1")
+    sqlx::query("UPDATE app_skills SET next_due_at = $2 WHERE id = $1")
         .bind(applet_id)
         .bind(next)
         .execute(db)
@@ -241,7 +241,7 @@ pub struct OverdueApplet {
 pub async fn overdue(db: &PgPool) -> Result<Vec<OverdueApplet>> {
     let rows: Vec<(String, String, DateTime<Utc>)> = sqlx::query_as(
         r#"SELECT id, name, next_due_at
-             FROM app_applets
+             FROM app_skills
             WHERE enabled = TRUE
               AND archived_at IS NULL
               AND next_due_at IS NOT NULL

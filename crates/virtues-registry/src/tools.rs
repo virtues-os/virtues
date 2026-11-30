@@ -1156,7 +1156,7 @@ fn sql_write_tool() -> ToolConfig {
         id: "sql_write".to_string(),
         name: "SQL Write".to_string(),
         description: "Write to applet-owned tables".to_string(),
-        llm_description: r#"One INSERT, UPDATE or DELETE on an applet's own tables (applet_* schemas; everything else is read-only). Create tables with the applet tool's setup action (tables) first. Add RETURNING to get rows back (max 500)."#.to_string(),
+        llm_description: r#"One INSERT, UPDATE or DELETE on an applet's own tables (skill_* schemas; everything else is read-only). Create tables with the applet tool's setup action (tables) first. Add RETURNING to get rows back (max 500)."#.to_string(),
         parameters: serde_json::json!({
             "type": "object",
             "required": ["sql"],

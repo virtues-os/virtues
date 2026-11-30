@@ -39,7 +39,7 @@ fn failed_status(data: &Value) -> Option<String> {
     }
     let error = cell(&data["error"]);
     let error = if error.is_empty() { status.to_string() } else { error };
-    // The tool's hint names the fix (`sql_write`: "applet_* schemas only").
+    // The tool's hint names the fix (`sql_write`: "skill_* schemas only").
     Some(match data.get("hint").and_then(Value::as_str) {
         Some(hint) => format!("{error}\n{hint}"),
         None => error,

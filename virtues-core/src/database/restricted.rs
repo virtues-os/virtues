@@ -42,7 +42,7 @@ use sqlx::{PgPool, Postgres, Transaction};
 pub enum Login {
     /// SELECT on `data_*`, `wiki_*` and applet schemas (faces, `sql_query`).
     Reader,
-    /// DML inside `applet_*` schemas (`sql_write`).
+    /// DML inside `skill_*` schemas (`sql_write`).
     Writer,
 }
 

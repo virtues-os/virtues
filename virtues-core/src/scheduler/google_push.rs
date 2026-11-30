@@ -107,7 +107,7 @@ async fn round(deps: &RunnerDeps, client: &BearerClient) -> Result<Round> {
 
 async fn calendar_applets(db: &PgPool) -> Result<Vec<String>> {
     Ok(sqlx::query_scalar(
-        "SELECT id FROM app_applets
+        "SELECT id FROM app_skills
           WHERE (starts_with(id, $1) OR starts_with(id, $2)) AND enabled AND triggers ? 'webhook'",
     )
     .bind(APPLET_PREFIX)
@@ -122,7 +122,7 @@ async fn calendar_applets(db: &PgPool) -> Result<Vec<String>> {
 async fn hand_out(db: &PgPool, applets: &[String], push_id: &str, address: &str) -> Result<()> {
     let push = json!({ "token": push_id, "address": address });
     sqlx::query(
-        "UPDATE app_applets SET state = jsonb_set(state, '{push}', $2) \
+        "UPDATE app_skills SET state = jsonb_set(state, '{push}', $2) \
          WHERE id = ANY($1) AND state->'push' IS DISTINCT FROM $2",
     )
     .bind(applets)

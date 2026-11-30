@@ -20,7 +20,7 @@ declares it.
 
 ## Field ownership
 
-`SKILL.md` keys and `app_applets` columns are disjoint: the file owns what
+`SKILL.md` keys and `app_skills` columns are disjoint: the file owns what
 the applet *is*, SQL owns what state it is *in* (`enabled`, the current
 schedule, `memory`, runs, a fanned-out `credential_id`). The per-field table is
 in AUTHORING.md's "Field ownership" and is kept there. The contract here is the
@@ -97,7 +97,7 @@ socket with `DATABASE_URL` logged in as `virtues_applet_writer`. Its
 credentials are a file, `$CREDENTIALS_DIRECTORY/credentials.json`, and stdin
 carries `"credentials": null`. It reaches the internet only through an egress
 proxy for the run (`egress`), which allows any public host, refuses the box
-and its network, and records each request in `app_applet_run_requests`. A
+and its network, and records each request in `app_skill_run_requests`. A
 release build without `systemd-run` refuses the run rather than running it
 unsandboxed.
 

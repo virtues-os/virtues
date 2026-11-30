@@ -1709,7 +1709,7 @@ mod tests {
         meet_row(&pool, "done", false).await;
         discover(&pool, chrono_tz::UTC).await.unwrap();
         assert_eq!(discoveries_times(&pool).await, (None, None));
-        let runs: i64 = sqlx::query_scalar("SELECT count(*) FROM app_applet_runs WHERE applet_id = $1")
+        let runs: i64 = sqlx::query_scalar("SELECT count(*) FROM app_skill_runs WHERE applet_id = $1")
             .bind(SKILL_ID)
             .fetch_one(&pool)
             .await
