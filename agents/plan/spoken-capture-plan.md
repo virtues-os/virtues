@@ -2,7 +2,7 @@
 
 **Status:** Proposed 2026-11-30, rewritten the same day as a skill. What
 counts as a capture and the thirty-two decisions under "Decisions" are the
-project owner's; the rest is proposed. Slices 1, 3, 4 and 5 and the first part of
+project owner's; the rest is proposed. Slices 1, 3, 4, 5 and 7 and the first part of
 slice 6 are built on wave and have not run on a server, and so is the server half of slice 2 (`POST /api/said`,
 `virtues-core/src/api/said.rs`). The phone half of slice 2 is not built: it
 needs a build on a device, and the four checks under "The door you open" come
@@ -424,14 +424,21 @@ gas to the trip budget" runs the budget.
 
 The assistant matches the request to the skill (decision 27). A skill writes
 no phrases. When a request addressed by name is not a task, a note or a
-question, spoken capture is shown the names and descriptions of the skills you
-made and starts the one that fits, with your words as its message. "Log
+question, the listening skill asks for the skills that can take one
+(`tell_skill`, `tools/heard.rs`): the ones you made, or had the assistant
+make, that are on and have a prompt. It sees each one's name and description,
+and starts the one that plainly fits with your words as its message. "Log
 water", "I drank two glasses" and "add water" all reach the same skill. When
-none fits, nothing runs and the request shows on the day page as one your
-server was not sure about.
+none fits, nothing runs.
 
-From the always-on mic such a run may only add rows to that skill's own
-tables, which keeps to the first door's rule.
+A run started this way may only add, which keeps to the first door's rule.
+Whatever the skill's file lists, the run is offered the tools that read and
+the one that writes its own tables, and that tool takes an INSERT alone: no
+UPDATE, no DELETE, no `ON CONFLICT … DO UPDATE`. A skill that needs more to
+do its job says so in its run and does nothing. The run's history shows the
+words it was given.
+
+Not built: showing a request that fit no skill on the day page.
 
 ## What you say with no phrase
 
@@ -718,7 +725,9 @@ will wake it sometimes.
    page, the kinds that mark a task done, change the calendar and start the
    assistant, suggestions from speech with no request in it, looking back,
    and the offer of a rule after repeated removals.
-7. **Skills that listen**, matched by the assistant.
+7. **Skills that listen.** Built: `tell_skill` lists your own skills and
+   starts the one that fits, and a run started by speech reads and adds and
+   nothing else.
 8. **Tasks filed into Automatic threads**, with Adding: Automatic.
 9. **Meeting-tool transcripts and call audio**, keeping only your lines.
 10. **Notifications**, once Push is turned on for the app in Apple's
@@ -727,6 +736,23 @@ will wake it sometimes.
 11. **The name heard on the phone:** the wake-word model, the early cut,
     the urgent recording and the tones. After a model is trained for
     "Virtues" and a day's battery is measured on a phone.
+
+## A fault found on 2026-11-30, and fixed
+
+Slices 1, 3, 4 and 6 were committed with a fault that tests on single tools
+did not show. A skill's run is offered tools from a fixed list, narrowed by
+what its file names, and `create_task`, `add_note`, `answer_in_chat` and
+`suggest_task` were not on that list. The listening skill's file named them
+and read as valid, because a chat turn may use tools a run may not, and its
+run would have been offered none of them: on a server it would have heard
+requests and done nothing.
+
+Fixed in `tools/mod.rs` (`REQUEST_TOOLS`), with a test that reads every
+shipped skill that starts itself and fails when a tool its file lists is not
+offered to its run. A second fault of the same kind is fixed with it: a
+skill's run had no time zone, so a time of day in a task's `due` was read as
+UTC. Neither would have been missed by one run on a real server, which is
+still owed.
 
 ## Open items
 

@@ -93,7 +93,7 @@ pub fn default_tools() -> Vec<ToolConfig> {
     .into_iter()
     .chain(browser_tools())
     .chain([connection_tool(), send_imessage_tool(), create_task_tool(), update_task_tool()])
-    .chain([set_thread_status_tool(), make_suggestion_tool(), add_note_tool(), answer_in_chat_tool(), suggest_task_tool()])
+    .chain([set_thread_status_tool(), make_suggestion_tool(), add_note_tool(), answer_in_chat_tool(), suggest_task_tool(), tell_skill_tool()])
     .chain(google_tools())
     .collect()
 }
@@ -244,6 +244,30 @@ fn suggest_task_tool() -> ToolConfig {
         category: ToolCategory::Edit,
         icon: "ri:lightbulb-line".to_string(),
         display_order: 53,
+        is_system: true,
+    }
+}
+
+/// Pass a request the owner said out loud to one of their own skills
+/// (virtues-core `tools/heard.rs`). System-only: a skill that listens for
+/// spoken requests is given it.
+fn tell_skill_tool() -> ToolConfig {
+    ToolConfig {
+        id: "tell_skill".to_string(),
+        name: "Tell a skill".to_string(),
+        description: "Pass a spoken request to one of your skills".to_string(),
+        llm_description: r#"Pass something the owner asked you for by name to one of their own skills, such as "log two glasses of water" to their water log. Call it with no skill to see the skills that can take a request. Call it with skill and request to start that skill with their words. Only when one plainly fits."#.to_string(),
+        parameters: serde_json::json!({
+            "type": "object",
+            "properties": {
+                "skill": { "type": "string", "description": "One of the listed skills. Leave out to list them" },
+                "request": { "type": "string", "description": "What they asked for, in their words, without your name" }
+            }
+        }),
+        tool_type: ToolType::Builtin,
+        category: ToolCategory::Edit,
+        icon: "ri:mic-line".to_string(),
+        display_order: 54,
         is_system: true,
     }
 }

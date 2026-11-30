@@ -2400,6 +2400,8 @@ fn create_agent_stream(
             own_skill: mode.skill_name().map(str::to_string),
             skill_run_id: None,
             timezone: request.timezone.clone(),
+            // A chat turn is the owner typing, or speaking through a door they opened.
+            add_only: false,
             turn: Some(turn_key),
             console: false,
             owner_confirmed: false,

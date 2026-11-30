@@ -20,13 +20,15 @@ const RETURN_ROWS_MAX: usize = 500;
 /// `timezone` is the owner's; it only puts returned times on their clock.
 /// `run_id` is the skill run the write is part of, which records the rows it
 /// wrote so the run can show them. `schema` is the skill whose turn or run
-/// this is: its own tables need no schema in the statement.
+/// this is: its own tables need no schema in the statement. `add_only` is a
+/// run started by something said aloud, which may add rows and change none.
 pub async fn execute(
     pool: &PgPool,
     arguments: serde_json::Value,
     timezone: Option<&str>,
     run_id: Option<&str>,
     schema: Option<&str>,
+    add_only: bool,
 ) -> Result<ToolResult, ToolError> {
     let sql = arguments
         .get("sql")
@@ -43,6 +45,12 @@ pub async fn execute(
     // reject them anyway, less helpfully).
     if sql.trim_end_matches(';').contains(';') {
         return Ok(fail("one statement per call — split multiple statements into separate calls"));
+    }
+
+    if add_only && !only_adds(sql) {
+        return Ok(fail(
+            "this run was started by something said aloud, so it may only add rows: one INSERT, with no ON CONFLICT … DO UPDATE",
+        ));
     }
 
     let owned_sql = sql.trim_end_matches(';').to_string();
@@ -128,6 +136,15 @@ async fn record(pool: &PgPool, run_id: Option<&str>, schema: Option<&str>, sql: 
     }
 }
 
+/// Whether a statement only adds rows: an INSERT that changes nothing that
+/// is there. A statement that opens with `WITH` is refused, since what
+/// follows it may be an UPDATE or a DELETE.
+fn only_adds(sql: &str) -> bool {
+    let lower = sql.to_lowercase();
+    let mut words = lower.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').filter(|w| !w.is_empty());
+    words.next() == Some("insert") && !words.any(|w| matches!(w, "update" | "delete" | "truncate"))
+}
+
 /// The table an INSERT, UPDATE or DELETE writes: the name after `INSERT
 /// INTO`, `UPDATE` or `DELETE FROM`.
 fn target_table(sql: &str) -> Option<String> {
@@ -155,6 +172,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_run_that_may_only_add_takes_an_insert_and_nothing_else() {
+        assert!(only_adds("INSERT INTO drinks (ml) VALUES (250)"));
+        assert!(only_adds("  insert into skill_water.drinks (ml) values (250) returning id;"));
+        assert!(only_adds("INSERT INTO drinks (ml) VALUES (250) ON CONFLICT DO NOTHING"));
+        assert!(!only_adds("INSERT INTO drinks (ml) VALUES (250) ON CONFLICT (day) DO UPDATE SET ml = 0"));
+        assert!(!only_adds("UPDATE drinks SET ml = 0"));
+        assert!(!only_adds("DELETE FROM drinks"));
+        assert!(!only_adds("WITH gone AS (DELETE FROM drinks RETURNING *) INSERT INTO drinks SELECT * FROM gone"));
+    }
+
+    #[test]
     fn the_table_a_write_names() {
         assert_eq!(target_table("INSERT INTO skill_water.drinks (ml) VALUES (250)").as_deref(), Some("skill_water.drinks"));
         assert_eq!(target_table("insert into skill_water.drinks(ml) values (1)").as_deref(), Some("skill_water.drinks"));
@@ -174,7 +202,7 @@ mod tests {
         let write = |sql: &str, schema: Option<&'static str>| {
             let pool = pool.clone();
             let args = serde_json::json!({ "sql": sql });
-            async move { execute(&pool, args, None, None, schema).await.unwrap().data }
+            async move { execute(&pool, args, None, None, schema, false).await.unwrap().data }
         };
         assert_eq!(write("INSERT INTO drinks (ml) VALUES (250)", Some("skill_water")).await["rows_affected"], 1);
         assert_eq!(write("INSERT INTO drinks (ml) VALUES (250)", None).await["status"], "error");

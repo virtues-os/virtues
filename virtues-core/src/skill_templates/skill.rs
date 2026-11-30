@@ -1021,11 +1021,12 @@ const NEVER_LISTED: &[&str] = &["browse", "send_imessage", "sudo"];
 /// writes (`crate::tools::thread_pass`), `add_note`, which writes a note
 /// as the owner's (`crate::tools::notes`), `answer_in_chat`, which writes
 /// a question into a chat as theirs (`crate::tools::answers`), and
-/// `suggest_task`, which offers a task with no thread (`crate::tools::heard`). The shipped root is written
+/// `suggest_task` and `tell_skill`, which offer a task with no thread and
+/// start one of the owner's own skills (`crate::tools::heard`). The shipped root is written
 /// only by the installer, and a folder elsewhere with the same name is read
 /// as unshipped, so it is refused.
 const SHIPPED_ONLY: &[&str] =
-    &["sudo", "dispatch_subagents", "set_thread_status", "make_suggestion", "add_note", "answer_in_chat", "suggest_task"];
+    &["sudo", "dispatch_subagents", "set_thread_status", "make_suggestion", "add_note", "answer_in_chat", "suggest_task", "tell_skill"];
 
 /// The tool ids a skill may list: what ordinary chat offers, for a turn
 /// `/name` starts, and what an unattended run can be given. An unattended

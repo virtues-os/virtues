@@ -693,8 +693,21 @@ async fn execute_prepared_inner(
         let passes = if each_thread {
             run_each_thread(&deps, &action, prompt, ctx, &run_id, &threads).await
         } else {
-            crate::agent::skill_runner::run_agent_loop(&deps.db, &deps.yjs, &action, prompt, ctx, &run_id, message.as_deref(), None)
-                .await
+            // A message that was said aloud near the phone, and not typed,
+            // starts a run that may only add (`tools::heard::tell`).
+            let add_only = message.is_some() && payload.as_ref().and_then(|p| p.get("said")).and_then(|v| v.as_bool()) == Some(true);
+            crate::agent::skill_runner::run_agent_loop(
+                &deps.db,
+                &deps.yjs,
+                &action,
+                prompt,
+                ctx,
+                &run_id,
+                message.as_deref(),
+                None,
+                add_only,
+            )
+            .await
         };
         match passes {
             Ok(agent_result) => {
@@ -853,6 +866,7 @@ async fn run_each_thread(
             run_id,
             Some(&message),
             Some(thread_id),
+            false,
         )
         .await;
         crate::thread_pass::close(&deps.db, thread_id).await?;

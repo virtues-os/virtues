@@ -304,6 +304,7 @@ const TOOLS: Record<string, Presentation> = {
 	add_note: { noun: "a note", depth: 4, say: ["Keeping a note", "Kept a note"] },
 	answer_in_chat: { noun: "a question", depth: 4, say: ["Passing on a question", "Passed on a question"] },
 	suggest_task: { noun: "a suggestion", depth: 4, say: ["Making a suggestion", "Made a suggestion"] },
+	tell_skill: { noun: "a skill", depth: 4, say: ["Passing a request to a skill", "Passed a request to a skill"] },
 	get_page_content: { noun: "a page", depth: 4, say: ["Reading a page", "Read a page"] },
 	create_page: { noun: "a new page", depth: 4, say: ["Writing a new page", "Wrote a new page"] },
 	edit_page: { noun: "a page", depth: 4, say: ["Editing a page", "Edited a page"] },

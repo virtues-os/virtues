@@ -158,7 +158,23 @@ const THREAD_PASS_TOOLS: &[&str] = &[thread_pass::STATUS_TOOL, thread_pass::SUGG
 /// shipped skill may list. `create_task` any skill may, and a run that lists
 /// it may add tasks: a skill that starts itself may change what its
 /// `allowed-tools` allow, and its run history says what it made.
-const REQUEST_TOOLS: &[&str] = &[tasks::CREATE_TOOL, notes::ADD_TOOL, answers::ANSWER_TOOL, heard::SUGGEST_TOOL];
+const REQUEST_TOOLS: &[&str] =
+    &[tasks::CREATE_TOOL, notes::ADD_TOOL, answers::ANSWER_TOOL, heard::SUGGEST_TOOL, heard::TELL_TOOL];
+
+/// What a run started by something said aloud may use: the tools that read,
+/// and the one that adds rows to the skill's own tables.
+const ADD_ONLY_TOOLS: &[&str] = &["think", "sql_query", "semantic_search", "sql_write"];
+
+/// Tools for a run started by something said near the owner's phone
+/// (`heard::tell`). Anyone there may have said it, so whatever the skill's
+/// file lists, the run gets no more than [`ADD_ONLY_TOOLS`], and `sql_write`
+/// takes an INSERT alone (`ToolContext::add_only`).
+pub fn tools_for_add_only_run(allowed: Option<&[String]>) -> Vec<serde_json::Value> {
+    get_tools_for_skill(false, allowed)
+        .into_iter()
+        .filter(|t| t["function"]["name"].as_str().is_some_and(|name| ADD_ONLY_TOOLS.contains(&name)))
+        .collect()
+}
 
 /// The tools a skill's `allowed-tools` may name.
 pub(crate) fn skill_run_tool_ids() -> &'static [&'static str] {
@@ -537,6 +553,19 @@ mod sudo_scope {
             checked += 1;
         }
         assert!(checked >= 3, "found {checked} shipped skills that start themselves");
+    }
+
+    /// A run started by something said aloud gets the reading tools and the
+    /// one that adds rows, whatever its file lists.
+    #[test]
+    fn a_run_started_by_speech_reads_and_adds_and_nothing_else() {
+        let wide = names(&tools_for_add_only_run(None));
+        assert!(wide.contains(&"sql_write".to_string()) && wide.contains(&"sql_query".to_string()));
+        for tool in ["create_page", "edit_page", "web_search", "shell", "update_skill_memory", "skill"] {
+            assert!(!wide.contains(&tool.to_string()), "`{tool}` is offered to a run anyone could have started");
+        }
+        let allowed = vec!["sql_query".to_string(), "create_task".to_string(), "web_search".to_string()];
+        assert_eq!(names(&tools_for_add_only_run(Some(&allowed))), ["think", "sql_query"]);
     }
 
     #[test]

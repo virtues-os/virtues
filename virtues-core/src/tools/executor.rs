@@ -100,9 +100,13 @@ pub struct ToolContext {
     /// is recorded on it. `None` outside a skill run.
     pub skill_run_id: Option<String>,
     /// The IANA zone the owner's client is in, the one the prompt's clock is
-    /// written in. SQL tools read dates in it. `None` (a skill run, a
-    /// worker) falls back to `home_timezone`.
+    /// written in. SQL tools read dates in it. A skill run has the owner's
+    /// home zone here. `None` (a worker) falls back to `home_timezone`.
     pub timezone: Option<String>,
+    /// The run was started by something said near the owner's phone, which
+    /// anyone there may have said. It may only add: `sql_write` takes an
+    /// INSERT and nothing else (`tools::heard`).
+    pub add_only: bool,
     /// The chat turn the call is part of, made afresh for each turn by the
     /// chat handler. A page's read base made in a turn serves only that
     /// turn (`page_reads::serves_turn`). `None` outside a chat turn.
@@ -150,6 +154,7 @@ impl Default for ToolContext {
             own_skill: None,
             skill_run_id: None,
             timezone: None,
+            add_only: false,
             turn: None,
             console: false,
             owner_confirmed: false,
@@ -561,6 +566,7 @@ impl ToolExecutor {
                     context.timezone.as_deref(),
                     context.skill_run_id.as_deref(),
                     schema.as_deref(),
+                    context.add_only,
                 )
                 .await
             }
@@ -605,6 +611,9 @@ impl ToolExecutor {
                 Ok(super::answers::answer(&self._pool, self.yjs_state.as_ref(), &arguments, context).await)
             }
             super::heard::SUGGEST_TOOL => Ok(super::heard::suggest(&self._pool, &arguments, context).await),
+            super::heard::TELL_TOOL => {
+                Ok(super::heard::tell(&self._pool, self.yjs_state.as_ref(), &arguments).await)
+            }
             super::notes::ADD_TOOL => Ok(super::notes::add(&self._pool, &self.page_editor, &arguments, context).await),
             super::thread_pass::STATUS_TOOL => Ok(super::thread_pass::set_status(&self._pool, &arguments, context).await),
             super::thread_pass::SUGGEST_TOOL => Ok(super::thread_pass::suggest(&self._pool, &arguments, context).await),

@@ -1,6 +1,25 @@
-//! `suggest_task`: something the owner said that sounded like a request,
-//! when the skill that heard it is not sure it was one
-//! (agents/plan/spoken-capture-plan.md, slice 6).
+//! What a skill that listens does with two kinds of thing it hears.
+//!
+//! # `tell_skill`
+//!
+//! A request said to the server by name that is for one of the owner's own
+//! skills: "Virtues, log two glasses of water" (slice 7 of the plan below).
+//! Called with no `skill`, it lists the skills that can take a request: the
+//! ones the owner made, or had the assistant make, that are on and have a
+//! prompt. Called with one, it starts that skill with the words as its
+//! message and returns; the skill's run does the rest.
+//!
+//! The always-on mic can be anyone near the phone, so a run started this way
+//! may only add. It is offered the tools that read and the one that adds rows
+//! to the skill's own tables, and that tool takes an INSERT alone
+//! (`ToolContext::add_only`, `tools_for_add_only_run`). A skill that needs
+//! more than that to do its job says so in its run, and does nothing.
+//!
+//! # `suggest_task`
+//!
+//! Something the owner said that sounded like a request, when the skill that
+//! heard it is not sure it was one (agents/plan/spoken-capture-plan.md,
+//! slice 6).
 //!
 //! A request that is plainly theirs becomes a task (`create_task`). One the
 //! skill is unsure of is offered: a suggestion with no thread, resting on the
@@ -23,6 +42,73 @@ use super::{ToolContext, ToolResult};
 use crate::api::suggestions::{self, Kind, NewSuggestion, Payload, Proposed};
 
 pub const SUGGEST_TOOL: &str = "suggest_task";
+pub const TELL_TOOL: &str = "tell_skill";
+
+/// The longest request passed to a skill. A spoken request is a sentence.
+const MAX_REQUEST_CHARS: usize = 500;
+
+/// A skill that can take a spoken request.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, sqlx::FromRow)]
+pub struct Listener {
+    pub skill: String,
+    pub name: String,
+    pub description: Option<String>,
+}
+
+/// The owner's own skills that can take a request: made by them or by the
+/// assistant for them, on, and with a prompt to read the request.
+pub async fn listeners(pool: &PgPool) -> crate::error::Result<Vec<Listener>> {
+    Ok(sqlx::query_as::<_, Listener>(
+        "SELECT id AS skill, name, description FROM app_skills \
+          WHERE owner IN ('user', 'ai') AND enabled AND archived_at IS NULL \
+            AND agent IS NOT NULL AND btrim(agent) <> '' \
+          ORDER BY name",
+    )
+    .fetch_all(pool)
+    .await?)
+}
+
+pub async fn tell(pool: &PgPool, yjs: Option<&crate::server::yjs::YjsState>, args: &Value) -> ToolResult {
+    let can_listen = match listeners(pool).await {
+        Ok(list) => list,
+        Err(e) => return ToolResult::error(e.to_string()),
+    };
+    let Some(skill) = args.get("skill").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) else {
+        return ToolResult::success(json!({ "skills": can_listen }));
+    };
+    let Some(request) = args.get("request").and_then(Value::as_str).map(str::trim).filter(|r| !r.is_empty()) else {
+        return ToolResult::error("Pass `request`: what they asked for, in their words.");
+    };
+    if request.chars().count() > MAX_REQUEST_CHARS {
+        return ToolResult::error(format!("A request is at most {MAX_REQUEST_CHARS} characters. Keep what they asked."));
+    }
+    if !can_listen.iter().any(|l| l.skill == skill) {
+        return ToolResult::error(format!(
+            "`{skill}` is not one of their skills that can take a request. Call tell_skill with no `skill` to see the ones that can."
+        ));
+    }
+
+    let deps = crate::skill_runner::RunnerDeps {
+        db: pool.clone(),
+        yjs: yjs.cloned().unwrap_or_else(|| crate::server::yjs::YjsState::new(pool.clone())),
+    };
+    start_later(deps, skill.to_string(), request.to_string());
+    ToolResult::success(json!({ "started": true, "skill": skill }))
+}
+
+/// Start the skill with the request as its message, marked as said aloud,
+/// in its own task. The future is boxed with a named type: a skill's run
+/// starts this, and this starts a skill's run.
+fn start_later(deps: crate::skill_runner::RunnerDeps, skill: String, request: String) {
+    let work: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> = Box::pin(async move {
+        let payload = json!({ "message": request, "said": true });
+        match crate::skill_runner::run_skill(&deps, &skill, "message", Some(&payload)).await {
+            Ok(run) => tracing::info!(skill_id = %skill, status = ?run.status, "a spoken request was passed to a skill"),
+            Err(e) => tracing::error!(skill_id = %skill, error = %e, "a spoken request could not start its skill"),
+        }
+    });
+    tokio::spawn(work);
+}
 
 /// How long an offered task stays in the Inbox. What was said a week ago is
 /// done or forgotten.
@@ -143,6 +229,54 @@ mod tests {
         let one_more = suggest(&pool, &json!({ "title": "One errand too many", "source": source }), &ctx).await;
         assert!(!one_more.success);
         assert_eq!(suggestions::list_open(&pool).await.unwrap().len() as i64, suggestions::MAX_WITHOUT_THREAD_A_DAY);
+    }
+
+    async fn skill(pool: &PgPool, id: &str, owner: &str, prompt: Option<&str>, enabled: bool) {
+        sqlx::query(
+            "INSERT INTO app_skills (id, name, description, owner, agent, triggers, enabled) \
+             VALUES ($1, $1, 'Keeps a count of what you drink.', $2, $3, '[\"manual\",\"message\"]', $4)",
+        )
+        .bind(id)
+        .bind(owner)
+        .bind(prompt)
+        .bind(enabled)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    /// Only the owner's own skills take a spoken request: on, with a prompt,
+    /// and not the ones that came with the server. A request for one starts
+    /// its run with the words as the message.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_request_goes_to_one_of_their_own_skills(pool: PgPool) {
+        skill(&pool, "water-log", "user", Some("Log what they drank."), true).await;
+        skill(&pool, "trip-budget", "ai", Some("Add the spend."), true).await;
+        skill(&pool, "morning-brief", "system", Some("Write the brief."), true).await;
+        skill(&pool, "old-log", "user", Some("Log it."), false).await;
+        skill(&pool, "water-chart", "user", None, true).await;
+
+        let listed = tell(&pool, None, &json!({})).await;
+        let names: Vec<&str> = listed.data["skills"].as_array().unwrap().iter().filter_map(|s| s["skill"].as_str()).collect();
+        assert_eq!(names, ["trip-budget", "water-log"]);
+
+        for not_theirs in ["morning-brief", "old-log", "water-chart", "nothing"] {
+            let refused = tell(&pool, None, &json!({ "skill": not_theirs, "request": "log two glasses of water" })).await;
+            assert!(!refused.success, "{not_theirs} should be refused");
+        }
+        assert!(!tell(&pool, None, &json!({ "skill": "water-log" })).await.success, "a request is needed");
+
+        let started = tell(&pool, None, &json!({ "skill": "water-log", "request": "log two glasses of water" })).await;
+        assert!(started.success, "{:?}", started.error);
+        let mut said: Option<String> = None;
+        for _ in 0..100 {
+            said = crate::scheduler::skills::last_run(&pool, "water-log").await.unwrap().and_then(|r| r.message);
+            if said.is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert_eq!(said.as_deref(), Some("log two glasses of water"));
     }
 
     #[sqlx::test(migrations = "./migrations")]

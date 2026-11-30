@@ -57,6 +57,11 @@ pub struct AgentLoopResult {
 ///
 /// `thread_id` is the thread a pass of an `each: thread` skill is about, which
 /// the thread pass's write tools act on (`tools::thread_pass`).
+///
+/// `add_only` is a run started by something said near the owner's phone
+/// (`tools::heard::tell`). Anyone there may have said it, so the run is
+/// offered only the tools that read and the one that adds rows to the
+/// skill's own tables, and that tool takes an INSERT alone.
 /// The owner's home time zone, when the profile has one.
 async fn home_zone(pool: &PgPool) -> Option<String> {
     match crate::api::profile::get_timezone(pool).await {
@@ -78,6 +83,7 @@ pub async fn run_agent_loop(
     run_id: &str,
     message: Option<&str>,
     thread_id: Option<&str>,
+    add_only: bool,
 ) -> Result<AgentLoopResult> {
     let skill_id = &action.id;
     let limits = crate::skill_runner::limits::Limits::from_config(&action.config);
@@ -132,6 +138,7 @@ pub async fn run_agent_loop(
         // tool that reads a time of day, such as a task's `due`, reads it
         // as UTC.
         timezone: home_zone(pool).await,
+        add_only,
         ..Default::default()
     };
     let config = crate::agent::AgentConfig {
@@ -148,7 +155,9 @@ pub async fn run_agent_loop(
             system_prompt: build_skill_system_prompt(pool, prompt, context, action.memory.as_deref()).await,
             chat_id: None,
             message,
-            tools: {
+            tools: if add_only {
+                crate::tools::tools_for_add_only_run(allowed_tools.as_deref())
+            } else {
                 let mut tools = crate::tools::get_tools_for_skill(false, allowed_tools.as_deref());
                 // Its `references/` and `assets/`, when it has any.
                 tools.extend(crate::tools::use_skill::own_files_definition_for_id(skill_id));
