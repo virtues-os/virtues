@@ -888,12 +888,18 @@ mod account_lookup {
     /// any scope beyond the sign-in itself.
     const SPOTIFY: &[Lookup<'static>] = &[Lookup { url: "https://api.spotify.com/v1/me", pointer: "/id" }];
 
+    /// X names the account by its handle, from `/2/users/me` under
+    /// `users.read`. X bills reads to Virtues' app, and this is one read per
+    /// sign-in.
+    const X: &[Lookup<'static>] = &[Lookup { url: "https://api.x.com/2/users/me", pointer: "/data/username" }];
+
     /// The lookups for a source whose grants arrive naming no account. Empty
     /// for every other source.
     pub(super) fn lookups_for(source_id: &str) -> &'static [Lookup<'static>] {
         match source_id {
             "google" => GOOGLE,
             "spotify" => SPOTIFY,
+            "x" => X,
             _ => &[],
         }
     }
@@ -1680,8 +1686,11 @@ mod tests {
     }
 
     #[test]
-    fn only_google_grants_are_looked_up() {
+    fn only_grants_that_name_no_account_are_looked_up() {
         assert_eq!(account_lookup::lookups_for("google").len(), 2);
+        let x = account_lookup::lookups_for("x");
+        assert_eq!(x.len(), 1);
+        assert_eq!((x[0].url, x[0].pointer), ("https://api.x.com/2/users/me", "/data/username"));
         for source in ["strava", "notion", "plaid", "example_source"] {
             assert!(account_lookup::lookups_for(source).is_empty(), "{source}");
         }

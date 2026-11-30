@@ -108,7 +108,7 @@ export function reloadOnReturn(reload: () => void): void {
 
 /**
  * Whether Setup leaves this source for later. A source signed in by logging
- * in to its site (`login` in the catalog: X, Instagram) logs in through the
+ * in to its site (`login` in the catalog: Instagram) logs in through the
  * Browser pane on the Mac, which only the app's tab layout can show, so in
  * Setup the login would wait out of sight. A browser tab gets the
  * paste-cookies form instead, which is no step for Setup either. Sources

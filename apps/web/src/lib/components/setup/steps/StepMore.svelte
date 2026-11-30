@@ -20,7 +20,7 @@
 	its own credential, through virtues-api's Truto route as well, so a second
 	Google account sits beside the first.
 
-	A source signed in by logging in to its site (X, Instagram) says "Set this
+	A source signed in by logging in to its site (Instagram) says "Set this
 	one up later in Virtues" where its Connect button would be
 	(`connectsLaterInSetup`): that login needs the app's Browser pane, which
 	Setup does not have.

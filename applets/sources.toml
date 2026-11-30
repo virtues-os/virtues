@@ -107,26 +107,17 @@ icon = "ri:chat-voice-line"
 description = "Your meeting notes and transcripts."
 auth = { kind = "api_key", fields = ["api_key"] }
 
-# Session cookies, not OAuth: X has no read API for your own bookmarks that a
-# personal appliance can use (the v2 endpoint caps at ~800 and paginates
-# unreliably), so this replays the same authenticated GraphQL call the web
-# client makes. The two values are the session: `auth_token` (the login) and
-# `ct0` (the CSRF token, sent back as `x-csrf-token`). A spike proved the box
-# can replay this from its own IP with nothing else — no `x-client-transaction-id`,
-# no `cf_clearance` (agents/record/bookmarks.md). Pasted for now; a
-# collector that harvests both from the browser cookie store is the same secret
-# by another door.
+# X's official API (GET /2/users/:id/bookmarks), signed in through the OAuth
+# proxy with Virtues' own X app. X bills each read to that app's credits, and
+# the endpoint returns only the 800 most recent bookmarks.
 [[source]]
 id = "x"
 display_name = "X"
 icon = "ri:twitter-x-fill"
 description = "The posts you bookmark."
-auth = { kind = "api_key", fields = ["auth_token", "ct0"] }
-# Logging in inside the app's browser window fills both fields from its cookie
-# jar (agents/record/webkit-agent-spike.md). Pasting them stays the fallback.
-login = { url = "https://x.com/i/flow/login", cookies = ["auth_token", "ct0"] }
+auth = { kind = "via_proxy", start_path = "/x/start" }
 
-# Session cookies, like X: Instagram has no read API for your own saved posts,
+# Session cookies: Instagram has no read API for your own saved posts,
 # so this replays the same authenticated call the web app makes for its Saved
 # feed. The whole cookie jar is the credential — the login `sessionid`, the
 # `csrftoken` (echoed in the `x-csrftoken` header), plus the device cookies the

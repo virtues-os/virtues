@@ -178,11 +178,11 @@ describe('connecting a row', () => {
 	});
 
 	it('leaves a source signed in at its site for later, with no Connect button', async () => {
-		const login = { url: 'https://x.example.com/login', cookies: ['session'] };
-		await open([source('x', 'X', { auth_kind: 'api_key', fields: ['session'], login })]);
+		const login = { url: 'https://instagram.example.com/login', cookies: ['session'] };
+		await open([source('instagram', 'Instagram', { auth_kind: 'api_key', fields: ['session'], login })]);
 
 		expect(target.querySelector('.more-row')?.textContent).toContain('Set this one up later in Virtues');
-		expect(button('Connect X')).toBeUndefined();
+		expect(button('Connect Instagram')).toBeUndefined();
 		expect(dispatch.connectIntent).not.toHaveBeenCalled();
 	});
 
@@ -249,11 +249,11 @@ describe('a connected row', () => {
 	});
 
 	it('offers no second account for a source signed in at its site', async () => {
-		const login = { url: 'https://x.example.com/login', cookies: ['session'] };
-		await open([source('x', 'X', { auth_kind: 'api_key', credential_count: 1, login })]);
+		const login = { url: 'https://instagram.example.com/login', cookies: ['session'] };
+		await open([source('instagram', 'Instagram', { auth_kind: 'api_key', credential_count: 1, login })]);
 		expect(text()).toContain('Connected');
 		expect(text()).not.toContain('Set this one up later');
-		expect(button('Add another X account')).toBeUndefined();
+		expect(button('Add another Instagram account')).toBeUndefined();
 	});
 });
 

@@ -1,60 +1,59 @@
 //! X (Twitter) bookmarks sync.
 //!
-//! Cron-driven, per-credential. Replays the same authenticated GraphQL call the
-//! X web client makes for its own bookmarks timeline — there is no read API for
-//! your own bookmarks a personal appliance can use (the v2 endpoint caps around
-//! 800 and its pagination dies after a few pages), and this is not that API: it
-//! is the client's own request, made from the box.
+//! Cron-driven, per-credential. Reads X's official API,
+//! `GET /2/users/:id/bookmarks`, with the OAuth 2.0 user token the sign-in
+//! through the OAuth proxy stored (`tweet.read users.read bookmark.read
+//! offline.access`). The runner refreshes the two-hour access token before a
+//! run, through the proxy, which holds Virtues' X app secret.
 //!
-//! A spike (agents/record/bookmarks.md) established the two things that
-//! make this cheap and durable:
+//! Every read is billed to Virtues' X app: X charges per post returned, and
+//! counts a post read twice in one UTC day once. So a run asks for as little
+//! as it can. It first asks for the single newest bookmark, and stops there
+//! when that post is one it already has. Only when there is something new does
+//! it page on, 100 at a time, until it reaches a post from the last run.
 //!
-//!   - The box can replay it from its own IP with a plain HTTP client. No
-//!     `x-client-transaction-id` (the reverse-engineered, breakable header), no
-//!     `cf_clearance`. The session cookies plus the public web bearer are enough.
-//!   - The credential is two values: `auth_token` (the login) and `ct0` (the
-//!     CSRF token, which X wants echoed back in the `x-csrf-token` header).
+//! X lists only a person's 800 most recent bookmarks, so the first run brings
+//! at most those 800. Later runs keep up as long as fewer than 800 are saved
+//! between two runs.
 //!
 //! Bookmarks are an EVENT source, not a snapshot: a post's absence from a page
-//! means nothing, so there is no tombstoning here. Un-bookmarks are a known gap
-//! — catching them needs a periodic full re-walk, not worth a 30-minutely spend
-//! for v1, exactly as with GitHub un-stars.
-//!
-//! **Loud on drift.** The GraphQL query id in the path (`QUERY_ID`) rotates
-//! every few weeks. A stale one does not error cleanly — X can answer 200 with a
-//! body that has no `bookmark_timeline_v2` — so `transform::parse_page` treats a
-//! missing timeline as an error rather than "zero bookmarks". A silent-empty
-//! here would look like a drained queue; it is a broken query id, and it must
-//! read as one.
+//! means nothing, so there is no tombstoning here. Un-bookmarks are a known
+//! gap, as with GitHub un-stars.
 
 mod transform;
 
-use anyhow::{Context, Result};
-use serde_json::{json, Value};
+use anyhow::{bail, Context, Result};
+use serde_json::Value;
 use virtues::storage::lake;
-use virtues_helpers::{connect_from_env, output, read_input};
+use virtues_helpers::{connect_from_env, output, read_input, AppletInput};
 
 const ACTION: &str = "x_bookmarks_sync";
+const API: &str = "https://api.x.com/2";
 
-/// The GraphQL operation id for the `Bookmarks` query, read out of the path of
-/// the request the web client makes. It rotates when X ships a new client
-/// bundle; refresh it from the Network tab (a `graphql/<id>/Bookmarks` request)
-/// when a run starts failing with a missing-timeline error.
-const QUERY_ID: &str = "-dgKZ58Dr9YSJYrcgEb5KA";
+/// The first request of a run that has seen bookmarks before asks for one
+/// post. When it is one the last run saw, the run is done for one read.
+const PROBE_SIZE: u32 = 1;
 
-/// The public web bearer. Not a secret — X ships this same constant to every
-/// unauthenticated visitor in its JS bundle; the session cookies are what
-/// authenticate. Kept verbatim (the `%3D` is part of the token as X sends it).
-const WEB_BEARER: &str = "Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA";
+/// X's largest page.
+const PAGE_SIZE: u32 = 100;
 
-/// Posts requested per page. The web client asks for 20; matched so our request
-/// looks like the client's and so a page's cursor behaves as observed.
-const PAGE_SIZE: u32 = 20;
+/// Runaway guard. Ten pages reach past X's 800, so a first run is never cut
+/// short by it; reaching it is said in the summary.
+const MAX_PAGES: u32 = 10;
 
-/// Runaway guard AND the coverage ceiling for the first backfill: at 20 a page,
-/// this reaches ~1,000 bookmarks, past X's own ~800 wall. Stated in the summary
-/// when hit, per the no-silent-caps rule.
-const MAX_PAGES: u32 = 60;
+/// How many of the newest bookmark ids a run remembers. A run stops at the
+/// first of these it meets, so removing a few recent bookmarks on X does not
+/// send the next run through all 800 again.
+const RECENT_KEEP: usize = 20;
+
+/// The fields asked for on each bookmark. X's API names them `post.*`.
+const POST_FIELDS: &str = "created_at,entities,attachments,note_post,public_metrics,lang,conversation_id";
+const EXPANSIONS: &str = "author_id,attachments.media_keys";
+const USER_FIELDS: &str = "username,name,profile_image_url";
+const MEDIA_FIELDS: &str = "type,url,preview_image_url";
+
+const SIGN_IN_ENDED: &str = "X ended this sign-in. Reconnect X to keep your bookmarks syncing.";
+const OLD_SIGN_IN: &str = "X now uses its own sign-in. Reconnect X to keep your bookmarks syncing.";
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -63,104 +62,79 @@ async fn main() -> Result<()> {
     let mut input = read_input()?;
     let pool = connect_from_env("virtues-action-x_bookmarks_sync").await?;
 
-    let auth_token = virtues_applets::cookie(&input, "auth_token")?.to_string();
-    let ct0 = virtues_applets::cookie(&input, "ct0")?.to_string();
-
-    // High-water mark: the newest-bookmarked post id from the last successful
-    // run. Bookmarks are prepended newest-first, so paging can stop the moment
-    // it reaches this id — everything above it is new. Absent on the first run,
-    // which then backfills to the page cap.
-    let last_seen = virtues_applets::config_str(&input, "newest_id").map(String::from);
+    // A credential from before X signed in through the proxy holds X's web
+    // session cookies and no access token. Only a new sign-in fixes that.
+    let Ok(token) = virtues_applets::secret(&input, "access_token").map(String::from) else {
+        virtues_applets::needs_reconnect(&pool, &input, OLD_SIGN_IN).await;
+        bail!("{OLD_SIGN_IN}");
+    };
 
     let storage = lake::storage_from_env()?;
     let client = virtues_applets::http_client();
 
-    // The feature block is the same for every page; build it once.
-    let features = features().to_string();
+    // The bookmarks path needs the account's numeric id. It is asked for once
+    // and kept in the config.
+    let user_id = match virtues_applets::config_str(&input, "user_id") {
+        Some(id) => id.to_string(),
+        None => {
+            let me = get(&client, &token, &format!("{API}/users/me"), &[], &pool, &input).await?;
+            let id = me
+                .pointer("/data/id")
+                .and_then(Value::as_str)
+                .context("X's /2/users/me answer had no data.id")?
+                .to_string();
+            input.config["user_id"] = Value::String(id.clone());
+            id
+        }
+    };
 
+    let recent = recent_ids(&input.config);
+    let mut seen: Vec<String> = Vec::new();
     let mut total_written = 0usize;
-    let mut new_high: Option<String> = None;
-    let mut cursor: Option<String> = None;
-    let mut reached_last_seen = false;
+    let mut next_token: Option<String> = None;
+    let mut reached_recent = false;
     let mut hit_page_cap = true;
 
-    for page in 0..MAX_PAGES {
-        // Pace multi-page runs. X flags rapid automated access aggressively, and
-        // a flagged session costs the whole credential — far more than the extra
-        // seconds. Only the first backfill (or a large new batch) pages at all;
-        // a steady-state run is one page and never sleeps. Kept well inside the
-        // 300s subprocess ceiling: at ~1s each, 60 pages is a minute of pause.
-        if page > 0 {
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    for page_no in 0..MAX_PAGES {
+        let size = if page_no == 0 && !recent.is_empty() { PROBE_SIZE } else { PAGE_SIZE };
+        let mut query = vec![
+            ("max_results", size.to_string()),
+            ("post.fields", POST_FIELDS.to_string()),
+            ("expansions", EXPANSIONS.to_string()),
+            ("user.fields", USER_FIELDS.to_string()),
+            ("media.fields", MEDIA_FIELDS.to_string()),
+        ];
+        if let Some(t) = &next_token {
+            query.push(("pagination_token", t.clone()));
         }
-
-        let variables = match &cursor {
-            Some(c) => json!({ "count": PAGE_SIZE, "cursor": c, "includePromotedContent": false }),
-            None => json!({ "count": PAGE_SIZE, "includePromotedContent": false }),
-        };
-
-        let resp = client
-            .get(format!("https://x.com/i/api/graphql/{QUERY_ID}/Bookmarks"))
-            .query(&[
-                ("variables", variables.to_string()),
-                ("features", features.clone()),
-            ])
-            .header("authorization", WEB_BEARER)
-            .header("content-type", "application/json")
-            .header("cookie", format!("auth_token={auth_token}; ct0={ct0}"))
-            .header("x-csrf-token", &ct0)
-            .header("x-twitter-auth-type", "OAuth2Session")
-            .header("x-twitter-active-user", "yes")
-            .header("x-twitter-client-language", "en")
-            // A real browser UA: X serves the API to the web client, and an
-            // empty or scripted UA is the cheapest thing for it to gate on.
-            .header("user-agent", virtues_applets::session_user_agent(&input))
-            .send()
-            .await
-            .context("x bookmarks request failed")?;
-        // 401/403 is the session gone (logged out, expired, or revoked by X):
-        // only the owner logging in again fixes it, so say so where they look.
-        // Other failures, a rotated query id among them, stay plain errors.
-        if matches!(resp.status().as_u16(), 401 | 403) {
-            virtues_applets::needs_reconnect(&pool, &input, "X ended this session. Log in again to reconnect.").await;
-            anyhow::bail!("x returned {} — the session has ended; the owner must reconnect X", resp.status());
-        }
-        let resp = resp
-            .error_for_status()
-            .context("x returned non-2xx (the query id may have rotated)")?;
-
-        let body: Value = resp.json().await.context("x response was not JSON")?;
+        let url = format!("{API}/users/{user_id}/bookmarks");
+        let body = get(&client, &token, &url, &query, &pool, &input).await?;
         lake::archive_cloud(&pool, &storage, "x", ACTION, "bookmarks", &[body.clone()]).await?;
 
-        // Shape assertion lives here: a missing timeline is an error, never an
-        // empty page (see the module note on loud-on-drift).
         let page = transform::parse_page(&body)?;
 
-        if new_high.is_none() {
-            new_high = page.rows.first().map(|r| r.tweet_id.clone());
-        }
-
-        // Take rows down to the last-seen id; everything above it is new.
+        // Take rows down to the first one a recent run saw; everything above
+        // it is new.
         let mut fresh = Vec::new();
         for row in page.rows {
-            if last_seen.as_deref() == Some(row.tweet_id.as_str()) {
-                reached_last_seen = true;
+            if recent.contains(&row.post_id) {
+                seen.push(row.post_id.clone());
+                reached_recent = true;
                 break;
             }
+            seen.push(row.post_id.clone());
             fresh.push(row);
         }
-
         total_written += transform::write_bookmarks(&pool, &fresh).await?;
 
-        if reached_last_seen {
+        if reached_recent {
             hit_page_cap = false;
             break;
         }
-        // Advance, unless there is no next page or X handed back the cursor we
-        // just used — it returns a stable bottom cursor on the final page, and
-        // following that again is an infinite loop.
-        match page.bottom_cursor {
-            Some(next) if Some(&next) != cursor.as_ref() => cursor = Some(next),
+        // Advance, unless there is no next page or X handed back the token
+        // just used, which would loop.
+        match page.next_token {
+            Some(t) if Some(&t) != next_token.as_ref() => next_token = Some(t),
             _ => {
                 hit_page_cap = false;
                 break;
@@ -168,9 +142,7 @@ async fn main() -> Result<()> {
         }
     }
 
-    if let Some(id) = new_high {
-        input.config["newest_id"] = Value::String(id);
-    }
+    remember_recent(&mut input.config, &seen, &recent);
 
     let mut summary = if total_written == 0 {
         "no new X bookmarks".to_string()
@@ -179,60 +151,119 @@ async fn main() -> Result<()> {
     };
     if hit_page_cap {
         summary.push_str(&format!(
-            " — stopped at the {MAX_PAGES}-page cap; bookmarks past the oldest fetched are not synced yet"
+            "; stopped at the {MAX_PAGES}-page limit, so older bookmarks are not synced yet"
         ));
+    } else if recent.is_empty() && seen.len() >= 800 {
+        summary.push_str("; X lists only your 800 most recent bookmarks");
     }
     output(&summary, &input.config)
 }
 
-/// The `features` flag block the web client sends with the Bookmarks query.
-///
-/// Sent whole rather than trimmed: X answers a request that omits a flag it
-/// expects with a 400 naming the missing flag, and the set it demands changes
-/// with the client version. Carrying the client's own block is the stable
-/// choice — when X adds a flag, a refreshed capture updates this in one place.
-fn features() -> Value {
-    json!({
-        "graphql_timeline_v2_bookmark_timeline": true,
-        "rweb_video_screen_enabled": false,
-        "rweb_cashtags_enabled": true,
-        "profile_label_improvements_pcf_label_in_post_enabled": true,
-        "responsive_web_profile_redirect_enabled": true,
-        "rweb_tipjar_consumption_enabled": false,
-        "verified_phone_label_enabled": false,
-        "creator_subscriptions_tweet_preview_api_enabled": true,
-        "responsive_web_graphql_timeline_navigation_enabled": true,
-        "premium_content_api_read_enabled": false,
-        "communities_web_enable_tweet_community_results_fetch": true,
-        "c9s_tweet_anatomy_moderator_badge_enabled": true,
-        "responsive_web_grok_analyze_button_fetch_trends_enabled": false,
-        "responsive_web_grok_analyze_post_followups_enabled": true,
-        "rweb_cashtags_composer_attachment_enabled": true,
-        "responsive_web_jetfuel_frame": true,
-        "rweb_sports_post_context_enabled": false,
-        "responsive_web_grok_share_attachment_enabled": true,
-        "responsive_web_grok_annotations_enabled": true,
-        "articles_preview_enabled": true,
-        "responsive_web_edit_tweet_api_enabled": true,
-        "rweb_conversational_replies_downvote_enabled": false,
-        "graphql_is_translatable_rweb_tweet_is_translatable_enabled": true,
-        "view_counts_everywhere_api_enabled": true,
-        "longform_notetweets_consumption_enabled": true,
-        "responsive_web_twitter_article_tweet_consumption_enabled": true,
-        "content_disclosure_indicator_enabled": true,
-        "content_disclosure_ai_generated_indicator_enabled": true,
-        "responsive_web_grok_show_grok_translated_post": true,
-        "responsive_web_grok_analysis_button_from_backend": true,
-        "post_ctas_fetch_enabled": false,
-        "freedom_of_speech_not_reach_fetch_enabled": true,
-        "standardized_nudges_misinfo": true,
-        "tweet_with_visibility_results_prefer_gql_limited_actions_policy_enabled": true,
-        "longform_notetweets_rich_text_read_enabled": true,
-        "longform_notetweets_inline_media_enabled": false,
-        "responsive_web_nested_quote_preview_enabled": false,
-        "responsive_web_grok_image_annotation_enabled": true,
-        "responsive_web_grok_imagine_annotation_enabled": true,
-        "responsive_web_grok_community_note_auto_translation_is_enabled": true,
-        "responsive_web_enhance_cards_enabled": false
-    })
+/// One GET against X's API. A 401 means the sign-in is gone even after the
+/// runner's refresh, so the credential asks to be reconnected. Other
+/// refusals end the run with X's own explanation, which names no secret.
+async fn get(
+    client: &reqwest::Client,
+    token: &str,
+    url: &str,
+    query: &[(&str, String)],
+    pool: &sqlx::PgPool,
+    input: &AppletInput,
+) -> Result<Value> {
+    let resp = client
+        .get(url)
+        .bearer_auth(token)
+        .query(query)
+        .send()
+        .await
+        .context("the request to X failed")?;
+    let status = resp.status();
+    if status.as_u16() == 401 {
+        virtues_applets::needs_reconnect(pool, input, SIGN_IN_ENDED).await;
+        bail!("{SIGN_IN_ENDED}");
+    }
+    // The body only explains a refusal; one that cannot be read leaves the
+    // status to say what happened.
+    let text = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        bail!("X answered {status}: {}", transform::problem(&text));
+    }
+    serde_json::from_str(&text).context("X's answer was not JSON")
+}
+
+/// The ids the last runs saw at the top of the list, newest first. A config
+/// from before the official API kept one, `newest_id`; post ids are the same
+/// in both, so it still marks where the last run stopped.
+fn recent_ids(config: &Value) -> Vec<String> {
+    let mut ids: Vec<String> = config
+        .get("recent_ids")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
+        .unwrap_or_default();
+    if ids.is_empty() {
+        if let Some(id) = config.get("newest_id").and_then(Value::as_str) {
+            ids.push(id.to_string());
+        }
+    }
+    ids
+}
+
+/// Keep the newest [`RECENT_KEEP`] ids: this run's, then the last run's
+/// below them.
+fn remember_recent(config: &mut Value, seen: &[String], recent: &[String]) {
+    let mut keep: Vec<String> = Vec::with_capacity(RECENT_KEEP);
+    for id in seen.iter().chain(recent) {
+        if keep.len() == RECENT_KEEP {
+            break;
+        }
+        if !keep.contains(id) {
+            keep.push(id.clone());
+        }
+    }
+    if keep.is_empty() {
+        return;
+    }
+    config["recent_ids"] = Value::from(keep);
+    if let Some(obj) = config.as_object_mut() {
+        obj.remove("newest_id");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn an_older_config_keeps_its_place_through_newest_id() {
+        assert_eq!(recent_ids(&json!({ "newest_id": "9" })), vec!["9"]);
+        assert_eq!(recent_ids(&json!({ "recent_ids": ["3", "2"], "newest_id": "9" })), vec!["3", "2"]);
+        assert!(recent_ids(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn this_runs_ids_go_first_and_the_list_stays_short() {
+        let mut config = json!({ "newest_id": "1" });
+        let seen: Vec<String> = (2..=30).rev().map(|n| n.to_string()).collect();
+        remember_recent(&mut config, &seen, &["1".to_string()]);
+        let kept = recent_ids(&config);
+        assert_eq!(kept.len(), RECENT_KEEP);
+        assert_eq!(kept[0], "30");
+        assert!(config.get("newest_id").is_none(), "the old key goes once the list exists");
+    }
+
+    #[test]
+    fn a_run_that_saw_only_a_known_post_keeps_the_older_ids_below_it() {
+        let mut config = json!({ "recent_ids": ["5", "4", "3"] });
+        let recent = recent_ids(&config);
+        remember_recent(&mut config, &["5".to_string()], &recent);
+        assert_eq!(recent_ids(&config), vec!["5", "4", "3"]);
+    }
+
+    #[test]
+    fn a_run_that_saw_nothing_changes_nothing() {
+        let mut config = json!({ "newest_id": "7" });
+        remember_recent(&mut config, &[], &[]);
+        assert_eq!(config, json!({ "newest_id": "7" }));
+    }
 }

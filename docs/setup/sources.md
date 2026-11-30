@@ -1,7 +1,7 @@
 ---
 title: How sources work
 description: Connect the accounts and devices your Virtues server reads from - iPhone, Mac, Google, Outlook, Notion, Strava, banks, meeting notes from Fathom, Fireflies.ai and Granola, GitHub stars, X bookmarks, Instagram saves, past chats, and downloads from Spotify, Amazon, Discord and Slack - and the tools your assistant can use, from the Sources page.
-updated: 2026-11-25
+updated: 2026-11-29
 ---
 
 A source is something your server reads from: a device, an account, or an
@@ -58,8 +58,9 @@ yet. Your iPhone sends more than any account.
   Granola makes keys on its Business and Enterprise plans.
 - **GitHub:** the repositories you star, with a read-only access token you
   create on GitHub.
-- **X:** the posts you bookmark. In the Mac app you sign in to x.com in a
-  window. In a browser you paste the two cookies that hold your sign-in.
+- **X:** the posts you bookmark. You sign in on X's own page. X lets your
+  server read only your 800 most recent bookmarks, so older ones don't come
+  in.
 - **Instagram:** the posts you save. In the Mac app you sign in to Instagram
   in a window. In a browser you paste its cookies.
 - **Past chats:** your conversations from a Claude or ChatGPT export. A newer

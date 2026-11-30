@@ -137,7 +137,7 @@ pub struct Config {
     /// from it and never from `maps_dir`.
     pub maps_bucket: Option<MapsBucket>,
 
-    // Other OAuth provider credentials (google/notion/strava client_id/secret)
+    // Other OAuth provider credentials (google/notion/strava/x client_id/secret)
     // are read directly from the environment in `routes/oauth.rs`.
 }
 
