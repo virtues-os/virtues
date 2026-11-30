@@ -15,8 +15,9 @@ anywhere.
 > Not yet tested on real hardware.
 
 1. On your Mac, download the Virtues desktop app from
-   [virtues.com/downloads](https://virtues.com/downloads), and open it.
-   Setup opens at **What brings you here?** If you like, pick one of the
+   [virtues.com/downloads](https://virtues.com/downloads). In the window
+   that opens, drag Virtues to Applications, then open Virtues from your
+   Applications folder. Setup opens at **What brings you here?** If you like, pick one of the
    five answers. It sets what you see first when Setup ends, at **Meet
    yourself**. Choose **Begin onboarding**.
 2. At **Where Virtues runs**, choose where your server is:

@@ -28,6 +28,7 @@ S = 2  # pixels per point
 W, H = 660, 400
 PAPER = (246, 245, 242)
 INK = (28, 39, 64)
+SUBTLE = (96, 104, 120)
 GOLD = (150, 108, 40)
 
 APP, FOLDER = (180, 195), (480, 195)
@@ -68,7 +69,14 @@ def main() -> None:
     caption = "Drag Virtues to Applications"
     box = text.textbbox((0, 0), caption, font=font)
     tw = box[2] - box[0]
-    text.text(((W * S - tw) / 2 - box[0], 322 * S), caption, font=font, fill=INK)
+    text.text(((W * S - tw) / 2 - box[0], 312 * S), caption, font=font, fill=INK)
+    # Finder gives no sign that the copy worked and opens nothing, so the
+    # window says what comes next.
+    small = ImageFont.truetype(str(FONT), 16 * S)
+    then = "Then open Virtues from your Applications folder."
+    box = text.textbbox((0, 0), then, font=small)
+    tw = box[2] - box[0]
+    text.text(((W * S - tw) / 2 - box[0], 346 * S), then, font=small, fill=SUBTLE)
 
     img.convert("RGB").save(OUT, dpi=(144, 144), optimize=True)
     print(f"wrote {OUT}")
