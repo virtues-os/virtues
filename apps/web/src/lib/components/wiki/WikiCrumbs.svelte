@@ -8,7 +8,7 @@
 
 	On the desktop the path is the tab's action toolbar's (usePageCrumbs) and
 	this draws nothing. On the phone it draws the breadcrumb: the day page
-	puts it in its own bar, on the line with Article | Data, and pages
+	puts it in its own bar, on the line with the day's controls, and pages
 	without a bar pass `bar` to get a row of the same height.
 -->
 <script lang="ts">

@@ -2,7 +2,7 @@
  * A cited record's own words: a message as it was sent, a recording as the
  * turns nearest the sentence that cites it, and which of the record's words
  * the sentence shares with it. One place, so the record card (RecordCard,
- * wherever a record is cited) and the day page's Data view show the same
+ * wherever a record is cited) and the day page's records view show the same
  * thing.
  */
 

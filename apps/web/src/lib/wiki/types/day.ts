@@ -1,5 +1,5 @@
 /**
- * The shape the day page's Data view reads: a day's EVENTS.
+ * The shape the day page's records view reads: a day's EVENTS.
  *
  * This file was 273 lines and the wiki's page-type layer hung off it — a
  * `DayPage` extending a `WikiPageBase`, two "linked" structures nothing ever
@@ -7,7 +7,7 @@
  * built. Components take the wire shape from `$lib/wiki/api` now.
  *
  * What survives is the one genuine translation. `DayEvent` is read by
- * DaylineChart, EventTimeline and DayPage, and it is a different shape from
+ * DayHours, EventTimeline and DayPage, and it is a different shape from
  * the wire rather than a renaming of it — so moving those three onto
  * snake_case is a change to make on its own, with the charts in front of you.
  */

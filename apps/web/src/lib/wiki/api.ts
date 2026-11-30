@@ -215,68 +215,6 @@ export function reclassifyPersonAsOrg(id: string): Promise<{ id: string; route: 
 	return send('POST', `/entities/people/${id}/reclassify-as-org`, undefined, 'Your server couldn\'t file that person as an organization. Try again.');
 }
 
-/**
- * Whether merging two buckets adds their values.
- *
- * `total` grows with the zoom level and stands on zero; `rate` is an average
- * and floats between its own floor and ceiling. The distinction decides both
- * the arithmetic and the drawing.
- */
-export type MeasureKind = 'total' | 'rate';
-
-/** One entry in a lane's measure menu. */
-export interface MeasureInfo {
-	id: string;
-	label: string;
-	unit: string;
-	kind: MeasureKind;
-}
-
-/** One lane of the lifeline: a registry domain and its per-bucket series. */
-export interface LifelineLane {
-	id: string;
-	sources: string[];
-	density: number[];
-	peak: number;
-	/** Smallest non-empty bucket — the baseline a `rate` is drawn against. */
-	floor: number;
-	/** When this lane started collecting. Before it, the lane wasn't watching. */
-	first_seen: string | null;
-	/** Which measure produced `density`; `records` when none was chosen. */
-	measure: string;
-	measure_label: string;
-	unit: string;
-	kind: MeasureKind;
-	available: MeasureInfo[];
-}
-
-export interface LifelineData {
-	from: string;
-	to: string;
-	buckets: number;
-	lanes: LifelineLane[];
-}
-
-/** Per-lane series over a window. The server buckets; the client only draws. */
-export function getLifeline(
-	buckets: number,
-	from?: string,
-	to?: string,
-	expand?: string[],
-	measures?: Record<string, string>
-): Promise<LifelineData | null> {
-	// Omitting the window asks the server for the whole record. A lifeline
-	// defaulted to the last year is not a lifeline — a record can reach back years.
-	const pairs = Object.entries(measures ?? {}).map(([lane, id]) => `${lane}:${id}`);
-	return getOrNull<LifelineData>('/wiki/lifeline', {
-		buckets,
-		from,
-		to,
-		expand: expand?.length ? expand.join(',') : undefined,
-		measures: pairs.length ? pairs.join(',') : undefined
-	});
-}
-
 /** Create a person by hand — the record only ever discovered them before. */
 export function createPerson(name: string): Promise<{ id: string; route: string }> {
 	return send('POST', '/entities/people', { name }, 'Could not create that person');
@@ -1075,61 +1013,6 @@ export interface DayFirstsApi {
 
 export function getDayFirsts(date: string): Promise<DayFirstsApi> {
 	return apiGet<DayFirstsApi>(`/wiki/day/${encodeURIComponent(date)}/firsts`);
-}
-
-/** One number a day page can show: the day's value and the days before it. */
-export interface DayMeasureApi {
-	/** `lane:id`, the form a pin is stored in. */
-	key: string;
-	label: string;
-	unit: string;
-	kind: 'total' | 'rate';
-	/** Null when nothing was collected that day, which is not zero. */
-	value: number | null;
-	/** The 30 days before, oldest first; null the same way. */
-	before: (number | null)[];
-}
-
-/** A measure in the catalog: also where it comes from. */
-export interface CatalogMeasureApi extends DayMeasureApi {
-	lane: string;
-	/** The registry ontology it reads (`health_sleep`) and its display name. */
-	ontology: string;
-	source: string;
-}
-
-/** A measure a day can pin, without its days. */
-export interface MeasureListingApi {
-	key: string;
-	lane: string;
-	label: string;
-	unit: string;
-	kind: 'total' | 'rate';
-}
-
-/**
- * The apps carry their own copy of this page and update apart from the
- * server, so a newer page can meet an older server. That server answers with
- * `measures` and `available` alone: no `catalog`, no `unusual`.
- */
-export interface DayMeasuresApi {
-	date: string;
-	/** Your pinned measures, in pin order. */
-	measures: DayMeasureApi[];
-	available: MeasureListingApi[];
-	/** Every measure a day can show, with its days, in registry order. */
-	catalog?: CatalogMeasureApi[];
-	/** With an `unusual` pin: the `lane:id` furthest from its usual today,
-	 *  from a lane the other pins don't show. Null when nothing stood out. */
-	unusual?: string | null;
-}
-
-/** The pin for whichever number sat furthest from its usual today. */
-export const UNUSUAL_PIN = 'unusual';
-
-/** Asks by `keys`, the name every server reads. An older server skips `unusual`. */
-export function getDayMeasures(date: string, pins: string[]): Promise<DayMeasuresApi> {
-	return apiGet<DayMeasuresApi>(`/wiki/day/${encodeURIComponent(date)}/measures`, { keys: pins.join(',') });
 }
 
 /** A day whose page reads like this one's. */

@@ -302,7 +302,7 @@
 					{/if}
 				</p>
 				{#if !s.source.ref}
-					<p class="quiet">A question you asked Virtues that day. You'll find the day's chats in Data.</p>
+					<p class="quiet">A question you asked Virtues that day. You'll find the day's chats among its records.</p>
 				{:else if veil.hiding}
 					<p class="quiet">Hidden. Hold V to show this record.</p>
 				{:else if s.source.query}

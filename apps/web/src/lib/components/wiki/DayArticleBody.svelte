@@ -5,7 +5,8 @@
 
 	Every sentence the writer tagged with evidence opens that evidence when
 	clicked: the record's own words in a card beside it (RecordCard), with a
-	way on to the record in Data, and a way to write in the margin. A table or
+	way on to the record among the day's records, and a way to write in the
+	margin. A table or
 	a photo opens its evidence the same way, as a whole.
 
 	The card opens in the margin beside its sentence when the page has a
@@ -13,19 +14,23 @@
 	is open, ← and → step to the previous and next sentence (or figure) with a
 	source.
 
-	The margin holds the section times, as quiet text; what the record
-	computes about the passage beside it, a stretch with nothing recorded and
-	the first time a place or a person is in your record (`placeMarks`); and
-	your notes, in your hand (DayHand). A note written on a sentence sits
-	beside it with a bracket over exactly that sentence; a note with no
-	passage, or whose words are no longer on the page, sits beside the lead
-	(the Abstract and your numbers), saying what it was about. Where notes go
-	is `placeNotes` (lib/wiki/dayNotes.ts).
+	A section's times sit above its heading. The margin holds the first time
+	a place or a person is in your record (`placeMarks`), and your notes, in
+	your hand (DayHand). A note written on a sentence sits beside it with a
+	bracket over exactly that sentence; a note with no passage, or whose
+	words are no longer on the page, sits beside the lead (the Abstract),
+	saying what it was about. Where notes go is `placeNotes`
+	(lib/wiki/dayNotes.ts).
+
+	The Abstract leads the page as a paragraph of its own. On a short page,
+	one paragraph and no headings, it runs into that paragraph, so the day
+	reads as one entry.
 
 	Paragraphs are drawn sentence by sentence (DayInline) so each can be its
 	own element; a figure is DayFigure; headings, tables and photos go through
-	Markdown. On a narrow screen the margin drops under its block. The markdown
-	and its footnotes come from `parseDayArticle` (lib/wiki/dayArticle.ts).
+	Markdown, a table on the page's card (DayCard). On a narrow screen the
+	margin drops under its block. The markdown and its footnotes come from
+	`parseDayArticle` (lib/wiki/dayArticle.ts).
 -->
 <script lang="ts">
 	import type { Snippet } from "svelte";
@@ -37,8 +42,6 @@
 		dayStartIn,
 		figureRefs,
 		placeMarks,
-		recordingGaps,
-		timeRange,
 		veilMarks,
 		type ArticleBlock,
 		type FirstMark,
@@ -53,6 +56,7 @@
 	import { veil } from "$lib/stores/veil.svelte";
 	import DayInline from "./DayInline.svelte";
 	import RecordCard, { type CardMode } from "$lib/components/RecordCard.svelte";
+	import DayCard from "./DayCard.svelte";
 	import DayFigure from "./DayFigure.svelte";
 	import DayHand from "./DayHand.svelte";
 
@@ -62,13 +66,13 @@
 		date: string;
 		/** The zone the day was windowed in; null reads it in this device's zone. */
 		timezone: string | null;
-		/** The day's recorded stretches as [start, end] instants, for the margin's gaps. */
-		coverage: [string, string][] | null;
-		/** What leads the page (the Abstract, your numbers); its margin holds notes about the whole day. */
+		/** The Abstract: its first word, set apart, the rest, and what the veil hides in it. */
+		abstract?: { word: string; markdown: string; phrases: string[] } | null;
+		/** News about the page (a rewrite, a painting), above the Abstract. */
 		lead?: Snippet;
 		/** Your open notes on this day. */
 		notes?: WikiNote[];
-		/** Open Data on a cited item (`table:id`), from the sentence at `at`. */
+		/** Open the day's records on a cited item (`table:id`), from the sentence at `at`. */
 		oncite?: (ref: string, at: { block: number; sentence: number } | null) => void;
 		/** Draws a person link inside a sentence (the day's gloss card). */
 		person?: Snippet<[{ name: string; url: string }]>;
@@ -86,7 +90,7 @@
 		blocks,
 		date,
 		timezone,
-		coverage,
+		abstract = null,
 		lead,
 		notes = [],
 		oncite,
@@ -99,6 +103,14 @@
 	}: Props = $props();
 
 	const context = (b: ArticleBlock) => b.notes.filter((n) => n.kind === "cx");
+
+	/** The one paragraph of a short page, which the Abstract runs into: its
+	 *  block index, or -1 on a page with headings or more than one paragraph. */
+	const runIn = $derived.by(() => {
+		if (!abstract || blocks.some((b) => b.kind === "heading")) return -1;
+		const paragraphs = blocks.flatMap((b, i) => (b.kind === "paragraph" ? [i] : []));
+		return paragraphs.length === 1 ? paragraphs[0] : -1;
+	});
 	const blockEvidence = (b: ArticleBlock) => b.notes.filter((n) => n.kind === "ev" && n.ref);
 
 	// ── Evidence ────────────────────────────────────────────────────────────
@@ -277,10 +289,6 @@
 
 	const marks = $derived.by(() => {
 		const at = (iso: string) => clockMinutes(Date.parse(iso), zone, dayEnd);
-		const gaps = recordingGaps(coverage, dayStartIn(date, zone), dayEnd).map((g) => ({
-			end: clockMinutes(g.end, zone, dayEnd),
-			label: timeRange(g.start, g.end, zone),
-		}));
 		// People and named places before places with no name: a page can
 		// show only a few, and "First visit in your record" alone says least.
 		const news: FirstMark[] = [
@@ -293,7 +301,7 @@
 				rank: p.name ? 0 : 1,
 			})),
 		];
-		return placeMarks(blocks, gaps, news);
+		return placeMarks(blocks, news);
 	});
 
 	// ── Notes ───────────────────────────────────────────────────────────────
@@ -475,10 +483,27 @@
 	</div>
 {/snippet}
 
+{#snippet abstractWords(a: { word: string; markdown: string })}{#if a.word}<strong class="lead-word">{a.word}</strong>{/if}<DayInline markdown={a.markdown} {person} />{/snippet}
+
+{#snippet whole(block: ArticleBlock, markdown: string)}
+	{#if block.kind === "table"}
+		<DayCard><Markdown content={markdown} refVariant="quiet" variant="article" /></DayCard>
+	{:else}
+		<Markdown content={markdown} refVariant="quiet" variant="article" />
+	{/if}
+{/snippet}
+
 <div class="day-body" bind:this={root} class:veiled-notes={veil.hiding}>
-	{#if lead}
+	{#if lead || abstract}
 		<div class="row row-lead">
-			<div class="text">{@render lead()}</div>
+			<div class="text">
+				{@render lead?.()}
+				{#if abstract && runIn < 0}
+					<div class="day-abstract" use:veiled={{ hiding: veil.hiding, phrases: abstract.phrases }}>
+						<div class="markdown prose prose--article"><p class="abstract">{@render abstractWords(abstract)}</p></div>
+					</div>
+				{/if}
+			</div>
 			<aside class="margin" aria-label="Your notes on this day">
 				{#each leadNotes as p (p.note.id)}
 					<DayHand
@@ -517,11 +542,11 @@
 					<DayFigure {fields} {date} {timezone} oncite={(refs, anchor, focus) => citeFigure(i, refs, anchor, focus)} />
 				</div>
 			{:else}
-				<div class="text" use:veiled={{ hiding: veil.hiding, phrases: marked.phrases }}>
+				<div class="text" use:veiled={{ hiding: veil.hiding, phrases: abstract && runIn === i ? [...abstract.phrases, ...marked.phrases] : marked.phrases }}>
 					{#if block.kind === "paragraph"}
 						<div class="markdown prose prose--article">
-							<p>
-								{#each block.sentences as s, j (j)}{#if j > 0 && s.space}{" "}{/if}{#if s.evidence.length}<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions --><span
+							<p class:abstract={runIn === i}>
+								{#if abstract && runIn === i}{@render abstractWords(abstract)}{" "}{/if}{#each block.sentences as s, j (j)}{#if j > 0 && s.space}{" "}{/if}{#if s.evidence.length}<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions --><span
 											class="s"
 											data-s={j}
 											data-stop="{i}.{j}"
@@ -535,24 +560,21 @@
 					{:else if ev.length}
 						<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 						<div class="s s-block" data-stop={i} data-refs={refsOf(ev)} onclick={(e) => onClick(e, `${i}`)}>
-							<Markdown content={marked.markdown} refVariant="quiet" variant="article" />
+							{@render whole(block, marked.markdown)}
 						</div><button type="button" class="ev-trigger" data-for="evidence" aria-haspopup="dialog" aria-expanded="false" onclick={(e) => onTrigger(e, `${i}`)}>Source</button>
 					{:else}
-						<Markdown content={marked.markdown} refVariant="quiet" variant="article" />
+						{#if block.kind === "heading" && cx.length}<p class="when">{cx.map((n) => n.label).join(" · ")}</p>{/if}
+						{@render whole(block, marked.markdown)}
 					{/if}
 				</div>
 			{/if}
-			{#if cx.length || computed.length || here.length || writing?.at?.block === i}
+			{#if (cx.length && block.kind !== "heading") || computed.length || here.length || writing?.at?.block === i}
 				<aside class="margin" aria-label={here.length || writing?.at?.block === i ? "Your notes beside this passage" : "Beside this passage"}>
-					{#each cx as n (n.label)}<span class="note">{n.label}</span>{/each}
+					{#if block.kind !== "heading"}{#each cx as n (n.label)}<span class="note">{n.label}</span>{/each}{/if}
 					{#each computed as mark, k (k)}
-						{#if mark.kind === "gap"}
-							<span class="note mark gap"><span aria-hidden="true" class="rule"></span><span>Nothing recorded{#each mark.spans as span (span)}<br />{span}{/each}</span></span>
-						{:else}
-							<span class="note mark first" use:veiled={{ hiding: veil.hiding, phrases: mark.veil }}
-								><span class="new">new</span><span>{#if mark.title}<span class="what">{mark.title}</span><br />{/if}{mark.line}</span></span
-							>
-						{/if}
+						<span class="note mark first" use:veiled={{ hiding: veil.hiding, phrases: mark.veil }}
+							><span class="new">new</span><span>{#if mark.title}<span class="what">{mark.title}</span><br />{/if}{mark.line}</span></span
+						>
 					{/each}
 					{#each here as p (p.note.id)}
 						<div class="placed" data-at={p.at?.sentence}>
@@ -588,7 +610,7 @@
 			when="time"
 			{position}
 			focus={open.focus}
-			openLabel="Open in Data"
+			openLabel="Open the record"
 			onopen={cite}
 			onnote={onwrite && open.at ? () => open && writeBeside(open) : undefined}
 			onstep={step}
@@ -605,11 +627,53 @@
 		flex-direction: column;
 	}
 
+	/* The text column, then the margin. The page (DayPage) sets the column's
+	   width and centers it by where it starts. */
 	.row {
 		display: grid;
-		grid-template-columns: minmax(0, 40rem) 11rem;
+		grid-template-columns: minmax(0, var(--day-col, 40rem)) 11rem;
 		column-gap: 2.25rem;
 		align-items: start;
+	}
+
+	/* ── the Abstract: body size, its first letter a two-line drop cap and the
+	   rest of its first word the one semibold on the page ── */
+	.day-abstract {
+		margin-bottom: 1.4rem;
+	}
+
+	.abstract {
+		margin: 0;
+	}
+
+	/* No color of its own: the cap inherits from the element holding the
+	   letter, so a veiled phrase's transparent ink hides it too. */
+	.abstract::first-letter {
+		-webkit-initial-letter: 2;
+		initial-letter: 2;
+		/* A cap sitting tight against the lines it spans reads as crowded;
+		   this is a little more than a word space at body size. */
+		margin-right: 0.35rem;
+		font-family: var(--font-serif);
+		font-weight: 400;
+	}
+
+	@supports not ((initial-letter: 2) or (-webkit-initial-letter: 2)) {
+		.abstract::first-letter {
+			float: left;
+			font-size: 3.55em;
+			line-height: 0.8;
+			padding: 0.07em 0.35rem 0 0;
+		}
+	}
+
+	/* The semibold cut is its own family (app.css), so no other bold serif
+	   can reach it. A letter the cut lacks falls to the regular, never a
+	   synthesized bold. */
+	.lead-word {
+		font-family: var(--font-serif-lead);
+		font-weight: 600;
+		font-synthesis-weight: none;
 	}
 
 	.text :global(.markdown > :first-child) {
@@ -624,16 +688,48 @@
 		margin-top: var(--md-article-size);
 	}
 
-	.row-heading .text :global(h2) {
-		margin: 2.25rem 0 0.625rem;
+	/* A section: the space above it, its times, then its heading. */
+	.row-heading {
+		margin-top: 3.25rem;
 	}
 
-	.row-heading:first-child .text :global(h2) {
+	.row-lead + .row-heading {
+		margin-top: 2rem;
+	}
+
+	.row-heading:first-child {
 		margin-top: 0;
 	}
 
-	.row-heading:first-child .margin {
-		padding-top: 0.6rem;
+	.row-heading .text :global(h2) {
+		margin: 0 0 0.75rem;
+	}
+
+	.when {
+		margin: 0 0 0.25rem;
+		font-family: var(--font-sans);
+		font-size: 0.75rem;
+		line-height: 1.35;
+		letter-spacing: 0.03em;
+		color: var(--color-foreground-subtle);
+		font-variant-numeric: tabular-nums;
+	}
+
+	/* A table on the card: the card is its frame, so the table keeps only the
+	   rules between its rows, and its header a rule in the ink. */
+	.row-table .text :global(table) {
+		border: none;
+		border-radius: 0;
+	}
+
+	.row-table .text :global(:is(th, td)) {
+		border-right: none;
+		padding-left: 0;
+	}
+
+	.row-table .text :global(th) {
+		background: none;
+		border-bottom-color: var(--color-foreground);
 	}
 
 	/* A sentence with evidence carries no mark until it is touched: a faint
@@ -715,7 +811,7 @@
 	/* A heading's notes hang beside it without making its row taller, so a
 	   second note never pushes the paragraph below away from its heading. */
 	.row-heading .margin {
-		padding-top: 2.6rem;
+		padding-top: 0.6rem;
 		height: 0;
 		overflow: visible;
 	}
@@ -740,18 +836,13 @@
 		display: block;
 	}
 
-	/* What the record says beside the passage: a short dashed rule before a
-	   silence, a small "new" in the accent before a first. */
+	/* What the record says beside the passage: a small "new" in the accent
+	   before a first. */
 	.mark {
 		display: grid;
 		grid-template-columns: 1.4rem 1fr;
 		column-gap: 0.4rem;
 		line-height: 1.4;
-	}
-
-	.mark .rule {
-		border-top: 1.5px dashed var(--color-border-strong);
-		margin-top: 0.5rem;
 	}
 
 	.mark .new {

@@ -1,12 +1,17 @@
 <!--
 	DayPage.svelte
 
-	One day, two views of it (agents/plan/day-article-plan.md):
-	- Article: the date, the year and the weather under it, the Abstract and
-	  your numbers, and the body with its margin (DayArticleBody), then the
-	  days on either side.
-	- Data: the evidence: the day line, the places, the event timeline, and
-	  every record of the day. A sentence's source opens Data on its record.
+	One day (agents/plan/day-article-plan.md): the date, the year and the
+	weather under it, then the story in a reading column centered in the
+	page, with its margin to the right (DayArticleBody). Under the story is
+	the day from midnight to midnight (DayHours) with the way on to every
+	record, then the days on either side.
+
+	The records are a second view of the same page: the places, the event
+	timeline, and every record of the day in one table. "See all records"
+	opens it, and so does a sentence's source, on its own record; Back
+	returns to the story.
+
 	Write a note writes in the margin about the whole day (nothing reads day
 	notes yet); Edit opens the article page. The ⋯ menu holds the rest.
 	Rewrite this page, there on a past day with a page, asks your server to
@@ -58,13 +63,11 @@
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import TextAction from "$lib/components/TextAction.svelte";
 	import EventTimeline from "./EventTimeline.svelte";
-	import DaylineChart from "./DaylineChart.svelte";
 	import DayPlaces from "./DayPlaces.svelte";
 	import DayDatePicker from "./DayDatePicker.svelte";
 	import UniversalDataGrid, { type Column } from "$lib/components/datagrid/UniversalDataGrid.svelte";
 	import DayArticleBody from "./DayArticleBody.svelte";
-	import DayNumbers from "./DayNumbers.svelte";
-	import DayInline from "./DayInline.svelte";
+	import DayHours from "./DayHours.svelte";
 	import { ApiError, getRecord, getAssistantProfile, updateUiPreferences, restoreTrashed } from "$lib/api/client";
 	import { confirmAction } from "$lib/stores/dialog.svelte";
 	import { pagesStore } from "$lib/stores/pages.svelte";
@@ -632,10 +635,10 @@
 	const hasAnyContent = $derived(showAutobiography || showTimeline || hasLocationData || showSources);
 
 	// ─────────────────────────────────────────────────────────────────────────
-	// Article | Data
+	// The story, and the records behind it
 	// ─────────────────────────────────────────────────────────────────────────
 	let view = $state<"article" | "record">("article");
-	/** The record a citation opened Data on, `table:id`. */
+	/** The record a citation opened the records on, `table:id`. */
 	let citedRef = $state<string | null>(null);
 
 	/** Where the citation came from: the sentence's paragraph block and index. */
@@ -650,6 +653,7 @@
 
 	function showRecord() {
 		view = "record";
+		scrollContainerEl?.scrollTo({ top: 0 });
 	}
 
 	/** Back to the article, and to the sentence the citation came from. */
@@ -734,9 +738,9 @@
 	});
 
 	// ─────────────────────────────────────────────────────────────────────────
-	// The day's facts, your numbers, your notes, and the days on either side
+	// The day's facts, your notes, and the days on either side
 	// ─────────────────────────────────────────────────────────────────────────
-	/** The weather and the recorded stretches; the margin marks its silences from the latter. */
+	/** The day's weather. */
 	let facts = $state<DayFactsApi | null>(null);
 	const loadFacts = makeLoader((slug) => getDayFacts(slug), (r) => (facts = r));
 	$effect(() => {
@@ -787,38 +791,18 @@
 		if (browser && page?.date) loadSimilar(currentDateSlug);
 	});
 
-	/** Your pinned numbers (`lane:id`), the same on every day: undefined while
-	 *  loading, null before you've chosen any, [] when you chose none. */
-	let pins = $state<string[] | null | undefined>(undefined);
-	let pinsFailed = $state(false);
 	/** How your days' pictures are made, the same on every day: oil until you choose. */
 	let pictures = $state<DayPictureStyle | "off">("oil");
 	$effect(() => {
 		if (!browser) return;
 		getAssistantProfile<{ ui_preferences?: Record<string, unknown> }>()
 			.then((p) => {
-				const saved = p?.ui_preferences?.day_measures;
-				pins = Array.isArray(saved) ? saved.filter((k): k is string => typeof k === "string") : null;
 				const style = p?.ui_preferences?.day_pictures;
 				pictures = PICTURE_CHOICES.some((c) => c.value === style) ? (style as DayPictureStyle | "off") : "oil";
 			})
-			// Unreadable: show the starters; a later save reads the profile again.
-			.catch(() => (pins = null));
+			// Unreadable: oil stays, and a later choice saves over it.
+			.catch(() => {});
 	});
-
-	/** Saves run one after another, so the last change you made is the one kept. */
-	let pinSave: Promise<void> = Promise.resolve();
-	function savePins(next: string[]) {
-		const prev = pins;
-		pins = next;
-		pinsFailed = false;
-		pinSave = pinSave
-			.then(() => updateUiPreferences({ day_measures: next }))
-			.catch(() => {
-				pins = prev;
-				pinsFailed = true;
-			});
-	}
 
 	/** Your open notes on this day, drawn in the margin. */
 	let dayNotes = $state<WikiNote[]>([]);
@@ -1212,12 +1196,13 @@
 		}
 	}
 
-	/** Saved on the same queue as your numbers, so neither save overwrites the other. */
+	/** Saves run one after another, so the last choice you made is the one kept. */
+	let pictureSave: Promise<void> = Promise.resolve();
 	function choosePictures(next: DayPictureStyle | "off") {
 		const prev = pictures;
 		if (next === prev) return;
 		pictures = next;
-		pinSave = pinSave
+		pictureSave = pictureSave
 			.then(() => updateUiPreferences({ day_pictures: next }))
 			.catch(() => {
 				pictures = prev;
@@ -1252,15 +1237,12 @@
 
 </script>
 
-{#snippet backToSentence()}
-	<button type="button" class="bar-action back" aria-label="Back to the sentence" onclick={backToArticle}>← Back<span class="bar-more">{" to the sentence"}</span></button>
+{#snippet backToStory()}
+	{@const to = citedRef ? "the sentence" : "the day"}
+	<button type="button" class="bar-action back" aria-label="Back to {to}" onclick={backToArticle}>← Back<span class="bar-more">{` to ${to}`}</span></button>
 {/snippet}
 
 {#snippet dayControls()}
-	<div class="segmented" role="group" aria-label="View">
-		<button type="button" class="seg" class:active={view === "article"} aria-pressed={view === "article"} onclick={backToArticle}>Article</button>
-		<button type="button" class="seg" class:active={view === "record"} aria-pressed={view === "record"} onclick={showRecord}>Data</button>
-	</div>
 	{#if view === "article" && currentDateSlug <= todaySlug}
 		<button type="button" class="bar-action" title="Write in the margin about the whole day" onclick={() => body?.writeAboutDay()}>Write a note</button>
 	{/if}
@@ -1356,8 +1338,8 @@
 {/snippet}
 
 {#snippet toolbarControls()}
-	{#if view === "record" && citedRef}
-		{@render backToSentence()}
+	{#if view === "record"}
+		{@render backToStory()}
 	{/if}
 	{@render dayControls()}
 	<span class="day-steps">
@@ -1378,15 +1360,15 @@
 
 {#snippet personGloss({ name, url }: { name: string; url: string })}<DayGloss {name} {url} date={currentDateSlug} onday={(slug) => navigateToDay(parseDateSlug(slug))} />{/snippet}
 
-<div class="day-page-outer" style:--page-width={width.css}>
+<div class="day-page-outer" style:--page-width={width.css} style:--day-col={width.width === "full" ? "46rem" : "38.75rem"}>
 	<div class="day-page-layout">
 		<article class="day-article wiki-article" bind:this={scrollContainerEl}>
 			{#if dayToolbar.inToolbar}
 				<WikiCrumbs path={crumbPath} />
 			{:else}
 				<div class="day-bar" role="toolbar" aria-label="Day">
-					{#if view === "record" && citedRef}
-						{@render backToSentence()}
+					{#if view === "record"}
+						{@render backToStory()}
 					{:else}
 						<WikiCrumbs path={crumbPath} />
 					{/if}
@@ -1395,7 +1377,7 @@
 				</div>
 			{/if}
 
-			<div class="day-content">
+			<div class="day-content" class:reading={view === "article"}>
 				<header class="day-header">
 					<h1 class="day-title">
 						<DayDatePicker
@@ -1447,20 +1429,14 @@
 									<p class="rewrite-line">{paintLine.text}</p>
 								{/if}
 							</div>
-							{#if parsed.abstract}
-								<div class="day-abstract" use:veiled={{ hiding: veil.hiding, phrases: abstractLead.phrases }}>
-									<div class="markdown prose prose--article"><p class="abstract">{#if abstractLead.word}<strong class="lead-word">{abstractLead.word}</strong>{/if}<DayInline markdown={abstractLead.markdown} person={personGloss} /></p></div>
-								</div>
-							{/if}
-							<DayNumbers date={currentDateSlug} {pins} onchange={savePins} saveFailed={pinsFailed} />
 						{/snippet}
 						<DayArticleBody
 							bind:this={body}
 							blocks={parsed.blocks}
 							{lead}
+							abstract={parsed.abstract ? abstractLead : null}
 							date={currentDateSlug}
 							timezone={page.start_timezone}
-							coverage={facts?.coverage ?? null}
 							notes={dayNotes}
 							oncite={openCitation}
 							person={personGloss}
@@ -1472,15 +1448,14 @@
 						/>
 					{:else}
 						{#if currentDateSlug <= todaySlug}
-							<!-- No page yet, but the day still has your numbers and your notes. -->
-							{#snippet numbersLead()}<DayNumbers date={currentDateSlug} {pins} onchange={savePins} saveFailed={pinsFailed} />{/snippet}
+							<!-- No page yet, but the day still has your notes. -->
+							{#snippet noLead()}{/snippet}
 							<DayArticleBody
 								bind:this={body}
 								blocks={[]}
-								lead={numbersLead}
+								lead={noLead}
 								date={currentDateSlug}
 								timezone={page.start_timezone}
-								coverage={facts?.coverage ?? null}
 								notes={dayNotes}
 								onwrite={writeNote}
 								onremove={removeNote}
@@ -1515,6 +1490,14 @@
 							{/if}
 						</div>
 					{/if}
+
+					<DayHours
+						events={dayEvents}
+						date={currentDateSlug}
+						timezone={page.start_timezone}
+						kinds={sourceTypeChips.map((c) => ({ name: c.name, count: c.count }))}
+						onrecords={showRecord}
+					/>
 
 					{#if prevDay || nextDay}
 						<nav class="adjacent" aria-label="Adjacent days" in:fade>
@@ -1570,11 +1553,6 @@
 							{/if}
 						</section>
 					{/if}
-
-					<section class="section" id="dayline">
-						<h2 class="section-title">The day line</h2>
-						<DaylineChart events={dayEvents} timezone={page.start_timezone} pageDate={date} dayDateSlug={currentDateSlug} />
-					</section>
 
 					{#if hasLocationData}
 						<section class="section" id="places">
@@ -1649,9 +1627,8 @@
 </div>
 
 <style>
-	/* ── the toolbar: the breadcrumb (or Back) on the left, then Article | Data,
-	   Write a note, Edit, and ⋯ for the rest. Four controls fit a phone's
-	   width; anything more goes in the menu. ── */
+	/* ── the toolbar: the breadcrumb (or Back) on the left, then Write a note,
+	   Edit, and ⋯ for the rest. ── */
 	.day-bar {
 		display: flex;
 		align-items: center;
@@ -1674,8 +1651,7 @@
 		flex: 1;
 	}
 
-	.bar-action,
-	.seg {
+	.bar-action {
 		white-space: nowrap;
 	}
 
@@ -1695,34 +1671,6 @@
 	.bar-action:disabled {
 		opacity: 0.5;
 		cursor: not-allowed;
-	}
-
-	.segmented {
-		display: flex;
-		padding: 2px;
-		background: var(--color-surface-elevated);
-		border-radius: var(--radius-md);
-	}
-
-	.seg {
-		padding: 0.25rem 0.75rem;
-		border: 1px solid transparent;
-		background: transparent;
-		color: var(--color-foreground-subtle);
-		font: inherit;
-		border-radius: var(--radius-md);
-		cursor: pointer;
-	}
-
-	.seg:hover {
-		color: var(--color-foreground);
-	}
-
-	/* White on the page, edged by a hairline: no shadows in the pane. */
-	.seg.active {
-		background: var(--color-surface);
-		color: var(--color-foreground);
-		border-color: var(--color-border);
 	}
 
 	.day-more {
@@ -1816,50 +1764,8 @@
 		color: var(--color-foreground-disabled);
 	}
 
-	/* ── the Abstract: body size, its first letter a two-line drop cap and the
-	   rest of its first word the one semibold on the page ── */
-	.day-abstract {
-		max-width: 40rem;
-		margin-bottom: 1.4rem;
-	}
-
-	.abstract {
-		margin: 0;
-	}
-
-	/* No color of its own: the cap inherits from the element holding the
-	   letter, so a veiled phrase's transparent ink hides it too. */
-	.abstract::first-letter {
-		-webkit-initial-letter: 2;
-		initial-letter: 2;
-		/* A cap sitting tight against the lines it spans reads as crowded;
-		   this is a little more than a word space at body size. */
-		margin-right: 0.35rem;
-		font-family: var(--font-serif);
-		font-weight: 400;
-	}
-
-	@supports not ((initial-letter: 2) or (-webkit-initial-letter: 2)) {
-		.abstract::first-letter {
-			float: left;
-			font-size: 3.55em;
-			line-height: 0.8;
-			padding: 0.07em 0.35rem 0 0;
-		}
-	}
-
-	/* The semibold cut is its own family (app.css), so no other bold serif
-	   can reach it. A letter the cut lacks falls to the regular, never a
-	   synthesized bold. */
-	.lead-word {
-		font-family: var(--font-serif-lead);
-		font-weight: 600;
-		font-synthesis-weight: none;
-	}
-
 	/* ── Rewrite this page: its news, above the Abstract ── */
 	.rewrite-line {
-		max-width: 40rem;
 		margin: 0 0 1rem;
 		font-family: var(--font-sans);
 		font-size: 0.875rem;
@@ -1872,7 +1778,7 @@
 		display: grid;
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 		gap: 2rem;
-		max-width: 40rem;
+		max-width: var(--day-col);
 		margin-top: 3rem;
 		padding-top: 1.4rem;
 		border-top: 1px solid var(--color-border);
@@ -1933,7 +1839,7 @@
 
 	/* ── Similar days ── */
 	.similar {
-		max-width: 40rem;
+		max-width: var(--day-col);
 		margin-top: 2.5rem;
 	}
 
@@ -2053,8 +1959,22 @@
 		padding-bottom: 4rem;
 	}
 
+	/* The story: a reading column (`--day-col`) centered in the page, with
+	   the margin (2.25rem and 11rem, DayArticleBody's row) to its right. The
+	   column starts halfway across the room left over. Where that would push
+	   the margin off the page, the column starts where the margin still fits;
+	   narrower than that, it starts at the edge. */
+	.day-content.reading {
+		max-width: none;
+		padding-left: max(0px, min((100% - var(--day-col)) / 2, 100% - var(--day-col) - 13.25rem));
+	}
+
+	.day-content.reading > :global(.day-hours) {
+		max-width: var(--day-col);
+	}
+
 	.day-header {
-		max-width: 40rem;
+		max-width: var(--day-col);
 		margin: 0.25rem 0 1.6rem;
 	}
 
