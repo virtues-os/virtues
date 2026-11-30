@@ -195,7 +195,7 @@
 	/* The picture behind the window. The mask is for the ones that stand
 	   along the bottom and fade up into the desk (Background.svelte). */
 	--window-scene-filter: none;
-	--window-scene-mask: linear-gradient(180deg, transparent 0%, rgb(0 0 0 / 0.7) 32%, #000 60%);
+	--window-scene-mask: linear-gradient(180deg, transparent 0%, rgb(0 0 0 / 0.14) 22%, rgb(0 0 0 / 0.5) 50%, rgb(0 0 0 / 0.86) 78%, #000 100%);
 
 	/* Drag and drop (agents/build/design.md, "Drag and drop"). One look
 	   everywhere: a line where a dragged thing will land between others, a

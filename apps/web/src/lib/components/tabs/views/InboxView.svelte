@@ -1537,7 +1537,7 @@
 		position: absolute;
 		inset: 48px 0 0;
 		z-index: 0;
-		--strip-height: 62%;
+		--strip-height: 40%;
 		--strip-mask: var(--window-scene-mask);
 		pointer-events: none;
 	}
@@ -1599,7 +1599,7 @@
 	.zero {
 		position: absolute;
 		inset: 0;
-		--strip-height: 62%;
+		--strip-height: 40%;
 		--strip-mask: var(--window-scene-mask);
 	}
 	.zero-line {

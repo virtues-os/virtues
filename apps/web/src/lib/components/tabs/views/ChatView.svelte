@@ -2934,7 +2934,7 @@
 	   painting: the window's on a computer (routes/(app)/+layout.svelte),
 	   this one along the bottom of the page on the phone. */
 	.home-scene {
-		--strip-height: 46%;
+		--strip-height: 33%;
 		--strip-mask: var(--window-scene-mask);
 		position: absolute;
 		inset: 0;
