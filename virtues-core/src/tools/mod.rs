@@ -152,6 +152,14 @@ const SKILL_RUN_ALLOWED_TOOLS: &[&str] = &[
 /// pass over its own thread (`thread_pass::pass_thread`).
 const THREAD_PASS_TOOLS: &[&str] = &[thread_pass::STATUS_TOOL, thread_pass::SUGGEST_TOOL];
 
+/// What a skill does with something the owner asked for: add a task, keep a
+/// note, pass a question on, or offer a task it is unsure of. Offered to a
+/// run only when its `allowed-tools` lists them. The last three only a
+/// shipped skill may list. `create_task` any skill may, and a run that lists
+/// it may add tasks: a skill that starts itself may change what its
+/// `allowed-tools` allow, and its run history says what it made.
+const REQUEST_TOOLS: &[&str] = &[tasks::CREATE_TOOL, notes::ADD_TOOL, answers::ANSWER_TOOL, heard::SUGGEST_TOOL];
+
 /// The tools a skill's `allowed-tools` may name.
 pub(crate) fn skill_run_tool_ids() -> &'static [&'static str] {
     SKILL_RUN_ALLOWED_TOOLS
@@ -172,6 +180,7 @@ pub fn get_tools_for_skill(has_chat: bool, allowed: Option<&[String]>) -> Vec<se
         Some(list) => SKILL_RUN_ALLOWED_TOOLS
             .iter()
             .chain(THREAD_PASS_TOOLS)
+            .chain(REQUEST_TOOLS)
             .copied()
             .filter(|id| {
                 crate::skill_templates::ALWAYS_ALLOWED_TOOLS.contains(id) || list.iter().any(|t| t == id)
@@ -504,6 +513,30 @@ mod sudo_scope {
         assert!(!listed.contains(&"create_page".to_string()), "not listed, not offered");
         assert!(!listed.contains(&"sudo".to_string()), "never beyond the allowlist");
         assert!(names(&get_tools_for_skill(true, None)).contains(&"create_page".to_string()));
+    }
+
+    /// A shipped skill that starts itself is offered every tool its file
+    /// lists. A tool the file names and the run is not offered is a skill
+    /// that can never do its job, and nothing else says so: the file reads
+    /// as valid, because a chat turn may use tools a run may not.
+    #[test]
+    fn a_shipped_skill_that_starts_itself_is_offered_every_tool_it_lists() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../skills");
+        let mut checked = 0;
+        for entry in std::fs::read_dir(&root).unwrap().flatten() {
+            let Ok(text) = std::fs::read_to_string(entry.path().join("SKILL.md")) else { continue };
+            let key = |k: &str| crate::skill_templates::key_value(&text, k);
+            // Started from chat as a turn, it gets chat's tools instead.
+            let starts_itself = key("trigger").is_some() || key("invoke").as_deref() == Some("none");
+            let Some(listed) = key("allowed-tools").filter(|_| starts_itself) else { continue };
+            let allowed: Vec<String> = listed.split_whitespace().map(str::to_string).collect();
+            let offered = names(&get_tools_for_skill(false, Some(&allowed)));
+            for tool in &allowed {
+                assert!(offered.contains(tool), "{}: `{tool}` is listed and never offered to its run", entry.path().display());
+            }
+            checked += 1;
+        }
+        assert!(checked >= 3, "found {checked} shipped skills that start themselves");
     }
 
     #[test]

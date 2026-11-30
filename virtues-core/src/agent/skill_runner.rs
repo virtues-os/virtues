@@ -57,6 +57,17 @@ pub struct AgentLoopResult {
 ///
 /// `thread_id` is the thread a pass of an `each: thread` skill is about, which
 /// the thread pass's write tools act on (`tools::thread_pass`).
+/// The owner's home time zone, when the profile has one.
+async fn home_zone(pool: &PgPool) -> Option<String> {
+    match crate::api::profile::get_timezone(pool).await {
+        Ok(zone) => zone,
+        Err(e) => {
+            tracing::warn!(error = %e, "could not read the home time zone for a skill run; its tools read times as UTC");
+            None
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn run_agent_loop(
     pool: &PgPool,
@@ -117,6 +128,10 @@ pub async fn run_agent_loop(
         // A run is a turn: what it reads of a page serves it, not a later run
         // that sees this one's results only as clipped replays.
         turn: Some(crate::api::chat::generate_id()),
+        // The owner's zone, as a chat turn has it from the app. Without it a
+        // tool that reads a time of day, such as a task's `due`, reads it
+        // as UTC.
+        timezone: home_zone(pool).await,
         ..Default::default()
     };
     let config = crate::agent::AgentConfig {
