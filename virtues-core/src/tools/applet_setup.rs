@@ -120,6 +120,8 @@ struct Plan {
     /// back to what ships.
     override_text: Option<String>,
     existed: bool,
+    /// The skill's name, which is its id.
+    name: String,
     slug: String,
     /// The next migration of its tables, when `tables` adds anything.
     migration: Option<String>,
@@ -284,7 +286,7 @@ async fn plan(pool: &PgPool, draft: &Draft) -> Result<Plan, Vec<serde_json::Valu
     if !findings.is_empty() {
         return Err(findings);
     }
-    Ok(Plan { target, text, override_text, existed, slug, migration })
+    Ok(Plan { target, text, override_text, existed, name: spec, slug, migration })
 }
 
 /// The file after `draft`'s keys, with a new applet's defaults written into
@@ -386,8 +388,7 @@ pub async fn execute(pool: &PgPool, arguments: serde_json::Value) -> Result<Tool
             }
             if let Some(ddl) = &plan.migration {
                 use crate::tools::applet_schema as schema;
-                let id = format!("{}{}", applets::USER_APPLET_PREFIX, plan.slug);
-                let already = schema::applied(pool, &id).await.unwrap_or_default();
+                let already = schema::applied(pool, &plan.name).await.map_err(ToolError::ExecutionFailed)?;
                 let on_disk = schema::versions_on_disk(folder).iter().map(|(v, _, _)| *v).max().unwrap_or(0);
                 let version = match schema::classify(ddl, &already) {
                     schema::Submission::AlreadyApplied { version } | schema::Submission::NewVersion { version } => version.max(on_disk + 1),

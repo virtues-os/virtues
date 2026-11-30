@@ -352,7 +352,7 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
         }
     }
 
-    let id = pinned_id(meta("id"), dir, &mut errors);
+    let former = former_id(meta("id"), dir, &mut errors);
 
     if !errors.is_empty() {
         return Err(errors);
@@ -402,7 +402,8 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
     }
 
     Ok(Template {
-        id_prefix: Some(id),
+        id_prefix: Some(id_for_dir(dir)),
+        former_id: Some(former),
         name: display_name(&name),
         description: description.map(|d| d.trim().to_string()),
         owner: owner_for(dir, shipped).into(),
@@ -865,19 +866,28 @@ fn list(value: &str) -> Vec<String> {
     out
 }
 
-/// The id a folder gets. The spec's names use hyphens and ids, schemas and
-/// the applet slug use underscores, so a hyphen becomes an underscore.
+/// The id a folder gets: the skill's name, which is the folder's own name
+/// (`google-gmail-sync`, `user/water-log` is `water-log`). Two folders with
+/// one name cannot both load, and the shipped one is kept
+/// (`load_catalog`).
 pub(super) fn id_for_dir(dir: &str) -> String {
+    dir.rsplit('/').next().unwrap_or(dir).to_string()
+}
+
+/// The id a folder had before ids were skill names: `applet_` and the folder
+/// path, `/` as `__` and `-` as `_`. Rows, devices and pages may still hold
+/// it, and `former_ids` moves the rows onto [`id_for_dir`].
+pub(super) fn former_id_for_dir(dir: &str) -> String {
     format!("applet_{}", dir.replace('/', "__").replace('-', "_"))
 }
 
-/// The id `metadata.id` pins, or the folder's own. An applet converted from
-/// a `manifest.toml` folder keeps the id the old reader gave it, which kept
-/// hyphens (an import's folder, `github-com-…`), so its row, runs, state and
-/// tables stay its own. A pin may differ from the folder's id only in
-/// hyphens and underscores, so no folder can take another applet's id.
-fn pinned_id(pin: Option<&str>, dir: &str, errors: &mut Vec<String>) -> String {
-    let own = id_for_dir(dir);
+/// The former id `metadata.id` pins, or the folder's own. A folder converted
+/// from a `manifest.toml` had an id that kept hyphens (an import's folder,
+/// `github-com-…`), and the converter pins it so its rows can be found and
+/// moved. A pin may differ from the folder's former id only in hyphens and
+/// underscores, so no folder can claim another skill's rows.
+fn former_id(pin: Option<&str>, dir: &str, errors: &mut Vec<String>) -> String {
+    let own = former_id_for_dir(dir);
     match pin.map(str::trim) {
         None => own,
         Some(pin) if pin.replace('-', "_") == own => pin.to_string(),
@@ -1522,7 +1532,8 @@ mod tests {
     #[test]
     fn a_minimal_skill_is_a_prompt_applet_you_and_the_assistant_can_start() {
         let t = ok(BASE, "Write a short review of the week.\n");
-        assert_eq!(t.id_prefix.as_deref(), Some("applet_weekly_review"));
+        assert_eq!(t.id_prefix.as_deref(), Some("weekly-review"));
+        assert_eq!(t.former_id.as_deref(), Some("applet_weekly_review"));
         assert_eq!(t.name, "Weekly review");
         assert_eq!(t.description.as_deref(), Some("Looks back over your week."));
         assert_eq!(t.agent.as_deref(), Some("Write a short review of the week."));
@@ -1624,10 +1635,9 @@ mod tests {
 
         let text = skill("name: mine\ndescription: Mine.", "Hello.");
         assert_eq!(parse(&text, f.path(), "user/mine", false).unwrap().owner, "ai");
-        assert_eq!(
-            parse(&text, f.path(), "user/mine", false).unwrap().id_prefix.as_deref(),
-            Some("applet_user__mine")
-        );
+        let mine = parse(&text, f.path(), "user/mine", false).unwrap();
+        assert_eq!(mine.id_prefix.as_deref(), Some("mine"));
+        assert_eq!(mine.former_id.as_deref(), Some("applet_user__mine"));
     }
 
     #[test]
@@ -1946,15 +1956,17 @@ mod tests {
         assert_eq!(display_name("sync-github-stars"), "Sync GitHub stars");
     }
 
-    /// `metadata.id` keeps an id that differs from the folder's only in
-    /// hyphens and underscores, and refuses any other.
+    /// `metadata.id` keeps a former id that differs from the folder's only in
+    /// hyphens and underscores, and refuses any other. The id itself is the
+    /// name either way.
     #[test]
-    fn a_pinned_id_must_be_the_folders() {
+    fn a_pinned_former_id_must_be_the_folders() {
         let mut errors = Vec::new();
-        assert_eq!(pinned_id(None, "pack-a/b-c", &mut errors), "applet_pack_a__b_c");
-        assert_eq!(pinned_id(Some("applet_pack-a__b_c"), "pack-a/b-c", &mut errors), "applet_pack-a__b_c");
+        assert_eq!(former_id(None, "pack-a/b-c", &mut errors), "applet_pack_a__b_c");
+        assert_eq!(former_id(Some("applet_pack-a__b_c"), "pack-a/b-c", &mut errors), "applet_pack-a__b_c");
         assert!(errors.is_empty());
-        assert_eq!(pinned_id(Some("applet_day_summary_eod"), "pack-a/b-c", &mut errors), "applet_pack_a__b_c");
+        assert_eq!(id_for_dir("pack-a/b-c"), "b-c");
+        assert_eq!(former_id(Some("applet_day_summary_eod"), "pack-a/b-c", &mut errors), "applet_pack_a__b_c");
         assert!(errors[0].contains("not this folder's"), "{errors:?}");
         let f = tempfile::tempdir().unwrap();
         let text = "---\nname: b-c\ndescription: Does a thing. Use when asked.\nmetadata:\n  id: applet_day_summary_eod\n---\nDo it.";

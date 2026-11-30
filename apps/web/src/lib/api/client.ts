@@ -1243,7 +1243,7 @@ export interface ImportResponse {
  * POST /api/chat-import/upload — multipart upload of a chat export: the zip
  * Claude or ChatGPT emails, or the conversations.json inside it. The server
  * reads which site each chat came from. Returns as soon as the import has
- * started; follow `run_id` in `listRuns({ applet_id: 'applet_chat_import' })`
+ * started; follow `run_id` in `listRuns({ applet_id: 'chat-import' })`
  * for the result. `chat-import.ts` does both. `onProgress` reports the
  * upload as a percentage; an export can be gigabytes.
  */

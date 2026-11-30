@@ -42,10 +42,10 @@ const IMPORTS_FOLDER: &str = "imports";
 /// The applet that reads each source's download.
 fn applet_for(source: &str) -> Option<&'static str> {
     match source {
-        "spotify" => Some("applet_spotify_import"),
-        "amazon" => Some("applet_amazon_orders_import"),
-        "discord" => Some("applet_discord_import"),
-        "slack" => Some("applet_slack_import"),
+        "spotify" => Some("spotify-import"),
+        "amazon" => Some("amazon-orders-import"),
+        "discord" => Some("discord-import"),
+        "slack" => Some("slack-import"),
         _ => None,
     }
 }
@@ -220,10 +220,10 @@ mod tests {
 
     #[test]
     fn only_the_three_sources_have_an_import() {
-        assert_eq!(applet_for("spotify"), Some("applet_spotify_import"));
-        assert_eq!(applet_for("amazon"), Some("applet_amazon_orders_import"));
-        assert_eq!(applet_for("discord"), Some("applet_discord_import"));
-        assert_eq!(applet_for("slack"), Some("applet_slack_import"));
+        assert_eq!(applet_for("spotify"), Some("spotify-import"));
+        assert_eq!(applet_for("amazon"), Some("amazon-orders-import"));
+        assert_eq!(applet_for("discord"), Some("discord-import"));
+        assert_eq!(applet_for("slack"), Some("slack-import"));
         assert_eq!(fields_for("slack"), ["email"]);
         assert!(fields_for("spotify").is_empty());
         assert_eq!(applet_for("chat_import"), None);

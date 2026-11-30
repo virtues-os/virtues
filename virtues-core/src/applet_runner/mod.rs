@@ -1949,7 +1949,7 @@ mod tests {
         crate::applet_templates::reconcile_templates(&pool).await.expect("reconcile");
         let set = sqlx::query(
             "UPDATE app_applets SET state = '{\"cursor\": \"c-41\"}'::jsonb \
-             WHERE id = 'applet_embedding_index' AND owner = 'system'",
+             WHERE id = 'embedding-index' AND owner = 'system'",
         )
         .execute(&pool)
         .await
@@ -1958,7 +1958,7 @@ mod tests {
 
         crate::applet_templates::reconcile_templates(&pool).await.expect("reconcile");
         let (state, config): (serde_json::Value, serde_json::Value) =
-            sqlx::query_as("SELECT state, config FROM app_applets WHERE id = 'applet_embedding_index'")
+            sqlx::query_as("SELECT state, config FROM app_applets WHERE id = 'embedding-index'")
                 .fetch_one(&pool)
                 .await
                 .unwrap();
@@ -1979,7 +1979,7 @@ mod tests {
         // A shipped row, so the command runs directly on every platform
         // rather than in the Linux sandbox, which needs systemd.
         crate::applet_templates::reconcile_templates(&pool).await.expect("reconcile");
-        let id = "applet_embedding_index";
+        let id = "embedding-index";
         let set = sqlx::query(
             "UPDATE app_applets SET command = $1::jsonb, triggers = '[\"manual\"]', enabled = TRUE WHERE id = $2",
         )
@@ -2000,7 +2000,7 @@ mod tests {
                 .unwrap();
         }
         let state: serde_json::Value =
-            sqlx::query_scalar("SELECT state FROM app_applets WHERE id = 'applet_embedding_index'")
+            sqlx::query_scalar("SELECT state FROM app_applets WHERE id = 'embedding-index'")
                 .fetch_one(&pool)
                 .await
                 .unwrap();

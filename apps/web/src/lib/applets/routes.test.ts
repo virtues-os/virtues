@@ -46,6 +46,26 @@ describe('a site or server task address', () => {
 		expect(readAddress('/job/embedding_index/options')?.route).toBe('/server-task/embedding_index/options');
 	});
 
+	it('shows an id that is a name as it is, and reads it back as the whole id', () => {
+		expect(homeRoute('water-log', 'site')).toBe('/site/water-log');
+		expect(homeRoute('google-gmail-sync.cred_1a2b', 'server_task')).toBe('/server-task/google-gmail-sync.cred_1a2b');
+		expect(readAddress('/site/water-log')).toEqual({
+			id: 'water-log',
+			otherId: null,
+			word: 'site',
+			side: 'home',
+			open: null,
+			route: '/site/water-log',
+		});
+		expect(readAddress('/server-task/google-gmail-sync.cred_1a2b/options')).toMatchObject({
+			id: 'google-gmail-sync.cred_1a2b',
+			otherId: null,
+			side: 'options',
+		});
+		expect(readAddress('/skill/tides')).toMatchObject({ id: 'tides', otherId: null });
+		expect(readAddress('/applet/water-log')?.route).toBe('/server-task/water-log');
+	});
+
 	it('is null for anything else', () => {
 		expect(readAddress('/sites')).toBeNull();
 		expect(readAddress('/site/water_log/runs')).toBeNull();

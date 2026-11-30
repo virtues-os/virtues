@@ -233,6 +233,12 @@
 			const a = await firstFound(ids);
 			if (!current()) return;
 			const id = a.id;
+			// An old id is answered under the skill's name. The tab moves to
+			// that address first, so the page knows the applet as its own.
+			if (!ids.includes(id)) {
+				const route = here?.side === 'options' ? optionsOf(a, here.open ?? undefined) : pageOf(a);
+				windowShellStore.updateTab(tab.id, { route });
+			}
 			action = a;
 			windowShellStore.updateTab(tab.id, { label: a.name });
 			// Opening the page is reading what it made, so its "new" Inbox

@@ -26,7 +26,7 @@ use crate::error::Result;
 use crate::server::yjs::YjsState;
 
 /// The shipped skill that is the pass.
-pub const SKILL_ID: &str = "applet_thread_pass";
+pub const SKILL_ID: &str = "thread-pass";
 /// How far back a thread's first pass reads.
 const FIRST_LOOK_DAYS: i64 = 14;
 /// The most lines of each section a pack carries.

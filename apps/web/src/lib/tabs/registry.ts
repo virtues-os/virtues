@@ -764,8 +764,9 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	// ========================================================================
 	// A SITE, A SKILL OR A SERVER TASK: /site/{name}, /skill/{name} and
 	// /server-task/{name}, each with /options for its other side
-	// (`applets/routes.ts`). The addresses used before (/applet/applet_{id},
-	// with /view or ?panel=, and /job/{name}) resolve to these.
+	// (`applets/routes.ts`). The addresses used before (/site/{old name},
+	// /applet/applet_{id} with /view or ?panel=, and /job/{name}) resolve to
+	// these.
 	// ========================================================================
 	applet: {
 		match: (path) => readAddress(path) !== null,
@@ -781,9 +782,11 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 			};
 		},
 		serialize: (id) => (id ? `applet_${id}` : 'applet'),
+		// `applet_` and the id. A tab saved before ids were names holds an
+		// old id there, which `homeRoute` writes as an old address.
 		deserialize: (serialized) => {
-			const id = serialized.replace(/^applet_(?=applet_)/, '');
-			return id.startsWith('applet_') ? homeRoute(id) : SITES_ROUTE;
+			const id = serialized.startsWith('applet_') ? serialized.slice('applet_'.length) : '';
+			return id ? homeRoute(id) : SITES_ROUTE;
 		},
 		icon: 'atlas:applets',
 		defaultLabel: 'Site',

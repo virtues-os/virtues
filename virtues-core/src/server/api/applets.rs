@@ -171,7 +171,7 @@ const CHAT_IMPORT_MAX_BYTES: usize = 4 * 1024 * 1024 * 1024;
 /// from inside it. The file streams into the staging folder, so a large
 /// export never sits in memory, and the `chat_import` action starts in the
 /// background. The response is 202 with the run id; the UI follows the run in
-/// `/api/runs?applet_id=applet_chat_import` for its summary or error.
+/// `/api/runs?applet_id=chat-import` for its summary or error.
 pub async fn chat_import_upload_handler(
     State(state): State<AppState>,
     mut multipart: axum::extract::Multipart,
@@ -187,7 +187,7 @@ pub async fn chat_import_upload_handler(
         Ok(s) => s,
         Err(e) => return error_response(e),
     };
-    super::imports::start_import(&state, "applet_chat_import", staged).await
+    super::imports::start_import(&state, "chat-import", staged).await
 }
 
 /// One chat site's history on this server: the months that have messages,

@@ -1,6 +1,7 @@
 # Skills: one folder, three paths, and the end of "applet"
 
-Status: decided on 2026-11-29. Slices 1 to 5 are built on `wave`; the rest is not.
+Status: decided on 2026-11-29. Slices 1 to 6 are built on `wave`; slice 6 is
+not yet tried on a copy of a real server's snapshot, and slice 7 is not built.
 
 People see three words: task, skill and site
 ([task-skill-site-plan.md](task-skill-site-plan.md)). The code and the
@@ -288,7 +289,16 @@ In order.
    `request_day_limit_micros`) went with them, and the kind rule now gives
    three kinds. It comes before the ids, so the migration that rewrites ids
    has fewer columns to reach.
-6. **The ids.** See [The ids](#the-ids).
+6. **The ids.** Built on `wave`, in two commits. The first made the server
+   ready: migration 0125 adds `app_applets.former_id`, every route that
+   takes an id from outside resolves a former id to the current one
+   (`scheduler::applets::current_id`, the `AppletIdPath` extractor), and
+   the code that reads meaning from an id reads both forms. The second
+   switched: the reader gives a skill its name as its id and keeps the old
+   one as its former id (`skill::id_for_dir`, `former_id_for_dir`); one
+   account's row is `<name>.<account id>`; and every reconcile first moves
+   rows still under a former id (`applet_templates/former_ids.rs`). See
+   [The ids](#the-ids).
 7. **The rename, in two releases.** See [The rename](#the-rename).
 
 What stays in code, in the server's own loops (`server/mod.rs`,
@@ -358,10 +368,15 @@ Ids become the skill's name:
 
 What has to change with it:
 
-1. **A claimed migration** rewrites every column that holds an id: runs,
-   run outputs and requests, `app_ai_calls`, tools turned off in Settings
-   (`api/capabilities.rs`), attention keys, and run outputs that name
-   `applet_<name>.<table>`.
+1. **A pass at the start of every reconcile** moves each row still under a
+   former id, because SQL cannot turn `applet_user__water_log` back into
+   `water-log` (an underscore stood for both). It maps each id with the
+   catalog, which knows every template's former id. Runs and table versions
+   follow through `ON UPDATE CASCADE`. The pass also rewrites the stores
+   that keep an id by value: published pages, visits, failed-run notices
+   and their dismissals, pins, and a site chosen as the background.
+   `app_ai_calls` keeps run ids, not skill ids, and the schema and lake
+   folder names are the same for both forms, so neither moves.
 2. **Code that reads meaning out of an id**: `applet_slug`
    (`scheduler/applets.rs:268`), `template_for_applet_id`
    (`applet_templates/mod.rs:1329`), the id built from the folder path
@@ -441,7 +456,14 @@ may stay in code.
 
 ## Traps
 
-- **An id is read for meaning** until slice 6 rewrites its readers.
+- **A saved skill may name its own former id in its text**, such as a
+  cooldown in its `gate` that reads `app_applet_runs` for
+  `'applet_user__workout_nudge'`, as `AGENTS.md` once showed. After the
+  move that check matches nothing. Slice 7's rewrite of saved skill files
+  rewrites these too, keeping a copy of each file.
+- **Two folders with one name.** An id is the folder's name, so
+  `user/charts` and the shipped `charts` collide. The shipped one is kept
+  and the other is left out, logged.
 - **`kind` cannot be a stored column** while a view is a file.
 - **Shipped code is trusted.** The check in `post_json` is the only thing
   that stops a shipped program calling a model it did not list. A call that

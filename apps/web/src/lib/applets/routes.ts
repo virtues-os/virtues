@@ -2,20 +2,22 @@
  * The addresses of sites, skills and server tasks.
  *
  * All three are rows of one kind on the server. An address starts with the
- * word a person sees and then shows only the name: `/site/water_log`,
- * `/skill/meeting_prep`, `/server-task/embedding_index`, each with
- * `/options` for the other side of the page.
+ * word a person sees and then the id, which is the skill's name:
+ * `/site/water-log`, `/skill/meeting-prep`, `/server-task/embedding-index`,
+ * and `/server-task/google-gmail-sync.<account id>` for one account's sync,
+ * each with `/options` for the other side of the page.
  *
- * The server's id carries one more fact, whether you made it:
- * `applet_user__water_log` is yours and `applet_meeting_prep` came with the
- * server. The address drops that, so reading one back gives a first guess
- * and a second (`otherId`), and the page tries both. A name you give never
- * equals a built-in's: setup treats the same name as the same applet.
+ * Before ids were names, an id was `applet_user__water_log` for one you made
+ * and `applet_meeting_prep` for one that came with the server, and the
+ * address showed it without that prefix: `/site/water_log`. Those addresses
+ * are in pins, saved tabs and links the assistant wrote. Underscores stood
+ * for hyphens, so the name cannot be read back. `readAddress` gives both old
+ * ids (`id` and `otherId`); the server answers an old id under the new one,
+ * and the page moves to its address. A name never has an underscore without
+ * a hyphen or dot beside it, which is how an old address is told apart.
  *
- * The addresses used before these (`/applet/<id>`, `/applet/<id>/view`,
- * `?panel=info`, `/job/<name>`, and `/action/…` before those) are in pins,
- * saved tabs and links the assistant wrote, so `readAddress` still reads
- * them.
+ * The addresses before those (`/applet/<id>`, `/applet/<id>/view`,
+ * `?panel=info`, `/job/<name>`, and `/action/…`) are read the same way.
  */
 import type { AppletKind } from '$lib/api/client';
 
@@ -31,7 +33,10 @@ const ANY = 'applet_';
 export type AddressWord = 'site' | 'skill' | 'server-task';
 
 const isYoursId = (id: string) => id.startsWith(YOURS);
-const nameIn = (id: string) => id.slice(isYoursId(id) ? YOURS.length : ANY.length);
+/** What an address shows for an id: the id itself, or an old id without its prefix. */
+const nameIn = (id: string) => (isYoursId(id) ? id.slice(YOURS.length) : id.startsWith(ANY) ? id.slice(ANY.length) : id);
+/** Whether what an address shows is an old id's name, `water_log`, rather than an id. */
+const isOldName = (shown: string) => shown.includes('_') && !/[-.]/.test(shown);
 
 /** The word an address starts with, from what the applet is. */
 function wordFor(id: string, kind?: AppletKind | null): AddressWord {
@@ -54,9 +59,9 @@ export function optionsRoute(id: string, open?: 'history' | 'details' | null, ki
 }
 
 export interface Address {
-	/** The server's id, as a first guess when the address shows only a name. */
+	/** The server's id, or a first guess at an old one. */
 	id: string;
-	/** The other id that name could be. Null when the address gave the whole id. */
+	/** The other old id an old address could mean. Null when the address gave the id. */
 	otherId: string | null;
 	word: AddressWord;
 	side: 'home' | 'options';
@@ -80,13 +85,17 @@ export function readAddress(route: string): Address | null {
 	const now = url.pathname.match(/^\/(site|skill|server-task|job)\/([^/]+)(\/options)?$/);
 	if (now) {
 		word = now[1] === 'job' ? 'server-task' : (now[1] as AddressWord);
-		// A site or a skill is most often one you made, and a server task most often is not.
-		const yours = word !== 'server-task';
-		id = (yours ? YOURS : ANY) + now[2];
-		otherId = (yours ? ANY : YOURS) + now[2];
+		if (isOldName(now[2])) {
+			// A site or a skill is most often one you made, and a server task most often is not.
+			const yours = word !== 'server-task';
+			id = (yours ? YOURS : ANY) + now[2];
+			otherId = (yours ? ANY : YOURS) + now[2];
+		} else {
+			id = now[2];
+		}
 		side = now[3] ? 'options' : 'home';
 	} else {
-		const before = url.pathname.match(/^\/(?:applet|action)\/(applet_[^/]+)(\/view)?$/);
+		const before = url.pathname.match(/^\/(?:applet|action)\/([^/]+)(\/view)?$/);
 		if (!before) return null;
 		id = before[1];
 		word = wordFor(id);

@@ -1,11 +1,12 @@
 //! Converting a `manifest.toml` folder into a `SKILL.md` folder, keeping what
 //! the applet does.
 //!
-//! The applet keeps its id, so its rows, runs, memory, state and tables stay
-//! where they are: the folder's name takes hyphens for underscores, and the
-//! id derived from it turns them back (`skill::id_for_dir`). An id the old
-//! reader gave with hyphens in it (an import's folder) is pinned as
-//! `metadata.id`. What changes:
+//! The skill keeps its rows, runs, memory, state and tables: its id becomes
+//! its name, and the id the old reader gave it is its former id, which
+//! `former_ids` moves the rows from. The folder's name takes hyphens for
+//! underscores, and the former id derived from it turns them back
+//! (`skill::former_id_for_dir`). A former id with hyphens in it (an import's
+//! folder) is pinned as `metadata.id`. What changes:
 //!
 //! - `name` and `description` are the spec's; the prompt is the body.
 //! - `schedule` and a `webhook` trigger become `trigger`; `until = "once"`
@@ -153,7 +154,7 @@ pub(crate) fn skill_md_for(
         writes: t.writes.clone(),
         secrets: t.secrets.clone(),
         forked_from: t.forked_from.clone(),
-        id: t.id_prefix.clone().filter(|id| *id != super::skill::id_for_dir(&new_dir(&t.dir))),
+        id: t.former_id.clone().filter(|id| *id != super::skill::former_id_for_dir(&new_dir(&t.dir))),
         body,
         ..Default::default()
     };
@@ -443,7 +444,8 @@ mod tests {
         assert!(new.join("tables/0001_schema.sql").is_file());
         let t = super::super::skill::parse(&std::fs::read_to_string(new.join("SKILL.md")).unwrap(), &new, &c.dir, false)
             .unwrap();
-        assert_eq!(t.id_prefix.as_deref(), Some("applet_user__water_log"));
+        assert_eq!(t.id_prefix.as_deref(), Some("water-log"));
+        assert_eq!(t.former_id.as_deref(), Some("applet_user__water_log"));
         assert_eq!(t.owner, "ai");
         assert_eq!(t.schedule.as_deref(), Some("0 0 9 4 3 *"));
         assert_eq!(t.until.as_deref(), Some("once"));
@@ -485,7 +487,7 @@ mod tests {
     }
 
     /// An import's folder kept its hyphens in the old id, so the converted
-    /// file pins it; a chat-made applet's id needs no pin.
+    /// file pins it as its former id; a chat-made applet's needs no pin.
     #[test]
     fn an_imported_applet_keeps_its_id() {
         let root = tempfile::tempdir().unwrap();
@@ -500,7 +502,7 @@ mod tests {
             let new = root.path().join(&c.dir);
             let text = std::fs::read_to_string(new.join("SKILL.md")).unwrap();
             let t = super::super::skill::parse(&text, &new, &c.dir, false).unwrap();
-            assert_eq!(t.id_prefix.as_deref(), Some(id), "{text}");
+            assert_eq!(t.former_id.as_deref(), Some(id), "{text}");
         }
     }
 

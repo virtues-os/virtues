@@ -1,0 +1,229 @@
+//! Moving stored ids onto skill names.
+//!
+//! A skill's id is its name (`google-gmail-sync`), and one account's row of a
+//! source sync is `<name>.<account id>`. Before that an id was `applet_` and
+//! the folder path with `-` as `_` (`applet_google_gmail_sync`,
+//! `applet_user__water_log`, `applet_google_gmail_sync_<account id>`). SQL
+//! cannot turn one of those back into a folder name, because `_` stood for
+//! both `-` and `_`, so this pass maps them with the catalog, which knows
+//! each template's former id.
+//!
+//! It runs at the start of every reconcile, before the pass that deletes
+//! system rows the catalog no longer produces. Without it that pass would
+//! delete every row still under its old id, with its memory and sync cursor.
+//! Each step touches only rows that still hold an old id, so a second run
+//! changes nothing.
+//!
+//! Runs and table versions follow the row through their foreign keys
+//! (`ON UPDATE CASCADE`). The stores below keep an id by value and are
+//! updated here. What SQL cannot reach (a paired device's ids, the `ref` of a
+//! site placed in a page, a browser's saved tabs) is answered through
+//! `app_applets.former_id` (`scheduler::applets::current_id`).
+
+use sqlx::PgPool;
+
+use super::Template;
+use crate::error::Result;
+
+/// The id a row holding `old` has now, or `None` when no template made it.
+/// An exact former id gives the name; `<former id>_<anchor>` from a template
+/// that fans out per account or device gives `<name>.<anchor>`, by the
+/// longest former id, so `applet_mail_work_<anchor>` is not read as
+/// `applet_mail`'s.
+pub(super) fn new_id_for(templates: &[Template], old: &str) -> Option<String> {
+    if let Some(t) = templates.iter().find(|t| t.former_id.as_deref() == Some(old)) {
+        return t.id_prefix.clone();
+    }
+    templates
+        .iter()
+        .filter(|t| t.per_credential)
+        .filter_map(|t| {
+            let former = t.former_id.as_deref()?;
+            let name = t.id_prefix.as_deref()?;
+            let anchor = old.strip_prefix(former)?.strip_prefix('_')?;
+            (!anchor.is_empty()).then(|| (former.len(), format!("{name}.{anchor}")))
+        })
+        .max_by_key(|(len, _)| *len)
+        .map(|(_, id)| id)
+}
+
+/// Statements that move ids kept by value from each row's former id to its
+/// id. Each matches only values that are still a former id. A store with a
+/// unique key skips a value whose new form is already there, which leaves
+/// the old one inert.
+const FOLLOWERS: &[&str] = &[
+    // Pages a site published.
+    "UPDATE app_publications p SET producer_id = a.id FROM app_applets a \
+     WHERE p.producer_kind = 'applet' AND p.producer_id = a.former_id",
+    // Visits to a site's page.
+    "UPDATE app_visits v SET record_id = a.id FROM app_applets a \
+     WHERE v.kind = 'applet' AND v.record_id = a.former_id",
+    // A failed run's notice, and its dismissal (`api::attention`).
+    "UPDATE app_note_dismissals n SET key = 'applet:' || a.id FROM app_applets a \
+     WHERE n.key = 'applet:' || a.former_id \
+       AND NOT EXISTS (SELECT 1 FROM app_note_dismissals x WHERE x.key = 'applet:' || a.id)",
+    "UPDATE app_note_events n SET key = 'applet:' || a.id FROM app_applets a \
+     WHERE n.key = 'applet:' || a.former_id \
+       AND NOT (n.kind = 'raised' AND EXISTS ( \
+           SELECT 1 FROM app_note_events x WHERE x.kind = 'raised' AND x.key = 'applet:' || a.id))",
+    // A pinned site page, with anything after its id kept.
+    "UPDATE app_pins p SET url = '/applet/' || a.id || substr(p.url, length('/applet/' || a.former_id) + 1) \
+     FROM app_applets a \
+     WHERE (p.url = '/applet/' || a.former_id \
+            OR starts_with(p.url, '/applet/' || a.former_id || '/') \
+            OR starts_with(p.url, '/applet/' || a.former_id || '?')) \
+       AND NOT EXISTS (SELECT 1 FROM app_pins x \
+           WHERE x.url = '/applet/' || a.id || substr(p.url, length('/applet/' || a.former_id) + 1))",
+    // A site chosen as the background, for always and for today.
+    "UPDATE app_assistant_profile p \
+     SET ui_preferences = jsonb_set(p.ui_preferences, '{background}', to_jsonb('site:' || a.id)) \
+     FROM app_applets a WHERE p.ui_preferences->>'background' = 'site:' || a.former_id",
+    "UPDATE app_assistant_profile p \
+     SET ui_preferences = jsonb_set(p.ui_preferences, '{background_today}', to_jsonb('site:' || a.id)) \
+     FROM app_applets a WHERE p.ui_preferences->>'background_today' = 'site:' || a.former_id",
+];
+
+/// Move every row still under a former id to its id, recording the former
+/// one, then the stores that keep ids by value. One transaction, so a failure
+/// leaves every id as it was. Returns how many rows moved.
+pub(super) async fn move_to_names(db: &PgPool, templates: &[Template]) -> Result<usize> {
+    // `_` is a LIKE wildcard, so the prefix is matched with `starts_with`.
+    let old: Vec<String> = sqlx::query_scalar("SELECT id FROM app_applets WHERE starts_with(id, 'applet_')")
+        .fetch_all(db)
+        .await?;
+    let mut tx = db.begin().await?;
+    let mut moved = 0usize;
+    for id in &old {
+        let Some(new) = new_id_for(templates, id) else {
+            // No template made it: a folder that is gone. Reconcile's own
+            // passes decide what happens to the row.
+            continue;
+        };
+        if &new == id {
+            continue;
+        }
+        let taken: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app_applets WHERE id = $1)")
+            .bind(&new)
+            .fetch_one(&mut *tx)
+            .await?;
+        if taken {
+            tracing::warn!(old = %id, new = %new, "a row already has this skill's new id; leaving the old row as it is");
+            continue;
+        }
+        sqlx::query("UPDATE app_applets SET id = $1, former_id = $2, updated_at = now() WHERE id = $2")
+            .bind(&new)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        moved += 1;
+    }
+    for sql in FOLLOWERS {
+        sqlx::query(sql).execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    if moved > 0 {
+        tracing::info!(moved, "moved skills from their former ids to their names");
+    }
+    Ok(moved)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::applet_templates::tests::template;
+
+    #[test]
+    fn an_old_id_maps_to_the_name_and_an_account_row_to_name_dot_account() {
+        let catalog = [template("google-gmail-sync", true), template("user/water-log", false), template("mail-work", true), template("mail", true)];
+        assert_eq!(new_id_for(&catalog, "applet_google_gmail_sync").as_deref(), Some("google-gmail-sync"));
+        assert_eq!(new_id_for(&catalog, "applet_user__water_log").as_deref(), Some("water-log"));
+        assert_eq!(
+            new_id_for(&catalog, "applet_google_gmail_sync_cred_1a2b").as_deref(),
+            Some("google-gmail-sync.cred_1a2b")
+        );
+        // The longest former id wins, in either catalog order.
+        assert_eq!(new_id_for(&catalog, "applet_mail_work_cred_1").as_deref(), Some("mail-work.cred_1"));
+        assert_eq!(new_id_for(&catalog, "applet_mail_cred_1").as_deref(), Some("mail.cred_1"));
+        // A row no folder made, and a template that does not fan out, give nothing.
+        assert_eq!(new_id_for(&catalog, "applet_gone"), None);
+        assert_eq!(new_id_for(&catalog, "applet_user__water_log_cred_1"), None);
+        assert_eq!(new_id_for(&catalog, "applet_mail_"), None);
+    }
+
+    /// Rows move with their runs and table versions, the stores that keep an
+    /// id by value follow, and a second pass changes nothing.
+    #[sqlx::test]
+    async fn rows_move_to_their_names_and_what_names_them_follows(pool: PgPool) {
+        let catalog = [template("google-gmail-sync", true), template("user/water-log", false)];
+        for (id, name, owner) in [
+            ("applet_google_gmail_sync_cred_1a2b", "Gmail", "system"),
+            ("applet_user__water_log", "Water log", "ai"),
+            ("applet_gone", "Gone", "system"),
+        ] {
+            sqlx::query("INSERT INTO app_applets (id, name, owner) VALUES ($1, $2, $3)")
+                .bind(id)
+                .bind(name)
+                .bind(owner)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        sqlx::query("INSERT INTO app_applet_runs (id, applet_id, status) VALUES ('run_1', 'applet_user__water_log', 'success')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO app_applet_schema_migrations (applet_id, version, name, checksum) \
+             VALUES ('applet_user__water_log', 1, 'schema', 'x')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO app_pins (id, url) VALUES ('pin_1', '/applet/applet_user__water_log?panel=info')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO app_note_dismissals (key) VALUES ('applet:applet_google_gmail_sync_cred_1a2b')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO app_visits (kind, record_id) VALUES ('applet', 'applet_user__water_log')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE app_assistant_profile SET ui_preferences = \
+             '{\"background\": \"site:applet_user__water_log\", \"glass\": \"low\"}'::jsonb",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        assert_eq!(move_to_names(&pool, &catalog).await.unwrap(), 2);
+
+        let rows: Vec<(String, Option<String>)> =
+            sqlx::query_as("SELECT id, former_id FROM app_applets ORDER BY id").fetch_all(&pool).await.unwrap();
+        assert_eq!(
+            rows,
+            [
+                ("applet_gone".to_string(), None),
+                ("google-gmail-sync.cred_1a2b".to_string(), Some("applet_google_gmail_sync_cred_1a2b".to_string())),
+                ("water-log".to_string(), Some("applet_user__water_log".to_string())),
+            ]
+        );
+        let one = |sql: &'static str| {
+            let pool = pool.clone();
+            async move { sqlx::query_scalar::<_, String>(sql).fetch_one(&pool).await.unwrap() }
+        };
+        assert_eq!(one("SELECT applet_id FROM app_applet_runs WHERE id = 'run_1'").await, "water-log");
+        assert_eq!(one("SELECT applet_id FROM app_applet_schema_migrations").await, "water-log");
+        assert_eq!(one("SELECT url FROM app_pins").await, "/applet/water-log?panel=info");
+        assert_eq!(one("SELECT key FROM app_note_dismissals").await, "applet:google-gmail-sync.cred_1a2b");
+        assert_eq!(one("SELECT record_id FROM app_visits").await, "water-log");
+        assert_eq!(one("SELECT ui_preferences->>'background' FROM app_assistant_profile").await, "site:water-log");
+        assert_eq!(one("SELECT ui_preferences->>'glass' FROM app_assistant_profile").await, "low");
+        assert_eq!(crate::scheduler::applets::current_id(&pool, "applet_user__water_log").await.unwrap(), "water-log");
+
+        assert_eq!(move_to_names(&pool, &catalog).await.unwrap(), 0, "a second pass moves nothing");
+    }
+}
