@@ -11,12 +11,12 @@
 	    ahead of the Health backlog.
 	    The rows are the app's Card list, each with its state in a word at
 	    the right.
-	  - Anywhere else: pair the phone right here (PairDevice), then it is
-	    the phone's own step that chooses what it shares. The install steps
-	    and the code are on the left, and a drawing of the phone on the
-	    right (PhonePicture) shows the screen it opens on, then, once
-	    paired, a row per thing it shares, marked On only once the server's
-	    streams show that data arriving. On a narrow sheet the drawing goes.
+	  - Anywhere else: pair the phone right here (PairDevice: a code to get
+	    the app and a code to pair it), then it is the phone's own step that
+	    chooses what it shares. Once paired, the step says so, and a drawing
+	    of the phone (PhonePicture) shows a row per thing it shares, marked
+	    On only once the server's streams show that data arriving. On a
+	    narrow sheet the drawing goes.
 
 	Continue records that this device left the step by Continue, and Skip
 	records a skip (`setup.pass`).
@@ -284,28 +284,28 @@
 {:else}
 	<StepFrame title="Connect your phone" subtitle="Your phone sends where you go, your health, photos, contacts and calendar.">
 		<div class="phone">
-			<div class="phone-grid">
-				<div class="phone-left">
-					{#if setup.iphone}
+			{#if paired}
+				<div class="phone-grid">
+					<div class="phone-left">
 						<div class="phone-done" role="status">
 							<p class="phone-done-title">Your iPhone is paired.</p>
 							<p class="phone-done-line">Open Virtues on it to choose what it shares.</p>
 						</div>
 						{#if arrived}<p class="phone-arrived" role="status">{arrived}</p>{/if}
-					{:else}
-						<PairDevice
-							deviceType="ios"
-							onpaired={() => {
-								phonePaired = true;
-								void setup.refresh();
-							}}
-						/>
-					{/if}
+					</div>
+					<div class="phone-right">
+						<PhonePicture rows={pictureRows} />
+					</div>
 				</div>
-				<div class="phone-right">
-					<PhonePicture {paired} rows={pictureRows} />
-				</div>
-			</div>
+			{:else}
+				<PairDevice
+					deviceType="ios"
+					onpaired={() => {
+						phonePaired = true;
+						void setup.refresh();
+					}}
+				/>
+			{/if}
 		</div>
 
 		{#snippet actions()}

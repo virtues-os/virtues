@@ -452,10 +452,14 @@ pub struct MintResponse {
     pub id: String,
     pub token: String,
     pub pair_url: String,
-    /// SVG QR encoding `pair_url`. Generated server-side specifically to keep
-    /// the token off third-party services — the data: URL never leaves the
-    /// box, the user's browser, and the new device's camera.
-    pub qr_svg: String,
+    /// SVG QR of the line `virtues pair` prints: this server's LAN address,
+    /// with its id as the user part, and the code. The iPhone app pairs from
+    /// it by scanning, as from the installer's QR, on the server's network.
+    /// Drawn here so the code never goes to a third-party service. Empty when
+    /// the line could not be drawn. Named apart from the QR of `pair_url`
+    /// that older servers sent as `qr_svg`, which nothing pairs from, so a
+    /// page never shows that one as a code to scan.
+    pub scan_qr_svg: String,
     pub expires_at: String,
     /// This server's fingerprint (`virtues_reach_client::pair::server_fingerprint`
     /// of its id). The Add-device sheet shows it beside the code, so the new
@@ -589,18 +593,26 @@ pub async fn mint_handler(
         tracing::warn!("pair mint: could not revoke unarrived devices: {e:#}");
     }
 
-    // The pair URL carries no server id: nothing pairs from it (the `/pair`
-    // page only says a browser cannot pair). The QR `virtues pair` prints is
-    // the one that pins the server's id (`print_link_output` in main.rs).
+    // The pair URL carries no server id, and nothing pairs from it (the
+    // `/pair` page only says a browser cannot pair). The QR is the line
+    // `virtues pair` prints instead (`print_link_output` in main.rs), which
+    // pins this server's id, so a phone on this network pairs by scanning it
+    // from any browser, not only from the Mac app's handoff code.
     let pair_url = format_pair_url(&minted.token);
-    let qr_svg = render_qr_svg(&pair_url);
+    let qr_line = crate::cli::link::qr_pair_line(
+        server_id(&pool).await.as_deref(),
+        &crate::cli::link::forward_host(),
+        crate::cli::link::INTERNAL_PORT,
+        &minted.display_code(),
+    );
+    let scan_qr_svg = render_qr_svg(&qr_line);
     (
         StatusCode::OK,
         Json(MintResponse {
             id: minted.id,
             token: minted.token,
             pair_url,
-            qr_svg,
+            scan_qr_svg,
             expires_at: minted.expires_at.to_rfc3339(),
             server_fingerprint: crate::relay::box_endpoint_id()
                 .as_deref()
@@ -1456,8 +1468,9 @@ pub(crate) fn render_qr_svg(data: &str) -> String {
             .build(),
         Err(e) => {
             tracing::warn!("qr render failed: {e}");
-            // Fall back to an empty SVG; the modal also shows the URL as text.
-            "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".to_string()
+            // Empty, so the page shows the address and code to type instead
+            // of a frame with no code in it.
+            String::new()
         }
     }
 }

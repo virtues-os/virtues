@@ -1179,14 +1179,15 @@ export async function getAttention(): Promise<AttentionItem[]> {
 // One token mechanism for every device: the owner's authenticated session mints
 // a token, the new device redeems it at `/api/pair/consume`. In the apps the
 // person types the server's address and the token; a collector takes the token
-// directly. The response's `qr_svg` is the server's QR of `pair_url`, which
-// nothing here renders.
+// directly. The response's `scan_qr_svg` is the server's QR of the line
+// `virtues pair` prints, which the iPhone app pairs from by scanning.
 
 export interface PairMintResponse {
 	id: string;
 	token: string;
 	pair_url: string;
-	qr_svg: string;
+	/** Absent from an older server, whose QR held a link nothing pairs from. */
+	scan_qr_svg?: string;
 	expires_at: string;
 	/** The server's fingerprint, to show beside the code. Absent from an
 	 *  older server. */
@@ -1354,7 +1355,9 @@ export async function initiatePairing(
 		source_id: minted.id,
 		token: minted.token,
 		pair_url: minted.pair_url,
-		server_fingerprint: minted.server_fingerprint ?? null
+		server_fingerprint: minted.server_fingerprint ?? null,
+		// Empty when the server could not draw it.
+		scan_qr_svg: minted.scan_qr_svg || null
 	};
 }
 

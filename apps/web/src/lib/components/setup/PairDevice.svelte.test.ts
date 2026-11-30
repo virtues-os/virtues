@@ -70,8 +70,8 @@ describe('PairDevice', () => {
 		expect(api.pairDeny).not.toHaveBeenCalled();
 	});
 
-	it('links to the downloads page, and opens it outside the app', async () => {
-		mounted = mount(PairDevice, { target, props: { deviceType: 'ios', onpaired: vi.fn() } });
+	it('links a Mac to the downloads page, and opens it outside the app', async () => {
+		mounted = mount(PairDevice, { target, props: { deviceType: 'mac', onpaired: vi.fn() } });
 		await vi.advanceTimersByTimeAsync(0);
 		flushSync();
 
@@ -79,6 +79,16 @@ describe('PairDevice', () => {
 		expect(link?.getAttribute('href')).toBe('https://virtues.com/downloads');
 		link!.click();
 		expect(openExternal).toHaveBeenCalledWith('https://virtues.com/downloads');
+	});
+
+	it('gives an iPhone a code to get the app beside the code to pair it', async () => {
+		mounted = mount(PairDevice, { target, props: { deviceType: 'ios', onpaired: vi.fn() } });
+		await vi.advanceTimersByTimeAsync(0);
+		flushSync();
+
+		const app = target.querySelector<HTMLImageElement>('img[alt="Code to get the Virtues app"]');
+		expect(app?.getAttribute('src')).toBe('/onboarding/get-the-app.svg');
+		expect(text()).toContain("Scan with your iPhone's camera to install Virtues.");
 	});
 
 	it('says the server could not make a code, without the raw reason, and offers another', async () => {
@@ -99,22 +109,69 @@ describe('PairDevice', () => {
 		quiet.mockRestore();
 	});
 
-	it('shows the handoff code to scan for a phone, and the typed address and code beside it', async () => {
+	it("shows this Mac's code for any network first, with the typed address and code one tap away", async () => {
 		createPairHandoff.mockResolvedValue({
 			kind: 'ok',
-			handoff: { deviceId: 'dev_1', qrSvg: '<svg data-test="qr"></svg>' },
+			handoff: { deviceId: 'dev_1', qrSvg: '<svg data-test="handoff"></svg>' },
+		});
+		api.initiatePairing.mockResolvedValue({
+			source_id: 'tok_1',
+			token: '123456',
+			pair_url: 'http://192.168.1.20:8000/pair',
+			scan_qr_svg: '<svg data-test="server"></svg>',
 		});
 		mounted = mount(PairDevice, { target, props: { deviceType: 'ios', onpaired: vi.fn() } });
 		await vi.advanceTimersByTimeAsync(0);
 		flushSync();
 
-		expect(target.querySelector('.pair-qr [data-test="qr"]')).toBeTruthy();
+		expect(target.querySelector('[data-test="handoff"]')).toBeTruthy();
+		expect(target.querySelector('[data-test="server"]')).toBeNull();
 		// The iPhone's own words for the way there (StepServer).
-		expect(text()).toContain('choose I already have a server, then Find my server.');
-		expect(text()).toContain('Choose Open the camera, and point your phone at this code.');
-		expect(text()).not.toContain('Connect to an existing server');
-		expect(text()).toContain("Can't scan? On your phone, choose Type the address and code, and type these.");
+		expect(text()).toContain('In the app, choose Find my server, then Open the camera, and scan this.');
+		expect(text()).not.toContain("server's network.");
+		expect(text()).not.toContain('123456');
+
+		const toggle = [...target.querySelectorAll('button')].find((b) => b.textContent?.includes("Can't scan?"))!;
+		expect(toggle.getAttribute('aria-expanded')).toBe('false');
+		toggle.click();
+		flushSync();
+		expect(toggle.getAttribute('aria-expanded')).toBe('true');
 		expect(text()).toContain('123456');
+	});
+
+	it("falls back to the server's code when this Mac can't make one, and says why in words", async () => {
+		createPairHandoff.mockResolvedValue({ kind: 'failed', error: 'reach: not connected to your box' });
+		api.initiatePairing.mockResolvedValue({
+			source_id: 'tok_1',
+			token: '123456',
+			pair_url: 'http://192.168.1.20:8000/pair',
+			scan_qr_svg: '<svg data-test="server"></svg>',
+		});
+		mounted = mount(PairDevice, { target, props: { deviceType: 'ios', onpaired: vi.fn() } });
+		await vi.advanceTimersByTimeAsync(0);
+		flushSync();
+
+		expect(target.querySelector('[data-test="server"]')).toBeTruthy();
+		expect(text()).toContain(
+			"This Mac isn't connected to your server through Virtues, so it can't make a code for any network. This code works when your iPhone is on your server's network.",
+		);
+		expect(text()).not.toContain('reach:');
+	});
+
+	it("shows the server's code in a browser, which has no code of its own", async () => {
+		api.initiatePairing.mockResolvedValue({
+			source_id: 'tok_1',
+			token: '123456',
+			pair_url: 'http://192.168.1.20:8000/pair',
+			scan_qr_svg: '<svg data-test="server"></svg>',
+		});
+		mounted = mount(PairDevice, { target, props: { deviceType: 'ios', onpaired: vi.fn() } });
+		await vi.advanceTimersByTimeAsync(0);
+		flushSync();
+
+		expect(target.querySelector('[data-test="server"]')).toBeTruthy();
+		expect(text()).toContain("This code works when your iPhone is on your server's network.");
+		expect(text()).not.toContain('This Mac');
 	});
 
 	it("shows the server's fingerprint beside the code, for the phone to compare", async () => {
@@ -131,15 +188,16 @@ describe('PairDevice', () => {
 		expect(text()).toContain('7KQM 2XFD 9HTR');
 	});
 
-	it('says a phone pairs by typing when this computer could not make a code to scan', async () => {
+	it('opens the address and code to type when there is no code to scan at all', async () => {
 		createPairHandoff.mockResolvedValue({ kind: 'failed', error: 'enroll refused' });
 		mounted = mount(PairDevice, { target, props: { deviceType: 'ios', onpaired: vi.fn() } });
 		await vi.advanceTimersByTimeAsync(0);
 		flushSync();
 
-		expect(target.querySelector('.pair-qr')).toBeNull();
-		expect(text()).toContain('Choose Type the address and code, and type the ones below.');
-		expect(text()).toContain("This computer couldn't make a code to scan");
+		expect(target.querySelector('.pair-qr svg')).toBeNull();
+		expect(text()).toContain("There's no code to scan. Type the address and code below.");
+		expect(text()).toContain('In the app, choose Find my server, then Type the address and code.');
+		expect(text()).toContain('123456');
 		expect(text()).not.toContain('enroll refused');
 	});
 
