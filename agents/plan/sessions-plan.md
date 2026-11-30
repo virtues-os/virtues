@@ -102,6 +102,11 @@ Quoted from the project owner, by date.
 18. **Real data** (2026-11-30): "feel free to use more of my servers data to
     read/test, just DO NOT rm it/overwrite". Tests run on a copy; the
     original is opened read-only.
+19. **What counts as a conversation** (2026-11-30): "Yes, build that". A
+    message session is called a conversation only when two or more people
+    spoke in it. The project owner asked whether the server can always tie a
+    conversation to a person; it cannot, so the rule reads the speakers in
+    the messages and never the person link.
 
 ## Which records get a session
 
@@ -124,7 +129,7 @@ which all assume one table per ontology.
 
 | Table | Migration | Kind columns |
 |---|---|---|
-| `data_message_session` | 0124 | `conversation_id`, `is_group_message` |
+| `data_message_session` | 0124, 0140 | `conversation_id`, `is_group_message`, `is_conversation` |
 | `data_email_session` | 0132 | `conversation_id`, `subject`, `is_automated` |
 | `data_ai_chat_session` | 0132 | `conversation_id` |
 | `data_audio_session` | 0130 (reshaped) | `speaker_mode`, `avg_db` |
@@ -221,6 +226,17 @@ its own with `VIRTUES_EXCHANGE_GAP_MINUTES`, or by fitting 30 or more gap
 labels (`virtues label-gaps`). Reactions are
 members and never start an exchange. Group chats split the same way.
 
+**A conversation needs two people speaking** (`messages::is_conversation`,
+decision 19). Every message belongs to a session, so "Part of", deletion and
+membership work the same everywhere. A session is a conversation when its
+turns, reactions left out, have two or more speakers: you are one, and each
+other sender is one by handle. A code from a short number, an alert, or a text
+you did not answer that day is one voice: it gets no title, is not on a
+person's page, and is not indexed as a conversation, though its messages are
+found as messages and its page still opens. A group chat you only read is a
+conversation. A conversation with no linked person keeps its title and shows
+the sender's number or handle.
+
 The rule rests on hypotheses about message timing, which `virtues session-check`
 tests on any server: replies peak at seconds; between a minute and several hours
 the counts fall off with no valley; the clear break is overnight.
@@ -255,7 +271,8 @@ minutes between two pages, browsers excepted (decision 17).
 conversation that ended in the last two weeks, at most 25 per kind each pass,
 oldest of them first. `virtues summarize-conversations` reaches further back.
 
-- **Who gets a call.** A message conversation with three or more turns; an email
+- **Who gets a call.** A message conversation (two people speaking) with three
+  or more turns; an email
   thread with one email that is not automated; an AI chat with a question and
   an answer. Browsing and audio get none.
 - **What the call is shown.** The turns (each exchange held to its share of
@@ -419,6 +436,7 @@ leave the server. Nothing on a page marks where work happens.
 | 8 | Browsing | `97f776437` |
 | Audit | Eight defects: deletion, search eviction, retries, scale, browsing kept from the model | `9ab6dbbb9` |
 | Audit | Seven smaller defects: the re-cut lock, retries after a failure, lost words, 4am, local-date zones, titling again, removed filings | "fix(sessions): seven smaller audit defects" |
+| Conversations | `is_conversation` on message sessions (migration 0140): titles, a person's page and the conversation index take only sessions where two people spoke | "feat(sessions): a conversation needs two people speaking" |
 | Audio rule | The loudness cut replaced by the speech-pause rule; `changepoint.rs` and `virtues audio-check` removed | "feat(sessions): audio conversations end when speech stops" |
 | Audit | Eleven defects in those fixes: page waits on the lock, retry cap, sender names and the browsing cap in lost words, removed filings across exchanges and merges, and five smaller ones | "fix(sessions): eleven defects an audit found in the smaller fixes" |
 
@@ -456,11 +474,10 @@ cleared title is asked for again at once; a filing you removed stays out.
 
 ## Open decisions
 
-1. **What counts as a conversation.** Many message conversation-days are one
-   message, or one side only (a code, an alert, something you did not answer).
-   Each gets a row today, which keeps membership and linking simple. Open:
-   whether "conversation" needs a reply from each side, and what the rest are
-   called and where they show.
+None. The questions this plan opened are settled in "The project owner's
+decisions". Two of them wait on work elsewhere: telling speakers apart in
+audio (decision 14), which is what would split a conversation that runs for
+hours, and a real trip to judge nights on travel days.
 
 ## Mistakes to avoid
 

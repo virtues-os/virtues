@@ -1202,7 +1202,9 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
                 preview_sql: "COALESCE(t.summary, SUBSTR(t.content, 1, 200))",
                 author_sql: None,
                 timestamp_sql: "t.started_at",
-                embed_where: Some("AND NOT t.is_open AND t.content <> ''"),
+                // One voice is not indexed as a conversation; its messages are
+                // found as messages.
+                embed_where: Some("AND NOT t.is_open AND t.is_conversation AND t.content <> ''"),
             }),
             extraction: None,
             temporal_type: TemporalType::Discrete,

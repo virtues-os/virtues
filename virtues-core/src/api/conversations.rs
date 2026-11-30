@@ -900,7 +900,7 @@ pub async fn for_person(
     let rows = sqlx::query(
         "SELECT * FROM ( \
            SELECT id, title, summary, started_at, ended_at, is_group_message FROM data_message_session \
-           WHERE $1 = ANY(participant_ids) \
+           WHERE $1 = ANY(participant_ids) AND is_conversation \
            UNION ALL \
            SELECT id, COALESCE(title, subject), summary, started_at, ended_at, false FROM data_email_session \
            WHERE $1 = ANY(participant_ids) \
@@ -955,6 +955,7 @@ mod tests {
             is_group: false,
             from_me: false,
             from_name: Some("Nick".into()),
+            from_handle: None,
             body: Some(body.into()),
             provider: "test".into(),
         }
