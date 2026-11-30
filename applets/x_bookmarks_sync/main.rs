@@ -37,8 +37,8 @@ const PROBE_SIZE: u32 = 1;
 /// X's largest page.
 const PAGE_SIZE: u32 = 100;
 
-/// The most posts one run reads. X bills Virtues for each one, so this caps
-/// a run at $2.50 at X's $0.005 a post. Reaching it is said in the summary.
+/// The most posts one run reads. X bills Virtues $0.005 for each one, so
+/// this caps a run at $2.50. Reaching it is said in the summary.
 const MAX_POSTS_PER_RUN: u32 = 500;
 
 /// Runaway guard on requests, for an X answer that keeps handing out new
@@ -51,10 +51,12 @@ const MAX_PAGES: u32 = 10;
 const RECENT_KEEP: usize = 20;
 
 /// The fields asked for on each bookmark. X's API names them `post.*`.
-const POST_FIELDS: &str = "created_at,entities,attachments,note_post,public_metrics,lang,conversation_id";
-const EXPANSIONS: &str = "author_id,attachments.media_keys";
-const USER_FIELDS: &str = "username,name,profile_image_url";
-const MEDIA_FIELDS: &str = "type,url,preview_image_url";
+///
+/// Posts only, with no expansions: X bills each author record ($0.010) and
+/// picture record ($0.005) that comes back with a post. On the first real
+/// sync those made a bookmark cost four times the post itself, so the sync
+/// asks for neither, and a bookmark has no author or picture.
+const POST_FIELDS: &str = "created_at,entities,note_post,public_metrics,lang,conversation_id";
 
 const SIGN_IN_ENDED: &str = "X ended this sign-in. Reconnect X to keep your bookmarks syncing.";
 const OLD_SIGN_IN: &str = "X now uses its own sign-in. Reconnect X to keep your bookmarks syncing.";
@@ -110,9 +112,6 @@ async fn main() -> Result<()> {
         let mut query = vec![
             ("max_results", size.to_string()),
             ("post.fields", POST_FIELDS.to_string()),
-            ("expansions", EXPANSIONS.to_string()),
-            ("user.fields", USER_FIELDS.to_string()),
-            ("media.fields", MEDIA_FIELDS.to_string()),
         ];
         if let Some(t) = &next_token {
             query.push(("pagination_token", t.clone()));

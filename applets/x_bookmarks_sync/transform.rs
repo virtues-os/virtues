@@ -1,9 +1,10 @@
 //! X API v2 bookmarks page → `data_content_bookmark` rows.
 //!
-//! A page is `{ data: [post], includes: { users, media }, meta: { next_token,
-//! result_count } }`. Each post names its author by `author_id` and its
-//! pictures by `attachments.media_keys`; the users and media they name are in
-//! `includes`.
+//! A page is `{ data: [post], meta: { next_token, result_count } }`. The sync
+//! asks for posts only, with no expansions (see `POST_FIELDS` in main.rs), so a
+//! post carries its text, time, links and counts, and nothing about its author
+//! or pictures. The permalink is the id-only form X accepts,
+//! `https://x.com/i/status/{id}`.
 //!
 //! What X does NOT give us: a "bookmarked_at". The list is ordered by save
 //! time (newest first) but carries no save timestamp, only the post's own
@@ -12,14 +13,12 @@
 //! fallback: a post we cannot place in time is skipped rather than stamped
 //! `now()`.
 //!
-//! The rows keep the stable id (`x:bookmark:{id}`) and the metadata keys the
-//! bookmark room reads (`author_name`, `author_picture_url`, `links`,
-//! `media_short_url`).
-
-use std::collections::HashMap;
+//! The rows keep the stable id (`x:bookmark:{id}`). Metadata holds only keys
+//! with a value: the upsert merges metadata, so a key written as null would
+//! erase an author or picture a row got before posts-only reads.
 
 use anyhow::{anyhow, Result};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use sqlx::PgPool;
 use virtues_helpers::bookmarks::{self, BookmarkRow};
 
@@ -50,10 +49,7 @@ pub fn parse_page(body: &Value) -> Result<ParsedPage> {
         None => return Err(anyhow!("X's bookmarks answer had neither data nor meta: {}", problem(&body.to_string()))),
     };
 
-    let users = index(body.pointer("/includes/users"), "id");
-    let media = index(body.pointer("/includes/media"), "media_key");
-
-    let rows = posts.iter().filter_map(|p| parse_post(p, &users, &media)).collect();
+    let rows = posts.iter().filter_map(parse_post).collect();
     let next_token = body
         .pointer("/meta/next_token")
         .and_then(Value::as_str)
@@ -63,20 +59,8 @@ pub fn parse_page(body: &Value) -> Result<ParsedPage> {
     Ok(ParsedPage { rows, next_token })
 }
 
-/// The objects in an `includes` list, by `key`.
-fn index<'a>(list: Option<&'a Value>, key: &str) -> HashMap<&'a str, &'a Value> {
-    list.and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| Some((item.get(key)?.as_str()?, item)))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 /// One post → a bookmark, or `None` when it has no id or no parseable time.
-fn parse_post(post: &Value, users: &HashMap<&str, &Value>, media: &HashMap<&str, &Value>) -> Option<XBookmark> {
+fn parse_post(post: &Value) -> Option<XBookmark> {
     let post_id = post.get("id").and_then(Value::as_str)?.to_string();
 
     // RFC 3339, e.g. "2026-03-05T08:00:00.000Z". No wall-clock fallback: an
@@ -87,97 +71,55 @@ fn parse_post(post: &Value, users: &HashMap<&str, &Value>, media: &HashMap<&str,
         .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
         .map(|dt| dt.with_timezone(&chrono::Utc))?;
 
-    let author = post
-        .get("author_id")
-        .and_then(Value::as_str)
-        .and_then(|id| users.get(id).copied());
-    let username = author.and_then(|u| text_field(u, "username"));
-    let author_name = author.and_then(|u| text_field(u, "name"));
-    // X serves a 48px `_normal` picture by default; the 200px cut of the
-    // same picture is asked for instead, so it stays sharp on a bookmark's
-    // page.
-    let author_picture_url = author
-        .and_then(|u| text_field(u, "profile_image_url"))
-        .filter(|u| u.starts_with("https://"))
-        .map(|u| u.replace("_normal.", "_200x200."));
-
-    // The canonical permalink. Falls back to the id-only form X itself
-    // accepts when the author is missing, so `url` is never empty (the room,
-    // the citation chip and canonicalization all assume it).
-    let url = match &username {
-        Some(h) => format!("https://x.com/{h}/status/{post_id}"),
-        None => format!("https://x.com/i/status/{post_id}"),
-    };
-
     // A long post's full text is in `note_post`; `text` then holds its first
-    // 280 characters.
+    // 280 characters. The links are those of the text that is kept.
     let note = post.get("note_post").filter(|n| n.get("text").is_some());
     let text = note
         .and_then(|n| text_field(n, "text"))
         .or_else(|| text_field(post, "text"));
-    let entity_urls = |v: Option<&Value>| -> Vec<Value> {
-        v.and_then(|v| v.pointer("/entities/urls"))
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default()
-    };
-    let text_urls = if note.is_some() { entity_urls(note) } else { entity_urls(Some(post)) };
-
-    let first_media = post
-        .pointer("/attachments/media_keys")
+    let urls = note
+        .unwrap_or(post)
+        .pointer("/entities/urls")
         .and_then(Value::as_array)
-        .and_then(|keys| keys.first())
-        .and_then(Value::as_str)
-        .and_then(|k| media.get(k).copied());
-    // A photo has `url`; a video or GIF has a still in `preview_image_url`.
-    let thumbnail_url = first_media
-        .and_then(|m| text_field(m, "url").or_else(|| text_field(m, "preview_image_url")));
-    // X appends a short link to the post's own picture at the end of the
-    // text, as a URL entity carrying that picture's `media_key`. The picture
-    // is shown, so the room removes this link from the text.
-    let media_key = first_media.and_then(|m| m.get("media_key")).and_then(Value::as_str);
-    let media_short_url = entity_urls(Some(post))
-        .iter()
-        .chain(text_urls.iter())
-        .find(|u| media_key.is_some() && u.get("media_key").and_then(Value::as_str) == media_key)
-        .and_then(|u| u.get("url").and_then(Value::as_str))
-        .map(String::from);
+        .cloned()
+        .unwrap_or_default();
 
+    let mut metadata = Map::new();
+    metadata.insert("tweet_id".into(), json!(post_id));
+    // A picture's own short link stays one of the links: no picture is shown,
+    // so the room keeps it in the text, where it leads to the picture on X.
+    metadata.insert("links".into(), post_links(&urls));
+    let mut keep = |key: &str, v: Option<&Value>| {
+        if let Some(v) = v.filter(|v| !v.is_null()) {
+            metadata.insert(key.to_string(), v.clone());
+        }
+    };
+    keep("conversation_id_str", post.get("conversation_id"));
+    keep("lang", post.get("lang"));
+    // The key names match the rows written before posts-only reads.
     let metrics = post.get("public_metrics");
-    let metric = |k: &str| metrics.and_then(|m| m.get(k)).cloned().unwrap_or(Value::Null);
+    keep("favorite_count", metrics.and_then(|m| m.get("like_count")));
+    keep("retweet_count", metrics.and_then(|m| m.get("repost_count")));
+    keep("reply_count", metrics.and_then(|m| m.get("reply_count")));
+    keep("bookmark_count", metrics.and_then(|m| m.get("bookmark_count")));
 
     let row = BookmarkRow {
-        url,
+        url: format!("https://x.com/i/status/{post_id}"),
         // A post has no title; its text is the readable content, so it lands
         // as the description (which the room and the embed text both read).
         title: None,
         description: text,
         source_platform: Some("x".to_string()),
         bookmark_type: Some("bookmark".to_string()),
-        author: username.clone(),
+        author: None,
         // Bookmark folders are a separate set of calls, not read yet.
         tags: None,
-        thumbnail_url,
+        thumbnail_url: None,
         timestamp: created_at,
         source_stream_id: format!("x:bookmark:{post_id}"),
         source_table: "x_bookmarks".to_string(),
         source_provider: "x".to_string(),
-        // The key names match the rows written before the official API, so
-        // every X bookmark row has the same shape.
-        metadata: json!({
-            "tweet_id": post_id,
-            "screen_name": username,
-            "conversation_id_str": post.get("conversation_id").and_then(Value::as_str),
-            "lang": post.get("lang").and_then(Value::as_str),
-            "favorite_count": metric("like_count"),
-            "retweet_count": metric("repost_count"),
-            "reply_count": metric("reply_count"),
-            "bookmark_count": metric("bookmark_count"),
-            "author_name": author_name,
-            "author_picture_url": author_picture_url,
-            "links": post_links(&text_urls),
-            "media_short_url": media_short_url,
-        }),
+        metadata: Value::Object(metadata),
     };
 
     Some(XBookmark { post_id, row })
@@ -194,11 +136,10 @@ fn text_field(v: &Value, key: &str) -> Option<String> {
 
 /// The links in a post's text: the short `t.co` link X writes into the text,
 /// where it leads, and the readable form X shows. The room shows where a link
-/// leads and never the short form. A picture's own link is not one of them.
+/// leads and never the short form.
 fn post_links(urls: &[Value]) -> Value {
     let links: Vec<Value> = urls
         .iter()
-        .filter(|u| u.get("media_key").and_then(Value::as_str).is_none())
         .filter_map(|u| {
             let short = u.get("url").and_then(Value::as_str)?;
             let expanded = u.get("expanded_url").and_then(Value::as_str)?;
@@ -236,21 +177,21 @@ pub async fn write_bookmarks(db: &PgPool, items: &[XBookmark]) -> Result<usize> 
 mod tests {
     use super::*;
 
-    /// A bookmarks page in X API v2's shape: a post with a link and a
-    /// picture, a long post whose full text is in `note_post`, and a token
-    /// for the next page. Hand-built, not captured: a real page is one
-    /// person's private bookmarks and must never live in the repo.
+    /// A bookmarks page in X API v2's posts-only shape: a post with a link
+    /// and a picture's short link, a long post whose full text is in
+    /// `note_post`, and a token for the next page. Hand-built, not captured:
+    /// a real page is one person's private bookmarks and must never live in
+    /// the repo.
     fn fixture() -> Value {
         json!({
             "data": [
                 {
                     "id": "1111",
-                    "author_id": "u1",
                     "created_at": "2018-10-10T20:19:24.000Z",
                     "text": "a thing worth keeping https://t.co/aaa https://t.co/pic",
                     "lang": "en",
                     "conversation_id": "1111",
-                    "attachments": { "media_keys": ["3_1"] },
+                    "edit_history_post_ids": ["1111"],
                     "entities": { "urls": [
                         {
                             "start": 22, "end": 38,
@@ -273,7 +214,6 @@ mod tests {
                 },
                 {
                     "id": "2222",
-                    "author_id": "u2",
                     "created_at": "2026-03-05T08:00:00.000Z",
                     "text": "the first part of a long post https://t.co/lng",
                     "note_post": {
@@ -287,51 +227,53 @@ mod tests {
                     }
                 }
             ],
-            "includes": {
-                "users": [
-                    { "id": "u1", "username": "davidokafor", "name": "David Okafor",
-                      "profile_image_url": "https://images.example.com/p/abc_normal.jpg" },
-                    { "id": "u2", "username": "nick", "name": "Nick",
-                      "profile_image_url": "https://images.example.com/p/nick_normal.png" }
-                ],
-                "media": [
-                    { "media_key": "3_1", "type": "photo", "url": "https://images.example.com/m/1.jpg" }
-                ]
-            },
             "meta": { "result_count": 2, "next_token": "NEXT_B" }
         })
     }
 
     #[test]
-    fn parses_posts_with_their_authors_pictures_and_the_next_token() {
+    fn parses_posts_with_their_links_and_the_next_token() {
         let page = parse_page(&fixture()).expect("valid page parses");
         assert_eq!(page.next_token.as_deref(), Some("NEXT_B"));
         assert_eq!(page.rows.len(), 2);
 
         let first = &page.rows[0];
         assert_eq!(first.post_id, "1111");
-        assert_eq!(first.row.url, "https://x.com/davidokafor/status/1111");
+        assert_eq!(first.row.url, "https://x.com/i/status/1111", "posts only: the id-only permalink");
         assert_eq!(
             first.row.description.as_deref(),
             Some("a thing worth keeping https://t.co/aaa https://t.co/pic"),
             "the text is kept as X wrote it; the room swaps the links"
         );
         assert_eq!(first.row.source_stream_id, "x:bookmark:1111");
-        assert_eq!(first.row.author.as_deref(), Some("davidokafor"));
-        assert_eq!(first.row.thumbnail_url.as_deref(), Some("https://images.example.com/m/1.jpg"));
+        assert!(first.row.author.is_none() && first.row.thumbnail_url.is_none());
         assert_eq!(first.row.timestamp.to_rfc3339(), "2018-10-10T20:19:24+00:00");
         let m = &first.row.metadata;
-        assert_eq!(m["author_name"], "David Okafor");
-        assert_eq!(m["author_picture_url"], "https://images.example.com/p/abc_200x200.jpg");
         assert_eq!(
             m["links"],
-            json!([{ "short": "https://t.co/aaa", "expanded": "https://example.com/essay", "display": "example.com/essay" }]),
-            "the picture's own link is not listed"
+            json!([
+                { "short": "https://t.co/aaa", "expanded": "https://example.com/essay", "display": "example.com/essay" },
+                { "short": "https://t.co/pic", "expanded": "https://x.com/davidokafor/status/1111/photo/1", "display": "pic.x.com/pic" }
+            ]),
+            "with no picture shown, the picture's link stays a link"
         );
-        assert_eq!(m["media_short_url"], "https://t.co/pic");
         assert_eq!(m["favorite_count"], 4);
         assert_eq!(m["retweet_count"], 1);
         assert_eq!(m["bookmark_count"], 2);
+    }
+
+    #[test]
+    fn metadata_never_carries_an_empty_author_or_picture() {
+        // The upsert merges metadata, so a null here would erase what a row
+        // already had from before posts-only reads.
+        let page = parse_page(&fixture()).unwrap();
+        for row in &page.rows {
+            let m = row.row.metadata.as_object().unwrap();
+            for key in ["author_name", "author_picture_url", "screen_name", "media_short_url"] {
+                assert!(!m.contains_key(key), "{key} must not be written");
+            }
+            assert!(m.values().all(|v| !v.is_null()), "{m:?}");
+        }
     }
 
     #[test]
@@ -346,19 +288,6 @@ mod tests {
             long.row.metadata["links"],
             json!([{ "short": "https://t.co/rest", "expanded": "https://example.com/rest", "display": "example.com/rest" }])
         );
-        assert_eq!(long.row.metadata["author_name"], "Nick");
-        assert!(long.row.thumbnail_url.is_none());
-        assert!(long.row.metadata["media_short_url"].is_null());
-    }
-
-    #[test]
-    fn a_video_uses_its_still() {
-        let mut f = fixture();
-        f["includes"]["media"] = json!([
-            { "media_key": "3_1", "type": "video", "preview_image_url": "https://images.example.com/m/v.jpg" }
-        ]);
-        let page = parse_page(&f).unwrap();
-        assert_eq!(page.rows[0].row.thumbnail_url.as_deref(), Some("https://images.example.com/m/v.jpg"));
     }
 
     #[test]
@@ -383,15 +312,6 @@ mod tests {
         let page = parse_page(&f).expect("still parses");
         assert_eq!(page.rows.len(), 1);
         assert_eq!(page.rows[0].post_id, "2222");
-    }
-
-    #[test]
-    fn a_missing_author_falls_back_to_the_id_permalink() {
-        let mut f = fixture();
-        f["includes"]["users"] = json!([]);
-        let page = parse_page(&f).expect("parses without authors");
-        assert_eq!(page.rows[0].row.url, "https://x.com/i/status/1111");
-        assert!(page.rows[0].row.author.is_none());
     }
 
     #[test]

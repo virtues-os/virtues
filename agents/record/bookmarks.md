@@ -49,7 +49,12 @@ X's web client before that). The endpoint lists only the 800 most recent
 bookmarks, and X bills every post it returns to the app ($0.005 each), so a
 run first asks for one post and stops when it already has it, and reads at
 most 500 posts. The first sync therefore brings in the 500 most recent
-bookmarks; Virtues pays for these reads (owner's call, 2026-11-30). An earlier measurement found
+bookmarks; Virtues pays for these reads (owner's call, 2026-11-30). X also
+bills each author ($0.010) and picture ($0.005) returned with a post: on the
+first real sync, 123 bookmarks cost $2.42, four times the posts alone. So the
+sync asks for posts only, and an X bookmark has no author or picture; its link
+is the id-only `x.com/i/status/{id}`. X's `username` expansion returned
+nothing when tried. An earlier measurement found
 the endpoint's paging stopped after a few pages; that has not been checked
 against the current API. X's folder endpoints return folder names and post
 ids, and the sync does not read them yet.
