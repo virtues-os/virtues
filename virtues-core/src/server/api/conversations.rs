@@ -35,9 +35,23 @@ struct Rename {
     title: Option<String>,
 }
 
-/// PATCH /api/conversations/:id — rename it.
+/// PATCH /api/conversations/:id — rename it. Clearing your title asks the
+/// Lite slot for one again at once, in the background, whatever the
+/// conversation's age; the page shows its label until it lands.
 async fn rename_handler(State(state): State<AppState>, Path(id): Path<String>, Json(body): Json<Rename>) -> Response {
-    api_response(crate::api::conversations::rename(state.db.pool(), &id, body.title.as_deref()).await)
+    let pool = state.db.pool();
+    let result = crate::api::conversations::rename(pool, &id, body.title.as_deref()).await;
+    if let Ok(c) = &result {
+        if c.title.is_none() {
+            let (pool, id) = (pool.clone(), c.id.clone());
+            tokio::spawn(async move {
+                if let Err(e) = crate::sessionize::summaries::title_again(&pool, &id).await {
+                    tracing::warn!(session = %id, error = %e, "a cleared conversation was not titled again");
+                }
+            });
+        }
+    }
+    api_response(result)
 }
 
 /// GET /api/conversations/of/:id — the conversation a message, an email or

@@ -33,7 +33,7 @@ use serde::Deserialize;
 use sqlx::{PgPool, Row};
 use virtues_registry::models::ModelSlot;
 
-use super::messages::{content, day_tz, load_messages, Msg};
+use super::messages::{content, load_messages, zone_at, Msg};
 use super::Kind;
 use crate::error::{Error, Result};
 
@@ -98,8 +98,24 @@ pub async fn run_pass(
     limit: i64,
     wait_after_failure: bool,
 ) -> Result<PassOutcome> {
+    let ids = due(pool, kind, Some(since), limit, wait_after_failure, None).await?;
+    ask_each(pool, kind, ids).await
+}
+
+/// Title one conversation again now, however old it is: what clearing your
+/// own title asks for. One that is still open, or too short to be worth a
+/// call, is left to the background pass like any other.
+pub async fn title_again(pool: &PgPool, id: &str) -> Result<PassOutcome> {
+    let (kind, id) = crate::api::conversations::resolve(pool, id).await?;
+    let ids = due(pool, kind, None, 1, false, Some(&id)).await?;
+    ask_each(pool, kind, ids).await
+}
+
+/// Ask about each conversation in turn. A failure is stamped, so the
+/// background pass waits a day before asking again.
+async fn ask_each(pool: &PgPool, kind: Kind, ids: Vec<String>) -> Result<PassOutcome> {
     let mut outcome = PassOutcome::default();
-    for id in due(pool, kind, since, limit, wait_after_failure).await? {
+    for id in ids {
         outcome.asked += 1;
         match summarize(pool, kind, &id).await {
             Ok(true) => outcome.written += 1,
@@ -131,12 +147,22 @@ fn worth_a_call(kind: Kind) -> &'static str {
 /// The conversations [`run_pass`] asks about: the newest `limit` that are
 /// due, in the order they happened, so a conversation is titled before the
 /// one that may continue it.
-async fn due(pool: &PgPool, kind: Kind, since: DateTime<Utc>, limit: i64, wait_after_failure: bool) -> Result<Vec<String>> {
+/// With `since` None, however long ago they ended. With `only`, just that
+/// conversation, if it is due.
+async fn due(
+    pool: &PgPool,
+    kind: Kind,
+    since: Option<DateTime<Utc>>,
+    limit: i64,
+    wait_after_failure: bool,
+    only: Option<&str>,
+) -> Result<Vec<String>> {
     Ok(sqlx::query_scalar(&format!(
         "SELECT id FROM ( \
            SELECT id, ended_at FROM {} \
-           WHERE NOT is_open AND summarized_at IS NULL AND ended_at >= $1 AND {} \
+           WHERE NOT is_open AND summarized_at IS NULL AND ($1::timestamptz IS NULL OR ended_at >= $1) AND {} \
              AND (NOT $3 OR summary_tried_at IS NULL OR summary_tried_at < now() - $4::interval) \
+             AND ($6::text IS NULL OR id = $6) \
            ORDER BY ended_at DESC LIMIT $5 \
          ) newest ORDER BY ended_at",
         kind.table(),
@@ -147,6 +173,7 @@ async fn due(pool: &PgPool, kind: Kind, since: DateTime<Utc>, limit: i64, wait_a
     .bind(wait_after_failure)
     .bind(format!("{} seconds", RETRY_AFTER.num_seconds()))
     .bind(limit)
+    .bind(only)
     .fetch_all(pool)
     .await?)
 }
@@ -158,7 +185,9 @@ struct Session {
     is_group: bool,
     started_at: DateTime<Utc>,
     ended_at: DateTime<Utc>,
-    member_count: i32,
+    /// When the cut last wrote the row. The write checks it, so a conversation
+    /// re-cut while the model answered is left for the next pass.
+    updated_at: DateTime<Utc>,
 }
 
 struct Exchange {
@@ -344,22 +373,24 @@ pub async fn summarize(pool: &PgPool, kind: Kind, id: &str) -> Result<bool> {
     let model = crate::virtues_api::completion::background_model_for_slot(pool, ModelSlot::Lite).await?;
 
     let mut tx = pool.begin().await?;
+    // Under the re-cut's lock, a re-cut cannot read the row before this write
+    // and write the old row back after it.
+    super::carry::lock(&mut tx, kind.ontology(), &session.conversation_id).await?;
     // `updated_at` is left alone: it is when the cut last wrote the row, and
     // the pass resumes from it. `summarized_at` says when this was written.
+    // A re-cut since the brief was read changed `updated_at`, and the model
+    // may have read words that are gone, so nothing is written.
     let written = sqlx::query(&format!(
         "UPDATE {} \
          SET title = CASE WHEN is_title_yours THEN title ELSE $2 END, summary = $3, summary_model = $4, summarized_at = now(), summary_tried_at = NULL \
-         WHERE id = $1 AND summarized_at IS NULL AND NOT is_open \
-           AND started_at = $5 AND ended_at = $6 AND member_count = $7",
+         WHERE id = $1 AND summarized_at IS NULL AND NOT is_open AND updated_at = $5",
         kind.table()
     ))
     .bind(&session.id)
     .bind(&answer.title)
     .bind(&answer.summary)
     .bind(&model)
-    .bind(session.started_at)
-    .bind(session.ended_at)
-    .bind(session.member_count)
+    .bind(session.updated_at)
     .execute(&mut *tx)
     .await?;
     if written.rows_affected() == 0 {
@@ -438,7 +469,7 @@ async fn load_exchanges(pool: &PgPool, kind: Kind, session_id: &str) -> Result<V
 /// conversation in the same chat, and the turns.
 async fn message_brief(pool: &PgPool, id: &str) -> Result<Option<Brief>> {
     let row = sqlx::query(
-        "SELECT id, conversation_id, is_group_message, started_at, ended_at, member_count \
+        "SELECT id, conversation_id, is_group_message, started_at, ended_at, updated_at \
          FROM data_message_session WHERE id = $1",
     )
     .bind(id)
@@ -451,7 +482,7 @@ async fn message_brief(pool: &PgPool, id: &str) -> Result<Option<Brief>> {
         is_group: row.try_get("is_group_message")?,
         started_at: row.try_get("started_at")?,
         ended_at: row.try_get("ended_at")?,
-        member_count: row.try_get("member_count")?,
+        updated_at: row.try_get("updated_at")?,
     };
     let exchanges = load_exchanges(pool, Kind::Messages, &session.id).await?;
 
@@ -481,7 +512,7 @@ async fn message_brief(pool: &PgPool, id: &str) -> Result<Option<Brief>> {
     for m in &mut msgs {
         m.from_name = m.from_name.as_deref().and_then(crate::api::day_article::name_to_send);
     }
-    let tz = day_tz(pool, session.started_at.date_naive()).await?;
+    let tz = zone_at(pool, session.started_at).await?;
     let prompt = user_prompt(&session, &exchanges, &msgs, previous.as_ref(), tz);
     Ok(Some(Brief { session, exchanges, previous, prompt }))
 }
@@ -492,7 +523,7 @@ async fn message_brief(pool: &PgPool, id: &str) -> Result<Option<Brief>> {
 async fn thread_brief(pool: &PgPool, kind: Kind, id: &str) -> Result<Option<Brief>> {
     let subject = if kind == Kind::Email { ", subject" } else { ", NULL::text AS subject" };
     let row = sqlx::query(&format!(
-        "SELECT id, conversation_id, started_at, ended_at, member_count{subject} FROM {} WHERE id = $1",
+        "SELECT id, conversation_id, started_at, ended_at, updated_at{subject} FROM {} WHERE id = $1",
         kind.table()
     ))
     .bind(id)
@@ -505,7 +536,7 @@ async fn thread_brief(pool: &PgPool, kind: Kind, id: &str) -> Result<Option<Brie
         is_group: false,
         started_at: row.try_get("started_at")?,
         ended_at: row.try_get("ended_at")?,
-        member_count: row.try_get("member_count")?,
+        updated_at: row.try_get("updated_at")?,
     };
     let subject: Option<String> = row.try_get("subject")?;
     let mut members = super::threads::load_members(pool, kind, &session.conversation_id).await?;
@@ -516,7 +547,7 @@ async fn thread_brief(pool: &PgPool, kind: Kind, id: &str) -> Result<Option<Brie
         }
     }
     let exchanges = if kind == Kind::AiChat { load_exchanges(pool, kind, &session.id).await? } else { Vec::new() };
-    let tz = day_tz(pool, session.started_at.date_naive()).await?;
+    let tz = zone_at(pool, session.started_at).await?;
     let prompt = thread_prompt(kind, subject.as_deref(), &members, &exchanges, tz);
     Ok(Some(Brief { session, exchanges, previous: None, prompt }))
 }
@@ -732,7 +763,7 @@ mod tests {
             is_group: false,
             started_at: t("2026-03-03T19:00:00Z"),
             ended_at: t("2026-03-03T22:00:00Z"),
-            member_count: 3,
+            updated_at: t("2026-03-04T05:00:00Z"),
         };
         let exchanges = [
             Exchange { id: "e1".into(), started_at: t("2026-03-03T19:00:00Z"), ended_at: t("2026-03-03T19:05:00Z") },
@@ -866,7 +897,7 @@ mod db_tests {
         message(pool, "m6", "c1", "2026-03-04T21:30:00Z", true, "Moved to Friday at 7").await;
         // A later message from the same source, so both evenings close.
         message(pool, "m7", "c2", "2026-03-06T12:00:00Z", false, "Unrelated").await;
-        crate::sessionize::messages::run_pass(pool, crate::sessionize::messages::Scope::Everything).await.unwrap();
+        crate::sessionize::messages::run_pass(pool, crate::sessionize::messages::Scope::Everything, Vec::new()).await.unwrap();
         let ids: Vec<String> =
             sqlx::query_scalar("SELECT id FROM data_message_session WHERE conversation_id = 'c1' ORDER BY started_at")
                 .fetch_all(pool)
@@ -900,23 +931,33 @@ mod db_tests {
         let (first, second) = two_evenings(&pool).await;
         let all = at("2026-01-01T00:00:00Z");
         assert_eq!(
-            due(&pool, Kind::Messages, all, 10, true).await.unwrap(),
+            due(&pool, Kind::Messages, Some(all), 10, true, None).await.unwrap(),
             vec![first.clone(), second.clone()],
             "in the order they happened, and the one-message conversation is not due"
         );
-        assert_eq!(due(&pool, Kind::Messages, at("2026-03-04T00:00:00Z"), 10, true).await.unwrap(), vec![second.clone()]);
-        assert_eq!(due(&pool, Kind::Messages, all, 1, true).await.unwrap(), vec![second.clone()], "the newest when there are more");
+        assert_eq!(due(&pool, Kind::Messages, Some(at("2026-03-04T00:00:00Z")), 10, true, None).await.unwrap(), vec![second.clone()]);
+        assert_eq!(due(&pool, Kind::Messages, Some(all), 1, true, None).await.unwrap(), vec![second.clone()], "the newest when there are more");
 
         sqlx::query("UPDATE data_message_session SET summary_tried_at = now() WHERE id = $1")
             .bind(&second)
             .execute(&pool)
             .await
             .unwrap();
-        assert_eq!(due(&pool, Kind::Messages, all, 10, true).await.unwrap(), vec![first.clone()], "a failed call waits a day");
-        assert_eq!(due(&pool, Kind::Messages, all, 10, false).await.unwrap().len(), 2, "the command asks again at once");
+        assert_eq!(due(&pool, Kind::Messages, Some(all), 10, true, None).await.unwrap(), vec![first.clone()], "a failed call waits a day");
+        assert_eq!(due(&pool, Kind::Messages, Some(all), 10, false, None).await.unwrap().len(), 2, "the command asks again at once");
+        assert_eq!(
+            due(&pool, Kind::Messages, Some(at("2030-01-01T00:00:00Z")), 1, false, Some(&first)).await.unwrap(),
+            Vec::<String>::new(),
+            "one conversation still has to be in the window it is asked about in"
+        );
+        assert_eq!(
+            due(&pool, Kind::Messages, None, 1, false, Some(&first)).await.unwrap(),
+            vec![first.clone()],
+            "title_again asks about one conversation, however old"
+        );
 
         write(&pool, &first, "Planning dinner", None).await;
-        assert_eq!(due(&pool, Kind::Messages, all, 10, false).await.unwrap(), vec![second], "a titled conversation is done");
+        assert_eq!(due(&pool, Kind::Messages, Some(all), 10, false, None).await.unwrap(), vec![second], "a titled conversation is done");
     }
 
     #[sqlx::test]
@@ -946,6 +987,14 @@ mod db_tests {
         assert_eq!(suggested, vec![("file".into(), "t_ask".into())]);
         let none: i64 = sqlx::query_scalar("SELECT count(*) FROM app_thread_items WHERE thread_id = 't_ask'").fetch_one(&pool).await.unwrap();
         assert_eq!(none, 0, "a thread not set to Automatic only gets a suggestion");
+
+        // You take the filing out. A later title call that matches the same
+        // thread does not put it back, and the set-aside filing does not use
+        // up the thread's suggestion for the day.
+        crate::api::threads::remove_thread_item(&pool, "t_auto", "/conversation/msess_1?exchange=exch_1").await.unwrap();
+        file_into_threads(&pool, "msess_1", "Planning dinner", &matches, &threads, &exchanges).await;
+        let back: i64 = sqlx::query_scalar("SELECT count(*) FROM app_thread_items WHERE thread_id = 't_auto'").fetch_one(&pool).await.unwrap();
+        assert_eq!(back, 0, "a filing you took out stays out");
     }
 
     #[sqlx::test]
@@ -965,7 +1014,7 @@ mod db_tests {
             .unwrap();
             super::super::threads::resessionize(&pool, Kind::Email, &format!("thread-{id}")).await.unwrap();
         }
-        let due = due(&pool, Kind::Email, at("2026-01-01T00:00:00Z"), 10, true).await.unwrap();
+        let due = due(&pool, Kind::Email, Some(at("2026-01-01T00:00:00Z")), 10, true, None).await.unwrap();
         let person: String = sqlx::query_scalar("SELECT id FROM data_email_session WHERE conversation_id = 'thread-e2'")
             .fetch_one(&pool)
             .await

@@ -10,7 +10,7 @@ use sqlx::{PgPool, Row};
 use crate::api::conversations::{fixed_label, in_threads, InThread, Neighbor};
 use crate::error::{Error, Result};
 use crate::sessionize::browsing::ONTOLOGY;
-use crate::sessionize::messages::day_tz;
+use crate::sessionize::messages::zone_at;
 
 /// The longest title you can give a run, in characters.
 const TITLE_MAX: usize = 120;
@@ -47,12 +47,12 @@ pub struct Browsing {
 async fn label(pool: &PgPool, title: Option<&str>, at: DateTime<Utc>) -> Result<String> {
     Ok(match title {
         Some(t) => t.to_string(),
-        None => format!("Browsing, {}", fixed_label(&at.with_timezone(&day_tz(pool, at.date_naive()).await?))),
+        None => format!("Browsing, {}", fixed_label(&at.with_timezone(&zone_at(pool, at).await?))),
     })
 }
 
 /// The id a run has now: `id`, or where a merge sent it.
-async fn resolve(pool: &PgPool, id: &str) -> Result<String> {
+async fn resolve<'e>(db: impl sqlx::PgExecutor<'e>, id: &str) -> Result<String> {
     let found: Option<String> = sqlx::query_scalar(
         "SELECT id FROM data_browsing_session WHERE id = $1 \
          UNION ALL \
@@ -61,7 +61,7 @@ async fn resolve(pool: &PgPool, id: &str) -> Result<String> {
     )
     .bind(id)
     .bind(ONTOLOGY)
-    .fetch_optional(pool)
+    .fetch_optional(db)
     .await?;
     found.ok_or_else(|| Error::NotFound("That browsing isn't on your server. Its pages may have been deleted.".into()))
 }
@@ -78,20 +78,32 @@ async fn neighbor(pool: &PgPool, started_at: DateTime<Utc>, earlier: bool) -> Re
     Ok(Some(Neighbor { id: r.try_get("id")?, label: label(pool, title.as_deref(), at).await?, started_at: at }))
 }
 
+/// The lock a re-cut of browsing takes, so a write here lands before the
+/// re-cut reads the runs or after it writes the new ones. Returns the id the
+/// run has once the lock is held: a re-cut that finished while this waited
+/// may have merged it away.
+async fn hold(tx: &mut sqlx::PgConnection, id: &str) -> Result<String> {
+    crate::sessionize::carry::lock(&mut *tx, ONTOLOGY, "all").await?;
+    resolve(&mut *tx, id).await
+}
+
 /// One run, whole. Opening it marks it opened.
 pub async fn get_browsing(pool: &PgPool, id: &str) -> Result<Browsing> {
-    let id = resolve(pool, id).await?;
-    let row = sqlx::query(
-        "UPDATE data_browsing_session SET opened_at = COALESCE(opened_at, now()) WHERE id = $1 \
-         RETURNING started_at, ended_at, title, is_open, domains",
-    )
+    let mut tx = pool.begin().await?;
+    let id = hold(&mut tx, id).await?;
+    sqlx::query("UPDATE data_browsing_session SET opened_at = COALESCE(opened_at, now()) WHERE id = $1")
+        .bind(&id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let row = sqlx::query("SELECT started_at, ended_at, title, is_open, domains FROM data_browsing_session WHERE id = $1")
     .bind(&id)
     .fetch_one(pool)
     .await?;
     let started_at: DateTime<Utc> = row.try_get("started_at")?;
     let ended_at: DateTime<Utc> = row.try_get("ended_at")?;
     let title: Option<String> = row.try_get("title")?;
-    let tz = day_tz(pool, started_at.date_naive()).await?;
+    let tz = zone_at(pool, started_at).await?;
 
     let mut pages = Vec::new();
     for r in sqlx::query(
@@ -131,17 +143,19 @@ pub async fn get_browsing(pool: &PgPool, id: &str) -> Result<Browsing> {
 
 /// Name a run, or with `None` give it back to its label.
 pub async fn rename(pool: &PgPool, id: &str, title: Option<&str>) -> Result<Browsing> {
-    let id = resolve(pool, id).await?;
     let title = title.map(|t| t.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|t| !t.is_empty());
     if title.as_ref().is_some_and(|t| t.chars().count() > TITLE_MAX) {
         return Err(Error::InvalidInput(format!("A title can be up to {TITLE_MAX} characters.")));
     }
+    let mut tx = pool.begin().await?;
+    let id = hold(&mut tx, id).await?;
     sqlx::query("UPDATE data_browsing_session SET title = $2, is_title_yours = $3 WHERE id = $1")
         .bind(&id)
         .bind(&title)
         .bind(title.is_some())
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
     get_browsing(pool, &id).await
 }
 

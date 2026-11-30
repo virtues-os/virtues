@@ -1,8 +1,8 @@
 # Sessions: records grouped into the conversations they belong to
 
-**Status:** All nine slices are built on `wave` (2026-11-29 to 2026-11-30), and
-the eight defects an end-to-end audit found are fixed (`9ab6dbbb9`). Nothing
-has run on a real server or shipped. This plan now describes what is built, what
+**Status:** All nine slices are built on `wave` (2026-11-29 to 2026-11-30). The
+eight defects an end-to-end audit found are fixed (`9ab6dbbb9`), and so are
+seven of its eight smaller ones. Nothing has run on a real server or shipped. This plan now describes what is built, what
 is still owed, and the decisions waiting on measurements from a real server.
 When it ships it splits as "When this ships" says.
 
@@ -143,6 +143,17 @@ every re-cut (`sessionize/carry.rs`).
   reason; thread items move with a merged id and go with a gone one; a
   model-filed item's reason and any open `file` or story-arc suggestion naming
   the session go with the words they were written from.
+- **Lost words.** A session counts as having lost members when it holds fewer
+  of the old session's members, or when any line of its old `content` is
+  missing from its new text (`carry::lost_words`), so a deletion and a
+  backfill in one re-cut, or an edited message, still drop what a model wrote.
+  Audio sessions are judged by count alone, since their text is one line of
+  chunk summaries.
+- **One writer at a time.** A re-cut reads the old rows and writes the new ones
+  inside one transaction holding an advisory lock on what it rewrites
+  (`carry::lock`): the conversation, the audio day, or all of browsing.
+  Renaming, opening a page (which sets `opened_at`) and writing a title take
+  the same lock, so none of them is lost to a re-cut running at the same time.
 - Exchange ids are carried the same way inside their parent, with no redirects.
 
 ## When a session is open and closed
@@ -156,6 +167,10 @@ when a member is deleted, a backfill lands in its span, or the rules change.
 | Email and AI chat | A day after its last member (`threads.rs`) |
 | Browsing run | When the next page comes after the browsing gap, or the gap has passed |
 | Audio session | Cut from a finished day, so always closed |
+
+A message, email or AI chat conversation that a background pass fails to cut
+is opened, so a later pass cuts it again even after a restart, and handed to
+the next pass by id, which covers one with no rows yet to open.
 
 ## Where sessions are cut
 
@@ -206,17 +221,19 @@ oldest of them first. `virtues summarize-conversations` reaches further back.
   about (see "Threads"). The summary describes what was said; it does not judge,
   score, diagnose or guess at feelings. An answer that uses a gendered pronoun
   is asked for once more.
-- **Writes are guarded.** A title is written only if the conversation still has
-  the span and members the model read; your own title (`is_title_yours`) is
-  never written over. A session that grew is titled again only while you have
+- **Writes are guarded.** A title is written only if the conversation has not
+  been re-cut since the model was shown it (its `updated_at` is unchanged);
+  your own title (`is_title_yours`) is never written over. A session that grew is titled again only while you have
   not opened it.
 - **Failures wait a day** (`summary_tried_at`), and that stamp survives a
   re-cut unless the conversation's words changed.
+- **Clearing your title** asks the Lite slot for one again at once, in the
+  background, however old the conversation is (`summaries::title_again`).
 
 **Without a model.** Boundaries, ids, exchanges, labels, links made by rules and
 search need none. A conversation with no title shows a fixed label: "Tuesday
-evening" for a message conversation or an AI chat (a start before 5am belongs to
-the night before), its subject for an email thread, "Browsing, Tuesday evening"
+evening" for a message conversation or an AI chat (a start before 4am belongs to
+the night before, where the night splits), its subject for an email thread, "Browsing, Tuesday evening"
 for a run.
 
 **Story arcs** (`sessionize/arcs.rs`). A chain of three or more conversations
@@ -282,7 +299,10 @@ The Lite call names the active threads a conversation is about, each with a
 reason and optionally the exchange:
 
 - **A thread set to Adding: Automatic** gets the item (`added_by = 'model'`,
-  with the reason). Its list shows "Filed: <reason>" with a Remove.
+  with the reason). Its list shows "Filed: <reason>" with a Remove. Removing
+  it stores the filing as a set-aside `file` suggestion
+  (`suggestions::set_aside_filing`), and the model never files a route into a
+  thread where a suggestion to file it was already made or set aside.
 - **Any other active thread** gets a `file` suggestion through the gate in
   [thread-agent-plan.md](thread-agent-plan.md).
 
@@ -345,6 +365,7 @@ leave the server. Nothing on a page marks where work happens.
 | 7 | Filing into threads, story arcs | `2cd619b3b` |
 | 8 | Browsing | `97f776437` |
 | Audit | Eight defects: deletion, search eviction, retries, scale, browsing kept from the model | `9ab6dbbb9` |
+| Audit | Seven smaller defects: the re-cut lock, retries after a failure, lost words, 4am, local-date zones, titling again, removed filings | "fix(sessions): seven smaller audit defects" |
 
 Each was tested with invented data; slices 2, 6 and 7 were tried on the real
 Lite model through a local virtues-api, and slices 3, 6, 7 and 8 in the browser.
@@ -371,21 +392,12 @@ before and after.
 - `continues` links for email and AI chats.
 - Magnet offers, with the thread agent plan's magnets.
 
-**Smaller defects from the audit:**
-- A rename or an `opened_at` written while a re-cut runs can be lost, and two
-  re-cuts of one conversation at once can collide; the old rows are read outside
-  the transaction.
-- The background loop moves its cursor past a conversation that failed.
-- "Lost" and "grew" are judged by time span instead of member ids, so a delete
-  and a backfill in one re-cut keep a title.
-- A conversation starting at 4:30am is labeled as the night before, though the
-  night splits at 4am.
-- Time zones are looked up by the UTC date, a day off on some travel days.
-- After you clear a title, the model writes one again only for conversations
-  from the last two weeks.
-- Removing a model-filed conversation does not stop a later re-title from
-  filing it again.
-- `day_article.rs` keeps a `Chunk.end` field nothing reads since slice 5.
+**A smaller defect from the audit:** `day_article.rs` keeps a `Chunk.end` field
+nothing reads since slice 5. The other seven are fixed: re-cuts and the
+writes that race them take one lock; a failed conversation is opened and
+handed to the next pass; a loss is judged by words as well as count; the
+fixed label turns at 4am; a day's zone is looked up by its local date; a
+cleared title is asked for again at once; a filing you removed stays out.
 
 ## Open decisions
 

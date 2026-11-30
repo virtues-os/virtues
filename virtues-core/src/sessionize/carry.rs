@@ -9,8 +9,14 @@
 //! `agents/plan/sessions-plan.md`, "Ids".
 //!
 //! Members are matched by time: a member belongs to the old session whose
-//! span holds its time. Message conversations and audio sessions both cut a
-//! time-ordered list, so one rule serves both.
+//! span holds its time. Every kind cuts a time-ordered list, so one rule
+//! serves them all. Whether a session lost words is judged from its text
+//! ([`lost_words`]) as well as its count, so a deletion and a backfill in one
+//! re-cut still count as a loss.
+//!
+//! A re-cut reads the old rows and writes the new ones under [`lock`], which
+//! a rename and the page's opened mark take too, so neither is lost to a
+//! re-cut running at the same time and two re-cuts never interleave.
 
 use std::collections::HashMap;
 
@@ -67,6 +73,28 @@ pub fn overlaps(
             m
         })
         .collect()
+}
+
+/// Whether words an old session held are missing from the session that kept
+/// its id: every line of the old `content` must appear in the new one, in
+/// order. A member deleted and another backfilled in one re-cut leaves the
+/// count and the span as they were, so only the words show the loss. An
+/// edited message counts as lost too, since the old words are gone.
+pub fn lost_words(old: &str, new: &str) -> bool {
+    let mut new_lines = new.lines();
+    !old.lines().all(|line| new_lines.any(|n| n == line))
+}
+
+/// Make every writer of one session's rows take turns: a re-cut, a rename
+/// and the mark a page sets when you open it. Held until the transaction
+/// ends. `key` names what one re-cut rewrites: a conversation id, a day, or
+/// every run of browsing.
+pub async fn lock(conn: &mut PgConnection, ontology: &str, key: &str) -> Result<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("{ontology}:{key}"))
+        .execute(conn)
+        .await?;
+    Ok(())
 }
 
 /// Whether a piece that kept old piece `carried`'s id has fewer of its members
@@ -284,4 +312,18 @@ pub async fn cut_again_later(pool: &sqlx::PgPool, table: &str, ontology: &str, i
     crate::search::evict::evict_records(&mut *tx, &[ontology], ids).await?;
     tx.commit().await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn words_are_lost_when_an_old_line_is_missing_from_the_new_text() {
+        assert!(!lost_words("You: Sure\nNick: See you", "You: Sure\nDavid Okafor: Running late\nNick: See you"));
+        assert!(lost_words("You: Sure\nNick: See you", "You: Sure\nDavid Okafor: Running late"));
+        // A line said twice must be there twice.
+        assert!(lost_words("You: Ok\nYou: Ok", "You: Ok"));
+        assert!(!lost_words("", "You: Ok"));
+    }
 }

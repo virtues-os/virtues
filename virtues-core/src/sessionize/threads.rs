@@ -27,7 +27,7 @@ use std::collections::HashMap;
 use chrono::{DateTime, Duration, Utc};
 use sqlx::{PgPool, Row};
 
-use super::carry::{carry, lost_members, mint, overlaps};
+use super::carry::{carry, lost_members, lost_words, mint, overlaps};
 use super::Kind;
 use crate::error::Result;
 
@@ -107,7 +107,7 @@ pub fn assistant_name(provider: &str) -> &'static str {
 }
 
 /// One conversation's members, oldest first.
-pub async fn load_members(pool: &PgPool, kind: Kind, conversation_id: &str) -> Result<Vec<Member>> {
+pub async fn load_members<'e>(db: impl sqlx::PgExecutor<'e>, kind: Kind, conversation_id: &str) -> Result<Vec<Member>> {
     let mut out = Vec::new();
     match kind {
         Kind::Email => {
@@ -117,7 +117,7 @@ pub async fn load_members(pool: &PgPool, kind: Kind, conversation_id: &str) -> R
                  WHERE conversation_id = $1 AND deleted_at_source IS NULL ORDER BY occurred_at, id",
             )
             .bind(conversation_id)
-            .fetch_all(pool)
+            .fetch_all(db)
             .await?
             {
                 let from_me = r.try_get::<Option<String>, _>("direction")?.as_deref() == Some("sent");
@@ -148,7 +148,7 @@ pub async fn load_members(pool: &PgPool, kind: Kind, conversation_id: &str) -> R
                  WHERE conversation_id = $1 AND deleted_at_source IS NULL ORDER BY occurred_at, id",
             )
             .bind(conversation_id)
-            .fetch_all(pool)
+            .fetch_all(db)
             .await?
             {
                 let role: Option<String> = r.try_get("role")?;
@@ -217,6 +217,7 @@ struct OldSession {
     started_at: DateTime<Utc>,
     ended_at: DateTime<Utc>,
     member_count: i32,
+    content: String,
     title: Option<String>,
     summary: Option<String>,
     summary_model: Option<String>,
@@ -230,14 +231,17 @@ struct OldSession {
 /// Rebuild one conversation from its members. A conversation with no members
 /// left is removed.
 pub async fn resessionize(pool: &PgPool, kind: Kind, conversation_id: &str) -> Result<()> {
-    let members = load_members(pool, kind, conversation_id).await?;
+    // Read under the lock a rename and the opened mark take too.
+    let mut tx = pool.begin().await?;
+    super::carry::lock(&mut tx, kind.ontology(), conversation_id).await?;
+    let members = load_members(&mut *tx, kind, conversation_id).await?;
     let table = kind.table();
     let old_rows = sqlx::query(&format!(
-        "SELECT id, started_at, ended_at, member_count, title, summary, summary_model, summarized_at, \
+        "SELECT id, started_at, ended_at, member_count, content, title, summary, summary_model, summarized_at, \
                 summary_tried_at, is_title_yours, opened_at, created_at FROM {table} WHERE conversation_id = $1 ORDER BY started_at"
     ))
     .bind(conversation_id)
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?;
     let mut old = Vec::with_capacity(old_rows.len());
     for r in &old_rows {
@@ -246,6 +250,7 @@ pub async fn resessionize(pool: &PgPool, kind: Kind, conversation_id: &str) -> R
             started_at: r.try_get("started_at")?,
             ended_at: r.try_get("ended_at")?,
             member_count: r.try_get("member_count")?,
+            content: r.try_get::<Option<String>, _>("content")?.unwrap_or_default(),
             title: r.try_get("title")?,
             summary: r.try_get("summary")?,
             summary_model: r.try_get("summary_model")?,
@@ -274,7 +279,7 @@ pub async fn resessionize(pool: &PgPool, kind: Kind, conversation_id: &str) -> R
             )
             .bind(kind.ontology())
             .bind(&old_ids)
-            .fetch_all(pool)
+            .fetch_all(&mut *tx)
             .await?
             {
                 m.entry(r.try_get("session_id")?).or_default().push((
@@ -298,14 +303,13 @@ pub async fn resessionize(pool: &PgPool, kind: Kind, conversation_id: &str) -> R
     )
     .bind(kind.member_table())
     .bind(&ids)
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?
     {
         people.entry(r.try_get("source_id")?).or_default().push(r.try_get("entity_id")?);
     }
 
     let now = Utc::now();
-    let mut tx = pool.begin().await?;
     sqlx::query("DELETE FROM data_session_exchange WHERE session_ontology = $1 AND session_id = ANY($2)")
         .bind(kind.ontology())
         .bind(&old_ids)
@@ -322,7 +326,9 @@ pub async fn resessionize(pool: &PgPool, kind: Kind, conversation_id: &str) -> R
         let first = &ms[0];
         let last = &ms[ms.len() - 1];
         let kept = carried[n].map(|o| &old[o]);
-        let lost = lost_members(&shared[n], carried[n], |o| old[o].member_count);
+        let text = content(ms);
+        let lost = lost_members(&shared[n], carried[n], |o| old[o].member_count)
+            || kept.is_some_and(|o| lost_words(&o.content, &text));
         let grew = carried[n].is_some_and(|o| shared[n].get(&o).copied().unwrap_or(0) < ms.len());
         let retitle = lost || (grew && kept.is_some_and(|o| o.opened_at.is_none()));
         let yours = kept.is_some_and(|o| o.is_title_yours);
@@ -357,7 +363,7 @@ pub async fn resessionize(pool: &PgPool, kind: Kind, conversation_id: &str) -> R
             .bind(last.at)
             .bind(ms.len() as i32)
             .bind(&participants)
-            .bind(content(ms))
+            .bind(&text)
             .bind(if yours { kept.and_then(|o| o.title.clone()) } else { keep(kept.map(|o| &o.title)) })
             .bind(keep(kept.map(|o| &o.summary)))
             .bind(keep(kept.map(|o| &o.summary_model)))
@@ -418,12 +424,16 @@ pub async fn resessionize(pool: &PgPool, kind: Kind, conversation_id: &str) -> R
 pub struct PassOutcome {
     pub conversations: usize,
     pub failed: usize,
+    /// The conversations that failed, for the next pass to try again.
+    pub retry: Vec<String>,
 }
 
 /// Rebuild every conversation of `kind` with a member written or changed
-/// after `since` (every conversation when `None`), and every open one, which
-/// may now close.
-pub async fn run_pass(pool: &PgPool, kind: Kind, since: Option<DateTime<Utc>>) -> Result<PassOutcome> {
+/// after `since` (every conversation when `None`), every open one, which may
+/// now close, and the ones in `retry` that an earlier pass failed. One that
+/// fails is opened, so a later pass rebuilds it even after a restart, and is
+/// returned in [`PassOutcome::retry`] for a conversation with no row to open.
+pub async fn run_pass(pool: &PgPool, kind: Kind, since: Option<DateTime<Utc>>, retry: Vec<String>) -> Result<PassOutcome> {
     let member_table = kind.member_table();
     let mut targets: Vec<String> = sqlx::query_scalar(&format!(
         "SELECT DISTINCT conversation_id FROM {member_table} \
@@ -436,6 +446,7 @@ pub async fn run_pass(pool: &PgPool, kind: Kind, since: Option<DateTime<Utc>>) -
     let open: Vec<String> =
         sqlx::query_scalar(&format!("SELECT conversation_id FROM {} WHERE is_open", kind.table())).fetch_all(pool).await?;
     targets.extend(open);
+    targets.extend(retry);
     targets.sort();
     targets.dedup();
 
@@ -446,6 +457,11 @@ pub async fn run_pass(pool: &PgPool, kind: Kind, since: Option<DateTime<Utc>>) -
             Err(e) => {
                 outcome.failed += 1;
                 tracing::warn!(kind = kind.ontology(), conversation = %crate::ids::generate_id("conv", &[&c]), error = %e, "conversation not rebuilt");
+                sqlx::query(&format!("UPDATE {} SET is_open = true, closed_by = NULL WHERE conversation_id = $1", kind.table()))
+                    .bind(&c)
+                    .execute(pool)
+                    .await?;
+                outcome.retry.push(c);
             }
         }
     }

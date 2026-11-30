@@ -758,6 +758,11 @@ pub async fn touch_thread(pool: &PgPool, id: &str) -> Result<()> {
 /// an active thread set to Adding: Automatic, and never over something
 /// already there, yours or the model's. Returns whether it was filed.
 pub async fn file_by_model(pool: &PgPool, thread_id: &str, url: &str, reason: &str) -> Result<bool> {
+    // You took it out of this thread before, or a suggestion to file it was
+    // already made: the model does not put it back.
+    if crate::api::suggestions::filing_seen(pool, thread_id, url).await? {
+        return Ok(false);
+    }
     let filed = sqlx::query(
         "INSERT INTO app_thread_items (thread_id, url, sort_order, role, added_by, reason) \
          SELECT t.id, $2, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM app_thread_items WHERE thread_id = t.id), \
@@ -924,18 +929,24 @@ pub async fn remove_thread_item(pool: &PgPool, thread_id: &str, url: &str) -> Re
             .map_err(|e| Error::Database(format!("Failed to detach chat from thread: {}", e)))?;
     }
 
-    let result = sqlx::query(r#"DELETE FROM app_thread_items WHERE thread_id = $1 AND url = $2"#)
-        .bind(thread_id)
-        .bind(url)
-        .execute(pool)
-        .await
-        .map_err(|e| Error::Database(format!("Failed to remove thread item: {}", e)))?;
+    let removed: Option<String> =
+        sqlx::query_scalar(r#"DELETE FROM app_thread_items WHERE thread_id = $1 AND url = $2 RETURNING added_by"#)
+            .bind(thread_id)
+            .bind(url)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| Error::Database(format!("Failed to remove thread item: {}", e)))?;
 
-    if result.rows_affected() == 0 {
+    let Some(added_by) = removed else {
         return Err(Error::NotFound(format!(
             "Member not found in thread: {} / {}",
             thread_id, url
         )));
+    };
+    // A conversation the model filed is titled again after a re-cut, and that
+    // call would file it here again. Setting the filing aside stops it.
+    if added_by == "model" {
+        crate::api::suggestions::set_aside_filing(pool, thread_id, url).await?;
     }
 
     if let Err(e) = touch_thread(pool, thread_id).await {

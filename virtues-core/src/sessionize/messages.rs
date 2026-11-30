@@ -34,8 +34,9 @@
 //! closes it too.
 //!
 //! **What changes when members are lost.** A carried session or exchange that
-//! lost a member keeps its id but drops its title, summary and heading, which
-//! were written from words that are gone, and the reasons on its links. A
+//! lost a member, or any of its words, keeps its id but drops its title,
+//! summary and heading, which were written from words that are gone, and the
+//! reasons on its links. A
 //! session that is gone takes its links with it. Text written by a model
 //! never outlives the messages it was written from.
 //!
@@ -47,7 +48,7 @@ use std::collections::HashMap;
 use chrono::{DateTime, Datelike as _, Duration, NaiveDate, TimeZone, Utc};
 use sqlx::{PgPool, Row};
 
-use super::carry::{carry, lost_members, mint, overlaps};
+use super::carry::{carry, lost_members, lost_words, mint, overlaps};
 #[cfg(test)]
 use super::carry::holder;
 use crate::error::Result;
@@ -185,6 +186,19 @@ pub(crate) async fn day_tz(pool: &PgPool, date: NaiveDate) -> Result<chrono_tz::
     Ok(name.parse().unwrap_or(chrono_tz::UTC))
 }
 
+/// The zone the local day holding `at` is windowed in. A day's zone is
+/// looked up by its local date, and the UTC date is a day off for part of
+/// every day away from UTC, so the date is checked in the zone it gives.
+pub(crate) async fn zone_at(pool: &PgPool, at: DateTime<Utc>) -> Result<chrono_tz::Tz> {
+    let utc_date = at.date_naive();
+    let tz = day_tz(pool, utc_date).await?;
+    let local_date = at.with_timezone(&tz).date_naive();
+    if local_date == utc_date {
+        return Ok(tz);
+    }
+    day_tz(pool, local_date).await
+}
+
 /// One session as a cut finds it: a range of the messages, and the exchanges
 /// inside it as ranges of the same messages.
 #[derive(Debug, Clone, PartialEq)]
@@ -288,6 +302,7 @@ struct OldSession {
     started_at: DateTime<Utc>,
     ended_at: DateTime<Utc>,
     member_count: i32,
+    content: String,
     title: Option<String>,
     summary: Option<String>,
     summary_model: Option<String>,
@@ -326,6 +341,10 @@ impl std::ops::AddAssign for Outcome {
 
 /// Re-cut one conversation from `from` on (everything when `None`).
 pub async fn resessionize(pool: &PgPool, conversation_id: &str, from: Option<DateTime<Utc>>, ctx: &Context) -> Result<Outcome> {
+    // Everything is read under the lock, so a rename or an opened mark lands
+    // before the old rows are read or after the new ones are written.
+    let mut tx = pool.begin().await?;
+    super::carry::lock(&mut tx, ONTOLOGY, conversation_id).await?;
     let range_start: Option<DateTime<Utc>> = match from {
         None => None,
         Some(f) => {
@@ -335,16 +354,16 @@ pub async fn resessionize(pool: &PgPool, conversation_id: &str, from: Option<Dat
             )
             .bind(conversation_id)
             .bind(reach)
-            .fetch_one(pool)
+            .fetch_one(&mut *tx)
             .await?;
             Some(earliest.map_or(reach, |e| e.min(reach)))
         }
     };
 
-    let msgs = load_messages(pool, conversation_id, range_start, None).await?;
+    let msgs = load_messages(&mut *tx, conversation_id, range_start, None).await?;
 
     let old_rows = sqlx::query(
-        "SELECT id, started_at, ended_at, member_count, title, summary, summary_model, summarized_at, \
+        "SELECT id, started_at, ended_at, member_count, content, title, summary, summary_model, summarized_at, \
                 summary_tried_at, is_title_yours, opened_at, created_at \
          FROM data_message_session \
          WHERE conversation_id = $1 AND ($2::timestamptz IS NULL OR started_at >= $2) \
@@ -352,7 +371,7 @@ pub async fn resessionize(pool: &PgPool, conversation_id: &str, from: Option<Dat
     )
     .bind(conversation_id)
     .bind(range_start)
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?;
     let mut old = Vec::with_capacity(old_rows.len());
     for r in &old_rows {
@@ -361,6 +380,7 @@ pub async fn resessionize(pool: &PgPool, conversation_id: &str, from: Option<Dat
             started_at: r.try_get("started_at")?,
             ended_at: r.try_get("ended_at")?,
             member_count: r.try_get("member_count")?,
+            content: r.try_get::<Option<String>, _>("content")?.unwrap_or_default(),
             title: r.try_get("title")?,
             summary: r.try_get("summary")?,
             summary_model: r.try_get("summary_model")?,
@@ -380,7 +400,7 @@ pub async fn resessionize(pool: &PgPool, conversation_id: &str, from: Option<Dat
     )
     .bind(ONTOLOGY)
     .bind(&old_ids)
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?;
     let mut old_exchanges: HashMap<String, Vec<OldExchange>> = HashMap::new();
     for r in &ex_rows {
@@ -402,7 +422,7 @@ pub async fn resessionize(pool: &PgPool, conversation_id: &str, from: Option<Dat
          WHERE source_table = 'data_communication_message' AND entity_type = 'person' AND source_id = ANY($1)",
     )
     .bind(&ids)
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?;
     let mut people: HashMap<String, Vec<String>> = HashMap::new();
     for r in &ref_rows {
@@ -416,7 +436,6 @@ pub async fn resessionize(pool: &PgPool, conversation_id: &str, from: Option<Dat
     let shared = overlaps(&times, &session_ranges, &old_spans);
     let carried = carry(&shared);
 
-    let mut tx = pool.begin().await?;
     sqlx::query("DELETE FROM data_session_exchange WHERE session_ontology = $1 AND session_id = ANY($2)")
         .bind(ONTOLOGY)
         .bind(&old_ids)
@@ -437,10 +456,13 @@ pub async fn resessionize(pool: &PgPool, conversation_id: &str, from: Option<Dat
         let first = &members[0];
         let last = &members[members.len() - 1];
         let kept = carried[n].map(|o| &old[o]);
-        // A carried session that lost a member drops what the model wrote from
-        // it. One that gained members is titled again while you have not
-        // opened it, so a title you have read does not change under you.
-        let lost = lost_members(&shared[n], carried[n], |o| old[o].member_count);
+        let text = content(members);
+        // A carried session that lost a member or any of its words drops what
+        // the model wrote from it. One that gained members is titled again
+        // while you have not opened it, so a title you have read does not
+        // change under you.
+        let lost = lost_members(&shared[n], carried[n], |o| old[o].member_count)
+            || kept.is_some_and(|o| lost_words(&o.content, &text));
         let grew = carried[n].is_some_and(|o| shared[n].get(&o).copied().unwrap_or(0) < members.len());
         let retitle = lost || (grew && kept.is_some_and(|o| o.opened_at.is_none()));
         let yours = kept.is_some_and(|o| o.is_title_yours);
@@ -485,7 +507,7 @@ pub async fn resessionize(pool: &PgPool, conversation_id: &str, from: Option<Dat
         .bind(last.at)
         .bind(members.len() as i32)
         .bind(&participants)
-        .bind(content(members))
+        .bind(&text)
         // Your title stays whatever happens to the members.
         .bind(if yours { kept.and_then(|o| o.title.clone()) } else { keep(kept.map(|o| &o.title)) })
         .bind(keep(kept.map(|o| &o.summary)))
@@ -544,8 +566,8 @@ pub async fn resessionize(pool: &PgPool, conversation_id: &str, from: Option<Dat
 
 /// One conversation's messages in order, from `from` and up to `to` (each
 /// open when `None`).
-pub(crate) async fn load_messages(
-    pool: &PgPool,
+pub(crate) async fn load_messages<'e>(
+    db: impl sqlx::PgExecutor<'e>,
     conversation_id: &str,
     from: Option<DateTime<Utc>>,
     to: Option<DateTime<Utc>>,
@@ -565,7 +587,7 @@ pub(crate) async fn load_messages(
     .bind(conversation_id)
     .bind(from)
     .bind(to)
-    .fetch_all(pool)
+    .fetch_all(db)
     .await?;
     let mut msgs = Vec::with_capacity(rows.len());
     for r in &rows {
@@ -620,11 +642,18 @@ pub struct PassOutcome {
     pub conversations: usize,
     pub failed: usize,
     pub written: Outcome,
+    /// The conversations that failed, each with where its re-cut began, for
+    /// the next pass to try again.
+    pub retry: Vec<(String, Option<DateTime<Utc>>)>,
 }
 
-/// Re-cut the conversations `scope` names. A conversation that fails is logged
-/// and counted; the rest still run.
-pub async fn run_pass(pool: &PgPool, scope: Scope) -> Result<PassOutcome> {
+/// Re-cut the conversations `scope` names, and the ones in `retry` that an
+/// earlier pass failed. A conversation that fails is logged and counted; the
+/// rest still run. Its sessions from where it failed are opened, so a later
+/// pass cuts them again even after a restart, and it is returned in
+/// [`PassOutcome::retry`], since a conversation with no sessions yet has none
+/// to open.
+pub async fn run_pass(pool: &PgPool, scope: Scope, retry: Vec<(String, Option<DateTime<Utc>>)>) -> Result<PassOutcome> {
     let scope = match scope {
         Scope::Auto => {
             let newest: Option<DateTime<Utc>> =
@@ -703,6 +732,14 @@ pub async fn run_pass(pool: &PgPool, scope: Scope) -> Result<PassOutcome> {
         }
     }
 
+    for (c, from) in retry {
+        let e = targets.entry(c).or_insert(from);
+        *e = match (*e, from) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            _ => None,
+        };
+    }
+
     let mut outcome = PassOutcome::default();
     if targets.is_empty() {
         return Ok(outcome);
@@ -731,6 +768,15 @@ pub async fn run_pass(pool: &PgPool, scope: Scope) -> Result<PassOutcome> {
                 // The conversation id can hold a phone number, so the log
                 // names it by a hash.
                 tracing::warn!(conversation = %crate::ids::generate_id("conv", &[&conversation]), error = %e, "message sessions not rebuilt for a conversation");
+                sqlx::query(
+                    "UPDATE data_message_session SET is_open = true, closed_by = NULL \
+                     WHERE conversation_id = $1 AND ($2::timestamptz IS NULL OR ended_at >= $2)",
+                )
+                .bind(&conversation)
+                .bind(from)
+                .execute(pool)
+                .await?;
+                outcome.retry.push((conversation, from));
             }
         }
     }
@@ -916,7 +962,7 @@ mod tests {
         insert(&pool, "m1", "conv_a", "2025-03-01T20:00:00Z").await;
         insert(&pool, "m2", "conv_a", "2025-03-01T20:05:00Z").await;
         insert(&pool, "m3", "conv_a", "2025-03-02T20:00:00Z").await;
-        run_pass(&pool, Scope::Everything).await.unwrap();
+        run_pass(&pool, Scope::Everything, Vec::new()).await.unwrap();
         let first = sessions(&pool).await;
         assert_eq!(first.iter().map(|s| s.1).collect::<Vec<_>>(), vec![2, 1]);
 
@@ -930,7 +976,7 @@ mod tests {
             .unwrap();
         let since = Utc::now() - Duration::minutes(1);
         insert(&pool, "m0", "conv_a", "2025-03-01T19:58:00Z").await;
-        run_pass(&pool, Scope::Since(since)).await.unwrap();
+        run_pass(&pool, Scope::Since(since), Vec::new()).await.unwrap();
         let grown = sessions(&pool).await;
         assert_eq!(grown.iter().map(|s| s.0.clone()).collect::<Vec<_>>(), first.iter().map(|s| s.0.clone()).collect::<Vec<_>>());
         assert_eq!(grown[0].1, 3);
@@ -947,7 +993,7 @@ mod tests {
         // The second evening was never opened, so one that grows is titled again.
         let since = Utc::now() - Duration::minutes(1);
         insert(&pool, "m4", "conv_a", "2025-03-02T19:58:00Z").await;
-        run_pass(&pool, Scope::Since(since)).await.unwrap();
+        run_pass(&pool, Scope::Since(since), Vec::new()).await.unwrap();
         assert_eq!(sessions(&pool).await[1].2, None, "an unopened session that grew is titled again");
 
         // Deleting the second evening's messages removes its session.
@@ -961,7 +1007,7 @@ mod tests {
     async fn a_closed_evening_is_closed_and_the_newest_waits_for_its_source(pool: PgPool) {
         insert(&pool, "m1", "conv_a", "2025-03-01T20:00:00Z").await;
         insert(&pool, "m2", "conv_a", "2025-03-02T20:00:00Z").await;
-        run_pass(&pool, Scope::Everything).await.unwrap();
+        run_pass(&pool, Scope::Everything, Vec::new()).await.unwrap();
         let rows: Vec<(bool, Option<String>)> =
             sqlx::query_as("SELECT is_open, closed_by FROM data_message_session ORDER BY started_at")
                 .fetch_all(&pool)
@@ -973,7 +1019,7 @@ mod tests {
 
         // A message now, with nothing from its source after tonight: open.
         insert(&pool, "m3", "conv_b", &Utc::now().to_rfc3339()).await;
-        run_pass(&pool, Scope::Everything).await.unwrap();
+        run_pass(&pool, Scope::Everything, Vec::new()).await.unwrap();
         let open: bool = sqlx::query_scalar("SELECT is_open FROM data_message_session WHERE conversation_id = 'conv_b'")
             .fetch_one(&pool)
             .await
@@ -990,7 +1036,7 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        run_pass(&pool, Scope::Everything).await.unwrap();
+        run_pass(&pool, Scope::Everything, Vec::new()).await.unwrap();
         assert_eq!(sessions(&pool).await[0].1, 2);
     }
 
@@ -999,7 +1045,7 @@ mod tests {
         for (id, t) in [("m1", "2025-03-01T20:00:00Z"), ("m2", "2025-03-01T20:05:00Z"), ("m3", "2025-03-01T20:10:00Z")] {
             insert(&pool, id, "conv_a", t).await;
         }
-        run_pass(&pool, Scope::Everything).await.unwrap();
+        run_pass(&pool, Scope::Everything, Vec::new()).await.unwrap();
         let id = sessions(&pool).await[0].0.clone();
         let route = format!("/conversation/{id}");
         for (sql, binds) in [
@@ -1042,14 +1088,49 @@ mod tests {
     }
 
     #[sqlx::test]
+    async fn a_deletion_and_a_backfill_in_one_re_cut_still_drop_the_title(pool: PgPool) {
+        for (id, t) in [("m1", "2025-03-01T20:00:00Z"), ("m2", "2025-03-01T20:05:00Z"), ("m3", "2025-03-01T20:10:00Z")] {
+            insert(&pool, id, "conv_a", t).await;
+        }
+        run_pass(&pool, Scope::Everything, Vec::new()).await.unwrap();
+        sqlx::query("UPDATE data_message_session SET title = 'Invented title', opened_at = now()").execute(&pool).await.unwrap();
+        // One message is edited at its source and another arrives in the same
+        // span: the count and span stay as they were, the words do not.
+        let since = Utc::now() - Duration::minutes(1);
+        sqlx::query("UPDATE data_communication_message SET body = 'Different words', updated_at = now() WHERE id = 'm2'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE data_communication_message SET deleted_at_source = now(), updated_at = now() WHERE id = 'm3'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        insert(&pool, "m4", "conv_a", "2025-03-01T20:10:00Z").await;
+        run_pass(&pool, Scope::Since(since), Vec::new()).await.unwrap();
+        let after = sessions(&pool).await;
+        assert_eq!((after[0].1, after[0].2.as_deref()), (3, None));
+    }
+
+    #[sqlx::test]
+    async fn a_conversation_handed_back_for_retry_is_cut_again(pool: PgPool) {
+        insert(&pool, "m1", "conv_a", "2025-03-01T20:00:00Z").await;
+        run_pass(&pool, Scope::Everything, Vec::new()).await.unwrap();
+        // Nothing changed since, so only the retry names it.
+        let quiet = run_pass(&pool, Scope::Since(Utc::now()), Vec::new()).await.unwrap();
+        assert_eq!(quiet.conversations, 0);
+        let again = run_pass(&pool, Scope::Since(Utc::now()), vec![("conv_a".to_string(), None)]).await.unwrap();
+        assert_eq!((again.conversations, again.retry.len()), (1, 0));
+    }
+
+    #[sqlx::test]
     async fn a_failed_title_waits_its_day_across_a_re_cut(pool: PgPool) {
         insert(&pool, "m1", "conv_a", "2025-03-01T20:00:00Z").await;
         insert(&pool, "m2", "conv_a", "2025-03-01T20:05:00Z").await;
-        run_pass(&pool, Scope::Everything).await.unwrap();
+        run_pass(&pool, Scope::Everything, Vec::new()).await.unwrap();
         sqlx::query("UPDATE data_message_session SET summary_tried_at = now()").execute(&pool).await.unwrap();
         // A message the next evening re-cuts the evening before it.
         insert(&pool, "m3", "conv_a", "2025-03-02T20:00:00Z").await;
-        run_pass(&pool, Scope::Since(chrono::Utc::now() - Duration::minutes(1))).await.unwrap();
+        run_pass(&pool, Scope::Since(chrono::Utc::now() - Duration::minutes(1)), Vec::new()).await.unwrap();
         let tried: Vec<bool> =
             sqlx::query_scalar("SELECT summary_tried_at IS NOT NULL FROM data_message_session ORDER BY started_at")
                 .fetch_all(&pool)

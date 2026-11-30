@@ -453,6 +453,7 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
             let o = crate::sessionize::messages::run_pass(
                 virtues.database.pool(),
                 crate::sessionize::messages::Scope::Everything,
+                Vec::new(),
             )
             .await?;
             println!(

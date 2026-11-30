@@ -113,7 +113,7 @@ pub async fn suggest(pool: &PgPool) -> Result<bool> {
         for r in rows.iter().take(EVIDENCE_MAX) {
             let id: String = r.try_get("id")?;
             let at: DateTime<Utc> = r.try_get("started_at")?;
-            let tz = crate::sessionize::messages::day_tz(pool, at.date_naive()).await?;
+            let tz = crate::sessionize::messages::zone_at(pool, at).await?;
             let date: NaiveDate = at.with_timezone(&tz).date_naive();
             days.insert(date);
             let label = labels.get(&id).cloned().unwrap_or_else(|| "A conversation".into());

@@ -189,6 +189,7 @@ struct OldRun {
     started_at: DateTime<Utc>,
     ended_at: DateTime<Utc>,
     member_count: i32,
+    content: String,
     title: Option<String>,
     is_title_yours: bool,
     opened_at: Option<DateTime<Utc>>,
@@ -197,6 +198,10 @@ struct OldRun {
 
 /// Cut again every run from `from` on (everything when `None`).
 pub async fn rebuild(pool: &PgPool, from: Option<DateTime<Utc>>) -> Result<usize> {
+    // One re-cut at a time, and a rename or an opened mark lands before the
+    // old runs are read or after the new ones are written.
+    let mut tx = pool.begin().await?;
+    super::carry::lock(&mut tx, ONTOLOGY, "all").await?;
     let range_start: Option<DateTime<Utc>> = match from {
         None => None,
         Some(f) => {
@@ -204,7 +209,7 @@ pub async fn rebuild(pool: &PgPool, from: Option<DateTime<Utc>>) -> Result<usize
             let earliest: Option<DateTime<Utc>> =
                 sqlx::query_scalar("SELECT min(started_at) FROM data_browsing_session WHERE ended_at >= $1")
                     .bind(reach)
-                    .fetch_one(pool)
+                    .fetch_one(&mut *tx)
                     .await?;
             Some(earliest.map_or(reach, |e| e.min(reach)))
         }
@@ -217,7 +222,7 @@ pub async fn rebuild(pool: &PgPool, from: Option<DateTime<Utc>>) -> Result<usize
          ORDER BY occurred_at, id",
     )
     .bind(range_start)
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?
     {
         visits.push(Visit {
@@ -237,16 +242,16 @@ pub async fn rebuild(pool: &PgPool, from: Option<DateTime<Utc>>) -> Result<usize
     )
     .bind(&browsers)
     .bind(range_start)
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?;
 
     let mut old = Vec::new();
     for r in sqlx::query(
-        "SELECT id, started_at, ended_at, member_count, title, is_title_yours, opened_at, created_at FROM data_browsing_session \
-         WHERE ($1::timestamptz IS NULL OR started_at >= $1) ORDER BY started_at",
+        "SELECT id, started_at, ended_at, member_count, content, title, is_title_yours, opened_at, created_at \
+         FROM data_browsing_session WHERE ($1::timestamptz IS NULL OR started_at >= $1) ORDER BY started_at",
     )
     .bind(range_start)
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?
     {
         old.push(OldRun {
@@ -254,6 +259,7 @@ pub async fn rebuild(pool: &PgPool, from: Option<DateTime<Utc>>) -> Result<usize
             started_at: r.try_get("started_at")?,
             ended_at: r.try_get("ended_at")?,
             member_count: r.try_get("member_count")?,
+            content: r.try_get::<Option<String>, _>("content")?.unwrap_or_default(),
             title: r.try_get("title")?,
             is_title_yours: r.try_get("is_title_yours")?,
             opened_at: r.try_get("opened_at")?,
@@ -271,7 +277,6 @@ pub async fn rebuild(pool: &PgPool, from: Option<DateTime<Utc>>) -> Result<usize
     let carried = carry(&shared);
     let now = Utc::now();
 
-    let mut tx = pool.begin().await?;
     sqlx::query("DELETE FROM data_browsing_session WHERE id = ANY($1)").bind(&old_ids).execute(&mut *tx).await?;
     let (mut kept_ids, mut lost_ids, mut new_ids) = (Vec::new(), Vec::new(), Vec::new());
     let mut written = 0;
@@ -280,11 +285,14 @@ pub async fn rebuild(pool: &PgPool, from: Option<DateTime<Utc>>) -> Result<usize
         let (first, last) = (&vs[0], &vs[vs.len() - 1]);
         let kept = carried[n].map(|o| &old[o]);
         let id = kept.map_or_else(|| mint("bsess", &first.at.to_rfc3339()), |o| o.id.clone());
+        let text = content(vs);
         if kept.is_some() {
             kept_ids.push(id.clone());
             // A run that lost pages leaves search until it is embedded again
             // from the pages that are left.
-            if super::carry::lost_members(&shared[n], carried[n], |o| old[o].member_count) {
+            if super::carry::lost_members(&shared[n], carried[n], |o| old[o].member_count)
+                || kept.is_some_and(|o| super::carry::lost_words(&o.content, &text))
+            {
                 lost_ids.push(id.clone());
             }
         }
@@ -307,7 +315,7 @@ pub async fn rebuild(pool: &PgPool, from: Option<DateTime<Utc>>) -> Result<usize
         .bind(last.at)
         .bind(vs.len() as i32)
         .bind(top_sites(vs))
-        .bind(content(vs))
+        .bind(&text)
         .bind(yours.and_then(|o| o.title.clone()))
         .bind(yours.is_some())
         .bind(kept.and_then(|o| o.opened_at))

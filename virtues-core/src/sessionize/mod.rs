@@ -99,15 +99,20 @@ pub fn spawn(pool: PgPool) {
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut message_since: Option<DateTime<Utc>> = None;
         let mut thread_since: HashMap<Kind, DateTime<Utc>> = HashMap::new();
+        // Conversations a pass failed. The cursor moves on past them, so each
+        // pass is handed the last one's failures to try again.
+        let mut message_retry: Vec<(String, Option<DateTime<Utc>>)> = Vec::new();
+        let mut thread_retry: HashMap<Kind, Vec<String>> = HashMap::new();
         let mut browsing_since: Option<DateTime<Utc>> = None;
         let mut healed_at: Option<DateTime<Utc>> = None;
         loop {
             ticker.tick().await;
             let started = Utc::now();
             let scope = message_since.map_or(messages::Scope::Auto, messages::Scope::Since);
-            match messages::run_pass(&pool, scope).await {
+            match messages::run_pass(&pool, scope, message_retry.clone()).await {
                 Ok(o) => {
                     message_since = Some(started - messages::SINCE_SLACK);
+                    message_retry = o.retry;
                     if o.conversations > 0 || o.failed > 0 {
                         tracing::info!(
                             conversations = o.conversations,
@@ -127,13 +132,15 @@ pub fn spawn(pool: PgPool) {
                     Some(t) => Ok(Some(*t)),
                     None => threads::resume_from(&pool, kind).await,
                 };
+                let retry = thread_retry.get(&kind).cloned().unwrap_or_default();
                 let pass = match since {
-                    Ok(since) => threads::run_pass(&pool, kind, since).await,
+                    Ok(since) => threads::run_pass(&pool, kind, since, retry).await,
                     Err(e) => Err(e),
                 };
                 match pass {
                     Ok(o) => {
                         thread_since.insert(kind, started - messages::SINCE_SLACK);
+                        thread_retry.insert(kind, o.retry);
                         if o.conversations > 0 || o.failed > 0 {
                             tracing::info!(kind = kind.ontology(), conversations = o.conversations, failed = o.failed, "conversations rebuilt");
                         }

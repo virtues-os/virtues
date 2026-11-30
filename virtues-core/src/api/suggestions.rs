@@ -256,7 +256,13 @@ pub async fn propose(pool: &PgPool, new: NewSuggestion) -> Result<Proposed> {
     let today_start = local_day_start(pool).await?;
     let at_limit: bool = match thread_id {
         Some(thread_id) => {
-            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app_suggestions WHERE thread_id = $1 AND created_at >= $2)")
+            // A filing you took out of a thread is stored set aside the moment
+            // it is written (`set_aside_filing`). It was never suggested, so it
+            // does not count.
+            sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM app_suggestions WHERE thread_id = $1 AND created_at >= $2 \
+                 AND decided_at IS DISTINCT FROM created_at)",
+            )
                 .bind(thread_id)
                 .bind(today_start)
                 .fetch_one(pool)
@@ -325,6 +331,37 @@ pub async fn propose(pool: &PgPool, new: NewSuggestion) -> Result<Proposed> {
         return Ok(Proposed::Refused(Refused::Repeat));
     }
     Ok(Proposed::Made(id))
+}
+
+/// Remember that you took a filing out of a thread, so neither a `file`
+/// suggestion nor a thread set to Adding: Automatic puts it back. It is stored
+/// as a set-aside `file` suggestion under the key a suggestion to file it
+/// would have, since that key is unique across every status.
+pub async fn set_aside_filing(pool: &PgPool, thread_id: &str, route: &str) -> Result<()> {
+    let key = key(Kind::File, Some(thread_id), route.trim());
+    sqlx::query(
+        "INSERT INTO app_suggestions (id, key, kind, thread_id, sentence, evidence, payload, status, decided_at) \
+         VALUES ($1, $2, 'file', $3, 'You took this out of the thread.', \
+                 jsonb_build_array(jsonb_build_object('text', 'Taken out of the thread', 'route', $4::text)), \
+                 jsonb_build_object('route', $4::text), 'dismissed', now()) \
+         ON CONFLICT (key) DO UPDATE SET status = 'dismissed', decided_at = now()",
+    )
+    .bind(generate_id(PREFIX, &[&key]))
+    .bind(&key)
+    .bind(thread_id)
+    .bind(route.trim())
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Whether filing `route` into this thread was suggested before, or taken
+/// out of it: either way it is not filed again without you.
+pub async fn filing_seen(pool: &PgPool, thread_id: &str, route: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app_suggestions WHERE key = $1)")
+        .bind(key(Kind::File, Some(thread_id), route.trim()))
+        .fetch_one(pool)
+        .await?)
 }
 
 /// Whether the owner's Settings switch for suggestions is on.
