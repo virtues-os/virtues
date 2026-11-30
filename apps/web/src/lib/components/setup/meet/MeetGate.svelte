@@ -23,10 +23,13 @@
 		onconnect: (source: GateSource) => void;
 		oncontinue: () => void;
 		onskip: () => void;
+		/** Something has arrived to read. With nothing, a pass would find
+		 *  nothing, so the page waits and says so. */
+		canContinue?: boolean;
 		busy?: boolean;
 	}
 
-	let { has, missing, onconnect, oncontinue, onskip, busy = false }: Props = $props();
+	let { has, missing, onconnect, oncontinue, onskip, canContinue = true, busy = false }: Props = $props();
 
 	const ROWS: Record<GateSource, { name: string; line: string }> = {
 		phone: { name: "Your iPhone", line: "Your sleep, the places you went and your favorite photos" },
@@ -40,7 +43,7 @@
 	const lead = $derived(
 		has.length
 			? `Meet yourself is written from your last week. So far your server has ${andList(has)}.`
-			: "Meet yourself is written from your last week. Your server has nothing from it yet.",
+			: "Meet yourself is written from your last week. Nothing has arrived yet. Your devices are still sending, and this page checks again as it comes in.",
 	);
 </script>
 
@@ -71,7 +74,9 @@
 
 	<div class="gate-ways">
 		<span class="gate-buttons">
-			<button type="button" class="gate-way" onclick={oncontinue} disabled={busy}>Continue with what's here</button>
+			{#if canContinue}
+				<button type="button" class="gate-way" onclick={oncontinue} disabled={busy}>Continue with what's here</button>
+			{/if}
 			<button type="button" class="gate-way" onclick={onskip} disabled={busy}>Skip for now</button>
 		</span>
 		<p class="gate-after">After a skip, your server writes each day as it ends, and Virtues tells you when Meet yourself is ready.</p>

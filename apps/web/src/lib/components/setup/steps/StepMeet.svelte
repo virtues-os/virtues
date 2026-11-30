@@ -78,6 +78,8 @@
 	});
 	/** Little to read yet: the gate stands before the pass starts. */
 	let gate = $state<{ has: string[]; missing: GateSource[] } | null>(null);
+	let gateTimer: ReturnType<typeof setTimeout> | null = null;
+	const GATE_POLL_MS = 15_000;
 	let gateBusy = $state(false);
 	const phase = $derived(
 		gate ? "gate" : unavailable && !meet ? "unavailable" : waiting ? "wait" : onThreads ? "threads" : "wall",
@@ -148,10 +150,14 @@
 
 	/** Before a pass that has not started: whether there is enough to read.
 	 *  A server without the question, or a pass already under way, goes
-	 *  straight on. */
+	 *  straight on. A pass that ended with nothing (it ran before anything
+	 *  arrived) is asked about again, and the server lets it run again. */
 	async function needsGate(): Promise<boolean> {
 		try {
-			if ((await getSetupMeet()).pass.state !== "not_started") return false;
+			const first = await getSetupMeet();
+			const foundNothing =
+				first.pass.state === "done" && first.compose?.state === "skipped" && !first.days.some((d) => d.state === "written");
+			if (first.pass.state !== "not_started" && !foundNothing) return false;
 			const ready = await getSetupReadiness();
 			const phone = ready.sources.some((s) => PHONE_SOURCES.includes(s)) || !!setup.iphone;
 			if (ready.enough_days && phone) return false;
@@ -160,6 +166,14 @@
 			if (!ready.sources.includes("mail")) missing.push("mail");
 			if (!ready.sources.includes("bank")) missing.push("bank");
 			gate = { has: ready.sources.map((s) => HAS_WORDS[s]).filter(Boolean), missing };
+			// What has arrived changes while the page stands: ask again, and
+			// go on by itself once there is enough.
+			if (gateTimer) clearTimeout(gateTimer);
+			gateTimer = setTimeout(async () => {
+				gateTimer = null;
+				if (!live || !gate) return;
+				if (!(await needsGate()) && live && gate) await continueAnyway();
+			}, GATE_POLL_MS);
 			return true;
 		} catch {
 			return false;
@@ -185,12 +199,16 @@
 
 	async function continueAnyway() {
 		gateBusy = true;
+		if (gateTimer) clearTimeout(gateTimer);
+		gateTimer = null;
 		gate = null;
 		await begin();
 		gateBusy = false;
 	}
 
 	function skipForNow() {
+		if (gateTimer) clearTimeout(gateTimer);
+		gateTimer = null;
 		markMeetSkipped();
 		onenter("/chat");
 	}
@@ -214,6 +232,7 @@
 
 	onDestroy(() => {
 		live = false;
+		if (gateTimer) clearTimeout(gateTimer);
 		if (timer) clearTimeout(timer);
 		timer = null;
 	});
@@ -221,7 +240,7 @@
 
 <div class="meet-ground">
 	{#if phase === "gate" && gate}
-		<MeetGate has={gate.has} missing={gate.missing} onconnect={connect} oncontinue={continueAnyway} onskip={skipForNow} busy={gateBusy || entering} />
+		<MeetGate has={gate.has} missing={gate.missing} canContinue={gate.has.length > 0} onconnect={connect} oncontinue={continueAnyway} onskip={skipForNow} busy={gateBusy || entering} />
 	{:else if phase === "wait"}
 		<MeetWait {meet} onleave={() => onenter("/chat")} leaving={entering} />
 	{:else if phase === "threads"}
