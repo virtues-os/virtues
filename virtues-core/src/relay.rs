@@ -83,6 +83,44 @@ fn rebind_notify() -> Arc<Notify> {
 /// config. Safe to call from anywhere, any number of times: a `Notify` permit
 /// is stored if the loop is busy (the request is never lost), and the loop
 /// drops requests whose resolved relay matches the one it is already on.
+/// Whether this server pins the iroh UDP port. An install does, so its
+/// `IP:port` stays the same across restarts. A dev checkout does not unless
+/// `VIRTUES_IROH_PORT` says so, because it shares the machine with an
+/// installed server that needs that port.
+fn pins_iroh_port() -> bool {
+    crate::box_env::installed_path().exists() || std::env::var_os("VIRTUES_IROH_PORT").is_some()
+}
+
+/// Bind the box's endpoint. When the pinned port is taken (another program
+/// holds it, or the OS has not released it after a rebind), bind a free port
+/// instead of retrying the pinned one forever: the box stays reachable
+/// through the relay and by the direct addresses the reconcile loop
+/// refreshes. The next rebind tries the pinned port again.
+async fn bind_box_endpoint(secret: &SecretKey, relay_url: Option<RelayUrl>) -> Result<Endpoint> {
+    if !pins_iroh_port() {
+        return build_endpoint(secret.clone(), relay_url, None).await;
+    }
+    let port = iroh_port();
+    match build_endpoint(secret.clone(), relay_url.clone(), Some(port)).await {
+        Ok(e) => Ok(e),
+        Err(pinned) => {
+            let endpoint = build_endpoint(secret.clone(), relay_url, None).await?;
+            tracing::warn!(
+                port,
+                bound = ?bound_port(&endpoint),
+                error = %format!("{pinned:#}"),
+                "iroh: UDP port {port} is not free, so the endpoint took another port; reach works through the relay and the refreshed direct addresses"
+            );
+            Ok(endpoint)
+        }
+    }
+}
+
+/// The UDP port the endpoint actually bound, for the log.
+fn bound_port(endpoint: &Endpoint) -> Option<u16> {
+    endpoint.bound_sockets().first().map(|a| a.port())
+}
+
 pub fn request_rebind() {
     rebind_notify().notify_one();
 }
@@ -275,9 +313,7 @@ pub fn maybe_spawn(db: PgPool, app: axum::Router) {
             // strictly worse than the LAN-only state the rebind was meant to
             // improve on. Retry with backoff instead; the previous endpoint is
             // already gone, so there is nothing to preserve by giving up.
-            let endpoint = match build_endpoint(secret.clone(), relay_url.clone(), Some(iroh_port()))
-                .await
-            {
+            let endpoint = match bind_box_endpoint(&secret, relay_url.clone()).await {
                 Ok(e) => e,
                 Err(e) => {
                     let msg = format!("{e:#}");
@@ -323,8 +359,8 @@ pub fn maybe_spawn(db: PgPool, app: axum::Router) {
                 })
             };
             match &relay_url {
-                Some(u) => tracing::info!(endpoint_id = %eid, relay = %u, port = iroh_port(), "iroh endpoint bound; box reachable by EndpointId via our relay (+ LAN-direct)"),
-                None => tracing::info!(endpoint_id = %eid, port = iroh_port(), "iroh endpoint bound; box reachable by EndpointId LAN-direct (no relay)"),
+                Some(u) => tracing::info!(endpoint_id = %eid, relay = %u, port = ?bound_port(&endpoint), "iroh endpoint bound; box reachable by EndpointId via our relay (+ LAN-direct)"),
+                None => tracing::info!(endpoint_id = %eid, port = ?bound_port(&endpoint), "iroh endpoint bound; box reachable by EndpointId LAN-direct (no relay)"),
             }
 
             // Capture direct addresses for zero-third-party LAN reach (dial the box
