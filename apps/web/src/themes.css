@@ -122,18 +122,15 @@
 	--motion-exit: 120ms;
 	--ease-exit: cubic-bezier(0.4, 0, 1, 1);
 	--motion-layout: 300ms;
-	/* Opening and closing the sidebar. The sidebar, the header's tab strips
-	   and the pane beside it all move on it, so they move as one. Opening
-	   leaves fast and lands long, so the panel arrives rather than slides;
-	   closing is shorter and gets out of the way. sidebarState sets
-	   `data-sidebar-motion` on the root before each change, which picks the
-	   pair. */
-	--motion-sidebar: 440ms;
+	/* Opening and closing the sidebar. The sidebar, its glass, the
+	   header's tab strips and the pane beside it all move on it, so they
+	   move as one. Opening leaves fast and lands soft. At 440ms with a
+	   spring on the glass, the panel was open at 200ms but still moving
+	   at 450ms, and that tail read as slow. sidebarState sets
+	   `data-sidebar-motion` on the root before each change, which picks
+	   the pair. */
+	--motion-sidebar: 240ms;
 	--ease-sidebar: cubic-bezier(0.2, 1, 0.3, 1);
-	/* The sidebar's glass opens on a spring that starts as fast as the
-	   pane and runs about 5px past its edge into the gap before settling
-	   (UnifiedSidebar). The pane never overshoots. */
-	--ease-sidebar-glass: linear(0, 0.196, 0.39, 0.563, 0.705, 0.815, 0.896, 0.952, 0.988, 1.009, 1.02, 1.024, 1.024, 1.021, 1.018, 1.014, 1.01, 1.007, 1.004, 1.003, 1.001, 1, 1, 1, 1);
 	/* Glass springs: a pressed glass control comes back up a little past
 	   where it rests and settles, the one place the shell overshoots. Only
 	   for scale, never for a size that moves its neighbours. */
@@ -299,8 +296,8 @@
 	--md-th-size: 0.8125rem;
 }
 
-/* Closing the sidebar: shorter, easing in and out, so it leaves without a
-   long landing (--motion-sidebar above is the opening). */
+/* Closing the sidebar eases in and out, so it leaves without a long
+   landing (--motion-sidebar above is the opening). */
 :root[data-sidebar-motion="closing"] {
 	--motion-sidebar: 260ms;
 	--ease-sidebar: cubic-bezier(0.45, 0, 0.2, 1);

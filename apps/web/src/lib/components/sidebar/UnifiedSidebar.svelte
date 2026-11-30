@@ -763,17 +763,18 @@
 	   fades. Group heads keep their height, so the glyphs below them stay
 	   where they were.
 
-	   Opening, the words wait until the sidebar is about 40% open, then
-	   come into focus beside their glyphs: each fades in, slides 4px from
-	   the left and loses a 2px blur, a row 12ms after the one above it
-	   (--i, set in document order). Closing, they go in 100ms, before the
+	   Opening, the words come into focus beside their glyphs as the
+	   panel opens, not after it: each fades in, slides 4px from the left
+	   and loses a 2px blur over 160ms, a row 8ms after the one above it
+	   (--i, set in document order). A panel that lands empty and fills a
+	   beat later reads as slow. Closing, they go in 100ms, before the
 	   sidebar's edge reaches them, so no word is seen clipped. */
 	.sidebar-column :global(:is(.panel-row-text, .sidebar-label, .door-meta, .group-head, .recent-zone)) {
-		--word-delay: calc(130ms + var(--i, 0) * 12ms);
+		--word-delay: calc(var(--i, 0) * 8ms);
 		transition:
-			opacity 240ms var(--ease-premium) var(--word-delay),
-			transform 280ms var(--ease-premium) var(--word-delay),
-			filter 240ms var(--ease-premium) var(--word-delay);
+			opacity 160ms var(--ease-premium) var(--word-delay),
+			transform 160ms var(--ease-premium) var(--word-delay),
+			filter 160ms var(--ease-premium) var(--word-delay);
 	}
 
 	.railed :global(:is(.panel-row-text, .sidebar-label, .door-meta, .group-head, .recent-zone)) {
@@ -801,9 +802,9 @@
 	   space opens at once, ready for the label. */
 	.sidebar-column :global(.group-head) {
 		transition:
-			opacity 240ms var(--ease-premium) var(--word-delay),
-			transform 280ms var(--ease-premium) var(--word-delay),
-			filter 240ms var(--ease-premium) var(--word-delay),
+			opacity 160ms var(--ease-premium) var(--word-delay),
+			transform 160ms var(--ease-premium) var(--word-delay),
+			filter 160ms var(--ease-premium) var(--word-delay),
 			height var(--motion-sidebar) var(--ease-sidebar);
 	}
 
@@ -817,27 +818,18 @@
 	}
 
 	/* The glass (`.lq`, app.css) behind the column: the opened
-	   sidebar's panel, or the rail. It changes shape in two beats, so the
-	   rail reads as the same piece of glass growing into the panel.
-	   Opening, it runs down to full height first, quickly, and widens on a
-	   spring that carries it a few pixels into the gap before it settles
-	   (--ease-sidebar-glass). Closing, it narrows and draws up to the
-	   rail's last glyph together, on the sidebar's clock. In the Mac app
+	   sidebar's panel, or the rail. It grows from the rail into the panel
+	   and back on the sidebar's clock, width and height together, so it
+	   stops when the pane beside it stops. It has no spring: an overshoot
+	   kept it moving for 200ms after the panel had landed. In the Mac app
 	   the rail starts below the header, so the top edge moves too: up
-	   around the ∴ with the height when opening, back down when closing.
-	   It follows the pointer with no easing while the seam is dragged. */
+	   around the ∴ when opening, back down when closing. It follows the
+	   pointer with no easing while the seam is dragged. */
 	.sidebar-glass {
 		position: fixed;
 		z-index: 0;
 		border-radius: var(--radius-xl);
 		pointer-events: none;
-		transition:
-			width 560ms var(--ease-sidebar-glass),
-			height 300ms var(--ease-sidebar),
-			top 300ms var(--ease-sidebar);
-	}
-
-	.sidebar-glass.railed {
 		transition:
 			width var(--motion-sidebar) var(--ease-sidebar),
 			height var(--motion-sidebar) var(--ease-sidebar),

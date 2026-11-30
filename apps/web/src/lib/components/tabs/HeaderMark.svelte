@@ -191,8 +191,8 @@
 		opacity: 1;
 		transform: none;
 		transition:
-			opacity 240ms var(--ease-premium) 130ms,
-			transform 280ms var(--ease-premium) 130ms;
+			opacity 160ms var(--ease-premium),
+			transform 160ms var(--ease-premium);
 	}
 
 	.mark {

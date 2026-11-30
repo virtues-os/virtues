@@ -437,8 +437,10 @@ The shell's tokens, always on `--ease-premium`:
 ```specimen Motion
 ```
 
-The sidebar opens in 440ms with its glass on a small spring and closes in
-260ms (`data-sidebar-motion` on the root). Leaving is quicker than arriving.
+The sidebar opens in 240ms and closes in 260ms (`data-sidebar-motion` on
+the root). Its glass moves on the same clock with no spring, and the row
+labels fade in as the panel opens, 8ms apart. A panel that lands empty and
+fills in later reads as slow.
 
 A pressed control sinks a little: an IconButton to 94%, the ∴ and the
 header's corner buttons to 92%, a tab to 97%. Rows take the press fill only,
