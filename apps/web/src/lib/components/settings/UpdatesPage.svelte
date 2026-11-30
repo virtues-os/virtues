@@ -35,7 +35,7 @@
 	import { reloadApp } from '$lib/reload';
 	import { lightPendingSetting } from '$lib/settings/light';
 	import { BUILD, buildLabel } from '$lib/build';
-	import { RELEASED, EARLY } from '$lib/settings/updateChannels';
+	import { RELEASED, EARLY, noBuildForThisMachine } from '$lib/settings/updateChannels';
 	import { formatDate } from '$lib/utils/dateUtils';
 	import { shellIdentity, describeOtaCheck, runsOwnCopy, stagedBundle, type ShellIdentity } from '$lib/tauri/bridge';
 
@@ -121,6 +121,10 @@
 		auto?.install && !auto.install.ok && status?.update_available ? auto.install : null,
 	);
 
+	/** The channel has no build for this kind of computer: nothing to install,
+	 *  and no error to show. */
+	const noBuild = $derived(!restart && noBuildForThisMachine(status?.check_error));
+
 	const lead = $derived.by((): { sentence: string; sub: string } | null => {
 		if (restart) {
 			if (restart.error) return { sentence: restart.error, sub: '' };
@@ -134,6 +138,17 @@
 			return { sentence: "Your server couldn't check for updates.", sub: 'It didn’t answer. Try again in a moment.' };
 		}
 		if (!status) return null;
+		if (noBuild) {
+			return early
+				? {
+						sentence: 'There is no early build for this computer yet.',
+						sub: `Your server runs ${status.running_version}. Nothing is wrong, and there is nothing to install.`,
+					}
+				: {
+						sentence: 'There is no release for this computer yet.',
+						sub: `Your server runs ${status.running_version}, an early build. Nothing is wrong, and there is nothing to install. To get the next early build, choose Early below.`,
+					};
+		}
 		if (status.check_error) {
 			return {
 				sentence: "Your server couldn't check for updates.",
@@ -175,7 +190,7 @@
 
 	/** The server's own words, under the sentence that needs them. */
 	const errorDetail = $derived(
-		restart?.detail ?? (status?.check_error && !restart ? status.check_error : null) ?? (failedInstall && !restart ? failedInstall.error : null),
+		restart?.detail ?? (status?.check_error && !restart && !noBuild ? status.check_error : null) ?? (failedInstall && !restart ? failedInstall.error : null),
 	);
 
 	const autoHelp = $derived.by(() => {

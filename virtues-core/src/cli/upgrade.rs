@@ -14,7 +14,7 @@ use std::fs::{self, File};
 use std::io::{Seek, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use semver::Version;
@@ -74,20 +74,31 @@ pub async fn run(
     ui::kv("target", target);
     println!();
 
-    // Cheap no-op detection works only for STABLE tags, where the semver is
-    // the whole identity. Prerelease/edge builds all report the bare crate
-    // version, so equality there means nothing — those fall through to the
-    // SHA comparison after download (the fix for "edge→edge is impossible").
-    // `--force` bypasses every equality short-circuit, and so does `--only`:
-    // refreshing the running release's web/ is what it is for.
+    // Cheap no-op detection for any versioned tag, stable or `-staging.N`:
+    // `current` is the baked release tag, so equal strings mean the same
+    // release. Without this, a box already on the newest prerelease started
+    // the upgrade unit, which downloaded the tarball only to find the same SHA,
+    // and the person at the terminal never saw that it had nothing to do.
+    // The rolling `edge` tag does not start with a digit and still falls
+    // through to the SHA comparison after download. `--force` bypasses every
+    // equality short-circuit, and so does `--only`: refreshing the running
+    // release's web/ is what it is for.
     let skip_if_current = equality_short_circuits(force, &only);
-    let is_stable_tag = !target.contains('-') && target.chars().next().is_some_and(|c| c.is_ascii_digit());
-    if skip_if_current && is_stable_tag && target == current {
+    let is_version_tag = target.chars().next().is_some_and(|c| c.is_ascii_digit());
+    if skip_if_current && is_version_tag && target == current {
         ui::ok(&format!("already on {current} — nothing to do (--force to reinstall)"));
         return Ok(());
     }
     if check {
-        ui::ok(&format!("{target} is available — run `virtues upgrade` to apply"));
+        let older = matches!(
+            (Version::parse(current), Version::parse(target)),
+            (Ok(cur), Ok(tgt)) if tgt < cur
+        );
+        if older {
+            ui::ok(&format!("{target} is older than what's running ({current}) — nothing to apply"));
+        } else {
+            ui::ok(&format!("{target} is available — run `virtues upgrade` to apply"));
+        }
         return Ok(());
     }
 
@@ -1146,7 +1157,9 @@ fn refresh_named(label: &str, src: &Path, dst: &Path) {
 ///
 /// No `--pipe` or `--pty`: either ties the unit's output to this process,
 /// which dies with the Terminal, so the upgrade would take a SIGPIPE just
-/// after it stopped the service.
+/// after it stopped the service. At a terminal, [`follow_unit`] reads the
+/// unit's output back from the journal instead, which leaves the unit free
+/// of this process.
 ///
 /// Call it after the checks that refuse without touching anything, so those
 /// still answer where the command was typed, and before [`acquire_lock`],
@@ -1165,6 +1178,12 @@ pub(super) fn relaunched_outside_service(unit: &str) -> Result<bool, crate::Erro
 
     let exe = std::env::current_exe()
         .map_err(|e| crate::Error::Other(format!("could not find this binary to re-launch it: {e}")))?;
+    // Taken before the unit starts, so the journal read below begins at the
+    // unit's first line.
+    let since_epoch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or_default();
     let output = Command::new("systemd-run")
         .args(["--unit", unit, "--collect", "--description"])
         .arg(format!("{unit} (re-launched from inside virtues.service)"))
@@ -1188,7 +1207,105 @@ pub(super) fn relaunched_outside_service(unit: &str) -> Result<bool, crate::Erro
     ui::ok(&format!("started as {unit}, outside virtues.service"));
     ui::skip("when the server restarts, this Terminal will drop and reconnect");
     ui::kv("log", &format!("journalctl -u {unit} -f"));
+    // Scripts and captured output get the old behavior and return at once.
+    if ui::tty() {
+        follow_unit(unit, since_epoch)?;
+    }
     Ok(true)
+}
+
+/// Prints a re-launched unit's output at this terminal until the unit ends.
+///
+/// Without this, the person who typed the command saw "started" and then
+/// nothing. A failed download, a checksum mismatch or a "nothing to do"
+/// reached only the journal.
+///
+/// A successful upgrade or rollback restarts `virtues.service`, which ends
+/// this process and the app's Terminal with it, as before. So if the unit
+/// ends while this process is still here, the server did not restart, and
+/// the unit's last lines say why. Ctrl-C ends this process and `journalctl`,
+/// not the unit, which `systemd-run` already handed to systemd.
+///
+/// A unit that failed returns an error, so the command exits non-zero.
+/// `--collect` unloads the unit as it exits, which leaves nothing for
+/// `systemctl show -p Result` to read, so the result comes from systemd's own
+/// journal entry. The unit stays collected because Settings starts
+/// `virtues-upgrade` under the same name, and a failed unit left loaded would
+/// make its next `systemd-run` fail.
+fn follow_unit(unit: &str, since_epoch: u64) -> Result<(), crate::Error> {
+    let service = format!("{unit}.service");
+    println!();
+    ui::skip("its output follows. Ctrl-C stops watching, and the work carries on");
+    println!();
+    let journal = Command::new("journalctl")
+        .args(["--follow", "--quiet", "--output=cat", "--lines=all"])
+        .arg(format!("--since=@{since_epoch}"))
+        // The unit's own output only, without systemd's start and stop lines.
+        .arg(format!("_SYSTEMD_UNIT={service}"))
+        .stdin(Stdio::null())
+        .spawn();
+    let mut journal = match journal {
+        Ok(child) => child,
+        Err(e) => {
+            ui::warn(&format!("could not run journalctl ({e}). The log command above shows the output."));
+            return Ok(());
+        }
+    };
+    while unit_running(&service) {
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    // The journal can trail the unit's exit by a moment.
+    std::thread::sleep(Duration::from_secs(2));
+    let _ = journal.kill();
+    let _ = journal.wait();
+    println!();
+    if let Some(result) = unit_failure(&service, since_epoch) {
+        return Err(crate::Error::Other(format!(
+            "{unit} stopped with an error ({result}). The lines above show why."
+        )));
+    }
+    ui::skip(&format!(
+        "{unit} has ended and the server did not restart. The lines above show what it did."
+    ));
+    Ok(())
+}
+
+/// The `MESSAGE_ID` systemd logs when a unit fails, beside `UNIT_RESULT`
+/// (`exit-code`, `signal`, `timeout`, …). A unit that exits 0 gets no such
+/// entry.
+const UNIT_FAILED_MESSAGE_ID: &str = "d9b373ed55a64feb8242e02dbe79a49c";
+
+/// How `service` failed since `since_epoch`, from systemd's journal entry.
+/// `None` when it did not fail, or when the journal cannot be read; the
+/// caller's message then says only that the unit ended.
+fn unit_failure(service: &str, since_epoch: u64) -> Option<String> {
+    let out = Command::new("journalctl")
+        .args(["--quiet", "--no-pager", "--output=export"])
+        .arg(format!("--since=@{since_epoch}"))
+        // Two fields: journalctl matches entries that carry both.
+        .arg(format!("UNIT={service}"))
+        .arg(format!("MESSAGE_ID={UNIT_FAILED_MESSAGE_ID}"))
+        .output()
+        .ok()?;
+    unit_result_from_export(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// The last `UNIT_RESULT` in `journalctl --output=export` text.
+fn unit_result_from_export(export: &str) -> Option<String> {
+    export.lines().rev().find_map(|line| line.strip_prefix("UNIT_RESULT=")).map(str::to_string)
+}
+
+/// Whether systemd still runs `service`. A `--collect` unit is unloaded once
+/// it exits, and `is-active` then answers `inactive`.
+fn unit_running(service: &str) -> bool {
+    Command::new("systemctl")
+        .args(["is-active", service])
+        .output()
+        .is_ok_and(|out| unit_state_running(String::from_utf8_lossy(&out.stdout).trim()))
+}
+
+fn unit_state_running(state: &str) -> bool {
+    matches!(state, "active" | "activating" | "deactivating" | "reloading" | "refreshing")
 }
 
 /// Whether a `/proc/<pid>/cgroup` body puts the process in the system unit
@@ -2198,6 +2315,25 @@ const SLOT_HEADROOM: u64 = UNPACK_INFLATION;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_unit_is_read_from_systemds_journal_entry() {
+        let export = "__CURSOR=s=1\nMESSAGE_ID=d9b373ed55a64feb8242e02dbe79a49c\n\
+                      MESSAGE=virtues-upgrade.service: Failed with result 'exit-code'.\n\
+                      UNIT=virtues-upgrade.service\nUNIT_RESULT=exit-code\n\n";
+        assert_eq!(unit_result_from_export(export).as_deref(), Some("exit-code"));
+        assert_eq!(unit_result_from_export(""), None);
+    }
+
+    #[test]
+    fn a_unit_counts_as_running_until_systemd_has_finished_with_it() {
+        for state in ["active", "activating", "deactivating", "reloading", "refreshing"] {
+            assert!(unit_state_running(state), "{state}");
+        }
+        for state in ["inactive", "failed", "unknown", ""] {
+            assert!(!unit_state_running(state), "{state}");
+        }
+    }
 
     #[test]
     fn github_pause_reads_the_primary_rate_limit() {

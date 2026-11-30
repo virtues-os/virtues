@@ -101,6 +101,24 @@ test('only an authed session opens the app', () => {
   assert.equal(Router.pairedProbe({ paired: true }), 'unreachable');
 });
 
+test('an install that has reached its server races the probe; a reinstall waits for it', () => {
+  // The pairing survives deleting the app (it is in the Keychain) and this
+  // page's storage does not. Racing on a reinstall opened the app against a
+  // server that might be off, and the app sat on a blank page for up to two
+  // minutes while its requests timed out.
+  assert.deepEqual(Router.pairedWait({ installVerified: true }), { ms: 500, onClock: 'open' });
+  const reinstall = Router.pairedWait({ installVerified: false });
+  assert.equal(reinstall.onClock, 'unreachable');
+  assert.ok(reinstall.ms > 12000, 'the clock must outlast the probe, which answers in about 12 s');
+});
+
+test('a reinstall goes where the probe says', () => {
+  // `unknown` is what the plugin says when the server does not answer.
+  assert.equal(Router.pairedProbe({ paired: true, session: 'authed' }), 'open');
+  assert.equal(Router.pairedProbe({ paired: true, session: 'rejected' }), 'forgot-us');
+  assert.equal(Router.pairedProbe({ paired: true, session: 'unknown' }), 'unreachable');
+});
+
 test('a probe that says unpaired goes to the entry screen, not the app', () => {
   assert.equal(Router.pairedProbe({ paired: false }), 'entry');
   assert.equal(Router.pairedProbe(null), 'entry');

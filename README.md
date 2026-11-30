@@ -381,7 +381,7 @@ more than the server. The tag tells you which product a release is for:
 | `virtues upgrade` / `rollback` | Moves between releases on this server's channel. The server never updates itself |
 | `virtues channel` | Shows or sets the release channel this server follows |
 | `virtues backup` / `restore` | Takes and restores snapshots of the server's data |
-| `virtues configure-inference` | Re-checks the embedding server after a model change, and offers to re-embed your data |
+| `virtues configure-inference` | Moves search to your own embedding server (`--embed-url`) or back to the one Virtues runs (`--recommended`). With no flags, re-checks the server after a model change and offers to re-embed your data |
 | `virtues reindex` | Rebuilds the search index from your data |
 | `virtues uninstall` | Removes Virtues. It lists everything it found before deleting anything |
 
