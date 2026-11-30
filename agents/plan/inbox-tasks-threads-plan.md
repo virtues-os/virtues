@@ -52,6 +52,11 @@ All on 2026-11-30.
    Inbox leaves on its own when life settles it: you replied in Messages, you
    answered the invite in Google Calendar, you did what a suggestion asked
    for, or it stopped mattering.
+10. **The row is quiet at rest.** The most common answer and Later show only
+    on the row under the pointer and on the selected row, where they take the
+    place of the thread's name. E gives the answer and H is Later. Two other
+    versions were drawn and set aside: the answer only on the item's page,
+    and the answer and Later on every row.
 
 ## What the app has today
 
@@ -227,29 +232,25 @@ Its Week and Month ranges go.
 
 Each has a default, which is what gets built if nothing else is said.
 
-1. **The row.** Three versions are drawn. v1 shows the answer only on the
-   item's page. v2 puts the answer and Later on every row. v3 shows them only
-   on the hovered row and the selected row. Default: v3, with E for the answer
-   and H for Later.
-2. **A captured task with no date.** It is not due today, so by rule 2 it
+1. **A captured task with no date.** It is not due today, so by rule 2 it
    would only be in Tasks. Should it come to the Inbox once? For example, "Buy
    stamps" typed with no date appears once with File and Later. Default: yes,
    once.
-3. **More calendar items.** Beyond invites, should an event someone else moved
+2. **More calendar items.** Beyond invites, should an event someone else moved
    or cancelled ("Nick moved dinner to 8 pm") and two of your events that
    overlap come in? Default: yes to both.
-4. **How a self-cleared item leaves.** Default: no toast and no mark; the
+3. **How a self-cleared item leaves.** Default: no toast and no mark; the
    item's home gets one history line, "Left your Inbox: you replied in
    Messages".
-5. **Order.** Default: your tasks for today first, then people waiting on you,
+4. **Order.** Default: your tasks for today first, then people waiting on you,
    then what your server noticed, each group in your thread order.
-6. **Which items send a notification.** Not every Inbox item should reach the
+5. **Which items send a notification.** Not every Inbox item should reach the
    phone. Default: a reminder you set, and a message from a person you chose
    with "Always notify me" in the ⋯ menu. Nothing else.
-7. **Live Slack.** Waiting-on-a-reply needs a live connection, and Slack's
+6. **Live Slack.** Waiting-on-a-reply needs a live connection, and Slack's
    limit for apps outside its Marketplace makes a live sync unusable. Default:
    do the Marketplace review after iMessage, email and calendar ship.
-8. **The old List plan.** [inbox-list-plan.md](inbox-list-plan.md) describes
+7. **The old List plan.** [inbox-list-plan.md](inbox-list-plan.md) describes
    the List's sections that slice 3 replaces. Default: delete it when slice 3
    lands, and move anything still true into this plan.
 
@@ -286,7 +287,7 @@ Each has a default, which is what gets built if nothing else is said.
    on the thread page, marked "In your Inbox" until opened.
 5. **Suggestions withdraw themselves.** The morning pass re-checks each open
    suggestion against its gate and withdraws one whose condition no longer
-   holds, writing the history line from decision 4.
+   holds, writing the history line from open decision 3.
 6. **Why, and what you told it.** Each item carries a `why` sentence and its
    subjects (person, thread, kind). A rules table holds what you told your
    Inbox; the route and `inboxItems` apply it. Settings → Inbox lists the
@@ -294,9 +295,9 @@ Each has a default, which is what gets built if nothing else is said.
 7. **The phone.** The Inbox in the phone's layout, where most messages get
    answered: swipe one way for the answer and the other for Later, and Open in
    Messages as a link into the Messages app.
-8. **Notifications.** After decision 6. A push needs phase 2 of
+8. **Notifications.** After open decision 5. A push needs phase 2 of
    [reminders-plan.md](reminders-plan.md); nothing sends today.
-9. **Slack, live.** After decision 7.
+9. **Slack, live.** After open decision 6.
 
 ## Considered, not in the slices
 
