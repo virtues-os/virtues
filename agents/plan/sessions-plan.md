@@ -7,8 +7,10 @@ a real server's data: none failed, a second pass changed no id, and sampled
 conversation and browsing pages, a person's list, "Part of" and a deletion
 all returned. Twenty real conversations were titled through a local gateway
 with no failure, and the project owner read the titles and summaries: "They
-read right". Search indexing and the pages in a browser have not been run on
-real data, and nothing has shipped. This plan now describes what is built, what
+read right". The conversation, email, browsing and person pages were opened
+in a browser against a server on that copy, which found two things to fix (a
+picture the server cannot send, and a page listed many times in a row). Search
+indexing has not been run on real data, and nothing has shipped. This plan now describes what is built, what
 is still owed, and the decisions waiting on measurements from a real server.
 When it ships it splits as "When this ships" says.
 
@@ -340,7 +342,8 @@ conversations and email threads.
 `api/browsing.rs`): the label or your title, When, Sites, In, each page with its
 time and site (opening the site), Earlier and Later, and the same menu. The
 pages list In order or By site, where each site is a heading with the times
-you were on it and its pages under it; nothing is counted.
+you were on it and its pages under it; nothing is counted. A page opened
+again right after itself is listed once.
 
 ## Search
 
