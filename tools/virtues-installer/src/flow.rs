@@ -40,6 +40,40 @@ pub(crate) fn pair_line(json: &str) -> String {
     format!("VIRTUES_PAIR {json}")
 }
 
+/// Whether a release tag names an early build: the rolling `edge`, or a
+/// version with a prerelease part, as in `v0.2.0-staging.17`.
+pub(crate) fn early_tag(tag: &str) -> bool {
+    tag == "edge" || tag.trim_start_matches('v').contains('-')
+}
+
+/// A server installed from an early build follows early builds, so it gets
+/// the next one. Without this it would follow releases and stay on the build
+/// it was installed from until a release passed it. A server that already
+/// has a channel keeps it: a re-install must not undo the owner's choice.
+/// Failing here leaves a working server on the released channel, so it warns
+/// and the install goes on.
+async fn follow_early_builds(cfg: &InstallConfig) {
+    let early = cfg.pinned_version.as_deref().is_some_and(early_tag);
+    if !early || cfg.data_dir.join("channel").exists() {
+        return;
+    }
+    let argv = crate::platform::pair_argv(cfg, &["channel", "prerelease"]);
+    let set = crate::platform::shell::as_user(cfg.service_user, &cfg.data_dir, &argv)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .await;
+    match set {
+        Ok(out) if out.status.success() => ui::ok(
+            "This server follows early builds, like the one it was installed from. \
+             `virtues channel stable` changes that.",
+        ),
+        _ => ui::warn(
+            "Couldn't set this server to follow early builds, so it follows releases. \
+             Run `sudo virtues channel prerelease` to change that.",
+        ),
+    }
+}
+
 pub async fn run<P: Platform>(cli: Config) -> Result<()> {
     // ─── Intro ──────────────────────────────────────────────────────────
     // One sentence so the user knows where this ends: the installer sets up
@@ -111,6 +145,7 @@ pub async fn run<P: Platform>(cli: Config) -> Result<()> {
     ui::section("Virtues");
     platform.install_release(&mut cfg, &inference).await?;
     platform.configure_server(&cfg, &inference, validation.as_ref(), &firewall).await?;
+    follow_early_builds(&cfg).await;
     platform.register_services(&cfg, &inference).await?;
 
     // ─── Verifying ──────────────────────────────────────────────────────
@@ -153,6 +188,15 @@ pub async fn run<P: Platform>(cli: Config) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tag_with_a_prerelease_part_is_an_early_build() {
+        assert!(early_tag("v0.2.0-staging.17"));
+        assert!(early_tag("0.2.0-rc.1"));
+        assert!(early_tag("edge"));
+        assert!(!early_tag("v0.2.0"));
+        assert!(!early_tag("v1.10.3"));
+    }
 
     #[test]
     fn the_app_reads_one_pairing_line() {
