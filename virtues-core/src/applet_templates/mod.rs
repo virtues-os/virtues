@@ -241,8 +241,9 @@ struct Template {
     /// A `SKILL.md`'s `icon`, an `ri:` id, for the `/` menu.
     #[serde(skip)]
     icon: Option<String>,
-    /// A `SKILL.md`'s `run: sql …`, or the text of its `.sql` file: read-only
-    /// SQL run before the prompt (`applet_runner::run_sql`).
+    /// A `SKILL.md`'s `gate`, its older spelling `run: sql …`, or the text
+    /// of a `.sql` file `run` names: read-only SQL run before the program or
+    /// the prompt (`applet_runner::run_sql`).
     #[serde(skip)]
     run_sql: Option<String>,
     /// A `SKILL.md`'s data trigger (`crate::scheduler::watch`).
@@ -276,6 +277,12 @@ struct Template {
     /// find — which silence never was.
     #[serde(flatten)]
     unknown: std::collections::BTreeMap<String, toml::Value>,
+
+    /// What the `SKILL.md` reader left out, one sentence each: a `metadata`
+    /// key or a tool name this server does not know. Logged when the folder
+    /// loads, and returned by setup.
+    #[serde(skip)]
+    notes: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, Clone)]
@@ -831,7 +838,12 @@ fn read_applet_folder(
         }
     }
     Some(match skill::parse(&text, path, dir, shipped) {
-        Ok(t) => Some(t),
+        Ok(t) => {
+            if !t.notes.is_empty() {
+                tracing::warn!(path = %skill_md.display(), notes = %t.notes.join(" "), "SKILL.md has parts this server leaves out");
+            }
+            Some(t)
+        }
         Err(problems) => {
             tracing::error!(
                 path = %skill_md.display(),
@@ -958,21 +970,23 @@ pub(crate) fn check_skill_md(text: &str, folder: &std::path::Path, dir: &str) ->
 }
 
 /// What a `SKILL.md` text reads as, for setup's reply: the applet's id, its
-/// schedule as cron, its `until`, and whether `/name` starts it.
+/// schedule as cron, its `until`, whether `/name` starts it, and what the
+/// reader left out.
 pub(crate) fn read_skill_md(
     text: &str,
     folder: &std::path::Path,
     dir: &str,
     shipped: bool,
-) -> std::result::Result<(String, Option<String>, Option<String>, bool), Vec<String>> {
+) -> std::result::Result<(String, Option<String>, Option<String>, bool, Vec<String>), Vec<String>> {
     let t = skill::parse(text, folder, dir, shipped)?;
-    Ok((t.id_prefix.unwrap_or_default(), t.schedule, t.until, t.invoke_chat))
+    Ok((t.id_prefix.unwrap_or_default(), t.schedule, t.until, t.invoke_chat, t.notes))
 }
 
 /// A `SKILL.md` folder as the `setup` arguments that would write it, for
 /// `virtues applet put`: the same keys by the same names. A key setup does
 /// not write (`source`, `secrets`, `icon`, …) or a `run` that is code is
-/// refused with what to change, since `put` would drop it.
+/// refused with what to change, since `put` would drop it. A `run: sql`
+/// saved before `gate` is sent as `gate`.
 pub(crate) fn skill_md_as_setup_args(folder: &std::path::Path) -> std::result::Result<serde_json::Value, String> {
     let name = folder
         .file_name()
@@ -983,7 +997,7 @@ pub(crate) fn skill_md_as_setup_args(folder: &std::path::Path) -> std::result::R
     skill::parse(&text, folder, &format!("user/{name}"), false).map_err(|problems| problems.join(" "))?;
     let unsupported: Vec<String> = skill::metadata_keys(&text)?
         .into_iter()
-        .filter(|k| !SETUP_KEYS.contains(&k.as_str()))
+        .filter(|k| !SETUP_KEYS.contains(&k.as_str()) && k != "run")
         .collect();
     if !unsupported.is_empty() {
         return Err(format!("`put` cannot carry {}; remove them or set the applet up by hand", unsupported.iter().map(|k| format!("`{k}`")).collect::<Vec<_>>().join(", ")));
@@ -993,10 +1007,14 @@ pub(crate) fn skill_md_as_setup_args(folder: &std::path::Path) -> std::result::R
         return Err("`run` names code, which `put` cannot carry".into());
     }
     let mut args = serde_json::json!({ "name": name });
-    for key in ["description", "prompt", "trigger", "run", "limit", "model"] {
+    for key in ["description", "prompt", "trigger", "gate", "limit", "model"] {
         if let Some(v) = value(key) {
             args[key] = serde_json::json!(v);
         }
+    }
+    // TODO(2026-11-29): remove with the reader's `run: sql` (skill.rs).
+    if let Some(sql) = value("run").and_then(|r| r.strip_prefix("sql ").map(str::to_string)) {
+        args["gate"] = serde_json::json!(sql.trim());
     }
     if let Some(v) = value("invoke") {
         args["invoke"] = serde_json::json!(v.split(',').map(str::trim).filter(|i| *i != "none").collect::<Vec<_>>());

@@ -44,7 +44,8 @@ const OLD_KEYS: &[(&str, &str)] = &[
     ("instruction", "`prompt`"),
     ("schedule", "`trigger`, such as `every day at 07:00` or `cron 0 0 7 * * *`"),
     ("until", "`trigger`: `on 2026-11-02 at 09:00` for a one-off, or `every … until 2026-12-01`"),
-    ("condition", "`run`: `sql select 1 where (…)`"),
+    ("condition", "`gate`: `select 1 where (…)`"),
+    ("run", "`gate`, the SQL alone: `select 1 where (…)`"),
     ("triggers", "`invoke`"),
     ("schema_sql", "`tables`, every CREATE TABLE it should have"),
     ("face_html", "`view`"),
@@ -85,7 +86,7 @@ impl Draft {
             Some((!items.is_empty()).then(|| items.join(sep)))
         };
         let mut keys: Vec<(&'static str, Option<String>)> = Vec::new();
-        for (param, key) in [("description", "description"), ("prompt", "prompt"), ("trigger", "trigger"), ("run", "run"), ("limit", "limit"), ("model", "model")] {
+        for (param, key) in [("description", "description"), ("prompt", "prompt"), ("trigger", "trigger"), ("gate", "gate"), ("limit", "limit"), ("model", "model")] {
             if let Some(v) = text(param) {
                 keys.push((key, v));
             }
@@ -154,7 +155,7 @@ async fn plan(pool: &PgPool, draft: &Draft) -> Result<Plan, Vec<serde_json::Valu
                 Some(o) => crate::applet_templates::overlay(&shipped, o).map_err(|e| vec![finding("name", &e, None)])?,
                 None => shipped.clone(),
             };
-            for (key, param) in [("run", "run"), ("allowed-tools", "tools")] {
+            for (key, param) in [("gate", "gate"), ("allowed-tools", "tools")] {
                 if draft.sent(key).is_some() {
                     findings.push(finding(
                         param,
@@ -218,31 +219,30 @@ async fn plan(pool: &PgPool, draft: &Draft) -> Result<Plan, Vec<serde_json::Valu
             }
         }
     }
-    if let Some(Some(run)) = draft.sent("run") {
-        match run.strip_prefix("sql ") {
-            None => findings.push(finding("run", "setup takes only SQL for `run`", Some("`sql select 1 where (…)`, which returns a row only when it should run"))),
-            Some(sql) => {
-                // A data trigger's rows are `new_rows`, empty here.
-                let new_rows = crate::applet_templates::key_value(&text, "trigger")
-                    .and_then(|t| crate::applet_templates::watch_in(&t))
-                    .and_then(|watch| crate::scheduler::watch::Batch { watch, range: None }.cte().ok());
-                if let Err(e) = explain_run_sql(pool, sql, new_rows.as_deref(), &format!("applet_{slug}")).await {
-                    let suggestion = did_you_mean(pool, &e).await;
-                    findings.push(finding("run", &e, suggestion.as_deref()));
-                }
+    if let Some(Some(gate)) = draft.sent("gate") {
+        if gate.trim_start().to_ascii_lowercase().starts_with("sql ") {
+            findings.push(finding("gate", "`gate` is the SQL alone", Some("leave out `sql`: `select 1 where (…)`")));
+        } else {
+            // A data trigger's rows are `new_rows`, empty here.
+            let new_rows = crate::applet_templates::key_value(&text, "trigger")
+                .and_then(|t| crate::applet_templates::watch_in(&t))
+                .and_then(|watch| crate::scheduler::watch::Batch { watch, range: None }.cte().ok());
+            if let Err(e) = explain_run_sql(pool, gate, new_rows.as_deref(), &format!("applet_{slug}")).await {
+                let suggestion = did_you_mean(pool, &e).await;
+                findings.push(finding("gate", &e, suggestion.as_deref()));
             }
         }
     }
-    // A data trigger's rows are `new_rows`. A `run` that reads the watched
+    // A data trigger's rows are `new_rows`. A gate that reads the watched
     // table itself sees all of it, so once one row matches it is true on
     // every batch after.
     let watch = crate::applet_templates::key_value(&text, "trigger").and_then(|t| crate::applet_templates::watch_in(&t));
-    if let (Some(watch), Some(run)) = (watch, crate::applet_templates::key_value(&text, "run")) {
-        if reads_table_not_new_rows(&run, &watch.table) {
+    if let (Some(watch), Some(gate)) = (watch, crate::applet_templates::key_value(&text, "gate")) {
+        if reads_table_not_new_rows(&gate, &watch.table) {
             findings.push(finding(
-                "run",
-                &format!("`run` reads {} itself, so it sees every row and not only the new ones", watch.table),
-                Some("read `new_rows`, the rows that woke it: `sql select … from new_rows where …`"),
+                "gate",
+                &format!("`gate` reads {} itself, so it sees every row and not only the new ones", watch.table),
+                Some("read `new_rows`, the rows that woke it: `select … from new_rows where …`"),
             ));
         }
     }
@@ -293,6 +293,17 @@ async fn plan(pool: &PgPool, draft: &Draft) -> Result<Plan, Vec<serde_json::Valu
 /// has none (a shipped applet keeps its own).
 fn write_keys(before: &str, draft: &Draft, existed: bool, shipped: bool) -> Result<String, String> {
     let mut keys = draft.keys.clone();
+    // A skill saved before `gate` keeps its SQL in `run: sql …`. A save
+    // through setup moves it to `gate`, unless this save sets one.
+    // TODO(2026-11-29): remove with the reader's `run: sql` (skill.rs).
+    if !shipped {
+        if let Some(sql) = crate::applet_templates::key_value(before, "run").and_then(|r| r.strip_prefix("sql ").map(str::to_string)) {
+            keys.push(("run", None));
+            if draft.sent("gate").is_none() {
+                keys.push(("gate", Some(sql.trim().to_string())));
+            }
+        }
+    }
     if !existed {
         if draft.sent("invoke").is_none() {
             keys.push(("invoke", Some("assistant".into())));
@@ -318,9 +329,9 @@ fn write_keys(before: &str, draft: &Draft, existed: bool, shipped: bool) -> Resu
     crate::applet_templates::with_keys(&text, &[("limit", Some(with_daily))])
 }
 
-/// Whether `run` names `table` and not `new_rows`, by whole identifiers.
-fn reads_table_not_new_rows(run: &str, table: &str) -> bool {
-    let lower = run.to_ascii_lowercase();
+/// Whether a gate names `table` and not `new_rows`, by whole identifiers.
+fn reads_table_not_new_rows(gate: &str, table: &str) -> bool {
+    let lower = gate.to_ascii_lowercase();
     let words: Vec<&str> = lower.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).collect();
     words.contains(&table) && !words.contains(&"new_rows")
 }
@@ -329,7 +340,7 @@ fn reads_table_not_new_rows(run: &str, table: &str) -> bool {
 /// finding points at the parameter to fix.
 fn key_named(problem: &str) -> &'static str {
     let named = |k: &str| problem.contains(&format!("`{k}")) || problem.contains(&format!("`metadata.{k}"));
-    for (key, param) in [("trigger", "trigger"), ("run", "run"), ("invoke", "invoke"), ("limit", "limit"), ("model", "model"), ("allowed-tools", "tools"), ("description", "description"), ("name", "name")] {
+    for (key, param) in [("trigger", "trigger"), ("gate", "gate"), ("invoke", "invoke"), ("limit", "limit"), ("model", "model"), ("allowed-tools", "tools"), ("description", "description"), ("name", "name")] {
         if named(key) {
             return param;
         }
@@ -409,7 +420,7 @@ pub async fn execute(
         SetupTarget::Own { folder, rel } => (folder.clone(), rel.clone()),
         SetupTarget::Shipped { folder, dir } => (folder.clone(), dir.clone()),
     };
-    let (applet_id, schedule, until, chat_started) = crate::applet_templates::read_skill_md(&plan.text, &folder, &dir, shipped)
+    let (applet_id, schedule, until, chat_started, left_out) = crate::applet_templates::read_skill_md(&plan.text, &folder, &dir, shipped)
         .map_err(|p| ToolError::ExecutionFailed(p.join(" ")))?;
 
     // Reconcile ran the new migration in its replay pass. Confirm it landed
@@ -491,6 +502,7 @@ pub async fn execute(
         "task_id": task_id,
         "estimated_cost_per_day": est_cost_per_day,
         "run_it_with": chat_started.then(|| format!("/{spec}")),
+        "left_out": (!left_out.is_empty()).then_some(left_out),
         "skill_md": plan.text,
     })))
 }
@@ -578,7 +590,7 @@ async fn check_prompt_tables(pool: &PgPool, prompt: &str) -> Vec<serde_json::Val
         .collect()
 }
 
-/// Plan `run` SQL as the reader login, with the applet's schema on its path,
+/// Plan a gate as the reader login, with the applet's schema on its path,
 /// which is how it runs, so a table the reader cannot see fails here rather
 /// than on every run.
 async fn explain_run_sql(pool: &PgPool, sql: &str, with: Option<&str>, schema: &str) -> Result<(), String> {
@@ -722,7 +734,7 @@ mod tests {
         assert_eq!(key_named("Something else entirely."), "prompt");
     }
 
-    /// `run` SQL that reads `new_rows` plans when the trigger has a data
+    /// A gate that reads `new_rows` plans when the trigger has a data
     /// trigger to fill it, and is a finding when it has none.
     #[sqlx::test]
     async fn run_sql_reads_new_rows_only_with_a_data_trigger(pool: PgPool) {
@@ -736,35 +748,46 @@ mod tests {
     }
 
     #[test]
-    fn a_run_that_reads_the_watched_table_instead_of_new_rows() {
+    fn a_gate_that_reads_the_watched_table_instead_of_new_rows() {
         let t = "data_health_heart_rate";
-        assert!(reads_table_not_new_rows("sql SELECT bpm FROM data_health_heart_rate WHERE bpm > 120", t));
-        assert!(reads_table_not_new_rows("sql select 1 from public.data_health_heart_rate", t));
-        assert!(!reads_table_not_new_rows("sql select bpm from new_rows where bpm > 120", t));
+        assert!(reads_table_not_new_rows("SELECT bpm FROM data_health_heart_rate WHERE bpm > 120", t));
+        assert!(reads_table_not_new_rows("select 1 from public.data_health_heart_rate", t));
+        assert!(!reads_table_not_new_rows("select bpm from new_rows where bpm > 120", t));
         // Comparing the new rows with the table's history is fine.
         assert!(!reads_table_not_new_rows(
-            "sql select n.bpm from new_rows n where n.bpm > (select avg(bpm) * 1.5 from data_health_heart_rate)",
+            "select n.bpm from new_rows n where n.bpm > (select avg(bpm) * 1.5 from data_health_heart_rate)",
             t
         ));
-        assert!(!reads_table_not_new_rows("sql select 1 from data_health_heart_rate_daily", t));
+        assert!(!reads_table_not_new_rows("select 1 from data_health_heart_rate_daily", t));
     }
 
-    /// Setup says so when a data-triggered `run` reads the watched table.
+    /// Setup says so when a data-triggered gate reads the watched table.
     #[sqlx::test]
-    async fn setup_finds_a_run_that_skips_new_rows(pool: PgPool) {
+    async fn setup_finds_a_gate_that_skips_new_rows(pool: PgPool) {
         crate::server::faces::ensure_applet_db_grants(&pool).await.unwrap();
-        let draft = |run: &str| {
+        let draft = |gate: &str| {
             Draft::parse(&serde_json::json!({
                 "name": "Heart alert", "description": "Tells you when your heart rate runs high.",
-                "trigger": "new data_health_heart_rate", "run": run, "prompt": "Say when it was high.",
+                "trigger": "new data_health_heart_rate", "gate": gate, "prompt": "Say when it was high.",
             }))
             .unwrap()
         };
-        let found = |f: &Vec<serde_json::Value>| f.iter().any(|f| f["field"] == "run" && f["error"].as_str().unwrap().contains("itself"));
-        let bad = plan(&pool, &draft("sql select bpm from data_health_heart_rate where bpm > 120")).await.err().expect("refused");
+        let found = |f: &Vec<serde_json::Value>| f.iter().any(|f| f["field"] == "gate" && f["error"].as_str().unwrap().contains("itself"));
+        let bad = plan(&pool, &draft("select bpm from data_health_heart_rate where bpm > 120")).await.err().expect("refused");
         assert!(found(&bad), "{bad:?}");
-        let good = plan(&pool, &draft("sql select bpm from new_rows where bpm > 120")).await.err().unwrap_or_default();
+        let good = plan(&pool, &draft("select bpm from new_rows where bpm > 120")).await.err().unwrap_or_default();
         assert!(!found(&good), "{good:?}");
+    }
+
+    /// A skill saved with `run: sql …` before `gate` existed has it moved to
+    /// `gate` on its next save through setup.
+    #[test]
+    fn a_save_moves_run_sql_to_gate() {
+        let before = "---\nname: water\ndescription: Reminds you to drink water.\nmetadata:\n  trigger: every day at 12:00\n  run: sql select 1\n---\nRemind me.\n";
+        let draft = Draft::parse(&serde_json::json!({ "name": "water", "limit": "$1 per day" })).unwrap();
+        let after = write_keys(before, &draft, true, false).unwrap();
+        assert_eq!(crate::applet_templates::key_value(&after, "gate").as_deref(), Some("select 1"));
+        assert_eq!(crate::applet_templates::key_value(&after, "run"), None);
     }
 
     /// A built-in applet's name with `tools` is refused for `tools`, by the

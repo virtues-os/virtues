@@ -441,28 +441,30 @@ async fn execute_prepared_inner(
     };
     let payload = payload.or_else(|| batch.as_ref().map(Batch::payload));
 
-    // 6b. SQL phase: `run: sql`, read-only, before the prompt. No rows means
-    // nothing to do, so a run with a prompt is skipped without a model call.
+    // 6b. The gate: read-only SQL before the program and the prompt. No rows
+    // means nothing to do, so the run is skipped without starting either.
     // A message is the exception, for the reason a condition does not gate
     // one: what someone typed is the input, whatever the SQL found.
     let has_prompt = action.agent.as_ref().is_some_and(|s| !s.trim().is_empty());
+    let has_command = action.command.as_ref().is_some_and(|c| !c.is_empty());
     let schema = applets::applet_schema_name(&action.id);
     let mut sql_context: Option<String> = None;
+    let mut gate_rows: Option<serde_json::Value> = None;
     if let Some(sql) = action.run_sql.as_deref().filter(|s| !s.trim().is_empty()) {
         match run_sql::run(&deps.db, sql, new_rows.as_deref(), schema.as_deref()).await {
             Err(e) => {
                 let msg = e.to_string();
-                tracing::error!(applet_id, error = %msg, "run SQL failed");
+                tracing::error!(applet_id, error = %msg, "gate failed");
                 return fail(&deps, &run_id, &applet_id, msg).await;
             }
             Ok(result) if result.total == 0 && trigger != "message" => {
-                let (status, summary, run_status) = if has_prompt {
+                let (status, summary, run_status) = if has_prompt || has_command {
                     ("skipped", "Its SQL returned no rows, so there was nothing to do.", AppletRunStatus::Skipped)
                 } else {
                     ("success", "No rows.", AppletRunStatus::Success)
                 };
                 if let Err(e) = applets::complete_run(&deps.db, &run_id, status, 0, None, Some(summary)).await {
-                    tracing::error!(applet_id, error = %e, "complete_run failed after empty run SQL");
+                    tracing::error!(applet_id, error = %e, "complete_run failed after an empty gate");
                 }
                 return AppletRunResult {
                     run_id: Some(run_id),
@@ -471,15 +473,20 @@ async fn execute_prepared_inner(
                     error: None,
                 };
             }
-            Ok(result) if !has_prompt => {
+            Ok(result) if !has_prompt && !has_command => {
                 let summary = format!("{} {}.", result.total, if result.total == 1 { "row" } else { "rows" });
                 if let Err(e) = applets::complete_run(&deps.db, &run_id, "success", result.total, None, Some(&summary)).await {
-                    tracing::error!(applet_id, error = %e, "complete_run failed after run SQL");
+                    tracing::error!(applet_id, error = %e, "complete_run failed after a gate");
                 }
                 maybe_archive_on_until(&deps.db, &action).await;
                 return AppletRunResult { run_id: Some(run_id), status: AppletRunStatus::Success, summary, error: None };
             }
-            Ok(result) => sql_context = (result.total > 0).then(|| result.for_prompt()),
+            Ok(result) => {
+                if result.total > 0 {
+                    sql_context = Some(result.for_prompt());
+                    gate_rows = Some(result.for_program());
+                }
+            }
         }
     }
 
@@ -500,7 +507,6 @@ async fn execute_prepared_inner(
     // 7. Subprocess phase.
     let mut subprocess_summary: Option<String> = None;
     let mut subprocess_records: i64 = 0;
-    let has_command = action.command.as_ref().is_some_and(|c| !c.is_empty());
     if has_command {
         let command = action.command.clone().unwrap();
         match run_subprocess(
@@ -509,6 +515,7 @@ async fn execute_prepared_inner(
             &command,
             credentials.clone(),
             payload.as_ref(),
+            gate_rows.take(),
             &trigger,
             &run_id,
         )
@@ -1189,6 +1196,7 @@ async fn run_subprocess(
     command: &[String],
     credentials: Option<serde_json::Value>,
     payload: Option<&serde_json::Value>,
+    gate: Option<serde_json::Value>,
     trigger: &str,
     run_id: &str,
 ) -> Result<SubprocessOutcome> {
@@ -1220,6 +1228,7 @@ async fn run_subprocess(
         credentials: if sandbox { None } else { credentials.clone() },
         payload: payload.cloned(),
         trigger: Some(trigger.to_string()),
+        gate,
     };
     let stdin_bytes = serde_json::to_vec(&input)
         .map_err(|e| Error::Other(format!("failed to serialize action input: {e}")))?;

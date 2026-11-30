@@ -1,6 +1,6 @@
 # Skills: one folder, three paths, and the end of "applet"
 
-Status: decided on 2026-11-29. Nothing is built.
+Status: decided on 2026-11-29. Slice 1 is built on `wave`; the rest is not.
 
 People see three words: task, skill and site
 ([task-skill-site-plan.md](task-skill-site-plan.md)). The code and the
@@ -241,12 +241,16 @@ tasks.
 
 ## Slices
 
-In order. None is built.
+In order.
 
-1. **The manifest.** `gate:` and the runner change that lets a program run
-   after one; `run: sql` read as a gate for one release; the setup tool,
-   its guidance and `AUTHORING.md` rewritten around the three paths; the
-   reader ignoring unknown metadata keys and tool names.
+1. **The manifest.** Built on `wave`: `gate:` and the runner change that
+   lets a program run after one, with the rows in its input's `gate`;
+   `run: sql` read as a gate, and moved to `gate` by a save through setup;
+   the setup tool, its guidance, `AUTHORING.md` and `AGENTS.md` rewritten
+   around the three paths; the reader leaving out unknown metadata keys and
+   tool names, which the load log and setup's reply (`left_out`) name, while
+   a name one or two letters off a known one is still refused as a typo.
+   Left: showing what was left out on the skill's page.
 2. **The model check.** `models:` on transcription, bookmark reading, photo
    reading and the day chain; the check and the per-run sum in `post_json`;
    a test for each; the plain reason for a refused call.

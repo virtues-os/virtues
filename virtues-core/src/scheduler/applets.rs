@@ -353,7 +353,7 @@ pub async fn update_applet(
     for key in obj.keys() {
         if key == "condition" {
             return Err(Error::InvalidInput(
-                "a condition is SQL in the applet's `run` now: set `run: sql select 1 where (…)` in its SKILL.md".into(),
+                "a condition is SQL in the skill's `gate` now: set `gate: select 1 where (…)` in its SKILL.md".into(),
             ));
         }
         if !ALLOWED.contains(&key.as_str()) {

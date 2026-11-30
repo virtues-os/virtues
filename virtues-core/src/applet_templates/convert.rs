@@ -14,8 +14,8 @@
 //! - `tool` in `triggers` becomes `invoke: assistant`, and `invoke` is always
 //!   written, so a converted prompt applet does not appear in the `/` menu.
 //! - `command` becomes `run`: a binary by name, or a script moved under
-//!   `scripts/`. A `condition` with no command becomes `run: sql select 1
-//!   where (…)`, which skips the run when it is false.
+//!   `scripts/`. A `condition` becomes `gate: select 1 where (…)`, which
+//!   skips the run when it is false.
 //! - `[config.limits]` becomes `limit`, `model_slot` becomes `model`, and a
 //!   prompt with no `model_slot` keeps the background model as `model: lite`.
 //!   `default_enabled = false` becomes `enabled: false`. `writes`, `secrets`
@@ -93,7 +93,7 @@ pub(crate) fn skill_md_for(
     }
 
     // What runs.
-    let mut body = t.agent.clone().unwrap_or_default();
+    let body = t.agent.clone().unwrap_or_default();
     let mut run = None;
     if let Some(command) = t.command.as_ref().filter(|c| !c.is_empty()) {
         run = Some(match command.as_slice() {
@@ -117,18 +117,12 @@ pub(crate) fn skill_md_for(
             other => return Err(format!("`command` {other:?} has no `run` form; convert it by hand")),
         });
     }
-    if let Some(condition) = t.condition.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
-        if run.is_none() {
-            run = Some(format!("sql select 1 where ({condition})"));
-        } else if !body.is_empty() {
-            body = format!(
-                "First, check this with sql_query, and if it is false, stop and say there was nothing to do: {condition}\n\n{body}"
-            );
-            notes.push("Its `condition` became the prompt's first step, since it also runs code.".into());
-        } else {
-            return Err("it has both `command` and `condition` and no prompt to carry the condition".into());
-        }
-    }
+    let gate = t
+        .condition
+        .as_deref()
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+        .map(|condition| format!("select 1 where ({condition})"));
 
     // Who starts it by hand.
     let invoke = if t.triggers.iter().any(|t| t == "tool") { vec!["assistant".into()] } else { vec!["none".into()] };
@@ -149,6 +143,7 @@ pub(crate) fn skill_md_for(
         description: t.description.clone().filter(|d| !d.trim().is_empty()).unwrap_or_else(|| t.name.clone()),
         invoke,
         trigger: (!triggers.is_empty()).then(|| triggers.join(", ")),
+        gate,
         run,
         source: t.source.as_ref().map(|s| s.id.clone()),
         limit,
@@ -415,7 +410,7 @@ mod tests {
         assert!(loaded >= 30, "only {loaded} applets loaded");
     }
 
-    /// A one-off becomes `on <date>`, a condition becomes `run` SQL, and a
+    /// A one-off becomes `on <date>`, a condition becomes a `gate`, and a
     /// face and tables move to their new names.
     #[test]
     fn a_one_off_a_condition_a_face_and_tables_convert() {

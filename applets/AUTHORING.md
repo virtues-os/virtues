@@ -8,16 +8,18 @@ This is the guide for **builtin applets — the ones that ship with the box and 
 
 ## There is no runtime field
 
-An applet's shape is **derived from which keys you set**, never declared.
+An applet's shape is **derived from which keys you set**, never declared. It takes one of three paths: code, a model, or code then a model.
 
 | You set | What it is |
 |---|---|
 | `metadata.run` naming a binary or a script | code: forked per trigger, stdin/stdout JSON |
-| `metadata.run: sql …` | read-only SQL before the prompt; no rows skips the run |
 | a body below the frontmatter | the prompt: an LLM agent loop, after `run` if both are set |
+| `metadata.gate` | read-only SQL that runs first, before the code and the prompt; no rows skips the run |
 | a `view.html` and none of the above | a view — never invoked server-side |
 
-`SKILL.md` follows the [Agent Skills](https://agentskills.io/specification) spec: `name` (the folder's name, lowercase words joined by `-`) and `description` are required, and the Virtues keys live under `metadata` as strings. The reader (`virtues-core/src/applet_templates/skill.rs`) refuses a file with a sentence for each problem.
+A gate's rows reach the code as `gate` in its input (`{"columns", "rows", "total"}`, the first rows only) and the prompt as a table. A skill saved before `gate` existed may still say `run: sql …`; the reader reads it as a gate, and a save through setup moves it to `gate`.
+
+`SKILL.md` follows the [Agent Skills](https://agentskills.io/specification) spec: `name` (the folder's name, lowercase words joined by `-`) and `description` are required, and the Virtues keys live under `metadata` as strings. The reader (`virtues-core/src/applet_templates/skill.rs`) refuses a file with a sentence for each problem. A `metadata` key or a tool name it does not know is left out and logged, so a skill written for another runner still loads.
 
 ---
 
@@ -190,7 +192,7 @@ A `manifest.toml` folder in the state root (an import, a restore from an older b
 
 | Field | Lives in | Wins on conflict |
 |---|---|---|
-| `description`, `run`, `trigger`, `invoke`, `source`, `limit`, `model`, `enabled` (the default), the prompt | SKILL.md | the file (shipped and assistant-made applets) / first-seed-only (your own and imports) |
+| `description`, `gate`, `run`, `trigger`, `invoke`, `source`, `limit`, `model`, `enabled` (the default), the prompt | SKILL.md | the file (shipped and assistant-made applets) / first-seed-only (your own and imports) |
 | current `enabled`, `memory`, `state`, `last_slot_at` / `next_due_at`, runs, `credential_id` (if fanned out), the hosts the owner allowed | SQL | always SQL |
 
 An edit to an assistant-made applet from the app writes its `SKILL.md`, so reconcile reads the edit back.
@@ -225,8 +227,8 @@ A `webhook` trigger **requires** a `source`, so the post resolves to an identity
 
 | Applet shape | Schedule | Webhook POST `/webhook/:id` | Run now | Detail page |
 |---|---|---|---|---|
+| has a `gate` | runs it first; no rows skips the run | same | same | run log |
 | has `run` code | spawns subprocess | spawns subprocess | spawns subprocess | run log |
-| has `run` SQL | runs it; no rows skips the run | same | same | run log |
 | has a prompt | runs the agent loop | same | same | run log |
 | view only | never scheduled | n/a | n/a | renders the view |
 
@@ -235,8 +237,8 @@ For a subprocess, the trigger payload is delivered as JSON on stdin.
 A data trigger (`new <table>`, `30 minutes before <table>`,
 `15 minutes after <table> ends`) starts a run once a minute when rows are
 waiting, and every run of the applet takes the rows that came since its last
-one. `run` SQL reads them as `new_rows`, and the prompt is given them as a
-table under that name, before what `run` returned. Code gets `{"table", "after", "through"}` as its payload,
+one. A `gate` reads them as `new_rows`, and the prompt is given them as a
+table under that name, before what the gate returned. Code gets `{"table", "after", "through"}` as its payload,
 the times the rows' moments fall between. The design is in
 `virtues-core/src/scheduler/watch.rs`.
 
@@ -248,8 +250,9 @@ the times the rows' moments fall between. The design is in
 |---|---|---|
 | Run every N minutes/hours | `run` + `trigger: every …` | Lowest overhead; fork-per-trigger is fine |
 | React to a device webhook | `run` + `trigger: webhook` + `source` | Standard pattern for iOS/Mac streams |
-| A prompt only when something is true | `run: sql …` + a prompt | No model call on the days it is false |
-| React to new rows in a data table | `trigger: new <table>` + `run: sql … from new_rows` | No model call unless the new rows match |
+| A prompt only when something is true | `gate: select …` + a prompt | No model call on the days it is false |
+| Code only when something is true | `gate: select …` + `run` | The code starts only when the gate finds rows, and reads them |
+| React to new rows in a data table | `trigger: new <table>` + `gate: select … from new_rows` | No model call unless the new rows match |
 | Multi-step LLM agent loop | a prompt, no `run` | Built-in agent runner |
 | Dashboard of `data_*` tables | `view.html` only | No backend needed; the view queries directly |
 

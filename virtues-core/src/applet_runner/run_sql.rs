@@ -1,13 +1,13 @@
-//! An applet's `run` SQL: the deterministic stage between its trigger and
-//! its prompt.
+//! A skill's `gate`: the deterministic stage between its trigger and its
+//! program or prompt.
 //!
 //! It runs read-only on the reader login, the one view SQL uses
 //! (`server::faces::reader_transaction`), so it reads what a view can read
 //! and writes nothing. Its rows go to the prompt as a table in the run's
 //! context, first [`MAX_ROWS`] of them and the total. No rows means there is
 //! nothing to do: with a prompt after it the run is recorded as skipped and
-//! no model is called. The design is in agents/plan/applet-shape.md, under
-//! `run`.
+//! no model is called. A program after it gets the rows as `gate` in its
+//! input. The design is in agents/plan/applet-removal-plan.md, rule 1.
 
 use crate::error::{Error, Result};
 
@@ -59,6 +59,11 @@ pub(super) async fn run(pool: &sqlx::PgPool, sql: &str, with: Option<&str>, sche
 impl SqlResult {
     /// The rows as the prompt reads them: a markdown table in the SELECT's
     /// column order, then how many there were.
+    /// The rows as a program reads them in its input's `gate`.
+    pub fn for_program(&self) -> serde_json::Value {
+        serde_json::json!({ "columns": self.columns, "rows": self.rows, "total": self.total })
+    }
+
     pub fn for_prompt(&self) -> String {
         self.for_prompt_with("Your run's SQL returned these rows:")
     }

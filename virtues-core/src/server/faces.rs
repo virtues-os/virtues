@@ -394,8 +394,8 @@ pub(crate) fn seen_queries(applet_id: &str) -> Vec<String> {
 }
 
 /// A read-only transaction on the reader login, with a statement timeout and
-/// the owner's timezone, and the zone it was set to. View SQL and an applet's
-/// `run` SQL both run in one.
+/// the owner's timezone, and the zone it was set to. View SQL and a skill's
+/// `gate` both run in one.
 /// A read-only transaction on the reader login, on the owner's clock.
 /// `schema` is the applet the SQL belongs to: its schema goes first on the
 /// search path, so the applet's own tables need no schema in its SQL.
@@ -477,8 +477,8 @@ pub(crate) async fn run_face_query(pool: &sqlx::PgPool, sql: &str, schema: Optio
 /// - `virtues_face_reader`: SELECT on `data_*` / `wiki_*` tables, every
 ///   `applet_*` schema (the faces' read-only bridge), pages, tasks and
 ///   threads; on the columns of
-///   `app_applet_runs` that say when each applet ran, which an applet's
-///   `run: sql` reads to wait between runs; and on the columns of
+///   `app_applet_runs` that say when each applet ran, which a skill's
+///   `gate` reads to wait between runs; and on the columns of
 ///   `app_chats` and `app_chat_messages` that say who wrote what, in which
 ///   chat and thread and when.
 /// - `virtues_applet_writer`: DML strictly inside `applet_*` schemas (the
@@ -564,7 +564,7 @@ pub async fn ensure_applet_db_grants(pool: &sqlx::PgPool) -> crate::error::Resul
     .await
     .map_err(|e| crate::error::Error::Database(format!("applet db grants failed: {e}")))?;
 
-    // A run's `run: sql` runs as the reader, and the cooldown that
+    // A run's `gate` runs as the reader, and the cooldown that
     // applets/AGENTS.md recommends asks when this applet last succeeded. Only
     // those columns: a run's error and summary text stay the server's.
     sqlx::query(
