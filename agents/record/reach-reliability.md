@@ -111,7 +111,12 @@ first):
   status probe (`request_idempotent`) asks again on the fresh dial. The
   loopback (`proxy_stream`) keeps the first request on each local connection
   until the server answers, so it can send a GET or HEAD again on the fresh
-  dial. Any other method fails instead of being sent twice.
+  dial. Any other method fails instead of being sent twice. A browser reuses
+  local connections, so later requests on one are watched too: each write
+  from the page arms the watch and the server's next bytes disarm it. Such a
+  request fails in 4 s and is not sent again, since the splice doesn't know
+  where it starts. When the watch's own ticks stop for 2 s or more, as when
+  iOS suspends the app, it starts counting again: that silence is the app's.
 - **An address that belongs to another server makes most dials fail at
   once.** iroh sends a dial's first packets to every address it has for the
   server. When another iroh endpoint at one of them answers first, the
@@ -121,9 +126,11 @@ first):
   handshake. Six of ten dials failed this way. In the simulator the stray
   address was the paired host, `localhost`, resolved at the default iroh port,
   where the Mac's own server listened. `build_client` now resolves the paired
-  host at the port the box reported. A stray address can still get in when the
-  paired host name or address leads to another Virtues server, such as two
-  servers that answer to one `.local` name.
+  host at the port the box reported, taken from one of its local addresses:
+  a box that uses a relay also reports its router's public mapping, whose
+  port can differ. A stray address can still get in when the paired host
+  name or address leads to another Virtues server, such as two servers that
+  answer to one `.local` name.
 
 ## Why not a Network Extension
 

@@ -128,7 +128,7 @@ async fn through_loopback(client: &Arc<VirtuesIrohClient>, request: &[u8]) -> (V
     (answer, splice.await.expect("splice task"))
 }
 
-/// The connection the client held from before the restart takes a plain
+/// The connection the client cached before the restart takes a plain
 /// `request` and never answers it, until QUIC's idle timeout closes it about
 /// 30 s later. The probe has to get past it within its own 6 s.
 #[tokio::test(flavor = "multi_thread")]
@@ -157,6 +157,64 @@ async fn a_page_asked_for_after_a_restart_gets_its_answer() {
     assert!(answer.starts_with("HTTP/1.1 200"), "unexpected answer: {answer}");
     assert!(answer.contains("\"user\":{"), "missing body: {answer}");
     assert!(started.elapsed() < Duration::from_secs(8), "took {:?}", started.elapsed());
+}
+
+/// Reads one whole HTTP/1 answer (headers and a Content-Length body) from a
+/// local connection that stays open.
+async fn read_one_answer(local: &mut tokio::io::DuplexStream) -> String {
+    let mut got = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        let n = local.read(&mut chunk).await.expect("read local answer");
+        assert!(n > 0, "the local connection closed before a whole answer");
+        got.extend_from_slice(&chunk[..n]);
+        let text = String::from_utf8_lossy(&got).into_owned();
+        let Some(head_end) = text.find("\r\n\r\n") else { continue };
+        let length = text[..head_end].lines().find_map(|line| {
+            let line = line.to_ascii_lowercase();
+            line.strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().expect("length"))
+        });
+        if got.len() >= head_end + 4 + length.expect("a Content-Length header") {
+            return text;
+        }
+    }
+}
+
+/// A browser sends a later request on a local connection it already used.
+/// That request can't be sent again, but it fails in seconds instead of
+/// waiting out QUIC's idle timeout, and the next local connection works.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_on_a_reused_local_connection_fails_soon() {
+    let port = free_udp_port();
+    let server = Server::start(port);
+    let client = client(port).await;
+    let (mut local, mut proxied) = tokio::io::duplex(64 * 1024);
+    let splice = {
+        let client = client.clone();
+        tokio::spawn(async move { client.proxy_stream(&mut proxied).await })
+    };
+    let ask = b"GET /auth/session HTTP/1.1\r\nHost: box\r\n\r\n";
+    local.write_all(ask).await.expect("first request");
+    let answer = read_one_answer(&mut local).await;
+    assert!(answer.starts_with("HTTP/1.1 200"), "unexpected answer: {answer}");
+
+    server.kill();
+    let _server = Server::start(port);
+    let started = Instant::now();
+    local.write_all(ask).await.expect("second request");
+    let mut rest = Vec::new();
+    tokio::time::timeout(Duration::from_secs(10), local.read_to_end(&mut rest))
+        .await
+        .expect("the reused connection did not end in 10 s")
+        .expect("read after the restart");
+    assert!(rest.is_empty(), "answered: {}", String::from_utf8_lossy(&rest));
+    let err = splice.await.expect("splice task").expect_err("the splice should fail");
+    assert!(format!("{err:#}").contains("stopped answering"), "{err:#}");
+    assert!(started.elapsed() < Duration::from_secs(8), "took {:?}", started.elapsed());
+
+    let (answer, splice) = through_loopback(&client, PROBE).await;
+    splice.expect("next local connection");
+    assert!(String::from_utf8_lossy(&answer).contains("\"user\":{"));
 }
 
 /// A request that could change something is not sent twice: it fails soon,

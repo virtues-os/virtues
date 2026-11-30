@@ -1,10 +1,14 @@
+use std::pin::Pin;
+use std::sync::Arc;
+use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use iroh::endpoint::{Connection, ConnectionError, RecvStream, SendStream, VarInt};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayUrl};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::sync::Mutex;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
+use tokio::sync::{Mutex, Notify};
+use tokio::time::{Interval, MissedTickBehavior};
 
 use crate::endpoint::VIRTUES_ALPN;
 use crate::server::CLOSE_NOT_ALLOWLISTED;
@@ -115,6 +119,8 @@ fn received(conn: &Connection) -> u64 {
 #[derive(Default)]
 struct QuietWatch {
     armed: Option<Heard>,
+    /// When the watch last looked at the connection.
+    looked: Option<Instant>,
 }
 
 struct Heard {
@@ -126,26 +132,122 @@ struct Heard {
     since_armed: bool,
 }
 
+/// A gap this long between two looks means this process wasn't running, as
+/// when iOS suspends the app in the middle of a request. The silence across
+/// the gap is the app's own, so the watch starts counting again.
+const SUSPENDED: Duration = Duration::from_secs(2);
+
 impl QuietWatch {
-    fn arm(&mut self, conn: &Connection) {
-        if self.armed.is_none() {
-            self.armed = Some(Heard { at: Instant::now(), frames: received(conn), since_armed: false });
+    /// Arm the watch when this side sends. True if it was not armed before.
+    fn arm(&mut self, conn: &Connection) -> bool {
+        self.arm_at(received(conn), Instant::now())
+    }
+
+    fn arm_at(&mut self, frames: u64, now: Instant) -> bool {
+        if self.armed.is_some() {
+            return false;
         }
+        self.armed = Some(Heard { at: now, frames, since_armed: false });
+        self.looked = Some(now);
+        true
+    }
+
+    /// Stop watching: the box answered.
+    fn disarm(&mut self) {
+        self.armed = None;
+    }
+
+    fn is_armed(&self) -> bool {
+        self.armed.is_some()
     }
 
     /// True once the box has sent nothing for [`QUIET`] since the watch was
     /// armed, or nothing for [`SILENT`] since it was last heard.
     fn box_gone(&mut self, conn: &Connection) -> bool {
+        self.box_gone_at(received(conn), Instant::now())
+    }
+
+    fn box_gone_at(&mut self, frames: u64, now: Instant) -> bool {
+        let looked = self.looked.replace(now);
         let Some(heard) = self.armed.as_mut() else {
             return false;
         };
-        let frames = received(conn);
-        if frames != heard.frames {
-            *heard = Heard { at: Instant::now(), frames, since_armed: true };
+        if looked.is_some_and(|t| now.duration_since(t) >= SUSPENDED) {
+            heard.at = now;
+            heard.frames = frames;
             return false;
         }
-        heard.at.elapsed() >= if heard.since_armed { SILENT } else { QUIET }
+        if frames != heard.frames {
+            *heard = Heard { at: now, frames, since_armed: true };
+            return false;
+        }
+        now.duration_since(heard.at) >= if heard.since_armed { SILENT } else { QUIET }
     }
+}
+
+/// The box side of a loopback splice after the first answer. Each write from
+/// the local side arms the watch and the box's next bytes disarm it, so a
+/// request sent on a reused local connection is watched like the first one.
+struct Watched<T> {
+    inner: T,
+    conn: Connection,
+    watch: Arc<std::sync::Mutex<QuietWatch>>,
+    /// Rung when a write arms the watch, so the splice's ticker runs only
+    /// while a request waits.
+    armed: Arc<Notify>,
+}
+
+impl<T: AsyncRead + Unpin> AsyncRead for Watched<T> {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        let this = self.get_mut();
+        let before = buf.filled().len();
+        let polled = Pin::new(&mut this.inner).poll_read(cx, buf);
+        if matches!(polled, Poll::Ready(Ok(()))) && buf.filled().len() > before {
+            if let Ok(mut watch) = this.watch.lock() {
+                watch.disarm();
+            }
+        }
+        polled
+    }
+}
+
+impl<T: AsyncWrite + Unpin> AsyncWrite for Watched<T> {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        data: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        let this = self.get_mut();
+        // Armed before the write is accepted: a write that waits on the box's
+        // flow control is a request waiting too.
+        if !data.is_empty() {
+            let newly = this.watch.lock().map(|mut w| w.arm(&this.conn)).unwrap_or(false);
+            if newly {
+                this.armed.notify_one();
+            }
+        }
+        Pin::new(&mut this.inner).poll_write(cx, data)
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.get_mut().inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.get_mut().inner).poll_shutdown(cx)
+    }
+}
+
+/// A ticker for a [`QuietWatch`]. After a gap it ticks once and carries on
+/// from there, instead of firing every tick it missed.
+fn watch_ticker() -> Interval {
+    let mut tick = tokio::time::interval(WATCH_TICK);
+    tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    tick
 }
 
 /// How the box first responded to a loopback connection's first request.
@@ -341,7 +443,7 @@ impl VirtuesIrohClient {
     }
 
     /// [`request`](Self::request), for a request the box may receive twice,
-    /// such as a GET: when the box behind the held connection went quiet,
+    /// such as a GET: when the box behind the cached connection went quiet,
     /// the request goes out once more on a fresh dial.
     pub async fn request_idempotent(&self, raw_http: &[u8]) -> Result<Vec<u8>> {
         match self.request(raw_http).await {
@@ -364,7 +466,7 @@ impl VirtuesIrohClient {
         tokio::pin!(exchange);
         let mut watch = QuietWatch::default();
         watch.arm(conn);
-        let mut tick = tokio::time::interval(WATCH_TICK);
+        let mut tick = watch_ticker();
         loop {
             tokio::select! {
                 out = &mut exchange => return Ok(out),
@@ -400,7 +502,10 @@ impl VirtuesIrohClient {
     /// answering it. When the box behind the cached connection went quiet, or
     /// that connection broke first, a GET or HEAD goes out again on a fresh
     /// dial, so the page that asked gets its answer. Later requests on the
-    /// local connection ride the same stream as the first.
+    /// local connection (a browser reuses it) ride the same stream and are
+    /// watched too. When the box goes quiet on one of those, the connection
+    /// closes in [`QUIET`] and the request fails. It isn't sent again, since
+    /// the splice doesn't know where in the byte stream it starts.
     pub async fn proxy_stream<S>(&self, io: &mut S) -> Result<()>
     where
         S: AsyncRead + AsyncWrite + Unpin + ?Sized,
@@ -427,12 +532,7 @@ impl VirtuesIrohClient {
             match answer {
                 FirstAnswer::Bytes(bytes) => {
                     io.write_all(&bytes).await.context("write answer")?;
-                    let mut box_io = tokio::io::join(recv, send);
-                    if let Err(e) = tokio::io::copy_bidirectional(io, &mut box_io).await {
-                        self.drop_connection().await;
-                        return Err(e).context("proxy copy_bidirectional");
-                    }
-                    return Ok(());
+                    return self.splice_rest(&conn, io, recv, send).await;
                 }
                 FirstAnswer::Ended => return Ok(()),
                 FirstAnswer::BoxFailed(e) => {
@@ -476,11 +576,12 @@ impl VirtuesIrohClient {
         }
         let mut from_client = vec![0u8; 16 * 1024];
         let mut from_box = vec![0u8; 16 * 1024];
-        let mut tick = tokio::time::interval(WATCH_TICK);
+        let mut tick = watch_ticker();
         loop {
             if *client_done && first.is_empty() {
                 return Ok(FirstAnswer::Ended);
             }
+            let watching = watch.is_armed();
             tokio::select! {
                 read = io.read(&mut from_client), if !*client_done => {
                     let n = read.context("read local request")?;
@@ -524,12 +625,58 @@ impl VirtuesIrohClient {
                         Err(e) => FirstAnswer::BoxFailed(explain(conn, anyhow::Error::new(e).context("read answer"))),
                     });
                 }
-                _ = tick.tick() => {
+                _ = tick.tick(), if watching => {
                     if watch.box_gone(conn) {
                         self.give_up(conn).await;
                         return Ok(FirstAnswer::BoxFailed(anyhow::Error::new(BoxQuiet)));
                     }
                 }
+            }
+        }
+    }
+
+    /// Splice the rest of a loopback connection after the box's first answer,
+    /// both directions at once, with the box side [`Watched`]. The ticker runs
+    /// only while a request waits.
+    async fn splice_rest<S>(
+        &self,
+        conn: &Connection,
+        io: &mut S,
+        recv: RecvStream,
+        send: SendStream,
+    ) -> Result<()>
+    where
+        S: AsyncRead + AsyncWrite + Unpin + ?Sized,
+    {
+        let watch = Arc::new(std::sync::Mutex::new(QuietWatch::default()));
+        let armed = Arc::new(Notify::new());
+        let mut box_io = Watched {
+            inner: tokio::io::join(recv, send),
+            conn: conn.clone(),
+            watch: watch.clone(),
+            armed: armed.clone(),
+        };
+        let copy = tokio::io::copy_bidirectional(io, &mut box_io);
+        tokio::pin!(copy);
+        let mut tick = watch_ticker();
+        loop {
+            let watching = watch.lock().map(|w| w.is_armed()).unwrap_or(false);
+            tokio::select! {
+                copied = &mut copy => {
+                    if let Err(e) = copied {
+                        self.drop_connection().await;
+                        return Err(e).context("proxy copy_bidirectional");
+                    }
+                    return Ok(());
+                }
+                _ = tick.tick(), if watching => {
+                    let gone = watch.lock().map(|mut w| w.box_gone(conn)).unwrap_or(false);
+                    if gone {
+                        self.give_up(conn).await;
+                        return Err(anyhow::Error::new(BoxQuiet));
+                    }
+                }
+                _ = armed.notified(), if !watching => {}
             }
         }
     }
@@ -545,5 +692,75 @@ impl VirtuesIrohClient {
     /// last handle drop. Native callers that own the client use [`close`] instead.
     pub async fn shutdown(&self) {
         self.endpoint.close().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Looks every tick from `from` to `to` (both after `start`), as the
+    /// ticker would, with the frame count staying at `frames`. True if the
+    /// watch called the box gone at `to`.
+    fn look_until(watch: &mut QuietWatch, start: Instant, from: Duration, to: Duration, frames: u64) -> bool {
+        let mut at = from;
+        let mut gone = false;
+        while at <= to {
+            gone = watch.box_gone_at(frames, start + at);
+            at += WATCH_TICK;
+        }
+        gone
+    }
+
+    #[test]
+    fn a_box_that_never_answers_is_gone_after_quiet() {
+        let start = Instant::now();
+        let mut watch = QuietWatch::default();
+        watch.arm_at(7, start);
+        assert!(!look_until(&mut watch, start, WATCH_TICK, QUIET - WATCH_TICK, 7));
+        assert!(look_until(&mut watch, start, QUIET, QUIET, 7));
+    }
+
+    #[test]
+    fn a_box_heard_once_gets_the_longer_limit() {
+        let start = Instant::now();
+        let mut watch = QuietWatch::default();
+        watch.arm_at(7, start);
+        assert!(!watch.box_gone_at(8, start + WATCH_TICK));
+        let heard = WATCH_TICK;
+        assert!(!look_until(&mut watch, start, heard + WATCH_TICK, heard + SILENT - WATCH_TICK, 8));
+        assert!(look_until(&mut watch, start, heard + SILENT, heard + SILENT, 8));
+    }
+
+    #[test]
+    fn an_unarmed_watch_never_calls_the_box_gone() {
+        let start = Instant::now();
+        let mut watch = QuietWatch::default();
+        assert!(!look_until(&mut watch, start, WATCH_TICK, SILENT * 2, 7));
+        watch.arm_at(7, start);
+        watch.disarm();
+        assert!(!look_until(&mut watch, start, WATCH_TICK, SILENT * 2, 7));
+    }
+
+    /// An app suspended mid-request: no looks for a minute, then the ticker
+    /// runs again. The minute is not the box's silence.
+    #[test]
+    fn a_gap_in_looking_starts_the_count_again() {
+        let start = Instant::now();
+        let mut watch = QuietWatch::default();
+        watch.arm_at(7, start);
+        assert!(!watch.box_gone_at(7, start + WATCH_TICK));
+        let resumed = Duration::from_secs(60);
+        assert!(!watch.box_gone_at(7, start + resumed), "called gone right after a suspension");
+        assert!(!look_until(&mut watch, start, resumed + WATCH_TICK, resumed + QUIET - WATCH_TICK, 7));
+        assert!(look_until(&mut watch, start, resumed + QUIET, resumed + QUIET, 7));
+    }
+
+    #[test]
+    fn only_get_and_head_are_sent_again() {
+        assert!(may_resend(b"GET /auth/session HTTP/1.1\r\n"));
+        assert!(may_resend(b"HEAD / HTTP/1.1\r\n"));
+        assert!(!may_resend(b"POST /api/devices/self/push-address HTTP/1.1\r\n"));
+        assert!(!may_resend(&[b"GET ".as_slice(), &[b'a'; RESEND_LIMIT]].concat()));
     }
 }

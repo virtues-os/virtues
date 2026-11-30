@@ -154,8 +154,14 @@ where
 }
 
 /// The UDP port the box's iroh endpoint listens on, read from the direct
-/// addresses it reported at pairing (each carries the box's pinned port), or
-/// [`DEFAULT_IROH_PORT`] when it reported none.
+/// addresses it reported at pairing, or [`DEFAULT_IROH_PORT`] when it
+/// reported none.
+///
+/// The port comes from a local address (private, loopback, link-local,
+/// carrier-grade NAT or unique local) when there is one. Those are the box's
+/// own interfaces, bound on its pinned port. A box that uses a relay also
+/// reports the public address its router maps it to, whose port can be
+/// different, and a public IPv4 address can sort ahead of the private ones.
 ///
 /// Not this process's own [`virtues_iroh::iroh_port`]: that reads
 /// `VIRTUES_IROH_PORT`, which only a box sets, so on a device it is always the
@@ -164,7 +170,27 @@ where
 /// sends a dial's first packets to every address it has, and when that other
 /// server answers first, the handshake fails on its key at once.
 pub fn box_iroh_port(direct: &[SocketAddr]) -> u16 {
-    direct.first().map_or(DEFAULT_IROH_PORT, SocketAddr::port)
+    direct
+        .iter()
+        .find(|a| is_local(a.ip()))
+        .or(direct.first())
+        .map_or(DEFAULT_IROH_PORT, SocketAddr::port)
+}
+
+/// An address on the box's own network rather than a public one.
+fn is_local(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(ip) => {
+            let [a, b, ..] = ip.octets();
+            // 100.64.0.0/10 is carrier-grade NAT, also used by VPN overlays.
+            ip.is_private() || ip.is_loopback() || ip.is_link_local() || (a == 100 && (b & 0xc0) == 64)
+        }
+        std::net::IpAddr::V6(ip) => {
+            let first = ip.segments()[0];
+            // fc00::/7 unique local, fe80::/10 link-local.
+            ip.is_loopback() || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
+        }
+    }
 }
 
 /// Resolve the box's LAN host (from the paired `box_url`) to `IP:port` socket
@@ -197,6 +223,24 @@ mod tests {
     fn the_box_port_comes_from_the_addresses_it_reported() {
         let direct: Vec<SocketAddr> =
             vec!["192.168.1.40:51834".parse().unwrap(), "[fd00::40]:51834".parse().unwrap()];
+        assert_eq!(box_iroh_port(&direct), 51834);
+    }
+
+    /// A box behind a router reports its mapped public address too. That one
+    /// sorts first here and carries the router's port, not the box's.
+    #[test]
+    fn a_mapped_public_address_does_not_set_the_port() {
+        let direct: Vec<SocketAddr> = vec![
+            "203.0.113.9:61402".parse().unwrap(),
+            "192.168.1.40:51834".parse().unwrap(),
+            "[fd00::40]:51834".parse().unwrap(),
+        ];
+        assert_eq!(box_iroh_port(&direct), 51834);
+    }
+
+    #[test]
+    fn a_box_with_only_public_addresses_uses_the_first() {
+        let direct: Vec<SocketAddr> = vec!["203.0.113.9:51834".parse().unwrap()];
         assert_eq!(box_iroh_port(&direct), 51834);
     }
 
