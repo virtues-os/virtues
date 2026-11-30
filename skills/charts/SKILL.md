@@ -1,6 +1,6 @@
 ---
 name: charts
-description: "Every chart show can draw in a reply: which one fits the owner's question, and the columns each reads. Load it before your first show call in a chat."
+description: "Every chart show can draw, in a reply or on a page: which one fits the owner's question, and the columns each reads. Load it before your first show call."
 metadata:
   invoke: assistant
   icon: ri:bar-chart-2-line
@@ -22,6 +22,13 @@ Name the columns a chart reads exactly as its line below says: `day`, `hour`,
 `usual_low`, `started_at` and so on. Alias every other column the way the
 owner reads it: `AS "Hours asleep"`. A chart's legend and readout show those
 aliases, so `value` or `n` reads badly.
+
+## One day
+
+When the rows are the hours of one day, give the hour as text
+(`to_char(t, 'FMHH12 AM') AS hour`), so the axis reads 6 AM, 7 AM. A timestamp
+there prints the date on every tick. For `baseline`, give a length of time as
+an interval, so the scale reads in minutes and hours.
 
 ## Purposes and their charts
 
