@@ -2,7 +2,11 @@
 
 **Status:** All nine slices are built on `wave` (2026-11-29 to 2026-11-30). The
 eight defects an end-to-end audit found are fixed (`9ab6dbbb9`), and so are
-seven of its eight smaller ones. Nothing has run on a real server or shipped. This plan now describes what is built, what
+seven of its eight smaller ones. On 2026-11-30 every cut was run on a copy of
+a real server's data: none failed, a second pass changed no id, and sampled
+conversation and browsing pages, a person's list, "Part of" and a deletion
+all returned. Titles, search indexing and the pages in a browser have not
+been run on real data, and nothing has shipped. This plan now describes what is built, what
 is still owed, and the decisions waiting on measurements from a real server.
 When it ships it splits as "When this ships" says.
 
@@ -88,6 +92,16 @@ Quoted from the project owner, by date.
     somewhere new when speech has also paused for five minutes; calendar
     events end nothing; a run with one voice throughout is not called a
     conversation; a model never draws a boundary.
+17. **Browsing** (2026-11-30): "whatever your rec is". The recommendation,
+    made after reading real browsing: keep the 30-minute gap, since a longer
+    one makes a run span most of a day; list a run's pages by site as well as
+    in order, since most changes of site inside a run go back to a site
+    already open in it; and let another app hold focus for 15 minutes, not
+    five, before it ends a run, since five cut a sitting at every short
+    detour. No model, and no counts on the page.
+18. **Real data** (2026-11-30): "feel free to use more of my servers data to
+    read/test, just DO NOT rm it/overwrite". Tests run on a copy; the
+    original is opened read-only.
 
 ## Which records get a session
 
@@ -232,8 +246,8 @@ ten a pass, and keep their ids. Conversations that run for hours in one place
 stay whole until speakers can be told apart; headings inside them are owed.
 
 **Browsing** (`browsing.rs`). A run ends where no page came for the browsing gap
-(30 minutes, `VIRTUES_BROWSING_GAP_MINUTES`) or another app held focus for five
-minutes between two pages, browsers excepted.
+(30 minutes, `VIRTUES_BROWSING_GAP_MINUTES`) or another app held focus for 15
+minutes between two pages, browsers excepted (decision 17).
 
 ## Titles, summaries and links
 
@@ -305,7 +319,9 @@ conversations and email threads.
 
 **The browsing page,** `/browsing/<id>` (`BrowsingView.svelte`,
 `api/browsing.rs`): the label or your title, When, Sites, In, each page with its
-time and site (opening the site), Earlier and Later, and the same menu.
+time and site (opening the site), Earlier and Later, and the same menu. The
+pages list In order or By site, where each site is a heading with the times
+you were on it and its pages under it; nothing is counted.
 
 ## Search
 
@@ -440,12 +456,7 @@ cleared title is asked for again at once; a filing you removed stays out.
 
 ## Open decisions
 
-1. **The browsing gap, and whether content matters.** On the same copy a
-   longer gap makes runs span most of a day, and most changes of site inside a
-   run go back to a site already visited in it, so cutting at each change
-   would shred runs. Open: keep 30 minutes and group a run's pages by site
-   inside it, or something else.
-2. **What counts as a conversation.** Many message conversation-days are one
+1. **What counts as a conversation.** Many message conversation-days are one
    message, or one side only (a code, an alert, something you did not answer).
    Each gets a row today, which keeps membership and linking simple. Open:
    whether "conversation" needs a reply from each side, and what the rest are

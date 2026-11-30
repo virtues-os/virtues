@@ -93,7 +93,8 @@ Your server groups what you read and write into units you can open:
 - **Conversations.** Messages from any source, one conversation per chat
   per day. Each email thread. Each past chat, question by question.
 - **Browsing.** The pages you opened, in runs cut where you stopped for
-  half an hour or switched to another app.
+  half an hour or spent a quarter of an hour in another app. A run lists
+  its pages in order or by site.
 
 When a conversation from the last two weeks ends, a model provider reads
 its words and the names in it, and the names and descriptions of your active
