@@ -164,7 +164,7 @@ async fn failed_applets(db: &Database) -> Result<Vec<(String, String, Option<Str
     Ok(sqlx::query_as(
         "SELECT a.id, a.name, r.error FROM app_skills a \
          JOIN LATERAL (SELECT id, status, error FROM app_skill_runs \
-                        WHERE applet_id = a.id AND status IN ('success', 'error', 'budget_exceeded') \
+                        WHERE skill_id = a.id AND status IN ('success', 'error', 'budget_exceeded') \
                         ORDER BY created_at DESC LIMIT 1) r ON true \
          WHERE a.enabled AND a.archived_at IS NULL AND r.status = 'error' \
            AND NOT EXISTS (SELECT 1 FROM credentials c \
@@ -232,7 +232,7 @@ async fn new_from_applets(db: &Database) -> Result<Vec<(String, String, String, 
     Ok(sqlx::query_as(
         "SELECT DISTINCT ON (a.id) a.id, a.name, r.id, p.title, r.result_summary \
            FROM app_skills a \
-           JOIN app_skill_runs r ON r.applet_id = a.id \
+           JOIN app_skill_runs r ON r.skill_id = a.id \
            LEFT JOIN app_skill_run_outputs o ON o.run_id = r.id AND o.kind = 'page' \
            LEFT JOIN app_pages p ON p.id = o.ref_id AND p.deleted_at IS NULL \
           WHERE a.enabled AND a.archived_at IS NULL \
@@ -877,7 +877,7 @@ mod tests {
             let pool = pool.clone();
             async move {
                 sqlx::query(
-                    "INSERT INTO app_skill_runs (id, applet_id, status, trigger, result_summary, error, started_at) \
+                    "INSERT INTO app_skill_runs (id, skill_id, status, trigger, result_summary, error, started_at) \
                      VALUES ($1, $2, $3, $4, $5, CASE WHEN $3 = 'error' THEN 'token expired. sign in again' END, now() - make_interval(secs => $6))",
                 )
                 .bind(id).bind(applet).bind(status).bind(trigger).bind(said).bind(secs)

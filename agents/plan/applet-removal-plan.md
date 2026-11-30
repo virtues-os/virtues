@@ -383,7 +383,14 @@ In order.
          saved-file rewrite renames them in a saved skill's
          `allowed-tools`; the web app draws the old names in old chats.
       2. The column `applet_id`, with the JSON keys and Rust names it maps
-         to.
+         to. Built on `wave`: migration 0134 renames `applet_id` in the runs
+         and table-version tables and `app_ai_calls.applet_run_id` to
+         `skill_id` and `skill_run_id`, with their constraints and indexes,
+         and in a skill's memory and published pages' queries; the SQL in
+         the code, the run struct and the runs filter (which still takes
+         `applet_id`) follow, and the saved-file rewrite renames the columns
+         in saved skills. Other JSON keys called `applet_id`, in tool
+         results and the `/` menu, change with the Rust names in part 4.
       3. The page block's node name, through a contract version.
       4. Rust modules and types, and the command `virtues skill`.
       5. The web app's identifiers.

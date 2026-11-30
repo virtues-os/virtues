@@ -171,12 +171,12 @@ mod tests {
                 .await
                 .unwrap();
         }
-        sqlx::query("INSERT INTO app_skill_runs (id, applet_id, status) VALUES ('run_1', 'applet_user__water_log', 'success')")
+        sqlx::query("INSERT INTO app_skill_runs (id, skill_id, status) VALUES ('run_1', 'applet_user__water_log', 'success')")
             .execute(&pool)
             .await
             .unwrap();
         sqlx::query(
-            "INSERT INTO app_skill_schema_migrations (applet_id, version, name, checksum) \
+            "INSERT INTO app_skill_schema_migrations (skill_id, version, name, checksum) \
              VALUES ('applet_user__water_log', 1, 'schema', 'x')",
         )
         .execute(&pool)
@@ -218,8 +218,8 @@ mod tests {
             let pool = pool.clone();
             async move { sqlx::query_scalar::<_, String>(sql).fetch_one(&pool).await.unwrap() }
         };
-        assert_eq!(one("SELECT applet_id FROM app_skill_runs WHERE id = 'run_1'").await, "water-log");
-        assert_eq!(one("SELECT applet_id FROM app_skill_schema_migrations").await, "water-log");
+        assert_eq!(one("SELECT skill_id FROM app_skill_runs WHERE id = 'run_1'").await, "water-log");
+        assert_eq!(one("SELECT skill_id FROM app_skill_schema_migrations").await, "water-log");
         assert_eq!(one("SELECT url FROM app_pins").await, "/applet/water-log?panel=info");
         assert_eq!(one("SELECT key FROM app_note_dismissals").await, "skill:google-gmail-sync.cred_1a2b");
         assert_eq!(one("SELECT record_id FROM app_visits").await, "water-log");

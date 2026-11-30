@@ -441,7 +441,7 @@ pub async fn compute_setup_state(pool: &PgPool) -> Result<SetupState> {
     // row's id is `chat-import` (see server::api::chat_import_upload).
     let chat_imported: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM app_skill_runs \
-         WHERE applet_id = 'chat-import' AND status = 'success')",
+         WHERE skill_id = 'chat-import' AND status = 'success')",
     )
     .fetch_one(pool)
     .await?;
@@ -475,7 +475,7 @@ pub async fn compute_setup_state(pool: &PgPool) -> Result<SetupState> {
         "SELECT EXISTS( \
            SELECT 1 FROM credentials c \
            JOIN app_skills a ON a.credential_id = c.id \
-           JOIN app_skill_runs r ON r.applet_id = a.id AND r.status = 'success' \
+           JOIN app_skill_runs r ON r.skill_id = a.id AND r.status = 'success' \
            WHERE c.kind = 'source' AND c.status = 'active' AND c.key <> ALL($1))",
     )
     .bind(&non_source_ids)
@@ -503,7 +503,7 @@ pub async fn compute_setup_state(pool: &PgPool) -> Result<SetupState> {
          WHERE d.revoked_at IS NULL AND ( \
            d.init_sync_completed_at IS NOT NULL \
            OR EXISTS(SELECT 1 FROM app_skills a \
-                     JOIN app_skill_runs r ON r.applet_id = a.id \
+                     JOIN app_skill_runs r ON r.skill_id = a.id \
                      WHERE a.device_id = d.id AND r.status = 'success')))",
     )
     .fetch_one(pool)

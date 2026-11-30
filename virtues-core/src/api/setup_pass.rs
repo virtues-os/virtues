@@ -511,8 +511,8 @@ async fn wallet_use(pool: &PgPool) -> Result<(i64, i64)> {
     let used: (i64, i64) = sqlx::query_as(
         "SELECT COALESCE(SUM(cost_micros), 0)::bigint, count(*) FROM app_ai_calls \
          WHERE route = 'wallet' \
-           AND ((applet_run_id IS NULL AND feature = ANY($1)) \
-             OR applet_run_id IN (SELECT id FROM app_skill_runs WHERE applet_id = $2)) \
+           AND ((skill_run_id IS NULL AND feature = ANY($1)) \
+             OR skill_run_id IN (SELECT id FROM app_skill_runs WHERE skill_id = $2)) \
            AND created_at >= (SELECT setup_pass_started_at FROM app_user_profile LIMIT 1)",
     )
     .bind(pass_features())

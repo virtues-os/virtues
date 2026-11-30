@@ -229,10 +229,10 @@ async fn collect_applets(pool: &PgPool) -> AppletsSection {
             .flatten();
     let counts: Vec<(String, i64)> = sqlx::query_as(
         "SELECT status, COUNT(*) FROM ( \
-            SELECT DISTINCT ON (applet_id) status \
+            SELECT DISTINCT ON (skill_id) status \
             FROM app_skill_runs \
-            WHERE applet_id IS NOT NULL \
-            ORDER BY applet_id, created_at DESC \
+            WHERE skill_id IS NOT NULL \
+            ORDER BY skill_id, created_at DESC \
          ) recent GROUP BY status",
     )
     .fetch_all(pool)

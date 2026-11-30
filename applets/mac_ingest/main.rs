@@ -232,7 +232,7 @@ async fn device_for_run(pool: &sqlx::PgPool, run_id: &str) -> Result<Option<Stri
     // both mean there is no authenticated device.
     let anchor: Option<Option<String>> = sqlx::query_scalar(
         "SELECT a.device_id FROM app_skill_runs r
-           JOIN app_skills a ON a.id = r.applet_id
+           JOIN app_skills a ON a.id = r.skill_id
           WHERE r.id = $1",
     )
     .bind(run_id)
@@ -376,7 +376,7 @@ mod tests {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO app_skill_runs (id, applet_id, trigger) VALUES
+            "INSERT INTO app_skill_runs (id, skill_id, trigger) VALUES
                 ('run_a', 'applet_mac_a', 'webhook'),
                 ('run_free', 'applet_free', 'webhook')",
         )

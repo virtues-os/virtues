@@ -1,7 +1,8 @@
 //! Rewriting saved skill files for the rename from "applet" to "skill".
 //!
 //! Migration 0128 renamed the tables (`app_applets` to `app_skills` and the
-//! rest) and each skill's own schema (`applet_<name>` to `skill_<name>`).
+//! rest) and each skill's own schema (`applet_<name>` to `skill_<name>`), and
+//! migration 0134 the columns `applet_id` and `applet_run_id`.
 //! A skill saved on a server names them in its text: a `gate`, a prompt, a
 //! view's queries, a table file. A skill may also name its own id from before
 //! ids were names, such as a cooldown that reads its runs for
@@ -40,6 +41,8 @@ const TEXT_EXTENSIONS: &[&str] = &["md", "html", "sql", "js", "mjs", "py", "sh",
 static TABLES: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\bapp_applet(s|_runs|_run_outputs|_run_requests|_schema_migrations)\b").expect("static regex")
 });
+static COLUMNS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\bapplet_(run_)?id\b").expect("static regex"));
 static QUALIFIED: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"\bapplet_([a-z0-9_]+)\.([a-z_"])"#).expect("static regex"));
 static AFTER_SCHEMA: LazyLock<Regex> = LazyLock::new(|| {
@@ -74,6 +77,8 @@ pub fn rename_in_text(text: &str, ids: &[(String, String)]) -> String {
         }
     }
     let out = TABLES.replace_all(&out, "app_skill$1");
+    // The columns migration 0134 renamed: applet_id and applet_run_id.
+    let out = COLUMNS.replace_all(&out, "skill_${1}id");
     let out = QUALIFIED.replace_all(&out, "skill_$1.$2");
     let out = AFTER_SCHEMA.replace_all(&out, "${1}skill_$2");
     let out = COMPARED.replace_all(&out, "${1}skill_$2");
@@ -225,7 +230,7 @@ mod tests {
         assert_eq!(
             rename_in_text(gate, &ids()),
             "select 1 from skill_tea_log.cups c where not exists (select 1 from app_skill_runs r \
-             where r.applet_id = 'tea-log' and r.status = 'success')"
+             where r.skill_id = 'tea-log' and r.status = 'success')"
         );
         let ddl = "CREATE SCHEMA IF NOT EXISTS applet_tea_log;\nCREATE TABLE IF NOT EXISTS applet_tea_log.cups (id int);";
         assert_eq!(

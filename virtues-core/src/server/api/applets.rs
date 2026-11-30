@@ -273,12 +273,12 @@ pub async fn list_applets_handler(State(state): State<AppState>) -> Response {
            LEFT JOIN LATERAL (
                SELECT array_agg(status ORDER BY started_at DESC) AS pulse
                  FROM (SELECT status, started_at FROM app_skill_runs
-                        WHERE applet_id = t.id
+                        WHERE skill_id = t.id
                         ORDER BY started_at DESC LIMIT 10) recent
            ) p ON TRUE
            LEFT JOIN LATERAL (
                SELECT result_summary AS summary FROM app_skill_runs
-                WHERE applet_id = t.id AND status = 'success'
+                WHERE skill_id = t.id AND status = 'success'
                   AND result_summary IS NOT NULL AND btrim(result_summary) <> ''
                 ORDER BY started_at DESC LIMIT 1
            ) s ON TRUE
@@ -295,13 +295,13 @@ pub async fn list_applets_handler(State(state): State<AppState>) -> Response {
            LEFT JOIN LATERAL (
                SELECT COALESCE(SUM(c.cost_micros), 0)::bigint AS cost_micros
                  FROM app_ai_calls c
-                 JOIN app_skill_runs ar ON ar.id = c.applet_run_id
-                WHERE ar.applet_id = t.id
+                 JOIN app_skill_runs ar ON ar.id = c.skill_run_id
+                WHERE ar.skill_id = t.id
                   AND c.created_at > now() - interval '7 days'
            ) w ON TRUE
            LEFT JOIN app_skill_runs r ON r.id = (
                SELECT id FROM app_skill_runs
-               WHERE applet_id = t.id
+               WHERE skill_id = t.id
                ORDER BY created_at DESC LIMIT 1
            )
            ORDER BY t.name"#,
@@ -714,7 +714,10 @@ pub async fn get_applet_data_handler(
 pub struct RunsQuery {
     pub limit: Option<i64>,
     pub status: Option<String>,
-    pub applet_id: Option<String>,
+    /// `applet_id` is the name a caller from before the rename to skills
+    /// sends. TODO(2026-11-30): drop the alias in release B.
+    #[serde(alias = "applet_id")]
+    pub skill_id: Option<String>,
 }
 
 pub async fn list_applet_runs_handler(
@@ -741,7 +744,7 @@ pub async fn list_runs_handler(
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
     let runs = crate::scheduler::applets::query_runs(
         state.db.pool(),
-        q.applet_id.as_deref(),
+        q.skill_id.as_deref(),
         q.status.as_deref(),
         limit,
     )

@@ -343,11 +343,11 @@ pub async fn stream_health(db: &Database) -> Result<Vec<StreamHealth>> {
 /// succeeded"; a failed query must never be able to say that.
 async fn blocked_streams(db: &Database) -> Result<Vec<(String, String)>> {
     let rows = sqlx::query(
-        "SELECT a.id AS applet_id, r.error AS error
+        "SELECT a.id AS skill_id, r.error AS error
            FROM app_skills a
            JOIN LATERAL (
                 SELECT status, error FROM app_skill_runs
-                 WHERE applet_id = a.id
+                 WHERE skill_id = a.id
                  ORDER BY created_at DESC LIMIT 1
            ) r ON TRUE
           WHERE a.enabled AND a.archived_at IS NULL AND r.status = 'error'",
@@ -357,7 +357,7 @@ async fn blocked_streams(db: &Database) -> Result<Vec<(String, String)>> {
 
     let mut out = Vec::new();
     for row in rows {
-        let applet_id: String = row.get("applet_id");
+        let applet_id: String = row.get("skill_id");
         let error: Option<String> = row.get("error");
         let reason = error.unwrap_or_else(|| "last run failed".to_string());
         for ontology in crate::applet_templates::ontologies_written_by_applet_id(&applet_id) {

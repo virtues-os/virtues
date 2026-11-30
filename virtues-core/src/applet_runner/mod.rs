@@ -1792,7 +1792,7 @@ mod tests {
     }
 
     async fn run_count(pool: &sqlx::PgPool, id: &str) -> i64 {
-        sqlx::query_scalar("SELECT count(*) FROM app_skill_runs WHERE applet_id = $1")
+        sqlx::query_scalar("SELECT count(*) FROM app_skill_runs WHERE skill_id = $1")
             .bind(id)
             .fetch_one(pool)
             .await
@@ -1816,14 +1816,14 @@ mod tests {
         let quiet = run_applet(&deps, "applet_quiet", "cron", None).await.unwrap();
         assert_eq!(quiet.status, AppletRunStatus::Skipped);
         let (status, summary): (String, Option<String>) =
-            sqlx::query_as("SELECT status, result_summary FROM app_skill_runs WHERE applet_id = 'applet_quiet'")
+            sqlx::query_as("SELECT status, result_summary FROM app_skill_runs WHERE skill_id = 'applet_quiet'")
                 .fetch_one(&pool)
                 .await
                 .unwrap();
         assert_eq!(status, "skipped", "the skip is recorded, unlike a falsy condition");
         assert!(summary.unwrap().contains("no rows"));
         let calls: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM app_ai_calls c JOIN app_skill_runs r ON r.id = c.applet_run_id WHERE r.applet_id = 'applet_quiet'",
+            "SELECT count(*) FROM app_ai_calls c JOIN app_skill_runs r ON r.id = c.skill_run_id WHERE r.skill_id = 'applet_quiet'",
         )
         .fetch_one(&pool)
         .await
@@ -1942,7 +1942,7 @@ mod tests {
         assert_eq!(run_count(&pool, "applet_m").await, before + 1);
 
         let said: Option<String> =
-            sqlx::query_scalar("SELECT message FROM app_skill_runs WHERE applet_id = 'applet_m' AND trigger = 'message'")
+            sqlx::query_scalar("SELECT message FROM app_skill_runs WHERE skill_id = 'applet_m' AND trigger = 'message'")
                 .fetch_one(&pool)
                 .await
                 .unwrap();

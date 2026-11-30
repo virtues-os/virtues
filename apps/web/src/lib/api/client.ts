@@ -318,7 +318,7 @@ function isOwnerProofRefusal(e: unknown): boolean {
 // Actions — new schema (post cutover + PR 2 endpoints)
 // ============================================================================
 
-export type AppletTrigger = 'cron' | 'manual' | 'tool' | 'api' | 'webhook' | 'message' | 'data';
+export type AppletTrigger = 'cron' | 'manual' | 'tool' | 'api' | 'webhook' | 'message' | 'data' | 'after';
 
 /** A data trigger: the applet starts on rows in one of your data tables. */
 export interface AppletWatch {
@@ -332,7 +332,7 @@ export interface AppletWatch {
 
 export interface AppletRun {
 	id: string;
-	applet_id: string | null;
+	skill_id: string | null;
 	/** `budget_exceeded` is not a failure: a spend ceiling the owner set in
 	 *  `config.limits` was reached, so the run stopped deliberately. It stays
 	 *  out of the needs-attention strip for that reason. */
@@ -801,13 +801,13 @@ export async function getAppletSourceFile(
 export function listRuns(opts?: {
 	limit?: number;
 	status?: string;
-	applet_id?: string;
+	skill_id?: string;
 }): Promise<AppletRun[]> {
-	// `||` keeps the old rule: an empty status/applet_id is left off the query.
+	// `||` keeps the old rule: an empty status/skill_id is left off the query.
 	return apiGet<AppletRun[]>('/runs', {
 		limit: opts?.limit,
 		status: opts?.status || undefined,
-		applet_id: opts?.applet_id || undefined,
+		skill_id: opts?.skill_id || undefined,
 	});
 }
 
@@ -1245,7 +1245,7 @@ export interface ImportResponse {
  * POST /api/chat-import/upload — multipart upload of a chat export: the zip
  * Claude or ChatGPT emails, or the conversations.json inside it. The server
  * reads which site each chat came from. Returns as soon as the import has
- * started; follow `run_id` in `listRuns({ applet_id: 'chat-import' })`
+ * started; follow `run_id` in `listRuns({ skill_id: 'chat-import' })`
  * for the result. `chat-import.ts` does both. `onProgress` reports the
  * upload as a percentage; an export can be gigabytes.
  */
@@ -3764,9 +3764,27 @@ export interface SetupMeetWall {
 	/** `progress` 0 to 1, or null when your server can't tell how far along
 	 *  a source is. */
 	sources: { id: SetupSourceId; label: string; state: 'reading' | 'read'; progress: number | null }[];
-	/** Each night of the two weeks beside your usual range (the middle half
-	 *  of the nights before), or null with too few nights. */
+	/** Each night of the week beside your usual range (the middle half of
+	 *  the nights before), or null with too few nights. */
 	sleep?: { nights: { date: string; hours: number }[]; usual: { low: number; high: number } | null } | null;
+	/** The week on your calendar: each day's timed events, in minutes from
+	 *  that day's midnight. Null with no timed events in the week. */
+	week?: { date: string; blocks: { start_min: number; end_min: number; title: string; route: string }[] }[] | null;
+	/** The hours of the day you sent messages, 24 shares of the busiest
+	 *  hour (0 to 1). Null with too few to draw. */
+	hours?: number[] | null;
+	/** The people who wrote to you in the week, by name, each with their
+	 *  latest message. */
+	talked?: { name: string; receipt: SetupReceipt }[];
+}
+
+/** A record, as a card shows it beside what rests on it. */
+export interface SetupReceipt {
+	/** "Message · Tue 6:42 pm", "Mail", "Day page · Friday". */
+	label: string;
+	/** The record's own words, cut short; empty when the label says it all. */
+	text: string;
+	route: string;
 }
 
 export interface SetupMeetPhoto {
@@ -3800,8 +3818,10 @@ export interface SetupDiscovery {
 
 export interface SetupMeetCompose {
 	state: 'waiting' | 'running' | 'done' | 'skipped';
-	/** "Right now you're …": your life these two weeks, in one sentence. */
+	/** "Right now you're …": your life this week, in one sentence. */
 	now_line?: string | null;
+	/** The records that sentence rests on. */
+	now_receipts?: SetupReceipt[];
 	/** "For years: …": what runs through your longer history. */
 	always_line?: string | null;
 	first_read: { title: string; route: string; lede: string } | null;
@@ -3820,6 +3840,19 @@ export function startSetupPass(): Promise<{ started_at: string }> {
 /** GET /api/setup/meet: what the setup pass has found so far. */
 export function getSetupMeet(): Promise<SetupMeet> {
 	return apiGet<SetupMeet>('/setup/meet');
+}
+
+/** Whether Meet yourself has enough to read: at least three of the last
+ *  seven days have enough for a page, and which sources have sent anything
+ *  (the wall's source ids, and `bank`). */
+export interface SetupReadiness {
+	enough_days: boolean;
+	sources: string[];
+}
+
+/** GET /api/setup/readiness: asked before the setup pass starts. */
+export function getSetupReadiness(): Promise<SetupReadiness> {
+	return apiGet<SetupReadiness>('/setup/readiness');
 }
 
 /** GET /api/thread-suggestions: the open suggestions the Inbox lists. */

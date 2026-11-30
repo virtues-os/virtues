@@ -57,7 +57,7 @@ pub struct AppliedMigration {
 pub async fn applied(pool: &PgPool, applet_id: &str) -> Result<Vec<AppliedMigration>, String> {
     let rows: Vec<(i32, String)> = sqlx::query_as(
         "SELECT version, checksum FROM app_skill_schema_migrations \
-         WHERE applet_id = $1 ORDER BY version",
+         WHERE skill_id = $1 ORDER BY version",
     )
     .bind(applet_id)
     .fetch_all(pool)
@@ -78,8 +78,8 @@ pub async fn record(
     checksum: &str,
 ) -> Result<(), String> {
     sqlx::query(
-        "INSERT INTO app_skill_schema_migrations (applet_id, version, name, checksum) \
-         VALUES ($1, $2, $3, $4) ON CONFLICT (applet_id, version) DO NOTHING",
+        "INSERT INTO app_skill_schema_migrations (skill_id, version, name, checksum) \
+         VALUES ($1, $2, $3, $4) ON CONFLICT (skill_id, version) DO NOTHING",
     )
     .bind(applet_id)
     .bind(version)
@@ -94,7 +94,7 @@ pub async fn record(
 /// Record a new checksum for a version that ran, for a file whose only change
 /// is the rename to skills ([`replay_pending`]).
 async fn record_checksum(pool: &PgPool, applet_id: &str, version: i32, checksum: &str) -> Result<(), String> {
-    sqlx::query("UPDATE app_skill_schema_migrations SET checksum = $1 WHERE applet_id = $2 AND version = $3")
+    sqlx::query("UPDATE app_skill_schema_migrations SET checksum = $1 WHERE skill_id = $2 AND version = $3")
         .bind(checksum)
         .bind(applet_id)
         .bind(version)

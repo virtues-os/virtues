@@ -1496,8 +1496,8 @@ pub async fn reconcile_templates(db: &PgPool) -> Result<usize> {
           OR (device_id IS NOT NULL \
              AND device_id NOT IN (SELECT id FROM app_device WHERE revoked_at IS NULL))";
     let pruned = sqlx::query(&format!(
-        "UPDATE app_skill_runs SET applet_id = NULL \
-         WHERE applet_id IN (SELECT id FROM app_skills WHERE {ORPHAN_PREDICATE})"
+        "UPDATE app_skill_runs SET skill_id = NULL \
+         WHERE skill_id IN (SELECT id FROM app_skills WHERE {ORPHAN_PREDICATE})"
     ))
     .execute(db)
     .await?
@@ -1698,8 +1698,8 @@ pub async fn reconcile_templates(db: &PgPool) -> Result<usize> {
     // shipped tree is briefly unreadable (mid-upgrade, bad mount, bad env).
     if templates.shipped_count > 0 {
         sqlx::query(
-            r#"UPDATE app_skill_runs SET applet_id = NULL
-               WHERE applet_id IN (
+            r#"UPDATE app_skill_runs SET skill_id = NULL
+               WHERE skill_id IN (
                    SELECT id FROM app_skills
                    WHERE owner = 'system' AND id <> ALL($1::text[])
                )"#,
@@ -2456,7 +2456,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         assert_eq!(ran_again, 0, "a version must be applied exactly once");
         let recorded: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM app_skill_schema_migrations \
-              WHERE applet_id = 'applet_replay_probe'",
+              WHERE skill_id = 'applet_replay_probe'",
         )
         .fetch_one(&pool)
         .await

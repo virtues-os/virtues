@@ -575,7 +575,7 @@ pub async fn ensure_applet_db_grants(pool: &sqlx::PgPool) -> crate::error::Resul
     // applets/AGENTS.md recommends asks when this applet last succeeded. Only
     // those columns: a run's error and summary text stay the server's.
     sqlx::query(
-        "GRANT SELECT (id, applet_id, status, trigger, started_at, completed_at) \
+        "GRANT SELECT (id, skill_id, status, trigger, started_at, completed_at) \
          ON public.app_skill_runs TO virtues_face_reader",
     )
     .execute(&mut *tx)

@@ -122,9 +122,9 @@ pub async fn list_credentials(db: &PgPool) -> Result<Vec<CredentialListItem>> {
               c.last_seen_at::text,
               c.created_at::text,
               (SELECT COUNT(*) FROM app_skills WHERE credential_id = c.id) AS applet_count,
-              (SELECT COUNT(*) FROM app_skill_runs r JOIN app_skills a ON a.id = r.applet_id
+              (SELECT COUNT(*) FROM app_skill_runs r JOIN app_skills a ON a.id = r.skill_id
                  WHERE a.credential_id = c.id) AS total_runs,
-              (SELECT COUNT(*) FROM app_skill_runs r JOIN app_skills a ON a.id = r.applet_id
+              (SELECT COUNT(*) FROM app_skill_runs r JOIN app_skills a ON a.id = r.skill_id
                  WHERE a.credential_id = c.id AND r.status = 'success') AS success_runs
            FROM credentials c
           WHERE c.kind = 'source' AND c.key <> ALL($1)
@@ -283,8 +283,8 @@ pub async fn revoke_credential_because(db: &PgPool, credential_id: &str, reason:
     }
 
     sqlx::query(
-        r#"UPDATE app_skill_runs SET applet_id = NULL
-           WHERE applet_id IN (SELECT id FROM app_skills WHERE credential_id = $1)"#,
+        r#"UPDATE app_skill_runs SET skill_id = NULL
+           WHERE skill_id IN (SELECT id FROM app_skills WHERE credential_id = $1)"#,
     )
     .bind(credential_id)
     .execute(db)

@@ -348,7 +348,7 @@ pub async fn compute(pool: &PgPool) -> Result<GettingStartedState> {
     let sending_devices: Vec<String> = sqlx::query_scalar(
         "SELECT DISTINCT d.source_id FROM app_device d \
            JOIN app_skills a ON a.device_id = d.id \
-           JOIN app_skill_runs r ON r.applet_id = a.id \
+           JOIN app_skill_runs r ON r.skill_id = a.id \
           WHERE d.revoked_at IS NULL AND d.source_id IS NOT NULL \
             AND r.status = 'success'",
     )

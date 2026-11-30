@@ -106,7 +106,7 @@ pub struct Applet {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct AppletRun {
     pub id: String,
-    pub applet_id: Option<String>,
+    pub skill_id: Option<String>,
     pub status: String,
     pub started_at: crate::types::Timestamp,
     pub completed_at: Option<crate::types::Timestamp>,
@@ -214,7 +214,7 @@ pub async fn delete_applet(db: &PgPool, applet_id: &str, drop_data: bool) -> Res
     let dir =
         crate::applet_templates::dir_for_applet_id(applet_id).filter(|d| d.starts_with("user/"));
 
-    sqlx::query("UPDATE app_skill_runs SET applet_id = NULL WHERE applet_id = $1")
+    sqlx::query("UPDATE app_skill_runs SET skill_id = NULL WHERE skill_id = $1")
         .bind(applet_id)
         .execute(db)
         .await?;
@@ -501,7 +501,7 @@ pub async fn create_run(
     );
 
     let row = sqlx::query(
-        r#"INSERT INTO app_skill_runs (id, applet_id, trigger)
+        r#"INSERT INTO app_skill_runs (id, skill_id, trigger)
            VALUES ($1, $2, $3)
            RETURNING *"#,
     )
@@ -571,7 +571,7 @@ pub async fn complete_run(
         if let Err(e) = sqlx::query(
             "UPDATE app_device SET init_sync_completed_at = now() \
              WHERE id = (SELECT a.device_id FROM app_skill_runs r \
-                         JOIN app_skills a ON a.id = r.applet_id WHERE r.id = $1) \
+                         JOIN app_skills a ON a.id = r.skill_id WHERE r.id = $1) \
                AND init_sync_completed_at IS NULL",
         )
         .bind(run_id)
@@ -598,7 +598,7 @@ const RUN_STALE_TTL_SECS: f64 = 600.0;
 pub async fn has_active_run(db: &PgPool, applet_id: &str) -> Result<bool> {
     let result = sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS(SELECT 1 FROM app_skill_runs \
-         WHERE applet_id = $1 AND status = 'running' \
+         WHERE skill_id = $1 AND status = 'running' \
          AND started_at > now() - make_interval(secs => $2))",
     )
     .bind(applet_id)
@@ -612,7 +612,7 @@ pub async fn has_active_run(db: &PgPool, applet_id: &str) -> Result<bool> {
 /// Get the most recent run for an action.
 pub async fn last_run(db: &PgPool, applet_id: &str) -> Result<Option<AppletRun>> {
     let row = sqlx::query(
-        "SELECT * FROM app_skill_runs WHERE applet_id = $1 ORDER BY created_at DESC LIMIT 1",
+        "SELECT * FROM app_skill_runs WHERE skill_id = $1 ORDER BY created_at DESC LIMIT 1",
     )
     .bind(applet_id)
     .fetch_optional(db)
@@ -649,11 +649,11 @@ pub async fn query_runs(
         // than a guess.
         r#"SELECT r.*, COALESCE((
                  SELECT SUM(c.cost_micros) FROM app_ai_calls c
-                  WHERE c.applet_run_id = r.id
+                  WHERE c.skill_run_id = r.id
                ), 0)::bigint AS cost_micros,
                {} AS requests
              FROM app_skill_runs r
-            WHERE ($1 IS NULL OR r.applet_id = $2)
+            WHERE ($1 IS NULL OR r.skill_id = $2)
               AND ($3 IS NULL OR r.status = $4)
             ORDER BY r.created_at DESC
             LIMIT $5"#,
@@ -719,7 +719,7 @@ pub async fn collapsed_log(db: &PgPool, applet_id: &str, limit: i64) -> Result<V
                       coalesce(r.result_summary, '') AS summary,
                       coalesce(r.message, '')        AS message,
                       COALESCE((SELECT SUM(c.cost_micros) FROM app_ai_calls c
-                                 WHERE c.applet_run_id = r.id), 0)::bigint AS cost_micros,
+                                 WHERE c.skill_run_id = r.id), 0)::bigint AS cost_micros,
                       row_number() OVER (ORDER BY r.started_at DESC)
                     - row_number() OVER (
                           PARTITION BY r.status,
@@ -727,7 +727,7 @@ pub async fn collapsed_log(db: &PgPool, applet_id: &str, limit: i64) -> Result<V
                                        coalesce(r.message, '')
                           ORDER BY r.started_at DESC) AS grp
                  FROM app_skill_runs r
-                WHERE r.applet_id = $1
+                WHERE r.skill_id = $1
            ),
            grouped AS (
                SELECT status, summary, message,
@@ -930,7 +930,7 @@ pub async fn applet_pages(db: &PgPool, applet_id: &str, limit: i64) -> Result<Ve
              FROM app_skill_run_outputs o
              JOIN app_skill_runs r ON r.id = o.run_id
              JOIN app_pages p ON p.id = o.ref_id AND p.deleted_at IS NULL
-            WHERE o.kind = 'page' AND r.applet_id = $1
+            WHERE o.kind = 'page' AND r.skill_id = $1
             ORDER BY o.ref_id, r.started_at DESC"#,
     )
     .bind(applet_id)
@@ -1120,7 +1120,7 @@ pub async fn archive_applet(db: &PgPool, applet_id: &str) -> Result<()> {
 fn run_from_row(row: &sqlx::postgres::PgRow) -> Result<AppletRun> {
     Ok(AppletRun {
         id: row.try_get("id")?,
-        applet_id: row.try_get("applet_id")?,
+        skill_id: row.try_get("skill_id")?,
         status: row.try_get("status")?,
         started_at: row.try_get("started_at")?,
         completed_at: row.try_get("completed_at")?,
@@ -1193,7 +1193,7 @@ mod tests {
 
     async fn seed_run(pool: &PgPool, applet: &str, status: &str, summary: &str, secs: i64) {
         sqlx::query(
-            "INSERT INTO app_skill_runs (id, applet_id, status, result_summary, trigger, started_at) \
+            "INSERT INTO app_skill_runs (id, skill_id, status, result_summary, trigger, started_at) \
              VALUES ($1, $2, $3, $4, 'cron', now() - make_interval(secs => $5))",
         )
         .bind(format!("run_{applet}_{secs}"))
@@ -1272,7 +1272,7 @@ mod tests {
     /// a day boundary whatever time it runs.
     async fn seed_run_on_day(pool: &PgPool, id: &str, applet: &str, status: &str, days_ago: i32) {
         sqlx::query(
-            "INSERT INTO app_skill_runs (id, applet_id, status, trigger, started_at) \
+            "INSERT INTO app_skill_runs (id, skill_id, status, trigger, started_at) \
              VALUES ($1, $2, $3, 'cron', \
                      (date_trunc('day', now() AT TIME ZONE 'UTC') + interval '12 hours' \
                       - make_interval(days => $4)) AT TIME ZONE 'UTC')",
