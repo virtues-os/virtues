@@ -249,6 +249,16 @@ jobs:
           echo "path=$DMG" >> "$GITHUB_OUTPUT"
           echo "Found DMG: $DMG"
 
+      # `tauri build` lays the disk image's window out through Finder and
+      # skips that under CI, so its image opens with no background and the
+      # icons wherever Finder puts them. Build the image again from the
+      # signed, notarized app, with the layout written directly.
+      - name: Rebuild the DMG with its window layout
+        run: |
+          APP="$(find apps/web/src-tauri/target/universal-apple-darwin/release/bundle/macos -maxdepth 1 -name '*.app' | head -1)"
+          [ -n "$APP" ] || { echo "::error::no .app bundle found"; exit 1; }
+          tools/build-mac-dmg.sh "$APP" "${{ steps.dmg.outputs.path }}"
+
       # Tauri notarizes + staples the .app, but NOT the DMG. A downloaded DMG
       # that isn't itself notarized triggers Gatekeeper's "Apple cannot check
       # it" prompt — so notarize + staple the DMG too. notarytool accepts the
