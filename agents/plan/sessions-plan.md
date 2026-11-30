@@ -1,0 +1,436 @@
+# Sessions: records grouped into the conversations they belong to
+
+**Status:** Proposed 2026-11-29, revised the same day after an audit. The word,
+the page's main choices and three of the plan's decisions are the project
+owner's.
+Nothing built.
+
+## Why records need a session
+
+Records arrive at the source's grain: one message, one email, one five-minute
+recording, one page visit. People think in larger units: "my messages with David
+Okafor on Tuesday evening", "the conversation about the lease", "the hour I
+spent looking at flights". Two things need that unit.
+
+- **Reading and navigating.** The project owner, 2026-11-29: "It is also a UI
+  concern, user navigating, understanding the themes, contexts, and story arcs
+  of their data." Today a message's record card shows that one message, and no
+  view in `apps/web` reads a conversation as a whole.
+- **Search and the agent.** A message is embedded alone, with the sender's name
+  and nothing else. A match hands the model one line of an exchange.
+
+The UI case stands on its own, so a search measurement does not gate this work.
+Search is measured alongside each slice.
+
+## Words
+
+- **You** is the person whose server it is. **The project owner** is the
+  person who makes product decisions for Virtues; their decisions are quoted.
+- **The Lite slot** is the cheapest of the model slots in the slot registry
+  (`crates/virtues-registry/src/models.rs`). Which model fills it is a setting
+  on each server, and no model id appears in code.
+- **Session** is the code word for any rollup of records into a span: a message
+  conversation, an audio session, a browsing stint.
+- **Conversation** is the word people see, for every session where people talk:
+  a message conversation, an email thread, an in-person conversation from audio,
+  a call. The project owner, 2026-11-29: "Yes, conversation." Email threads are
+  never called threads in the app, because a thread is a container you make.
+- **Exchange** is a stretch of back and forth inside a conversation. It is what
+  you would quote, and what a thread links.
+- A browsing stint, a photo burst or a listening set is a session and not a
+  conversation. Each gets its own name and page when it is built.
+
+## What exists today
+
+Read from the code on 2026-11-29.
+
+- **Grouping keys are stored and unused.** Messages and email have
+  `conversation_id` (the iMessage chat id, Gmail `threadId`, Outlook
+  `conversationId`); messages also have `reply_to_message_id`; AI chats have
+  `conversation_id`. No search, embedding or UI path groups by them.
+- **Embed text is per row.** `crates/virtues-registry/src/ontologies.rs`: a
+  message embeds `'From ' || from_name || ': ' || body`; email embeds subject
+  and body, quoted replies included. `search_multi` keeps the best chunk per
+  record and returns nothing around it.
+- **Three sessionizers exist.**
+  - `virtues-core/src/sessionize/audio.rs` cuts audio at changepoints in
+    loudness and speaker count and writes `data_audio_session`. Its id hashes
+    the session's start and end, and `sessionize_day` deletes and re-inserts a
+    whole day, so an id changes whenever a boundary moves.
+  - `applets/mac_ingest/sessionize.rs` builds app sessions with state kept in
+    Postgres: a focus opens a session, heartbeats keep it alive, a switch, lock
+    or idle closes it, `closed_by` says which, and `stale` marks a collector that
+    died. This is the pattern for sessions that are still open.
+  - `virtues-core/src/api/day_article.rs` joins transcript chunks less than
+    `CONVERSATION_GAP_MIN` (10 minutes) apart into a "Conversation" block.
+- **Location visits are a fourth rollup**, clustered from points by the
+  `entity_resolution` job on a 30-minute cron.
+- **Transcriptions are two kinds of row.** The phone's are one row per
+  recording (`applets/transcription_resolution/transform.rs`); meeting tools
+  write a whole call as one row. The comment in `ontologies.rs` that calls every
+  row "the whole conversation" is true only of the second kind.
+- **Older iMessage rows may have no conversation id.** `applets/mac_ingest` read
+  `chat_guid` where the collector sends `chat_id` until it was fixed.
+- **Threads link by URL.** `app_thread_items.url` holds a route such as
+  `/record/<table without data_>/<id>` (`api/record_refs.rs`), so a new table can
+  be linked without a schema change.
+- **A typed detail page has a precedent.** `/bookmark/<id>` leads with what the
+  person wrote, and the generic `/record/…` view still shows the raw row
+  (`apps/web/src/lib/tabs/registry.ts`).
+- **Magnets** in [thread-agent-plan.md](thread-agent-plan.md) match a message's
+  or an email's conversation.
+
+## Decisions
+
+The project owner's words, 2026-11-29.
+
+1. **A table per kind.** "I'd lean towards a table per kind but not sure what
+   the future of the schema and IR things would look like/change for that/if
+   its too much." Leaning. The case is under "Tables".
+2. **Titles and summaries on Lite.** "yes, good idea, summary and title on
+   lite."
+3. **Message boundaries matter and are open.** "not sure, but this is
+   important." The measurement and the rule are under "Boundaries".
+4. **Threads link the rollup.** "yes, not the raw data records, but the
+   aggregate moreso." This plan reads that as conversations and exchanges.
+5. **The word is conversation.** "Yes, conversation."
+6. **The page.** Chosen from options on 2026-11-29: turns read as a transcript,
+   not bubbles; the path sits under the person; no splitting or joining
+   boundaries in the first version; the summary is shown by default.
+
+## Which records get a session
+
+| Group | Tables | Session |
+|---|---|---|
+| A stream with words, to be cut | messages, phone audio | **Message conversation, audio conversation.** The core of this plan. |
+| The source gives the container | email, AI chats, meeting-tool transcripts | **Email conversation, AI chat.** A rollup row for title, summary and search; nothing to cut. A meeting-tool call is one audio conversation. |
+| A stream with words, not embedded today | web browsing, app sessions | **Browsing stint** in this plan, last slice. App stints later. |
+| Points that cluster | photos, listening | Photo bursts and listening sets later, outside this plan. |
+| Already a span | calendar event, sleep, workout, location visit, symptom, cycle log | None. These are what conversations overlap. |
+| Standalone items | documents, bookmarks | None. The item is the unit. |
+| Links between rows | transactions, purchases | None. A purchase to its transaction and a transaction to its visit belong to a normalization plan. |
+| Numbers without words | heart rate, HRV, steps, energy, distance, wrist temperature, location points, weather, accounts, assets, liabilities | None. They aggregate by time. |
+
+## Tables
+
+A table per kind fits the registry, the record routes and the SQL catalog,
+which all assume one table per ontology. One shared table would need a filter on
+each ontology (only `app_pages` does that today), and the model, which reads the
+schema at runtime, queries typed columns more reliably than a `kind` column with
+a JSON field.
+
+**Shared columns**, the same names in every session table, following
+`.claude/rules/columns.md`:
+
+| Column | Meaning |
+|---|---|
+| `id` | minted once, see "Ids" |
+| `started_at`, `ended_at` | the span |
+| `participant_ids` | resolved person ids, from `wiki_refs` |
+| `content` | the members' text in order, for search |
+| `title`, `summary` | written by the Lite slot, NULL until then |
+| `summary_model`, `summarized_at` | which model wrote them, and when |
+| `is_open`, `closed_by` | as in `mac_ingest/sessionize.rs` |
+| `created_at`, `updated_at` | when the server wrote the row |
+
+Kind columns follow: `conversation_id` and `is_group_message` on message
+conversations, `subject` on email, `speaker_mode` and `avg_db` on audio.
+`member_count` is kept for the model and never shown on a page.
+
+**Exchanges are rows** in one table across conversation kinds: the parent's
+ontology and id, the span, a heading, and an id minted the same way. The page
+uses them as headings and threads link them. Email messages and AI chat turns
+are already addressable rows, so those kinds need no exchange rows.
+
+**Links between sessions** live in one table across kinds: from, to, the kind
+of link (`continues` for now), the reason, and who made it (you, a rule, or the
+model). Chains of `continues` links are the story arcs.
+
+**Membership is a rule.** A message conversation is its `conversation_id` and
+its span; an exchange is its parent and its span; an email conversation is its
+`conversation_id`. No member table, and nothing is written onto raw rows.
+
+**One view across kinds** over the shared columns answers "every conversation
+with David this week".
+
+**One implementation.** The open-and-close logic, id carrying and the writer go
+in a crate that both the core and the applets use (`virtues-helpers` already
+holds the AI chat writer). `mac_ingest/sessionize.rs` and `sessionize/audio.rs`
+move onto it, and the day article's 10-minute grouping is deleted in favor of
+audio conversations.
+
+Each kind costs one migration, one registry entry, one entry in
+`sql_catalog.rs`, and one rebuild hook in `api/deletions.rs`
+(`rebuild_audio_sessions` is the model).
+
+## Ids
+
+A thread links a conversation or an exchange by URL, so ids must survive every
+re-cut.
+
+- **Minted once.** An id is created when a session first appears. It is never
+  derived from times or from the first member, because a collector's history
+  backfill, Slack and Discord exports, and AI chat imports add older members and
+  would change both.
+- **Carried by overlap.** A re-cut matches each new session to the old one it
+  shares the most members with, and that session keeps the id.
+- **Splits and merges.** When a session splits, the half with more members keeps
+  the id. When two merge, the one with more members keeps its id and the other
+  id redirects to it, so links and thread items still resolve. Exchanges follow
+  the same rule inside their parent.
+
+## Opening and closing
+
+- A session is open while new members can still join it.
+- A message conversation closes at the first night boundary after its last
+  message, **once the source has synced past that boundary**. A collector that was
+  offline (a Mac asleep, a phone without a connection) delivers late, and the
+  sync cursor shows it; the clock does not. The state is
+  kept in Postgres, as in `mac_ingest/sessionize.rs`.
+- A closed session is frozen. It is re-cut only when a member is deleted (see
+  "Deleting"), a backfill lands inside its span, or the boundary rules change.
+- An open conversation has a fixed label until it closes, such as "Messages with
+  David Okafor, this evening".
+
+## Boundaries
+
+### What message timing suggests
+
+These are hypotheses about message timing in general. They shaped the rule
+below, and slice 0 checks them on any server before the rule is relied on.
+
+- Gaps between messages in a conversation, on a log scale, peak at seconds:
+  replies back and forth.
+- From about a minute to a few hours the counts fall off steadily, with no
+  valley inside a day, in one-to-one and group chats alike.
+- The clear break is overnight. For most busy chats a per-conversation fit puts
+  its valley between one day and the next.
+- Because there is no valley inside a day, the number of sessions changes
+  smoothly as a fixed threshold moves from minutes to hours. No threshold is
+  natural, so the exchange gap is a choice to be checked against labels.
+- A server may have recorded sleep for some nights and not others, so sleep
+  cannot be the only overnight split.
+- Reactions (tapbacks) are rows of their own and crowd the short gaps.
+
+### Message rule for the first version
+
+This applies to every source in `data_communication_message`: iMessage and SMS
+from the Mac collector, and Slack and Discord imports.
+
+1. **A conversation is a conversation-day.** It splits at a recorded sleep start
+   between two messages, or at 4am in your time zone when there is none. The
+   day is yours, as `sessionize_day` already handles for audio.
+2. **Exchanges split at a shorter gap**, about an hour as a starting default.
+   Each server fits its own gap from its own history, because people text at
+   different paces and a default tuned on one person's messages would not fit
+   another's. A labeling tool, which any server can run, shows a few hundred
+   gaps and asks "same conversation" or "new one". The labels stay on that
+   server and never enter the repo. Cuts are scored with Pk (Beeferman,
+   Berger and Lafferty, 1999) and WindowDiff (Pevzner and Hearst, 2002).
+3. **Reactions are left out of the gap rule** and kept as members.
+4. **Group chats split the same way.** Untangling topics that interleave in one
+   group chat is out of scope.
+
+The per-conversation valley fit is left out. For most chats it lands on the night
+split, so it adds work for few cases. The labels can bring it back.
+
+### Other kinds
+
+- **Email:** the thread is the conversation. Strip quoted replies and signatures
+  before embedding. A thread revived after a long gap starts a new conversation
+  (decision 4). Senders that `is_automated_address` flags get a row and no
+  summary. That function is private to `entity_resolution/people.rs` today
+  and moves into the shared crate.
+- **Audio:** the existing changepoint, with more boundary features: a change of
+  visit, calendar meeting edges, call start and stop from the Mac app's call
+  recording, and long VAD silences. A meeting-tool call is one conversation.
+- **AI chats:** the conversation. A user turn and its answer embed together.
+- **Browsing stints:** a run of page visits cut at a long gap or a change of
+  app.
+
+## Titles, summaries and arcs
+
+- When a conversation closes, one Lite call writes its title, a summary of one
+  to three sentences, and a heading for each exchange. It goes through the slot
+  registry, with no model id in code.
+- Conversations with fewer than three messages get the fixed label and no call.
+- The call also sees the previous conversation with the same people and may
+  propose a `continues` link with its reason. It never merges sessions, so no id
+  is lost to a model's judgment.
+- A title is written once. A session that grows keeps its title unless you have
+  not opened it yet.
+- The summary describes what happened and who was there in plain sentences about
+  "you". It does not judge, score or diagnose.
+- A chain of `continues` links about one subject that no thread holds is a
+  thread suggestion with its evidence attached, through the morning pass in
+  [thread-agent-plan.md](thread-agent-plan.md).
+
+## Without a model
+
+Boundaries, ids, exchanges, fixed labels and links made by rules need no model.
+A server with no Lite slot configured, a model that fails, or a spending cap
+that has been reached still has every conversation, its page and its search
+document. The conversation stays untitled, its fixed label shows instead, and
+the Lite call is retried later without blocking anything else.
+
+## The conversation page
+
+**The project owner's choices:** the word, turns as a transcript, the path under
+the person, no boundary editing in the first version, the summary shown. The
+rest of this section is proposed.
+
+`/conversation/<id>` is a typed detail page; `/record/message_session/<id>`
+still shows the raw row.
+
+1. **Page bar.** The path is `David Okafor › Tuesday evening`; a group chat sits
+   under the group's name. The last segment is the title, renamed in place.
+2. **Header.** Labeled property rows: Title (serif, renamable); With (person
+   pills); When, in words ("Tuesday, 7:40 to 10:15 pm"); Where, only for
+   in-person and audio, from the overlapping visit; How (iMessage, Mail, In
+   person, Call); In (thread pills and Add to thread). No counts and no "last
+   talked N days ago".
+3. **Summary.** In the serif under the header. A fold says your server wrote it.
+4. **The conversation.** Exchange headings with a time ("9:40 pm · The flight
+   times"). Turns as a transcript: the words in the serif, the speaker's name in
+   muted Avenir only when it changes, your turns set apart by ink. Photos inline
+   through the photo resolver. Reactions as a small mark after their message.
+   Audio plays from any exchange. Email shows one section per message, with
+   quoted text folded.
+5. **Outline.** The exchange headings in the margin (`TableOfContents`); a sheet
+   on a phone.
+6. **Arrival.** Opened from a citation or a search hit, the page scrolls to the
+   message and highlights the shared words, as the record card does.
+7. **After the conversation.** Earlier and Later with the same people, stepped
+   with the arrow keys; Continues links; one "That evening" line to the day
+   page.
+8. **Actions** (⋯): Add to thread, Rename, Copy link, Ask about this
+   conversation (chat beside it in a split), Show the records, Delete these
+   messages through `api::deletions` with a confirmation that names what goes.
+
+It is opened from a message's record card ("Part of: <title>"), a person page's
+conversations, the day page, thread items, and search results grouped by
+conversation.
+
+## Search
+
+- Each session table is a searchable ontology. Embed text: a fixed header (kind,
+  who, your local day), then title, summary and `content`, windowed at
+  exchange boundaries.
+- Raw rows keep their own vectors for exact citation, with a header naming who
+  and how ("iMessage with David Okafor").
+- `semantic_search` returns a raw-row hit with its conversation: title, summary
+  and the exchange around the hit, capped in tokens. The model cites the
+  messages, never the summary alone.
+- Results are collapsed so one conversation fills at most two slots.
+- Changing a row's embed text changes its `doc_hash`, so every message
+  re-embeds. Slice 4 measures what that costs on a server and says it in the
+  release note.
+- A labeled set of questions that need context ("what did David and I decide
+  about the trip") is scored before and after each slice.
+
+## Threads
+
+Thread items link conversations and exchanges, never single messages. A magnet
+on a conversation id files that conversation's sessions. Conversations sit
+beside day events, not inside them: `wiki_events` is a gapless sequence, and a
+conversation can overlap several events. Overlap in time is how a conversation
+page finds its place and what else was happening.
+
+## Deleting
+
+Titles, summaries, exchange headings, `continues` reasons, `content` and the
+search vectors are all made from message text. Deleting any member, through
+`api::deletions` as every removal of a `data_*` row is:
+
+1. clears the session's title, summary and exchange headings, the reasons on
+   its links, and its `content`;
+2. drops its vectors and its exchanges' vectors from the search index;
+3. rebuilds the session from the members that are left, and writes new text
+   only from them;
+4. removes the session, its exchanges and its links when no member is left. A
+   redirect never points at a deleted session, and a thread item that pointed
+   at one is removed as other deleted records' items are.
+
+What a model provider saw before the deletion is governed by the retention terms
+of that call, which slice 2 states in privacy-boundary.md (`enforce_zdr`).
+
+## What leaves the server
+
+Boundaries, ids, labels and links made by rules are computed on the box.
+Titles, summaries, exchange headings and proposed links send the members' text
+and the participants' names, both sides of the conversation, to the Lite slot's
+provider. The nightly day write-up already sends message text, but this is a new
+use and a stored result, so slice 2 adds a row to
+[privacy-boundary.md](../build/privacy-boundary.md) and a line to the manual.
+Nothing on a page marks it.
+
+## What each persona gets
+
+- **Narrative seeker:** a conversation read whole, with a title, a summary and
+  headed exchanges, and answers that quote the exchange instead of a stray line.
+- **Quantified self:** the page shows no numbers and the default is unchanged.
+  Sessions give replies and the person page a unit to measure, such as time in
+  conversation with each person.
+- **Tech prosumer:** rename in place, arrow-key stepping, the outline, and
+  arriving at the exact words.
+- **Recovery:** a setback reads as what was said, in order, and arcs show how it
+  went over weeks. No counts, streaks or "days since".
+- **Data sovereign:** boundaries run on the box, the manual says what the
+  summaries send, and nothing on a page marks it.
+
+## Slices
+
+0. **Groundwork.** The labeled question set. A check of the timing
+   hypotheses and a count of NULL conversation ids per source, both on a real
+   server and kept there. The transcription comment in `ontologies.rs` corrected.
+   The shared sessionizer crate, with `mac_ingest/sessionize.rs` moved onto it.
+   The labeling tool, which runs on any server and keeps its labels there.
+1. **Message conversations.** Tables for message conversations, exchanges and
+   links. The night split and the exchange gap, reactions left out, ids carried
+   by overlap, closing on sync, deletion as described above, registry and
+   catalog entries, fixed labels, the exchange gap fit per server.
+2. **Titles, summaries, headings and `continues` links** on Lite. The privacy
+   row and the manual line.
+3. **The conversation page.** The route, the anatomy above, "Part of" on record
+   cards, and the person page's conversations.
+4. **Search.** Session ontologies, headers on raw rows, a hit returned with its
+   conversation, the collapse, the re-embed note.
+5. **Audio onto the shape.** Shared columns, minted ids, the added boundary
+   features, embedding, and the day article reading audio conversations.
+6. **Email conversations and AI chats.**
+7. **Threads.** Items that link conversations and exchanges, magnets filing
+   them, arcs as suggestions, links moved on a merge.
+8. **Browsing stints.**
+
+## Open decisions
+
+1. **A table per kind** or one table. Leaning per kind.
+2. **The exchange gap.** The labels decide.
+3. **Exchanges in one table** across conversation kinds (pick) or one per kind.
+4. **When a revived email thread** becomes a new conversation.
+5. **Speaker continuity in transcription:** pass the previous chunk's summary
+   and speakers into the next chunk's call, at a higher cost per chunk.
+6. **Prefix.** Sessions under `data_` as `data_audio_session` and
+   `data_location_visit` are (pick), or derived tables under `wiki_` with record
+   routes taught a second prefix. The links table is derived either way.
+7. **Conversations of one or two messages:** a row for each (pick, simpler
+   membership and linking) or none.
+
+## Traps
+
+- An id built from times or from the first member changes on a re-cut or a
+  backfill. `data_audio_session` does the first today.
+- A day cut with `::date` uses the database's time zone. Use your day, in your
+  time zone.
+- Rebuilding a session after a deletion without first clearing its summary,
+  headings and vectors keeps the deleted words searchable.
+- Closing on the clock instead of the sync cursor freezes a conversation before
+  an offline collector delivers the rest of it.
+- iMessage timestamps are whole seconds, which shows as steps in short-gap
+  histograms.
+- Reactions are message rows.
+- `sqlx::query` is untyped. A new or renamed column needs the sweep in
+  `.claude/rules/columns.md`, including `sql_catalog.rs`.
+- Examples, fixtures and tests for this plan use invented people and invented
+  conversations only (`.claude/rules/fixtures.md`). Labels made on a server
+  stay on that server.
