@@ -66,6 +66,7 @@ pub mod narrative_draft;
 pub mod block_move;
 pub mod backgrounds;
 pub mod bookmarks;
+pub mod browsing;
 pub mod default_pages;
 pub mod page_convert;
 pub mod page_reads;

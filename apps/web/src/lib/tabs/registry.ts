@@ -50,6 +50,7 @@ const PhotosView: ViewLoader = () => import('$lib/components/tabs/views/PhotosVi
 const PhotoDetailView: ViewLoader = () => import('$lib/components/tabs/views/PhotoDetailView.svelte');
 const BookmarkDetailView: ViewLoader = () => import('$lib/components/tabs/views/BookmarkDetailView.svelte');
 const ConversationView: ViewLoader = () => import('$lib/components/tabs/views/ConversationView.svelte');
+const BrowsingView: ViewLoader = () => import('$lib/components/tabs/views/BrowsingView.svelte');
 const ThreadsView: ViewLoader = () => import('$lib/components/tabs/views/ThreadsView.svelte');
 const ThreadView: ViewLoader = () => import('$lib/components/tabs/views/ThreadView.svelte');
 const TaskView: ViewLoader = () => import('$lib/components/tabs/views/TaskView.svelte');
@@ -466,6 +467,24 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 		defaultLabel: 'Conversation',
 		component: ConversationView,
 		detailComponent: ConversationView,
+	},
+
+	// BROWSING: /browsing/{id}, one run of page visits.
+	browsing: {
+		match: (path) => /^\/browsing\/.+$/.test(path),
+		parse: (path) => ({
+			type: 'browsing',
+			label: 'Browsing',
+			icon: 'mynaui:globe',
+			entityId: path.match(/^\/browsing\/([^?#]+)/)?.[1],
+		}),
+		serialize: (id) => (id ? `browsing_${id}` : 'browsing'),
+		deserialize: (serialized) =>
+			serialized.startsWith('browsing_') ? `/browsing/${serialized.slice(9)}` : '/',
+		icon: 'mynaui:globe',
+		defaultLabel: 'Browsing',
+		component: BrowsingView,
+		detailComponent: BrowsingView,
 	},
 
 	// PHOTO FAVORITES: /photos, and one photo at /photo/{id}.
@@ -1133,6 +1152,7 @@ export function parseRoute(route: string): ParsedRoute {
 		'bookmark',
 		'bookmarks',
 		'conversation',
+		'browsing',
 		'photo',
 		'photos',
 		'passwords',

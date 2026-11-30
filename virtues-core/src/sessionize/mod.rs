@@ -11,7 +11,8 @@
 //! speaker count. [`messages`] cuts message conversations into
 //! conversation-days at each night, with exchanges inside, and reads the gap
 //! labels in [`labels`]. [`threads`] rolls up email threads and chats imported
-//! from other assistants, whose source already groups them. (Location visits
+//! from other assistants, whose source already groups them. [`browsing`] cuts
+//! page visits into runs of browsing, which no model reads. (Location visits
 //! live in `entity_resolution::places` for historical reasons.)
 //!
 //! Every sessionizer is **mechanical**: it finds boundaries and stitches content,
@@ -22,6 +23,7 @@
 
 pub mod arcs;
 pub mod audio;
+pub mod browsing;
 pub mod carry;
 pub mod changepoint;
 pub mod labels;
@@ -97,6 +99,7 @@ pub fn spawn(pool: PgPool) {
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut message_since: Option<DateTime<Utc>> = None;
         let mut thread_since: HashMap<Kind, DateTime<Utc>> = HashMap::new();
+        let mut browsing_since: Option<DateTime<Utc>> = None;
         loop {
             ticker.tick().await;
             let started = Utc::now();
@@ -136,6 +139,17 @@ pub fn spawn(pool: PgPool) {
                     }
                     Err(e) => tracing::warn!(kind = kind.ontology(), error = %e, "conversation pass failed"),
                 }
+            }
+            // Runs of browsing: cut on the server, read by no model.
+            let started = Utc::now();
+            match browsing::run_pass(&pool, browsing_since).await {
+                Ok(n) => {
+                    browsing_since = Some(started - messages::SINCE_SLACK);
+                    if n > 0 {
+                        tracing::info!(runs = n, "browsing rebuilt");
+                    }
+                }
+                Err(e) => tracing::warn!(error = %e, "browsing pass failed"),
             }
             // Then title what closed. A failure leaves the conversations
             // untitled and is tried again later.

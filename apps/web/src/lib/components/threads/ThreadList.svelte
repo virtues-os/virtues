@@ -112,6 +112,7 @@
 	function kindOf(url: string): [string, string] {
 		if (url.startsWith('/chat/')) return ['Chat', 'Chats'];
 		if (url.startsWith('/conversation/')) return ['Conversation', 'Conversations'];
+		if (url.startsWith('/browsing/')) return ['Browsing', 'Browsing'];
 		if (url.startsWith('/record/calendar_event/')) return ['Event', 'Events'];
 		if (url.startsWith('/record/communication_message/') || url.startsWith('/record/communication_email/')) return ['Message', 'Messages'];
 		if (url.startsWith('/record/')) return ['Record', 'Records'];
@@ -132,7 +133,7 @@
 		return PICTURE.test(name) ? 'mynaui:image' : 'mynaui:file';
 	}
 	const PICTURE = /\.(png|jpe?g|gif|webp|avif)$/i;
-	const GROUP_ORDER = ['Pages', 'Files', 'Links', 'Chats', 'Conversations', 'Events', 'Messages', 'Records', 'People', 'Places', 'Organizations', 'Things', 'Days', 'Other'];
+	const GROUP_ORDER = ['Pages', 'Files', 'Links', 'Chats', 'Conversations', 'Browsing', 'Events', 'Messages', 'Records', 'People', 'Places', 'Organizations', 'Things', 'Days', 'Other'];
 	/** The groups each choice of `show` lists; `all` lists every group. */
 	const SHOWN: Record<ShowKind, string[] | null> = {
 		all: null,

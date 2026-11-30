@@ -148,6 +148,56 @@ export function getPersonConversations(personId: string, before?: string): Promi
 	return apiGet(`/wiki/person/${encodeURIComponent(personId)}/conversations`, before ? { before } : undefined);
 }
 
+/** A page visited during a run of browsing. */
+export interface BrowsingPage {
+	id: string;
+	at: string;
+	url: string | null;
+	site: string | null;
+	title: string | null;
+}
+
+/** One run of browsing (`virtues-core/src/api/browsing.rs`). */
+export interface Browsing {
+	id: string;
+	/** Your title, or "Browsing, Tuesday evening". */
+	label: string;
+	title: string | null;
+	started_at: string;
+	ended_at: string;
+	timezone: string;
+	day: string;
+	is_open: boolean;
+	/** The most visited sites, most first. */
+	sites: string[];
+	pages: BrowsingPage[];
+	earlier: ConversationNeighbor | null;
+	later: ConversationNeighbor | null;
+	threads: { id: string; name: string; reason: string | null }[];
+}
+
+export function getBrowsing(id: string): Promise<Browsing> {
+	const path = `/browsing/${encodeURIComponent(id)}`;
+	return said(request<Browsing>(path, { cache: 'no-store' }), path, (status) =>
+		status === 404
+			? "That browsing isn't on your server. Its pages may have been deleted."
+			: "Your server couldn't open this browsing. Try again in a moment.",
+	);
+}
+
+/** Your title, or null to give it back to its label. */
+export function renameBrowsing(id: string, title: string | null): Promise<Browsing> {
+	const path = `/browsing/${encodeURIComponent(id)}`;
+	return said(apiSend<Browsing>('PATCH', path, { title }), path, (status) =>
+		status === 400 ? 'That title is too long. Keep it under 120 characters.' : "Your server couldn't rename this. Try again.",
+	);
+}
+
+/** In-app route for a run of browsing. */
+export function browsingRoute(id: string): string {
+	return `/browsing/${encodeURIComponent(id)}`;
+}
+
 /** In-app route for a conversation, arriving at one message when `at` is set. */
 export function conversationRoute(id: string, at?: string): string {
 	return `/conversation/${encodeURIComponent(id)}${at ? `?at=${encodeURIComponent(at)}` : ''}`;

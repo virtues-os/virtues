@@ -133,15 +133,16 @@ pub struct InThread {
     pub reason: Option<String>,
 }
 
-/// The threads holding a conversation or any of its exchanges.
-async fn in_threads(pool: &PgPool, id: &str) -> Result<Vec<InThread>> {
+/// The threads holding the session at `route` (`/conversation/<id>`,
+/// `/browsing/<id>`), or any of its exchanges.
+pub(crate) async fn in_threads(pool: &PgPool, route: &str) -> Result<Vec<InThread>> {
     let rows = sqlx::query(
         "SELECT DISTINCT ON (t.id) t.id, t.name, i.reason FROM app_thread_items i \
          JOIN app_threads t ON t.id = i.thread_id AND t.deleted_at IS NULL \
          WHERE i.url = $1 OR i.url LIKE $1 || '?%' \
          ORDER BY t.id, i.added_by = 'model'",
     )
-    .bind(format!("/conversation/{id}"))
+    .bind(route)
     .fetch_all(pool)
     .await?;
     let mut out = Vec::with_capacity(rows.len());
@@ -384,7 +385,7 @@ async fn message_conversation(pool: &PgPool, id: String) -> Result<Conversation>
     let later = neighbor(pool, &mut zones, Kind::Messages, &conversation_id, started_at, false).await?;
     let links = links(pool, &mut zones, &id).await?;
 
-    let threads = in_threads(pool, &id).await?;
+    let threads = in_threads(pool, &format!("/conversation/{id}")).await?;
     Ok(Conversation {
         id,
         kind: "messages",
@@ -490,7 +491,7 @@ async fn thread_conversation(pool: &PgPool, kind: Kind, id: String) -> Result<Co
     let earlier = neighbor(pool, &mut zones, kind, &conversation_id, started_at, true).await?;
     let later = neighbor(pool, &mut zones, kind, &conversation_id, started_at, false).await?;
 
-    let threads = in_threads(pool, &id).await?;
+    let threads = in_threads(pool, &format!("/conversation/{id}")).await?;
     Ok(Conversation {
         id,
         kind: if kind == Kind::Email { "email" } else { "ai_chat" },

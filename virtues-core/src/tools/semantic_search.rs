@@ -184,12 +184,19 @@ impl SemanticSearchTool {
             .filter(|r| is_conversation(&r.ontology))
             .map(|r| r.record_id.clone())
             .collect();
-        let session_labels: std::collections::HashMap<String, String> =
+        let mut session_labels: std::collections::HashMap<String, String> =
             crate::api::conversations::labels(&self.pool, &session_ids)
                 .await
                 .map_err(|e| ToolError::ExecutionFailed(format!("Semantic search failed: {}", e)))?
                 .into_iter()
                 .collect();
+        let browsing_ids: Vec<String> =
+            results.iter().filter(|r| r.ontology == "browsing_session").map(|r| r.record_id.clone()).collect();
+        session_labels.extend(
+            crate::api::browsing::labels(&self.pool, &browsing_ids)
+                .await
+                .map_err(|e| ToolError::ExecutionFailed(format!("Semantic search failed: {}", e)))?,
+        );
 
         // Each hit's time on the owner's clock, and spelled out with its
         // weekday, so the reply quotes a time instead of converting one.
@@ -231,11 +238,15 @@ impl SemanticSearchTool {
                     route
                 } else if is_conversation(&r.ontology) {
                     format!("/conversation/{}", r.record_id)
+                } else if r.ontology == "browsing_session" {
+                    format!("/browsing/{}", r.record_id)
                 } else {
                     format!("/record/{}/{}", r.ontology, r.record_id)
                 };
                 let title = match r.ontology.as_str() {
-                    o if is_conversation(o) => session_labels.get(&r.record_id).cloned().or_else(|| r.title.clone()),
+                    o if is_conversation(o) || o == "browsing_session" => {
+                        session_labels.get(&r.record_id).cloned().or_else(|| r.title.clone())
+                    }
                     _ => r.title.clone(),
                 };
                 let mut hit = serde_json::json!({
@@ -322,6 +333,7 @@ fn normalize_domain(raw: &str) -> Vec<String> {
             &["communication_message", "message_session"]
         }
         "email" | "emails" | "mail" => &["communication_email", "email_session"],
+        "browsing" | "web" | "history" | "browser" | "websites" => &["browsing_session"],
         "transcription" | "transcript" | "transcripts" | "audio" | "recording" => {
             &["communication_transcription"]
         }

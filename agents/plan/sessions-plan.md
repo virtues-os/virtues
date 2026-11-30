@@ -2,7 +2,7 @@
 
 **Status:** Proposed 2026-11-29, revised the same day after an audit. The word,
 the page's main choices and three of the plan's decisions are the project
-owner's. Slices 0 to 7 are built on wave and have not been run on a real
+owner's. Slices 0 to 8 are built on wave and have not been run on a real
 server.
 
 ## Why records need a session
@@ -597,7 +597,26 @@ phone number or an address, and is sent as "Them". Nothing on a page marks it.
    them. Tried on the real Lite model with invented threads and email; checked
    in the browser. Removing a filed conversation does not stop a later
    re-title (after a lost member) from filing it again.
-8. **Browsing stints.**
+8. **Browsing stints. Built 2026-11-30, not yet run on a real server.** The
+   project owner's picks, 11-30: the word "Browsing", "No model", "30 min,
+   then measure". Migration 0137 adds `data_browsing_session` (no summary
+   columns; `domains` holds the top sites). `sessionize/browsing.rs` cuts page
+   visits where no page came for the browsing gap (30 minutes,
+   `VIRTUES_BROWSING_GAP_MINUTES`) or another app held focus for five minutes
+   between two pages (`data_activity_app_session`, browsers excepted), carries
+   ids, keeps only your own title, and runs in the background loop. A run is
+   "Browsing, Tuesday evening" until you rename it, searchable on the server by
+   its day, top sites and page titles once closed, and opens at
+   `/browsing/<id>` (`BrowsingView.svelte`, `api/browsing.rs`) with its pages
+   in order, Earlier and Later, the threads holding it, and Add to thread.
+   `carry::page_base` lets thread items follow merges for every kind with a
+   page. `virtues session-check` adds a histogram of the gaps between pages
+   and how many runs a 10, 20, 30 or 60 minute gap makes. The semantic search
+   domains "browsing", "web" and "history" mean runs of browsing. A deleted page
+   leaves its run within one pass: the pass re-cuts any run holding fewer
+   pages than it says. The immediate re-cut from `api/deletions.rs`, as
+   message, email and AI chat deletions have, is not built yet; that file held
+   another agent's change.
 
 ## Open decisions
 

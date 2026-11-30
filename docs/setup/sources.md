@@ -47,7 +47,9 @@ yet. Your iPhone sends more than any account.
   writes a title and a short summary, which your server keeps. It is also
   sent the names and descriptions of your active threads, so it can file the
   conversation into the ones it is about. Email threads and past chats below
-  are read the same way.
+  are read the same way. Your browsing is grouped into runs you can search
+  and open, cut where you stopped for half an hour or switched to another
+  app; no model reads it.
 - **Google:** your mail and calendar. Your server groups each email thread
   into a conversation. For a thread that isn't only from automated senders,
   a model provider reads its emails and the names in it and writes a title
