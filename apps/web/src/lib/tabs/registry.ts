@@ -21,7 +21,7 @@ export function browserLabel(url: string | null): string {
 }
 import { getLocalDateSlug } from '$lib/utils/dateUtils';
 import { THREAD_ICON } from '$lib/utils/iconHelpers';
-import { SERVER_TASKS_ROUTE, SITES_ROUTE, homeRoute, readAddress, type AddressWord } from '$lib/skills/routes';
+import { SITES_ROUTE, homeRoute, readAddress, type AddressWord } from '$lib/skills/routes';
 
 // Views are loaders (see ./lazy.ts): each chunk arrives the first time a
 // tab of that kind opens. Chat and home stay eager — a session opens on them.
@@ -764,23 +764,19 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	},
 
 	// ========================================================================
-	// SITES: /sites, the door for what you set up. The addresses it had
-	// before (/applets, /actions/*) still resolve.
+	// SITES: /sites, the door for what you set up.
 	// ========================================================================
 	skills: {
-		match: (path) =>
-			path === SITES_ROUTE ||
-			path === '/applets' ||
-			path === '/actions' || /^\/actions\/(actions|templates|history)$/.test(path),
+		match: (path) => path === SITES_ROUTE,
 		parse: () => ({
 			type: 'skills',
 			label: 'Sites',
-			icon: 'atlas:applets',
+			icon: 'atlas:skills',
 			normalizedRoute: SITES_ROUTE,
 		}),
 		serialize: () => 'skills',
 		deserialize: () => SITES_ROUTE,
-		icon: 'atlas:applets',
+		icon: 'atlas:skills',
 		defaultLabel: 'Sites',
 		component: SkillsView,
 	},
@@ -788,9 +784,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	// ========================================================================
 	// A SITE, A SKILL OR A SERVER TASK: /site/{name}, /skill/{name} and
 	// /server-task/{name}, each with /options for its other side
-	// (`skills/routes.ts`). The addresses used before (/site/{old name},
-	// /applet/applet_{id} with /view or ?panel=, and /job/{name}) resolve to
-	// these.
+	// (`skills/routes.ts`).
 	// ========================================================================
 	skill: {
 		match: (path) => readAddress(path) !== null,
@@ -800,21 +794,17 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 			return {
 				type: 'skill',
 				label: address ? ADDRESS_LABEL[address.word] : 'Site',
-				icon: 'atlas:applets',
+				icon: 'atlas:skills',
 				entityId: address?.id,
 				normalizedRoute: address?.route,
 			};
 		},
 		serialize: (id) => (id ? `skill_${id}` : 'skill'),
-		// `skill_` and the id, or `applet_` in one saved before the rename to
-		// skills. A tab saved before ids were names holds an old id there,
-		// which `homeRoute` writes as an old address.
 		deserialize: (serialized) => {
-			const prefix = ['skill_', 'applet_'].find((p) => serialized.startsWith(p));
-			const id = prefix ? serialized.slice(prefix.length) : '';
+			const id = serialized.startsWith('skill_') ? serialized.slice('skill_'.length) : '';
 			return id ? homeRoute(id) : SITES_ROUTE;
 		},
-		icon: 'atlas:applets',
+		icon: 'atlas:skills',
 		defaultLabel: 'Site',
 		component: SkillDetailView,
 		detailComponent: SkillDetailView,
@@ -1050,15 +1040,12 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	virtues: {
 		match: (path) => path === '/virtues' || path.startsWith('/virtues/'),
 		parse: (path) => {
-			// The Server tasks page was at /virtues/applets, then /virtues/jobs.
-			const moved = path === '/virtues/applets' || path === '/virtues/jobs';
-			const page = path === '/virtues' ? 'you' : moved ? 'server-tasks' : path.replace('/virtues/', '');
+			const page = path === '/virtues' ? 'you' : path.replace('/virtues/', '');
 			return {
 				type: 'virtues',
 				label: 'Settings',
 				icon: 'mynaui:cog',
 				virtuesPage: page,
-				...(moved ? { normalizedRoute: SERVER_TASKS_ROUTE } : {}),
 			};
 		},
 		serialize: (id) => (id ? `virtues_${id}` : 'virtues'),

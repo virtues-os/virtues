@@ -6,7 +6,7 @@
 //! ```text
 //! virtues_helpers::crypto       AES-256-GCM, HMAC, OAuth state primitives
 //! virtues_helpers::auth         OAuth state signing, proxy exchange, Vault writes
-//! virtues_helpers::contract     AppletInput / AppletOutput wire format
+//! virtues_helpers::contract     SkillInput / SkillOutput wire format
 //! virtues_helpers::db           DB pool from env, batch upsert helpers
 //! virtues_helpers::dedup        SQL builders for batch ON CONFLICT inserts
 //! virtues_helpers::ids          deterministic ID generation, prefix constants
@@ -15,7 +15,7 @@
 //!
 //! Hot-path shortcuts (used by every action binary) are re-exported at
 //! the crate root: `read_input`, `output`, `connect_from_env`,
-//! `AppletInput`, `AppletOutput`.
+//! `SkillInput`, `SkillOutput`.
 //!
 //! # Anti-patterns the lints catch
 //!

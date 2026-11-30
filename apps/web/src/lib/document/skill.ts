@@ -11,8 +11,7 @@ export const DEFAULT_SKILL_HEIGHT = 420;
 
 /**
  * A site block as page text, for a page that starts with one. The tag and
- * its attribute are the document contract's (`contract.json`, `applet`),
- * which also reads the tag it had before the rename, `virtues-applet`.
+ * its attribute are the document contract's (`contract.json`, `site`).
  */
 export function skillBlockText(ref: string): string {
 	const safe = ref.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
@@ -44,10 +43,10 @@ export function skillPlaceholder(
 ): HTMLElement {
 	const ref = String(attrs.ref ?? '');
 	const box = document.createElement('div');
-	box.className = 'doc-applet-placeholder';
+	box.className = 'doc-site-placeholder';
 	box.style.height = `${Number(attrs.height ?? DEFAULT_SKILL_HEIGHT)}px`;
 	const label = document.createElement('span');
-	label.className = 'doc-applet-placeholder-name';
+	label.className = 'doc-site-placeholder-name';
 	label.textContent = ref;
 	box.append(label);
 	if (ref) {

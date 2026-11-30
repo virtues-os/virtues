@@ -65,7 +65,7 @@ async function ask(question) {
 function score(item, messages) {
 	const parts = messages.filter((m) => m.role === 'assistant').flatMap((m) => m.parts ?? []);
 	const tools = parts.filter((p) => typeof p.type === 'string' && p.type.startsWith('tool-'));
-	const loaded = tools.some((p) => p.type === 'tool-use_applet' && p.input?.name === 'charts');
+	const loaded = tools.some((p) => p.type === 'tool-use_skill' && p.input?.name === 'charts');
 	const shows = tools.filter((p) => p.type === 'tool-show' && p.input?.chart !== 'choices');
 	const drawn = shows.filter((p) => p.state === 'output-available' && !p.errorText);
 	const refused = shows.length - drawn.length;

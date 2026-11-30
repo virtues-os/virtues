@@ -435,7 +435,7 @@ export interface Skill {
 	/** True when the skill folder ships a face/ (sandboxed-iframe HTML UI). */
 	has_face: boolean;
 	/** The named keys the skill declares (`secrets` in its manifest), each
-	 *  with whether the owner has set it. Names only. On the single-applet
+	 *  with whether the owner has set it. Names only. On the one-skill
 	 *  response; absent from list rows and from boxes older than the field. */
 	secrets?: { name: string; is_set: boolean }[];
 	/** The last 10 run statuses, newest first — the card's pulse. Comes with
@@ -464,9 +464,7 @@ export async function mintFaceToken(
 }
 
 export function listSkills(): Promise<Skill[]> {
-	// `GET /api/skills` is still the `/` menu for apps built before the rename.
-	// TODO(2026-11-30): ask `/skills` in release B (agents/plan/applet-removal-plan.md).
-	return apiGet<Skill[]>('/applets');
+	return apiGet<Skill[]>('/skills');
 }
 
 export function getSkill(id: string): Promise<Skill> {

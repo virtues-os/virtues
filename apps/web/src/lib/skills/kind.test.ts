@@ -8,12 +8,11 @@ const parts = (over: Record<string, unknown> = {}) =>
 
 describe('the kind of a skill', () => {
 	it('opens each kind at an address that says the word', () => {
-		expect(pageOf({ ...parts({ kind: 'site' }), id: 'applet_user__water_log' })).toBe('/site/water_log');
-		expect(pageOf({ ...parts({ kind: 'site' }), id: 'applet_star_map' })).toBe('/site/star_map');
-		expect(pageOf({ ...parts({ kind: 'skill' }), id: 'applet_meeting_prep' })).toBe('/skill/meeting_prep');
-		expect(pageOf({ ...parts({ kind: 'server_task' }), id: 'applet_embedding_index' })).toBe('/server-task/embedding_index');
-		expect(optionsOf({ ...parts({ kind: 'skill' }), id: 'applet_user__packing_list' }, 'history')).toBe(
-			'/skill/packing_list/options?panel=history'
+		expect(pageOf({ ...parts({ kind: 'site' }), id: 'water-log' })).toBe('/site/water-log');
+		expect(pageOf({ ...parts({ kind: 'skill' }), id: 'meeting-prep' })).toBe('/skill/meeting-prep');
+		expect(pageOf({ ...parts({ kind: 'server_task' }), id: 'embedding-index' })).toBe('/server-task/embedding-index');
+		expect(optionsOf({ ...parts({ kind: 'skill' }), id: 'packing-list' }, 'history')).toBe(
+			'/skill/packing-list/options?panel=history'
 		);
 	});
 
@@ -29,9 +28,9 @@ describe('the kind of a skill', () => {
 	});
 
 	it('opens a skill that starts on a schedule on its own page', () => {
-		const review = { ...parts({ kind: 'skill', schedule: '0 0 18 * * 0' }), id: 'applet_user__week_in_review' };
-		expect(pageOf(review)).toBe('/skill/week_in_review');
-		expect(optionsOf(review)).toBe('/skill/week_in_review/options');
+		const review = { ...parts({ kind: 'skill', schedule: '0 0 18 * * 0' }), id: 'week-in-review' };
+		expect(pageOf(review)).toBe('/skill/week-in-review');
+		expect(optionsOf(review)).toBe('/skill/week-in-review/options');
 	});
 
 	it('calls a site plain only when it has nothing to run', () => {

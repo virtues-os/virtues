@@ -113,9 +113,6 @@ export type NodeSpec = {
 	id?: boolean;
 	attrs?: Record<string, AttrSpec>;
 	html?: HtmlRule[];
-	/** Names it was stored under in an earlier contract version; the server
-	 *  writes such a node back under this name before a client binds. */
-	formerly?: string[];
 };
 
 export type MarkSpec = {

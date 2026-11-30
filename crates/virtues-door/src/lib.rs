@@ -78,7 +78,7 @@ mod tests {
     async fn a_published_page_is_served_over_iroh() {
         let dir = tempfile::tempdir().unwrap();
         let token = token::generate();
-        bundle::write(dir.path(), &token, b"<h1>Rome</h1>", &bundle::Meta::default()).unwrap();
+        bundle::write(dir.path(), &token, b"<h1>Harbor walk</h1>", &bundle::Meta::default()).unwrap();
 
         let server = Endpoint::builder(presets::Minimal)
             .relay_mode(RelayMode::Disabled)
@@ -115,7 +115,7 @@ mod tests {
         let text = String::from_utf8(found).unwrap();
         let (head, body) = text.split_once('\n').unwrap();
         assert!(head.contains("\"ok\""), "{head}");
-        assert_eq!(body, "<h1>Rome</h1>");
+        assert_eq!(body, "<h1>Harbor walk</h1>");
 
         let missing = ask(format!("{{\"op\":\"page\",\"token\":\"{}\"}}\n", token::generate())).await;
         assert_eq!(String::from_utf8(missing).unwrap(), "{\"status\":\"not_found\"}\n");

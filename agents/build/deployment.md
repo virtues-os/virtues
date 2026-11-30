@@ -125,7 +125,7 @@ Both servers run `virtues-health` every ten minutes and email the operator (thro
 Dev and CI both provision Postgres more generously than a box does, so an
 install-path bug can pass both and still stop a real box from booting:
 
-| where | the `virtues` role | separation roles (`virtues_face_reader`, `virtues_applet_writer`) |
+| where | the `virtues` role | separation roles (`virtues_view_reader`, `virtues_skill_writer`) |
 |---|---|---|
 | dev (`Makefile`) | `LOGIN CREATEDB CREATEROLE` | pre-created |
 | CI (`ci.yml`) | the service's superuser | pre-created by a setup step |

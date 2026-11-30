@@ -13,7 +13,7 @@
 //!   over [`LAKE_FOLDER_LIMIT_BYTES`];
 //! - the whole lake read-only at `/data/lake`;
 //! - the Postgres socket, with `DATABASE_URL` logged in as the shared skill
-//!   writer (`virtues_applet_writer`), which writes skill schemas and
+//!   writer (`virtues_skill_writer`), which writes skill schemas and
 //!   nothing else;
 //! - its credentials as a file, `$CREDENTIALS_DIRECTORY/credentials.json`
 //!   (systemd `LoadCredential=`), which only the run can read. The stdin
@@ -99,7 +99,6 @@ pub(super) fn env(run_id: &str, declared: Vec<(String, String)>) -> Vec<(String,
     }
     out.push(("STORAGE_PATH".into(), LAKE.into()));
     out.push((crate::virtues_api::client::SKILL_RUN_ENV.into(), run_id.into()));
-    out.push((crate::virtues_api::client::FORMER_SKILL_RUN_ENV.into(), run_id.into()));
     out.extend(declared);
     out
 }
@@ -425,7 +424,7 @@ mod tests {
         assert!(get("VIRTUES_ENCRYPTION_KEY").is_none());
         assert!(get("VIRTUES_API_KEY").is_none());
         if let Some(url) = get("DATABASE_URL") {
-            assert!(url.starts_with("postgres://virtues_applet_writer:"), "{url}");
+            assert!(url.starts_with("postgres://virtues_skill_writer:"), "{url}");
             assert!(url.ends_with("?host=/run/postgresql"), "{url}");
         }
     }

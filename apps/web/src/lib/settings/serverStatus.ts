@@ -42,7 +42,7 @@ export interface LeadInput {
 }
 
 export interface Lead {
-	kind: 'database' | 'disk' | 'backup-failing' | 'backup-none' | 'backup-never' | 'backup-stale' | 'applets' | 'well';
+	kind: 'database' | 'disk' | 'backup-failing' | 'backup-none' | 'backup-never' | 'backup-stale' | 'skills' | 'well';
 	sentence: string;
 	sub: string;
 	/** A Settings page that fixes it. */
@@ -131,7 +131,7 @@ export function serverLead(input: LeadInput): Lead {
 	if (skillsNeedingYou && skillsNeedingYou.length > 0) {
 		const one = skillsNeedingYou.length === 1;
 		return {
-			kind: 'applets',
+			kind: 'skills',
 			sentence: one ? `${skillsNeedingYou[0]} needs you.` : 'Some of what your server runs needs you.',
 			sub: one
 				? 'Server tasks says what happened and what fixes it.'

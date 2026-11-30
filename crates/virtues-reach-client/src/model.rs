@@ -37,8 +37,8 @@ pub struct PairedBox {
     /// proxies).
     ///
     /// The aliases are not decoration — they are data migrations. Records
-    /// written before the rename to skills (agents/plan/applet-removal-plan.md,
-    /// slice 7) say `applet_ids`, and older ones `action_ids`.
+    /// written before the rename to skills say `applet_ids`, and older ones
+    /// `action_ids`.
     /// `e174f130` renamed this field on 2026-07-30 ("drop the deprecation shims
     /// — break it properly"), reasoning that nothing pre-launch needed
     /// humouring. That was true of the wire and false of every pairing record

@@ -811,10 +811,8 @@ fn door_error(e: anyhow::Error) -> Error {
 
 #[derive(Debug, Deserialize)]
 pub struct CreateRequest {
-    /// Exactly one of these names what is shared. `applet_id` is the name a
-    /// caller from before the rename to skills sends.
-    // TODO(2026-11-30): drop the alias in release B.
-    #[serde(default, alias = "applet_id")]
+    /// Exactly one of these names what is shared.
+    #[serde(default)]
     pub skill_id: Option<String>,
     #[serde(default)]
     pub page_id: Option<String>,
@@ -1106,7 +1104,7 @@ mod tests {
         let live = r#"<script src="virtues.js"></script><script>virtues.query("select 1")</script>"#;
         assert_eq!(box_only_findings(live).len(), 2);
         assert_eq!(box_only_findings("<img src='http://LOCALHOST:7117/x.png'>").len(), 1);
-        assert!(box_only_findings("<h1>Rome</h1><p>Day 1: Pantheon</p>").is_empty());
+        assert!(box_only_findings("<h1>Harbor walk</h1><p>Day 1: the north pier</p>").is_empty());
     }
 
     #[test]
@@ -1114,8 +1112,8 @@ mod tests {
         use crate::server::faces::Face;
         let dir = tempfile::tempdir().unwrap();
         let face = Face::Folder(dir.path().to_path_buf());
-        std::fs::write(dir.path().join("index.html"), "<h1>Rome</h1>").unwrap();
-        assert_eq!(standalone_html(&face).unwrap(), "<h1>Rome</h1>");
+        std::fs::write(dir.path().join("index.html"), "<h1>Harbor walk</h1>").unwrap();
+        assert_eq!(standalone_html(&face).unwrap(), "<h1>Harbor walk</h1>");
 
         std::fs::write(dir.path().join("style.css"), "h1{}").unwrap();
         assert!(matches!(standalone_html(&face), Err(Error::InvalidInput(_))));
@@ -1126,19 +1124,19 @@ mod tests {
 
         // A view.html is one file however much sits beside it.
         let folder = tempfile::tempdir().unwrap();
-        std::fs::write(folder.path().join("view.html"), "<h1>Rome</h1>").unwrap();
-        std::fs::write(folder.path().join("SKILL.md"), "---\nname: rome\n---\n").unwrap();
-        assert_eq!(standalone_html(&Face::View(folder.path().join("view.html"))).unwrap(), "<h1>Rome</h1>");
+        std::fs::write(folder.path().join("view.html"), "<h1>Harbor walk</h1>").unwrap();
+        std::fs::write(folder.path().join("SKILL.md"), "---\nname: harbor-walk\n---\n").unwrap();
+        assert_eq!(standalone_html(&Face::View(folder.path().join("view.html"))).unwrap(), "<h1>Harbor walk</h1>");
     }
 
     #[test]
     fn the_preview_names_what_leaves() {
         let html = r#"<p>Call +1 512 555 0142 or mail nick@example.com</p>
-            <a href="https://maps.example.com/rome">map</a>
+            <a href="https://maps.example.com/harbor-walk">map</a>
             <img src="data:image/png;base64,MTIzNDU2Nzg5MDEyMzQ1Ng==">"#;
         let (images, links, private) = scan(html);
         assert_eq!(images, 2, "one <img>, one data:image");
-        assert_eq!(links, vec!["https://maps.example.com/rome".to_string()]);
+        assert_eq!(links, vec!["https://maps.example.com/harbor-walk".to_string()]);
         assert_eq!(private, vec!["+1 512 555 0142".to_string(), "nick@example.com".to_string()]);
         let (_, _, none) = scan("<h1>Day 3 · Vatican</h1><p>Museums at 9:00, 2026-10-14</p>");
         assert!(none.is_empty(), "{none:?}");
@@ -1209,7 +1207,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = bundle::Store::new(dir.path());
 
-        let p = create_frozen(&pool, dir.path(), &Producer::Skill("applet_user__rome".into()), "Rome", b"v1", None, &[])
+        let p = create_frozen(&pool, dir.path(), &Producer::Skill("harbor-walk".into()), "Harbor walk", b"v1", None, &[])
             .await
             .unwrap();
         assert_eq!(store.load(&p.token).as_deref(), Some(&b"v1"[..]));
@@ -1224,10 +1222,10 @@ mod tests {
         let revoked = revoke_in(&pool, dir.path(), &p.id).await.unwrap();
         assert!(revoked.revoked_at.is_some());
         assert_eq!(store.load(&p.token), None);
-        assert!(update_frozen(&pool, dir.path(), revoked, "Rome", b"v3").await.is_err());
+        assert!(update_frozen(&pool, dir.path(), revoked, "Harbor walk", b"v3").await.is_err());
         assert_eq!(store.load(&p.token), None, "a revoked link stays dead");
 
-        let never = create_frozen(&pool, dir.path(), &Producer::Skill("applet_user__rome".into()), "Rome", b"x", Some(0), &[])
+        let never = create_frozen(&pool, dir.path(), &Producer::Skill("harbor-walk".into()), "Harbor walk", b"x", Some(0), &[])
             .await
             .unwrap();
         assert!(never.expires_at.is_none());
@@ -1239,7 +1237,7 @@ mod tests {
         use virtues_door::core::CoreRequest;
         let dir = tempfile::tempdir().unwrap();
         let approved = FrozenQuery { key: query_key("SELECT 1 AS n"), sql: "SELECT 1 AS n".into(), rows: serde_json::Value::Null };
-        let p = create_frozen(&pool, dir.path(), &Producer::Skill("applet_user__rome".into()), "Rome", b"x", None, &[approved.clone()])
+        let p = create_frozen(&pool, dir.path(), &Producer::Skill("harbor-walk".into()), "Harbor walk", b"x", None, &[approved.clone()])
             .await
             .unwrap();
 
@@ -1262,8 +1260,8 @@ mod tests {
     async fn a_restored_database_rebuilds_its_bundles(pool: PgPool) {
         let dir = tempfile::tempdir().unwrap();
         let store = bundle::Store::new(dir.path());
-        let kept = create_frozen(&pool, dir.path(), &Producer::Skill("applet_user__rome".into()), "Rome", b"kept", None, &[]).await.unwrap();
-        let gone = create_frozen(&pool, dir.path(), &Producer::Skill("applet_user__rome".into()), "Rome", b"gone", None, &[]).await.unwrap();
+        let kept = create_frozen(&pool, dir.path(), &Producer::Skill("harbor-walk".into()), "Harbor walk", b"kept", None, &[]).await.unwrap();
+        let gone = create_frozen(&pool, dir.path(), &Producer::Skill("harbor-walk".into()), "Harbor walk", b"gone", None, &[]).await.unwrap();
         revoke_in(&pool, dir.path(), &gone.id).await.unwrap();
 
         // A fresh disk, as after a restore onto a new box, plus a stray bundle
@@ -1323,7 +1321,7 @@ mod tests {
     async fn a_database_with_links_adopts_its_doors_key_file(pool: PgPool) {
         ensure_vault_key();
         let dir = tempfile::tempdir().unwrap();
-        create_frozen(&pool, dir.path(), &Producer::Skill("applet_user__rome".into()), "Rome", b"page", None, &[])
+        create_frozen(&pool, dir.path(), &Producer::Skill("harbor-walk".into()), "Harbor walk", b"page", None, &[])
             .await
             .unwrap();
         let file = dir.path().join("door.key");

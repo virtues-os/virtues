@@ -122,7 +122,7 @@ whole batch would fail, and the phone retries a failed batch forever (see
 
 - **The grant loop undoes any `REVOKE`.** `ensure_applet_db_grants`
   (`server/faces.rs`) grants SELECT on every `data_%` relation to
-  `virtues_face_reader` at every boot. It now skips every ontology marked
+  `virtues_view_reader` at every boot. It now skips every ontology marked
   `ModelAccess::OwnerOptIn` and revokes them explicitly. The role is created in
   code, not in a migration, so a migration cannot revoke from it.
 - **Most readers bypass grants.** The pool role is a superuser, so code paths
@@ -150,7 +150,7 @@ whole batch would fail, and the phone retries a failed batch forever (see
    `wrist_temperature` arms in `skills/ios_ingest/healthkit.rs` (plus the
    `manifest.toml` `writes`), registry entries with `OwnerOptIn`, the grant-loop
    skip, and the annotate skip. Tests: the vocabulary mapping, and a role test
-   proving `virtues_face_reader` cannot SELECT the three tables.
+   proving `virtues_view_reader` cannot SELECT the three tables.
 2. **Health deletions, all types.** Built.
    - The phone sends `{id: "deleted:<uuid>", metric_type: "deleted",
      deleted_id: "<uuid>"}`. The outbox ignores an id it has already queued,
@@ -265,7 +265,7 @@ Never claim Apple equivalence.
 
 The full pipe ran end to end on an iOS 26.5 Simulator paired with a scratch box
 at `api_version` 5: Health → collector → outbox → iroh → `ios_ingest` → the
-tables. 12 records landed, a replay deduped to 0, and `virtues_face_reader`
+tables. 12 records landed, a replay deduped to 0, and `virtues_view_reader`
 could not SELECT either table.
 
 - **A logged day is an instant at local noon, not a span.** Cycle samples

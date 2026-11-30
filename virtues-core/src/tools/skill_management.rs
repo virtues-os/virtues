@@ -151,9 +151,6 @@ pub async fn get_skill(
         .get("id")
         .and_then(|v| v.as_str())
         .ok_or_else(|| ToolError::InvalidParameters("id is required".into()))?;
-    // An id from before ids became skill names resolves to the current one.
-    let current = skills::current_id(pool, id).await.map_err(map_err)?;
-    let id = current.as_str();
 
     let action = skills::get_skill(pool, id).await.map_err(map_err)?;
     let runs = skills::query_runs(pool, Some(id), None, 10)
@@ -176,9 +173,6 @@ pub async fn edit_skill(
         .get("id")
         .and_then(|v| v.as_str())
         .ok_or_else(|| ToolError::InvalidParameters("id is required".into()))?;
-    // An id from before ids became skill names resolves to the current one.
-    let current = skills::current_id(pool, id).await.map_err(map_err)?;
-    let id = current.as_str();
     let patch = arguments
         .get("patch")
         .cloned()
@@ -208,9 +202,6 @@ pub async fn delete_skill(
         .get("id")
         .and_then(|v| v.as_str())
         .ok_or_else(|| ToolError::InvalidParameters("id is required".into()))?;
-    // An id from before ids became skill names resolves to the current one.
-    let current = skills::current_id(pool, id).await.map_err(map_err)?;
-    let id = current.as_str();
 
     // Full teardown (row + on-disk folder) lives in `applets::delete_applet`.
     // The tool keeps the skill's data by default — dropping owned tables is a
@@ -251,9 +242,6 @@ pub async fn run_skill(
         .get("id")
         .and_then(|v| v.as_str())
         .ok_or_else(|| ToolError::InvalidParameters("id is required".into()))?;
-    // An id from before ids became skill names resolves to the current one.
-    let current = skills::current_id(pool, id).await.map_err(map_err)?;
-    let id = current.as_str();
 
     let payload = with_date(arguments.get("payload").cloned(), arguments.get("date").and_then(|v| v.as_str()));
 

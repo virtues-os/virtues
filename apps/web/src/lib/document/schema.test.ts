@@ -237,7 +237,7 @@ describe('required node attributes', () => {
 
 	it('a site without a ref is no site, under either tag', () => {
 		expect(types('<virtues-site ref="sleep-week"></virtues-site>')).toContain('site');
-		expect(types('<virtues-applet ref="sleep-week"></virtues-applet>')).toContain('site');
+		expect(types('<virtues-site ref="sleep-week"></virtues-site>')).toContain('site');
 		expect(types('<virtues-site></virtues-site>')).not.toContain('site');
 	});
 });

@@ -16,7 +16,7 @@
 //!   iframe can read *these* responses and nothing else on the API.
 //! - Data access needs a **face token** (minted by the authenticated app
 //!   per iframe load, short-lived, bound to one skill) and executes logged
-//!   in as the `virtues_face_reader` PG role (`database::restricted`) —
+//!   in as the `virtues_view_reader` PG role (`database::restricted`) —
 //!   default-deny, SELECT granted only on `data_*` / `wiki_*` tables and
 //!   `skill_*` schemas — inside a READ ONLY transaction with a statement
 //!   timeout.
@@ -189,18 +189,13 @@ fn face_csp(req_headers: &HeaderMap) -> String {
     )
 }
 
-/// `GET /view/:applet_id/` and `GET /view/:applet_id/*path` (and the same under `/face/`) — static files
+/// `GET /view/:skill_id/` and `GET /view/:skill_id/*path` — static files
 /// from the skill's `face/` directory. `virtues.js` / `virtues.css` resolve
 /// from the injected runtime, shadowing any local file of the same name.
 pub async fn face_file_handler(
-    axum::extract::State(state): axum::extract::State<crate::server::AppState>,
     Path((skill_id, path)): Path<(String, String)>,
     req_headers: HeaderMap,
 ) -> Response {
-    let skill_id = match crate::scheduler::skills::current_id(state.db.pool(), &skill_id).await {
-        Ok(id) => id,
-        Err(e) => return e.into_response(),
-    };
     serve_face_file(&skill_id, &path, &req_headers).await
 }
 
@@ -313,9 +308,9 @@ pub struct FaceQueryParams {
     pub vt: Option<String>,
 }
 
-/// `POST /api/view/query?vt=<token>` (and `/api/face/query`) — the one data door for views.
+/// `POST /api/view/query?vt=<token>` — the one data door for views.
 ///
-/// Executes the SQL as `virtues_face_reader` (default-deny grants) inside a
+/// Executes the SQL as `virtues_view_reader` (default-deny grants) inside a
 /// READ ONLY, rolled-back transaction with a statement timeout, the session
 /// timezone set to home_timezone, and a hard row cap. The result is
 /// aggregated to JSON in SQL (`json_agg(row_to_json(...))`) so no generic
@@ -481,30 +476,22 @@ pub(crate) async fn run_face_query(pool: &sqlx::PgPool, sql: &str, schema: Optio
 /// Idempotent grants for the two skill DB roles. Called at server boot and
 /// after each skill setup's schema apply.
 ///
-/// - `virtues_face_reader`: SELECT on `data_*` / `wiki_*` tables, every
+/// - `virtues_view_reader`: SELECT on `data_*` / `wiki_*` tables, every
 ///   `skill_*` schema (the faces' read-only bridge), pages, tasks and
 ///   threads; on the columns of
 ///   `app_skill_runs` that say when each skill ran, which a skill's
 ///   `gate` reads to wait between runs; and on the columns of
 ///   `app_chats` and `app_chat_messages` that say who wrote what, in which
 ///   chat and thread and when.
-/// - `virtues_applet_writer`: DML strictly inside `skill_*` schemas (the
+/// - `virtues_skill_writer`: DML strictly inside `skill_*` schemas (the
 ///   `sql_write` tool) — the write scope is PG grants, not SQL parsing.
 pub async fn ensure_skill_db_grants(pool: &sqlx::PgPool) -> crate::error::Result<()> {
-    // The SQL below names the roles by their former names, and `roles` puts
-    // in the names this cluster has (`database::restricted::Login::role`).
-    crate::database::restricted::learn_role_names(pool).await;
-    let roles = |sql: &str| {
-        use crate::database::restricted::Login;
-        sql.replace(Login::Reader.former_name(), Login::Reader.role())
-            .replace(Login::Writer.former_name(), Login::Writer.role())
-    };
     // Role MEMBERSHIP must hold for the *connected* login role, or SET LOCAL
     // ROLE fails ("permission denied to set role") and every face query and
     // skill write breaks. Migrations 0052/0054 grant membership to whoever
     // ran them — which on a cloud/externally-managed DB may differ from the
     // app's pool role. Re-establish it here, at boot, as the pool role itself.
-    sqlx::query(&roles("GRANT virtues_face_reader, virtues_applet_writer TO current_user"))
+    sqlx::query("GRANT virtues_view_reader, virtues_skill_writer TO current_user")
     .execute(pool)
     .await
     .map_err(|e| crate::error::Error::Database(format!("skill role membership grant failed: {e}")))?;
@@ -514,7 +501,7 @@ pub async fn ensure_skill_db_grants(pool: &sqlx::PgPool) -> crate::error::Result
         .await
         .map_err(|e| crate::error::Error::Database(format!("skill db grants failed: {e}")))?;
 
-    sqlx::query(&roles(
+    sqlx::query(
         r#"
         DO $$
         DECLARE t record;
@@ -547,7 +534,7 @@ pub async fn ensure_skill_db_grants(pool: &sqlx::PgPool) -> crate::error::Result
                                              'app_threads', 'app_thread_items')))
                        OR n.nspname LIKE 'skill\_%')
             LOOP
-                EXECUTE format('GRANT SELECT ON %I.%I TO virtues_face_reader',
+                EXECUTE format('GRANT SELECT ON %I.%I TO virtues_view_reader',
                                t.schemaname, t.tablename);
             END LOOP;
             FOR t IN
@@ -555,24 +542,24 @@ pub async fn ensure_skill_db_grants(pool: &sqlx::PgPool) -> crate::error::Result
                 WHERE schemaname LIKE 'skill\_%'
             LOOP
                 EXECUTE format(
-                    'GRANT SELECT, INSERT, UPDATE, DELETE ON %I.%I TO virtues_applet_writer',
+                    'GRANT SELECT, INSERT, UPDATE, DELETE ON %I.%I TO virtues_skill_writer',
                     t.schemaname, t.tablename);
             END LOOP;
             FOR t IN
                 SELECT nspname AS schemaname, NULL::text AS tablename
                 FROM pg_namespace WHERE nspname LIKE 'skill\_%'
             LOOP
-                EXECUTE format('GRANT USAGE ON SCHEMA %I TO virtues_face_reader',
+                EXECUTE format('GRANT USAGE ON SCHEMA %I TO virtues_view_reader',
                                t.schemaname);
-                EXECUTE format('GRANT USAGE ON SCHEMA %I TO virtues_applet_writer',
+                EXECUTE format('GRANT USAGE ON SCHEMA %I TO virtues_skill_writer',
                                t.schemaname);
                 EXECUTE format(
-                    'GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA %I TO virtues_applet_writer',
+                    'GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA %I TO virtues_skill_writer',
                     t.schemaname);
             END LOOP;
         END $$
         "#,
-    ))
+    )
     .execute(&mut *tx)
     .await
     .map_err(|e| crate::error::Error::Database(format!("skill db grants failed: {e}")))?;
@@ -580,16 +567,16 @@ pub async fn ensure_skill_db_grants(pool: &sqlx::PgPool) -> crate::error::Result
     // A run's `gate` runs as the reader, and the cooldown that
     // skills/AGENTS.md recommends asks when this skill last succeeded. Only
     // those columns: a run's error and summary text stay the server's.
-    sqlx::query(&roles(
+    sqlx::query(
         "GRANT SELECT (id, skill_id, status, trigger, started_at, completed_at) \
-         ON public.app_skill_runs TO virtues_face_reader",
-    ))
+         ON public.app_skill_runs TO virtues_view_reader",
+    )
     .execute(&mut *tx)
     .await
     .map_err(|e| crate::error::Error::Database(format!("grant on app_skill_runs failed: {e}")))?;
     // Whether the owner has suggestions turned on, which the thread pass's
     // gate reads (`skills/thread-pass/SKILL.md`). Only that column.
-    sqlx::query(&roles("GRANT SELECT (is_suggesting) ON public.app_assistant_profile TO virtues_face_reader"))
+    sqlx::query("GRANT SELECT (is_suggesting) ON public.app_assistant_profile TO virtues_view_reader")
         .execute(&mut *tx)
         .await
         .map_err(|e| crate::error::Error::Database(format!("grant on app_assistant_profile failed: {e}")))?;
@@ -598,11 +585,11 @@ pub async fn ensure_skill_db_grants(pool: &sqlx::PgPool) -> crate::error::Result
     // (`clarity-review`). Only who wrote what, in which chat and thread and
     // when: tool calls, their results and reasoning stay the server's.
     for grant in [
-        "GRANT SELECT (id, title, thread_id, created_at, updated_at, deleted_at) ON public.app_chats TO virtues_face_reader",
+        "GRANT SELECT (id, title, thread_id, created_at, updated_at, deleted_at) ON public.app_chats TO virtues_view_reader",
         "GRANT SELECT (id, chat_id, role, content, subject, sequence_num, created_at) \
-         ON public.app_chat_messages TO virtues_face_reader",
+         ON public.app_chat_messages TO virtues_view_reader",
     ] {
-        sqlx::query(&roles(grant))
+        sqlx::query(grant)
             .execute(&mut *tx)
             .await
             .map_err(|e| crate::error::Error::Database(format!("grant on chats failed: {e}")))?;
@@ -716,7 +703,7 @@ mod tests {
         }
     }
 
-    /// The assistant reads the record as `virtues_face_reader`. Every
+    /// The assistant reads the record as `virtues_view_reader`. Every
     /// `data_*` and `wiki_*` relation must be readable to it after the boot
     /// sweep, and after a second sweep, which is what every later boot runs.
     #[sqlx::test]
@@ -728,7 +715,7 @@ mod tests {
             "SELECT c.relname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
              WHERE n.nspname = 'public' AND c.relkind IN ('r', 'v', 'm', 'f', 'p') \
                AND (c.relname LIKE 'data\\_%' OR c.relname LIKE 'wiki\\_%') \
-               AND NOT has_table_privilege('virtues_face_reader', c.oid, 'SELECT') \
+               AND NOT has_table_privilege('virtues_view_reader', c.oid, 'SELECT') \
              ORDER BY 1",
         )
         .fetch_all(&pool)
@@ -739,7 +726,7 @@ mod tests {
             let pool = pool.clone();
             async move {
                 sqlx::query_scalar::<_, bool>(
-                    "SELECT has_table_privilege('virtues_face_reader', $1, 'SELECT')",
+                    "SELECT has_table_privilege('virtues_view_reader', $1, 'SELECT')",
                 )
                 .bind(format!("public.{table}"))
                 .fetch_one(&pool)
@@ -754,7 +741,7 @@ mod tests {
             let pool = pool.clone();
             async move {
                 sqlx::query_scalar::<_, bool>(
-                    "SELECT has_column_privilege('virtues_face_reader', $1, $2, 'SELECT')",
+                    "SELECT has_column_privilege('virtues_view_reader', $1, $2, 'SELECT')",
                 )
                 .bind(format!("public.{table}"))
                 .bind(column)

@@ -16,7 +16,7 @@ import { getChatPermissions, addChatPermission, removeChatPermission } from '$li
 /**
  * Resource types that can be edited
  */
-export type EditableResourceType = 'page' | 'folder' | 'wiki_entry' | 'applet';
+export type EditableResourceType = 'page' | 'folder' | 'wiki_entry';
 
 /**
  * An item on the edit allow list

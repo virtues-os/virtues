@@ -1207,14 +1207,9 @@ const ENV_PASSTHROUGH: &[&str] = &[
     // divergence class — "one function is the fix" — and this allowlist had
     // reintroduced it at the process boundary.
     "STORAGE_PATH",
-    // Each under its name since the rename to skills and the one before,
-    // which an env file written before the upgrade still carries.
     "VIRTUES_SKILLS_DIR",
-    "VIRTUES_APPLETS_DIR",
     "VIRTUES_SKILL_STATE_DIR",
-    "VIRTUES_APPLET_STATE_DIR",
     "VIRTUES_SKILLS_BIN_DIR",
-    "VIRTUES_APPLETS_BIN_DIR",
     "VIRTUES_BIN",
     // Outbound service endpoints (no credentials in either).
     "VIRTUES_OAUTH_PROXY_URL",
@@ -1538,7 +1533,6 @@ async fn run_subprocess(
         // The run the subprocess's AI calls are recorded against, so this
         // skill's spend reaches its `max_llm_cost_per_day` (`limits.rs`).
         env.push((crate::virtues_api::client::SKILL_RUN_ENV.to_string(), run_id.to_string()));
-        env.push((crate::virtues_api::client::FORMER_SKILL_RUN_ENV.to_string(), run_id.to_string()));
         env.extend(declared);
         (direct_command(&program, &command[1..], &env), Vec::new())
     };
@@ -1808,16 +1802,15 @@ fn emit_skill_record(skill_id: &str, source: &str, rec: SkillRecord) {
     }
 }
 
-/// Default deployed location for action binaries, matching the installer's
-/// `InstallConfig::applets_bin_dir` (`$INSTALL_PREFIX/libexec/virtues`). Kept
-/// in sync with where the installer copies `actions-bin/` and points
-/// `VIRTUES_ACTIONS_BIN_DIR`.
+/// Default deployed location for skill programs, matching the installer's
+/// `InstallConfig::skills_bin_dir` (`$INSTALL_PREFIX/libexec/virtues`), which
+/// it also writes as `VIRTUES_SKILLS_BIN_DIR`.
 const WELL_KNOWN_SKILLS_BIN_DIR: &str = "/usr/local/libexec/virtues";
 
 /// Resolve a command's program (argv[0]) to something spawnable.
 ///
 /// A bare name (no path separator) is first looked up as a Cargo-built action
-/// binary — `$VIRTUES_ACTIONS_BIN_DIR/<name>` in production, then the
+/// binary — `$VIRTUES_SKILLS_BIN_DIR/<name>` in production, then the
 /// well-known install dir, else `target/{release,debug}/<name>` walking up from
 /// cwd. If no workspace binary matches (e.g. `python3`, `node`) the name is
 /// returned verbatim so the OS resolves it on `PATH`. Explicit paths
@@ -1827,18 +1820,16 @@ pub(crate) fn resolve_program(argv0: &str) -> PathBuf {
         return PathBuf::from(argv0);
     }
 
-    for var in ["VIRTUES_SKILLS_BIN_DIR", "VIRTUES_APPLETS_BIN_DIR", "VIRTUES_ACTIONS_BIN_DIR"] {
-        if let Ok(bin_dir) = std::env::var(var) {
-            let p = PathBuf::from(bin_dir).join(argv0);
-            if p.exists() {
-                return p;
-            }
+    if let Ok(bin_dir) = std::env::var("VIRTUES_SKILLS_BIN_DIR") {
+        let p = PathBuf::from(bin_dir).join(argv0);
+        if p.exists() {
+            return p;
         }
     }
 
     // Well-known install location (matches the installer's
-    // `InstallConfig::applets_bin_dir`), so a deployed box still resolves
-    // skill binaries even if VIRTUES_APPLETS_BIN_DIR didn't reach the process
+    // `InstallConfig::skills_bin_dir`), so a deployed box still resolves
+    // skill binaries even if VIRTUES_SKILLS_BIN_DIR didn't reach the process
     // environment. Dev builds fall through to the target/ walk below.
     let installed = PathBuf::from(WELL_KNOWN_SKILLS_BIN_DIR).join(argv0);
     if installed.exists() {
@@ -1957,7 +1948,7 @@ mod tests {
 
     #[test]
     fn the_box_names_are_reserved() {
-        for name in ["PATH", "DATABASE_URL", "VIRTUES_ENCRYPTION_KEY", "VIRTUES_API_KEY", "VIRTUES_SKILL_RUN_ID", "VIRTUES_APPLET_RUN_ID"] {
+        for name in ["PATH", "DATABASE_URL", "VIRTUES_ENCRYPTION_KEY", "VIRTUES_API_KEY", "VIRTUES_SKILL_RUN_ID"] {
             assert!(reserved_env_name(name), "{name} must be reserved");
         }
         assert!(!reserved_env_name("OPENAI_API_KEY"));

@@ -709,53 +709,10 @@ mod tests {
     /// footnote, figure and veil are version 2. Version 2 shipped too, so
     /// the chart figure (its kind and its `chart`, `sql` and `data`) is
     /// version 3. Version 3 shipped (staging.13, mac 1.0.33), so the site
-    /// block's new name, `site` for `applet`, is version 4.
+    /// block's name, `site`, is version 4.
     #[test]
     fn the_contract_is_version_four() {
         assert_eq!(contract().version, 4);
-    }
-
-    /// A page saved before version 4 holds its site block as an `applet`
-    /// element. Reading it gives a `site` node, and putting the page back in
-    /// the contract writes it under the new name with its attributes and id.
-    #[cfg(feature = "yjs")]
-    #[test]
-    fn a_block_under_its_former_name_is_written_back_under_the_new_one() {
-        use yrs::{WriteTxn, Xml, XmlElementPrelim, XmlOut};
-        let id = contract().id.attr.clone();
-        let doc = doc_from_nodes(parse_html("<p>Before.</p>", "doc").nodes);
-        {
-            let mut txn = doc.transact_mut();
-            let frag = txn.get_or_insert_xml_fragment(contract().fragment.as_str());
-            let el = frag.push_back(&mut txn, XmlElementPrelim::empty("applet"));
-            el.insert_attribute(&mut txn, "ref", "tea-log");
-            el.insert_attribute(&mut txn, "height", 240);
-            el.insert_attribute(&mut txn, id.as_str(), "blk_tea");
-        }
-        let read = read_doc(&doc.transact());
-        assert_eq!(read[1].kind, "site", "read as the node it is now: {read:?}");
-
-        let put_back = put_back_in_contract(&mut doc.transact_mut()).expect("put back");
-        assert!(put_back.is_some(), "a former name is something to put back");
-        {
-            let txn = doc.transact();
-            let frag = txn.get_xml_fragment(contract().fragment.as_str()).unwrap();
-            let Some(XmlOut::Element(el)) = frag.get(&txn, 1) else { panic!("no second block") };
-            assert_eq!(el.tag().as_ref(), "site", "stored under the new name");
-        }
-        let read = read_doc(&doc.transact());
-        assert_eq!(read[1].attrs.get("ref").and_then(|v| v.as_str()), Some("tea-log"));
-        assert_eq!(read[1].attrs.get(id.as_str()).and_then(|v| v.as_str()), Some("blk_tea"));
-        assert_eq!(put_back_in_contract(&mut doc.transact_mut()).unwrap(), None, "a second pass changes nothing");
-    }
-
-    /// A page saved before the rename to skills holds `<virtues-applet>`,
-    /// which still reads; a page is written with `<virtues-site>`.
-    #[test]
-    fn a_site_block_reads_the_old_tag_and_writes_the_new_one() {
-        let o = parse_html("<virtues-applet ref=\"tea-log\" height=\"240\"></virtues-applet>", "doc");
-        assert!(o.errors.is_empty(), "{:?}", o.errors);
-        assert_eq!(to_html(&o.nodes, false), "<virtues-site ref=\"tea-log\" height=\"240\"></virtues-site>");
     }
 
     #[test]

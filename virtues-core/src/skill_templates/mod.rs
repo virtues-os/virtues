@@ -340,11 +340,11 @@ const SOURCES_TOML: &str = include_str!("../../../skills/sources.toml");
 
 /// Absolute path to the on-disk `actions/` root. Resolved in priority order:
 ///
-/// 1. `$VIRTUES_ACTIONS_DIR` — set by the installer in the box env file (and
+/// 1. `$VIRTUES_SKILLS_DIR` — set by the installer in the box env file (and
 ///    by the Docker image), so a deployed box points at the real install
 ///    location. This is the production path; without it a binary-only deploy
 ///    would have no actions at all (the tree is *not* baked into the binary).
-/// 2. The well-known install location (`/usr/local/share/virtues/actions`,
+/// 2. The well-known install location (`/usr/local/share/virtues/skills`,
 ///    mirroring where the installer drops `web/`) — used only if it exists, so
 ///    dev builds fall through to (3).
 /// 3. In a debug build, the in-tree `skills/` relative to this crate
@@ -356,20 +356,10 @@ const SOURCES_TOML: &str = include_str!("../../../skills/sources.toml");
 /// as unshipped, which is what keeps `sudo` and the other shipped-only grants
 /// to the skills that shipped.
 pub fn shipped_root() -> std::path::PathBuf {
-    for var in ["VIRTUES_SKILLS_DIR", "VIRTUES_APPLETS_DIR", "VIRTUES_ACTIONS_DIR"] {
-        if let Ok(dir) = std::env::var(var) {
-            if !dir.is_empty() {
-                return std::path::PathBuf::from(dir);
-            }
-        }
+    if let Some(dir) = std::env::var_os("VIRTUES_SKILLS_DIR").filter(|d| !d.is_empty()) {
+        return std::path::PathBuf::from(dir);
     }
-    // The installed folder under its name since the rename to skills, then
-    // the one before, then the one before that.
-    let installed = [WELL_KNOWN_SKILLS_DIR, WELL_KNOWN_SKILLS_DIR_FORMER, WELL_KNOWN_SKILLS_DIR_LEGACY]
-        .iter()
-        .map(std::path::PathBuf::from)
-        .find(|p| p.is_dir())
-        .unwrap_or_else(|| std::path::PathBuf::from(WELL_KNOWN_SKILLS_DIR_FORMER));
+    let installed = std::path::PathBuf::from(WELL_KNOWN_SKILLS_DIR);
     if installed.is_dir() {
         return installed;
     }
@@ -393,12 +383,10 @@ pub fn shipped_root() -> std::path::PathBuf {
 /// The state root is where the service's other durable state already lives
 /// (the lake, models), so this follows the existing convention rather than
 /// inventing one.
-/// Resolution: `VIRTUES_SKILL_STATE_DIR`, then the old key
-/// `VIRTUES_APPLET_STATE_DIR`, then `skills` under the state root (or
-/// `applets` until the upgrade moves it), then, in a debug build without a
-/// state root, an in-tree path so `cargo run` works (`paths::state_path`).
-/// Without that last tier a dev machine resolved to
-/// `/var/lib/virtues/applets`, which is root-owned and not
+/// Resolution: `VIRTUES_SKILL_STATE_DIR`, then `skills` under the state root,
+/// then, in a debug build without a state root, an in-tree path so
+/// `cargo run` works (`paths::state_path`). Without that last tier a dev
+/// machine resolved to `/var/lib/virtues/skills`, which is root-owned and not
 /// creatable, so authoring failed with a permission error on a machine that
 /// has no box install at all.
 ///
@@ -407,30 +395,7 @@ pub fn shipped_root() -> std::path::PathBuf {
 /// box that has never authored anything, and falling back to a source path
 /// there would write skills somewhere production never reads.
 pub fn state_root() -> std::path::PathBuf {
-    const KEY: &str = "VIRTUES_SKILL_STATE_DIR";
-    if let Some(dir) = std::env::var_os(KEY).filter(|d| !d.is_empty()) {
-        return std::path::PathBuf::from(dir);
-    }
-    // An env file written before the upgrade moved the folder names it under
-    // the old key. Root never gets here: it sets KEY and removes the old one
-    // at start (`cli::storage::settle_for_root`).
-    if let Some(dir) = crate::paths::former_location_key(KEY).and_then(std::env::var_os).filter(|d| !d.is_empty()) {
-        return crate::paths::moved_location(KEY, std::path::PathBuf::from(dir));
-    }
-    // A dev checkout's folder, under either name.
-    let dev = if crate::paths::dev_checkout(DEV_SKILL_STATE_DIR_FROM_CORE).is_some_and(|p| p.is_dir()) {
-        DEV_SKILL_STATE_DIR_FROM_CORE
-    } else {
-        DEV_SKILL_STATE_DIR_FORMER
-    };
-    let root = crate::paths::data_dir();
-    let path = crate::paths::state_path(KEY, "skills", dev);
-    // A server whose upgrade has not moved the folder yet keeps it as `applets`.
-    if path == root.join("skills") {
-        crate::paths::default_location(KEY, &root)
-    } else {
-        path
-    }
+    crate::paths::state_path("VIRTUES_SKILL_STATE_DIR", "skills", DEV_SKILL_STATE_DIR_FROM_CORE)
 }
 
 /// Resolve a `dir` (as recorded on an `app_skills` row) to its folder on
@@ -485,23 +450,13 @@ fn write_atomic(path: &std::path::Path, text: &str) -> Result<()> {
 }
 
 /// Default deployed location, matching the installer's `share/virtues/web`
-/// convention (`InstallConfig::web_dir`). Kept in sync with the path the
-/// installer copies `actions/` to and sets `VIRTUES_ACTIONS_DIR` to.
+/// convention (`InstallConfig::skills_dir`), which it also writes as
+/// `VIRTUES_SKILLS_DIR`.
 const WELL_KNOWN_SKILLS_DIR: &str = "/usr/local/share/virtues/skills";
-
-/// Where skills were installed before the rename to skills, which a server
-/// keeps until the upgrade moves the folder. TODO(2026-11-30): drop in release B.
-const WELL_KNOWN_SKILLS_DIR_FORMER: &str = "/usr/local/share/virtues/applets";
 /// Dev-only skill state, relative to virtues-core. Deliberately NOT
 /// `skills/user/` — that lives inside the shipped tree, which is the mixing
 /// this split exists to undo. Gitignored.
 const DEV_SKILL_STATE_DIR_FROM_CORE: &str = "../.skill-state";
-
-/// The dev folder's name before the rename to skills, read while a checkout
-/// still has it. TODO(2026-11-30): drop in release B.
-const DEV_SKILL_STATE_DIR_FORMER: &str = "../.applet-state";
-/// Pre-rename deployments (transition fallback; removed once the fleet moves).
-const WELL_KNOWN_SKILLS_DIR_LEGACY: &str = "/usr/local/share/virtues/actions";
 
 /// The shipped skills directory, relative to virtues-core. Resolved by
 /// `paths::dev_checkout` in a debug build so `cargo run` works regardless of
@@ -2150,7 +2105,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
     #[test]
     fn state_root_is_writable_on_this_machine() {
         // Env override would mask what we're testing.
-        if std::env::var("VIRTUES_SKILL_STATE_DIR").is_ok() || std::env::var("VIRTUES_APPLET_STATE_DIR").is_ok() {
+        if std::env::var("VIRTUES_SKILL_STATE_DIR").is_ok() {
             return;
         }
         let root = state_root();
@@ -2433,7 +2388,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
     /// reach real tables, record each version exactly once, and re-grant the
     /// skill roles. Exercised against a synthetic fixture dir rather than a
     /// shipped skill — the last shipped skill with a schema/ was deleted
-    /// 2026-08-26, and pointing VIRTUES_APPLETS_DIR at a fixture would race
+    /// 2026-08-26, and pointing VIRTUES_SKILLS_DIR at a fixture would race
     /// every other reconcile test in the process. `replay_pending` is the
     /// exact call reconcile makes per template dir.
     #[sqlx::test]
@@ -2503,8 +2458,8 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
             .await
             .expect("grant sweep");
         for (role, priv_) in [
-            ("virtues_face_reader", "SELECT"),
-            ("virtues_applet_writer", "INSERT"),
+            ("virtues_view_reader", "SELECT"),
+            ("virtues_skill_writer", "INSERT"),
         ] {
             let ok: bool = sqlx::query_scalar(
                 "SELECT has_table_privilege($1, 'skill_replay_probe.entries', $2)",

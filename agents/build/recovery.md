@@ -370,8 +370,8 @@ in one case: when the archive's env file has no `VIRTUES_ENCRYPTION_KEY` and
 the box's has one, the box keeps its own (`apply` in `cli/restore.rs`).
 
 After the load, restore runs the system repairs (`cli/system_repairs.rs`).
-The `db-logins` repair sets the passwords of `virtues_face_reader` and
-`virtues_applet_writer`, which are HMACs of the key
+The `db-logins` repair sets the passwords of `virtues_view_reader` and
+`virtues_skill_writer`, which are HMACs of the key
 (`database/restricted.rs`). Roles belong to the cluster, so `pg_restore`
 never touches them, and on a reinstalled or new box the restored key differs
 from the one the installer set them from. Without the repair, every chat SQL

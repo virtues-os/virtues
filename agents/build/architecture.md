@@ -93,7 +93,7 @@ unit with a throwaway user, no network and the box's data hidden. It sees
 its folder read-only at `/skill` (its working directory), its own lake
 folder at `/lake` (indexed into `lake_objects` after each run, and refused
 while over 2 GB), the whole lake read-only at `/data/lake`, and the Postgres
-socket with `DATABASE_URL` logged in as `virtues_applet_writer`. Its
+socket with `DATABASE_URL` logged in as `virtues_skill_writer`. Its
 credentials are a file, `$CREDENTIALS_DIRECTORY/credentials.json`, and stdin
 carries `"credentials": null`. It reaches the internet only through an egress
 proxy for the run (`egress`), which allows any public host, refuses the box

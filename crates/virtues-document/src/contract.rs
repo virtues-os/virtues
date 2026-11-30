@@ -324,11 +324,6 @@ pub struct NodeSpec {
     pub attrs: Ordered<AttrSpec>,
     #[serde(default)]
     pub html: Vec<HtmlRule>,
-    /// Names this node was stored under in an earlier contract version. An
-    /// element stored under one is read as this node, and the server writes
-    /// it back under this name when it opens the page (`put_back_in_contract`).
-    #[serde(default)]
-    pub formerly: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -467,32 +462,11 @@ impl Contract {
         Ok(c)
     }
 
-    /// The node a stored element name stands for: the node of that name, or
-    /// the node that was formerly called it.
-    pub fn current_name<'a>(&'a self, stored: &'a str) -> &'a str {
-        if self.node(stored).is_some() {
-            return stored;
-        }
-        self.nodes
-            .iter()
-            .find(|n| n.spec.formerly.iter().any(|f| f == stored))
-            .map(|n| n.name.as_str())
-            .unwrap_or(stored)
-    }
-
     /// Inconsistencies inside the file that would otherwise surface as a
     /// render rule that never matches or a default the parser refuses.
     fn check(&self) -> anyhow::Result<()> {
         if self.node(&self.fragment).is_none() {
             anyhow::bail!("fragment `{}` is not a node", self.fragment);
-        }
-        let mut former = std::collections::HashSet::new();
-        for n in &self.nodes {
-            for f in &n.spec.formerly {
-                if self.node(f).is_some() || self.mark_index.contains_key(f) || !former.insert(f.as_str()) {
-                    anyhow::bail!("node `{}`: its former name `{f}` is a current name or another node's former one", n.name);
-                }
-            }
         }
         for scheme in &self.url_schemes {
             if url_scheme(&format!("{scheme}:")).as_deref() != Some(scheme.as_str()) {

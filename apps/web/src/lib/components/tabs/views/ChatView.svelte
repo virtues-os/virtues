@@ -2362,10 +2362,9 @@
 														} : undefined}
 													/>
 												{/if}
-											{:else if ((part.type === "tool-skill" || part.type === "tool-applet") && (part as any).input?.action === "setup" || part.type === "tool-setup_applet") && (part as any).state === "output-available"}
+											{:else if part.type === "tool-skill" && (part as any).input?.action === "setup" && (part as any).state === "output-available"}
 											{@const out = (part as any).output}
-											<!-- `applet_id` in a chat from before the rename to skills. -->
-											{@const madeId = out?.skill_id ?? out?.['applet_id']}
+											{@const madeId = out?.skill_id}
 											{#if madeId && out?.status !== "check_failed"}
 												<!-- The receipt for a skill the assistant made or
 												     changed, with a way to turn it off. -->

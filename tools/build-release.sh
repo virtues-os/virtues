@@ -7,7 +7,7 @@
 # sidecar in the format `<hex>  <name>`:
 #
 #   virtues-<tag>-<arch>-<os>.tar.gz        the server: virtues, llama-server,
-#                                           web/, applets/, applets-bin/ and
+#                                           web/, skills/, skills-bin/ and
 #                                           BUILD.json, plus libpdfium.dylib on
 #                                           macOS (a Linux box downloads pdfium
 #                                           when it installs)
@@ -251,7 +251,7 @@ cmd_stage() {
   # second waits. Split across steps, this left the runner idle through
   # every tail (935 s of a 24-minute aarch64 build, 2026-08-13).
   #
-  # The applet binaries matter as much as the server. The applets that run as
+  # The skill programs matter as much as the server. The skills that run as
   # programs (ios_*, day_summary_eod, google_*_sync, plaid_*, …) are separate
   # executables the server starts by name. They are not compiled into
   # `virtues`, so without them the server has manifest rows it can never run.
@@ -311,55 +311,50 @@ cmd_stage() {
   #   virtues        the server, which the installer links into /usr/local/bin/
   #   llama-server   the embedding sidecar's engine
   #   web/           the SvelteKit static build → /usr/local/share/virtues/web/
-  #   applets/       the repo's skills/: skill files, views and sources.toml →
-  #                  the slot's applets/, which the server reads as
+  #   skills/        the repo's skills/: skill files, views and sources.toml →
+  #                  the slot's skills/, which the server reads as
   #                  /usr/local/share/virtues/skills/ (VIRTUES_SKILLS_DIR).
-  #                  The folder keeps its name in the archive, because the
-  #                  upgrader on a server from before release A looks for
-  #                  it. Upgraders from release A on, and the installer, read
-  #                  skills/ and skills-bin/ too, so release B renames both
-  #                  (agents/plan/applet-removal-plan.md, slice 7, piece 6).
   #                  Core reads them at run time; they are not in the binary.
-  #   applets-bin/   the applet programs and virtues-door →
-  #                  /usr/local/libexec/virtues/ (VIRTUES_APPLETS_BIN_DIR)
+  #   skills-bin/    the skill programs and virtues-door →
+  #                  /usr/local/libexec/virtues/ (VIRTUES_SKILLS_BIN_DIR)
   #   BUILD.json     the build's identity
   cp "$rel/virtues" "$server/virtues"
   cp -R apps/web/build "$server/web"
-  cp -R skills "$server/applets"
+  cp -R skills "$server/skills"
   # Ship only what the server reads at run time: manifests, faces, schemas
-  # and sources.toml. The Rust sources are already compiled into applets-bin,
+  # and sources.toml. The Rust sources are already compiled into skills-bin,
   # and the crate's Cargo.toml, shared src/, the dev-only example and the
   # authoring docs are opened by nothing on a server.
   #
   # skills/user/ is a person's own chat-authored skills: per-server state,
   # gitignored, never package data. It is absent on a clean CI checkout and
   # present on any machine that has authored one, so a local release build
-  # would ship someone's private applets. It goes whether or not the checkout
+  # would ship someone's private skills. It goes whether or not the checkout
   # looks clean.
-  rm -rf "$server/applets/user"
-  find "$server/applets" -name '*.rs' -delete
-  rm -rf "$server/applets/src" "$server/applets/examples" \
-         "$server/applets/Cargo.toml" "$server/applets/AGENTS.md" \
-         "$server/applets/AUTHORING.md"
-  # No SKILL.md at all means the server has no applets. Catch it here rather
+  rm -rf "$server/skills/user"
+  find "$server/skills" -name '*.rs' -delete
+  rm -rf "$server/skills/src" "$server/skills/examples" \
+         "$server/skills/Cargo.toml" "$server/skills/AGENTS.md" \
+         "$server/skills/AUTHORING.md"
+  # No SKILL.md at all means the server has no skills. Catch it here rather
   # than on someone's first boot.
-  [ "$(find "$server/applets" -name SKILL.md | wc -l)" -gt 0 ] || die "no applets staged"
+  [ "$(find "$server/skills" -name SKILL.md | wc -l)" -gt 0 ] || die "no skills staged"
 
-  # Every applet binary, listed by cargo metadata so it follows
+  # Every skill program, listed by cargo metadata so it follows
   # skills/Cargo.toml's [[bin]] entries with no second list to keep.
-  mkdir -p "$server/applets-bin"
+  mkdir -p "$server/skills-bin"
   local bins b
   bins=$(cargo metadata --format-version 1 --no-deps \
     | jq -r '.packages[] | select(.name=="virtues-skills") | .targets[] | select(.kind[]=="bin") | .name')
-  [ -n "$bins" ] || die "no applet binaries found via cargo metadata"
+  [ -n "$bins" ] || die "no skill programs found via cargo metadata"
   for b in $bins; do
-    [ -x "$rel/$b" ] || die "applet binary $b not built at $rel/$b"
-    cp "$rel/$b" "$server/applets-bin/$b"
+    [ -x "$rel/$b" ] || die "skill program $b not built at $rel/$b"
+    cp "$rel/$b" "$server/skills-bin/$b"
   done
-  # The door (shared links) lives beside the applet binaries, where core
+  # The door (shared links) lives beside the skill programs, where core
   # resolves helper programs (skill_runner::resolve_program).
   [ -x "$rel/virtues-door" ] || die "virtues-door not built at $rel/virtues-door"
-  cp "$rel/virtues-door" "$server/applets-bin/virtues-door"
+  cp "$rel/virtues-door" "$server/skills-bin/virtues-door"
 
   # BUILD.json is the tarball's build identity. `virtues upgrade` reads it to
   # tell whether an upgrade would change anything (prerelease builds all
@@ -483,10 +478,10 @@ cmd_pack() {
   if [ "$OS" = darwin ]; then
     # No AppleDouble files or extended attributes in the archive.
     COPYFILE_DISABLE=1 tar --no-mac-metadata -czf "$dist/$tar_name" -C "$stage/server" \
-      virtues llama-server libpdfium.dylib web applets applets-bin BUILD.json
+      virtues llama-server libpdfium.dylib web skills skills-bin BUILD.json
   else
     tar -czf "$dist/$tar_name" -C "$stage/server" \
-      virtues llama-server web applets applets-bin BUILD.json
+      virtues llama-server web skills skills-bin BUILD.json
   fi
   cp "$stage/virtues-installer" "$dist/$installer_name"
   # Postgres is its own tarball, and its name carries the major instead of

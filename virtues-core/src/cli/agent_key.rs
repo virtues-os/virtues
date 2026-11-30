@@ -36,11 +36,6 @@ const COMMENT_PREFIX: &str = "virtues-agent:";
 /// `backup`) are the owner's, at the box.
 const AGENT_VERBS: &[&str] = &["query", "search", "schema", "write", "skill", "page", "mcp"];
 
-/// `skill` under its name before the rename to skills, which a key made
-/// before it may still send. Accepted, and not listed.
-// TODO(2026-11-30): drop in release B of agents/plan/applet-removal-plan.md.
-const FORMER_VERBS: &[&str] = &["applet"];
-
 const KEY_TYPES: &[&str] = &[
     "ssh-ed25519",
     "sk-ssh-ed25519@openssh.com",
@@ -292,7 +287,7 @@ fn parse_request(request: &str) -> Result<Request, String> {
     let Some(verb) = words.first() else {
         return Err(format!("no command given. An agent key can run: {}", AGENT_VERBS.join(", ")));
     };
-    if !AGENT_VERBS.contains(&verb.as_str()) && !FORMER_VERBS.contains(&verb.as_str()) {
+    if !AGENT_VERBS.contains(&verb.as_str()) {
         return Err(format!(
             "`{verb}` is not available to an agent key. It can run: {}",
             AGENT_VERBS.join(", ")
@@ -315,7 +310,7 @@ fn parse_request(request: &str) -> Result<Request, String> {
     // agent's folder is.
     if let Commands::Skill { cmd: SkillCmd::Check { path, .. } | SkillCmd::Put { path, .. } } = &command {
         if path != "-" {
-            return Err("send the skill as JSON on stdin: `applet check -` or `applet put -`. A folder path would name a directory on the box, not on your machine".into());
+            return Err("send the skill as JSON on stdin: `skill check -` or `skill put -`. A folder path would name a directory on the box, not on your machine".into());
         }
     }
     Ok(Request::Run(command))

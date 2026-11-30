@@ -135,7 +135,7 @@
 			minWidth: '70px',
 			getValue: (k) => (k.is_set ? 'Set' : 'Not set')
 		},
-		{ key: 'used_by', label: 'Used by', icon: 'atlas:applets', width: '35%', minWidth: '120px', hideOnMobile: true, getValue: usedBy }
+		{ key: 'used_by', label: 'Used by', icon: 'atlas:skills', width: '35%', minWidth: '120px', hideOnMobile: true, getValue: usedBy }
 	];
 </script>
 

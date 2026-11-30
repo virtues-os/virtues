@@ -333,19 +333,12 @@ pub(crate) fn read_child<T: ReadTxn>(
             vec![]
         }
         Out::YXmlElement(el) => {
-            let stored = el.tag().to_string();
-            let tag = crate::contract().current_name(&stored).to_string();
+            let tag = el.tag().to_string();
             let here = if at.is_empty() {
                 format!("{tag}[{i}]")
             } else {
                 format!("{at} > {tag}[{i}]")
             };
-            // Stored under a name from an earlier contract version: read as
-            // the node it is now, and recorded, so the server writes it back
-            // under the current name (`put_back_in_contract`).
-            if tag != stored {
-                problems.push(Problem::new(&here, format!("stored under its former name `{stored}`")));
-            }
             let mut attrs = Map::new();
             for (k, v) in el.attributes(txn) {
                 match &v {
@@ -482,7 +475,7 @@ mod tests {
              <a href=\"/x\"><code>fn</code></a></p>\
              <ul data-type=\"taskList\" data-id=\"t\"><li data-type=\"taskItem\" data-checked=\"true\" data-id=\"i\"><p data-id=\"q\">done</p></li></ul>\
              <table data-id=\"tb\"><tr><th><p data-id=\"x\">A</p></th><th><p data-id=\"z\">B</p></th></tr><tr><td colspan=\"2\"><p data-id=\"y\">1</p></td></tr></table>\
-             <virtues-applet data-id=\"ap\" ref=\"sleep-week\" height=\"240\"></virtues-applet>",
+             <virtues-site data-id=\"ap\" ref=\"sleep-week\" height=\"240\"></virtues-site>",
         );
     }
 

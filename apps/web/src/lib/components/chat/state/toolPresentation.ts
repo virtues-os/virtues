@@ -377,10 +377,6 @@ const RETIRED: Record<string, Presentation> = {
 	code_interpreter: TOOLS.shell,
 	// Folded into the skill tool's `setup` on 2026-10-27.
 	save_skill: { noun: "a skill", depth: 4, say: ["Saving your skill", "Saved your skill"] },
-	// The names before the rename to skills on 2026-11-30.
-	'applet': TOOLS.skill,
-	'use_applet': TOOLS.use_skill,
-	'update_applet_memory': TOOLS.update_skill_memory,
 };
 
 function presentation(name: string): Presentation | undefined {

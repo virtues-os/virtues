@@ -304,7 +304,7 @@
 		}
 	}
 
-	const RECORD_GLYPH = { chat: "atlas:chats", page: "atlas:pages", project: "atlas:projects", skill: "atlas:applets" };
+	const RECORD_GLYPH = { chat: "atlas:chats", page: "atlas:pages", project: "atlas:projects", skill: "atlas:skills" };
 </script>
 
 {#snippet row(item: SearchRow, index: number)}

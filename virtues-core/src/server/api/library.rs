@@ -679,15 +679,12 @@ pub async fn create_publication_handler(
 
 #[derive(Debug, Deserialize)]
 pub struct PreviewQuery {
-    /// `applet_id` is the name a caller from before the rename to skills
-    /// sends. TODO(2026-11-30): drop the alias in release B.
-    #[serde(alias = "applet_id")]
     pub skill_id: Option<String>,
     pub page_id: Option<String>,
     pub chat_id: Option<String>,
 }
 
-/// GET /api/publications/preview?applet_id= | ?page_id= | ?chat_id= — what sharing would send.
+/// GET /api/publications/preview?skill_id= | ?page_id= | ?chat_id= — what sharing would send.
 pub async fn preview_publication_handler(
     State(state): State<AppState>,
     Query(q): Query<PreviewQuery>,

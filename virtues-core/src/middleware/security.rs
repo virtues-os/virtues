@@ -718,7 +718,7 @@ mod tests {
             ("POST", "/api/chat", Some("http://127.0.0.1:7117")),
             ("POST", "/api/chat", None),
             ("GET", "/api/chat", Some("https://evil.example")),
-            ("POST", "/api/face/query", Some("null")),
+            ("POST", "/api/view/query", Some("null")),
         ] {
             let res = call(send(method, path, origin)).await;
             assert_eq!(res.status(), StatusCode::OK, "{method} {path} from {origin:?}");

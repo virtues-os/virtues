@@ -40,8 +40,8 @@ over the CLI's verbs, never a second definition of them.
 Every verb is a registry tool run through `ToolExecutor::execute`. No verb
 gets its own SQL, its own role switch or its own validation:
 
-- `sql_query` already drops to `virtues_face_reader` with a statement timeout
-  (`tools/sql_query.rs`); `sql_write` to `virtues_applet_writer`
+- `sql_query` already drops to `virtues_view_reader` with a statement timeout
+  (`tools/sql_query.rs`); `sql_write` to `virtues_skill_writer`
   (`tools/sql_write.rs`). The CLI runs as the `virtues` service user, whose
   pool role is a superuser, so a verb that bypassed the executor would read
   `credentials` and `virtues.env`. **Running every verb through the executor

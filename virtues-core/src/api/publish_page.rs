@@ -704,7 +704,7 @@ mod tests {
 
     #[test]
     fn markdown_renders_and_images_match() {
-        let html = render("# Day 1\n\n- [x] Pantheon\n- [ ] Gelato\n\n| a | b |\n|---|---|\n| 1 | 2 |");
+        let html = render("# Day 1\n\n- [x] North pier\n- [ ] Tide pools\n\n| a | b |\n|---|---|\n| 1 | 2 |");
         assert!(html.contains("<h1>Day 1</h1>"));
         assert!(html.contains("<table>"));
         assert!(html.contains("checkbox"));
@@ -749,13 +749,13 @@ mod tests {
             "<p>Ask <a href=\"/person/person_1\">⟦Nick⟧</a> about \
              <a href=\"/person/person_2\"><strong>David</strong> Okafor</a>, read \
              <a href=\"/page/page_9\">the plan</a>, open <a href=\"#notes\">notes</a>, and see \
-             <a href=\"https://example.com/rome\">a <em>site</em></a> or \
+             <a href=\"https://example.com/harbor-walk\">a <em>site</em></a> or \
              <a href=\"mailto:nick@example.com\">mail</a>.</p>",
         );
         assert_eq!(
             html,
             "<p>Ask Nick about <strong>David</strong> Okafor, read the plan, open notes, and see \
-             <a href=\"https://example.com/rome\">a <em>site</em></a> or \
+             <a href=\"https://example.com/harbor-walk\">a <em>site</em></a> or \
              <a href=\"mailto:nick@example.com\">mail</a>.</p>"
         );
         assert_eq!(got.names, ["David Okafor", "Nick"]);
@@ -776,7 +776,7 @@ mod tests {
     fn skills_and_media_stay_on_the_box_and_are_counted() {
         let (html, got) = shared(
             "<p>Before</p>\
-             <virtues-applet ref=\"applet_user__rome\" height=\"300\"></virtues-applet>\
+             <virtues-site ref=\"harbor-walk\" height=\"300\"></virtues-site>\
              <audio src=\"/drive/df_3\" data-name=\"memo.m4a\"></audio>\
              <video src=\"/drive/df_2\"></video>\
              <ul><li><p>Item</p><virtues-file src=\"/drive/df_1\" data-name=\"report.pdf\"></virtues-file></li></ul>\
@@ -1004,12 +1004,12 @@ mod tests {
              <a href=\"/place/place_1\">Roscioli</a> on <virtues-del proposal=\"p1\">Friday</virtues-del>\
              <virtues-ins proposal=\"p1\">Saturday</virtues-ins>; see \
              <virtues-mention to=\"/page/page_abc\" label=\"Q3 plan\"></virtues-mention> and \
-             <a href=\"https://maps.example.com/rome\">the map</a>.</p>\
+             <a href=\"https://maps.example.com/harbor-walk\">the map</a>.</p>\
              <img src=\"/drive/df_photo\" alt=\"Colosseum\">\
              <img src=\"https://images.example.com/photo-1\" alt=\"Harbour at dusk\">\
              <audio src=\"/drive/df_3\" data-name=\"memo.m4a\"></audio>\
              <virtues-file src=\"/drive/df_1\"></virtues-file>\
-             <virtues-applet ref=\"applet_user__rome\"></virtues-applet>\
+             <virtues-site ref=\"harbor-walk\"></virtues-site>\
              <p>Tickets: <code>&lt;script&gt;</code></p>",
         )
         .await;
@@ -1022,7 +1022,7 @@ mod tests {
         assert!(
             html.contains(
                 "<p>Lunch with Nick at Roscioli on Friday; see Q3 plan and \
-                 <a href=\"https://maps.example.com/rome\">the map</a>.</p>"
+                 <a href=\"https://maps.example.com/harbor-walk\">the map</a>.</p>"
             ),
             "{html}"
         );
@@ -1045,7 +1045,7 @@ mod tests {
         assert_eq!(preview.embeds_left_out, 3);
         assert_eq!(preview.images_left_out, 1);
         assert_eq!(preview.names, ["Nick", "Roscioli"]);
-        assert_eq!(preview.links, ["https://maps.example.com/rome"]);
+        assert_eq!(preview.links, ["https://maps.example.com/harbor-walk"]);
     }
 
     #[sqlx::test(migrations = "./migrations")]
@@ -1227,7 +1227,7 @@ mod tests {
     #[sqlx::test(migrations = "./migrations")]
     async fn a_markdown_page_shares_its_saved_text(pool: PgPool) {
         let (_dir, drive) = drive_with_a_photo(&pool).await;
-        let page_id = markdown_page(&pool, "Rome", "stale").await;
+        let page_id = markdown_page(&pool, "Harbor walk", "stale").await;
         let state = crate::server::yjs::state_from_text(
             "Dinner with [⟦Nick⟧](/person/person_1). ![Colosseum](/drive/df_photo) ![Harbour](https://images.example.com/a.png)",
         );

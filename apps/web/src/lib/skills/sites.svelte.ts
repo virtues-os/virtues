@@ -47,7 +47,7 @@ export function showBuiltSite(skillId: string, name?: string) {
 	// its pane, as a new tab would, and no second tab is opened.
 	const open = windowShellStore.findTab((t) => {
 		const at = readAddress(t.route);
-		return !!at && (at.id === skillId || at.otherId === skillId);
+		return !!at && at.id === skillId;
 	});
 	if (open) windowShellStore.setActiveTabInPane(open.tab.id, open.paneId as 'left' | 'right');
 	else windowShellStore.openRouteInSplitOrActive(homeRoute(skillId, 'site'), name);

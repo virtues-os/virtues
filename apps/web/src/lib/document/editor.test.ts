@@ -56,7 +56,7 @@ function standIn(name: string) {
 
 vi.mock('$lib/components/pages/nodes/MentionNode.svelte', () => ({ default: standIn('MentionNode') }));
 vi.mock('$lib/components/pages/nodes/MediaNode.svelte', () => ({ default: standIn('MediaNode') }));
-vi.mock('$lib/components/pages/nodes/SkillNode.svelte', () => ({ default: standIn('AppletNode') }));
+vi.mock('$lib/components/pages/nodes/SkillNode.svelte', () => ({ default: standIn('SkillNode') }));
 vi.mock('$lib/components/pages/nodes/CalloutNode.svelte', () => ({ default: standIn('CalloutNode') }));
 vi.mock('$lib/components/pages/nodes/CodeBlockNode.svelte', () => ({ default: standIn('CodeBlockNode') }));
 vi.mock('$lib/components/pages/nodes/FootnoteNode.svelte', () => ({ default: standIn('FootnoteNode') }));
@@ -151,7 +151,7 @@ const FIXTURE = [
 	'<ul data-type="taskList"><li data-type="taskItem" data-checked="false"><p>Book seats</p></li><li data-type="taskItem" data-checked="true"><p>Pack</p></li></ul>',
 	'<aside data-tone="tip"><p>Bring a jacket.</p></aside>',
 	'<pre data-language="rust"><code>fn main() {}</code></pre>',
-	'<virtues-applet ref="sleep-week" height="200"></virtues-applet>',
+	'<virtues-site ref="sleep-week" height="200"></virtues-site>',
 	'<img src="https://images.example.com/photo-1?w=400" alt="Harbour">',
 	'<h3>Costs</h3>',
 	'<table><tbody><tr><th><p>Day</p></th><th align="right"><p>Cost</p></th></tr><tr><td><p>Fri</p></td><td align="right"><p>40</p></td></tr></tbody></table>',
@@ -423,7 +423,7 @@ describe('a click below the last block', () => {
 				'[["paragraph","Intro"],["callout",["paragraph","Harbour at dusk"],["image"],["paragraph","x"]]]',
 			],
 			[
-				'<blockquote><p>Quote</p><virtues-applet ref="sleep-week"></virtues-applet></blockquote>',
+				'<blockquote><p>Quote</p><virtues-site ref="sleep-week"></virtues-site></blockquote>',
 				'[["blockquote",["paragraph","Quote"],["site"],["paragraph","x"]]]',
 			],
 			['<ul><li><p>Item</p><hr></li></ul>', '[["bulletList",["listItem",["paragraph","Item"],["horizontalRule"],["paragraph","x"]]]]'],
@@ -1488,7 +1488,7 @@ describe('the outline, the counts and the registry', () => {
 	it('counts words, characters, links and media', () => {
 		const editor = track(
 			htmlEditor(
-				'<p>Lunch with <virtues-mention to="/person/person_1" label="Nick"></virtues-mention> at <a href="https://example.com">the <strong>harbour</strong></a>.</p><img src="/api/media/a.png"><virtues-applet ref="sleep-week"></virtues-applet>',
+				'<p>Lunch with <virtues-mention to="/person/person_1" label="Nick"></virtues-mention> at <a href="https://example.com">the <strong>harbour</strong></a>.</p><img src="/api/media/a.png"><virtues-site ref="sleep-week"></virtues-site>',
 			),
 		);
 		// "Lunch with Nick at the harbour."
@@ -1517,7 +1517,7 @@ describe('node views', () => {
 		expect(source).toMatch(/<Ref displayName=\{label\} url=\{to\}/);
 	});
 
-	it('a skill is mounted only once it scrolls into view, and AppletNode draws FaceFrame', async () => {
+	it('a skill is mounted only once it scrolls into view, and SkillNode draws FaceFrame', async () => {
 		const observers: { cb: IntersectionObserverCallback; el?: Element }[] = [];
 		vi.stubGlobal(
 			'IntersectionObserver',
@@ -1536,16 +1536,16 @@ describe('node views', () => {
 		try {
 			const { doc } = pageDoc(FIXTURE);
 			bind(doc);
-			expect(mounted.some((m) => m.name === 'AppletNode')).toBe(false);
+			expect(mounted.some((m) => m.name === 'SkillNode')).toBe(false);
 			const skill = observers.find((o) => o.el?.classList.contains('doc-widget-site'));
-			const placeholder = skill?.el?.querySelector('.doc-applet-placeholder');
+			const placeholder = skill?.el?.querySelector('.doc-site-placeholder');
 			expect(placeholder?.textContent).toBe('sleep-week');
 			// Named once its name is read, as the mounted skill is named, and
 			// as it prints if it never mounts.
 			await settle();
 			expect(placeholder?.textContent).toBe('Sleep this week');
 			skill!.cb([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
-			const view = mounted.find((m) => m.name === 'AppletNode')?.props.view;
+			const view = mounted.find((m) => m.name === 'SkillNode')?.props.view;
 			expect(view?.attrs).toMatchObject({ ref: 'sleep-week', height: 200 });
 		} finally {
 			vi.unstubAllGlobals();

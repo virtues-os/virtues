@@ -3,7 +3,7 @@
 //!
 //! Each verb is a registry tool run through `ToolExecutor`, never SQL of its
 //! own. The CLI connects as the `virtues` service user, which owns every
-//! table; the executor is what drops to `virtues_face_reader` before a query
+//! table; the executor is what drops to `virtues_view_reader` before a query
 //! runs, so a verb that went around it could read `credentials`. The
 //! plan is agents/plan/cli-data-verbs-plan.md.
 //!

@@ -41,7 +41,7 @@ of TCP.
 
 **The `virtues` role is NOT a superuser** (since 2026-08-18). It has exactly
 `LOGIN CREATEDB CREATEROLE`: CREATEDB for `#[sqlx::test]`'s scratch databases,
-CREATEROLE so `server/faces.rs` can provision `virtues_face_reader`. It was
+CREATEROLE so `server/faces.rs` can provision `virtues_view_reader`. It was
 `SUPERUSER` with the password `virtues`, which — with the pg_hba rule above
 opening loopback TCP — handed the cluster to any local process that guessed
 once. `make db` downgrades an existing role idempotently.
@@ -53,6 +53,6 @@ Two consequences worth knowing before you debug a permissions error:
   created afterwards inherits it — which is what makes migration 0001's
   `CREATE EXTENSION IF NOT EXISTS` a no-op rather than a failure.
 - In PG16+ a CREATEROLE role may only grant membership in roles it has ADMIN
-  on. `make db` grants `virtues_face_reader`/`virtues_applet_writer` to
+  on. `make db` grants `virtues_view_reader`/`virtues_skill_writer` to
   `virtues` WITH ADMIN OPTION for this reason. Without it, faces.rs cannot grant
-  them to itself and the symptom reads as an applet permissions bug.
+  them to itself and the symptom reads as a skill permissions bug.

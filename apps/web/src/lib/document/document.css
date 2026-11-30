@@ -121,7 +121,7 @@
 	display: block;
 }
 
-.doc-applet-placeholder {
+.doc-site-placeholder {
 	display: flex;
 	align-items: center;
 	justify-content: center;
@@ -479,7 +479,7 @@
 	/* A skill that never came near the screen is still its placeholder:
 	   it prints as a mounted one does, a box naming it, not the height its
 	   frame reserves. */
-	.doc-applet-placeholder {
+	.doc-site-placeholder {
 		height: auto !important;
 		justify-content: flex-start;
 		padding: 12px;

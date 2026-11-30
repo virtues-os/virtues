@@ -8,7 +8,7 @@
 	 * chat button in the list, which opens it beside the door.
 	 *
 	 * Built-in skills, with their days and runs, are in Settings
-	 * (`settings/AppletsPage.svelte`).
+	 * (`settings/ServerTasksPage.svelte`).
 	 */
 	import type { Tab } from '$lib/tabs/types';
 	import { Page } from '$lib';
@@ -92,7 +92,7 @@
 	function openConversation(a: Skill) {
 		const chat = chatOf(a);
 		if (!chat) return;
-		windowShellStore.openAside({ type: 'chat', label: a.name, route: `/chat/${chat}`, icon: 'atlas:applets' });
+		windowShellStore.openAside({ type: 'chat', label: a.name, route: `/chat/${chat}`, icon: 'atlas:skills' });
 	}
 
 	function act(a: Skill, action: SkillAction) {
@@ -117,7 +117,7 @@
 		e.preventDefault();
 		if (a.id === NEW) return;
 		const items: ContextMenuItem[] = [
-			{ id: 'home', label: 'Open site', icon: 'atlas:applets', action: () => openHome(a) },
+			{ id: 'home', label: 'Open site', icon: 'atlas:skills', action: () => openHome(a) },
 		];
 		if (chatOf(a)) {
 			items.push({ id: 'chat', label: 'Open conversation', icon: 'mynaui:message', action: () => openConversation(a) });
@@ -145,7 +145,7 @@
 		pageSize={100000}
 		loading={!skillsStore.loaded && !skillsStore.error}
 		error={skillsStore.error && skills.length === 0 ? "Your server couldn't send your sites." : null}
-		emptyIcon="atlas:applets"
+		emptyIcon="atlas:skills"
 		emptyMessage={'No sites yet. Ask in chat for something to look at or keep track of, and it appears here.'}
 		loadingMessage="Loading sites…"
 		searchPlaceholder="Search sites"

@@ -1,6 +1,6 @@
 //! `sql_write` — the scoped write path into applet-owned tables.
 //!
-//! Runs one statement logged in as the `virtues_applet_writer` PG role
+//! Runs one statement logged in as the `virtues_skill_writer` PG role
 //! (`database::restricted`), whose grants cover DML **inside `skill_*`
 //! schemas only** (migration 0054 + the boot grants in `server::faces`).
 //! Scope is enforced by Postgres, not by parsing

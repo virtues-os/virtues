@@ -124,12 +124,12 @@
       "html": [{ "tag": "td" }]
     },
     "site": {
-      "group": "block", "atom": true, "id": true, "formerly": ["applet"],
+      "group": "block", "atom": true, "id": true,
       "attrs": {
         "ref": { "type": "string", "required": true, "html": "ref" },
         "height": { "type": "int", "default": null, "html": "height" }
       },
-      "html": [{ "tag": "virtues-site" }, { "tag": "virtues-applet", "parseOnly": true }]
+      "html": [{ "tag": "virtues-site" }]
     },
     "figure": {
       "group": "block", "atom": true, "id": true,

@@ -4,7 +4,7 @@
 	 * how its last runs went. People come here when something stopped, or to
 	 * see exactly what their server does.
 	 *
-	 * It opens with one sentence (`appletsLead` in lib/applets/standing.ts)
+	 * It opens with one sentence (`skillsLead` in lib/skills/standing.ts)
 	 * and the button that fixes what needs you. Then it lists tasks by what
 	 * they are for: the ones that keep an account or a device current, one
 	 * row per account, and the ones that build and keep your record. A task
@@ -107,7 +107,7 @@
 			type: 'skill',
 			label: a.name,
 			route: panel ? optionsOf(a, panel) : pageOf(a),
-			icon: 'atlas:applets',
+			icon: 'atlas:skills',
 		});
 	}
 
@@ -143,10 +143,10 @@
 				id: 'chat',
 				label: 'Open conversation',
 				icon: 'mynaui:message',
-				action: () => void windowShellStore.openAside({ type: 'chat', label: a.name, route: `/chat/${chat}`, icon: 'atlas:applets' }),
+				action: () => void windowShellStore.openAside({ type: 'chat', label: a.name, route: `/chat/${chat}`, icon: 'atlas:skills' }),
 			});
 		}
-		items.push({ id: 'open', label: 'Open', icon: 'atlas:applets', action: () => openSkill(a) });
+		items.push({ id: 'open', label: 'Open', icon: 'atlas:skills', action: () => openSkill(a) });
 		items.push({ id: 'history', label: 'Run history', icon: 'mynaui:clock-circle', action: () => openSkill(a, 'history') });
 		if (canRun(a)) items.push({ id: 'run', label: 'Run now', icon: 'mynaui:play', action: () => void run(a) });
 		contextMenu.show({ x: e.clientX, y: e.clientY }, items);

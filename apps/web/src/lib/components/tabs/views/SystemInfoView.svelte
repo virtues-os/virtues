@@ -389,7 +389,7 @@
 				value={searchValue(search)}
 			/>
 			<LinkRow
-				id="applets"
+				id="server-tasks"
 				label="Server tasks"
 				help="What runs on its own, and how its last runs went."
 				href="/virtues/server-tasks"

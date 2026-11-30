@@ -169,7 +169,7 @@ pub(crate) async fn pair_handoff_accept<R: Runtime>(
 ///
 /// The box asks for this on the routes a process on this machine must not
 /// reach just by connecting to the app's loopback port: revealing a password
-/// or a key, adding a device, changing the AI key, importing an applet
+/// or a key, adding a device, changing the AI key, importing a skill
 /// package. Only the app holds the key, so only the app can answer. The same
 /// signing works on the Mac and on iOS; the seed never leaves Rust.
 #[command]

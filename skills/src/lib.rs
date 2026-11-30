@@ -1,7 +1,7 @@
 //! Shared helpers for the action subprocess binaries.
 //!
 //! Every action is a `[[bin]]` in this crate; this lib holds the boilerplate
-//! they all repeated: tracing init, an HTTP client, `AppletInput`
+//! they all repeated: tracing init, an HTTP client, `SkillInput`
 //! credential/config accessors, and the send→error_for_status→json fetch dance.
 
 use anyhow::{Context, Result};

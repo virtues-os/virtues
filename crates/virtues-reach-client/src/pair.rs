@@ -66,22 +66,6 @@ struct ConsumeResponse {
     /// Device-anchored webhook mapping, e.g. `{"ios_ingest": "ios-ingest.dev_…"}`.
     #[serde(default)]
     skill_ids: std::collections::HashMap<String, String>,
-    /// The same map under its name before the rename to skills, which is all
-    /// a server from before release A sends. Two fields, not an alias: a
-    /// server that sends both would make an alias a duplicate field.
-    #[serde(default, rename = "applet_ids")]
-    former_ids: std::collections::HashMap<String, String>,
-}
-
-impl ConsumeResponse {
-    /// The device's skill ids, from whichever key the server sent.
-    fn ids(&mut self) -> std::collections::HashMap<String, String> {
-        if self.skill_ids.is_empty() {
-            std::mem::take(&mut self.former_ids)
-        } else {
-            std::mem::take(&mut self.skill_ids)
-        }
-    }
 }
 
 /// A device identity minted for a pairing whose consume exchange rides another
@@ -160,7 +144,7 @@ pub fn finish_consume(
         .find(|a| a.is_ipv4())
         .map(|a| format!("http://{}:8000", a.ip()))
         .unwrap_or_else(|| "http://virtues.local:8000".to_string());
-    let skill_ids = parsed.ids();
+    let skill_ids = std::mem::take(&mut parsed.skill_ids);
     let rec = PairedBox {
         box_url,
         device_id: parsed.device_id,
@@ -277,7 +261,7 @@ pub async fn consume(
         check_pinned(expected, parsed.box_node_id.as_deref(), &origin)?;
     }
 
-    let skill_ids = parsed.ids();
+    let skill_ids = std::mem::take(&mut parsed.skill_ids);
     let rec = PairedBox {
         box_url: origin,
         device_id: parsed.device_id,
@@ -613,22 +597,5 @@ mod tests {
         let none = check_pinned(&id, None, "http://10.0.0.5:8000").unwrap_err().to_string();
         assert!(none.contains(NOT_THE_SCANNED_SERVER), "{none}");
         assert!(!same_server("", ""), "an empty id names no server");
-    }
-}
-
-#[cfg(test)]
-mod skill_ids_tests {
-    use super::*;
-
-    /// A server from release A on sends both keys; one from before sends only
-    /// `applet_ids`. Either way the device keeps the map.
-    #[test]
-    fn the_reply_gives_skill_ids_or_falls_back_to_skill_ids() {
-        let both = r#"{"device_id": "dev_1", "skill_ids": {"ios_ingest": "ios-ingest.dev_1"}, "applet_ids": {"ios_ingest": "ios-ingest.dev_1"}}"#;
-        let mut r: ConsumeResponse = serde_json::from_str(both).unwrap();
-        assert_eq!(r.ids().get("ios_ingest").map(String::as_str), Some("ios-ingest.dev_1"));
-        let before = r#"{"device_id": "dev_1", "applet_ids": {"ios_ingest": "applet_ios_ingest_dev_1"}}"#;
-        let mut r: ConsumeResponse = serde_json::from_str(before).unwrap();
-        assert_eq!(r.ids().get("ios_ingest").map(String::as_str), Some("applet_ios_ingest_dev_1"));
     }
 }

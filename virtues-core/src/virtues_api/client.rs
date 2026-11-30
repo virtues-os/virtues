@@ -319,16 +319,9 @@ fn byo_slot_unset(what: &str, row: &str) -> String {
 /// process never has it.
 pub const SKILL_RUN_ENV: &str = "VIRTUES_SKILL_RUN_ID";
 
-/// The run id's name before the rename to skills. The runner sets both, for a
-/// program or script that still reads this one.
-// TODO(2026-11-30): drop in release B of agents/plan/applet-removal-plan.md.
-pub const FORMER_SKILL_RUN_ENV: &str = "VIRTUES_APPLET_RUN_ID";
-
-/// The run this process is part of, under either name. `None` outside a run.
+/// The run this process is part of. `None` outside a run.
 pub fn skill_run_id() -> Option<String> {
-    [SKILL_RUN_ENV, FORMER_SKILL_RUN_ENV]
-        .iter()
-        .find_map(|name| std::env::var(name).ok().filter(|v| !v.is_empty()))
+    std::env::var(SKILL_RUN_ENV).ok().filter(|v| !v.is_empty())
 }
 
 /// The error code of a model call refused because the program's skill lists

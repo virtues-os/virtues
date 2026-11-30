@@ -225,7 +225,6 @@ mod tests {
         assert_eq!(one("SELECT record_id FROM app_visits").await, "water-log");
         assert_eq!(one("SELECT ui_preferences->>'background' FROM app_assistant_profile").await, "site:water-log");
         assert_eq!(one("SELECT ui_preferences->>'glass' FROM app_assistant_profile").await, "low");
-        assert_eq!(crate::scheduler::skills::current_id(&pool, "applet_user__water_log").await.unwrap(), "water-log");
 
         assert_eq!(move_to_names(&pool, &catalog).await.unwrap(), 0, "a second pass moves nothing");
     }

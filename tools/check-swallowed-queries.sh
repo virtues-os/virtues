@@ -61,7 +61,7 @@ scan() {
   #   - BSD grep bus-errors partway through this tree. `pipefail` is set but
   #     `-e` is not, so the crash stopped nothing and the walk just ended early.
   #   - The counts were not even reproducible. Scanning virtues-core alone
-  #     found 62 signatures and applets alone found 5, but the two together
+  #     found 62 signatures and skills alone found 5, but the two together
   #     found 65 — the nested `while read < <(...)` loops were losing rows.
   #
   # Both failures are silent and both report success, and `--update` run in

@@ -117,7 +117,7 @@ change for it, because `kind` already says which rows it would cover.
 - **A model sees names, never values.** It can know that a key or a login
   exists, so a chat can say "you have a GitHub token" or ask the owner to add
   one. The owner types the value into Settings. `sql_query` runs as
-  `virtues_face_reader` and sandboxed applet SQL as `virtues_applet_writer`.
+  `virtues_view_reader` and sandboxed applet SQL as `virtues_skill_writer`.
   Neither login has a privilege on `credentials`, `app_pair_token`,
   `app_setup_phrase`, `app_publications` or `app_device`, and tests in
   `database/restricted.rs` pin that, including SQL that resets its own role

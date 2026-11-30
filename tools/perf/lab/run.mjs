@@ -55,7 +55,7 @@ const BUDGETS = join(here, 'budgets.json');
 const RESULTS = join(here, 'results');
 
 // The views a person moves between, opened in a loop for the memory scenario.
-const VIEWS = ['/pages', '/wiki', '/settings', '/tasks', '/projects', '/applets', `/chat/${LONG_CHAT_ID}`, '/chat'];
+const VIEWS = ['/pages', '/wiki', '/settings', '/tasks', '/projects', '/sites', `/chat/${LONG_CHAT_ID}`, '/chat'];
 const LAPS = 10;
 
 const log = (...a) => console.log('[lab]', ...a);
@@ -147,7 +147,7 @@ async function startBox(webBuild, modelUrl) {
 		VIRTUES_API_KEY: 'dev-local-key',
 		STATIC_DIR: webBuild,
 		STORAGE_PATH: join(state, 'storage'),
-		VIRTUES_APPLET_STATE_DIR: join(state, 'applets'),
+		VIRTUES_SKILL_STATE_DIR: join(state, 'skills'),
 		RUST_LOG: process.env.PERF_RUST_LOG ?? 'warn'
 	};
 	// Loopback only: with setup skipped and ENVIRONMENT=dev, a box on every

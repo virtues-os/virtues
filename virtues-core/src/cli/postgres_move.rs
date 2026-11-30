@@ -104,8 +104,8 @@ fn pg_hba() -> String {
          # logs in as the role virtues.\n\
          local all     {PG_USER} peer\n\
          local all     virtues peer map=virtues\n\
-         local virtues virtues_applet_writer scram-sha-256\n\
-         local virtues virtues_face_reader scram-sha-256\n\
+         local virtues virtues_skill_writer scram-sha-256\n\
+         local virtues virtues_view_reader scram-sha-256\n\
          local virtues virtues_skill_writer scram-sha-256\n\
          local virtues virtues_view_reader scram-sha-256\n"
     )

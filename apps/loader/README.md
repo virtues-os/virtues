@@ -57,7 +57,7 @@ X-Content-Type-Options: nosniff
 
 `connect-src 'self'` is there because the module fetches its own `.wasm`.
 `'unsafe-inline'` scripts are allowed because the shared page renders in a
-`srcdoc` frame, which inherits this policy, and applet pages use inline
+`srcdoc` frame, which inherits this policy, and skill pages use inline
 scripts; the frame adds its own policy that blocks every network request.
 
 ## Deploy

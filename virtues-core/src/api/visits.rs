@@ -46,12 +46,7 @@ pub struct Frecency {
 }
 
 /// Append a visit unless the same record was visited within the last minute.
-pub async fn record_visit(pool: &PgPool, mut req: RecordVisitRequest) -> Result<()> {
-    // An app built before the rename to skills still sends `applet`.
-    // TODO(2026-11-30): drop in release B of agents/plan/applet-removal-plan.md.
-    if req.kind == "applet" {
-        req.kind = "skill".into();
-    }
+pub async fn record_visit(pool: &PgPool, req: RecordVisitRequest) -> Result<()> {
     if !KINDS.contains(&req.kind.as_str()) {
         return Err(Error::InvalidInput(format!(
             "unknown visit kind '{}' (chat | page | thread | skill)",
@@ -136,11 +131,10 @@ pub async fn prune(pool: &PgPool) -> Result<u64> {
 mod tests {
     use super::*;
 
-    /// An app built before the rename still sends `applet`, which is kept
-    /// as `skill`.
+    /// A visit is kept under its kind, and an unknown kind is refused.
     #[sqlx::test]
-    async fn a_visit_sent_as_skill_is_kept_as_skill(pool: PgPool) {
-        record_visit(&pool, RecordVisitRequest { kind: "applet".into(), record_id: "tea-log".into() }).await.unwrap();
+    async fn a_visit_is_kept_under_its_kind(pool: PgPool) {
+        record_visit(&pool, RecordVisitRequest { kind: "skill".into(), record_id: "tea-log".into() }).await.unwrap();
         let kind: String = sqlx::query_scalar("SELECT kind FROM app_visits").fetch_one(&pool).await.unwrap();
         assert_eq!(kind, "skill");
         assert!(record_visit(&pool, RecordVisitRequest { kind: "folder".into(), record_id: "x".into() }).await.is_err());

@@ -35,30 +35,30 @@ A gate's rows reach the code as `gate` in its input (`{"columns", "rows", "total
 
 ```
 skills/
-├── my-applet/
+├── my-skill/
 │   └── SKILL.md
-└── my_applet/
+└── my_skill/
     └── main.rs
 ```
 
 The skill folder holds the skill; the Rust source lives beside it in a folder `skills/Cargo.toml` names, and has no skill file of its own.
 
-`skills/my-applet/SKILL.md`:
+`skills/my-skill/SKILL.md`:
 
 ```markdown
 ---
-name: my-applet
+name: my-skill
 description: What this does, in one sentence.
 metadata:
   invoke: none
   trigger: cron 0 */15 * * * *
-  run: my_applet
+  run: my_skill
 ---
 ```
 
-`run: my_applet` is a bare name, so it resolves to the Cargo-built binary. Only a shipped skill may run a binary by name.
+`run: my_skill` is a bare name, so it resolves to the Cargo-built binary. Only a shipped skill may run a binary by name.
 
-`skills/my_applet/main.rs`:
+`skills/my_skill/main.rs`:
 
 ```rust
 use anyhow::Result;
@@ -83,18 +83,18 @@ async fn main() -> Result<()> {
 
 ```toml
 [[bin]]
-name = "my_applet"
-path = "my_applet/main.rs"
+name = "my_skill"
+path = "my_skill/main.rs"
 ```
 
 Build + reconcile:
 
 ```bash
-cargo build --bin my_applet
+cargo build --bin my_skill
 sudo curl -X POST --unix-socket /run/virtues/console.sock http://localhost/api/admin/reconcile
 ```
 
-The skill appears in `/applets`, fires on its cron schedule.
+The skill appears in Settings, Server tasks, and fires on its cron schedule.
 
 ### A script skill (Python / shell)
 
@@ -102,7 +102,7 @@ The contract is **stdin JSON in, stdout JSON out, exit 0 on success**. Put the s
 
 ```markdown
 ---
-name: my-python-applet
+name: my-python-skill
 description: What this does, in one sentence.
 metadata:
   invoke: none
@@ -140,7 +140,7 @@ throwaway user, and sees:
 | `/skill` | its folder, read-only; the working directory |
 | `/lake`, `STORAGE_PATH` | its own lake folder, writable; indexed after each run, refused while over 2 GB |
 | `/data/lake` | the whole lake, read-only, only when `allowed-tools` lists `lake` |
-| `DATABASE_URL` | the Postgres socket as `virtues_applet_writer`, which writes skill schemas only |
+| `DATABASE_URL` | the Postgres socket as `virtues_skill_writer`, which writes skill schemas only |
 | `$CREDENTIALS_DIRECTORY/credentials.json` | its credentials; `inp["credentials"]` is `None` |
 | `HTTPS_PROXY`, `HTTP_PROXY` | the box's egress proxy, which reaches any public host and refuses the box and its network. Every request is recorded on the run |
 
@@ -214,7 +214,7 @@ metadata:
   source: google
 ```
 
-Reconcile materializes one `app_skills` row per active credential of that source. Each row gets `credential_id` set; runtime auto-injects the matching credential into `AppletInput.credentials` when the skill fires.
+Reconcile materializes one `app_skills` row per active credential of that source. Each row gets `credential_id` set; runtime auto-injects the matching credential into `SkillInput.credentials` when the skill fires.
 
 A `webhook` trigger **requires** a `source`, so the post resolves to an identity.
 
@@ -222,8 +222,8 @@ A `webhook` trigger **requires** a `source`, so the post resolves to an identity
 
 ## Naming conventions
 
-- The folder name is the skill's `name`; its id is `applet_` plus the name with `-` as `_`.
-- A bare `run` (e.g. `my_applet`) must match a `[[bin]]` in `skills/Cargo.toml`.
+- The folder name is the skill's `name`, which is also its id.
+- A bare `run` (e.g. `my_skill`) must match a `[[bin]]` in `skills/Cargo.toml`.
 - A view-only skill sets neither `run` nor a prompt.
 - `metadata.writes` names the data streams the code writes, for the streams page.
 

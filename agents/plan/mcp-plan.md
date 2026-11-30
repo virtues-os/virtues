@@ -48,7 +48,7 @@ applets share data through tables, as decided for data triggers.
   over SSH with an agent key (`ssh virtues-agent@<box> mcp`).
 - **What `sql_query` can read** is what the SQL catalog
   (`crates/virtues-registry/src/sql_catalog.rs`) lists and the reader login
-  `virtues_face_reader` is granted: the `data_` and `wiki_` tables, pages,
+  `virtues_view_reader` is granted: the `data_` and `wiki_` tables, pages,
   tasks, threads, and the titles and message text of chats with Virtues.
   The same login serves applet views and applet `run: sql`, so a table
   added for agents is readable there too.

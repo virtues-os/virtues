@@ -90,7 +90,7 @@ describe('limitsOf', () => {
 	});
 });
 
-describe('appletGlyph', () => {
+describe('skillGlyph', () => {
 	const a = (over: Record<string, unknown>) =>
 		({ origin: 'user', has_face: false, config: {}, ...over }) as Parameters<typeof skillGlyph>[0];
 
@@ -99,17 +99,17 @@ describe('appletGlyph', () => {
 		expect(skillGlyph(a({ origin: 'source', has_face: true }))).toBe('settings');
 		expect(skillGlyph(a({ has_face: true, config: { chat_id: 'chat_1' } }))).toBe('dashboard');
 		expect(skillGlyph(a({ config: { chat_id: 'chat_1' } }))).toBe('chats');
-		expect(skillGlyph(a({}))).toBe('applets');
+		expect(skillGlyph(a({}))).toBe('skills');
 	});
 
 	it('takes what the skill says it makes first', () => {
 		expect(skillGlyph(a({ config: { delivers: { kind: 'page' }, chat_id: 'chat_1' } }))).toBe('pages');
 		expect(skillGlyph(a({ config: { delivers: { kind: 'dashboard' } } }))).toBe('dashboard');
-		expect(skillGlyph(a({ config: { delivers: { kind: 'text' } } }))).toBe('applets');
+		expect(skillGlyph(a({ config: { delivers: { kind: 'text' } } }))).toBe('skills');
 	});
 });
 
-describe('appletDestination', () => {
+describe('skillDestination', () => {
 	const a = (over: Record<string, unknown>) =>
 		({ origin: 'user', has_face: false, config: {}, ...over }) as Parameters<typeof skillDestination>[0];
 

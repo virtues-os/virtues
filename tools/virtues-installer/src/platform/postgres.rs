@@ -290,8 +290,18 @@ pub(crate) async fn provision(cfg: &InstallConfig) -> Result<()> {
     } else {
         ui::skip("Postgres role 'virtues' already exists");
     }
-    for role in install::SEPARATION_ROLES {
-        if !says_yes(cfg, "postgres", &format!("SELECT 1 FROM pg_roles WHERE rolname='{role}'")).await? {
+    for (role, former) in install::SEPARATION_ROLES.into_iter().zip(install::FORMER_SEPARATION_ROLES) {
+        let exists = |name: &str| {
+            let sql = format!("SELECT 1 FROM pg_roles WHERE rolname='{name}'");
+            async move { says_yes(cfg, "postgres", &sql).await }
+        };
+        if !exists(role).await? && exists(former).await? {
+            run_step(
+                &format!("Rename Postgres role '{former}' to '{role}'"),
+                superuser(cfg, "postgres", &format!("ALTER ROLE {former} RENAME TO {role}")),
+            )
+            .await?;
+        } else if !exists(role).await? {
             run_step(
                 &format!("Create Postgres role '{role}'"),
                 superuser(cfg, "postgres", &format!("CREATE ROLE {role} NOLOGIN")),
@@ -350,9 +360,7 @@ async fn says_yes(cfg: &InstallConfig, database: &str, sql: &str) -> Result<bool
 /// account's name, and only that account reaches it. The two restricted
 /// logins take the password the server derives for them (core's
 /// `database::restricted`), written the way core's `db-logins` repair writes
-/// the writer's line. Each is named twice, under its name before the rename
-/// to skills and its name since, because release B renames the roles and a
-/// release before it must still let a renamed role in after a rollback.
+/// the writer's line.
 pub(crate) fn pg_hba(postgres_user: &str) -> String {
     format!(
         "# Written by virtues-installer, which replaces this file on every install.\n\
@@ -360,8 +368,6 @@ pub(crate) fn pg_hba(postgres_user: &str) -> String {
          # logs in as the role virtues.\n\
          local all     {postgres_user} peer\n\
          local all     virtues peer map=virtues\n\
-         local virtues virtues_applet_writer scram-sha-256\n\
-         local virtues virtues_face_reader scram-sha-256\n\
          local virtues virtues_skill_writer scram-sha-256\n\
          local virtues virtues_view_reader scram-sha-256\n"
     )
@@ -637,9 +643,9 @@ mod tests {
         assert!(rules.iter().all(|r| r[0] == "local"), "no host rules: {rules:?}");
         assert!(rules.contains(&vec!["local", "all", "virtues-postgres", "peer"]));
         assert!(rules.contains(&vec!["local", "all", "virtues", "peer", "map=virtues"]));
-        assert_eq!(rules.len(), 6);
-        // The line core's `db-logins` repair looks for, under each name a role has had.
-        for role in ["virtues_applet_writer", "virtues_face_reader", "virtues_skill_writer", "virtues_view_reader"] {
+        assert_eq!(rules.len(), 4);
+        // The line core's `db-logins` repair looks for.
+        for role in ["virtues_skill_writer", "virtues_view_reader"] {
             assert!(rules.contains(&vec!["local", "virtues", role, "scram-sha-256"]), "{role}");
         }
         assert!(!hba.contains("trust"));

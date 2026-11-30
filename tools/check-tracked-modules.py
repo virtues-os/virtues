@@ -20,7 +20,7 @@ import sys
 DECL = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([a-z0-9_]+)\s*;")
 # `#[path = "..."]` points the declaration somewhere else entirely, so the
 # name tells us nothing about the filename. Skipping these is what keeps the
-# check quiet enough to be believed — vendor/noq-udp and the plaid applets use
+# check quiet enough to be believed — vendor/noq-udp and the plaid skills use
 # them legitimately, and a check that cries wolf is a check nobody reads.
 PATH_ATTR = re.compile(r'^\s*#\[\s*path\s*=')
 

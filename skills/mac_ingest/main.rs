@@ -213,16 +213,12 @@ const UNANCHORED_DEVICE: &str = "mac";
 /// The webhook lets a proven device drive only the skills anchored to it
 /// (`app_skills.device_id`), and every paired Mac gets its own `mac_ingest`
 /// anchored to its device. So the run's skill's anchor is the authenticated
-/// device. The runner names the run in `VIRTUES_SKILL_RUN_ID`, and in
-/// `VIRTUES_APPLET_RUN_ID` too until release B.
+/// device. The runner names the run in `VIRTUES_SKILL_RUN_ID`.
 ///
 /// `None` when there is no run id (the binary run by hand) or the skill has
 /// no anchor.
 async fn authenticated_device_id(pool: &sqlx::PgPool) -> Result<Option<String>> {
-    let Some(run_id) = ["VIRTUES_SKILL_RUN_ID", "VIRTUES_APPLET_RUN_ID"]
-        .iter()
-        .find_map(|name| std::env::var(name).ok().filter(|v| !v.is_empty()))
-    else {
+    let Some(run_id) = std::env::var("VIRTUES_SKILL_RUN_ID").ok().filter(|v| !v.is_empty()) else {
         return Ok(None);
     };
     device_for_run(pool, &run_id).await
@@ -370,16 +366,16 @@ mod tests {
         .unwrap();
         sqlx::query(
             "INSERT INTO app_skills (id, name, device_id) VALUES
-                ('applet_mac_a', 'mac_ingest', 'dev_mac_a'),
-                ('applet_free', 'mac_ingest', NULL)",
+                ('mac-ingest.dev_mac_a', 'mac_ingest', 'dev_mac_a'),
+                ('mac-ingest', 'mac_ingest', NULL)",
         )
         .execute(&pool)
         .await
         .unwrap();
         sqlx::query(
             "INSERT INTO app_skill_runs (id, skill_id, trigger) VALUES
-                ('run_a', 'applet_mac_a', 'webhook'),
-                ('run_free', 'applet_free', 'webhook')",
+                ('run_a', 'mac-ingest.dev_mac_a', 'webhook'),
+                ('run_free', 'mac-ingest', 'webhook')",
         )
         .execute(&pool)
         .await

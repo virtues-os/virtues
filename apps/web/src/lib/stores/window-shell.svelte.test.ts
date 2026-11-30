@@ -135,7 +135,7 @@ describe("the browser's Back and Forward", () => {
 });
 
 describe('restoring saved tabs', () => {
-	it('opens a tab saved under a type from before the rename to skills', () => {
+	it('drops a tab whose type no longer exists and keeps the rest', () => {
 		const key = (shell as unknown as { getTabStorageKey(): string }).getTabStorageKey();
 		localStorage.setItem(
 			key,
@@ -148,15 +148,15 @@ describe('restoring saved tabs', () => {
 						width: 100,
 						activeTabId: 't1',
 						tabs: [
-							{ id: 't1', type: 'applet', label: 'Tea log', route: '/site/tea-log' },
-							{ id: 't2', type: 'applet-view', label: 'Tea log', route: '/applet/tea-log/view' },
-							{ id: 't3', type: 'applets', label: 'Sites', route: '/sites' },
+							{ id: 't1', type: 'skill', label: 'Tea log', route: '/site/tea-log' },
+							{ id: 't2', type: 'gone', label: 'Old', route: '/gone' },
+							{ id: 't3', type: 'skills', label: 'Sites', route: '/sites' },
 						],
 					},
 				],
 			}),
 		);
 		(shell as unknown as { restoreTabState(): void }).restoreTabState();
-		expect(shell.panes[0].tabs.map((t) => t.type)).toEqual(['skill', 'skill', 'skills']);
+		expect(shell.panes[0].tabs.map((t) => t.type)).toEqual(['skill', 'skills']);
 	});
 });
