@@ -177,12 +177,12 @@ describe("Connect your AI", () => {
     expect(chatGptPlan).not.toHaveBeenCalled();
   });
 
-  it("says each choice in one line, with no column beside it", () => {
+  it("says each choice in one line, and what the picked one includes beside them", () => {
     chatgptPlanOffer.shown = true;
     open();
-    expect(target.querySelector('[aria-label="What this choice means"]')).toBeNull();
-    expect(text()).toContain("$20 of AI a month on models we tune and test, or any you choose.");
-    expect(text()).toContain("Search and bank connections still need a subscription.");
+    expect(text()).toContain("$29 a month, with $20 of AI included.");
+    expect(text()).toContain("Includes $20 of AI a month on models we tune and test, or any model you choose.");
+    expect(text()).not.toContain("Search and bank connections still need a subscription.");
     expect(text()).not.toMatch(/retention|training|providers that agree|How was my day/);
   });
 });

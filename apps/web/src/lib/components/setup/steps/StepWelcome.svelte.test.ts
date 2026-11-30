@@ -49,10 +49,10 @@ afterEach(() => {
 describe('StepWelcome', () => {
 	it('lists the five answers as radios with their titles and lines, without icons', () => {
 		render();
-		const rows = [...target.querySelectorAll<HTMLLabelElement>('.opts > label')];
+		const rows = [...target.querySelectorAll<HTMLLabelElement>('.opts label')];
 		expect(rows.map((r) => r.querySelector('input')?.value)).toEqual(START_WITH.map((c) => c.id));
-		expect(rows.map((r) => r.querySelector('.opt-title')?.textContent)).toEqual(START_WITH.map((c) => c.title));
-		expect(rows.map((r) => r.querySelector('.opt-line')?.textContent)).toEqual(START_WITH.map((c) => c.line));
+		expect(rows.map((r) => r.querySelector('.choice-title')?.textContent)).toEqual(START_WITH.map((c) => c.title));
+		expect(rows.map((r) => r.querySelector('.choice-line')?.textContent)).toEqual(START_WITH.map((c) => c.line));
 		expect(target.querySelector('.opts svg, .opts iconify-icon')).toBeNull();
 	});
 

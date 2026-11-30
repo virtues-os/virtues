@@ -51,6 +51,8 @@
 	import { chatgptPlanOffer } from "$lib/api/chatgptPlan";
 	import Button from "$lib/components/Button.svelte";
 	import TextAction from "$lib/components/TextAction.svelte";
+	import SetupChoices, { type Choice } from "../SetupChoices.svelte";
+	import SetupSplit from "../SetupSplit.svelte";
 	import StepFrame from "../StepFrame.svelte";
 	import { setup } from "../setup.svelte";
 
@@ -67,6 +69,13 @@
 	 *  after it moved acts on nothing. */
 	let gen = 0;
 	const locked = $derived(starting || mode === "checkout" || mode === "saving" || mode === "sending");
+	/** The choices, as SetupChoices lists them. */
+	const AI_CHOICES = $derived<Choice[]>([
+		{ id: "sub", title: "A Virtues subscription", tag: "Recommended", line: "$29 a month, with $20 of AI included." },
+		...(chatgptPlanOffer.shown ? [{ id: "chatgpt", title: "Your ChatGPT plan", line: "Uses the models your plan includes." }] : []),
+		{ id: "byo", title: "Your own AI", line: "Your API key or model. You pay your provider." },
+	]);
+
 	function choose(next: Pick) {
 		if (locked) return;
 		gen += 1;
@@ -416,28 +425,25 @@
 	{:else if done}
 		{#if byoWarning}<p class="ai-note">{byoWarning}</p>{/if}
 	{:else}
-		<div class="ai">
+		<SetupSplit>
+			{#snippet choices()}
+				<SetupChoices
+					label="How {name} thinks"
+					name="how"
+					choices={AI_CHOICES}
+					value={pick}
+					onchange={(id) => choose(id as Pick)}
+					disabled={locked}
+				/>
+			{/snippet}
+			{#snippet detail()}
 			<div class="ai-choose">
-				<fieldset class="ai-list" disabled={locked}>
-					<legend>How {name} thinks</legend>
-					<label>
-						<input type="radio" name="how" value="sub" checked={pick === "sub"} onchange={() => choose("sub")} />
-						<span class="ai-q">A Virtues subscription, $29 a month<span class="ai-tag">Recommended</span></span>
-						<span class="ai-sub">$20 of AI a month on models we tune and test, or any you choose. Top-ups at no markup. Bank data, places and remote access included.</span>
-					</label>
-					{#if chatgptPlanOffer.shown}
-						<label>
-							<input type="radio" name="how" value="chatgpt" checked={pick === "chatgpt"} onchange={() => choose("chatgpt")} />
-							<span class="ai-q">Your ChatGPT plan</span>
-							<span class="ai-sub">Sign in with ChatGPT, and your server uses the models your plan includes.</span>
-						</label>
-					{/if}
-					<label>
-						<input type="radio" name="how" value="byo" checked={pick === "byo"} onchange={() => choose("byo")} />
-						<span class="ai-q">Your own AI</span>
-						<span class="ai-sub">An API key or a model you run. Search and bank connections still need a subscription.</span>
-					</label>
-				</fieldset>
+				{#if pick === "sub"}
+					<p class="ai-what">Includes $20 of AI a month on models we tune and test, or any model you choose. Top-ups carry no markup.</p>
+					<p class="ai-what">Bank data, places and remote access come with it.</p>
+				{:else if pick === "byo"}
+					<p class="ai-what">An API key from a provider, or a model you run. You pay your provider. Search and bank connections still need a subscription.</p>
+				{/if}
 
 				{#if pick === "chatgpt"}
 					<!-- ChatGptPlan is plain on purpose, styled by the page around it. -->
@@ -538,8 +544,8 @@
 					<p class="ai-follow" role="alert">{error}</p>
 				{/if}
 			</div>
-
-		</div>
+			{/snippet}
+		</SetupSplit>
 	{/if}
 
 	{#snippet actions()}
@@ -569,53 +575,15 @@
 </StepFrame>
 
 <style>
-	.ai-tag {
-		margin-left: 8px;
-		font-family: var(--font-sans);
-		padding: 0 8px;
-		border-radius: var(--radius-full);
-		background: color-mix(in srgb, var(--color-primary) 14%, transparent);
-		color: var(--color-primary);
-		font-size: var(--text-caption);
-		line-height: 20px;
-		vertical-align: middle;
-	}
-	/* The choices on the left, what the chosen one means on the right, as
-	   the 1280 x 800 design: 560 and 440 across the 1040px column. */
-	.ai {
-		container-type: inline-size;
-		max-width: 560px;
-	}
 	.ai-choose > :last-child {
 		margin-bottom: 0;
 	}
-	.ai-list {
-		max-width: none;
-		margin: 0;
-	}
-	/* A row: the radio, the answer in the serif, its line under it. */
-	.ai-list > label {
-		padding-top: 12px;
-		padding-bottom: 12px;
-	}
-	.ai-list input[type="radio"] {
-		width: 16px;
-		height: 16px;
-		vertical-align: -2px;
-	}
-	.ai-q {
-		font-family: var(--font-serif);
-		font-size: var(--text-lead);
+	/* What the picked choice brings, at the top of the right side. */
+	.ai-what {
+		margin: 0 0 12px;
+		font-size: var(--text-body);
 		line-height: 24px;
-		color: var(--color-foreground);
-	}
-	.ai-sub {
-		display: block;
-		margin-top: 4px;
-		font-size: var(--text-small);
-		line-height: 20px;
-		color: var(--color-foreground-subtle);
-		text-wrap: pretty;
+		color: var(--color-foreground-muted);
 	}
 	.ai-follow {
 		margin-top: 16px;

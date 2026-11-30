@@ -8,8 +8,9 @@
 	again later (Welcome already passed), or with reduced motion, the page is
 	simply there.
 
-	The five answers are one list between hairlines. Each is a native radio,
-	so the arrow keys move between them. The pick turns the sheet's pieces
+	The five answers are Setup's one picker (SetupChoices), as on every step
+	that asks for a choice. Each is a native radio, so the arrow keys move
+	between them. The pick turns the sheet's pieces
 	into a picture of that answer (WelcomeSheet.svelte). It is the profile's
 	`start_with` ($lib/settings/startWith). It waits on this device until a
 	server takes it, which before pairing is once this device has one
@@ -35,6 +36,7 @@
 <script lang="ts">
 	import { onMount } from "svelte";
 	import Button from "$lib/components/Button.svelte";
+	import SetupChoices from "../SetupChoices.svelte";
 	import WelcomeSheet from "../welcome/WelcomeSheet.svelte";
 	import { SHEET_H } from "../welcome/life";
 	import { START_WITH, type StartWith } from "$lib/settings/startWith";
@@ -161,22 +163,8 @@
 		</div>
 
 		<div class="answers" bind:clientHeight={answersH}>
-			<div class="opts" role="radiogroup" aria-labelledby="welcome-question" inert={!shown}>
-				{#each START_WITH as c, k (c.id)}
-					<label class="opt rise5" class:on={pick === c.id} style:--d={s(T + 0.1 + k * 0.05)}>
-						<input
-							type="radio"
-							name="start-with"
-							value={c.id}
-							checked={pick === c.id}
-							aria-labelledby="start-with-{c.id}"
-							aria-describedby="start-with-{c.id}-line"
-							onchange={() => choose(c.id)}
-						/>
-						<span class="opt-title" id="start-with-{c.id}">{c.title}</span>
-						<span class="opt-line" id="start-with-{c.id}-line">{c.line}</span>
-					</label>
-				{/each}
+			<div class="opts rise5" style:--d={s(T + 0.1)} inert={!shown}>
+				<SetupChoices label="What brings you here?" name="start-with" choices={START_WITH} value={pick} onchange={(id) => choose(id as StartWith)} />
 			</div>
 
 			<div class="go rise5" style:--d={s(T + 0.4)} inert={!shown}>
@@ -274,48 +262,6 @@
 		align-self: start;
 		margin-top: 40px;
 	}
-	.opts {
-		display: flex;
-		flex-direction: column;
-	}
-	.frame .opt {
-		position: relative;
-		display: flex;
-		flex-direction: column;
-		margin: 0;
-		padding: 12px;
-		border-top: 1px solid var(--color-border);
-		cursor: pointer;
-		transition: background 0.18s var(--ease-premium);
-	}
-	.frame .opt:last-child {
-		border-bottom: 1px solid var(--color-border);
-	}
-	.opt:not(.on):hover {
-		background: var(--hover-bg);
-	}
-	.opt.on {
-		background: var(--active-bg);
-	}
-	.opt input {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		margin: 0;
-		opacity: 0;
-		pointer-events: none;
-	}
-	.opt-title {
-		font-family: var(--font-serif);
-		font-size: var(--text-heading);
-		line-height: 28px;
-	}
-	.opt-line {
-		font-size: var(--text-small);
-		line-height: 20px;
-		color: var(--color-foreground-subtle);
-	}
-
 	.go {
 		display: flex;
 		align-items: center;

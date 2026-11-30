@@ -57,8 +57,8 @@ const button = (name: string) =>
 	[...target.querySelectorAll('button')].find((b) => b.textContent?.trim() === name) as HTMLButtonElement | undefined;
 /** The card for an answer: `mini` or `here`. */
 const radio = (value: string) =>
-	target.querySelector<HTMLButtonElement>(`[role="radio"][aria-describedby="server-line-${value}"]`);
-const picked = (value: string) => radio(value)?.getAttribute('aria-checked') === 'true';
+	target.querySelector<HTMLInputElement>(`input[type="radio"][name="server"][value="${value}"]`);
+const picked = (value: string) => radio(value)?.checked === true;
 const h1 = () => target.querySelector('h1')?.textContent;
 /** The install section under way. */
 const current = () => target.querySelector('[aria-current="step"]')?.textContent?.trim();
