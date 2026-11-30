@@ -27,6 +27,7 @@ import siSpotify from '@iconify-icons/simple-icons/spotify';
 import siStrava from '@iconify-icons/simple-icons/strava';
 import siTodoist from '@iconify-icons/simple-icons/todoist';
 import siX from '@iconify-icons/simple-icons/x';
+import { hermesAgentMark, openclawMark } from './agent-marks';
 
 addIcon('simple-icons:amazon', siAmazon);
 addIcon('simple-icons:claude', siClaude);
@@ -42,6 +43,8 @@ addIcon('simple-icons:spotify', siSpotify);
 addIcon('simple-icons:strava', siStrava);
 addIcon('simple-icons:todoist', siTodoist);
 addIcon('simple-icons:x', siX);
+addIcon('brand:hermes-agent', hermesAgentMark);
+addIcon('brand:openclaw', openclawMark);
 
 export interface Mark {
 	icon: string;
@@ -73,13 +76,14 @@ const TOOL_MARKS: Record<string, Mark> = {
 };
 
 /** The AI assistants on Setup's Chats step, by the provider the chat import
- *  writes. Hermes Agent and OpenClaw have no mark in the icon set, so they
- *  show a terminal, where both run, in ink. */
+ *  writes. Hermes Agent and OpenClaw are not in Simple Icons; their marks
+ *  come from their own projects (agent-marks.ts). OpenClaw's lobster keeps
+ *  its own colors. */
 const CHAT_MARKS: Record<string, Mark> = {
 	chatgpt: { icon: 'simple-icons:openai' },
 	claude: { icon: 'simple-icons:claude', color: '#D97757' },
-	hermes: { icon: 'mynaui:terminal' },
-	openclaw: { icon: 'mynaui:terminal' }
+	hermes: { icon: 'brand:hermes-agent' },
+	openclaw: { icon: 'brand:openclaw' }
 };
 
 export function chatMark(provider: string): Mark {
