@@ -617,6 +617,7 @@
 <style>
 	.ai-tag {
 		margin-left: 8px;
+		font-family: var(--font-sans);
 		padding: 0 8px;
 		border-radius: var(--radius-full);
 		background: color-mix(in srgb, var(--color-primary) 14%, transparent);

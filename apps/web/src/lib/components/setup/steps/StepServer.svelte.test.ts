@@ -443,8 +443,10 @@ describe('Install on this Mac', () => {
 	it('installs the released server unless Beta is chosen', async () => {
 		bridge.serverInstallTakesChannel.mockResolvedValue(true);
 		await chooseHere();
-		expect(text()).toContain('Releases that have been tested.');
-		expect(text()).toContain('Builds before they’re released, for testing. They can break.');
+		// Beta waits behind a quiet link, so nobody picks it by accident.
+		expect(text()).toContain('Installs the released server.');
+		expect(target.querySelector('input[name="server-build"]')).toBeNull();
+		expect(text()).not.toContain('They can break.');
 		button('Install on this Mac')!.click();
 		await vi.advanceTimersByTimeAsync(0);
 		expect(bridge.startServerInstall).toHaveBeenCalledWith('stable');
@@ -453,6 +455,10 @@ describe('Install on this Mac', () => {
 	it('installs an early build when Beta is chosen', async () => {
 		bridge.serverInstallTakesChannel.mockResolvedValue(true);
 		await chooseHere();
+		button('Choose a beta build instead')!.click();
+		flushSync();
+		expect(text()).toContain('Releases that have been tested.');
+		expect(text()).toContain('Builds before they’re released, for testing. They can break.');
 		const builds = [...target.querySelectorAll<HTMLInputElement>('input[name="server-build"]')];
 		expect(builds).toHaveLength(2);
 		builds[1].click();

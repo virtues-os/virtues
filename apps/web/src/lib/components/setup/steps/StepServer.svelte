@@ -266,6 +266,9 @@
 	let takesChannel = $state(false);
 	/** Which build to install here. */
 	let channel = $state<ServerChannel>("stable");
+	/** The choice of build is open: only after "Choose a beta build
+	 *  instead", or once a released install has said to choose Beta. */
+	let showBuilds = $state(false);
 	let install = $state<ServerInstallStatus | null>(null);
 	/** The install could not start, or failed, in words for the person. */
 	let installError = $state<string | null>(null);
@@ -409,6 +412,8 @@
 			}
 			if (s.state === "failed" || s.state === "done") {
 				installError = installFailure(s.error);
+				// Told to choose Beta: the choice is open when they go back.
+				if (/Linux-only/i.test(s.error ?? "")) showBuilds = true;
 				return;
 			}
 			await new Promise((r) => setTimeout(r, INSTALL_POLL_MS));
@@ -692,22 +697,31 @@
 				</p>
 				<p>You can move to a mini computer later, from Settings › Server › Move your server.</p>
 				{#if canInstall && takesChannel}
-					<div class="server-builds" role="radiogroup" aria-label="Which build to install">
-						<label class="server-build">
-							<input type="radio" name="server-build" checked={channel === "stable"} onchange={() => (channel = "stable")} />
-							<span>
-								<span class="server-build-name">Released</span>
-								<span class="server-build-sub">{RELEASED}</span>
-							</span>
-						</label>
-						<label class="server-build">
-							<input type="radio" name="server-build" checked={channel === "prerelease"} onchange={() => (channel = "prerelease")} />
-							<span>
-								<span class="server-build-name">Beta</span>
-								<span class="server-build-sub">{BETA}</span>
-							</span>
-						</label>
-					</div>
+					<!-- The released server unless asked: Beta sits behind a quiet
+					     link, so nobody picks a build that can break by accident. -->
+					{#if showBuilds}
+						<div class="server-builds" role="radiogroup" aria-label="Which build to install">
+							<label class="server-build">
+								<input type="radio" name="server-build" checked={channel === "stable"} onchange={() => (channel = "stable")} />
+								<span>
+									<span class="server-build-name">Released</span>
+									<span class="server-build-sub">{RELEASED}</span>
+								</span>
+							</label>
+							<label class="server-build">
+								<input type="radio" name="server-build" checked={channel === "prerelease"} onchange={() => (channel = "prerelease")} />
+								<span>
+									<span class="server-build-name">Beta</span>
+									<span class="server-build-sub">{BETA}</span>
+								</span>
+							</label>
+						</div>
+					{:else}
+						<p class="setup-quiet">
+							Installs the released server.
+							<TextAction inline onclick={() => (showBuilds = true)}>Choose a beta build instead</TextAction>
+						</p>
+					{/if}
 				{/if}
 				{#if !canInstall && installSupport === "update"}
 					<p class="setup-quiet">Update the Virtues app to install the server from here.</p>
@@ -1086,6 +1100,8 @@
 	.server-install-line pre,
 	.server-install-line code {
 		flex: 1;
+		padding: 0;
+		border: 0;
 		background: transparent;
 		color: inherit;
 		white-space: pre-wrap;
