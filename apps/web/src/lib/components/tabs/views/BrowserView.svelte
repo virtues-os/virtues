@@ -164,10 +164,14 @@
 
 	// Tell the shell where the pane is, or that it is not on screen.
 	let raf = 0;
+	// Set on teardown, so a report loop still running stops instead of
+	// reporting for a tab that is gone.
+	let destroyed = false;
 	function report() {
+		if (destroyed) return;
 		cancelAnimationFrame(raf);
 		raf = requestAnimationFrame(() => {
-			if (!available) return;
+			if (destroyed || !available) return;
 			// The Mac has one native page for every Browser tab, and it keeps the
 			// last page loaded. A tab with no address keeps it hidden, so a new
 			// tab shows its empty state instead of an earlier tab's page.
@@ -187,7 +191,7 @@
 		const until = performance.now() + ms;
 		const tick = () => {
 			report();
-			if (performance.now() < until) requestAnimationFrame(tick);
+			if (!destroyed && performance.now() < until) requestAnimationFrame(tick);
 		};
 		tick();
 	}
@@ -239,6 +243,7 @@
 	});
 
 	onDestroy(() => {
+		destroyed = true;
 		cancelAnimationFrame(raf);
 		unlisten?.();
 		resizeObserver?.disconnect();
