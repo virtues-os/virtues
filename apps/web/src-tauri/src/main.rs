@@ -1651,10 +1651,14 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))
         .expect("decode bundled tray icon");
 
-    TrayIconBuilder::with_id("main-tray")
+    // No tooltip. tray-icon opens the menu from its own mouse handler, so a
+    // click can leave AppKit's tooltip timer running with no exit event to
+    // cancel it. The tooltip then shows wherever the cursor is when the timer
+    // fires and stays on screen until the app quits. The button gets an
+    // accessibility label below so VoiceOver still names it.
+    let tray = TrayIconBuilder::with_id("main-tray")
         .icon(icon)
         .icon_as_template(true)
-        .tooltip("Virtues")
         .menu(&menu)
         .on_menu_event(move |app, event| match event.id.as_ref() {
             // The status line doubles as the door — it often names a problem
@@ -1669,6 +1673,20 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             _ => {}
         })
         .build(app)?;
+    let _ = tray.with_inner_tray_icon(|inner| {
+        use objc2::{msg_send, rc::Retained, runtime::AnyObject};
+        use objc2_foundation::NSString;
+        let Some(item) = inner.ns_status_item() else { return };
+        // SAFETY: `button` and `setAccessibilityLabel:` are NSStatusItem and
+        // NSAccessibility methods, and setup runs on the main thread.
+        unsafe {
+            let button: Option<Retained<AnyObject>> = msg_send![&*item, button];
+            if let Some(button) = button {
+                let label = NSString::from_str("Virtues");
+                let _: () = msg_send![&*button, setAccessibilityLabel: &*label];
+            }
+        }
+    });
 
     // Keep the labels honest. A poll (not an event subscription) because the
     // collector is a separate daemon with no push channel back to this app.

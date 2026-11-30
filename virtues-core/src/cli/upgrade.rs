@@ -74,15 +74,18 @@ pub async fn run(
     ui::kv("target", target);
     println!();
 
-    // Cheap no-op detection works only for STABLE tags, where the semver is
-    // the whole identity. Prerelease/edge builds all report the bare crate
-    // version, so equality there means nothing — those fall through to the
-    // SHA comparison after download (the fix for "edge→edge is impossible").
-    // `--force` bypasses every equality short-circuit, and so does `--only`:
-    // refreshing the running release's web/ is what it is for.
+    // Cheap no-op detection for any versioned tag, stable or `-staging.N`:
+    // `current` is the baked release tag, so equal strings mean the same
+    // release. Without this, a box already on the newest prerelease started
+    // the upgrade unit, which downloaded the tarball only to find the same SHA,
+    // and the person at the terminal never saw that it had nothing to do.
+    // The rolling `edge` tag does not start with a digit and still falls
+    // through to the SHA comparison after download. `--force` bypasses every
+    // equality short-circuit, and so does `--only`: refreshing the running
+    // release's web/ is what it is for.
     let skip_if_current = equality_short_circuits(force, &only);
-    let is_stable_tag = !target.contains('-') && target.chars().next().is_some_and(|c| c.is_ascii_digit());
-    if skip_if_current && is_stable_tag && target == current {
+    let is_version_tag = target.chars().next().is_some_and(|c| c.is_ascii_digit());
+    if skip_if_current && is_version_tag && target == current {
         ui::ok(&format!("already on {current} — nothing to do (--force to reinstall)"));
         return Ok(());
     }
