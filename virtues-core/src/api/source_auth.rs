@@ -857,12 +857,26 @@ mod account_lookup {
     use std::time::Duration;
 
     /// One place a provider answers with the account's address: a URL to GET
-    /// with the grant's access token, and a JSON pointer to the address in
-    /// the answer.
+    /// with the grant's access token, a JSON pointer to the address in the
+    /// answer, and what kind of name that is.
     #[derive(Debug, Clone, Copy)]
     pub(super) struct Lookup<'a> {
         pub url: &'a str,
         pub pointer: &'a str,
+        pub shape: Shape,
+    }
+
+    /// What a lookup's answer names the account by.
+    #[derive(Debug, Clone, Copy)]
+    pub(super) enum Shape {
+        /// An email address. A value without an `@` is not one, so the next
+        /// lookup is tried. Lowercased, since providers ignore its case.
+        Email,
+        /// A handle, kept as `@handle` in lowercase, since providers ignore
+        /// its case.
+        Handle,
+        /// An account id, kept as the provider wrote it.
+        Id,
     }
 
     /// Google's lookups, in order, one under each scope the grant asks for:
@@ -877,21 +891,25 @@ mod account_lookup {
         Lookup {
             url: "https://gmail.googleapis.com/gmail/v1/users/me/profile",
             pointer: "/emailAddress",
+            shape: Shape::Email,
         },
         Lookup {
             url: "https://www.googleapis.com/calendar/v3/calendars/primary",
             pointer: "/id",
+            shape: Shape::Email,
         },
     ];
 
     /// Spotify names the account by its user id, which `/me` returns without
     /// any scope beyond the sign-in itself.
-    const SPOTIFY: &[Lookup<'static>] = &[Lookup { url: "https://api.spotify.com/v1/me", pointer: "/id" }];
+    const SPOTIFY: &[Lookup<'static>] =
+        &[Lookup { url: "https://api.spotify.com/v1/me", pointer: "/id", shape: Shape::Id }];
 
     /// X names the account by its handle, from `/2/users/me` under
     /// `users.read`. X bills reads to Virtues' app, and this is one read per
     /// sign-in.
-    const X: &[Lookup<'static>] = &[Lookup { url: "https://api.x.com/2/users/me", pointer: "/data/username" }];
+    const X: &[Lookup<'static>] =
+        &[Lookup { url: "https://api.x.com/2/users/me", pointer: "/data/username", shape: Shape::Handle }];
 
     /// The lookups for a source whose grants arrive naming no account. Empty
     /// for every other source.
@@ -940,10 +958,10 @@ mod account_lookup {
         NoAnswer(String),
     }
 
-    /// The address of the account `access_token` was granted for, in
-    /// lowercase, from the first lookup that answers with one. It is
-    /// lowercased because providers ignore case in an address and the box
-    /// compares it as a plain string. A lookup that gets no answer stops the
+    /// The name of the account `access_token` was granted for (an address,
+    /// a handle or an id, by the lookup's [`Shape`]), from the first lookup
+    /// that answers with one. The box compares it as a plain string, which is
+    /// why addresses and handles are lowercased. A lookup that gets no answer stops the
     /// rest, so the owner waits on the redirect for one timeout at most.
     /// `None` leaves the grant naming no account. The log line names each
     /// lookup and its reason, never the token or the answer.
@@ -982,12 +1000,25 @@ mod account_lookup {
             .json()
             .await
             .map_err(|_| Failure::NoAddress("the answer was not JSON".to_string()))?;
-        answer
+        let raw = answer
             .pointer(lookup.pointer)
             .and_then(|v| v.as_str())
-            .filter(|s| s.contains('@'))
-            .map(str::to_lowercase)
-            .ok_or_else(|| Failure::NoAddress("the answer had no address".to_string()))
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        name_from(raw, lookup.shape).ok_or_else(|| Failure::NoAddress("the answer had no address".to_string()))
+    }
+
+    /// The account name a lookup's raw answer gives, by its shape.
+    pub(super) fn name_from(raw: Option<&str>, shape: Shape) -> Option<String> {
+        let raw = raw?;
+        match shape {
+            Shape::Email => raw.contains('@').then(|| raw.to_lowercase()),
+            Shape::Handle => {
+                let handle = raw.trim_start_matches('@');
+                (!handle.is_empty()).then(|| format!("@{}", handle.to_lowercase()))
+            }
+            Shape::Id => Some(raw.to_string()),
+        }
     }
 }
 
@@ -1676,7 +1707,7 @@ mod tests {
             google
                 .iter()
                 .zip(here)
-                .map(|(lookup, url)| account_lookup::Lookup { url, pointer: lookup.pointer })
+                .map(|(lookup, url)| account_lookup::Lookup { url, pointer: lookup.pointer, shape: lookup.shape })
                 .collect()
         }
 
@@ -1686,11 +1717,24 @@ mod tests {
     }
 
     #[test]
+    fn each_lookup_names_the_account_in_its_own_shape() {
+        use account_lookup::{name_from, Shape};
+        assert_eq!(name_from(Some("David@Example.com"), Shape::Email).as_deref(), Some("david@example.com"));
+        assert_eq!(name_from(Some("primary"), Shape::Email), None, "a calendar id that is not an address");
+        assert_eq!(name_from(Some("DavidOkafor"), Shape::Handle).as_deref(), Some("@davidokafor"));
+        assert_eq!(name_from(Some("@nick"), Shape::Handle).as_deref(), Some("@nick"));
+        assert_eq!(name_from(Some("@"), Shape::Handle), None);
+        assert_eq!(name_from(Some("31abcXYZ"), Shape::Id).as_deref(), Some("31abcXYZ"));
+        assert_eq!(name_from(None, Shape::Id), None);
+    }
+
+    #[test]
     fn only_grants_that_name_no_account_are_looked_up() {
         assert_eq!(account_lookup::lookups_for("google").len(), 2);
         let x = account_lookup::lookups_for("x");
         assert_eq!(x.len(), 1);
         assert_eq!((x[0].url, x[0].pointer), ("https://api.x.com/2/users/me", "/data/username"));
+        assert_eq!(account_lookup::lookups_for("spotify").len(), 1);
         for source in ["strava", "notion", "plaid", "example_source"] {
             assert!(account_lookup::lookups_for(source).is_empty(), "{source}");
         }
@@ -1824,7 +1868,7 @@ mod tests {
         )
         .await;
         let lookups = [
-            account_lookup::Lookup { url: &closed, pointer: "/emailAddress" },
+            account_lookup::Lookup { url: &closed, pointer: "/emailAddress", shape: account_lookup::Shape::Email },
             next.lookups()[0],
         ];
         let mut fresh = grant("at-fresh", Some(3600));
