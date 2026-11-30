@@ -613,9 +613,12 @@
 	 * today or before. The List then opens on nothing, and the right side
 	 * shows your own background with one line, as home does. It counts
 	 * nothing and has nothing to keep up, so missing it costs nothing.
+	 *
+	 * That picture is the Inbox's. Tasks is where every task lives, so it
+	 * keeps its list and opens on the first task whatever day it is.
 	 */
 	const clearToday = $derived(
-		listReady && !q && listOnly.length === 0 && !items.some((it) => it.triage || (it.task && it.ring <= 1)),
+		!tasksOnly && listReady && !q && listOnly.length === 0 && !items.some((it) => it.triage || (it.task && it.ring <= 1)),
 	);
 	/**
 	 * A task that leaves the Inbox while it is on the right side stays there:
@@ -818,11 +821,12 @@
 	 * The List is empty: nothing of yours is waiting at all, today or later.
 	 * Then the whole Inbox shows your background, with the capture line over
 	 * it. What your server needs to keep running is not yours to sort, so it
-	 * does not count; a quiet button on the picture opens it.
+	 * does not count; a quiet button on the picture opens it. Tasks with no
+	 * tasks says so in its list instead (`noTasks`).
 	 */
 	const upkeepRows = $derived(sections.find((s) => s.key === 'upkeep')?.rows ?? []);
 	const atEmpty = $derived(
-		view === 'list' && listReady && tasksStore.loaded && !q && !current && !thread && sections.every((s) => s.key === 'upkeep'),
+		!tasksOnly && view === 'list' && listReady && tasksStore.loaded && !q && !current && !thread && sections.every((s) => s.key === 'upkeep'),
 	);
 	/**
 	 * Nothing needs you today, but later things are listed: the List stays on
@@ -1013,13 +1017,8 @@
 <!-- An Inbox with nothing in it: what it is for, and the ways to start. -->
 {#snippet emptyInbox()}
 	<div class="inbox-empty">
-		{#if tasksOnly}
-			<h2 class="h2">You have no open tasks.</h2>
-			<p class="para">Tasks you add show up here, under the day they are for.</p>
-		{:else}
-			<h2 class="h2">Your inbox is empty.</h2>
-			<p class="para">Tasks you add show up here. So do notes and questions from your server, once it has something to read.</p>
-		{/if}
+		<h2 class="h2">Your inbox is empty.</h2>
+		<p class="para">Tasks you add show up here. So do notes and questions from your server, once it has something to read.</p>
 		{#if anyReminded}
 			<p class="para">
 				{#if nextBack}The next one comes back {remindPhrase(nextBack, now)}.{/if}
@@ -1192,6 +1191,18 @@
 				<!-- The background fills the Inbox (below the bar); the capture
 				     line stays, so there is always a way to add one. -->
 				<div class="body">{#if !phone}{@render captureLine(false)}{/if}</div>
+			{:else if sections.length === 0 && tasksStore.loaded && !q && tasksOnly}
+				<!-- No open tasks: the capture line stays where the list starts, so
+				     the next task goes in the same way. -->
+				<div class="body listed">
+					{#if !phone}{@render captureLine(false)}{/if}
+					<p class="clear">
+						You have no open tasks.
+						{#if anyReminded}
+							<TextAction inline onclick={() => (showReminded = true)}>Show tasks set for later</TextAction>
+						{/if}
+					</p>
+				</div>
 			{:else if sections.length === 0 && tasksStore.loaded && !q}
 				{@render emptyInbox()}
 			{:else}
@@ -1329,7 +1340,7 @@
 					<!-- The list is already on the left, so the right side does not repeat it. -->
 					{#if sections.length > 0}
 						<p class="reader-empty">Choose something to see it here.</p>
-					{:else if listReady && tasksStore.loaded && !q}
+					{:else if listReady && tasksStore.loaded && !q && !tasksOnly}
 						{@render emptyInbox()}
 					{/if}
 				{:else}
