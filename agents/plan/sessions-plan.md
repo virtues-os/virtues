@@ -2,7 +2,7 @@
 
 **Status:** Proposed 2026-11-29, revised the same day after an audit. The word,
 the page's main choices and three of the plan's decisions are the project
-owner's. Slices 0 to 4 are built on wave and have not been run on a real
+owner's. Slices 0 to 5 are built on wave and have not been run on a real
 server.
 
 ## Why records need a session
@@ -527,8 +527,29 @@ phone number or an address, and is sent as "Them". Nothing on a page marks it.
    estimate is about 50 a second, so 100,000 messages take about half an hour
    of drain time and a million about five and a half hours, spread over the
    drain's runs. Conversations add about one record for every five messages.
-5. **Audio onto the shape.** Shared columns, minted ids, the added boundary
-   features, embedding, and the day article reading audio conversations.
+5. **Audio onto the shape. Built 2026-11-30, not yet run on a real server.**
+   Migration 0130 renames `chunk_count` to `member_count` and gives
+   `data_audio_session` the shared columns (people, title, summary and who
+   wrote it, open and closed, your title, opened). `sessionize_day` now keeps
+   each session's id through a re-cut by the chunks two cuts share, redirects
+   an id it merged away, and drops a model's text from a session that lost a
+   chunk. The carrying, redirects, links and search eviction moved out of the
+   message sessionizer into `sessionize/carry.rs`, which both kinds use.
+   Sessions with speech are searchable ("Recorded conversation, <day>", then
+   the stitched chunk summaries). The day article groups its transcripts by
+   the audio session holding each chunk and cuts the day's sessions itself
+   before reading; the ten-minute rule is deleted. Nothing writes audio titles
+   or summaries yet, and the conversation page does not open audio sessions.
+
+   **The added boundaries are measured, not on (the project owner, 11-30:
+   "Measure first").** `virtues audio-check [--days N]` prints, as counts
+   only, how often a change of place (location visits), a meeting's start or
+   end (a timed calendar event with someone invited, not declined), and a
+   silence of 30 minutes or more (a gap, or a run of chunks with no speech)
+   would cut, and how many of those cuts today's changepoint already makes
+   within a chunk. Call start and stop has no source yet: no call recordings
+   reach the server. Turning any boundary on waits for the numbers from a real
+   server.
 6. **Email conversations and AI chats.**
 7. **Threads.** Items that link conversations and exchanges, magnets filing
    them, the Lite call filing into Automatic threads and suggesting the rest,

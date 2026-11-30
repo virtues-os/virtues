@@ -20,6 +20,7 @@
 //! `agents/build/event-timeline.md`.
 
 pub mod audio;
+pub mod carry;
 pub mod changepoint;
 pub mod labels;
 pub mod messages;

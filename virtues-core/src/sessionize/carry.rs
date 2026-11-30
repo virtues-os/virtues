@@ -1,0 +1,172 @@
+//! How a session keeps its id through a re-cut, for every session kind.
+//!
+//! A thread, a link or a search hit names a session by id, so the id must
+//! survive backfill, deletions and boundaries that move. It is minted once
+//! ([`mint`]) and carried by the members two cuts share ([`carry`]): a re-cut
+//! pairs each new session with the old one it shares the most members with,
+//! and that session keeps its id. [`settle`] then tidies what pointed at the
+//! ids that did not survive: redirects, links and search rows. See
+//! `agents/plan/sessions-plan.md`, "Ids".
+//!
+//! Members are matched by time: a member belongs to the old session whose
+//! span holds its time. Message conversations and audio sessions both cut a
+//! time-ordered list, so one rule serves both.
+
+use std::collections::HashMap;
+
+use chrono::{DateTime, Utc};
+use sqlx::PgConnection;
+
+use crate::error::Result;
+
+/// Pair new pieces with old ones by shared members. `shared[n]` maps each old
+/// piece's index to how many members it shares with new piece `n`. Returns,
+/// for each new piece, the old piece whose id it keeps. The largest overlaps
+/// pair first, and each old piece goes to at most one new piece, so when a
+/// session splits, the half with more members keeps the id.
+pub fn carry(shared: &[HashMap<usize, usize>]) -> Vec<Option<usize>> {
+    let mut pairs: Vec<(usize, usize, usize)> =
+        shared.iter().enumerate().flat_map(|(n, m)| m.iter().map(move |(&o, &c)| (c, n, o))).collect();
+    // Largest overlap first; ties to the earlier piece on both sides.
+    pairs.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    let mut out = vec![None; shared.len()];
+    let mut taken = std::collections::HashSet::new();
+    for (_, n, o) in pairs {
+        if out[n].is_none() && !taken.contains(&o) {
+            out[n] = Some(o);
+            taken.insert(o);
+        }
+    }
+    out
+}
+
+/// The index of the old span holding `at`. `spans` are sorted and do not
+/// overlap.
+pub fn holder(spans: &[(DateTime<Utc>, DateTime<Utc>)], at: DateTime<Utc>) -> Option<usize> {
+    let i = spans.partition_point(|(start, _)| *start <= at);
+    let i = i.checked_sub(1)?;
+    (at <= spans[i].1).then_some(i)
+}
+
+/// How many members each new piece shares with each old span. `times` holds
+/// each member's time, and each piece is a range of them.
+pub fn overlaps(
+    times: &[DateTime<Utc>],
+    pieces: &[std::ops::Range<usize>],
+    old: &[(DateTime<Utc>, DateTime<Utc>)],
+) -> Vec<HashMap<usize, usize>> {
+    pieces
+        .iter()
+        .map(|r| {
+            let mut m = HashMap::new();
+            for at in &times[r.clone()] {
+                if let Some(o) = holder(old, *at) {
+                    *m.entry(o).or_default() += 1;
+                }
+            }
+            m
+        })
+        .collect()
+}
+
+/// Whether a piece that kept old piece `carried`'s id has fewer of its members
+/// than that piece had: some were deleted or moved to a neighbor.
+pub fn lost_members(shared: &HashMap<usize, usize>, carried: Option<usize>, had: impl Fn(usize) -> i32) -> bool {
+    let Some(o) = carried else { return false };
+    let kept = shared.get(&o).copied();
+    kept.map_or(true, |k| k < had(o).max(0) as usize)
+}
+
+/// A new id: unique, and tied to nothing that can change.
+pub fn mint(prefix: &str, parent: &str) -> String {
+    crate::ids::generate_id(prefix, &[parent, &uuid::Uuid::new_v4().to_string()])
+}
+
+/// After a re-cut has written its new sessions, settle the old ids. Returns
+/// the old ids no new session kept.
+///
+/// - An old id that no new session kept points at the new session holding
+///   most of its members, so a link to it still opens the session. Redirects
+///   that pointed at it move along; with no members left anywhere, they go.
+/// - A session that is gone takes its links with it, and one that lost
+///   members keeps its links without their reasons, which were written from
+///   its words.
+/// - A session that is gone leaves the search index. One that changed is
+///   embedded again by the indexer, because its text changed.
+///
+/// `old_ids` and `shared` are indexed as [`overlaps`] indexed them; `new_ids`
+/// holds the new sessions' ids in cut order.
+pub async fn settle(
+    tx: &mut PgConnection,
+    ontology: &str,
+    old_ids: &[String],
+    kept_ids: &[String],
+    lost_ids: &[String],
+    new_ids: &[String],
+    shared: &[HashMap<usize, usize>],
+) -> Result<Vec<String>> {
+    let gone: Vec<String> = old_ids.iter().filter(|o| !kept_ids.contains(o)).cloned().collect();
+    for (o, old_id) in old_ids.iter().enumerate() {
+        if kept_ids.contains(old_id) {
+            continue;
+        }
+        let heir = shared
+            .iter()
+            .enumerate()
+            .filter_map(|(n, m)| m.get(&o).map(|k| (*k, n)))
+            .max()
+            .map(|(_, n)| new_ids[n].clone());
+        match heir {
+            Some(to) => {
+                sqlx::query("UPDATE wiki_session_redirects SET to_id = $3 WHERE from_ontology = $1 AND to_id = $2")
+                    .bind(ontology)
+                    .bind(old_id)
+                    .bind(&to)
+                    .execute(&mut *tx)
+                    .await?;
+                sqlx::query(
+                    "INSERT INTO wiki_session_redirects (from_ontology, from_id, to_id) VALUES ($1, $2, $3) \
+                     ON CONFLICT (from_ontology, from_id) DO UPDATE SET to_id = EXCLUDED.to_id",
+                )
+                .bind(ontology)
+                .bind(old_id)
+                .bind(&to)
+                .execute(&mut *tx)
+                .await?;
+            }
+            None => {
+                sqlx::query("DELETE FROM wiki_session_redirects WHERE from_ontology = $1 AND to_id = $2")
+                    .bind(ontology)
+                    .bind(old_id)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+        }
+    }
+    // A redirect never names a session that exists again under its own id.
+    sqlx::query("DELETE FROM wiki_session_redirects WHERE from_ontology = $1 AND from_id = ANY($2)")
+        .bind(ontology)
+        .bind(new_ids)
+        .execute(&mut *tx)
+        .await?;
+
+    sqlx::query(
+        "DELETE FROM wiki_session_links \
+         WHERE (from_ontology = $1 AND from_id = ANY($2)) OR (to_ontology = $1 AND to_id = ANY($2))",
+    )
+    .bind(ontology)
+    .bind(&gone)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "UPDATE wiki_session_links SET reason = NULL, updated_at = now() \
+         WHERE reason IS NOT NULL \
+           AND ((from_ontology = $1 AND from_id = ANY($2)) OR (to_ontology = $1 AND to_id = ANY($2)))",
+    )
+    .bind(ontology)
+    .bind(lost_ids)
+    .execute(&mut *tx)
+    .await?;
+    crate::search::evict::evict_records(&mut *tx, &[ontology], &gone).await?;
+    Ok(gone)
+}

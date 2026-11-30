@@ -961,6 +961,16 @@ pub enum Commands {
         days: Option<i32>,
     },
 
+    /// Count how often each proposed audio boundary would cut (a change of
+    /// place, a meeting's start or end, a long silence) against today's cuts.
+    /// Prints aggregate counts only.
+    #[command(hide = true)]
+    AudioCheck {
+        /// Only the last this many days. Omit for every day with audio.
+        #[arg(long)]
+        days: Option<i32>,
+    },
+
     /// Label gaps between messages as the same conversation or a new one. Shows
     /// message text on this terminal and keeps the labels on this server.
     #[command(hide = true)]

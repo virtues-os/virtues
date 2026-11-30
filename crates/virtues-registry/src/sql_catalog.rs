@@ -249,7 +249,7 @@ pub fn get_table_metadata() -> HashMap<&'static str, TableMetadata> {
     m.insert("data_audio_session", TableMetadata {
         description: "Conversations, derived by grouping adjacent transcription chunks into one sitting",
         category: "communication",
-        key_columns: &["started_at", "ended_at", "speaker_mode", "chunk_count", "content"],
+        key_columns: &["started_at", "ended_at", "speaker_mode", "member_count", "content"],
         join_hint: None,
         note: None,
     });

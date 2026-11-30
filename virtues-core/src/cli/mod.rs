@@ -22,6 +22,7 @@ pub mod report_crash;
 pub mod reset;
 pub mod restore;
 pub mod search_eval;
+pub mod audio_check;
 pub mod session_check;
 pub mod slots;
 pub mod storage;
@@ -474,6 +475,11 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
             if o.failed > 0 {
                 std::process::exit(1);
             }
+        }
+
+        Commands::AudioCheck { days } => {
+            virtues.database.connect().await?;
+            audio_check::check(virtues.database.pool(), days).await?;
         }
 
         Commands::SessionCheck { days } => {

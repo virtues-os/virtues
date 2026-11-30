@@ -47,6 +47,9 @@ use std::collections::HashMap;
 use chrono::{DateTime, Datelike as _, Duration, NaiveDate, TimeZone, Utc};
 use sqlx::{PgPool, Row};
 
+use super::carry::{carry, lost_members, mint, overlaps};
+#[cfg(test)]
+use super::carry::holder;
 use crate::error::Result;
 
 /// The ontology name of a message session, and what an exchange's
@@ -220,55 +223,6 @@ pub fn cut(msgs: &[Msg], nights: &Nights, exchange_gap: Duration) -> Vec<Cut> {
     exchanges.push(ex_start..msgs.len());
     out.push(Cut { members: start..msgs.len(), exchanges });
     out
-}
-
-/// Pair new pieces with old ones by shared members. `shared[n]` maps each old
-/// piece's index to how many members it shares with new piece `n`. Returns,
-/// for each new piece, the old piece whose id it keeps. The largest overlaps
-/// pair first, and each old piece goes to at most one new piece, so when a
-/// session splits, the half with more members keeps the id.
-pub fn carry(shared: &[HashMap<usize, usize>]) -> Vec<Option<usize>> {
-    let mut pairs: Vec<(usize, usize, usize)> =
-        shared.iter().enumerate().flat_map(|(n, m)| m.iter().map(move |(&o, &c)| (c, n, o))).collect();
-    // Largest overlap first; ties to the earlier piece on both sides.
-    pairs.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
-    let mut out = vec![None; shared.len()];
-    let mut taken = std::collections::HashSet::new();
-    for (_, n, o) in pairs {
-        if out[n].is_none() && !taken.contains(&o) {
-            out[n] = Some(o);
-            taken.insert(o);
-        }
-    }
-    out
-}
-
-/// For each message, the index of the old span holding its time. `spans` are
-/// sorted and do not overlap.
-fn holder(spans: &[(DateTime<Utc>, DateTime<Utc>)], at: DateTime<Utc>) -> Option<usize> {
-    let i = spans.partition_point(|(start, _)| *start <= at);
-    let i = i.checked_sub(1)?;
-    (at <= spans[i].1).then_some(i)
-}
-
-/// How many members each new piece shares with each old span.
-fn overlaps(
-    msgs: &[Msg],
-    pieces: &[std::ops::Range<usize>],
-    old: &[(DateTime<Utc>, DateTime<Utc>)],
-) -> Vec<HashMap<usize, usize>> {
-    pieces
-        .iter()
-        .map(|r| {
-            let mut m = HashMap::new();
-            for msg in &msgs[r.clone()] {
-                if let Some(o) = holder(old, msg.at) {
-                    *m.entry(o).or_default() += 1;
-                }
-            }
-            m
-        })
-        .collect()
 }
 
 /// What a pass needs besides the messages.
@@ -445,7 +399,8 @@ pub async fn resessionize(pool: &PgPool, conversation_id: &str, from: Option<Dat
     let cuts = cut(&msgs, &ctx.nights, ctx.exchange_gap);
     let old_spans: Vec<(DateTime<Utc>, DateTime<Utc>)> = old.iter().map(|o| (o.started_at, o.ended_at)).collect();
     let session_ranges: Vec<std::ops::Range<usize>> = cuts.iter().map(|c| c.members.clone()).collect();
-    let shared = overlaps(&msgs, &session_ranges, &old_spans);
+    let times: Vec<DateTime<Utc>> = msgs.iter().map(|m| m.at).collect();
+    let shared = overlaps(&times, &session_ranges, &old_spans);
     let carried = carry(&shared);
 
     let mut tx = pool.begin().await?;
@@ -537,7 +492,7 @@ pub async fn resessionize(pool: &PgPool, conversation_id: &str, from: Option<Dat
         // Exchanges carry inside the session that kept the id.
         let olds: &[OldExchange] = kept.and_then(|o| old_exchanges.get(&o.id)).map_or(&[], |v| v.as_slice());
         let ex_spans: Vec<(DateTime<Utc>, DateTime<Utc>)> = olds.iter().map(|e| (e.started_at, e.ended_at)).collect();
-        let ex_shared = overlaps(&msgs, &c.exchanges, &ex_spans);
+        let ex_shared = overlaps(&times, &c.exchanges, &ex_spans);
         let ex_carried = carry(&ex_shared);
         for (k, r) in c.exchanges.iter().enumerate() {
             let ex = &msgs[r.clone()];
@@ -565,76 +520,7 @@ pub async fn resessionize(pool: &PgPool, conversation_id: &str, from: Option<Dat
             outcome.exchanges += 1;
         }
     }
-    // An old id that no new session kept points at the session that holds
-    // most of its members, so a link to it still opens the conversation.
-    // Redirects that pointed at it move along with it; with no members left
-    // anywhere, they go.
-    let gone: Vec<String> = old_ids.iter().filter(|o| !kept_ids.contains(o)).cloned().collect();
-    for (o, old_session) in old.iter().enumerate() {
-        if kept_ids.contains(&old_session.id) {
-            continue;
-        }
-        let heir = (0..cuts.len())
-            .filter_map(|n| shared[n].get(&o).map(|k| (*k, n)))
-            .max()
-            .map(|(_, n)| new_ids[n].clone());
-        match heir {
-            Some(to) => {
-                sqlx::query("UPDATE wiki_session_redirects SET to_id = $3 WHERE from_ontology = $1 AND to_id = $2")
-                    .bind(ONTOLOGY)
-                    .bind(&old_session.id)
-                    .bind(&to)
-                    .execute(&mut *tx)
-                    .await?;
-                sqlx::query(
-                    "INSERT INTO wiki_session_redirects (from_ontology, from_id, to_id) VALUES ($1, $2, $3) \
-                     ON CONFLICT (from_ontology, from_id) DO UPDATE SET to_id = EXCLUDED.to_id",
-                )
-                .bind(ONTOLOGY)
-                .bind(&old_session.id)
-                .bind(&to)
-                .execute(&mut *tx)
-                .await?;
-            }
-            None => {
-                sqlx::query("DELETE FROM wiki_session_redirects WHERE from_ontology = $1 AND to_id = $2")
-                    .bind(ONTOLOGY)
-                    .bind(&old_session.id)
-                    .execute(&mut *tx)
-                    .await?;
-            }
-        }
-    }
-    // A redirect never names a session that exists again under its own id.
-    sqlx::query("DELETE FROM wiki_session_redirects WHERE from_ontology = $1 AND from_id = ANY($2)")
-        .bind(ONTOLOGY)
-        .bind(&new_ids)
-        .execute(&mut *tx)
-        .await?;
-
-    // Links follow their sessions: a session that is gone takes its links with
-    // it, and one that lost members keeps them without the reason, which was
-    // written from its words.
-    sqlx::query(
-        "DELETE FROM wiki_session_links \
-         WHERE (from_ontology = $1 AND from_id = ANY($2)) OR (to_ontology = $1 AND to_id = ANY($2))",
-    )
-    .bind(ONTOLOGY)
-    .bind(&gone)
-    .execute(&mut *tx)
-    .await?;
-    sqlx::query(
-        "UPDATE wiki_session_links SET reason = NULL, updated_at = now() \
-         WHERE reason IS NOT NULL \
-           AND ((from_ontology = $1 AND from_id = ANY($2)) OR (to_ontology = $1 AND to_id = ANY($2)))",
-    )
-    .bind(ONTOLOGY)
-    .bind(&lost_ids)
-    .execute(&mut *tx)
-    .await?;
-    // A session that is gone leaves the search index with it; one that changed
-    // is embedded again because its text changed.
-    crate::search::evict::evict_records(&mut tx, &[ONTOLOGY], &gone).await?;
+    let gone = super::carry::settle(&mut tx, ONTOLOGY, &old_ids, &kept_ids, &lost_ids, &new_ids, &shared).await?;
     tx.commit().await?;
     outcome.removed = gone.len();
     Ok(outcome)
@@ -680,19 +566,6 @@ pub(crate) async fn load_messages(
         });
     }
     Ok(msgs)
-}
-
-/// Whether a piece that kept old piece `carried`'s id has fewer of its members
-/// than that piece had: some were deleted or moved to a neighbor.
-fn lost_members(shared: &HashMap<usize, usize>, carried: Option<usize>, had: impl Fn(usize) -> i32) -> bool {
-    let Some(o) = carried else { return false };
-    let kept = shared.get(&o).copied();
-    kept.map_or(true, |k| k < had(o).max(0) as usize)
-}
-
-/// A new id: unique, and tied to nothing that can change.
-fn mint(prefix: &str, parent: &str) -> String {
-    crate::ids::generate_id(prefix, &[parent, &uuid::Uuid::new_v4().to_string()])
 }
 
 /// The session's words in order, for search: one line per turn, reactions

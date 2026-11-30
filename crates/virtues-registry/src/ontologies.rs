@@ -1117,8 +1117,10 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
         // coherent context (a conversation, a drive, a stretch of sleep), rolled up
         // from the 5-minute chunks by `sessionize::audio`. This is the "visit" of
         // audio: raw recording → chunk transcript → session, mirroring
-        // point → visit. No embedding/extraction here yet — those stay on the chunk
-        // ontology until search is repurposed (agents/build/event-timeline.md).
+        // point → visit. Sessions with speech are searchable as a whole: a header
+        // (how many voices, and the day in the home zone), the title and summary
+        // once written, then the stitched chunk summaries. The chunks stay
+        // searchable on their own ontology, for the exact words.
         OntologyDescriptor {
             name: "audio_session",
             display_name: "Audio Sessions",
@@ -1129,7 +1131,21 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
             source_streams: vec!["stream_ios_microphone"],
             timestamp_column: "started_at",
             end_timestamp_column: Some("ended_at"),
-            embedding: None,
+            embedding: Some(EmbeddingConfig {
+                embed_text_sql: "CASE WHEN t.speaker_mode >= 2 THEN 'Recorded conversation' ELSE 'Recorded audio' END \
+                    || ', ' || to_char(t.started_at AT TIME ZONE COALESCE( \
+                      (SELECT u.home_timezone FROM app_user_profile u \
+                       WHERE u.home_timezone IN (SELECT name FROM pg_timezone_names) LIMIT 1), 'UTC'), \
+                      'FMDay, FMMonth FMDD, YYYY') \
+                    || E'\n' || COALESCE(t.title || E'\n', '') || COALESCE(t.summary || E'\n', '') \
+                    || t.content",
+                content_type: "conversation",
+                title_sql: Some("t.title"),
+                preview_sql: "COALESCE(t.summary, SUBSTR(t.content, 1, 200))",
+                author_sql: None,
+                timestamp_sql: "t.started_at",
+                embed_where: Some("AND t.content IS NOT NULL AND t.content <> ''"),
+            }),
             extraction: None,
             temporal_type: TemporalType::Discrete,
             day_source: Some(DaySourceConfig {

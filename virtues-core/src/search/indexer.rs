@@ -1588,6 +1588,17 @@ mod date_tests {
                     .unwrap()
             }
         };
+        sqlx::query(
+            "INSERT INTO data_audio_session (id, started_at, ended_at, speaker_mode, member_count, content, source_table, source_provider)
+             VALUES ('aud_1', '2026-03-04T18:00:00Z', '2026-03-04T18:20:00Z', 2, 4, 'Talking about the garden.', 'test', 'test')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            text("audio_session", "data_audio_session").await,
+            "Recorded conversation, Wednesday, March 4, 2026\nTalking about the garden.",
+        );
         assert_eq!(text("communication_message", "data_communication_message").await, "iMessage with David Okafor\nYou: Sure");
         assert_eq!(
             text("message_session", "data_message_session").await,
