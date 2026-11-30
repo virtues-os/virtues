@@ -301,6 +301,7 @@ const TOOLS: Record<string, Presentation> = {
 	},
 	set_thread_status: { noun: "a thread", depth: 4, say: ["Writing where the thread stands", "Wrote where the thread stands"] },
 	make_suggestion: { noun: "a suggestion", depth: 4, say: ["Making a suggestion", "Made a suggestion"] },
+	add_note: { noun: "a note", depth: 4, say: ["Keeping a note", "Kept a note"] },
 	get_page_content: { noun: "a page", depth: 4, say: ["Reading a page", "Read a page"] },
 	create_page: { noun: "a new page", depth: 4, say: ["Writing a new page", "Wrote a new page"] },
 	edit_page: { noun: "a page", depth: 4, say: ["Editing a page", "Edited a page"] },

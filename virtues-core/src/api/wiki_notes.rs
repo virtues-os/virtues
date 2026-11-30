@@ -141,6 +141,35 @@ pub async fn create_note(
     .map_err(|e| Error::Database(format!("Failed to create note: {}", e)))
 }
 
+/// Keep a note the owner asked for out loud. It is theirs, in their words,
+/// so it is written as a human note; `source` is the record it was said in,
+/// when there is one, so the note can show where it came from.
+pub async fn create_note_from(
+    pool: &PgPool,
+    subject_type: &str,
+    subject_id: &str,
+    body: &str,
+    source: Option<&str>,
+) -> Result<Note> {
+    let body = body.trim();
+    if body.is_empty() {
+        return Err(Error::InvalidInput("A note needs a body".into()));
+    }
+    let sources: Vec<&str> = source.into_iter().collect();
+    sqlx::query_as::<_, Note>(&format!(
+        "INSERT INTO wiki_notes (subject_type, subject_id, kind, body, author, source_refs)
+         VALUES ($1, $2, 'memo', $3, 'human', $4)
+         RETURNING {NOTE_COLUMNS}"
+    ))
+    .bind(subject_type)
+    .bind(subject_id)
+    .bind(body)
+    .bind(serde_json::json!(sources))
+    .fetch_one(pool)
+    .await
+    .map_err(|e| Error::Database(format!("Failed to create note: {}", e)))
+}
+
 /// Close a note.
 ///
 /// `accepted` and `dismissed` are human acts. `absorbed` is the machine

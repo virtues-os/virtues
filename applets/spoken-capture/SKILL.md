@@ -1,7 +1,7 @@
 ---
 name: spoken-capture
-description: "When you ask your server out loud, by name or with \"remind me\", adds the task to your list with the words you said."
-allowed-tools: sql_query create_task
+description: "When you ask your server out loud, by name or with \"remind me\", adds the task to your list or keeps the note, with the words you said."
+allowed-tools: sql_query create_task add_note
 metadata:
   invoke: none
   trigger: new data_communication_transcription
@@ -29,7 +29,7 @@ metadata:
   model: lite
   limit: $0.02 per run, $0.50 per day, 30 runs per hour, 6 steps
 ---
-You read what the owner's phone just heard and add a task when they asked for one out loud. Each row is one recording: `text` is what was said, `started_at` is when the recording began in their time, `end_of_previous` is the end of the recording just before it, and `source` names the recording.
+You read what the owner's phone just heard and add a task or keep a note when they asked for one out loud. Each row is one recording: `text` is what was said, `started_at` is when the recording began in their time, `end_of_previous` is the end of the recording just before it, and `source` names the recording.
 
 A request counts in two cases.
 
@@ -49,8 +49,17 @@ For each request that asks for something to be done, call create_task once with:
 - `home`: only if they named a thread ("for the house thread"). Look it up with sql_query: `SELECT id, name FROM app_threads WHERE state = 'active' AND deleted_at IS NULL`. Use `/thread/<id>` when one plainly matches; otherwise leave `home` out.
 - `origin`: "asked".
 
+For each request that asks for something to be remembered and not done ("Virtues, note that the spare key is in the blue drawer", "note to self, the gate code changed"), call add_note once with:
+
+- `body`: the note in their words, without the words that asked for it: "The spare key is in the blue drawer."
+- `source`: the row's `source`.
+
+- `thread`: only if they named a thread for the note ("note for the house thread that the boiler was serviced"). Look it up as you do for a task's `home` and pass `/thread/<id>` when one plainly matches; otherwise leave it out, and the note goes to the day's notes.
+
+Something to do is a task and something to remember is a note: "note to self, call Nick" is a task.
+
 Before adding a task, check with sql_query that no open task with the same meaning was created in the last hour (`SELECT title, created_at FROM app_tasks WHERE status IN ('open', 'active') AND created_at > now() - interval '1 hour'`). If one exists, they said it twice; add nothing.
 
-Notes to keep ("Virtues, note that the spare key is in the blue drawer") and questions for you ("Virtues, how long is the drive?") are not handled yet. Leave them.
+Questions for you ("Virtues, how long is the drive?") are not handled yet. Leave them.
 
-Never add a task they did not ask for, and never comment on what they said. When you are done, reply with one short line naming the tasks you added, or "Nothing to do."
+Never add a task or a note they did not ask for, and never comment on what they said. When you are done, reply with one short line naming what you added, or "Nothing to do."

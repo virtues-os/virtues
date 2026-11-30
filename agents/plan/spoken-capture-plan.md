@@ -1,9 +1,9 @@
 # Spoken capture: things you say for your server to keep
 
 **Status:** Proposed 2026-11-30, rewritten the same day as a skill. What
-counts as a capture and the thirty-one decisions under "Decisions" are the
-project owner's; the rest is proposed. Slices 1 and 5 are built on wave and have not
-run on a server, and so is the server half of slice 2 (`POST /api/said`,
+counts as a capture and the thirty-two decisions under "Decisions" are the
+project owner's; the rest is proposed. Slices 1, 3 and 5 are built on wave and have
+not run on a server, and so is the server half of slice 2 (`POST /api/said`,
 `virtues-core/src/api/said.rs`). The phone half of slice 2 is not built: it
 needs a build on a device, and the four checks under "The door you open" come
 first. Slice 5 is the server's waits ("Step 1 in detail"). Slice 1 is: the skill, the runner rule, `create_task`'s source, deletion, the
@@ -171,10 +171,16 @@ request already made as a task in the last hour is skipped.
   (`source_url = /record/communication_transcription/<id>`), its notes hold
   the quote, and "Where it came from" reads "From what you said at 5:40 pm"
   above the transcript (decision 2). The run's record lists it as made.
-- **A note**, for every note request, in slice 3. It goes into the thread you
-  name ("note for the house thread that…"), and otherwise into that day's
-  notes on the day page (decision 3). Slice 3 checks where the day page's
-  "Write a note" stores a note and adds a tool that writes there.
+- **A note**, for every note request. It goes into that day's notes on the
+  day page, the ones "Write a note" writes (`wiki_notes` on the day), as your
+  note in your words, naming the recording it was said in (`add_note`,
+  `tools/notes.rs`). The day is the one you said it on, in your zone.
+  A note for a thread you name goes on a page called Notes in that thread's
+  folder (decision 32), one dated line per note with a link to the recording:
+  "Jan 3, 2030: The boiler was serviced." The page is found by its name among
+  the thread's pages and made on the thread's first note. A page you renamed
+  is yours, and the next note makes a new Notes page. A thread note is not
+  also written to the day's notes.
 - **A chat with the answer**, for a question addressed by name, in slice 4.
   Your server answers it on the chat slot, as if you had typed it, and the
   chat waits for you with the question and the answer. Once your phone can
@@ -684,7 +690,9 @@ will wake it sometimes.
    not built: one App Intent in the app, any phrase with the name, the
    outbox fallback, after the four checks on a device. In a CarPlay car this
    is the only way in, so it comes before the rest.
-3. **Notes**, into the named thread or the day's notes.
+3. **Notes.** Built: `add_note` writes into the day's notes, or onto the
+   Notes page in the folder of a thread you name, and the skill keeps a note
+   when you ask for one.
 4. **Questions addressed by name** through the mic, answered in that day's
    chat with tools that only read. `api/said.rs` opens the day's chat and
    starts the turn; it has no way yet to start one with fewer tools.
@@ -722,7 +730,16 @@ Found on 2026-11-30 by reading the plan and the build as a whole.
    against it with no phone. Proposed: a hidden command beside
    `virtues search-eval` that runs one skill's prompt over a file of invented
    rows and prints missed and wrong.
-5. **The other plans.** [thread-agent-plan.md](thread-agent-plan.md) still
+5. **A deleted recording and a thread's Notes page.** The line on the page
+   keeps its words and a link that no longer opens. Deleting a record does
+   not reach into pages, which the deletion's receipt already says. The day's
+   notes do lose the link (`forget_note_sources`).
+6. **Notes through the door you open.** `add_note` is given to the listening
+   skill only. A request through Siri is a chat turn, and chat has no tool
+   for a note, so "Virtues, note that…" said that way is answered and not
+   kept as a note. Giving chat the tool also changes what a typed "note
+   that…" does.
+7. **The other plans.** [thread-agent-plan.md](thread-agent-plan.md) still
    says filing by a model's judgment was cut, and needs a line saying a
    model now files conversations. `applets/AUTHORING.md` has its lines.
 
@@ -803,6 +820,12 @@ A fourth round the same day.
 30. **Telling the phone.** Push first; no stopgap over the live connection.
 31. **Learning from removals.** Offer a rule after repeats, and never change
     one without asking.
+
+Asked while building slice 3, with the 2026-11-27 decision that a thread
+page has no Notes list in front of the owner.
+
+32. **A note for a thread.** One Notes page in the thread's folder, each
+    spoken note a dated line on it with a link to its recording.
 
 ## Traps
 

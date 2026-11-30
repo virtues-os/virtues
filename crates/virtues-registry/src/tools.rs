@@ -93,7 +93,7 @@ pub fn default_tools() -> Vec<ToolConfig> {
     .into_iter()
     .chain(browser_tools())
     .chain([connection_tool(), send_imessage_tool(), create_task_tool(), update_task_tool()])
-    .chain([set_thread_status_tool(), make_suggestion_tool()])
+    .chain([set_thread_status_tool(), make_suggestion_tool(), add_note_tool()])
     .chain(google_tools())
     .collect()
 }
@@ -167,6 +167,33 @@ fn update_task_tool() -> ToolConfig {
         icon: "ri:checkbox-circle-line".to_string(),
         display_order: 47,
         is_system: false,
+    }
+}
+
+/// Keep something the owner asked to have noted: in the notes of the day it
+/// was said on, or on the Notes page of a thread they named (virtues-core
+/// `tools/notes.rs`). System-only: a skill that listens for spoken requests
+/// is given it.
+fn add_note_tool() -> ToolConfig {
+    ToolConfig {
+        id: "add_note".to_string(),
+        name: "Add a note".to_string(),
+        description: "Keep a note in the day's notes".to_string(),
+        llm_description: r#"Keep something the owner asked to have noted: in the notes of the day they said it, or on the Notes page of a thread they named. Use only when they asked for a note of something to remember; something to do is a task. body: the note in their words. source: the record they said it in. thread: a thread ref, only when they named one."#.to_string(),
+        parameters: serde_json::json!({
+            "type": "object",
+            "required": ["body"],
+            "properties": {
+                "body": { "type": "string" },
+                "source": { "type": "string", "description": "The record it was said in, /record/<ontology>/<id>, from the rows you were given" },
+                "thread": { "type": "string", "description": "/thread/<id>, when they named a thread for the note" }
+            }
+        }),
+        tool_type: ToolType::Builtin,
+        category: ToolCategory::Edit,
+        icon: "ri:sticky-note-line".to_string(),
+        display_order: 51,
+        is_system: true,
     }
 }
 
