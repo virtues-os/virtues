@@ -14,7 +14,7 @@ use std::fs::{self, File};
 use std::io::{Seek, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use semver::Version;
@@ -1157,7 +1157,9 @@ fn refresh_named(label: &str, src: &Path, dst: &Path) {
 ///
 /// No `--pipe` or `--pty`: either ties the unit's output to this process,
 /// which dies with the Terminal, so the upgrade would take a SIGPIPE just
-/// after it stopped the service.
+/// after it stopped the service. At a terminal, [`follow_unit`] reads the
+/// unit's output back from the journal instead, which leaves the unit free
+/// of this process.
 ///
 /// Call it after the checks that refuse without touching anything, so those
 /// still answer where the command was typed, and before [`acquire_lock`],
@@ -1176,6 +1178,12 @@ pub(super) fn relaunched_outside_service(unit: &str) -> Result<bool, crate::Erro
 
     let exe = std::env::current_exe()
         .map_err(|e| crate::Error::Other(format!("could not find this binary to re-launch it: {e}")))?;
+    // Taken before the unit starts, so the journal read below begins at the
+    // unit's first line.
+    let since_epoch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or_default();
     let output = Command::new("systemd-run")
         .args(["--unit", unit, "--collect", "--description"])
         .arg(format!("{unit} (re-launched from inside virtues.service)"))
@@ -1199,7 +1207,67 @@ pub(super) fn relaunched_outside_service(unit: &str) -> Result<bool, crate::Erro
     ui::ok(&format!("started as {unit}, outside virtues.service"));
     ui::skip("when the server restarts, this Terminal will drop and reconnect");
     ui::kv("log", &format!("journalctl -u {unit} -f"));
+    // Scripts and captured output get the old behavior and return at once.
+    if ui::tty() {
+        follow_unit(unit, since_epoch);
+    }
     Ok(true)
+}
+
+/// Prints a re-launched unit's output at this terminal until the unit ends.
+///
+/// Without this, the person who typed the command saw "started" and then
+/// nothing. A failed download, a checksum mismatch or a "nothing to do"
+/// reached only the journal.
+///
+/// A successful upgrade or rollback restarts `virtues.service`, which ends
+/// this process and the app's Terminal with it, as before. So if the unit
+/// ends while this process is still here, the server did not restart, and
+/// the unit's last lines say why. Ctrl-C ends this process and `journalctl`,
+/// not the unit, which `systemd-run` already handed to systemd.
+fn follow_unit(unit: &str, since_epoch: u64) {
+    let service = format!("{unit}.service");
+    println!();
+    ui::skip("its output follows. Ctrl-C stops watching, and the work carries on");
+    println!();
+    let journal = Command::new("journalctl")
+        .args(["--follow", "--quiet", "--output=cat", "--lines=all"])
+        .arg(format!("--since=@{since_epoch}"))
+        // The unit's own output only, without systemd's start and stop lines.
+        .arg(format!("_SYSTEMD_UNIT={service}"))
+        .stdin(Stdio::null())
+        .spawn();
+    let mut journal = match journal {
+        Ok(child) => child,
+        Err(e) => {
+            ui::warn(&format!("could not run journalctl ({e}). The log command above shows the output."));
+            return;
+        }
+    };
+    while unit_running(&service) {
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    // The journal can trail the unit's exit by a moment.
+    std::thread::sleep(Duration::from_secs(2));
+    let _ = journal.kill();
+    let _ = journal.wait();
+    println!();
+    ui::skip(&format!(
+        "{unit} has ended and the server did not restart. The lines above show what it did."
+    ));
+}
+
+/// Whether systemd still runs `service`. A `--collect` unit is unloaded once
+/// it exits, and `is-active` then answers `inactive`.
+fn unit_running(service: &str) -> bool {
+    Command::new("systemctl")
+        .args(["is-active", service])
+        .output()
+        .is_ok_and(|out| unit_state_running(String::from_utf8_lossy(&out.stdout).trim()))
+}
+
+fn unit_state_running(state: &str) -> bool {
+    matches!(state, "active" | "activating" | "deactivating" | "reloading" | "refreshing")
 }
 
 /// Whether a `/proc/<pid>/cgroup` body puts the process in the system unit
@@ -2209,6 +2277,16 @@ const SLOT_HEADROOM: u64 = UNPACK_INFLATION;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_unit_counts_as_running_until_systemd_has_finished_with_it() {
+        for state in ["active", "activating", "deactivating", "reloading", "refreshing"] {
+            assert!(unit_state_running(state), "{state}");
+        }
+        for state in ["inactive", "failed", "unknown", ""] {
+            assert!(!unit_state_running(state), "{state}");
+        }
+    }
 
     #[test]
     fn github_pause_reads_the_primary_rate_limit() {
