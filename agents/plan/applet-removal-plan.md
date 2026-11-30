@@ -483,6 +483,51 @@ In order.
          installer may have made again under the old names
          (`SEPARATION_ROLES`) after a rollback.
    7. **The stop**: an upgrade from before release A installs A first.
+      Built on `wave` as release A's half. An upgrader from
+      v0.2.0-staging.17 on picks the newest release that carries its server
+      tarball under the one name it knows, `virtues-<tag>-<arch>-<os>.tar.gz`,
+      so the stop is the tarball's name. From A on, the upgrader, the update
+      check and the auto-update (`cli::upgrade::host_asset_names`) and the
+      installer (`download::tarball_names`) also take
+      `virtues-server-<tag>-<arch>-<os>.tar.gz`, and prefer it. Every release
+      up to B keeps the old name; B and every release after it ship only the
+      new one.
+
+      What each server does once B is out:
+      - From staging.17 on: it never sees B, upgrades to the newest release
+        before B, which does everything A does, and reaches B on the next
+        upgrade with A's upgrader. This holds while a release with the old
+        name is among the newest 30 on GitHub (`list_releases` reads one
+        page, Mac releases included); after that it finds no release and
+        stays where it is.
+      - v0.1.1 and staging.6 to .16: their upgrader picks a release without
+        looking at its files, so it picks B, finds no tarball under the old
+        name, and changes nothing, on every try. Such a server reaches the A
+        line only with `virtues upgrade --version <A-line tag>`.
+      - Any server asked for B by `--version` finds no tarball and changes
+        nothing.
+
+      So before B ships: publish an A-line release as stable (v0.1.1 is the
+      only stable release, and stable servers run it), give servers time to
+      take it, and put the `--version` step in B's release notes and the
+      manual.
+
+      Release B's half:
+      - `tools/build-release.sh` names the tarball and its `.sha256`
+        `virtues-server-…` (`tar_name` and the header comment) and
+        `release-server.yml` checks for that name (the asset loop and its
+        header comment); `THIRD_PARTY_NOTICES.txt` names the tarball too.
+        The `find` in `build-release.sh` and `install-test.sh` already match
+        either name.
+      - A rolling `edge` release that ever carried an old-name tarball has
+        it deleted, because uploading the new name leaves the old file.
+      - A reinstall goes around the stop: `tools/bootstrap.sh` picks the
+        installer by its own name, which does not change, so
+        `curl virtues.com/sh | sudo sh` on a server from before A runs B's
+        installer over it. B's installer refuses over an install that has
+        not been through A (an `applets` state folder that is not the link
+        to `skills` is the sign) and names the A-line release to install
+        first.
 
 What stays in code, in the server's own loops (`server/mod.rs`,
 `spawn_background`):
@@ -624,6 +669,7 @@ the old ones, except where noted.
 | Schemas `applet_<name>` | the database | `ALTER SCHEMA … RENAME TO skill_<name>` in the same migration | nothing left |
 | Values `applet` in `app_ai_calls.feature`, `app_publications.producer_kind`, `app_visits.kind`, attention keys, the lake's kind and its `applets/<name>/` prefix, the crash reporter's `applet:` tag | the database, the lake | a migration rewrites the values; the lake folder is moved | nothing left |
 | Roles `virtues_applet_writer`, `virtues_face_reader` | the Postgres cluster, `pg_hba.conf`, and each login's password, which is an HMAC over the role name (`database/restricted.rs:61-66`) | the server and the root repair work with either name (`learn_role_names`), and the bundled `pg_hba.conf` names both; the roles keep their old names | the upgrade, as `postgres`, renames each role (`ALTER ROLE … RENAME TO virtues_skill_writer`, `virtues_view_reader`), resets both passwords from the new names, rewrites the distro `pg_hba.conf` lines and reloads; the installer's `SEPARATION_ROLES`, `make db` and CI change with it |
+| The server tarball's name, `virtues-<tag>-<arch>-<os>.tar.gz` | release assets, which an upgrader from before A picks by this name | the upgrader and the installer also take `virtues-server-<tag>-<arch>-<os>.tar.gz`; releases keep the old name | releases carry only `virtues-server-…`, which is the stop |
 | Folders in the release archive, `applets` and `applets-bin` | release archives; the previous release's upgrader looks for them (`cli/upgrade.rs:173-176`) | the archive carries `skills` and `skills-bin`, and also the old names; the upgrader reads either | the archive carries only the new names |
 | Installed paths `/usr/local/share/virtues/applets`, `applets-bin`, the state root `/var/lib/virtues/applets`, `.applet-state/` | each server's disk | the upgrade moves the state root to `skills` and links `share/virtues/skills`, leaving links under the old names; the server reads either | old paths and links no longer read; release slots name their folders `skills` and `skills-bin` |
 | Variables `VIRTUES_APPLETS_DIR`, `VIRTUES_APPLETS_BIN_DIR`, `VIRTUES_APPLET_STATE_DIR`, `VIRTUES_APPLET_RUN_ID`, and the old `VIRTUES_ACTIONS_*` | each server's env file | the upgrade adds the new keys to the env file and keeps the old ones, and the server reads either | old names no longer read, and removed from the env file |

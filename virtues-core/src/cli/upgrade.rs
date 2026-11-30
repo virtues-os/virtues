@@ -145,18 +145,9 @@ pub async fn run(
     // leaves a stale lock, which we reclaim once its PID is gone.
     let _lock = acquire_lock()?;
 
-    let asset_name = host_asset_name(&target_tag);
-    let sha_name = format!("{asset_name}.sha256");
-    let base = format!("https://github.com/{RELEASE_REPO}/releases/download/{target_tag}");
-    let asset_url = format!("{base}/{asset_name}");
-    let sha_url = format!("{base}/{sha_name}");
-
     let work = mkstage()?;
     let work_path: &Path = work.as_ref();
-    let asset_path = work_path.join(&asset_name);
-
-    ui::step(&format!("downloading {asset_name}…"));
-    let tarball = download_verified(&asset_url, &sha_url, &asset_path).await?;
+    let (tarball, asset_path) = download_release(&target_tag, work_path).await?;
     ui::ok("sha256 verified");
 
     ui::step("extracting…");
@@ -739,19 +730,13 @@ pub async fn prepare(force: bool) -> Result<Prepared, crate::Error> {
     let _lock = acquire_lock()?;
     sweep_stale_staging();
 
-    let arch = host_arch();
-    let asset_name = format!("virtues-{target_tag}-{arch}-{}.tar.gz", host_os());
-    let base = format!("https://github.com/{RELEASE_REPO}/releases/download/{target_tag}");
     let work = mkstage()?;
     let work_path: &Path = work.as_ref();
-    let asset_path = work_path.join(&asset_name);
 
     ui::section("Prepare");
     ui::kv("channel", channel.as_str());
     ui::kv("target", target);
-    ui::step(&format!("downloading {asset_name}…"));
-    let tarball =
-        download_verified(&format!("{base}/{asset_name}"), &format!("{base}/{asset_name}.sha256"), &asset_path).await?;
+    let (tarball, asset_path) = download_release(&target_tag, work_path).await?;
     ui::ok("sha256 verified");
 
     ui::step("extracting…");
@@ -1573,9 +1558,49 @@ fn remove_stale_setup_sudoers() {
     }
 }
 
-/// The server tarball a release carries for this machine.
-fn host_asset_name(tag: &str) -> String {
-    format!("virtues-{tag}-{}-{}.tar.gz", host_arch(), host_os())
+/// The names this machine's server tarball can have in a release, newest
+/// first: `virtues-server-<tag>-<arch>-<os>.tar.gz`, then
+/// `virtues-<tag>-<arch>-<os>.tar.gz`.
+///
+/// This is the stop of `agents/plan/applet-removal-plan.md` (slice 7, piece
+/// 7). Releases up to release B carry the second name, and B and every
+/// release after it carry only the first. An upgrader from
+/// v0.2.0-staging.17 on, which takes only a release that carries the second
+/// name, never sees B: it upgrades to the newest release before B, which
+/// does everything A does, and from there, with this upgrader, to B. An
+/// older upgrader picks a release without looking at its files, so it picks
+/// B, finds no tarball under the second name, and changes nothing; the plan
+/// says how such a server gets to the A line. The installer
+/// (`download::tarball_names`) reads both names the same way.
+fn host_asset_names(tag: &str) -> Vec<String> {
+    let (arch, os) = (host_arch(), host_os());
+    vec![format!("virtues-server-{tag}-{arch}-{os}.tar.gz"), format!("virtues-{tag}-{arch}-{os}.tar.gz")]
+}
+
+/// Download this machine's tarball for `tag` into `work`, under whichever
+/// of [`host_asset_names`] the release carries, checked against its sha256.
+/// Returns the open file and its path.
+async fn download_release(tag: &str, work: &Path) -> Result<(File, PathBuf), crate::Error> {
+    let base = format!("https://github.com/{RELEASE_REPO}/releases/download/{tag}");
+    let names = host_asset_names(tag);
+    let mut misses = Vec::new();
+    for name in &names {
+        let sha_url = format!("{base}/{name}.sha256");
+        // The sidecar, a few hundred bytes, says which name this release uses.
+        if let Err(e) = fetch_text(&sha_url).await {
+            misses.push(e.to_string());
+            continue;
+        }
+        let path = work.join(name);
+        ui::step(&format!("downloading {name}…"));
+        let file = download_verified(&format!("{base}/{name}"), &sha_url, &path).await?;
+        return Ok((file, path));
+    }
+    Err(crate::Error::Other(format!(
+        "release {tag} has no tarball for this machine under {} ({})",
+        names.join(" or "),
+        misses.join("; ")
+    )))
 }
 
 /// The operating system part of a release tarball's name, as the release
@@ -1812,11 +1837,12 @@ fn is_draft(r: &serde_json::Value) -> bool {
 /// strings order as the times do. A release without one sorts last, and the
 /// list's order breaks a tie.
 ///
-/// Only a release that carries this machine's tarball (`asset_for`) counts.
+/// Only a release that carries this machine's tarball under one of the
+/// names `asset_for` gives counts.
 /// A release ships without its macOS assets when the macOS build fails, and
 /// a Mac that took it as the newest would fail every upgrade with a 404
 /// until the next tag.
-fn newest_box_tag(rels: &[serde_json::Value], prerelease: bool, asset_for: impl Fn(&str) -> String) -> Option<String> {
+fn newest_box_tag(rels: &[serde_json::Value], prerelease: bool, asset_for: impl Fn(&str) -> Vec<String>) -> Option<String> {
     let has_asset = |r: &serde_json::Value, name: &str| {
         r.get("assets")
             .and_then(|a| a.as_array())
@@ -1825,7 +1851,7 @@ fn newest_box_tag(rels: &[serde_json::Value], prerelease: bool, asset_for: impl 
     let mut best: Option<(&str, &str)> = None;
     for r in rels.iter().filter(|r| !is_draft(r) && is_prerelease(r) == prerelease) {
         let Some(tag) = release_tag(r).filter(|t| is_box_tag(t)) else { continue };
-        if !has_asset(r, &asset_for(tag)) {
+        if !asset_for(tag).iter().any(|name| has_asset(r, name)) {
             continue;
         }
         let published = r.get("published_at").and_then(|v| v.as_str()).unwrap_or("");
@@ -1838,13 +1864,13 @@ fn newest_box_tag(rels: &[serde_json::Value], prerelease: bool, asset_for: impl 
 
 /// Newest stable (non-prerelease) box release tag.
 pub(crate) async fn fetch_latest_tag() -> Result<String, crate::Error> {
-    newest_box_tag(&list_releases().await?, false, host_asset_name)
+    newest_box_tag(&list_releases().await?, false, host_asset_names)
         .ok_or_else(|| crate::Error::Other("no stable release for this machine found".to_string()))
 }
 
 /// Newest *prerelease* box tag (the staging/edge channel).
 pub(crate) async fn fetch_latest_prerelease() -> Result<String, crate::Error> {
-    newest_box_tag(&list_releases().await?, true, host_asset_name).ok_or_else(|| {
+    newest_box_tag(&list_releases().await?, true, host_asset_names).ok_or_else(|| {
         crate::Error::Other("no prerelease for this machine found in the latest 30 releases".to_string())
     })
 }
@@ -2427,8 +2453,9 @@ mod tests {
     /// GitHub listed `.9` ahead of `.10`; the later publish time decides.
     #[test]
     fn the_newest_release_is_the_one_published_last_whatever_the_list_order() {
-        let linux = |tag: &str| format!("virtues-{tag}-x86_64-linux.tar.gz");
-        let assets = |tag: &str| serde_json::json!([{ "name": linux(tag) }, { "name": format!("{}.sha256", linux(tag)) }]);
+        let name = |tag: &str| format!("virtues-{tag}-x86_64-linux.tar.gz");
+        let linux = |tag: &str| vec![name(tag)];
+        let assets = |tag: &str| serde_json::json!([{ "name": name(tag) }, { "name": format!("{}.sha256", name(tag)) }]);
         let rels = serde_json::json!([
             { "tag_name": "v0.2.0-staging.9", "prerelease": true, "draft": false, "published_at": "2026-11-20T03:31:04Z", "assets": assets("v0.2.0-staging.9") },
             { "tag_name": "v0.2.0-staging.10", "prerelease": true, "draft": false, "published_at": "2026-11-20T18:06:59Z", "assets": assets("v0.2.0-staging.10") },
@@ -2443,17 +2470,38 @@ mod tests {
         assert_eq!(newest_box_tag(&[], true, linux), None);
     }
 
+    /// The stop: an upgrader that knows only the old tarball name never sees
+    /// a release that carries only the new one, and this upgrader sees both.
+    #[test]
+    fn an_upgrader_from_before_release_a_never_sees_release_b() {
+        let old = |tag: &str| format!("virtues-{tag}-x86_64-linux.tar.gz");
+        let new = |tag: &str| format!("virtues-server-{tag}-x86_64-linux.tar.gz");
+        let rels = serde_json::json!([
+            { "tag_name": "v0.3.0", "prerelease": false, "draft": false, "published_at": "2026-12-03T00:00:00Z",
+              "assets": [{ "name": new("v0.3.0") }] },
+            { "tag_name": "v0.2.1", "prerelease": false, "draft": false, "published_at": "2026-12-02T00:00:00Z",
+              "assets": [{ "name": old("v0.2.1") }] },
+        ]);
+        let rels = rels.as_array().unwrap();
+        assert_eq!(newest_box_tag(rels, false, |t| vec![old(t)]).as_deref(), Some("v0.2.1"), "before A");
+        assert_eq!(newest_box_tag(rels, false, |t| vec![new(t), old(t)]).as_deref(), Some("v0.3.0"), "from A on");
+        let names = host_asset_names("v0.3.0");
+        assert!(names[0].starts_with("virtues-server-v0.3.0-") && names[1].starts_with("virtues-v0.3.0-"), "{names:?}");
+    }
+
     /// A release that shipped without this machine's tarball is passed over
     /// for the newest one that has it.
     #[test]
     fn a_release_without_this_machines_tarball_is_not_the_newest() {
-        let linux = |tag: &str| format!("virtues-{tag}-x86_64-linux.tar.gz");
-        let mac = |tag: &str| format!("virtues-{tag}-aarch64-darwin.tar.gz");
+        let lname = |tag: &str| format!("virtues-{tag}-x86_64-linux.tar.gz");
+        let mname = |tag: &str| format!("virtues-{tag}-aarch64-darwin.tar.gz");
+        let linux = |tag: &str| vec![lname(tag)];
+        let mac = |tag: &str| vec![mname(tag)];
         let rels = serde_json::json!([
             { "tag_name": "v0.3.0", "prerelease": false, "draft": false, "published_at": "2026-12-02T00:00:00Z",
-              "assets": [{ "name": linux("v0.3.0") }] },
+              "assets": [{ "name": lname("v0.3.0") }] },
             { "tag_name": "v0.2.0", "prerelease": false, "draft": false, "published_at": "2026-12-01T00:00:00Z",
-              "assets": [{ "name": linux("v0.2.0") }, { "name": mac("v0.2.0") }] },
+              "assets": [{ "name": lname("v0.2.0") }, { "name": mname("v0.2.0") }] },
             { "tag_name": "v0.1.0", "prerelease": false, "draft": false, "published_at": "2026-11-01T00:00:00Z" },
         ]);
         let rels = rels.as_array().unwrap();
