@@ -43,14 +43,29 @@ pub fn settle_for_root(cmd: &str) -> Result<(), String> {
     if !root.join("virtues.env").exists() {
         return Ok(());
     }
-    let env: Vec<(&str, Option<std::ffi::OsString>)> =
-        STATE_LOCATIONS.iter().map(|(k, _)| (*k, std::env::var_os(k))).collect();
+    // A key renamed in `paths::FORMER_STATE_LOCATIONS` takes the env file's
+    // value under its old name when the file has none under the new one.
+    let env: Vec<(&str, Option<std::ffi::OsString>)> = STATE_LOCATIONS
+        .iter()
+        .map(|(k, _)| {
+            let value = std::env::var_os(k)
+                .filter(|v| !v.is_empty())
+                .or_else(|| paths::former_location_key(k).and_then(std::env::var_os));
+            (*k, value)
+        })
+        .collect();
     let plan = plan(&env, manifest.as_ref(), &root);
     for (key, p) in &plan.trusted {
         std::env::set_var(key, p);
     }
     for (key, _) in &plan.unconfirmed {
         std::env::remove_var(key);
+    }
+    // The old names were read above, and nothing in root may read them
+    // later: a reader that falls back to one would take the env file's value
+    // unchecked.
+    for (_, former, _) in paths::FORMER_STATE_LOCATIONS {
+        std::env::remove_var(former);
     }
     for line in &plan.overridden {
         ui::warn(line);
@@ -210,9 +225,14 @@ pub fn set_path(name: &str, path: &Path) -> Result<(), crate::Error> {
             "This machine has no install.json that root owns, so there is nothing to record the location in.".into(),
         ));
     }
-    crate::install_manifest::record_state_paths(&[(key.to_string(), path.to_path_buf())])
+    // A key renamed since is written under its old name too, which a binary
+    // from before the rename reads after a rollback.
+    let keys: Vec<&str> = std::iter::once(key).chain(paths::former_location_key(key)).collect();
+    let entries: Vec<(String, std::path::PathBuf)> = keys.iter().map(|k| (k.to_string(), path.to_path_buf())).collect();
+    crate::install_manifest::record_state_paths(&entries)
         .map_err(|e| crate::Error::Other(format!("could not write install.json: {e}")))?;
-    crate::box_env::edit(&crate::box_env::installed_path(), &[(key, path.display().to_string())], &[])?;
+    let values: Vec<(&str, String)> = keys.iter().map(|k| (*k, path.display().to_string())).collect();
+    crate::box_env::edit(&crate::box_env::installed_path(), &values, &[])?;
     ui::ok(&format!("{key} is now {} in install.json and the env file.", path.display()));
     ui::skip("Nothing was moved. Move what is there yourself if it should come along.");
     println!("  Restart the server so it uses it: {}", crate::service::restart_command("virtues"));

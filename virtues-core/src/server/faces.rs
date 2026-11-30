@@ -491,14 +491,20 @@ pub(crate) async fn run_face_query(pool: &sqlx::PgPool, sql: &str, schema: Optio
 /// - `virtues_applet_writer`: DML strictly inside `skill_*` schemas (the
 ///   `sql_write` tool) — the write scope is PG grants, not SQL parsing.
 pub async fn ensure_skill_db_grants(pool: &sqlx::PgPool) -> crate::error::Result<()> {
+    // The SQL below names the roles by their former names, and `roles` puts
+    // in the names this cluster has (`database::restricted::Login::role`).
+    crate::database::restricted::learn_role_names(pool).await;
+    let roles = |sql: &str| {
+        use crate::database::restricted::Login;
+        sql.replace(Login::Reader.former_name(), Login::Reader.role())
+            .replace(Login::Writer.former_name(), Login::Writer.role())
+    };
     // Role MEMBERSHIP must hold for the *connected* login role, or SET LOCAL
     // ROLE fails ("permission denied to set role") and every face query and
     // skill write breaks. Migrations 0052/0054 grant membership to whoever
     // ran them — which on a cloud/externally-managed DB may differ from the
     // app's pool role. Re-establish it here, at boot, as the pool role itself.
-    sqlx::query(
-        "GRANT virtues_face_reader, virtues_applet_writer TO current_user",
-    )
+    sqlx::query(&roles("GRANT virtues_face_reader, virtues_applet_writer TO current_user"))
     .execute(pool)
     .await
     .map_err(|e| crate::error::Error::Database(format!("skill role membership grant failed: {e}")))?;
@@ -508,7 +514,7 @@ pub async fn ensure_skill_db_grants(pool: &sqlx::PgPool) -> crate::error::Result
         .await
         .map_err(|e| crate::error::Error::Database(format!("skill db grants failed: {e}")))?;
 
-    sqlx::query(
+    sqlx::query(&roles(
         r#"
         DO $$
         DECLARE t record;
@@ -566,7 +572,7 @@ pub async fn ensure_skill_db_grants(pool: &sqlx::PgPool) -> crate::error::Result
             END LOOP;
         END $$
         "#,
-    )
+    ))
     .execute(&mut *tx)
     .await
     .map_err(|e| crate::error::Error::Database(format!("skill db grants failed: {e}")))?;
@@ -574,16 +580,16 @@ pub async fn ensure_skill_db_grants(pool: &sqlx::PgPool) -> crate::error::Result
     // A run's `gate` runs as the reader, and the cooldown that
     // skills/AGENTS.md recommends asks when this skill last succeeded. Only
     // those columns: a run's error and summary text stay the server's.
-    sqlx::query(
+    sqlx::query(&roles(
         "GRANT SELECT (id, skill_id, status, trigger, started_at, completed_at) \
          ON public.app_skill_runs TO virtues_face_reader",
-    )
+    ))
     .execute(&mut *tx)
     .await
     .map_err(|e| crate::error::Error::Database(format!("grant on app_skill_runs failed: {e}")))?;
     // Whether the owner has suggestions turned on, which the thread pass's
     // gate reads (`skills/thread-pass/SKILL.md`). Only that column.
-    sqlx::query("GRANT SELECT (is_suggesting) ON public.app_assistant_profile TO virtues_face_reader")
+    sqlx::query(&roles("GRANT SELECT (is_suggesting) ON public.app_assistant_profile TO virtues_face_reader"))
         .execute(&mut *tx)
         .await
         .map_err(|e| crate::error::Error::Database(format!("grant on app_assistant_profile failed: {e}")))?;
@@ -596,7 +602,7 @@ pub async fn ensure_skill_db_grants(pool: &sqlx::PgPool) -> crate::error::Result
         "GRANT SELECT (id, chat_id, role, content, subject, sequence_num, created_at) \
          ON public.app_chat_messages TO virtues_face_reader",
     ] {
-        sqlx::query(grant)
+        sqlx::query(&roles(grant))
             .execute(&mut *tx)
             .await
             .map_err(|e| crate::error::Error::Database(format!("grant on chats failed: {e}")))?;

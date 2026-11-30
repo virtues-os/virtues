@@ -7,8 +7,11 @@
 //! query undoes the drop and the rest of the query reads as the server.
 //!
 //! So that SQL logs in as the low-privilege role itself. `session_user` is
-//! then `virtues_face_reader` or `virtues_applet_writer`, and there is no
-//! higher role to return to.
+//! then the reader or the writer ([`Login::role`]), and there is no higher
+//! role to return to. The roles are `virtues_face_reader` and
+//! `virtues_applet_writer` on every server today; release B renames them to
+//! `virtues_view_reader` and `virtues_skill_writer`, and this module works
+//! with either.
 //!
 //! Each login's password is derived from a box secret ([`password`]), so the
 //! server and the root repair that sets it (`db-logins` in
@@ -29,6 +32,7 @@
 //! share one cluster and may each set the passwords from a different secret.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -49,11 +53,69 @@ pub enum Login {
 impl Login {
     pub const ALL: [Login; 2] = [Login::Reader, Login::Writer];
 
+    /// The role's name on this cluster: [`Login::name_now`] once
+    /// [`learn_role_names`] has found the renamed roles, and
+    /// [`Login::former_name`] until then, which is what every cluster has
+    /// before release B renames them.
     pub fn role(self) -> &'static str {
+        if ROLES_RENAMED.load(Ordering::Relaxed) == RENAMED {
+            self.name_now()
+        } else {
+            self.former_name()
+        }
+    }
+
+    /// The role's name since the rename to skills.
+    pub const fn name_now(self) -> &'static str {
+        match self {
+            Login::Reader => "virtues_view_reader",
+            Login::Writer => "virtues_skill_writer",
+        }
+    }
+
+    /// The role's name before the rename to skills.
+    // TODO(2026-11-30): drop in release B of agents/plan/applet-removal-plan.md,
+    // which renames the roles on every server.
+    pub const fn former_name(self) -> &'static str {
         match self {
             Login::Reader => "virtues_face_reader",
             Login::Writer => "virtues_applet_writer",
         }
+    }
+}
+
+/// Which names this process found the roles under: [`UNKNOWN`] until
+/// [`learn_role_names`] or [`set_role_names`] runs, then [`FORMER`] or
+/// [`RENAMED`].
+///
+/// Release A works with either name so that a rollback from release B, which
+/// renames the roles, still connects. The answer is per process, because the
+/// names only change while the server is stopped for an upgrade.
+static ROLES_RENAMED: AtomicU8 = AtomicU8::new(UNKNOWN);
+const UNKNOWN: u8 = 0;
+const FORMER: u8 = 1;
+const RENAMED: u8 = 2;
+
+/// SQL that answers whether both roles have their names since the rename.
+pub const ROLES_RENAMED_SQL: &str =
+    "SELECT count(*) = 2 FROM pg_roles WHERE rolname IN ('virtues_view_reader', 'virtues_skill_writer')";
+
+/// Record which names the roles have, for a process that asked the cluster
+/// another way (the root repair, through `psql`).
+pub fn set_role_names(renamed: bool) {
+    ROLES_RENAMED.store(if renamed { RENAMED } else { FORMER }, Ordering::Relaxed);
+}
+
+/// Ask the cluster which names the roles have, once per process. A query
+/// that fails leaves the answer unknown, which reads as the former names, and
+/// the next call asks again.
+pub async fn learn_role_names(pool: &PgPool) {
+    if ROLES_RENAMED.load(Ordering::Relaxed) != UNKNOWN {
+        return;
+    }
+    match sqlx::query_scalar::<_, bool>(ROLES_RENAMED_SQL).fetch_one(pool).await {
+        Ok(renamed) => set_role_names(renamed),
+        Err(e) => tracing::warn!(error = %e, "could not ask which names the restricted roles have"),
     }
 }
 
@@ -122,6 +184,7 @@ const FIX: &str = "run `sudo virtues migrate` on the box to set the login, then 
 /// `ALTER ROLE` and write the statement, password included, to its log. So on
 /// a box this only connects, which also logs the fix for a login that fails.
 pub async fn ensure_logins(pool: &PgPool) {
+    learn_role_names(pool).await;
     let Some(secret) = secret() else {
         tracing::debug!("no secret to derive restricted Postgres logins from");
         return;
@@ -322,6 +385,7 @@ async fn begin_as(
     secret: Option<&str>,
     fallback: bool,
 ) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
+    learn_role_names(main).await;
     let why = match pool_for(main, login, secret).await {
         Ok(pool) => return pool.begin().await,
         Err(why) => why,
@@ -450,6 +514,16 @@ mod tests {
             }
         }
         close_pools(&pool).await;
+    }
+
+    /// Until a cluster says otherwise, the roles have their former names.
+    #[test]
+    fn the_roles_keep_their_former_names_until_the_cluster_has_the_new_ones() {
+        for login in Login::ALL {
+            assert_ne!(login.name_now(), login.former_name());
+        }
+        assert!(ROLES_RENAMED_SQL.contains(Login::Reader.name_now()));
+        assert!(ROLES_RENAMED_SQL.contains(Login::Writer.name_now()));
     }
 
     #[test]

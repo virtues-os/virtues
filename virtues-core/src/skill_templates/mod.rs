@@ -393,10 +393,12 @@ pub fn shipped_root() -> std::path::PathBuf {
 /// The state root is where the service's other durable state already lives
 /// (the lake, models), so this follows the existing convention rather than
 /// inventing one.
-/// Resolution: `VIRTUES_APPLET_STATE_DIR`, then `applets` under the state
-/// root, then, in a debug build without a state root, an in-tree path so
-/// `cargo run` works (`paths::state_path`). Without that last tier a dev
-/// machine resolved to `/var/lib/virtues/applets`, which is root-owned and not
+/// Resolution: `VIRTUES_SKILL_STATE_DIR`, then the old key
+/// `VIRTUES_APPLET_STATE_DIR`, then `skills` under the state root (or
+/// `applets` until the upgrade moves it), then, in a debug build without a
+/// state root, an in-tree path so `cargo run` works (`paths::state_path`).
+/// Without that last tier a dev machine resolved to
+/// `/var/lib/virtues/applets`, which is root-owned and not
 /// creatable, so authoring failed with a permission error on a machine that
 /// has no box install at all.
 ///
@@ -405,10 +407,15 @@ pub fn shipped_root() -> std::path::PathBuf {
 /// box that has never authored anything, and falling back to a source path
 /// there would write skills somewhere production never reads.
 pub fn state_root() -> std::path::PathBuf {
-    // The setting under its name since the rename to skills wins over the one
-    // before, which an env file written before the upgrade carries.
-    if let Some(dir) = std::env::var_os("VIRTUES_SKILL_STATE_DIR").filter(|d| !d.is_empty()) {
+    const KEY: &str = "VIRTUES_SKILL_STATE_DIR";
+    if let Some(dir) = std::env::var_os(KEY).filter(|d| !d.is_empty()) {
         return std::path::PathBuf::from(dir);
+    }
+    // An env file written before the upgrade moved the folder names it under
+    // the old key. Root never gets here: it sets KEY and removes the old one
+    // at start (`cli::storage::settle_for_root`).
+    if let Some(dir) = crate::paths::former_location_key(KEY).and_then(std::env::var_os).filter(|d| !d.is_empty()) {
+        return crate::paths::moved_location(KEY, std::path::PathBuf::from(dir));
     }
     // A dev checkout's folder, under either name.
     let dev = if crate::paths::dev_checkout(DEV_SKILL_STATE_DIR_FROM_CORE).is_some_and(|p| p.is_dir()) {
@@ -416,18 +423,14 @@ pub fn state_root() -> std::path::PathBuf {
     } else {
         DEV_SKILL_STATE_DIR_FORMER
     };
-    moved_state_root(crate::paths::state_path("VIRTUES_APPLET_STATE_DIR", "applets", dev))
-}
-
-/// `root`, or `skills` beside it when `root` is the folder's name before the
-/// rename to skills and the upgrade has made `skills`.
-fn moved_state_root(root: std::path::PathBuf) -> std::path::PathBuf {
-    if root.file_name().is_some_and(|n| n == "applets") {
-        if let Some(moved) = root.parent().map(|p| p.join("skills")).filter(|p| p.is_dir()) {
-            return moved;
-        }
+    let root = crate::paths::data_dir();
+    let path = crate::paths::state_path(KEY, "skills", dev);
+    // A server whose upgrade has not moved the folder yet keeps it as `applets`.
+    if path == root.join("skills") {
+        crate::paths::default_location(KEY, &root)
+    } else {
+        path
     }
-    root
 }
 
 /// Resolve a `dir` (as recorded on an `app_skills` row) to its folder on
@@ -1879,20 +1882,6 @@ async fn upsert_row(
 
 #[cfg(test)]
 mod tests {
-    /// A state root under its old name reads `skills` beside it once that
-    /// exists, and stays itself otherwise.
-    #[test]
-    fn the_state_root_reads_skills_beside_applets() {
-        let d = tempfile::tempdir().unwrap();
-        let old = d.path().join("applets");
-        std::fs::create_dir_all(&old).unwrap();
-        assert_eq!(moved_state_root(old.clone()), old);
-        std::fs::create_dir_all(d.path().join("skills")).unwrap();
-        assert_eq!(moved_state_root(old), d.path().join("skills"));
-        let other = d.path().join("elsewhere");
-        assert_eq!(moved_state_root(other.clone()), other);
-    }
-
     /// An unknown manifest key is CAPTURED, not silently dropped — and the
     /// known ones still parse around it.
     ///
@@ -2161,7 +2150,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
     #[test]
     fn state_root_is_writable_on_this_machine() {
         // Env override would mask what we're testing.
-        if std::env::var("VIRTUES_APPLET_STATE_DIR").is_ok() {
+        if std::env::var("VIRTUES_SKILL_STATE_DIR").is_ok() || std::env::var("VIRTUES_APPLET_STATE_DIR").is_ok() {
             return;
         }
         let root = state_root();

@@ -438,11 +438,50 @@ In order.
          upgrader on a server before A looks for; with the stop (piece 7),
          every later upgrade is done by an upgrader from A on, so release B
          renames the archive's folders without carrying both.
-      3. The upgrade and the installer write the new names: they move the
-         installed folders and the state root, and rewrite the env file, the
-         install manifest's `state_paths` and the service units.
-      4. The roles: the upgrade, as `postgres`, renames them, resets both
-         passwords from the new names and rewrites `pg_hba.conf`.
+      3. The upgrade and the installer write the new names. Built on
+         `wave`: a root repair, `skill-folders` (`cli/system_repairs.rs`,
+         Linux and Mac), moves the state root's `applets` to `skills` and
+         leaves the link `applets -> skills`, links
+         `share/virtues/skills` to what `share/virtues/applets` reaches, and
+         adds `VIRTUES_SKILL_STATE_DIR`, `VIRTUES_SKILLS_DIR` and
+         `VIRTUES_SKILLS_BIN_DIR` to the env file and the first to
+         `install.json`. The installer moves the folder the same way before
+         it makes `skills`, writes the new keys (from the old keys' values
+         where those name a folder someone chose), and links
+         `share/virtues/skills` on activation. The old keys, the old
+         `install.json` entry and the links stay, so a binary from before A
+         still finds both folders after a rollback. The state location's key
+         is `VIRTUES_SKILL_STATE_DIR`; root reads the old key's value and
+         install.json entry through `paths::moved_location` and removes the
+         old key from its environment, so nothing in root reads it
+         unchecked. The move is skipped under `migrate --check`, which runs
+         while the old server is still up, and happens in the upgrade's own
+         `migrate`, with the server stopped. A real `applets` beside
+         `skills`, which a restore by a binary from before A can leave, is
+         moved when `skills` is empty and otherwise stops the repair, which
+         names both folders. `virtues storage set-path` writes the old key
+         too. Release slots keep `applets/` and `applets-bin/` inside,
+         which every upgrader before A writes. The service units name no
+         skills path.
+      4. The roles. Built on `wave` as the half that reads either name: the
+         server and the root repair ask the cluster which names the roles
+         have (`database::restricted::learn_role_names`) and use those in
+         every login, password and grant, and the bundled `pg_hba.conf`
+         that the installer and `virtues postgres move` write names each
+         role under both names (an upgrade does not rewrite that file, so a
+         bundled cluster installed earlier has the old names only). Every
+         cluster keeps
+         `virtues_face_reader` and `virtues_applet_writer` in release A.
+         The rename itself, as `postgres`, to `virtues_view_reader` and
+         `virtues_skill_writer`, with both passwords reset and the
+         `pg_hba.conf` lines rewritten on both the distro's and the bundled
+         Postgres, moves to release B. A rename in A would leave a rollback
+         to a binary from before A unable to log in; in B, a rollback lands
+         on A, which reads either name. B renames both roles in one
+         transaction, because A reads a cluster with one renamed role as
+         having the old names, and B's rename first drops roles that A's
+         installer may have made again under the old names
+         (`SEPARATION_ROLES`) after a rollback.
    7. **The stop**: an upgrade from before release A installs A first.
 
 What stays in code, in the server's own loops (`server/mod.rs`,
@@ -584,10 +623,10 @@ the old ones, except where noted.
 | Text that names those tables or an `applet_` schema | gates and prompts in skills saved in the state root, table files (checksummed, `tools/skill_schema.rs`), one shipped prompt and one shipped program (`applet_daily_readings`) | the reader rewrites the names in saved skill files once, keeps a copy of each file it changed, and records new checksums; shipped files are changed in the repo | nothing left |
 | Schemas `applet_<name>` | the database | `ALTER SCHEMA … RENAME TO skill_<name>` in the same migration | nothing left |
 | Values `applet` in `app_ai_calls.feature`, `app_publications.producer_kind`, `app_visits.kind`, attention keys, the lake's kind and its `applets/<name>/` prefix, the crash reporter's `applet:` tag | the database, the lake | a migration rewrites the values; the lake folder is moved | nothing left |
-| Roles `virtues_applet_writer`, `virtues_face_reader` | the Postgres cluster, `pg_hba.conf`, and each login's password, which is an HMAC over the role name (`database/restricted.rs:61-66`) | the upgrade, as `postgres`, renames each role (`ALTER ROLE … RENAME TO virtues_skill_writer`, `virtues_view_reader`), resets both passwords from the new names, rewrites the `pg_hba.conf` lines and reloads; the installer's `SEPARATION_ROLES` and `platform/postgres.rs` change with it | nothing left |
+| Roles `virtues_applet_writer`, `virtues_face_reader` | the Postgres cluster, `pg_hba.conf`, and each login's password, which is an HMAC over the role name (`database/restricted.rs:61-66`) | the server and the root repair work with either name (`learn_role_names`), and the bundled `pg_hba.conf` names both; the roles keep their old names | the upgrade, as `postgres`, renames each role (`ALTER ROLE … RENAME TO virtues_skill_writer`, `virtues_view_reader`), resets both passwords from the new names, rewrites the distro `pg_hba.conf` lines and reloads; the installer's `SEPARATION_ROLES`, `make db` and CI change with it |
 | Folders in the release archive, `applets` and `applets-bin` | release archives; the previous release's upgrader looks for them (`cli/upgrade.rs:173-176`) | the archive carries `skills` and `skills-bin`, and also the old names; the upgrader reads either | the archive carries only the new names |
-| Installed paths `/usr/local/share/virtues/applets`, `applets-bin`, the state root `/var/lib/virtues/applets`, `.applet-state/` | each server's disk | the upgrade moves them, and the server reads either | old paths no longer read |
-| Variables `VIRTUES_APPLETS_DIR`, `VIRTUES_APPLETS_BIN_DIR`, `VIRTUES_APPLET_STATE_DIR`, `VIRTUES_APPLET_RUN_ID`, and the old `VIRTUES_ACTIONS_*` | each server's env file | the upgrade rewrites the env file, and the server reads either | old names no longer read |
+| Installed paths `/usr/local/share/virtues/applets`, `applets-bin`, the state root `/var/lib/virtues/applets`, `.applet-state/` | each server's disk | the upgrade moves the state root to `skills` and links `share/virtues/skills`, leaving links under the old names; the server reads either | old paths and links no longer read; release slots name their folders `skills` and `skills-bin` |
+| Variables `VIRTUES_APPLETS_DIR`, `VIRTUES_APPLETS_BIN_DIR`, `VIRTUES_APPLET_STATE_DIR`, `VIRTUES_APPLET_RUN_ID`, and the old `VIRTUES_ACTIONS_*` | each server's env file | the upgrade adds the new keys to the env file and keeps the old ones, and the server reads either | old names no longer read, and removed from the env file |
 | Routes under `/api/applets` and `/api/face`, `/face/` | the CLI, outside agents, saved links | new routes under `/api/skills`; the old ones answer as well. `GET /api/skills` lists the `/` menu today, so the menu moves to its own path first | old routes removed |
 | Ids `applet_…` | devices, pages | see [The ids](#the-ids) | `former_id` stays while a device paired before A is in use |
 | The page block `virtues-applet` | page content, which SQL cannot rewrite | the document contract gains `virtues-site`; the reader reads the old tag and writes the new one when the page is next saved | old tag still read |

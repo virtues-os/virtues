@@ -198,37 +198,33 @@ impl InstallConfig {
         self.install_prefix.join("share/virtues")
     }
 
-    /// Where the applet tree (manifests + UI + sources.toml) lands on the box.
+    /// Where the shipped skills (manifests, UI and sources.toml) are on the
+    /// box: `share/virtues/skills`, which the installer writes as
+    /// `VIRTUES_SKILLS_DIR` and core looks for first (`WELL_KNOWN_SKILLS_DIR`
+    /// in `skill_templates`).
     ///
-    /// The installer writes `VIRTUES_APPLETS_DIR=<prefix>/share/virtues/applets`,
-    /// matching `WELL_KNOWN_APPLETS_DIR` in virtues-core.
-    ///
-    /// Safe on an existing box because activation already symlinks BOTH
-    /// `share/virtues/applets` and the legacy `share/virtues/actions` at the
-    /// slot's `applets/` (see `download::atomic_flip`), and core resolves
-    /// `VIRTUES_APPLETS_DIR` then `VIRTUES_ACTIONS_DIR` then the two well-known
-    /// paths. So old env files, new env files, and either directory name all
-    /// land in the same place — which is what made this a rename rather than a
-    /// migration.
+    /// It is a link through `current` to the release slot's folder, which slots
+    /// still name `applets`. Activation also links `share/virtues/applets`
+    /// and the older `share/virtues/actions` there (`download::download_binary`),
+    /// so an env file under any of the three names finds the same folder.
     ///
     /// Shipped in the release tarball; not baked into the binary, so a box with
-    /// no copy here has no applets at all.
+    /// no copy here has no shipped skills at all.
     pub fn skills_dir(&self) -> PathBuf {
-        self.install_prefix.join("share/virtues/applets")
+        self.install_prefix.join("share/virtues/skills")
     }
 
-    /// The WRITABLE applet tree — chat-authored applets and imported packs.
+    /// The writable skills folder: skills you or chat made, and imported packs.
     ///
-    /// Separate from [`Self::applets_dir`] because the two have opposite
+    /// Separate from [`Self::skills_dir`] because the two have opposite
     /// lifecycles: that one is package data the installer replaces wholesale
-    /// on every release, this one is user data that must survive it. They
-    /// used to be the same directory, which meant the slot flip deleted
-    /// authored applets and a fresh box couldn't create them at all (nothing
-    /// made a service-writable directory). virtues-core reads this via
-    /// `VIRTUES_APPLET_STATE_DIR`; the default must match `applets` under the
-    /// state root in virtues-core (`skill_templates::state_root`).
+    /// on every release, this one is user data that must survive it. Core
+    /// reads it from `VIRTUES_SKILL_STATE_DIR`, and its default matches
+    /// `skills` under the state root (`skill_templates::state_root`). A server
+    /// installed before the rename to skills has it at `applets`, which
+    /// [`crate::install::move_skill_state`] moves.
     pub fn skill_state_dir(&self) -> PathBuf {
-        self.data_dir.join("applets")
+        self.data_dir.join("skills")
     }
 
     /// Where the compiled function-action executables land (libexec = helper

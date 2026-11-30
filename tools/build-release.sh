@@ -312,7 +312,8 @@ cmd_stage() {
   #   llama-server   the embedding sidecar's engine
   #   web/           the SvelteKit static build → /usr/local/share/virtues/web/
   #   applets/       the repo's skills/: skill files, views and sources.toml →
-  #                  /usr/local/share/virtues/applets/ (VIRTUES_APPLETS_DIR).
+  #                  the slot's applets/, which the server reads as
+  #                  /usr/local/share/virtues/skills/ (VIRTUES_SKILLS_DIR).
   #                  The folder keeps its name in the archive, because the
   #                  upgrader on a server from before release A looks for
   #                  it. Upgraders from release A on, and the installer, read

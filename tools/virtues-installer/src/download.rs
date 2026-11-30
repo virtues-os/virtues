@@ -204,10 +204,12 @@ pub async fn download_binary(cfg: &mut InstallConfig, arch: &str, os: &str) -> R
     atomic_flip(&share, &slot)?;
     let current = share.join("current");
     force_symlink(&current.join("web"), &share.join("web"))?;
-    // Applet dir routing under BOTH the new and legacy well-known names, so the
-    // runtime resolves it whether the box env points at VIRTUES_APPLETS_DIR
-    // (share/virtues/applets) or the legacy VIRTUES_ACTIONS_DIR
-    // (share/virtues/actions) — both land on the slot's `applets/`.
+    // The shipped skills under each well-known name an env file may use:
+    // VIRTUES_SKILLS_DIR (share/virtues/skills), VIRTUES_APPLETS_DIR
+    // (share/virtues/applets) and VIRTUES_ACTIONS_DIR (share/virtues/actions).
+    // All three land on the slot's folder, which slots still name `applets`
+    // because every older upgrader writes that name.
+    force_symlink(&current.join("applets"), &share.join("skills"))?;
     force_symlink(&current.join("applets"), &share.join("applets"))?;
     force_symlink(&current.join("applets"), &share.join("actions"))?;
     force_symlink(&current.join("virtues"), &cfg.binary_path())?;

@@ -309,6 +309,9 @@ impl Platform for MacOs {
         give_tree(&cfg.data_dir, Some(&update_results_dir(cfg)), service)
             .with_context(|| format!("giving {} to {}", cfg.data_dir.display(), cfg.service_user))?;
         let console = owner(cfg.service_user, CONSOLE_GROUP)?;
+        // Before `skills` is made, so a server from before the rename to
+        // skills keeps its folder.
+        crate::install::move_skill_state(&cfg.data_dir)?;
         for (dir, mode) in state_dirs(cfg) {
             ensure_dir(&dir, mode, if dir == console_dir(cfg) { console } else { service })?;
         }
@@ -1025,7 +1028,7 @@ mod tests {
         assert_eq!(cfg.data_dir, Path::new("/usr/local/var/virtues"));
         assert_eq!(cfg.env_file_path(), Path::new("/usr/local/var/virtues/virtues.env"));
         assert_eq!(cfg.models_dir(), Path::new("/usr/local/var/virtues/models"));
-        assert_eq!(cfg.skill_state_dir(), Path::new("/usr/local/var/virtues/applets"));
+        assert_eq!(cfg.skill_state_dir(), Path::new("/usr/local/var/virtues/skills"));
         assert_eq!(log_dir(&cfg), Path::new("/usr/local/var/virtues/logs"));
         assert_eq!(update_queue_dir(&cfg), Path::new("/usr/local/var/virtues/requests"));
         assert_eq!(update_results_dir(&cfg), Path::new("/usr/local/var/virtues/update-results"));
@@ -1071,7 +1074,7 @@ mod tests {
             ]
         );
         assert_eq!(mode("/usr/local/var/virtues/lake"), Some(0o700));
-        assert_eq!(mode("/usr/local/var/virtues/applets"), Some(0o700));
+        assert_eq!(mode("/usr/local/var/virtues/skills"), Some(0o700));
         assert_eq!(mode("/usr/local/var/virtues/requests"), Some(0o700));
         assert!(dirs.iter().all(|(_, m)| m & 0o002 == 0), "nothing is world-writable");
     }

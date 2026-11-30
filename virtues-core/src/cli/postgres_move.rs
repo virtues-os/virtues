@@ -95,7 +95,8 @@ impl Bundled {
 
 // ── What the installer writes, the same here ───────────────────────────────
 
-/// `pg_hba.conf`, as `platform::postgres::pg_hba` writes it.
+/// `pg_hba.conf`, as `platform::postgres::pg_hba` writes it, with each
+/// restricted role under both its names (see there).
 fn pg_hba() -> String {
     format!(
         "# Written by virtues-installer, which replaces this file on every install.\n\
@@ -104,7 +105,9 @@ fn pg_hba() -> String {
          local all     {PG_USER} peer\n\
          local all     virtues peer map=virtues\n\
          local virtues virtues_applet_writer scram-sha-256\n\
-         local virtues virtues_face_reader scram-sha-256\n"
+         local virtues virtues_face_reader scram-sha-256\n\
+         local virtues virtues_skill_writer scram-sha-256\n\
+         local virtues virtues_view_reader scram-sha-256\n"
     )
 }
 
