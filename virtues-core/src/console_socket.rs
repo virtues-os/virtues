@@ -81,7 +81,7 @@ pub fn classify(uid: u32, known: &Known) -> Option<ConsoleCaller> {
 
 /// The routes an agent caller may use: the console door the data verbs
 /// call (`/api/console/...`), the skill switch `virtues skill enable`
-/// flips (`PATCH /api/applets/<id>`, which takes only `enabled` from an
+/// flips (`PATCH /api/skills/<id>`, which takes only `enabled` from an
 /// agent: `server/api/skills.rs`), both from `cli/data.rs`'s `Console`, and
 /// the MCP endpoint `virtues mcp` relays to (`cli/mcp.rs`).
 pub fn agent_may(method: &axum::http::Method, path: &str) -> bool {
@@ -89,7 +89,7 @@ pub fn agent_may(method: &axum::http::Method, path: &str) -> bool {
         || path == crate::server::api::mcp::PATH
         || (method == axum::http::Method::PATCH
             && path
-                .strip_prefix("/api/applets/")
+                .strip_prefix("/api/skills/")
                 .is_some_and(|id| !id.is_empty() && !id.contains('/')))
 }
 
@@ -372,11 +372,12 @@ mod tests {
     fn the_agent_reaches_the_data_verbs_routes_only() {
         assert!(agent_may(&Method::POST, "/api/console/tool/sql_query"));
         assert!(agent_may(&Method::POST, "/api/console/pages/convert"));
-        assert!(agent_may(&Method::PATCH, "/api/applets/abc123"));
+        assert!(agent_may(&Method::PATCH, "/api/skills/tea-log"));
         assert!(agent_may(&Method::POST, "/api/mcp"));
-        assert!(!agent_may(&Method::GET, "/api/applets/abc123"));
-        assert!(!agent_may(&Method::PATCH, "/api/applets/abc/runs"));
-        assert!(!agent_may(&Method::PATCH, "/api/applets/"));
+        assert!(!agent_may(&Method::GET, "/api/skills/tea-log"));
+        assert!(!agent_may(&Method::PATCH, "/api/skills/tea-log/runs"));
+        assert!(!agent_may(&Method::PATCH, "/api/skills/"));
+        assert!(!agent_may(&Method::PATCH, "/api/applets/tea-log"));
         assert!(!agent_may(&Method::GET, "/ws/terminal"));
         assert!(!agent_may(&Method::POST, "/api/pair/mint"));
         assert!(!agent_may(&Method::GET, "/api/console"));

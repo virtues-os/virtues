@@ -465,7 +465,7 @@ pub(crate) mod tests {
             ("skills", &["skill"], 3_850),
             // The skills chat may load, listed by name and description. The
             // shipped catalog has none; a box's grows to the cap in
-            // `use_applet_tool`.
+            // `use_skill_tool`.
             ("use_skill", &["use_skill"], 4_800),
             ("analysis", &["shell", "think", "read_asset", "generate_image"], 2_400),
             // Raised 100 on 2026-11-21 to its size then.
