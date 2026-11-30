@@ -8,6 +8,8 @@
 	row (the ::after below), so a tap anywhere on the row opens the detail.
 	The action sits above that area, so pressing it never toggles the row.
 	`below` holds lines that are always shown, such as an import's progress.
+	On a narrow row, such as on a phone, the action moves under the words so
+	the line keeps the row's width.
 -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';
@@ -75,6 +77,7 @@
 
 <style>
 	.row {
+		container-type: inline-size;
 		animation: row-rise 0.5s var(--ease-premium) var(--row-d) backwards;
 	}
 	.row-head {
@@ -140,6 +143,22 @@
 	}
 	.row-chevron.is-open {
 		transform: rotate(180deg);
+	}
+
+	/* A narrow row: the words and the chevron on the first line, the action
+	   on a line of its own under them. */
+	@container (max-width: 440px) {
+		.row-head {
+			flex-wrap: wrap;
+			row-gap: 8px;
+		}
+		.row-toggle {
+			order: 1;
+		}
+		.row-action {
+			order: 2;
+			flex-basis: 100%;
+		}
 	}
 
 	.row-more,
