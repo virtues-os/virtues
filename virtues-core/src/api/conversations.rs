@@ -205,19 +205,29 @@ async fn find(conn: &mut PgConnection, kind: Kind, id: &str) -> Result<Option<St
     .await?)
 }
 
+/// The message a rename answers with when a re-cut held the conversation for
+/// longer than it waits.
+const BUSY: &str = "Your server is regrouping this conversation right now. Try renaming it again in a moment.";
+
 /// Take the lock a re-cut of this conversation takes, so a write here lands
 /// before the re-cut reads the row or after it writes the new one. Returns
-/// the id the conversation has once the lock is held: a re-cut that finished
-/// while this waited may have merged it away.
-async fn hold(tx: &mut PgConnection, kind: Kind, id: &str) -> Result<String> {
+/// the id the conversation has now, and whether the lock is held: false when
+/// a re-cut held it and `wait` gave up. The id is looked up again after the
+/// lock, since a re-cut that finished while this waited may have merged it.
+async fn hold(tx: &mut PgConnection, kind: Kind, id: &str, wait: crate::sessionize::carry::Wait) -> Result<(String, bool)> {
+    // A merge since `resolve` moved the id: follow it before asking for the
+    // conversation it belongs to.
+    let current = find(&mut *tx, kind, id).await?.ok_or_else(not_found)?;
     let conversation_id: Option<String> =
         sqlx::query_scalar(&format!("SELECT conversation_id FROM {} WHERE id = $1", kind.table()))
-            .bind(id)
+            .bind(&current)
             .fetch_optional(&mut *tx)
             .await?;
     let conversation_id = conversation_id.ok_or_else(not_found)?;
-    crate::sessionize::carry::lock(&mut *tx, kind.ontology(), &conversation_id).await?;
-    find(tx, kind, id).await?.ok_or_else(not_found)
+    if !crate::sessionize::carry::lock_for_page(&mut *tx, kind.ontology(), &conversation_id, wait).await? {
+        return Ok((current, false));
+    }
+    Ok((find(tx, kind, &current).await?.ok_or_else(not_found)?, true))
 }
 
 /// The label a conversation shows while it has no title: the day and the part
@@ -286,12 +296,16 @@ impl Zones {
 pub async fn get_conversation(pool: &PgPool, id: &str) -> Result<Conversation> {
     let (kind, id) = resolve(pool, id).await?;
     let mut tx = pool.begin().await?;
-    let id = hold(&mut tx, kind, &id).await?;
-    sqlx::query(&format!("UPDATE {} SET opened_at = COALESCE(opened_at, now()) WHERE id = $1", kind.table()))
-        .bind(&id)
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await?;
+    // While a re-cut holds the conversation the page opens without the mark;
+    // the next open sets it.
+    let (id, held) = hold(&mut tx, kind, &id, crate::sessionize::carry::Wait::Not).await?;
+    if held {
+        sqlx::query(&format!("UPDATE {} SET opened_at = COALESCE(opened_at, now()) WHERE id = $1", kind.table()))
+            .bind(&id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+    }
     match kind {
         Kind::Messages => message_conversation(pool, id).await,
         Kind::Email | Kind::AiChat => thread_conversation(pool, kind, id).await,
@@ -689,7 +703,10 @@ pub async fn rename(pool: &PgPool, id: &str, title: Option<&str>) -> Result<Conv
         return Err(Error::InvalidInput(format!("A conversation's title can be up to {TITLE_MAX} characters.")));
     }
     let mut tx = pool.begin().await?;
-    let id = hold(&mut tx, kind, &id).await?;
+    let (id, held) = hold(&mut tx, kind, &id, crate::sessionize::carry::Wait::Briefly).await?;
+    if !held {
+        return Err(Error::InvalidInput(BUSY.into()));
+    }
     match &title {
         Some(t) => {
             sqlx::query(&format!("UPDATE {table} SET title = $2, is_title_yours = true WHERE id = $1"))

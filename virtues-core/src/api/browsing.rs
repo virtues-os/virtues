@@ -79,23 +79,34 @@ async fn neighbor(pool: &PgPool, started_at: DateTime<Utc>, earlier: bool) -> Re
 }
 
 /// The lock a re-cut of browsing takes, so a write here lands before the
-/// re-cut reads the runs or after it writes the new ones. Returns the id the
-/// run has once the lock is held: a re-cut that finished while this waited
-/// may have merged it away.
-async fn hold(tx: &mut sqlx::PgConnection, id: &str) -> Result<String> {
-    crate::sessionize::carry::lock(&mut *tx, ONTOLOGY, "all").await?;
-    resolve(&mut *tx, id).await
+/// re-cut reads the runs or after it writes the new ones. One lock covers all
+/// browsing, and a re-cut of a long stretch can hold it for a while, so a
+/// page never waits long for it (`carry::Wait`). Returns the id the run has
+/// now, and whether the lock is held. The id is looked up again after the
+/// lock, since a re-cut that finished while this waited may have merged it.
+async fn hold(tx: &mut sqlx::PgConnection, id: &str, wait: crate::sessionize::carry::Wait) -> Result<(String, bool)> {
+    if !crate::sessionize::carry::lock_for_page(&mut *tx, ONTOLOGY, "all", wait).await? {
+        return Ok((id.to_string(), false));
+    }
+    Ok((resolve(&mut *tx, id).await?, true))
 }
 
-/// One run, whole. Opening it marks it opened.
+/// One run, whole. Opening it marks it opened, unless a re-cut holds the
+/// runs; the next open sets the mark.
 pub async fn get_browsing(pool: &PgPool, id: &str) -> Result<Browsing> {
     let mut tx = pool.begin().await?;
-    let id = hold(&mut tx, id).await?;
-    sqlx::query("UPDATE data_browsing_session SET opened_at = COALESCE(opened_at, now()) WHERE id = $1")
-        .bind(&id)
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await?;
+    let (held_id, held) = hold(&mut tx, id, crate::sessionize::carry::Wait::Not).await?;
+    let id = if held {
+        sqlx::query("UPDATE data_browsing_session SET opened_at = COALESCE(opened_at, now()) WHERE id = $1")
+            .bind(&held_id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        held_id
+    } else {
+        drop(tx);
+        resolve(pool, id).await?
+    };
     let row = sqlx::query("SELECT started_at, ended_at, title, is_open, domains FROM data_browsing_session WHERE id = $1")
     .bind(&id)
     .fetch_one(pool)
@@ -148,7 +159,12 @@ pub async fn rename(pool: &PgPool, id: &str, title: Option<&str>) -> Result<Brow
         return Err(Error::InvalidInput(format!("A title can be up to {TITLE_MAX} characters.")));
     }
     let mut tx = pool.begin().await?;
-    let id = hold(&mut tx, id).await?;
+    let (id, held) = hold(&mut tx, id, crate::sessionize::carry::Wait::Briefly).await?;
+    if !held {
+        return Err(Error::InvalidInput(
+            "Your server is regrouping your browsing right now. Try renaming it again in a moment.".into(),
+        ));
+    }
     sqlx::query("UPDATE data_browsing_session SET title = $2, is_title_yours = $3 WHERE id = $1")
         .bind(&id)
         .bind(&title)

@@ -289,9 +289,12 @@ pub async fn rebuild(pool: &PgPool, from: Option<DateTime<Utc>>) -> Result<usize
         if kept.is_some() {
             kept_ids.push(id.clone());
             // A run that lost pages leaves search until it is embedded again
-            // from the pages that are left.
+            // from the pages that are left. A run at the line cap is judged by
+            // its count alone: a page added at its front pushes the last line
+            // out of its text without losing anything.
+            let capped = |t: &str| t.lines().count() >= CONTENT_LINES;
             if super::carry::lost_members(&shared[n], carried[n], |o| old[o].member_count)
-                || kept.is_some_and(|o| super::carry::lost_words(&o.content, &text))
+                || kept.is_some_and(|o| !capped(&o.content) && !capped(&text) && super::carry::lost_words(&o.content, &text, false))
             {
                 lost_ids.push(id.clone());
             }

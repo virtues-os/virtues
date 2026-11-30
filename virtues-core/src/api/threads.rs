@@ -758,9 +758,11 @@ pub async fn touch_thread(pool: &PgPool, id: &str) -> Result<()> {
 /// an active thread set to Adding: Automatic, and never over something
 /// already there, yours or the model's. Returns whether it was filed.
 pub async fn file_by_model(pool: &PgPool, thread_id: &str, url: &str, reason: &str) -> Result<bool> {
+    let mut tx = pool.begin().await?;
+    crate::api::suggestions::lock_filing(&mut tx, thread_id).await?;
     // You took it out of this thread before, or a suggestion to file it was
     // already made: the model does not put it back.
-    if crate::api::suggestions::filing_seen(pool, thread_id, url).await? {
+    if crate::api::suggestions::filing_seen(&mut tx, thread_id, url).await? {
         return Ok(false);
     }
     let filed = sqlx::query(
@@ -774,8 +776,9 @@ pub async fn file_by_model(pool: &PgPool, thread_id: &str, url: &str, reason: &s
     .bind(thread_id)
     .bind(url)
     .bind(reason)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     if filed.rows_affected() == 0 {
         return Ok(false);
     }
@@ -929,11 +932,15 @@ pub async fn remove_thread_item(pool: &PgPool, thread_id: &str, url: &str) -> Re
             .map_err(|e| Error::Database(format!("Failed to detach chat from thread: {}", e)))?;
     }
 
+    // Removing and setting aside commit together, under the lock the model's
+    // filing takes.
+    let mut tx = pool.begin().await?;
+    crate::api::suggestions::lock_filing(&mut tx, thread_id).await?;
     let removed: Option<String> =
         sqlx::query_scalar(r#"DELETE FROM app_thread_items WHERE thread_id = $1 AND url = $2 RETURNING added_by"#)
             .bind(thread_id)
             .bind(url)
-            .fetch_optional(pool)
+            .fetch_optional(&mut *tx)
             .await
             .map_err(|e| Error::Database(format!("Failed to remove thread item: {}", e)))?;
 
@@ -946,8 +953,9 @@ pub async fn remove_thread_item(pool: &PgPool, thread_id: &str, url: &str) -> Re
     // A conversation the model filed is titled again after a re-cut, and that
     // call would file it here again. Setting the filing aside stops it.
     if added_by == "model" {
-        crate::api::suggestions::set_aside_filing(pool, thread_id, url).await?;
+        crate::api::suggestions::set_aside_filing(&mut tx, thread_id, url).await?;
     }
+    tx.commit().await?;
 
     if let Err(e) = touch_thread(pool, thread_id).await {
         tracing::warn!(thread = %thread_id, error = %e, "could not mark the thread as changed");

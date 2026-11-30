@@ -462,7 +462,7 @@ pub async fn resessionize(pool: &PgPool, conversation_id: &str, from: Option<Dat
         // while you have not opened it, so a title you have read does not
         // change under you.
         let lost = lost_members(&shared[n], carried[n], |o| old[o].member_count)
-            || kept.is_some_and(|o| lost_words(&o.content, &text));
+            || kept.is_some_and(|o| lost_words(&o.content, &text, true));
         let grew = carried[n].is_some_and(|o| shared[n].get(&o).copied().unwrap_or(0) < members.len());
         let retitle = lost || (grew && kept.is_some_and(|o| o.opened_at.is_none()));
         let yours = kept.is_some_and(|o| o.is_title_yours);
@@ -642,18 +642,15 @@ pub struct PassOutcome {
     pub conversations: usize,
     pub failed: usize,
     pub written: Outcome,
-    /// The conversations that failed, each with where its re-cut began, for
-    /// the next pass to try again.
-    pub retry: Vec<(String, Option<DateTime<Utc>>)>,
+    /// The conversations that failed, for the next pass to try again.
+    pub retry: Vec<super::Retry>,
 }
 
 /// Re-cut the conversations `scope` names, and the ones in `retry` that an
 /// earlier pass failed. A conversation that fails is logged and counted; the
-/// rest still run. Its sessions from where it failed are opened, so a later
-/// pass cuts them again even after a restart, and it is returned in
-/// [`PassOutcome::retry`], since a conversation with no sessions yet has none
-/// to open.
-pub async fn run_pass(pool: &PgPool, scope: Scope, retry: Vec<(String, Option<DateTime<Utc>>)>) -> Result<PassOutcome> {
+/// rest still run. It is returned in [`PassOutcome::retry`] until it has
+/// failed [`super::MAX_TRIES`] passes in a row.
+pub async fn run_pass(pool: &PgPool, scope: Scope, retry: Vec<super::Retry>) -> Result<PassOutcome> {
     let scope = match scope {
         Scope::Auto => {
             let newest: Option<DateTime<Utc>> =
@@ -732,12 +729,14 @@ pub async fn run_pass(pool: &PgPool, scope: Scope, retry: Vec<(String, Option<Da
         }
     }
 
-    for (c, from) in retry {
-        let e = targets.entry(c).or_insert(from);
-        *e = match (*e, from) {
+    let mut tries: HashMap<String, u32> = HashMap::new();
+    for r in retry {
+        let e = targets.entry(r.conversation.clone()).or_insert(r.from);
+        *e = match (*e, r.from) {
             (Some(a), Some(b)) => Some(a.min(b)),
             _ => None,
         };
+        tries.insert(r.conversation, r.tries);
     }
 
     let mut outcome = PassOutcome::default();
@@ -768,15 +767,11 @@ pub async fn run_pass(pool: &PgPool, scope: Scope, retry: Vec<(String, Option<Da
                 // The conversation id can hold a phone number, so the log
                 // names it by a hash.
                 tracing::warn!(conversation = %crate::ids::generate_id("conv", &[&conversation]), error = %e, "message sessions not rebuilt for a conversation");
-                sqlx::query(
-                    "UPDATE data_message_session SET is_open = true, closed_by = NULL \
-                     WHERE conversation_id = $1 AND ($2::timestamptz IS NULL OR ended_at >= $2)",
-                )
-                .bind(&conversation)
-                .bind(from)
-                .execute(pool)
-                .await?;
-                outcome.retry.push((conversation, from));
+                let tried = tries.get(&conversation).copied().unwrap_or(0);
+                match super::Retry::again(conversation, from, tried) {
+                    Some(r) => outcome.retry.push(r),
+                    None => tracing::warn!("a conversation failed {} passes in a row; it is cut again when its messages change", super::MAX_TRIES),
+                }
             }
         }
     }
@@ -1118,8 +1113,16 @@ mod tests {
         // Nothing changed since, so only the retry names it.
         let quiet = run_pass(&pool, Scope::Since(Utc::now()), Vec::new()).await.unwrap();
         assert_eq!(quiet.conversations, 0);
-        let again = run_pass(&pool, Scope::Since(Utc::now()), vec![("conv_a".to_string(), None)]).await.unwrap();
+        let retry = super::super::Retry { conversation: "conv_a".to_string(), from: None, tries: 1 };
+        let again = run_pass(&pool, Scope::Since(Utc::now()), vec![retry]).await.unwrap();
         assert_eq!((again.conversations, again.retry.len()), (1, 0));
+    }
+
+    #[test]
+    fn a_conversation_is_retried_until_it_has_used_its_tries() {
+        let again = super::super::Retry::again("conv_a".into(), None, 0).unwrap();
+        assert_eq!(again.tries, 1);
+        assert_eq!(super::super::Retry::again("conv_a".into(), None, super::super::MAX_TRIES - 1), None);
     }
 
     #[sqlx::test]

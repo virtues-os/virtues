@@ -256,9 +256,11 @@ pub async fn sessionize_day(pool: &PgPool, date: chrono::NaiveDate) -> Result<u3
     // source_stream_id, NOT audio_url — metadata-only silent chunks carry NULL
     // audio_url on both sides, and NULL = NULL never matches.
     //
-    // One re-cut of a day at a time, reading what it rewrites under the lock.
+    // One audio re-cut at a time, reading what it rewrites under the lock.
+    // The lock covers every day: after a change of zone, two neighboring
+    // days' windows overlap and would rewrite the same sessions.
     let mut tx = pool.begin().await?;
-    carry::lock(&mut tx, ONTOLOGY, &date.to_string()).await?;
+    carry::lock(&mut tx, ONTOLOGY, "all").await?;
     let chunks = day_chunks(&mut *tx, &start_str, &end_str).await?;
 
     let sessions = sessionize(&chunks, penalty());

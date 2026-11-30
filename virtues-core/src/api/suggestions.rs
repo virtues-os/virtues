@@ -256,12 +256,11 @@ pub async fn propose(pool: &PgPool, new: NewSuggestion) -> Result<Proposed> {
     let today_start = local_day_start(pool).await?;
     let at_limit: bool = match thread_id {
         Some(thread_id) => {
-            // A filing you took out of a thread is stored set aside the moment
-            // it is written (`set_aside_filing`). It was never suggested, so it
-            // does not count.
+            // A filing you took out of a thread (`set_aside_filing`) was never
+            // suggested, so it does not count.
             sqlx::query_scalar(
                 "SELECT EXISTS (SELECT 1 FROM app_suggestions WHERE thread_id = $1 AND created_at >= $2 \
-                 AND decided_at IS DISTINCT FROM created_at)",
+                 AND NOT payload ? 'taken_out')",
             )
                 .bind(thread_id)
                 .bind(today_start)
@@ -333,35 +332,58 @@ pub async fn propose(pool: &PgPool, new: NewSuggestion) -> Result<Proposed> {
     Ok(Proposed::Made(id))
 }
 
+/// The page a filing names, without the part of it (`?exchange=`): taking
+/// one exchange of a conversation out of a thread takes the conversation out.
+fn filed_page(route: &str) -> &str {
+    let route = route.trim();
+    route.split_once('?').map_or(route, |(page, _)| page)
+}
+
 /// Remember that you took a filing out of a thread, so neither a `file`
-/// suggestion nor a thread set to Adding: Automatic puts it back. It is stored
-/// as a set-aside `file` suggestion under the key a suggestion to file it
-/// would have, since that key is unique across every status.
-pub async fn set_aside_filing(pool: &PgPool, thread_id: &str, route: &str) -> Result<()> {
-    let key = key(Kind::File, Some(thread_id), route.trim());
+/// suggestion nor a thread set to Adding: Automatic puts it back, for the
+/// whole page or any part of it. It is stored as a set-aside `file`
+/// suggestion under the key a suggestion to file the page would have, since
+/// that key is unique across every status. Its payload says `taken_out`, so
+/// it never counts as a suggestion made; when a real suggestion already holds
+/// the key, that one is set aside instead and still counts. It follows the
+/// session through a merge (`sessionize::carry`).
+pub async fn set_aside_filing(conn: &mut sqlx::PgConnection, thread_id: &str, route: &str) -> Result<()> {
+    let page = filed_page(route);
+    let key = key(Kind::File, Some(thread_id), page);
     sqlx::query(
         "INSERT INTO app_suggestions (id, key, kind, thread_id, sentence, evidence, payload, status, decided_at) \
          VALUES ($1, $2, 'file', $3, 'You took this out of the thread.', \
                  jsonb_build_array(jsonb_build_object('text', 'Taken out of the thread', 'route', $4::text)), \
-                 jsonb_build_object('route', $4::text), 'dismissed', now()) \
+                 jsonb_build_object('route', $4::text, 'taken_out', true), 'dismissed', now()) \
          ON CONFLICT (key) DO UPDATE SET status = 'dismissed', decided_at = now()",
     )
     .bind(generate_id(PREFIX, &[&key]))
     .bind(&key)
     .bind(thread_id)
-    .bind(route.trim())
-    .execute(pool)
+    .bind(page)
+    .execute(conn)
     .await?;
     Ok(())
 }
 
-/// Whether filing `route` into this thread was suggested before, or taken
-/// out of it: either way it is not filed again without you.
-pub async fn filing_seen(pool: &PgPool, thread_id: &str, route: &str) -> Result<bool> {
-    Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app_suggestions WHERE key = $1)")
-        .bind(key(Kind::File, Some(thread_id), route.trim()))
-        .fetch_one(pool)
-        .await?)
+/// Whether filing any part of `route`'s page into this thread was suggested
+/// before, or taken out of it: either way it is not filed again without you.
+pub async fn filing_seen(conn: &mut sqlx::PgConnection, thread_id: &str, route: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM app_suggestions WHERE kind = 'file' AND thread_id = $1 \
+                        AND (payload->>'route' = $2 OR payload->>'route' LIKE $2 || '?%'))",
+    )
+    .bind(thread_id)
+    .bind(filed_page(route))
+    .fetch_one(conn)
+    .await?)
+}
+
+/// The lock that makes taking a filing out of a thread and the model filing
+/// into it take turns, so a filing removed while the model files cannot come
+/// back.
+pub(crate) async fn lock_filing(conn: &mut sqlx::PgConnection, thread_id: &str) -> Result<()> {
+    crate::sessionize::carry::lock(conn, "thread_filing", thread_id).await
 }
 
 /// Whether the owner's Settings switch for suggestions is on.

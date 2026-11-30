@@ -80,21 +80,77 @@ pub fn overlaps(
 /// order. A member deleted and another backfilled in one re-cut leaves the
 /// count and the span as they were, so only the words show the loss. An
 /// edited message counts as lost too, since the old words are gone.
-pub fn lost_words(old: &str, new: &str) -> bool {
-    let mut new_lines = new.lines();
-    !old.lines().all(|line| new_lines.any(|n| n == line))
+///
+/// With `speaker_first`, each line's leading "Name: " is left out of the
+/// comparison. A sender's name is filled in after the message arrives, which
+/// turns "Them: Sure" into "David Okafor: Sure" without changing a word said.
+pub fn lost_words(old: &str, new: &str, speaker_first: bool) -> bool {
+    let said = |line: &'_ str| -> String {
+        match line.split_once(": ") {
+            Some((_, rest)) if speaker_first => rest.to_string(),
+            _ => line.to_string(),
+        }
+    };
+    let mut new_lines = new.lines().map(said);
+    !old.lines().all(|line| {
+        let line = said(line);
+        new_lines.any(|n| n == line)
+    })
 }
 
 /// Make every writer of one session's rows take turns: a re-cut, a rename
 /// and the mark a page sets when you open it. Held until the transaction
-/// ends. `key` names what one re-cut rewrites: a conversation id, a day, or
-/// every run of browsing.
+/// ends. `key` names what one re-cut rewrites: a conversation id, every
+/// audio session, or every run of browsing. A re-cut waits as long as it
+/// takes; a request from a page uses [`try_lock`] or [`lock_briefly`], so it
+/// never holds one of the server's few connections through a long re-cut.
 pub async fn lock(conn: &mut PgConnection, ontology: &str, key: &str) -> Result<()> {
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
         .bind(format!("{ontology}:{key}"))
         .execute(conn)
         .await?;
     Ok(())
+}
+
+/// [`lock`] if no one holds it now. False when a re-cut does.
+pub async fn try_lock(conn: &mut PgConnection, ontology: &str, key: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("{ontology}:{key}"))
+        .fetch_one(conn)
+        .await?)
+}
+
+/// How a request from a page takes a session's lock: an open does not wait
+/// (it skips the opened mark when a re-cut holds the lock), and a rename waits
+/// a few seconds.
+#[derive(Debug, Clone, Copy)]
+pub enum Wait {
+    Not,
+    Briefly,
+}
+
+/// [`try_lock`] or [`lock_briefly`], as `wait` says. False when a re-cut
+/// holds the lock; after [`Wait::Briefly`] the transaction has failed and the
+/// caller drops it.
+pub async fn lock_for_page(conn: &mut PgConnection, ontology: &str, key: &str, wait: Wait) -> Result<bool> {
+    match wait {
+        Wait::Not => try_lock(conn, ontology, key).await,
+        Wait::Briefly => lock_briefly(conn, ontology, key).await,
+    }
+}
+
+/// How long a rename waits for a re-cut to finish.
+const BRIEFLY: &str = "5s";
+
+/// [`lock`], waiting at most a few seconds. False when it timed out, which
+/// leaves the transaction failed: the caller drops it.
+pub async fn lock_briefly(conn: &mut PgConnection, ontology: &str, key: &str) -> Result<bool> {
+    sqlx::query(&format!("SET LOCAL lock_timeout = '{BRIEFLY}'")).execute(&mut *conn).await?;
+    match lock(conn, ontology, key).await {
+        Ok(()) => Ok(true),
+        Err(crate::error::Error::Sql(sqlx::Error::Database(e))) if e.code().as_deref() == Some("55P03") => Ok(false),
+        Err(e) => Err(e),
+    }
 }
 
 /// Whether a piece that kept old piece `carried`'s id has fewer of its members
@@ -146,6 +202,18 @@ async fn move_thread_items(tx: &mut PgConnection, base: &str, old_id: &str, to: 
                 .bind(&new)
                 .execute(&mut *tx)
                 .await?;
+            // A filing you set aside, or a suggestion you already decided,
+            // follows the session too, so the model does not file the merged
+            // session where you took it out. Open suggestions are left for
+            // `forget_model_text`.
+            sqlx::query(
+                "UPDATE app_suggestions SET payload = jsonb_set(payload, '{route}', to_jsonb($2 || substr(payload->>'route', length($1) + 1))) \
+                 WHERE kind = 'file' AND status <> 'open' AND (payload->>'route' = $1 OR payload->>'route' LIKE $1 || '?%')",
+            )
+            .bind(&old)
+            .bind(&new)
+            .execute(&mut *tx)
+            .await?;
         }
         None => {
             sqlx::query(&format!("DELETE FROM app_thread_items a WHERE {matches}"))
@@ -320,10 +388,14 @@ mod tests {
 
     #[test]
     fn words_are_lost_when_an_old_line_is_missing_from_the_new_text() {
-        assert!(!lost_words("You: Sure\nNick: See you", "You: Sure\nDavid Okafor: Running late\nNick: See you"));
-        assert!(lost_words("You: Sure\nNick: See you", "You: Sure\nDavid Okafor: Running late"));
+        assert!(!lost_words("You: Sure\nNick: See you", "You: Sure\nDavid Okafor: Running late\nNick: See you", true));
+        assert!(lost_words("You: Sure\nNick: See you", "You: Sure\nDavid Okafor: Running late", true));
         // A line said twice must be there twice.
-        assert!(lost_words("You: Ok\nYou: Ok", "You: Ok"));
-        assert!(!lost_words("", "You: Ok"));
+        assert!(lost_words("You: Ok\nYou: Ok", "You: Ok", true));
+        assert!(!lost_words("", "You: Ok", true));
+        // A sender's name filled in later is not a loss; a page title is
+        // compared whole.
+        assert!(!lost_words("Them: Sure", "David Okafor: Sure", true));
+        assert!(lost_words("Them: Sure", "David Okafor: Sure", false));
     }
 }

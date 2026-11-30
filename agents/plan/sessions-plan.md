@@ -147,13 +147,17 @@ every re-cut (`sessionize/carry.rs`).
   of the old session's members, or when any line of its old `content` is
   missing from its new text (`carry::lost_words`), so a deletion and a
   backfill in one re-cut, or an edited message, still drop what a model wrote.
-  Audio sessions are judged by count alone, since their text is one line of
-  chunk summaries.
+  For conversations the speaker's name is left out of the comparison, since a
+  sender's name is often filled in after the message arrives. Audio sessions,
+  whose text is one line of chunk summaries, and runs of browsing at the
+  300-line cap are judged by count alone.
 - **One writer at a time.** A re-cut reads the old rows and writes the new ones
   inside one transaction holding an advisory lock on what it rewrites
-  (`carry::lock`): the conversation, the audio day, or all of browsing.
-  Renaming, opening a page (which sets `opened_at`) and writing a title take
-  the same lock, so none of them is lost to a re-cut running at the same time.
+  (`carry::lock`): the conversation, all audio sessions, or all of browsing.
+  Writing a title and its failure stamp take the same lock. A page never waits
+  long for it, since the server has few database connections: opening a page
+  sets `opened_at` only when the lock is free, and a rename waits five seconds
+  and then asks you to try again.
 - Exchange ids are carried the same way inside their parent, with no redirects.
 
 ## When a session is open and closed
@@ -169,8 +173,9 @@ when a member is deleted, a backfill lands in its span, or the rules change.
 | Audio session | Cut from a finished day, so always closed |
 
 A message, email or AI chat conversation that a background pass fails to cut
-is opened, so a later pass cuts it again even after a restart, and handed to
-the next pass by id, which covers one with no rows yet to open.
+is handed to the next pass, for up to four passes in a row (an hour). The list
+is kept in memory; after a restart, or once it has used its tries, the
+conversation is cut again when its messages next change.
 
 ## Where sessions are cut
 
@@ -228,7 +233,8 @@ oldest of them first. `virtues summarize-conversations` reaches further back.
 - **Failures wait a day** (`summary_tried_at`), and that stamp survives a
   re-cut unless the conversation's words changed.
 - **Clearing your title** asks the Lite slot for one again at once, in the
-  background, however old the conversation is (`summaries::title_again`).
+  background, however old the conversation is (`summaries::title_again`). A
+  conversation whose call failed is due again after its day whatever its age.
 
 **Without a model.** Boundaries, ids, exchanges, labels, links made by rules and
 search need none. A conversation with no title shows a fixed label: "Tuesday
@@ -300,9 +306,11 @@ reason and optionally the exchange:
 
 - **A thread set to Adding: Automatic** gets the item (`added_by = 'model'`,
   with the reason). Its list shows "Filed: <reason>" with a Remove. Removing
-  it stores the filing as a set-aside `file` suggestion
-  (`suggestions::set_aside_filing`), and the model never files a route into a
-  thread where a suggestion to file it was already made or set aside.
+  it stores the filing as a set-aside `file` suggestion for the whole page
+  (`suggestions::set_aside_filing`, marked `taken_out`), which follows the
+  session through a merge. The model never files any part of a page into a
+  thread where a suggestion to file it was already made or set aside, and
+  removing and filing take turns under one lock per thread.
 - **Any other active thread** gets a `file` suggestion through the gate in
   [thread-agent-plan.md](thread-agent-plan.md).
 
@@ -366,6 +374,7 @@ leave the server. Nothing on a page marks where work happens.
 | 8 | Browsing | `97f776437` |
 | Audit | Eight defects: deletion, search eviction, retries, scale, browsing kept from the model | `9ab6dbbb9` |
 | Audit | Seven smaller defects: the re-cut lock, retries after a failure, lost words, 4am, local-date zones, titling again, removed filings | "fix(sessions): seven smaller audit defects" |
+| Audit | Eleven defects in those fixes: page waits on the lock, retry cap, sender names and the browsing cap in lost words, removed filings across exchanges and merges, and five smaller ones | "fix(sessions): eleven defects an audit found in the smaller fixes" |
 
 Each was tested with invented data; slices 2, 6 and 7 were tried on the real
 Lite model through a local virtues-api, and slices 3, 6, 7 and 8 in the browser.

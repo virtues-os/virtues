@@ -328,7 +328,7 @@ pub async fn resessionize(pool: &PgPool, kind: Kind, conversation_id: &str) -> R
         let kept = carried[n].map(|o| &old[o]);
         let text = content(ms);
         let lost = lost_members(&shared[n], carried[n], |o| old[o].member_count)
-            || kept.is_some_and(|o| lost_words(&o.content, &text));
+            || kept.is_some_and(|o| lost_words(&o.content, &text, true));
         let grew = carried[n].is_some_and(|o| shared[n].get(&o).copied().unwrap_or(0) < ms.len());
         let retitle = lost || (grew && kept.is_some_and(|o| o.opened_at.is_none()));
         let yours = kept.is_some_and(|o| o.is_title_yours);
@@ -425,15 +425,15 @@ pub struct PassOutcome {
     pub conversations: usize,
     pub failed: usize,
     /// The conversations that failed, for the next pass to try again.
-    pub retry: Vec<String>,
+    pub retry: Vec<super::Retry>,
 }
 
 /// Rebuild every conversation of `kind` with a member written or changed
 /// after `since` (every conversation when `None`), every open one, which may
 /// now close, and the ones in `retry` that an earlier pass failed. One that
-/// fails is opened, so a later pass rebuilds it even after a restart, and is
-/// returned in [`PassOutcome::retry`] for a conversation with no row to open.
-pub async fn run_pass(pool: &PgPool, kind: Kind, since: Option<DateTime<Utc>>, retry: Vec<String>) -> Result<PassOutcome> {
+/// fails is returned in [`PassOutcome::retry`] until it has failed
+/// [`super::MAX_TRIES`] passes in a row.
+pub async fn run_pass(pool: &PgPool, kind: Kind, since: Option<DateTime<Utc>>, retry: Vec<super::Retry>) -> Result<PassOutcome> {
     let member_table = kind.member_table();
     let mut targets: Vec<String> = sqlx::query_scalar(&format!(
         "SELECT DISTINCT conversation_id FROM {member_table} \
@@ -446,7 +446,8 @@ pub async fn run_pass(pool: &PgPool, kind: Kind, since: Option<DateTime<Utc>>, r
     let open: Vec<String> =
         sqlx::query_scalar(&format!("SELECT conversation_id FROM {} WHERE is_open", kind.table())).fetch_all(pool).await?;
     targets.extend(open);
-    targets.extend(retry);
+    let tries: HashMap<String, u32> = retry.iter().map(|r| (r.conversation.clone(), r.tries)).collect();
+    targets.extend(retry.into_iter().map(|r| r.conversation));
     targets.sort();
     targets.dedup();
 
@@ -457,11 +458,11 @@ pub async fn run_pass(pool: &PgPool, kind: Kind, since: Option<DateTime<Utc>>, r
             Err(e) => {
                 outcome.failed += 1;
                 tracing::warn!(kind = kind.ontology(), conversation = %crate::ids::generate_id("conv", &[&c]), error = %e, "conversation not rebuilt");
-                sqlx::query(&format!("UPDATE {} SET is_open = true, closed_by = NULL WHERE conversation_id = $1", kind.table()))
-                    .bind(&c)
-                    .execute(pool)
-                    .await?;
-                outcome.retry.push(c);
+                let tried = tries.get(&c).copied().unwrap_or(0);
+                match super::Retry::again(c, None, tried) {
+                    Some(r) => outcome.retry.push(r),
+                    None => tracing::warn!(kind = kind.ontology(), "a conversation failed {} passes in a row; it is rebuilt when it changes", super::MAX_TRIES),
+                }
             }
         }
     }

@@ -145,7 +145,10 @@ pub async fn run_now(pool: &PgPool, yjs_state: &YjsState, thread_id: &str) -> Re
             .fetch_one(pool)
             .await?;
     let suggestion: Option<String> = sqlx::query_scalar(
-        "SELECT sentence FROM app_suggestions WHERE thread_id = $1 AND created_at >= $2 ORDER BY created_at DESC LIMIT 1",
+        // A filing you took out of the thread (`suggestions::set_aside_filing`)
+        // was never this pass's suggestion.
+        "SELECT sentence FROM app_suggestions WHERE thread_id = $1 AND created_at >= $2 \
+         AND NOT payload ? 'taken_out' ORDER BY created_at DESC LIMIT 1",
     )
     .bind(thread_id)
     .bind(started)
@@ -345,8 +348,11 @@ pub(crate) async fn build_pack(pool: &PgPool, thread_id: &str) -> Result<Pack> {
         }
     }
 
+    // Filings you took out of the thread name no record here and are kept
+    // from coming back by `suggestions::filing_seen`, so they are left out.
     let suggested: Vec<(String, String)> = sqlx::query_as(
-        "SELECT sentence, status FROM app_suggestions WHERE thread_id = $1 ORDER BY created_at DESC LIMIT 20",
+        "SELECT sentence, status FROM app_suggestions WHERE thread_id = $1 \
+         AND NOT payload ? 'taken_out' ORDER BY created_at DESC LIMIT 20",
     )
     .bind(thread_id)
     .fetch_all(pool)

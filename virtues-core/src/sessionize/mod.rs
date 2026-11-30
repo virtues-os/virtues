@@ -36,6 +36,30 @@ use std::collections::HashMap;
 use chrono::{DateTime, Utc};
 use sqlx::PgPool;
 
+/// A conversation a background pass failed to cut, handed to the next pass.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Retry {
+    /// The source's conversation id.
+    pub conversation: String,
+    /// Where the failed re-cut began; None for the whole conversation.
+    pub from: Option<DateTime<Utc>>,
+    /// How many passes have failed it in a row.
+    pub tries: u32,
+}
+
+/// A conversation that fails this many passes in a row, an hour of them, is
+/// left until its messages change again: a warning names it, and nothing
+/// retries it every 15 minutes forever.
+pub const MAX_TRIES: u32 = 4;
+
+impl Retry {
+    /// The entry for the next pass after this one failed again, or None when
+    /// it has used its tries.
+    pub(crate) fn again(conversation: String, from: Option<DateTime<Utc>>, tries: u32) -> Option<Retry> {
+        (tries + 1 < MAX_TRIES).then(|| Retry { conversation, from, tries: tries + 1 })
+    }
+}
+
 /// The kinds of conversation a person reads on the conversation page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
@@ -100,9 +124,11 @@ pub fn spawn(pool: PgPool) {
         let mut message_since: Option<DateTime<Utc>> = None;
         let mut thread_since: HashMap<Kind, DateTime<Utc>> = HashMap::new();
         // Conversations a pass failed. The cursor moves on past them, so each
-        // pass is handed the last one's failures to try again.
-        let mut message_retry: Vec<(String, Option<DateTime<Utc>>)> = Vec::new();
-        let mut thread_retry: HashMap<Kind, Vec<String>> = HashMap::new();
+        // pass is handed the last one's failures to try again, up to
+        // MAX_TRIES. They are kept in memory: after a restart, one is cut
+        // again when its messages next change.
+        let mut message_retry: Vec<Retry> = Vec::new();
+        let mut thread_retry: HashMap<Kind, Vec<Retry>> = HashMap::new();
         let mut browsing_since: Option<DateTime<Utc>> = None;
         let mut healed_at: Option<DateTime<Utc>> = None;
         loop {

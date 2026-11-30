@@ -123,14 +123,31 @@ async fn ask_each(pool: &PgPool, kind: Kind, ids: Vec<String>) -> Result<PassOut
             Err(e) => {
                 outcome.failed += 1;
                 tracing::debug!(session = %id, error = %e, "conversation not titled");
-                sqlx::query(&format!("UPDATE {} SET summary_tried_at = now() WHERE id = $1", kind.table()))
-                    .bind(&id)
-                    .execute(pool)
-                    .await?;
+                stamp_failure(pool, kind, &id).await?;
             }
         }
     }
     Ok(outcome)
+}
+
+/// Note a failed call, under the re-cut's lock so a re-cut running now does
+/// not write the old row back over it.
+async fn stamp_failure(pool: &PgPool, kind: Kind, id: &str) -> Result<()> {
+    let mut tx = pool.begin().await?;
+    let conversation_id: Option<String> =
+        sqlx::query_scalar(&format!("SELECT conversation_id FROM {} WHERE id = $1", kind.table()))
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    // absent-ok: a re-cut removed the conversation, so there is nothing to mark.
+    let Some(conversation_id) = conversation_id else { return Ok(()) };
+    super::carry::lock(&mut tx, kind.ontology(), &conversation_id).await?;
+    sqlx::query(&format!("UPDATE {} SET summary_tried_at = now() WHERE id = $1", kind.table()))
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// Which conversations of a kind are worth a call. A message conversation
@@ -146,7 +163,9 @@ fn worth_a_call(kind: Kind) -> &'static str {
 
 /// The conversations [`run_pass`] asks about: the newest `limit` that are
 /// due, in the order they happened, so a conversation is titled before the
-/// one that may continue it.
+/// one that may continue it. A conversation already asked about and failed
+/// is due again whatever its age, so a title asked for by clearing yours, or
+/// by `virtues summarize-conversations`, is tried again after its day.
 /// With `since` None, however long ago they ended. With `only`, just that
 /// conversation, if it is due.
 async fn due(
@@ -160,7 +179,8 @@ async fn due(
     Ok(sqlx::query_scalar(&format!(
         "SELECT id FROM ( \
            SELECT id, ended_at FROM {} \
-           WHERE NOT is_open AND summarized_at IS NULL AND ($1::timestamptz IS NULL OR ended_at >= $1) AND {} \
+           WHERE NOT is_open AND summarized_at IS NULL \
+             AND ($1::timestamptz IS NULL OR ended_at >= $1 OR summary_tried_at IS NOT NULL) AND {} \
              AND (NOT $3 OR summary_tried_at IS NULL OR summary_tried_at < now() - $4::interval) \
              AND ($6::text IS NULL OR id = $6) \
            ORDER BY ended_at DESC LIMIT $5 \
@@ -946,6 +966,11 @@ mod db_tests {
         assert_eq!(due(&pool, Kind::Messages, Some(all), 10, true, None).await.unwrap(), vec![first.clone()], "a failed call waits a day");
         assert_eq!(due(&pool, Kind::Messages, Some(all), 10, false, None).await.unwrap().len(), 2, "the command asks again at once");
         assert_eq!(
+            due(&pool, Kind::Messages, Some(at("2030-01-01T00:00:00Z")), 10, false, None).await.unwrap(),
+            vec![second.clone()],
+            "a conversation asked about and failed is due again whatever its age"
+        );
+        assert_eq!(
             due(&pool, Kind::Messages, Some(at("2030-01-01T00:00:00Z")), 1, false, Some(&first)).await.unwrap(),
             Vec::<String>::new(),
             "one conversation still has to be in the window it is asked about in"
@@ -993,8 +1018,11 @@ mod db_tests {
         // up the thread's suggestion for the day.
         crate::api::threads::remove_thread_item(&pool, "t_auto", "/conversation/msess_1?exchange=exch_1").await.unwrap();
         file_into_threads(&pool, "msess_1", "Planning dinner", &matches, &threads, &exchanges).await;
+        // The next title call matches the whole conversation this time.
+        let whole = vec![ThreadMatch { thread: format!("T{auto}"), exchange: None, reason: "about the lease".into() }];
+        file_into_threads(&pool, "msess_1", "Planning dinner", &whole, &threads, &exchanges).await;
         let back: i64 = sqlx::query_scalar("SELECT count(*) FROM app_thread_items WHERE thread_id = 't_auto'").fetch_one(&pool).await.unwrap();
-        assert_eq!(back, 0, "a filing you took out stays out");
+        assert_eq!(back, 0, "a filing you took out stays out, for any part of the conversation");
     }
 
     #[sqlx::test]
