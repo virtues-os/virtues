@@ -1,6 +1,6 @@
 # Skills: one folder, three paths, and the end of "applet"
 
-Status: decided on 2026-11-29. Slices 1 and 2 are built on `wave`; the rest is not.
+Status: decided on 2026-11-29. Slices 1 to 3 are built on `wave`; the rest is not.
 
 People see three words: task, skill and site
 ([task-skill-site-plan.md](task-skill-site-plan.md)). The code and the
@@ -175,8 +175,8 @@ What bounds a skill that starts itself is what bounds any skill:
 
 - `allowed-tools` in its `SKILL.md`, which says which records it can write;
 - its `limit:`, which caps what it spends and how long it runs;
-- its run history, which records each run and, after slice 3, the records
-  the run created, changed or deleted;
+- its run history, which records each run and the records the run made
+  or changed;
 - a deletion goes through `api::deletions` like any other, so it leaves a
   tombstone.
 
@@ -259,9 +259,14 @@ In order.
    not enforced, because one model can fill several slots. The four keep
    the limits they had: none has a `$ per run` limit yet, and one is set
    only after what each spends in a run has been measured.
-3. **What a run changed.** A run that started itself records the records it
-   created, changed or deleted, on its run history. Widening `suggest` for a
-   second skill waits until a skill needs it.
+3. **What a run changed.** Built on `wave`: each record of what a run wrote
+   (`app_applet_run_outputs`, migration 0122) says whether the run made it
+   or changed something that was there. `create_page` and `create_task`
+   make; `edit_page`, `revise_article` and `update_task` change. The run
+   history reads "Made …. Changed …." No tool lets a run delete a record, so
+   there is nothing to record for deletions; a program's own writes are
+   rules and are not recorded here. Widening `suggest` for a second skill
+   waits until a skill needs it.
 4. **The thread pass becomes a skill.** This reverses the choice in
    [thread-agent-plan.md](thread-agent-plan.md), slice 1, that the pass has
    no skill file and no runner change. The runner needs three things it

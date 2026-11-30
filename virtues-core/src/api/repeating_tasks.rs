@@ -174,7 +174,7 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        applets::record_page_output(&pool, "run_1", "page_1").await.unwrap();
+        applets::record_page_output(&pool, "run_1", "page_1", applets::RunChange::Made).await.unwrap();
         file_result(&pool, &a.id, "run_1", "A full week, mostly outdoors.", "cron").await.unwrap();
 
         let ready = tasks::get_task(&pool, &task_id).await.unwrap();

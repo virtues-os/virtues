@@ -55,8 +55,9 @@ pub struct HeadlessOutcome {
     /// event, so without this a run that never reached the model looks like
     /// a clean zero-step finish.
     pub error: Option<String>,
-    /// Pages the run wrote, in the order it wrote them.
-    pub pages_written: Vec<String>,
+    /// Pages the run wrote, in the order it wrote them, each with whether
+    /// the run made it or changed one that was there.
+    pub pages_written: Vec<(String, crate::scheduler::applets::RunChange)>,
 }
 
 /// The model for a slot: the owner's pin when they have one, else the
@@ -146,8 +147,10 @@ pub async fn run_headless_with(
                 tool_names.insert(id, name);
             }
             crate::agent::AgentEvent::ToolCallResult { id, result, success, .. } => {
-                if let Some(page_id) = tool_names.get(&id).and_then(|name| page_written(name, success, &result)) {
-                    out.pages_written.push(page_id.to_string());
+                if let Some(name) = tool_names.get(&id) {
+                    if let Some(page_id) = page_written(name, success, &result) {
+                        out.pages_written.push((page_id.to_string(), page_change(name)));
+                    }
                 }
             }
             crate::agent::AgentEvent::TextDelta { content } => reply.push_str(&content),
@@ -259,6 +262,16 @@ fn page_written<'a>(tool: &str, success: bool, result: &'a serde_json::Value) ->
     result.get("page_id")?.as_str()
 }
 
+/// Whether a page tool made its page or changed one that was there:
+/// `create_page` makes one, and the others edit a page that exists.
+fn page_change(tool: &str) -> crate::scheduler::applets::RunChange {
+    if tool == "create_page" {
+        crate::scheduler::applets::RunChange::Made
+    } else {
+        crate::scheduler::applets::RunChange::Changed
+    }
+}
+
 /// What a wake nobody asked for (a clock, a poll) runs on.
 pub const RUN_INSTRUCTION: &str = "Run your action instruction now.";
 
@@ -351,6 +364,15 @@ async fn load_chat_messages(pool: &PgPool, chat_id: &str) -> Result<Vec<ChatMess
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `create_page` makes a page; the other page tools change one.
+    #[test]
+    fn a_new_page_is_made_and_an_edit_is_a_change() {
+        use crate::scheduler::applets::RunChange;
+        assert_eq!(page_change("create_page"), RunChange::Made);
+        assert_eq!(page_change("edit_page"), RunChange::Changed);
+        assert_eq!(page_change("revise_article"), RunChange::Changed);
+    }
     use serde_json::{json, Value};
 
     fn roles_and_text(m: &[Value]) -> Vec<(String, String)> {

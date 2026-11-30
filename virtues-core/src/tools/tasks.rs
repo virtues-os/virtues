@@ -89,7 +89,9 @@ pub async fn create(pool: &PgPool, args: &Value, context: &ToolContext) -> ToolR
             tasks::estimate_durations_later(pool, &created);
             if let Some(run_id) = context.applet_run_id.as_deref() {
                 for task in &created {
-                    if let Err(e) = crate::scheduler::applets::record_task_output(pool, run_id, &task.id).await {
+                    if let Err(e) =
+                        crate::scheduler::applets::record_task_output(pool, run_id, &task.id, crate::scheduler::applets::RunChange::Made).await
+                    {
                         tracing::warn!(run_id, error = %e, "could not record the task a run added");
                     }
                 }
@@ -198,7 +200,15 @@ pub async fn update(pool: &PgPool, args: &Value, context: &ToolContext) -> ToolR
         }
     }
     match tasks::update_task(pool, id, patch, &writer).await {
-        Ok(task) => ToolResult::success(json!({ "task": task })),
+        Ok(task) => {
+            if let Some(run_id) = context.applet_run_id.as_deref() {
+                let changed = crate::scheduler::applets::RunChange::Changed;
+                if let Err(e) = crate::scheduler::applets::record_task_output(pool, run_id, id, changed).await {
+                    tracing::warn!(run_id, error = %e, "could not record the task a run changed");
+                }
+            }
+            ToolResult::success(json!({ "task": task }))
+        }
         Err(e) => ToolResult::error(e.to_string()),
     }
 }

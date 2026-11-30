@@ -685,13 +685,15 @@ export interface AppletLogEntry {
 	made?: RunMade[];
 }
 
-/** One thing a run made: a page, the rows it wrote into a table, a task. */
+/** One thing a run made or changed: a page, the rows it wrote into a table, a task. */
 export interface RunMade {
 	kind: 'page' | 'rows' | 'task';
 	/** The page or task id, or the table's name. */
 	ref_id: string;
 	title: string | null;
 	count: number;
+	/** `changed` for a page or task that was already there. */
+	change: 'made' | 'changed';
 }
 
 /** A page an applet's runs wrote, with the last time one of them did. */

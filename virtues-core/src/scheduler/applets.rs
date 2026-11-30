@@ -765,15 +765,34 @@ pub async fn collapsed_log(db: &PgPool, applet_id: &str, limit: i64) -> Result<V
     Ok(lines)
 }
 
-/// Record that a run wrote a page. Writing the same page twice in one run is
-/// one record.
-pub async fn record_page_output(db: &PgPool, run_id: &str, page_id: &str) -> Result<()> {
+/// Whether a run made the thing an output names or changed something that
+/// was already there (`app_applet_run_outputs.change`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunChange {
+    Made,
+    Changed,
+}
+
+impl RunChange {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RunChange::Made => "made",
+            RunChange::Changed => "changed",
+        }
+    }
+}
+
+/// Record that a run wrote a page: made it, or changed one that was there.
+/// Writing the same page twice in one run is one record, and the first one
+/// stands, so a page a run made and then edited reads as made.
+pub async fn record_page_output(db: &PgPool, run_id: &str, page_id: &str, change: RunChange) -> Result<()> {
     sqlx::query(
-        "INSERT INTO app_applet_run_outputs (run_id, kind, ref_id) VALUES ($1, 'page', $2) \
+        "INSERT INTO app_applet_run_outputs (run_id, kind, ref_id, change) VALUES ($1, 'page', $2, $3) \
          ON CONFLICT DO NOTHING",
     )
     .bind(run_id)
     .bind(page_id)
+    .bind(change.as_str())
     .execute(db)
     .await?;
     Ok(())
@@ -797,13 +816,15 @@ pub async fn record_rows_output(db: &PgPool, run_id: &str, table: &str, rows: i6
     Ok(())
 }
 
-/// Record that a run added a task.
-pub async fn record_task_output(db: &PgPool, run_id: &str, task_id: &str) -> Result<()> {
+/// Record that a run added a task, or changed one that was there.
+pub async fn record_task_output(db: &PgPool, run_id: &str, task_id: &str, change: RunChange) -> Result<()> {
     sqlx::query(
-        "INSERT INTO app_applet_run_outputs (run_id, kind, ref_id) VALUES ($1, 'task', $2) ON CONFLICT DO NOTHING",
+        "INSERT INTO app_applet_run_outputs (run_id, kind, ref_id, change) VALUES ($1, 'task', $2, $3) \
+         ON CONFLICT DO NOTHING",
     )
     .bind(run_id)
     .bind(task_id)
+    .bind(change.as_str())
     .execute(db)
     .await?;
     Ok(())
@@ -820,8 +841,8 @@ pub async fn run_made_rows(db: &PgPool, run_id: &str) -> Result<bool> {
     .await?)
 }
 
-/// One thing a run made: a page (with its title), the rows it wrote into a
-/// table, or a task.
+/// One thing a run made or changed: a page (with its title), the rows it
+/// wrote into a table, or a task.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
 pub struct RunMade {
     pub kind: String,
@@ -829,12 +850,14 @@ pub struct RunMade {
     pub ref_id: String,
     pub title: Option<String>,
     pub count: i64,
+    /// `made`, or `changed` for a page or task that was already there.
+    pub change: String,
 }
 
 /// What each of `run_ids` made, by run. A page deleted since is left out.
 pub async fn made_by_runs(db: &PgPool, run_ids: &[String]) -> Result<std::collections::HashMap<String, Vec<RunMade>>> {
     let rows = sqlx::query(
-        r#"SELECT o.run_id, o.kind, o.ref_id, o.item_count::bigint AS item_count, p.title
+        r#"SELECT o.run_id, o.kind, o.ref_id, o.item_count::bigint AS item_count, o.change, p.title
              FROM app_applet_run_outputs o
              LEFT JOIN app_pages p ON o.kind = 'page' AND p.id = o.ref_id AND p.deleted_at IS NULL
             WHERE o.run_id = ANY($1) AND (o.kind <> 'page' OR p.id IS NOT NULL)
@@ -850,6 +873,7 @@ pub async fn made_by_runs(db: &PgPool, run_ids: &[String]) -> Result<std::collec
             ref_id: r.try_get("ref_id")?,
             title: r.try_get("title")?,
             count: r.try_get("item_count")?,
+            change: r.try_get("change")?,
         });
     }
     Ok(out)
@@ -1270,11 +1294,11 @@ mod tests {
         page_row(&pool, "page_a", "Monday").await;
         page_row(&pool, "page_b", "Wednesday").await;
         page_row(&pool, "page_gone", "Deleted").await;
-        record_page_output(&pool, "run_old", "page_a").await.unwrap();
-        record_page_output(&pool, "run_old", "page_a").await.unwrap(); // twice in one run
-        record_page_output(&pool, "run_old", "page_gone").await.unwrap();
-        record_page_output(&pool, "run_new", "page_b").await.unwrap();
-        record_page_output(&pool, "run_new", "page_a").await.unwrap(); // rewritten later
+        record_page_output(&pool, "run_old", "page_a", RunChange::Made).await.unwrap();
+        record_page_output(&pool, "run_old", "page_a", RunChange::Made).await.unwrap(); // twice in one run
+        record_page_output(&pool, "run_old", "page_gone", RunChange::Made).await.unwrap();
+        record_page_output(&pool, "run_new", "page_b", RunChange::Made).await.unwrap();
+        record_page_output(&pool, "run_new", "page_a", RunChange::Changed).await.unwrap(); // rewritten later
         sqlx::query("UPDATE app_pages SET deleted_at = now() WHERE id = 'page_gone'")
             .execute(&pool)
             .await
@@ -1285,6 +1309,15 @@ mod tests {
         assert_eq!(ids.len(), 2, "each page once, the deleted one gone: {ids:?}");
         assert!(pages.iter().all(|p| p.run_id == "run_new"), "credited to the latest run that wrote it");
         assert!(applet_pages(&pool, "applet_other", 10).await.unwrap().is_empty());
+
+        // Each run's history says whether it made the page or changed it.
+        let made = made_by_runs(&pool, &["run_old".into(), "run_new".into()]).await.unwrap();
+        let change = |run: &str, page: &str| {
+            made[run].iter().find(|m| m.ref_id == page).map(|m| m.change.clone()).unwrap_or_default()
+        };
+        assert_eq!(change("run_old", "page_a"), "made");
+        assert_eq!(change("run_new", "page_a"), "changed");
+        assert_eq!(change("run_new", "page_b"), "made");
     }
 
     /// Turning a finished applet back on un-finishes it. Without this the row

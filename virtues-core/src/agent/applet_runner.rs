@@ -141,8 +141,8 @@ pub async fn run_agent_loop(
 
     // What the run made, so the applet's page can show it. A record we
     // failed to write must not fail the run that wrote the page.
-    for page_id in &outcome.pages_written {
-        if let Err(e) = crate::scheduler::applets::record_page_output(pool, run_id, page_id).await {
+    for (page_id, change) in &outcome.pages_written {
+        if let Err(e) = crate::scheduler::applets::record_page_output(pool, run_id, page_id, *change).await {
             tracing::warn!(applet_id, page_id, error = %e, "failed to record the page a run wrote");
         }
     }

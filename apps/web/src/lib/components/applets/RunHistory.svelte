@@ -1,7 +1,7 @@
 <script lang="ts">
 	import Icon from '$lib/components/Icon.svelte';
 	import Button from '$lib/components/Button.svelte';
-	import type { AppletLogEntry, AppletTrigger } from '$lib/api/client';
+	import type { AppletLogEntry, AppletTrigger, RunMade } from '$lib/api/client';
 	import { failureReason, relativeTime, STATUS_WORD } from '$lib/applets/palette';
 	import { sentence } from '$lib/applets/standing';
 	import { formatMicrosPrecise } from '$lib/utils/currency';
@@ -58,17 +58,27 @@
 		return parts.join(' ');
 	}
 
-	/** "Made Tuesday, 3 March and 3 rows in drinks." */
+	/** "Made Tuesday, 3 March and 3 rows in drinks. Changed a task." */
 	function madeLine(e: AppletLogEntry): string {
-		const parts = (e.made ?? []).map((m) => {
+		const name = (m: RunMade) => {
 			if (m.kind === 'page') return m.title ?? 'a page';
 			if (m.kind === 'task') return 'a task';
 			const table = m.ref_id.split('.').pop() ?? m.ref_id;
 			return `${m.count === 1 ? '1 row' : `${m.count} rows`} in ${table}`;
-		});
-		if (parts.length === 0) return '';
-		const list = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
-		return `Made ${list}.`;
+		};
+		const sentence = (verb: string, items: RunMade[]) => {
+			const parts = items.map(name);
+			if (parts.length === 0) return '';
+			const list = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+			return `${verb} ${list}.`;
+		};
+		const made = e.made ?? [];
+		return [
+			sentence('Made', made.filter((m) => m.change !== 'changed')),
+			sentence('Changed', made.filter((m) => m.change === 'changed'))
+		]
+			.filter(Boolean)
+			.join(' ');
 	}
 
 	// Same relaxation DevicesView chose for its fix button: the deep link opens
