@@ -748,6 +748,7 @@ fn protected_routes(state: &AppState) -> Router<AppState> {
         .merge(api::suggestions::routes())
         .merge(api::things::routes())
         .merge(api::library::routes())
+        .merge(api::conversations::routes())
         // The box's own maps: tiles out of local .pmtiles archives, never a
         // tile provider. agents/plan/offline-maps-plan.md
         .route("/api/map/sources", get(crate::maps::sources_handler))

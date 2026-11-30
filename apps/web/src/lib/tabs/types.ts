@@ -24,6 +24,7 @@ export type TabType =
 	| 'inbox' // Tasks, insights and what your server needs, in the views InboxView names: /inbox
 	| 'bookmarks' // Saved web content (browser bookmarks, stars, saved links): /bookmarks
 	| 'bookmark' // One saved thing, and the note on it: /bookmark/{id}
+	| 'conversation' // One message conversation, cut at a night: /conversation/{id}
 	| 'photos' // Photo favorites from the iPhone: /photos
 	| 'photo' // One photo favorite, and the note on it: /photo/{id}
 	| 'passwords' // Saved logins, in Drive: /passwords

@@ -263,7 +263,7 @@ pub async fn summarize(pool: &PgPool, id: &str) -> Result<bool> {
     // was written.
     let written = sqlx::query(
         "UPDATE data_message_session \
-         SET title = $2, summary = $3, summary_model = $4, summarized_at = now(), summary_tried_at = NULL \
+         SET title = CASE WHEN is_title_yours THEN title ELSE $2 END, summary = $3, summary_model = $4, summarized_at = now(), summary_tried_at = NULL \
          WHERE id = $1 AND summarized_at IS NULL AND NOT is_open \
            AND started_at = $5 AND ended_at = $6 AND member_count = $7",
     )

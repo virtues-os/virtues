@@ -36,6 +36,7 @@ pub mod chats;
 pub mod code;
 pub mod code_env;
 pub mod compaction;
+pub mod conversations;
 pub mod credentials;
 pub mod keys;
 pub mod image_gen;

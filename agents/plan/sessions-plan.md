@@ -2,7 +2,7 @@
 
 **Status:** Proposed 2026-11-29, revised the same day after an audit. The word,
 the page's main choices and three of the plan's decisions are the project
-owner's. Slices 0, 1 and 2 are built on wave and have not been run on a real
+owner's. Slices 0 to 3 are built on wave and have not been run on a real
 server.
 
 ## Why records need a session
@@ -193,8 +193,11 @@ re-cut.
 - **Splits and merges.** When a session splits, the half with more members keeps
   the id. When two merge, the one with more members keeps its id and the other
   id redirects to it, so links and thread items still resolve. Exchanges follow
-  the same rule inside their parent. The redirect table arrives in slice 3,
-  with the first page anything can link to; until then nothing holds an id.
+  the same rule inside their parent. The redirects are `wiki_session_redirects`
+  (slice 3): a re-cut points an id no session kept at the session holding most
+  of its members, moves redirects that pointed at it, and removes them when no
+  members are left. Exchange ids get no redirects yet, since nothing links an
+  exchange until slice 7.
 
 ## Opening and closing
 
@@ -275,8 +278,9 @@ split, so it adds work for few cases. The labels can bring it back.
   propose a `continues` link with its reason. It never merges sessions, so no id
   is lost to a model's judgment.
 - A title is written once. A session that grows keeps its title unless you have
-  not opened it yet. Slice 2 keeps it in every case except a lost member;
-  "not opened yet" needs the page, so it arrives in slice 3.
+  not opened it yet. Opening the page sets `opened_at` (slice 3). A title you
+  give it (`is_title_yours`) stays through every re-cut and the Lite call
+  never writes over it; clearing it gives the conversation back to the model.
 - The summary describes what happened and who was there in plain sentences about
   "you". It does not judge, score or diagnose.
 - A chain of `continues` links about one subject that no thread holds is a
@@ -475,8 +479,26 @@ phone number or an address, and is sent as "Them". Nothing on a page marks it.
    so the prompt now forbids both, and an answer that still uses a gendered
    pronoun is asked for once more. Three runs after that had no slips; a
    conversation cost about $0.0001 to $0.0006.
-3. **The conversation page.** The route, the anatomy above, "Part of" on record
-   cards, and the person page's conversations.
+3. **The conversation page. Built 2026-11-30, not yet run on a real server.**
+   Checked in the browser against invented chats on a scratch database.
+   Migration 0127 adds `wiki_session_redirects`, `is_title_yours` and
+   `opened_at`. `api/conversations.rs` serves `/api/conversations/:id` (GET,
+   which follows a redirect and marks the page opened; PATCH renames),
+   `/api/messages/:id/conversation` and `/api/wiki/person/:id/conversations`,
+   and names conversations for tabs and pills (`refs.rs`). A conversation with
+   no title shows a fixed label from its day and part of day in that day's
+   zone ("Tuesday evening"). `ConversationView.svelte` has the title, With,
+   When and How, the summary with a fold saying a model wrote it, exchange
+   headings with their time, turns as a transcript (your words a step lighter
+   in ink, the speaker's name only when it changes), pictures from the message
+   attachments route, tapbacks as a line under their message, the outline in
+   the margin, arrival at `?at=<message id>`, Continues links, Earlier and
+   Later on the arrow keys, and a line to the day page. It is renamed in place
+   from the page bar or a tab. A message's record card and record page say
+   "Part of" with a link that arrives at the message, and the person page lists
+   that person's conversations above the record. Left for later: Where (it
+   needs audio, slice 5), In and Add to thread (slice 7), Ask about this
+   conversation, and Delete these messages.
 4. **Search.** Session ontologies, headers on raw rows, a hit returned with its
    conversation, the collapse, the re-embed note.
 5. **Audio onto the shape.** Shared columns, minted ids, the added boundary

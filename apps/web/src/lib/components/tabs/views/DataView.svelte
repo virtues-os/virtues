@@ -4,6 +4,8 @@
 	import Icon from "$lib/components/Icon.svelte";
 	import { getRecord, type OntologyRecord } from "$lib/api/client";
 	import { formatRecordDate, recordFields, recordTitle, renderValue } from "$lib/utils/recordFields";
+	import { conversationRoute, getMessageConversation } from "$lib/conversations/api";
+	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 
 	let { tab }: { tab: Tab } = $props();
 
@@ -53,6 +55,24 @@
 	});
 
 	const fields = $derived(record ? recordFields(record, title) : []);
+
+	// A message names the conversation it is part of. The records API takes a
+	// table name in place of an ontology name, so either may be in the route.
+	let partOf = $state<{ id: string; label: string } | null>(null);
+	$effect(() => {
+		const { ontology, recordId } = parsed;
+		partOf = null;
+		if (ontology !== "communication_message" && ontology !== "data_communication_message") return;
+		getMessageConversation(recordId)
+			.then((c) => (partOf = c))
+			.catch(() => (partOf = null));
+	});
+
+	function openConversation(e: MouseEvent, route: string, label: string) {
+		if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+		e.preventDefault();
+		windowShellStore.openTabFromRoute(route, { label });
+	}
 </script>
 
 <div class="data-view">
@@ -73,6 +93,12 @@
 				<h1 class="title">{title}</h1>
 				{#if timestamp}
 					<div class="meta">{timestamp}</div>
+				{/if}
+				{#if partOf}
+					{@const to = conversationRoute(partOf.id, parsed.recordId)}
+					<div class="meta">
+						Part of <a href={to} onclick={(e) => partOf && openConversation(e, to, partOf.label)}>{partOf.label}</a>
+					</div>
 				{/if}
 			</header>
 
@@ -155,6 +181,15 @@
 		margin-top: 0.5rem;
 		font-size: 0.85rem;
 		color: var(--color-foreground-subtle);
+	}
+
+	.meta a {
+		color: var(--color-foreground);
+		text-decoration: none;
+	}
+
+	.meta a:hover {
+		color: var(--color-primary);
 	}
 
 	.fields {

@@ -22,6 +22,7 @@ import { pagesStore } from '$lib/stores/pages.svelte';
 import { projectStore } from '$lib/stores/project.svelte';
 import { windowShellStore } from '$lib/stores/window-shell.svelte';
 import { parseRef } from '$lib/utils/refRoutes';
+import { renameConversation } from '$lib/conversations/api';
 
 export interface Identity {
 	kind: string;
@@ -30,13 +31,17 @@ export interface Identity {
 	color: string | null;
 }
 
-/** The kinds whose name, icon and color live on their own record. */
-export type OwnedKind = 'chat' | 'page' | 'thread';
+/**
+ * The kinds whose name lives on their own record and can be renamed in place.
+ * A chat, page or thread also has its own icon and color; a conversation
+ * only has a name.
+ */
+export type OwnedKind = 'chat' | 'page' | 'thread' | 'conversation';
 
 export function ownedRef(url: string): { kind: OwnedKind; id: string } | null {
 	const ref = parseRef(url);
 	if (!ref) return null;
-	if (ref.kind === 'chat' || ref.kind === 'page' || ref.kind === 'thread') {
+	if (ref.kind === 'chat' || ref.kind === 'page' || ref.kind === 'thread' || ref.kind === 'conversation') {
 		return { kind: ref.kind, id: ref.id };
 	}
 	return null;
@@ -47,6 +52,7 @@ export function untitled(kind: string): string {
 	if (kind === 'chat') return 'New chat';
 	if (kind === 'page') return 'Untitled page';
 	if (kind === 'thread') return 'Untitled thread';
+	if (kind === 'conversation') return 'Conversation';
 	return 'Untitled';
 }
 
@@ -84,7 +90,7 @@ function storeIdentity(url: string): Identity | null {
  * named by its date, and a view titles it better ("Wednesday, 30 September")
  * than its id would; an app screen has no record at all.
  */
-const NAMED = new Set(['chat', 'page', 'thread', 'person', 'place', 'org', 'thing', 'file', 'record']);
+const NAMED = new Set(['chat', 'page', 'thread', 'conversation', 'person', 'place', 'org', 'thing', 'file', 'record']);
 
 /** Resolved identities by url, filled in batches as surfaces ask. */
 const resolved = new SvelteMap<string, RefIdentity>();
@@ -193,6 +199,8 @@ export async function renameRef(url: string, title: string): Promise<boolean> {
 			await updatePage(owned.id, { title });
 		} else if (owned?.kind === 'thread') {
 			await projectStore.update(owned.id, { name: title });
+		} else if (owned?.kind === 'conversation') {
+			await renameConversation(owned.id, title.trim() || null);
 		}
 		return true;
 	} catch (e) {
@@ -200,6 +208,9 @@ export async function renameRef(url: string, title: string): Promise<boolean> {
 		toast.error(`Your server couldn't rename "${original}"`, { description: 'It keeps its old name. Try again' });
 		return false;
 	} finally {
+		// A surface that read the name while the write was in flight asked the
+		// box and got the old one back. Drop it, so the next read asks again.
+		resolved.delete(url);
 		if (owned?.kind === 'chat') await chatSessions.refresh();
 		if (owned?.kind === 'page') await pagesStore.loadPages();
 	}

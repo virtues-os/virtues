@@ -14,6 +14,7 @@ use crate::error::Error;
 pub mod applets;
 pub mod chat;
 pub mod connections;
+pub mod conversations;
 pub mod console;
 pub mod deletions;
 pub mod drive;

@@ -22,6 +22,7 @@
 <script lang="ts" module>
 	import { getRecord, type OntologyRecord } from "$lib/api/client";
 	import type { QueryResult, WebSource } from "$lib/types/Citation";
+	import { conversationRoute, getMessageConversation } from "$lib/conversations/api";
 
 	export type CardMode = "margin" | "popover" | "sheet";
 
@@ -53,6 +54,18 @@
 	/** Records fetched this session, by ontology (or table) and id. */
 	const records = new Map<string, OntologyRecord>();
 	const loading = new Map<string, Promise<OntologyRecord>>();
+
+	/** The conversation each message is part of, asked once per message. */
+	const conversations = new Map<string, Promise<{ id: string; label: string } | null>>();
+
+	function conversationOf(messageId: string): Promise<{ id: string; label: string } | null> {
+		let p = conversations.get(messageId);
+		if (!p) {
+			p = getMessageConversation(messageId).catch(() => null);
+			conversations.set(messageId, p);
+		}
+		return p;
+	}
 
 	function fetchRecord(ontology: string, id: string): Promise<OntologyRecord> {
 		const key = `${ontology}/${id}`;
@@ -168,6 +181,17 @@
 
 	type Loaded = { source: CardSource; kind: RecordKind; record: OntologyRecord | null; failed: boolean };
 	let loaded = $state<Loaded[]>([]);
+
+	// A message's conversation, for its "Part of" line, keyed by message id.
+	let partOf = $state<Record<string, { id: string; label: string } | null>>({});
+	$effect(() => {
+		for (const s of loaded) {
+			const id = s.kind === "message" && s.source.ref ? parseRecordRef(s.source.ref)?.id : undefined;
+			if (!id || id in partOf) continue;
+			void conversationOf(id).then((c) => (partOf = { ...partOf, [id]: c }));
+		}
+	});
+	const messageIdOf = (s: Loaded) => (s.kind === "message" && s.source.ref ? parseRecordRef(s.source.ref)?.id : undefined);
 	// Which set of sources a fetch belongs to. `loaded` holds its sources as
 	// state proxies, so a fetch can't tell its own source by identity.
 	let generation = 0;
@@ -299,7 +323,14 @@
 				{:else if !s.record && !s.source.passage}
 					<p class="quiet">Loading…</p>
 				{:else}
+					{@const messageId = messageIdOf(s)}
+					{@const part = messageId ? partOf[messageId] : null}
 					<RecordCardBody kind={s.kind} record={s.record} {sentence} passage={s.source.passage} title={s.source.title} />
+					{#if messageId && part}
+						<p class="part-of">
+							Part of <button type="button" class="act" onclick={() => onopen(conversationRoute(part.id, messageId))}>{part.label}</button>
+						</p>
+					{/if}
 				{/if}
 			</section>
 		{/each}
@@ -524,6 +555,13 @@
 	.step:disabled {
 		opacity: 0.35;
 		cursor: default;
+	}
+
+	.part-of {
+		margin: 0.5rem 0 0;
+		font-size: 0.8125rem;
+		line-height: 1.45;
+		color: var(--color-foreground-subtle);
 	}
 
 	.quiet {

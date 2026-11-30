@@ -219,7 +219,8 @@
 
 		// Change icon: the thing's own icon and color, set everywhere it shows.
 		// One entry for both, because the picker holds icon and color together.
-		if (owned) {
+		// A conversation has a name of its own but no icon.
+		if (owned && owned.kind !== "conversation") {
 			items.push({
 				id: "change-icon",
 				label: "Change icon",

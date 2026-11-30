@@ -1,0 +1,711 @@
+//! Message conversations as the conversation page reads them.
+//!
+//! A conversation is a `data_message_session` row (cut by
+//! `sessionize::messages`, titled by `sessionize::summaries`); its turns are
+//! the messages of its conversation inside its span, grouped by its exchanges.
+//! This module is what `/conversation/<id>` shows, the "Part of" line on a
+//! message, and the conversations on a person's page. See
+//! `agents/plan/sessions-plan.md`, "The conversation page".
+//!
+//! An id that a re-cut merged away still opens: [`resolve`] follows
+//! `wiki_session_redirects` to the conversation that holds its messages.
+
+use std::collections::HashMap;
+
+use chrono::{DateTime, Datelike, NaiveDate, Timelike, Utc};
+use serde::Serialize;
+use sqlx::{PgPool, Row};
+
+use crate::error::{Error, Result};
+use crate::sessionize::messages::{day_tz, ONTOLOGY};
+
+/// The longest title you can give a conversation, in characters.
+const TITLE_MAX: usize = 120;
+
+/// A person in a conversation: a wiki person when the server knows who they
+/// are, else the name the messages carry.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct Person {
+    pub id: Option<String>,
+    pub name: String,
+}
+
+/// A reaction (a tapback) shown after the message it reacts to.
+#[derive(Debug, Serialize)]
+pub struct Reaction {
+    pub who: String,
+    /// loved, liked, disliked, laughed at, emphasized or questioned.
+    pub kind: &'static str,
+}
+
+/// An attachment a message carried, addressed as
+/// `/api/messages/<turn id>/attachments/<index>`.
+#[derive(Debug, Serialize)]
+pub struct Attachment {
+    pub index: usize,
+    pub mime_type: Option<String>,
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Turn {
+    pub id: String,
+    pub at: DateTime<Utc>,
+    pub from_me: bool,
+    pub who: String,
+    pub body: Option<String>,
+    pub attachments: Vec<Attachment>,
+    pub reactions: Vec<Reaction>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Exchange {
+    pub id: String,
+    pub ordinal: i32,
+    pub heading: Option<String>,
+    pub started_at: DateTime<Utc>,
+    pub turns: Vec<Turn>,
+}
+
+/// Another conversation this page points to.
+#[derive(Debug, Serialize)]
+pub struct Neighbor {
+    pub id: String,
+    pub label: String,
+    pub started_at: DateTime<Utc>,
+}
+
+/// A `continues` link, from this page's side.
+#[derive(Debug, Serialize)]
+pub struct Link {
+    pub id: String,
+    pub label: String,
+    pub started_at: DateTime<Utc>,
+    pub reason: Option<String>,
+    /// `continues`: this conversation picks up that one. `continued_by`: that
+    /// one picks up this.
+    pub direction: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Conversation {
+    pub id: String,
+    /// The title, or the fixed label ("Tuesday evening") while it has none.
+    pub label: String,
+    pub title: Option<String>,
+    pub is_title_yours: bool,
+    pub summary: Option<String>,
+    pub summary_model: Option<String>,
+    pub started_at: DateTime<Utc>,
+    pub ended_at: DateTime<Utc>,
+    /// The time zone of the day it started, for "When" and the day page.
+    pub timezone: String,
+    /// The local date it started, for the day page.
+    pub day: NaiveDate,
+    pub is_open: bool,
+    pub is_group: bool,
+    pub group_title: Option<String>,
+    /// iMessage, SMS, or the source's own word.
+    pub how: String,
+    pub with: Vec<Person>,
+    pub exchanges: Vec<Exchange>,
+    pub earlier: Option<Neighbor>,
+    pub later: Option<Neighbor>,
+    pub links: Vec<Link>,
+}
+
+/// One row of a list of conversations.
+#[derive(Debug, Serialize)]
+pub struct ConversationRow {
+    pub id: String,
+    pub label: String,
+    pub summary: Option<String>,
+    pub started_at: DateTime<Utc>,
+    pub ended_at: DateTime<Utc>,
+    pub timezone: String,
+    pub is_group: bool,
+}
+
+/// The conversation a message belongs to, for "Part of" on its card.
+#[derive(Debug, Serialize)]
+pub struct PartOf {
+    pub id: String,
+    pub label: String,
+}
+
+/// The id a conversation has now: `id` itself, or where a merge sent it.
+/// NotFound when neither exists.
+pub async fn resolve(pool: &PgPool, id: &str) -> Result<String> {
+    let found: Option<String> = sqlx::query_scalar(
+        "SELECT id FROM data_message_session WHERE id = $1 \
+         UNION ALL \
+         SELECT r.to_id FROM wiki_session_redirects r \
+           JOIN data_message_session s ON s.id = r.to_id \
+         WHERE r.from_ontology = $2 AND r.from_id = $1 \
+         LIMIT 1",
+    )
+    .bind(id)
+    .bind(ONTOLOGY)
+    .fetch_optional(pool)
+    .await?;
+    found.ok_or_else(|| Error::NotFound("That conversation isn't on your server. Its messages may have been deleted.".into()))
+}
+
+/// The label a conversation shows while it has no title: the day and the part
+/// of it when it started, in that day's zone. A start before 5am belongs to
+/// the night before.
+pub fn fixed_label(local: &DateTime<chrono_tz::Tz>) -> String {
+    let hour = local.hour();
+    let (day, part) = match hour {
+        0..=4 => (local.date_naive().pred_opt().unwrap_or(local.date_naive()), "night"),
+        5..=11 => (local.date_naive(), "morning"),
+        12..=16 => (local.date_naive(), "afternoon"),
+        17..=20 => (local.date_naive(), "evening"),
+        _ => (local.date_naive(), "night"),
+    };
+    format!("{} {part}", weekday(day))
+}
+
+fn weekday(day: NaiveDate) -> &'static str {
+    match day.weekday() {
+        chrono::Weekday::Mon => "Monday",
+        chrono::Weekday::Tue => "Tuesday",
+        chrono::Weekday::Wed => "Wednesday",
+        chrono::Weekday::Thu => "Thursday",
+        chrono::Weekday::Fri => "Friday",
+        chrono::Weekday::Sat => "Saturday",
+        chrono::Weekday::Sun => "Sunday",
+    }
+}
+
+/// Day zones by local-ish date, so a list asks once per day.
+#[derive(Default)]
+struct Zones(HashMap<NaiveDate, chrono_tz::Tz>);
+
+impl Zones {
+    async fn of(&mut self, pool: &PgPool, at: DateTime<Utc>) -> Result<chrono_tz::Tz> {
+        let date = at.date_naive();
+        if let Some(tz) = self.0.get(&date) {
+            return Ok(*tz);
+        }
+        let tz = day_tz(pool, date).await?;
+        self.0.insert(date, tz);
+        Ok(tz)
+    }
+
+    async fn label(&mut self, pool: &PgPool, title: Option<&str>, at: DateTime<Utc>) -> Result<String> {
+        Ok(match title {
+            Some(t) => t.to_string(),
+            None => fixed_label(&at.with_timezone(&self.of(pool, at).await?)),
+        })
+    }
+}
+
+/// One conversation, whole, for its page. Opening it marks it opened, which
+/// keeps its title from changing if a backfill later adds messages to it.
+pub async fn get_conversation(pool: &PgPool, id: &str) -> Result<Conversation> {
+    let id = resolve(pool, id).await?;
+    let row = sqlx::query(
+        "UPDATE data_message_session SET opened_at = COALESCE(opened_at, now()) WHERE id = $1 \
+         RETURNING conversation_id, is_group_message, started_at, ended_at, participant_ids, title, \
+                   is_title_yours, summary, summary_model, is_open",
+    )
+    .bind(&id)
+    .fetch_one(pool)
+    .await?;
+    let conversation_id: String = row.try_get("conversation_id")?;
+    let started_at: DateTime<Utc> = row.try_get("started_at")?;
+    let ended_at: DateTime<Utc> = row.try_get("ended_at")?;
+    let participant_ids: Vec<String> = row.try_get("participant_ids")?;
+    let title: Option<String> = row.try_get("title")?;
+
+    let mut zones = Zones::default();
+    let tz = zones.of(pool, started_at).await?;
+    let label = zones.label(pool, title.as_deref(), started_at).await?;
+
+    let messages = sqlx::query(
+        "SELECT id, message_id, occurred_at, body, from_name, from_identifier, reply_to_message_id, \
+                (metadata->>'is_from_me') = 'true' AS from_me, \
+                NULLIF(metadata->>'reaction_type', '')::int AS reaction_type, \
+                metadata->>'service' AS service, metadata->>'group_title' AS group_title, \
+                metadata->'attachments' AS attachments, channel \
+         FROM data_communication_message \
+         WHERE conversation_id = $1 AND occurred_at >= $2 AND occurred_at <= $3 \
+         ORDER BY occurred_at, id",
+    )
+    .bind(&conversation_id)
+    .bind(started_at)
+    .bind(ended_at)
+    .fetch_all(pool)
+    .await?;
+
+    let mut how: Option<String> = None;
+    let mut group_title: Option<String> = None;
+    let mut turns: Vec<Turn> = Vec::new();
+    // A reaction names its message by the source's message id.
+    let mut by_source_id: HashMap<String, usize> = HashMap::new();
+    let mut reactions: Vec<(String, Reaction)> = Vec::new();
+    for r in &messages {
+        // Absent outside iMessage: a sync that does not say treats a message
+        // as someone else's, and the name says who.
+        let from_me = r.try_get::<Option<bool>, _>("from_me")?.unwrap_or(false);
+        let who = if from_me {
+            "You".to_string()
+        } else {
+            let name: Option<String> = r.try_get("from_name")?;
+            let handle: Option<String> = r.try_get("from_identifier")?;
+            name.or(handle).unwrap_or_else(|| "Them".to_string())
+        };
+        if how.is_none() {
+            let service: Option<String> = r.try_get("service")?;
+            let channel: Option<String> = r.try_get("channel")?;
+            how = service.or(channel).filter(|s| !s.is_empty());
+        }
+        let g: Option<String> = r.try_get("group_title")?;
+        if let Some(g) = g.filter(|g| !g.trim().is_empty()) {
+            group_title = Some(g);
+        }
+        let reaction_type: Option<i32> = r.try_get("reaction_type")?;
+        if let Some(kind) = reaction_type {
+            // 3000 and up take a reaction back; those are not shown.
+            if let (Some(kind), Some(target)) = (reaction_kind(kind), r.try_get::<Option<String>, _>("reply_to_message_id")?) {
+                reactions.push((target, Reaction { who, kind }));
+            }
+            continue;
+        }
+        let source_id: Option<String> = r.try_get("message_id")?;
+        if let Some(s) = source_id {
+            by_source_id.insert(s, turns.len());
+        }
+        let attachments: Option<serde_json::Value> = r.try_get("attachments")?;
+        turns.push(Turn {
+            id: r.try_get("id")?,
+            at: r.try_get("occurred_at")?,
+            from_me,
+            who,
+            body: r.try_get::<Option<String>, _>("body")?.filter(|b| !b.trim().is_empty()),
+            attachments: read_attachments(attachments.as_ref()),
+            reactions: Vec::new(),
+        });
+    }
+    for (target, reaction) in reactions {
+        if let Some(&n) = by_source_id.get(&target) {
+            turns[n].reactions.push(reaction);
+        }
+    }
+
+    let mut exchanges = Vec::new();
+    for r in sqlx::query(
+        "SELECT id, ordinal, heading, started_at, ended_at FROM data_session_exchange \
+         WHERE session_ontology = $1 AND session_id = $2 ORDER BY ordinal",
+    )
+    .bind(ONTOLOGY)
+    .bind(&id)
+    .fetch_all(pool)
+    .await?
+    {
+        exchanges.push((
+            Exchange {
+                id: r.try_get("id")?,
+                ordinal: r.try_get("ordinal")?,
+                heading: r.try_get("heading")?,
+                started_at: r.try_get("started_at")?,
+                turns: Vec::new(),
+            },
+            r.try_get::<DateTime<Utc>, _>("ended_at")?,
+        ));
+    }
+    // Each turn goes to the exchange whose span holds it; exchanges cover the
+    // session from first message to last.
+    for turn in turns {
+        let at = turn.at;
+        let slot = exchanges.iter().rposition(|(e, _)| e.started_at <= at).unwrap_or(0);
+        if let Some((e, _)) = exchanges.get_mut(slot) {
+            e.turns.push(turn);
+        }
+    }
+    let exchanges: Vec<Exchange> = exchanges.into_iter().map(|(e, _)| e).collect();
+
+    let with = people(pool, &participant_ids, &exchanges).await?;
+    let earlier = neighbor(pool, &mut zones, &conversation_id, started_at, true).await?;
+    let later = neighbor(pool, &mut zones, &conversation_id, started_at, false).await?;
+    let links = links(pool, &mut zones, &id).await?;
+
+    Ok(Conversation {
+        id,
+        label,
+        title,
+        is_title_yours: row.try_get("is_title_yours")?,
+        summary: row.try_get("summary")?,
+        summary_model: row.try_get("summary_model")?,
+        started_at,
+        ended_at,
+        timezone: tz.name().to_string(),
+        day: started_at.with_timezone(&tz).date_naive(),
+        is_open: row.try_get("is_open")?,
+        is_group: row.try_get("is_group_message")?,
+        group_title,
+        how: how.unwrap_or_else(|| "Messages".to_string()),
+        with,
+        exchanges,
+        earlier,
+        later,
+        links,
+    })
+}
+
+/// What a tapback type says, or None for one that takes a reaction back.
+fn reaction_kind(kind: i32) -> Option<&'static str> {
+    match kind {
+        2000 => Some("loved"),
+        2001 => Some("liked"),
+        2002 => Some("disliked"),
+        2003 => Some("laughed at"),
+        2004 => Some("emphasized"),
+        2005 => Some("questioned"),
+        _ => None,
+    }
+}
+
+/// The attachments as `metadata.attachments` describes them.
+fn read_attachments(value: Option<&serde_json::Value>) -> Vec<Attachment> {
+    let Some(items) = value.and_then(|v| v.as_array()) else { return Vec::new() };
+    items
+        .iter()
+        .enumerate()
+        .map(|(index, a)| Attachment {
+            index,
+            mime_type: a.get("mime_type").and_then(|v| v.as_str()).map(str::to_string),
+            name: a.get("filename").and_then(|v| v.as_str()).map(|f| f.rsplit('/').next().unwrap_or(f).to_string()),
+        })
+        .collect()
+}
+
+/// Who was in it: the people the server resolved, in name order, else the
+/// names the other side's messages carry.
+async fn people(pool: &PgPool, ids: &[String], exchanges: &[Exchange]) -> Result<Vec<Person>> {
+    if !ids.is_empty() {
+        let rows = sqlx::query(
+            "SELECT id, COALESCE(NULLIF(name, ''), NULLIF(nickname, ''), id) AS name \
+             FROM wiki_people WHERE id = ANY($1) ORDER BY 2",
+        )
+        .bind(ids)
+        .fetch_all(pool)
+        .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for r in rows {
+            out.push(Person { id: Some(r.try_get("id")?), name: r.try_get("name")? });
+        }
+        if !out.is_empty() {
+            return Ok(out);
+        }
+    }
+    let mut names: Vec<String> = exchanges
+        .iter()
+        .flat_map(|e| &e.turns)
+        .filter(|t| !t.from_me)
+        .map(|t| t.who.clone())
+        .collect();
+    names.sort();
+    names.dedup();
+    Ok(names.into_iter().map(|name| Person { id: None, name }).collect())
+}
+
+/// The conversation just before (or after) this one in the same chat.
+async fn neighbor(
+    pool: &PgPool,
+    zones: &mut Zones,
+    conversation_id: &str,
+    started_at: DateTime<Utc>,
+    earlier: bool,
+) -> Result<Option<Neighbor>> {
+    let sql = if earlier {
+        "SELECT id, title, started_at FROM data_message_session \
+         WHERE conversation_id = $1 AND started_at < $2 ORDER BY started_at DESC LIMIT 1"
+    } else {
+        "SELECT id, title, started_at FROM data_message_session \
+         WHERE conversation_id = $1 AND started_at > $2 ORDER BY started_at LIMIT 1"
+    };
+    let Some(r) = sqlx::query(sql).bind(conversation_id).bind(started_at).fetch_optional(pool).await? else {
+        return Ok(None);
+    };
+    let at: DateTime<Utc> = r.try_get("started_at")?;
+    let title: Option<String> = r.try_get("title")?;
+    Ok(Some(Neighbor { id: r.try_get("id")?, label: zones.label(pool, title.as_deref(), at).await?, started_at: at }))
+}
+
+/// The `continues` links on both sides of this conversation, oldest first.
+async fn links(pool: &PgPool, zones: &mut Zones, id: &str) -> Result<Vec<Link>> {
+    let rows = sqlx::query(
+        "SELECT s.id, s.title, s.started_at, l.reason, (l.from_id = $1) AS is_from \
+         FROM wiki_session_links l \
+         JOIN data_message_session s \
+           ON s.id = CASE WHEN l.from_id = $1 THEN l.to_id ELSE l.from_id END \
+         WHERE l.kind = 'continues' \
+           AND ((l.from_ontology = $2 AND l.from_id = $1) OR (l.to_ontology = $2 AND l.to_id = $1)) \
+         ORDER BY s.started_at",
+    )
+    .bind(id)
+    .bind(ONTOLOGY)
+    .fetch_all(pool)
+    .await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for r in rows {
+        let at: DateTime<Utc> = r.try_get("started_at")?;
+        let title: Option<String> = r.try_get("title")?;
+        let is_from: bool = r.try_get("is_from")?;
+        out.push(Link {
+            id: r.try_get("id")?,
+            label: zones.label(pool, title.as_deref(), at).await?,
+            started_at: at,
+            reason: r.try_get("reason")?,
+            direction: if is_from { "continues" } else { "continued_by" },
+        });
+    }
+    Ok(out)
+}
+
+/// Give a conversation your own title, or with `None` (or only spaces) give
+/// it back to the fixed label until the Lite slot titles it again.
+pub async fn rename(pool: &PgPool, id: &str, title: Option<&str>) -> Result<Conversation> {
+    let id = resolve(pool, id).await?;
+    let title = title.map(|t| t.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|t| !t.is_empty());
+    if title.as_ref().is_some_and(|t| t.chars().count() > TITLE_MAX) {
+        return Err(Error::InvalidInput(format!("A conversation's title can be up to {TITLE_MAX} characters.")));
+    }
+    match &title {
+        Some(t) => {
+            sqlx::query("UPDATE data_message_session SET title = $2, is_title_yours = true WHERE id = $1")
+                .bind(&id)
+                .bind(t)
+                .execute(pool)
+                .await?;
+        }
+        // The model's title comes back on the next pass that reaches it.
+        None => {
+            sqlx::query(
+                "UPDATE data_message_session \
+                 SET title = NULL, is_title_yours = false, summarized_at = NULL, summary_tried_at = NULL \
+                 WHERE id = $1",
+            )
+            .bind(&id)
+            .execute(pool)
+            .await?;
+        }
+    }
+    get_conversation(pool, &id).await
+}
+
+/// The conversation a message belongs to, if it has been cut into one.
+pub async fn part_of(pool: &PgPool, message_id: &str) -> Result<Option<PartOf>> {
+    let row = sqlx::query(
+        "SELECT s.id, s.title, s.started_at FROM data_communication_message m \
+         JOIN data_message_session s \
+           ON s.conversation_id = m.conversation_id AND m.occurred_at BETWEEN s.started_at AND s.ended_at \
+         WHERE m.id = $1 LIMIT 1",
+    )
+    .bind(message_id)
+    .fetch_optional(pool)
+    .await?;
+    let Some(r) = row else { return Ok(None) };
+    let at: DateTime<Utc> = r.try_get("started_at")?;
+    let title: Option<String> = r.try_get("title")?;
+    Ok(Some(PartOf { id: r.try_get("id")?, label: Zones::default().label(pool, title.as_deref(), at).await? }))
+}
+
+/// What each of these conversations is called: its title, or its fixed
+/// label. An id a merge sent elsewhere is named by where it went.
+pub async fn labels(pool: &PgPool, ids: &[String]) -> Result<Vec<(String, String)>> {
+    let rows = sqlx::query(
+        "SELECT asked.id, s.title, s.started_at FROM unnest($1::text[]) AS asked(id) \
+         LEFT JOIN wiki_session_redirects r ON r.from_ontology = $2 AND r.from_id = asked.id \
+         JOIN data_message_session s ON s.id = COALESCE(r.to_id, asked.id)",
+    )
+    .bind(ids)
+    .bind(ONTOLOGY)
+    .fetch_all(pool)
+    .await?;
+    let mut zones = Zones::default();
+    let mut out = Vec::with_capacity(rows.len());
+    for r in rows {
+        let title: Option<String> = r.try_get("title")?;
+        let label = zones.label(pool, title.as_deref(), r.try_get("started_at")?).await?;
+        out.push((r.try_get("id")?, label));
+    }
+    Ok(out)
+}
+
+/// A person's conversations, newest first, `limit` at a time, before `before`.
+pub async fn for_person(
+    pool: &PgPool,
+    person_id: &str,
+    before: Option<DateTime<Utc>>,
+    limit: i64,
+) -> Result<Vec<ConversationRow>> {
+    let rows = sqlx::query(
+        "SELECT id, title, summary, started_at, ended_at, is_group_message FROM data_message_session \
+         WHERE $1 = ANY(participant_ids) AND ($2::timestamptz IS NULL OR started_at < $2) \
+         ORDER BY started_at DESC LIMIT $3",
+    )
+    .bind(person_id)
+    .bind(before)
+    .bind(limit.clamp(1, 100))
+    .fetch_all(pool)
+    .await?;
+    let mut zones = Zones::default();
+    let mut out = Vec::with_capacity(rows.len());
+    for r in rows {
+        let at: DateTime<Utc> = r.try_get("started_at")?;
+        let title: Option<String> = r.try_get("title")?;
+        out.push(ConversationRow {
+            id: r.try_get("id")?,
+            label: zones.label(pool, title.as_deref(), at).await?,
+            summary: r.try_get("summary")?,
+            started_at: at,
+            ended_at: r.try_get("ended_at")?,
+            timezone: zones.of(pool, at).await?.name().to_string(),
+            is_group: r.try_get("is_group_message")?,
+        });
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    #[test]
+    fn a_fixed_label_names_the_day_and_its_part() {
+        let tz = chrono_tz::America::Chicago;
+        let at = |h| tz.with_ymd_and_hms(2026, 3, 3, h, 30, 0).unwrap();
+        assert_eq!(fixed_label(&at(9)), "Tuesday morning");
+        assert_eq!(fixed_label(&at(14)), "Tuesday afternoon");
+        assert_eq!(fixed_label(&at(19)), "Tuesday evening");
+        assert_eq!(fixed_label(&at(23)), "Tuesday night");
+        assert_eq!(fixed_label(&at(2)), "Monday night", "before 5am is the night before");
+    }
+
+    #[test]
+    fn a_reaction_that_takes_one_back_is_not_shown() {
+        assert_eq!(reaction_kind(2000), Some("loved"));
+        assert_eq!(reaction_kind(3000), None);
+    }
+}
+
+#[cfg(test)]
+mod db_tests {
+    use super::*;
+
+    async fn message(pool: &PgPool, id: &str, at: &str, from_me: bool, body: &str, metadata: serde_json::Value) {
+        let mut meta = metadata;
+        meta["is_from_me"] = serde_json::json!(from_me);
+        sqlx::query(
+            "INSERT INTO data_communication_message \
+               (id, message_id, conversation_id, channel, body, from_identifier, from_name, occurred_at, metadata, \
+                reply_to_message_id, source_stream_id, source_table, source_provider) \
+             VALUES ($1, 'g-' || $1, 'c1', 'imessage', $2, '+15125550100', $3, $4::timestamptz, $5, \
+                     $6, 'test:' || $1, 'test', 'test')",
+        )
+        .bind(id)
+        .bind(body)
+        .bind(if from_me { None } else { Some("David Okafor") })
+        .bind(at)
+        .bind(&meta)
+        .bind(meta.get("target").and_then(|t| t.as_str()))
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    async fn cut(pool: &PgPool) {
+        crate::sessionize::messages::run_pass(pool, crate::sessionize::messages::Scope::Everything).await.unwrap();
+    }
+
+    async fn ids(pool: &PgPool) -> Vec<String> {
+        sqlx::query_scalar("SELECT id FROM data_message_session ORDER BY started_at").fetch_all(pool).await.unwrap()
+    }
+
+    #[sqlx::test]
+    async fn a_page_has_its_turns_reactions_neighbors_and_label(pool: PgPool) {
+        let svc = serde_json::json!({ "service": "iMessage" });
+        message(&pool, "m1", "2026-03-03T19:00:00Z", true, "Dinner Thursday?", svc.clone()).await;
+        message(&pool, "m2", "2026-03-03T19:04:00Z", false, "Yes", svc.clone()).await;
+        message(&pool, "m3", "2026-03-03T19:05:00Z", true, "", serde_json::json!({ "reaction_type": 2000, "target": "g-m2" })).await;
+        message(&pool, "m4", "2026-03-03T21:30:00Z", false, "Booked", svc.clone()).await;
+        message(&pool, "m5", "2026-03-05T19:00:00Z", false, "Friday instead?", svc).await;
+        cut(&pool).await;
+        let [first, second] = <[String; 2]>::try_from(ids(&pool).await).unwrap();
+
+        let c = get_conversation(&pool, &first).await.unwrap();
+        assert_eq!(c.label, "Tuesday evening", "no title yet, so the fixed label in the day's zone (UTC here)");
+        assert_eq!(c.how, "iMessage");
+        assert_eq!(c.with, vec![Person { id: None, name: "David Okafor".into() }]);
+        assert_eq!(c.exchanges.len(), 2, "the gap before 21:30 starts an exchange");
+        let yes = &c.exchanges[0].turns[1];
+        assert_eq!((yes.body.as_deref(), yes.reactions.len()), (Some("Yes"), 1), "the tapback sits on its message");
+        assert_eq!(yes.reactions[0].kind, "loved");
+        assert_eq!(c.exchanges[0].turns.len(), 2, "a tapback is not a turn");
+        assert!(c.earlier.is_none());
+        assert_eq!(c.later.as_ref().map(|n| n.id.as_str()), Some(second.as_str()));
+
+        let opened: bool = sqlx::query_scalar("SELECT opened_at IS NOT NULL FROM data_message_session WHERE id = $1")
+            .bind(&first)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert!(opened, "opening the page marks it opened");
+
+        let part = part_of(&pool, "m2").await.unwrap().unwrap();
+        assert_eq!(part.id, first);
+    }
+
+    #[sqlx::test]
+    async fn your_title_survives_a_lost_message_and_the_model(pool: PgPool) {
+        let svc = serde_json::json!({});
+        for (id, at) in [("m1", "2026-03-03T19:00:00Z"), ("m2", "2026-03-03T19:01:00Z"), ("m3", "2026-03-03T19:02:00Z")] {
+            message(&pool, id, at, false, "Invented", svc.clone()).await;
+        }
+        cut(&pool).await;
+        let id = ids(&pool).await.remove(0);
+        let renamed = rename(&pool, &id, Some("  The dinner  ")).await.unwrap();
+        assert_eq!((renamed.label.as_str(), renamed.is_title_yours), ("The dinner", true));
+
+        sqlx::query("DELETE FROM data_communication_message WHERE id = 'm3'").execute(&pool).await.unwrap();
+        crate::sessionize::messages::rebuild_span(&pool, "2026-03-03T00:00:00Z".parse().unwrap(), "2026-03-04T00:00:00Z".parse().unwrap())
+            .await
+            .unwrap();
+        let after = get_conversation(&pool, &id).await.unwrap();
+        assert_eq!(after.title.as_deref(), Some("The dinner"), "a lost message does not take your title");
+
+        let back = rename(&pool, &id, Some(" ")).await.unwrap();
+        assert_eq!((back.title, back.is_title_yours), (None, false));
+    }
+
+    #[sqlx::test]
+    async fn a_merged_id_still_opens_the_conversation(pool: PgPool) {
+        let svc = serde_json::json!({});
+        message(&pool, "m1", "2026-03-03T22:00:00Z", false, "Late one", svc.clone()).await;
+        message(&pool, "m2", "2026-03-03T23:00:00Z", false, "Later one", svc.clone()).await;
+        message(&pool, "m3", "2026-03-04T06:00:00Z", false, "Early one", svc.clone()).await;
+        cut(&pool).await;
+        let [night, morning] = <[String; 2]>::try_from(ids(&pool).await).unwrap();
+
+        // Sleep recorded from 6:30 moves that night's split from 4am to 6:30,
+        // so the two are one conversation. The night has more messages and
+        // keeps its id; the morning's id points at it.
+        sqlx::query(
+            "INSERT INTO data_health_sleep (id, started_at, ended_at, source_stream_id, source_table, source_provider) \
+             VALUES ('s1', '2026-03-04T06:30:00Z', '2026-03-04T10:30:00Z', 'test:s1', 'test', 'test')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        crate::sessionize::messages::rebuild_span(&pool, "2026-03-03T00:00:00Z".parse().unwrap(), "2026-03-05T00:00:00Z".parse().unwrap())
+            .await
+            .unwrap();
+        assert_eq!(ids(&pool).await, vec![night.clone()], "the two are one");
+        assert_eq!(resolve(&pool, &morning).await.unwrap(), night, "the merged id redirects");
+        assert_eq!(get_conversation(&pool, &morning).await.unwrap().id, night);
+    }
+}
