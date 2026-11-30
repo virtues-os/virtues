@@ -35,7 +35,8 @@
 		api: 'From another app',
 		webhook: 'From a webhook',
 		message: 'Your message',
-		data: 'From your data'
+		data: 'From your data',
+		after: 'After another skill'
 	};
 
 

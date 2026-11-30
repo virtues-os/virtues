@@ -22,6 +22,13 @@
 //! - While a run is going, or the applet is at its hourly limit, rows wait,
 //!   and the next run takes all of them. A data trigger gets
 //!   [`RUNS_PER_HOUR`] when its file sets no hourly limit.
+//! - When a run anywhere ends having written something, [`poll_early`] lets a
+//!   `new` trigger take rows at once, without the settle wait. Each row taken
+//!   that way is remembered in `app_skill_taken`, so the ordinary poll leaves
+//!   it out and still takes a row that committed late.
+//! - A run that fails, or stops on its spending limit, gives its rows back
+//!   ([`give_back`]). The next run takes them again, [`MAX_ATTEMPTS`] times
+//!   at most.
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
@@ -39,6 +46,9 @@ pub const RECENT_DAYS: i64 = 7;
 
 /// The hourly limit a data trigger gets when its file sets none.
 pub const RUNS_PER_HOUR: i64 = 6;
+
+/// How many runs may take one row before it is left.
+pub const MAX_ATTEMPTS: i32 = 3;
 
 /// One data trigger, as the file says it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -88,7 +98,13 @@ impl Watch {
     /// both SQL expressions. Each range is written on the table's own time
     /// column where it can be, which is what that column's index serves.
     fn rows_sql(&self, after: &str, through: &str) -> Result<String> {
-        let (table, time) = self.columns()?;
+        let table = self.columns()?.0;
+        Ok(format!("SELECT * FROM {table} WHERE {}", self.range_sql(after, through)?))
+    }
+
+    /// The condition [`Self::rows_sql`] selects by.
+    fn range_sql(&self, after: &str, through: &str) -> Result<String> {
+        let time = self.columns()?.1;
         let m = self.minutes;
         let range = match self.kind {
             WatchKind::New => format!(
@@ -102,7 +118,7 @@ impl Watch {
                 "{time} > {after} - interval '{m} minutes' AND {time} <= {through} - interval '{m} minutes'"
             ),
         };
-        Ok(format!("SELECT * FROM {table} WHERE {range}"))
+        Ok(range)
     }
 }
 
@@ -111,8 +127,18 @@ impl Watch {
 pub struct Batch {
     pub watch: Watch,
     /// The moments it covers: after the first, through the second. None
-    /// when nothing had come since the last run.
+    /// when nothing had come since the last run, and for an early take.
     pub range: Option<(DateTime<Utc>, DateTime<Utc>)>,
+    /// Rows inside the range that an early take already handed to a run.
+    pub without: Vec<String>,
+    /// Rows taken by id: taken early, or given back by a run that failed.
+    pub with: Vec<String>,
+}
+
+/// Ids as a SQL list. They go into the text of a query the gate runs, which
+/// takes no parameters.
+fn id_list(ids: &[String]) -> String {
+    ids.iter().map(|id| format!("'{}'", id.replace('\'', "''"))).collect::<Vec<_>>().join(", ")
 }
 
 fn literal(t: DateTime<Utc>) -> String {
@@ -120,18 +146,39 @@ fn literal(t: DateTime<Utc>) -> String {
 }
 
 impl Batch {
+    /// A batch with no rows, for a trigger that has nothing to hand over.
+    pub fn empty(watch: Watch) -> Self {
+        Self { watch, range: None, without: Vec::new(), with: Vec::new() }
+    }
+
+    /// Whether it names no rows at all, without asking the database.
+    pub fn names_nothing(&self) -> bool {
+        self.range.is_none() && self.with.is_empty()
+    }
+
     /// `WITH new_rows AS (…)`, put in front of the run's SQL.
     pub fn cte(&self) -> Result<String> {
-        let rows = match self.range {
-            Some((after, through)) => self.watch.rows_sql(&literal(after), &literal(through))?,
-            None => format!("SELECT * FROM {} WHERE false", self.watch.columns()?.0),
+        let table = self.watch.columns()?.0;
+        let mut rows = match self.range {
+            Some((after, through)) => {
+                let range = self.watch.range_sql(&literal(after), &literal(through))?;
+                if self.without.is_empty() {
+                    range
+                } else {
+                    format!("({range}) AND id NOT IN ({})", id_list(&self.without))
+                }
+            }
+            None => "false".to_string(),
         };
-        Ok(format!("WITH new_rows AS ({rows}) "))
+        if !self.with.is_empty() {
+            rows = format!("({rows}) OR id IN ({})", id_list(&self.with));
+        }
+        Ok(format!("WITH new_rows AS (SELECT * FROM {table} WHERE {rows}) "))
     }
 
     /// Whether it holds no rows.
     pub async fn is_empty(&self, db: &PgPool) -> Result<bool> {
-        if self.range.is_none() {
+        if self.names_nothing() {
             return Ok(true);
         }
         let sql = format!("{}SELECT NOT EXISTS (SELECT 1 FROM new_rows)", self.cte()?);
@@ -186,16 +233,127 @@ pub async fn claim(db: &PgPool, applet: &Applet) -> Result<Option<Batch>> {
     .bind(applet.watched_through)
     .fetch_optional(db)
     .await?;
-    let range = match (applet.watched_through, moved) {
+    let range: Option<(DateTime<Utc>, DateTime<Utc>)> = match (applet.watched_through, moved) {
         (Some(after), Some(through)) => Some((after.into(), through)),
         _ => None,
     };
-    Ok(Some(Batch { watch, range }))
+    let with = retake(db, &applet.id).await?;
+    let without = match range {
+        Some((after, _)) => {
+            sqlx::query_scalar(
+                "SELECT row_id FROM app_skill_taken WHERE skill_id = $1 AND NOT is_waiting AND row_created_at > $2",
+            )
+            .bind(&applet.id)
+            .bind(after)
+            .fetch_all(db)
+            .await?
+        }
+        None => Vec::new(),
+    };
+    Ok(Some(Batch { watch, range, without, with }))
+}
+
+/// Take the rows a failed run gave back, counting one more attempt on each.
+async fn retake(db: &PgPool, skill_id: &str) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "UPDATE app_skill_taken SET is_waiting = false, attempts = attempts + 1, updated_at = now() \
+         WHERE skill_id = $1 AND is_waiting RETURNING row_id",
+    )
+    .bind(skill_id)
+    .fetch_all(db)
+    .await?)
+}
+
+/// Take a `new` trigger's rows as soon as they are written, without the
+/// settle wait and without moving `watched_through`. Each row is remembered,
+/// so [`claim`] leaves it out when the ordinary poll reaches it. A row that
+/// was written earlier and commits after this is not seen here; the ordinary
+/// poll takes it. Any other kind of trigger is claimed as usual.
+pub async fn claim_early(db: &PgPool, applet: &Applet) -> Result<Option<Batch>> {
+    let Some(watch) = applet.watch.clone().filter(|w| w.kind == WatchKind::New) else {
+        return claim(db, applet).await;
+    };
+    let Some(after) = applet.watched_through else {
+        return Ok(Some(Batch::empty(watch)));
+    };
+    let after: DateTime<Utc> = after.into();
+    let (table, time) = watch.columns()?;
+    let mut with: Vec<String> = sqlx::query_scalar(&format!(
+        "INSERT INTO app_skill_taken (skill_id, row_id, row_created_at) \
+         SELECT $1, id, created_at FROM {table} \
+          WHERE created_at > $2 AND created_at <= now() \
+            AND {time} >= now() - interval '{RECENT_DAYS} days' \
+         ON CONFLICT (skill_id, row_id) DO NOTHING \
+         RETURNING row_id"
+    ))
+    .bind(&applet.id)
+    .bind(after)
+    .fetch_all(db)
+    .await?;
+    with.extend(retake(db, &applet.id).await?);
+    Ok(Some(Batch { watch, range: None, without: Vec::new(), with }))
+}
+
+/// Give a failed run's rows back, so the next run takes them again. A row
+/// that [`MAX_ATTEMPTS`] runs have taken is left. Returns how many were left.
+/// Only a `new` trigger gives rows back: a `before` or `after … ends` row is
+/// about a moment that has passed by the time a second run would read it.
+pub async fn give_back(db: &PgPool, skill_id: &str, batch: &Batch) -> Result<i64> {
+    if batch.watch.kind != WatchKind::New || batch.names_nothing() {
+        return Ok(0);
+    }
+    let cte = batch.cte()?;
+    sqlx::query(&format!(
+        "{cte}INSERT INTO app_skill_taken (skill_id, row_id, row_created_at, is_waiting) \
+         SELECT $1, id, created_at, true FROM new_rows \
+         ON CONFLICT (skill_id, row_id) DO UPDATE \
+            SET is_waiting = app_skill_taken.attempts < {MAX_ATTEMPTS}, updated_at = now()"
+    ))
+    .bind(skill_id)
+    .execute(db)
+    .await?;
+    Ok(sqlx::query_scalar(&format!(
+        "{cte}SELECT count(*) FROM app_skill_taken k JOIN new_rows n ON n.id = k.row_id \
+         WHERE k.skill_id = $1 AND NOT k.is_waiting AND k.attempts >= {MAX_ATTEMPTS}"
+    ))
+    .bind(skill_id)
+    .fetch_one(db)
+    .await?)
+}
+
+/// Forget the remembered rows `watched_through` has passed, for a skill with
+/// no run going. A row in a run that is still going keeps its count of
+/// attempts until the run ends.
+async fn forget_passed(db: &PgPool, applet: &Applet) -> Result<()> {
+    if applets::has_active_run(db, &applet.id).await? {
+        return Ok(());
+    }
+    let through: Option<DateTime<Utc>> = applet.watched_through.map(Into::into);
+    sqlx::query(
+        "DELETE FROM app_skill_taken \
+          WHERE skill_id = $1 AND NOT is_waiting AND ($2::timestamptz IS NULL OR row_created_at <= $2)",
+    )
+    .bind(&applet.id)
+    .bind(through)
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 /// Start a run for every applet whose data trigger has rows waiting. Called
 /// once a minute by the scheduler.
 pub async fn poll(deps: &RunnerDeps) -> Result<()> {
+    start_due(deps, false).await
+}
+
+/// Start a run for every `new` trigger with rows written since its last run,
+/// settled or not. Called when a run ends having written something, so a
+/// skill that waits on another's rows starts without the settle minute.
+pub async fn poll_early(deps: &RunnerDeps) -> Result<()> {
+    start_due(deps, true).await
+}
+
+async fn start_due(deps: &RunnerDeps, early: bool) -> Result<()> {
     let rows = sqlx::query(
         "SELECT * FROM app_skills \
          WHERE enabled AND archived_at IS NULL AND watch IS NOT NULL AND triggers @> '[\"data\"]'::jsonb",
@@ -210,16 +368,15 @@ pub async fn poll(deps: &RunnerDeps) -> Result<()> {
                 continue;
             }
         };
-        match due(&deps.db, &applet).await {
-            Ok(false) => {}
-            Ok(true) => {
-                let deps = deps.clone();
-                tokio::spawn(async move {
-                    if let Err(e) = crate::applet_runner::run_applet(&deps, &applet.id, "data", None).await {
-                        tracing::error!(applet_id = %applet.id, error = %e, "data-triggered run failed");
-                    }
-                });
+        if !early {
+            if let Err(e) = forget_passed(&deps.db, &applet).await {
+                tracing::warn!(applet_id = %applet.id, error = %e, "could not forget rows a data trigger has passed");
             }
+        }
+        let is_due = if early { early_due(&deps.db, &applet).await } else { due(&deps.db, &applet).await };
+        match is_due {
+            Ok(false) => {}
+            Ok(true) => crate::applet_runner::start_data_run(deps.clone(), applet.id.clone(), early),
             Err(e) => tracing::warn!(applet_id = %applet.id, error = %e, "data trigger check failed"),
         }
     }
@@ -243,12 +400,49 @@ async fn due(db: &PgPool, applet: &Applet) -> Result<bool> {
         return Ok(false);
     };
     let rows = watch.rows_sql(&literal(after.into()), &format!("now() - {SETTLE}"))?;
-    let waiting: bool = sqlx::query_scalar(&format!("SELECT EXISTS ({rows})")).fetch_one(db).await?;
+    let waiting: bool = sqlx::query_scalar(&format!("SELECT EXISTS ({rows} AND {NOT_TAKEN}) OR {GIVEN_BACK}"))
+        .bind(&applet.id)
+        .fetch_one(db)
+        .await?;
+    may_start(db, applet, waiting).await
+}
+
+/// A row no run of this skill has in hand. `$1` is the skill's id.
+const NOT_TAKEN: &str = "id NOT IN (SELECT row_id FROM app_skill_taken WHERE skill_id = $1 AND NOT is_waiting)";
+/// Whether a failed run gave this skill rows back. `$1` is the skill's id.
+const GIVEN_BACK: &str = "EXISTS (SELECT 1 FROM app_skill_taken WHERE skill_id = $1 AND is_waiting)";
+
+/// Rows are waiting, no run is going, and the skill's limits let one start.
+async fn may_start(db: &PgPool, applet: &Applet, waiting: bool) -> Result<bool> {
     if !waiting || applets::has_active_run(db, &applet.id).await? {
         return Ok(false);
     }
     let caps = limits::Limits::from_config(&applet.config);
     Ok(limits::check_pre_run(db, &applet.id, &caps, "data").await?.is_none())
+}
+
+/// [`due`] for an early take: a `new` trigger with rows written since its
+/// last run, whether or not they have settled.
+async fn early_due(db: &PgPool, applet: &Applet) -> Result<bool> {
+    let Some(watch) = applet.watch.as_ref().filter(|w| w.kind == WatchKind::New) else {
+        return Ok(false);
+    };
+    let Some(after) = applet.watched_through else {
+        return Ok(false);
+    };
+    let after: DateTime<Utc> = after.into();
+    let (table, time) = watch.columns()?;
+    let waiting: bool = sqlx::query_scalar(&format!(
+        "SELECT EXISTS (SELECT 1 FROM {table} \
+                         WHERE created_at > $2 AND created_at <= now() \
+                           AND {time} >= now() - interval '{RECENT_DAYS} days' AND {NOT_TAKEN}) \
+             OR {GIVEN_BACK}"
+    ))
+    .bind(&applet.id)
+    .bind(after)
+    .fetch_one(db)
+    .await?;
+    may_start(db, applet, waiting).await
 }
 
 #[cfg(test)]
@@ -272,7 +466,7 @@ mod tests {
 
     #[test]
     fn an_empty_batch_selects_no_rows_of_the_right_shape() {
-        let b = Batch { watch: watch(WatchKind::New, 0), range: None };
+        let b = Batch::empty(watch(WatchKind::New, 0));
         assert_eq!(b.cte().unwrap(), "WITH new_rows AS (SELECT * FROM data_calendar_event WHERE false) ");
         assert!(b.nothing().contains("data_calendar_event"));
     }
@@ -340,6 +534,89 @@ mod tests {
         assert_eq!(ids, ["ev_new"]);
         assert!(claim(&pool, &read).await.unwrap().unwrap().range.is_none());
         assert!(!due(&pool, &get().await.unwrap()).await.unwrap());
+    }
+
+    async fn ids(pool: &PgPool, batch: &Batch) -> Vec<String> {
+        sqlx::query_scalar(&format!("{}SELECT id FROM new_rows ORDER BY id", batch.cte().unwrap()))
+            .fetch_all(pool)
+            .await
+            .unwrap()
+    }
+
+    /// An early take hands over a row written seconds ago, and the ordinary
+    /// poll that reaches it later leaves it out. A row written before the
+    /// early take that only shows up afterwards, as a late commit does, is
+    /// still taken by the ordinary poll.
+    #[sqlx::test]
+    async fn a_row_taken_early_is_not_handed_over_twice(pool: PgPool) {
+        applet(&pool, "new").await;
+        set_watched_through(&pool, 10).await;
+        event(&pool, "ev_fresh", 600, 0).await;
+        let get = || applets::get_applet(&pool, "applet_w");
+
+        assert!(!due(&pool, &get().await.unwrap()).await.unwrap(), "not settled yet");
+        assert!(early_due(&pool, &get().await.unwrap()).await.unwrap());
+        let early = claim_early(&pool, &get().await.unwrap()).await.unwrap().unwrap();
+        assert_eq!(ids(&pool, &early).await, ["ev_fresh"]);
+        assert!(!early_due(&pool, &get().await.unwrap()).await.unwrap(), "taken");
+
+        // Two minutes on, the row has settled, and a second row with an
+        // earlier time has appeared.
+        sqlx::query("UPDATE data_calendar_event SET created_at = created_at - interval '2 minutes'").execute(&pool).await.unwrap();
+        sqlx::query("UPDATE app_skill_taken SET row_created_at = row_created_at - interval '2 minutes'").execute(&pool).await.unwrap();
+        event(&pool, "ev_late", 600, 3).await;
+        assert!(due(&pool, &get().await.unwrap()).await.unwrap());
+        let settled = claim(&pool, &get().await.unwrap()).await.unwrap().unwrap();
+        assert_eq!(ids(&pool, &settled).await, ["ev_late"]);
+
+        // Once the ordinary poll has passed it, the row is forgotten.
+        forget_passed(&pool, &get().await.unwrap()).await.unwrap();
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM app_skill_taken").fetch_one(&pool).await.unwrap();
+        assert_eq!(left, 0);
+    }
+
+    /// A failed run's rows go to the next run, three runs at most.
+    #[sqlx::test]
+    async fn a_failed_run_gives_its_rows_back_three_times_at_most(pool: PgPool) {
+        applet(&pool, "new").await;
+        set_watched_through(&pool, 10).await;
+        event(&pool, "ev_new", 600, 5).await;
+        let get = || applets::get_applet(&pool, "applet_w");
+
+        let first = claim(&pool, &get().await.unwrap()).await.unwrap().unwrap();
+        assert_eq!(ids(&pool, &first).await, ["ev_new"]);
+        assert_eq!(give_back(&pool, "applet_w", &first).await.unwrap(), 0);
+        assert!(due(&pool, &get().await.unwrap()).await.unwrap(), "a row is waiting again");
+
+        let second = claim(&pool, &get().await.unwrap()).await.unwrap().unwrap();
+        assert_eq!(ids(&pool, &second).await, ["ev_new"]);
+        assert_eq!(give_back(&pool, "applet_w", &second).await.unwrap(), 0);
+
+        let third = claim(&pool, &get().await.unwrap()).await.unwrap().unwrap();
+        assert_eq!(ids(&pool, &third).await, ["ev_new"]);
+        assert_eq!(give_back(&pool, "applet_w", &third).await.unwrap(), 1, "left after the third try");
+        assert!(!due(&pool, &get().await.unwrap()).await.unwrap());
+        assert!(claim(&pool, &get().await.unwrap()).await.unwrap().unwrap().is_empty(&pool).await.unwrap());
+    }
+
+    /// A `before` trigger's rows are about a moment, so a failed run keeps them.
+    #[sqlx::test]
+    async fn only_a_new_trigger_gives_rows_back(pool: PgPool) {
+        applet(&pool, "before").await;
+        set_watched_through(&pool, 10).await;
+        event(&pool, "ev_soon", 25, 600).await;
+        let read = applets::get_applet(&pool, "applet_w").await.unwrap();
+        let batch = claim(&pool, &read).await.unwrap().unwrap();
+        assert_eq!(give_back(&pool, "applet_w", &batch).await.unwrap(), 0);
+        let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM app_skill_taken").fetch_one(&pool).await.unwrap();
+        assert_eq!(kept, 0);
+        assert!(!early_due(&pool, &read).await.unwrap(), "and it never takes rows early");
+    }
+
+    #[test]
+    fn ids_in_a_batch_are_quoted() {
+        let b = Batch { watch: watch(WatchKind::New, 0), range: None, without: Vec::new(), with: vec!["a".into(), "o'b".into()] };
+        assert_eq!(b.cte().unwrap(), "WITH new_rows AS (SELECT * FROM data_calendar_event WHERE (false) OR id IN ('a', 'o''b')) ");
     }
 
     #[sqlx::test]

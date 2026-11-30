@@ -2,11 +2,12 @@
 
 **Status:** Proposed 2026-11-30, rewritten the same day as a skill. What
 counts as a capture and the thirty-one decisions under "Decisions" are the
-project owner's; the rest is proposed. Slice 1 is built on wave and has not
-run on a server: the skill, the runner rule, `create_task`'s source, deletion, the
+project owner's; the rest is proposed. Slices 1 and 5 are built on wave and have not
+run on a server. Slice 5 is the server's waits ("Step 1 in detail"). Slice 1
+is: the skill, the runner rule, `create_task`'s source, deletion, the
 task page line, the spelling rule and the privacy row. Left before it ships:
 the invented utterance set and its score, latency on a phone, the manual line,
-and a line in `applets/AUTHORING.md` about a gate that reads `new_rows`.
+and the name you gave your assistant.
 
 ## What it is for
 
@@ -557,14 +558,15 @@ work, and nothing a person sees changes except how soon things appear.
 1. **A skill can start after another skill.** A new trigger form,
    `after <skill>`: when a run of that skill ends in success with at least
    one record, the skills that name it start. `transcription-resolution`
-   gets `after ios-ingest` and `after mac-ingest` beside its cron, and a gate
-   that returns a row only when a recording has no transcript, so an ingest
-   of steps or heart rate starts nothing. The cron stays for retries.
+   gets `after ios-ingest` beside its cron, and a gate that returns a row
+   only when a recording has no transcript, so an ingest of steps or heart
+   rate starts nothing. The cron stays for retries. `after mac-ingest` joins
+   it when the Mac's call audio writes recordings.
 2. **A data trigger can take rows as soon as they are written.** When any
    run ends with at least one record, the scheduler polls the data triggers
    at once, and that poll takes rows up to now. The ids it takes are
-   remembered for two minutes (`app_skill_taken`: skill, row id, when). The
-   once-a-minute poll keeps its settle minute and leaves out the remembered
+   remembered (`app_skill_taken`) until the once-a-minute poll has passed
+   them. That poll keeps its settle minute and leaves out the remembered
    ids, so a row that committed late is still taken and no row is handed to
    a skill twice.
 3. **A start that was skipped is not lost.** A start that finds the skill
@@ -588,10 +590,14 @@ about three minutes, worst about five and a half. Every skill that waits on
 another gets the same gain, such as a skill that waits on new transcripts or
 new messages.
 
-**What it costs.** One migration (`app_skill_taken`), one trigger form in
-the skill reader with its line in `applets/AUTHORING.md` and
-`agents/plan/applet-shape.md`, and the runner calling the scheduler when a
-run ends. `ios-ingest` runs many times an hour, so the transcription gate
+**What it cost.** One migration (`app_skill_taken`, and `after` among the
+triggers a run row may name), one trigger form in the skill reader with its
+lines in `applets/AUTHORING.md` and `agents/plan/applet-shape.md`, and the
+runner calling the scheduler when a run ends (`run_ended` in
+`applet_runner/mod.rs`). A skipped `after` start is remembered in memory, so
+a restart forgets it and the skill's own schedule picks the work up. A run
+started this way shows in run history as "After another skill"; those words
+are open. `ios-ingest` runs many times an hour, so the transcription gate
 runs that often; it is one indexed query.
 
 **Tests.** A run that ends with records starts the skill that names it, and
@@ -687,8 +693,8 @@ Found on 2026-11-30 by reading the plan and the build as a whole.
    `virtues search-eval` that runs one skill's prompt over a file of invented
    rows and prints missed and wrong.
 5. **The other plans.** [thread-agent-plan.md](thread-agent-plan.md) still
-   says filing by a model's judgment was cut, and `applets/AUTHORING.md` has
-   no line about a gate that reads `new_rows`. Each needs its line.
+   says filing by a model's judgment was cut, and needs a line saying a
+   model now files conversations. `applets/AUTHORING.md` has its lines.
 
 ## Decisions
 

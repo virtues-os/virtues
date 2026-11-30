@@ -123,7 +123,8 @@ fn create_task_tool() -> ToolConfig {
                             "home": { "type": "string" },
                             "also_about": { "type": "array", "items": { "type": "string" } },
                             "recur_every": { "type": "integer" },
-                            "recur_unit": { "type": "string", "enum": ["day", "week", "month", "year"] }
+                            "recur_unit": { "type": "string", "enum": ["day", "week", "month", "year"] },
+                            "source": { "type": "string", "description": "The record it was asked for in, /record/<ontology>/<id>, when a run started on that record" }
                         }
                     }
                 },

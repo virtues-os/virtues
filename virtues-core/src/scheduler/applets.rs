@@ -609,6 +609,24 @@ pub async fn has_active_run(db: &PgPool, applet_id: &str) -> Result<bool> {
     Ok(result)
 }
 
+/// How many records a finished run processed.
+pub async fn run_records(db: &PgPool, run_id: &str) -> Result<i64> {
+    Ok(sqlx::query_scalar("SELECT COALESCE(records_processed, 0)::bigint FROM app_skill_runs WHERE id = $1")
+        .bind(run_id)
+        .fetch_one(db)
+        .await?)
+}
+
+/// Add a sentence to a finished run's error.
+pub async fn append_run_error(db: &PgPool, run_id: &str, note: &str) -> Result<()> {
+    sqlx::query("UPDATE app_skill_runs SET error = COALESCE(error, '') || $2 WHERE id = $1")
+        .bind(run_id)
+        .bind(note)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
 /// Get the most recent run for an action.
 pub async fn last_run(db: &PgPool, applet_id: &str) -> Result<Option<AppletRun>> {
     let row = sqlx::query(

@@ -228,7 +228,7 @@ async fn plan(pool: &PgPool, draft: &Draft) -> Result<Plan, Vec<serde_json::Valu
             // A data trigger's rows are `new_rows`, empty here.
             let new_rows = crate::applet_templates::key_value(&text, "trigger")
                 .and_then(|t| crate::applet_templates::watch_in(&t))
-                .and_then(|watch| crate::scheduler::watch::Batch { watch, range: None }.cte().ok());
+                .and_then(|watch| crate::scheduler::watch::Batch::empty(watch).cte().ok());
             if let Err(e) = explain_run_sql(pool, gate, new_rows.as_deref(), &format!("{}{slug}", crate::scheduler::applets::SKILL_SCHEMA_PREFIX)).await {
                 let suggestion = did_you_mean(pool, &e).await;
                 findings.push(finding("gate", &e, suggestion.as_deref()));
@@ -725,7 +725,7 @@ mod tests {
         crate::server::faces::ensure_applet_db_grants(&pool).await.unwrap();
         let sql = "select title from new_rows where title ilike '%review%'";
         let watch = crate::applet_templates::watch_in("every day at 07:00, new data_calendar_event").expect("a data trigger");
-        let cte = crate::scheduler::watch::Batch { watch, range: None }.cte().unwrap();
+        let cte = crate::scheduler::watch::Batch::empty(watch).cte().unwrap();
         assert_eq!(explain_run_sql(&pool, sql, Some(&cte), "skill_reviews").await, Ok(()));
         let e = explain_run_sql(&pool, sql, None, "skill_reviews").await.unwrap_err();
         assert!(e.contains("new_rows"), "{e}");

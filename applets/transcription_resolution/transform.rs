@@ -193,7 +193,9 @@ pub async fn drain(db: &PgPool, batch_size: i64) -> Result<(usize, usize, usize)
                    $3::double precision
                    * power(2, COALESCE((r.metadata->>'transcribe_attempts')::int, 0)))
           )
-        ORDER BY r.created_at ASC
+        -- What was just recorded goes first, so a phone that was offline for
+        -- hours does not put the last few minutes behind everything it missed.
+        ORDER BY (r.created_at > now() - interval '15 minutes') DESC, r.created_at ASC
         LIMIT $1
         "#,
     )
@@ -916,6 +918,15 @@ fn is_degenerate(text: &str) -> bool {
 #[cfg(test)]
 mod degeneracy_tests {
     use super::*;
+
+    /// The skill's gate decides whether a run starts, and `drain` decides
+    /// what a run reads. Both stop at the same number of failed attempts, or
+    /// a recording `drain` has given up on would start a run on every ingest.
+    #[test]
+    fn the_gate_gives_up_where_the_drain_does() {
+        let skill = include_str!("../transcription-resolution/SKILL.md");
+        assert!(skill.contains(&format!("'transcribe_attempts')::int, 0) < {MAX_TRANSCRIBE_ATTEMPTS}")), "{skill}");
+    }
 
     #[test]
     fn a_looping_transcript_is_caught() {

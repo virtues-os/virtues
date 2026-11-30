@@ -232,6 +232,7 @@ Plain words separated by commas, in the box's timezone.
 | | `on 2026-11-02 at 09:00`, which runs once and archives itself |
 | Data | `new <table>`, `30 minutes before <table>`, `15 minutes after <table> ends`, one per applet |
 | Outside | `webhook`, which needs `source` |
+| Another skill | `after <skill>`: it starts when a run of that skill ends in success with at least one record. More than one may be listed. A skill may not name itself |
 
 Run now and the applet's thread are always available and are not listed.
 
@@ -615,6 +616,16 @@ Decided on the way:
 - Rows wait while a run is going or the applet is at its hourly limit, and
   the next run takes all of them. A data trigger gets `6 runs per hour` when
   its file sets no hourly limit.
+- When any run ends in success with at least one record, a `new` trigger
+  takes the rows written since its last run at once, without the settle
+  wait. Each row taken that way is remembered in `app_skill_taken`, so the
+  once-a-minute poll leaves it out and still takes a row that committed
+  late (`scheduler/watch.rs`, `claim_early`).
+- A run that fails, or stops on its spending limit, gives a `new` trigger's
+  rows back, and the next run takes them again. After three runs a row is
+  left, and the failed run's error says how many were.
+- A gate that reads `new_rows` decides what the prompt sees: the prompt is
+  given the gate's rows and not the whole of `new_rows`.
 - `run` SQL reads the rows as `new_rows`, and the prompt is given them as a
   table under that name, the first 200 and the count, before what `run`
   returned. Code gets the table and the two times as its payload. Data runs
