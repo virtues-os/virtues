@@ -195,7 +195,20 @@ export function bySite(pages: BrowsingPage[]): SiteGroup[] {
 		if (group) group.pages.push(page);
 		else groups.push({ site: page.site, pages: [page] });
 	}
-	return groups;
+	return groups.map((g) => ({ site: g.site, pages: withoutRepeats(g.pages) }));
+}
+
+/**
+ * The pages without one opened again right after itself. A reload or a
+ * redirect records the same page several times in a row, and a map records a
+ * new address each time you move it, under one title. The list reads better
+ * with the page once, at its first time. Two pages are the same when they
+ * share an address, or a site and a title.
+ */
+export function withoutRepeats(pages: BrowsingPage[]): BrowsingPage[] {
+	const same = (a: BrowsingPage, b: BrowsingPage) =>
+		(a.url !== null && a.url === b.url) || (a.title !== null && a.title === b.title && a.site === b.site);
+	return pages.filter((page, i) => i === 0 || !same(pages[i - 1], page));
 }
 
 /** "9:10 to 11:20 am", or one time when both read the same. */

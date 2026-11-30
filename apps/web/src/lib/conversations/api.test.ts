@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bySite, clockSpan, type BrowsingPage } from './api';
+import { bySite, clockSpan, withoutRepeats, type BrowsingPage } from './api';
 
 const page = (id: string, at: string, site: string | null): BrowsingPage => ({ id, at, url: null, site, title: id });
 
@@ -16,6 +16,29 @@ describe('bySite', () => {
 			['example.com', ['b']],
 			[null, ['d']],
 		]);
+	});
+});
+
+describe('withoutRepeats', () => {
+	it('lists a page opened again right after itself once, and keeps a later return to it', () => {
+		const at = (id: string, url: string): BrowsingPage => ({ id, at: '2026-03-03T15:00:00Z', url, site: 'example.org', title: url });
+		const pages = [at('a', '/one'), at('b', '/one'), at('c', '/two'), at('d', '/one')];
+		expect(withoutRepeats(pages).map((p) => p.id)).toEqual(['a', 'c', 'd']);
+	});
+
+	it('treats one title on one site as the same page, whatever the address', () => {
+		const map = (id: string, url: string): BrowsingPage => ({ id, at: '2026-03-03T15:00:00Z', url, site: 'example.org', title: 'A map' });
+		const untitled = (id: string, url: string): BrowsingPage => ({ id, at: '2026-03-03T15:00:00Z', url, site: 'example.org', title: null });
+		expect(withoutRepeats([map('a', '/@1'), map('b', '/@2'), untitled('c', '/x'), untitled('d', '/y')]).map((p) => p.id)).toEqual(['a', 'c', 'd']);
+	});
+
+	it('collapses a repeat that another site sat between, inside that site\'s group', () => {
+		const groups = bySite([
+			{ id: 'a', at: '2026-03-03T15:00:00Z', url: '/one', site: 'example.org', title: 'One' },
+			{ id: 'b', at: '2026-03-03T15:01:00Z', url: '/x', site: 'example.com', title: 'X' },
+			{ id: 'c', at: '2026-03-03T15:02:00Z', url: '/one', site: 'example.org', title: 'One' },
+		]);
+		expect(groups[0].pages.map((p) => p.id)).toEqual(['a']);
 	});
 });
 

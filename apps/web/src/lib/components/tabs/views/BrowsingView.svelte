@@ -30,6 +30,7 @@
 		clockSpan,
 		getBrowsing,
 		whenInWords,
+		withoutRepeats,
 		type Browsing,
 		type BrowsingPage,
 	} from '$lib/conversations/api';
@@ -42,7 +43,8 @@
 	let loading = $state(true);
 	let error = $state<string | null>(null);
 	let order = $state<'time' | 'site'>('time');
-	const groups = $derived(run && order === 'site' ? bySite(run.pages) : []);
+	const pages = $derived(run ? withoutRepeats(run.pages) : []);
+	const groups = $derived(order === 'site' ? bySite(pages) : []);
 
 	$effect(() => {
 		const wanted = id;
@@ -199,7 +201,7 @@
 			{/each}
 		{:else}
 			<ol class="pages">
-				{#each b.pages as p (p.id)}
+				{#each pages as p (p.id)}
 					{@render pageRow(p, b.timezone, true)}
 				{/each}
 			</ol>
