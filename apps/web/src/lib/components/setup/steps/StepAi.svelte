@@ -452,7 +452,7 @@
 					<label>
 						<input type="radio" name="how" value="sub" checked={pick === "sub"} onchange={() => choose("sub")} />
 						<span class="ai-q">A Virtues subscription, $29 a month</span>
-						<span class="ai-sub">Includes $20 of AI each month, plus bank data, places, maps and remote access. Extra AI is sold at cost.</span>
+						<span class="ai-sub">Includes $20 of AI each month, plus bank data, places, maps and remote access. Need more? Top up anytime, with no markup on AI.</span>
 					</label>
 					{#if chatgptPlanOffer.shown}
 						<label>
