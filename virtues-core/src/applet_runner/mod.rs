@@ -441,28 +441,40 @@ async fn execute_prepared_inner(
     };
     let payload = payload.or_else(|| batch.as_ref().map(Batch::payload));
 
-    // 6b. SQL phase: `run: sql`, read-only, before the prompt. No rows means
-    // nothing to do, so a run with a prompt is skipped without a model call.
+    // 6b. The gate: read-only SQL before the program and the prompt. No rows
+    // means nothing to do, so the run is skipped without starting either.
     // A message is the exception, for the reason a condition does not gate
     // one: what someone typed is the input, whatever the SQL found.
     let has_prompt = action.agent.as_ref().is_some_and(|s| !s.trim().is_empty());
+    let has_command = action.command.as_ref().is_some_and(|c| !c.is_empty());
     let schema = applets::applet_schema_name(&action.id);
     let mut sql_context: Option<String> = None;
-    if let Some(sql) = action.run_sql.as_deref().filter(|s| !s.trim().is_empty()) {
+    let mut gate_rows: Option<serde_json::Value> = None;
+    // `each: thread`: one pass of the prompt per thread the gate returns. A
+    // run started for one thread names it in its payload and skips the gate.
+    let each_thread = action.config.get("each").and_then(|v| v.as_str()) == Some("thread");
+    let asked_thread = payload
+        .as_ref()
+        .filter(|_| each_thread)
+        .and_then(|p| p.get("thread_id"))
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    let mut threads: Vec<String> = asked_thread.iter().cloned().collect();
+    if let Some(sql) = action.run_sql.as_deref().filter(|s| !s.trim().is_empty() && asked_thread.is_none()) {
         match run_sql::run(&deps.db, sql, new_rows.as_deref(), schema.as_deref()).await {
             Err(e) => {
                 let msg = e.to_string();
-                tracing::error!(applet_id, error = %msg, "run SQL failed");
+                tracing::error!(applet_id, error = %msg, "gate failed");
                 return fail(&deps, &run_id, &applet_id, msg).await;
             }
             Ok(result) if result.total == 0 && trigger != "message" => {
-                let (status, summary, run_status) = if has_prompt {
+                let (status, summary, run_status) = if has_prompt || has_command {
                     ("skipped", "Its SQL returned no rows, so there was nothing to do.", AppletRunStatus::Skipped)
                 } else {
                     ("success", "No rows.", AppletRunStatus::Success)
                 };
                 if let Err(e) = applets::complete_run(&deps.db, &run_id, status, 0, None, Some(summary)).await {
-                    tracing::error!(applet_id, error = %e, "complete_run failed after empty run SQL");
+                    tracing::error!(applet_id, error = %e, "complete_run failed after an empty gate");
                 }
                 return AppletRunResult {
                     run_id: Some(run_id),
@@ -471,15 +483,27 @@ async fn execute_prepared_inner(
                     error: None,
                 };
             }
-            Ok(result) if !has_prompt => {
+            Ok(result) if !has_prompt && !has_command => {
                 let summary = format!("{} {}.", result.total, if result.total == 1 { "row" } else { "rows" });
                 if let Err(e) = applets::complete_run(&deps.db, &run_id, "success", result.total, None, Some(&summary)).await {
-                    tracing::error!(applet_id, error = %e, "complete_run failed after run SQL");
+                    tracing::error!(applet_id, error = %e, "complete_run failed after a gate");
                 }
                 maybe_archive_on_until(&deps.db, &action).await;
                 return AppletRunResult { run_id: Some(run_id), status: AppletRunStatus::Success, summary, error: None };
             }
-            Ok(result) => sql_context = (result.total > 0).then(|| result.for_prompt()),
+            Ok(result) if each_thread => {
+                threads = result
+                    .rows
+                    .iter()
+                    .filter_map(|r| r.get("thread_id").and_then(|v| v.as_str()).map(str::to_string))
+                    .collect();
+            }
+            Ok(result) => {
+                if result.total > 0 {
+                    sql_context = Some(result.for_prompt());
+                    gate_rows = Some(result.for_program());
+                }
+            }
         }
     }
 
@@ -500,7 +524,6 @@ async fn execute_prepared_inner(
     // 7. Subprocess phase.
     let mut subprocess_summary: Option<String> = None;
     let mut subprocess_records: i64 = 0;
-    let has_command = action.command.as_ref().is_some_and(|c| !c.is_empty());
     if has_command {
         let command = action.command.clone().unwrap();
         match run_subprocess(
@@ -509,6 +532,7 @@ async fn execute_prepared_inner(
             &command,
             credentials.clone(),
             payload.as_ref(),
+            gate_rows.take(),
             &trigger,
             &run_id,
         )
@@ -539,17 +563,13 @@ async fn execute_prepared_inner(
             (a, b) => a.or(b).map(str::to_string),
         };
         let ctx = joined.as_deref();
-        match crate::agent::applet_runner::run_agent_loop(
-            &deps.db,
-            &deps.yjs,
-            &action,
-            prompt,
-            ctx,
-            &run_id,
-            message.as_deref(),
-        )
-        .await
-        {
+        let passes = if each_thread {
+            run_each_thread(&deps, &action, prompt, ctx, &run_id, &threads).await
+        } else {
+            crate::agent::applet_runner::run_agent_loop(&deps.db, &deps.yjs, &action, prompt, ctx, &run_id, message.as_deref(), None)
+                .await
+        };
+        match passes {
             Ok(agent_result) => {
                 let steps = agent_result.steps as i64;
                 let made_rows = match applets::run_made_rows(&deps.db, &run_id).await {
@@ -624,17 +644,7 @@ async fn execute_prepared_inner(
                         {
                             tracing::error!(applet_id, error = %e, "complete_run failed after agent success");
                         }
-                        // A task of the assistant's that repeats shows its newest
-                        // result on its row in the task list.
-                        if let Err(e) = crate::api::repeating_tasks::file_result(&deps.db, &action.id, &run_id, &summary, &trigger).await {
-                            tracing::error!(applet_id, error = %e, "could not file the run's result on its task");
-                        }
                         maybe_archive_on_until(&deps.db, &action).await;
-                        // A one-time task that just finished has no more runs
-                        // to wait for, so its row closes.
-                        if let Err(e) = crate::api::repeating_tasks::settle(&deps.db, &action.id).await {
-                            tracing::error!(applet_id, error = %e, "could not settle the applet's task row");
-                        }
                         return AppletRunResult {
                             run_id: Some(run_id),
                             status: AppletRunStatus::Success,
@@ -666,6 +676,92 @@ async fn execute_prepared_inner(
         summary,
         error: None,
     }
+}
+
+/// `each: thread`: one pass of the prompt per thread, in order, each given
+/// the thread's evidence (`crate::thread_pass::open`) and allowed to write to
+/// that thread only. A thread is marked looked at after its pass, a failed
+/// one too, so it is tried the next day and not on every tick. The skill's
+/// `$ per run` limit caps each pass, and its daily limit is checked before
+/// each one, so the threads after it wait for the next day.
+///
+/// The passes add up to one result. A pass that ends "Nothing to do." adds no
+/// line, so a morning where nothing needed doing is a quiet run.
+async fn run_each_thread(
+    deps: &RunnerDeps,
+    action: &Applet,
+    prompt: &str,
+    ctx: Option<&str>,
+    run_id: &str,
+    threads: &[String],
+) -> Result<crate::agent::applet_runner::AgentLoopResult> {
+    let limits = limits::Limits::from_config(&action.config);
+    let mut total = crate::agent::applet_runner::AgentLoopResult {
+        applet_id: action.id.clone(),
+        steps: 0,
+        message: None,
+        cost_micros: 0,
+        budget_stopped: None,
+        error: None,
+        pages_written: 0,
+    };
+    let mut lines: Vec<String> = Vec::new();
+    let mut failures: Vec<String> = Vec::new();
+    for thread_id in threads {
+        if let Some(cap) = limits.max_llm_cost_per_day_micros {
+            if limits::spend_micros_last_day(&deps.db, &action.id).await? >= cap {
+                lines.push("Its daily limit was reached, so the other threads wait for tomorrow.".into());
+                break;
+            }
+        }
+        let Some((name, message)) = crate::thread_pass::open(&deps.db, thread_id).await? else {
+            continue;
+        };
+        let pass = crate::agent::applet_runner::run_agent_loop(
+            &deps.db,
+            &deps.yjs,
+            action,
+            prompt,
+            ctx,
+            run_id,
+            Some(&message),
+            Some(thread_id),
+        )
+        .await;
+        crate::thread_pass::close(&deps.db, thread_id).await?;
+        let pass = match pass {
+            Ok(pass) => pass,
+            Err(e) => {
+                failures.push(format!("{name}: {e}"));
+                continue;
+            }
+        };
+        total.steps += pass.steps;
+        total.cost_micros += pass.cost_micros;
+        total.pages_written += pass.pages_written;
+        if let Some(e) = pass.error {
+            failures.push(format!("{name}: {e}"));
+        } else if pass.budget_stopped.is_some() {
+            lines.push(format!("{name}: stopped at its limit for one pass."));
+        } else if let Some(reply) = pass.message.map(|m| m.trim().to_string()).filter(|m| !is_nothing_to_do(m)) {
+            lines.push(format!("{name}: {reply}"));
+        }
+    }
+    // The run failed only when every pass did; otherwise the failures are
+    // part of what it reports.
+    if !failures.is_empty() && lines.is_empty() && failures.len() == threads.len() {
+        total.error = Some(failures.join("\n"));
+    } else {
+        lines.extend(failures);
+    }
+    total.message = (!lines.is_empty()).then(|| lines.join("\n"));
+    Ok(total)
+}
+
+/// Whether a pass's reply says it did nothing, as the thread pass's prompt
+/// asks it to.
+fn is_nothing_to_do(reply: &str) -> bool {
+    reply.trim_end_matches('.').eq_ignore_ascii_case("nothing to do")
 }
 
 /// How an agent pass is recorded on its run row.
@@ -1189,6 +1285,7 @@ async fn run_subprocess(
     command: &[String],
     credentials: Option<serde_json::Value>,
     payload: Option<&serde_json::Value>,
+    gate: Option<serde_json::Value>,
     trigger: &str,
     run_id: &str,
 ) -> Result<SubprocessOutcome> {
@@ -1220,6 +1317,7 @@ async fn run_subprocess(
         credentials: if sandbox { None } else { credentials.clone() },
         payload: payload.cloned(),
         trigger: Some(trigger.to_string()),
+        gate,
     };
     let stdin_bytes = serde_json::to_vec(&input)
         .map_err(|e| Error::Other(format!("failed to serialize action input: {e}")))?;
@@ -1851,7 +1949,7 @@ mod tests {
         crate::applet_templates::reconcile_templates(&pool).await.expect("reconcile");
         let set = sqlx::query(
             "UPDATE app_applets SET state = '{\"cursor\": \"c-41\"}'::jsonb \
-             WHERE id = 'applet_embedding_index' AND owner = 'system'",
+             WHERE id = 'embedding-index' AND owner = 'system'",
         )
         .execute(&pool)
         .await
@@ -1860,7 +1958,7 @@ mod tests {
 
         crate::applet_templates::reconcile_templates(&pool).await.expect("reconcile");
         let (state, config): (serde_json::Value, serde_json::Value) =
-            sqlx::query_as("SELECT state, config FROM app_applets WHERE id = 'applet_embedding_index'")
+            sqlx::query_as("SELECT state, config FROM app_applets WHERE id = 'embedding-index'")
                 .fetch_one(&pool)
                 .await
                 .unwrap();
@@ -1881,7 +1979,7 @@ mod tests {
         // A shipped row, so the command runs directly on every platform
         // rather than in the Linux sandbox, which needs systemd.
         crate::applet_templates::reconcile_templates(&pool).await.expect("reconcile");
-        let id = "applet_embedding_index";
+        let id = "embedding-index";
         let set = sqlx::query(
             "UPDATE app_applets SET command = $1::jsonb, triggers = '[\"manual\"]', enabled = TRUE WHERE id = $2",
         )
@@ -1902,7 +2000,7 @@ mod tests {
                 .unwrap();
         }
         let state: serde_json::Value =
-            sqlx::query_scalar("SELECT state FROM app_applets WHERE id = 'applet_embedding_index'")
+            sqlx::query_scalar("SELECT state FROM app_applets WHERE id = 'embedding-index'")
                 .fetch_one(&pool)
                 .await
                 .unwrap();
@@ -2060,5 +2158,51 @@ mod applet_stderr_tests {
         assert!(parse_applet_line(r#"{"records":[{"name":"someone"}]}"#).is_none());
         assert!(parse_applet_line(r#"{"level":"INFO"}"#).is_none());
         assert!(parse_applet_line(r#"[1,2,3]"#).is_none());
+    }
+
+    /// The thread pass's gate, as it ships, picks a thread once a day, only
+    /// when something in it changed or it has been quiet for three days, and
+    /// never when suggestions are off. It runs on the reader login, so this
+    /// also proves the login may read what it names.
+    #[sqlx::test]
+    async fn the_thread_pass_gate_picks_due_threads(pool: PgPool) {
+        crate::server::faces::ensure_applet_db_grants(&pool).await.unwrap();
+        let text = std::fs::read_to_string(crate::applet_templates::shipped_root().join("thread-pass/SKILL.md")).unwrap();
+        let gate = crate::applet_templates::key_value(&text, "gate").expect("a gate");
+        let due = |pool: PgPool, gate: String| async move {
+            let r = run_sql::run(&pool, &gate, None, None).await.unwrap();
+            r.rows.iter().filter_map(|row| row.get("thread_id").and_then(|v| v.as_str()).map(str::to_string)).collect::<Vec<_>>()
+        };
+        sqlx::query("INSERT INTO app_threads (id, name) VALUES ('nb_sp', 'Spanish lessons')").execute(&pool).await.unwrap();
+        assert_eq!(due(pool.clone(), gate.clone()).await, ["nb_sp"], "never looked at");
+
+        sqlx::query("UPDATE app_threads SET last_looked_at = now()").execute(&pool).await.unwrap();
+        assert!(due(pool.clone(), gate.clone()).await.is_empty(), "looked at today");
+
+        sqlx::query("UPDATE app_threads SET last_looked_at = now() - interval '1 day'").execute(&pool).await.unwrap();
+        assert!(due(pool.clone(), gate.clone()).await.is_empty(), "nothing changed since yesterday");
+
+        sqlx::query("INSERT INTO app_tasks (id, title, thread_id, origin) VALUES ('task_1', 'Book the next block', 'nb_sp', 'owner')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(due(pool.clone(), gate.clone()).await, ["nb_sp"], "a task changed");
+
+        sqlx::query("UPDATE app_threads SET last_looked_at = now() - interval '4 days'").execute(&pool).await.unwrap();
+        sqlx::query("UPDATE app_tasks SET updated_at = now() - interval '5 days'").execute(&pool).await.unwrap();
+        assert_eq!(due(pool.clone(), gate.clone()).await, ["nb_sp"], "quiet for four days");
+
+        sqlx::query("UPDATE app_threads SET is_suggesting = false").execute(&pool).await.unwrap();
+        assert!(due(pool.clone(), gate.clone()).await.is_empty(), "suggestions off on the thread");
+        sqlx::query("UPDATE app_threads SET is_suggesting = true").execute(&pool).await.unwrap();
+        sqlx::query("UPDATE app_assistant_profile SET is_suggesting = false").execute(&pool).await.unwrap();
+        assert!(due(pool.clone(), gate).await.is_empty(), "suggestions off for the owner");
+    }
+
+    #[test]
+    fn a_pass_that_did_nothing_adds_no_line() {
+        assert!(is_nothing_to_do("Nothing to do."));
+        assert!(is_nothing_to_do("nothing to do"));
+        assert!(!is_nothing_to_do("Wrote a status on Spanish lessons."));
     }
 }

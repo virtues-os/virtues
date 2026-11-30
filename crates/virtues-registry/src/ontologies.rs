@@ -1047,11 +1047,12 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
             source_streams: vec!["stream_ios_microphone"],
             timestamp_column: "started_at",
             end_timestamp_column: Some("ended_at"),
-            // What you actually SAID — and until now, the one thing search could
-            // not find. A row here is not an audio chunk: `transcription_resolution`
-            // has already assembled the whole conversation (durations run to 6300s)
-            // and given it a title, a summary and speaker-labelled text. It was a
-            // finished document sitting outside the corpus.
+            // What you actually SAID. Rows are two kinds. The phone's are one row
+            // per recording: `transcription_resolution` transcribes each
+            // five-minute recording alone and gives it a title, a summary and
+            // speaker-labelled text. Meeting tools (Fathom, Fireflies, Granola)
+            // write a whole call as one row. `audio_session` below is the
+            // rollup of the phone's rows.
             //
             // Title and summary lead, because they are the part a retriever can
             // match against a question; the verbatim follows as the evidence.
@@ -1129,6 +1130,47 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
             continuous_agg: None,
             //                    who  whom what when where why  how
             is_activation_signal: true,
+        },
+        // A message SESSION: one conversation-day, cut from messages by
+        // `sessionize::messages` at each night. People see it as a
+        // "conversation". It is derived from the messages lane, so it has no
+        // lane of its own (it would count those messages twice), and no
+        // embedding until search reads sessions (sessions-plan slice 4).
+        OntologyDescriptor {
+            name: "message_session",
+            display_name: "Message conversations",
+            description: "One conversation-day of messages, cut at each night (rollup of messages)",
+            domain: "communication",
+            lane: None,
+            table_name: "data_message_session",
+            source_streams: vec!["stream_mac_imessage"],
+            timestamp_column: "started_at",
+            end_timestamp_column: Some("ended_at"),
+            embedding: None,
+            extraction: None,
+            temporal_type: TemporalType::Discrete,
+            day_source: None,
+            continuous_agg: None,
+            is_activation_signal: false,
+        },
+        // An EXCHANGE: a stretch of back and forth inside a session, cut at a
+        // long gap. What a thread links. One table for every conversation kind.
+        OntologyDescriptor {
+            name: "session_exchange",
+            display_name: "Exchanges",
+            description: "A stretch of back and forth inside a conversation (part of a message session)",
+            domain: "communication",
+            lane: None,
+            table_name: "data_session_exchange",
+            source_streams: vec!["stream_mac_imessage"],
+            timestamp_column: "started_at",
+            end_timestamp_column: Some("ended_at"),
+            embedding: None,
+            extraction: None,
+            temporal_type: TemporalType::Discrete,
+            day_source: None,
+            continuous_agg: None,
+            is_activation_signal: false,
         },
         // ===== Content Ontologies =====
         OntologyDescriptor {

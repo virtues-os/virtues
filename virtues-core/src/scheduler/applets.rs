@@ -152,6 +152,19 @@ pub async fn get_all_applets(db: &PgPool) -> Result<Vec<Applet>> {
 }
 
 /// Get an action by ID.
+/// The id a request names, as the row has it now. An id from before ids
+/// became skill names (`app_applets.former_id`), which a paired device or a
+/// page may still hold, gives the current one. Any other id comes back as it
+/// was, so a lookup after this fails the way it always did.
+pub async fn current_id(db: &PgPool, id: &str) -> Result<String> {
+    let current: Option<String> = sqlx::query_scalar("SELECT id FROM app_applets WHERE former_id = $1")
+        .bind(id)
+        .fetch_optional(db)
+        .await?;
+    // absent-ok: no row has it as a former id, so it is current or unknown.
+    Ok(current.unwrap_or_else(|| id.to_string()))
+}
+
 pub async fn get_applet(db: &PgPool, applet_id: &str) -> Result<Applet> {
     let row = sqlx::query("SELECT * FROM app_applets WHERE id = $1")
         .bind(applet_id)
@@ -277,15 +290,18 @@ pub(crate) fn applet_slug(applet_id: &str) -> Option<String> {
     // schema. It is indistinguishable by string from a shipped folder called
     // `user_foo`, so `user_` is simply reserved — `applets/user/` is where
     // authored applets live, and no shipped folder may be named for it.
+    //
+    // An id that does not start with `applet_` is a skill's name (`water-log`)
+    // or one account's row of it (`google-gmail-sync.<account id>`). Its slug
+    // is the same string with `-` and `.` as `_`, which is the slug its
+    // `applet_…` id had, so a skill keeps its schema across the change.
     let slug = match applet_id.strip_prefix(USER_APPLET_PREFIX) {
-        Some(authored) => authored,
-        None => {
-            let shipped = applet_id.strip_prefix("applet_")?;
-            if shipped.starts_with("user_") {
-                return None;
-            }
-            shipped
-        }
+        Some(authored) => authored.to_string(),
+        None => match applet_id.strip_prefix("applet_") {
+            Some(shipped) if shipped.starts_with("user_") => return None,
+            Some(shipped) => shipped.to_string(),
+            None => applet_id.replace(['-', '.'], "_"),
+        },
     };
     if slug.is_empty()
         || !slug
@@ -294,7 +310,7 @@ pub(crate) fn applet_slug(applet_id: &str) -> Option<String> {
     {
         return None;
     }
-    Some(slug.to_string())
+    Some(slug)
 }
 
 /// List the base tables in a user applet's owned `applet_<slug>` schema. Empty
@@ -353,7 +369,7 @@ pub async fn update_applet(
     for key in obj.keys() {
         if key == "condition" {
             return Err(Error::InvalidInput(
-                "a condition is SQL in the applet's `run` now: set `run: sql select 1 where (…)` in its SKILL.md".into(),
+                "a condition is SQL in the skill's `gate` now: set `gate: select 1 where (…)` in its SKILL.md".into(),
             ));
         }
         if !ALLOWED.contains(&key.as_str()) {
@@ -765,15 +781,34 @@ pub async fn collapsed_log(db: &PgPool, applet_id: &str, limit: i64) -> Result<V
     Ok(lines)
 }
 
-/// Record that a run wrote a page. Writing the same page twice in one run is
-/// one record.
-pub async fn record_page_output(db: &PgPool, run_id: &str, page_id: &str) -> Result<()> {
+/// Whether a run made the thing an output names or changed something that
+/// was already there (`app_applet_run_outputs.change`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunChange {
+    Made,
+    Changed,
+}
+
+impl RunChange {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RunChange::Made => "made",
+            RunChange::Changed => "changed",
+        }
+    }
+}
+
+/// Record that a run wrote a page: made it, or changed one that was there.
+/// Writing the same page twice in one run is one record, and the first one
+/// stands, so a page a run made and then edited reads as made.
+pub async fn record_page_output(db: &PgPool, run_id: &str, page_id: &str, change: RunChange) -> Result<()> {
     sqlx::query(
-        "INSERT INTO app_applet_run_outputs (run_id, kind, ref_id) VALUES ($1, 'page', $2) \
+        "INSERT INTO app_applet_run_outputs (run_id, kind, ref_id, change) VALUES ($1, 'page', $2, $3) \
          ON CONFLICT DO NOTHING",
     )
     .bind(run_id)
     .bind(page_id)
+    .bind(change.as_str())
     .execute(db)
     .await?;
     Ok(())
@@ -797,13 +832,15 @@ pub async fn record_rows_output(db: &PgPool, run_id: &str, table: &str, rows: i6
     Ok(())
 }
 
-/// Record that a run added a task.
-pub async fn record_task_output(db: &PgPool, run_id: &str, task_id: &str) -> Result<()> {
+/// Record that a run added a task, or changed one that was there.
+pub async fn record_task_output(db: &PgPool, run_id: &str, task_id: &str, change: RunChange) -> Result<()> {
     sqlx::query(
-        "INSERT INTO app_applet_run_outputs (run_id, kind, ref_id) VALUES ($1, 'task', $2) ON CONFLICT DO NOTHING",
+        "INSERT INTO app_applet_run_outputs (run_id, kind, ref_id, change) VALUES ($1, 'task', $2, $3) \
+         ON CONFLICT DO NOTHING",
     )
     .bind(run_id)
     .bind(task_id)
+    .bind(change.as_str())
     .execute(db)
     .await?;
     Ok(())
@@ -820,8 +857,8 @@ pub async fn run_made_rows(db: &PgPool, run_id: &str) -> Result<bool> {
     .await?)
 }
 
-/// One thing a run made: a page (with its title), the rows it wrote into a
-/// table, or a task.
+/// One thing a run made or changed: a page (with its title), the rows it
+/// wrote into a table, or a task.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
 pub struct RunMade {
     pub kind: String,
@@ -829,12 +866,14 @@ pub struct RunMade {
     pub ref_id: String,
     pub title: Option<String>,
     pub count: i64,
+    /// `made`, or `changed` for a page or task that was already there.
+    pub change: String,
 }
 
 /// What each of `run_ids` made, by run. A page deleted since is left out.
 pub async fn made_by_runs(db: &PgPool, run_ids: &[String]) -> Result<std::collections::HashMap<String, Vec<RunMade>>> {
     let rows = sqlx::query(
-        r#"SELECT o.run_id, o.kind, o.ref_id, o.item_count::bigint AS item_count, p.title
+        r#"SELECT o.run_id, o.kind, o.ref_id, o.item_count::bigint AS item_count, o.change, p.title
              FROM app_applet_run_outputs o
              LEFT JOIN app_pages p ON o.kind = 'page' AND p.id = o.ref_id AND p.deleted_at IS NULL
             WHERE o.run_id = ANY($1) AND (o.kind <> 'page' OR p.id IS NOT NULL)
@@ -850,6 +889,7 @@ pub async fn made_by_runs(db: &PgPool, run_ids: &[String]) -> Result<std::collec
             ref_id: r.try_get("ref_id")?,
             title: r.try_get("title")?,
             count: r.try_get("item_count")?,
+            change: r.try_get("change")?,
         });
     }
     Ok(out)
@@ -1017,22 +1057,18 @@ pub fn origin_of(owner: &str, anchored: bool) -> &'static str {
     }
 }
 
-/// What an applet is to the person who meets it, from the parts it has. The
-/// app shows three words (site, task, skill), and a task is either the
-/// assistant's or the server's, so there are four kinds. The rule is read in
-/// order: a view makes it a site; a program makes it one of the server's
-/// tasks; anything else that starts on its own is a task the assistant does;
-/// and what is left is a skill, a prompt someone starts from a chat.
+/// What an applet is to the person who meets it, from the parts it has:
+/// three kinds. The rule is read in order: a view makes it a site; a program
+/// makes it one of the server's tasks; what is left is a skill, a prompt,
+/// whether someone starts it from a chat or it starts on its own.
 ///
 /// Nothing stores this. A stored kind can disagree with the fields it
 /// summarizes, so every caller asks here.
-pub fn kind_of(has_view: bool, runs_program: bool, starts_itself: bool) -> &'static str {
+pub fn kind_of(has_view: bool, runs_program: bool) -> &'static str {
     if has_view {
         "site"
     } else if runs_program {
         "server_task"
-    } else if starts_itself {
-        "assistant_task"
     } else {
         "skill"
     }
@@ -1047,11 +1083,7 @@ pub fn starts_itself(schedule: Option<&str>, watches: bool, triggers: &[String])
 /// [`kind_of`] for a built applet. Whether it has a view is a file on disk,
 /// which the caller reads.
 pub fn derived_kind(a: &Applet, has_view: bool) -> &'static str {
-    kind_of(
-        has_view,
-        a.command.as_ref().is_some_and(|c| !c.is_empty()),
-        starts_itself(a.schedule.as_deref(), a.watch.is_some(), &a.triggers),
-    )
+    kind_of(has_view, a.command.as_ref().is_some_and(|c| !c.is_empty()))
 }
 
 /// Clear the archived state — used when a user explicitly re-authors a
@@ -1115,20 +1147,19 @@ mod tests {
         let webhook = vec!["webhook".to_string()];
         let by_hand = vec!["manual".to_string(), "message".to_string()];
 
-        // A prompt nobody starts is a skill; one that starts itself is the assistant's task.
-        assert_eq!(kind_of(false, false, starts_itself(None, false, &by_hand)), "skill");
-        assert_eq!(kind_of(false, false, starts_itself(cron, false, &by_hand)), "assistant_task");
-        assert_eq!(kind_of(false, false, starts_itself(None, true, &by_hand)), "assistant_task");
-        assert_eq!(kind_of(false, false, starts_itself(None, false, &webhook)), "assistant_task");
+        // A prompt is a skill, whether someone starts it or it starts itself.
+        assert_eq!(kind_of(false, false), "skill");
+        assert!(starts_itself(cron, false, &by_hand) && starts_itself(None, true, &by_hand));
+        assert!(starts_itself(None, false, &webhook));
+        assert!(!starts_itself(None, false, &by_hand));
         assert!(!starts_itself(Some("  "), false, &by_hand), "an empty schedule starts nothing");
 
-        // A program is the server's task whether or not anything starts it.
-        assert_eq!(kind_of(false, true, true), "server_task");
-        assert_eq!(kind_of(false, true, false), "server_task");
+        // A program is the server's task.
+        assert_eq!(kind_of(false, true), "server_task");
 
         // A view wins over everything: a site that refreshes is still a site.
-        assert_eq!(kind_of(true, true, true), "site");
-        assert_eq!(kind_of(true, false, false), "site");
+        assert_eq!(kind_of(true, true), "site");
+        assert_eq!(kind_of(true, false), "site");
     }
 
     /// A run's requests show per host on the run and its log line.
@@ -1270,11 +1301,11 @@ mod tests {
         page_row(&pool, "page_a", "Monday").await;
         page_row(&pool, "page_b", "Wednesday").await;
         page_row(&pool, "page_gone", "Deleted").await;
-        record_page_output(&pool, "run_old", "page_a").await.unwrap();
-        record_page_output(&pool, "run_old", "page_a").await.unwrap(); // twice in one run
-        record_page_output(&pool, "run_old", "page_gone").await.unwrap();
-        record_page_output(&pool, "run_new", "page_b").await.unwrap();
-        record_page_output(&pool, "run_new", "page_a").await.unwrap(); // rewritten later
+        record_page_output(&pool, "run_old", "page_a", RunChange::Made).await.unwrap();
+        record_page_output(&pool, "run_old", "page_a", RunChange::Made).await.unwrap(); // twice in one run
+        record_page_output(&pool, "run_old", "page_gone", RunChange::Made).await.unwrap();
+        record_page_output(&pool, "run_new", "page_b", RunChange::Made).await.unwrap();
+        record_page_output(&pool, "run_new", "page_a", RunChange::Changed).await.unwrap(); // rewritten later
         sqlx::query("UPDATE app_pages SET deleted_at = now() WHERE id = 'page_gone'")
             .execute(&pool)
             .await
@@ -1285,6 +1316,15 @@ mod tests {
         assert_eq!(ids.len(), 2, "each page once, the deleted one gone: {ids:?}");
         assert!(pages.iter().all(|p| p.run_id == "run_new"), "credited to the latest run that wrote it");
         assert!(applet_pages(&pool, "applet_other", 10).await.unwrap().is_empty());
+
+        // Each run's history says whether it made the page or changed it.
+        let made = made_by_runs(&pool, &["run_old".into(), "run_new".into()]).await.unwrap();
+        let change = |run: &str, page: &str| {
+            made[run].iter().find(|m| m.ref_id == page).map(|m| m.change.clone()).unwrap_or_default()
+        };
+        assert_eq!(change("run_old", "page_a"), "made");
+        assert_eq!(change("run_new", "page_a"), "changed");
+        assert_eq!(change("run_new", "page_b"), "made");
     }
 
     /// Turning a finished applet back on un-finishes it. Without this the row
@@ -1363,6 +1403,28 @@ mod tests {
     /// An applet owns the schema named after it, however it got here. Both id
     /// shapes land on the same name, which is what lets a shipped folder carry
     /// tables without declaring an internal prefix to be allowed to.
+    /// A skill named by its name owns the schema its `applet_…` id gave it.
+    #[test]
+    fn a_name_and_its_old_id_own_the_same_schema() {
+        assert_eq!(applet_schema_name("water-log"), applet_schema_name("applet_user__water_log"));
+        assert_eq!(applet_schema_name("daily-readings"), applet_schema_name("applet_daily_readings"));
+        assert_eq!(applet_schema_name("google-mail.cred_1"), applet_schema_name("applet_google_mail_cred_1"));
+        assert_eq!(applet_schema_name("Water Log"), None);
+    }
+
+    /// An id from before ids became skill names gives the row's current id;
+    /// any other id comes back as it was.
+    #[sqlx::test]
+    async fn a_former_id_resolves_to_the_current_one(pool: PgPool) {
+        sqlx::query("INSERT INTO app_applets (id, name, owner, former_id) VALUES ('water-log', 'Water log', 'user', 'applet_user__water_log')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(current_id(&pool, "applet_user__water_log").await.unwrap(), "water-log");
+        assert_eq!(current_id(&pool, "water-log").await.unwrap(), "water-log");
+        assert_eq!(current_id(&pool, "applet_nothing").await.unwrap(), "applet_nothing");
+    }
+
     #[test]
     fn an_applet_owns_the_schema_named_after_it() {
         assert_eq!(

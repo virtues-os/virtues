@@ -20,17 +20,18 @@ anywhere.
    five answers. It sets what you see first when Setup ends, at **Meet
    yourself**. Choose **Begin onboarding**.
 2. At **Where Virtues runs**, choose where your server is:
-   - **I already have a server**: choose **Find my server** and go on to
-     step 3.
+   - **Already have a server?**: choose **Find my server** in the band under
+     the two cards and go on to step 3.
    - **A separate server**: the page shows the command that installs
      Virtues on a computer that stays on. [Install
      script](/docs/setup/install) explains it. Run it there, then choose
      **Find my server**.
-   - **This Mac, for now**: the app installs the server on this Mac. Choose
+   - **This Mac, for now**, which isn't recommended for lasting use: the
+     app installs the server on this Mac. Choose
      **Released** for a tested release or **Early** for a build before it
      is released, which can break. Then choose **Install on this Mac**.
-     macOS asks for your password once. The page lists the install's steps
-     as they run, pairs your Mac with the server when it finishes, and goes
+     macOS asks for your password once. The page lists every step of the
+     install and checks each one off as it runs, pairs your Mac with the server when it finishes, and goes
      on to step 5. Keep your Mac awake until then. While your Mac sleeps,
      your phone keeps what it collects and sends it later. If the page says
      the released server doesn't run on a Mac yet, go back and choose
@@ -47,19 +48,17 @@ anywhere.
 5. When it connects, your server's name appears for a moment. At
    **Introduce yourself**, name your assistant, say what it should call you,
    and say where home is. You can also choose how Virtues looks: light, dark
-   or matching your Mac, and a background. Setup itself stays black and white. Choose
-   **Continue**.
+   or matching your Mac, and a background. From here on, the background you
+   pick shows behind Setup. Choose **Continue**.
 6. At **Connect your AI**, choose how your assistant thinks:
    - **A Virtues subscription**: choose **Continue to checkout**, enter your
      email, open the link we send, and choose **Attach box**. Checkout then
      opens in your browser, where you confirm. If you already have an
      account, choose **I already have an account**.
-   - **Your ChatGPT plan**: choose **Continue with ChatGPT**, then sign in on
-     ChatGPT's page in your browser.
    - **Your own AI**: enter its address and key, then choose **Connect my
      AI**.
 
-   [Bring your own AI](/docs/understand/byo-ai) explains the last two. When
+   [Bring your own AI](/docs/understand/byo-ai) explains your own AI. When
    your AI is connected, choose **Continue**.
 7. At **Connect this Mac**, choose **Collect from this Mac**, then **Open
    Full Disk Access**. System Settings opens with `virtues-collector` ready
@@ -80,7 +79,7 @@ anywhere.
     on, your server starts writing your last two weeks.
 11. At **Meet yourself**, read what your server has found so far.
     [Meet yourself](/docs/setup/meet-yourself) explains the page. Choose
-    **Open Virtues**. **A note from us** opens the founder's letter.
+    **Open Virtues**.
 
 You can skip any step between **Connect your AI** and **Meet yourself** and
 do it later: your devices from Devices, and chats and accounts from Sources.

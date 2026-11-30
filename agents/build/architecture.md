@@ -11,9 +11,9 @@ This page does not repeat either.
 
 An applet is a folder with a `SKILL.md` (`applet_templates/skill.rs` reads
 it; a `manifest.toml` in the state root is converted first by
-`applet_templates/convert.rs`). There is no `runtime` field. `run` naming code
-makes a subprocess, `run: sql …` a read-only query whose empty result skips
-the run, the body an agent loop (after `run`, if both are set), and a
+`applet_templates/convert.rs`). There is no `runtime` field. `gate` is a
+read-only query whose empty result skips the run, `run` naming code makes a
+subprocess, the body an agent loop (after `run`, if both are set), and a
 `view.html` with none of these is a view core never invokes. Code that needs
 the shape derives it from field presence; nothing may add a field that
 declares it.
@@ -76,7 +76,7 @@ reaches the heavy phase:
    `message` wake is exempt; `manual` is not.
 5. Singleton: a wake during a live run records a `skipped` run.
 6. Limits (`applet_runner/limits.rs`), then the run row, then credentials →
-   `run` SQL (no rows records a `skipped` run and calls no model) →
+   the `gate` (no rows records a `skipped` run and starts no code or model) →
    subprocess → agent.
 
 **Subprocess.** `command[0]` without a `/` resolves to a Cargo-built binary

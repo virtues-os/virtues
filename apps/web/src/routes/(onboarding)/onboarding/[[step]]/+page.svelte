@@ -6,18 +6,21 @@
   then Meet yourself. Server, You and Your AI are required; Meet yourself is
   the close, and the rest can be skipped. Leaving Connections starts the
   server's setup pass, so it runs while the person reaches Meet yourself.
-  The founder's letter is not a step: the pair code lasts 20 minutes at most,
-  so it waits at Meet yourself as "A note from us", which opens the letter
-  as one of the server's default pages.
+  The founder's letter is not part of Setup: it waits in Pages, as one of
+  the server's default pages.
 
   A renamed step's old address (`/onboarding/subscription`) is redirected
   by +page.ts before this page draws.
 
   Every step but Welcome is a sheet on the desk, in the theme's surface, with a watercolor
-  along the bottom of the window (setup.css). Along the sheet's top is the
+  along the bottom of the window (setup.css). Once a background is picked on
+  You, that step and every one after it stand on the background instead,
+  drawn as the app draws it (Background), so the pick shows in the window
+  itself. Along the sheet's top is the
   page bar (SetupBar): back, forward and "Setup / <step>", whose "Setup"
-  opens the list of every step with what was chosen in each. Welcome draws
-  its own page (StepWelcome): it fills the window, without the bar.
+  opens the list of every step with what was chosen in each. Welcome and
+  Meet yourself draw their own pages (StepWelcome, StepMeet): each fills the
+  window, without the bar or the sheet.
 
   THE FIRST HALF (Server: finding it and pairing) runs here only before this
   device has a server: on the iPhone and the Mac, whose shells open
@@ -65,8 +68,11 @@
 	import { page } from "$app/state";
 	import { onMount, tick } from "svelte";
 	import "$lib/components/setup/setup.css";
-	import { isIOS, isMacOS } from "$lib/utils/platform";
-	import { setup, isSetupStep, joinsSetup, OWN_STEP, type SetupStepId } from "$lib/components/setup/setup.svelte";
+	import { isIOS, isIPad, isMacOS, isPhoneBrowser } from "$lib/utils/platform";
+	import { setup, isSetupStep, joinsSetup, ORDER, OWN_STEP, type SetupStepId } from "$lib/components/setup/setup.svelte";
+	import Background from "$lib/components/Background.svelte";
+	import { background } from "$lib/stores/background.svelte";
+	import { parseSetting } from "$lib/backgrounds/resolve";
 	import { prePair } from "$lib/components/setup/prepair.svelte";
 	import StepFrame from "$lib/components/setup/StepFrame.svelte";
 	import SetupBar from "$lib/components/setup/SetupBar.svelte";
@@ -112,14 +118,35 @@
 	const param = $derived(page.params.step ?? null);
 	const step = $derived<SetupStepId | null>(isSetupStep(param) ? param : null);
 	const current = $derived(setup.steps.find((s) => s.id === step) ?? null);
-	/** Welcome draws its own page; every other page sits on the sheet. Until
-	 *  the page knows which, it draws neither, so Welcome never opens on an
-	 *  empty sheet. */
-	const bare = $derived(ready && step === "welcome" && !closed && !unreachable);
+	/** Welcome and Meet yourself draw their own pages; every other page sits
+	 *  on the sheet. Until the page knows which, it draws neither, so neither
+	 *  opens on an empty sheet. */
+	const bare = $derived(ready && (step === "welcome" || step === "meet") && !closed && !unreachable);
 	/** This device joined a Setup whose You or Your AI is still open on the
 	 *  device running it. */
 	const waiting = $derived(ready && !step && !closed && !unreachable && setup.joining && !setup.requiredDone);
 	const framed = $derived((ready || unreachable) && !bare);
+	/** From You on, once a background is picked, the window shows it in place
+	 *  of Setup's watercolor. Before You there is no pick to show. On a phone
+	 *  the sheet fills the screen, so nothing behind it would show, and the
+	 *  picture isn't loaded at all. */
+	const onPhone = (isIOS && !isIPad) || isPhoneBrowser;
+	const ownScene = $derived(
+		!onPhone &&
+			!!step &&
+			ORDER.indexOf(step) >= ORDER.indexOf("names") &&
+			parseSetting(background.setting).kind !== "default",
+	);
+	// Your AI is where a new server's account starts paying, which is what
+	// lets it download background styles. The first step after it lists the
+	// styles again, so Watercolors picked on You (the app's starter part)
+	// starts downloading whole during Setup (`#completeStarter`).
+	let relistedAfterAi = false;
+	$effect(() => {
+		if (relistedAfterAi || !step || ORDER.indexOf(step) <= ORDER.indexOf("ai")) return;
+		relistedAfterAi = true;
+		void background.refresh();
+	});
 	/** A bounce back from the app's gate says why; landing on the step it
 	 *  sends you to must not clear that. */
 	let keepError = false;
@@ -394,12 +421,16 @@
 
 <div class="setup" class:setup-bare={!framed} class:setup-framed={framed}>
 	{#if framed}
-		<!-- The watercolor stands along the bottom of the window and shows in
-		     the frame around the sheet. -->
-		<img class="setup-scene" src="/onboarding/ridgelines.webp" alt="" aria-hidden="true" />
+		<!-- The watercolor, or the background picked on You, stands behind the
+		     sheet and shows in the frame around it. -->
+		{#if ownScene}
+			<div class="setup-window-scene" aria-hidden="true"><Background position="70% 100%" /></div>
+		{:else}
+			<img class="setup-scene" src="/onboarding/ridgelines.webp" alt="" aria-hidden="true" />
+		{/if}
 	{/if}
 	<div class={framed ? "setup-sheet" : "setup-plain"}>
-	{#if ready && step && step !== "welcome" && !closed && !unreachable}
+	{#if ready && step && !bare && !closed && !unreachable}
 		<!-- Out of reach while Setup closes, like the step, so a click can't
 		     read as a bounce back from the app. -->
 		<div class="setup-bar-holder" inert={closing}>

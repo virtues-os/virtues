@@ -53,8 +53,6 @@ pub const ASSISTANT_FIELDS: &[(&str, &str)] = &[
     ("standard_model_id", "models"),
     ("deep_model_id", "models"),
     ("image_model_id", "models"),
-    ("request_run_limit_micros", "limit-run"),
-    ("request_day_limit_micros", "limit-day"),
 ];
 
 /// What the assistant can do: rows hold only the tools one switch changed
@@ -479,18 +477,18 @@ mod tests {
 
     #[sqlx::test(migrations = "./migrations")]
     async fn undo_refuses_when_the_setting_changed_again_and_runs_once(pool: PgPool) {
-        // Two limit changes in a row; undoing the first would lose the second.
-        record(&pool, "limit-day", "request_day_limit_micros", &json!(1_000_000), &json!(2_000_000)).await;
-        record(&pool, "limit-day", "request_day_limit_micros", &json!(2_000_000), &json!(3_000_000)).await;
-        sqlx::query("UPDATE app_assistant_profile SET request_day_limit_micros = 3000000").execute(&pool).await.unwrap();
+        // Two name changes in a row; undoing the first would lose the second.
+        record(&pool, "assistant-name", "assistant_name", &json!("Ari"), &json!("Juno")).await;
+        record(&pool, "assistant-name", "assistant_name", &json!("Juno"), &json!("Vela")).await;
+        sqlx::query("UPDATE app_assistant_profile SET assistant_name = 'Vela'").execute(&pool).await.unwrap();
         let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM app_settings_changes ORDER BY id").fetch_all(&pool).await.unwrap();
 
         assert!(undo(&pool, ids[0]).await.is_err(), "the older change is no longer what is stored");
         undo(&pool, ids[1]).await.expect("the newest change undoes");
         assert!(undo(&pool, ids[1]).await.is_err(), "a second undo of the same row is refused");
-        let stored: Option<i64> =
-            sqlx::query_scalar("SELECT request_day_limit_micros FROM app_assistant_profile").fetch_one(&pool).await.unwrap();
-        assert_eq!(stored, Some(2_000_000));
+        let stored: Option<String> =
+            sqlx::query_scalar("SELECT assistant_name FROM app_assistant_profile").fetch_one(&pool).await.unwrap();
+        assert_eq!(stored.as_deref(), Some("Juno"));
     }
 
     #[sqlx::test(migrations = "./migrations")]

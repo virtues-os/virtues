@@ -8,11 +8,14 @@
 //! agents/plan/applet-shape.md.
 //!
 //! Every problem is returned as a sentence, and the loader refuses the folder
-//! when there is any.
+//! when there is any. A `metadata` key or a tool name this build does not
+//! know is not a problem: a skill written for another runner carries its own
+//! (`author`, `version`, `Bash`), so the reader leaves it out and says so in
+//! [`Template::notes`].
 //!
-//! Parts of the format that have nothing behind them yet are refused rather
-//! than accepted and ignored: data triggers (`new <table>`), and `new_rows`
-//! in a `run` SQL, which only a data trigger fills.
+//! A skill takes one of three paths: code (`run` names a program), a model
+//! (the body is the prompt), or code then a model (both). Any of them may
+//! have a `gate`, read-only SQL that runs first; no rows means the run stops.
 //!
 //! An applet has no permissions of its own beyond its tools: code reaches
 //! any public host through the box's proxy and reads the whole lake, and a
@@ -38,8 +41,8 @@ const SPEC_KEYS: &[&str] = &[
 
 /// The Virtues keys under `metadata`.
 const METADATA_KEYS: &[&str] = &[
-    "invoke", "trigger", "run", "source", "limit", "model", "enabled", "icon", "color", "writes", "secrets",
-    "forked-from", "id",
+    "invoke", "trigger", "gate", "each", "run", "source", "limit", "model", "models", "enabled", "icon", "color",
+    "writes", "secrets", "forked-from", "id",
 ];
 
 /// Shipped applets that re-encrypt stored secrets and so are given the
@@ -84,6 +87,8 @@ const MAX_DOLLARS_PER_RUN: f64 = 10.0;
 /// is in the shipped root, which only the box can write.
 pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Result<Template, Vec<String>> {
     let mut errors = Vec::new();
+    // What the reader left out, for the loader's log and setup's reply.
+    let mut notes = Vec::new();
     let (front, body) = match split_frontmatter(text) {
         Ok(parts) => parts,
         Err(e) => return Err(vec![e]),
@@ -150,7 +155,8 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
     let agent = Some(body.trim()).filter(|b| !b.is_empty()).map(str::to_string);
     let has_prompt = agent.is_some();
 
-    let allowed_tools = string("allowed-tools", &mut errors).map(|s| check_allowed_tools(&s, shipped, &mut errors));
+    let allowed_tools =
+        string("allowed-tools", &mut errors).map(|s| check_allowed_tools(&s, shipped, &mut errors, &mut notes));
 
     // Virtues keys.
     let metadata = match get("metadata") {
@@ -163,7 +169,12 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
                     continue;
                 };
                 if !METADATA_KEYS.contains(&k) {
-                    errors.push(unknown_key(k, "a `metadata` key", METADATA_KEYS));
+                    // One letter or two off a key is a typo, which would
+                    // leave the skill without what the author meant.
+                    match close_to(k, METADATA_KEYS) {
+                        Some(near) => errors.push(format!("`{k}` is not a `metadata` key. Did you mean `{near}`?")),
+                        None => notes.push(format!("`metadata.{k}` is not a key this server reads, so it is left out.")),
+                    }
                     continue;
                 }
                 match scalar(v) {
@@ -199,14 +210,25 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
     }
 
     let triggers = meta("trigger").map(|v| parse_triggers(v, &mut errors)).unwrap_or_default();
-    let (command, run_sql) = match meta("run").and_then(|v| parse_run(v, folder, shipped, &mut errors)) {
+    let (command, run_as_gate) = match meta("run").and_then(|v| parse_run(v, folder, shipped, &mut errors)) {
         Some(Run::Command(argv)) => (Some(argv), None),
         Some(Run::Sql(sql)) => (None, Some(sql)),
         None => (None, None),
     };
+    let gate = meta("gate").and_then(|v| check_gate_sql(v, &mut errors));
+    // TODO(2026-11-29): remove `run: sql` once release A has rewritten saved
+    // skills to `gate:` (agents/plan/applet-removal-plan.md, slice 1). Until
+    // then a skill saved on a server with `run: sql …` keeps working.
+    let run_sql = match (gate, run_as_gate) {
+        (Some(_), Some(_)) => {
+            errors.push("`gate` and `run: sql` are the same thing. Keep `gate` and remove the SQL from `run`.".into());
+            None
+        }
+        (g, r) => g.or(r),
+    };
     if run_sql.as_deref().is_some_and(|s| s.to_ascii_lowercase().contains("new_rows")) && triggers.watch.is_none() {
         errors.push(
-            "`run` SQL reads `new_rows`, which only a data trigger fills. Add one to `trigger`, such as `new data_health_workout`."
+            "`gate` reads `new_rows`, which only a data trigger fills. Add one to `trigger`, such as `new data_health_workout`."
                 .into(),
         );
     }
@@ -218,11 +240,11 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
     }
 
     if invoke.contains(&Invoke::Assistant) && !has_prompt && command.is_none() && run_sql.is_none() {
-        errors.push("`invoke: assistant` lets the assistant start it, but it has no prompt and no `run`, so a run would do nothing.".into());
+        errors.push("`invoke: assistant` lets the assistant start it, but it has no prompt, no `run` and no `gate`, so a run would do nothing.".into());
     }
     let starts_alone = triggers.schedule.is_some() || triggers.webhook || triggers.watch.is_some();
     if starts_alone && !has_prompt && command.is_none() && run_sql.is_none() {
-        errors.push("`trigger` starts it, but it has no prompt and no `run`, so a run would do nothing.".into());
+        errors.push("`trigger` starts it, but it has no prompt, no `run` and no `gate`, so a run would do nothing.".into());
     }
     if triggers.webhook && source.is_none() {
         errors.push("A `webhook` trigger needs a `source`, which says whose posts it accepts.".into());
@@ -248,6 +270,31 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
             "standard"
         }
     };
+    // One pass of the prompt per thread the gate returns, in a `thread_id`
+    // column: the server gives each pass the thread's evidence and lets the
+    // thread's write tools act on that thread only (`crate::thread_pass`).
+    let each = meta("each").map(str::trim).map(str::to_string);
+    match each.as_deref() {
+        None => {}
+        Some("thread") => {
+            if !has_prompt || run_sql.is_none() {
+                errors.push("`each: thread` runs the prompt once per thread its `gate` returns, so it needs a `gate` and a prompt.".into());
+            }
+        }
+        Some(other) => errors.push(format!("`each` is \"{other}\". The one kind it takes is `thread`.")),
+    }
+    // The slots a program calls inside its own code. `model` is the prompt's
+    // slot; this is the program's, and a program that calls a model with no
+    // `models` is refused at the call (`virtues_api::client`).
+    let models: Vec<String> = meta("models").map(list).unwrap_or_default();
+    for m in &models {
+        if virtues_registry::models::ModelSlot::from_name(m).is_none() {
+            errors.push(format!("`models` has \"{m}\". Use `lite`, `standard`, `deep`, `omni` or `image`."));
+        }
+    }
+    if !models.is_empty() && command.is_none() {
+        errors.push("`models` lists the slots a program calls, and there is no program in `run`. A prompt's slot is `model`.".into());
+    }
     let enabled = match meta("enabled").map(str::trim) {
         None | Some("true") => true,
         Some("false") => false,
@@ -305,7 +352,7 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
         }
     }
 
-    let id = pinned_id(meta("id"), dir, &mut errors);
+    let former = former_id(meta("id"), dir, &mut errors);
 
     if !errors.is_empty() {
         return Err(errors);
@@ -341,6 +388,12 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
     if has_prompt {
         config.insert("model_slot".into(), toml::Value::String(model.into()));
     }
+    if let Some(e) = &each {
+        config.insert("each".into(), toml::Value::String(e.clone()));
+    }
+    if !models.is_empty() {
+        config.insert("models".into(), toml::Value::Array(models.into_iter().map(toml::Value::String).collect()));
+    }
     if let Some(tools) = allowed_tools {
         config.insert(
             "allowed_tools".into(),
@@ -349,7 +402,8 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
     }
 
     Ok(Template {
-        id_prefix: Some(id),
+        id_prefix: Some(id_for_dir(dir)),
+        former_id: Some(former),
         name: display_name(&name),
         description: description.map(|d| d.trim().to_string()),
         owner: owner_for(dir, shipped).into(),
@@ -376,6 +430,7 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
         files: readable_files(folder),
         dir: dir.to_string(),
         unknown: Default::default(),
+        notes,
     })
 }
 
@@ -431,7 +486,9 @@ pub(crate) struct SkillMd {
     pub invoke: Vec<String>,
     /// `trigger`'s value: `cron 0 0 7 * * *, webhook`.
     pub trigger: Option<String>,
-    /// `run`'s value: a binary, `scripts/…`, or `sql …`.
+    /// `gate`'s value: read-only SQL that runs first.
+    pub gate: Option<String>,
+    /// `run`'s value: a binary or `scripts/…`.
     pub run: Option<String>,
     pub source: Option<String>,
     /// `limit`'s value, as it reads in the file: `$3 per run, 10 minutes`.
@@ -459,6 +516,7 @@ impl Default for SkillMd {
             allowed_tools: None,
             invoke: Vec::new(),
             trigger: None,
+            gate: None,
             run: None,
             source: None,
             limit: None,
@@ -490,7 +548,7 @@ pub(crate) fn render(md: &SkillMd) -> Result<String, String> {
     if !md.invoke.is_empty() {
         meta.insert(s("invoke"), s(&md.invoke.join(", ")));
     }
-    for (key, value) in [("trigger", &md.trigger), ("run", &md.run), ("source", &md.source), ("limit", &md.limit)] {
+    for (key, value) in [("trigger", &md.trigger), ("gate", &md.gate), ("run", &md.run), ("source", &md.source), ("limit", &md.limit)] {
         if let Some(v) = value {
             meta.insert(s(key), s(v));
         }
@@ -547,6 +605,9 @@ pub(crate) fn limit_from_config(limits: &serde_json::Map<String, serde_json::Val
     if let Some(n) = limits.get("timeout_s").and_then(|v| v.as_u64()) {
         parts.push(format!("{n} seconds"));
     }
+    if let Some(n) = limits.get("max_steps").and_then(|v| v.as_u64()) {
+        parts.push(format!("{n} steps"));
+    }
     (!parts.is_empty()).then(|| parts.join(", "))
 }
 
@@ -565,7 +626,7 @@ pub(crate) fn limit_from_config(limits: &serde_json::Map<String, serde_json::Val
 /// - `memory` lives in the row only.
 ///
 /// `name` is the folder's and cannot change here; `condition` is now SQL in
-/// `run`. Both are refused with a sentence.
+/// `gate`. Both are refused with a sentence.
 pub(crate) fn apply_patch(text: &str, patch: &serde_json::Map<String, serde_json::Value>) -> Result<String, String> {
     let (top, mut meta, mut body) = parts(text)?;
     let key = |k: &str| Yaml::String(k.to_string());
@@ -575,7 +636,7 @@ pub(crate) fn apply_patch(text: &str, patch: &serde_json::Map<String, serde_json
         match field.as_str() {
             "name" => return Err("An applet written as SKILL.md is named by its folder, so its name cannot change here.".into()),
             "condition" if !value.is_null() => {
-                return Err("A condition is now SQL in `run`: set `run: sql select 1 where (…)` in its SKILL.md.".into())
+                return Err("A condition is now SQL in `gate`: set `gate: select 1 where (…)` in its SKILL.md.".into())
             }
             "condition" => {}
             "agent" => body = value.as_str().unwrap_or_default().trim().to_string(),
@@ -633,7 +694,7 @@ pub(crate) fn apply_patch(text: &str, patch: &serde_json::Map<String, serde_json
 /// The keys setup writes, by the file's own names: the spec's
 /// `description` and `allowed-tools`, `prompt` for the body, and the rest
 /// under `metadata`.
-pub(crate) const SETUP_KEYS: &[&str] = &["description", "allowed-tools", "prompt", "trigger", "run", "invoke", "limit", "model"];
+pub(crate) const SETUP_KEYS: &[&str] = &["description", "allowed-tools", "prompt", "trigger", "gate", "invoke", "limit", "model"];
 
 /// A `SKILL.md` with each of `keys` set to its value, or removed when the
 /// value is `None`; every other key is left as it was.
@@ -651,7 +712,8 @@ pub(crate) fn with_keys(text: &str, keys: &[(&str, Option<String>)]) -> Result<S
                     top.remove(&k);
                 }
             },
-            "trigger" | "run" | "invoke" | "limit" | "model" => match value {
+            // `run` only to remove a `run: sql` that moved to `gate`.
+            "trigger" | "gate" | "run" | "invoke" | "limit" | "model" => match value {
                 Some(v) => {
                     meta.insert(k, Yaml::String(v.clone()));
                 }
@@ -804,19 +866,28 @@ fn list(value: &str) -> Vec<String> {
     out
 }
 
-/// The id a folder gets. The spec's names use hyphens and ids, schemas and
-/// the applet slug use underscores, so a hyphen becomes an underscore.
+/// The id a folder gets: the skill's name, which is the folder's own name
+/// (`google-gmail-sync`, `user/water-log` is `water-log`). Two folders with
+/// one name cannot both load, and the shipped one is kept
+/// (`load_catalog`).
 pub(super) fn id_for_dir(dir: &str) -> String {
+    dir.rsplit('/').next().unwrap_or(dir).to_string()
+}
+
+/// The id a folder had before ids were skill names: `applet_` and the folder
+/// path, `/` as `__` and `-` as `_`. Rows, devices and pages may still hold
+/// it, and `former_ids` moves the rows onto [`id_for_dir`].
+pub(super) fn former_id_for_dir(dir: &str) -> String {
     format!("applet_{}", dir.replace('/', "__").replace('-', "_"))
 }
 
-/// The id `metadata.id` pins, or the folder's own. An applet converted from
-/// a `manifest.toml` folder keeps the id the old reader gave it, which kept
-/// hyphens (an import's folder, `github-com-…`), so its row, runs, state and
-/// tables stay its own. A pin may differ from the folder's id only in
-/// hyphens and underscores, so no folder can take another applet's id.
-fn pinned_id(pin: Option<&str>, dir: &str, errors: &mut Vec<String>) -> String {
-    let own = id_for_dir(dir);
+/// The former id `metadata.id` pins, or the folder's own. A folder converted
+/// from a `manifest.toml` had an id that kept hyphens (an import's folder,
+/// `github-com-…`), and the converter pins it so its rows can be found and
+/// moved. A pin may differ from the folder's former id only in hyphens and
+/// underscores, so no folder can claim another skill's rows.
+fn former_id(pin: Option<&str>, dir: &str, errors: &mut Vec<String>) -> String {
+    let own = former_id_for_dir(dir);
     match pin.map(str::trim) {
         None => own,
         Some(pin) if pin.replace('-', "_") == own => pin.to_string(),
@@ -888,6 +959,16 @@ fn scalar(v: &Yaml) -> Option<String> {
     }
 }
 
+/// A known name one or two edits from `key`, which makes `key` a typo of it.
+fn close_to<'a>(key: &str, known: &[&'a str]) -> Option<&'a str> {
+    known
+        .iter()
+        .map(|k| (crate::tools::applet_setup::levenshtein(key, k), *k))
+        .min()
+        .filter(|(d, _)| *d <= 2)
+        .map(|(_, k)| k)
+}
+
 fn unknown_key(key: &str, what: &str, known: &[&str]) -> String {
     let closest = known
         .iter()
@@ -923,12 +1004,13 @@ fn check_name(name: &str) -> Result<(), String> {
 /// or run as root (`sudo`).
 const NEVER_LISTED: &[&str] = &["browse", "send_imessage", "sudo"];
 
-/// Tools only a shipped applet may list: `sudo`, for `admin`, and
+/// Tools only a shipped applet may list: `sudo`, for `admin`,
 /// `dispatch_subagents`, the worker fan-out `deep-research` runs on, which no
-/// applet could reach before these were applets. The shipped root is written
+/// applet could reach before these were applets, and the thread pass's two
+/// writes (`crate::tools::thread_pass`). The shipped root is written
 /// only by the installer, and a folder elsewhere with the same name is read
 /// as unshipped, so it is refused.
-const SHIPPED_ONLY: &[&str] = &["sudo", "dispatch_subagents"];
+const SHIPPED_ONLY: &[&str] = &["sudo", "dispatch_subagents", "set_thread_status", "make_suggestion"];
 
 /// The tool ids an applet may list: what ordinary chat offers, for a turn
 /// `/name` starts, and what an unattended run can be given. An unattended
@@ -944,7 +1026,7 @@ fn listable_tools() -> Vec<String> {
 }
 
 /// The tool ids an applet asked for, checked against [`listable_tools`].
-fn check_allowed_tools(list: &str, shipped: bool, errors: &mut Vec<String>) -> Vec<String> {
+fn check_allowed_tools(list: &str, shipped: bool, errors: &mut Vec<String>, notes: &mut Vec<String>) -> Vec<String> {
     let mut available = listable_tools();
     if shipped {
         available.extend(SHIPPED_ONLY.iter().map(|t| t.to_string()));
@@ -983,7 +1065,10 @@ fn check_allowed_tools(list: &str, shipped: bool, errors: &mut Vec<String>) -> V
             errors.push(format!("`{entry}` is not available to an applet."));
         } else {
             let names: Vec<&str> = available.iter().map(String::as_str).collect();
-            errors.push(unknown_key(entry, "a tool an applet can use", &names));
+            match close_to(entry, &names) {
+                Some(near) => errors.push(format!("`{entry}` is not a tool an applet can use. Did you mean `{near}`?")),
+                None => notes.push(format!("`{entry}` in `allowed-tools` is not a tool on this server, so it is left out.")),
+            }
         }
     }
     out
@@ -1266,16 +1351,16 @@ enum Run {
     Sql(String),
 }
 
-/// SQL `run` may hold: one statement. Whether it prepares is for Postgres,
+/// SQL a gate may hold: one statement. Whether it prepares is for Postgres,
 /// at save.
-fn check_run_sql(sql: &str, errors: &mut Vec<String>) -> Option<String> {
+fn check_gate_sql(sql: &str, errors: &mut Vec<String>) -> Option<String> {
     let sql = sql.trim().trim_end_matches(';').trim();
     if sql.is_empty() {
-        errors.push("`run` has no SQL after `sql`.".into());
+        errors.push("`gate` has no SQL.".into());
         return None;
     }
     if sql.contains(';') {
-        errors.push("`run` SQL is one statement.".into());
+        errors.push("`gate` is one SQL statement.".into());
         return None;
     }
     Some(sql.to_string())
@@ -1285,7 +1370,7 @@ fn check_run_sql(sql: &str, errors: &mut Vec<String>) -> Option<String> {
 fn parse_run(value: &str, folder: &Path, shipped: bool, errors: &mut Vec<String>) -> Option<Run> {
     let value = value.trim();
     if let Some(sql) = value.strip_prefix("sql ") {
-        return check_run_sql(sql, errors).map(Run::Sql);
+        return check_gate_sql(sql, errors).map(Run::Sql);
     }
     if value.contains('/') {
         let Some(rel) = value.strip_prefix("scripts/") else {
@@ -1303,7 +1388,7 @@ fn parse_run(value: &str, folder: &Path, shipped: bool, errors: &mut Vec<String>
         }
         if path.extension().and_then(|e| e.to_str()) == Some("sql") {
             return match std::fs::read_to_string(&path) {
-                Ok(sql) => check_run_sql(&sql, errors).map(Run::Sql),
+                Ok(sql) => check_gate_sql(&sql, errors).map(Run::Sql),
                 Err(e) => {
                     errors.push(format!("`run` names {value}, which could not be read: {e}"));
                     None
@@ -1334,8 +1419,8 @@ fn parse_run(value: &str, folder: &Path, shipped: bool, errors: &mut Vec<String>
 
 /// `limit`: `$N per run`, `$N per day` and a duration, comma-separated.
 fn parse_limit(value: &str, limits: &mut toml::value::Table, errors: &mut Vec<String>) {
-    let help = "Use `$N per run`, `$N per day`, `N runs per day`, `N runs per hour` or a duration such as \
-                `10 minutes`, separated by commas.";
+    let help = "Use `$N per run`, `$N per day`, `N runs per day`, `N runs per hour`, `N steps` or a duration \
+                such as `10 minutes`, separated by commas.";
     for part in value.split(',').map(str::trim).filter(|p| !p.is_empty()) {
         let words: Vec<&str> = part.split_whitespace().collect();
         let (key, number) = match words.as_slice() {
@@ -1343,6 +1428,7 @@ fn parse_limit(value: &str, limits: &mut toml::value::Table, errors: &mut Vec<St
             [amount, "per", "day"] if amount.starts_with('$') => ("max_llm_cost_per_day", dollars(amount)),
             [n, "runs" | "run", "per", "day"] => ("max_runs_per_day", n.parse::<f64>().ok().filter(|n| *n >= 1.0)),
             [n, "runs" | "run", "per", "hour"] => ("max_runs_per_hour", n.parse::<f64>().ok().filter(|n| *n >= 1.0)),
+            [n, "steps" | "step"] => ("max_steps", n.parse::<f64>().ok().filter(|n| *n >= 1.0)),
             [n, unit] => match seconds_per(unit) {
                 Some(per) => ("timeout_s", n.parse::<f64>().ok().filter(|n| *n > 0.0).map(|n| n * per)),
                 None => {
@@ -1367,7 +1453,7 @@ fn parse_limit(value: &str, limits: &mut toml::value::Table, errors: &mut Vec<St
             errors.push(format!("\"{part}\" repeats a limit `limit` already sets."));
             continue;
         }
-        let value = if matches!(key, "timeout_s" | "max_runs_per_day" | "max_runs_per_hour") {
+        let value = if matches!(key, "timeout_s" | "max_runs_per_day" | "max_runs_per_hour" | "max_steps") {
             toml::Value::Integer(number.ceil() as i64)
         } else {
             toml::Value::Float(number)
@@ -1446,7 +1532,8 @@ mod tests {
     #[test]
     fn a_minimal_skill_is_a_prompt_applet_you_and_the_assistant_can_start() {
         let t = ok(BASE, "Write a short review of the week.\n");
-        assert_eq!(t.id_prefix.as_deref(), Some("applet_weekly_review"));
+        assert_eq!(t.id_prefix.as_deref(), Some("weekly-review"));
+        assert_eq!(t.former_id.as_deref(), Some("applet_weekly_review"));
         assert_eq!(t.name, "Weekly review");
         assert_eq!(t.description.as_deref(), Some("Looks back over your week."));
         assert_eq!(t.agent.as_deref(), Some("Write a short review of the week."));
@@ -1548,10 +1635,9 @@ mod tests {
 
         let text = skill("name: mine\ndescription: Mine.", "Hello.");
         assert_eq!(parse(&text, f.path(), "user/mine", false).unwrap().owner, "ai");
-        assert_eq!(
-            parse(&text, f.path(), "user/mine", false).unwrap().id_prefix.as_deref(),
-            Some("applet_user__mine")
-        );
+        let mine = parse(&text, f.path(), "user/mine", false).unwrap();
+        assert_eq!(mine.id_prefix.as_deref(), Some("mine"));
+        assert_eq!(mine.former_id.as_deref(), Some("applet_user__mine"));
     }
 
     #[test]
@@ -1645,13 +1731,13 @@ mod tests {
         assert_eq!(t.watch.map(|w| w.minutes), Some(120));
         assert_eq!(t.config.expect("config")["limits"]["max_runs_per_hour"].as_integer(), Some(20), "the file's own limit stands");
 
-        let t = ok(&format!("{BASE}\nmetadata:\n  trigger: new data_health_heart_rate\n  run: sql select * from new_rows where bpm > 120"), "");
+        let t = ok(&format!("{BASE}\nmetadata:\n  trigger: new data_health_heart_rate\n  gate: select * from new_rows where bpm > 120"), "");
         assert!(t.run_sql.is_some() && t.agent.is_none());
     }
 
     #[test]
     fn new_rows_needs_a_data_trigger_and_no_applet_wakes_on_its_own_rows() {
-        let e = refused(&format!("{BASE}\nmetadata:\n  trigger: every hour\n  run: sql select * from new_rows"), "Do it.");
+        let e = refused(&format!("{BASE}\nmetadata:\n  trigger: every hour\n  gate: select * from new_rows"), "Do it.");
         assert!(e.contains("only a data trigger fills"), "{e}");
         let e = refused(&format!("{BASE}\nmetadata:\n  trigger: new data_health_workout\n  writes: health_workout"), "Do it.");
         assert!(e.contains("rows it writes itself"), "{e}");
@@ -1660,7 +1746,7 @@ mod tests {
     #[test]
     fn a_trigger_or_invoke_needs_something_to_run() {
         let e = refused(&format!("{BASE}\nmetadata:\n  trigger: every hour\n  invoke: none"), "");
-        assert!(e.contains("no prompt and no `run`"), "{e}");
+        assert!(e.contains("no prompt, no `run` and no `gate`"), "{e}");
         let e = refused(&format!("{BASE}\nmetadata:\n  invoke: chat"), "");
         assert!(e.contains("there is no prompt"), "{e}");
         let e = refused(&format!("{BASE}\nmetadata:\n  trigger: webhook"), "Do it.");
@@ -1672,7 +1758,7 @@ mod tests {
     #[test]
     fn run_is_a_script_in_the_folder_or_a_shipped_binary() {
         for (run, expect) in [
-            ("sql select 1; drop table x", "one statement"),
+            ("sql select 1; drop table x", "one SQL statement"),
             ("sql select * from new_rows", "only a data trigger fills"),
             ("scripts/check.sql", "which is not in the folder"),
             ("../escape.py", "must be a file under `scripts/`"),
@@ -1790,10 +1876,17 @@ mod tests {
         assert!(e.contains("The limit is 48 KB"), "{e}");
     }
 
-    /// SQL in `run`, inline or as a file under `scripts/`, runs before the
-    /// prompt; a schedule with only SQL behind it is a run.
+    /// A gate runs before the prompt; a schedule with only a gate behind it
+    /// is a run. `run: sql …` and a `.sql` file under `scripts/`, the
+    /// spellings from before `gate`, read as one.
     #[test]
-    fn run_takes_sql_inline_or_from_a_file() {
+    fn a_gate_is_sql_and_the_older_run_spellings_read_as_one() {
+        let t = ok(
+            &format!("{BASE}\nmetadata:\n  gate: select 1 where not exists (select 1 from data_health_workout)\n  trigger: every day at 09:00"),
+            "Say it has been a while.",
+        );
+        assert_eq!(t.run_sql.as_deref(), Some("select 1 where not exists (select 1 from data_health_workout)"));
+        assert!(t.command.is_none());
         let t = ok(
             &format!("{BASE}\nmetadata:\n  run: sql select 1 where not exists (select 1 from data_health_workout)\n  trigger: every day at 09:00"),
             "Say it has been a while.",
@@ -1863,15 +1956,17 @@ mod tests {
         assert_eq!(display_name("sync-github-stars"), "Sync GitHub stars");
     }
 
-    /// `metadata.id` keeps an id that differs from the folder's only in
-    /// hyphens and underscores, and refuses any other.
+    /// `metadata.id` keeps a former id that differs from the folder's only in
+    /// hyphens and underscores, and refuses any other. The id itself is the
+    /// name either way.
     #[test]
-    fn a_pinned_id_must_be_the_folders() {
+    fn a_pinned_former_id_must_be_the_folders() {
         let mut errors = Vec::new();
-        assert_eq!(pinned_id(None, "pack-a/b-c", &mut errors), "applet_pack_a__b_c");
-        assert_eq!(pinned_id(Some("applet_pack-a__b_c"), "pack-a/b-c", &mut errors), "applet_pack-a__b_c");
+        assert_eq!(former_id(None, "pack-a/b-c", &mut errors), "applet_pack_a__b_c");
+        assert_eq!(former_id(Some("applet_pack-a__b_c"), "pack-a/b-c", &mut errors), "applet_pack-a__b_c");
         assert!(errors.is_empty());
-        assert_eq!(pinned_id(Some("applet_day_summary_eod"), "pack-a/b-c", &mut errors), "applet_pack_a__b_c");
+        assert_eq!(id_for_dir("pack-a/b-c"), "b-c");
+        assert_eq!(former_id(Some("applet_day_summary_eod"), "pack-a/b-c", &mut errors), "applet_pack_a__b_c");
         assert!(errors[0].contains("not this folder's"), "{errors:?}");
         let f = tempfile::tempdir().unwrap();
         let text = "---\nname: b-c\ndescription: Does a thing. Use when asked.\nmetadata:\n  id: applet_day_summary_eod\n---\nDo it.";
@@ -1884,7 +1979,7 @@ mod tests {
     #[test]
     fn any_applet_names_a_source() {
         let f = tempfile::tempdir().unwrap();
-        let text = "---\nname: mine\ndescription: Syncs things. Use when asked.\nmetadata:\n  source: google\n  run: sql select 1\n---\n";
+        let text = "---\nname: mine\ndescription: Syncs things. Use when asked.\nmetadata:\n  source: google\n  gate: select 1\n---\n";
         assert_eq!(parse(text, f.path(), "user/mine", false).unwrap().source.map(|s| s.id).as_deref(), Some("google"));
     }
 
@@ -1912,7 +2007,60 @@ mod tests {
         let over = override_between(shipped, &edited).unwrap().unwrap();
         assert!(over.contains("$2 per run") && over.contains("Do y.") && !over.contains("07:00"), "{over}");
         assert!(overlay(shipped, "---\nmetadata:\n  run: sql select 1\n---\n").is_err());
+        assert!(overlay(shipped, "---\nmetadata:\n  gate: select 1\n---\n").is_err());
         let tools = shipped.replace("metadata:", "allowed-tools: sudo\nmetadata:");
         assert!(override_between(shipped, &tools).is_err(), "what it may use is not an override's");
+    }
+
+    /// A program may have a gate, and a skill may not say its gate twice.
+    #[test]
+    fn a_program_can_have_a_gate_and_a_gate_is_said_once() {
+        let f = folder();
+        std::fs::create_dir_all(f.path().join("scripts")).unwrap();
+        std::fs::write(f.path().join("scripts/total.py"), "print('{}')\n").unwrap();
+        let text = skill(
+            "name: trip-costs\ndescription: Totals what each trip cost.\nmetadata:\n  trigger: every day at 03:00\n  gate: select 1\n  run: scripts/total.py",
+            "",
+        );
+        let t = parse(&text, f.path(), "user/trip-costs", false).unwrap();
+        assert_eq!(t.run_sql.as_deref(), Some("select 1"));
+        assert!(t.command.as_ref().is_some_and(|c| c.last().is_some_and(|p| p.ends_with("scripts/total.py"))), "{:?}", t.command);
+        let e = refused(&format!("{BASE}\nmetadata:\n  gate: select 1\n  run: sql select 2"), "Do it.");
+        assert!(e.contains("the same thing"), "{e}");
+    }
+
+    /// A key or a tool from another runner is left out and named in the
+    /// notes; one a letter or two off a known name is a typo and refused.
+    #[test]
+    fn names_from_another_runner_are_left_out_and_typos_refused() {
+        let t = ok(&format!("{BASE}\nallowed-tools: sql_query Bash\nmetadata:\n  author: example-org\n  version: '1.0'"), "Do it.");
+        assert_eq!(t.notes.len(), 3, "{:?}", t.notes);
+        assert!(t.notes.iter().any(|n| n.contains("`metadata.author`")), "{:?}", t.notes);
+        assert!(t.notes.iter().any(|n| n.contains("`Bash`")), "{:?}", t.notes);
+        let tools = t.config.expect("config")["allowed_tools"].clone();
+        assert_eq!(tools.as_array().map(|a| a.len()), Some(1), "{tools:?}");
+        let e = refused(&format!("{BASE}\nmetadata:\n  triger: every hour"), "Do it.");
+        assert!(e.contains("Did you mean `trigger`?"), "{e}");
+        let e = refused(&format!("{BASE}\nallowed-tools: sql_qeury"), "Do it.");
+        assert!(e.contains("Did you mean `sql_query`?"), "{e}");
+    }
+
+    /// `models` lists the slots a program calls, and needs a program.
+    #[test]
+    fn models_lists_a_programs_slots() {
+        let f = folder();
+        std::fs::create_dir_all(f.path().join("scripts")).unwrap();
+        std::fs::write(f.path().join("scripts/read.py"), "print('{}')\n").unwrap();
+        let text = skill(
+            "name: reader\ndescription: Reads your pages.\nmetadata:\n  trigger: every hour\n  run: scripts/read.py\n  models: lite, omni",
+            "",
+        );
+        let t = parse(&text, f.path(), "user/reader", false).unwrap();
+        let models = t.config.expect("config")["models"].clone();
+        assert_eq!(models.as_array().map(|a| a.len()), Some(2), "{models:?}");
+        let e = refused(&format!("{BASE}\nmetadata:\n  models: lite"), "Do it.");
+        assert!(e.contains("there is no program in `run`"), "{e}");
+        let e = parse(&text.replace("lite, omni", "lite, turbo"), f.path(), "user/reader", false).unwrap_err().join(" ");
+        assert!(e.contains("\"turbo\""), "{e}");
     }
 }

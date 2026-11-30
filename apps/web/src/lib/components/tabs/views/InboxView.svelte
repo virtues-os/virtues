@@ -217,7 +217,7 @@
 		const typed = captureText;
 		captureText = '';
 		try {
-			await tasksStore.create({ title: c.title, notes: null, assignee: 'owner', due_on: c.due_on, planned_at: c.planned_at });
+			await tasksStore.create({ title: c.title, notes: null, due_on: c.due_on, planned_at: c.planned_at });
 		} catch (e) {
 			// What you typed comes back, day and all, unless you have started another.
 			if (!captureText) captureText = typed;

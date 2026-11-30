@@ -456,7 +456,7 @@
 
 		{#if roomy}
 			<div class="key" aria-hidden="true">
-				<span><span class="km ready"></span>Ready for you</span>
+				<span><span class="km ready"></span>A question for you</span>
 				<span><span class="km ring"></span>In your Inbox</span>
 			</div>
 		{/if}

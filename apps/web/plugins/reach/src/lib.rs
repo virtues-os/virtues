@@ -943,6 +943,11 @@ impl ReachState {
     let payload = virtues_reach_client::HandoffPayload::new(&identity, body);
     let json = payload.encode().map_err(|e| Error::Reach(e.to_string()))?;
     let qr = render_handoff_qr(&json);
+    if qr.is_empty() {
+      // Said rather than returned as an empty code: the page shows the
+      // server's own code instead, and an empty frame reads as "scan me".
+      return Err(Error::Reach("the pairing code was too large to draw".into()));
+    }
     Ok((qr, identity.node_id, device_id))
   }
 
@@ -1335,8 +1340,8 @@ fn render_handoff_qr(data: &str) -> String {
       .build(),
     Err(e) => {
       // A payload too large for a QR is the realistic failure (seed + reach
-      // info + addrs). Say so plainly; the caller surfaces it rather than
-      // showing an empty frame that reads as "scan me".
+      // info + addrs). `create_handoff` turns the empty string into an error
+      // the page can say.
       tracing::warn!(error = %e, len = data.len(), "handoff qr render failed");
       String::new()
     }

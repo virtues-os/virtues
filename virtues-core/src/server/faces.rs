@@ -81,7 +81,9 @@ fn validate_token(token: &str) -> Option<String> {
 
 /// `GET /api/actions/:id/face-token` — minted by the authenticated app per
 /// iframe load. (Reaching this route at all required the proven transport.)
-pub async fn mint_face_token_handler(Path(applet_id): Path<String>) -> Response {
+pub async fn mint_face_token_handler(
+    crate::server::api::applets::AppletIdPath(applet_id): crate::server::api::applets::AppletIdPath,
+) -> Response {
     if face_for(&applet_id).is_none() {
         return (
             StatusCode::NOT_FOUND,
@@ -191,14 +193,19 @@ fn face_csp(req_headers: &HeaderMap) -> String {
 /// from the applet's `face/` directory. `virtues.js` / `virtues.css` resolve
 /// from the injected runtime, shadowing any local file of the same name.
 pub async fn face_file_handler(
+    axum::extract::State(state): axum::extract::State<crate::server::AppState>,
     Path((applet_id, path)): Path<(String, String)>,
     req_headers: HeaderMap,
 ) -> Response {
+    let applet_id = match crate::scheduler::applets::current_id(state.db.pool(), &applet_id).await {
+        Ok(id) => id,
+        Err(e) => return e.into_response(),
+    };
     serve_face_file(&applet_id, &path, &req_headers).await
 }
 
 pub async fn face_index_handler(
-    Path(applet_id): Path<String>,
+    crate::server::api::applets::AppletIdPath(applet_id): crate::server::api::applets::AppletIdPath,
     req_headers: HeaderMap,
 ) -> Response {
     serve_face_file(&applet_id, "index.html", &req_headers).await
@@ -394,8 +401,8 @@ pub(crate) fn seen_queries(applet_id: &str) -> Vec<String> {
 }
 
 /// A read-only transaction on the reader login, with a statement timeout and
-/// the owner's timezone, and the zone it was set to. View SQL and an applet's
-/// `run` SQL both run in one.
+/// the owner's timezone, and the zone it was set to. View SQL and a skill's
+/// `gate` both run in one.
 /// A read-only transaction on the reader login, on the owner's clock.
 /// `schema` is the applet the SQL belongs to: its schema goes first on the
 /// search path, so the applet's own tables need no schema in its SQL.
@@ -477,8 +484,8 @@ pub(crate) async fn run_face_query(pool: &sqlx::PgPool, sql: &str, schema: Optio
 /// - `virtues_face_reader`: SELECT on `data_*` / `wiki_*` tables, every
 ///   `applet_*` schema (the faces' read-only bridge), pages, tasks and
 ///   threads; on the columns of
-///   `app_applet_runs` that say when each applet ran, which an applet's
-///   `run: sql` reads to wait between runs; and on the columns of
+///   `app_applet_runs` that say when each applet ran, which a skill's
+///   `gate` reads to wait between runs; and on the columns of
 ///   `app_chats` and `app_chat_messages` that say who wrote what, in which
 ///   chat and thread and when.
 /// - `virtues_applet_writer`: DML strictly inside `applet_*` schemas (the
@@ -564,7 +571,7 @@ pub async fn ensure_applet_db_grants(pool: &sqlx::PgPool) -> crate::error::Resul
     .await
     .map_err(|e| crate::error::Error::Database(format!("applet db grants failed: {e}")))?;
 
-    // A run's `run: sql` runs as the reader, and the cooldown that
+    // A run's `gate` runs as the reader, and the cooldown that
     // applets/AGENTS.md recommends asks when this applet last succeeded. Only
     // those columns: a run's error and summary text stay the server's.
     sqlx::query(
@@ -574,6 +581,12 @@ pub async fn ensure_applet_db_grants(pool: &sqlx::PgPool) -> crate::error::Resul
     .execute(&mut *tx)
     .await
     .map_err(|e| crate::error::Error::Database(format!("grant on app_applet_runs failed: {e}")))?;
+    // Whether the owner has suggestions turned on, which the thread pass's
+    // gate reads (`applets/thread-pass/SKILL.md`). Only that column.
+    sqlx::query("GRANT SELECT (is_suggesting) ON public.app_assistant_profile TO virtues_face_reader")
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| crate::error::Error::Database(format!("grant on app_assistant_profile failed: {e}")))?;
     // Chats with Virtues, readable as chats with other AI apps already are in
     // `data_content_conversation`, so an applet can read a day of both
     // (`clarity-review`). Only who wrote what, in which chat and thread and

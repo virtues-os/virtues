@@ -17,6 +17,7 @@
 use std::sync::{OnceLock, RwLock};
 
 mod convert;
+mod former_ids;
 
 pub use convert::convert_state_root;
 mod skill;
@@ -58,7 +59,7 @@ pub struct Source {
     #[serde(default)]
     pub repo_ref: Option<String>,
     /// A login page whose session is the credential, for sources with no API a
-    /// personal box can use (X, Instagram). The app opens `url` in a browser
+    /// personal box can use (Instagram). The app opens `url` in a browser
     /// window, the owner logs in, and once every cookie in `cookies` is set the
     /// app fills the `api_key` fields from the cookie jar. Only meaningful for
     /// `api_key` sources; the paste form stays the fallback.
@@ -69,6 +70,12 @@ pub struct Source {
     /// exists (Plaid charges per linked bank). See `credentials::lapse`.
     #[serde(default)]
     pub release_on_lapse: bool,
+    /// Left out of the catalog the app offers (Sources, Setup, the
+    /// getting-started picker) while its sign-in cannot work. A server that
+    /// already has a connection to it still lists it, so the connection can
+    /// be seen and removed. Everything else about the source keeps working.
+    #[serde(default)]
+    pub hidden: bool,
     /// Which package contributed this row, relative to whichever root it was
     /// found in. Empty for the box's own top-level `sources.toml`. Populated by
     /// the loader from the on-disk path, never read from TOML — a file cannot
@@ -134,6 +141,11 @@ struct Template {
     /// loader derives it from the folder name.
     #[serde(default)]
     id_prefix: Option<String>,
+    /// The id this skill had before ids were skill names (`applet_…`), which
+    /// rows, paired devices and pages may still hold. `former_ids` moves
+    /// rows from it, and [`template_for_applet_id`] still answers to it.
+    #[serde(skip)]
+    former_id: Option<String>,
     name: String,
     /// The one-sentence intent: what this applet is for, in the user's terms.
     ///
@@ -235,8 +247,9 @@ struct Template {
     /// A `SKILL.md`'s `icon`, an `ri:` id, for the `/` menu.
     #[serde(skip)]
     icon: Option<String>,
-    /// A `SKILL.md`'s `run: sql …`, or the text of its `.sql` file: read-only
-    /// SQL run before the prompt (`applet_runner::run_sql`).
+    /// A `SKILL.md`'s `gate`, its older spelling `run: sql …`, or the text
+    /// of a `.sql` file `run` names: read-only SQL run before the program or
+    /// the prompt (`applet_runner::run_sql`).
     #[serde(skip)]
     run_sql: Option<String>,
     /// A `SKILL.md`'s data trigger (`crate::scheduler::watch`).
@@ -270,6 +283,12 @@ struct Template {
     /// find — which silence never was.
     #[serde(flatten)]
     unknown: std::collections::BTreeMap<String, toml::Value>,
+
+    /// What the `SKILL.md` reader left out, one sentence each: a `metadata`
+    /// key or a tool name this server does not know. Logged when the folder
+    /// loads, and returned by setup.
+    #[serde(skip)]
+    notes: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, Clone)]
@@ -557,12 +576,10 @@ fn parse_template(manifest_path: &std::path::Path, dir: &str) -> Option<Template
     }
     tmpl.secrets = kept;
 
-    if tmpl.id_prefix.is_none() {
-        // Migration 0077 rewrote the stored ids to this prefix. `manifest.toml`
-        // may still pin an explicit `id_prefix`; none currently does, and one
-        // that did would be taken at its word.
-        tmpl.id_prefix = Some(format!("applet_{}", dir.replace('/', "__")));
-    }
+    // The id the manifest reader gave, which the converter pins as the
+    // former id. A `manifest.toml` that set `id_prefix` is taken at its word.
+    tmpl.former_id = Some(tmpl.id_prefix.take().unwrap_or_else(|| format!("applet_{}", dir.replace('/', "__"))));
+    tmpl.id_prefix = Some(skill::id_for_dir(dir));
     tmpl.dir = dir.to_string();
     Some(tmpl)
 }
@@ -683,9 +700,9 @@ fn load_catalog() -> ParsedTemplates {
     //    - any imported slug (e.g. `team-pack/`) — owned by that import.
     //
     // The `dir` recorded on each Template is the folder path relative to the
-    // actions root; reconcile writes it onto every `app_applets` row, and
-    // `id_prefix` defaults to `action_<dir-with-/-as-__>` so different
-    // namespaces never collide.
+    // actions root, and reconcile writes it onto every `app_applets` row. The
+    // id is the folder's own name, so folders in different namespaces can
+    // collide; the check below keeps the first.
     // Both roots, shipped first: the state root's entries override shipped
     // ones with the same `dir`, so an authored applet shadows a system applet
     // of that name and deleting it reverts to shipped.
@@ -698,12 +715,8 @@ fn load_catalog() -> ParsedTemplates {
         }
     }
 
-    // Reject duplicate id_prefixes loudly but without crashing the process.
-    // The dir-based id derivation makes natural collisions almost impossible
-    // — to land here someone has either hand-set `id_prefix = "..."` to the
-    // same value in two manifests, or hand-edited `actions/<built-in>/` to
-    // shadow a shipped action. Either way: surface, drop the offender, keep
-    // the first occurrence, and let the rest of the catalog load.
+    // Reject duplicate ids loudly but without crashing the process: leave the
+    // later folder out and let the rest of the catalog load.
     let mut seen: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     let mut deduped: Vec<Template> = Vec::with_capacity(actions.len());
     for t in actions {
@@ -715,12 +728,15 @@ fn load_catalog() -> ParsedTemplates {
             }
         };
         if let Some(first_dir) = seen.get(&id) {
+            // A skill's id is its name, so two folders with one name collide,
+            // such as `user/charts` beside the shipped `charts`. Shipped
+            // folders come first in `actions`, so the shipped one is kept.
             tracing::error!(
-                id_prefix = %id,
+                id = %id,
                 first_dir = %first_dir,
                 colliding_dir = %t.dir,
-                "two manifests claim the same id_prefix; keeping the first, dropping this one. \
-                 Rename `id_prefix` in one of the manifests, or change the folder so the dir-derived id differs."
+                "two skills have the same name; keeping the first, leaving this one out. \
+                 Rename the folder and its `name` so the names differ."
             );
             continue;
         }
@@ -825,7 +841,12 @@ fn read_applet_folder(
         }
     }
     Some(match skill::parse(&text, path, dir, shipped) {
-        Ok(t) => Some(t),
+        Ok(t) => {
+            if !t.notes.is_empty() {
+                tracing::warn!(path = %skill_md.display(), notes = %t.notes.join(" "), "SKILL.md has parts this server leaves out");
+            }
+            Some(t)
+        }
         Err(problems) => {
             tracing::error!(
                 path = %skill_md.display(),
@@ -952,21 +973,23 @@ pub(crate) fn check_skill_md(text: &str, folder: &std::path::Path, dir: &str) ->
 }
 
 /// What a `SKILL.md` text reads as, for setup's reply: the applet's id, its
-/// schedule as cron, its `until`, and whether `/name` starts it.
+/// schedule as cron, its `until`, whether `/name` starts it, and what the
+/// reader left out.
 pub(crate) fn read_skill_md(
     text: &str,
     folder: &std::path::Path,
     dir: &str,
     shipped: bool,
-) -> std::result::Result<(String, Option<String>, Option<String>, bool), Vec<String>> {
+) -> std::result::Result<(String, Option<String>, Option<String>, bool, Vec<String>), Vec<String>> {
     let t = skill::parse(text, folder, dir, shipped)?;
-    Ok((t.id_prefix.unwrap_or_default(), t.schedule, t.until, t.invoke_chat))
+    Ok((t.id_prefix.unwrap_or_default(), t.schedule, t.until, t.invoke_chat, t.notes))
 }
 
 /// A `SKILL.md` folder as the `setup` arguments that would write it, for
 /// `virtues applet put`: the same keys by the same names. A key setup does
 /// not write (`source`, `secrets`, `icon`, …) or a `run` that is code is
-/// refused with what to change, since `put` would drop it.
+/// refused with what to change, since `put` would drop it. A `run: sql`
+/// saved before `gate` is sent as `gate`.
 pub(crate) fn skill_md_as_setup_args(folder: &std::path::Path) -> std::result::Result<serde_json::Value, String> {
     let name = folder
         .file_name()
@@ -977,7 +1000,7 @@ pub(crate) fn skill_md_as_setup_args(folder: &std::path::Path) -> std::result::R
     skill::parse(&text, folder, &format!("user/{name}"), false).map_err(|problems| problems.join(" "))?;
     let unsupported: Vec<String> = skill::metadata_keys(&text)?
         .into_iter()
-        .filter(|k| !SETUP_KEYS.contains(&k.as_str()))
+        .filter(|k| !SETUP_KEYS.contains(&k.as_str()) && k != "run")
         .collect();
     if !unsupported.is_empty() {
         return Err(format!("`put` cannot carry {}; remove them or set the applet up by hand", unsupported.iter().map(|k| format!("`{k}`")).collect::<Vec<_>>().join(", ")));
@@ -987,10 +1010,14 @@ pub(crate) fn skill_md_as_setup_args(folder: &std::path::Path) -> std::result::R
         return Err("`run` names code, which `put` cannot carry".into());
     }
     let mut args = serde_json::json!({ "name": name });
-    for key in ["description", "prompt", "trigger", "run", "limit", "model"] {
+    for key in ["description", "prompt", "trigger", "gate", "limit", "model"] {
         if let Some(v) = value(key) {
             args[key] = serde_json::json!(v);
         }
+    }
+    // TODO(2026-11-29): remove with the reader's `run: sql` (skill.rs).
+    if let Some(sql) = value("run").and_then(|r| r.strip_prefix("sql ").map(str::to_string)) {
+        args["gate"] = serde_json::json!(sql.trim());
     }
     if let Some(v) = value("invoke") {
         args["invoke"] = serde_json::json!(v.split(',').map(str::trim).filter(|i| *i != "none").collect::<Vec<_>>());
@@ -1313,7 +1340,10 @@ fn copy_tree(from: &std::path::Path, to: &std::path::Path) -> Result<()> {
 
 /// The template that produced an applet id: the one whose `id_prefix` is the
 /// id, or one that fans out per credential or device and whose
-/// `<id_prefix>_<anchor>` it is. An exact id wins, then the longest prefix.
+/// `<id_prefix>.<anchor>` it is. An exact id wins, then the longest prefix.
+/// A former id (`applet_…`, and `<former id>_<anchor>` for a fan-out row)
+/// finds its template the same way, for a caller holding one from before
+/// ids were skill names.
 ///
 /// Matching the first prefix in catalog order, which is unsorted, let
 /// `applet_daily_2` resolve to `applet_daily`'s folder, so deleting one
@@ -1321,15 +1351,20 @@ fn copy_tree(from: &std::path::Path, to: &std::path::Path) -> Result<()> {
 /// never claims a suffixed id, so an id whose own folder is gone resolves to
 /// nothing instead of to a neighbor.
 fn template_for_applet_id<'a>(templates: &'a [Template], applet_id: &str) -> Option<&'a Template> {
-    if let Some(exact) = templates.iter().find(|t| t.id_prefix.as_deref() == Some(applet_id)) {
+    if let Some(exact) = templates
+        .iter()
+        .find(|t| t.id_prefix.as_deref() == Some(applet_id) || t.former_id.as_deref() == Some(applet_id))
+    {
         return Some(exact);
     }
     templates
         .iter()
         .filter(|t| t.per_credential)
         .filter_map(|t| {
-            let p = t.id_prefix.as_deref()?;
-            applet_id.strip_prefix(p)?.starts_with('_').then_some((p.len(), t))
+            // `.<account>` after a name, `_<account>` after a former id.
+            let by_name = t.id_prefix.as_deref().filter(|p| applet_id.strip_prefix(p).is_some_and(|r| r.starts_with('.')));
+            let by_former = t.former_id.as_deref().filter(|p| applet_id.strip_prefix(p).is_some_and(|r| r.starts_with('_')));
+            by_name.or(by_former).map(|p| (p.len(), t))
         })
         .max_by_key(|(len, _)| *len)
         .map(|(_, t)| t)
@@ -1432,6 +1467,11 @@ pub async fn reconcile_templates(db: &PgPool) -> Result<usize> {
         let guard = catalog_lock().read().expect("catalog rwlock poisoned");
         guard.clone()
     };
+
+    // Rows still under an id from before ids were skill names move first:
+    // the template GC below would otherwise delete them as rows the catalog
+    // no longer produces.
+    former_ids::move_to_names(db, &templates.action).await?;
 
     // GC pass: delete fan-out action rows whose anchor is GONE — a deleted
     // credential row (OAuth/api actions) or a revoked/absent device (ingest
@@ -1564,7 +1604,7 @@ pub async fn reconcile_templates(db: &PgPool) -> Result<usize> {
                 .await?;
                 let qualify = devices.len() > 1;
                 for (device_id, label) in &devices {
-                    let applet_id = format!("{}_{}", id_prefix, device_id);
+                    let applet_id = format!("{id_prefix}.{device_id}");
                     let anchor = qualify.then(|| label.as_deref()).flatten();
                     upsert_row(db, template, &applet_id, None, Some(device_id), anchor).await?;
                     live_ids.push(applet_id);
@@ -1583,7 +1623,7 @@ pub async fn reconcile_templates(db: &PgPool) -> Result<usize> {
                 .await?;
                 let qualify = credentials.len() > 1;
                 for (cred_id, name) in &credentials {
-                    let applet_id = format!("{}_{}", id_prefix, cred_id);
+                    let applet_id = format!("{id_prefix}.{cred_id}");
                     let anchor = qualify.then(|| name.as_deref()).flatten();
                     upsert_row(db, template, &applet_id, Some(cred_id), None, anchor).await?;
                     live_ids.push(applet_id);
@@ -1762,7 +1802,7 @@ async fn upsert_row(
             owner          = EXCLUDED.owner,
             agent          = EXCLUDED.agent,
             schedule       = EXCLUDED.schedule,
-            config         = (app_applets.config - 'limits' - 'model_slot' - 'allowed_tools' - 'net_hosts')
+            config         = (app_applets.config - 'limits' - 'model_slot' - 'models' - 'each' - 'allowed_tools' - 'net_hosts')
                              || EXCLUDED.config,
             triggers       = EXCLUDED.triggers,
             credential_id  = EXCLUDED.credential_id,
@@ -1959,6 +1999,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
             repo_ref: None,
             login: None,
             release_on_lapse: false,
+            hidden: false,
             dir: String::new(),
         }];
         for s in found {
@@ -2250,40 +2291,50 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         assert_eq!(scan_root(shipped.path(), true, Some(overrides.path()))[0].agent.as_deref(), Some("Write the note."));
     }
 
-    fn template(id_prefix: &str, dir: &str, per_credential: bool) -> Template {
-        let mut t: Template = toml::from_str(&format!(
-            "id_prefix = \"{id_prefix}\"\nname = \"{dir}\"\nowner = \"ai\"\nper_credential = {per_credential}"
-        ))
-        .expect("template toml");
+    /// A template for the folder `dir`, with the id and former id the reader
+    /// gives it.
+    pub(super) fn template(dir: &str, per_credential: bool) -> Template {
+        let mut t: Template = toml::from_str(&format!("name = \"{dir}\"\nowner = \"ai\"\nper_credential = {per_credential}"))
+            .expect("template toml");
         t.dir = dir.to_string();
+        t.id_prefix = Some(skill::id_for_dir(dir));
+        t.former_id = Some(skill::former_id_for_dir(dir));
         t
     }
 
     /// An applet's own folder wins over a neighbor whose id is a prefix of
     /// its id, in either catalog order. Before, the first prefix in an
-    /// unsorted catalog won, so deleting `daily_2` could remove `daily`.
+    /// unsorted catalog won, so deleting `daily-2` could remove `daily`.
     #[test]
     fn an_id_resolves_to_its_own_folder_and_never_a_prefix_neighbors() {
-        let daily = template("applet_daily", "user/daily", false);
-        let daily_2 = template("applet_daily_2", "user/daily_2", false);
+        let daily = template("user/daily", false);
+        let daily_2 = template("user/daily-2", false);
         for catalog in [vec![daily.clone(), daily_2.clone()], vec![daily_2.clone(), daily.clone()]] {
-            let found = template_for_applet_id(&catalog, "applet_daily_2").map(|t| t.dir.as_str());
-            assert_eq!(found, Some("user/daily_2"));
+            for id in ["daily-2", "applet_user__daily_2"] {
+                let found = template_for_applet_id(&catalog, id).map(|t| t.dir.as_str());
+                assert_eq!(found, Some("user/daily-2"), "{id}");
+            }
         }
         // Its folder gone, the id resolves to nothing, not to `daily`.
-        assert!(template_for_applet_id(&[daily], "applet_daily_2").is_none());
+        assert!(template_for_applet_id(&[daily.clone()], "daily-2").is_none());
+        assert!(template_for_applet_id(&[daily], "applet_user__daily_2").is_none());
     }
 
-    /// A fan-out id still finds its template, and the longest prefix wins.
+    /// A fan-out id finds its template by the name and a dot, or by the
+    /// former id and an underscore, and the longest one wins.
     #[test]
     fn a_fan_out_id_finds_the_longest_matching_template() {
-        let sync = template("applet_mail", "mail", true);
-        let sync_work = template("applet_mail_work", "mail_work", true);
-        let catalog = [sync, sync_work];
+        let catalog = [template("mail", true), template("mail-work", true)];
         let dir = |id: &str| template_for_applet_id(&catalog, id).map(|t| t.dir.clone());
+        assert_eq!(dir("mail.cred_1").as_deref(), Some("mail"));
+        assert_eq!(dir("mail-work.cred_1").as_deref(), Some("mail-work"));
         assert_eq!(dir("applet_mail_cred_1").as_deref(), Some("mail"));
-        assert_eq!(dir("applet_mail_work_cred_1").as_deref(), Some("mail_work"));
+        assert_eq!(dir("applet_mail_work_cred_1").as_deref(), Some("mail-work"));
         assert_eq!(dir("applet_mailbox"), None);
+        assert_eq!(dir("mailbox.cred_1"), None);
+        // A name is not matched with an underscore, nor a former id with a dot.
+        assert_eq!(dir("mail_cred_1"), None);
+        assert_eq!(dir("applet_mail.cred_1"), None);
     }
 
     /// A key the manifest adds reaches a box that seeded before it existed,
@@ -2296,7 +2347,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         reconcile_templates(&pool).await.expect("reconcile");
         sqlx::query(
             "UPDATE app_applets SET config = '{\"limits\": {\"max_llm_cost\": 5}, \"chat_id\": \"chat_x\"}'::jsonb, \
-             agent = 'Changed in the row.', enabled = FALSE, memory = 'Kept.' WHERE id = 'applet_morning_examen'",
+             agent = 'Changed in the row.', enabled = FALSE, memory = 'Kept.' WHERE id = 'morning-examen'",
         )
         .execute(&pool)
         .await
@@ -2304,7 +2355,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         reconcile_templates(&pool).await.expect("reconcile");
 
         let (config, agent, enabled, memory): (serde_json::Value, Option<String>, bool, Option<String>) = sqlx::query_as(
-            "SELECT config, agent, enabled, memory FROM app_applets WHERE id = 'applet_morning_examen'",
+            "SELECT config, agent, enabled, memory FROM app_applets WHERE id = 'morning-examen'",
         )
         .fetch_one(&pool)
         .await
@@ -2567,7 +2618,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
             serde_json::Value,
         ) = sqlx::query_as(
             "SELECT name, owner, schedule, agent, triggers, config FROM app_applets \
-             WHERE id = 'applet_weekly_review'",
+             WHERE id = 'weekly-review'",
         )
         .fetch_one(&pool)
         .await

@@ -1,0 +1,400 @@
+{
+	"version": 1,
+	"style": "watercolors",
+	"title": "Watercolors",
+	"renderer": "image",
+	"collections": [
+		{
+			"id": "beach",
+			"title": "Beach",
+			"pictures": [
+				{
+					"id": "amalfi-coast",
+					"light": {
+						"source": "amalfi-coast",
+						"title": "Amalfi coast",
+						"luminance": 0.299,
+						"focus": [
+							0.105,
+							0.458,
+							0.592,
+							0.432
+						],
+						"fade": "top",
+						"width": 1792,
+						"height": 768,
+						"files": {
+							"avif": {
+								"1792": "beach/light/amalfi-coast-1792.avif",
+								"896": "beach/light/amalfi-coast-896.avif"
+							}
+						}
+					},
+					"dark": {
+						"source": "desert-coast",
+						"title": "Desert coast",
+						"luminance": 0.039,
+						"focus": [
+							0.165,
+							0.458,
+							0.598,
+							0.464
+						],
+						"fade": "top",
+						"width": 1792,
+						"height": 768,
+						"files": {
+							"avif": {
+								"1792": "beach/dark/desert-coast-1792.avif",
+								"896": "beach/dark/desert-coast-896.avif"
+							}
+						}
+					}
+				}
+			]
+		},
+		{
+			"id": "countryside",
+			"title": "Countryside",
+			"pictures": [
+				{
+					"id": "blossom-orchard",
+					"light": {
+						"source": "blossom-orchard",
+						"title": "Orchard in blossom",
+						"luminance": 0.327,
+						"focus": [
+							0.116,
+							0.526,
+							0.741,
+							0.339
+						],
+						"fade": "top",
+						"width": 1792,
+						"height": 768,
+						"files": {
+							"avif": {
+								"1792": "countryside/light/blossom-orchard-1792.avif",
+								"896": "countryside/light/blossom-orchard-896.avif"
+							}
+						}
+					},
+					"dark": {
+						"source": "normandy-cottage-night",
+						"title": "Thatched cottage at night",
+						"luminance": 0.027,
+						"focus": [
+							0.167,
+							0.484,
+							0.605,
+							0.411
+						],
+						"fade": "top",
+						"width": 1792,
+						"height": 768,
+						"files": {
+							"avif": {
+								"1792": "countryside/dark/normandy-cottage-night-1792.avif",
+								"896": "countryside/dark/normandy-cottage-night-896.avif"
+							}
+						}
+					}
+				}
+			]
+		},
+		{
+			"id": "desert",
+			"title": "Desert",
+			"pictures": [
+				{
+					"id": "cholla-garden",
+					"light": {
+						"source": "cholla-garden",
+						"title": "Cholla garden",
+						"luminance": 0.317,
+						"focus": [
+							0.145,
+							0.552,
+							0.667,
+							0.365
+						],
+						"fade": "top",
+						"width": 1792,
+						"height": 768,
+						"files": {
+							"avif": {
+								"1792": "desert/light/cholla-garden-1792.avif",
+								"896": "desert/light/cholla-garden-896.avif"
+							}
+						}
+					},
+					"dark": {
+						"source": "organ-pipe-night",
+						"title": "Organ pipe night",
+						"luminance": 0.034,
+						"focus": [
+							0.179,
+							0.521,
+							0.598,
+							0.401
+						],
+						"fade": "top",
+						"width": 1792,
+						"height": 768,
+						"files": {
+							"avif": {
+								"1792": "desert/dark/organ-pipe-night-1792.avif",
+								"896": "desert/dark/organ-pipe-night-896.avif"
+							}
+						}
+					}
+				}
+			]
+		},
+		{
+			"id": "forest",
+			"title": "Forest",
+			"pictures": [
+				{
+					"id": "chestnut-wood",
+					"light": {
+						"source": "chestnut-wood",
+						"title": "Chestnut wood",
+						"luminance": 0.206,
+						"focus": [
+							0.114,
+							0.375,
+							0.643,
+							0.526
+						],
+						"fade": "top",
+						"width": 1792,
+						"height": 768,
+						"files": {
+							"avif": {
+								"1792": "forest/light/chestnut-wood-1792.avif",
+								"896": "forest/light/chestnut-wood-896.avif"
+							}
+						}
+					},
+					"dark": {
+						"source": "chestnut-hamlet",
+						"title": "Chestnut hamlet",
+						"luminance": 0.03,
+						"focus": [
+							0.163,
+							0.448,
+							0.629,
+							0.469
+						],
+						"fade": "top",
+						"width": 1792,
+						"height": 768,
+						"files": {
+							"avif": {
+								"1792": "forest/dark/chestnut-hamlet-1792.avif",
+								"896": "forest/dark/chestnut-hamlet-896.avif"
+							}
+						}
+					}
+				}
+			]
+		},
+		{
+			"id": "gardens",
+			"title": "Gardens",
+			"pictures": [
+				{
+					"id": "allotments-evening",
+					"light": {
+						"source": "allotments-evening",
+						"title": "Allotments",
+						"luminance": 0.225,
+						"focus": [
+							0.125,
+							0.495,
+							0.705,
+							0.411
+						],
+						"fade": "top",
+						"width": 1792,
+						"height": 768,
+						"files": {
+							"avif": {
+								"1792": "gardens/light/allotments-evening-1792.avif",
+								"896": "gardens/light/allotments-evening-896.avif"
+							}
+						}
+					},
+					"dark": {
+						"source": "roses-at-night",
+						"title": "Roses at night",
+						"luminance": 0.03,
+						"focus": [
+							0.147,
+							0.547,
+							0.627,
+							0.359
+						],
+						"fade": "top",
+						"width": 1792,
+						"height": 768,
+						"files": {
+							"avif": {
+								"1792": "gardens/dark/roses-at-night-1792.avif",
+								"896": "gardens/dark/roses-at-night-896.avif"
+							}
+						}
+					}
+				}
+			]
+		},
+		{
+			"id": "lakes-and-rivers",
+			"title": "Lakes and rivers",
+			"pictures": [
+				{
+					"id": "baikal-ice",
+					"light": {
+						"source": "baikal-ice",
+						"title": "Baikal ice",
+						"luminance": 0.406,
+						"focus": [
+							0.223,
+							0.542,
+							0.681,
+							0.385
+						],
+						"fade": "top",
+						"width": 1792,
+						"height": 768,
+						"files": {
+							"avif": {
+								"1792": "lakes-and-rivers/light/baikal-ice-1792.avif",
+								"896": "lakes-and-rivers/light/baikal-ice-896.avif"
+							}
+						}
+					},
+					"dark": {
+						"source": "lake-bled",
+						"title": "Lake Bled",
+						"luminance": 0.038,
+						"focus": [
+							0.176,
+							0.599,
+							0.634,
+							0.318
+						],
+						"fade": "top",
+						"width": 1792,
+						"height": 768,
+						"files": {
+							"avif": {
+								"1792": "lakes-and-rivers/dark/lake-bled-1792.avif",
+								"896": "lakes-and-rivers/dark/lake-bled-896.avif"
+							}
+						}
+					}
+				}
+			]
+		},
+		{
+			"id": "mountains",
+			"title": "Mountains",
+			"pictures": [
+				{
+					"id": "altiplano-volcano",
+					"light": {
+						"source": "altiplano-volcano",
+						"title": "Altiplano volcano",
+						"luminance": 0.463,
+						"focus": [
+							0.134,
+							0.562,
+							0.696,
+							0.38
+						],
+						"fade": "top",
+						"width": 1792,
+						"height": 768,
+						"files": {
+							"avif": {
+								"1792": "mountains/light/altiplano-volcano-1792.avif",
+								"896": "mountains/light/altiplano-volcano-896.avif"
+							}
+						}
+					},
+					"dark": {
+						"source": "tibetan-monastery-night",
+						"title": "Plateau monastery at night",
+						"luminance": 0.038,
+						"focus": [
+							0.194,
+							0.589,
+							0.645,
+							0.323
+						],
+						"fade": "top",
+						"width": 1792,
+						"height": 768,
+						"files": {
+							"avif": {
+								"1792": "mountains/dark/tibetan-monastery-night-1792.avif",
+								"896": "mountains/dark/tibetan-monastery-night-896.avif"
+							}
+						}
+					}
+				}
+			]
+		},
+		{
+			"id": "us-national-parks",
+			"title": "US National Parks",
+			"pictures": [
+				{
+					"id": "acadia",
+					"light": {
+						"source": "acadia",
+						"title": "Acadia",
+						"luminance": 0.363,
+						"focus": [
+							0.109,
+							0.505,
+							0.717,
+							0.427
+						],
+						"fade": "top",
+						"width": 1792,
+						"height": 768,
+						"files": {
+							"avif": {
+								"1792": "us-national-parks/light/acadia-1792.avif",
+								"896": "us-national-parks/light/acadia-896.avif"
+							}
+						}
+					},
+					"dark": {
+						"source": "redwood",
+						"title": "Redwood",
+						"luminance": 0.03,
+						"focus": [
+							0.172,
+							0.49,
+							0.629,
+							0.417
+						],
+						"fade": "top",
+						"width": 1792,
+						"height": 768,
+						"files": {
+							"avif": {
+								"1792": "us-national-parks/dark/redwood-1792.avif",
+								"896": "us-national-parks/dark/redwood-896.avif"
+							}
+						}
+					}
+				}
+			]
+		}
+	]
+}

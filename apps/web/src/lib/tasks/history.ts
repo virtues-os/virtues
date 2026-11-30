@@ -8,6 +8,7 @@ import type { TaskEvent } from '$lib/api/client';
 const FIELD_NAMES: Record<string, string> = {
 	title: 'the title',
 	notes: 'the description',
+	// Events from when a task could be the assistant's name this field.
 	assignee: 'who it is for',
 	due_on: 'the due date',
 	planned_at: 'the planned time',
@@ -21,7 +22,6 @@ const FIELD_NAMES: Record<string, string> = {
 	also_about: 'its links',
 	recur_every: 'how often it repeats',
 	recur_unit: 'how often it repeats',
-	result_url: 'the result',
 };
 
 /** One event as a line. `source` names the record the task was made from, when it has one. */
@@ -35,29 +35,18 @@ export function eventLine(e: TaskEvent, source?: string): string {
 		case 'status': {
 			const to = String(body.to ?? '');
 			const said: Record<string, string> = {
-				ready: 'finished a run and left a result',
 				done: e.author === 'owner' ? 'closed it' : 'finished it',
 				dismissed: 'put it away',
 				active: 'started working on it',
-				open: e.author === 'owner' ? 'sent it back' : 'put it back in the queue',
+				open: 'reopened it',
 			};
 			return `${who} ${said[to] ?? 'changed its status'}`;
 		}
 		case 'edited': {
 			const fields = Object.keys(body);
-			if (fields.length === 1 && fields[0] === 'assignee') {
-				return body.assignee === 'assistant' ? `${who} handed it to the assistant` : `${who} took it back`;
-			}
 			const changed = [...new Set(fields.map((f) => FIELD_NAMES[f] ?? f))];
 			return `${who} changed ${changed.join(' and ')}`;
 		}
-		case 'note':
-			// The assistant gave a request back, with one sentence on why only you can do it.
-			if (body.given_back === true) {
-				const why = String(body.text ?? '').trim();
-				return why ? `The assistant gave this back to you. ${why}` : 'The assistant gave this back to you';
-			}
-			return String(body.text ?? '');
 		default:
 			return String(body.text ?? '');
 	}

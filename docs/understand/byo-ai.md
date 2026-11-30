@@ -1,29 +1,17 @@
 ---
 title: Bring your own AI
-description: Answer with your ChatGPT plan or your own AI provider's key instead of the Virtues subscription, and what changes about where your data goes.
-updated: 2026-11-23
+description: Answer with your own AI provider's key instead of the Virtues subscription, and what changes about where your data goes.
+updated: 2026-11-29
 ---
 
 Your server sends its AI requests through your Virtues subscription unless
-you bring your own AI. There are two ways to do that: your ChatGPT plan, for
-text, or a key from an AI provider, for everything except web search.
+you bring your own AI: a key from an AI provider, for everything except web
+search.
 
-## Use your ChatGPT plan
-
-This is for you if you pay for ChatGPT and want chat, your day pages and the
-rest of your server's writing to come from your plan.
-
-1. On a computer with the Virtues app open, find **Use your ChatGPT plan**,
-   during Setup or later in Settings under **Models and spending**, then
-   **Your own AI provider**. Choose **Continue with ChatGPT**.
-2. OpenAI's sign-in page opens in your browser. Sign in, and allow Virtues to
-   use your plan. You can rename the app before you allow it.
-3. Go back to Virtues. It says **Signed in as** your ChatGPT account's email.
-   The first time anyone signs in on your server, it also says **You're
-   using your ChatGPT plan**. Choose **Got it**, and no device shows it
-   again.
-
-> Not yet tested on real hardware.
+Signing in with a ChatGPT plan isn't offered for now. If your server is
+already signed in to one, Settings shows it under **Models and spending**,
+then **Your own AI provider**, with **Sign out**, and the sections below
+about your ChatGPT plan still apply.
 
 ## Use your own AI key
 

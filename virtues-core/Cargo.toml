@@ -239,8 +239,9 @@ hyper = { version = "1", features = ["http1", "server", "client"] }
 hyper-util = { version = "0.1", features = ["tokio", "server"] }
 http-body-util = "0.1"
 
+[target.'cfg(not(target_os = "macos"))'.dependencies]
 # The server's own mDNS advertisement (`server::presence`), the same service
-# Avahi's file used to carry.
+# Avahi's file used to carry. A Mac registers through mDNSResponder instead.
 mdns-sd = "0.11"
 
 [target.'cfg(unix)'.dependencies]

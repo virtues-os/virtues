@@ -5,5 +5,6 @@ metadata:
   invoke: none
   trigger: cron 0 */2 * * * *
   run: transcription_resolution
+  models: omni
 ---
 

@@ -1,6 +1,7 @@
 <!--
-	The drawing on each of the Server step's three cards: a mini computer at
-	home, this Mac, and this Mac beside the server you already have. One line
+	The Server step's drawings: a mini computer at home and this Mac on its
+	two cards, this Mac beside the server you already have on the band under
+	them, and this Mac and the mini computer again while it installs. One line
 	weight, one slightly raised front view, no words inside. A server's light
 	comes on when its card is picked.
 -->
@@ -38,8 +39,6 @@
 
 <style>
 	.server-picture {
-		/* Above the card's hover wash. */
-		position: relative;
 		display: block;
 		width: 100%;
 		height: auto;

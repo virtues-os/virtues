@@ -12,7 +12,7 @@ const applet = (over: Partial<Applet> = {}): Applet =>
 	({
 		id: 'applet_a',
 		name: 'Morning examen',
-		kind: 'assistant_task',
+		kind: 'skill',
 		origin: 'user',
 		schedule: '0 7 * * *',
 		watch: null,
@@ -143,7 +143,7 @@ describe('groupServerTasks', () => {
 		const groups = groupServerTasks(
 			[
 				applet({ id: 'a', name: 'Rent reminder' }),
-				applet({ id: 'b', name: 'Garden watering', ...failedRun('timed out') }),
+				applet({ id: 'b', name: 'Garden watering', kind: 'site', ...failedRun('timed out') }),
 				applet({ id: 'c', name: 'Backup', origin: 'system', schedule: '0 0 4 * * *', ...program }),
 				applet({ id: 'd', name: 'Mail sync', origin: 'source', credential_id: 'cred_1', schedule: '0 */15 * * * *', ...program }),
 				applet({ id: 'e', name: 'Calendar sync', origin: 'source', credential_id: 'cred_1', ...program, ...failedRun('timed out') }),
@@ -159,8 +159,8 @@ describe('groupServerTasks', () => {
 			['credential', 'cred_1', ['e', 'd']],
 			['device', 'dev_1', ['f']],
 		]);
-		// The shipped task of the assistant's sits here until Tasks can show it.
-		expect(groups.server.map((a) => a.id)).toEqual(['c', 'j']);
+		// A shipped skill that starts on a schedule is under Skills.
+		expect(groups.server.map((a) => a.id)).toEqual(['c']);
 		expect(groups.whenAsked.map((a) => a.id)).toEqual(['i']);
 		expect(groups.finished.map((a) => a.id)).toEqual(['h']);
 		expect(groups.yoursNeedingYou.map((a) => a.id)).toEqual(['b']);

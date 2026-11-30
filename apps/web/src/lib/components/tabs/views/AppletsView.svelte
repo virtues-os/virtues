@@ -20,7 +20,7 @@
 	import UniversalDataGrid, { type Column } from '$lib/components/datagrid/UniversalDataGrid.svelte';
 	import NewAppletSheet from '$lib/components/applets/NewAppletSheet.svelte';
 	import SiteCard from '$lib/components/applets/SiteCard.svelte';
-	import { homeOf, isPlainSite } from '$lib/applets/kind';
+	import { isPlainSite, pageOf } from '$lib/applets/kind';
 	import { runApplet, type Applet } from '$lib/api/client';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { appletsStore } from '$lib/stores/applets.svelte';
@@ -86,7 +86,7 @@
 			newSheetOpen = true;
 			return;
 		}
-		windowShellStore.openTabFromRoute(homeOf(a), { label: a.name, focusExisting: true });
+		windowShellStore.openTabFromRoute(pageOf(a), { label: a.name, focusExisting: true });
 	}
 
 	function openConversation(a: Applet) {

@@ -2,8 +2,9 @@
  * An agent that keeps its chats on this computer. In the Mac app, Import
  * copies each database the app found (`local_agent_stores`, then
  * `local_agent_snapshot` per database) and uploads each in turn. A copy
- * that fails says so in the step's words and offers the file input. Without
- * the app's commands the row takes the file by hand.
+ * that fails says so in the step's words and points at the step's file
+ * button. Without the app's commands the row has no button, and its detail
+ * says which file to choose.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -40,6 +41,10 @@ const text = () => target.textContent?.replace(/\s+/g, ' ') ?? '';
 const button = (name: string) =>
 	[...target.querySelectorAll('button')].find((b) => b.textContent?.trim() === name) as HTMLButtonElement | undefined;
 const alerts = () => [...target.querySelectorAll('[role="alert"]')].map((a) => a.textContent?.trim());
+function more() {
+	target.querySelector<HTMLButtonElement>('button[aria-label="More about Hermes Agent"]')!.click();
+	flushSync();
+}
 
 async function settle() {
 	for (let i = 0; i < 4; i++) await new Promise((r) => setTimeout(r, 0));
@@ -86,7 +91,7 @@ describe('in the Mac app', () => {
 		const onimported = await show();
 
 		expect(tauri.invoke).toHaveBeenCalledWith('local_agent_stores', { kind: 'hermes' });
-		expect(text()).toContain('Keeps its chats on this computer.');
+		expect(text()).toContain('Found on this computer.');
 		expect(target.querySelector('input[type="file"]')).toBeNull();
 
 		button('Import')!.click();
@@ -102,7 +107,7 @@ describe('in the Mac app', () => {
 		expect(alerts()).toEqual([]);
 	});
 
-	it('says a failed copy in its own words, goes on to the next, and offers the file', async () => {
+	it('says a failed copy in its own words, goes on to the next, and says which file to choose', async () => {
 		const log = vi.spyOn(console, 'error').mockImplementation(() => {});
 		app(['Default profile', 'Work profile'], 0);
 		const onimported = await show();
@@ -111,12 +116,12 @@ describe('in the Mac app', () => {
 		await vi.waitFor(() => expect(imports.importFile).toHaveBeenCalledTimes(1));
 		await settle();
 
-		expect(alerts()).toEqual(["Default profile: The app couldn't copy these chats. Choose the file instead."]);
+		expect(alerts()).toEqual(["Default profile: The app couldn't copy these chats. Use Choose a file instead."]);
 		expect(text()).not.toContain('EACCES');
 		expect(log).toHaveBeenCalled();
 		expect(onimported).toHaveBeenCalledTimes(1);
-		expect(button('Choose file')).toBeTruthy();
-		expect(target.querySelector('input[aria-label="Hermes Agent file"]')).toBeTruthy();
+		more();
+		expect(text()).toContain('Choose state.db from .hermes in your home folder.');
 		log.mockRestore();
 	});
 
@@ -132,23 +137,25 @@ describe('in the Mac app', () => {
 		);
 	});
 
-	it('says nothing was found, and takes the file by hand', async () => {
+	it('says nothing was found, and which file to choose', async () => {
 		app([]);
 		await show();
 
-		expect(text()).toContain('No chats were found on this computer. Choose the file instead.');
-		expect(button('Choose file')).toBeTruthy();
+		expect(text()).toContain('Not found on this computer.');
 		expect(button('Import')).toBeUndefined();
+		more();
+		expect(text()).toContain('Choose state.db from .hermes in your home folder.');
 	});
 });
 
 describe('without the app commands', () => {
-	it('never asks the app, and takes the file by hand', async () => {
+	it('never asks the app, and has no button of its own', async () => {
 		bridge.shellSupports.mockResolvedValue(false);
 		await show();
 
 		expect(tauri.invoke).not.toHaveBeenCalled();
-		expect(text()).toContain('Keeps its chats on this computer. Choose its file.');
-		expect(button('Choose file')).toBeTruthy();
+		expect(text()).toContain('Its chat file is in a hidden folder.');
+		expect([...target.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'))).toEqual(['More about Hermes Agent']);
+		expect(target.querySelector('input[type="file"]')).toBeNull();
 	});
 });

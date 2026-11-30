@@ -438,10 +438,10 @@ pub async fn compute_setup_state(pool: &PgPool) -> Result<SetupState> {
     // Chat history imported = the one-time chat_import applet has at least one
     // successful run. Server-backed (not a client-local flag) so skipping it is
     // recoverable from the dashboard backlog and survives a refresh. The applet
-    // row's id is `applet_chat_import` (see server::api::chat_import_upload).
+    // row's id is `chat-import` (see server::api::chat_import_upload).
     let chat_imported: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM app_applet_runs \
-         WHERE applet_id = 'applet_chat_import' AND status = 'success')",
+         WHERE applet_id = 'chat-import' AND status = 'success')",
     )
     .fetch_one(pool)
     .await?;

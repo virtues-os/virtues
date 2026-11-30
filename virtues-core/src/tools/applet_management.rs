@@ -51,7 +51,7 @@ pub async fn execute(
     match action.as_str() {
         "list" => list_applets(pool, arguments).await,
         "get" => get_applet(pool, arguments).await,
-        "setup" => super::applet_setup::execute(pool, arguments, context).await,
+        "setup" => super::applet_setup::execute(pool, arguments).await,
         "edit" => edit_applet(pool, arguments).await,
         "delete" => delete_applet(pool, arguments).await,
         "run" => {
@@ -151,6 +151,9 @@ pub async fn get_applet(
         .get("id")
         .and_then(|v| v.as_str())
         .ok_or_else(|| ToolError::InvalidParameters("id is required".into()))?;
+    // An id from before ids became skill names resolves to the current one.
+    let current = applets::current_id(pool, id).await.map_err(map_err)?;
+    let id = current.as_str();
 
     let action = applets::get_applet(pool, id).await.map_err(map_err)?;
     let runs = applets::query_runs(pool, Some(id), None, 10)
@@ -173,6 +176,9 @@ pub async fn edit_applet(
         .get("id")
         .and_then(|v| v.as_str())
         .ok_or_else(|| ToolError::InvalidParameters("id is required".into()))?;
+    // An id from before ids became skill names resolves to the current one.
+    let current = applets::current_id(pool, id).await.map_err(map_err)?;
+    let id = current.as_str();
     let patch = arguments
         .get("patch")
         .cloned()
@@ -202,6 +208,9 @@ pub async fn delete_applet(
         .get("id")
         .and_then(|v| v.as_str())
         .ok_or_else(|| ToolError::InvalidParameters("id is required".into()))?;
+    // An id from before ids became skill names resolves to the current one.
+    let current = applets::current_id(pool, id).await.map_err(map_err)?;
+    let id = current.as_str();
 
     // Full teardown (row + on-disk folder) lives in `applets::delete_applet`.
     // The tool keeps the applet's data by default — dropping owned tables is a
@@ -242,6 +251,9 @@ pub async fn run_applet(
         .get("id")
         .and_then(|v| v.as_str())
         .ok_or_else(|| ToolError::InvalidParameters("id is required".into()))?;
+    // An id from before ids became skill names resolves to the current one.
+    let current = applets::current_id(pool, id).await.map_err(map_err)?;
+    let id = current.as_str();
 
     let payload = with_date(arguments.get("payload").cloned(), arguments.get("date").and_then(|v| v.as_str()));
 

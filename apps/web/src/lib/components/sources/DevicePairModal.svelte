@@ -103,7 +103,7 @@
 					{@render getTheApp('iPhone')}
 					<div class="mb-5">
 						<p class="text-sm leading-relaxed text-foreground-muted">
-							{#if session.handoffQr}
+							{#if session.scanQr}
 								<span class="step-n">2</span> Open it, tap
 								<strong class="text-foreground">Begin</strong>, then
 								<strong class="text-foreground">I have a server</strong> and
@@ -117,10 +117,10 @@
 						</p>
 					</div>
 
-					{#if session.handoffQr}
-						<!-- The handoff code. Leads because it needs nothing of the
-						     network: this machine already reached the box to mint it,
-						     and the phone only has to see the screen. -->
+					{#if session.scanQr}
+						<!-- This Mac app's handoff code, which needs nothing of the
+						     network, else the server's own, which works on its network
+						     (DevicePairing.scanQr). -->
 						<div class="qr-frame mb-5">
 							<span class="qr-corner qr-corner--tl"></span>
 							<span class="qr-corner qr-corner--tr"></span>
@@ -129,7 +129,7 @@
 							<div class="rounded-xl bg-white p-4">
 								<!-- eslint-disable-next-line svelte/no-at-html-tags -->
 								<div class="w-[232px] h-[232px] [&>svg]:w-full [&>svg]:h-full">
-									{@html session.handoffQr}
+									{@html session.scanQr}
 								</div>
 							</div>
 						</div>
@@ -201,9 +201,9 @@
 
 					<!-- THE ADDRESS AND CODE, when there is neither a scan code nor a
 					     door: a plain browser, or an app too old to make either. The
-					     app's scanner reads handoff codes only, so the sheet shows what
-					     the person types: the server's origin, taken from the mint's
-					     `pair_url`, and the code. -->
+					     server's own code may be up above it, and this is what the
+					     person types instead: the server's origin, taken from the
+					     mint's `pair_url`, and the code. -->
 					{#if !session.doorOrigin && !session.handoffQr}
 						<div class="door mb-5">
 							{#if session.phase === "starting"}

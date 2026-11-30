@@ -1,7 +1,7 @@
 ---
 title: How sources work
-description: Connect the accounts and devices your Virtues server reads from - iPhone, Mac, Google, Outlook, Notion, Strava, banks, meeting notes from Fathom, Fireflies.ai and Granola, GitHub stars, X bookmarks, Instagram saves, past chats, and downloads from Spotify, Amazon, Discord and Slack - and the tools your assistant can use, from the Sources page.
-updated: 2026-11-25
+description: Connect the accounts and devices your Virtues server reads from - iPhone, Mac, Google, Notion, Strava, banks, meeting notes from Fathom, Fireflies.ai and Granola, GitHub stars, X bookmarks, Instagram saves, past chats, and downloads from Spotify, Amazon, Discord and Slack - and the tools your assistant can use, from the Sources page.
+updated: 2026-11-30
 ---
 
 A source is something your server reads from: a device, an account, or an
@@ -41,10 +41,11 @@ yet. Your iPhone sends more than any account.
   stays.
 - **Mac:** messages, the apps you use and your browsing, collected by the
   Virtues desktop app. What it may read depends on the permissions you grant
-  in System Settings on that Mac.
+  in System Settings on that Mac. Your server groups your messages into
+  conversations, one per chat per day. For each one with three or more
+  messages, a model provider reads its messages and the names in it and
+  writes a title and a short summary, which your server keeps.
 - **Google:** your mail and calendar.
-- **Outlook:** your mail and calendar, from an Outlook.com or Microsoft 365
-  account. Your server reads them and never changes them.
 - **Notion:** your pages and databases.
 - **Strava:** your runs, rides and swims.
 - **Banks:** spending, balances and investments, through Plaid.
@@ -58,8 +59,10 @@ yet. Your iPhone sends more than any account.
   Granola makes keys on its Business and Enterprise plans.
 - **GitHub:** the repositories you star, with a read-only access token you
   create on GitHub.
-- **X:** the posts you bookmark. In the Mac app you sign in to x.com in a
-  window. In a browser you paste the two cookies that hold your sign-in.
+- **X:** the posts you bookmark, with their text and links. You sign in on
+  X's own page. When you connect, your server brings in your 500 most recent
+  bookmarks, then each new one as you save it. Older bookmarks don't come in,
+  and neither do a post's author or pictures.
 - **Instagram:** the posts you save. In the Mac app you sign in to Instagram
   in a window. In a browser you paste its cookies.
 - **Past chats:** your conversations from a Claude or ChatGPT export. A newer
@@ -86,16 +89,14 @@ yet. Your iPhone sends more than any account.
   the conversations you are in. On Slack's free plan an export reaches back
   90 days.
 
-## Where Google and Outlook mail travels
+## Where Google mail travels
 
-Google and Microsoft each ask an app that reads mail to pass their own
-review, and Virtues has not finished either yet. Until it has, an Outlook
-account, and a Google account on a server linked to a Virtues account, are
-signed in through a sign-in service that has passed them. Each request and
-answer for that account goes from your server through `api.virtues.com` and
-that service to Google or Microsoft, and back. Neither stores your mail or
-events, and the service keeps the sign-in. Outlook is read only: your server
-never changes your Outlook mail or calendar.
+Google asks an app that reads mail to pass its own review, and Virtues has
+not finished it yet. Until it has, a Google account on a server linked to a
+Virtues account is signed in through a sign-in service that has passed it.
+Each request and answer for that account goes from your server through
+`api.virtues.com` and that service to Google, and back. Neither stores your
+mail or events, and the service keeps the sign-in.
 
 ## Tools your assistant can use
 

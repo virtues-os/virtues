@@ -928,6 +928,59 @@ pub enum Commands {
         date: Option<String>,
     },
 
+    /// Cut every message conversation into conversation-days and exchanges
+    /// again, from its first message. The background pass does this on its own;
+    /// this is for a first run or after a change to the rules. Ids carry over.
+    #[command(hide = true)]
+    SessionizeMessages,
+
+    /// Write titles, summaries and exchange headings for closed message
+    /// conversations that have none, on the Lite slot, the newest of them in
+    /// the order they happened. The
+    /// server does the last two weeks by itself; this reaches further back.
+    /// Each conversation is one call, which sends its turns to the Lite
+    /// slot's provider.
+    #[command(hide = true)]
+    SummarizeConversations {
+        /// Conversations that ended in the last this many days.
+        #[arg(long, default_value_t = 14)]
+        days: i64,
+        /// At most this many conversations.
+        #[arg(long, default_value_t = 100)]
+        limit: i64,
+    },
+
+    /// Check this server's messages against the hypotheses message
+    /// conversations rest on: grouping keys per source, the shape of the gaps
+    /// between messages, and how much of it recorded sleep covers. Prints
+    /// aggregate counts only.
+    #[command(hide = true)]
+    SessionCheck {
+        /// Only the last this many days. Omit for everything.
+        #[arg(long)]
+        days: Option<i32>,
+    },
+
+    /// Label gaps between messages as the same conversation or a new one. Shows
+    /// message text on this terminal and keeps the labels on this server.
+    #[command(hide = true)]
+    LabelGaps {
+        /// How many gaps to label this time.
+        #[arg(long, default_value_t = 50)]
+        count: u32,
+    },
+
+    /// Score search against the question set kept on this server.
+    #[command(hide = true)]
+    SearchEval {
+        /// The question set. Defaults to `evals/questions.jsonl` in the state root.
+        #[arg(long)]
+        set: Option<std::path::PathBuf>,
+        /// How many results count.
+        #[arg(long, default_value_t = 10)]
+        k: u32,
+    },
+
     /// Generate the day's page and 24h event timeline for a date.
     ///
     /// Runs the full nightly chain locally, in production order: roll audio chunks

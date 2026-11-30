@@ -92,13 +92,13 @@ pub fn default_tools() -> Vec<ToolConfig> {
     ]
     .into_iter()
     .chain(browser_tools())
-    .chain([connection_tool(), send_imessage_tool(), create_task_tool(), update_task_tool(), give_back_task_tool()])
+    .chain([connection_tool(), send_imessage_tool(), create_task_tool(), update_task_tool()])
     .chain([set_thread_status_tool(), make_suggestion_tool()])
     .chain(google_tools())
     .collect()
 }
 
-/// Add tasks to the to-do list the owner and the assistant share (virtues-core
+/// Add tasks to the owner's to-do list (virtues-core
 /// `tools/tasks.rs`). Not gated: a task is cheap to undo, and its history says
 /// the assistant made it.
 fn create_task_tool() -> ToolConfig {
@@ -106,7 +106,7 @@ fn create_task_tool() -> ToolConfig {
         id: "create_task".to_string(),
         name: "Add a task".to_string(),
         description: "Add tasks to your list".to_string(),
-        llm_description: r#"Add to the owner's task list (read it with sql_query on app_tasks). Use when they ask for a task, one entry each; or for something you commit to do later (origin "own", for "assistant"). A task for "assistant" runs in the background, at its due time if it has one. Never for things only mentioned in passing. Titles: short, in their words. One step each. home: a thread, person, place, org or thing ref; also_about: more refs. With recur_every and recur_unit, the owner's task recurs that long after they finish it."#.to_string(),
+        llm_description: r#"Add to the owner's task list (read it with sql_query on app_tasks). Use when they ask for a task, one entry each; origin "own" for one you suggested and they agreed to. Never for things only mentioned in passing. Titles: short, in their words. One step each. home: a thread, person, place, org or thing ref; also_about: more refs. With recur_every and recur_unit, the owner's task recurs that long after they finish it."#.to_string(),
         parameters: serde_json::json!({
             "type": "object",
             "required": ["tasks"],
@@ -120,7 +120,6 @@ fn create_task_tool() -> ToolConfig {
                             "title": { "type": "string" },
                             "notes": { "type": "string" },
                             "due": { "type": "string", "description": "Only if said: 2026-10-23 (due) or 2026-10-23T17:00 (planned), owner's time" },
-                            "for": { "type": "string", "enum": ["owner", "assistant"] },
                             "home": { "type": "string" },
                             "also_about": { "type": "array", "items": { "type": "string" } },
                             "recur_every": { "type": "integer" },
@@ -145,7 +144,7 @@ fn update_task_tool() -> ToolConfig {
         id: "update_task".to_string(),
         name: "Update a task".to_string(),
         description: "Edit, finish or dismiss a task".to_string(),
-        llm_description: r#"Change one task by id: fields, status, or a note in its history. To finish one assigned to you: "ready" with a result, never "done". "none" clears due, home, recur_unit."#.to_string(),
+        llm_description: r#"Change one task by id: fields, status, or a note in its history. "none" clears due, home, recur_unit."#.to_string(),
         parameters: serde_json::json!({
             "type": "object",
             "required": ["id"],
@@ -154,14 +153,11 @@ fn update_task_tool() -> ToolConfig {
                 "title": { "type": "string" },
                 "notes": { "type": "string" },
                 "due": { "type": "string" },
-                "for": { "type": "string", "enum": ["owner", "assistant"] },
                 "home": { "type": "string" },
                 "also_about": { "type": "array", "items": { "type": "string" } },
                 "recur_every": { "type": "integer" },
                 "recur_unit": { "type": "string" },
-                "status": { "type": "string", "enum": ["open", "active", "ready", "done", "dismissed"] },
-                "result": { "type": "string" },
-                "result_url": { "type": "string" },
+                "status": { "type": "string", "enum": ["open", "active", "done", "dismissed"] },
                 "note": { "type": "string" }
             }
         }),
@@ -170,30 +166,6 @@ fn update_task_tool() -> ToolConfig {
         icon: "ri:checkbox-circle-line".to_string(),
         display_order: 47,
         is_system: false,
-    }
-}
-
-/// Hand a request back to the owner from inside its own run (virtues-core
-/// `tools/tasks.rs`). System-only: chat never sees it, and only a request's
-/// background run is given it.
-fn give_back_task_tool() -> ToolConfig {
-    ToolConfig {
-        id: "give_back_task".to_string(),
-        name: "Give a task back".to_string(),
-        description: "Hand a task back to you".to_string(),
-        llm_description: r#"Give the request you are working on back to the owner when only they can do it, such as an errand in person or a call they must make. reason: one sentence they read, saying why. The task becomes theirs again. Then stop."#.to_string(),
-        parameters: serde_json::json!({
-            "type": "object",
-            "required": ["reason"],
-            "properties": {
-                "reason": { "type": "string" }
-            }
-        }),
-        tool_type: ToolType::Builtin,
-        category: ToolCategory::Edit,
-        icon: "ri:arrow-go-back-line".to_string(),
-        display_order: 48,
-        is_system: true,
     }
 }
 
@@ -1288,7 +1260,7 @@ This server is running this conversation: restarting the virtues service, reboot
 const APPLET_ACTIONS: [(&str, &str); 6] = [
     ("list", "applets and their last run. Filter with owner (ai = made in a chat), enabled, trigger, include_archived."),
     ("get", "one applet's full config and last 10 runs, by id. Read it before editing or debugging one."),
-    ("setup", "create or change one. An applet is a short file. Give it a `name` of a few words and a one-sentence `description` of what it does for the person and when to use it. Add a `prompt` if it should do something: what to read, what to write and how long, in under 300 words, naming only tables you have seen with sql_query. It runs later with no chat history and your tools (`tools` narrows them); it cannot fetch a URL or send a message, so never write one that needs to. Add a `trigger` if it should start on its own, in the box's time: `every day at 07:00`, `every monday at 09:00`, `every hour`, or `on 2026-11-02 at 09:00` for a one-off; or on rows in a data table: `new data_health_workout`, `30 minutes before data_calendar_event`, `15 minutes after data_calendar_event ends`. Add `run: sql …` that returns a row only when it should run; with a data trigger, it and the prompt get the rows as new_rows. Add `tables` with CREATE TABLE statements for its own records, and send all of them each time; its prompt, `run` and view name them with no schema; its prompt writes them with sql_write. Add a `view` when they ask to see or keep track of something: one HTML document that links virtues.css and virtues.js and reads with `await virtues.query(sql)` in `<script type=module>`. They keep it, so write a whole page: a title, a sentence that says what the data shows, then the chart or table. No other host loads, so its styles, scripts and charts go in the document. It shows what was recorded, with dates and values. If they want it behind a new chat (Settings, Appearance, Background, Your sites), `virtues.surface` is 'background' there: leave out the title and sentence, fill the whole window, keep the middle clear for the greeting and message box, and hold still under prefers-reduced-motion. Tell the person it is a site if it has a view, a task if it starts on its own, otherwise a skill. `invoke` is `assistant` unless you add `chat`, which puts it in the owner's / menu. `limit` defaults to $1 per day. The same name changes only the keys you send, a built-in applet's prompt and trigger too. It starts on. If setup returns findings, fix each and call again."),
+    ("setup", "create or change one. An applet is a short file. Give it a `name` of a few words and a one-sentence `description` of what it does for the person and when to use it. Add a `prompt` if it should do something: what to read, what to write and how long, in under 300 words, naming only tables you have seen with sql_query. It runs later with no chat history and your tools (`tools` narrows them); it cannot fetch a URL or send a message, so never write one that needs to. Add a `trigger` if it should start on its own, in the box's time: `every day at 07:00`, `every monday at 09:00`, `every hour`, or `on 2026-11-02 at 09:00` for a one-off; or on rows in a data table: `new data_health_workout`, `30 minutes before data_calendar_event`, `15 minutes after data_calendar_event ends`. Add a `gate`, SQL that returns a row only when it should run; with a data trigger, it and the prompt get the rows as new_rows. Add `tables` with CREATE TABLE statements for its own records, and send all of them each time; its prompt, `gate` and view name them with no schema; its prompt writes them with sql_write. Add a `view` when they ask to see or keep track of something: one HTML document that links virtues.css and virtues.js and reads with `await virtues.query(sql)` in `<script type=module>`. They keep it, so write a whole page: a title, a sentence that says what the data shows, then the chart or table. No other host loads, so its styles, scripts and charts go in the document. It shows what was recorded, with dates and values. If they want it behind a new chat (Settings, Appearance, Background, Your sites), `virtues.surface` is 'background' there: leave out the title and sentence, fill the whole window, keep the middle clear for the greeting and message box, and hold still under prefers-reduced-motion. Tell the person it is a site if it has a view, otherwise a skill. `invoke` is `assistant` unless you add `chat`, which puts it in the owner's / menu. `limit` defaults to $1 per day. The same name changes only the keys you send, a built-in applet's prompt and trigger too. It starts on. If setup returns findings, fix each and call again."),
     ("edit", "turn one on or off, or set its notes, by id: `patch` takes `enabled` and `memory`. Change what an applet is with setup."),
     ("run", "run one by id now; its invoke must include assistant. `payload` is context for the run; `date` (YYYY-MM-DD) is for a date-scoped applet."),
     ("delete", "delete a user-owned one by id; system ones refuse, so offer to disable. Confirm unless the ask was explicit."),
@@ -1326,7 +1298,7 @@ pub fn applet_tool(actions: &[&str]) -> ToolConfig {
         add("include_archived", serde_json::json!({ "type": "boolean" }));
     }
     if offers("setup") {
-        for key in ["name", "description", "prompt", "trigger", "run", "tables", "view", "limit"] {
+        for key in ["name", "description", "prompt", "trigger", "gate", "tables", "view", "limit"] {
             add(key, serde_json::json!({ "type": "string" }));
         }
         add("invoke", serde_json::json!({ "type": "array", "items": { "type": "string", "enum": ["chat", "assistant"] } }));

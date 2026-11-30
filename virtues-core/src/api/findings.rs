@@ -21,6 +21,11 @@
 //!   weeks of the twelve before.
 //! - Sleep on weeknights when you sent a message between midnight and 4 AM,
 //!   against other weeknights.
+//! - Sleep from June to August against December to February, every night,
+//!   once there are at least two of each. One summer against one winter
+//!   would also catch a lasting change that happened in between, which the
+//!   bedtime rule names instead. The months are named as months, so the
+//!   sentence holds in either hemisphere.
 //!
 //! The first and third rule compare weeknights only. Early entries and late
 //! messages fall unevenly across the week and weekend nights run longer, so
@@ -54,6 +59,9 @@ const MIN_GROUP_NIGHTS: usize = 20;
 const MIN_SLEEP_GAP_MINUTES: f64 = 20.0;
 /// The same for a move in bedtime.
 const MIN_BEDTIME_SHIFT_MINUTES: f64 = 30.0;
+/// The season rule needs nights from this many different summers and as
+/// many winters.
+const MIN_SEASONS: usize = 2;
 /// An entry starting in `[EARLY_FROM_HOUR, EARLY_BEFORE_HOUR)` local time is
 /// early. Before 4 AM it is more likely a mistimed or overnight entry than a
 /// morning one.
@@ -125,6 +133,7 @@ pub async fn setup_findings_at(pool: &PgPool, tz: Tz, now: DateTime<Utc>) -> Res
     if let Some(days) = late_message_days(pool, from, now, tz).await? {
         found.extend(late_message_sleep(&nights, &days));
     }
+    found.extend(season_sleep(&nights));
     found.sort_by(|a, b| b.strength.total_cmp(&a.strength));
     Ok(found.into_iter().take(MAX_FINDINGS).map(|f| f.finding).collect())
 }
@@ -269,6 +278,63 @@ fn late_message_sleep(nights: &BTreeMap<NaiveDate, Night>, days: &MarkedDays) ->
                 compared_sleep(&split)
             ),
             chart: Some(sleep_chart(&split, "After a late message")),
+        },
+    })
+}
+
+/// Time asleep from June to August against December to February, over every
+/// night in the lookback.
+fn season_sleep(nights: &BTreeMap<NaiveDate, Night>) -> Option<Found> {
+    let (mut summer, mut winter) = (Vec::new(), Vec::new());
+    // A winter is named by its December's year.
+    let (mut summers, mut winters) = (HashSet::new(), HashSet::new());
+    let mut range: Option<(NaiveDate, NaiveDate)> = None;
+    for (day, night) in nights {
+        let asleep = night.asleep_minutes as f64;
+        match day.month() {
+            6..=8 => {
+                summer.push(asleep);
+                summers.insert(day.year());
+            }
+            12 | 1 | 2 => {
+                winter.push(asleep);
+                winters.insert(if day.month() == 12 { day.year() } else { day.year() - 1 });
+            }
+            _ => continue,
+        }
+        range = Some(range.map_or((*day, *day), |(f, _)| (f, *day)));
+    }
+    let (first, last) = range?;
+    if summer.len() < MIN_GROUP_NIGHTS || winter.len() < MIN_GROUP_NIGHTS {
+        return None;
+    }
+    if summers.len() < MIN_SEASONS || winters.len() < MIN_SEASONS {
+        return None;
+    }
+    let split = Split { marked: summer, other: winter, first, last };
+    let gap = sleep_gap(&split)?;
+    Some(Found {
+        strength: gap.strength(),
+        finding: Finding {
+            id: "season_sleep".into(),
+            sentence: format!(
+                "From June to August you sleep {} {} than from December to February.",
+                about(gap.diff),
+                more_or_less(gap.diff)
+            ),
+            method: format!(
+                "Compared the median time asleep across {} nights {}, June to August against December to February.",
+                split.marked.len() + split.other.len(),
+                period(first, last)
+            ),
+            chart: Some(Chart {
+                kind: "bars",
+                unit: "hours".into(),
+                series: vec![
+                    Bar { label: "June to August".into(), value: hours(median(split.marked.clone())) },
+                    Bar { label: "December to February".into(), value: hours(median(split.other.clone())) },
+                ],
+            }),
         },
     })
 }
@@ -528,9 +594,14 @@ mod tests {
     /// One invented year of nights. `night(i, day)` gives each night's
     /// bedtime and wake-up as minutes from that day's midnight.
     async fn seed_nights(pool: &PgPool, night: impl Fn(i64, NaiveDate) -> (i64, i64)) {
+        seed_nights_from(pool, first_day(), DAYS, night).await;
+    }
+
+    /// `days` invented nights from `first`.
+    async fn seed_nights_from(pool: &PgPool, first: NaiveDate, days: i64, night: impl Fn(i64, NaiveDate) -> (i64, i64)) {
         let (mut ids, mut starts, mut ends) = (Vec::new(), Vec::new(), Vec::new());
-        for i in 0..DAYS {
-            let day = first_day() + Duration::days(i);
+        for i in 0..days {
+            let day = first + Duration::days(i);
             let (bed, wake) = night(i, day);
             ids.push(format!("sl_{i}"));
             starts.push(local(day, bed));
@@ -616,6 +687,26 @@ mod tests {
 
     fn ordinary(i: i64) -> (i64, i64) {
         (-60 + jitter(i, 37, 61), 7 * 60 + jitter(i, 53, 41))
+    }
+
+    /// Over three summers and two winters, nights from June to August run
+    /// 45 minutes longer than nights from December to February: the season
+    /// rule finds it, named by months. A single summer and winter is not
+    /// enough (the bedtime test covers why).
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_planted_summer_gap_is_found_by_month(pool: PgPool) {
+        let first = now().with_timezone(&TZ).date_naive() - Duration::days(2 * 365 + 60);
+        seed_nights_from(&pool, first, 2 * 365 + 60, |i, day| {
+            let (bed, wake) = ordinary(i);
+            if (6..=8).contains(&day.month()) { (bed, wake + 45) } else { (bed, wake) }
+        })
+        .await;
+        let found = setup_findings_at(&pool, TZ, now()).await.unwrap();
+        let season = found.iter().find(|f| f.id == "season_sleep").expect("the season finding");
+        assert_eq!(season.sentence, "From June to August you sleep about 45 minutes more than from December to February.");
+        let chart = season.chart.as_ref().unwrap();
+        assert_eq!(chart.series[0].label, "June to August");
+        assert!(chart.series[0].value > chart.series[1].value);
     }
 
     /// Nights before an early entry run 40 minutes short: a gap the early

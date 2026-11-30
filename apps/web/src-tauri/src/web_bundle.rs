@@ -318,6 +318,7 @@ pub fn content_type(resolved: &str) -> &'static str {
         Some("png") => "image/png",
         Some("jpg" | "jpeg") => "image/jpeg",
         Some("webp") => "image/webp",
+        Some("avif") => "image/avif",
         Some("gif") => "image/gif",
         Some("ico") => "image/x-icon",
         Some("woff2") => "font/woff2",
@@ -1524,6 +1525,7 @@ mod tests {
         assert_eq!(content_type("index.html"), "text/html");
         assert_eq!(content_type("fonts/EBGaramond-Regular-latin.woff2"), "font/woff2");
         assert_eq!(content_type("favicon.PNG"), "image/png");
+        assert_eq!(content_type("backgrounds/watercolors/beach/light/amalfi-coast-896.avif"), "image/avif");
         assert_eq!(content_type("LICENSE"), "application/octet-stream");
     }
 

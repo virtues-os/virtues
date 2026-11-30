@@ -8,12 +8,19 @@
 //! This module is the family of those rollups. [`changepoint`] is the shared
 //! primitive — offline optimal-partitioning over a normalised feature series —
 //! and each submodule applies it to one modality: [`audio`] over loudness and
-//! speaker count. (Location visits live in `entity_resolution::places` for
-//! historical reasons; iMessage will land here next.)
+//! speaker count. [`messages`] cuts message conversations into
+//! conversation-days at each night, with exchanges inside, and reads the gap
+//! labels in [`labels`]. (Location visits live in `entity_resolution::places`
+//! for historical reasons.)
 //!
-//! Every sessionizer is **mechanical**: it finds boundaries and stitches content.
-//! It never labels or summarises — that is the detective's job in the day
-//! pipeline, where the full context lives. See `agents/build/event-timeline.md`.
+//! Every sessionizer is **mechanical**: it finds boundaries and stitches content,
+//! with no model call. Words written about a session come afterwards: message
+//! conversations get a title, a summary and exchange headings from the Lite slot
+//! in [`summaries`]. Audio sessions are still labeled by the day pipeline. See
+//! `agents/build/event-timeline.md`.
 
 pub mod audio;
 pub mod changepoint;
+pub mod labels;
+pub mod messages;
+pub mod summaries;

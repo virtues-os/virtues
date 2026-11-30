@@ -22,15 +22,39 @@ const OFFLINE_DATA = {
  *
  * Every request the phone makes rides an iroh dial that waits up to 20 s,
  * and the dials wait for each other, so a server that is off would hold the
- * launch on a blank page for minutes. Past this the phone opens
- * `/reconnect`, which keeps looking and opens the app when the server
- * answers. Other shells wait as before.
+ * launch on a blank page for minutes. Past this, the launch's first load
+ * opens `/reconnect`, which keeps looking and opens the app when the server
+ * answers. A later run of this load (a page change, a theme switch, a
+ * resume) keeps the shell instead, as a transport failure does, so a slow
+ * moment mid-session does not throw away the page being opened. Other
+ * shells wait as before.
  */
 const PHONE_SESSION_DEADLINE_MS = 8_000;
+
+/** True once this document has shown the shell. SvelteKit re-runs this load
+ *  on every page change, because it reads `url.pathname`. */
+let shellShown = false;
+
+/**
+ * Set once the phone has had a session from its server. The launch page
+ * (`src-tauri/ui/connect.html`, which cannot import this) races its probe
+ * only on an install that has one. It shares this origin, so it reads the
+ * same storage. Marking here as well as there covers a launch that reached
+ * the app through `/reconnect`, or whose probe was slower than the server.
+ */
+const INSTALL_VERIFIED_KEY = 'virtues-install-verified';
 
 function onPhone(): boolean {
 	if (typeof window === 'undefined') return false;
 	return (window as unknown as { __VIRTUES_MOBILE__?: boolean }).__VIRTUES_MOBILE__ === true;
+}
+
+function markInstallVerified(): void {
+	try {
+		localStorage.setItem(INSTALL_VERIFIED_KEY, 'true');
+	} catch {
+		// No storage: the next launch waits for its probe, which is safe.
+	}
 }
 
 /** The session's answer, or `null` when the phone stopped waiting for it. */
@@ -53,7 +77,9 @@ async function sessionWithinDeadline(answer: Promise<Response>): Promise<Respons
 export const load: LayoutLoad = async (event) => {
 	markStartup('load-start');
 	try {
-		return await loadShell(event);
+		const data = await loadShell(event);
+		shellShown = true;
+		return data;
 	} finally {
 		markStartup('load-end');
 	}
@@ -111,7 +137,10 @@ const loadShell: LayoutLoad = async ({ fetch, url }) => {
 			}
 		};
 		const sessionResponse = await sessionWithinDeadline(askSession());
-		if (!sessionResponse) throw redirect(303, '/reconnect');
+		if (!sessionResponse) {
+			if (!shellShown) throw redirect(303, '/reconnect');
+			return OFFLINE_DATA;
+		}
 
 		// Only a real rejection means unpaired. A 5xx / gateway failure is the
 		// box or the transport being momentarily unavailable — keep the shell
@@ -130,6 +159,7 @@ const loadShell: LayoutLoad = async ({ fetch, url }) => {
 		if (!sessionData.user) {
 			throw redirect(303, '/pair');
 		}
+		if (onPhone()) markInstallVerified();
 
 		// Skip profile check for OAuth callback (it handles its own redirect)
 		if (oauth) {

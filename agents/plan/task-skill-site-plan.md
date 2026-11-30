@@ -3,8 +3,9 @@
 Everything the server runs or shows used to be called an applet. People now
 see three words: a **task** is work that gets done, a **skill** is how a task
 is done, and a **site** is something that exists at an address. The owner
-chose these on 2026-11-21. "Applet" stays as the code's word for the one
-runtime underneath, and nothing on screen says it.
+chose these on 2026-11-21. Nothing on screen says "applet". On 2026-11-29
+the code's word changed to skill as well; that work is
+[applet-removal-plan.md](applet-removal-plan.md).
 
 This plan replaces `sites-plan.md`. Slices 1 to 5 of that plan and the Jobs
 page are built on `wave`, under words that were right for one day. This plan
@@ -191,6 +192,8 @@ slice G run.
   "Reaches" line has not been seen with a task that ran.
 
 ### Slice D: the assistant's tasks that repeat
+
+Agent tasks were removed on 2026-11-29, with the standing row this slice added; see [applet-removal-plan.md](applet-removal-plan.md#removing-agent-tasks).
 
 The first cut is built on wave (2026-11-21). The server side is covered by
 tests that run the migration. It was also run once against a scratch database
@@ -570,12 +573,14 @@ view is a site".
 
 ## Not in this plan
 
-- The applet runtime, its file format, triggers, limits and sandbox stay as
+- The applet runtime, triggers, limits and sandbox stay as
   [applet-shape.md](applet-shape.md) and
-  [applets-next-plan.md](applets-next-plan.md) describe them.
+  [applets-next-plan.md](applets-next-plan.md) describe them. Changes to
+  the file format (`gate:`, `models:`) are in
+  [applet-removal-plan.md](applet-removal-plan.md).
 - Your own tasks and one-time requests stay as
   [tasks-plan.md](tasks-plan.md) describes them. Its "Recurring requests"
   item is slice D here.
 - One-time reminders stay with [reminders-plan.md](reminders-plan.md).
 - Hosting a site on the open web is [publishing-plan.md](publishing-plan.md).
-- Renaming code, routes, tool names, tables or stored ids. That question is open in [applet-removal-plan.md](applet-removal-plan.md).
+- Renaming code, tool names, ids and stored names, which [applet-removal-plan.md](applet-removal-plan.md) plans.

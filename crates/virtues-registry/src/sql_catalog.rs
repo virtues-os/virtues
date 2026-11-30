@@ -253,6 +253,20 @@ pub fn get_table_metadata() -> HashMap<&'static str, TableMetadata> {
         join_hint: None,
         note: None,
     });
+    m.insert("data_message_session", TableMetadata {
+        description: "Message conversations: one row per conversation-day, cut from messages at each night; content holds the turns in order",
+        category: "communication",
+        key_columns: &["conversation_id", "started_at", "ended_at", "participant_ids", "content", "title"],
+        join_hint: Some("JOIN data_communication_message m ON m.conversation_id = data_message_session.conversation_id AND m.occurred_at BETWEEN data_message_session.started_at AND data_message_session.ended_at"),
+        note: Some("members: its conversation's messages within the span"),
+    });
+    m.insert("data_session_exchange", TableMetadata {
+        description: "Exchanges: stretches of back and forth inside a message conversation, in order",
+        category: "communication",
+        key_columns: &["session_id", "ordinal", "started_at", "ended_at", "heading"],
+        join_hint: Some("JOIN data_message_session s ON s.id = data_session_exchange.session_id AND data_session_exchange.session_ontology = 'message_session'"),
+        note: None,
+    });
 
     // ============================================================================
     // DATA TABLES - Calendar
@@ -409,11 +423,11 @@ pub fn get_table_metadata() -> HashMap<&'static str, TableMetadata> {
     // The task list, read here; written only through create_task and
     // update_task so every change reaches the task's history.
     m.insert("app_tasks", TableMetadata {
-        description: "The to-do list the owner and the assistant share. assignee is owner or assistant (a request, worked in the background); status open, active (being worked), ready (a request's result waits for the owner), done or dismissed; due_on is the deadline day, planned_at the planned start; result is a ready request's answer. Its home, one at most: thread_id (app_threads), else person_id, place_id, org_id or thing_id; app_task_links lists what else it is about. One that recurs comes back recur_every recur_unit after the owner finishes it",
+        description: "The owner's to-do list. status open, active (being worked), done or dismissed; due_on is the deadline day, planned_at the planned start. Its home, one at most: thread_id (app_threads), else person_id, place_id, org_id or thing_id; app_task_links lists what else it is about. One that recurs comes back recur_every recur_unit after the owner finishes it",
         category: "tasks",
-        key_columns: &["title", "notes", "assignee", "status", "due_on", "planned_at", "thread_id", "person_id", "place_id", "org_id", "thing_id", "recur_every", "recur_unit", "closed_at", "result", "result_url"],
+        key_columns: &["title", "notes", "status", "due_on", "planned_at", "thread_id", "person_id", "place_id", "org_id", "thing_id", "recur_every", "recur_unit", "closed_at"],
         join_hint: None,
-        note: Some("not closed: status IN ('open','active','ready')"),
+        note: Some("not closed: status IN ('open','active')"),
     });
     m.insert("app_task_links", TableMetadata {
         description: "What else a task is about: one target per row",

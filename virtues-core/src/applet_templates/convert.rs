@@ -1,11 +1,12 @@
 //! Converting a `manifest.toml` folder into a `SKILL.md` folder, keeping what
 //! the applet does.
 //!
-//! The applet keeps its id, so its rows, runs, memory, state and tables stay
-//! where they are: the folder's name takes hyphens for underscores, and the
-//! id derived from it turns them back (`skill::id_for_dir`). An id the old
-//! reader gave with hyphens in it (an import's folder) is pinned as
-//! `metadata.id`. What changes:
+//! The skill keeps its rows, runs, memory, state and tables: its id becomes
+//! its name, and the id the old reader gave it is its former id, which
+//! `former_ids` moves the rows from. The folder's name takes hyphens for
+//! underscores, and the former id derived from it turns them back
+//! (`skill::former_id_for_dir`). A former id with hyphens in it (an import's
+//! folder) is pinned as `metadata.id`. What changes:
 //!
 //! - `name` and `description` are the spec's; the prompt is the body.
 //! - `schedule` and a `webhook` trigger become `trigger`; `until = "once"`
@@ -14,8 +15,8 @@
 //! - `tool` in `triggers` becomes `invoke: assistant`, and `invoke` is always
 //!   written, so a converted prompt applet does not appear in the `/` menu.
 //! - `command` becomes `run`: a binary by name, or a script moved under
-//!   `scripts/`. A `condition` with no command becomes `run: sql select 1
-//!   where (…)`, which skips the run when it is false.
+//!   `scripts/`. A `condition` becomes `gate: select 1 where (…)`, which
+//!   skips the run when it is false.
 //! - `[config.limits]` becomes `limit`, `model_slot` becomes `model`, and a
 //!   prompt with no `model_slot` keeps the background model as `model: lite`.
 //!   `default_enabled = false` becomes `enabled: false`. `writes`, `secrets`
@@ -93,7 +94,7 @@ pub(crate) fn skill_md_for(
     }
 
     // What runs.
-    let mut body = t.agent.clone().unwrap_or_default();
+    let body = t.agent.clone().unwrap_or_default();
     let mut run = None;
     if let Some(command) = t.command.as_ref().filter(|c| !c.is_empty()) {
         run = Some(match command.as_slice() {
@@ -117,18 +118,12 @@ pub(crate) fn skill_md_for(
             other => return Err(format!("`command` {other:?} has no `run` form; convert it by hand")),
         });
     }
-    if let Some(condition) = t.condition.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
-        if run.is_none() {
-            run = Some(format!("sql select 1 where ({condition})"));
-        } else if !body.is_empty() {
-            body = format!(
-                "First, check this with sql_query, and if it is false, stop and say there was nothing to do: {condition}\n\n{body}"
-            );
-            notes.push("Its `condition` became the prompt's first step, since it also runs code.".into());
-        } else {
-            return Err("it has both `command` and `condition` and no prompt to carry the condition".into());
-        }
-    }
+    let gate = t
+        .condition
+        .as_deref()
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+        .map(|condition| format!("select 1 where ({condition})"));
 
     // Who starts it by hand.
     let invoke = if t.triggers.iter().any(|t| t == "tool") { vec!["assistant".into()] } else { vec!["none".into()] };
@@ -149,6 +144,7 @@ pub(crate) fn skill_md_for(
         description: t.description.clone().filter(|d| !d.trim().is_empty()).unwrap_or_else(|| t.name.clone()),
         invoke,
         trigger: (!triggers.is_empty()).then(|| triggers.join(", ")),
+        gate,
         run,
         source: t.source.as_ref().map(|s| s.id.clone()),
         limit,
@@ -158,7 +154,7 @@ pub(crate) fn skill_md_for(
         writes: t.writes.clone(),
         secrets: t.secrets.clone(),
         forked_from: t.forked_from.clone(),
-        id: t.id_prefix.clone().filter(|id| *id != super::skill::id_for_dir(&new_dir(&t.dir))),
+        id: t.former_id.clone().filter(|id| *id != super::skill::former_id_for_dir(&new_dir(&t.dir))),
         body,
         ..Default::default()
     };
@@ -410,12 +406,17 @@ mod tests {
             let chat =
                 ["admin", "clarity-review", "deep-research", "delete-data", "insight-report", "meeting-prep", "morning-brief", "trip-planner", "weekly-review", "new-skill"];
             assert_eq!(t.invoke_chat, chat.contains(&dir.as_str()), "{dir}");
+            // The programs that call a model inside their own code, which the
+            // model client refuses unless `models:` says so.
+            let calls_a_model = ["transcription-resolution", "bookmark-enrichment", "photo-enrichment", "day-summary-eod"];
+            let models = t.config.as_ref().and_then(|c| c.get("models")).is_some();
+            assert_eq!(models, calls_a_model.contains(&dir.as_str()), "{dir}: `models:` is for exactly these programs");
             loaded += 1;
         }
         assert!(loaded >= 30, "only {loaded} applets loaded");
     }
 
-    /// A one-off becomes `on <date>`, a condition becomes `run` SQL, and a
+    /// A one-off becomes `on <date>`, a condition becomes a `gate`, and a
     /// face and tables move to their new names.
     #[test]
     fn a_one_off_a_condition_a_face_and_tables_convert() {
@@ -443,7 +444,8 @@ mod tests {
         assert!(new.join("tables/0001_schema.sql").is_file());
         let t = super::super::skill::parse(&std::fs::read_to_string(new.join("SKILL.md")).unwrap(), &new, &c.dir, false)
             .unwrap();
-        assert_eq!(t.id_prefix.as_deref(), Some("applet_user__water_log"));
+        assert_eq!(t.id_prefix.as_deref(), Some("water-log"));
+        assert_eq!(t.former_id.as_deref(), Some("applet_user__water_log"));
         assert_eq!(t.owner, "ai");
         assert_eq!(t.schedule.as_deref(), Some("0 0 9 4 3 *"));
         assert_eq!(t.until.as_deref(), Some("once"));
@@ -485,7 +487,7 @@ mod tests {
     }
 
     /// An import's folder kept its hyphens in the old id, so the converted
-    /// file pins it; a chat-made applet's id needs no pin.
+    /// file pins it as its former id; a chat-made applet's needs no pin.
     #[test]
     fn an_imported_applet_keeps_its_id() {
         let root = tempfile::tempdir().unwrap();
@@ -500,7 +502,7 @@ mod tests {
             let new = root.path().join(&c.dir);
             let text = std::fs::read_to_string(new.join("SKILL.md")).unwrap();
             let t = super::super::skill::parse(&text, &new, &c.dir, false).unwrap();
-            assert_eq!(t.id_prefix.as_deref(), Some(id), "{text}");
+            assert_eq!(t.former_id.as_deref(), Some(id), "{text}");
         }
     }
 

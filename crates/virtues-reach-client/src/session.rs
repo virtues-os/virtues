@@ -20,7 +20,7 @@ pub enum SessionState {
 /// Probe `/auth/session` over the iroh client.
 pub async fn probe_session(client: &VirtuesIrohClient) -> SessionState {
     let raw = b"GET /auth/session HTTP/1.1\r\nHost: box\r\nConnection: close\r\n\r\n";
-    match client.request(raw).await {
+    match client.request_idempotent(raw).await {
         Ok(bytes) => classify(&String::from_utf8_lossy(&bytes)),
         // The box closed the connection because this device isn't on its
         // allowlist. That is an answer, and the same one a 401 gives: before

@@ -17,6 +17,12 @@
  *     pairs by scanning, on any network. The code carries a private key, so it
  *     is shown for this session only, and an unused one is revoked.
  *
+ * The server also draws a QR of the line `virtues pair` prints (address,
+ * server id and code), which a phone on the server's network pairs from by
+ * scanning. `scanQr` is the handoff code when there is one, since it works on
+ * any network, and the server's otherwise, so there is a code to scan in a
+ * browser too.
+ *
  * Success is the token being redeemed, or, for the handoff, the enrolled
  * device reporting a `last_seen_at`. Enrollment leaves that column NULL; if
  * pairing ever reports success the moment it starts, check that column first.
@@ -27,6 +33,21 @@ import type { PairingInitResponse } from '$lib/types/device-pairing';
 
 /** The app download page (agents/build/deployment.md). */
 export const DOWNLOADS_URL = 'https://virtues.com/downloads';
+
+/** Why this Mac app has no code that works on any network, in the page's
+ *  words. The command's own text goes to the console (`createPairHandoff`). */
+export function handoffReason(u: Exclude<HandoffOutcome, { kind: 'ok' | 'no-shell' }>): string {
+	if (u.kind === 'too-old') return 'Update Virtues on this Mac for a code that works on any network.';
+	const e = u.error.toLowerCase();
+	if (e.includes('not paired') || e.includes('not connected')) {
+		return "This Mac isn't connected to your server through Virtues, so it can't make a code for any network.";
+	}
+	if (e.includes('refused') || e.includes('owner_proof') || e.includes('403')) {
+		return "Your server didn't let this Mac make a code for any network.";
+	}
+	if (e.includes('too large')) return 'The code for any network was too large to draw.';
+	return "This Mac couldn't make a code for any network.";
+}
 
 /** How long a code lasts, in seconds. The server expires a code minted from
  *  an app after AUTHORIZED_REDEEM_TTL_MIN (five minutes, api/pair.rs), so the
@@ -72,6 +93,16 @@ export class DevicePairing {
 		} catch {
 			return url;
 		}
+	}
+
+	/** The code to scan: the handoff's, else the server's. */
+	get scanQr(): string | null {
+		return this.handoffQr ?? this.pairing?.scan_qr_svg ?? null;
+	}
+
+	/** The code to scan works only on the server's network. */
+	get scanNeedsServerNetwork(): boolean {
+		return !this.handoffQr && !!this.pairing?.scan_qr_svg;
 	}
 
 	get code(): string | null {

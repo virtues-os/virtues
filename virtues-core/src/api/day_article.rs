@@ -143,6 +143,16 @@ pub(crate) fn clean_name(s: &str) -> String {
     kept.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// A sender's name that is a name, cleaned, or None for an address or a phone
+/// number: what a prompt may say about who wrote something.
+pub(crate) fn name_to_send(raw: &str) -> Option<String> {
+    if raw.contains('@') || !raw.chars().any(char::is_alphabetic) {
+        return None;
+    }
+    let name = clean_name(raw);
+    (!name.is_empty()).then_some(name)
+}
+
 fn hm(t: &DateTime<Utc>, tz: Option<&Tz>) -> String {
     match tz {
         Some(z) => t.with_timezone(z).format("%H:%M").to_string(),

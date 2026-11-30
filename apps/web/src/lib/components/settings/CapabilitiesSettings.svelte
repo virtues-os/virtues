@@ -15,7 +15,7 @@
 	const WORDS: Record<Capability['id'], { label: string; help: string }> = {
 		web_search: { label: 'Search the web', help: 'Looks things up online when a question needs it.' },
 		browser: { label: 'Use your browser', help: 'Browses the web in the Virtues app on your Mac, while the app is open.' },
-		applets: { label: 'Make sites, skills and tasks that repeat', help: 'Builds sites, skills and tasks that repeat, and edits them. What you already have keeps running.' },
+		applets: { label: 'Make sites and skills', help: 'Builds sites and skills, and edits them. What you already have keeps running.' },
 		pages: { label: 'Write in your pages', help: 'Creates pages and edits them when you ask.' },
 		email: GOOGLE_WORDS.email,
 		calendar: GOOGLE_WORDS.calendar,

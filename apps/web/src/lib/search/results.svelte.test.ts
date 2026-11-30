@@ -23,8 +23,7 @@ describe('#settings', () => {
 	it('finds settings by the words people use, best first', () => {
 		const [group] = scoped('#settings spend');
 		const ids = group.rows.map((r) => (r.kind === 'setting' ? r.setting.id : ''));
-		expect(ids).toContain('limit-day');
-		expect(ids).toContain('limit-run');
+		expect(ids).toContain('ai-cost');
 		expect(ids).not.toContain('theme');
 	});
 
@@ -36,7 +35,6 @@ describe('#settings', () => {
 
 describe('settingPlace', () => {
 	it("names the page, with the assistant's name where Settings uses it", () => {
-		expect(settingPlace(findSetting('limit-day')!, 'Iris')).toBe('Models and spending');
 		expect(settingPlace(findSetting('style')!, 'Iris')).toBe('How Iris talks to you');
 		expect(settingPlace(findSetting('occupation')!, null)).toBe('Profile');
 		expect(settingPlace(findSetting('search-runs-on')!, 'Iris')).toBe('Server');

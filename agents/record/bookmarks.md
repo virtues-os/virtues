@@ -41,11 +41,23 @@ is inside it — **tags are source-owned**, and the UI must never offer tag
 editing, because the next sync would destroy it. User filing goes through
 projects.
 
-X and Instagram sync by replaying the web client's own request from the box
-with the owner's session cookies, not through an API. X's v2 bookmark endpoint
-caps around 800 and its pagination dies after a few pages; its folders endpoint
-returns 20 ids and refuses to paginate. Neither platform offers a read API a
-personal appliance can use for its own saves.
+Instagram syncs by replaying the web client's own request from the box with
+the owner's session cookies, because it offers no read API for your own saves.
+X syncs through its official API, `GET /2/users/:id/bookmarks`, signed in
+through the OAuth proxy with Virtues' own X app (since 2026-11-29; it replayed
+X's web client before that). The endpoint lists only the 800 most recent
+bookmarks, and X bills every post it returns to the app ($0.005 each), so a
+run first asks for one post and stops when it already has it, and reads at
+most 500 posts. The first sync therefore brings in the 500 most recent
+bookmarks; Virtues pays for these reads (owner's call, 2026-11-30). X also
+bills each author ($0.010) and picture ($0.005) returned with a post: on the
+first real sync, 123 bookmarks cost $2.42, four times the posts alone. So the
+sync asks for posts only, and an X bookmark has no author or picture; its link
+is the id-only `x.com/i/status/{id}`. X's `username` expansion returned
+nothing when tried. An earlier measurement found
+the endpoint's paging stopped after a few pages; that has not been checked
+against the current API. X's folder endpoints return folder names and post
+ids, and the sync does not read them yet.
 
 **How the share sheet works: the extension writes files and the app sends
 them.** A share extension
@@ -139,8 +151,8 @@ timestamp link back.
    never blocks it.
 2. **Containers are the native note for synced sources.** Almost no source has
    a note field; almost every source has a container. Browser folder paths and
-   GitHub topics and language are harvested as tags. X folders cannot be read
-   (see above); GitHub star lists have no public API.
+   GitHub topics and language are harvested as tags. X folders are not read
+   yet (see above); GitHub star lists have no public API.
 3. **Review-time elicitation.** An Inbox room was designed and rejected on
    2026-08-07: an unread count nobody clears, existing mainly to host a prompt.
    The note is simply present on the detail view, which leads with it and

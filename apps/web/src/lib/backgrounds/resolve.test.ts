@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dayNumber, find, isDrawn, parseSetting, pickForDay, pool, siteSetting, srcset, widest, type StyleManifest, type Variant } from './resolve';
+import { dayNumber, filesOf, find, isDrawn, parseSetting, pickForDay, pool, siteSetting, srcset, widest, type StyleManifest, type Variant } from './resolve';
 import { narrowest, stepFrom } from './browse';
 
 function variant(name: string): Variant {
@@ -166,12 +166,34 @@ describe('the built-in dots style', () => {
 describe('the built-in ASCII style', () => {
 	it('resolves each scene by its address', async () => {
 		const { ASCII, BUILTIN_STYLES } = await import('./builtin');
-		expect(BUILTIN_STYLES.map((s) => s.style)).toEqual(['dots', 'ascii']);
+		expect(BUILTIN_STYLES.map((s) => s.style)).toEqual(['dots', 'ascii', 'watercolors']);
 		const all: StyleManifest[] = [...BUILTIN_STYLES, ...styles];
 		expect(pool(all, parseSetting('ascii')).length).toBe(3);
 		const whale = find(all, { style: 'ascii', collection: 'sea', picture: 'whale' });
 		expect(whale && isDrawn(whale) ? (whale.params as { scene: string }).scene : undefined).toBe('whale');
 		expect(ASCII.collections.flatMap((c) => c.pictures.map((p) => p.id))).toEqual(['sharks', 'whale', 'moon']);
+	});
+});
+
+describe('the Watercolors starter', () => {
+	it('serves the files it ships from the app and every other file from elsewhere', async () => {
+		const { STARTER_STYLES, isStarter, starterFileUrl } = await import('./builtin');
+		expect(isStarter('watercolors')).toBe(true);
+		expect(isStarter('oil-paintings')).toBe(false);
+		const starter = STARTER_STYLES[0];
+		const shipped = filesOf(starter.collections[0].pictures[0].light)[0].rel;
+		const url = starterFileUrl('watercolors', (rel) => `/api/backgrounds/files/watercolors/${rel}`);
+		expect(url(shipped)).toBe(`/backgrounds/watercolors/${shipped}`);
+		expect(url('forest/light/not-in-the-starter-1792.avif')).toBe('/api/backgrounds/files/watercolors/forest/light/not-in-the-starter-1792.avif');
+	});
+
+	it('has one picture per collection, each with a light and a dark file set', async () => {
+		const { STARTER_STYLES } = await import('./builtin');
+		for (const c of STARTER_STYLES[0].collections) {
+			expect(c.pictures).toHaveLength(1);
+			expect(filesOf(c.pictures[0].light).length).toBeGreaterThan(0);
+			expect(filesOf(c.pictures[0].dark).length).toBeGreaterThan(0);
+		}
 	});
 });
 

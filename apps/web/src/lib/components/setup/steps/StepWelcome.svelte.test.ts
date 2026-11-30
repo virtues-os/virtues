@@ -1,7 +1,8 @@
 /**
- * Welcome: Begin goes on, the opening plays only until Welcome is passed,
- * an answer is handed to Setup, the sheet takes no focus while the opening
- * hides it, and the invented week stays labelled as an example after a pick.
+ * Welcome: the five answers are one list of radios, Begin goes on, the
+ * opening plays only until Welcome is passed, an answer is handed to Setup,
+ * the sheet takes no focus while the opening hides it, and the invented week
+ * stays labelled as an example after a pick.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -15,6 +16,7 @@ const fakeSetup = vi.hoisted(() => ({
 vi.mock('../setup.svelte', async (orig) => ({ ...(await orig<Record<string, unknown>>()), setup: fakeSetup }));
 
 const { default: StepWelcome } = await import('./StepWelcome.svelte');
+const { START_WITH } = await import('$lib/settings/startWith');
 
 let target: HTMLElement;
 let mounted: ReturnType<typeof mount> | null = null;
@@ -25,7 +27,8 @@ function render(onbegin = vi.fn()) {
 	return onbegin;
 }
 
-const example = () => [...target.querySelectorAll('p')].find((p) => p.textContent?.trim() === 'An example week · Nick');
+const CAPTION = 'An example week. Pick an answer to see what Virtues makes of it.';
+const example = () => [...target.querySelectorAll('p')].find((p) => p.textContent?.trim() === CAPTION);
 
 beforeEach(() => {
 	target = document.createElement('div');
@@ -44,6 +47,22 @@ afterEach(() => {
 });
 
 describe('StepWelcome', () => {
+	it('lists the five answers as radios with their titles and lines, without icons', () => {
+		render();
+		const rows = [...target.querySelectorAll<HTMLLabelElement>('.opts > label')];
+		expect(rows.map((r) => r.querySelector('input')?.value)).toEqual(START_WITH.map((c) => c.id));
+		expect(rows.map((r) => r.querySelector('.opt-title')?.textContent)).toEqual(START_WITH.map((c) => c.title));
+		expect(rows.map((r) => r.querySelector('.opt-line')?.textContent)).toEqual(START_WITH.map((c) => c.line));
+		expect(target.querySelector('.opts svg, .opts iconify-icon')).toBeNull();
+	});
+
+	it('shows one caption over the example week and no second line inside it', () => {
+		render();
+		expect(example()).toBeDefined();
+		expect(target.textContent).not.toContain('An example week · Nick');
+		expect(target.textContent).not.toContain('makes of a week like this');
+	});
+
 	it('calls onbegin when Begin Setup is pressed', () => {
 		const onbegin = render();
 		const begin = [...target.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Begin Setup');

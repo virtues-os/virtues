@@ -144,6 +144,11 @@ const APPLET_RUN_ALLOWED_TOOLS: &[&str] = &[
     "shell",
 ];
 
+/// The thread pass's writes, offered to a run only when its `allowed-tools`
+/// lists them, which only a shipped skill may do. Each works only inside a
+/// pass over its own thread (`thread_pass::pass_thread`).
+const THREAD_PASS_TOOLS: &[&str] = &[thread_pass::STATUS_TOOL, thread_pass::SUGGEST_TOOL];
+
 /// The tools an applet's `allowed-tools` may name.
 pub(crate) fn applet_run_tool_ids() -> &'static [&'static str] {
     APPLET_RUN_ALLOWED_TOOLS
@@ -163,6 +168,7 @@ pub fn get_tools_for_applet(has_chat: bool, allowed: Option<&[String]>) -> Vec<s
     let ids: Vec<&str> = match allowed {
         Some(list) => APPLET_RUN_ALLOWED_TOOLS
             .iter()
+            .chain(THREAD_PASS_TOOLS)
             .copied()
             .filter(|id| {
                 crate::applet_templates::ALWAYS_ALLOWED_TOOLS.contains(id) || list.iter().any(|t| t == id)
@@ -180,36 +186,6 @@ pub fn get_tools_for_applet(has_chat: bool, allowed: Option<&[String]>) -> Vec<s
         &virtues_registry::tools::APPLET_READ_ACTIONS,
     )));
     tools
-}
-
-/// The allowlist for a request's background run (`crate::task_runner`):
-/// read, research, compute, write pages, and touch the task list. It has no
-/// `sql_write` and no applet or memory tools, because a request answers a
-/// question and keeps no state of its own. Its answer is the run's reply,
-/// which becomes the request's result.
-const REQUEST_RUN_ALLOWED_TOOLS: &[&str] = &[
-    "think",
-    "sql_query",
-    "semantic_search",
-    "web_search",
-    "create_page",
-    "get_page_content",
-    "edit_page",
-    "shell",
-    "create_task",
-    "update_task",
-    "give_back_task",
-];
-
-/// Tools for a request's background run: the allowlist above.
-pub fn get_tools_for_request() -> Vec<serde_json::Value> {
-    tools_named(REQUEST_RUN_ALLOWED_TOOLS)
-}
-
-/// Tools for the morning pass over one thread (`crate::thread_pass`): the
-/// chat's reads, and its two writes.
-pub fn get_tools_for_thread_pass() -> Vec<serde_json::Value> {
-    tools_named(crate::thread_pass::PASS_TOOLS)
 }
 
 /// The tools behind the CLI's data verbs (`virtues query`, `search`,

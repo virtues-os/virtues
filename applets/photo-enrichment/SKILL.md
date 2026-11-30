@@ -5,5 +5,6 @@ metadata:
   invoke: none
   trigger: cron 0 */10 * * * *
   run: photo_enrichment
+  models: omni
   limit: 1200 seconds
 ---

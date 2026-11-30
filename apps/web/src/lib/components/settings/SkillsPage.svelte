@@ -10,7 +10,8 @@
 	 * turn off. A row opens the skill's page. It is the same list as the /
 	 * menu, in the same order: a row says the `/name` that starts it, and one
 	 * turned off is not in the menu. The page also lists the skills only the
-	 * assistant picks up, which `/` does not start.
+	 * assistant picks up, which `/` does not start, and the ones that start on
+	 * a schedule or on new data, with when they run.
 	 */
 	import { onMount } from 'svelte';
 	import SettingsPage from './SettingsPage.svelte';
@@ -19,7 +20,8 @@
 	import type { Applet } from '$lib/api/client';
 	import { appletsStore } from '$lib/stores/applets.svelte';
 	import { skills as menu } from '$lib/stores/skills.svelte';
-	import { isYours, pageOf } from '$lib/applets/kind';
+	import { isYours, pageOf, startsItself } from '$lib/applets/kind';
+	import { describeTriggers } from '$lib/applets/palette';
 
 	let loaded = $state(false);
 
@@ -31,11 +33,12 @@
 	// What `/` types to start each one, from the menu.
 	const slashName = $derived(new Map(menu.items.flatMap((s) => (s.applet_id ? [[s.applet_id, s.name] as const] : []))));
 
-	/** A row's value: off, or the name `/` starts it by. */
+	/** A row's value: off, the name `/` starts it by, or when it runs. */
 	function valueOf(a: Applet): string | undefined {
 		if (!a.enabled) return 'Off';
 		const slash = slashName.get(a.id);
-		return slash ? `/${slash}` : undefined;
+		if (slash) return `/${slash}`;
+		return startsItself(a) ? describeTriggers(a) : undefined;
 	}
 
 	onMount(() => {

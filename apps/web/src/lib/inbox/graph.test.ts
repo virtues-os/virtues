@@ -4,13 +4,13 @@ import { subjectOf } from './graph-links';
 import { LENSES, buildField, inboxPoints, isReady, momentMs, nearOf, skyPoints, skyThreads, type FieldPoint } from './graph';
 import { NO_PERSON } from './items';
 import type { InboxItem, Ring } from './items';
+import type { Question } from './questions';
 
 function task(id: string, more: Partial<Task> = {}): Task {
 	return {
 		id,
 		title: `Task ${id}`,
 		status: 'open',
-		assignee: 'you',
 		due_on: null,
 		planned_at: null,
 		thread_id: null,
@@ -103,7 +103,7 @@ describe('inboxPoints', () => {
 		taskItem('a', 1, { thread_id: 'garden', person_id: 'nick' }),
 		taskItem('b', 2, { thread_id: 'bread', also_about: [{ kind: 'place', id: 'cafe' }] }),
 		noteItem('n1', ['/task/b']),
-		{ ...taskItem('r', 0, { assignee: 'assistant', status: 'ready' as Task['status'] }), kind: 'needs' as const },
+		{ key: 'ask:p1', kind: 'needs' as const, ring: 0 as Ring, title: 'Is this where you work?', meta: '', threadId: null, question: { key: 'p1' } as unknown as Question },
 	];
 	const pts = inboxPoints(items, (it) => it.task?.thread_id ?? null, (l) => (l.id === 'nick' ? 'Nick' : l.id === 'cafe' ? 'Café Rosa' : l.id));
 
@@ -112,7 +112,7 @@ describe('inboxPoints', () => {
 		expect(pts[1].place).toEqual({ key: 'place:cafe', name: 'Café Rosa' });
 		expect(pts[2].place).toEqual({ key: 'place:cafe', name: 'Café Rosa' });
 	});
-	it('marks a result waiting on you as ready', () => {
+	it('marks a question waiting on you as ready', () => {
 		expect(pts.map((p) => !!p.ready)).toEqual([false, false, false, true]);
 		expect(isReady(items[0])).toBe(false);
 	});

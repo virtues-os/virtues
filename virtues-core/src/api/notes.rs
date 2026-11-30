@@ -472,7 +472,7 @@ async fn unplanned(pool: &PgPool, now: DateTime<Utc>, today: NaiveDate, zone: &s
         "SELECT t.id, t.title, t.due_on, t.thread_id, th.name
          FROM app_tasks t
          JOIN app_threads th ON th.id = t.thread_id AND th.deleted_at IS NULL AND th.archived_at IS NULL
-         WHERE t.assignee = 'owner' AND t.status IN ('open', 'active')
+         WHERE t.status IN ('open', 'active')
            AND t.due_on BETWEEN $1 AND $2
          ORDER BY t.due_on, t.sort_order",
     )

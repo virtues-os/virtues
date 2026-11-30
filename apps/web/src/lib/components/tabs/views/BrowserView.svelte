@@ -9,7 +9,7 @@
 	 * another tab in front, a modal open, or the phone layout.
 	 *
 	 * There is one browser, shared by the owner and the assistant. The
-	 * assistant's browser_open, "Log in to X", and a link you click open this
+	 * assistant's browser_open, "Log in to Instagram", and a link you click open this
 	 * tab beside whatever is in front (`browserPaneListener.ts`,
 	 * `webLinks.ts`). It keeps its own sign-ins, so the toolbar can take the
 	 * page to the computer's default browser, where yours are.

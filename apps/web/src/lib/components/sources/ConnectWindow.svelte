@@ -11,7 +11,7 @@
 	  done     the account arrived
 	  error    the page could not be opened, with Try again
 
-	Pairing a device and signing in to a site (X) keep their own windows,
+	Pairing a device and signing in to a site (Instagram) keep their own windows,
 	DevicePairModal and ApiKeyConnectModal, which onboarding opens too. All
 	of them use the same Modal.
 -->
@@ -19,6 +19,7 @@
 	import Modal from '$lib/components/Modal.svelte';
 	import Button from '$lib/components/Button.svelte';
 	import Icon from '$lib/components/Icon.svelte';
+	import MarkTile from './MarkTile.svelte';
 	import TextAction from '$lib/components/TextAction.svelte';
 	import ImportCard from './ImportCard.svelte';
 	import OwnAppConnect from './OwnAppConnect.svelte';
@@ -104,11 +105,11 @@
 				<p class="body">{name}'s page opened in your browser. Sign in and allow access there, then come back here.</p>
 				<p class="body"><TextAction onclick={() => void go()}>Open {name}'s page again</TextAction></p>
 			{:else if account.step === 'error'}
-				<span class="tile" aria-hidden="true"><Icon icon={mark.icon} width="22" style={mark.color ? `color: ${mark.color}` : undefined} /></span>
+				<MarkTile {mark} size={44} />
 				<p class="title">Couldn't open {name}'s page</p>
 				<p class="body">{account.message ?? 'Your server did not answer.'} Try again in a moment.</p>
 			{:else}
-				<span class="tile" aria-hidden="true"><Icon icon={mark.icon} width="22" style={mark.color ? `color: ${mark.color}` : undefined} /></span>
+				<MarkTile {mark} size={44} />
 				<p class="title">{reconnecting ? `Sign in to ${name} again` : `Connect ${name}`}</p>
 				{#if reconnecting}
 					<p class="body">Your server keeps everything it already has. Once you sign in, it can read what is new.</p>
@@ -158,7 +159,6 @@
 		flex-direction: column;
 		min-height: 260px;
 	}
-	.tile,
 	.done,
 	.spinner {
 		width: 44px;
@@ -169,10 +169,6 @@
 		justify-content: center;
 		border-radius: var(--radius-lg);
 		color: var(--color-foreground);
-	}
-	.tile {
-		border: 1px solid var(--color-border);
-		background: var(--color-background);
 	}
 	.done {
 		border-radius: 50%;

@@ -460,15 +460,9 @@ pub async fn remove_thread_item_handler(
     }
 }
 
-/// GET /api/thread-suggestions — the open suggestions the Inbox lists. The
-/// ones marked sensitive are left out: Setup keeps those closed until the
-/// person opens them, and a list they glance at must not show one by name.
+/// GET /api/thread-suggestions — the open suggestions the Inbox lists.
 pub async fn list_thread_suggestions_handler(State(state): State<AppState>) -> Response {
-    api_response(
-        crate::api::thread_suggestions::list_open(state.db.pool())
-            .await
-            .map(|(ordinary, _sensitive)| ordinary),
-    )
+    api_response(crate::api::thread_suggestions::list_open(state.db.pool()).await)
 }
 
 /// PUT /api/threads/reorder — put threads in the order of the supplied ids.

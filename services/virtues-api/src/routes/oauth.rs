@@ -1,6 +1,6 @@
 //! OAuth proxy routes — the Rust port of the Node `apps/oauth-proxy` (WS-4).
 //!
-//! Folds the GitHub-less proxy (google / notion / strava / plaid) into
+//! Folds the GitHub-less proxy (google / notion / strava / x / plaid) into
 //! virtues-api. Contract is unchanged, so the home server just repoints
 //! `VIRTUES_OAUTH_PROXY_URL` at virtues-api:
 //!
@@ -100,6 +100,23 @@ fn provider_cfg(p: &str) -> Option<ProviderCfg> {
             scopes: vec!["read,activity:read_all".into()], // Strava: comma-separated
             auth_url: "https://www.strava.com/oauth/authorize".into(),
             token_url: "https://www.strava.com/oauth/token".into(),
+        }),
+        // X: a confidential client, so the token endpoint takes the secret
+        // in a Basic header. X requires PKCE on every sign-in.
+        // `offline.access` is what makes X issue a refresh token; without it
+        // the sign-in ends when the two-hour access token does.
+        "x" => Some(ProviderCfg {
+            client_id: env("X_CLIENT_ID"),
+            client_secret: env("X_CLIENT_SECRET"),
+            redirect_uri: env_or("X_REDIRECT_URI", "https://auth.virtues.com/x/callback"),
+            scopes: vec![
+                "tweet.read".into(),
+                "users.read".into(),
+                "bookmark.read".into(),
+                "offline.access".into(),
+            ],
+            auth_url: "https://x.com/i/oauth2/authorize".into(),
+            token_url: "https://api.x.com/2/oauth2/token".into(),
         }),
         "plaid" => Some(ProviderCfg {
             client_id: env("PLAID_CLIENT_ID"),
@@ -792,12 +809,13 @@ async fn take_link_session(
 const OAUTH_SESSION_TTL_SECS: i64 = 600;
 
 /// Providers whose token endpoint honors `code_verifier`. Google documents
-/// PKCE for web-server clients; Strava's authorize endpoint accepts it.
-/// Notion's does not, and sending an unknown parameter is not free — an
-/// authorize URL it rejects is a connect that fails on a screen we do not
-/// own. Add a provider here only after a successful round-trip against it.
+/// PKCE for web-server clients; Strava's authorize endpoint accepts it, and
+/// X's refuses a sign-in without it. Notion's does not, and sending an
+/// unknown parameter is not free — an authorize URL it rejects is a connect
+/// that fails on a screen we do not own. Add a provider here only after a
+/// successful round-trip against it, or when its docs require PKCE.
 fn supports_pkce(provider: &str) -> bool {
-    matches!(provider, "google" | "strava")
+    matches!(provider, "google" | "strava" | "x")
 }
 
 /// A PKCE `(verifier, S256 challenge)` pair. The verifier is 64 hex chars from
@@ -991,7 +1009,7 @@ async fn callback(
     // Exchange the provider's code → {secrets, metadata, expires_in, scopes}.
     // (Plaid returned above; it has no authorization code to exchange.)
     let exchanged = match provider.as_str() {
-        "google" | "strava" | "notion" => {
+        "google" | "strava" | "notion" | "x" => {
             exchange_oauth_code(&state, &provider, &cfg, &q, code_verifier.as_deref()).await
         }
         _ => Err("unknown provider".into()),
@@ -1033,6 +1051,18 @@ async fn callback(
     redirect_back(&return_url, &rust_state, "exchange_token", &token)
 }
 
+/// Providers whose token endpoint takes the client secret in a Basic header
+/// instead of the form body.
+fn uses_basic_auth(provider: &str) -> bool {
+    matches!(provider, "notion" | "x")
+}
+
+/// The Basic header for `cfg`'s client id and secret.
+fn basic_auth(cfg: &ProviderCfg) -> String {
+    let basic = base64::engine::general_purpose::STANDARD.encode(format!("{}:{}", cfg.client_id, cfg.client_secret));
+    format!("Basic {basic}")
+}
+
 /// Normalized payload before signing / on exchange-out.
 struct Normalized {
     secrets: Value,
@@ -1050,8 +1080,8 @@ async fn exchange_oauth_code(
 ) -> Result<Normalized, String> {
     let code = q.get("code").ok_or("missing code")?;
 
-    // Build the token request (Notion uses Basic auth + omits client creds in body;
-    // Google includes redirect_uri; Strava omits it).
+    // Build the token request (Notion and X use Basic auth + omit the secret
+    // in the body; Google includes redirect_uri; Strava omits it).
     let mut form: Vec<(&str, &str)> = vec![("grant_type", "authorization_code"), ("code", code)];
     // The PKCE half the session held back. Only present for providers we
     // sent a challenge to (`supports_pkce`).
@@ -1059,10 +1089,8 @@ async fn exchange_oauth_code(
         form.push(("code_verifier", v));
     }
     let mut req = state.http_client.post(&cfg.token_url);
-    if provider == "notion" {
-        let basic = base64::engine::general_purpose::STANDARD
-            .encode(format!("{}:{}", cfg.client_id, cfg.client_secret));
-        req = req.header(header::AUTHORIZATION, format!("Basic {basic}"));
+    if uses_basic_auth(provider) {
+        req = req.header(header::AUTHORIZATION, basic_auth(cfg));
         form.push(("redirect_uri", &cfg.redirect_uri));
     } else {
         form.push(("client_id", &cfg.client_id));
@@ -1075,7 +1103,7 @@ async fn exchange_oauth_code(
 
     let access = v.get("access_token").and_then(|x| x.as_str()).ok_or("no access_token")?.to_string();
     match provider {
-        "google" => {
+        "google" | "x" => {
             let scope = v.get("scope").and_then(|x| x.as_str()).map(String::from);
             Ok(Normalized {
                 secrets: json!({ "access_token": access, "refresh_token": v.get("refresh_token") }),
@@ -1757,14 +1785,17 @@ async fn refresh(
         .into_response();
     }
 
-    // Google / Strava: real refresh-token grant.
-    let form: Vec<(&str, &str)> = vec![
-        ("grant_type", "refresh_token"),
-        ("refresh_token", &refresh_token),
-        ("client_id", &cfg.client_id),
-        ("client_secret", &cfg.client_secret),
-    ];
-    let v = match send_form(state.http_client.post(&cfg.token_url), &form).await {
+    // Google / Strava / X: real refresh-token grant. X takes the secret in a
+    // Basic header.
+    let mut form: Vec<(&str, &str)> = vec![("grant_type", "refresh_token"), ("refresh_token", &refresh_token)];
+    let mut req = state.http_client.post(&cfg.token_url);
+    if uses_basic_auth(&provider) {
+        req = req.header(header::AUTHORIZATION, basic_auth(&cfg));
+    } else {
+        form.push(("client_id", &cfg.client_id));
+        form.push(("client_secret", &cfg.client_secret));
+    }
+    let v = match send_form(req, &form).await {
         Ok(v) => v,
         Err(e) => {
             let (status, body) = refresh_failure(&e);
@@ -2218,6 +2249,17 @@ mod tests {
         );
         assert_eq!(oauth_error_code("<html>Bad Gateway</html>"), None);
         assert_eq!(oauth_error_code(""), None);
+    }
+
+    #[test]
+    fn x_signs_in_with_pkce_a_basic_header_and_a_refresh_token() {
+        let cfg = provider_cfg("x").expect("x is a provider");
+        assert!(supports_pkce("x"), "X refuses a sign-in without PKCE");
+        assert!(uses_basic_auth("x"));
+        assert!(cfg.scopes.iter().any(|s| s == "bookmark.read"));
+        assert!(cfg.scopes.iter().any(|s| s == "offline.access"), "without it X issues no refresh token");
+        assert_eq!(cfg.token_url, "https://api.x.com/2/oauth2/token");
+        assert!(!uses_basic_auth("strava") && !uses_basic_auth("google"));
     }
 
     #[test]

@@ -123,14 +123,14 @@ afterEach(() => {
 });
 
 describe('Connect your phone', () => {
-	it('shows the steps and the code, with the phone on the screen it opens on', async () => {
+	it('shows a code to get the app and a way to pair, with no drawing before the phone pairs', async () => {
 		const onnext = await open();
 
-		expect(text()).toContain('Install Virtues on your iPhone');
+		expect(text()).toContain('Get the app');
+		expect(text()).toContain('Pair it');
 		expect(text()).toContain('123456');
 		expect(text()).toContain('http://192.168.1.20:8000');
-		expect(target.querySelector('.phone-picture')?.textContent).toContain("Scan your server's code");
-		expect(screenRows()).toEqual([]);
+		expect(target.querySelector('.phone-picture')).toBeNull();
 
 		button('Skip for now')!.click();
 		expect(fake.pass).toHaveBeenCalledWith('phone');

@@ -385,8 +385,8 @@ export interface AppletLastRun {
  */
 export type AppletOrigin = 'source' | 'system' | 'user' | 'ai';
 
-/** A site, a skill, or a task that is the assistant's or the server's. */
-export type AppletKind = 'site' | 'server_task' | 'assistant_task' | 'skill';
+/** A site, a skill, or a task of the server's. */
+export type AppletKind = 'site' | 'server_task' | 'skill';
 
 export interface Applet {
 	id: string;
@@ -411,9 +411,6 @@ export interface Applet {
 	origin: AppletOrigin;
 	/** What it is to the person who meets it, as the server decides it. */
 	kind: AppletKind;
-	/** The row in the task list that stands for it, when it is a task of the
-	 *  assistant's that repeats. The Tasks page shows it, and Sites does not. */
-	task_id?: string | null;
 	/** Polyglot escape: explicit argv to spawn instead of resolving a Cargo
 	 *  binary by `function_name`. Null when the action uses the function_name
 	 *  shortcut. */
@@ -685,13 +682,15 @@ export interface AppletLogEntry {
 	made?: RunMade[];
 }
 
-/** One thing a run made: a page, the rows it wrote into a table, a task. */
+/** One thing a run made or changed: a page, the rows it wrote into a table, a task. */
 export interface RunMade {
 	kind: 'page' | 'rows' | 'task';
 	/** The page or task id, or the table's name. */
 	ref_id: string;
 	title: string | null;
 	count: number;
+	/** `changed` for a page or task that was already there. */
+	change: 'made' | 'changed';
 }
 
 /** A page an applet's runs wrote, with the last time one of them did. */
@@ -1179,14 +1178,15 @@ export async function getAttention(): Promise<AttentionItem[]> {
 // One token mechanism for every device: the owner's authenticated session mints
 // a token, the new device redeems it at `/api/pair/consume`. In the apps the
 // person types the server's address and the token; a collector takes the token
-// directly. The response's `qr_svg` is the server's QR of `pair_url`, which
-// nothing here renders.
+// directly. The response's `scan_qr_svg` is the server's QR of the line
+// `virtues pair` prints, which the iPhone app pairs from by scanning.
 
 export interface PairMintResponse {
 	id: string;
 	token: string;
 	pair_url: string;
-	qr_svg: string;
+	/** Absent from an older server, whose QR held a link nothing pairs from. */
+	scan_qr_svg?: string;
 	expires_at: string;
 	/** The server's fingerprint, to show beside the code. Absent from an
 	 *  older server. */
@@ -1243,7 +1243,7 @@ export interface ImportResponse {
  * POST /api/chat-import/upload — multipart upload of a chat export: the zip
  * Claude or ChatGPT emails, or the conversations.json inside it. The server
  * reads which site each chat came from. Returns as soon as the import has
- * started; follow `run_id` in `listRuns({ applet_id: 'applet_chat_import' })`
+ * started; follow `run_id` in `listRuns({ applet_id: 'chat-import' })`
  * for the result. `chat-import.ts` does both. `onProgress` reports the
  * upload as a percentage; an export can be gigabytes.
  */
@@ -1354,7 +1354,9 @@ export async function initiatePairing(
 		source_id: minted.id,
 		token: minted.token,
 		pair_url: minted.pair_url,
-		server_fingerprint: minted.server_fingerprint ?? null
+		server_fingerprint: minted.server_fingerprint ?? null,
+		// Empty when the server could not draw it.
+		scan_qr_svg: minted.scan_qr_svg || null
 	};
 }
 
@@ -2527,12 +2529,11 @@ export interface PageListResponse {
 }
 
 // ============================================================================
-// Tasks — the to-do list the owner and the assistant share (/api/tasks)
+// Tasks — the owner's to-do list (/api/tasks)
 // ============================================================================
 
 export type TaskActor = 'owner' | 'assistant';
-/** `ready`: a request's run finished and its result waits for the owner. */
-export type TaskStatus = 'open' | 'active' | 'ready' | 'done' | 'dismissed';
+export type TaskStatus = 'open' | 'active' | 'done' | 'dismissed';
 export type RecurUnit = 'day' | 'week' | 'month' | 'year';
 
 /** Something a task is about: a thread or a subject. */
@@ -2552,7 +2553,6 @@ export interface Task {
 	id: string;
 	title: string;
 	notes: string | null;
-	assignee: TaskActor;
 	status: TaskStatus;
 	/** The deadline, a day, `YYYY-MM-DD`. */
 	due_on: string | null;
@@ -2599,26 +2599,6 @@ export interface Task {
 	closed_at: string | null;
 	created_at: string;
 	updated_at: string;
-	/** What a request's run produced, as markdown. */
-	result: string | null;
-	/** A page or other app URL the run made. */
-	result_url: string | null;
-	/** The request's own work chat. */
-	chat_id: string | null;
-	/** When the worker may run the request; null when it does not run on its own. */
-	next_run_at: string | null;
-	/** Failed runs in a row. */
-	attempts: number;
-	/** Set on the one row that stands for a task of the assistant's that
-	 *  repeats: the applet that runs it. Its result is replaced by each run,
-	 *  and opening it is all it asks. Absent from a server older than it. */
-	applet_id?: string | null;
-	/** The model the request's latest run used. Only reads carry it. */
-	run_model?: string | null;
-	/** Who paid for that run's calls: `wallet`, `byo` or `chatgpt_plan`. */
-	run_route?: 'wallet' | 'byo' | 'chatgpt_plan' | null;
-	/** Wallet spend across the request's runs, in micros-USD. */
-	spent_micros?: number | null;
 }
 
 export interface TaskEvent {
@@ -2634,7 +2614,6 @@ export interface TaskEvent {
 export interface NewTask {
 	title: string;
 	notes?: string | null;
-	assignee?: TaskActor;
 	due_on?: string | null;
 	planned_at?: string | null;
 	thread_id?: string | null;
@@ -2658,7 +2637,6 @@ export type TaskPatch = Partial<
 		Task,
 		| 'title'
 		| 'notes'
-		| 'assignee'
 		| 'status'
 		| 'due_on'
 		| 'planned_at'
@@ -2701,7 +2679,7 @@ async function taskOut<T extends { planned_at?: string | null }>(body: T): Promi
 
 export async function listTasks(
 	status: 'open' | 'closed' | 'all' = 'open',
-	filter: { assignee?: TaskActor; thread_id?: string; thing_id?: string } = {},
+	filter: { thread_id?: string; thing_id?: string } = {},
 ): Promise<Task[]> {
 	return (await apiGet<Task[]>('/tasks', { status, ...filter })).map(taskIn);
 }
@@ -2722,11 +2700,6 @@ export async function getTask(id: string): Promise<Task> {
 
 export async function createTask(task: NewTask): Promise<Task> {
 	return taskIn(await apiSend<Task>('POST', '/tasks', await taskOut(task)));
-}
-
-/** The owner opened the task. A task that repeats stops waiting and keeps its result. */
-export async function markTaskSeen(id: string): Promise<Task> {
-	return taskIn(await apiSend<Task>('POST', `/tasks/${encodeURIComponent(id)}/seen`, {}));
 }
 
 export async function updateTask(id: string, patch: TaskPatch): Promise<Task> {
@@ -3709,10 +3682,8 @@ export function revokePublication(id: string): Promise<Publication> {
 // The setup pass runs once, on the server. Setup asks for it as the person
 // leaves Connections and again at Meet yourself, and the server starts it
 // only the first time. It writes the last two weeks of day pages, computes
-// findings against the person's own history, and suggests threads.
-// Suggestions that touch health, intimacy, grief, family conflict, money
-// trouble or a habit the person may be trying to change come back in
-// `sensitive`, which the page keeps closed until the person opens it.
+// findings against the person's own history, and suggests threads, in one
+// list (`suggestions.ordinary`; the server's `sensitive` is always empty).
 
 export type SetupPassState = 'not_started' | 'running' | 'done';
 
@@ -3768,7 +3739,75 @@ export interface SetupMeet {
 	/** Newest first. */
 	days: SetupMeetDay[];
 	findings: SetupFinding[];
-	suggestions: { ordinary: ThreadSuggestion[]; sensitive: ThreadSuggestion[] };
+	suggestions: { ordinary: ThreadSuggestion[] };
+	/** The wall's cards your server reads from its own tables, and how far
+	 *  it has read each source. A server older than the wall sends none. */
+	wall?: SetupMeetWall;
+	/** What the compose step wrote, once: the first read, a pull quote,
+	 *  first tasks per suggested thread, and the skill's discoveries. A
+	 *  server older than the wall sends none. */
+	compose?: SetupMeetCompose;
+}
+
+export type SetupSourceId = 'messages' | 'calendar' | 'health' | 'places' | 'browser' | 'mail' | 'photos';
+
+export interface SetupMeetWall {
+	coming_up: { title: string; starts_at: string; all_day: boolean; route: string }[];
+	places: { name: string; route: string | null; lat: number; lon: number }[];
+	people: { name: string; route: string }[];
+	/** Favorite photos from any year, newest first. `when` is "Nov 26" this
+	 *  year and the year alone before. A server before favorites from any
+	 *  year sends `caption` only. */
+	photos: SetupMeetPhoto[];
+	/** `progress` 0 to 1, or null when your server can't tell how far along
+	 *  a source is. */
+	sources: { id: SetupSourceId; label: string; state: 'reading' | 'read'; progress: number | null }[];
+	/** Each night of the two weeks beside your usual range (the middle half
+	 *  of the nights before), or null with too few nights. */
+	sleep?: { nights: { date: string; hours: number }[]; usual: { low: number; high: number } | null } | null;
+}
+
+export interface SetupMeetPhoto {
+	caption: string | null;
+	place?: string | null;
+	when?: string;
+	src: string;
+	route: string;
+}
+
+/** Your longer history: people you have messaged for years, by the year it
+ *  started, and calendar places you go back to, said in words. */
+export interface SetupMeetYears {
+	people: { name: string; route: string; since: number }[];
+	places: { name: string; when: string }[];
+}
+
+export interface SetupTaskProposal {
+	id: string;
+	title: string;
+	from_route: string;
+	from_label: string;
+}
+
+export interface SetupDiscovery {
+	id: string;
+	title: string;
+	line: string;
+	routes: string[];
+}
+
+export interface SetupMeetCompose {
+	state: 'waiting' | 'running' | 'done' | 'skipped';
+	/** "Right now you're …": your life these two weeks, in one sentence. */
+	now_line?: string | null;
+	/** "For years: …": what runs through your longer history. */
+	always_line?: string | null;
+	first_read: { title: string; route: string; lede: string } | null;
+	quote: { text: string; route: string; label: string } | null;
+	/** By suggestion id. */
+	tasks: Record<string, SetupTaskProposal[]>;
+	discoveries: SetupDiscovery[];
+	years?: SetupMeetYears;
 }
 
 /** POST /api/setup/pass: start the setup pass. Idempotent. */
@@ -3786,9 +3825,10 @@ export function listThreadSuggestions(): Promise<ThreadSuggestion[]> {
 	return apiGet<ThreadSuggestion[]>('/thread-suggestions');
 }
 
-/** Make the suggested thread. */
-export function acceptThreadSuggestion(id: string): Promise<{ thread_id: string; route: string }> {
-	return apiSend('POST', `/thread-suggestions/${encodeURIComponent(id)}/accept`);
+/** Make the suggested thread, and from Meet yourself the first tasks kept
+ *  for it (`taskIds`, from `SetupMeetCompose.tasks`). */
+export function acceptThreadSuggestion(id: string, taskIds?: string[]): Promise<{ thread_id: string; route: string }> {
+	return apiSend('POST', `/thread-suggestions/${encodeURIComponent(id)}/accept`, taskIds ? { task_ids: taskIds } : undefined);
 }
 
 /** Set the suggestion aside. */

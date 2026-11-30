@@ -32,7 +32,7 @@
 	import SiteSwitch from '$lib/components/applets/SiteSwitch.svelte';
 	import FaceFrame from '$lib/components/applets/FaceFrame.svelte';
 	import { readAddress } from '$lib/applets/routes';
-	import { homeOf, isPlainSite, optionsOf, pageOf } from '$lib/applets/kind';
+	import { isPlainSite, optionsOf, pageOf } from '$lib/applets/kind';
 	import { isLate, problemOf, sentence } from '$lib/applets/standing';
 	import AtlasIcon from '$lib/components/sidebar/AtlasIcon.svelte';
 	import Icon from '$lib/components/Icon.svelte';
@@ -124,13 +124,6 @@
 	// what it is: a site that came with the server opens under /site.
 	$effect(() => {
 		if (!address) return;
-		// A task of the assistant's that repeats shows in Tasks. This page is
-		// only its options, so its own address opens the task: a pin or a
-		// link from before it had a task still lands on it.
-		if (loaded && address.side === 'home' && homeOf(loaded) !== pageOf(loaded)) {
-			windowShellStore.retarget(tab.id, homeOf(loaded), loaded.name);
-			return;
-		}
 		const now = !loaded ? address.route : address.side === 'options' ? optionsOf(loaded, address.open ?? undefined) : pageOf(loaded);
 		if (tab.route !== now) windowShellStore.updateTab(tab.id, { route: now });
 	});
@@ -240,6 +233,12 @@
 			const a = await firstFound(ids);
 			if (!current()) return;
 			const id = a.id;
+			// An old id is answered under the skill's name. The tab moves to
+			// that address first, so the page knows the applet as its own.
+			if (!ids.includes(id)) {
+				const route = here?.side === 'options' ? optionsOf(a, here.open ?? undefined) : pageOf(a);
+				windowShellStore.updateTab(tab.id, { route });
+			}
 			action = a;
 			windowShellStore.updateTab(tab.id, { label: a.name });
 			// Opening the page is reading what it made, so its "new" Inbox

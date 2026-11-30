@@ -104,27 +104,18 @@ fn chapters_line(
 /// The task list in one line: theirs by when it is due, and yours, with
 /// whether any results are waiting for them. "Yours" leaves out the tasks
 /// that repeat: their applets run them, so they are not requests to work.
-fn tasks_line(overdue: i64, due_today: i64, mine: i64, theirs: i64, ready: i64) -> Option<String> {
-    if mine == 0 && theirs == 0 && ready == 0 {
+fn tasks_line(overdue: i64, due_today: i64, open: i64) -> Option<String> {
+    if open == 0 {
         return None;
     }
-    let mut parts = vec![format!("{mine} open")];
+    let mut parts = vec![format!("{open} open")];
     if overdue > 0 {
         parts.push(format!("{overdue} overdue"));
     }
     if due_today > 0 {
         parts.push(format!("{due_today} due today"));
     }
-    let mut line = format!("Their task list (app_tasks): {}.", parts.join(", "));
-    if theirs > 0 {
-        line.push_str(&format!(" Assigned to you: {theirs} open."));
-    }
-    // No number here. A result that waits is not a backlog to report, and
-    // a count is something the assistant could say back to them.
-    if ready > 0 {
-        line.push_str(" Results are waiting for them (status ready).");
-    }
-    Some(line)
+    Some(format!("Their task list (app_tasks): {}.", parts.join(", ")))
 }
 
 /// Sub-section registry — one list, so assembly, the error policy, and the
@@ -356,19 +347,17 @@ async fn build_section(
             // Counts, never titles: enough to know the list is there and how
             // it stands, and a line that only changes when the list does. The
             // titles are one sql_query away when a turn is about them.
-            let (overdue, due_today, mine, theirs, ready): (i64, i64, i64, i64, i64) = sqlx::query_as(
+            let (overdue, due_today, open): (i64, i64, i64) = sqlx::query_as(
                 r#"SELECT
-                       COUNT(*) FILTER (WHERE assignee = 'owner' AND status <> 'ready' AND due_on < $1),
-                       COUNT(*) FILTER (WHERE assignee = 'owner' AND status <> 'ready' AND due_on = $1),
-                       COUNT(*) FILTER (WHERE assignee = 'owner' AND status <> 'ready'),
-                       COUNT(*) FILTER (WHERE assignee = 'assistant' AND status <> 'ready' AND applet_id IS NULL),
-                       COUNT(*) FILTER (WHERE status = 'ready')
-                   FROM app_tasks WHERE status IN ('open', 'active', 'ready')"#,
+                       COUNT(*) FILTER (WHERE due_on < $1),
+                       COUNT(*) FILTER (WHERE due_on = $1),
+                       COUNT(*)
+                   FROM app_tasks WHERE status IN ('open', 'active')"#,
             )
             .bind(today)
             .fetch_one(pool)
             .await?;
-            Ok(tasks_line(overdue, due_today, mine, theirs, ready))
+            Ok(tasks_line(overdue, due_today, open))
         }
         "people" => {
             // Recency, never significance: who has been AROUND these two
@@ -705,7 +694,7 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
-        sqlx::query("INSERT INTO app_tasks (id, title, origin, assignee) VALUES ('task_t2', 'Check the reply', 'assistant', 'assistant')")
+        sqlx::query("INSERT INTO app_tasks (id, title, origin) VALUES ('task_t2', 'Check the reply', 'assistant')")
             .execute(&pool)
             .await
             .unwrap();
@@ -733,7 +722,7 @@ mod tests {
             "Draft essay",
             "Garden",
             "Connected sources: Google.",
-            "Their task list (app_tasks): 1 open, 1 overdue. Assigned to you: 1 open.",
+            "Their task list (app_tasks): 2 open, 1 overdue.",
         ] {
             assert!(block.contains(needle), "missing {needle:?} in:\n{block}");
         }

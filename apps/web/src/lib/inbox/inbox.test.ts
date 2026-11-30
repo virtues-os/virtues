@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AttentionItem, Note, Task, TaskLink } from '$lib/api/client';
 import type { TimelineDay } from '$lib/timeline/day';
-import { buildItems, listSections, nextMove, noteRing, questionItem, reorderValues, SECTION_SHOWN, suggestionItem, taskRing, type Arrangement, type InboxItem } from './items';
+import { buildItems, listSections, noteRing, questionItem, reorderValues, SECTION_SHOWN, suggestionItem, taskRing, type Arrangement, type InboxItem } from './items';
 import { placeQuestion, reasonLine, type PlaceQuestion } from './questions';
 import { fitLabels, labelWidth, markBox } from './labels';
 import { CLOCK_X0, MAP_H, MAP_W, buildRoute, clockScale, dayBars, dayBounds, entriesAhead, geoBox, itemTime, stack } from './route';
@@ -14,7 +14,6 @@ function task(over: Partial<Task>): Task {
 		id: 'task_1',
 		title: 'Order a new chain',
 		notes: null,
-		assignee: 'owner',
 		status: 'open',
 		due_on: null,
 		planned_at: null,
@@ -25,29 +24,20 @@ function task(over: Partial<Task>): Task {
 		closed_at: null,
 		created_at: '2026-03-10T15:00:00Z',
 		updated_at: '2026-03-10T15:00:00Z',
-		result: null,
-		result_url: null,
-		chat_id: null,
-		next_run_at: null,
-		attempts: 0,
 		...over,
 	};
 }
 
 describe('rings', () => {
 	it('puts a task on the ring of its due day', () => {
-		expect(taskRing({ status: 'open', due_on: '2026-03-12' }, NOW)).toBe(1);
-		expect(taskRing({ status: 'open', due_on: '2026-03-13' }, NOW)).toBe(2);
-		expect(taskRing({ status: 'open', due_on: '2026-03-25' }, NOW)).toBe(3);
-		expect(taskRing({ status: 'open', due_on: null }, NOW)).toBe(3);
+		expect(taskRing({ due_on: '2026-03-12' }, NOW)).toBe(1);
+		expect(taskRing({ due_on: '2026-03-13' }, NOW)).toBe(2);
+		expect(taskRing({ due_on: '2026-03-25' }, NOW)).toBe(3);
+		expect(taskRing({ due_on: null }, NOW)).toBe(3);
 	});
 
 	it('keeps a task from an earlier day on Today', () => {
-		expect(taskRing({ status: 'open', due_on: '2026-03-10' }, NOW)).toBe(1);
-	});
-
-	it('puts a result that waits to be accepted on Now', () => {
-		expect(taskRing({ status: 'ready', due_on: null }, NOW)).toBe(0);
+		expect(taskRing({ due_on: '2026-03-10' }, NOW)).toBe(1);
 	});
 
 	it('puts a note on the ring of the day it stops mattering', () => {
@@ -105,7 +95,6 @@ describe('buildItems', () => {
 			tasks: [
 				task({ id: 'a', due_on: '2026-03-20' }),
 				task({ id: 'b', title: 'Buy seed trays', due_on: '2026-03-12' }),
-				task({ id: 'r', title: 'Review the week', status: 'ready', assignee: 'assistant', applet_id: 'applet_week' }),
 				task({ id: 'w', title: 'Plan the beds', due_on: '2026-03-14' }),
 			],
 			notes: [note],
@@ -114,10 +103,10 @@ describe('buildItems', () => {
 			now: NOW,
 		});
 		const ask: InboxItem = { key: 'ask:home', kind: 'needs', ring: 0, title: 'Is this home?', meta: '', threadId: null };
-		// Triage reads: what your server asks, then a new result to read. What
-		// it noticed is read on the day it matters.
+		// Triage holds what your server asks. What it noticed is read on the
+		// day it matters.
 		expect(shape(sectionsOf(items, 'time', { questions: [ask] }))).toEqual([
-			['Triage', ['ask:home', 'task:r']],
+			['Triage', ['ask:home']],
 			['Today', ['task:b']],
 			['This week', ['note:clash:a:b', 'task:w']],
 			['Later', ['task:a']],
@@ -164,13 +153,6 @@ describe('buildItems', () => {
 		// A thread has no person or place of its own.
 		expect(about(['/thread/t_bike'], 'people')).toBe('No person');
 		expect(about(['/task/call'], 'places')).toBe('No place');
-	});
-
-	it('treats a task you took back as yours, whatever status it kept', () => {
-		const [back] = buildItems({ tasks: [task({ id: 'back', status: 'ready', assignee: 'owner', due_on: '2026-03-20' })], notes: [], attention: [], active: new Set(), now: NOW });
-		expect(back).toMatchObject({ kind: 'task', ring: 3 });
-		expect(back.triage).toBeUndefined();
-		expect(back.meta).not.toBe('Result ready');
 	});
 
 	it('leaves out a section with nothing in it', () => {
@@ -342,30 +324,6 @@ describe('buildItems', () => {
 		expect(active[0].threadId).toBe('t_bike');
 		const parked = buildItems({ tasks: [task({ thread_id: 't_bike' })], notes: [], attention: [], active: new Set(), now: NOW });
 		expect(parked[0].threadId).toBeNull();
-	});
-
-	it('gives each task its next move: the assistant while it works, you once its result is ready', () => {
-		expect(nextMove(task({}))).toBe('you');
-		expect(nextMove(task({ status: 'active' }))).toBe('you');
-		expect(nextMove(task({ assignee: 'assistant' }))).toBe('assistant');
-		expect(nextMove(task({ assignee: 'assistant', status: 'active' }))).toBe('assistant');
-		expect(nextMove(task({ assignee: 'assistant', status: 'ready' }))).toBe('you');
-		// A task that repeats waits on the assistant until a new result is unread.
-		expect(nextMove(task({ assignee: 'assistant', applet_id: 'app_1' }))).toBe('assistant');
-		expect(nextMove(task({ assignee: 'assistant', applet_id: 'app_1', status: 'ready' }))).toBe('you');
-	});
-
-	it('leaves a request given to the assistant out of the Inbox, result or not', () => {
-		const tasks = [
-			task({ id: 'mine', title: 'Oil the hinges' }),
-			task({ id: 'working', title: 'Look up torque values', assignee: 'assistant', status: 'active' }),
-			task({ id: 'queued', title: 'Compare two chain brands', assignee: 'assistant' }),
-			task({ id: 'done', title: 'Find a bike shop', assignee: 'assistant', status: 'ready' }),
-			// A task of the assistant's own that repeats still brings its new result.
-			task({ id: 'weekly', title: 'Review the week', assignee: 'assistant', status: 'ready', applet_id: 'applet_week' }),
-		];
-		const inbox = buildItems({ tasks, notes: [], attention: [], active: new Set(), now: NOW });
-		expect(inbox.map((it) => it.key).sort()).toEqual(['task:mine', 'task:weekly']);
 	});
 });
 

@@ -9,15 +9,15 @@ const NOW = new Date(2026, 10, 24, 10, 0);
 
 const THREADS: Record<string, string> = { move: 'Moving to the new apartment', bread: 'Learning to bake bread', blank: '', rosa: 'Rosa Street garden' };
 
-function task(key: string, title: string, ring: 0 | 1 | 2 | 3, opts: { thread?: string; due?: string | null; ready?: boolean } = {}): InboxItem {
+function task(key: string, title: string, ring: 0 | 1 | 2 | 3, opts: { thread?: string; due?: string | null } = {}): InboxItem {
 	return {
 		key: `task:${key}`,
-		kind: opts.ready ? 'needs' : 'task',
+		kind: 'task',
 		ring,
 		title,
 		meta: '',
 		threadId: opts.thread ?? null,
-		task: { id: key, title, due_on: opts.due ?? null, status: opts.ready ? 'ready' : 'open' } as Task,
+		task: { id: key, title, due_on: opts.due ?? null, status: 'open' } as Task,
 	};
 }
 
@@ -148,14 +148,13 @@ describe('composeLetter', () => {
 		expect(said(letter(items), 'today')).toEqual(['Today you meant to a one, b two, c three and d four. You also meant to e five.']);
 	});
 
-	it('says what is ready, what your server noticed, and its questions', () => {
-		const l = letter([task('r', 'Weekly grocery prices', 0, { ready: true }), note('n', 'The movers come the morning after the dinner.', 1), question]);
+	it('says what your server noticed, and its questions', () => {
+		const l = letter([note('n', 'The movers come the morning after the dinner.', 1), question]);
 		expect(said(l, 'today')).toEqual([
-			'There is a new result for weekly grocery prices.',
 			'Your server noticed that the movers come the morning after the dinner.',
 			'Your server has a question about a place in Springfield. Is this where you work?',
 		]);
-		expect(l.parts[0].paras[2].ask?.key).toBe('ask:place:p1');
+		expect(l.parts[0].paras[1].ask?.key).toBe('ask:place:p1');
 	});
 
 	it('closes with what your server needs, in every range', () => {

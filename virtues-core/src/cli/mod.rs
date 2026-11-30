@@ -21,6 +21,8 @@ pub mod reindex;
 pub mod report_crash;
 pub mod reset;
 pub mod restore;
+pub mod search_eval;
+pub mod session_check;
 pub mod slots;
 pub mod storage;
 pub mod postgres_move;
@@ -443,6 +445,50 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
             }
             println!("Sessionized {} audio sessions across {} day(s).", total, dates.len());
             return Ok(());
+        }
+
+        Commands::SessionizeMessages => {
+            virtues.database.connect().await?;
+            let o = crate::sessionize::messages::run_pass(
+                virtues.database.pool(),
+                crate::sessionize::messages::Scope::Everything,
+            )
+            .await?;
+            println!(
+                "Cut {} conversations into {} sessions and {} exchanges; {} sessions removed; {} conversations failed.",
+                o.conversations, o.written.sessions, o.written.exchanges, o.written.removed, o.failed
+            );
+            if o.failed > 0 {
+                std::process::exit(1);
+            }
+        }
+
+        Commands::SummarizeConversations { days, limit } => {
+            virtues.database.connect().await?;
+            let since = chrono::Utc::now() - chrono::Duration::days(days);
+            let o = crate::sessionize::summaries::run_pass(virtues.database.pool(), since, limit, false).await?;
+            println!(
+                "Asked about {} conversations: {} titled, {} changed while asked and left for later, {} failed.",
+                o.asked, o.written, o.moved, o.failed
+            );
+            if o.failed > 0 {
+                std::process::exit(1);
+            }
+        }
+
+        Commands::SessionCheck { days } => {
+            virtues.database.connect().await?;
+            session_check::check(virtues.database.pool(), days).await?;
+        }
+
+        Commands::LabelGaps { count } => {
+            virtues.database.connect().await?;
+            session_check::label_gaps(virtues.database.pool(), count).await?;
+        }
+
+        Commands::SearchEval { set, k } => {
+            virtues.database.connect().await?;
+            search_eval::run(virtues.database.pool(), set, k).await?;
         }
 
         Commands::DaySummary { date, narrate_only, segment_only, from, to } => {

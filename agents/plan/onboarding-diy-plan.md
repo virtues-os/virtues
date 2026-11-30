@@ -177,3 +177,5 @@ Decided 2026-11-16: Welcome stays; the letter leaves Setup and waits at
 Arrival as "A note from us". The owner approved the revised flow sketched on
 the onboarding canvas ("Yes, build it"): Welcome, Server, Names,
 Connections, Subscription, Arrival.
+
+Changed 2026-11-29: Setup no longer links the letter; it waits in Pages.

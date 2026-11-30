@@ -83,6 +83,55 @@ after recovery and refuse it.
   hop in a pocket would bring back the keepalive traffic parking removed. On
   foreground it skips the poke and probe and builds immediately.
 
+## When the server restarts
+
+Found 2026-11-29, after a simulator that reached a scratch server could not
+get back in once that server was stopped and started again. Two causes, each
+reproduced in process with a server that is killed and started again with the
+same key and port (`crates/virtues-iroh/tests/server_restart.rs` keeps the
+first):
+
+- **A connection from before the restart swallows requests for about 30 s.**
+  The restarted server has none of the old QUIC state. The client's cached
+  connection still accepts a stream and the request bytes, and nothing answers
+  until QUIC's idle timeout closes it. The server cannot end it sooner: iroh
+  1.2 signs stateless resets with a key it draws at random for each endpoint
+  (`Blake3HmacKey::new` in its `socket.rs`), with no setting to keep one, so
+  the client discards the restarted server's resets. Every 6 s status probe in
+  that window timed out, and pages open in the app hung on the loopback.
+
+  The fix watches each wait (`QuietWatch` in `client.rs`). A live server
+  acknowledges what the client sends within a round trip, and both sides send
+  a keep-alive after 5 s without traffic. So a server that sends nothing for
+  4 s after a request, or for 10 s at any point of a wait, is gone. The client
+  then closes that connection, which fails every stream still waiting on it,
+  and the next request dials again. The watch counts decrypted frames (acks,
+  pings, stream data), not datagrams: a restarted server answers the client's
+  packets with stateless resets, and those count as received datagrams. The
+  status probe (`request_idempotent`) asks again on the fresh dial. The
+  loopback (`proxy_stream`) keeps the first request on each local connection
+  until the server answers, so it can send a GET or HEAD again on the fresh
+  dial. Any other method fails instead of being sent twice. A browser reuses
+  local connections, so later requests on one are watched too: each write
+  from the page arms the watch and the server's next bytes disarm it. Such a
+  request fails in 4 s and is not sent again, since the splice doesn't know
+  where it starts. When the watch's own ticks stop for 2 s or more, as when
+  iOS suspends the app, it starts counting again: that silence is the app's.
+- **An address that belongs to another server makes most dials fail at
+  once.** iroh sends a dial's first packets to every address it has for the
+  server. When another iroh endpoint at one of them answers first, the
+  handshake fails on that endpoint's key (`invalid peer certificate:
+  UnknownIssuer`) within milliseconds, and the right server logs `Accepting
+  incoming connection ended with error: timed out` for its half-open
+  handshake. Six of ten dials failed this way. In the simulator the stray
+  address was the paired host, `localhost`, resolved at the default iroh port,
+  where the Mac's own server listened. `build_client` now resolves the paired
+  host at the port the box reported, taken from one of its local addresses:
+  a box that uses a relay also reports its router's public mapping, whose
+  port can differ. A stray address can still get in when the paired host
+  name or address leads to another Virtues server, such as two servers that
+  answer to one `.local` name.
+
 ## Why not a Network Extension
 
 Tailscale is the reference, and its reliability comes from two things: a

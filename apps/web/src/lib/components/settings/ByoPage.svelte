@@ -26,7 +26,9 @@
 	 * your AI step also mounts): a sign-in in place of a key, for the text
 	 * work only. It is plain markup, so this page styles it. While the plan
 	 * is signed in it takes the text work ahead of the key, so this page's
-	 * lines about where calls go name only what the key still gets.
+	 * lines about where calls go name only what the key still gets. The
+	 * sign-in shows only while `chatgptPlanOffer.shown`, or when the server
+	 * is signed in or its sign-in ended, so the owner can sign out or back in.
 	 */
 	import { onMount } from 'svelte';
 	import { Button, Input } from '$lib';
@@ -37,6 +39,7 @@
 	import { confirmAction } from '$lib/stores/dialog.svelte';
 	import { modelSlots } from '$lib/stores/modelSlots.svelte';
 	import ChatGptPlan from '$lib/components/ai/ChatGptPlan.svelte';
+	import { chatgptPlanOffer } from '$lib/api/chatgptPlan';
 
 	type ByoStatus = {
 		configured: boolean;
@@ -102,6 +105,8 @@
 	/** A ChatGPT plan answers the text work, so the key gets only the rest.
 	 *  A state the server couldn't report reads as no plan here. */
 	const planConnected = $derived(modelSlots.plan === 'answering');
+	/** The ChatGPT sign-in, while it is offered or the server already has a plan. */
+	const showPlan = $derived(chatgptPlanOffer.shown || planConnected || modelSlots.plan === 'ended');
 	/** What goes to the key: every AI call, or what a plan can't answer. */
 	const keyGets = $derived(planConnected ? 'Image generation and transcription' : 'AI calls');
 	/** The same words inside a sentence. "AI" keeps its capitals. */
@@ -292,16 +297,18 @@
 		</div>
 	{/if}
 
-	<!-- The models a role runs on can change with the sign-in. -->
-	<section class="group plan">
-		<ChatGptPlan
-			onconnected={() => {
-				void modelSlots.load(true);
-				void modelSlots.loadPlan();
-			}}
-			onsignedout={() => void modelSlots.loadPlan()}
-		/>
-	</section>
+	{#if showPlan}
+		<!-- The models a role runs on can change with the sign-in. -->
+		<section class="group plan">
+			<ChatGptPlan
+				onconnected={() => {
+					void modelSlots.load(true);
+					void modelSlots.loadPlan();
+				}}
+				onsignedout={() => void modelSlots.loadPlan()}
+			/>
+		</section>
+	{/if}
 </SettingsPage>
 
 <style>

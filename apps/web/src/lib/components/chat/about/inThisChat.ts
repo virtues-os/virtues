@@ -10,7 +10,7 @@ import { getEntityTypeFromRoute, isRecordRoute, linkTarget, refIcon } from '$lib
 import { wordForMade } from '$lib/applets/words';
 
 /** What the chat made with the applet tool, as the row's label says it. */
-const WORD = { site: 'Site', task: 'Task', skill: 'Skill' } as const;
+const WORD = { site: 'Site', skill: 'Skill' } as const;
 
 export interface AsideItem {
 	/** Route or URL; one row per thing however often it appears. */

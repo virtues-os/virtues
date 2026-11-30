@@ -38,7 +38,7 @@
 	import { browser } from "$app/environment";
 	import { updateAssistantProfile, updateProfile } from "$lib/api/client";
 	import { DEFAULT_THEMES, getThemeChoice, setTheme, themeFor, type ThemeChoice } from "$lib/utils/theme";
-	import { isIOS, isIPad, isMacOS } from "$lib/utils/platform";
+	import { isIOS, isIPad, isMacOS, isPhoneBrowser } from "$lib/utils/platform";
 	import { background } from "$lib/stores/background.svelte";
 	import { downloadNote, readStyles, startDownload, thumbnail } from "$lib/backgrounds/controls";
 	import { parseSetting } from "$lib/backgrounds/resolve";
@@ -224,7 +224,11 @@
 			? `Your server is downloading ${downloadingTitle}. It becomes your background once the download finishes.`
 			: theme === "system"
 				? `Virtues follows ${device} between light and dark.`
-				: "Setup keeps its watercolor. Your background shows in the app.",
+				: (isIOS && !isIPad) || isPhoneBrowser
+					? "Your background shows in the app."
+					: backgroundOn
+						? "Your background shows behind Setup from here on, and in the app."
+						: "Pick a background to see it behind Setup and in the app.",
 	);
 	/** Home, as the day line names it: the city typed, unless it is a listed
 	 *  city whose zone isn't the one chosen. Then the zone names it. */

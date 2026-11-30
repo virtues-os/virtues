@@ -1,8 +1,9 @@
 /**
  * The Server step. Where Virtues runs, before the search for a server: a card
- * per answer. On a Mac, a separate server, this Mac and a server you already have; on an iPhone, which cannot be the server, no
- * card for itself. "Find my server" goes on to the scan or the search, and
- * Back returns. On a device that is already paired, the same page says so
+ * per answer, a separate server and, on a Mac, this Mac for now (an iPhone
+ * cannot be the server), and under them a band for a server you already
+ * have. Its "Find my server" goes on to the scan or the search, and Back
+ * returns. On a device that is already paired, the same page says so
  * and goes on with Continue. Then the search, the address and code, pairing,
  * and the install on this Mac, including one already running when the step
  * opens.
@@ -54,11 +55,13 @@ let mounted: ReturnType<typeof mount> | null = null;
 const text = () => (target.textContent ?? '').replace(/\s+/g, ' ');
 const button = (name: string) =>
 	[...target.querySelectorAll('button')].find((b) => b.textContent?.trim() === name) as HTMLButtonElement | undefined;
-/** The card for an answer: `mini`, `here` or `have`. */
+/** The card for an answer: `mini` or `here`. */
 const radio = (value: string) =>
 	target.querySelector<HTMLButtonElement>(`[role="radio"][aria-describedby="server-line-${value}"]`);
 const picked = (value: string) => radio(value)?.getAttribute('aria-checked') === 'true';
 const h1 = () => target.querySelector('h1')?.textContent;
+/** The install section under way. */
+const current = () => target.querySelector('[aria-current="step"]')?.textContent?.trim();
 const fields = () => [...target.querySelectorAll<HTMLInputElement>('form input')];
 /** Type into a field the way a person does: its value, then the input event. */
 function type(el: HTMLInputElement, value: string) {
@@ -106,10 +109,13 @@ describe('Where Virtues runs', () => {
 		expect(text()).toContain('Virtues runs on a computer you own, called your server.');
 		expect(text()).toContain('A separate server');
 		expect(text()).toContain('Recommended');
-		expect(text()).toContain('I already have a server');
+		expect(text()).toContain('Already have a server?');
+		expect(text()).toContain('Find it on this network, or type its address and code.');
+		expect(radio('have')).toBeNull();
 		expect(text()).toContain('Choose a mini computer');
 		expect(text()).toContain('curl -sSL https://virtues.com/sh | sudo sh');
 		expect(text()).toContain('This Mac, for now');
+		expect(text()).toContain('Not recommended for lasting use');
 		expect(radio('here')).not.toBeNull();
 		expect(text()).not.toMatch(/Mac mini/i);
 		expect(picked('mini')).toBe(true);
@@ -141,7 +147,8 @@ describe('Where Virtues runs', () => {
 		// Outside the Mac app the install cannot run, and nothing says it is coming.
 		expect(button('Install on this Mac')?.disabled).toBe(true);
 		expect(text()).not.toContain("isn't available yet");
-		expect(button('Find my server')).toBeUndefined();
+		// The band under the cards stays for someone who has a server already.
+		expect(button('Find my server')).toBeDefined();
 		expect(text()).not.toContain('curl');
 
 		radio('mini')!.click();
@@ -154,31 +161,32 @@ describe('Where Virtues runs', () => {
 	it('never calls either computer more private', () => {
 		mounted = mount(StepServer, { target, props: { onpaired: vi.fn() } });
 		flushSync();
-		for (const id of ['mini', 'here', 'have']) {
+		for (const id of ['mini', 'here']) {
 			radio(id)!.click();
 			flushSync();
 			expect(text()).not.toMatch(/private/i);
 		}
 	});
 
-	it('tells a Mac that a paired iPhone can make it a code', () => {
+	it('tells a Mac that a paired iPhone can make it a code', async () => {
 		mounted = mount(StepServer, { target, props: { onpaired: vi.fn() } });
 		flushSync();
-		radio('have')!.click();
+		button('Find my server')!.click();
+		await vi.waitFor(() => expect(prePair.serversOnNetwork).toHaveBeenCalled());
+		flushSync();
+		button('Enter address and code')!.click();
 		flushSync();
 		expect(text()).toContain('If your iPhone already uses your server, it can make a code for you.');
 		expect(text()).toContain('open Devices and choose Add a device.');
 	});
 
-	it('finds a server set up before the same way, with a card of its own', async () => {
+	it('finds a server set up before from the band under the cards, whichever card is picked', async () => {
 		mounted = mount(StepServer, { target, props: { onpaired: vi.fn() } });
 		flushSync();
-		radio('have')!.click();
+		radio('here')!.click();
 		flushSync();
-		expect(picked('have')).toBe(true);
-		expect(text()).toContain('Next, find it on this network, or type its address and code.');
+		expect(text()).toContain('Find it on this network, or type its address and code.');
 		expect(text()).not.toContain('scan');
-		expect(text()).not.toContain('curl');
 		button('Find my server')!.click();
 		await vi.waitFor(() => expect(prePair.serversOnNetwork).toHaveBeenCalled());
 	});
@@ -194,10 +202,8 @@ describe('Where Virtues runs', () => {
 		expect(text()).toContain('A separate server');
 		expect(text()).not.toContain('for now');
 		expect(radio('here')).toBeNull();
-		expect(radio('have')).not.toBeNull();
-		radio('have')!.click();
-		flushSync();
-		expect(text()).toContain('Next, scan its code, find it on this network, or type its address and code.');
+		expect(radio('mini')).not.toBeNull();
+		expect(text()).toContain('Scan its code, find it on this network, or type its address and code.');
 
 		button('Find my server')!.click();
 		flushSync();
@@ -228,8 +234,9 @@ describe('Where Virtues runs, on a paired device', () => {
 		expect(button('Find my server')).toBeUndefined();
 
 		// Continue stays whichever choice is open.
-		radio('have')!.click();
+		radio('here')!.click();
 		flushSync();
+		expect(button('Install on this Mac')).toBeUndefined();
 		button('Continue')!.click();
 		expect(oncontinue).toHaveBeenCalledOnce();
 		expect(prePair.serversOnNetwork).not.toHaveBeenCalled();
@@ -313,10 +320,15 @@ describe('Install on this Mac', () => {
 		expect(target.querySelector('h1')?.textContent).toBe('Installing Virtues on this Mac');
 		expect(text()).toContain('macOS asks for your password once, and the install takes a few minutes.');
 		expect(text()).toContain('Keep this Mac awake until it finishes.');
-		expect(text()).toContain('Checking this Mac…');
+		// Every section is listed from the start, the first one under way.
+		expect(text()).toContain('Checking that the server runs');
+		expect(text()).toContain('Pairing this Mac with it');
+		expect(current()).toBe('Checking this Mac');
+		expect(text()).toContain('See mini computers');
 
 		await vi.advanceTimersByTimeAsync(1000);
-		expect(text()).toContain('Installing…');
+		// A section the list doesn't know is shown after the known ones.
+		expect(current()).toBe('Installing');
 
 		await vi.advanceTimersByTimeAsync(1000);
 		expect(prePair.pairByAddress).toHaveBeenCalledWith('http://127.0.0.1:8000', '123456', undefined);
@@ -362,7 +374,7 @@ describe('Install on this Mac', () => {
 		button('Install on this Mac')!.click();
 		await vi.advanceTimersByTimeAsync(0);
 		expect(text()).toContain('You closed the password prompt, so nothing was installed.');
-		expect(text()).not.toContain('Checking this Mac…');
+		expect(target.querySelector('li[data-state="failed"]')?.textContent?.trim()).toBe('Checking this Mac');
 		expect(prePair.pairByAddress).not.toHaveBeenCalled();
 
 		button('Back')!.click();
@@ -711,7 +723,7 @@ describe('Install on this Mac, when it goes wrong or is already running', () => 
 		await vi.advanceTimersByTimeAsync(0);
 
 		expect(h1()).toBe('Installing Virtues on this Mac');
-		expect(text()).toContain('Installing the server…');
+		expect(current()).toBe('Installing the server');
 		expect(onpairing).toHaveBeenCalled();
 		expect(bridge.startServerInstall).not.toHaveBeenCalled();
 

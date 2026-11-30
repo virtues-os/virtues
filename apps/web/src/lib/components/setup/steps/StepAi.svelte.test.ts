@@ -45,6 +45,7 @@ vi.mock("$lib/components/ai/ChatGptPlan.svelte", () => ({
 
 const { ApiError } = await import("$lib/api/client");
 const { default: StepAi } = await import("./StepAi.svelte");
+const { chatgptPlanOffer } = await import("$lib/api/chatgptPlan");
 
 let target: HTMLElement;
 let mounted: ReturnType<typeof mount> | null = null;
@@ -141,6 +142,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  chatgptPlanOffer.shown = false;
   if (mounted) unmount(mounted);
   mounted = null;
   target.remove();
@@ -149,7 +151,17 @@ afterEach(() => {
 });
 
 describe("Connect your AI", () => {
+  it("offers a subscription and your own AI while the ChatGPT plan is hidden", () => {
+    open();
+    const radios = [
+      ...target.querySelectorAll<HTMLInputElement>('input[type="radio"]'),
+    ];
+    expect(radios.map((r) => r.value)).toEqual(["sub", "byo"]);
+    expect(text()).not.toContain("ChatGPT");
+  });
+
   it("offers a subscription, a ChatGPT plan and your own AI, in that order", () => {
+    chatgptPlanOffer.shown = true;
     open();
 
     expect(target.querySelector("h1")?.textContent).toBe("Connect your AI");
@@ -171,6 +183,7 @@ describe("Connect your AI", () => {
   });
 
   it("says beside the choices who answers for the one picked, in plain words, and shows no sample answer", () => {
+    chatgptPlanOffer.shown = true;
     open();
 
     const means = () =>
@@ -465,6 +478,9 @@ describe("A subscription", () => {
 });
 
 describe("Your ChatGPT plan", () => {
+  beforeEach(() => {
+    chatgptPlanOffer.shown = true;
+  });
   it("mounts the sign-in when chosen, puts its button with the ways on, and reads the server again once it connects", () => {
     open();
     choose("chatgpt");

@@ -9,7 +9,7 @@
  */
 import type { Applet } from '$lib/api/client';
 import { whenInWords } from '$lib/utils/dateUtils';
-import { inSitesDoor, isYours, startsItself } from './kind';
+import { inSitesDoor, startsItself } from './kind';
 import { describeTriggers, failureReason, runFix } from './palette';
 
 /** How far past its due time a run can be before the applet needs you. */
@@ -142,23 +142,16 @@ export interface ServerTaskGroups {
 	whenAsked: Applet[];
 	/** One-time ones that already ran, yours included. */
 	finished: Applet[];
-	/** Sites of yours that need you. Your tasks that repeat say so in Tasks. */
+	/** Sites of yours that need you. */
 	yoursNeedingYou: Applet[];
 }
 
 /**
- * Whether the Server tasks page lists it: one of the server's own tasks, or
- * a task of the assistant's that came with the server. Those have no row in
- * Tasks (the morning examen), so this page is where they show and where you
- * turn one off. They never show in your own task list.
+ * The server's tasks that still run: what the Server tasks page lists. A
+ * skill that starts on a schedule is under Skills in Settings.
  */
-function isServerTask(a: Applet): boolean {
-	return a.kind === 'server_task' || (a.kind === 'assistant_task' && !isYours(a) && !a.task_id);
-}
-
-/** The server's tasks that still run. */
 export function serverTasks(applets: Applet[]): Applet[] {
-	return applets.filter((a) => !a.archived_at && isServerTask(a));
+	return applets.filter((a) => !a.archived_at && a.kind === 'server_task');
 }
 
 /**

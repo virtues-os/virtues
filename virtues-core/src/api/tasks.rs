@@ -1,12 +1,10 @@
-//! Tasks: one to-do list the owner and the assistant share.
+//! Tasks: the owner's to-do list, which the assistant can also write to.
 //!
 //! Every write goes through this module, which changes the row and appends
-//! its `app_task_events` entry in one transaction. The HTTP handlers, the
-//! chat tools and the request worker (`crate::task_runner`) all call it, so a
-//! task's history is complete whoever acted. See agents/plan/tasks-plan.md.
-//!
-//! A task assigned to the assistant is a request. Whenever a write leaves a
-//! request open, `queue_time` decides when the worker may run it.
+//! its `app_task_events` entry in one transaction. The HTTP handlers and the
+//! chat tools both call it, so a task's history is complete whoever acted.
+//! See agents/plan/tasks-plan.md. Work the server does on a schedule is a
+//! skill, never a task.
 //!
 //! A task is one step. It has one home at most: the thread it moves forward,
 //! or else the person, place, organization or thing it concerns. It can also
@@ -27,11 +25,10 @@ use crate::error::{Error, Result};
 use crate::ids::{generate_id, TASK_PREFIX};
 use crate::types::Timestamp;
 
-const TASK_COLUMNS: &str = "id, title, notes, assignee, status, due_on, planned_at, thread_id, \
+const TASK_COLUMNS: &str = "id, title, notes, status, due_on, planned_at, thread_id, \
      thing_id, person_id, place_id, org_id, recur_every, recur_unit, recurred_from_id, \
-     origin, source_url, sort_order, closed_at, created_at, updated_at, result, result_url, \
-     chat_id, next_run_at, attempts, applet_id, duration_minutes, is_duration_estimated, \
-     is_triaged";
+     origin, source_url, sort_order, closed_at, created_at, updated_at, duration_minutes, \
+     is_duration_estimated, is_triaged";
 
 /// What a task can have as its home, or be also about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -90,22 +87,7 @@ pub struct TaskLink {
 /// The units a task can recur in.
 const RECUR_UNITS: [&str; 4] = ["day", "week", "month", "year"];
 
-/// What a request's runs used, read from its work chat's AI calls: the
-/// model and purse of the latest call, and the wallet spend across all of
-/// them. Only reads return these; a write's `RETURNING` leaves them empty.
-const RUN_COLUMNS: &str = "\
-     (SELECT c.model FROM app_ai_calls c WHERE c.chat_id = app_tasks.chat_id \
-      ORDER BY c.created_at DESC LIMIT 1) AS run_model, \
-     (SELECT c.route FROM app_ai_calls c WHERE c.chat_id = app_tasks.chat_id \
-      ORDER BY c.created_at DESC LIMIT 1) AS run_route, \
-     (SELECT SUM(c.cost_micros)::bigint FROM app_ai_calls c \
-      WHERE c.chat_id = app_tasks.chat_id AND c.route = 'wallet') AS spent_micros";
-
-/// Failed runs in a row before the worker stops retrying and hands the
-/// request back to the owner as ready, with the failure as its result.
-pub const MAX_ATTEMPTS: i32 = 3;
-
-/// Who acted: signs every history entry, and is who a task is assigned to.
+/// Who acted: signs every history entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Actor {
@@ -147,8 +129,6 @@ impl Origin {
 pub enum Status {
     Open,
     Active,
-    /// A request's run finished and its result waits for the owner.
-    Ready,
     Done,
     Dismissed,
 }
@@ -158,7 +138,6 @@ impl Status {
         match self {
             Status::Open => "open",
             Status::Active => "active",
-            Status::Ready => "ready",
             Status::Done => "done",
             Status::Dismissed => "dismissed",
         }
@@ -174,7 +153,6 @@ pub struct Task {
     pub id: String,
     pub title: String,
     pub notes: Option<String>,
-    pub assignee: String,
     pub status: String,
     /// The deadline, a day.
     pub due_on: Option<NaiveDate>,
@@ -200,20 +178,6 @@ pub struct Task {
     pub closed_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
-    /// What a request's run produced, as markdown.
-    pub result: Option<String>,
-    /// A page or other app URL the run made.
-    pub result_url: Option<String>,
-    /// The request's own work chat.
-    pub chat_id: Option<String>,
-    /// When the worker may run the request. Null: it does not run on its own.
-    pub next_run_at: Option<Timestamp>,
-    /// Failed runs in a row.
-    pub attempts: i32,
-    /// Set on the one row that stands for an applet: a task of the
-    /// assistant's that repeats. The applet runner runs it, never the
-    /// request worker. See "A task that repeats" below.
-    pub applet_id: Option<String>,
     /// How long it takes, in minutes. Null until the owner says or the
     /// server estimates.
     pub duration_minutes: Option<i32>,
@@ -223,16 +187,6 @@ pub struct Task {
     /// The owner said the task is fine with no thread and no day, so the
     /// Inbox's Triage section leaves it out.
     pub is_triaged: bool,
-    /// The model the latest run used. See `RUN_COLUMNS`.
-    #[sqlx(default)]
-    pub run_model: Option<String>,
-    /// Who paid for the latest run's calls: `wallet` or `byo`.
-    #[sqlx(default)]
-    pub run_route: Option<String>,
-    /// Wallet spend across the request's runs, in micros-USD. BYO calls
-    /// report no cost, so they are not in it.
-    #[sqlx(default)]
-    pub spent_micros: Option<i64>,
     /// What else it is about, besides its home. Filled after the row is read.
     #[sqlx(skip)]
     pub also_about: Vec<TaskLink>,
@@ -252,12 +206,6 @@ pub struct TaskReminder {
 }
 
 impl Task {
-    /// Whether the request worker may run it: an open request. A task that
-    /// repeats is never queued, because its applet runs it.
-    fn is_queued(&self) -> bool {
-        self.assignee == "assistant" && self.status == "open" && self.applet_id.is_none()
-    }
-
     pub fn home(&self, kind: Subject) -> Option<&str> {
         match kind {
             Subject::Thread => self.thread_id.as_deref(),
@@ -300,24 +248,19 @@ pub struct TaskEvent {
 pub struct Writer {
     pub author: Actor,
     pub chat_id: Option<String>,
-    /// Set when the write comes from a request's own run. A run may not
-    /// create or hand over requests, or one request could start another
-    /// without end.
-    pub from_request: bool,
 }
 
 impl Writer {
     pub fn owner() -> Self {
-        Self { author: Actor::Owner, chat_id: None, from_request: false }
+        Self { author: Actor::Owner, chat_id: None }
     }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct ListFilter {
-    /// `open` (open, active and ready, the default), `closed` (done and
+    /// `open` (open and active, the default), `closed` (done and
     /// dismissed) or `all`.
     pub status: Option<String>,
-    pub assignee: Option<Actor>,
     pub thread_id: Option<String>,
     pub thing_id: Option<String>,
     pub person_id: Option<String>,
@@ -329,7 +272,6 @@ pub struct ListFilter {
 pub struct NewTask {
     pub title: String,
     pub notes: Option<String>,
-    pub assignee: Option<Actor>,
     pub due_on: Option<NaiveDate>,
     /// Apps older than API version 12 send the planned time as `due_at`.
     #[serde(alias = "due_at")]
@@ -360,7 +302,6 @@ pub struct TaskPatch {
     pub title: Option<String>,
     #[serde(default, deserialize_with = "double_option")]
     pub notes: Option<Option<String>>,
-    pub assignee: Option<Actor>,
     pub status: Option<Status>,
     #[serde(default, deserialize_with = "double_option")]
     pub due_on: Option<Option<NaiveDate>>,
@@ -392,11 +333,6 @@ pub struct TaskPatch {
     pub duration_minutes: Option<Option<i32>>,
     /// True keeps the task out of the Inbox's Triage section.
     pub is_triaged: Option<bool>,
-    /// Only the assistant writes a result, when it marks a request ready.
-    #[serde(skip)]
-    pub result: Option<String>,
-    #[serde(default, deserialize_with = "double_option")]
-    pub result_url: Option<Option<String>>,
 }
 
 /// Lets a JSON `null` mean "clear" while an absent key means "leave".
@@ -410,9 +346,9 @@ where
 
 pub async fn list_tasks(pool: &PgPool, filter: &ListFilter) -> Result<Vec<Task>> {
     let statuses: &[&str] = match filter.status.as_deref().unwrap_or("open") {
-        "open" => &["open", "active", "ready"],
+        "open" => &["open", "active"],
         "closed" => &["done", "dismissed"],
-        "all" => &["open", "active", "ready", "done", "dismissed"],
+        "all" => &["open", "active", "done", "dismissed"],
         other => {
             return Err(Error::InvalidInput(format!(
                 "unknown status filter '{other}' (open | closed | all)"
@@ -421,21 +357,19 @@ pub async fn list_tasks(pool: &PgPool, filter: &ListFilter) -> Result<Vec<Task>>
     };
     let statuses: Vec<String> = statuses.iter().map(|s| s.to_string()).collect();
     let sql = format!(
-        "SELECT {TASK_COLUMNS}, {RUN_COLUMNS} FROM app_tasks
+        "SELECT {TASK_COLUMNS} FROM app_tasks
          WHERE status = ANY($1)
-           AND ($2::text IS NULL OR assignee = $2)
-           AND ($3::text IS NULL OR thread_id = $3)
-           AND ($4::text IS NULL OR thing_id = $4)
-           AND ($5::text IS NULL OR person_id = $5)
-           AND ($6::text IS NULL OR place_id = $6)
-           AND ($7::text IS NULL OR org_id = $7)
+           AND ($2::text IS NULL OR thread_id = $2)
+           AND ($3::text IS NULL OR thing_id = $3)
+           AND ($4::text IS NULL OR person_id = $4)
+           AND ($5::text IS NULL OR place_id = $5)
+           AND ($6::text IS NULL OR org_id = $6)
          ORDER BY closed_at DESC NULLS FIRST, coalesce(planned_at::date, due_on) ASC NULLS LAST,
                   planned_at ASC NULLS LAST, sort_order ASC, created_at DESC
          LIMIT 1000"
     );
     let mut tasks = sqlx::query_as::<_, Task>(&sql)
         .bind(&statuses)
-        .bind(filter.assignee.map(Actor::as_str))
         .bind(&filter.thread_id)
         .bind(&filter.thing_id)
         .bind(&filter.person_id)
@@ -449,7 +383,7 @@ pub async fn list_tasks(pool: &PgPool, filter: &ListFilter) -> Result<Vec<Task>>
 }
 
 pub async fn get_task(pool: &PgPool, id: &str) -> Result<Task> {
-    let sql = format!("SELECT {TASK_COLUMNS}, {RUN_COLUMNS} FROM app_tasks WHERE id = $1");
+    let sql = format!("SELECT {TASK_COLUMNS} FROM app_tasks WHERE id = $1");
     let task = sqlx::query_as::<_, Task>(&sql)
         .bind(id)
         .fetch_optional(pool)
@@ -466,15 +400,15 @@ pub async fn get_task(pool: &PgPool, id: &str) -> Result<Task> {
 pub async fn open_tasks_about(pool: &PgPool, kind: Subject, id: &str) -> Result<(Vec<Task>, Vec<Task>)> {
     let column = kind.column();
     let order = "ORDER BY coalesce(planned_at::date, due_on) ASC NULLS LAST, planned_at ASC NULLS LAST, sort_order ASC, created_at DESC";
-    let open = "status IN ('open', 'active', 'ready')";
+    let open = "status IN ('open', 'active')";
     let mut home = sqlx::query_as::<_, Task>(&format!(
-        "SELECT {TASK_COLUMNS}, {RUN_COLUMNS} FROM app_tasks WHERE {column} = $1 AND {open} {order}"
+        "SELECT {TASK_COLUMNS} FROM app_tasks WHERE {column} = $1 AND {open} {order}"
     ))
     .bind(id)
     .fetch_all(pool)
     .await?;
     let mut also = sqlx::query_as::<_, Task>(&format!(
-        "SELECT {TASK_COLUMNS}, {RUN_COLUMNS} FROM app_tasks
+        "SELECT {TASK_COLUMNS} FROM app_tasks
          WHERE id IN (SELECT task_id FROM app_task_links WHERE {column} = $1) AND {open} {order}"
     ))
     .bind(id)
@@ -655,13 +589,6 @@ pub async fn create_tasks(
         let title = clean_title(&new.title)?;
         let due_on = new.due_on;
         let id = generate_id(TASK_PREFIX, &[&uuid::Uuid::new_v4().to_string()]);
-        let assignee = new.assignee.unwrap_or(Actor::Owner);
-        if assignee == Actor::Assistant && writer.from_request {
-            return Err(Error::InvalidInput(
-                "a request's run can add tasks for the owner only, not new requests".into(),
-            ));
-        }
-        let next_run_at = (assignee == Actor::Assistant).then(|| queue_time(new.planned_at));
         let thread_id = clean_text(new.thread_id);
         let thing_id = clean_text(new.thing_id);
         let person_id = clean_text(new.person_id);
@@ -683,34 +610,28 @@ pub async fn create_tasks(
             }
         }
         let (recur_every, recur_unit) = clean_recurrence(new.recur_every, new.recur_unit)?;
-        if recur_every.is_some() && assignee == Actor::Assistant {
-            return Err(requests_run_once());
-        }
         let duration_minutes = clean_duration(new.duration_minutes)?;
         // Keep the order they were given: the first ends up on top.
         let sort_order = top - (count - i) as f64;
         let sql = format!(
-            "INSERT INTO app_tasks (id, title, notes, assignee, due_on, planned_at, thread_id,
-                                    origin, source_url, sort_order, next_run_at,
+            "INSERT INTO app_tasks (id, title, notes, due_on, planned_at, thread_id,
+                                    origin, source_url, sort_order,
                                     thing_id, recur_every, recur_unit,
                                     person_id, place_id, org_id,
                                     duration_minutes, is_duration_estimated)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
-                     $18, $19)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
              RETURNING {TASK_COLUMNS}"
         );
         let mut task = sqlx::query_as::<_, Task>(&sql)
             .bind(&id)
             .bind(&title)
             .bind(clean_text(new.notes))
-            .bind(assignee.as_str())
             .bind(due_on)
             .bind(new.planned_at)
             .bind(&thread_id)
             .bind(origin.as_str())
             .bind(clean_text(new.source_url))
             .bind(sort_order)
-            .bind(next_run_at)
             .bind(&thing_id)
             .bind(recur_every)
             .bind(&recur_unit)
@@ -750,54 +671,12 @@ pub async fn update_task(
         one.remove(0)
     };
 
-    // A row that stands for an applet is the assistant's for good, and no
-    // status ends it: its applet is turned off or deleted. Opening it again
-    // is the one status change.
-    if before.applet_id.is_some() {
-        if patch.assignee.is_some_and(|a| a != Actor::Assistant) {
-            return Err(Error::InvalidInput(
-                "a task that repeats stays with the assistant. Turn it off or delete it from its page.".into(),
-            ));
-        }
-        if patch.status.is_some_and(|s| s != Status::Open) {
-            return Err(Error::InvalidInput(
-                "a task that repeats has no end to mark. Turn it off or delete it from its page.".into(),
-            ));
-        }
-        // A closed row is closed because its task has no more runs. Opening
-        // it by hand would leave an open row nothing can end; it opens again
-        // by itself when the task is given a schedule again.
-        if patch.status == Some(Status::Open) && before.closed_at.is_some() {
-            return Err(Error::InvalidInput(
-                "this task has finished. Give it a schedule again from its options and it opens by itself.".into(),
-            ));
-        }
-        // The row is named after its applet, and the next run would put the
-        // applet's name back.
-        if patch.title.as_deref().is_some_and(|t| !clean_title(t).is_ok_and(|c| c == before.title)) {
-            return Err(Error::InvalidInput(
-                "a task that repeats is named by what was set up. Rename it from its options.".into(),
-            ));
-        }
-    }
-
-    // Handing over a request that is open but not queued (one from before
-    // requests ran on their own) is how the owner starts it.
-    let start = patch.assignee == Some(Actor::Assistant) && before.is_queued() && before.next_run_at.is_none();
     let mut next = before.clone();
     if let Some(title) = &patch.title {
         next.title = clean_title(title)?;
     }
     if let Some(notes) = patch.notes {
         next.notes = clean_text(notes);
-    }
-    if let Some(assignee) = patch.assignee {
-        if assignee == Actor::Assistant && writer.from_request && before.assignee != "assistant" {
-            return Err(Error::InvalidInput(
-                "a request's run cannot hand a task to the assistant".into(),
-            ));
-        }
-        next.assignee = assignee.as_str().into();
     }
     // The deadline and the planned time are set apart: one never moves the other.
     if let Some(planned_at) = patch.planned_at {
@@ -858,7 +737,6 @@ pub async fn update_task(
         next.is_triaged = is_triaged;
     }
     if let Some(status) = patch.status {
-        check_status(status, &before, patch.result.as_deref(), writer)?;
         next.status = status.as_str().into();
         next.closed_at = match (status.is_closed(), before.closed_at) {
             (true, Some(at)) => Some(at),
@@ -867,40 +745,12 @@ pub async fn update_task(
         };
     }
 
-    if let Some(result) = &patch.result {
-        next.result = clean_text(Some(result.clone()));
-    }
-    if let Some(result_url) = patch.result_url {
-        next.result_url = clean_text(result_url);
-    }
-    // A result waits for the owner only while the task is the assistant's.
-    // Taking a task back makes it an ordinary open task of the owner's, so
-    // its result stops waiting to be accepted.
-    if before.assignee == "assistant" && next.assignee == "owner" && next.status == "ready" {
-        next.status = Status::Open.as_str().into();
-    }
-    if next.recur_every.is_some() && next.assignee == "assistant" {
-        return Err(requests_run_once());
-    }
-    // A request queues when a write leaves it open and it was not already
-    // waiting on the same time. A request that is not open never runs.
-    if next.is_queued() {
-        if !before.is_queued() || before.planned_at != next.planned_at || start {
-            next.next_run_at = Some(queue_time(next.planned_at));
-            next.attempts = 0;
-        }
-    } else {
-        next.next_run_at = None;
-    }
-
     let changes = edited_fields(&before, &next);
     let status_changed = before.status != next.status;
     let quiet_change = before.sort_order != next.sort_order
         || before.duration_minutes != next.duration_minutes
         || before.is_duration_estimated != next.is_duration_estimated
-        || before.is_triaged != next.is_triaged
-        || before.result != next.result
-        || before.next_run_at != next.next_run_at;
+        || before.is_triaged != next.is_triaged;
     if changes.is_empty() && !status_changed && !quiet_change {
         tx.commit().await?;
         return Ok(before);
@@ -908,12 +758,11 @@ pub async fn update_task(
 
     let sql = format!(
         "UPDATE app_tasks
-         SET title = $2, notes = $3, assignee = $4, status = $5, due_on = $6, planned_at = $7,
-             thread_id = $8, sort_order = $9, closed_at = $10, result = $11,
-             result_url = $12, next_run_at = $13, attempts = $14,
-             thing_id = $15, recur_every = $16, recur_unit = $17,
-             person_id = $18, place_id = $19, org_id = $20,
-             duration_minutes = $21, is_duration_estimated = $22, is_triaged = $23,
+         SET title = $2, notes = $3, status = $4, due_on = $5, planned_at = $6,
+             thread_id = $7, sort_order = $8, closed_at = $9,
+             thing_id = $10, recur_every = $11, recur_unit = $12,
+             person_id = $13, place_id = $14, org_id = $15,
+             duration_minutes = $16, is_duration_estimated = $17, is_triaged = $18,
              updated_at = now()
          WHERE id = $1
          RETURNING {TASK_COLUMNS}"
@@ -922,17 +771,12 @@ pub async fn update_task(
         .bind(id)
         .bind(&next.title)
         .bind(&next.notes)
-        .bind(&next.assignee)
         .bind(&next.status)
         .bind(next.due_on)
         .bind(next.planned_at)
         .bind(&next.thread_id)
         .bind(next.sort_order)
         .bind(next.closed_at)
-        .bind(&next.result)
-        .bind(&next.result_url)
-        .bind(next.next_run_at)
-        .bind(next.attempts)
         .bind(&next.thing_id)
         .bind(next.recur_every)
         .bind(&next.recur_unit)
@@ -959,8 +803,7 @@ pub async fn update_task(
         take_back_next_occurrence(&mut tx, id).await?;
     }
 
-    // Reordering and queueing alone are not history. A result shows in the
-    // status event that marks the request ready.
+    // Reordering alone is not history.
     if !changes.is_empty() && !extend_description_edit(&mut tx, id, writer, &changes).await? {
         append_event(&mut tx, id, writer, "edited", Value::Object(changes)).await?;
     }
@@ -975,43 +818,12 @@ pub async fn update_task(
         .await?;
     }
     tx.commit().await?;
-    // Read back with the run columns, so the list keeps showing where the
-    // request ran after the owner edits it.
-    if task.chat_id.is_some() {
-        return get_task(pool, id).await;
-    }
     Ok(task)
-}
-
-/// The status changes only some writers may make. `ready` belongs to the
-/// assistant and always carries a result. The assistant never closes its own
-/// request as done: it marks it ready, and the owner accepts it.
-fn check_status(status: Status, before: &Task, result: Option<&str>, writer: &Writer) -> Result<()> {
-    let request = before.assignee == "assistant";
-    match status {
-        Status::Ready if writer.author != Actor::Assistant || !request => Err(Error::InvalidInput(
-            "only the assistant marks a request ready".into(),
-        )),
-        Status::Ready if result.map_or(true, |r| r.trim().is_empty()) => {
-            Err(Error::InvalidInput("marking a request ready needs a `result`".into()))
-        }
-        Status::Done if writer.author == Actor::Assistant && request => Err(Error::InvalidInput(
-            "mark the request ready with a result; the owner closes it".into(),
-        )),
-        _ => Ok(()),
-    }
 }
 
 fn one_home() -> Error {
     Error::InvalidInput(
         "a task has one home: a thread, person, place, organization or thing. Pick one.".into(),
-    )
-}
-
-fn requests_run_once() -> Error {
-    Error::InvalidInput(
-        "a recurring task stays with the owner. Clear its recurrence to hand it to the assistant."
-            .into(),
     )
 }
 
@@ -1093,16 +905,15 @@ async fn open_next_occurrence(
         .ok_or_else(|| Error::InvalidInput("that recurrence runs past the calendar".into()))?;
     let id = generate_id(TASK_PREFIX, &[&uuid::Uuid::new_v4().to_string()]);
     sqlx::query(
-        "INSERT INTO app_tasks (id, title, notes, assignee, due_on, thread_id, thing_id,
+        "INSERT INTO app_tasks (id, title, notes, due_on, thread_id, thing_id,
                                 recur_every, recur_unit, recurred_from_id, origin, sort_order,
                                 person_id, place_id, org_id,
                                 duration_minutes, is_duration_estimated)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)",
     )
     .bind(&id)
     .bind(&done.title)
     .bind(&done.notes)
-    .bind(&done.assignee)
     .bind(due_on)
     .bind(&done.thread_id)
     .bind(&done.thing_id)
@@ -1151,329 +962,6 @@ async fn take_back_next_occurrence(tx: &mut Transaction<'_, Postgres>, id: &str)
     .execute(&mut **tx)
     .await?;
     Ok(())
-}
-
-/// When a newly queued request may run: at its planned time when it has one
-/// still ahead, otherwise now. A due day says when the owner wants the
-/// answer, not when to start.
-fn queue_time(planned_at: Option<Timestamp>) -> Timestamp {
-    let now = Timestamp::now();
-    planned_at.filter(|at| *at > now).unwrap_or(now)
-}
-
-// ── the request worker's writes ─────────────────────────────────────────────
-
-/// Take the next request that is due to run and mark it active, or `None`
-/// when nothing is due. `SKIP LOCKED` keeps two workers from taking the same
-/// request, though the box runs one.
-pub async fn claim_next_request(pool: &PgPool) -> Result<Option<Task>> {
-    let mut tx = pool.begin().await?;
-    let sql = format!(
-        "UPDATE app_tasks SET status = 'active', next_run_at = NULL, updated_at = now()
-         WHERE id = (
-             SELECT id FROM app_tasks
-             WHERE assignee = 'assistant' AND status = 'open' AND next_run_at <= now()
-               AND applet_id IS NULL
-             ORDER BY next_run_at
-             LIMIT 1
-             FOR UPDATE SKIP LOCKED
-         )
-         RETURNING {TASK_COLUMNS}"
-    );
-    let Some(task) = sqlx::query_as::<_, Task>(&sql).fetch_optional(&mut *tx).await? else {
-        tx.commit().await?;
-        return Ok(None);
-    };
-    let writer = Writer { author: Actor::Assistant, chat_id: task.chat_id.clone(), from_request: true };
-    append_event(&mut tx, &task.id, &writer, "status", json!({ "from": "open", "to": "active" })).await?;
-    tx.commit().await?;
-    Ok(Some(task))
-}
-
-/// Give a request its work chat on its first run.
-pub async fn set_request_chat(pool: &PgPool, id: &str, chat_id: &str) -> Result<()> {
-    sqlx::query("UPDATE app_tasks SET chat_id = $2 WHERE id = $1")
-        .bind(id)
-        .bind(chat_id)
-        .execute(pool)
-        .await?;
-    Ok(())
-}
-
-/// End a run with its answer: the request becomes ready with `result`. When
-/// the owner changed the request during the run (dismissed it, took it back),
-/// their change stands and the answer is only noted. When the run already
-/// marked it ready through `update_task`, that result stands.
-pub async fn finish_request_run(pool: &PgPool, id: &str, result: &str, writer: &Writer) -> Result<Task> {
-    let current = get_task(pool, id).await?;
-    if current.status == "active" && current.assignee == "assistant" {
-        let patch = TaskPatch {
-            status: Some(Status::Ready),
-            result: Some(result.to_string()),
-            ..Default::default()
-        };
-        let task = update_task(pool, id, patch, writer).await?;
-        sqlx::query("UPDATE app_tasks SET attempts = 0 WHERE id = $1")
-            .bind(id)
-            .execute(pool)
-            .await?;
-        return Ok(task);
-    }
-    // A request the run gave back already says why in its history; the
-    // run's closing words would only repeat it.
-    if current.status != "ready" && !given_back_last(pool, id).await? {
-        add_note(pool, id, result, writer).await?;
-    }
-    get_task(pool, id).await
-}
-
-/// Whether the newest entry in a task's history is the assistant giving it back.
-async fn given_back_last(pool: &PgPool, id: &str) -> Result<bool> {
-    let given_back: Option<bool> = sqlx::query_scalar(
-        "SELECT kind = 'note' AND COALESCE((body->>'given_back')::boolean, false)
-         FROM app_task_events WHERE task_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1",
-    )
-    .bind(id)
-    .fetch_optional(pool)
-    .await?;
-    // absent-ok: a task with no history has nothing given back; a failed
-    // query already returned through `?` above.
-    Ok(given_back.unwrap_or(false))
-}
-
-/// The assistant hands a request it cannot do back to the owner, from inside
-/// the request's own run: an errand in person, a call only they can make.
-/// The task becomes the owner's again and opens, out of the queue, and its
-/// history says why in the assistant's words. A task that repeats is never
-/// given back, since it belongs to the site that runs it.
-pub async fn give_back_request(pool: &PgPool, id: &str, reason: &str, writer: &Writer) -> Result<Task> {
-    let reason = reason.trim();
-    if reason.is_empty() {
-        return Err(Error::InvalidInput("say in one sentence why the owner has to do this".into()));
-    }
-    let mut tx = pool.begin().await?;
-    let sql = format!(
-        "UPDATE app_tasks
-         SET assignee = 'owner', status = 'open', next_run_at = NULL, attempts = 0, updated_at = now()
-         WHERE id = $1 AND assignee = 'assistant' AND status = 'active' AND applet_id IS NULL
-         RETURNING {TASK_COLUMNS}"
-    );
-    let Some(task) = sqlx::query_as::<_, Task>(&sql).bind(id).fetch_optional(&mut *tx).await? else {
-        return Err(Error::InvalidInput(
-            "only a request the assistant is working on now can be given back".into(),
-        ));
-    };
-    // One entry says it all: the task is the owner's again, open, and why.
-    // It is a note marked `given_back`, so the history shows it as such.
-    append_event(&mut tx, id, writer, "note", json!({ "text": reason, "given_back": true })).await?;
-    tx.commit().await?;
-    get_task(pool, &task.id).await
-}
-
-/// End a run that failed. The request goes back in the queue after a
-/// backoff, or, once it has failed `MAX_ATTEMPTS` times in a row, comes back
-/// to the owner as ready with what went wrong.
-pub async fn fail_request_run(pool: &PgPool, id: &str, error: &str, writer: &Writer) -> Result<Task> {
-    let current = get_task(pool, id).await?;
-    if current.status != "active" || current.assignee != "assistant" {
-        return Ok(current);
-    }
-    let attempts = current.attempts + 1;
-    if attempts >= MAX_ATTEMPTS {
-        let result = format!(
-            "I couldn't finish this. The last attempt failed with: {error}\n\n\
-             Reply to try again, or check the model settings if this keeps happening."
-        );
-        let task = finish_request_run(pool, id, &result, writer).await?;
-        sqlx::query("UPDATE app_tasks SET attempts = $2 WHERE id = $1")
-            .bind(id)
-            .bind(attempts)
-            .execute(pool)
-            .await?;
-        return Ok(task);
-    }
-
-    let mut tx = pool.begin().await?;
-    // 5 minutes, then 20: long enough for a provider outage to pass.
-    let backoff_minutes = 5 * i64::from(attempts).pow(2);
-    let sql = format!(
-        "UPDATE app_tasks
-         SET status = 'open', attempts = $2,
-             next_run_at = now() + make_interval(mins => $3), updated_at = now()
-         WHERE id = $1
-         RETURNING {TASK_COLUMNS}"
-    );
-    let task = sqlx::query_as::<_, Task>(&sql)
-        .bind(id)
-        .bind(attempts)
-        .bind(backoff_minutes as i32)
-        .fetch_one(&mut *tx)
-        .await?;
-    append_event(&mut tx, id, writer, "note", json!({ "text": format!("This run failed: {error}") })).await?;
-    append_event(&mut tx, id, writer, "status", json!({ "from": "active", "to": "open" })).await?;
-    tx.commit().await?;
-    Ok(task)
-}
-
-/// Requests left active when the server stopped mid-run go back in the
-/// queue. Only requests with a work chat are the worker's; a chat may have
-/// marked another request active and still be working on it.
-pub async fn requeue_interrupted_requests(pool: &PgPool) -> Result<u64> {
-    let done = sqlx::query(
-        "UPDATE app_tasks SET status = 'open', next_run_at = now(), updated_at = now()
-         WHERE assignee = 'assistant' AND status = 'active' AND chat_id IS NOT NULL
-           AND applet_id IS NULL",
-    )
-    .execute(pool)
-    .await?;
-    Ok(done.rows_affected())
-}
-
-// ---- A task that repeats ----------------------------------------------------
-//
-// "Write my week in review every Sunday" is an applet with a prompt and a
-// trigger, and the applet runner keeps running it: tasks cannot start on a
-// clock time or on new data, and have no memory, tables or limit of their
-// own. One row here stands for the whole of it, so it sits in the task list
-// beside the owner's own tasks. Its `applet_id` names the applet.
-//
-// The row is never a request to the worker. Its `next_run_at` stays null,
-// `is_queued` is false for it, and `claim_next_request` skips it. Each run's
-// result replaces the last, so a task ignored for a week is still one row.
-// Opening it clears it, and nothing has to be accepted.
-
-/// Open the row that stands for an applet, or return the one it has. A setup
-/// that renamed the applet renames the task. `thread_id` is the row's home
-/// when it is first opened and is left alone after that.
-pub async fn open_standing_task(
-    pool: &PgPool,
-    applet_id: &str,
-    title: &str,
-    notes: Option<&str>,
-    thread_id: Option<&str>,
-) -> Result<Task> {
-    let title = clean_title(title)?;
-    let notes = clean_text(notes.map(str::to_string));
-    let mut tx = pool.begin().await?;
-    // A thread that has been deleted is no home. The row opens without one.
-    let thread_id: Option<String> = match thread_id {
-        Some(id) => sqlx::query_scalar(Subject::Thread.exists_sql())
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await?,
-        None => None,
-    };
-    let top: f64 = sqlx::query_scalar("SELECT COALESCE(MIN(sort_order), 0) FROM app_tasks")
-        .fetch_one(&mut *tx)
-        .await?;
-    let id = generate_id(TASK_PREFIX, &[&uuid::Uuid::new_v4().to_string()]);
-    let sql = format!(
-        "INSERT INTO app_tasks (id, title, notes, assignee, origin, sort_order, thread_id, applet_id)
-         VALUES ($1, $2, $3, 'assistant', 'assistant', $4, $5, $6)
-         ON CONFLICT (applet_id) WHERE applet_id IS NOT NULL DO NOTHING
-         RETURNING {TASK_COLUMNS}"
-    );
-    let made = sqlx::query_as::<_, Task>(&sql)
-        .bind(&id)
-        .bind(&title)
-        .bind(&notes)
-        .bind(top - 1.0)
-        .bind(thread_id)
-        .bind(applet_id)
-        .fetch_optional(&mut *tx)
-        .await?;
-    let task = match made {
-        Some(task) => {
-            let writer = Writer { author: Actor::Assistant, chat_id: None, from_request: false };
-            append_event(&mut tx, &task.id, &writer, "created", json!({ "title": title })).await?;
-            task
-        }
-        None => {
-            // The row is named after its applet. Its notes are the owner's
-            // once the row exists, so they are left alone. A row that was
-            // closed when its applet finished opens again.
-            let sql = format!(
-                "UPDATE app_tasks
-                 SET title = $2,
-                     status = CASE WHEN status = 'done' THEN 'open' ELSE status END,
-                     closed_at = CASE WHEN status = 'done' THEN NULL ELSE closed_at END,
-                     updated_at = CASE WHEN title = $2 AND status <> 'done' THEN updated_at ELSE now() END
-                 WHERE applet_id = $1
-                 RETURNING {TASK_COLUMNS}"
-            );
-            sqlx::query_as::<_, Task>(&sql)
-                .bind(applet_id)
-                .bind(&title)
-                .fetch_one(&mut *tx)
-                .await?
-        }
-    };
-    tx.commit().await?;
-    Ok(task)
-}
-
-/// The id of the row that stands for an applet, when it has one.
-pub async fn standing_task_id(pool: &PgPool, applet_id: &str) -> Result<Option<String>> {
-    Ok(sqlx::query_scalar("SELECT id FROM app_tasks WHERE applet_id = $1")
-        .bind(applet_id)
-        .fetch_optional(pool)
-        .await?)
-}
-
-/// The applet behind a row finished, lost its schedule or gained a view, so
-/// the row has nothing more to wait for. It closes as done and keeps its last
-/// result. A row with a result the owner has not opened stays as it is, and
-/// closes when they open it (`repeating_tasks::settle`).
-pub async fn close_standing_task(pool: &PgPool, applet_id: &str) -> Result<()> {
-    sqlx::query(
-        "UPDATE app_tasks SET status = 'done', closed_at = now(), updated_at = now()
-         WHERE applet_id = $1 AND status = 'open'",
-    )
-    .bind(applet_id)
-    .execute(pool)
-    .await?;
-    Ok(())
-}
-
-/// A run of the applet finished with something to read. Its result replaces
-/// the one the row had. When `new` is true the row waits as `ready` until the
-/// owner opens it; a run the owner started themselves is not new to them, so
-/// the row keeps its status. False when the applet has no row, or its row is
-/// closed.
-pub async fn file_standing_result(
-    pool: &PgPool,
-    applet_id: &str,
-    result: &str,
-    result_url: Option<&str>,
-    new: bool,
-) -> Result<bool> {
-    let Some(result) = clean_text(Some(result.to_string())) else {
-        return Ok(false);
-    };
-    let filed = sqlx::query(
-        "UPDATE app_tasks
-         SET result = $2, result_url = $3,
-             status = CASE WHEN $4 THEN 'ready' ELSE status END, updated_at = now()
-         WHERE applet_id = $1 AND status IN ('open', 'active', 'ready')",
-    )
-    .bind(applet_id)
-    .bind(result)
-    .bind(result_url)
-    .bind(new)
-    .execute(pool)
-    .await?;
-    Ok(filed.rows_affected() > 0)
-}
-
-/// The owner opened a task that repeats, which is all its result asks of
-/// them. It goes back to `open` and keeps the result. Any other task is
-/// returned as it is.
-pub async fn mark_standing_seen(pool: &PgPool, id: &str) -> Result<Task> {
-    sqlx::query("UPDATE app_tasks SET status = 'open' WHERE id = $1 AND applet_id IS NOT NULL AND status = 'ready'")
-        .bind(id)
-        .execute(pool)
-        .await?;
-    get_task(pool, id).await
 }
 
 pub async fn add_note(pool: &PgPool, id: &str, text: &str, writer: &Writer) -> Result<TaskEvent> {
@@ -1570,7 +1058,6 @@ fn edited_fields(before: &Task, after: &Task) -> Map<String, Value> {
     };
     put("title", json!(before.title), json!(after.title));
     put("notes", json!(before.notes), json!(after.notes));
-    put("assignee", json!(before.assignee), json!(after.assignee));
     put("due_on", json!(before.due_on), json!(after.due_on));
     put("planned_at", json!(before.planned_at), json!(after.planned_at));
     put("thread_id", json!(before.thread_id), json!(after.thread_id));
@@ -1581,7 +1068,6 @@ fn edited_fields(before: &Task, after: &Task) -> Map<String, Value> {
     put("also_about", json!(before.also_about), json!(after.also_about));
     put("recur_every", json!(before.recur_every), json!(after.recur_every));
     put("recur_unit", json!(before.recur_unit), json!(after.recur_unit));
-    put("result_url", json!(before.result_url), json!(after.result_url));
     out
 }
 
@@ -1604,7 +1090,7 @@ pub async fn estimate_duration(pool: &PgPool, task_id: &str) -> Result<Option<i3
     }
     let task: Option<(String, Option<String>)> = sqlx::query_as(
         "SELECT title, notes FROM app_tasks
-         WHERE id = $1 AND duration_minutes IS NULL AND assignee = 'owner' AND status = 'open'",
+         WHERE id = $1 AND duration_minutes IS NULL AND status = 'open'",
     )
     .bind(task_id)
     .fetch_optional(pool)
@@ -1641,7 +1127,7 @@ pub async fn estimate_duration(pool: &PgPool, task_id: &str) -> Result<Option<i3
 /// Estimate each of these tasks that has no time, in the background. A
 /// failed estimate is logged and the task keeps no time.
 pub fn estimate_durations_later(pool: &PgPool, tasks: &[Task]) {
-    for task in tasks.iter().filter(|t| t.duration_minutes.is_none() && t.assignee == "owner") {
+    for task in tasks.iter().filter(|t| t.duration_minutes.is_none()) {
         let pool = pool.clone();
         let id = task.id.clone();
         tokio::spawn(async move {
@@ -1715,7 +1201,7 @@ mod tests {
         assert_eq!(open.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["Renew passport", "Book the dentist"]);
 
         let id = &made[0].id;
-        let assistant = Writer { author: Actor::Assistant, chat_id: Some("chat_x".into()), from_request: false };
+        let assistant = Writer { author: Actor::Assistant, chat_id: Some("chat_x".into()) };
         let edited = update_task(
             &pool,
             id,
@@ -1776,21 +1262,11 @@ mod tests {
         assert!(create_tasks(&pool, vec![none], Origin::Owner, &owner).await.is_err());
     }
 
-    /// Taking a task back from the assistant opens it, even when a result
-    /// was waiting, and a task kept as it is stays out of Triage.
+    /// A new task waits to be sorted, and one kept as it is stays out of
+    /// Triage.
     #[sqlx::test(migrations = "./migrations")]
-    async fn a_task_taken_back_is_open_and_one_kept_stays_kept(pool: PgPool) {
+    async fn a_task_kept_as_it_is_stays_kept(pool: PgPool) {
         let owner = Writer::owner();
-        let ask = NewTask { assignee: Some(Actor::Assistant), ..new("Compare two chain brands") };
-        let task = create_tasks(&pool, vec![ask], Origin::Owner, &owner).await.unwrap().remove(0);
-        sqlx::query("UPDATE app_tasks SET status = 'ready', next_run_at = NULL WHERE id = $1")
-            .bind(&task.id)
-            .execute(&pool)
-            .await
-            .unwrap();
-        let back = update_task(&pool, &task.id, TaskPatch { assignee: Some(Actor::Owner), ..Default::default() }, &owner).await.unwrap();
-        assert_eq!((back.assignee.as_str(), back.status.as_str()), ("owner", "open"));
-
         let loose = create_tasks(&pool, vec![new("Oil the hinges")], Origin::Owner, &owner).await.unwrap().remove(0);
         assert!(!loose.is_triaged, "a new task waits to be sorted");
         let kept = update_task(&pool, &loose.id, TaskPatch { is_triaged: Some(true), ..Default::default() }, &owner).await.unwrap();
@@ -1818,7 +1294,7 @@ mod tests {
         assert_eq!(kinds(&list_events(&pool, &task.id).await.unwrap()), ["created", "edited", "edited", "edited"]);
 
         // The assistant's edit does not fold into yours.
-        update_task(&pool, &task.id, describe("Three trays"), &Writer { author: Actor::Assistant, chat_id: None, from_request: false }).await.unwrap();
+        update_task(&pool, &task.id, describe("Three trays"), &Writer { author: Actor::Assistant, chat_id: None }).await.unwrap();
         assert_eq!(list_events(&pool, &task.id).await.unwrap().len(), 5);
 
         // An older description edit is left as it was.
@@ -1827,7 +1303,7 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        update_task(&pool, &task.id, describe("Four trays"), &Writer { author: Actor::Assistant, chat_id: None, from_request: false }).await.unwrap();
+        update_task(&pool, &task.id, describe("Four trays"), &Writer { author: Actor::Assistant, chat_id: None }).await.unwrap();
         assert_eq!(list_events(&pool, &task.id).await.unwrap().len(), 6);
     }
 
@@ -1876,282 +1352,6 @@ mod tests {
         // The model could not tell.
         assert_eq!(read_minutes("0"), None);
         assert_eq!(read_minutes("It depends."), None);
-    }
-
-    fn request(title: &str) -> NewTask {
-        NewTask { assignee: Some(Actor::Assistant), ..new(title) }
-    }
-
-    /// An applet for a task that repeats to stand for.
-    async fn applet(pool: &PgPool, id: &str, name: &str) {
-        sqlx::query("INSERT INTO app_applets (id, name, owner) VALUES ($1, $2, 'ai')")
-            .bind(id)
-            .bind(name)
-            .execute(pool)
-            .await
-            .unwrap();
-    }
-
-    /// A task that repeats is one row for its applet. The request worker
-    /// never takes it, each result replaces the last, and opening it clears
-    /// it.
-    #[sqlx::test(migrations = "./migrations")]
-    async fn a_task_that_repeats_is_one_row_the_worker_never_runs(pool: PgPool) {
-        applet(&pool, "applet_user__week_in_review", "Week in review").await;
-        let task = open_standing_task(&pool, "applet_user__week_in_review", "Week in review", Some("Looks back over your week."), None)
-            .await
-            .unwrap();
-        assert_eq!((task.assignee.as_str(), task.status.as_str()), ("assistant", "open"));
-        assert!(task.next_run_at.is_none());
-        assert!(claim_next_request(&pool).await.unwrap().is_none(), "its applet runs it, the worker does not");
-
-        // Opening it again renames it and makes no second row.
-        let again = open_standing_task(&pool, "applet_user__week_in_review", "Sunday review", None, None).await.unwrap();
-        assert_eq!((again.id.as_str(), again.title.as_str()), (task.id.as_str(), "Sunday review"));
-        assert_eq!(again.notes.as_deref(), Some("Looks back over your week."));
-        assert_eq!(standing_task_id(&pool, "applet_user__week_in_review").await.unwrap().as_deref(), Some(task.id.as_str()));
-
-        // Two results before the owner looks are still one row with the newer one.
-        assert!(file_standing_result(&pool, "applet_user__week_in_review", "A quiet week.", None, true).await.unwrap());
-        assert!(file_standing_result(&pool, "applet_user__week_in_review", "A full week.", Some("/page/page_1"), true).await.unwrap());
-        let ready = get_task(&pool, &task.id).await.unwrap();
-        assert_eq!((ready.status.as_str(), ready.result.as_deref(), ready.result_url.as_deref()), ("ready", Some("A full week."), Some("/page/page_1")));
-        assert_eq!(list_tasks(&pool, &ListFilter::default()).await.unwrap().len(), 1);
-
-        // Opening it clears it and keeps the result. It is still not queued.
-        let seen = mark_standing_seen(&pool, &task.id).await.unwrap();
-        assert_eq!((seen.status.as_str(), seen.result.as_deref()), ("open", Some("A full week.")));
-        assert!(seen.next_run_at.is_none());
-        assert!(claim_next_request(&pool).await.unwrap().is_none());
-
-        // Even a row with a time on it is not the worker's.
-        sqlx::query("UPDATE app_tasks SET next_run_at = now() WHERE id = $1").bind(&task.id).execute(&pool).await.unwrap();
-        assert!(claim_next_request(&pool).await.unwrap().is_none());
-
-        // An empty result, and an applet with no row, file nothing.
-        assert!(!file_standing_result(&pool, "applet_user__week_in_review", "  ", None, true).await.unwrap());
-        assert!(!file_standing_result(&pool, "applet_user__nothing", "Hello.", None, true).await.unwrap());
-    }
-
-    /// The owner cannot take a task that repeats, or end it by a status. An
-    /// edit that leaves it open does not queue it.
-    #[sqlx::test(migrations = "./migrations")]
-    async fn a_task_that_repeats_is_not_taken_ended_or_queued_by_an_edit(pool: PgPool) {
-        applet(&pool, "applet_user__week_in_review", "Week in review").await;
-        let id = open_standing_task(&pool, "applet_user__week_in_review", "Week in review", None, None).await.unwrap().id;
-        file_standing_result(&pool, "applet_user__week_in_review", "A full week.", None, true).await.unwrap();
-
-        let take = update_task(&pool, &id, TaskPatch { assignee: Some(Actor::Owner), ..Default::default() }, &Writer::owner()).await;
-        assert!(take.unwrap_err().to_string().contains("stays with the assistant"));
-        let end = update_task(&pool, &id, TaskPatch { status: Some(Status::Done), ..Default::default() }, &Writer::owner()).await;
-        assert!(end.unwrap_err().to_string().contains("no end to mark"));
-
-        // Its name is its applet's, and its notes are the owner's to keep.
-        let rename = update_task(&pool, &id, TaskPatch { title: Some("My review".into()), ..Default::default() }, &Writer::owner()).await;
-        assert!(rename.unwrap_err().to_string().contains("Rename it from its options"));
-        let noted = update_task(&pool, &id, TaskPatch { notes: Some(Some("Read it on Monday.".into())), ..Default::default() }, &Writer::owner())
-            .await
-            .unwrap();
-        assert_eq!(noted.notes.as_deref(), Some("Read it on Monday."));
-        let reopened = open_standing_task(&pool, "applet_user__week_in_review", "Week in review", Some("Looks back over your week."), None)
-            .await
-            .unwrap();
-        assert_eq!(reopened.notes.as_deref(), Some("Read it on Monday."), "the applet's description does not replace them");
-
-        // Ready to open is the path that queues a one-time request. Not this one.
-        let opened = update_task(&pool, &id, TaskPatch { status: Some(Status::Open), ..Default::default() }, &Writer::owner())
-            .await
-            .unwrap();
-        assert_eq!(opened.status, "open");
-        assert!(opened.next_run_at.is_none());
-        assert!(claim_next_request(&pool).await.unwrap().is_none());
-
-        // Deleting the applet deletes its row.
-        sqlx::query("DELETE FROM app_applets WHERE id = 'applet_user__week_in_review'").execute(&pool).await.unwrap();
-        assert!(get_task(&pool, &id).await.is_err());
-    }
-
-    fn run_writer() -> Writer {
-        Writer { author: Actor::Assistant, chat_id: None, from_request: true }
-    }
-
-    /// A request queues when it is created or handed over, runs when the
-    /// worker claims it, and waits as ready with its result. Replying puts it
-    /// back in the queue; accepting closes it.
-    #[sqlx::test(migrations = "./migrations")]
-    async fn a_request_runs_and_waits_for_the_owner(pool: PgPool) {
-        let made = create_tasks(&pool, vec![request("Compare the two quotes"), new("Water the plants")], Origin::Owner, &Writer::owner())
-            .await
-            .unwrap();
-        assert!(made[0].next_run_at.is_some(), "a new request is queued");
-        assert!(made[1].next_run_at.is_none(), "a to-do never runs");
-
-        let claimed = claim_next_request(&pool).await.unwrap().expect("the request is due");
-        assert_eq!(claimed.id, made[0].id);
-        assert_eq!(claimed.status, "active");
-        assert!(claim_next_request(&pool).await.unwrap().is_none(), "one run per request");
-
-        let ready = finish_request_run(&pool, &claimed.id, "The second quote is cheaper.", &run_writer()).await.unwrap();
-        assert_eq!(ready.status, "ready");
-        assert_eq!(ready.result.as_deref(), Some("The second quote is cheaper."));
-        assert!(ready.closed_at.is_none(), "ready is not closed");
-        assert_eq!(list_tasks(&pool, &ListFilter::default()).await.unwrap().len(), 2, "ready stays on the list");
-
-        // The owner replies: a note, and the request goes back in the queue.
-        add_note(&pool, &claimed.id, "Include delivery costs.", &Writer::owner()).await.unwrap();
-        let again = update_task(&pool, &claimed.id, TaskPatch { status: Some(Status::Open), ..Default::default() }, &Writer::owner())
-            .await
-            .unwrap();
-        assert!(again.next_run_at.is_some());
-        claim_next_request(&pool).await.unwrap().expect("queued again");
-        finish_request_run(&pool, &claimed.id, "With delivery, the first is cheaper.", &run_writer()).await.unwrap();
-
-        let done = update_task(&pool, &claimed.id, TaskPatch { status: Some(Status::Done), ..Default::default() }, &Writer::owner())
-            .await
-            .unwrap();
-        assert!(done.closed_at.is_some());
-
-        // Handing a to-do over queues it; taking it back takes it out.
-        let handed = update_task(&pool, &made[1].id, TaskPatch { assignee: Some(Actor::Assistant), ..Default::default() }, &Writer::owner())
-            .await
-            .unwrap();
-        assert!(handed.next_run_at.is_some());
-        let back = update_task(&pool, &made[1].id, TaskPatch { assignee: Some(Actor::Owner), ..Default::default() }, &Writer::owner())
-            .await
-            .unwrap();
-        assert!(back.next_run_at.is_none());
-    }
-
-    /// A request due at a time waits for it, and one with a date only runs
-    /// now: the date says when the answer is wanted.
-    #[sqlx::test(migrations = "./migrations")]
-    async fn a_request_with_a_time_waits_for_it(pool: PgPool) {
-        let later = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::hours(3));
-        let timed = NewTask { planned_at: Some(later), ..request("Check whether the reply came in") };
-        let dated = NewTask { due_on: NaiveDate::from_ymd_opt(2030, 1, 4), ..request("Plan the trip") };
-        create_tasks(&pool, vec![timed, dated], Origin::Owner, &Writer::owner()).await.unwrap();
-        let first = claim_next_request(&pool).await.unwrap().unwrap();
-        assert_eq!(first.title, "Plan the trip");
-        assert!(claim_next_request(&pool).await.unwrap().is_none(), "the timed request is not due yet");
-    }
-
-    /// A failed run retries after a backoff, and the third failure in a row
-    /// hands the request back as ready with what went wrong.
-    #[sqlx::test(migrations = "./migrations")]
-    async fn failed_runs_back_off_then_come_back_to_the_owner(pool: PgPool) {
-        let id = create_tasks(&pool, vec![request("Summarize the week")], Origin::Owner, &Writer::owner())
-            .await
-            .unwrap()
-            .remove(0)
-            .id;
-        for attempt in 1..MAX_ATTEMPTS {
-            claim_next_request(&pool).await.unwrap().expect("due");
-            let failed = fail_request_run(&pool, &id, "upstream timeout", &run_writer()).await.unwrap();
-            assert_eq!(failed.status, "open");
-            assert_eq!(failed.attempts, attempt);
-            assert!(failed.next_run_at.unwrap() > Timestamp::now(), "it waits before trying again");
-            assert!(claim_next_request(&pool).await.unwrap().is_none());
-            sqlx::query("UPDATE app_tasks SET next_run_at = now() WHERE id = $1").bind(&id).execute(&pool).await.unwrap();
-        }
-        claim_next_request(&pool).await.unwrap().expect("due");
-        let last = fail_request_run(&pool, &id, "upstream timeout", &run_writer()).await.unwrap();
-        assert_eq!(last.status, "ready");
-        assert!(last.result.unwrap().contains("upstream timeout"));
-    }
-
-    /// The owner's change during a run stands: a request they dismissed
-    /// while it ran is not brought back by the run's answer.
-    #[sqlx::test(migrations = "./migrations")]
-    async fn a_run_does_not_undo_the_owner(pool: PgPool) {
-        let id = create_tasks(&pool, vec![request("Find a plumber")], Origin::Owner, &Writer::owner())
-            .await
-            .unwrap()
-            .remove(0)
-            .id;
-        claim_next_request(&pool).await.unwrap().unwrap();
-        update_task(&pool, &id, TaskPatch { status: Some(Status::Dismissed), ..Default::default() }, &Writer::owner())
-            .await
-            .unwrap();
-        let after = finish_request_run(&pool, &id, "Here are three.", &run_writer()).await.unwrap();
-        assert_eq!(after.status, "dismissed");
-        assert!(after.result.is_none());
-    }
-
-    /// Only the assistant marks a request ready, and never closes it itself.
-    #[sqlx::test(migrations = "./migrations")]
-    async fn ready_belongs_to_the_assistant(pool: PgPool) {
-        let id = create_tasks(&pool, vec![request("Draft the note")], Origin::Owner, &Writer::owner())
-            .await
-            .unwrap()
-            .remove(0)
-            .id;
-        let by_owner = TaskPatch { status: Some(Status::Ready), result: Some("x".into()), ..Default::default() };
-        assert!(update_task(&pool, &id, by_owner, &Writer::owner()).await.is_err());
-        let done = TaskPatch { status: Some(Status::Done), ..Default::default() };
-        assert!(update_task(&pool, &id, done, &run_writer()).await.is_err());
-    }
-
-    /// Existing assistant tasks are not queued by the migration, and an edit
-    /// that leaves them where they are does not queue them either.
-    #[sqlx::test(migrations = "./migrations")]
-    async fn an_unqueued_request_stays_unqueued_until_handed_over(pool: PgPool) {
-        let id = create_tasks(&pool, vec![request("Old request")], Origin::Owner, &Writer::owner())
-            .await
-            .unwrap()
-            .remove(0)
-            .id;
-        sqlx::query("UPDATE app_tasks SET next_run_at = NULL WHERE id = $1").bind(&id).execute(&pool).await.unwrap();
-        let edited = update_task(&pool, &id, TaskPatch { title: Some("Old request, renamed".into()), ..Default::default() }, &Writer::owner())
-            .await
-            .unwrap();
-        assert!(edited.next_run_at.is_none());
-        assert!(claim_next_request(&pool).await.unwrap().is_none());
-
-        let started = update_task(&pool, &id, TaskPatch { assignee: Some(Actor::Assistant), ..Default::default() }, &Writer::owner())
-            .await
-            .unwrap();
-        assert!(started.next_run_at.is_some(), "handing it over again starts it");
-    }
-
-    /// A request's reads say which model its latest run used, who paid, and
-    /// what the wallet spent across its runs. BYO calls add no cost.
-    #[sqlx::test(migrations = "./migrations")]
-    async fn a_request_says_where_it_ran(pool: PgPool) {
-        use crate::api::ai_calls::{record_ai_call, AiCall, Route};
-        let id = create_tasks(&pool, vec![request("Sort the receipts")], Origin::Owner, &Writer::owner())
-            .await
-            .unwrap()
-            .remove(0)
-            .id;
-        let chat = crate::api::chats::create_chat(&pool, "Sort the receipts", Vec::new()).await.unwrap();
-        set_request_chat(&pool, &id, &chat.id).await.unwrap();
-        assert!(get_task(&pool, &id).await.unwrap().run_model.is_none(), "no run yet");
-
-        for (model, route, cost) in [("m/one", Route::Wallet, 3_000), ("m/two", Route::Byo, 0)] {
-            let call = AiCall {
-                feature: "task".into(),
-                model: model.into(),
-                prompt_tokens: 10,
-                completion_tokens: 10,
-                reasoning_tokens: 0,
-                cost_micros: cost,
-                route,
-                chat_id: Some(chat.id.clone()),
-                applet_run_id: None,
-            };
-            record_ai_call(&pool, &call).await.unwrap();
-        }
-        let task = get_task(&pool, &id).await.unwrap();
-        assert_eq!(task.run_model.as_deref(), Some("m/two"));
-        assert_eq!(task.run_route.as_deref(), Some("byo"));
-        assert_eq!(task.spent_micros, Some(3_000));
-
-        let listed = list_tasks(&pool, &ListFilter::default()).await.unwrap();
-        assert_eq!(listed[0].run_model.as_deref(), Some("m/two"));
-        let edited = update_task(&pool, &id, TaskPatch { title: Some("Sort the March receipts".into()), ..Default::default() }, &Writer::owner())
-            .await
-            .unwrap();
-        assert_eq!(edited.spent_micros, Some(3_000), "an edit keeps the run info");
     }
 
     #[sqlx::test(migrations = "./migrations")]
@@ -2350,13 +1550,9 @@ mod tests {
         for bad in [make(Some(2), None), make(None, Some("week")), make(Some(0), Some("week")), make(Some(2), Some("fortnight"))] {
             assert!(create_tasks(&pool, vec![bad], Origin::Owner, &Writer::owner()).await.is_err());
         }
-        let request = NewTask { assignee: Some(Actor::Assistant), ..make(Some(1), Some("week")) };
-        assert!(create_tasks(&pool, vec![request], Origin::Owner, &Writer::owner()).await.is_err(), "a request runs once");
 
         let task = create_tasks(&pool, vec![make(Some(2), Some("Week"))], Origin::Owner, &Writer::owner()).await.unwrap().remove(0);
         assert_eq!(task.recur_unit.as_deref(), Some("week"));
-        let hand_over = TaskPatch { assignee: Some(Actor::Assistant), ..Default::default() };
-        assert!(update_task(&pool, &task.id, hand_over, &Writer::owner()).await.is_err());
 
         let monthly = TaskPatch { recur_every: Some(Some(1)), recur_unit: Some(Some("month".into())), ..Default::default() };
         let changed = update_task(&pool, &task.id, monthly, &Writer::owner()).await.unwrap();

@@ -49,6 +49,11 @@ pub struct AppletInput {
     /// older than this field sends none, which reads as a scheduled run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trigger: Option<String>,
+
+    /// What the skill's `gate` returned, when it has one and it found rows:
+    /// `{"columns": [...], "rows": [...], "total": n}`, the first rows only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gate: Option<serde_json::Value>,
 }
 
 impl AppletInput {
@@ -58,6 +63,7 @@ impl AppletInput {
             credentials: None,
             payload: None,
             trigger: None,
+            gate: None,
         }
     }
 

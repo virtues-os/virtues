@@ -29,7 +29,7 @@ folder through the same setup.
 | `description` | `description` | one sentence the owner reads: what it does for them, and when to use it |
 | `prompt` | the body | what to read, what to write, how long; under 300 words. It runs with no chat history |
 | `trigger` | `metadata.trigger` | `every day at 07:00`, `every monday at 09:00`, `every hour`, `on 2026-11-02 at 09:00`, `cron 0 0 7 * * *`, in the box's time; or on rows in a data table: `new data_health_workout`, `30 minutes before data_calendar_event`, `15 minutes after data_calendar_event ends` |
-| `run` | `metadata.run` | `sql …` that returns a row only when it should run; no rows skips the prompt. With a data trigger it reads the rows as `new_rows`, and the prompt is given them as a table, beside what `run` returned |
+| `gate` | `metadata.gate` | SQL that returns a row only when it should run; no rows skips the prompt. With a data trigger it reads the rows as `new_rows`, and the prompt is given them as a table, beside what the gate returned |
 | `invoke` | `metadata.invoke` | `assistant` (the default) lets the assistant start it; `chat` puts it in the `/` menu |
 | `tools` | `allowed-tools` | narrows the tools its prompt has, from chat's ordinary set |
 | `tables` | `tables/NNNN_schema.sql` | every `CREATE TABLE` it should have, every time; the box adds what is missing and never drops |
@@ -123,7 +123,7 @@ A check with no model call on most days:
 ```json
 { "action": "setup", "name": "Workout nudge", "description": "Nudges you when three days pass without a workout.",
   "trigger": "every day at 09:00",
-  "run": "sql select 1 where not exists (select 1 from data_health_workout where started_at > now() - interval '3 days')",
+  "gate": "select 1 where not exists (select 1 from data_health_workout where started_at > now() - interval '3 days')",
   "prompt": "Write one short line suggesting a workout today." }
 ```
 
@@ -132,7 +132,7 @@ A check on new data, with no model call unless a reading is high:
 ```json
 { "action": "setup", "name": "High heart rate", "description": "Tells you when your heart rate runs high.",
   "trigger": "new data_health_heart_rate",
-  "run": "sql select occurred_at, bpm from new_rows where bpm > 120",
+  "gate": "select occurred_at, bpm from new_rows where bpm > 120",
   "prompt": "Write one short line saying when it was high and how high." }
 ```
 
@@ -151,10 +151,10 @@ A check on new data, with no model call unless a reading is high:
   applet when it wakes, the same day. Faster schedules wait for the next
   tick.
 - **A threshold stays true.** "No workout in 3 days" fires every day of the
-  lapse. To fire once, add a cooldown on its own runs to `run`:
-  `and not exists (select 1 from app_applet_runs r where r.applet_id = 'applet_user__workout_nudge' and r.status = 'success' and r.started_at > now() - interval '1 day')`.
+  lapse. To fire once, add a cooldown on its own runs to its `gate`:
+  `and not exists (select 1 from app_applet_runs r where r.applet_id = 'workout-nudge' and r.status = 'success' and r.started_at > now() - interval '1 day')`.
 - **A data trigger takes what came since its last run.** Each run reads every
-  row that arrived since the one before, as `new_rows`; a `run` that reads
+  row that arrived since the one before, as `new_rows`; a gate that reads
   the table itself sees every row and is refused. Rows already there
   when it is made start nothing, and neither do new rows about more than a
   week ago, such as the history a new source brings in. `before` and

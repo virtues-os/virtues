@@ -17,6 +17,29 @@ use crate::server::AppState;
 
 /// This area's authenticated routes. Merged into the protected router, whose
 /// `route_layer` requires a resolved `AuthUser`.
+/// A skill's id from the path, as its row has it now. An id from before ids
+/// became skill names, which a paired device or a page may still send,
+/// resolves to the current one (`scheduler::applets::current_id`).
+pub struct AppletIdPath(pub String);
+
+#[axum::async_trait]
+impl<S> axum::extract::FromRequestParts<S> for AppletIdPath
+where
+    sqlx::PgPool: axum::extract::FromRef<S>,
+    S: Send + Sync,
+{
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut axum::http::request::Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let Path(id) = Path::<String>::from_request_parts(parts, state).await.map_err(IntoResponse::into_response)?;
+        let pool = <sqlx::PgPool as axum::extract::FromRef<S>>::from_ref(state);
+        crate::scheduler::applets::current_id(&pool, &id)
+            .await
+            .map(AppletIdPath)
+            .map_err(IntoResponse::into_response)
+    }
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         // Face-token mint — AUTHENTICATED. The authed app mints a short-lived
@@ -110,7 +133,7 @@ pub struct TriggerAppletBody {
 /// Manually trigger an action run.
 pub async fn trigger_applet_handler(
     State(state): State<AppState>,
-    Path(applet_id): Path<String>,
+    AppletIdPath(applet_id): AppletIdPath,
     body: Option<Json<TriggerAppletBody>>,
 ) -> Response {
     let payload = body.and_then(|Json(b)| b.payload);
@@ -148,7 +171,7 @@ const CHAT_IMPORT_MAX_BYTES: usize = 4 * 1024 * 1024 * 1024;
 /// from inside it. The file streams into the staging folder, so a large
 /// export never sits in memory, and the `chat_import` action starts in the
 /// background. The response is 202 with the run id; the UI follows the run in
-/// `/api/runs?applet_id=applet_chat_import` for its summary or error.
+/// `/api/runs?applet_id=chat-import` for its summary or error.
 pub async fn chat_import_upload_handler(
     State(state): State<AppState>,
     mut multipart: axum::extract::Multipart,
@@ -164,7 +187,7 @@ pub async fn chat_import_upload_handler(
         Ok(s) => s,
         Err(e) => return error_response(e),
     };
-    super::imports::start_import(&state, "applet_chat_import", staged).await
+    super::imports::start_import(&state, "chat-import", staged).await
 }
 
 /// One chat site's history on this server: the months that have messages,
@@ -238,9 +261,6 @@ pub async fn list_applets_handler(State(state): State<AppState>) -> Response {
             -- requests PER APPLET — around fifty on a page — for two small
             -- facts that the database can hand over in the same pass.
             p.pulse,
-            -- The row in the task list that stands for it, when it is a task
-            -- of the assistant's that repeats.
-            (SELECT st.id FROM app_tasks st WHERE st.applet_id = t.id) AS task_id,
             s.summary AS last_success_summary,
             w.cost_micros AS spend_week_micros
            FROM app_applets t
@@ -325,11 +345,8 @@ pub async fn list_applets_handler(State(state): State<AppState>) -> Response {
                         &owner,
                         credential_id.is_some() || device_id.is_some(),
                     );
-                    let kind = crate::scheduler::applets::kind_of(
-                        has_face,
-                        command.as_ref().is_some_and(|c| !c.is_empty()),
-                        crate::scheduler::applets::starts_itself(cron.as_deref(), watch.is_some(), &triggers),
-                    );
+                    let kind =
+                        crate::scheduler::applets::kind_of(has_face, command.as_ref().is_some_and(|c| !c.is_empty()));
                     // TIMESTAMPTZ columns decode to DateTime<Utc>; serde emits
                     // RFC3339 in the JSON. Reading them as String failed (empty).
                     let created: chrono::DateTime<chrono::Utc> =
@@ -343,12 +360,6 @@ pub async fn list_applets_handler(State(state): State<AppState>) -> Response {
                         .unwrap_or_default();
                     let last_success_summary: Option<String> =
                         r.try_get("last_success_summary").unwrap_or(None);
-                    // A row that cannot be read is logged. Without that, a
-                    // task of the assistant's would show as one with no row.
-                    let task_id: Option<String> = r.try_get("task_id").unwrap_or_else(|e| {
-                        tracing::error!(applet_id = %id, error = %e, "could not read the applet's task row id");
-                        None
-                    });
                     // The SQL COALESCEs to 0, so a real "spent nothing" arrives
                     // as 0 and NULL can only mean the decode failed. Those must
                     // not collapse into each other: this is a money figure, and
@@ -396,7 +407,6 @@ pub async fn list_applets_handler(State(state): State<AppState>) -> Response {
                         "device_id": device_id,
                         "origin": origin,
                         "kind": kind,
-                        "task_id": task_id,
                         "command": command,
                         "until": until,
                         "watch": watch,
@@ -455,7 +465,7 @@ pub(crate) fn run_status_response(
 /// first, for its page to show what it made.
 pub async fn applet_pages_handler(
     State(state): State<AppState>,
-    Path(applet_id): Path<String>,
+    AppletIdPath(applet_id): AppletIdPath,
 ) -> Result<Json<Vec<crate::scheduler::applets::AppletPage>>, Error> {
     Ok(Json(crate::scheduler::applets::applet_pages(state.db.pool(), &applet_id, 30).await?))
 }
@@ -475,7 +485,7 @@ pub async fn applet_pages_handler(
 /// output varies — any agent, every message exchange — never collapses at all.
 pub async fn applet_log_handler(
     State(state): State<AppState>,
-    Path(applet_id): Path<String>,
+    AppletIdPath(applet_id): AppletIdPath,
     axum::extract::Query(q): axum::extract::Query<RunsQuery>,
 ) -> Result<Json<Vec<crate::scheduler::applets::LogEntry>>, Error> {
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
@@ -491,7 +501,7 @@ pub async fn applet_log_handler(
 /// applet on, off, or run it, but could not tell it anything.
 pub async fn message_applet_handler(
     State(state): State<AppState>,
-    Path(applet_id): Path<String>,
+    AppletIdPath(applet_id): AppletIdPath,
     Json(body): Json<serde_json::Value>,
 ) -> Response {
     let text = body
@@ -556,7 +566,6 @@ async fn applet_detail(pool: &sqlx::PgPool, action: &crate::scheduler::applets::
         .await
         .map_err(|e| Error::Other(format!("{e:#}")))?;
     let has_view = crate::server::faces::face_for(&action.id).is_some();
-    let task_id = crate::api::tasks::standing_task_id(pool, &action.id).await?;
     Ok(serde_json::json!({
         "id": action.id,
         "owner": action.owner,
@@ -573,7 +582,6 @@ async fn applet_detail(pool: &sqlx::PgPool, action: &crate::scheduler::applets::
         "device_id": action.device_id,
         "origin": crate::scheduler::applets::derived_origin(action),
         "kind": crate::scheduler::applets::derived_kind(action, has_view),
-        "task_id": task_id,
         "until": action.until,
         "watch": action.watch,
         "archived_at": action.archived_at,
@@ -591,7 +599,7 @@ async fn applet_detail(pool: &sqlx::PgPool, action: &crate::scheduler::applets::
 /// GET /api/applets/:id — single applet with its last run inlined.
 pub async fn get_applet_handler(
     State(state): State<AppState>,
-    Path(applet_id): Path<String>,
+    AppletIdPath(applet_id): AppletIdPath,
 ) -> Response {
     let pool = state.db.pool();
     match crate::scheduler::applets::get_applet(pool, &applet_id).await {
@@ -612,7 +620,7 @@ pub async fn get_applet_handler(
 }
 
 /// POST /api/applets/:id/seen — the owner opened the applet's page.
-pub async fn applet_seen_handler(State(state): State<AppState>, Path(applet_id): Path<String>) -> Result<StatusCode, Error> {
+pub async fn applet_seen_handler(State(state): State<AppState>, AppletIdPath(applet_id): AppletIdPath) -> Result<StatusCode, Error> {
     crate::scheduler::applets::mark_seen(state.db.pool(), &applet_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -621,7 +629,7 @@ pub async fn applet_seen_handler(State(state): State<AppState>, Path(applet_id):
 pub async fn patch_applet_handler(
     State(state): State<AppState>,
     caller: Option<axum::Extension<crate::console_socket::ConsoleCaller>>,
-    Path(applet_id): Path<String>,
+    AppletIdPath(applet_id): AppletIdPath,
     Json(patch): Json<serde_json::Value>,
 ) -> Result<Json<serde_json::Value>, Error> {
     // An outside agent reaches this route for `virtues applet enable` and
@@ -634,13 +642,6 @@ pub async fn patch_applet_handler(
     }
     let pool = state.db.pool();
     let applet = crate::scheduler::applets::update_applet(pool, &applet_id, &patch).await?;
-    // A change can make it a task of the assistant's (a schedule added to a
-    // prompt you made), which gives it its row in the task list. The change
-    // is saved by now, so a row that fails to open is logged and the reply
-    // still says what was saved; the next start of the server opens it.
-    if let Err(e) = crate::api::repeating_tasks::ensure(pool, &applet, None).await {
-        tracing::error!(applet_id = %applet.id, error = %e, "could not open or close the applet's task row");
-    }
     // The row as it serializes, with the detail's fields over it. The app
     // replaces the applet it holds with this reply, so a reply without
     // `has_face` or `kind` would turn a site's page into a list of runs.
@@ -683,7 +684,7 @@ pub struct DeleteAppletQuery {
 
 pub async fn delete_applet_handler(
     State(state): State<AppState>,
-    Path(applet_id): Path<String>,
+    AppletIdPath(applet_id): AppletIdPath,
     axum::extract::Query(q): axum::extract::Query<DeleteAppletQuery>,
 ) -> Result<StatusCode, Error> {
     crate::scheduler::applets::delete_applet(state.db.pool(), &applet_id, q.drop_data).await?;
@@ -695,7 +696,7 @@ pub async fn delete_applet_handler(
 /// would remove. Empty `tables` (and null `schema`) when it owns none.
 pub async fn get_applet_data_handler(
     State(state): State<AppState>,
-    Path(applet_id): Path<String>,
+    AppletIdPath(applet_id): AppletIdPath,
 ) -> Result<Json<serde_json::Value>, Error> {
     let tables = crate::scheduler::applets::applet_data_tables(state.db.pool(), &applet_id).await?;
     let schema = crate::scheduler::applets::applet_schema_name(&applet_id);
@@ -712,7 +713,7 @@ pub struct RunsQuery {
 
 pub async fn list_applet_runs_handler(
     State(state): State<AppState>,
-    Path(applet_id): Path<String>,
+    AppletIdPath(applet_id): AppletIdPath,
     axum::extract::Query(q): axum::extract::Query<RunsQuery>,
 ) -> Result<Json<Vec<crate::scheduler::applets::AppletRun>>, Error> {
     let limit = q.limit.unwrap_or(20).clamp(1, 200);
@@ -809,13 +810,26 @@ pub async fn list_sources_handler(State(state): State<AppState>) -> Response {
     // One COUNT query per source — cheap; the catalog has at most a handful
     // of entries even at scale.
     for s in sources {
-        let credential_count: i64 = sqlx::query_scalar(
+        let credential_count: i64 = match sqlx::query_scalar(
             "SELECT COUNT(*) FROM credentials WHERE kind = 'source' AND key = $1 AND status = 'active'",
         )
         .bind(&s.id)
         .fetch_one(pool)
         .await
-        .unwrap_or(0);
+        {
+            Ok(n) => n,
+            Err(e) => {
+                tracing::error!(source = %s.id, error = %e, "source catalog: counting connections failed");
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({ "error": "Your server couldn't read its connections. Try again." })),
+                )
+                    .into_response();
+            }
+        };
+        if s.hidden && credential_count == 0 {
+            continue;
+        }
 
         let written = crate::applet_templates::ontologies_written_by(&s.id);
         items.push(SourceCatalogItem {

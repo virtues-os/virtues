@@ -1,6 +1,6 @@
 /**
  * When the shell shows a page in the Browser (the assistant's browser_open, a
- * handoff, or "Log in to X"), open the Browser tab beside the current view, or
+ * handoff, or "Log in to Instagram"), open the Browser tab beside the current view, or
  * bring the one already open to the front of its pane. A link you click opens
  * the same way (`webLinks.ts`).
  *

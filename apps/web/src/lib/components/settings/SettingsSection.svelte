@@ -16,7 +16,6 @@
 	import AssistantNameSettings from '$lib/components/AssistantNameSettings.svelte';
 	import StyleNotesSettings from '$lib/components/StyleNotesSettings.svelte';
 	import RulesSettings from '$lib/components/RulesSettings.svelte';
-	import RequestLimitsSettings from '$lib/components/RequestLimitsSettings.svelte';
 	import TaskTimeSettings from '$lib/components/TaskTimeSettings.svelte';
 	import SuggestionsSettings from '$lib/components/SuggestionsSettings.svelte';
 	import IntroductionSection from './IntroductionSection.svelte';
@@ -123,7 +122,6 @@
 		{:else if id === 'spending'}
 			<!-- Each role's row opens the model list with that role picked. -->
 			<div class="block" id="setting-models"><ModelRows assistantName={spoken} /></div>
-			<div class="block" id="setting-limit-run"><span id="setting-limit-day"></span><RequestLimitsSettings assistantName={spoken} /></div>
 			<LinkRow id="ai-cost" label={title('ai-cost')} help="This month day by day, what it went to, and every call." href="/virtues/assistant/spending/cost" />
 			<div class="block">
 				<h2 class="settings-label">Where it runs</h2>

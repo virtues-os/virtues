@@ -319,6 +319,64 @@ fn byo_slot_unset(what: &str, row: &str) -> String {
 /// process never has it.
 pub const APPLET_RUN_ENV: &str = "VIRTUES_APPLET_RUN_ID";
 
+/// The error code of a model call refused because the program's skill lists
+/// no `models:`.
+pub const SKILL_MODEL_UNDECLARED: &str = "skill_model_undeclared";
+
+/// The error code of a model call refused because the run reached its
+/// per-run spending limit.
+pub const SKILL_RUN_LIMIT: &str = "skill_run_limit";
+
+/// [`BearerClient::post_json`]'s check for a call made inside `run_id`: a
+/// refusal to return in place of the call, or `None` to make it.
+async fn refusal_for(pool: &PgPool, run_id: &str, body: &Value) -> Result<Option<ApiResponse>> {
+    let row: Option<(String, Value)> = sqlx::query_as(
+        "SELECT a.id, a.config FROM app_applet_runs r JOIN app_applets a ON a.id = r.applet_id WHERE r.id = $1",
+    )
+    .bind(run_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| anyhow!("reading the run's skill: {e}"))?;
+    let refuse = |code: &str, message: String| {
+        Ok(Some(ApiResponse { status: 403, body: json!({ "error": { "code": code, "message": message } }) }))
+    };
+    let Some((skill, config)) = row else {
+        return refuse(SKILL_MODEL_UNDECLARED, format!("Run {run_id} belongs to no skill, so it cannot call a model."));
+    };
+    let declared: Vec<&str> = config
+        .get("models")
+        .and_then(|m| m.as_array())
+        .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
+        .unwrap_or_default();
+    if declared.is_empty() {
+        return refuse(
+            SKILL_MODEL_UNDECLARED,
+            format!("{skill}'s program called a model, and its SKILL.md lists no `models:`. Add the slots it calls, such as `models: lite`."),
+        );
+    }
+    let requested = body.get("model").and_then(|m| m.as_str()).unwrap_or_default();
+    if let Some(slot) = crate::api::model_catalog::slot_for_model(requested) {
+        if !declared.contains(&slot.as_str()) {
+            tracing::warn!(skill, model = requested, slot = slot.as_str(), "a program called a model in a slot its `models:` does not list");
+        }
+    }
+    if let Some(cap) = crate::applet_runner::limits::Limits::from_config(&config).max_llm_cost_micros {
+        let spent: i64 =
+            sqlx::query_scalar("SELECT COALESCE(SUM(cost_micros), 0)::bigint FROM app_ai_calls WHERE applet_run_id = $1")
+                .bind(run_id)
+                .fetch_one(pool)
+                .await
+                .map_err(|e| anyhow!("reading the run's spend: {e}"))?;
+        if spent >= cap {
+            return refuse(
+                SKILL_RUN_LIMIT,
+                format!("{skill} reached its limit of ${:.2} for one run, so this run makes no more model calls.", cap as f64 / 1_000_000.0),
+            );
+        }
+    }
+    Ok(None)
+}
+
 /// The person's own AI key, when one is saved and active. A saved key that
 /// can't be read (it fails to decrypt after a restore onto another server, the
 /// row is missing a field, the read fails) refuses the call. Sending the call
@@ -715,6 +773,9 @@ impl BearerClient {
     /// user's own endpoint before any bearer is read — see the module docs.
     /// Web search and the non-AI routes never divert.
     pub async fn post_json(&self, path: &str, body: &Value) -> Result<ApiResponse> {
+        if let Some(refused) = self.refusal_for_run(path, body).await? {
+            return Ok(refused);
+        }
         if diverts_to_byo(path) {
             match self.plan_route(body).await? {
                 PlanRoute::Plan { plan, model } => return self.post_chatgpt_plan(path, body, &plan, &model).await,
@@ -746,6 +807,26 @@ impl BearerClient {
             }
             return Ok(resp);
         }
+    }
+
+    /// Whether a model call from a skill's program may go out. A program gets
+    /// its run's id as [`APPLET_RUN_ENV`]; the server's own calls have none
+    /// and are never refused here. The program's skill must list the slots it
+    /// calls in `models:` (agents/plan/applet-removal-plan.md, rule 2), and
+    /// the run must be under its per-run spending limit, which nothing else
+    /// checks for a program.
+    ///
+    /// The slot is not enforced, only logged: one model can fill several
+    /// slots, so a call's model does not say which slot the program asked for.
+    async fn refusal_for_run(&self, path: &str, body: &Value) -> Result<Option<ApiResponse>> {
+        if !is_ai_path(path) {
+            return Ok(None);
+        }
+        // absent-ok: only a skill's program has a run.
+        let Some(run_id) = std::env::var(APPLET_RUN_ENV).ok().filter(|v| !v.is_empty()) else {
+            return Ok(None);
+        };
+        refusal_for(&self.pool, &run_id, body).await
     }
 
     /// BYO path for non-streaming AI calls — the `post_json` twin of
@@ -1904,5 +1985,52 @@ mod payment_refusal_tests {
             assert!(!is_payment_refusal(&Error::ExternalApi(msg.to_string())), "{msg}");
         }
         assert!(!is_payment_refusal(&Error::Network("[wallet_empty]".to_string())));
+    }
+}
+
+#[cfg(test)]
+mod skill_model_tests {
+    use super::*;
+
+    async fn skill(pool: &PgPool, id: &str, config: Value) {
+        sqlx::query("INSERT INTO app_applets (id, name, owner, config) VALUES ($1, $1, 'system', $2)")
+            .bind(id)
+            .bind(config)
+            .execute(pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO app_applet_runs (id, applet_id, trigger) VALUES ($1, $2, 'cron')")
+            .bind(format!("run_{id}"))
+            .bind(id)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+
+    fn code(r: &Option<ApiResponse>) -> Option<&str> {
+        r.as_ref().and_then(|r| r.body["error"]["code"].as_str())
+    }
+
+    /// A program whose skill lists no `models:` is refused; one that lists
+    /// them may call; a run past its per-run limit is refused; a run with no
+    /// skill is refused.
+    #[sqlx::test]
+    async fn a_programs_model_call_needs_models_and_room_under_its_limit(pool: PgPool) {
+        let body = json!({ "model": "example/model" });
+        skill(&pool, "applet_quiet", json!({})).await;
+        assert_eq!(code(&refusal_for(&pool, "run_applet_quiet", &body).await.unwrap()), Some(SKILL_MODEL_UNDECLARED));
+
+        skill(&pool, "applet_reader", json!({ "models": ["lite"], "limits": { "max_llm_cost": 0.05 } })).await;
+        assert!(refusal_for(&pool, "run_applet_reader", &body).await.unwrap().is_none());
+        sqlx::query(
+            "INSERT INTO app_ai_calls (id, feature, model, prompt_tokens, completion_tokens, reasoning_tokens, cost_micros, route, applet_run_id) \
+             VALUES ('call_1', 'test', 'example/model', 1, 1, 0, 50000, 'wallet', 'run_applet_reader')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(code(&refusal_for(&pool, "run_applet_reader", &body).await.unwrap()), Some(SKILL_RUN_LIMIT));
+
+        assert_eq!(code(&refusal_for(&pool, "run_nobody", &body).await.unwrap()), Some(SKILL_MODEL_UNDECLARED));
     }
 }

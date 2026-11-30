@@ -5,5 +5,6 @@ metadata:
   invoke: assistant
   trigger: cron 0 0 * * * *
   run: day_summary_eod
+  models: standard, lite
 ---
 

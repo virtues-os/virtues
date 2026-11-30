@@ -170,7 +170,7 @@ async fn main() -> Result<()> {
         .route("/ready", get(routes::health::readiness_check))
         // Internal atlas → virtues-api surface (device register + credit)
         .merge(routes::internal::router())
-        // OAuth proxy (google/notion/strava/plaid) — folded in from the Node
+        // OAuth proxy (google/notion/strava/x/plaid) — folded in from the Node
         // oauth-proxy (WS-4). Mounted at root: /{provider}/start|callback|...
         .merge(routes::oauth::router())
         // The return leg of a box's MCP connection sign-in: the service

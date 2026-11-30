@@ -13,12 +13,11 @@
 //! a short handle (`m3`, `c12`), the way chat citations do
 //! (`agent::citations`), and the model cites lines by handle.
 //!
-//! The model proposes up to five ordinary threads and up to three sensitive
-//! ones. A sensitive thread touches health, intimacy, grief, family conflict,
-//! money trouble or a habit the person may be trying to change. The prompt
-//! asks for a neutral name, never a diagnosis, an addiction word or a
-//! judgment, and never one framed as quitting or stopping something. The
-//! setup page keeps that group closed until the person opens it.
+//! The model proposes up to five threads, in one list. For a thread that
+//! touches health, intimacy, grief, family conflict, money trouble or a
+//! habit the person may be trying to change, the prompt asks for a neutral
+//! name, never a diagnosis, an addiction word or a judgment, and never one
+//! framed as quitting or stopping something.
 //!
 //! Code then checks every suggestion against the digest. A cited line is kept
 //! only when its handle (or its route, written out) is one the digest showed,
@@ -53,8 +52,7 @@ pub(crate) const FEATURE: &str = "setup_thread_suggestions";
 /// How far back the digest reads, and how far ahead the calendar does.
 const WINDOW_DAYS: i64 = 30;
 /// The most suggestions of each kind that are kept.
-const MAX_ORDINARY: usize = 5;
-const MAX_SENSITIVE: usize = 3;
+const MAX_SUGGESTIONS: usize = 5;
 /// The most evidence lines one suggestion keeps.
 const MAX_EVIDENCE: usize = 6;
 /// A suggestion needs lines from at least this many different days.
@@ -181,15 +179,6 @@ fn quote(s: &str, n: usize) -> String {
     }
 }
 
-/// A sender's name that is a name: an address or a phone number is not sent.
-fn usable_name(raw: &str) -> Option<String> {
-    if raw.contains('@') || !raw.chars().any(char::is_alphabetic) {
-        return None;
-    }
-    let name = crate::api::day_article::clean_name(raw);
-    (!name.is_empty()).then_some(name)
-}
-
 /// The person's zone, for which day a record fell on: the same home zone the
 /// setup pass writes its days in (`timezone::home_timezone_or_utc`), so an
 /// evidence line's day matches the day page it points to. UTC when none is
@@ -306,11 +295,11 @@ async fn messages_section(
     .await?;
     let mut with: HashMap<String, Vec<String>> = HashMap::new();
     for (c, n) in matched {
-        with.entry(c).or_default().extend(usable_name(&n));
+        with.entry(c).or_default().extend(crate::api::day_article::name_to_send(&n));
     }
     let mut named_by_sender: HashMap<String, Vec<String>> = HashMap::new();
     for (c, n) in senders {
-        named_by_sender.entry(c).or_default().extend(usable_name(&n));
+        named_by_sender.entry(c).or_default().extend(crate::api::day_article::name_to_send(&n));
     }
     for (c, names) in named_by_sender {
         let entry = with.entry(c).or_default();
@@ -476,7 +465,7 @@ async fn mail_section(pool: &PgPool, b: &mut DigestBuilder, since: DateTime<Utc>
     for (id, subject, body, to_names, at) in &rows {
         let to: Vec<String> = to_names
             .as_array()
-            .map(|a| a.iter().filter_map(|v| v.as_str()).filter_map(usable_name).collect())
+            .map(|a| a.iter().filter_map(|v| v.as_str()).filter_map(crate::api::day_article::name_to_send).collect())
             .unwrap_or_default();
         let to = if to.is_empty() { "someone".to_string() } else { to.join(", ") };
         let subject = subject.as_deref().map(|s| quote(s, 160)).filter(|s| !s.is_empty());
@@ -542,9 +531,9 @@ The person decides. They see each suggestion with the lines you cite and say yes
 
 Each line in the digest starts with a handle in brackets, like [m12] or [c3], then its date. Cite lines by handle only. Every suggestion cites at least two lines from two different days, and only lines that are about that thread. Never cite a handle that is not in the digest, and never describe something the lines do not show.
 
-Return up to 5 ordinary suggestions and up to 3 sensitive ones.
+Return up to 5 suggestions.
 
-A suggestion is sensitive when it touches health, intimacy or sex, grief, conflict in the family, money trouble, or a habit the person may be trying to change. When you are unsure, put it in sensitive. For a sensitive one:
+When a suggestion touches health, intimacy or sex, grief, conflict in the family, money trouble, or a habit the person may be trying to change:
 - Name it neutrally, in plain words the person might use themselves, such as "Your knee", "Sleep", "Money this winter" or "Time with your dad".
 - Never use a diagnosis, an addiction word or a judgment of the person.
 - Never frame it as quitting, stopping, cutting down or fixing yourself.
@@ -558,14 +547,12 @@ For every suggestion:
 Do not suggest anything already listed in <threads_you_have>. Suggest fewer, or none, rather than stretch. An empty list is a good answer when nothing fits.
 
 Reply with JSON only, in this shape:
-{"ordinary":[{"name":"...","brief":"...","evidence":["m12","c3"]}],"sensitive":[{"name":"...","brief":"...","evidence":["a2","m40"]}]}"#;
+{"suggestions":[{"name":"...","brief":"...","evidence":["m12","c3"]}]}"#;
 
 #[derive(Debug, Default, Deserialize)]
 struct Reply {
     #[serde(default)]
-    ordinary: Vec<Proposed>,
-    #[serde(default)]
-    sensitive: Vec<Proposed>,
+    suggestions: Vec<Proposed>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -586,7 +573,6 @@ struct Checked {
     name: String,
     brief: String,
     evidence: Vec<StoredEvidence>,
-    is_sensitive: bool,
 }
 
 /// The JSON object in a reply, fences and all around it.
@@ -607,41 +593,37 @@ fn tidy(s: &str) -> String {
 fn check(reply: Reply, digest: &Digest) -> Vec<Checked> {
     let mut taken = digest.taken.clone();
     let mut out = Vec::new();
-    for (group, is_sensitive, cap) in [(reply.ordinary, false, MAX_ORDINARY), (reply.sensitive, true, MAX_SENSITIVE)] {
-        let mut kept = 0usize;
-        for s in group {
-            if kept >= cap {
-                break;
-            }
-            let name = tidy(&s.name).trim_end_matches('.').to_string();
-            if name.is_empty() || name.chars().count() > 80 || taken.contains(&name.to_lowercase()) {
-                continue;
-            }
-            let mut routes = HashSet::new();
-            let mut evidence = Vec::new();
-            for cited in &s.evidence {
-                let cited = match cited {
-                    Value::String(s) => s.as_str(),
-                    Value::Object(o) => match ["ref", "handle", "route"].iter().find_map(|k| o.get(*k).and_then(Value::as_str)) {
-                        Some(s) => s,
-                        None => continue,
-                    },
-                    _ => continue,
-                };
-                let Some(line) = digest.find(cited) else { continue };
-                if evidence.len() < MAX_EVIDENCE && routes.insert(line.route.clone()) {
-                    evidence.push(StoredEvidence { text: line.evidence.clone(), route: line.route.clone(), date: line.date });
-                }
-            }
-            let days: HashSet<NaiveDate> = evidence.iter().map(|e| e.date).collect();
-            if days.len() < MIN_DAYS {
-                continue;
-            }
-            evidence.sort_by_key(|e| e.date);
-            taken.insert(name.to_lowercase());
-            out.push(Checked { name, brief: tidy(&s.brief), evidence, is_sensitive });
-            kept += 1;
+    for s in reply.suggestions {
+        if out.len() >= MAX_SUGGESTIONS {
+            break;
         }
+        let name = tidy(&s.name).trim_end_matches('.').to_string();
+        if name.is_empty() || name.chars().count() > 80 || taken.contains(&name.to_lowercase()) {
+            continue;
+        }
+        let mut routes = HashSet::new();
+        let mut evidence = Vec::new();
+        for cited in &s.evidence {
+            let cited = match cited {
+                Value::String(s) => s.as_str(),
+                Value::Object(o) => match ["ref", "handle", "route"].iter().find_map(|k| o.get(*k).and_then(Value::as_str)) {
+                    Some(s) => s,
+                    None => continue,
+                },
+                _ => continue,
+            };
+            let Some(line) = digest.find(cited) else { continue };
+            if evidence.len() < MAX_EVIDENCE && routes.insert(line.route.clone()) {
+                evidence.push(StoredEvidence { text: line.evidence.clone(), route: line.route.clone(), date: line.date });
+            }
+        }
+        let days: HashSet<NaiveDate> = evidence.iter().map(|e| e.date).collect();
+        if days.len() < MIN_DAYS {
+            continue;
+        }
+        evidence.sort_by_key(|e| e.date);
+        taken.insert(name.to_lowercase());
+        out.push(Checked { name, brief: tidy(&s.brief), evidence });
     }
     out
 }
@@ -653,14 +635,13 @@ async fn store(pool: &PgPool, checked: &[Checked]) -> Result<usize> {
     for (i, s) in checked.iter().enumerate() {
         let id = generate_id(SUGGESTION_PREFIX, &[&s.name, &stamp, &i.to_string()]);
         sqlx::query(
-            "INSERT INTO app_thread_suggestions (id, name, brief, evidence, is_sensitive, source, sort_order) \
-             VALUES ($1, $2, $3, $4, $5, 'setup', $6)",
+            "INSERT INTO app_thread_suggestions (id, name, brief, evidence, source, sort_order) \
+             VALUES ($1, $2, $3, $4, 'setup', $5)",
         )
         .bind(&id)
         .bind(&s.name)
         .bind(&s.brief)
         .bind(serde_json::to_value(&s.evidence)?)
-        .bind(s.is_sensitive)
         .bind(i as i32)
         .execute(&mut *tx)
         .await
@@ -738,23 +719,23 @@ async fn live_routes(pool: &PgPool, routes: &[String]) -> Result<HashSet<String>
     Ok(live)
 }
 
-/// The open suggestions: ordinary first, sensitive second.
-pub async fn list_open(pool: &PgPool) -> Result<(Vec<Suggestion>, Vec<Suggestion>)> {
-    let rows: Vec<(String, String, String, Value, bool)> = sqlx::query_as(
-        "SELECT id, name, brief, evidence, is_sensitive FROM app_thread_suggestions \
+/// The open suggestions, in the order the model gave them.
+pub async fn list_open(pool: &PgPool) -> Result<Vec<Suggestion>> {
+    let rows: Vec<(String, String, String, Value)> = sqlx::query_as(
+        "SELECT id, name, brief, evidence FROM app_thread_suggestions \
          WHERE status = 'open' ORDER BY sort_order, created_at",
     )
     .fetch_all(pool)
     .await?;
-    let mut parsed: Vec<(String, String, String, Vec<StoredEvidence>, bool)> = Vec::with_capacity(rows.len());
-    for (id, name, brief, ev, sensitive) in rows {
-        parsed.push((id, name, brief, serde_json::from_value(ev)?, sensitive));
+    let mut parsed: Vec<(String, String, String, Vec<StoredEvidence>)> = Vec::with_capacity(rows.len());
+    for (id, name, brief, ev) in rows {
+        parsed.push((id, name, brief, serde_json::from_value(ev)?));
     }
     let routes: Vec<String> = parsed.iter().flat_map(|p| p.3.iter().map(|e| e.route.clone())).collect();
     let live = live_routes(pool, &routes).await?;
 
-    let (mut ordinary, mut sensitive) = (Vec::new(), Vec::new());
-    for (id, name, brief, evidence, is_sensitive) in parsed {
+    let mut open = Vec::new();
+    for (id, name, brief, evidence) in parsed {
         let kept: Vec<StoredEvidence> = evidence.into_iter().filter(|e| live.contains(&e.route)).collect();
         if kept.iter().map(|e| e.date).collect::<HashSet<_>>().len() < MIN_DAYS {
             continue;
@@ -765,9 +746,9 @@ pub async fn list_open(pool: &PgPool) -> Result<(Vec<Suggestion>, Vec<Suggestion
             brief,
             evidence: kept.into_iter().map(|e| Evidence { text: e.text, route: Some(e.route) }).collect(),
         };
-        if is_sensitive { sensitive.push(s) } else { ordinary.push(s) }
+        open.push(s);
     }
-    Ok((ordinary, sensitive))
+    Ok(open)
 }
 
 /// Say yes: make the thread with the suggestion's name, give it the brief,
@@ -902,8 +883,29 @@ pub async fn dismiss(pool: &PgPool, id: &str) -> Result<()> {
 // ── HTTP ────────────────────────────────────────────────────────────────────
 
 /// `POST /api/thread-suggestions/:id/accept` -> `{ thread_id, route }`.
-pub async fn accept_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    accept(state.db.pool(), &id).await.map(Json).into_response()
+pub async fn accept_handler(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    body: Option<Json<AcceptBody>>,
+) -> Response {
+    let pool = state.db.pool();
+    let task_ids = body.map(|Json(b)| b.task_ids).unwrap_or_default();
+    async {
+        let made = accept(pool, &id).await?;
+        crate::api::setup_meet::accept_tasks(pool, &id, &made.thread_id, &task_ids).await?;
+        Ok::<_, Error>(made)
+    }
+    .await
+    .map(Json)
+    .into_response()
+}
+
+/// What Meet yourself sends with a yes: the first tasks the person kept
+/// (`api::setup_meet`). Other callers send no body.
+#[derive(Debug, Default, Deserialize)]
+pub struct AcceptBody {
+    #[serde(default)]
+    pub task_ids: Vec<String>,
 }
 
 /// `POST /api/thread-suggestions/:id/dismiss` -> `{}`.
@@ -951,14 +953,14 @@ mod tests {
         ]);
         let stub = r#"Here you go:
 ```json
-{"ordinary":[
+{"suggestions":[
   {"name":"Move to the new flat","brief":"You are moving — the lease starts soon.","evidence":["m1","c1","m9"]},
   {"name":"One day only","brief":"x","evidence":["m1","m2"]},
   {"name":"Invented support","brief":"x","evidence":["m1","/record/calendar_event/ev_never"]},
   {"name":"Written out","brief":"x","evidence":["/page/page_a",{"ref":"[m2]"}]},
-  {"name":"Repaint the hallway","brief":"x","evidence":["m1","c1"]}
-],
-"sensitive":[{"name":"Sleep","brief":"Late nights.","evidence":["m1","p1"]}]}
+  {"name":"Repaint the hallway","brief":"x","evidence":["m1","c1"]},
+  {"name":"Sleep","brief":"Late nights.","evidence":["m1","p1"]}
+]}
 ```"#;
         let kept = check(reply(stub), &dg);
         let names: Vec<&str> = kept.iter().map(|c| c.name.as_str()).collect();
@@ -969,19 +971,17 @@ mod tests {
         let routes: Vec<&str> = flat.evidence.iter().map(|e| e.route.as_str()).collect();
         assert_eq!(routes, ["/record/communication_message/msg_a", "/record/calendar_event/ev_a"], "m9 is not in the digest");
         assert_eq!(flat.evidence[0].text, "line m1", "the text is the row's, never the model's");
-        assert!(!flat.is_sensitive && kept[2].is_sensitive);
     }
 
     #[test]
-    fn each_group_is_capped() {
+    fn the_list_is_capped() {
         let dg = digest(&[("m1", "/record/x/1", "2030-03-01"), ("m2", "/record/x/2", "2030-03-02")]);
         let many = |n: usize| {
             (0..n).map(|i| format!(r#"{{"name":"Thread {i}","brief":"","evidence":["m1","m2"]}}"#)).collect::<Vec<_>>().join(",")
         };
-        let stub = format!(r#"{{"ordinary":[{}],"sensitive":[{}]}}"#, many(8), many(8).replace("Thread", "Sensitive"));
+        let stub = format!(r#"{{"suggestions":[{}]}}"#, many(8));
         let kept = check(reply(&stub), &dg);
-        assert_eq!(kept.iter().filter(|c| !c.is_sensitive).count(), MAX_ORDINARY);
-        assert_eq!(kept.iter().filter(|c| c.is_sensitive).count(), MAX_SENSITIVE);
+        assert_eq!(kept.len(), MAX_SUGGESTIONS);
     }
 
     async fn message(pool: &PgPool, id: &str, conversation: &str, body: &str, from_me: bool, at: DateTime<Utc>, from_name: &str) {
@@ -1053,24 +1053,23 @@ mod tests {
     }
 
     /// From a stubbed reply to a thread: the checks drop what has no support,
-    /// the page reads the rest split in two, and saying yes makes the thread
-    /// with its brief and its records.
+    /// the page reads the rest, and saying yes makes the thread with its
+    /// brief and its records.
     #[sqlx::test(migrations = "./migrations")]
     async fn a_stubbed_reply_becomes_suggestions_and_a_thread(pool: PgPool) {
         let now = Utc::now();
         seed(&pool, now).await;
         let dg = build_digest(&pool, now).await.unwrap();
-        let stub = r#"{"ordinary":[
+        let stub = r#"{"suggestions":[
             {"name":"Move to the new flat","brief":"You are moving with Nick's help and sign the lease soon.","evidence":["m1","m2","c1"]},
-            {"name":"Made up","brief":"x","evidence":["m1","/record/communication_message/msg_4"]}
-          ],
-          "sensitive":[{"name":"Money this winter","brief":"You have been thinking about costs.","evidence":["m2","c1"]}]}"#;
+            {"name":"Made up","brief":"x","evidence":["m1","/record/communication_message/msg_4"]},
+            {"name":"Money this winter","brief":"You have been thinking about costs.","evidence":["m2","c1"]}
+          ]}"#;
         assert_eq!(store_reply(&pool, &dg, stub).await.unwrap(), 2, "msg_4 was never in the digest");
 
-        let (ordinary, sensitive) = list_open(&pool).await.unwrap();
-        assert_eq!(ordinary.len(), 1);
-        assert_eq!(sensitive.len(), 1);
-        let flat = &ordinary[0];
+        let open = list_open(&pool).await.unwrap();
+        assert_eq!(open.len(), 2);
+        let flat = &open[0];
         assert_eq!(flat.evidence.len(), 3);
         assert!(flat.evidence.iter().all(|e| e.route.is_some()));
 
@@ -1091,11 +1090,10 @@ mod tests {
             ]
         );
 
-        dismiss(&pool, &sensitive[0].id).await.unwrap();
-        dismiss(&pool, &sensitive[0].id).await.unwrap();
+        dismiss(&pool, &open[1].id).await.unwrap();
+        dismiss(&pool, &open[1].id).await.unwrap();
         assert!(dismiss(&pool, &flat.id).await.is_err(), "a suggestion that is a thread is ended from the thread");
-        let (ordinary, sensitive) = list_open(&pool).await.unwrap();
-        assert!(ordinary.is_empty() && sensitive.is_empty());
+        assert!(list_open(&pool).await.unwrap().is_empty());
     }
 
     /// A record deleted after the suggestion was made drops out of it, and a
@@ -1105,11 +1103,10 @@ mod tests {
         let now = Utc::now();
         seed(&pool, now).await;
         let dg = build_digest(&pool, now).await.unwrap();
-        let stub = r#"{"ordinary":[{"name":"Move to the new flat","brief":"","evidence":["m1","c1"]}]}"#;
+        let stub = r#"{"suggestions":[{"name":"Move to the new flat","brief":"","evidence":["m1","c1"]}]}"#;
         assert_eq!(store_reply(&pool, &dg, stub).await.unwrap(), 1);
         sqlx::query("DELETE FROM data_calendar_event WHERE id = 'ev_1'").execute(&pool).await.unwrap();
-        let (ordinary, _) = list_open(&pool).await.unwrap();
-        assert!(ordinary.is_empty());
+        assert!(list_open(&pool).await.unwrap().is_empty());
     }
 
     /// A yes that stopped after the claim and before the thread was made

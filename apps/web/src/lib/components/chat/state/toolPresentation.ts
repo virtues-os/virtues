@@ -299,7 +299,6 @@ const TOOLS: Record<string, Presentation> = {
 			return live ? "Updating a task" : "Updated a task";
 		},
 	},
-	give_back_task: { noun: "Tasks", depth: 4, say: ["Giving the task back to you", "Gave the task back to you"] },
 	set_thread_status: { noun: "a thread", depth: 4, say: ["Writing where the thread stands", "Wrote where the thread stands"] },
 	make_suggestion: { noun: "a suggestion", depth: 4, say: ["Making a suggestion", "Made a suggestion"] },
 	get_page_content: { noun: "a page", depth: 4, say: ["Reading a page", "Read a page"] },
@@ -332,7 +331,7 @@ const TOOLS: Record<string, Presentation> = {
 			// Chats from before 2026-10-28 called setup with `{guide: true}`,
 			// which only read the authoring guide and set nothing up.
 			const key = input.action === "setup" && input.guide === true ? "guide" : String(input.action ?? "");
-			// A setup names what it makes when its own keys say: a site, a task or a skill.
+			// A setup names what it makes when its own keys say: a site or a skill.
 			const word = key === "setup" ? wordForSetup(input) : null;
 			if (word) return live ? `Setting up a ${word}` : `Set up a ${word}`;
 			const [now, then] = APPLET_SAY[key] ?? ["Working on what's set up", "Worked on what's set up"];

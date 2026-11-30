@@ -8,11 +8,11 @@
 	again later (Welcome already passed), or with reduced motion, the page is
 	simply there.
 
-	Each answer is a native radio, so the arrow keys move between them. The
-	pick turns the sheet's scattered pieces into a picture of that answer
-	(WelcomeSheet.svelte). It is the profile's `start_with`
-	($lib/settings/startWith). It waits on this device until a server takes
-	it, which before pairing is once this device has one
+	The five answers are one list between hairlines. Each is a native radio,
+	so the arrow keys move between them. The pick turns the sheet's pieces
+	into a picture of that answer (WelcomeSheet.svelte). It is the profile's
+	`start_with` ($lib/settings/startWith). It waits on this device until a
+	server takes it, which before pairing is once this device has one
 	(`setup.setStartWith`). It orders Meet yourself. It is optional: Begin
 	works with nothing picked.
 
@@ -23,14 +23,18 @@
 	resolves the ones this page and Button use again under its own (as
 	YouPreview.svelte does). The steps after it follow the app's theme.
 
-	Wide windows put the answers on the left and the sheet on the right, as
-	the 1280 x 800 design. Below 900px the page is one column, with the
-	sheet between the note and the answers.
+	Wide windows follow the 1280 x 800 design: the question, the note, then
+	the answers with Begin right under them on the left, and the sheet on the
+	right, starting level with the question. The sheet's column is as tall as
+	the left column, and never shorter than what keeps the sheet's labels
+	readable (`READABLE`): its five pictures are drawn in a 672 x 720 frame,
+	and the quantified self needs the numbers picture's labels. So the sheet
+	can end below Begin. Below 900px the page is one column, with the sheet
+	between the note and the answers.
 -->
 <script lang="ts">
 	import { onMount } from "svelte";
 	import Button from "$lib/components/Button.svelte";
-	import Icon from "$lib/components/Icon.svelte";
 	import WelcomeSheet from "../welcome/WelcomeSheet.svelte";
 	import { SHEET_H } from "../welcome/life";
 	import { START_WITH, type StartWith } from "$lib/settings/startWith";
@@ -60,9 +64,22 @@
 	}
 
 	let innerWidth = $state(1280);
+	/** The left column's parts: the question, the note, and the answers with
+	 *  Begin. */
+	let headH = $state(52);
+	let noteH = $state(28);
+	let answersH = $state(436);
 	let frameH = $state(800);
+	/** The room the frame gives its content, inside its padding (52px for
+	 *  the window controls on top, 48px at the bottom). */
+	const roomH = $derived(frameH - 100);
+	/** The sheet's column height below which its labels would hide: the
+	 *  sheet at three quarters (WelcomeSheet's `small`), and its caption. */
+	const READABLE = SHEET_H * 0.76 + 44;
 	const stacked = $derived(innerWidth < 900);
-	const sheetMax = $derived(stacked ? SHEET_H * 1.2 : Math.max(0, frameH - 80));
+	const sheetMax = $derived(
+		stacked ? SHEET_H * 1.2 : Math.min(roomH, Math.max(headH + noteH + 40 + answersH, READABLE)),
+	);
 
 	let frame: HTMLElement;
 	let heading: HTMLElement;
@@ -74,7 +91,6 @@
 	/** An answer remembered from before is drawn once the sheet is up,
 	 *  rather than under it during the opening. */
 	let chosen = $state(false);
-
 
 	onMount(() => {
 		if (!intro) return;
@@ -136,38 +152,37 @@
 	{/if}
 
 	<div class="frame" bind:this={frame} bind:clientHeight={frameH}>
-		<h1 id="welcome-question" bind:this={heading} style:opacity={held ? 0 : null}>What brings you here?</h1>
+		<h1 id="welcome-question" bind:this={heading} bind:clientHeight={headH} style:opacity={held ? 0 : null}>What brings you here?</h1>
 
-		<p class="note rise5" style:--d={s(T)}>You get all of Virtues either way. This sets what you see first.</p>
+		<p class="note rise5" style:--d={s(T)} bind:clientHeight={noteH}>You get all of Virtues either way. This sets what you see first.</p>
 
 		<div class="sheet-area" inert={!shown}>
 			<WelcomeSheet {pick} {prev} at={T + 0.15} pictureAt={chosen ? 0 : T + 0.65} maxHeight={sheetMax} />
 		</div>
 
-		<div class="opts" role="radiogroup" aria-labelledby="welcome-question" inert={!shown}>
-			{#each START_WITH as c, k (c.id)}
-				<label class="opt rise5" class:on={pick === c.id} style:--d={s(T + 0.1 + k * 0.05)}>
-					<input
-						type="radio"
-						name="start-with"
-						value={c.id}
-						checked={pick === c.id}
-						aria-labelledby="start-with-{c.id}"
-						aria-describedby="start-with-{c.id}-line"
-						onchange={() => choose(c.id)}
-					/>
-					<Icon icon={c.icon} width={20} height={20} class="opt-icon" />
-					<span class="opt-words">
+		<div class="answers" bind:clientHeight={answersH}>
+			<div class="opts" role="radiogroup" aria-labelledby="welcome-question" inert={!shown}>
+				{#each START_WITH as c, k (c.id)}
+					<label class="opt rise5" class:on={pick === c.id} style:--d={s(T + 0.1 + k * 0.05)}>
+						<input
+							type="radio"
+							name="start-with"
+							value={c.id}
+							checked={pick === c.id}
+							aria-labelledby="start-with-{c.id}"
+							aria-describedby="start-with-{c.id}-line"
+							onchange={() => choose(c.id)}
+						/>
 						<span class="opt-title" id="start-with-{c.id}">{c.title}</span>
 						<span class="opt-line" id="start-with-{c.id}-line">{c.line}</span>
-					</span>
-				</label>
-			{/each}
-		</div>
+					</label>
+				{/each}
+			</div>
 
-		<div class="go rise5" style:--d={s(T + 0.4)} inert={!shown}>
-			<Button onclick={onbegin}>Begin Setup</Button>
-			<span class="go-time">{goLine}</span>
+			<div class="go rise5" style:--d={s(T + 0.4)} inert={!shown}>
+				<Button onclick={onbegin}>Begin Setup</Button>
+				<span class="go-time">{goLine}</span>
+			</div>
 		</div>
 	</div>
 </div>
@@ -199,6 +214,11 @@
 		font-family: var(--font-sans);
 	}
 
+	/* The top 52px stays clear for the window controls. With 48px kept at
+	   the bottom, the centered composition sits a little above the middle:
+	   at 800px tall the question starts 124px down. The side margins are
+	   equal. The left column is wide enough for every answer's line to fit
+	   on one row. */
 	.frame {
 		position: relative;
 		box-sizing: border-box;
@@ -207,15 +227,16 @@
 		height: min(100vh, 800px);
 		min-height: 680px;
 		margin: 0 auto;
-		padding: max(40px, calc(env(safe-area-inset-top) + 16px)) 40px 40px 80px;
+		padding: max(52px, calc(env(safe-area-inset-top) + 16px)) 72px 48px;
 		display: grid;
-		grid-template-columns: 432px minmax(0, 1fr);
-		grid-template-rows: auto auto 1fr auto;
+		grid-template-columns: 440px minmax(0, 1fr);
 		grid-template-areas:
 			"head sheet"
 			"note sheet"
-			"opts sheet"
-			"go sheet";
+			"answers sheet";
+		/* Centered, unless the content is taller than the window: then it
+		   starts at the top and the page scrolls. */
+		align-content: safe center;
 		column-gap: 56px;
 	}
 
@@ -229,8 +250,8 @@
 		font-family: var(--font-serif);
 		font-weight: 400;
 		/* Above design.md's largest step (36), as the Welcome design sets it. */
-		font-size: 48px;
-		line-height: 56px;
+		font-size: 44px;
+		line-height: 52px;
 	}
 
 	.note {
@@ -241,40 +262,40 @@
 		color: var(--color-foreground-subtle);
 	}
 
+	/* The sheet starts level with the question. */
 	.sheet-area {
 		grid-area: sheet;
 		align-self: start;
 		min-width: 0;
 	}
 
-	.opts {
-		grid-area: opts;
+	.answers {
+		grid-area: answers;
 		align-self: start;
+		margin-top: 40px;
+	}
+	.opts {
 		display: flex;
 		flex-direction: column;
-		gap: 8px;
-		margin-top: 32px;
 	}
 	.frame .opt {
 		position: relative;
 		display: flex;
+		flex-direction: column;
 		margin: 0;
-		gap: 16px;
-		align-items: center;
-		padding: 12px 16px;
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-xl);
+		padding: 12px;
+		border-top: 1px solid var(--color-border);
 		cursor: pointer;
-		transition:
-			background 0.18s var(--ease-premium),
-			border-color 0.18s var(--ease-premium);
+		transition: background 0.18s var(--ease-premium);
+	}
+	.frame .opt:last-child {
+		border-bottom: 1px solid var(--color-border);
 	}
 	.opt:not(.on):hover {
 		background: var(--hover-bg);
 	}
 	.opt.on {
 		background: var(--active-bg);
-		border-color: color-mix(in srgb, var(--color-foreground) 60%, transparent);
 	}
 	.opt input {
 		position: absolute;
@@ -284,20 +305,8 @@
 		opacity: 0;
 		pointer-events: none;
 	}
-	.opt :global(.opt-icon) {
-		flex: none;
-		color: var(--color-foreground-subtle);
-		transition: color 0.18s var(--ease-premium);
-	}
-	.opt.on :global(.opt-icon) {
-		color: var(--color-foreground);
-	}
-	.opt-words {
-		display: flex;
-		flex-direction: column;
-	}
 	.opt-title {
-		font-family: var(--font-serif-ui);
+		font-family: var(--font-serif);
 		font-size: var(--text-heading);
 		line-height: 28px;
 	}
@@ -308,7 +317,6 @@
 	}
 
 	.go {
-		grid-area: go;
 		display: flex;
 		align-items: center;
 		gap: 16px;
@@ -324,8 +332,8 @@
 		color: var(--color-foreground-subtle);
 	}
 
-	/* The opening line, in the middle of the window. It rises, holds, and
-	   lifts away quicker than it came. */
+	/* The opening line, in the middle of the window, at the question's size.
+	   It rises, holds, and lifts away quicker than it came. */
 	.splash {
 		position: fixed;
 		inset: 0;
@@ -337,8 +345,8 @@
 	}
 	.splash span {
 		font-family: var(--font-serif);
-		font-size: 48px;
-		line-height: 56px;
+		font-size: 44px;
+		line-height: 52px;
 		animation:
 			rise 0.8s var(--ease-premium) 0.1s both,
 			liftout 0.35s var(--ease-exit) 1.3s forwards;
@@ -369,14 +377,16 @@
 		}
 	}
 
-	/* A smaller window keeps two columns with a narrower left one, and the
-	   question one step smaller so it stays on one line. */
+	/* A smaller window keeps two columns with a narrower left one and
+	   narrower margins, so the sheet keeps its room. */
 	@media (max-width: 1179px) {
 		.frame {
-			padding: 40px 40px 40px 48px;
+			padding-left: 48px;
+			padding-right: 48px;
 			grid-template-columns: 360px minmax(0, 1fr);
 			column-gap: 40px;
 		}
+		/* The question shares the narrower left column with the answers. */
 		.frame h1 {
 			font-size: 36px;
 			line-height: 44px;
@@ -396,23 +406,20 @@
 			padding: max(48px, calc(env(safe-area-inset-top) + 16px)) max(24px, calc(env(safe-area-inset-right) + 16px))
 				max(40px, calc(env(safe-area-inset-bottom) + 16px)) max(24px, calc(env(safe-area-inset-left) + 16px));
 			grid-template-columns: minmax(0, 1fr);
-			grid-template-rows: none;
 			grid-template-areas:
 				"head"
 				"note"
 				"sheet"
-				"opts"
-				"go";
+				"answers";
+			align-content: start;
 		}
 		.frame h1,
 		.splash span {
-			font-size: 36px;
+			font-size: var(--text-title);
 			line-height: 44px;
 		}
-		.sheet-area {
-			margin-top: 24px;
-		}
-		.opts {
+		.sheet-area,
+		.answers {
 			margin-top: 24px;
 		}
 		.go {

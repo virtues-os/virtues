@@ -31,6 +31,10 @@ export interface PairingInitResponse {
 	 *  person can compare it with the one that device shows after pairing.
 	 *  Null from an older server. */
 	server_fingerprint?: string | null;
+	/** The server's QR of the line `virtues pair` prints (address, server id
+	 *  and code), which the iPhone app pairs from on the server's network.
+	 *  Null when the server drew none. */
+	scan_qr_svg?: string | null;
 }
 
 // Pairing status variants

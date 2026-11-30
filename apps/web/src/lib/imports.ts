@@ -57,7 +57,7 @@ export const IMPORT_SOURCES: Record<string, ImportSource> = {
 		done: 'Your chats are in.',
 		line: 'Bring in your past chats.',
 		why: 'Export them from Claude or ChatGPT, then import the file here. A newer export adds only what is new.',
-		appletId: 'applet_chat_import',
+		appletId: 'chat-import',
 		upload: (file, onProgress) => uploadChatImport(file, onProgress)
 	},
 	spotify: {
@@ -69,7 +69,7 @@ export const IMPORT_SOURCES: Record<string, ImportSource> = {
 		done: 'Your listening is in.',
 		line: 'Bring in your Spotify listening.',
 		why: 'Request your data from Spotify, then import the zip here. A newer download adds only what is new.',
-		appletId: 'applet_spotify_import',
+		appletId: 'spotify-import',
 		upload: (file, onProgress) => uploadImport('spotify', file, onProgress)
 	},
 	amazon: {
@@ -81,7 +81,7 @@ export const IMPORT_SOURCES: Record<string, ImportSource> = {
 		done: 'Your orders are in.',
 		line: 'Bring in your Amazon orders.',
 		why: 'Request your data from Amazon, then import the zip here. A newer download adds only what is new.',
-		appletId: 'applet_amazon_orders_import',
+		appletId: 'amazon-orders-import',
 		upload: (file, onProgress) => uploadImport('amazon', file, onProgress)
 	},
 	discord: {
@@ -93,7 +93,7 @@ export const IMPORT_SOURCES: Record<string, ImportSource> = {
 		done: 'Your messages are in.',
 		line: 'Bring in your Discord messages.',
 		why: 'Request your data from Discord, then import the zip here. It has only the messages you sent. A newer download adds only what is new.',
-		appletId: 'applet_discord_import',
+		appletId: 'discord-import',
 		upload: (file, onProgress) => uploadImport('discord', file, onProgress)
 	},
 	slack: {
@@ -107,7 +107,7 @@ export const IMPORT_SOURCES: Record<string, ImportSource> = {
 		why: "Ask the workspace's admin for an export, then import the zip here. Only conversations you are in are kept. A newer export adds only what is new.",
 		emailLabel: 'Your email in Slack',
 		emailMissing: 'Enter the email you use in Slack, then import.',
-		appletId: 'applet_slack_import',
+		appletId: 'slack-import',
 		upload: (file, onProgress, fields) => uploadImport('slack', file, onProgress, fields)
 	}
 };

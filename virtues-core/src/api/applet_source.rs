@@ -156,7 +156,9 @@ fn collect(root: &std::path::Path) -> (Vec<SourceFile>, bool) {
 }
 
 /// `GET /api/applets/:id/source` — the applet's file tree.
-pub async fn list_handler(Path(applet_id): Path<String>) -> Response {
+pub async fn list_handler(
+    crate::server::api::applets::AppletIdPath(applet_id): crate::server::api::applets::AppletIdPath,
+) -> Response {
     let Some((root, origin_root)) = applet_dir(&applet_id) else {
         return (
             StatusCode::NOT_FOUND,
@@ -192,7 +194,7 @@ pub async fn list_handler(Path(applet_id): Path<String>) -> Response {
 /// throughout, which is what makes this safe to offer without ceremony.
 pub async fn fork_handler(
     axum::extract::State(state): axum::extract::State<crate::server::webhook::AppState>,
-    Path(applet_id): Path<String>,
+    crate::server::api::applets::AppletIdPath(applet_id): crate::server::api::applets::AppletIdPath,
 ) -> Response {
     match crate::applet_templates::fork_applet(state.db.pool(), &applet_id).await {
         Ok(dir) => (
@@ -209,7 +211,14 @@ pub async fn fork_handler(
 }
 
 /// `GET /api/applets/:id/source/*path` — one file, as text.
-pub async fn file_handler(Path((applet_id, rel)): Path<(String, String)>) -> Response {
+pub async fn file_handler(
+    axum::extract::State(state): axum::extract::State<crate::server::webhook::AppState>,
+    Path((applet_id, rel)): Path<(String, String)>,
+) -> Response {
+    let applet_id = match crate::scheduler::applets::current_id(state.db.pool(), &applet_id).await {
+        Ok(id) => id,
+        Err(e) => return e.into_response(),
+    };
     let Some((root, _)) = applet_dir(&applet_id) else {
         return StatusCode::NOT_FOUND.into_response();
     };
