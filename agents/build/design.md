@@ -437,8 +437,8 @@ The shell's tokens, always on `--ease-premium`:
 ```specimen Motion
 ```
 
-The sidebar opens in 240ms and closes in 260ms (`data-sidebar-motion` on
-the root). Its glass moves on the same clock with no spring, and the row
+The sidebar opens in 240ms and closes in 200ms (`data-sidebar-motion` on
+the root). Leaving is quicker than arriving. Its glass moves on the same clock with no spring, and the row
 labels fade in as the panel opens, 8ms apart. A panel that lands empty and
 fills in later reads as slow.
 

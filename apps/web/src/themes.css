@@ -296,10 +296,10 @@
 	--md-th-size: 0.8125rem;
 }
 
-/* Closing the sidebar eases in and out, so it leaves without a long
-   landing (--motion-sidebar above is the opening). */
+/* Closing the sidebar: shorter than opening, easing in and out, so it
+   leaves without a long landing (--motion-sidebar above is the opening). */
 :root[data-sidebar-motion="closing"] {
-	--motion-sidebar: 260ms;
+	--motion-sidebar: 200ms;
 	--ease-sidebar: cubic-bezier(0.45, 0, 0.2, 1);
 }
 
