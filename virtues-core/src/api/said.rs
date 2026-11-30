@@ -210,7 +210,7 @@ pub async fn day_chat(pool: &PgPool, at: DateTime<Utc>, timezone: &str) -> Resul
 }
 
 /// Whether a message with this id is already stored.
-async fn has_message(pool: &PgPool, id: &str) -> Result<bool> {
+pub(crate) async fn has_message(pool: &PgPool, id: &str) -> Result<bool> {
     Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app_chat_messages WHERE id = $1)")
         .bind(id)
         .fetch_one(pool)

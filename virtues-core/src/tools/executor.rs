@@ -601,6 +601,9 @@ impl ToolExecutor {
             super::google::CALENDAR_TOOL => Ok(super::google::calendar_event(&self._pool, &arguments, context).await),
             super::tasks::CREATE_TOOL => Ok(super::tasks::create(&self._pool, &arguments, context).await),
             super::tasks::UPDATE_TOOL => Ok(super::tasks::update(&self._pool, &arguments, context).await),
+            super::answers::ANSWER_TOOL => {
+                Ok(super::answers::answer(&self._pool, self.yjs_state.as_ref(), &arguments, context).await)
+            }
             super::notes::ADD_TOOL => Ok(super::notes::add(&self._pool, &self.page_editor, &arguments, context).await),
             super::thread_pass::STATUS_TOOL => Ok(super::thread_pass::set_status(&self._pool, &arguments, context).await),
             super::thread_pass::SUGGEST_TOOL => Ok(super::thread_pass::suggest(&self._pool, &arguments, context).await),

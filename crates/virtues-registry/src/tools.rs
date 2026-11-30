@@ -93,7 +93,7 @@ pub fn default_tools() -> Vec<ToolConfig> {
     .into_iter()
     .chain(browser_tools())
     .chain([connection_tool(), send_imessage_tool(), create_task_tool(), update_task_tool()])
-    .chain([set_thread_status_tool(), make_suggestion_tool(), add_note_tool()])
+    .chain([set_thread_status_tool(), make_suggestion_tool(), add_note_tool(), answer_in_chat_tool()])
     .chain(google_tools())
     .collect()
 }
@@ -193,6 +193,31 @@ fn add_note_tool() -> ToolConfig {
         category: ToolCategory::Edit,
         icon: "ri:sticky-note-line".to_string(),
         display_order: 51,
+        is_system: true,
+    }
+}
+
+/// Have a question the owner asked out loud answered in that day's chat
+/// (virtues-core `tools/answers.rs`). System-only: a skill that listens for
+/// spoken requests is given it.
+fn answer_in_chat_tool() -> ToolConfig {
+    ToolConfig {
+        id: "answer_in_chat".to_string(),
+        name: "Answer in a chat".to_string(),
+        description: "Answer a spoken question in the day's chat".to_string(),
+        llm_description: r#"Have a question the owner asked you by name answered in that day's chat, where they will read it. Do not answer it yourself. question: what they asked, in their words. source: the record they asked it in."#.to_string(),
+        parameters: serde_json::json!({
+            "type": "object",
+            "required": ["question"],
+            "properties": {
+                "question": { "type": "string" },
+                "source": { "type": "string", "description": "The record it was asked in, /record/<ontology>/<id>, from the rows you were given" }
+            }
+        }),
+        tool_type: ToolType::Builtin,
+        category: ToolCategory::Edit,
+        icon: "ri:question-answer-line".to_string(),
+        display_order: 52,
         is_system: true,
     }
 }

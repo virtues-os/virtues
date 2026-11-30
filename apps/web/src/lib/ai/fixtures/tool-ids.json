@@ -1,5 +1,6 @@
 [
   "add_note",
+  "answer_in_chat",
   "browse",
   "browser_click",
   "browser_handoff",

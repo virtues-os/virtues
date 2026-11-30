@@ -176,7 +176,7 @@ fn escape(text: &str) -> String {
 }
 
 /// When the record at `route` happened, if its table says.
-async fn said_at(pool: &PgPool, route: &str) -> crate::error::Result<Option<chrono::DateTime<chrono::Utc>>> {
+pub(super) async fn said_at(pool: &PgPool, route: &str) -> crate::error::Result<Option<chrono::DateTime<chrono::Utc>>> {
     let Some(key) = crate::api::record_refs::record_table(route) else {
         return Ok(None);
     };

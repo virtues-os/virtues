@@ -2,8 +2,8 @@
 
 **Status:** Proposed 2026-11-30, rewritten the same day as a skill. What
 counts as a capture and the thirty-two decisions under "Decisions" are the
-project owner's; the rest is proposed. Slices 1, 3 and 5 are built on wave and have
-not run on a server, and so is the server half of slice 2 (`POST /api/said`,
+project owner's; the rest is proposed. Slices 1, 3, 4 and 5 are built on wave and
+have not run on a server, and so is the server half of slice 2 (`POST /api/said`,
 `virtues-core/src/api/said.rs`). The phone half of slice 2 is not built: it
 needs a build on a device, and the four checks under "The door you open" come
 first. Slice 5 is the server's waits ("Step 1 in detail"). Slice 1 is: the skill, the runner rule, `create_task`'s source, deletion, the
@@ -181,11 +181,17 @@ request already made as a task in the last hour is skipped.
   the thread's pages and made on the thread's first note. A page you renamed
   is yours, and the next note makes a new Notes page. A thread note is not
   also written to the day's notes.
-- **A chat with the answer**, for a question addressed by name, in slice 4.
-  Your server answers it on the chat slot, as if you had typed it, and the
-  chat waits for you with the question and the answer. Once your phone can
-  get notifications from your server, a notification says the answer is ready
-  (decision 5). It lands in that day's chat, the one the door you open uses.
+- **A chat with the answer**, for a question addressed by name. The question
+  is written into that day's chat as your message (`answer_in_chat`,
+  `tools/answers.rs`), the same chat the door you open uses, and the
+  `spoken-answer` skill answers it there on the Standard slot. Its file lists
+  three tools, and all three only read: `think`, `sql_query` and
+  `semantic_search`. A test holds it to those. The capture run does not wait
+  for the answer; it is written when the answering run ends, one answer at a
+  time. When no answer can be written, the chat says so: "Your server could
+  not answer this. Ask it again here." Those words are open. Once your phone
+  can get notifications from your server, a notification says the answer is
+  ready (decision 5).
 
 A wrong task is removed in one tap, like any task. After a few removals of
 the same kind, your server asks once whether to change the rule, such as
@@ -321,8 +327,8 @@ add, change or finish your tasks. That follows from decision 20, and a task's
 history shows each change.
 
 A question through the always-on mic is answered with tools that only read.
-The turn that answers it may not add, change or finish anything, which keeps
-the first door to its rule.
+The run that answers it (`applets/spoken-answer`) may not add, change or
+finish anything, which keeps the first door to its rule.
 
 Two limits follow from the names. Siri opens the door by the app's name, so
 the door is "Virtues" whatever you called your assistant. A wake-word model
@@ -693,9 +699,11 @@ will wake it sometimes.
 3. **Notes.** Built: `add_note` writes into the day's notes, or onto the
    Notes page in the folder of a thread you name, and the skill keeps a note
    when you ask for one.
-4. **Questions addressed by name** through the mic, answered in that day's
-   chat with tools that only read. `api/said.rs` opens the day's chat and
-   starts the turn; it has no way yet to start one with fewer tools.
+4. **Questions addressed by name** through the mic. Built: the question is
+   written into that day's chat and the `spoken-answer` skill, which can only
+   read, answers it there. The answer is a skill's run written into the chat,
+   and not a chat turn, so it shows as plain text with its citations as
+   written.
 5. **The server's waits.** `after <skill>`, the early take with its
    remembered ids, the remembered start, rows given back by a failed run, and
    recent recordings first. No phone work.

@@ -1,7 +1,7 @@
 ---
 name: spoken-capture
-description: "When you ask your server out loud, by name or with \"remind me\", adds the task to your list or keeps the note, with the words you said."
-allowed-tools: sql_query create_task add_note
+description: "When you ask your server out loud, by name or with \"remind me\", adds the task to your list, keeps the note, or has your question answered in that day's chat."
+allowed-tools: sql_query create_task add_note answer_in_chat
 metadata:
   invoke: none
   trigger: new data_communication_transcription
@@ -60,6 +60,11 @@ Something to do is a task and something to remember is a note: "note to self, ca
 
 Before adding a task, check with sql_query that no open task with the same meaning was created in the last hour (`SELECT title, created_at FROM app_tasks WHERE status IN ('open', 'active') AND created_at > now() - interval '1 hour'`). If one exists, they said it twice; add nothing.
 
-Questions for you ("Virtues, how long is the drive?") are not handled yet. Leave them.
+For a question they ask you by name ("Virtues, what time is the dentist on Monday?", "Hey Virtues, when did I last see Nick?"), call answer_in_chat once with:
+
+- `question`: the question in their words, without your name: "What time is the dentist on Monday?"
+- `source`: the row's `source`.
+
+Do not answer it yourself; the answer is written in a chat they will read. Only a question said to you by name counts. A question with no name in it, or one asked of someone else in the room ("what time does it start?"), is never passed on.
 
 Never add a task or a note they did not ask for, and never comment on what they said. When you are done, reply with one short line naming what you added, or "Nothing to do."

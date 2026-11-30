@@ -1018,11 +1018,13 @@ const NEVER_LISTED: &[&str] = &["browse", "send_imessage", "sudo"];
 /// Tools only a shipped applet may list: `sudo`, for `admin`,
 /// `dispatch_subagents`, the worker fan-out `deep-research` runs on, which no
 /// applet could reach before these were applets, the thread pass's two
-/// writes (`crate::tools::thread_pass`), and `add_note`, which writes a note
-/// as the owner's (`crate::tools::notes`). The shipped root is written
+/// writes (`crate::tools::thread_pass`), `add_note`, which writes a note
+/// as the owner's (`crate::tools::notes`), and `answer_in_chat`, which writes
+/// a question into a chat as theirs (`crate::tools::answers`). The shipped root is written
 /// only by the installer, and a folder elsewhere with the same name is read
 /// as unshipped, so it is refused.
-const SHIPPED_ONLY: &[&str] = &["sudo", "dispatch_subagents", "set_thread_status", "make_suggestion", "add_note"];
+const SHIPPED_ONLY: &[&str] =
+    &["sudo", "dispatch_subagents", "set_thread_status", "make_suggestion", "add_note", "answer_in_chat"];
 
 /// The tool ids an applet may list: what ordinary chat offers, for a turn
 /// `/name` starts, and what an unattended run can be given. An unattended
