@@ -253,6 +253,20 @@ pub fn get_table_metadata() -> HashMap<&'static str, TableMetadata> {
         join_hint: None,
         note: None,
     });
+    m.insert("data_message_session", TableMetadata {
+        description: "Message conversations: one row per conversation-day, cut from messages at each night; content holds the turns in order",
+        category: "communication",
+        key_columns: &["conversation_id", "started_at", "ended_at", "participant_ids", "content", "title"],
+        join_hint: Some("JOIN data_communication_message m ON m.conversation_id = data_message_session.conversation_id AND m.occurred_at BETWEEN data_message_session.started_at AND data_message_session.ended_at"),
+        note: Some("members: its conversation's messages within the span"),
+    });
+    m.insert("data_session_exchange", TableMetadata {
+        description: "Exchanges: stretches of back and forth inside a message conversation, in order",
+        category: "communication",
+        key_columns: &["session_id", "ordinal", "started_at", "ended_at", "heading"],
+        join_hint: Some("JOIN data_message_session s ON s.id = data_session_exchange.session_id AND data_session_exchange.session_ontology = 'message_session'"),
+        note: None,
+    });
 
     // ============================================================================
     // DATA TABLES - Calendar

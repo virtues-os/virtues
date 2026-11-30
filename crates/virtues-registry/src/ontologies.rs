@@ -1131,6 +1131,47 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
             //                    who  whom what when where why  how
             is_activation_signal: true,
         },
+        // A message SESSION: one conversation-day, cut from messages by
+        // `sessionize::messages` at each night. People see it as a
+        // "conversation". It is derived from the messages lane, so it has no
+        // lane of its own (it would count those messages twice), and no
+        // embedding until search reads sessions (sessions-plan slice 4).
+        OntologyDescriptor {
+            name: "message_session",
+            display_name: "Message conversations",
+            description: "One conversation-day of messages, cut at each night (rollup of messages)",
+            domain: "communication",
+            lane: None,
+            table_name: "data_message_session",
+            source_streams: vec!["stream_mac_imessage"],
+            timestamp_column: "started_at",
+            end_timestamp_column: Some("ended_at"),
+            embedding: None,
+            extraction: None,
+            temporal_type: TemporalType::Discrete,
+            day_source: None,
+            continuous_agg: None,
+            is_activation_signal: false,
+        },
+        // An EXCHANGE: a stretch of back and forth inside a session, cut at a
+        // long gap. What a thread links. One table for every conversation kind.
+        OntologyDescriptor {
+            name: "session_exchange",
+            display_name: "Exchanges",
+            description: "A stretch of back and forth inside a conversation (part of a message session)",
+            domain: "communication",
+            lane: None,
+            table_name: "data_session_exchange",
+            source_streams: vec!["stream_mac_imessage"],
+            timestamp_column: "started_at",
+            end_timestamp_column: Some("ended_at"),
+            embedding: None,
+            extraction: None,
+            temporal_type: TemporalType::Discrete,
+            day_source: None,
+            continuous_agg: None,
+            is_activation_signal: false,
+        },
         // ===== Content Ontologies =====
         OntologyDescriptor {
             name: "content_document",

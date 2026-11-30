@@ -447,6 +447,22 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
             return Ok(());
         }
 
+        Commands::SessionizeMessages => {
+            virtues.database.connect().await?;
+            let o = crate::sessionize::messages::run_pass(
+                virtues.database.pool(),
+                crate::sessionize::messages::Scope::Everything,
+            )
+            .await?;
+            println!(
+                "Cut {} conversations into {} sessions and {} exchanges; {} sessions removed; {} conversations failed.",
+                o.conversations, o.written.sessions, o.written.exchanges, o.written.removed, o.failed
+            );
+            if o.failed > 0 {
+                std::process::exit(1);
+            }
+        }
+
         Commands::SessionCheck { days } => {
             virtues.database.connect().await?;
             session_check::check(virtues.database.pool(), days).await?;

@@ -1,7 +1,7 @@
 //! `virtues search-eval`: score search against questions whose answers you know.
 //!
 //! The question set is a file in this server's state root
-//! (`evals/questions.jsonl`, see [`super::session_check::eval_dir`]). It names
+//! (`evals/questions.jsonl`, see `sessionize::labels::eval_dir`). It names
 //! real records, so it stays on the server and never enters the repo. Each line
 //! is one question:
 //!
@@ -77,7 +77,7 @@ impl Run {
 }
 
 pub async fn run(pool: &PgPool, set: Option<PathBuf>, k: u32) -> CliResult {
-    let dir = super::session_check::eval_dir();
+    let dir = crate::sessionize::labels::eval_dir();
     let set = set.unwrap_or_else(|| dir.join("questions.jsonl"));
     let questions = match read_questions(&set)? {
         Some(q) if !q.is_empty() => q,

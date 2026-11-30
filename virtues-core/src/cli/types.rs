@@ -928,6 +928,12 @@ pub enum Commands {
         date: Option<String>,
     },
 
+    /// Cut every message conversation into conversation-days and exchanges
+    /// again, from its first message. The background pass does this on its own;
+    /// this is for a first run or after a change to the rules. Ids carry over.
+    #[command(hide = true)]
+    SessionizeMessages,
+
     /// Check this server's messages against the hypotheses message
     /// conversations rest on: grouping keys per source, the shape of the gaps
     /// between messages, and how much of it recorded sleep covers. Prints

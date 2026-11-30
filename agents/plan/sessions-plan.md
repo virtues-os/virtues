@@ -2,9 +2,8 @@
 
 **Status:** Proposed 2026-11-29, revised the same day after an audit. The word,
 the page's main choices and three of the plan's decisions are the project
-owner's. Slice 0's tools are built on wave and have not been run on a real
+owner's. Slices 0 and 1 are built on wave and have not been run on a real
 server.
-Nothing built.
 
 ## Why records need a session
 
@@ -98,6 +97,10 @@ The project owner's words, 2026-11-29.
 6. **The page.** Chosen from options on 2026-11-29: turns read as a transcript,
    not bubbles; the path sits under the person; no splitting or joining
    boundaries in the first version; the summary is shown by default.
+7. **The schema.** Chosen from options on 2026-11-29, before slice 1: a table
+   per kind; one exchanges table for every conversation kind; message
+   conversations cut by a core job every 15 minutes, with no shared crate; the
+   `data_` prefix.
 
 ## Which records get a session
 
@@ -145,7 +148,8 @@ are already addressable rows, so those kinds need no exchange rows.
 
 **Links between sessions** live in one table across kinds: from, to, the kind
 of link (`continues` for now), the reason, and who made it (you, a rule, or the
-model). Chains of `continues` links are the story arcs.
+model). Chains of `continues` links are the story arcs. The table arrives in
+slice 2, with the first thing that writes a link.
 
 **Membership is a rule.** A message conversation is its `conversation_id` and
 its span; an exchange is its parent and its span; an email conversation is its
@@ -154,11 +158,14 @@ its span; an exchange is its parent and its span; an email conversation is its
 **One view across kinds** over the shared columns answers "every conversation
 with David this week".
 
-**One implementation.** The open-and-close logic, id carrying and the writer go
-in a crate that both the core and the applets use (`virtues-helpers` already
-holds the AI chat writer). `mac_ingest/sessionize.rs` and `sessionize/audio.rs`
-move onto it, and the day article's 10-minute grouping is deleted in favor of
-audio conversations.
+**One home for sessionizers.** Every sessionizer that reads stored rows lives
+in `virtues-core/src/sessionize/` and runs from the core: audio, messages, and
+the kinds that follow, each beside the others and sharing what they can
+(`changepoint.rs`, the gap labels in `labels.rs`). The core job reads what the
+syncs wrote, so no applet changes. `mac_ingest/sessionize.rs` stays where it is,
+because it builds app sessions from device events as they arrive, a different
+job. The day article's 10-minute grouping is deleted in favor of audio
+conversations in slice 5.
 
 Each kind costs one migration, one registry entry, one entry in
 `sql_catalog.rs`, and one rebuild hook in `api/deletions.rs`
@@ -178,7 +185,8 @@ re-cut.
 - **Splits and merges.** When a session splits, the half with more members keeps
   the id. When two merge, the one with more members keeps its id and the other
   id redirects to it, so links and thread items still resolve. Exchanges follow
-  the same rule inside their parent.
+  the same rule inside their parent. The redirect table arrives in slice 3,
+  with the first page anything can link to; until then nothing holds an id.
 
 ## Opening and closing
 
@@ -402,11 +410,21 @@ Nothing on a page marks it.
    server: run the check, label gaps, and write the question set. The shared
    sessionizer crate moves to slice 1, where the message sessionizer gives it a
    second user.
-1. **Message conversations.** The shared sessionizer crate, with
-   `mac_ingest/sessionize.rs` moved onto it. Tables for message conversations,
-   exchanges and links. The night split and the exchange gap, reactions left out, ids carried
-   by overlap, closing on sync, deletion as described above, registry and
-   catalog entries, fixed labels, the exchange gap fit per server.
+1. **Message conversations. Built 2026-11-29, not yet run on a real server.**
+   Migration 0124 adds `data_message_session` and `data_session_exchange`.
+   `sessionize/messages.rs` cuts each conversation at nights (a recorded sleep
+   start of three hours or more, else 4am in that day's time zone) and into
+   exchanges at the exchange gap (`VIRTUES_EXCHANGE_GAP_MINUTES`, else fitted
+   from 30 or more gap labels, else an hour), with reactions left out of the
+   gap. Ids are minted and carried by overlap; a piece that lost members drops
+   its title, summary and heading. A session closes at the night after its last
+   message once its source has delivered a later message, or 48 hours after.
+   The pass runs every 15 minutes from the server (new and edited messages, open
+   sessions, changed sleep) and as `virtues sessionize-messages` from the start;
+   a deletion of messages re-cuts the span (`api/deletions.rs`), and sessions
+   cannot be deleted directly. Both tables are in the registry and the SQL
+   catalog, with no lane and no embedding yet. Fixed labels move to slice 3,
+   where a page first shows them.
 2. **Titles, summaries, headings and `continues` links** on Lite. The privacy
    row and the manual line.
 3. **The conversation page.** The route, the anatomy above, "Part of" on record
@@ -422,22 +440,25 @@ Nothing on a page marks it.
 
 ## Open decisions
 
-1. **A table per kind** or one table. Leaning per kind.
-2. **The exchange gap.** The labels decide.
-3. **Exchanges in one table** across conversation kinds (pick) or one per kind.
-4. **When a revived email thread** becomes a new conversation.
-5. **Speaker continuity in transcription:** pass the previous chunk's summary
+1. **The exchange gap.** The labels decide.
+2. **When a revived email thread** becomes a new conversation.
+3. **Speaker continuity in transcription:** pass the previous chunk's summary
    and speakers into the next chunk's call, at a higher cost per chunk.
-6. **Prefix.** Sessions under `data_` as `data_audio_session` and
-   `data_location_visit` are (pick), or derived tables under `wiki_` with record
-   routes taught a second prefix. The links table is derived either way.
-7. **Conversations of one or two messages:** a row for each (pick, simpler
-   membership and linking) or none.
+4. **Conversations of one or two messages:** a row for each (built that way,
+   simpler membership and linking) or none.
+5. **Travel.** A night falls at 4am in the zone the day is windowed in, so a
+   flight that crosses zones moves it. Whether that needs more is open until a
+   real trip shows it.
 
 ## Traps
 
 - An id built from times or from the first member changes on a re-cut or a
   backfill. `data_audio_session` does the first today.
+- A message backfilled into a span while another member of it is deleted
+  leaves the member count unchanged, so the session keeps its title. The
+  deletion re-cuts at once, which makes this rare.
+- Renaming a migration placeholder to `.sql` before its SQL is written leaves a
+  valid empty migration on disk. Write the SQL first, then rename.
 - A day cut with `::date` uses the database's time zone. Use your day, in your
   time zone.
 - Rebuilding a session after a deletion without first clearing its summary,

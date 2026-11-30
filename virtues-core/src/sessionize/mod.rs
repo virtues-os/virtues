@@ -8,8 +8,10 @@
 //! This module is the family of those rollups. [`changepoint`] is the shared
 //! primitive — offline optimal-partitioning over a normalised feature series —
 //! and each submodule applies it to one modality: [`audio`] over loudness and
-//! speaker count. (Location visits live in `entity_resolution::places` for
-//! historical reasons; iMessage will land here next.)
+//! speaker count. [`messages`] cuts message conversations into
+//! conversation-days at each night, with exchanges inside, and reads the gap
+//! labels in [`labels`]. (Location visits live in `entity_resolution::places`
+//! for historical reasons.)
 //!
 //! Every sessionizer is **mechanical**: it finds boundaries and stitches content.
 //! It never labels or summarises — that is the detective's job in the day
@@ -17,3 +19,5 @@
 
 pub mod audio;
 pub mod changepoint;
+pub mod labels;
+pub mod messages;

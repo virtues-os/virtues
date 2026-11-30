@@ -137,6 +137,10 @@ async fn table(pool: &PgPool, name: &str) -> Result<Table> {
                  (data_audio_recording) or transcripts (data_communication_transcription) instead, and the \
                  sessions follow."
                 .to_string(),
+            "data_message_session" | "data_session_exchange" => format!(
+                "`{name}` is rebuilt from messages. Delete the messages (data_communication_message) \
+                 instead, and the sessions follow."
+            ),
             _ => format!("`{name}` has no source id, so its rows cannot be kept from coming back."),
         }));
     }
@@ -632,6 +636,9 @@ pub struct Removed {
     /// Days whose audio sessions are rebuilt from what is left.
     #[serde(skip)]
     audio_span: Option<(DateTime<Utc>, DateTime<Utc>)>,
+    /// The span whose message sessions are rebuilt from what is left.
+    #[serde(skip)]
+    message_span: Option<(DateTime<Utc>, DateTime<Utc>)>,
     /// The `source_provider` of every row deleted, which says whose raw files
     /// to read.
     #[serde(skip)]
@@ -714,6 +721,7 @@ async fn run(pool: &PgPool, id: &str) -> Result<Value> {
     }
     remove_raw_copies(pool, id, &mut removed).await?;
     rebuild_audio_sessions(pool, &removed).await;
+    rebuild_message_sessions(pool, &removed).await;
     Ok(removed.receipt())
 }
 
@@ -776,6 +784,7 @@ pub async fn delete_rows(pool: &PgPool, table_name: &str, ids: &[String]) -> Res
         outcome = remove_raw_copies(pool, &id, &mut removed).await;
     }
     rebuild_audio_sessions(pool, &removed).await;
+    rebuild_message_sessions(pool, &removed).await;
 
     let (status, error) = match &outcome {
         Ok(()) => ("done", None),
@@ -947,12 +956,15 @@ async fn delete_batch(
     removed.add_table(table, records);
     if records > 0 {
         removed.widen(span.0, span.1);
-        if matches!(table.name.as_str(), "data_audio_recording" | "data_communication_transcription") {
-            if let (Some(e), Some(l)) = span {
-                removed.audio_span = Some(match removed.audio_span {
-                    Some((a, b)) => (a.min(e), b.max(l)),
-                    None => (e, l),
-                });
+        let widen = |s: Option<(DateTime<Utc>, DateTime<Utc>)>, e: DateTime<Utc>, l: DateTime<Utc>| {
+            Some(s.map_or((e, l), |(a, b)| (a.min(e), b.max(l))))
+        };
+        if let (Some(e), Some(l)) = span {
+            if matches!(table.name.as_str(), "data_audio_recording" | "data_communication_transcription") {
+                removed.audio_span = widen(removed.audio_span, e, l);
+            }
+            if table.name == "data_communication_message" {
+                removed.message_span = widen(removed.message_span, e, l);
             }
         }
     }
@@ -1116,6 +1128,19 @@ async fn rebuild_audio_sessions(pool: &PgPool, removed: &Removed) {
         }
         let Some(next) = day.succ_opt() else { break };
         day = next;
+    }
+}
+
+/// `data_message_session` rows and their exchanges carry their messages'
+/// words, and later a title and summary written from them. Re-cut every
+/// conversation with a session in the deleted span: a session that lost a
+/// member drops its title, summary and headings, and one with no members left
+/// is removed. A failure is logged, and the next background pass redoes it,
+/// because the re-cut reads the messages that are left.
+async fn rebuild_message_sessions(pool: &PgPool, removed: &Removed) {
+    let Some((earliest, latest)) = removed.message_span else { return };
+    if let Err(e) = crate::sessionize::messages::rebuild_span(pool, earliest, latest).await {
+        tracing::warn!(error = %e, "deletion: message sessions not rebuilt");
     }
 }
 

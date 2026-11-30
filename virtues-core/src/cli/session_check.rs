@@ -6,29 +6,18 @@
 //! and how many lack a conversation id, the shape of the gaps between messages,
 //! and whether that shape matches the hypotheses the plan's message rule rests
 //! on. The labeler shows message text on this terminal and appends its labels to
-//! a file in this server's state root ([`eval_dir`]), which never leaves it.
+//! a file in this server's state root (`sessionize::labels::eval_dir`), which
+//! never leaves it.
 
 use std::collections::HashSet;
 use std::io::{BufRead, Write as _};
-use std::path::PathBuf;
 
 use sqlx::{PgPool, Row};
 
 use super::ui;
+use crate::sessionize::labels::{labels_path, read_labels, GapLabel};
 
 type CliResult = Result<(), Box<dyn std::error::Error>>;
-
-/// Where evaluation files live: the labels this module writes and the
-/// question set `search-eval` reads. In the state root on a server, and in a
-/// gitignored folder in a dev checkout, because both hold ids of real records.
-pub fn eval_dir() -> PathBuf {
-    crate::paths::state_path("VIRTUES_EVAL_DIR", "evals", "../.eval-state")
-}
-
-/// The labels file for message gaps.
-fn labels_path() -> PathBuf {
-    eval_dir().join("message-gaps.jsonl")
-}
 
 /// A message that is a reaction (an iMessage tapback) is a row of its own. The
 /// gap rule leaves reactions out, because they crowd the short gaps without
@@ -370,17 +359,6 @@ impl Density {
     }
 }
 
-/// One labeled gap, as the labels file keeps it.
-#[derive(serde::Serialize, serde::Deserialize)]
-struct GapLabel {
-    before_id: String,
-    after_id: String,
-    gap_seconds: f64,
-    /// `true` when the two messages belong to one conversation.
-    same: bool,
-    labeled_at: chrono::DateTime<chrono::Utc>,
-}
-
 /// Gaps the labeler offers, between one minute and one day: shorter gaps are
 /// replies and longer ones cross a night, so neither needs a person to judge.
 const LABEL_MIN_SECONDS: f64 = 60.0;
@@ -391,7 +369,7 @@ pub async fn label_gaps(pool: &PgPool, count: u32) -> CliResult {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let done: HashSet<String> = read_labels(&path)?.into_iter().map(|l| l.after_id).collect();
+    let done: HashSet<String> = read_labels(&path).map_err(|e| e.to_string())?.into_iter().map(|l| l.after_id).collect();
 
     // Quarter-decade bins from a minute to a day, sampled evenly, so short and
     // long gaps get the same attention however many of each there are.
@@ -473,25 +451,9 @@ pub async fn label_gaps(pool: &PgPool, count: u32) -> CliResult {
 
 fn finish(labeled: u32, path: &std::path::Path) -> CliResult {
     println!();
-    let total = read_labels(path)?.len();
+    let total = read_labels(path).map_err(|e| e.to_string())?.len();
     ui::ok(&format!("Labeled {labeled} gaps this time, {total} in all."));
     Ok(())
-}
-
-fn read_labels(path: &std::path::Path) -> Result<Vec<GapLabel>, Box<dyn std::error::Error>> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(t) => t,
-        // No file yet: nothing has been labeled.
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(e.into()),
-    };
-    text.lines()
-        .filter(|l| !l.trim().is_empty())
-        .map(|l| {
-            serde_json::from_str(l)
-                .map_err(|e| Box::<dyn std::error::Error>::from(format!("{}: {e}", path.display())))
-        })
-        .collect()
 }
 
 /// This server's home time zone, for showing times as the person lived them.
@@ -601,29 +563,5 @@ mod tests {
         assert_eq!(human(150.0), "2.5 min");
         assert_eq!(human(5400.0), "1.5 h");
         assert_eq!(human(3.0 * 86400.0), "3.0 d");
-    }
-
-    #[test]
-    fn a_missing_labels_file_is_no_labels() {
-        let dir = tempfile::tempdir().unwrap();
-        assert!(read_labels(&dir.path().join("none.jsonl")).unwrap().is_empty());
-    }
-
-    #[test]
-    fn labels_round_trip_through_the_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("gaps.jsonl");
-        let label = GapLabel {
-            before_id: "msg_a".into(),
-            after_id: "msg_b".into(),
-            gap_seconds: 4200.0,
-            same: false,
-            labeled_at: chrono::Utc::now(),
-        };
-        std::fs::write(&path, format!("{}\n", serde_json::to_string(&label).unwrap())).unwrap();
-        let read = read_labels(&path).unwrap();
-        assert_eq!(read.len(), 1);
-        assert_eq!(read[0].after_id, "msg_b");
-        assert!(!read[0].same);
     }
 }
