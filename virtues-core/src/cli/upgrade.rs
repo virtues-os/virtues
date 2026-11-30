@@ -90,7 +90,15 @@ pub async fn run(
         return Ok(());
     }
     if check {
-        ui::ok(&format!("{target} is available — run `virtues upgrade` to apply"));
+        let older = matches!(
+            (Version::parse(current), Version::parse(target)),
+            (Ok(cur), Ok(tgt)) if tgt < cur
+        );
+        if older {
+            ui::ok(&format!("{target} is older than what's running ({current}) — nothing to apply"));
+        } else {
+            ui::ok(&format!("{target} is available — run `virtues upgrade` to apply"));
+        }
         return Ok(());
     }
 

@@ -1673,6 +1673,11 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             _ => {}
         })
         .build(app)?;
+    // objc2 and `ns_status_item` exist only on macOS; this fn still compiles
+    // for the Windows and Linux windows.
+    #[cfg(not(target_os = "macos"))]
+    let _ = tray;
+    #[cfg(target_os = "macos")]
     let _ = tray.with_inner_tray_icon(|inner| {
         use objc2::{msg_send, rc::Retained, runtime::AnyObject};
         use objc2_foundation::NSString;
