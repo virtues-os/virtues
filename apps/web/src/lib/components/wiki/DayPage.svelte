@@ -63,6 +63,7 @@
 	import { getOntologyName } from "$lib/wiki/ontology";
 	import { getLocalDateSlug, parseDateSlug } from "$lib/utils/dateUtils";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
+	import { mobileLayout } from "$lib/stores/mobileLayout.svelte";
 	import TextAction from "$lib/components/TextAction.svelte";
 	import EventTimeline from "./EventTimeline.svelte";
 	import DayPlaces from "./DayPlaces.svelte";
@@ -137,7 +138,13 @@
 
 	// On the desktop the day bar's controls are the action toolbar's, with
 	// the days on either side after them.
-	const dayToolbar = usePageActions(() => toolbarControls);
+	const dayToolbar = usePageActions(() => toolbarControls, { phone: true });
+	/**
+	 * Whether the page is drawn under the desktop's page bar. On a phone the
+	 * day's controls go to the top bar too, but the page keeps its phone
+	 * layout: the short path at its top and the cover under the bar.
+	 */
+	const underPageBar = $derived(dayToolbar.inToolbar && !mobileLayout.isMobile);
 
 	/**
 	 * Below Wiki. On the desktop, the action toolbar's path climbs through
@@ -145,7 +152,7 @@
 	 * month has no page, so it is not a link. The phone's line is shorter.
 	 */
 	const crumbPath = $derived(
-		dayToolbar.inToolbar
+		underPageBar
 			? [
 					{ label: String(date.getFullYear()), route: `/year/year_${date.getFullYear()}` },
 					{ label: date.toLocaleDateString("en-US", { month: "long" }) },
@@ -1159,6 +1166,11 @@
 		windowShellStore.openTabFromRoute("/wiki/history");
 	}
 
+	/** The Wiki's front: people, places, organizations and things. The phone's Wiki door opens a day, so the day links to it. */
+	function browseWiki() {
+		windowShellStore.openTabFromRoute("/wiki", { label: "Wiki" });
+	}
+
 	// ─────────────────────────────────────────────────────────────────────────
 	// The ⋯ menu
 	// ─────────────────────────────────────────────────────────────────────────
@@ -1400,7 +1412,7 @@
 <div class="day-page-outer" style:--page-width={width.css} style:--day-col={width.width === "full" ? "46rem" : "38.75rem"}>
 	<div class="day-page-layout">
 		<article class="day-article wiki-article" bind:this={scrollContainerEl}>
-			{#if dayToolbar.inToolbar}
+			{#if underPageBar}
 				<WikiCrumbs path={crumbPath} />
 			{:else}
 				<div class="day-bar" role="toolbar" aria-label="Day">
@@ -1410,7 +1422,7 @@
 						<WikiCrumbs path={crumbPath} />
 					{/if}
 					<span class="bar-gap"></span>
-					{@render dayControls()}
+					{#if !dayToolbar.inToolbar}{@render dayControls()}{/if}
 				</div>
 			{/if}
 
@@ -1419,7 +1431,7 @@
 				     empty beside it. With names hidden, a picture of a place the page
 				     veils is blurred: it would say where you were. -->
 				{@const src = parsed.cover.src}
-				<figure class="day-cover" class:under-bar={!dayToolbar.inToolbar} class:hidden-place={veil.hiding && coverCaption.phrases.length > 0}>
+				<figure class="day-cover" class:under-bar={!underPageBar} class:hidden-place={veil.hiding && coverCaption.phrases.length > 0}>
 					<img src={backendUrl(src)} alt={coverCaption.markdown ? "" : coverMade} onerror={() => (coverFailed = src)} />
 					{#if coverCaption.markdown}
 						<figcaption title={coverMade} use:veiled={{ hiding: veil.hiding, phrases: coverCaption.phrases }}>{coverCaption.markdown}</figcaption>
@@ -1451,6 +1463,9 @@
 									>{completeness.percent}% of your sources<span class="sr-only">. {completeness.words}</span></span
 								></span
 							>
+						{/if}
+						{#if mobileLayout.isMobile}
+							<button type="button" class="browse" aria-label="Browse your wiki" onclick={browseWiki}>Browse</button>
 						{/if}
 					</p>
 				</header>
@@ -1857,6 +1872,20 @@
 		overflow: hidden;
 		clip-path: inset(50%);
 		white-space: nowrap;
+	}
+
+	/* The phone's way to the Wiki's front, at the end of the dateline. The
+	   padding makes the target about 42px tall, and the negative margins
+	   give that height back to the line. */
+	.browse {
+		margin: -12px 0 -12px auto;
+		padding: 12px 0 12px 16px;
+		border: none;
+		background: none;
+		font: inherit;
+		color: var(--color-foreground-muted);
+		cursor: pointer;
+		-webkit-tap-highlight-color: transparent;
 	}
 
 	/* ── Rewrite this page: its news, above the Abstract ── */

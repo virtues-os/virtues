@@ -105,6 +105,9 @@ pub mod web_bundle;
 /// | 23 | `server_install_start` takes `channel` (`stable` or `prerelease`):
 /// |   | "This Mac, for now" can install an early build. An older shell
 /// |   | ignores the argument and installs the released server |
+/// | 24 | `plugin:audio|start_dictation` / `stop_dictation` (iOS): the phone
+/// |   | composer's mic, Apple's speech recognizer run on the phone, with the
+/// |   | words sent to the page over a channel as they are heard |
 ///
 /// `bundle-contract.json` requires 9. No shell below it has ever run a box
 /// bundle (they all boot white), so requiring it strands no client: they keep
@@ -112,7 +115,7 @@ pub mod web_bundle;
 ///
 /// Lives here rather than in main.rs so mobile can see it: main.rs is the
 /// desktop bin and is never compiled for iOS/Android.
-pub const COMMAND_SURFACE_VERSION: u32 = 23;
+pub const COMMAND_SURFACE_VERSION: u32 = 24;
 
 /// What the native shell knows about itself.
 ///

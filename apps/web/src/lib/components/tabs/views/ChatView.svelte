@@ -2022,11 +2022,6 @@
 		});
 	}
 
-	// The phone's quick-add +, on an empty chat until you type. Then it
-	// steps aside, so send stands alone at the bar's right edge and a thumb
-	// reaching for it cannot open the menu instead; attach moves into the bar.
-	const showQuickAdd = $derived(mobileLayout.isMobile && isEmpty && !inRoom && !input.trim());
-
 	// Publish this chat's state to the phone shell, whose top-right button is
 	// modal: ghost toggle while the chat is empty (compose would be a no-op),
 	// compose once a conversation exists. Only the active view speaks; the
@@ -2694,19 +2689,11 @@
 						</div>
 					{/if}
 
-					{#if showQuickAdd}
-						<!-- Phones only, so it loads when first shown, not before every first paint. -->
-						{#await import("$lib/components/mobile/QuickAdd.svelte") then { default: QuickAdd }}
-							<QuickAdd onFiles={(f) => attachments.add(f)} />
-						{/await}
-					{/if}
-
 					<!-- ChatInput -->
 					<div
 						bind:this={composerEl}
 						class="chat-input-wrapper"
 						class:is-empty={isEmpty}
-						class:with-quick-add={showQuickAdd}
 						class:has-messages={!isEmpty}
 						class:transitions-enabled={enableTransitions}
 						class:focused={inputFocused}
@@ -2771,7 +2758,7 @@
 						{:else}
 						<ChatInput
 							allowEmptySubmit={attachments.count > 0}
-							onAttach={showQuickAdd ? undefined : (f) => attachments.add(f)}
+							onAttach={(f) => attachments.add(f)}
 							bind:value={input}
 							bind:focused={inputFocused}
 							disabled={false}
@@ -3260,8 +3247,19 @@
 	   win — an earlier version lived above them and silently lost. */
 	/* The phone shell's bar floats over the view (MobileShell), so the
 	   transcript starts below it. Home's day headline sits at the top left
-	   under that bar, where a saved chat has its title. */
+	   under that bar, where a saved chat has its title. Home's painting
+	   takes the lower part of the screen and fades up into the page, so the
+	   headline sits on plain page. It ends a little under the composer,
+	   fading out there too, so the town at the painting's foot sits just
+	   above the composer and the door bar rests on plain page. */
 	@media (max-width: 768px), (pointer: coarse) {
+		.home-scene {
+			top: auto;
+			bottom: calc(var(--shell-dock-inset, 0px) + 40px);
+			height: 48%;
+			-webkit-mask-image: linear-gradient(transparent, #000 40%, #000 88%, transparent);
+			mask-image: linear-gradient(transparent, #000 40%, #000 88%, transparent);
+		}
 		.messages-container {
 			padding-top: calc(1.5rem + var(--shell-bar-inset, 0px));
 		}
@@ -3274,15 +3272,10 @@
 	}
 
 	@media (max-width: 768px), (pointer: coarse) {
-		/* 16px from the screen edge, the margin the bar and the quick-add
-		   menu share. While the + shows, the bar leaves room for it (48px
-		   and an 8px gap). */
+		/* 16px from the screen edge, the margin the door bar shares. */
 		.chat-input-wrapper {
 			padding-left: 16px;
 			padding-right: 16px;
-		}
-		.chat-input-wrapper.with-quick-add {
-			padding-right: 72px;
 		}
 		.chat-input-wrapper,
 		.chat-input-wrapper.is-empty {

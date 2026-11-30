@@ -47,4 +47,10 @@ impl<R: Runtime> Audio<R> {
   pub fn set_override(&self, _mode: Option<String>, _minutes: Option<u32>) -> crate::Result<AudioStatus> {
     Ok(unavailable())
   }
+  pub fn start_dictation(&self, _on_event: tauri::ipc::Channel<serde_json::Value>) -> crate::Result<()> {
+    Err(crate::Error::Unavailable("Dictation through this plugin exists only on the phone."))
+  }
+  pub fn stop_dictation(&self) -> crate::Result<()> {
+    Ok(())
+  }
 }

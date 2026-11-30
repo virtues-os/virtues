@@ -1,8 +1,8 @@
 <!--
 	DrawerAdd.svelte
 
-	The + beside the search field at the foot of the phone's menu. Like quick add,
-	a glass menu grows from the button and the + turns into a chevron. The
+	The + beside the search field at the foot of the phone's menu. A glass
+	menu grows from the button and the + turns into a chevron. The
 	screen behind dims and softens, so the menu stands out over the list.
 	The drawer is a stacking context of its own (the shell moves it), so the
 	open menu, its scrim and the chevron that closes it all render on the

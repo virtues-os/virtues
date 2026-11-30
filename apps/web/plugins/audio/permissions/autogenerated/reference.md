@@ -13,6 +13,8 @@ Default permissions for the audio plugin
 - `allow-set-schedule`
 - `allow-set-places`
 - `allow-set-override`
+- `allow-start-dictation`
+- `allow-stop-dictation`
 
 ## Permission Table
 
@@ -234,6 +236,32 @@ Denies the set_schedule command without any pre-configured scope.
 <tr>
 <td>
 
+`audio:allow-start-dictation`
+
+</td>
+<td>
+
+Enables the start_dictation command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`audio:deny-start-dictation`
+
+</td>
+<td>
+
+Denies the start_dictation command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `audio:allow-status`
 
 </td>
@@ -253,6 +281,32 @@ Enables the status command without any pre-configured scope.
 <td>
 
 Denies the status command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`audio:allow-stop-dictation`
+
+</td>
+<td>
+
+Enables the stop_dictation command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`audio:deny-stop-dictation`
+
+</td>
+<td>
+
+Denies the stop_dictation command without any pre-configured scope.
 
 </td>
 </tr>

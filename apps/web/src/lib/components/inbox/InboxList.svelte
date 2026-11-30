@@ -52,6 +52,13 @@
 	 * A task set for later is drawn faint, with the time it returns. On the
 	 * day a task comes back, its row says when you put it off, and the first
 	 * time you see it, it carries a wash that fades.
+	 *
+	 * A phone has no pointer to hover with, so there a task starts with its
+	 * check, drawn as a ring in its thread's color, and ends with the
+	 * thread's icon and its day in a word or two (`shortWhen`). Pulling a
+	 * task's row to the right finishes it, and pulling it to the left opens
+	 * its Later times; what letting go will do shows in the space the row
+	 * leaves.
 	 */
 	import { tick, type Snippet } from 'svelte';
 	import { canDrop, dropAt, type CalendarDrop } from '$lib/inbox/calendar-drop';
@@ -64,12 +71,14 @@
 	import LaterClock from '$lib/components/tasks/LaterClock.svelte';
 	import RemindChoices from '$lib/components/tasks/RemindChoices.svelte';
 	import Popover from '$lib/floating/primitives/Popover.svelte';
-	import { backLabel, remindLabel, sameDay } from '$lib/tasks/reminders';
+	import { backLabel, remindClock, remindLabel, sameDay } from '$lib/tasks/reminders';
 	import { projectColor } from '$lib/sidebar/pin-colors';
 	import { toggleTaskDone } from '$lib/tasks/actions';
 	import { durationLabel } from '$lib/tasks/duration';
 	import { subjectIcon } from '$lib/tasks/homes';
-	import { isoDay, taskDay } from '$lib/tasks/due';
+	import { fromIsoDay, isoDay, taskDay } from '$lib/tasks/due';
+	import { mobileLayout } from '$lib/stores/mobileLayout.svelte';
+	import { reducedMotion } from '$lib/stores/motion.svelte';
 	import { motionMs } from '$lib/utils/motion';
 	import { setAside, slide, type TransitionConfig } from '$lib/utils/transitions';
 	import InboxMark from './InboxMark.svelte';
@@ -304,6 +313,127 @@
 		return it.meta.startsWith(`${section} `) ? it.meta.slice(section.length + 1) : it.meta;
 	}
 
+	/** The phone layout: a ring to tap, the thread and the day at the end of a row, and swipes. */
+	const phone = $derived(mobileLayout.isMobile);
+
+	/**
+	 * When a task is for, in the fewest words, for a phone's row: the time
+	 * for one planned today, the short weekday inside the coming week, and a
+	 * short date past that. A task for today with no time says nothing, and
+	 * neither does a day gone by under Today. A task set for later, or back
+	 * today, says what `whenOf` says.
+	 */
+	function shortWhen(it: InboxItem, section: string): string {
+		const task = it.task;
+		const now = new Date();
+		const back = !!it.cameBackAt && !!it.cameBackFrom && sameDay(it.cameBackAt, now);
+		if (!task || it.kind !== 'task' || it.reminded || back) return whenOf(it, section);
+		const day = taskDay(task);
+		if (!day) return '';
+		const today = isoDay(now);
+		if (day === today) return task.planned_at ? remindClock(new Date(task.planned_at)) : '';
+		const date = fromIsoDay(day);
+		const ahead = Math.round((date.getTime() - fromIsoDay(today).getTime()) / 86_400_000);
+		if (ahead > 0 && ahead < 7) return date.toLocaleDateString('en-US', { weekday: 'short' });
+		if (ahead < 0 && section === 'Today') return '';
+		return date.toLocaleDateString('en-US', {
+			month: 'short',
+			day: 'numeric',
+			year: date.getFullYear() !== now.getFullYear() ? 'numeric' : undefined,
+		});
+	}
+
+	/** Finish a task from its row. The host can then offer the way back. */
+	function finish(it: InboxItem) {
+		if (onDone) onDone(it);
+		else if (it.task) void toggleTaskDone(it.task);
+	}
+
+	// ── swipes on a phone ──────────────────────────────────────────────────
+	/** A touch that starts this close to the left edge opens the phone's menu (MobileShell), so a row leaves it alone. */
+	const EDGE_PX = 28;
+	/** How far a touch moves before it is read as sideways, which the row follows, or as up or down. */
+	const INTENT_PX = 8;
+	/** How far a row is pulled before letting go does what the swipe says. */
+	const ACT_PX = 96;
+	/**
+	 * The row under the finger and how far it has been pulled: to the right
+	 * to finish the task (`done`), to the left for its Later times (`later`).
+	 * `settling` is the moment after the finger lifts, while the row slides
+	 * back.
+	 */
+	let swipe = $state<{ key: string; dx: number; side: 'done' | 'later'; settling: boolean } | null>(null);
+	/** When the last swipe ended. A tap that the same touch makes on the row is ignored. */
+	let swipedAt = 0;
+	const justSwiped = () => performance.now() - swipedAt < 400;
+
+	/**
+	 * A touch on a task's row. A move that is more sideways than up or down
+	 * makes the row follow the finger; a move up or down first leaves the
+	 * touch to the list, which scrolls. Letting go past `ACT_PX` finishes
+	 * the task or opens its Later times.
+	 */
+	function swipeStart(e: PointerEvent, it: InboxItem, canLater: boolean) {
+		if (!phone || e.pointerType !== 'touch' || !e.isPrimary || e.clientX <= EDGE_PX) return;
+		if (it.kind !== 'task' || !it.task || (swipe && !swipe.settling)) return;
+		// Open Later times are placed against the window; a row that moves would carry them along.
+		if (later?.key === it.key || (e.target instanceof Element && e.target.closest('.later-at'))) return;
+		const id = e.pointerId;
+		const x0 = e.clientX;
+		const y0 = e.clientY;
+		let following = false;
+		let dx = 0;
+		const stop = () => {
+			window.removeEventListener('pointermove', move);
+			window.removeEventListener('pointerup', end);
+			window.removeEventListener('pointercancel', end);
+		};
+		const move = (ev: PointerEvent) => {
+			if (ev.pointerId !== id) return;
+			const mx = ev.clientX - x0;
+			const my = ev.clientY - y0;
+			if (!following) {
+				if (Math.max(Math.abs(mx), Math.abs(my)) < INTENT_PX) return;
+				if (Math.abs(my) > Math.abs(mx)) return stop();
+				following = true;
+			}
+			// A task already set for later has no Later times to open.
+			dx = canLater ? mx : Math.max(0, mx);
+			swipe = { key: it.key, dx, side: dx < 0 ? 'later' : 'done', settling: false };
+		};
+		const end = (ev: PointerEvent) => {
+			if (ev.pointerId !== id) return;
+			stop();
+			if (!following) return;
+			swipedAt = performance.now();
+			const act = ev.type === 'pointerup' && Math.abs(dx) >= ACT_PX ? (dx > 0 ? 'done' : 'later') : null;
+			if (act === 'done') finish(it);
+			void settle(it.key).then((still) => {
+				if (still && act === 'later') later = { key: it.key, keys: false };
+			});
+		};
+		window.addEventListener('pointermove', move);
+		window.addEventListener('pointerup', end);
+		window.addEventListener('pointercancel', end);
+	}
+
+	/**
+	 * Slide a pulled row back to its place. It answers true once the row is
+	 * still, and false when another pull began first. The Later times open
+	 * only on a still row, for the reason `swipeStart` gives.
+	 */
+	async function settle(key: string): Promise<boolean> {
+		if (!reducedMotion()) {
+			const side = swipe?.key === key ? swipe.side : 'done';
+			swipe = { key, dx: 0, side, settling: true };
+			await new Promise((r) => setTimeout(r, motionMs('--motion-state', 150) + 50));
+			if (swipe?.key !== key || !swipe.settling) return false;
+		}
+		swipe = null;
+		await tick();
+		return true;
+	}
+
 	/**
 	 * A row easing in or out. Only the first section does it: an answered
 	 * question leaves one row at a time. The other sections change by the
@@ -331,7 +461,7 @@
 	const panelEase = (node: Element): TransitionConfig => slide(node, { duration: motionMs('--motion-layout', 300) });
 </script>
 
-<div class="list" class:dragging={!!drag} bind:this={listEl}>
+<div class="list" class:dragging={!!drag} class:phone bind:this={listEl}>
 {#each shown as s (s.key)}
 	{@const open = !folded.has(s.key)}
 	{@const head = s.thread ? threadById(s.thread) : null}
@@ -398,6 +528,9 @@
 						{@const openUnder = !!under && !!(it.question || it.suggestion) && it.key === picked}
 						{@const canLater = !!onLater && !!it.task && !it.reminded}
 						{@const ghost = preview?.key === it.key && laterOpen(it.key) ? remindLabel(preview.when, new Date()) : null}
+						{@const pulled = swipe?.key === it.key ? swipe : null}
+						<!-- A thread's color, or gray for a task in no thread. -->
+						{@const color = thread ? projectColor(thread) : 'var(--color-foreground-subtle)'}
 						<!-- Only a task under a thread's heading, or No thread, keeps an order you give it. -->
 						{@const movable = it.kind === 'task' && !!it.task && (!!s.thread || s.key === 'thread:')}
 						<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
@@ -410,24 +543,42 @@
 							class:later-open={laterOpen(it.key)}
 							class:sweeping={sweeping === it.key}
 							class:lit={lit === `k:${it.key}`}
+							class:pulled={!!pulled}
+							class:settling={pulled?.settling}
+							style:--pull={pulled ? `${pulled.dx}px` : undefined}
 							data-inbox-key={it.key}
 							onmouseenter={() => onLink?.(`k:${it.key}`)}
 							onmouseleave={() => onLink?.(null)}
 							oncontextmenu={(e) => onMenu?.(e, it)}
-							onpointerdown={(e) => press(e, { kind: 'task', key: it.key, section: s.key }, movable)}
-							onclick={(e) => !justDragged && onPick(it.key, e.currentTarget)}
+							onpointerdown={(e) => {
+								press(e, { kind: 'task', key: it.key, section: s.key }, movable);
+								swipeStart(e, it, canLater);
+							}}
+							onclick={(e) => !justDragged && !justSwiped() && onPick(it.key, e.currentTarget)}
 							transition:rowEase={{ triage: s.name === TRIAGE_SECTION, later: it.key === moving }}
 							use:cameBack={it}
 						>
+							{#if pulled}
+								<!-- What letting go will do, in the space the row leaves. -->
+								<span class="pull-back" class:later={pulled.side === 'later'} class:armed={Math.abs(pulled.dx) >= ACT_PX} aria-hidden="true">
+									{#if pulled.side === 'later'}
+										<LaterClock />Later
+									{:else}
+										<Icon icon="mynaui:check" width="16" />Done
+									{/if}
+								</span>
+							{/if}
 							<!-- svelte-ignore a11y_no_static_element_interactions -->
-							<span class="mk" class:swap={mine} onclick={(e) => mine && e.stopPropagation()}>
-								{#if mine}
-									<span class="dot" style:background={thread ? projectColor(thread) : 'var(--color-foreground-subtle)'}></span>
+							<span class="mk" class:swap={mine && !phone} class:tick={mine && phone} style:--ring={color} onclick={(e) => mine && e.stopPropagation()}>
+								{#if mine && phone}
+									<TaskCheck done={false} label={`Complete ${it.title}`} glyph onclick={() => !justSwiped() && finish(it)} />
+								{:else if mine}
+									<span class="dot" style:background={color}></span>
 									<span class="check">
-										<TaskCheck done={false} label={`Complete ${it.title}`} glyph onclick={() => (onDone ? onDone(it) : void toggleTaskDone(mine))} />
+										<TaskCheck done={false} label={`Complete ${it.title}`} glyph onclick={() => finish(it)} />
 									</span>
 								{:else if it.task}
-									<span class="dot" style:background={thread ? projectColor(thread) : 'var(--color-foreground-subtle)'}></span>
+									<span class="dot" style:background={color}></span>
 								{:else}
 									<InboxMark kind={it.kind} glyph={it.glyph} />
 								{/if}
@@ -442,6 +593,16 @@
 							</button>
 							{#if ghost}
 								<span class="when ghost">{ghost}</span>
+							{:else if phone && it.task}
+								{@const short = shortWhen(it, s.name)}
+								<!-- Under a thread's own heading the icon would only repeat it. -->
+								{@const glyph = thread && thread.id !== s.thread ? thread : null}
+								{#if glyph || short}
+									<span class="end">
+										{#if glyph}<ProjectGlyph project={glyph} size={12} tinted />{/if}
+										{#if short}<span>{short}</span>{/if}
+									</span>
+								{/if}
 							{:else if when}
 								<span class="when">{when}</span>
 							{/if}
@@ -741,6 +902,13 @@
 	.mk.swap:focus-within .dot {
 		opacity: 0;
 	}
+	/* On the phone a row's title is in the reading face at the lead size,
+	   so a list read with a thumb reads like the rest of the app's words. */
+	.list.phone .title {
+		font-family: var(--font-serif);
+		font-size: var(--text-lead);
+		line-height: 24px;
+	}
 	.title {
 		flex: 0 1 auto;
 		min-width: 0;
@@ -773,7 +941,111 @@
 		font-variant-numeric: tabular-nums;
 	}
 
+	/* ── the phone ──────────────────────────────────────────────────────── */
+	/* A row is 44px tall and runs from edge to edge of the screen, so a
+	   pulled row leaves the screen at its edge. The host says how far the
+	   list sits in from that edge (`--list-gutter`). A touch that moves up
+	   or down scrolls the list; one that moves sideways is the row's. */
+	.list.phone .rows {
+		margin: 0 calc(-1 * var(--list-gutter, 12px));
+		padding: 0 var(--list-gutter, 12px);
+		overflow-x: clip;
+	}
+	.list.phone .row {
+		min-height: 44px;
+		margin: 0 calc(-1 * var(--list-gutter, 12px));
+		padding: 12px var(--list-gutter, 12px);
+		border-radius: 0;
+		touch-action: pan-y;
+	}
+	/* The check is a ring in the thread's color, and takes a tap anywhere
+	   in the row's height. The class is `tick` because `ring` is a Tailwind
+	   utility that would outline the mark's box. */
+	.mk.tick :global(.check.glyph) {
+		border-width: 1.5px;
+		border-color: var(--ring);
+	}
+	.mk.tick :global(.check.glyph::after) {
+		inset: -16px -12px;
+	}
+	/* The end of a task's row: its thread's icon, then its day. */
+	.end {
+		display: inline-flex;
+		flex: none;
+		align-items: center;
+		gap: 6px;
+		margin-left: auto;
+		font-size: var(--text-small);
+		line-height: 20px;
+		white-space: nowrap;
+		color: var(--color-foreground-muted);
+		font-variant-numeric: tabular-nums;
+	}
+	/* No pointer rests on a row here, so the clock shows only while its
+	   Later times are open, and takes no tap until then. */
+	.list.phone .later-at {
+		top: 0;
+		bottom: 0;
+		right: calc(var(--list-gutter, 12px) - 4px);
+		display: flex;
+		align-items: center;
+	}
+	.list.phone .row:not(.later-open, .sweeping) .remind {
+		opacity: 0;
+		pointer-events: none;
+	}
+	.list.phone .row.offers .when {
+		visibility: visible;
+	}
+	.row.later-open .end,
+	.row.sweeping .end {
+		margin-right: 28px;
+	}
+	/* A pulled row follows the finger. What letting go will do fills the
+	   space it leaves, and darkens once the pull is far enough. */
+	.list .row.pulled {
+		transform: translateX(var(--pull));
+	}
+	.pull-back {
+		position: absolute;
+		top: 0;
+		right: 100%;
+		bottom: 0;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 8px;
+		width: var(--pull);
+		overflow: hidden;
+		background: var(--fill-bg);
+		font-size: var(--text-label);
+		white-space: nowrap;
+		color: var(--color-foreground-muted);
+		pointer-events: none;
+	}
+	.pull-back.later {
+		right: auto;
+		left: 100%;
+		width: calc(-1 * var(--pull));
+	}
+	.pull-back.armed {
+		color: var(--color-foreground);
+	}
+	.pull-back :global(svg) {
+		flex: none;
+	}
+	.list .row.settling {
+		transition: transform var(--motion-state) var(--ease-premium);
+	}
+	.row.settling .pull-back {
+		transition: width var(--motion-state) var(--ease-premium);
+	}
+
 	@media (prefers-reduced-motion: reduce) {
+		.list .row.settling,
+		.row.settling .pull-back {
+			transition: none;
+		}
 		.row,
 		.open,
 		.fold :global(svg),

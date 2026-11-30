@@ -26,17 +26,18 @@
 	 * Glass buttons float over the view. The left one opens the menu, so it
 	 * is the way out of any view and must exist everywhere. Beside it, a chat
 	 * that is in a thread names the thread: the phone's title slot, and the
-	 * way to the thread's menu.
+	 * way to the thread's menu. A saved chat has its own menu on the right.
+	 * Search is in the menu and a new chat is the Chat door, so the bar has
+	 * neither.
 	 */
 	import { onMount } from "svelte";
 	import { goto } from "$app/navigation";
 	import Icon from "$lib/components/Icon.svelte";
-	import AtlasIcon from "$lib/components/sidebar/AtlasIcon.svelte";
-	import { search } from "$lib/stores/search.svelte";
 	import TabContent from "$lib/components/tabs/TabContent.svelte";
 	import DoorBar from "$lib/components/mobile/DoorBar.svelte";
 	import ProjectChip from "$lib/components/ProjectChip.svelte";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
+	import { paneActions } from "$lib/stores/paneActions.svelte";
 	import { mobileLayout } from "$lib/stores/mobileLayout.svelte";
 	import { reachability } from "$lib/stores/reachability.svelte";
 	// Importing the keyboard store also starts its bridge, which keeps the
@@ -59,11 +60,16 @@
 	/** The sheet's corner radius when the menu is fully open. */
 	const SHEET_RADIUS_PX = 28;
 
-	// The view travels the window's width less the sliver.
-	const travelFor = (width: number) => Math.max(0, width - SLIVER_PX);
-	let travel = $state(travelFor(typeof window === "undefined" ? 390 : window.innerWidth));
+	// The view travels the window's width less the sliver. While you search
+	// (mobileLayout.searchOpen) the menu has the whole width, so the view
+	// travels all the way off, shadow included.
+	let width = $state(typeof window === "undefined" ? 390 : window.innerWidth);
+	const searching = $derived(mobileLayout.searchOpen);
+	/** Past the edge by more than the sheet's shadow reaches, so none of it shows. */
+	const OFFSCREEN_PX = 44;
+	const travel = $derived(Math.max(0, searching ? width + OFFSCREEN_PX : width - SLIVER_PX));
 	onMount(() => {
-		const onResize = () => (travel = travelFor(window.innerWidth));
+		const onResize = () => (width = window.innerWidth);
 		onResize();
 		window.addEventListener("resize", onResize);
 		return () => window.removeEventListener("resize", onResize);
@@ -187,7 +193,7 @@
 
 	// The door bar leaves while the keyboard is up, so the composer sits on
 	// the keys. What it takes from the bottom of a view is published on the
-	// root as --shell-dock-inset, because quick add and the composer's menus
+	// root as --shell-dock-inset, because the composer's menus
 	// render outside this element. --drawer-sliver is there for the same
 	// reason: the menu's add button draws on the body.
 	const docked = $derived(!keyboard.open);
@@ -223,13 +229,9 @@
 	// anything is still covering it.
 	const drawerShift = $derived((offset - travel) * 0.3);
 
-	function newChat() {
-		mobileLayout.closeDrawer();
-		windowShellStore.openTabFromRoute("/chat", { label: "Chat" });
-	}
-
-	// An empty chat is already new, so its bar has no new-chat button.
 	const chrome = $derived(mobileLayout.chatChrome);
+	/** The open page's own controls, from views that hand them to the phone's bar (`usePageActions` with `phone`). */
+	const controls = $derived(paneActions.snippetsFor(tab?.id));
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -246,7 +248,7 @@
 		class="drawer-slot"
 		class:dragging
 		class:parked
-		style:right="{SLIVER_PX}px"
+		style:right="{searching ? 0 : SLIVER_PX}px"
 		style:transform="translateX({drawerShift}px)"
 		inert={!open && !dragging}
 	>
@@ -267,9 +269,9 @@
 		inert={open}
 		bind:this={viewportEl}
 	>
-		<!-- Glass pills over the view, so the page scrolls under them: the way
-		     back to your chats on the left, the project in the middle, and new
-		     chat (or the temporary-chat switch on an empty chat) on the right. -->
+		<!-- Glass buttons over the view, so the page scrolls under them: the
+		     menu on the left, the chat's thread beside it, and the chat's own
+		     menu on the right. -->
 		{#if chrome && !chrome.empty}
 			<div class="bar-fade" aria-hidden="true"></div>
 		{/if}
@@ -294,21 +296,23 @@
 					/>
 				</div>
 			{/if}
-			<div class="bar-group" class:alone={!chrome?.project}>
-				<button class="bar-btn lq" onclick={() => search.show()} aria-label="Search">
-					<AtlasIcon name="search" size={19} bare />
-				</button>
-				{#if chrome?.showChatMenu}
+			<!-- The page's own controls, at the bar's right end. -->
+			{#if controls.length > 0}
+				<div class="bar-controls lq">
+					{#each controls as control, i (i)}
+						{@render control()}
+					{/each}
+				</div>
+			{/if}
+			<!-- Search is in the menu and a new chat is the Chat door, so the
+			     bar's right side holds only the open chat's own menu. -->
+			{#if chrome?.showChatMenu}
+				<div class="bar-group" class:alone={!chrome?.project}>
 					<button class="bar-btn lq" onclick={(e) => chrome?.showChatMenu?.(e)} aria-haspopup="menu" aria-label="Chat options">
 						<Icon icon="mynaui:dots" width={20} />
 					</button>
-				{/if}
-				{#if !chrome?.empty}
-					<button class="bar-btn lq" onclick={newChat} aria-label="New chat">
-						<AtlasIcon name="plus" size={19} bare />
-					</button>
-				{/if}
-			</div>
+				</div>
+			{/if}
 		</header>
 
 		{#if reachability.unreachable}
@@ -334,9 +338,12 @@
 		{/if}
 	</div>
 
-	{#if open && !dragging}
+	{#if open && !searching}
 		<!-- The sliver of the view beside the open menu. The view under it is
-		     inert, so this takes the tap that brings it back. -->
+		     inert, so this takes the tap that brings it back. It stays while a
+		     drag is in flight: a touch keeps sending its moves to the element
+		     it started on, and a drag that starts here would lose its end if
+		     the element left mid-gesture. -->
 		<button
 			class="sliver"
 			style:width="{SLIVER_PX}px"
@@ -432,7 +439,7 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 0;
-		height: 44px;
+		height: 48px;
 		margin: 8px 12px 0;
 		pointer-events: none;
 	}
@@ -511,16 +518,16 @@
 		transition-duration: 0s;
 	}
 
-	/* 40px of button with a 44px reach: the margin is part of the target. */
+	/* 44px of button, the size the phone's targets have. */
 	.bar-btn {
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		width: 40px;
-		height: 40px;
+		width: 44px;
+		height: 44px;
 		margin: 2px;
 		border: 0;
-		border-radius: var(--radius-lg);
+		border-radius: var(--radius-xl);
 		color: var(--color-foreground);
 		cursor: pointer;
 		-webkit-tap-highlight-color: transparent;
@@ -529,6 +536,22 @@
 	.bar-group {
 		flex: none;
 		display: flex;
+	}
+
+	/* A page's controls, in one glass piece at the bar's right end. They
+	   are the page's own buttons (IconButton and the like) at the touch
+	   size, so the piece only spaces and frames them. */
+	.bar-controls {
+		flex: none;
+		display: flex;
+		align-items: center;
+		height: 44px;
+		margin-left: auto;
+		padding: 0 4px;
+		border-radius: var(--radius-xl);
+	}
+	.bar-controls + .bar-group.alone {
+		margin-left: 0;
 	}
 	.bar-group.alone {
 		margin-left: auto;
@@ -561,8 +584,11 @@
 	/* A view that is not a chat has no idea the bar floats over it, so its
 	   content starts below the bar. A chat pads its own transcript instead, so
 	   the page can scroll under the glass. */
+	/* Every page pads its own top by 32 to 40px, so the content box
+	   starts 20px up under the bar's foot. A page's title then sits under
+	   the ∴ like a chat's headline, with no empty band above it. */
 	.view.under-bar > :global(.tab-content) {
-		top: var(--shell-bar-inset);
+		top: calc(var(--shell-bar-inset) - 20px);
 		/* It ends above the door bar. A chat runs to the bottom edge and
 		   seats its own composer above the bar instead. */
 		bottom: var(--shell-dock-inset, 0px);

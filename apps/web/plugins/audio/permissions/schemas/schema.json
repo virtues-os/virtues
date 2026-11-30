@@ -391,6 +391,18 @@
           "markdownDescription": "Denies the set_schedule command without any pre-configured scope."
         },
         {
+          "description": "Enables the start_dictation command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-start-dictation",
+          "markdownDescription": "Enables the start_dictation command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the start_dictation command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-start-dictation",
+          "markdownDescription": "Denies the start_dictation command without any pre-configured scope."
+        },
+        {
           "description": "Enables the status command without any pre-configured scope.",
           "type": "string",
           "const": "allow-status",
@@ -403,10 +415,22 @@
           "markdownDescription": "Denies the status command without any pre-configured scope."
         },
         {
-          "description": "Default permissions for the audio plugin\n#### This default permission set includes:\n\n- `allow-enable`\n- `allow-disable`\n- `allow-resume`\n- `allow-status`\n- `allow-set-notify`\n- `allow-set-quiet-hours`\n- `allow-set-schedule`\n- `allow-set-places`\n- `allow-set-override`",
+          "description": "Enables the stop_dictation command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-stop-dictation",
+          "markdownDescription": "Enables the stop_dictation command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the stop_dictation command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-stop-dictation",
+          "markdownDescription": "Denies the stop_dictation command without any pre-configured scope."
+        },
+        {
+          "description": "Default permissions for the audio plugin\n#### This default permission set includes:\n\n- `allow-enable`\n- `allow-disable`\n- `allow-resume`\n- `allow-status`\n- `allow-set-notify`\n- `allow-set-quiet-hours`\n- `allow-set-schedule`\n- `allow-set-places`\n- `allow-set-override`\n- `allow-start-dictation`\n- `allow-stop-dictation`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Default permissions for the audio plugin\n#### This default permission set includes:\n\n- `allow-enable`\n- `allow-disable`\n- `allow-resume`\n- `allow-status`\n- `allow-set-notify`\n- `allow-set-quiet-hours`\n- `allow-set-schedule`\n- `allow-set-places`\n- `allow-set-override`"
+          "markdownDescription": "Default permissions for the audio plugin\n#### This default permission set includes:\n\n- `allow-enable`\n- `allow-disable`\n- `allow-resume`\n- `allow-status`\n- `allow-set-notify`\n- `allow-set-quiet-hours`\n- `allow-set-schedule`\n- `allow-set-places`\n- `allow-set-override`\n- `allow-start-dictation`\n- `allow-stop-dictation`"
         }
       ]
     }

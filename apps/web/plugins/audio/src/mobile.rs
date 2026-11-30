@@ -94,4 +94,22 @@ impl<R: Runtime> Audio<R> {
       .run_mobile_plugin("setOverride", SetOverrideRequest { mode, minutes })
       .map_err(Into::into)
   }
+
+  /// Start dictation; words arrive over `on_event`.
+  pub fn start_dictation(&self, on_event: tauri::ipc::Channel<serde_json::Value>) -> crate::Result<()> {
+    self
+      .0
+      .run_mobile_plugin::<serde_json::Value>("startDictation", StartDictationRequest { on_event })
+      .map(|_| ())
+      .map_err(Into::into)
+  }
+
+  /// Stop dictation.
+  pub fn stop_dictation(&self) -> crate::Result<()> {
+    self
+      .0
+      .run_mobile_plugin::<serde_json::Value>("stopDictation", EmptyRequest {})
+      .map(|_| ())
+      .map_err(Into::into)
+  }
 }

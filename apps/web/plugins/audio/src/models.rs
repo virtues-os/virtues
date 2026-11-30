@@ -1,5 +1,13 @@
 use serde::{Deserialize, Serialize};
 
+/// Start dictation. Swift sends `{text, final}` over `on_event` as words
+/// are heard, then `final: true` when the session is over.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartDictationRequest {
+  pub on_event: tauri::ipc::Channel<serde_json::Value>,
+}
+
 /// Empty payload for the mobile-plugin calls.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct EmptyRequest {}

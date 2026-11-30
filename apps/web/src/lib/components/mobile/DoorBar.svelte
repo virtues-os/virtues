@@ -11,6 +11,8 @@
 	 * The lit door is the place the open view belongs to, so a thread or a
 	 * task lights Inbox and a day lights Wiki. Tapping a door opens that
 	 * place's front, which is also the way back from anything inside it.
+	 * Wiki opens on yesterday's page, and that page's Browse opens the
+	 * Wiki's front.
 	 *
 	 * MobileShell places the bar and hides it while the keyboard is up.
 	 */
@@ -18,9 +20,10 @@
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import { sidebarDoors, type DoorId } from "$lib/stores/sidebarDoors.svelte";
 	import { tapHaptic } from "$lib/utils/haptics";
+	import { getLocalDateSlug } from "$lib/utils/dateUtils";
 
 	interface Place {
-		/** The route of the place's front. */
+		/** The route the door opens: the place's front, or for Wiki, a day. */
 		route: string;
 		/** Whether a view at this route belongs to the place. */
 		holds: (route: string) => boolean;
@@ -32,7 +35,17 @@
 	const PLACES: Partial<Record<DoorId, Place>> = {
 		threads: { route: "/inbox", holds: (r) => /^\/(inbox|threads?|task|insight)([/?]|$)/.test(r) },
 		pages: { route: "/page", holds: (r) => /^\/page([/?]|$)/.test(r) },
-		wiki: { route: "/wiki", holds: (r) => /^\/(wiki|day)([/?]|$)/.test(r) },
+		wiki: {
+			// Yesterday's page, the newest day your server can have written:
+			// it writes a day's page after the day ends. Read on each tap, so
+			// the date is right after midnight.
+			get route() {
+				const d = new Date();
+				d.setDate(d.getDate() - 1);
+				return `/day/day_${getLocalDateSlug(d)}`;
+			},
+			holds: (r) => /^\/(wiki|day)([/?]|$)/.test(r),
+		},
 	};
 
 	const route = $derived(windowShellStore.activeTab?.route ?? "");

@@ -10,11 +10,16 @@
 	A day with no article has no line, so the page never opens on an empty
 	row. A lede is the article's own markdown and is drawn by DayLede, so
 	its names are links.
+
+	On the phone the finder is pinned to the bottom of the room, above the
+	door bar, the section links are a two-column grid of full-size rows, and
+	no section shows how many it holds.
 -->
 <script lang="ts">
 	import { usePageWidth } from '$lib/stores/pageWidth.svelte';
 	import { onMount } from 'svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
+	import { mobileLayout } from '$lib/stores/mobileLayout.svelte';
 	import { WIKI_MODE } from '$lib/sidebar/modes';
 	import AtlasIcon from '$lib/components/sidebar/AtlasIcon.svelte';
 	import DayLede from './DayLede.svelte';
@@ -45,6 +50,9 @@
 	const width = usePageWidth(() => 'medium', { part: () => 'overview' });
 
 	const today = getLocalDateSlug();
+
+	/** The phone layout. Its markup and its styles (`.front.phone`) both follow this. */
+	const phone = $derived(mobileLayout.isMobile);
 
 	let front = $state<FrontData | null>(null);
 	let chapters = $state<ChapterApi[] | null>(null);
@@ -187,9 +195,7 @@
 	}
 </script>
 
-<div style:max-width={width.css} class="front">
-	<h1>Wiki</h1>
-
+{#snippet find()}
 	<div class="find">
 		<label class="find-box">
 			<AtlasIcon name="search" size={18} bare />
@@ -217,11 +223,17 @@
 			<p class="find-none">Nothing in your wiki matches “{query.trim()}”.</p>
 		{/if}
 	</div>
+{/snippet}
+
+<div style:max-width={width.css} class="front" class:phone>
+	<h1>Wiki</h1>
+
+	{#if !phone}{@render find()}{/if}
 
 	{#snippet door(row: (typeof WIKI_MODE.rows)[number])}
-		{@const n = counts[row.id]}
+		{@const n = phone ? null : counts[row.id]}
 		<button type="button" class="door" onclick={() => go(row.href, row.label)}>
-			{#if row.glyph}<AtlasIcon name={row.glyph} size={16} bare />{/if}{row.label}{#if n != null}<span class="door-count">{n.toLocaleString('en-US')}</span>{/if}
+			{#if row.glyph}<AtlasIcon name={row.glyph} size={phone ? 18 : 16} bare />{/if}{row.label}{#if n != null}<span class="door-count">{n.toLocaleString('en-US')}</span>{/if}
 		</button>
 	{/snippet}
 
@@ -239,7 +251,7 @@
 			{@const n = counts[list.id]}
 			<section class="list">
 				<header class="list-head">
-					<h2>{list.title}{#if n != null}<span class="list-count">{n.toLocaleString('en-US')}</span>{/if}</h2>
+					<h2>{list.title}{#if n != null && !phone}<span class="list-count">{n.toLocaleString('en-US')}</span>{/if}</h2>
 					<button type="button" class="see-all" onclick={() => go(list.href, list.title)}>See all</button>
 				</header>
 				{#if list.rows.length}
@@ -300,6 +312,8 @@
 			<AtlasIcon name="history" size={16} bare />History
 		</button>
 	</footer>
+
+	{#if phone}{@render find()}{/if}
 </div>
 
 <style>
@@ -609,5 +623,89 @@
 			grid-template-columns: minmax(0, 1fr);
 			gap: 0.375rem;
 		}
+	}
+
+	/* The phone layout. */
+	.front.phone {
+		/* With the room's own bottom padding, the last row scrolls clear of
+		   the finder pinned below. */
+		padding-bottom: 4rem;
+	}
+
+	.front.phone h1 {
+		font-size: 1.875rem;
+		line-height: 2.25rem;
+		margin-bottom: 0.5rem;
+	}
+
+	/* The section links are one grid, two to a row. The groups dissolve so
+	   the links fill it in order. */
+	.front.phone .doors {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 0 16px;
+		margin-top: 0;
+	}
+
+	.front.phone .door-group {
+		display: contents;
+	}
+
+	.front.phone .door {
+		display: flex;
+		gap: 12px;
+		width: 100%;
+		height: 44px;
+		font-size: 1rem;
+		color: var(--color-foreground);
+		-webkit-tap-highlight-color: transparent;
+	}
+
+	.front.phone .door :global(svg) {
+		flex: none;
+		color: var(--color-foreground-muted);
+	}
+
+	/* The finder is pinned to the bottom of the room (WikiView's
+	   `.wiki-view`), 16px from the screen's edges. The room ends 8px above
+	   the door bar; with the keyboard up the bar is gone, the room ends at
+	   the keys (--shell-dock-inset is 0), and the padding keeps the 8px.
+	   Matches open upward, the first one on top. */
+	.front.phone .find {
+		position: absolute;
+		left: 16px;
+		right: 16px;
+		bottom: 0;
+		z-index: 1;
+		display: flex;
+		flex-direction: column-reverse;
+		gap: 8px;
+		padding-bottom: max(0px, calc(8px - var(--shell-dock-inset, 0px)));
+	}
+
+	/* The page fades out behind the finder, so the rows passing under it
+	   do not show around the field. */
+	.front.phone .find::before {
+		content: '';
+		position: absolute;
+		inset: -24px -16px 0;
+		z-index: -1;
+		background: linear-gradient(to top, var(--color-page) calc(100% - 24px), transparent);
+		pointer-events: none;
+	}
+
+	.front.phone .find-results {
+		margin: 0;
+		max-height: 15rem;
+		overflow-y: auto;
+	}
+
+	.front.phone .find-results button {
+		align-items: center;
+		min-height: 44px;
+	}
+
+	.front.phone .find-none {
+		margin: 0 4px;
 	}
 </style>

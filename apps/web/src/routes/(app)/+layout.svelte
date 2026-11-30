@@ -467,14 +467,15 @@
 	<notice.default />
 {/await}
 
-<!-- Top-center everywhere, as onboarding and auth already are. On desktop the
-     offset drops the toast just below the chrome row (tab bar + pane toolbar),
-     so it reads as falling out of the chrome rather than sitting on it. On the
-     phone the offset clears the notch/Dynamic Island instead. -->
+<!-- Top-center on the desktop, as onboarding and auth already are: the offset
+     drops the toast just below the chrome row (tab bar + pane toolbar), so it
+     reads as falling out of the chrome rather than sitting on it. On the phone
+     it rises from the bottom, above the door bar and the field docked over
+     it, where the thumb that caused it is, and clear of the menu button. -->
 <Toaster
-	position="top-center"
+	position={mobileLayout.isMobile ? "bottom-center" : "top-center"}
 	offset="calc(var(--chrome-row-h, 60px) + 8px)"
-	mobileOffset="max(16px, env(safe-area-inset-top))"
+	mobileOffset={{ bottom: "calc(var(--shell-dock-inset, 0px) + 64px)" }}
 	toastOptions={{
 		style: `
 			background: var(--surface);

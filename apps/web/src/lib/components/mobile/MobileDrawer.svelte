@@ -11,6 +11,13 @@
 	 * thread's chats are on its page. The foot, where the thumb is, holds
 	 * search and the + for making something new (DrawerAdd).
 	 *
+	 * Search happens here, in place (`mobileLayout.searchOpen`). The shell
+	 * gives the menu the whole width, the foot becomes the field with Cancel
+	 * beside it, and it rides above the keyboard because the shell's box
+	 * shrinks with it. Before you type, the menu's own list stays, faded, and
+	 * a tap on it goes back to the menu. Once you type, the app's results
+	 * (SearchList) take its place, and the keyboard's Go opens the first.
+	 *
 	 * The places (Inbox, Pages, Wiki) are on the door bar, so the menu has
 	 * none.
 	 *
@@ -29,8 +36,8 @@
 	import { chatActivity } from "$lib/stores/chatActivity.svelte";
 	import { projectStore } from "$lib/stores/project.svelte";
 	import ProjectGlyph from "$lib/components/ProjectGlyph.svelte";
-	import { search } from "$lib/stores/search.svelte";
-	import { tick } from "svelte";
+	import SearchList from "$lib/components/search/SearchList.svelte";
+	import { tick, untrack } from "svelte";
 	import DrawerAdd from "./DrawerAdd.svelte";
 
 	// Refresh the list whenever the drawer opens: it is the moment the user is
@@ -62,9 +69,34 @@
 		mobileLayout.closeDrawer();
 	}
 
-	function openSearch() {
+	// ── Search, in the menu's place ──
+	const searching = $derived(mobileLayout.searchOpen);
+	let query = $state("");
+	let results = $state<SearchList | null>(null);
+	const typed = $derived(query.trim().length > 0);
+	// Each search starts empty.
+	$effect(() => {
+		if (!searching) query = "";
+	});
+
+	/** A result was opened, or search was dismissed from the keyboard: the view comes back. */
+	function searchDone() {
 		mobileLayout.closeDrawer();
-		search.show();
+	}
+
+	// A result with a preview opens through the search card's hand-off
+	// ($lib/search/handoff), which does not call `onClose`. So the menu also
+	// shuts when the open view changes during a search.
+	let routeSeen = "";
+	$effect(() => {
+		const route = activeRoute;
+		if (route === routeSeen) return;
+		routeSeen = route;
+		if (untrack(() => mobileLayout.searchOpen)) mobileLayout.closeDrawer();
+	});
+
+	function focusField(node: HTMLInputElement) {
+		node.focus();
 	}
 
 
@@ -121,6 +153,7 @@
 </script>
 
 <nav class="drawer" aria-label="Threads and chats">
+	{#if !searching}
 	<header class="mast">
 		<span class="mark-word">
 			<svg viewBox="0 0 12 10.5" width="13" height="11" fill="currentColor" aria-hidden="true">
@@ -137,8 +170,15 @@
 			<AtlasIcon name="new-chat" size={20} bare />
 		</button>
 	</header>
+	{/if}
 
-	<div class="body" bind:this={body}>
+	{#if searching && typed}
+		<div class="results" data-search>
+			<SearchList bind:this={results} bind:query here={activeRoute || null} onClose={searchDone} />
+		</div>
+	{:else}
+	<div class="list" class:faded={searching}>
+	<div class="body" bind:this={body} inert={searching}>
 		<div class="section">
 			<span>Threads</span>
 			<button class="more" onclick={() => go("/threads", "Threads")}>
@@ -201,16 +241,46 @@
 			<div class="empty">Chats you start outside a thread collect here.</div>
 		{/each}
 	</div>
+	{#if searching}
+		<!-- The faded list is not for tapping row by row: one tap on it goes
+		     back to the menu. -->
+		<button class="veil" onclick={() => mobileLayout.closeSearch()} aria-label="Back to the menu"></button>
+	{/if}
+	</div>
+	{/if}
 
-	<footer class="dock">
-		<!-- Looks like a field; opens the app's search, which searches chats,
-		     threads, pages and your records. One word, because the + beside
-		     it leaves no room for a list of what it searches. -->
-		<button class="find" onclick={openSearch} aria-label="Search chats, threads and pages">
-			<AtlasIcon name="search" size={18} bare />
-			<span>Search</span>
-		</button>
-		<DrawerAdd />
+	<footer class="dock" class:over-results={searching && typed}>
+		{#if searching}
+			<label class="find typing">
+				<AtlasIcon name="search" size={18} bare />
+				<input
+					bind:value={query}
+					onkeydown={(e) => results?.keydown(e)}
+					placeholder="Search or ask"
+					aria-label="Search or ask"
+					enterkeyhint="go"
+					autocomplete="off"
+					autocorrect="off"
+					autocapitalize="off"
+					spellcheck="false"
+					use:focusField
+				/>
+				{#if query}
+					<button class="clear" onclick={() => (query = "")} aria-label="Clear">
+						<Icon icon="mynaui:x" width={16} />
+					</button>
+				{/if}
+			</label>
+			<button class="cancel" onclick={() => mobileLayout.closeSearch()}>Cancel</button>
+		{:else}
+			<!-- Looks like a field, and says what the field will say; a tap
+			     turns the menu into search. -->
+			<button class="find" onclick={() => mobileLayout.openSearch()}>
+				<AtlasIcon name="search" size={18} bare />
+				<span>Search or ask</span>
+			</button>
+			<DrawerAdd />
+		{/if}
 	</footer>
 </nav>
 
@@ -289,10 +359,47 @@
 		-webkit-tap-highlight-color: transparent;
 	}
 
+	/* The menu's list, and what covers it while search waits for a first letter. */
+	.list {
+		position: relative;
+		flex: 1;
+		min-height: 0;
+		display: flex;
+		flex-direction: column;
+	}
+	.list.faded .body {
+		opacity: 0.32;
+		/* Under the top bar's height, where the masthead was. */
+		padding-top: 56px;
+	}
+	.veil {
+		position: absolute;
+		inset: 0;
+		border: 0;
+		background: transparent;
+		-webkit-tap-highlight-color: transparent;
+	}
+	.results {
+		flex: 1;
+		min-height: 0;
+		overflow-y: auto;
+		padding-top: 8px;
+	}
+	/* The search card's list, at the menu's row size and without the rule
+	   that separates it from the card's field. */
+	.results :global(.list) {
+		border-top: 0;
+	}
+	.results :global(.row) {
+		min-height: 44px;
+		font-size: 1rem;
+	}
+
 	.body {
 		flex: 1;
 		min-height: 0;
 		overflow-y: auto;
+		transition: opacity 0.2s ease-out;
 		/* Clears the fade above the foot, so the last row can be reached. */
 		padding: 4px 12px 32px;
 	}
@@ -411,6 +518,53 @@
 		padding: 8px 16px calc(16px + env(safe-area-inset-bottom));
 		background: var(--desk);
 	}
+	/* With the keyboard up the home-indicator gap is not needed. */
+	.dock:has(.typing) {
+		padding-bottom: calc(8px + max(env(safe-area-inset-bottom) - var(--keyboard-inset, 0px), 0px));
+	}
+	.find.typing {
+		cursor: text;
+	}
+	.find.typing input {
+		flex: 1;
+		min-width: 0;
+		border: 0;
+		background: transparent;
+		color: var(--color-foreground);
+		font: inherit;
+		/* 16px keeps iOS from zooming the page when the field takes focus. */
+		font-size: 1rem;
+		outline: none;
+	}
+	.find.typing input::placeholder {
+		color: var(--color-foreground-subtle);
+	}
+	.clear {
+		flex: none;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 32px;
+		height: 32px;
+		margin-right: -4px;
+		border: 0;
+		border-radius: var(--radius-md);
+		background: transparent;
+		color: var(--color-foreground-muted);
+		cursor: pointer;
+	}
+	.cancel {
+		flex: none;
+		height: 48px;
+		padding: 0 4px;
+		border: 0;
+		background: transparent;
+		color: var(--color-foreground);
+		font: inherit;
+		font-size: 1rem;
+		cursor: pointer;
+		-webkit-tap-highlight-color: transparent;
+	}
 	.dock::before {
 		content: "";
 		position: absolute;
@@ -442,7 +596,8 @@
 	@media (prefers-reduced-motion: reduce) {
 		.row,
 		.square,
-		.find {
+		.find,
+		.body {
 			transition: none;
 		}
 		.row:active,

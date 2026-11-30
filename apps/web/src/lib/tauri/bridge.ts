@@ -990,6 +990,47 @@ export async function startDictation(): Promise<void> {
 	}
 }
 
+/** The surface that added the phone's `plugin:audio|start_dictation`. */
+export const PHONE_DICTATION_SURFACE = 24;
+
+/** Whether this phone app can dictate into the composer itself. */
+export async function canDictateOnPhone(): Promise<boolean> {
+	if (!isIOS) return false;
+	return shellSupports(PHONE_DICTATION_SURFACE);
+}
+
+/**
+ * Listen on the phone with Apple's speech recognizer, run on the phone.
+ * `onWords` gets everything heard so far each time it changes, and once more
+ * with `final` true when the session is over. Resolves null once listening
+ * has started, or a sentence saying why it could not.
+ */
+export async function startPhoneDictation(
+	onWords: (text: string | null, final: boolean) => void
+): Promise<string | null> {
+	if (!isTauri) return 'Dictation needs the Virtues app.';
+	const { invoke, Channel } = await import('@tauri-apps/api/core');
+	const onEvent = new Channel<{ text?: string; final?: boolean }>();
+	onEvent.onmessage = (e) => onWords(e.text ?? null, e.final === true);
+	try {
+		await invoke('plugin:audio|start_dictation', { onEvent });
+		return null;
+	} catch (e) {
+		return typeof e === 'string' ? e : "Dictation didn't start. Try again in a moment.";
+	}
+}
+
+/** Stop the phone's dictation. The last words follow through `onWords`. */
+export async function stopPhoneDictation(): Promise<void> {
+	const invoke = await getInvoke();
+	if (!invoke) return;
+	try {
+		await invoke('plugin:audio|stop_dictation');
+	} catch (e) {
+		console.error('[Tauri] Failed to stop phone dictation:', e);
+	}
+}
+
 /** The surface that added `stop_dictation`. */
 export const DICTATION_STOP_SURFACE = 22;
 
