@@ -18,7 +18,7 @@ const DEFAULT_PROXY_URL: &str = "https://auth.virtues.com";
 
 /// Client for proxy calls, self-sufficient about the rustls CryptoProvider:
 /// reqwest here is `rustls-tls-no-provider`, and this crate is linked into
-/// standalone applet binaries whose `main` installs no provider — a bare
+/// standalone skill binaries whose `main` installs no provider — a bare
 /// `Client::new()` panics "No provider set" there. Install ring ourselves
 /// (idempotent; a second install errors harmlessly) instead of relying on
 /// the host process having done it.
@@ -111,7 +111,7 @@ pub async fn proxy_exchange(
 /// POSTs to `{proxy}/{source_id}/refresh` with `{refresh_token}` body.
 /// Returns the same shape as `proxy_exchange`. Its one caller is
 /// `ensure_fresh`, which the action runner and the `credential_refresh`
-/// applet both go through. [`is_refused_grant`] reads its errors.
+/// skill both go through. [`is_refused_grant`] reads its errors.
 ///
 /// `api_key`: as for [`proxy_exchange`], but required. `/refresh` performs
 /// the refresh grant with the proxy's own client secret, so the proxy answers

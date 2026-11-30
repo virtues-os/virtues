@@ -207,7 +207,7 @@ export function editLink(editor: Editor, link: LinkAt, anchor?: { x: number; y: 
 
 /**
  * Whether ⌘K has something to do here: a link at the caret, or selected text
- * to link. A selected widget (an image, an applet, a mention), or a range
+ * to link. A selected widget (an image, a skill, a mention), or a range
  * holding one, is not text: its words are not the panel's to rewrite.
  */
 export function canEditLinkAtSelection(state: EditorState): boolean {

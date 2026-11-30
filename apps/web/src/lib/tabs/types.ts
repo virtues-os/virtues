@@ -25,6 +25,7 @@ export type TabType =
 	| 'bookmarks' // Saved web content (browser bookmarks, stars, saved links): /bookmarks
 	| 'bookmark' // One saved thing, and the note on it: /bookmark/{id}
 	| 'conversation' // One message conversation, cut at a night: /conversation/{id}
+	| 'browsing' // One run of browsing: /browsing/{id}
 	| 'photos' // Photo favorites from the iPhone: /photos
 	| 'photo' // One photo favorite, and the note on it: /photo/{id}
 	| 'passwords' // Saved logins, in Drive: /passwords
@@ -32,9 +33,8 @@ export type TabType =
 	| 'year' // Wiki years: /year, /year/{year}
 	| 'narrative-identity' // Wiki narrative identity: /narrative-identity
 	| 'source' // Data sources: /source, /source/source_{id}
-	| 'applets' // Applets list: /applets
-	| 'applet' // Applet detail: /applet/applet_{id}
-	| 'applet-view' // Applet full-page face: /applet/applet_{id}/view
+	| 'skills' // The Sites door: /sites
+	| 'skill' // A site's, a skill's or a server task's page: /site/{name}, /skill/{name}, /server-task/{name}
 	| 'record' // Single raw record viewer: /record/{ontology}/{id}
 	| 'query' // The rows a chat answer's figure cites: /chat/{chat}/tool/{call}
 	// Storage namespaces

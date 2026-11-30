@@ -135,7 +135,7 @@ afterEach(() => {
 });
 
 describe('Connect this Mac', () => {
-	it('asks to turn on collecting first, with Continue waiting and nothing received', async () => {
+	it('asks to turn on collecting first, with no Continue yet and nothing received', async () => {
 		bridge.getCollectorStatus.mockResolvedValue(status({ running: false }));
 		await open();
 
@@ -143,7 +143,7 @@ describe('Connect this Mac', () => {
 		expect(button('Collect from this Mac')).toBeTruthy();
 		expect(text()).toContain('Full Disk Access');
 		expect(text()).toContain('Accessibility');
-		expect(button('Continue')?.disabled).toBe(true);
+		expect(button('Continue')).toBeUndefined();
 		expect(button('Skip for now')).toBeTruthy();
 		expect(said()).toContain("Your server hasn't received anything from this Mac yet.");
 		expect(received()).toEqual([]);
@@ -159,14 +159,13 @@ describe('Connect this Mac', () => {
 		expect(text()).toContain('Messages, their attachments up to 10 MB each, and Safari history need it.');
 	});
 
-	it('says what Continue waits for beside it, as its description', async () => {
+	it('makes collecting the main way on until it is on, and says what comes next', async () => {
 		bridge.getCollectorStatus.mockResolvedValue(status({ running: false }));
 		await open();
 
-		const go = button('Continue')!;
-		const why = target.querySelector<HTMLElement>(`#${go.getAttribute('aria-describedby')}`);
-		expect(why?.textContent).toBe('Turn on collecting first, or skip this step for now.');
-		expect(why?.classList.contains('sr-only')).toBe(false);
+		const ways = [...target.querySelectorAll('.setup-ways button')].map((b) => b.textContent?.trim());
+		expect(ways).toEqual(['Skip for now', 'Collect from this Mac']);
+		expect(target.querySelector('.setup-next')?.textContent).toMatch(/^Next: /);
 	});
 
 	it('skips without recording a Continue', async () => {
@@ -184,7 +183,7 @@ describe('Connect this Mac', () => {
 
 		expect(text()).toContain("It's on. Your Mac sends what it reads to your server.");
 		expect(button('Open Full Disk Access')).toBeTruthy();
-		expect(button('Continue')?.disabled).toBe(true);
+		expect(button('Continue')).toBeUndefined();
 
 		button('Go on without Messages and Safari history')!.click();
 		expect(fake.pass).toHaveBeenCalledWith('mac', 'continued');
@@ -197,9 +196,9 @@ describe('Connect this Mac', () => {
 		await open();
 
 		expect(said()).toContain('Your server is receiving the apps you use.');
-		expect(button('Continue')?.disabled).toBe(true);
+		expect(button('Continue')).toBeUndefined();
 		expect(button('Go on without Messages and Safari history')).toBeTruthy();
-		expect(text()).toContain('Allow Full Disk Access first, or go on without it.');
+		expect(text()).toContain('Allow Full Disk Access above, or go on without it.');
 	});
 
 	it('lets Continue through once messages arrive, even when the collector is too old to report access', async () => {
@@ -315,7 +314,7 @@ describe('Connect your Mac from a Windows or Linux computer', () => {
 		expect(button('Collect from this Mac')).toBeUndefined();
 		expect(bridge.getCollectorStatus).not.toHaveBeenCalled();
 		expect(button('Pair a Mac')).toBeTruthy();
-		expect(button('Continue')?.disabled).toBe(true);
+		expect(button('Continue')).toBeUndefined();
 
 		button('Skip for now')!.click();
 		expect(fake.pass).toHaveBeenCalledWith('mac');
@@ -343,8 +342,8 @@ describe('Connect your Mac from an iPhone or a browser', () => {
 		await vi.advanceTimersByTimeAsync(0);
 		flushSync();
 
-		expect(text()).toContain('Have a Mac?');
-		expect(button('Continue')?.disabled).toBe(true);
+		expect(text()).toContain('Pair your Mac with your server');
+		expect(button('Continue')).toBeUndefined();
 		button('Pair a Mac')!.click();
 		await vi.advanceTimersByTimeAsync(0);
 		flushSync();
@@ -353,7 +352,7 @@ describe('Connect your Mac from an iPhone or a browser', () => {
 		expect(text()).toContain('Install Virtues on your Mac');
 		expect(text()).toContain('123456');
 		expect(button('Skip for now')).toBeTruthy();
-		expect(button('Continue')?.disabled).toBe(true);
+		expect(button('Continue')).toBeUndefined();
 
 		// The Mac redeems the code on the pairing's next look.
 		api.getPairingStatus.mockResolvedValue({ status: 'active' });

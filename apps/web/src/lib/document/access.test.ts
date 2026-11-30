@@ -22,7 +22,7 @@ vi.mock('svelte', async (orig) => ({
 // The node views' components cannot be compiled here (no Svelte plugin in vitest.config.ts).
 vi.mock('$lib/components/pages/nodes/MentionNode.svelte', () => ({ default: () => {} }));
 vi.mock('$lib/components/pages/nodes/MediaNode.svelte', () => ({ default: () => {} }));
-vi.mock('$lib/components/pages/nodes/AppletNode.svelte', () => ({ default: () => {} }));
+vi.mock('$lib/components/pages/nodes/SkillNode.svelte', () => ({ default: () => {} }));
 vi.mock('$lib/components/pages/nodes/CalloutNode.svelte', () => ({ default: () => {} }));
 vi.mock('$lib/components/pages/nodes/CodeBlockNode.svelte', () => ({ default: () => {} }));
 vi.mock('$lib/components/pages/nodes/FootnoteNode.svelte', () => ({ default: () => {} }));
@@ -35,7 +35,7 @@ vi.mock('$lib/stores/window-shell.svelte', () => ({
 vi.mock('svelte-sonner', () => ({ toast: Object.assign(vi.fn(), { error: vi.fn() }) }));
 vi.mock('$lib/api/client', async (orig) => ({
 	...(await orig<typeof import('$lib/api/client')>()),
-	getApplet: vi.fn(async (id: string) => ({ id, name: 'Sleep this week' })),
+	getSkill: vi.fn(async (id: string) => ({ id, name: 'Sleep this week' })),
 }));
 
 import { computePosition } from '@floating-ui/dom';
@@ -848,7 +848,7 @@ describe('keyboard paths', () => {
 		expect(sizeByKey('a', 300, range)).toBeNull();
 		for (const [file, label] of [
 			['../components/pages/nodes/MediaNode.svelte', 'Image width'],
-			['../components/pages/nodes/AppletNode.svelte', 'Site height'],
+			['../components/pages/nodes/SkillNode.svelte', 'Site height'],
 		]) {
 			const source = read(file);
 			expect(source, file).toMatch(/role="slider"\s+tabindex="0"/);
@@ -856,8 +856,8 @@ describe('keyboard paths', () => {
 			expect(source, file).toMatch(/aria-valuenow=/);
 			expect(source, file).toMatch(/onkeydown=\{resizeByKey\}/);
 		}
-		// An applet's height has a way that is no drag at all.
-		expect(read('../components/pages/nodes/AppletNode.svelte')).toMatch(/id: "height-short"/);
+		// A skill's height has a way that is no drag at all.
+		expect(read('../components/pages/nodes/SkillNode.svelte')).toMatch(/id: "height-short"/);
 	});
 
 	it('a drag on a size handle resizes along its axis only: a swipe across it, or one the browser took, writes nothing', () => {
@@ -898,7 +898,7 @@ describe('keyboard paths', () => {
 		// On touch a handle takes the pointer only on a selected widget.
 		for (const [file, selected] of [
 			['../components/pages/nodes/MediaNode.svelte', '.doc-media.selected .doc-image-handle'],
-			['../components/pages/nodes/AppletNode.svelte', '.doc-applet.selected .doc-applet-handle'],
+			['../components/pages/nodes/SkillNode.svelte', '.doc-applet.selected .doc-applet-handle'],
 		]) {
 			const source = read(file);
 			const coarse = source.slice(source.indexOf('@media (pointer: coarse)'));
@@ -1068,7 +1068,7 @@ describe('keyboard paths', () => {
 });
 
 describe('on a phone', () => {
-	const host: TreeCommandHost = { pickFiles: () => {}, pickApplet: () => {}, mention: () => {}, askAi: () => {} };
+	const host: TreeCommandHost = { pickFiles: () => {}, pickSkill: () => {}, mention: () => {}, askAi: () => {} };
 	const LIST = '<ul><li><p>One</p></li><li><p>Two</p></li></ul>';
 	/** Whether "Two" is nested under "One": the first item holds its text and a list. */
 	const nested = (editor: Editor) => {
@@ -1118,7 +1118,7 @@ describe('on a phone', () => {
 		const css = read('../styles/prose.css');
 		expect(css).toMatch(/@media \(pointer: coarse\) \{\s+\.prose ul\[data-type='taskList'\] > li > label \{/);
 		expect(css).toMatch(/width: 44px;\s+height: 44px;/);
-		for (const file of ['../components/pages/nodes/MediaNode.svelte', '../components/pages/nodes/AppletNode.svelte']) {
+		for (const file of ['../components/pages/nodes/MediaNode.svelte', '../components/pages/nodes/SkillNode.svelte']) {
 			expect(read(file), file).toMatch(/@media \(pointer: coarse\) \{[^}]*handle[^}]*::after|@media \(pointer: coarse\) \{[\s\S]*?handle::after/);
 		}
 		expect(read('../components/pages/SuggestionBar.svelte')).toMatch(/@media \(pointer: coarse\) \{\s+\.sb-btn \{\s+height: 44px;/);
@@ -1587,7 +1587,7 @@ describe('printing', () => {
 		expect(css).toMatch(/\.doc-prose mark \{\s+-webkit-print-color-adjust: exact;\s+print-color-adjust: exact;/);
 	});
 
-	it('an applet that never mounted prints as a box naming it, not the height its frame reserves', () => {
+	it('a skill that never mounted prints as a box naming it, not the height its frame reserves', () => {
 		expect(printCss()).toMatch(/\.doc-applet-placeholder \{\s+height: auto !important;/);
 	});
 
@@ -1709,7 +1709,7 @@ describe('keys a markdown page has', () => {
 	// showed it first.
 	for (const [kind, html] of [
 		['an image', '<img src="/api/media/harbour.png" alt="Harbour">'],
-		['an applet', '<virtues-applet ref="sleep-week" height="200"></virtues-applet>'],
+		['a skill', '<virtues-applet ref="sleep-week" height="200"></virtues-applet>'],
 		['a file', '<virtues-file src="/api/media/plan.pdf" data-name="plan.pdf"></virtues-file>'],
 		['a rule', '<hr>'],
 	]) {

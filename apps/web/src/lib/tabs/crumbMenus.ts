@@ -8,8 +8,8 @@
 import type { ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 import type { Crumb, CrumbMenu } from '$lib/tabs/crumbs';
 import { recentRows, type RecentKind, type RecentRow } from '$lib/sidebar/recents.svelte';
-import { appletsStore } from '$lib/stores/applets.svelte';
-import { pageOf } from '$lib/applets/kind';
+import { skillsStore } from '$lib/stores/skills.svelte';
+import { pageOf } from '$lib/skills/kind';
 import { SETTINGS_MODE, STORAGE_MODE, WIKI_MODE, rowForRoute, type ModeRow } from '$lib/sidebar/modes';
 import { search } from '$lib/stores/search.svelte';
 import { windowShellStore } from '$lib/stores/window-shell.svelte';
@@ -26,7 +26,7 @@ const GLYPH: Record<RecentKind, string> = {
 /** The list kinds: the noun for "All …" and the palette scope. */
 const LISTS = {
 	pages: { kind: 'page', noun: 'pages' },
-	applets: { kind: 'skill', noun: 'sites' },
+	'applets': { kind: 'skill', noun: 'sites' },
 } as const;
 
 export function crumbMenuItems(
@@ -62,7 +62,7 @@ export function crumbMenuItems(
 	const list = LISTS[menu.kind];
 	const rows =
 		menu.kind === 'applets'
-			? appletsStore.sites.slice(0, LIST_ROWS).map(
+			? skillsStore.sites.slice(0, LIST_ROWS).map(
 					(a): ContextMenuItem => ({
 						id: a.id,
 						label: a.name,

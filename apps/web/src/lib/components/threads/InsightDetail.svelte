@@ -26,7 +26,7 @@
 	import Switch from '$lib/components/settings/Switch.svelte';
 	import { Button, TextAction } from '$lib';
 	import { notesStore } from '$lib/stores/notes.svelte';
-	import { skills } from '$lib/stores/skills.svelte';
+	import { skills } from '$lib/stores/skillMenu.svelte';
 	import { askVirtues } from '$lib/stores/pendingPrompt.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { projectColor } from '$lib/sidebar/pin-colors';

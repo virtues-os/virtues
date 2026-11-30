@@ -4,7 +4,7 @@
 	 * passwords are in Drive → Passwords (`PasswordsView`), and your sources'
 	 * sign-ins are reconnected in Sources.
 	 *
-	 * Keys are named values that applets declare they need (`OPENAI_API_KEY`),
+	 * Keys are named values that skills declare they need (`OPENAI_API_KEY`),
 	 * set and removed here. The list carries names
 	 * only: a value is fetched when you ask to see it, and nothing the
 	 * assistant can call reads one (`api/keys.rs`).

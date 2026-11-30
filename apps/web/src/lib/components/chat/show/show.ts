@@ -33,6 +33,7 @@ export const KIT_MARKS = [
 	"swimlanes",
 	"lollipop",
 	"itinerary",
+	"dayline",
 	"route",
 	"density",
 ] as const;
@@ -87,6 +88,23 @@ export function isShowOutput(o: unknown): o is ShowOutput {
 		typeof kind === "string" &&
 		["chart", "numbers", "table", "map", "timeline", "choices"].includes(kind)
 	);
+}
+
+/**
+ * The show result a page keeps with a chart figure, read from its JSON text,
+ * or null when the text is missing or is not a result with rows. The text
+ * comes from a page, which anyone editing it can write, so its shape is
+ * checked before a chart reads it.
+ */
+export function keptShowOutput(json: string | undefined): ShowOutput | null {
+	if (!json) return null;
+	try {
+		const parsed: unknown = JSON.parse(json);
+		if (!isShowOutput(parsed)) return null;
+		return Array.isArray(parsed.rows) && Array.isArray(parsed.columns) ? parsed : null;
+	} catch {
+		return null;
+	}
 }
 
 /** Up to `count` round tick values covering [min, max]. */

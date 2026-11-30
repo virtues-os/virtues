@@ -9,7 +9,7 @@ members = [
     "crates/virtues-registry",
     "crates/virtues-document",
     "crates/virtues-document-wasm",
-    "applets",
+    "skills",
     "services/virtues-api",
     "services/virtues-atlas",
     "tools/virtues-installer",

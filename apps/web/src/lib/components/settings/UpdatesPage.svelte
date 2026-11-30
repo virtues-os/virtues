@@ -35,7 +35,7 @@
 	import { reloadApp } from '$lib/reload';
 	import { lightPendingSetting } from '$lib/settings/light';
 	import { BUILD, buildLabel } from '$lib/build';
-	import { RELEASED, EARLY, noBuildForThisMachine } from '$lib/settings/updateChannels';
+	import { RELEASED, BETA, noBuildForThisMachine } from '$lib/settings/updateChannels';
 	import { formatDate } from '$lib/utils/dateUtils';
 	import { shellIdentity, describeOtaCheck, runsOwnCopy, stagedBundle, type ShellIdentity } from '$lib/tauri/bridge';
 
@@ -146,7 +146,7 @@
 					}
 				: {
 						sentence: 'There is no release for this computer yet.',
-						sub: `Your server runs ${status.running_version}, an early build. Nothing is wrong, and there is nothing to install. To get the next early build, choose Early below.`,
+						sub: `Your server runs ${status.running_version}, a beta build. Nothing is wrong, and there is nothing to install. To get the next early build, choose Early below.`,
 					};
 		}
 		if (status.check_error) {
@@ -440,8 +440,8 @@
 							onchange={() => chooseChannel('prerelease')}
 						/>
 						<span>
-							<span class="choice-name">Early</span>
-							<span class="choice-sub">{EARLY}</span>
+							<span class="choice-name">Beta</span>
+							<span class="choice-sub">{BETA}</span>
 						</span>
 					</label>
 				</div>

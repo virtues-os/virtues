@@ -1,6 +1,6 @@
 //! Conversations (message, email and AI chat): the conversation page, its
 //! rename, the "Part of" line on a member, and a person's conversations
-//! (`api::conversations`).
+//! (`api::conversations`). Runs of browsing open here too (`api::browsing`).
 
 use axum::{
     extract::{Path, Query, State},
@@ -20,6 +20,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/conversations/:id", get(get_handler).patch(rename_handler))
         .route("/api/conversations/of/:id", get(part_of_handler))
         .route("/api/wiki/person/:id/conversations", get(for_person_handler))
+        .route("/api/browsing/:id", get(get_browsing_handler).patch(rename_browsing_handler))
 }
 
 /// GET /api/conversations/:id — one conversation, whole. An id a re-cut
@@ -34,15 +35,39 @@ struct Rename {
     title: Option<String>,
 }
 
-/// PATCH /api/conversations/:id — rename it.
+/// PATCH /api/conversations/:id — rename it. Clearing your title asks the
+/// Lite slot for one again at once, in the background, whatever the
+/// conversation's age; the page shows its label until it lands.
 async fn rename_handler(State(state): State<AppState>, Path(id): Path<String>, Json(body): Json<Rename>) -> Response {
-    api_response(crate::api::conversations::rename(state.db.pool(), &id, body.title.as_deref()).await)
+    let pool = state.db.pool();
+    let result = crate::api::conversations::rename(pool, &id, body.title.as_deref()).await;
+    if let Ok(c) = &result {
+        if c.title.is_none() {
+            let (pool, id) = (pool.clone(), c.id.clone());
+            tokio::spawn(async move {
+                if let Err(e) = crate::sessionize::summaries::title_again(&pool, &id).await {
+                    tracing::warn!(session = %id, error = %e, "a cleared conversation was not titled again");
+                }
+            });
+        }
+    }
+    api_response(result)
 }
 
 /// GET /api/conversations/of/:id — the conversation a message, an email or
 /// an AI chat turn is part of, or null before it has been rolled into one.
 async fn part_of_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     api_response(crate::api::conversations::part_of(state.db.pool(), &id).await)
+}
+
+/// GET /api/browsing/:id — one run of browsing, its pages in order.
+async fn get_browsing_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    api_response(crate::api::browsing::get_browsing(state.db.pool(), &id).await)
+}
+
+/// PATCH /api/browsing/:id — name it, or give it back to its label.
+async fn rename_browsing_handler(State(state): State<AppState>, Path(id): Path<String>, Json(body): Json<Rename>) -> Response {
+    api_response(crate::api::browsing::rename(state.db.pool(), &id, body.title.as_deref()).await)
 }
 
 #[derive(Deserialize)]

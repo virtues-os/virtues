@@ -24,7 +24,7 @@
 #
 # ONE awk PASS, NOT `grep -A6 | grep | sed`. BSD grep bus-errors partway through
 # this tree, and because the script sets `pipefail` but not `-e`, the crash
-# stopped nothing: the walk simply ended after virtues-core, never read applets/
+# stopped nothing: the walk simply ended after virtues-core, never read skills/
 # or services/, and printed "no new swallowed query errors". A check that says
 # nothing is wrong because it died is worse than no check. Running --update in
 # that state wrote a baseline with 13 signatures silently dropped — a ratchet
@@ -92,7 +92,7 @@ scan() {
       && /\.(ok\(\)|unwrap_or\(|unwrap_or_default\(\)|unwrap_or_else\()/ \
       && !/try_get|rollback/ { hit[FNR] = 1 }
     END { flush() }
-  ' $(find virtues-core crates applets services -name '*.rs' -not -path '*/target/*' 2>/dev/null)
+  ' $(find virtues-core crates skills services -name '*.rs' -not -path '*/target/*' 2>/dev/null)
 }
 
 current=$(scan | sort | uniq -c | sed 's/^ *//')

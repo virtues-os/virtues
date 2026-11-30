@@ -50,8 +50,8 @@
 		onAttach?: (files: File[]) => void;
 		onSubmit?: (content: string) => void;
 		onStop?: () => void;
-		/** The applet the next message runs as, shown as a chip before the
-		 *  text. It stays after a send, so an applet that asks questions gets
+		/** The skill the next message runs as, shown as a chip before the
+		 *  text. It stays after a send, so a skill that asks questions gets
 		 *  the answers, until the person takes it off. */
 		skill?: SkillSummary | null;
 		/** What is typed after an open `@`, else null. The chat sky lights
@@ -796,7 +796,7 @@
 		border-color: color-mix(in srgb, var(--color-foreground) 28%, var(--color-border-strong));
 	}
 
-	/* The admin applet holds the border in the error color, focused or not:
+	/* The admin skill holds the border in the error color, focused or not:
 	   a shell with sudo has to be impossible to miss while typing into it. */
 	.chat-input-wrapper.sudo,
 	.chat-input-wrapper.sudo.focused {

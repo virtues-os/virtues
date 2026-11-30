@@ -1,7 +1,7 @@
 //! Just-in-time credential refresh.
 //!
-//! `ensure_fresh` is called from `applet_runner::load_credentials` immediately
-//! before dispatching a subprocess, and by the `credential_refresh` applet's
+//! `ensure_fresh` is called from `skill_runner::load_credentials` immediately
+//! before dispatching a subprocess, and by the `credential_refresh` skill's
 //! sweep. If the credential's access token has expired (or is within the 60s
 //! safety margin), it refreshes inline via the OAuth proxy and writes the new
 //! secrets back. The subprocess always sees a valid token; extractors never
@@ -9,8 +9,8 @@
 //!
 //! ## Concurrency
 //!
-//! One refresh of a credential runs at a time on the box. Core's applet runner
-//! and the `credential_refresh` applet are separate processes, both refresh,
+//! One refresh of a credential runs at a time on the box. Core's skill runner
+//! and the `credential_refresh` skill are separate processes, both refresh,
 //! and both find a token due at the same moment. A Postgres advisory lock keyed
 //! on the credential id (`CredentialLock`) makes the second one wait. A
 //! per-credential async mutex in front of it keeps the tasks of one process
@@ -67,7 +67,7 @@ async fn lock_for(credential_id: &str) -> Arc<Mutex<()>> {
 /// is too long to keep a transaction open, and a session lock on a connection
 /// that went back to the pool would stay with whoever got that connection
 /// next. Dropping this closes the connection, which releases the lock on every
-/// exit path, a cancelled dispatch or a killed applet included (core's
+/// exit path, a cancelled dispatch or a killed skill included (core's
 /// `day_summary::DayWriteLock` does the same).
 struct CredentialLock(sqlx::PgConnection);
 

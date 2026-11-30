@@ -1,7 +1,7 @@
 /**
  * toolSideEffects — the tool results that do something outside the transcript.
  *
- * `create_page` opens the new page beside the chat, an applet `setup` that has
+ * `create_page` opens the new page beside the chat, a skill `setup` that has
  * a view opens the site beside it, and `edit_page` runs the AI presence
  * animation over an open page. They share one hazard: the transcript is
  * re-read on load, so every historical call would fire again. Each therefore
@@ -33,7 +33,7 @@ export function isFullReplace(edit: { find?: string | null; replace?: string | n
 }
 
 /** A site the assistant just made or rebuilt, for the caller to open. */
-export type BuiltSite = { appletId: string; name: string };
+export type BuiltSite = { skillId: string; name: string };
 
 /**
  * The finished tool calls of one kind that a transcript has already been
@@ -88,7 +88,7 @@ export class ToolSideEffects {
 	}
 
 	/**
-	 * Sites the assistant made or rebuilt since the last call: an applet setup
+	 * Sites the assistant made or rebuilt since the last call: a skill setup
 	 * that succeeded and has a view. Seeded like pages, so an old chat opens
 	 * nothing.
 	 */
@@ -96,14 +96,17 @@ export class ToolSideEffects {
 		return this.#sites.collect(messages, (part) => {
 			const setup =
 				part.type === "tool-setup_applet" ||
-				(part.type === "tool-applet" && (part as { input?: { action?: string } }).input?.action === "setup");
+				((part.type === "tool-skill" || part.type === "tool-applet") &&
+					(part as { input?: { action?: string } }).input?.action === "setup");
 			if (!setup) return null;
 			const output = part.output as
-				| { applet_id?: string; name?: string; has_view?: boolean; status?: string }
+				| { skill_id?: string; 'applet_id'?: string; name?: string; has_view?: boolean; status?: string }
 				| undefined;
-			if (!output?.applet_id || !output.has_view) return null;
+			// `applet_id` in a chat from before the rename to skills.
+			const id = output?.skill_id ?? output?.['applet_id'];
+			if (!id || !output?.has_view) return null;
 			if (output.status !== "created" && output.status !== "updated") return null;
-			return { appletId: output.applet_id, name: output.name ?? "" };
+			return { skillId: id, name: output.name ?? "" };
 		});
 	}
 

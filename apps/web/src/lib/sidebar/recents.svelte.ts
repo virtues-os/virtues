@@ -1,11 +1,11 @@
 /**
- * The sidebar's Recent: chats, pages, projects and applets, newest first,
+ * The sidebar's Recent: chats, pages, projects and skills, newest first,
  * as one list. Tasks are not in it: they have their own page, and a list of
  * to-dos would push the things you were reading out of Recent.
  *
  * A thing is as recent as the later of two moments: when it last changed
  * (a chat's last message, a page's or project's last edit) and
- * when you last opened it (the visits log). An applet has no edit time of
+ * when you last opened it (the visits log). A skill has no edit time of
  * its own that is yours, so only opening it counts.
  *
  * In the sidebar, chats filed in a thread and active threads are left out:
@@ -15,11 +15,11 @@
 import { chatSessions, type ChatSession } from '$lib/stores/chatSessions.svelte';
 import { pagesStore } from '$lib/stores/pages.svelte';
 import { projectStore } from '$lib/stores/project.svelte';
-import { appletsStore } from '$lib/stores/applets.svelte';
+import { skillsStore } from '$lib/stores/skills.svelte';
 import { visits } from '$lib/stores/visits.svelte';
 import { isUntitled, untitled } from '$lib/refs/identity.svelte';
-import { type Applet, type PageSummary, type ProjectSummary } from '$lib/api/client';
-import { pageOf } from '$lib/applets/kind';
+import { type Skill, type PageSummary, type ProjectSummary } from '$lib/api/client';
+import { pageOf } from '$lib/skills/kind';
 
 export type RecentKind = 'chat' | 'page' | 'thread' | 'skill';
 
@@ -36,7 +36,7 @@ export type RecentRow =
 	| (RecentBase & { kind: 'chat'; session: ChatSession })
 	| (RecentBase & { kind: 'page'; page: PageSummary })
 	| (RecentBase & { kind: 'thread'; project: ProjectSummary })
-	| (RecentBase & { kind: 'skill'; applet: Applet });
+	| (RecentBase & { kind: 'skill'; skill: Skill });
 
 /** The noun for each kind, for the filter and the row's tooltip. */
 export const RECENT_KIND_LABEL: Record<RecentKind, string> = {
@@ -64,7 +64,7 @@ export function loadRecentSources() {
 	if (loading) return;
 	loading = true;
 	void visits.loadRecent();
-	if (!appletsStore.loaded) void appletsStore.load();
+	if (!skillsStore.loaded) void skillsStore.load();
 }
 
 /**
@@ -115,15 +115,15 @@ export function recentRows({ sidebar = false }: { sidebar?: boolean } = {}): Rec
 
 	// Your sites. A skill's page and a task's options are tools,
 	// not places you go back to, and the filter that holds these is Sites.
-	for (const applet of appletsStore.sites) {
-		const ts = visits.lastVisit('skill', applet.id);
+	for (const skill of skillsStore.sites) {
+		const ts = visits.lastVisit('skill', skill.id);
 		if (!ts) continue;
 		rows.push({
 			kind: 'skill',
-			url: pageOf(applet),
-			...named(applet.name, 'skill'),
+			url: pageOf(skill),
+			...named(skill.name, 'skill'),
 			ts,
-			applet,
+			skill,
 		});
 	}
 

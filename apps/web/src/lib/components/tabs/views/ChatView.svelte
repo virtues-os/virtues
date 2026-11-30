@@ -22,7 +22,7 @@
 	import { background } from "$lib/stores/background.svelte";
 	import ChatInput from "$lib/components/ChatInput.svelte";
 	import MediaLightbox from "$lib/components/MediaLightbox.svelte";
-	import ShareSheet from "$lib/components/applets/ShareSheet.svelte";
+	import ShareSheet from "$lib/components/skills/ShareSheet.svelte";
 	import { getInitializationPromise } from "$lib/stores/models.svelte";
 	import StoppedNotice from "$lib/components/StoppedNotice.svelte";
 	import Icon from "$lib/components/Icon.svelte";
@@ -54,7 +54,7 @@
 	import { ModelChoiceController } from "$lib/components/chat/state/modelChoice.svelte";
 	import { OpeningRevealController } from "$lib/components/chat/state/openingReveal.svelte";
 	import { ToolSideEffects, isFullReplace } from "$lib/components/chat/state/toolSideEffects";
-	import { showBuiltSite } from "$lib/applets/sites.svelte";
+	import { showBuiltSite } from "$lib/skills/sites.svelte";
 	import { toolErrorDetail, toolErrorSummary } from "$lib/components/chat/state/toolError";
 	import { observeComposerReserve } from "$lib/components/chat/state/composerReserve";
 	import { holdReadingPosition } from "$lib/components/chat/state/holdReadingPosition";
@@ -147,13 +147,13 @@
 	import TaskCard from "$lib/components/chat/TaskCard.svelte";
 	import ConnectionReceiptCard from "$lib/components/chat/ConnectionReceiptCard.svelte";
 	import Show from "$lib/components/chat/show/Show.svelte";
-	import AppletProposalCard from '$lib/components/chat/AppletProposalCard.svelte';
+	import SkillProposalCard from '$lib/components/chat/SkillProposalCard.svelte';
 	import CompactionCheckpoint from "$lib/components/chat/CompactionCheckpoint.svelte";
 	import ContextViewPanel from "$lib/components/chat/ContextViewPanel.svelte";
 	import MessageFile from "$lib/components/chat/MessageFile.svelte";
 	import ComposerTray from "$lib/components/chat/ComposerTray.svelte";
 	import { ChatError } from "$lib/components/chat";
-	import { skills } from "$lib/stores/skills.svelte";
+	import { skills } from "$lib/stores/skillMenu.svelte";
 	import { type SkillSummary } from "$lib/api/client";
 	import { chatUsage } from "$lib/stores/chatUsage.svelte";
 	import { threadCrumb } from "$lib/tabs/crumbs";
@@ -422,14 +422,14 @@
 	const tools = new ToolSideEffects();
 
 	// The tool results that act outside the transcript: auto-open a page
-	// create_page made or a site applet setup made, and run the presence
+	// create_page made or a site skill setup made, and run the presence
 	// animation for an edit_page. Only
 	// for calls made during this session, not when reopening old chats — so
 	// nothing runs during the initial load (see state/toolSideEffects).
 	$effect(() => {
 		if (!chat?.messages || isLoading) return;
 		for (const site of tools.collectNewSites(chat.messages)) {
-			showBuiltSite(site.appletId, site.name);
+			showBuiltSite(site.skillId, site.name);
 		}
 		for (const page of tools.collectNewPages(chat.messages)) {
 			openCreatedPage(page.pageId, page.title);
@@ -660,7 +660,7 @@
 			// Release old instance if we had one
 			if (currentChatConversationId) {
 				chatInstances.release(currentChatConversationId);
-				// An applet belongs to the chat it was picked in. Admin above
+				// A skill belongs to the chat it was picked in. Admin above
 				// all must not follow the view into the next conversation.
 				composerSkill = null;
 				turnSkill = null;
@@ -1195,9 +1195,9 @@
 	let titleRetried = false;
 	let refreshDataTimeout: ReturnType<typeof setTimeout> | null = null;
 
-	// The applet chip in the composer, and the applet the last sent message
+	// The skill chip in the composer, and the skill the last sent message
 	// ran as. The chip stays until it is taken off, and each message it rides
-	// starts with its `/name`, which runs that turn as the applet. Approving a
+	// starts with its `/name`, which runs that turn as the skill. Approving a
 	// tool or regenerating answers the same turn, so they keep it.
 	let composerSkill = $state<SkillSummary | null>(null);
 	let turnSkill = $state<string | null>(null);
@@ -2288,7 +2288,7 @@
 											{:else if part.type === "file"}
 												<MessageFile part={part as any} onOpenImage={openLightbox} />
 											{:else if part.type.startsWith("tool-") && (part as any).state === "output-available" && (part as any).output?.permission_needed}
-												<!-- Any gated tool (an applet run or delete, sql_write, …) awaiting the user's "I allow" -->
+												<!-- Any gated tool (a skill run or delete, sql_write, …) awaiting the user's "I allow" -->
 												{@const output = (part as any).output}
 												<PageBindingInline
 													entityId={output.entity_id}
@@ -2367,13 +2367,15 @@
 														} : undefined}
 													/>
 												{/if}
-											{:else if (part.type === "tool-applet" && (part as any).input?.action === "setup" || part.type === "tool-setup_applet") && (part as any).state === "output-available"}
+											{:else if ((part.type === "tool-skill" || part.type === "tool-applet") && (part as any).input?.action === "setup" || part.type === "tool-setup_applet") && (part as any).state === "output-available"}
 											{@const out = (part as any).output}
-											{#if out?.applet_id && out?.status !== "check_failed"}
-												<!-- The receipt for an applet the assistant made or
+											<!-- `applet_id` in a chat from before the rename to skills. -->
+											{@const madeId = out?.skill_id ?? out?.['applet_id']}
+											{#if madeId && out?.status !== "check_failed"}
+												<!-- The receipt for a skill the assistant made or
 												     changed, with a way to turn it off. -->
-												<AppletProposalCard
-													appletId={out.applet_id}
+												<SkillProposalCard
+													skillId={madeId}
 													name={out.name}
 													description={out.description}
 													schedule={out.schedule}
@@ -2654,9 +2656,9 @@
 						{#if background.shown.kind === "site"}
 							{@const site = background.shown}
 							<div class="home-site" transition:fade={{ duration: 500 }}>
-								{#await import("$lib/components/applets/FaceFrame.svelte") then { default: FaceFrame }}
-									{#key `${site.appletId}:${background.appearance}`}
-										<FaceFrame appletId={site.appletId} fill />
+								{#await import("$lib/components/skills/FaceFrame.svelte") then { default: FaceFrame }}
+									{#key `${site.skillId}:${background.appearance}`}
+										<FaceFrame skillId={site.skillId} fill />
 									{/key}
 								{/await}
 							</div>
@@ -2932,7 +2934,7 @@
 	   painting: the window's on a computer (routes/(app)/+layout.svelte),
 	   this one along the bottom of the page on the phone. */
 	.home-scene {
-		--strip-height: 46%;
+		--strip-height: 33%;
 		--strip-mask: var(--window-scene-mask);
 		position: absolute;
 		inset: 0;

@@ -412,7 +412,7 @@ Each item is deleted in its slice, not disabled.
 
 **The old vocabulary** (slice 8):
 - Setup's parameters listed above, the `edit` action, and most of
-  `applets/AGENTS.md`, which shrinks to the instruction above plus a page of
+  `skills/AGENTS.md`, which shrinks to the instruction above plus a page of
   examples.
 - `skill_md_as_setup_args`: `virtues applet put` sends the folder's
   `SKILL.md` instead of converting it into setup arguments.
@@ -477,13 +477,13 @@ Built on 2026-10-28 except on a box. Decided on the way:
   column. Migration 0075 drops it, with `agent_shipped`, `net_hosts` and
   `connections`. A release from before 0075 cannot read applets after
   `virtues rollback`, which the owner accepted on 2026-10-28.
-- The chat card is a receipt with Turn off, and `applets/AGENTS.md` says an
+- The chat card is a receipt with Turn off, and `skills/AGENTS.md` says an
   applet starts on.
 
 ### 8. Setup takes the file's keys
 
 The setup parameters above, the instruction in the tool's description,
-`tables` as the whole schema, and `edit` folded into setup. `applets/AGENTS.md`
+`tables` as the whole schema, and `edit` folded into setup. `skills/AGENTS.md`
 shrinks; `virtues applet put`, the MCP `applet` tool and the shipped
 `new-applet` applet move to the new keys.
 

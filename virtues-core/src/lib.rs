@@ -2,8 +2,8 @@
 //!
 //! High-performance data pipeline for personal data collection, storage, and analysis.
 
-pub mod applet_runner;
-pub mod applet_templates;
+pub mod skill_runner;
+pub mod skill_templates;
 pub mod agent;
 pub mod api;
 pub mod api_version;

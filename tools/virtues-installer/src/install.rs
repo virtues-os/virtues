@@ -719,16 +719,18 @@ pub async fn create_user(cfg: &InstallConfig) -> Result<()> {
         .await?;
     }
 
-    // `applets` is the writable applet tree. It MUST exist and MUST be owned
+    // `skills` is the writable skills folder. It MUST exist and MUST be owned
     // by the service user before first boot: chat authoring does
     // `create_dir_all` under it as `virtues`, and when nothing created it the
     // failure was a bare `mkdir failed: Permission denied` with no indication
-    // of which directory or why.
-    for sub in &["lake", "models", "applets"] {
+    // of which directory or why. A server from before the rename has it as
+    // `applets`, which moves first, so nothing makes an empty `skills` beside it.
+    move_skill_state(&cfg.data_dir)?;
+    for sub in &["lake", "models", "skills"] {
         fs::create_dir_all(cfg.data_dir.join(sub))
             .with_context(|| format!("creating {}/{sub}", cfg.data_dir.display()))?;
     }
-    migrate_applets_out_of_shipped_tree(cfg)?;
+    migrate_skills_out_of_shipped_tree(cfg)?;
     // chown -R virtues:virtues, EXCEPT the Postgres cluster.
     //
     // Appliance boxes from earlier installers keep their cluster at
@@ -745,7 +747,7 @@ pub async fn create_user(cfg: &InstallConfig) -> Result<()> {
     // the prune matches nothing.
     //
     // `-prune` rather than a chown of each sibling: subdirectories here are not
-    // a fixed list (lake, models, applets, journal, backups, upgrade
+    // a fixed list (lake, models, skills, journal, backups, upgrade
     // staging, and whatever comes next), and enumerating them means the next
     // one added is silently left with root ownership.
     //
@@ -1101,9 +1103,9 @@ pub async fn write_env_file(
          VIRTUES_API_URL={api}\n\
          VIRTUES_MODELS_DIR={models_dir}\n\
          VIRTUES_PDFIUM_PATH={pdfium_path}\n\
-         VIRTUES_APPLETS_DIR={applets_dir}\n\
-         VIRTUES_APPLET_STATE_DIR={applet_state_dir}\n\
-         VIRTUES_APPLETS_BIN_DIR={applets_bin_dir}\n\
+         VIRTUES_SKILLS_DIR={skills_dir}\n\
+         VIRTUES_SKILL_STATE_DIR={skill_state_dir}\n\
+         VIRTUES_SKILLS_BIN_DIR={skills_bin_dir}\n\
          INSTALL_PREFIX={install_prefix}\n",
         install_prefix = cfg.install_prefix.display(),
         database_url = cfg.database_url(),
@@ -1113,9 +1115,9 @@ pub async fn write_env_file(
         atlas = cfg.atlas_url,
         api = cfg.virtues_api_url,
         models_dir = cfg.models_dir().display(),
-        applets_dir = cfg.applets_dir().display(),
-        applet_state_dir = cfg.applet_state_dir().display(),
-        applets_bin_dir = cfg.applets_bin_dir().display(),
+        skills_dir = cfg.skills_dir().display(),
+        skill_state_dir = cfg.skill_state_dir().display(),
+        skills_bin_dir = cfg.skills_bin_dir().display(),
     );
     for (k, v) in inference_env_keys(mode, validation) {
         body.push_str(&format!("{k}={v}\n"));
@@ -1142,16 +1144,28 @@ async fn merge_env_file(
 
     // Parse keys present (lines like KEY=...). Comment lines + blanks
     // are ignored.
-    let present: std::collections::HashSet<String> = existing
+    let values: std::collections::HashMap<String, String> = existing
         .lines()
         .filter_map(|l| {
             let l = l.trim();
             if l.is_empty() || l.starts_with('#') {
                 return None;
             }
-            l.split_once('=').map(|(k, _)| k.trim().to_string())
+            l.split_once('=').map(|(k, v)| (k.trim().to_string(), v.trim().trim_matches('"').to_string()))
         })
         .collect();
+    let present: std::collections::HashSet<String> = values.keys().cloned().collect();
+    // A key renamed since takes the old key's value where the file has one,
+    // so a folder someone chose is kept.
+    let old = |k: &str| values.get(k).filter(|v| !v.is_empty()).cloned();
+    let skill_state = old("VIRTUES_APPLET_STATE_DIR")
+        .map(|v| moved_location(Path::new(&v), "applets", "skills"))
+        .unwrap_or_else(|| cfg.skill_state_dir().display().to_string());
+    let former_share = cfg.share_virtues_dir().join("applets").display().to_string();
+    let skills_dir = old("VIRTUES_APPLETS_DIR")
+        .filter(|v| *v != former_share)
+        .unwrap_or_else(|| cfg.skills_dir().display().to_string());
+    let skills_bin = old("VIRTUES_APPLETS_BIN_DIR").unwrap_or_else(|| cfg.skills_bin_dir().display().to_string());
 
     // The full list of keys this installer would write on a fresh
     // install. Anything missing gets appended.
@@ -1163,9 +1177,9 @@ async fn merge_env_file(
         ("VIRTUES_ATLAS_URL", cfg.atlas_url.clone()),
         ("VIRTUES_API_URL", cfg.virtues_api_url.clone()),
         ("VIRTUES_MODELS_DIR", cfg.models_dir().display().to_string()),
-        ("VIRTUES_APPLETS_DIR", cfg.applets_dir().display().to_string()),
-        ("VIRTUES_APPLET_STATE_DIR", cfg.applet_state_dir().display().to_string()),
-        ("VIRTUES_APPLETS_BIN_DIR", cfg.applets_bin_dir().display().to_string()),
+        ("VIRTUES_SKILLS_DIR", skills_dir),
+        ("VIRTUES_SKILL_STATE_DIR", skill_state),
+        ("VIRTUES_SKILLS_BIN_DIR", skills_bin),
     ];
     want.extend(inference_env_keys(mode, validation));
 
@@ -1478,13 +1492,13 @@ pub(crate) fn query_probe(cfg: &InstallConfig) -> String {
 pub(crate) async fn check_sql(mut probe: Command) -> Result<u32> {
     let sql = probe.stdin(std::process::Stdio::null()).output().await?;
     if sql.status.success() {
-        ui::ok("Chat and applets can run SQL");
+        ui::ok("Chat and skills can run SQL");
         Ok(0)
     } else {
         let stderr = String::from_utf8_lossy(&sql.stderr);
         let why = stderr.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or("no error output");
         ui::warn(&format!(
-            "Chat and applets cannot run SQL. `virtues query 'SELECT 1'` failed: {}",
+            "Chat and skills cannot run SQL. `virtues query 'SELECT 1'` failed: {}",
             why.trim_start_matches("error: ")
         ));
         Ok(1)
@@ -1618,7 +1632,7 @@ pub fn write_install_manifest(
 /// `paths::STATE_LOCATIONS`.
 const STATE_LOCATIONS: &[(&str, &str)] = &[
     ("STORAGE_PATH", "lake"),
-    ("VIRTUES_APPLET_STATE_DIR", "applets"),
+    ("VIRTUES_SKILL_STATE_DIR", "skills"),
     ("VIRTUES_BACKUP_RECIPIENT", "backup-recipient"),
     ("VIRTUES_BACKGROUNDS_DIR", "backgrounds"),
     ("VIRTUES_CODE_DIR", "code"),
@@ -1645,20 +1659,93 @@ pub(crate) fn state_paths_json(cfg: &InstallConfig, earlier: Option<&serde_json:
     let from_env = if cfg.platform == "linux" && earlier.is_some() && recorded.is_none() { env_locations(env) } else { Vec::new() };
     let mut out = serde_json::Map::new();
     for (key, name) in STATE_LOCATIONS {
+        // A key renamed since: the old key's value, through the same test of
+        // a finished move as core's `paths::moved_location`.
+        let former = FORMER_STATE_LOCATIONS.iter().find(|(k, _, _)| k == key);
+        let from_former = former.and_then(|(_, old_key, old_name)| {
+            let v = recorded.and_then(|r| r.get(*old_key)).and_then(|v| v.as_str())?;
+            Some(moved_location(Path::new(v), old_name, name))
+        });
         let value = recorded
             .and_then(|r| r.get(*key))
             .and_then(|v| v.as_str())
-            .or_else(|| from_env.iter().find(|(k, _)| k == key).map(|(_, v)| *v))
-            .filter(|v| Path::new(v).is_absolute())
             .map(str::to_string)
+            .or(from_former)
+            .or_else(|| from_env.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone()))
+            .filter(|v| Path::new(v).is_absolute())
             .unwrap_or_else(|| cfg.data_dir.join(name).display().to_string());
         out.insert(key.to_string(), serde_json::json!(value));
+        // The old key stays as it was, for root in a binary from before the
+        // rename, which a rollback starts.
+        if let Some((_, old_key, _)) = former {
+            if let Some(v) = recorded.and_then(|r| r.get(*old_key)) {
+                out.insert(old_key.to_string(), v.clone());
+            }
+        }
     }
     serde_json::Value::Object(out)
 }
 
+/// State locations renamed since: (the key now, the key before, the folder's
+/// name before). Keep in step with core's `paths::FORMER_STATE_LOCATIONS`.
+// TODO(2026-11-30): drop in release B of agents/plan/applet-removal-plan.md.
+const FORMER_STATE_LOCATIONS: &[(&str, &str, &str)] = &[("VIRTUES_SKILL_STATE_DIR", "VIRTUES_APPLET_STATE_DIR", "applets")];
+
+/// `path`, or the folder beside it named `new` when `path` is named `old`, is
+/// the link `old -> new`, and that folder exists: what a finished move leaves.
+fn moved_location(path: &Path, old: &str, new: &str) -> String {
+    if path.file_name().is_some_and(|n| n == old) && fs::read_link(path).is_ok_and(|t| t == Path::new(new)) {
+        if let Some(moved) = path.parent().map(|p| p.join(new)).filter(|p| p.is_dir()) {
+            return moved.display().to_string();
+        }
+    }
+    path.display().to_string()
+}
+
+/// Move the writable skills folder from its name before the rename to
+/// skills, `<data dir>/applets`, to `<data dir>/skills`, and leave the link
+/// `applets -> skills` for a binary from before the rename. Core's
+/// `skill-folders` repair does the same on an upgrade
+/// (`cli/system_repairs.rs`); the installer does it first because it creates
+/// `skills` and writes the env file and install.json under the new name.
+///
+/// A `skills` that is an empty folder, which an earlier run of an installer
+/// may have made, is replaced. One that holds anything stops the install, so
+/// two folders are never merged by guess.
+pub(crate) fn move_skill_state(data_dir: &Path) -> Result<()> {
+    let old = data_dir.join("applets");
+    let new = data_dir.join("skills");
+    let Ok(old_meta) = fs::symlink_metadata(&old) else {
+        return Ok(());
+    };
+    if old_meta.file_type().is_symlink() && fs::read_link(&old).is_ok_and(|t| t == Path::new("skills")) {
+        return Ok(());
+    }
+    if let Ok(meta) = fs::symlink_metadata(&new) {
+        let empty = meta.is_dir() && fs::read_dir(&new).is_ok_and(|mut d| d.next().is_none());
+        if !empty {
+            anyhow::bail!(
+                "both {} and {} exist. Move what you want to keep into {}, remove {}, and run the installer again",
+                old.display(),
+                new.display(),
+                new.display(),
+                old.display()
+            );
+        }
+        fs::remove_dir(&new).with_context(|| format!("removing the empty {}", new.display()))?;
+    }
+    fs::rename(&old, &new).with_context(|| format!("moving {} to {}", old.display(), new.display()))?;
+    std::os::unix::fs::symlink("skills", &old).with_context(|| format!("linking {} to skills", old.display()))?;
+    {
+        use std::os::unix::fs::MetadataExt;
+        let _ = std::os::unix::fs::lchown(&old, Some(old_meta.uid()), Some(old_meta.gid()));
+    }
+    ui::ok(&format!("Moved {} to {}", old.display(), new.display()));
+    Ok(())
+}
+
 /// Each state location the env file text sets to something, as `(key, value)`.
-fn env_locations(env: Option<&str>) -> Vec<(&str, &str)> {
+fn env_locations(env: Option<&str>) -> Vec<(&str, String)> {
     let mut out = Vec::new();
     for line in env.unwrap_or_default().lines() {
         let line = line.trim();
@@ -1668,10 +1755,32 @@ fn env_locations(env: Option<&str>) -> Vec<(&str, &str)> {
         let Some((key, value)) = line.split_once('=') else { continue };
         let (key, value) = (key.trim(), value.trim().trim_matches('"'));
         if !value.is_empty() && STATE_LOCATIONS.iter().any(|(k, _)| *k == key) {
-            out.push((key, value));
+            out.push((key, value.to_string()));
+        }
+    }
+    // A key renamed since, set only under its old name, read through a
+    // finished move.
+    for (now, before, old_name) in FORMER_STATE_LOCATIONS {
+        if !out.iter().any(|(k, _)| k == now) {
+            if let Some((_, v)) = env_old_values(env).into_iter().find(|(k, _)| k == before) {
+                let name = STATE_LOCATIONS.iter().find(|(k, _)| k == now).map_or(*old_name, |(_, n)| *n);
+                out.push((now, moved_location(Path::new(v), old_name, name)));
+            }
         }
     }
     out
+}
+
+/// Each `KEY=value` in the env file text with a value.
+fn env_old_values(env: Option<&str>) -> Vec<(&str, &str)> {
+    env.unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| l.split_once('='))
+        .map(|(k, v)| (k.trim(), v.trim().trim_matches('"')))
+        .filter(|(_, v)| !v.is_empty())
+        .collect()
 }
 
 /// A sentence for each location the env file (`env`) sets to something
@@ -1682,7 +1791,7 @@ pub(crate) fn env_location_warnings(state_paths: &serde_json::Value, env: Option
     let mut out = Vec::new();
     for (key, value) in env_locations(env) {
         let Some(recorded) = state_paths.get(key).and_then(|v| v.as_str()) else { continue };
-        if Path::new(value) != Path::new(recorded) {
+        if Path::new(&value) != Path::new(recorded) {
             out.push(format!(
                 "The env file sets {key} to {value}, but install.json says {recorded}, so root uses {recorded}. \
                  If {value} is where it really is, run: sudo virtues storage set-path {key} {value}"
@@ -1764,8 +1873,8 @@ pub fn systemd_units(cfg: &InstallConfig, mode: &InferenceMode) -> Services {
 /// REMOVE AFTER: every box installed before 2026-07-21 (when the state root
 /// arrived) has run an installer that includes this. Then delete this function
 /// and its call.
-fn migrate_applets_out_of_shipped_tree(cfg: &InstallConfig) -> Result<()> {
-    let dest_root = cfg.applet_state_dir().join("user");
+fn migrate_skills_out_of_shipped_tree(cfg: &InstallConfig) -> Result<()> {
+    let dest_root = cfg.skill_state_dir().join("user");
     let mut moved = 0usize;
 
     for legacy_parent in ["applets", "actions"] {
@@ -1943,6 +2052,65 @@ mod unit_tests {
 
     /// A Linux box installed before the manifest recorded locations keeps a
     /// lake its operator moved by hand. A Mac takes nothing from the env file.
+    /// The skills folder moves from `applets` once, leaving a link, and a
+    /// re-run over it changes nothing. A `skills` with contents stops it.
+    #[test]
+    fn the_skills_state_folder_moves_once() {
+        let d = tempfile::tempdir().unwrap();
+        fs::create_dir_all(d.path().join("applets/user/tides")).unwrap();
+        fs::create_dir_all(d.path().join("skills")).unwrap();
+        move_skill_state(d.path()).unwrap();
+        assert!(d.path().join("skills/user/tides").is_dir());
+        assert_eq!(fs::read_link(d.path().join("applets")).unwrap(), Path::new("skills"));
+        move_skill_state(d.path()).unwrap();
+        assert!(d.path().join("skills/user/tides").is_dir());
+
+        let e = tempfile::tempdir().unwrap();
+        fs::create_dir_all(e.path().join("applets")).unwrap();
+        fs::create_dir_all(e.path().join("skills/kept")).unwrap();
+        assert!(move_skill_state(e.path()).is_err());
+        move_skill_state(tempfile::tempdir().unwrap().path()).unwrap();
+    }
+
+    /// A re-run keeps a skills folder the env file names under the old key,
+    /// in the env file and in install.json, and an old key at its default
+    /// gives the new default.
+    #[test]
+    fn a_rerun_keeps_a_chosen_skills_folder() {
+        let cfg = InstallConfig::at(
+            &<crate::platform::linux::Linux as crate::platform::Platform>::LAYOUT,
+            "/usr/local".into(),
+            "/var/lib/virtues".into(),
+        );
+        let env = "VIRTUES_APPLET_STATE_DIR=/mnt/disk/my-skills\n";
+        let older = serde_json::json!({ "profile": "bundled" });
+        let paths = state_paths_json(&cfg, Some(&older), Some(env));
+        assert_eq!(paths["VIRTUES_SKILL_STATE_DIR"], "/mnt/disk/my-skills");
+        assert!(env_location_warnings(&paths, Some(env)).is_empty());
+    }
+
+    /// install.json takes the skills folder from the old key, follows a
+    /// finished move, and keeps the old key for a binary from before it.
+    #[test]
+    fn the_skills_location_comes_from_the_old_key() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().to_path_buf();
+        let cfg = InstallConfig::at(&<crate::platform::linux::Linux as crate::platform::Platform>::LAYOUT, "/usr/local".into(), root.clone());
+        let old = root.join("applets").display().to_string();
+        let earlier = serde_json::json!({ "state_paths": { "VIRTUES_APPLET_STATE_DIR": old } });
+        fs::create_dir_all(root.join("applets")).unwrap();
+        let paths = state_paths_json(&cfg, Some(&earlier), None);
+        assert_eq!(paths["VIRTUES_SKILL_STATE_DIR"], serde_json::json!(old), "not moved yet");
+        assert_eq!(paths["VIRTUES_APPLET_STATE_DIR"], serde_json::json!(old));
+        move_skill_state(&root).unwrap();
+        let paths = state_paths_json(&cfg, Some(&earlier), None);
+        assert_eq!(paths["VIRTUES_SKILL_STATE_DIR"], serde_json::json!(root.join("skills").display().to_string()));
+        assert_eq!(paths["VIRTUES_APPLET_STATE_DIR"], serde_json::json!(old));
+        let fresh = state_paths_json(&cfg, None, None);
+        assert_eq!(fresh["VIRTUES_SKILL_STATE_DIR"], serde_json::json!(root.join("skills").display().to_string()));
+        assert!(fresh.get("VIRTUES_APPLET_STATE_DIR").is_none());
+    }
+
     #[test]
     fn an_older_linux_box_keeps_the_lake_its_env_file_names() {
         let linux = InstallConfig::at(

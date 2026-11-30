@@ -101,7 +101,7 @@ them to `wave` and revert later. Commits are cheap; the stash is shared.
 Stage explicit paths, then commit with an explicit pathspec:
 
 ```sh
-make commit MSG="fix(applets): the thing" FILES="path/one.rs path/two.rs"
+make commit MSG="fix(skills): the thing" FILES="path/one.rs path/two.rs"
 ```
 
 `make commit` takes a lock and does the safe thing. If you commit by hand, the
@@ -260,9 +260,9 @@ replaced:
 
 ## Conventions
 
-- Authored applets (chat/AI-created) are per-box runtime state and live in the
-  **state root**, never in `applets/`: `/var/lib/virtues/applets` on a box,
-  `.applet-state/` in a dev checkout. `applets/` is shipped, read-only package
+- Authored skills (chat/AI-created) are per-box runtime state and live in the
+  **state root**, never in `skills/`: `/var/lib/virtues/applets` on a box,
+  `.applet-state/` in a dev checkout. `skills/` is shipped, read-only package
   data that the installer replaces wholesale. Both state paths are gitignored
   and must not be committed.
 - Model selection goes through the slot system and registry — no model-id
@@ -362,7 +362,7 @@ an always-loaded file tends to get ignored:
 | `columns.md` | `*.sql`, Rust under `virtues-core/` | the rule against seven names for one thing, and the sweep a rename needs because `sqlx::query` is untyped |
 | `query-errors.md` | any `*.rs` | why `.ok()` on a `fetch_*` turns a broken query into a plausible number |
 | `migrations.md` | `virtues-core/migrations/**` | claiming a number, the pre-squash citations, and the `.sql.pending` rename that has to happen |
-| `personas.md` | `apps/*/src/**`, `docs/**`, prompts, `applets/**/SKILL.md` | the five checks a user-facing change answers against the personas |
+| `personas.md` | `apps/*/src/**`, `docs/**`, prompts, `skills/**/SKILL.md` | the five checks a user-facing change answers against the personas |
 
 If you are editing one of those files, assume the rule is already in front of
 you. If you are reasoning about them from elsewhere, go read it.

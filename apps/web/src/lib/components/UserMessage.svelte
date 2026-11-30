@@ -3,7 +3,7 @@
 	import Ref from './Ref.svelte';
 	import Icon from './Icon.svelte';
 	import { parseEntityRoute } from '$lib/utils/refRoutes';
-	import { skills } from '$lib/stores/skills.svelte';
+	import { skills } from '$lib/stores/skillMenu.svelte';
 
 	let { text }: { text: string } = $props();
 

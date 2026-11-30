@@ -75,7 +75,7 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
         | Commands::Search { .. }
         | Commands::Schema { .. }
         | Commands::Write { .. }
-        | Commands::Applet { .. }
+        | Commands::Skill { .. }
         | Commands::Page { .. } => {
             let verbs = data::Verbs::new(virtues.database.pool().clone());
             let outcome = data::run(&verbs, command).await;
@@ -453,6 +453,7 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
             let o = crate::sessionize::messages::run_pass(
                 virtues.database.pool(),
                 crate::sessionize::messages::Scope::Everything,
+                Vec::new(),
             )
             .await?;
             println!(

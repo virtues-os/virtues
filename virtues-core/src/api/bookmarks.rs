@@ -96,12 +96,18 @@ pub const SAVED_AT_SQL: &str = "CASE \
 /// `bookmark_media::keep_remote_pictures` has copied it. An asset-backed row
 /// shows its asset when that file is an image; a remote picture copied later
 /// is named in `metadata.picture_id`.
+///
+/// An X author's profile photo kept as a post's picture is not served: it
+/// stood in for a post with no picture (`bookmark_enrichment::post_picture`),
+/// and copies kept before that check still exist.
 fn picture_url_sql() -> String {
-    use crate::bookmark_enrichment::{image_asset_sql, ASSET_FILE_ID_SQL};
+    use crate::bookmark_enrichment::{image_asset_sql, ASSET_FILE_ID_SQL, X_PROFILE_PHOTO};
     format!(
         "CASE \
          WHEN {image} THEN '/api/drive/files/' || {asset} || '/download?disposition=inline' \
          WHEN data_content_bookmark.metadata->>'picture_id' IS NOT NULL \
+              AND NOT (data_content_bookmark.source_platform IS NOT DISTINCT FROM 'x' \
+                       AND data_content_bookmark.thumbnail_url LIKE '%{X_PROFILE_PHOTO}%') \
            THEN '/api/drive/files/' || (data_content_bookmark.metadata->>'picture_id') \
                 || '/download?disposition=inline' \
          END",
@@ -872,6 +878,41 @@ mod tests {
             browser.picture_url.as_deref(),
             Some("/api/drive/files/file_kept/download?disposition=inline"),
             "a kept copy is served"
+        );
+    }
+
+    /// An X post whose kept picture is its author's profile photo shows none;
+    /// a post's own picture still shows.
+    #[sqlx::test]
+    async fn an_x_profile_photo_is_not_served_as_a_post_picture(pool: PgPool) {
+        sqlx::query(
+            "INSERT INTO data_content_bookmark
+               (id, url, description, source_platform, occurred_at, created_at,
+                source_stream_id, source_table, source_provider, thumbnail_url, metadata)
+             VALUES
+               ('t:text', 'https://x.com/nick/status/1', 'tst-avatar text post', 'x',
+                '2026-11-20T12:00:00Z', '2026-11-20T12:00:00Z', 't:text', 'test', 'test',
+                'https://pbs.twimg.com/profile_images/1/nick_400x400.jpg', '{\"picture_id\": \"file_avatar\"}'::jsonb),
+               ('t:media', 'https://x.com/nick/status/2', 'tst-avatar photo post', 'x',
+                '2026-11-19T12:00:00Z', '2026-11-19T12:00:00Z', 't:media', 'test', 'test',
+                'https://pbs.twimg.com/media/abc.jpg', '{\"picture_id\": \"file_media\"}'::jsonb)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let page = list_bookmarks(
+            &pool,
+            ListBookmarksQuery { offset: 0, limit: 10, search: Some("tst-avatar".into()), dir: None, door: None },
+        )
+        .await
+        .expect("list");
+        let picture = |id: &str| page.items.iter().find(|i| i.id == id).unwrap().picture_url.clone();
+        assert_eq!(picture("t:text"), None, "the author's photo is not the post's picture");
+        assert_eq!(
+            picture("t:media").as_deref(),
+            Some("/api/drive/files/file_media/download?disposition=inline"),
+            "a post's own picture is served"
         );
     }
 

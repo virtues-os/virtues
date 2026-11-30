@@ -44,7 +44,7 @@ struct Config: Codable {
             /// The spelling before the rename to skills, which every collector
             /// paired before release A has on disk.
             case appletIds
-            /// The spelling before that, from before the applets rename.
+            /// The spelling before that, from before the skills rename.
             case actionIds
         }
 
@@ -244,7 +244,7 @@ struct Config: Codable {
     /// (the same public, token-gated route the iOS app uses — no bearer). We
     /// generate an iroh keypair, submit its EndpointId (`device_node_id`) so the
     /// box allowlists it, declare `source = "mac"` so `reconcile_templates` fans
-    /// out the `mac_ingest` webhook applet (anchored on this device), and read
+    /// out the `mac_ingest` webhook skill (anchored on this device), and read
     /// back the box's reach ticket for uploads over iroh. Consume runs over the
     /// LAN origin (`VIRTUES_API_URL`); everything after goes over iroh.
     static func pairConsume(token: String) async throws -> Paired {

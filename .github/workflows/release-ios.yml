@@ -141,6 +141,12 @@ jobs:
             exit 1
           fi
           echo "DEVELOPER_DIR=$BEST/Contents/Developer" >> "$GITHUB_ENV"
+          # DEVELOPER_DIR alone is not enough: the first tagged release built
+          # under the runner's default Xcode (16.4, iOS SDK 18.5) with this
+          # set, and App Store Connect refused the upload. Make the choice
+          # the system default too, then check the default is the one chosen.
+          sudo xcode-select -s "$BEST/Contents/Developer"
+          [ "$(xcode-select -p)" = "$BEST/Contents/Developer" ] || { echo "::error::xcode-select did not take $BEST"; exit 1; }
           DEVELOPER_DIR="$BEST/Contents/Developer" xcodebuild -version
           echo "iOS SDK $BEST_SDK (need $WANT)"
 
@@ -255,8 +261,16 @@ jobs:
       - name: Upload to TestFlight
         if: env.RELEASE == 'true'
         run: |
+          # altool exits 0 on a refused upload (it did on the first tagged
+          # release, and the run read as a success), so its words decide.
+          OUT="$RUNNER_TEMP/altool.log"
           xcrun altool --upload-app -f "$IPA" -t ios \
-            --api-key "$APPLE_API_KEY" --api-issuer "$APPLE_API_ISSUER"
+            --api-key "$APPLE_API_KEY" --api-issuer "$APPLE_API_ISSUER" 2>&1 | tee "$OUT"
+          if grep -qE 'UPLOAD FAILED|Failed to upload|ERROR:' "$OUT"; then
+            echo "::error::App Store Connect refused the upload. Read altool's output above."
+            exit 1
+          fi
+          grep -qE 'UPLOAD SUCCEEDED|No errors uploading' "$OUT" || { echo "::error::altool did not say the upload succeeded"; exit 1; }
 
       # TestFlight cannot hand a build back, and the archive's dSYMs are what
       # symbolicate a crash report from it. A local build keeps both in

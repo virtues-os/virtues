@@ -269,7 +269,7 @@ async fn start(pool: &PgPool) -> Option<Running> {
         tracing::error!(error = %e, "door: could not rebuild the shared pages");
         return None;
     }
-    let program = crate::applet_runner::resolve_program("virtues-door");
+    let program = crate::skill_runner::resolve_program("virtues-door");
     let backend = Backend::for_this_server();
     let spawned = match door_unit(&bundles, backend).sandbox() {
         Some(sb) => {
@@ -315,7 +315,7 @@ async fn stop(door: &mut Running) {
 
 /// Stop the transient unit, if this is a Linux box and one exists.
 async fn stop_unit() {
-    if crate::applet_runner::which_systemd_run().is_some() {
+    if crate::skill_runner::which_systemd_run().is_some() {
         let _ = Command::new("sudo")
             .args(["-n", "systemctl", "stop", &format!("{UNIT}.service")])
             .output()

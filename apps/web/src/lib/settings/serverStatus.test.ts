@@ -2,7 +2,7 @@
 // needs you, in a fixed order, and the row values say where each part stands.
 import { describe, expect, it } from 'vitest';
 import type { BackupStatus, SearchStatus, UpdateStatus } from '$lib/api/client';
-import { appletsValue, dataDisk, formatBytes, searchValue, serverLead, updatesValue, upFor, type LeadInput } from './serverStatus';
+import { skillsValue, dataDisk, formatBytes, searchValue, serverLead, updatesValue, upFor, type LeadInput } from './serverStatus';
 
 const GB = 1024 ** 3;
 const healthy = { status: 'healthy', database: 'connected' };
@@ -10,7 +10,7 @@ const roomy = { total: 500 * GB, available: 300 * GB };
 const full = { total: 500 * GB, available: 20 * GB };
 const backup = (state: string, age_seconds: number | null = 4 * 3600): BackupStatus => ({ state, age_seconds, volumes: [] });
 
-const well: LeadInput = { health: healthy, disk: roomy, backup: backup('ok'), appletsNeedingYou: [] };
+const well: LeadInput = { health: healthy, disk: roomy, backup: backup('ok'), skillsNeedingYou: [] };
 
 describe('the opening sentence', () => {
 	it('says the server is running well, with the facts it read', () => {
@@ -31,23 +31,23 @@ describe('the opening sentence', () => {
 		expect(lead.guide?.href).toContain('/docs/operate/recovery');
 	});
 
-	it('puts an almost full disk before backups and applets', () => {
-		const lead = serverLead({ ...well, disk: full, backup: backup('none'), appletsNeedingYou: ['Garden watering'] });
+	it('puts an almost full disk before backups and skills', () => {
+		const lead = serverLead({ ...well, disk: full, backup: backup('none'), skillsNeedingYou: ['Garden watering'] });
 		expect(lead.kind).toBe('disk');
 		expect(lead.sub).toBe('20 GB of 500 GB is left. A shorter time under Keep recordings deletes older audio once it is transcribed.');
 		expect(lead.action?.route).toBe('/virtues/data');
 	});
 
-	it('puts a failed backup before a missing one, and both before applets', () => {
-		expect(serverLead({ ...well, backup: backup('failing'), appletsNeedingYou: ['Garden watering'] }).kind).toBe('backup-failing');
+	it('puts a failed backup before a missing one, and both before skills', () => {
+		expect(serverLead({ ...well, backup: backup('failing'), skillsNeedingYou: ['Garden watering'] }).kind).toBe('backup-failing');
 		expect(serverLead({ ...well, backup: backup('none') }).kind).toBe('backup-none');
 		expect(serverLead({ ...well, backup: backup('never', null) }).kind).toBe('backup-never');
 		expect(serverLead({ ...well, backup: backup('stale', 9 * 86_400) }).sentence).toBe('Your last backup finished 9 days ago.');
 	});
 
-	it('names one applet that needs you, and does not count several', () => {
-		expect(serverLead({ ...well, appletsNeedingYou: ['Garden watering'] }).sentence).toBe('Garden watering needs you.');
-		expect(serverLead({ ...well, appletsNeedingYou: ['Garden watering', 'Reading list'] }).sentence).toBe('Some of what your server runs needs you.');
+	it('names one skill that needs you, and does not count several', () => {
+		expect(serverLead({ ...well, skillsNeedingYou: ['Garden watering'] }).sentence).toBe('Garden watering needs you.');
+		expect(serverLead({ ...well, skillsNeedingYou: ['Garden watering', 'Reading list'] }).sentence).toBe('Some of what your server runs needs you.');
 	});
 
 	it('says how much is left on a fuller disk that is not yet almost full', () => {
@@ -85,11 +85,11 @@ describe('the row values', () => {
 		expect(searchValue(search(false, false))).toBe('Not answering');
 	});
 
-	it('names an applet that needs you', () => {
-		expect(appletsValue(null)).toBeUndefined();
-		expect(appletsValue([])).toBe('Running on schedule');
-		expect(appletsValue(['Garden watering'])).toBe('Garden watering needs you');
-		expect(appletsValue(['Garden watering', 'Reading list'])).toBe('Some need you');
+	it('names a skill that needs you', () => {
+		expect(skillsValue(null)).toBeUndefined();
+		expect(skillsValue([])).toBe('Running on schedule');
+		expect(skillsValue(['Garden watering'])).toBe('Garden watering needs you');
+		expect(skillsValue(['Garden watering', 'Reading list'])).toBe('Some need you');
 	});
 });
 

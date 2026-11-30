@@ -82,9 +82,9 @@ pub fn default_tools() -> Vec<ToolConfig> {
         create_page_tool(),
         get_page_content_tool(),
         edit_page_tool(),
-        applet_tool(&APPLET_ALL_ACTIONS),
-        use_applet_tool(&[]),
-        update_applet_memory_tool(),
+        skill_tool(&SKILL_ALL_ACTIONS),
+        use_skill_tool(&[]),
+        update_skill_memory_tool(),
         get_project_item_tool(),
         generate_image_tool(),
         show_tool(),
@@ -93,7 +93,7 @@ pub fn default_tools() -> Vec<ToolConfig> {
     .into_iter()
     .chain(browser_tools())
     .chain([connection_tool(), send_imessage_tool(), create_task_tool(), update_task_tool()])
-    .chain([set_thread_status_tool(), make_suggestion_tool()])
+    .chain([set_thread_status_tool(), make_suggestion_tool(), add_note_tool(), answer_in_chat_tool(), suggest_task_tool(), tell_skill_tool()])
     .chain(google_tools())
     .collect()
 }
@@ -167,6 +167,108 @@ fn update_task_tool() -> ToolConfig {
         icon: "ri:checkbox-circle-line".to_string(),
         display_order: 47,
         is_system: false,
+    }
+}
+
+/// Keep something the owner asked to have noted: in the notes of the day it
+/// was said on, or on the Notes page of a thread they named (virtues-core
+/// `tools/notes.rs`). System-only: a skill that listens for spoken requests
+/// is given it.
+fn add_note_tool() -> ToolConfig {
+    ToolConfig {
+        id: "add_note".to_string(),
+        name: "Add a note".to_string(),
+        description: "Keep a note in the day's notes".to_string(),
+        llm_description: r#"Keep something the owner asked to have noted: in the notes of the day they said it, or on the Notes page of a thread they named. Use only when they asked for a note of something to remember; something to do is a task. body: the note in their words. source: the record they said it in. thread: a thread ref, only when they named one."#.to_string(),
+        parameters: serde_json::json!({
+            "type": "object",
+            "required": ["body"],
+            "properties": {
+                "body": { "type": "string" },
+                "source": { "type": "string", "description": "The record it was said in, /record/<ontology>/<id>, from the rows you were given" },
+                "thread": { "type": "string", "description": "/thread/<id>, when they named a thread for the note" }
+            }
+        }),
+        tool_type: ToolType::Builtin,
+        category: ToolCategory::Edit,
+        icon: "ri:sticky-note-line".to_string(),
+        display_order: 51,
+        is_system: true,
+    }
+}
+
+/// Have a question the owner asked out loud answered in that day's chat
+/// (virtues-core `tools/answers.rs`). System-only: a skill that listens for
+/// spoken requests is given it.
+fn answer_in_chat_tool() -> ToolConfig {
+    ToolConfig {
+        id: "answer_in_chat".to_string(),
+        name: "Answer in a chat".to_string(),
+        description: "Answer a spoken question in the day's chat".to_string(),
+        llm_description: r#"Have a question the owner asked you by name answered in that day's chat, where they will read it. Do not answer it yourself. question: what they asked, in their words. source: the record they asked it in."#.to_string(),
+        parameters: serde_json::json!({
+            "type": "object",
+            "required": ["question"],
+            "properties": {
+                "question": { "type": "string" },
+                "source": { "type": "string", "description": "The record it was asked in, /record/<ontology>/<id>, from the rows you were given" }
+            }
+        }),
+        tool_type: ToolType::Builtin,
+        category: ToolCategory::Edit,
+        icon: "ri:question-answer-line".to_string(),
+        display_order: 52,
+        is_system: true,
+    }
+}
+
+/// Offer a task the owner may have asked for, as a suggestion with no thread
+/// (virtues-core `tools/heard.rs`). System-only: a skill that listens for
+/// spoken requests is given it.
+fn suggest_task_tool() -> ToolConfig {
+    ToolConfig {
+        id: "suggest_task".to_string(),
+        name: "Suggest a task".to_string(),
+        description: "Offer a task you may have asked for".to_string(),
+        llm_description: r#"Offer a task when the owner may have asked for it and you are not sure: the words are unclear, or someone else may have said them. They see it in their Inbox and one tap adds it. When the request is plainly theirs, add the task with create_task instead. title: the task in their words. due: only if a day was said. source: the record it was said in."#.to_string(),
+        parameters: serde_json::json!({
+            "type": "object",
+            "required": ["title", "source"],
+            "properties": {
+                "title": { "type": "string" },
+                "due": { "type": "string", "description": "Only if said: 2026-10-23, owner's time" },
+                "source": { "type": "string", "description": "The record it was said in, /record/<ontology>/<id>, from the rows you were given" }
+            }
+        }),
+        tool_type: ToolType::Builtin,
+        category: ToolCategory::Edit,
+        icon: "ri:lightbulb-line".to_string(),
+        display_order: 53,
+        is_system: true,
+    }
+}
+
+/// Pass a request the owner said out loud to one of their own skills
+/// (virtues-core `tools/heard.rs`). System-only: a skill that listens for
+/// spoken requests is given it.
+fn tell_skill_tool() -> ToolConfig {
+    ToolConfig {
+        id: "tell_skill".to_string(),
+        name: "Tell a skill".to_string(),
+        description: "Pass a spoken request to one of your skills".to_string(),
+        llm_description: r#"Pass something the owner asked you for by name to one of their own skills, such as "log two glasses of water" to their water log. Call it with no skill to see the skills that can take a request. Call it with skill and request to start that skill with their words. Only when one plainly fits."#.to_string(),
+        parameters: serde_json::json!({
+            "type": "object",
+            "properties": {
+                "skill": { "type": "string", "description": "One of the listed skills. Leave out to list them" },
+                "request": { "type": "string", "description": "What they asked for, in their words, without your name" }
+            }
+        }),
+        tool_type: ToolType::Builtin,
+        category: ToolCategory::Edit,
+        icon: "ri:mic-line".to_string(),
+        display_order: 54,
+        is_system: true,
     }
 }
 
@@ -942,7 +1044,7 @@ GROUP BY p.name ORDER BY 2 DESC LIMIT 10"#
 
 /// Shell tool - bash in the sandbox (`virtues::sandbox`): no network, a
 /// throwaway user, the box's data hidden. Python with the pinned packages is
-/// `python3` on its PATH. An applet's run also sees its folder at /skill, and
+/// `python3` on its PATH. A skill's run also sees its folder at /skill, and
 /// reaches the hosts its `net(host)` entries ask for that the owner allowed.
 fn shell_tool() -> ToolConfig {
     ToolConfig {
@@ -1182,7 +1284,7 @@ fn delete_data_tool() -> ToolConfig {
         id: "delete_data".to_string(),
         name: "Delete data".to_string(),
         description: "Propose deleting records you no longer want on your server".to_string(),
-        llm_description: r#"Propose deleting records from the owner's data_* tables, only when they ask to delete, remove or forget something their server collected. The delete-data applet says how to scope it: load it first unless it is already in your instructions. This deletes nothing. The owner gets a card showing what it covers and allows it there; the server then removes the rows and keeps them from being collected again. `summary` finishes the card's question "Delete …?" in plain words ("your messages with David Okafor"). Each target is one table with `where` (a SQL condition, as after WHERE) or `ids`. Your turn ends at the call. `deletion_id` alone returns where an earlier one stands."#.to_string(),
+        llm_description: r#"Propose deleting records from the owner's data_* tables, only when they ask to delete, remove or forget something their server collected. The delete-data skill says how to scope it: load it first unless it is already in your instructions. This deletes nothing. The owner gets a card showing what it covers and allows it there; the server then removes the rows and keeps them from being collected again. `summary` finishes the card's question "Delete …?" in plain words ("your messages with David Okafor"). Each target is one table with `where` (a SQL condition, as after WHERE) or `ids`. Your turn ends at the call. `deletion_id` alone returns where an earlier one stands."#.to_string(),
         parameters: serde_json::json!({
             "type": "object",
             "properties": {
@@ -1211,9 +1313,9 @@ fn delete_data_tool() -> ToolConfig {
 }
 
 /// Sudo tool — a command on the server itself, as its admin account.
-/// The admin applet only: no other applet may list it, and the executor
+/// The admin skill only: no other skill may list it, and the executor
 /// refuses it outside a sudo turn. The sandboxed `shell` is the one chat and
-/// every other applet gets.
+/// every other skill gets.
 fn sudo_tool() -> ToolConfig {
     ToolConfig {
         id: "sudo".to_string(),
@@ -1254,11 +1356,11 @@ This server is running this conversation: restarting the virtues service, reboot
     }
 }
 
-/// What each of the applet tool's actions does, in the words the model reads.
+/// What each of the skill tool's actions does, in the words the model reads.
 /// The tool's description and schema are built from this table, so a caller
-/// offered only some actions (an applet's own run may only read) is told
+/// offered only some actions (a skill's own run may only read) is told
 /// about exactly those.
-const APPLET_ACTIONS: [(&str, &str); 6] = [
+const SKILL_ACTIONS: [(&str, &str); 6] = [
     ("list", "skills and their last run. Filter with owner (ai = made in a chat), enabled, trigger, include_archived."),
     ("get", "one skill's full config and last 10 runs, by id. Read it before editing or debugging one."),
     ("setup", "create or change one. A skill is a short file. Give it a `name` of a few words and a one-sentence `description` of what it does for the person and when to use it. Add a `prompt` if it should do something: what to read, what to write and how long, in under 300 words, naming only tables you have seen with sql_query. It runs later with no chat history and your tools (`tools` narrows them); it cannot fetch a URL or send a message, so never write one that needs to. Add a `trigger` if it should start on its own, in the box's time: `every day at 07:00`, `every monday at 09:00`, `every hour`, or `on 2026-11-02 at 09:00` for a one-off; or on rows in a data table: `new data_health_workout`, `30 minutes before data_calendar_event`, `15 minutes after data_calendar_event ends`. Add a `gate`, SQL that returns a row only when it should run; with a data trigger, it and the prompt get the rows as new_rows. Add `tables` with CREATE TABLE statements for its own records, and send all of them each time; its prompt, `gate` and view name them with no schema; its prompt writes them with sql_write. Add a `view` when they ask to see or keep track of something: one HTML document that links virtues.css and virtues.js and reads with `await virtues.query(sql)` in `<script type=module>`. They keep it, so write a whole page: a title, a sentence that says what the data shows, then the chart or table. No other host loads, so its styles, scripts and charts go in the document. It shows what was recorded, with dates and values. If they want it behind a new chat (Settings, Appearance, Background, Your sites), `virtues.surface` is 'background' there: leave out the title and sentence, fill the whole window, keep the middle clear for the greeting and message box, and hold still under prefers-reduced-motion. Tell the person it is a site if it has a view, otherwise a skill. `invoke` is `assistant` unless you add `chat`, which puts it in the owner's / menu. `limit` defaults to $1 per day. The same name changes only the keys you send, a built-in skill's prompt and trigger too. It starts on. If setup returns findings, fix each and call again."),
@@ -1267,19 +1369,19 @@ const APPLET_ACTIONS: [(&str, &str); 6] = [
     ("delete", "delete a user-owned one by id; system ones refuse, so offer to disable. Confirm unless the ask was explicit."),
 ];
 
-/// Every applet action, as chat offers them.
-pub const APPLET_ALL_ACTIONS: [&str; 6] = ["list", "get", "setup", "edit", "run", "delete"];
+/// Every skill action, as chat offers them.
+pub const SKILL_ALL_ACTIONS: [&str; 6] = ["list", "get", "setup", "edit", "run", "delete"];
 
-/// The applet actions that change nothing.
-pub const APPLET_READ_ACTIONS: [&str; 2] = ["list", "get"];
+/// The skill actions that change nothing.
+pub const SKILL_READ_ACTIONS: [&str; 2] = ["list", "get"];
 
-const APPLET_TRIGGERS: [&str; 5] = ["cron", "manual", "tool", "webhook", "message"];
+const SKILL_TRIGGERS: [&str; 5] = ["cron", "manual", "tool", "webhook", "message"];
 
-/// The applet tool, offering `actions`. One tool for everything chat does with
-/// applets, so their schema is sent once per step rather than six times.
-pub fn applet_tool(actions: &[&str]) -> ToolConfig {
+/// The skill tool, offering `actions`. One tool for everything chat does with
+/// skills, so their schema is sent once per step rather than six times.
+pub fn skill_tool(actions: &[&str]) -> ToolConfig {
     let offers = |a: &str| actions.contains(&a);
-    let lines: Vec<String> = APPLET_ACTIONS
+    let lines: Vec<String> = SKILL_ACTIONS
         .iter()
         .filter(|(a, _)| offers(a))
         .map(|(a, what)| format!("- {a}: {what}"))
@@ -1295,7 +1397,7 @@ pub fn applet_tool(actions: &[&str]) -> ToolConfig {
     if offers("list") {
         add("owner", serde_json::json!({ "type": "string", "enum": ["system", "user", "ai"] }));
         add("enabled", serde_json::json!({ "type": "boolean" }));
-        add("trigger", serde_json::json!({ "type": "string", "enum": APPLET_TRIGGERS }));
+        add("trigger", serde_json::json!({ "type": "string", "enum": SKILL_TRIGGERS }));
         add("include_archived", serde_json::json!({ "type": "boolean" }));
     }
     if offers("setup") {
@@ -1326,7 +1428,7 @@ pub fn applet_tool(actions: &[&str]) -> ToolConfig {
         id: "skill".to_string(),
         name: "Skills".to_string(),
         description: "List, read, set up, change, run or delete skills".to_string(),
-        // Setup's line is the whole authoring instruction: an applet is a
+        // Setup's line is the whole authoring instruction: a skill is a
         // short file a modest model writes in one call, so nothing is fetched
         // by a second one (agents/plan/applet-shape.md, slice 8).
         llm_description: format!(
@@ -1342,7 +1444,7 @@ pub fn applet_tool(actions: &[&str]) -> ToolConfig {
     }
 }
 
-/// One applet `use_skill` offers.
+/// One skill `use_skill` offers.
 pub struct UsableEntry<'a> {
     pub name: &'a str,
     pub description: &'a str,
@@ -1350,20 +1452,20 @@ pub struct UsableEntry<'a> {
     pub files: &'a [String],
 }
 
-/// How many applets `use_skill` lists, and how much of each description.
-/// Chat re-sends the list every step, so a box with many applets must not
+/// How many skills `use_skill` lists, and how much of each description.
+/// Chat re-sends the list every step, so a box with many skills must not
 /// grow it without end: 25 at 160 characters is about 4,500 at most.
-const USE_APPLET_MAX_ENTRIES: usize = 25;
-const USE_APPLET_MAX_DESCRIPTION: usize = 160;
+const USE_SKILL_MAX_ENTRIES: usize = 25;
+const USE_SKILL_MAX_DESCRIPTION: usize = 160;
 
 /// `- name: description`, cut to the limits above. With `files`, the
-/// applet's files follow; chat leaves them out, since loading returns them.
+/// skill's files follow; chat leaves them out, since loading returns them.
 fn usable_lines(entries: &[UsableEntry], files: bool) -> Vec<String> {
     entries
         .iter()
-        .take(USE_APPLET_MAX_ENTRIES)
+        .take(USE_SKILL_MAX_ENTRIES)
         .map(|e| {
-            let mut d: String = e.description.chars().take(USE_APPLET_MAX_DESCRIPTION).collect();
+            let mut d: String = e.description.chars().take(USE_SKILL_MAX_DESCRIPTION).collect();
             if files && !e.files.is_empty() {
                 d.push_str(&format!(" Files: {}.", e.files.join(", ")));
             }
@@ -1372,7 +1474,7 @@ fn usable_lines(entries: &[UsableEntry], files: bool) -> Vec<String> {
         .collect()
 }
 
-/// `use_skill` as chat offers it: the applets the assistant may load, by
+/// `use_skill` as chat offers it: the skills the assistant may load, by
 /// name and description (the spec's first stage). Loading one returns its
 /// prompt (the second), and `file` one of its files (the third). The list is
 /// sorted by the caller and changes only when the catalog does, so the
@@ -1381,8 +1483,8 @@ fn usable_lines(entries: &[UsableEntry], files: bool) -> Vec<String> {
 /// In the registry with no entries, as a system tool, so the web client has
 /// an entry for it; chat builds the real one from the catalog
 /// (`ChatMode::tools`).
-pub fn use_applet_tool(entries: &[UsableEntry]) -> ToolConfig {
-    let names: Vec<&str> = entries.iter().take(USE_APPLET_MAX_ENTRIES).map(|e| e.name).collect();
+pub fn use_skill_tool(entries: &[UsableEntry]) -> ToolConfig {
+    let names: Vec<&str> = entries.iter().take(USE_SKILL_MAX_ENTRIES).map(|e| e.name).collect();
     ToolConfig {
         llm_description: format!(
             "Load a skill: instructions the owner keeps for one kind of request. When a request matches a skill below, call this with its name before you answer, then follow the instructions it returns, in this turn, with the tools you have. With `file`, it returns one of that skill's files, which its instructions name.\nSkills:\n{}",
@@ -1396,13 +1498,13 @@ pub fn use_applet_tool(entries: &[UsableEntry]) -> ToolConfig {
                 "file": { "type": "string" }
             }
         }),
-        ..use_applet_base()
+        ..use_skill_base()
     }
 }
 
-/// `use_skill` in an applet's own turn or run whose folder has files: its
+/// `use_skill` in a skill's own turn or run whose folder has files: its
 /// prompt is already loaded, so the tool only reads them.
-pub fn applet_files_tool(entry: &UsableEntry) -> ToolConfig {
+pub fn skill_files_tool(entry: &UsableEntry) -> ToolConfig {
     ToolConfig {
         llm_description: format!(
             "Read one of this skill's own files when its instructions call for it.\n{}",
@@ -1416,11 +1518,11 @@ pub fn applet_files_tool(entry: &UsableEntry) -> ToolConfig {
                 "file": { "type": "string", "enum": entry.files }
             }
         }),
-        ..use_applet_base()
+        ..use_skill_base()
     }
 }
 
-fn use_applet_base() -> ToolConfig {
+fn use_skill_base() -> ToolConfig {
     ToolConfig {
         id: "use_skill".to_string(),
         name: "Use a skill".to_string(),
@@ -1436,7 +1538,7 @@ fn use_applet_base() -> ToolConfig {
 }
 
 /// Update action memory — persistent markdown scratchpad for actions
-fn update_applet_memory_tool() -> ToolConfig {
+fn update_skill_memory_tool() -> ToolConfig {
     ToolConfig {
         id: "update_skill_memory".to_string(),
         name: "Update skill memory".to_string(),
@@ -1552,11 +1654,11 @@ mod tests {
         assert!(ids.contains(&"skill"));
     }
 
-    /// An applet's own run may only read, so its applet tool offers and
+    /// A skill's own run may only read, so its skill tool offers and
     /// describes list and get and nothing else.
     #[test]
-    fn a_read_only_applet_tool_mentions_only_reads() {
-        let tool = applet_tool(&APPLET_READ_ACTIONS);
+    fn a_read_only_skill_tool_mentions_only_reads() {
+        let tool = skill_tool(&SKILL_READ_ACTIONS);
         assert_eq!(tool.parameters["properties"]["action"]["enum"], serde_json::json!(["list", "get"]));
         for write in ["setup", "edit", "run", "delete"] {
             assert!(!tool.llm_description.contains(&format!("- {write}:")), "{}", tool.llm_description);

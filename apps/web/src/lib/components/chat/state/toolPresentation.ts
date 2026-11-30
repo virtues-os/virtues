@@ -10,11 +10,11 @@
  *
  * DEPTH is how far a call goes, in ThinkingMark's dots: 3 reasons in place
  * with what is loaded, 4 goes out to something (the record, the web, a file,
- * an applet), 5 is the fan-out itself. The WORDS say what kind of work it is.
+ * a skill), 5 is the fan-out itself. The WORDS say what kind of work it is.
  * Keeping those orthogonal is what stops this needing twenty states.
  */
 
-import { wordForSetup } from "$lib/applets/words";
+import { wordForSetup } from "$lib/skills/words";
 
 export interface ToolPart {
 	type: string;
@@ -68,8 +68,8 @@ interface Presentation {
 	say: [string, string] | Describe;
 }
 
-/** The applet tool's line for each `action`, `[live, done]`. */
-const APPLET_SAY: Record<string, [string, string]> = {
+/** The skill tool's line for each `action`, `[live, done]`. */
+const SKILL_SAY: Record<string, [string, string]> = {
 	list: ["Checking what's set up", "Checked what's set up"],
 	get: ["Checking what's set up", "Checked what's set up"],
 	guide: ["Reading how to set things up", "Read how to set things up"],
@@ -161,7 +161,7 @@ const TOOLS: Record<string, Presentation> = {
 	sudo: {
 		noun: "your server",
 		depth: 4,
-		// The command itself, not a paraphrase: in the admin applet this line
+		// The command itself, not a paraphrase: in the admin skill this line
 		// is how the owner sees what ran on their server.
 		say: (input, live, short) => {
 			const command = ((input.command as string) || "").trim().split("\n")[0];
@@ -301,6 +301,10 @@ const TOOLS: Record<string, Presentation> = {
 	},
 	set_thread_status: { noun: "a thread", depth: 4, say: ["Writing where the thread stands", "Wrote where the thread stands"] },
 	make_suggestion: { noun: "a suggestion", depth: 4, say: ["Making a suggestion", "Made a suggestion"] },
+	add_note: { noun: "a note", depth: 4, say: ["Keeping a note", "Kept a note"] },
+	answer_in_chat: { noun: "a question", depth: 4, say: ["Passing on a question", "Passed on a question"] },
+	suggest_task: { noun: "a suggestion", depth: 4, say: ["Making a suggestion", "Made a suggestion"] },
+	tell_skill: { noun: "a skill", depth: 4, say: ["Passing a request to a skill", "Passed a request to a skill"] },
 	get_page_content: { noun: "a page", depth: 4, say: ["Reading a page", "Read a page"] },
 	create_page: { noun: "a new page", depth: 4, say: ["Writing a new page", "Wrote a new page"] },
 	edit_page: { noun: "a page", depth: 4, say: ["Editing a page", "Edited a page"] },
@@ -334,7 +338,7 @@ const TOOLS: Record<string, Presentation> = {
 			// A setup names what it makes when its own keys say: a site or a skill.
 			const word = key === "setup" ? wordForSetup(input) : null;
 			if (word) return live ? `Setting up a ${word}` : `Set up a ${word}`;
-			const [now, then] = APPLET_SAY[key] ?? ["Working on what's set up", "Worked on what's set up"];
+			const [now, then] = SKILL_SAY[key] ?? ["Working on what's set up", "Worked on what's set up"];
 			return live ? now : then;
 		},
 	},
@@ -374,9 +378,9 @@ const RETIRED: Record<string, Presentation> = {
 	// Folded into the skill tool's `setup` on 2026-10-27.
 	save_skill: { noun: "a skill", depth: 4, say: ["Saving your skill", "Saved your skill"] },
 	// The names before the rename to skills on 2026-11-30.
-	applet: TOOLS.skill,
-	use_applet: TOOLS.use_skill,
-	update_applet_memory: TOOLS.update_skill_memory,
+	'applet': TOOLS.skill,
+	'use_applet': TOOLS.use_skill,
+	'update_applet_memory': TOOLS.update_skill_memory,
 };
 
 function presentation(name: string): Presentation | undefined {

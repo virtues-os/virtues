@@ -161,7 +161,7 @@ fn is_empty_completion(resp: &ApiResponse) -> bool {
 /// Left alone, that is the only *quiet* BYO failure. Every other one we probed
 /// is loud: a wrong model id 400s, a missing model 400s, an unfunded account
 /// 402s. This one passes `is_success()`, so callers fall through to parsing
-/// and report something misleading — the transcription applet would raise
+/// and report something misleading — the transcription skill would raise
 /// "missing choices[0].message.content", blaming its own parse for the
 /// upstream's refusal, and then retry every cron tick, re-billing the user's
 /// key for audio that can never succeed in that shape.
@@ -314,10 +314,22 @@ fn byo_slot_unset(what: &str, row: &str) -> String {
     )
 }
 
-/// The applet run a subprocess's calls belong to. The runner sets it for
-/// each command applet (`applet_runner::run_subprocess`); the box's own
+/// The skill run a subprocess's calls belong to. The runner sets it for
+/// each command skill (`skill_runner::run_subprocess`); the box's own
 /// process never has it.
-pub const APPLET_RUN_ENV: &str = "VIRTUES_APPLET_RUN_ID";
+pub const SKILL_RUN_ENV: &str = "VIRTUES_SKILL_RUN_ID";
+
+/// The run id's name before the rename to skills. The runner sets both, for a
+/// program or script that still reads this one.
+// TODO(2026-11-30): drop in release B of agents/plan/applet-removal-plan.md.
+pub const FORMER_SKILL_RUN_ENV: &str = "VIRTUES_APPLET_RUN_ID";
+
+/// The run this process is part of, under either name. `None` outside a run.
+pub fn skill_run_id() -> Option<String> {
+    [SKILL_RUN_ENV, FORMER_SKILL_RUN_ENV]
+        .iter()
+        .find_map(|name| std::env::var(name).ok().filter(|v| !v.is_empty()))
+}
 
 /// The error code of a model call refused because the program's skill lists
 /// no `models:`.
@@ -360,7 +372,7 @@ async fn refusal_for(pool: &PgPool, run_id: &str, body: &Value) -> Result<Option
             tracing::warn!(skill, model = requested, slot = slot.as_str(), "a program called a model in a slot its `models:` does not list");
         }
     }
-    if let Some(cap) = crate::applet_runner::limits::Limits::from_config(&config).max_llm_cost_micros {
+    if let Some(cap) = crate::skill_runner::limits::Limits::from_config(&config).max_llm_cost_micros {
         let spent: i64 =
             sqlx::query_scalar("SELECT COALESCE(SUM(cost_micros), 0)::bigint FROM app_ai_calls WHERE skill_run_id = $1")
                 .bind(run_id)
@@ -823,7 +835,7 @@ impl BearerClient {
             return Ok(None);
         }
         // absent-ok: only a skill's program has a run.
-        let Some(run_id) = std::env::var(APPLET_RUN_ENV).ok().filter(|v| !v.is_empty()) else {
+        let Some(run_id) = skill_run_id() else {
             return Ok(None);
         };
         refusal_for(&self.pool, &run_id, body).await
@@ -1064,8 +1076,8 @@ impl BearerClient {
             cost_micros,
             route,
             chat_id: None,
-            // absent-ok: only an applet subprocess has a run; the server has none.
-            applet_run_id: std::env::var(APPLET_RUN_ENV).ok().filter(|v| !v.is_empty()),
+            // absent-ok: only a skill subprocess has a run; the server has none.
+            skill_run_id: skill_run_id(),
         };
         if let Err(e) = crate::api::ai_calls::record_ai_call(&self.pool, &call).await {
             tracing::warn!(error = %e, "failed to record ai_call (post_json)");

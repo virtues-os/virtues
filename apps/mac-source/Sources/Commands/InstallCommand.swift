@@ -120,6 +120,10 @@ struct InstallCommand: ParsableCommand {
         <dict>
             <key>Label</key>
             <string>com.virtues.collector</string>
+            <key>AssociatedBundleIdentifiers</key>
+            <array>
+                <string>com.virtues.desktop</string>
+            </array>
 
             <key>ProgramArguments</key>
             <array>

@@ -55,8 +55,8 @@ the contract reaches boxes before the apps that carry it.
 
 - **Opening a page writes nothing.** No extension rewrites what it is given:
   no `TrailingNode` (it appends a paragraph after a final table, image or
-  applet, once per client), no `appendTransaction` that normalizes. A click
-  below a final table, image or applet adds a paragraph as the person's own
+  skill, once per client), no `appendTransaction` that normalizes. A click
+  below a final table, image or skill adds a paragraph as the person's own
   edit.
   `editor.test.ts` counts updates on mount, resize, blur and reconnect.
 - **Never bind an empty fragment.** Tiptap writes its empty paragraph into
@@ -77,7 +77,7 @@ the contract reaches boxes before the apps that carry it.
   (`media.ts`, `uploads.ts`). Undo is plain y-undo, and other devices'
   edits are the CRDT's to merge.
 - **A place reserved while a person chooses is an anchor** (`anchor.ts`),
-  never a number: the link panel and menu, the applet list, the mention
+  never a number: the link panel and menu, the skill list, the mention
   picker, the file dialog, the inline writer. Another device's edit reaches
   the editor as one step over the whole document, which collapses a mapped
   position, and an open `/` or `@` is placed again from the caret, which
@@ -380,7 +380,7 @@ all five, in one change:
    `svelteContentNodeView` (a block with editable content and chrome). The
    component writes the document only through `view.setAttrs`, in answer
    to the person, never on mount. A widget that costs a frame or a request
-   mounts lazily (`{ lazy: true }`, as the applet does). Its menu opens on
+   mounts lazily (`{ lazy: true }`, as the skill does). Its menu opens on
    right-click and on a long press (`onContextGesture`), since iOS fires no
    `contextmenu`.
 3. **A markdown export arm** in the crate's `render.rs`: what the `content`
@@ -388,7 +388,7 @@ all five, in one change:
 4. **Conformance cases** in `crates/virtues-document/tests/corpus/cases.json`,
    so `conformance.test.ts` proves Rust and Tiptap read and write it alike.
 5. **A print rule** in the component's `@media print`: what it prints as
-   when a frame or a player cannot (an applet prints as a box naming it;
+   when a frame or a player cannot (a skill prints as a box naming it;
    audio, video and a file print as their card).
 
 ## Page checkboxes
@@ -539,7 +539,7 @@ out of the enum, four backticks) stays a code block and exports the same
 fence; an unpaired bracket stays text. What the readers drew as text stays
 text: a raw tag that is no HTML element and no tag of the contract
 (`<unk>`, `Vec<String>`) and HTML whose words the page would lose, as a
-paste reads them, while HTML the export writes (`<u>`, `<br>`, an applet)
+paste reads them, while HTML the export writes (`<u>`, `<br>`, a skill)
 is markup; and an opening `---`, a line and `---` is a rule and a heading,
 no front matter left out.
 
@@ -683,7 +683,7 @@ ProseMirror, with the contract's own node and mark specs
 plain prosemirror-history. It holds part of the contract (`MESSAGE` in
 `message.ts`): paragraphs, line breaks, bullet and numbered lists, a quote,
 a code block, mentions, and bold, italic, strike, highlight, inline code and
-links. Headings, tables, media, applets and to-dos are left out, so `# `
+links. Headings, tables, media, skills and to-dos are left out, so `# `
 and `- [ ] ` stay the text they are.
 
 **What is sent is markdown with the words as typed.** The thread shows a

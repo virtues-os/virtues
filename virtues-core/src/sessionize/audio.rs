@@ -185,7 +185,7 @@ pub fn sessionize(chunks: &[Chunk], penalty: f64) -> Vec<Session> {
 /// A day's chunks between `start` and `end` (RFC 3339), in time order: each
 /// transcript of this server's own audio, with its recording's loudness.
 /// Meeting-tool transcripts are whole calls and are left out.
-pub(crate) async fn day_chunks(pool: &PgPool, start: &str, end: &str) -> Result<Vec<Chunk>> {
+pub(crate) async fn day_chunks<'e>(db: impl sqlx::PgExecutor<'e>, start: &str, end: &str) -> Result<Vec<Chunk>> {
     // A silent chunk contributes its TIMING and LOUDNESS but never its prose.
     // `text = ''` is the pipeline's canonical silence marker (set by the
     // transcription drainer's silent path); `summary` is not — the model writes a
@@ -212,7 +212,7 @@ pub(crate) async fn day_chunks(pool: &PgPool, start: &str, end: &str) -> Result<
     )
     .bind(start)
     .bind(end)
-    .fetch_all(pool)
+    .fetch_all(db)
     .await?;
 
     let chunks: Vec<Chunk> = rows
@@ -256,7 +256,12 @@ pub async fn sessionize_day(pool: &PgPool, date: chrono::NaiveDate) -> Result<u3
     // source_stream_id, NOT audio_url — metadata-only silent chunks carry NULL
     // audio_url on both sides, and NULL = NULL never matches.
     //
-    let chunks = day_chunks(pool, &start_str, &end_str).await?;
+    // One audio re-cut at a time, reading what it rewrites under the lock.
+    // The lock covers every day: after a change of zone, two neighboring
+    // days' windows overlap and would rewrite the same sessions.
+    let mut tx = pool.begin().await?;
+    carry::lock(&mut tx, ONTOLOGY, "all").await?;
+    let chunks = day_chunks(&mut *tx, &start_str, &end_str).await?;
 
     let sessions = sessionize(&chunks, penalty());
 
@@ -270,7 +275,7 @@ pub async fn sessionize_day(pool: &PgPool, date: chrono::NaiveDate) -> Result<u3
     )
     .bind(&start_str)
     .bind(&end_str)
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?;
     let mut old = Vec::with_capacity(old_rows.len());
     for r in &old_rows {
@@ -297,7 +302,6 @@ pub async fn sessionize_day(pool: &PgPool, date: chrono::NaiveDate) -> Result<u3
     let carried = carry::carry(&shared);
     let now = chrono::Utc::now();
 
-    let mut tx = pool.begin().await?;
     sqlx::query("DELETE FROM data_audio_session WHERE id = ANY($1)")
         .bind(&old_ids)
         .execute(&mut *tx)
@@ -309,6 +313,8 @@ pub async fn sessionize_day(pool: &PgPool, date: chrono::NaiveDate) -> Result<u3
         // As for message conversations: text a model wrote from chunks that
         // are gone is dropped, and a session that grew is titled again only
         // while you have not opened it. Your own title stays.
+        // Judged by count alone: the stitched text is one line of chunk
+        // summaries, so `carry::lost_words` cannot tell a loss from growth.
         let lost = carry::lost_members(&shared[n], carried[n], |o| old[o].member_count);
         let grew = carried[n].is_some_and(|o| shared[n].get(&o).copied().unwrap_or(0) < s.chunk_idx.len());
         let retitle = lost || (grew && kept.is_some_and(|o| o.opened_at.is_none()));

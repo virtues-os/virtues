@@ -396,7 +396,7 @@ async fn calendar_section(pool: &PgPool, b: &mut DigestBuilder, since: DateTime<
 }
 
 /// The owner's turns in AI chats imported from other sites: the export
-/// import and the live syncs (`api::applets`' import status reads the same
+/// import and the live syncs (`api::skills`' import status reads the same
 /// two). Those chats carry no title, so each is shown by its turns.
 async fn ai_chat_section(pool: &PgPool, b: &mut DigestBuilder, since: DateTime<Utc>, now: DateTime<Utc>) -> Result<String> {
     let rows: Vec<(String, String, String, DateTime<Utc>)> = sqlx::query_as(
@@ -708,6 +708,14 @@ async fn live_routes(pool: &PgPool, routes: &[String]) -> Result<HashSet<String>
         .keys()
         .map(|(table, id)| format!("/record/{}/{id}", table.trim_start_matches("data_")))
         .collect();
+    // A conversation, as a story arc names it (`sessionize::arcs`).
+    let conversations: Vec<String> =
+        routes.iter().filter_map(|r| r.strip_prefix("/conversation/").map(str::to_string)).collect();
+    if !conversations.is_empty() {
+        for (id, _) in crate::api::conversations::labels(pool, &conversations).await? {
+            live.insert(format!("/conversation/{id}"));
+        }
+    }
     let pages: Vec<String> = routes.iter().filter_map(|r| r.strip_prefix("/page/").map(str::to_string)).collect();
     if !pages.is_empty() {
         let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM app_pages WHERE id = ANY($1) AND deleted_at IS NULL")

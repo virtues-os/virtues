@@ -47,7 +47,7 @@
 	import { chatMark } from "$lib/sources/brands";
 	import ChatsRow from "../ChatsRow.svelte";
 	import { importErrorLine, type ImportKind } from "../importError";
-	import { setup } from "../setup.svelte";
+	import { nextStepLine, setup } from "../setup.svelte";
 	import StepFrame from "../StepFrame.svelte";
 
 	let { onnext }: { onnext: () => void } = $props();
@@ -310,9 +310,11 @@
 <StepFrame
 	title="Import your AI chats"
 	subtitle="Bring your history from other assistants, so yours starts with what you've already said."
+	next={nextStepLine("chats")}
 >
 	<div class="chats-room">
 		<div class="chats">
+			<div class="chats-left">
 			<Card list>
 				{#each SITES as site, k (site.id)}
 					{@const h = historyOf(site.id)}
@@ -349,6 +351,28 @@
 				{/if}
 			</Card>
 
+			<div class="chats-file">
+				<div class="chats-lines">
+					<!-- Visible, and not live: the percent changes many times a second. -->
+					<p>{statusLine}</p>
+					<p role="status" class="chats-hidden">{announced}</p>
+					{#if alertLine}<p role="alert" class="chats-alert">{alertLine}</p>{/if}
+				</div>
+				<Button variant="secondary" disabled={!!phase} onclick={() => fileInput?.click()}>Choose a file</Button>
+				<input
+					bind:this={fileInput}
+					class="chats-hidden"
+					type="file"
+					aria-label="Chat file"
+					tabindex="-1"
+					accept={ACCEPT}
+					multiple
+					disabled={!!phase}
+					onchange={onPick}
+				/>
+			</div>
+			</div>
+
 			{#if came.length}
 				<section class="came" aria-labelledby="chats-came">
 					<p id="chats-came" class="chats-label">What came in</p>
@@ -363,26 +387,6 @@
 	</div>
 
 	{#snippet actions()}
-		<div class="chats-file">
-			<div class="chats-lines">
-				<!-- Visible, and not live: the percent changes many times a second. -->
-				<p>{statusLine}</p>
-				<p role="status" class="chats-hidden">{announced}</p>
-				{#if alertLine}<p role="alert" class="chats-alert">{alertLine}</p>{/if}
-			</div>
-			<Button variant="secondary" disabled={!!phase} onclick={() => fileInput?.click()}>Choose a file</Button>
-			<input
-				bind:this={fileInput}
-				class="chats-hidden"
-				type="file"
-				aria-label="Chat file"
-				tabindex="-1"
-				accept={ACCEPT}
-				multiple
-				disabled={!!phase}
-				onchange={onPick}
-			/>
-		</div>
 		{#if anything}
 			<Button onclick={() => moveOn("continued")}>Continue</Button>
 		{:else}
@@ -399,8 +403,8 @@
 	}
 	.chats {
 		display: grid;
-		grid-template-columns: minmax(0, 560px) minmax(0, 420px);
-		column-gap: 56px;
+		grid-template-columns: var(--setup-split);
+		column-gap: var(--setup-split-gap);
 		row-gap: 40px;
 		align-items: start;
 	}
@@ -442,8 +446,9 @@
 
 	/* Beside the ways on, at their left. When the row has no room it wraps
 	   onto a line of its own above them. */
+	/* Under the list: what to bring, and the button that takes it. */
 	.chats-file {
-		flex: 1 1 320px;
+		margin-top: 16px;
 		min-width: 0;
 		display: flex;
 		align-items: center;

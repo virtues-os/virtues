@@ -1,10 +1,16 @@
 //! Suggestions: one change at a time your server offers you, from the morning
-//! pass (`crate::thread_pass`, agents/plan/thread-agent-plan.md).
+//! pass (`crate::thread_pass`, agents/plan/thread-agent-plan.md), from a
+//! conversation's summary (`crate::sessionize::summaries`), and from a skill
+//! that listens to what you say (`crate::tools::heard`).
 //!
-//! A suggestion is about one thread and does one thing when you accept it:
-//! adds a task (`task`), files a record into the thread (`file`), or archives
-//! a thread that has gone quiet (`archive`). "Not now" sets it aside. Nothing
-//! here changes your data until you accept.
+//! A suggestion does one thing when you accept it: adds a task (`task`),
+//! files a record into a thread (`file`), or archives a thread that has gone
+//! quiet (`archive`). "Not now" sets it aside. Nothing here changes your data
+//! until you accept.
+//!
+//! Most are about one thread. A task suggestion may be about none: something
+//! a skill heard that sounded like a request, with the recording it rests
+//! on. Filing and archiving always name a thread.
 //!
 //! The gate is in this module, not in the prompt. Before a suggestion is
 //! stored it must pass every check in [`propose`]:
@@ -15,8 +21,9 @@
 //!   the suggestion is about, and it is unique across every status, so
 //!   something you accepted or set aside is never suggested again.
 //! - Its thread is open, it has suggestions on, and so does the owner's
-//!   Settings switch.
-//! - It is the only one made for its thread today.
+//!   Settings switch. With no thread, only the Settings switch applies.
+//! - It is the only one made for its thread today. With no thread, it is one
+//!   of at most [`MAX_WITHOUT_THREAD_A_DAY`] made today.
 //! - A task suggestion does not repeat a task you already have open.
 //! - A file suggestion names something that is not already in the thread.
 
@@ -40,6 +47,9 @@ const PREFIX: &str = "sug";
 const MAX_SENTENCE_CHARS: usize = 240;
 /// The most evidence lines one suggestion keeps.
 pub const MAX_EVIDENCE: usize = 4;
+/// The most suggestions with no thread made in one day. A thread's own
+/// limit is one a day; these have no thread to count by.
+pub const MAX_WITHOUT_THREAD_A_DAY: i64 = 5;
 
 /// What accepting a suggestion does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,7 +105,8 @@ pub struct Payload {
 #[derive(Debug, Clone)]
 pub struct NewSuggestion {
     pub kind: Kind,
-    pub thread_id: String,
+    /// The thread it is about. Only a `task` may have none.
+    pub thread_id: Option<String>,
     pub sentence: String,
     pub evidence: Vec<Evidence>,
     pub payload: Payload,
@@ -116,6 +127,7 @@ pub enum Refused {
     DailyLimit,
     HaveTask,
     AlreadyFiled,
+    NeedsThread,
 }
 
 impl Refused {
@@ -128,9 +140,10 @@ impl Refused {
             Refused::ThreadClosed => "That thread is ended or does not exist.",
             Refused::SuggestionsOff => "Suggestions are off for this thread.",
             Refused::Repeat => "This was suggested before. The person already accepted it or set it aside.",
-            Refused::DailyLimit => "This thread already has a suggestion today.",
+            Refused::DailyLimit => "There has been a suggestion for this today already. No more are made until tomorrow.",
             Refused::HaveTask => "The person already has an open task like this.",
             Refused::AlreadyFiled => "That record is already in the thread.",
+            Refused::NeedsThread => "Filing and archiving need a thread. Only a task can be suggested without one.",
         }
     }
 }
@@ -147,8 +160,9 @@ pub enum Proposed {
 pub struct Suggestion {
     pub id: String,
     pub kind: String,
-    pub thread_id: String,
-    pub thread_name: String,
+    /// The thread it is about, when it is about one.
+    pub thread_id: Option<String>,
+    pub thread_name: Option<String>,
     pub sentence: String,
     pub evidence: sqlx::types::Json<Vec<Evidence>>,
     pub payload: sqlx::types::Json<Payload>,
@@ -163,14 +177,14 @@ pub struct Accepted {
     /// The task that was added, for `task`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub task_id: Option<String>,
-    pub thread_id: String,
+    pub thread_id: Option<String>,
 }
 
 /// The key for a suggestion: its kind, its thread, and what it is about,
 /// folded so that small differences in wording ("Reply to Maya", "reply to
 /// maya.") make the same key.
-pub fn key(kind: Kind, thread_id: &str, about: &str) -> String {
-    format!("{}:{}:{}", kind.as_str(), thread_id, fold(about))
+pub fn key(kind: Kind, thread_id: Option<&str>, about: &str) -> String {
+    format!("{}:{}:{}", kind.as_str(), thread_id.unwrap_or_default(), fold(about))
 }
 
 /// Lowercase letters and digits, one space between words.
@@ -205,23 +219,32 @@ pub async fn propose(pool: &PgPool, new: NewSuggestion) -> Result<Proposed> {
         // thread itself.
         Kind::Archive => String::from("thread"),
     };
-    let thread: Option<(String, bool)> = sqlx::query_as(
-        "SELECT state, is_suggesting FROM app_threads WHERE id = $1 AND deleted_at IS NULL",
-    )
-    .bind(&new.thread_id)
-    .fetch_optional(pool)
-    .await?;
-    let Some((state, thread_on)) = thread else {
-        return Ok(Proposed::Refused(Refused::ThreadClosed));
-    };
-    if !matches!(state.as_str(), "active" | "background") {
-        return Ok(Proposed::Refused(Refused::ThreadClosed));
+    let thread_id = new.thread_id.as_deref().map(str::trim).filter(|t| !t.is_empty());
+    match thread_id {
+        Some(thread_id) => {
+            let thread: Option<(String, bool)> =
+                sqlx::query_as("SELECT state, is_suggesting FROM app_threads WHERE id = $1 AND deleted_at IS NULL")
+                    .bind(thread_id)
+                    .fetch_optional(pool)
+                    .await?;
+            let Some((state, thread_on)) = thread else {
+                return Ok(Proposed::Refused(Refused::ThreadClosed));
+            };
+            if !matches!(state.as_str(), "active" | "background") {
+                return Ok(Proposed::Refused(Refused::ThreadClosed));
+            }
+            if !thread_on {
+                return Ok(Proposed::Refused(Refused::SuggestionsOff));
+            }
+        }
+        None if new.kind != Kind::Task => return Ok(Proposed::Refused(Refused::NeedsThread)),
+        None => {}
     }
-    if !thread_on || !owner_is_suggesting(pool).await? {
+    if !owner_is_suggesting(pool).await? {
         return Ok(Proposed::Refused(Refused::SuggestionsOff));
     }
 
-    let key = key(new.kind, &new.thread_id, &about);
+    let key = key(new.kind, thread_id, &about);
     let seen: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app_suggestions WHERE key = $1)")
         .bind(&key)
         .fetch_one(pool)
@@ -231,14 +254,29 @@ pub async fn propose(pool: &PgPool, new: NewSuggestion) -> Result<Proposed> {
     }
 
     let today_start = local_day_start(pool).await?;
-    let made_today: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM app_suggestions WHERE thread_id = $1 AND created_at >= $2)",
-    )
-    .bind(&new.thread_id)
-    .bind(today_start)
-    .fetch_one(pool)
-    .await?;
-    if made_today {
+    let at_limit: bool = match thread_id {
+        Some(thread_id) => {
+            // A filing you took out of a thread (`set_aside_filing`) was never
+            // suggested, so it does not count.
+            sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM app_suggestions WHERE thread_id = $1 AND created_at >= $2 \
+                 AND NOT payload ? 'taken_out')",
+            )
+                .bind(thread_id)
+                .bind(today_start)
+                .fetch_one(pool)
+                .await?
+        }
+        None => {
+            let made: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM app_suggestions WHERE thread_id IS NULL AND created_at >= $1")
+                    .bind(today_start)
+                    .fetch_one(pool)
+                    .await?;
+            made >= MAX_WITHOUT_THREAD_A_DAY
+        }
+    };
+    if at_limit {
         return Ok(Proposed::Refused(Refused::DailyLimit));
     }
 
@@ -258,7 +296,7 @@ pub async fn propose(pool: &PgPool, new: NewSuggestion) -> Result<Proposed> {
             let filed: bool = sqlx::query_scalar(
                 "SELECT EXISTS (SELECT 1 FROM app_thread_items WHERE thread_id = $1 AND url = $2)",
             )
-            .bind(&new.thread_id)
+            .bind(thread_id)
             .bind(new.payload.route.as_deref().unwrap_or_default().trim())
             .fetch_one(pool)
             .await?;
@@ -281,7 +319,7 @@ pub async fn propose(pool: &PgPool, new: NewSuggestion) -> Result<Proposed> {
     .bind(&id)
     .bind(&key)
     .bind(new.kind.as_str())
-    .bind(&new.thread_id)
+    .bind(thread_id)
     .bind(&sentence)
     .bind(sqlx::types::Json(&evidence))
     .bind(sqlx::types::Json(&new.payload))
@@ -292,6 +330,60 @@ pub async fn propose(pool: &PgPool, new: NewSuggestion) -> Result<Proposed> {
         return Ok(Proposed::Refused(Refused::Repeat));
     }
     Ok(Proposed::Made(id))
+}
+
+/// The page a filing names, without the part of it (`?exchange=`): taking
+/// one exchange of a conversation out of a thread takes the conversation out.
+fn filed_page(route: &str) -> &str {
+    let route = route.trim();
+    route.split_once('?').map_or(route, |(page, _)| page)
+}
+
+/// Remember that you took a filing out of a thread, so neither a `file`
+/// suggestion nor a thread set to Adding: Automatic puts it back, for the
+/// whole page or any part of it. It is stored as a set-aside `file`
+/// suggestion under the key a suggestion to file the page would have, since
+/// that key is unique across every status. Its payload says `taken_out`, so
+/// it never counts as a suggestion made; when a real suggestion already holds
+/// the key, that one is set aside instead and still counts. It follows the
+/// session through a merge (`sessionize::carry`).
+pub async fn set_aside_filing(conn: &mut sqlx::PgConnection, thread_id: &str, route: &str) -> Result<()> {
+    let page = filed_page(route);
+    let key = key(Kind::File, Some(thread_id), page);
+    sqlx::query(
+        "INSERT INTO app_suggestions (id, key, kind, thread_id, sentence, evidence, payload, status, decided_at) \
+         VALUES ($1, $2, 'file', $3, 'You took this out of the thread.', \
+                 jsonb_build_array(jsonb_build_object('text', 'Taken out of the thread', 'route', $4::text)), \
+                 jsonb_build_object('route', $4::text, 'taken_out', true), 'dismissed', now()) \
+         ON CONFLICT (key) DO UPDATE SET status = 'dismissed', decided_at = now()",
+    )
+    .bind(generate_id(PREFIX, &[&key]))
+    .bind(&key)
+    .bind(thread_id)
+    .bind(page)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Whether filing any part of `route`'s page into this thread was suggested
+/// before, or taken out of it: either way it is not filed again without you.
+pub async fn filing_seen(conn: &mut sqlx::PgConnection, thread_id: &str, route: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM app_suggestions WHERE kind = 'file' AND thread_id = $1 \
+                        AND (payload->>'route' = $2 OR payload->>'route' LIKE $2 || '?%'))",
+    )
+    .bind(thread_id)
+    .bind(filed_page(route))
+    .fetch_one(conn)
+    .await?)
+}
+
+/// The lock that makes taking a filing out of a thread and the model filing
+/// into it take turns, so a filing removed while the model files cannot come
+/// back.
+pub(crate) async fn lock_filing(conn: &mut sqlx::PgConnection, thread_id: &str) -> Result<()> {
+    crate::sessionize::carry::lock(conn, "thread_filing", thread_id).await
 }
 
 /// Whether the owner's Settings switch for suggestions is on.
@@ -319,18 +411,17 @@ pub(crate) async fn local_day_start(pool: &PgPool) -> Result<DateTime<Utc>> {
         .unwrap_or_else(Utc::now))
 }
 
-/// The open suggestions, newest first: still inside their window, on a
-/// thread that is open.
+/// The open suggestions, newest first: still inside their window, and on a
+/// thread that is open when they are about one.
 pub async fn list_open(pool: &PgPool) -> Result<Vec<Suggestion>> {
     Ok(sqlx::query_as::<_, Suggestion>(
         "SELECT s.id, s.kind, s.thread_id, t.name AS thread_name, s.sentence, s.evidence, s.payload,
                 s.until, s.created_at
            FROM app_suggestions s
-           JOIN app_threads t ON t.id = s.thread_id
+           LEFT JOIN app_threads t ON t.id = s.thread_id
           WHERE s.status = 'open'
             AND (s.until IS NULL OR s.until > now())
-            AND t.deleted_at IS NULL
-            AND t.state IN ('active', 'background')
+            AND (s.thread_id IS NULL OR (t.deleted_at IS NULL AND t.state IN ('active', 'background')))
           ORDER BY s.created_at DESC",
     )
     .fetch_all(pool)
@@ -343,7 +434,7 @@ async fn get_open(pool: &PgPool, id: &str) -> Result<Suggestion> {
         "SELECT s.id, s.kind, s.thread_id, t.name AS thread_name, s.sentence, s.evidence, s.payload,
                 s.until, s.created_at
            FROM app_suggestions s
-           JOIN app_threads t ON t.id = s.thread_id
+           LEFT JOIN app_threads t ON t.id = s.thread_id
           WHERE s.id = $1 AND s.status = 'open'",
     )
     .bind(id)
@@ -390,7 +481,7 @@ async fn act(pool: &PgPool, s: &Suggestion, kind: Kind) -> Result<Option<String>
             let new = crate::api::tasks::NewTask {
                 title,
                 due_on: s.payload.due_on,
-                thread_id: Some(s.thread_id.clone()),
+                thread_id: s.thread_id.clone(),
                 source_url: s.evidence.first().map(|e| e.route.clone()),
                 ..Default::default()
             };
@@ -405,14 +496,20 @@ async fn act(pool: &PgPool, s: &Suggestion, kind: Kind) -> Result<Option<String>
         }
         Kind::File => {
             let url = s.payload.route.clone().ok_or_else(|| Error::InvalidInput("The suggestion has no record".into()))?;
-            crate::api::threads::add_thread_item(pool, &s.thread_id, crate::api::threads::AddThreadItemRequest { url })
+            crate::api::threads::add_thread_item(pool, needs_thread(s)?, crate::api::threads::AddThreadItemRequest { url })
                 .await?;
         }
         Kind::Archive => {
-            crate::api::threads::archive_thread(pool, &s.thread_id, crate::api::threads::Outcome::Archived).await?;
+            crate::api::threads::archive_thread(pool, needs_thread(s)?, crate::api::threads::Outcome::Archived).await?;
         }
     }
     Ok(task_id)
+}
+
+/// The thread a filing or an archiving is about. The gate stores neither
+/// without one.
+fn needs_thread(s: &Suggestion) -> Result<&str> {
+    s.thread_id.as_deref().ok_or_else(|| Error::InvalidInput("The suggestion names no thread".into()))
 }
 
 /// Not now: set the suggestion aside. It is never made again.
@@ -471,7 +568,7 @@ mod tests {
     fn task(thread_id: &str, title: &str) -> NewSuggestion {
         NewSuggestion {
             kind: Kind::Task,
-            thread_id: thread_id.into(),
+            thread_id: Some(thread_id.into()),
             sentence: format!("{title}?"),
             evidence: vec![Evidence { text: "Email from Maya, Nov 24".into(), route: "/record/communication_email/e1".into() }],
             payload: Payload { title: Some(title.into()), ..Default::default() },
@@ -479,10 +576,36 @@ mod tests {
         }
     }
 
+    /// Only a task may be suggested with no thread. Filing and archiving
+    /// are about a thread, so the gate stores neither without one.
+    #[sqlx::test]
+    async fn only_a_task_may_have_no_thread(pool: PgPool) {
+        let evidence = vec![Evidence { text: "Recording, 5:40 pm".into(), route: "/record/communication_transcription/tr_1".into() }];
+        for kind in [Kind::File, Kind::Archive] {
+            let loose = NewSuggestion {
+                kind,
+                thread_id: None,
+                sentence: "File this somewhere.".into(),
+                evidence: evidence.clone(),
+                payload: Payload { route: Some("/record/communication_transcription/tr_1".into()), ..Default::default() },
+                until: None,
+            };
+            assert_eq!(propose(&pool, loose).await.unwrap(), Proposed::Refused(Refused::NeedsThread));
+        }
+        let loose = NewSuggestion { thread_id: None, ..task("nb_none", "Bring the charger") };
+        assert!(matches!(propose(&pool, loose).await.unwrap(), Proposed::Made(_)));
+        assert_eq!(key(Kind::Task, None, "Bring the charger."), "task::bring the charger");
+
+        // The owner's switch turns these off too.
+        sqlx::query("UPDATE app_assistant_profile SET is_suggesting = false").execute(&pool).await.unwrap();
+        let off = NewSuggestion { thread_id: None, ..task("nb_none", "Water the ferns") };
+        assert_eq!(propose(&pool, off).await.unwrap(), Proposed::Refused(Refused::SuggestionsOff));
+    }
+
     #[test]
     fn small_differences_in_wording_make_one_key() {
-        assert_eq!(key(Kind::Task, "nb_1", "Reply to Maya."), key(Kind::Task, "nb_1", "reply  to maya"));
-        assert_ne!(key(Kind::Task, "nb_1", "Reply to Maya"), key(Kind::File, "nb_1", "Reply to Maya"));
+        assert_eq!(key(Kind::Task, Some("nb_1"), "Reply to Maya."), key(Kind::Task, Some("nb_1"), "reply  to maya"));
+        assert_ne!(key(Kind::Task, Some("nb_1"), "Reply to Maya"), key(Kind::File, Some("nb_1"), "Reply to Maya"));
     }
 
     #[sqlx::test(migrations = "./migrations")]

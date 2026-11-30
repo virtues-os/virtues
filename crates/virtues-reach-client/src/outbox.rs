@@ -201,7 +201,7 @@ pub fn enqueue(stream: &str, record: Value) -> Result<()> {
 /// that shouldn't wake the radio alone. `defer_secs = 0` means due now.
 pub fn enqueue_deferred(stream: &str, mut record: Value, defer_secs: i64) -> Result<()> {
     let device = DEVICE_ID.lock().unwrap().clone();
-    let applet_key = {
+    let skill_key = {
         let k = INGEST_KEY.lock().unwrap().clone();
         if k.is_empty() {
             "ios_ingest".to_string()
@@ -247,7 +247,7 @@ pub fn enqueue_deferred(stream: &str, mut record: Value, defer_secs: i64) -> Res
         "INSERT OR IGNORE INTO outbox
            (source_stream_id, stream, applet_key, payload, created_at, attempts, next_attempt_at)
          VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6)",
-        params![id, stream, applet_key, payload, now(), due],
+        params![id, stream, skill_key, payload, now(), due],
     )?;
     Ok(())
 }
@@ -267,7 +267,7 @@ pub fn due_streams() -> Result<Vec<String>> {
 }
 
 /// The `applet_key` (ingest binary name) for a stream's queued rows.
-pub fn applet_key_for(stream: &str) -> Result<Option<String>> {
+pub fn skill_key_for(stream: &str) -> Result<Option<String>> {
     let conn = conn()?;
     let key: Option<String> = conn
         .query_row(

@@ -207,11 +207,11 @@
 		margin-left: var(--search-gap);
 		opacity: 1;
 		pointer-events: auto;
-		/* In with the sidebar's words, after the glass has partly opened. */
+		/* In with the sidebar's words, as the panel opens. */
 		transition:
 			width var(--motion-sidebar) var(--ease-sidebar),
 			margin-left var(--motion-sidebar) var(--ease-sidebar),
-			opacity 240ms var(--ease-premium) 130ms,
+			opacity 160ms var(--ease-premium),
 			background-color var(--motion-hover-out) var(--ease-premium),
 			color var(--motion-hover-out) var(--ease-premium);
 	}
@@ -219,7 +219,7 @@
 	.sidebar-search.shown:hover {
 		color: var(--color-foreground);
 		background: var(--hover-bg);
-		transition-duration: var(--motion-sidebar), var(--motion-sidebar), 240ms, var(--motion-hover-in), var(--motion-hover-in);
+		transition-duration: var(--motion-sidebar), var(--motion-sidebar), 160ms, var(--motion-hover-in), var(--motion-hover-in);
 	}
 
 	.resizing .strips,

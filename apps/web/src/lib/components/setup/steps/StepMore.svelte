@@ -182,7 +182,11 @@
 	const anyConnected = $derived(catalog.some((s) => s.credential_count > 0));
 </script>
 
-<StepFrame title="Add other connections" subtitle="Connect any other account you use, now or later in Sources.">
+<StepFrame
+	title="Add other connections"
+	subtitle="Connect any other account you use, now or later in Sources."
+	next="Next, your server reads your last week."
+>
 	{#if loading}
 		<p>Reading what your server can connect to…</p>
 	{:else}
@@ -279,7 +283,6 @@
 	{#if error}<p role="alert">{error}</p>{/if}
 
 	{#snippet actions()}
-		<p class="more-note">Next, your server reads your last week.</p>
 		{#if anyConnected}
 			<Button disabled={moving} onclick={() => moveOn("continued")}>Continue</Button>
 		{:else}
@@ -306,8 +309,8 @@
 	}
 	.more {
 		display: grid;
-		grid-template-columns: minmax(0, 584px) minmax(0, 408px);
-		column-gap: 48px;
+		grid-template-columns: var(--setup-split);
+		column-gap: var(--setup-split-gap);
 		row-gap: 40px;
 		align-items: start;
 	}
@@ -349,8 +352,9 @@
 		flex-direction: column;
 	}
 	.more-name {
-		font-size: var(--text-label);
-		line-height: 20px;
+		font-family: var(--font-serif);
+		font-size: var(--text-lead);
+		line-height: 24px;
 		color: var(--color-foreground);
 	}
 	.more-desc {
@@ -449,14 +453,6 @@
 
 	/* Beside the ways on, at their left. When the row has no room it wraps
 	   onto a line of its own above them. */
-	.more-note {
-		flex: 1 1 280px;
-		min-width: 0;
-		margin: 0;
-		font-size: var(--text-label);
-		line-height: 20px;
-		color: var(--color-foreground-muted);
-	}
 
 	@keyframes more-rise {
 		from {

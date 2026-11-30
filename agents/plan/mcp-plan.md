@@ -25,7 +25,7 @@ slice.
 |---|---|---|
 | **Tool** | A verb the model or a person can call. Native, or provided by a connection. | Native: `crates/virtues-registry/src/tools.rs`. Connection: listed from its MCP server at runtime. |
 | **Connection** | An account the box holds a credential for, plus the tools it provides. Some connections also sync data; an MCP connection only provides tools. | A `credentials` row of kind `connection`, keyed by the connection's short name, with the server's address in its metadata. |
-| **Applet** | A skill folder (`applet-shape.md` in this directory): instructions, plus an optional trigger, run step, tables and view. It uses the tools its `allowed-tools` names. | `applets/` when shipped, the state root when authored. |
+| **Applet** | A skill folder (`applet-shape.md` in this directory): instructions, plus an optional trigger, run step, tables and view. It uses the tools its `allowed-tools` names. | `skills/` when shipped, the state root when authored. |
 
 A view (`view.html`, called a face in today's code) is a file in an applet's
 folder. It is not a fourth noun. A tool result from a connection can also
@@ -304,7 +304,7 @@ name.
    and `mcp_allows` in `tools/mod.rs` allow the CLI's reads and writes and
    `applet` list, get, check, setup and run. Calls run with `console: true`,
    so an applet run is a manual run, and a setup gets the default daily spend
-   cap, now one function (`applet_setup::with_default_spend_cap`) shared with
+   cap, now one function (`skill_setup::with_default_spend_cap`) shared with
    `virtues applet put`. A request carrying any `Origin` is refused, which
    keeps browser pages off the route; the Host check is off, since the iroh
    key authenticates. Checked against a scratch core with MCP Inspector

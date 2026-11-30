@@ -6,6 +6,7 @@
  */
 
 import { isIOS, isLinux, isMacOS, isTauri, isWindows } from '$lib/utils/platform';
+import { latestOnly } from './latestOnly';
 
 // Lazy load Tauri API to avoid errors in browser environment
 async function getInvoke() {
@@ -594,18 +595,28 @@ export async function browserPaneOpen(url: string): Promise<void> {
 	await invoke('browser_pane_open', { url });
 }
 
+type PaneRect = { x: number; y: number; width: number; height: number };
+
+/**
+ * Reports go to the shell one at a time, newest wins (`latestOnly`). The
+ * Browser tab reports every frame while a pane animates, and the shell runs
+ * each report as its own task: a show sent just before a hide could finish
+ * after it and leave the page on screen over whatever came next.
+ */
+const sendBounds = latestOnly(async (rect: PaneRect | null) => {
+	const invoke = await getInvoke();
+	if (!invoke) return;
+	const r = rect ?? { x: 0, y: 0, width: 0, height: 0 };
+	await invoke('browser_pane_bounds', { ...r, visible: rect !== null });
+}, 'browserPaneBounds');
+
 /**
  * Where the Browser pane sits in the window, in CSS pixels of this page, or
  * `null` when it is not on screen. The native view follows it: it draws above
  * the page, so it must hide whenever the pane does.
  */
-export async function browserPaneBounds(
-	rect: { x: number; y: number; width: number; height: number } | null
-): Promise<void> {
-	const invoke = await getInvoke();
-	if (!invoke) return;
-	const r = rect ?? { x: 0, y: 0, width: 0, height: 0 };
-	await invoke('browser_pane_bounds', { ...r, visible: rect !== null });
+export async function browserPaneBounds(rect: PaneRect | null): Promise<void> {
+	sendBounds(rect);
 }
 
 /** The Browser toolbar. */

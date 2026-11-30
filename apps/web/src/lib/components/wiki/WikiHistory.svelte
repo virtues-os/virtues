@@ -105,7 +105,7 @@
 		return d.toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
 	}
 
-	/** Author "ai" covers both the wiki editor applet and chat edits, so the label names neither. */
+	/** Author "ai" covers both the wiki editor skill and chat edits, so the label names neither. */
 	function who(author: string): string {
 		return author === 'ai' ? 'AI' : 'You';
 	}

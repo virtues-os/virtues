@@ -21,7 +21,7 @@ in again with as little work for the owner as possible.
 ## What exists today
 
 - **Three syncs replay a session with a plain HTTP client:** X, Instagram and
-  Grok (`applets/sources.toml`, the `login` entries). They need the cookies and
+  Grok (`skills/sources.toml`, the `login` entries). They need the cookies and
   nothing else. Grok's login cookie names are still unconfirmed (the TODO in
   that file).
 - **Two sites answer only a real browser:** claude.ai and ChatGPT. A visible
@@ -58,12 +58,12 @@ not change with where the cookies came from.
 ### Slice 1: keep the cookies a site reissues
 
 Built already: a session sync that meets a login redirect marks its sign-in
-for reconnect (`virtues_applets::http_client_no_redirects()`, used by the
+for reconnect (`virtues_skills::http_client_no_redirects()`, used by the
 Instagram sync), and a sync whose sign-in needs the owner is left out of the
 failed-applet items, so the sign-in's own item is the only one. The app's
 sign-in also sends the user agent of its browser (`browser_login_user_agent`,
 shell surface 17), and the X, Instagram and Grok syncs replay the session with
-it (`virtues_applets::session_user_agent`). A sign-in made before that, or
+it (`virtues_skills::session_user_agent`). A sign-in made before that, or
 pasted by the owner, keeps the syncs' default until the owner signs in again.
 
 Left:

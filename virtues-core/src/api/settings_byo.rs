@@ -12,7 +12,7 @@
 //! `agent/stream.rs`, `api/compaction.rs`, `api/day_summary.rs`,
 //! `api/image_gen.rs`, `api/entity_article_gen.rs`,
 //! `api/narrative_draft.rs`, `api/chats.rs`, plus the
-//! `transcription_resolution` applet.
+//! `transcription_resolution` skill.
 //!
 //! Until 2026-08-05 only `stream()` honored the key and the other seven
 //! quietly billed the wallet while the UI said "BYO active" — a claim false by
@@ -445,7 +445,7 @@ pub async fn delete_handler(
 
 /// Is a BYO credential active right now?
 ///
-/// For the *streaming* recorders (`api/chat.rs`, `agent/applet_runner.rs`)
+/// For the *streaming* recorders (`api/chat.rs`, `agent/skill_runner.rs`)
 /// which build their own `AiCall` rows far from the fork in `client.rs` and so
 /// cannot see which way the call went. One indexed `EXISTS` and no decryption,
 /// which is nothing beside the LLM call it is labelling.

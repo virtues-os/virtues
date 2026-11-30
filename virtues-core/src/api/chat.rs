@@ -1354,15 +1354,15 @@ async fn build_system_prompt_blocks(
                 }
             }),
         },
-        // The applet this turn runs, if `/name` started one: its body, in the
+        // The skill this turn runs, if `/name` started one: its body, in the
         // TAIL: PerTurn cadence puts it (and everything after) outside the
         // cached prefix, so the prefix is the same whatever the chat does
-        // and switching applets rewrites a few KB, not the cache.
+        // and switching skills rewrites a few KB, not the cache.
         Block {
-            meta: BlockMeta { tag: "applet", author: Author::System, mood: Mood::Imperative, rung: 60, cadence: Cadence::PerTurn },
+            meta: BlockMeta { tag: "skill", author: Author::System, mood: Mood::Imperative, rung: 60, cadence: Cadence::PerTurn },
             body: Box::pin(async move {
                 match mode {
-                    ChatMode::Applet(a) => Some(format!("\n\n<applet name=\"{}\">\n{}\n</applet>", a.name, a.body)),
+                    ChatMode::Skill(a) => Some(format!("\n\n<skill name=\"{}\">\n{}\n</applet>", a.name, a.body)),
                     _ => None,
                 }
             }),
@@ -1897,7 +1897,7 @@ fn local_refused() -> Response {
 
 /// The refusal for an admin turn without a valid owner proof, in the shape
 /// the chat view reads (`ChatError.svelte`). An app from before admin was an
-/// applet asks for `sudo`, and it cannot sign, so it is told to update.
+/// skill asks for `sudo`, and it cannot sign, so it is told to update.
 fn admin_refused(agent_mode: &str) -> Response {
     let details = if agent_mode == "sudo" {
         "Update the Virtues app to use admin. This version can't sign the check your server asks for."
@@ -2390,16 +2390,18 @@ fn create_agent_stream(
                 crate::search::ScopeMode::Weighted
             },
             chat_id: Some(request.chat_id.clone()),
-            applet_id: None,
+            skill_id: None,
             subagent_tx: Some(subagent_tx),
             cancel_token: Some(cancel_token.clone()),
             worker_budget: Some(worker_budget),
             temporary,
             ghost_permissions: Some(ghost_permissions.clone()),
             sudo: mode.is_sudo(),
-            own_applet: mode.applet_name().map(str::to_string),
-            applet_run_id: None,
+            own_skill: mode.skill_name().map(str::to_string),
+            skill_run_id: None,
             timezone: request.timezone.clone(),
+            // A chat turn is the owner typing, or speaking through a door they opened.
+            add_only: false,
             turn: Some(turn_key),
             console: false,
             owner_confirmed: false,
@@ -2686,7 +2688,7 @@ impl Spend<'_> {
                 // instead of "$0.00".
                 route: answered.route,
                 chat_id: (!self.temporary).then(|| chat_id.to_string()),
-                applet_run_id: None,
+                skill_run_id: None,
             },
         )
         .await
@@ -2915,27 +2917,27 @@ mod tests {
         assert!(preview.messages[1].text.contains(r#"→ sql_query({"sql":"SELECT 1"})"#), "{}", preview.messages[1].text);
     }
 
-    /// An applet's body is in the tail, never the cached prefix: the prefix
-    /// must be the same whatever the chat is doing, or switching applets
-    /// rewrites the cache. And ordinary chat carries no applet block at all.
+    /// A skill's body is in the tail, never the cached prefix: the prefix
+    /// must be the same whatever the chat is doing, or switching skills
+    /// rewrites the cache. And ordinary chat carries no skill block at all.
     #[sqlx::test]
-    async fn an_applet_rides_in_the_tail_and_chat_carries_none(pool: PgPool) {
+    async fn an_skill_rides_in_the_tail_and_chat_carries_none(pool: PgPool) {
         let (stable, volatile, rendered) = build_system_prompt_blocks(
-            &pool, None, None, Some("America/Chicago"), &crate::api::chat_mode::tests::fixture_applet(), None, "Ari", "Adam",
+            &pool, None, None, Some("America/Chicago"), &crate::api::chat_mode::tests::fixture_skill(), None, "Ari", "Adam",
         )
         .await;
-        assert!(rendered.iter().any(|r| r.tag == "applet"), "an applet renders its applet block");
-        assert!(!stable.contains("<applet name=\"fixture\">"), "the applet body must not be in the cached prefix");
-        assert!(volatile.contains("<applet name=\"fixture\">"), "the applet body is in the tail");
+        assert!(rendered.iter().any(|r| r.tag == "skill"), "a skill renders its skill block");
+        assert!(!stable.contains("<skill name=\"fixture\">"), "the skill body must not be in the cached prefix");
+        assert!(volatile.contains("<skill name=\"fixture\">"), "the skill body is in the tail");
         assert!(volatile.contains("<fixture>"), "the body is the file's body");
-        assert!(!stable.contains("<page_tools>"), "an applet without page tools gets no page guidance");
+        assert!(!stable.contains("<page_tools>"), "a skill without page tools gets no page guidance");
 
         let (stable, volatile, rendered) = build_system_prompt_blocks(
             &pool, None, None, Some("America/Chicago"), &ChatMode::Chat, None, "Ari", "Adam",
         )
         .await;
-        assert!(!rendered.iter().any(|r| r.tag == "applet"));
-        assert!(!format!("{stable}{volatile}").contains("<applet"));
+        assert!(!rendered.iter().any(|r| r.tag == "skill"));
+        assert!(!format!("{stable}{volatile}").contains("<skill"));
         assert!(stable.contains("<mode>chat</mode>"));
     }
 
@@ -2958,7 +2960,7 @@ mod tests {
         assert_eq!(tags.last(), Some(&"rules"), "rules must render last — nearest the conversation");
         assert!(tags.contains(&"rules"), "seeded rule missing from the assembly");
         assert!(tags.contains(&"circumstances"));
-        let expected = ["base", "precedence", "new_user", "circumstances", "coverage", "active_project", "applet", "active_context", "rules"];
+        let expected = ["base", "precedence", "new_user", "circumstances", "coverage", "active_project", "skill", "active_context", "rules"];
         let mut last = 0usize;
         for t in &tags {
             let pos = expected.iter().position(|e| e == t).expect("unknown block tag");
@@ -3215,7 +3217,7 @@ mod parts_column_tests {
 
     /// The API speaks the column's spelling both ways. The derive alone sent
     /// every reloaded tool part as `tool-invocation`, and the client's
-    /// per-tool cards (pages, applets, images) matched none of them.
+    /// per-tool cards (pages, skills, images) matched none of them.
     #[test]
     fn api_messages_carry_the_per_tool_type() {
         let incoming = serde_json::json!({

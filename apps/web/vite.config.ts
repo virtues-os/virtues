@@ -75,7 +75,7 @@ export default defineConfig(({ mode }) => {
 		server: {
 			fs: {
 				// Allow Vite to serve files from the repo root, not just apps/web/.
-				// View-runtime applet UIs live at applets/<name>/ui/ and are
+				// View-runtime applet UIs live at skills/<name>/ui/ and are
 				// imported via `import.meta.glob` from $lib/applet-views.
 				allow: ['../..']
 			},

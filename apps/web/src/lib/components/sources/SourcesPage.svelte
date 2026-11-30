@@ -27,7 +27,7 @@
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { apiGet, apiSend, type SourceCatalogItem } from '$lib/api/client';
 	import { canSignInSheet, openSignIn } from '$lib/tauri/bridge';
-	import { relativeTime } from '$lib/applets/palette';
+	import { relativeTime } from '$lib/skills/palette';
 	import { isMacOS, isTauri, thisComputerLabel } from '$lib/utils/platform';
 	import { sourceMark, toolMark, type Mark } from '$lib/sources/brands';
 	import MarkTile from './MarkTile.svelte';

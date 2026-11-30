@@ -17,24 +17,24 @@
 	import SettingsPage from './SettingsPage.svelte';
 	import LinkRow from './LinkRow.svelte';
 	import LoadError from './LoadError.svelte';
-	import type { Applet } from '$lib/api/client';
-	import { appletsStore } from '$lib/stores/applets.svelte';
-	import { skills as menu } from '$lib/stores/skills.svelte';
-	import { isYours, pageOf, startsItself } from '$lib/applets/kind';
-	import { describeTriggers } from '$lib/applets/palette';
+	import type { Skill } from '$lib/api/client';
+	import { skillsStore } from '$lib/stores/skills.svelte';
+	import { skills as menu } from '$lib/stores/skillMenu.svelte';
+	import { isYours, pageOf, startsItself } from '$lib/skills/kind';
+	import { describeTriggers } from '$lib/skills/palette';
 
 	let loaded = $state(false);
 
 	async function load() {
-		await Promise.all([appletsStore.load(), menu.load()]);
+		await Promise.all([skillsStore.load(), menu.load()]);
 		loaded = true;
 	}
 
 	// What `/` types to start each one, from the menu.
-	const slashName = $derived(new Map(menu.items.flatMap((s) => (s.applet_id ? [[s.applet_id, s.name] as const] : []))));
+	const slashName = $derived(new Map(menu.items.flatMap((s) => (s.skill_id ? [[s.skill_id, s.name] as const] : []))));
 
 	/** A row's value: off, the name `/` starts it by, or when it runs. */
-	function valueOf(a: Applet): string | undefined {
+	function valueOf(a: Skill): string | undefined {
 		if (!a.enabled) return 'Off';
 		const slash = slashName.get(a.id);
 		if (slash) return `/${slash}`;
@@ -46,14 +46,14 @@
 	});
 
 	const skills = $derived(
-		appletsStore.list.filter((a) => !a.archived_at && a.kind === 'skill').sort((a, b) => a.name.localeCompare(b.name))
+		skillsStore.list.filter((a) => !a.archived_at && a.kind === 'skill').sort((a, b) => a.name.localeCompare(b.name))
 	);
 	const yours = $derived(skills.filter(isYours));
 	const shipped = $derived(skills.filter((a) => !isYours(a)));
-	const failed = $derived(loaded && !!appletsStore.error && appletsStore.list.length === 0);
+	const failed = $derived(loaded && !!skillsStore.error && skillsStore.list.length === 0);
 </script>
 
-{#snippet rows(list: Applet[])}
+{#snippet rows(list: Skill[])}
 	{#each list as a (a.id)}
 		<LinkRow
 			id={a.id}

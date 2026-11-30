@@ -25,7 +25,7 @@
 //!
 //! **A workspace** is a directory the sandbox sees as `/work`, its working
 //! directory. A saved chat's persists until the chat is purged, so files and
-//! query results carry between calls; a ghost chat, an applet run or a
+//! query results carry between calls; a ghost chat, a skill run or a
 //! research worker gets one that is deleted when the call ends. The sandbox's
 //! throwaway uid differs every run, so the workspace is mode 0777 and the unit
 //! runs with `UMask=0000`: everything written there stays readable and

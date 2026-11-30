@@ -32,7 +32,7 @@ use virtues_helpers::auth::{
 };
 use virtues_helpers::crypto::TokenEncryptor;
 
-use crate::applet_templates::{lookup_source, reconcile_templates, SourceAuth};
+use crate::skill_templates::{lookup_source, reconcile_templates, SourceAuth};
 use crate::server::webhook::AppState;
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -116,7 +116,7 @@ async fn reconnect_target(
 #[derive(Debug, Deserialize, Default)]
 pub struct OauthStartRequest {
     /// Reconnecting: the callback repairs this credential in place instead
-    /// of adding a second one, so its applets, sync cursors and name carry on.
+    /// of adding a second one, so its skills, sync cursors and name carry on.
     /// `None` for a fresh connect, which adds a new row.
     ///
     /// Named like `credential_id` on `/complete`. A released box reads only
@@ -592,7 +592,7 @@ async fn api_connection_of(pool: &PgPool, credential_id: &str, source_id: &str) 
 /// from when the address matches, exactly as a direct sign-in does, and a
 /// fresh sign-in for an address that already has a credential repairs that
 /// one. Either way a credential that held Google's own tokens moves over
-/// with its applets and sync cursors. A connection a credential already names is marked active
+/// with its skills and sync cursors. A connection a credential already names is marked active
 /// again, which is what reconnecting one that had ended asks for.
 async fn store_api_connections(pool: &PgPool, source_id: &str, reconnecting: Option<&str>) -> virtues_helpers::auth::Result<usize> {
     let connections =
@@ -885,7 +885,7 @@ mod account_lookup {
     /// untick either on the consent screen, and whichever scope they keep
     /// names the account.
     // TODO(2026-10-28): migrate these into the google [[source]] entry in
-    // applets/sources.toml, so core reads them from the catalog and holds no
+    // skills/sources.toml, so core reads them from the catalog and holds no
     // provider's URLs (tools/arch-lint.sh, lint 1).
     const GOOGLE: &[Lookup<'static>] = &[
         Lookup {
@@ -1141,7 +1141,7 @@ pub struct ApiKeyCompleteRequest {
     /// `{"key1": "...", "key2": "..."}` for multi-field connectors.
     pub fields: serde_json::Value,
     /// Reconnecting: replace this credential's secrets rather than add a
-    /// second one, so its applets, history and name carry on and the broken
+    /// second one, so its skills, history and name carry on and the broken
     /// row does not linger beside a new one.
     #[serde(default)]
     pub credential_id: Option<String>,
@@ -1387,7 +1387,7 @@ mod tests {
 
     /// Signing in again to an address that already has a credential holding
     /// Google's own tokens moves that credential over, id and all, so its
-    /// applets and cursors carry on. Another address gets its own row.
+    /// skills and cursors carry on. Another address gets its own row.
     #[sqlx::test(migrations = "./migrations")]
     async fn a_direct_credential_for_the_same_address_moves_over(pool: PgPool) {
         ensure_test_key();

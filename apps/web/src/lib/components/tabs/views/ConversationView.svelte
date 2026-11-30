@@ -31,6 +31,7 @@
 	import type { Tab } from '$lib/tabs/types';
 	import type { Crumb } from '$lib/tabs/crumbs';
 	import { toast } from 'svelte-sonner';
+	import { projectMenuItems } from '$lib/utils/projectActions';
 	import {
 		clock,
 		conversationRoute,
@@ -46,6 +47,7 @@
 	const route = $derived(new URL(tab.route, 'http://app.invalid'));
 	const id = $derived(decodeURIComponent(route.pathname.match(/^\/conversation\/(.+)$/)?.[1] ?? ''));
 	const arriveAt = $derived(route.searchParams.get('at'));
+	const arriveExchange = $derived(route.searchParams.get('exchange'));
 
 	let conversation = $state<Conversation | null>(null);
 	let loading = $state(true);
@@ -114,11 +116,13 @@
 	// Arriving at a message: scroll it into the middle and mark it for a moment.
 	let arrived = $state<string | null>(null);
 	$effect(() => {
-		const at = arriveAt;
+		const at = arriveAt ?? arriveExchange;
 		if (!conversation || !at || !host) return;
-		const el = host.querySelector<HTMLElement>(`[data-turn="${CSS.escape(at)}"]`);
+		const el = arriveAt
+			? host.querySelector<HTMLElement>(`[data-turn="${CSS.escape(at)}"]`)
+			: host.querySelector<HTMLElement>(`[data-exchange="${CSS.escape(at)}"]`);
 		if (!el) return;
-		el.scrollIntoView({ block: 'center' });
+		el.scrollIntoView({ block: arriveAt ? 'center' : 'start' });
 		arrived = at;
 		const t = setTimeout(() => (arrived = null), 2400);
 		return () => clearTimeout(t);
@@ -176,6 +180,7 @@
 				},
 			},
 		];
+		items.push(...projectMenuItems({ url: conversationRoute(c.id) }));
 		contextMenu.show({ x: rect.left, y: rect.bottom + 4 }, items);
 	}
 
@@ -243,6 +248,19 @@
 						{/if}
 						<dt>How</dt>
 						<dd>{c.how}</dd>
+						{#if c.threads.length > 0}
+							<dt>In</dt>
+							<dd class="people">
+								{#each c.threads as t, i (t.id)}
+									<a
+										class="person"
+										href={`/thread/${t.id}`}
+										title={t.reason ? `Filed by your server: ${t.reason}` : undefined}
+										onclick={(e) => open(e, `/thread/${t.id}`, t.name)}>{t.name}</a
+									>{#if i < c.threads.length - 1}<span class="sep">,</span>{/if}
+								{/each}
+							</dd>
+						{/if}
 					</dl>
 
 					{#if c.summary}
@@ -263,7 +281,7 @@
 					{/if}
 
 					{#each c.exchanges as exchange (exchange.id)}
-						<section class="exchange" id={`exchange-${exchange.ordinal}`}>
+						<section class="exchange" id={`exchange-${exchange.ordinal}`} data-exchange={exchange.id}>
 							{#if c.exchanges.length > 1 || exchange.heading}
 								<h2 class="exchange-heading">
 									<span class="at">{sectionTime(c, exchange.started_at)}</span>

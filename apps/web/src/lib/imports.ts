@@ -4,15 +4,15 @@
  * Discord messages and a Slack workspace export.
  *
  * The upload returns as soon as the import has started; the import runs as
- * that source's applet. `importFile` follows the run until it ends and
+ * that source's skill. `importFile` follows the run until it ends and
  * resolves with its one-line summary ("Brought in your ChatGPT chats from
- * March 2023 to November 2026."), or rejects with the applet's own reason.
+ * March 2023 to November 2026."), or rejects with the skill's own reason.
  * Setup's chats step and the import card in Sources both use it.
  */
 import { listRuns, uploadChatImport, uploadImport, type ImportResponse } from '$lib/api/client';
 
 const POLL_MS = 1500;
-/** Past the applets' own limits, the run has ended one way or another; stop
+/** Past the skills' own limits, the run has ended one way or another; stop
  *  asking. */
 const FOLLOW_MS = 21 * 60_000;
 /** Polls that may fail in a row before the server counts as unreachable. */
@@ -39,7 +39,7 @@ export interface ImportSource {
 	 *  sentence when it is left empty. */
 	emailLabel?: string;
 	emailMissing?: string;
-	appletId: string;
+	skillId: string;
 	upload: (
 		file: File,
 		onProgress: (percent: number) => void,
@@ -57,7 +57,7 @@ export const IMPORT_SOURCES: Record<string, ImportSource> = {
 		done: 'Your chats are in.',
 		line: 'Bring in your past chats.',
 		why: 'Export them from Claude or ChatGPT, then import the file here. A newer export adds only what is new.',
-		appletId: 'chat-import',
+		skillId: 'chat-import',
 		upload: (file, onProgress) => uploadChatImport(file, onProgress)
 	},
 	spotify: {
@@ -69,7 +69,7 @@ export const IMPORT_SOURCES: Record<string, ImportSource> = {
 		done: 'Your listening is in.',
 		line: 'Bring in your Spotify listening.',
 		why: 'Request your data from Spotify, then import the zip here. A newer download adds only what is new.',
-		appletId: 'spotify-import',
+		skillId: 'spotify-import',
 		upload: (file, onProgress) => uploadImport('spotify', file, onProgress)
 	},
 	amazon: {
@@ -81,7 +81,7 @@ export const IMPORT_SOURCES: Record<string, ImportSource> = {
 		done: 'Your orders are in.',
 		line: 'Bring in your Amazon orders.',
 		why: 'Request your data from Amazon, then import the zip here. A newer download adds only what is new.',
-		appletId: 'amazon-orders-import',
+		skillId: 'amazon-orders-import',
 		upload: (file, onProgress) => uploadImport('amazon', file, onProgress)
 	},
 	discord: {
@@ -93,7 +93,7 @@ export const IMPORT_SOURCES: Record<string, ImportSource> = {
 		done: 'Your messages are in.',
 		line: 'Bring in your Discord messages.',
 		why: 'Request your data from Discord, then import the zip here. It has only the messages you sent. A newer download adds only what is new.',
-		appletId: 'discord-import',
+		skillId: 'discord-import',
 		upload: (file, onProgress) => uploadImport('discord', file, onProgress)
 	},
 	slack: {
@@ -107,7 +107,7 @@ export const IMPORT_SOURCES: Record<string, ImportSource> = {
 		why: "Ask the workspace's admin for an export, then import the zip here. Only conversations you are in are kept. A newer export adds only what is new.",
 		emailLabel: 'Your email in Slack',
 		emailMissing: 'Enter the email you use in Slack, then import.',
-		appletId: 'slack-import',
+		skillId: 'slack-import',
 		upload: (file, onProgress, fields) => uploadImport('slack', file, onProgress, fields)
 	}
 };
@@ -121,7 +121,7 @@ export function isImportSource(id: string): boolean {
  *  server reading the file. */
 export type ImportPhase = { step: 'uploading'; percent: number } | { step: 'reading' };
 
-/** The applet's own sentence from a failed run's stderr: anyhow prints it
+/** The skill's own sentence from a failed run's stderr: anyhow prints it
  *  after "Error: ", with the causes below it. */
 /** The sentence an import's error carries, from the run's raw error. */
 export function reasonOf(raw: string | null | undefined): string {
@@ -169,7 +169,7 @@ export async function importFile(
 		await wait(POLL_MS, opts.signal);
 		let runs;
 		try {
-			runs = await listRuns({ skill_id: source.appletId, limit: 10 });
+			runs = await listRuns({ skill_id: source.skillId, limit: 10 });
 			misses = 0;
 		} catch {
 			// A dropped poll is not a failed import; ask again, a few times.

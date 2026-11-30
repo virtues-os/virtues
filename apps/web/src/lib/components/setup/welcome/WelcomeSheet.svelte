@@ -15,9 +15,9 @@
 	  - Ownership: the sheet goes dark and every piece gathers into the ∴.
 
 	The week is invented and belongs to Nick, a made-up person, so the
-	captions name him rather than "you". One line over the sheet says it is
-	an example and what to do with it, at every size. The ownership picture
-	shows no week, so that line is hidden there (it keeps its space).
+	captions name him rather than "you". The sheet has no caption: the
+	question beside it says what the answers do, and the screen-reader label
+	says the week is an example.
 
 	The sheet has no box: the pieces and the pictures sit on the desk, and
 	only the ownership picture darkens a panel behind the mark. It is drawn
@@ -69,14 +69,10 @@
 
 	let { pick, prev, at = 0, pictureAt = 0, maxHeight = SHEET_H }: Props = $props();
 
-	/** The caption over the sheet, measured because a narrow column wraps
-	 *  it, and the space under it. */
-	let captionH = $state(20);
-	const CAPTION_GAP = 20;
 
 	let avail = $state(0);
 	const scale = $derived(
-		Math.max(0, Math.min(avail / SHEET_W, (maxHeight - captionH - CAPTION_GAP) / SHEET_H, 1.2)),
+		Math.max(0, Math.min(avail / SHEET_W, maxHeight / SHEET_H, 1.2)),
 	);
 	/** Too small for the sheet's 12-13px labels to read. */
 	const small = $derived(scale < 0.75);
@@ -217,9 +213,6 @@
 {/snippet}
 
 <div class="fit" bind:clientWidth={avail}>
-	<p class="caption rise6" class:away={pick === 'ownership'} style:--d={s(at)} bind:clientHeight={captionH}>
-		An example week. Pick an answer to see what Virtues makes of it.
-	</p>
 	<div
 		class="sheet rise6"
 		role="img"
@@ -453,19 +446,9 @@
 </div>
 
 <style>
-	/* The caption and the sheet start at the column's left edge. */
+	/* The sheet starts at the column's left edge. */
 	.fit {
 		width: 100%;
-	}
-	/* Outside the scaled stage, so it reads at its own size at every scale. */
-	.caption {
-		margin: 0 0 20px;
-		font-size: var(--text-small);
-		line-height: 20px;
-		color: var(--color-foreground-subtle);
-	}
-	.caption.away {
-		visibility: hidden;
 	}
 	.sheet.small .lbl,
 	.sheet.small .t12,
@@ -1115,7 +1098,6 @@
 			transition-duration: 0s !important;
 			transition-delay: 0s !important;
 		}
-		.caption,
 		.sheet,
 		.sheet :global(*) {
 			animation-duration: 0.01s !important;

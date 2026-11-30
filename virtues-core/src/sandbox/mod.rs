@@ -84,7 +84,7 @@ pub struct Unit {
     /// The host path of this run's egress proxy socket, when it has one.
     pub egress: Option<PathBuf>,
     /// Leave the Postgres socket reachable. Who the code logs in as is up to
-    /// the URL it is given; applet code gets the shared writer login.
+    /// the URL it is given; skill code gets the shared writer login.
     pub postgres: bool,
     /// More systemd properties, such as `EnvironmentFile=` or
     /// `LoadCredential=`. Seatbelt has no equivalent and ignores them.
@@ -234,7 +234,7 @@ impl Unit {
         }
         // Wherever this box keeps them, which the fixed list may not name.
         for path in [
-            crate::applet_templates::state_root(),
+            crate::skill_templates::state_root(),
             crate::storage::lake::lake_root(),
             crate::api::code_env::code_root(),
             crate::paths::data_dir(),
@@ -259,7 +259,7 @@ impl Unit {
     pub fn sandbox(&self) -> Option<Sandbox> {
         match Backend::for_this_server() {
             Backend::Systemd => {
-                crate::applet_runner::which_systemd_run()?;
+                crate::skill_runner::which_systemd_run()?;
                 Some(Sandbox { unit: self.clone(), backend: Backend::Systemd, scratch: None })
             }
             Backend::Seatbelt => {
@@ -293,13 +293,13 @@ impl Unit {
     /// exist, so a program inside a bind mount is reached through
     /// `/usr/bin/env`.
     ///
-    /// TODO(2026-11-23): migrate `applet_runner::sandboxed` onto
-    /// [`Unit::sandbox`], so imported applet code runs under Seatbelt on a
+    /// TODO(2026-11-23): migrate `skill_runner::sandboxed` onto
+    /// [`Unit::sandbox`], so imported skill code runs under Seatbelt on a
     /// Mac too. It still refuses there, and is the last caller of this.
     pub fn command(&self, argv: &[String], env: &[(&str, &str)]) -> Option<Command> {
         // Behind sudo, systemd-run's absence is a plain non-zero exit, so check
         // for it first to keep the release-build refusal meaningful.
-        crate::applet_runner::which_systemd_run()?;
+        crate::skill_runner::which_systemd_run()?;
         self.systemd_command(argv, env)
     }
 
@@ -553,7 +553,7 @@ mod tests {
         assert!(hosts.contains(&("elsewhere.example.com".to_string(), true)), "{hosts:?}");
     }
 
-    /// Applet code reaches Postgres through its socket, and only through it:
+    /// Skill code reaches Postgres through its socket, and only through it:
     /// the network stays private.
     #[test]
     fn postgres_leaves_only_the_socket_reachable() {

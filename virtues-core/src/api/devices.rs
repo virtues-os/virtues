@@ -9,8 +9,8 @@
 //!      including one on a connection that is already open, and
 //!      `relay::reconcile` drops the key from the iroh allowlist, so its next
 //!      dial is refused at the QUIC handshake. The next
-//!      `applet_templates::reconcile_templates` pass deletes the device's
-//!      ingest applets.
+//!      `skill_templates::reconcile_templates` pass deletes the device's
+//!      ingest skills.
 //!   2. Append an `app_auth_event` row tagged `revoked`.
 //!
 //! The allowlist refresh + event log are best-effort and logged on failure but
@@ -295,8 +295,8 @@ pub async fn revoke_handler(
     // The `revoked_at` update above is the whole revoke: devices hold no
     // credential row. The auth extractor refuses the key from the next
     // request, the reconcile after commit drops it from the iroh allowlist,
-    // and the next `applet_templates::reconcile_templates` pass deletes the
-    // device's ingest applets.
+    // and the next `skill_templates::reconcile_templates` pass deletes the
+    // device's ingest skills.
     if let Err(e) = tx.commit().await {
         tracing::warn!("devices revoke: tx commit failed: {e:#}");
         return (
@@ -481,10 +481,10 @@ pub async fn enroll_peer(
                 StatusCode::OK,
                 Json(json!({
                     "device_id": p.device_id,
-                    "skill_ids": p.applet_ids,
+                    "skill_ids": p.skill_ids,
                     // For an app built before the rename to skills.
                     // TODO(2026-11-30): drop once no app older than release A is in use.
-                    "applet_ids": p.applet_ids,
+                    "applet_ids": p.skill_ids,
                     "box_node_id": box_node_id,
                     "relay_url": relay_url,
                     "box_direct_addrs": box_direct_addrs,
@@ -500,7 +500,7 @@ pub async fn enroll_peer(
 /// map. No bearer — the peer authenticates by its allowlisted iroh key.
 pub(crate) struct EnrolledPeer {
     pub device_id: String,
-    pub applet_ids: std::collections::HashMap<String, String>,
+    pub skill_ids: std::collections::HashMap<String, String>,
 }
 
 pub(crate) enum EnrollError {
@@ -607,13 +607,13 @@ pub(crate) async fn enroll_peer_core(
     // Add the EndpointId to the iroh allowlist so the box admits its dial,
     // then fan out the device's ingest actions (anchored on device_id).
     crate::relay::after_pairing_change(pool.clone());
-    let applet_ids = crate::api::pair::assemble_applet_fanout(pool, &device_id)
+    let skill_ids = crate::api::pair::assemble_skill_fanout(pool, &device_id)
         .await
         .unwrap_or_default();
 
     Ok(EnrolledPeer {
         device_id,
-        applet_ids,
+        skill_ids,
     })
 }
 

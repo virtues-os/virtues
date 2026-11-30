@@ -18,15 +18,17 @@ const SQL_MAX: usize = 16 * 1024;
 const RETURN_ROWS_MAX: usize = 500;
 
 /// `timezone` is the owner's; it only puts returned times on their clock.
-/// `run_id` is the applet run the write is part of, which records the rows it
-/// wrote so the run can show them. `schema` is the applet whose turn or run
-/// this is: its own tables need no schema in the statement.
+/// `run_id` is the skill run the write is part of, which records the rows it
+/// wrote so the run can show them. `schema` is the skill whose turn or run
+/// this is: its own tables need no schema in the statement. `add_only` is a
+/// run started by something said aloud, which may add rows and change none.
 pub async fn execute(
     pool: &PgPool,
     arguments: serde_json::Value,
     timezone: Option<&str>,
     run_id: Option<&str>,
     schema: Option<&str>,
+    add_only: bool,
 ) -> Result<ToolResult, ToolError> {
     let sql = arguments
         .get("sql")
@@ -45,6 +47,12 @@ pub async fn execute(
         return Ok(fail("one statement per call — split multiple statements into separate calls"));
     }
 
+    if add_only && !only_adds(sql) {
+        return Ok(fail(
+            "this run was started by something said aloud, so it may only add rows: one INSERT, with no ON CONFLICT … DO UPDATE",
+        ));
+    }
+
     let owned_sql = sql.trim_end_matches(';').to_string();
     // RETURNING as a whole word (not the substring inside e.g. a string
     // literal "returning"). Word-boundary check on lowercased tokens.
@@ -59,14 +67,14 @@ pub async fn execute(
     };
     // `public` is never on the search path, so an unqualified name cannot
     // fall through to it even on PG versions where PUBLIC holds
-    // create-in-public. With no applet to write for, every name is
-    // qualified; an applet's own schema alone lets its tables go without.
+    // create-in-public. With no skill to write for, every name is
+    // qualified; a skill's own schema alone lets its tables go without.
     for setup in ["SET LOCAL statement_timeout = '5s'", "SET LOCAL search_path = ''"] {
         if let Err(e) = sqlx::query(setup).execute(&mut *tx).await {
             return Ok(fail(&format!("setup failed: {e}")));
         }
     }
-    if let Err(e) = crate::server::faces::set_applet_search_path(&mut tx, schema, false).await {
+    if let Err(e) = crate::server::faces::set_skill_search_path(&mut tx, schema, false).await {
         return Ok(fail(&format!("setup failed: {e}")));
     }
 
@@ -123,9 +131,18 @@ async fn record(pool: &PgPool, run_id: Option<&str>, schema: Option<&str>, sql: 
         Some(s) if !table.contains('.') => format!("{s}.{table}"),
         _ => table,
     };
-    if let Err(e) = crate::scheduler::applets::record_rows_output(pool, run_id, &table, rows).await {
+    if let Err(e) = crate::scheduler::skills::record_rows_output(pool, run_id, &table, rows).await {
         tracing::warn!(run_id, table, error = %e, "could not record the rows a run wrote");
     }
+}
+
+/// Whether a statement only adds rows: an INSERT that changes nothing that
+/// is there. A statement that opens with `WITH` is refused, since what
+/// follows it may be an UPDATE or a DELETE.
+fn only_adds(sql: &str) -> bool {
+    let lower = sql.to_lowercase();
+    let mut words = lower.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').filter(|w| !w.is_empty());
+    words.next() == Some("insert") && !words.any(|w| matches!(w, "update" | "delete" | "truncate"))
 }
 
 /// The table an INSERT, UPDATE or DELETE writes: the name after `INSERT
@@ -146,13 +163,24 @@ fn fail(msg: &str) -> ToolResult {
     ToolResult::success(serde_json::json!({
         "status": "error",
         "error": msg,
-        "hint": "sql_write can only touch tables in skill_* schemas (create them with the applet tool's setup action, tables)",
+        "hint": "sql_write can only touch tables in skill_* schemas (create them with the skill tool's setup action, tables)",
     }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_that_may_only_add_takes_an_insert_and_nothing_else() {
+        assert!(only_adds("INSERT INTO drinks (ml) VALUES (250)"));
+        assert!(only_adds("  insert into skill_water.drinks (ml) values (250) returning id;"));
+        assert!(only_adds("INSERT INTO drinks (ml) VALUES (250) ON CONFLICT DO NOTHING"));
+        assert!(!only_adds("INSERT INTO drinks (ml) VALUES (250) ON CONFLICT (day) DO UPDATE SET ml = 0"));
+        assert!(!only_adds("UPDATE drinks SET ml = 0"));
+        assert!(!only_adds("DELETE FROM drinks"));
+        assert!(!only_adds("WITH gone AS (DELETE FROM drinks RETURNING *) INSERT INTO drinks SELECT * FROM gone"));
+    }
 
     #[test]
     fn the_table_a_write_names() {
@@ -163,18 +191,18 @@ mod tests {
         assert_eq!(target_table("WITH x AS (SELECT 1) INSERT INTO t VALUES (1)"), None);
     }
 
-    /// An applet's own write names its table without the schema, and
+    /// A skill's own write names its table without the schema, and
     /// `public` is still out of reach.
     #[sqlx::test]
-    async fn an_applets_write_names_its_own_tables_without_the_schema(pool: PgPool) {
+    async fn an_skills_write_names_its_own_tables_without_the_schema(pool: PgPool) {
         sqlx::query("CREATE SCHEMA skill_water").execute(&pool).await.unwrap();
         sqlx::query("CREATE TABLE skill_water.drinks (ml integer)").execute(&pool).await.unwrap();
-        crate::server::faces::ensure_applet_db_grants(&pool).await.unwrap();
+        crate::server::faces::ensure_skill_db_grants(&pool).await.unwrap();
         crate::database::restricted::ensure_logins(&pool).await;
         let write = |sql: &str, schema: Option<&'static str>| {
             let pool = pool.clone();
             let args = serde_json::json!({ "sql": sql });
-            async move { execute(&pool, args, None, None, schema).await.unwrap().data }
+            async move { execute(&pool, args, None, None, schema, false).await.unwrap().data }
         };
         assert_eq!(write("INSERT INTO drinks (ml) VALUES (250)", Some("skill_water")).await["rows_affected"], 1);
         assert_eq!(write("INSERT INTO drinks (ml) VALUES (250)", None).await["status"], "error");

@@ -4,7 +4,7 @@ paths:
   - "docs/**"
   - "virtues-core/prompts/**"
   - "virtues-core/src/agent/**"
-  - "applets/**/SKILL.md"
+  - "skills/**/SKILL.md"
 ---
 
 # Check the change against the five personas

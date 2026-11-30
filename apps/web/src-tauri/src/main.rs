@@ -24,6 +24,8 @@ mod permission_tile;
 mod traffic_lights;
 #[cfg(target_os = "macos")]
 mod swipe_nav;
+#[cfg(target_os = "macos")]
+mod frame_rate;
 use browser::{browser_login, browser_login_user_agent, browser_pane_agent, browser_pane_bounds, browser_pane_go, browser_pane_open};
 use chatgpt_plan::chatgpt_sign_in;
 use local_agents::{local_agent_snapshot, local_agent_stores};
@@ -2356,6 +2358,9 @@ fn main() {
             // Two-finger swipes go Back and Forward (swipe_nav.rs).
             #[cfg(target_os = "macos")]
             swipe_nav::install(&window);
+            // Draw at 120Hz on a ProMotion display, not WebKit's 60 (frame_rate.rs).
+            #[cfg(target_os = "macos")]
+            frame_rate::uncap(&window);
 
             if play_opening {
                 if let Err(e) = opening::open(app.handle(), &window, own_copy("opening.html")) {

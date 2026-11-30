@@ -7,11 +7,11 @@
 //! reconciliation and no pre-edit snapshot. So the wiki owns a join row and the
 //! prose stays where the machinery already is.
 //!
-//! **This module is pool-only, and deliberately.** Applets link virtues-core as
+//! **This module is pool-only, and deliberately.** Skills link virtues-core as
 //! a library and run as separate binaries holding nothing but a `PgPool` — no
 //! `AppState`, no axum, no `YjsState`. Putting `create_article` in the server
 //! layer would break the "exactly one creation path" invariant on day one, for
-//! every applet. So nothing here takes anything richer than a pool.
+//! every skill. So nothing here takes anything richer than a pool.
 //!
 //! Creating a page with `content` and no `yjs_state` is the correct first
 //! write: the Yjs layer seeds `Y.Text` from the `content` column the first time
@@ -19,7 +19,7 @@
 //! nothing constructing one server-side. EDITING an existing article is a
 //! different matter and cannot happen here — once `yjs_state` is non-null it is
 //! authoritative, and a pool-only write to `content` is silently discarded on
-//! the next save. That work belongs in an applet's agent phase, which holds a
+//! the next save. That work belongs in a skill's agent phase, which holds a
 //! real `YjsState`.
 
 use sqlx::PgPool;

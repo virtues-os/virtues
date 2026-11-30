@@ -54,7 +54,7 @@ then decide whether it generalizes. Prerequisites:
 - `direct_{start,exchange,refresh}` in `crates/virtues-helpers/src/auth`;
 - the `msg.contains("upstream 4")` reauth detection turned into a typed error —
   two call sites depend on a substring of an error message
-  (`virtues-helpers/src/auth/refresh.rs`, `applets/credential_refresh/main.rs`).
+  (`virtues-helpers/src/auth/refresh.rs`, `skills/credential_refresh/main.rs`).
 
 Independently worth doing: a capability endpoint on virtues-api listing
 supported providers. Today the box and the proxy are coupled by convention and

@@ -15,7 +15,7 @@ for people running a box; see [`docs/`](../../docs/).
 
 | Doc | What it's for |
 |---|---|
-| [architecture.md](architecture.md) | The implementation contract for the **applet** system: shape derived from fields, manifest↔SQL ownership, the shipped/state roots and shadowing, reconcile, the dispatch gates and the sandbox for code the box did not ship. What an applet is: [record/applets.md](../record/applets.md); how to write one: [`applets/AUTHORING.md`](../../applets/AUTHORING.md). |
+| [architecture.md](architecture.md) | The implementation contract for the **skill** system: shape derived from fields, manifest↔SQL ownership, the shipped/state roots and shadowing, reconcile, the dispatch gates and the sandbox for code the box did not ship. What a skill is: [record/applets.md](../record/applets.md); how to write one: [`skills/AUTHORING.md`](../../skills/AUTHORING.md). |
 | [backgrounds.md](backgrounds.md) | The background behind home: the setting path and daily rotation, built-in and downloaded styles, the renderer registry and what a renderer must do (both appearances, cheap motion, Reduce motion, thumbnails), and the steps to add an image pack, a drawn style or, later, a video loop. **Files never ship in the app beyond the lake.** |
 | [composable-inference.md](composable-inference.md) | The one HTTP contract (`/v1/embeddings`; search doesn't rerank), the install modes (bundled CPU, manual), the env contract, and how the index protects itself against mismatched models (fingerprint, widths, `configure-inference`/`reindex`). |
 | [deployment.md](deployment.md) | The two shipping shapes — native Linux binary on the box, Docker on EC2 for atlas + api — and the systemd privilege split. |

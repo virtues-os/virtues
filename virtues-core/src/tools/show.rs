@@ -154,7 +154,7 @@ fn invalid(msg: impl Into<String>) -> ToolError {
 
 /// `timezone` is the owner's, as for sql_query: the SQL's dates and labels
 /// are read in it.
-/// `schema` is the applet whose run or turn this is, whose own tables the
+/// `schema` is the skill whose run or turn this is, whose own tables the
 /// SQL names without it.
 pub async fn execute(
     sql_query: &SqlQueryTool,
@@ -279,6 +279,7 @@ pub async fn execute(
         "swimlanes" => shape_swimlanes(drawn.max_rows, &columns, rows)?,
         "lollipop" => shape_lollipop(drawn.max_rows, &columns, rows)?,
         "itinerary" => shape_itinerary(drawn.max_rows, &columns, rows)?,
+        "dayline" => shape_dayline(drawn.max_rows, &columns, rows)?,
         "route" => shape_route(drawn.max_rows, &columns, rows)?,
         "density" => shape_density(drawn.max_rows, &columns, rows)?,
         // A query with a row per day of each period is the commonest miss,
@@ -548,6 +549,15 @@ fn chart_fits(mark: &str, fields: &ChartFields, columns: &[String], rows: &[Valu
                 && (has_column(mark, "started_at", columns) || has_column("timeline", "start", columns))
                 && (has_column(mark, "ended_at", columns) || has_column("timeline", "end", columns))
         }
+        // A start, an end and a label, and rows that are the stretches of
+        // one day. Rows over several days stay a timeline.
+        "dayline" => {
+            let named = |want| columns.iter().find(|c| names_column(mark, want, c));
+            match (named("start"), named("end"), named("label")) {
+                (Some(start), Some(end), Some(_)) => one_day(rows, start, end).is_ok(),
+                _ => false,
+            }
+        }
         "route" => has_column(mark, "at", columns),
         "density" => has_column(mark, "minutes", columns),
         "timeline" | "map" => true,
@@ -598,6 +608,10 @@ const MARK_ALIASES: &[(&str, &str, &[&str])] = &[
     ("itinerary", "place", &[]),
     ("itinerary", "started_at", &["start", "arrived_at"]),
     ("itinerary", "ended_at", &["end", "left_at"]),
+    ("dayline", "start", &["started_at"]),
+    ("dayline", "end", &["ended_at"]),
+    ("dayline", "label", &["name", "title"]),
+    ("dayline", "mode", &["travel"]),
     ("route", "at", &["occurred_at", "recorded_at", "time"]),
     ("density", "minutes", &["duration_minutes", "mins"]),
 ];
@@ -1186,6 +1200,90 @@ fn shape_itinerary(max_rows: usize, columns: &[String], rows: Vec<Value>) -> Res
             }
         }
     }
+    Ok(figure_out(Kind::Timeline, columns, rows))
+}
+
+/// A stretch may begin this long before the one before it ended, so records
+/// from two sources that meet a few seconds apart still make one line.
+const DAYLINE_OVERLAP_SECONDS: i64 = 60;
+
+/// Whether the rows are the stretches of one calendar day, or what is wrong
+/// with them. Each row's `start` and `end` is a timestamp with a time of
+/// day, read on the clock it is written in: the rows carry the owner's
+/// offset, so the day is the owner's day. Every stretch starts on the first
+/// one's day and ends on it or at the midnight that closes it, none begins
+/// before the one before it ended, and at least one has a length. Pure.
+fn one_day(rows: &[Value], start: &str, end: &str) -> Result<(), String> {
+    let clock = |row: &Value, c: &str| -> Result<chrono::NaiveDateTime, String> {
+        row.get(c)
+            .and_then(Value::as_str)
+            .filter(|s| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").is_err())
+            .and_then(parse_time)
+            .map(|t| t.naive_local())
+            .ok_or_else(|| {
+                format!(
+                    "{c} must be a timestamp with a time of day on every row, and one row's is {}",
+                    row.get(c).unwrap_or(&Value::Null)
+                )
+            })
+    };
+    let mut spans = Vec::with_capacity(rows.len());
+    for row in rows {
+        let (s, e) = (clock(row, start)?, clock(row, end)?);
+        if e < s {
+            return Err(format!("a stretch ends before it starts, at {}", row[start]));
+        }
+        spans.push((s, e));
+    }
+    spans.sort();
+    let Some(day) = spans.first().map(|(s, _)| s.date()) else {
+        return Err("there are no rows".into());
+    };
+    let midnight = day.succ_opt().and_then(|d| d.and_hms_opt(0, 0, 0));
+    if spans.iter().any(|(s, e)| s.date() != day || (e.date() != day && Some(*e) != midnight)) {
+        return Err(format!(
+            "a day line draws one day, and these rows are not all within {day}; keep one day's rows \
+             (cut a stretch that crosses midnight at midnight), or use a timeline"
+        ));
+    }
+    let slack = chrono::Duration::seconds(DAYLINE_OVERLAP_SECONDS);
+    if spans.windows(2).any(|w| w[1].0 + slack < w[0].1) {
+        return Err(
+            "a day line is one line, and some of these stretches overlap; keep one kind of record \
+             (stays, or sessions), or use a timeline, which stacks them"
+                .into(),
+        );
+    }
+    if spans.iter().all(|(s, e)| s == e) {
+        return Err("no row has a length (every end equals its start); moments belong in a timeline".into());
+    }
+    Ok(())
+}
+
+/// A day line's rows: the stretches of one day, in time order, with start,
+/// end and label, and an optional mode for a stretch spent travelling. Pure.
+fn shape_dayline(max_rows: usize, columns: &[String], mut rows: Vec<Value>) -> Result<Map<String, Value>, ToolError> {
+    rows_and_names(columns, &rows)?;
+    if rows.len() > max_rows {
+        return Err(invalid(format!("a day line draws at most {max_rows} stretches; merge short ones")));
+    }
+    if let Some(missing) = ["start", "end", "label"].iter().find(|c| !columns.iter().any(|have| have == *c)) {
+        return Err(invalid(format!(
+            "a day line needs start, end and label for each stretch (started_at, ended_at and title work too); \
+             {missing} is missing from {}",
+            columns.join(", ")
+        )));
+    }
+    one_day(&rows, "start", "end").map_err(invalid)?;
+    for row in &rows {
+        if let Some(mode) = row.get("mode").filter(|m| !m.is_null()) {
+            if !mode.as_str().is_some_and(|m| m.chars().count() <= MAX_MODE_CHARS) {
+                return Err(invalid(format!("mode is a word or two (Flight, Drive), at most {MAX_MODE_CHARS} characters")));
+            }
+        }
+    }
+    // `one_day` has read every start, so each parses.
+    rows.sort_by_key(|row| row["start"].as_str().and_then(parse_time));
     Ok(figure_out(Kind::Timeline, columns, rows))
 }
 
@@ -2124,6 +2222,14 @@ mod tests {
         assert_eq!(pick_mark(Kind::Timeline, ev, &none, &cols(&["place", "start", "end"]), &row).mark, "itinerary");
         // A visit query's place_name is a timeline's label, as it always was.
         assert_eq!(pick_mark(Kind::Timeline, ev, &none, &cols(&["label", "start", "end"]), &row).mark, "timeline");
+        // The same columns are a day line when every row is a stretch of one day.
+        let stretch = |start: &str, end: &str| json!({ "start": start, "end": end, "label": "Desk" });
+        let day = vec![stretch("2030-03-05T08:30:00-06:00", "2030-03-05T12:00:00-06:00"), stretch("2030-03-05T13:00:00-06:00", "2030-03-06T00:00:00-06:00")];
+        assert_eq!(pick_mark(Kind::Timeline, ev, &none, &cols(&["start", "end", "label"]), &day).mark, "dayline");
+        let two_days = vec![stretch("2030-03-05 08:30:00", "2030-03-05 12:00:00"), stretch("2030-03-06 09:00:00", "2030-03-06 10:00:00")];
+        assert_eq!(pick_mark(Kind::Timeline, ev, &none, &cols(&["start", "end", "label"]), &two_days).mark, "timeline");
+        let stacked = vec![stretch("2030-03-05 08:30:00", "2030-03-05 12:00:00"), stretch("2030-03-05 09:00:00", "2030-03-05 10:00:00")];
+        assert_eq!(pick_mark(Kind::Timeline, ev, &none, &cols(&["start", "end", "label"]), &stacked).mark, "timeline");
         let pl = purpose("place");
         assert_eq!(pick_mark(Kind::Map, pl, &none, &cols(&["lat", "lon", "occurred_at"]), &row).mark, "route");
         assert_eq!(pick_mark(Kind::Map, pl, &none, &cols(&["lat", "lon", "duration_minutes", "label"]), &row).mark, "density");
@@ -2169,6 +2275,33 @@ mod tests {
         assert!(err(check_mark("lollipop", &fields(|f| f.days = Some(json!(400))), &cols(&["due", "label"]), &mut out).map(|_| Map::new())).contains("7 to 92"));
         let bad = vec![json!({ "due": "next week", "label": "Phone plan" })];
         assert!(err(shape_lollipop(40, &cols(&["due", "label"]), bad)).contains("due must be a date"));
+    }
+
+    #[test]
+    fn a_day_line_takes_the_stretches_of_one_day_and_puts_them_in_order() {
+        let stretch = |start: &str, end: &str, label: &str| json!({ "start": start, "end": end, "label": label });
+        let c = cols(&["start", "end", "label", "mode"]);
+        let mut flight = stretch("2030-03-05 16:20:00", "2030-03-05 18:35:00", "Flight north");
+        flight["mode"] = json!("Flight");
+        let day = vec![flight.clone(), stretch("2030-03-05 08:30:00", "2030-03-05 13:00:00", "Desk")];
+        let out = shape_dayline(60, &c, day).unwrap();
+        assert_eq!((out["kind"].as_str(), out["rows"][0]["label"].as_str()), (Some("timeline"), Some("Desk")));
+        // Stretches a few seconds into each other still meet on one line.
+        let meet = vec![stretch("2030-03-05 08:30:00", "2030-03-05 13:00:20", "Desk"), stretch("2030-03-05 13:00:00", "2030-03-05 14:00:00", "Lunch")];
+        assert!(shape_dayline(60, &c, meet).is_ok());
+        let crosses = vec![stretch("2030-03-05 22:00:00", "2030-03-06 06:30:00", "Asleep")];
+        assert!(err(shape_dayline(60, &c, crosses)).contains("one day"));
+        let dated = vec![stretch("2030-03-05", "2030-03-05 06:30:00", "Asleep")];
+        assert!(err(shape_dayline(60, &c, dated)).contains("time of day"));
+        let stacked = vec![stretch("2030-03-05 08:30:00", "2030-03-05 12:00:00", "Desk"), stretch("2030-03-05 09:00:00", "2030-03-05 10:00:00", "Call")];
+        assert!(err(shape_dayline(60, &c, stacked)).contains("overlap"));
+        let moments = vec![stretch("2030-03-05 08:30:00", "2030-03-05 08:30:00", "Alarm")];
+        assert!(err(shape_dayline(60, &c, moments)).contains("timeline"));
+        flight["mode"] = json!("A flight north with one change on the way");
+        assert!(err(shape_dayline(60, &c, vec![flight])).contains("mode"));
+        // A query straight off a table of stays says started_at, ended_at and title.
+        let (columns, rows) = canonical_columns(Kind::Timeline, cols(&["started_at", "ended_at", "title"]), vec![json!({ "started_at": "2030-03-05 08:30:00", "ended_at": "2030-03-05 13:00:00", "title": "Desk" })]);
+        assert!(shape_dayline(60, &columns, rows).is_ok());
     }
 
     #[test]

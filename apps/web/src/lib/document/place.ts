@@ -1,5 +1,5 @@
 /**
- * Putting a block widget (an image, a file, an applet) into text: what an
+ * Putting a block widget (an image, a file, a skill) into text: what an
  * upload, a picked file, the insert menu and a typed `![name](url)` share.
  * No Svelte here, so the schema reaches it.
  */

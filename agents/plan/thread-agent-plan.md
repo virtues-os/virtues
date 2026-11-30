@@ -65,7 +65,7 @@ make a thread dirty, and a dirty thread gets a pass.
   threads-plan slice 5, not built).
 - **Passed dates.** A task whose date has passed already sits under Today in
   the Inbox list (`whenOf` in `InboxList.svelte`).
-- **The report skill.** `applets/insight-report/SKILL.md`: deep slot, $5, a tool
+- **The report skill.** `skills/insight-report/SKILL.md`: deep slot, $5, a tool
   loop, run only from "Write it up".
 - **Schedules.** A skill can run on a cron with a dollar limit per run
   (`morning-examen`). Nothing runs one skill once per thread.
@@ -100,7 +100,11 @@ model runs, the answer is the same every time, and it can say why: "In this
 thread because it is from Maya."
 
 An earlier magnet filed by embedding similarity and was cut. This one is exact
-rules only.
+rules only. Conversations are also filed by a model, beside magnets: the Lite call
+that titles a conversation names the active threads it is about, files it
+into those set to Adding: Automatic and suggests the rest
+([sessions-plan.md](sessions-plan.md), decision 8). That is a reading of the
+conversation, not a rule, so it never becomes a magnet by itself.
 
 | Record | What a magnet can match |
 |---|---|
@@ -234,7 +238,7 @@ lists every insight (on the design canvas as "Explore: the Insights listing").
   Abstract heading with a full-width rule, indented table sub-rows, a weekly
   dot-grid chart mark, and one new block (the action button) that waits for
   `document-contract-plan.md`.
-- Skill changes (`applets/insight-report/SKILL.md`): standard slot, $0.10,
+- Skill changes (`skills/insight-report/SKILL.md`): standard slot, $0.10,
   sections Abstract, Methods, Findings, Limits, Records cited, plain headings,
   footnotes to records, no bold sentence.
 

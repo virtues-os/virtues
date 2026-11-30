@@ -24,7 +24,7 @@ import type { Node as PmNode, ResolvedPos } from '@tiptap/pm/model';
 import { NodeSelection, Plugin, PluginKey, Selection, TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 import type { MenuCommand } from '$lib/components/menuCommand';
-import type { Applet } from '$lib/api/client';
+import type { Skill } from '$lib/api/client';
 import type { Anchor } from './anchor';
 import { glowLanded } from './drop-line';
 import { kindOfMime, mediaNode } from './media';
@@ -46,8 +46,8 @@ export interface TreeCommand extends MenuCommand {
 export interface TreeCommandHost {
 	/** The file picker, for an image or any file; the files go at `pos`. */
 	pickFiles(kind: 'image' | 'file', pos: number): void;
-	/** The applets to insert, at `pos`. */
-	pickApplet(pos: number): void;
+	/** The skills to insert, at `pos`. */
+	pickSkill(pos: number): void;
 	/** The mention picker at `pos`. */
 	mention(pos: number): void;
 	/** The inline writer's prompt at `pos`. */
@@ -230,7 +230,7 @@ export function treeCommands(host: TreeCommandHost): TreeCommand[] {
 			icon: 'mynaui:grid',
 			run: (editor, range) => {
 				chain(editor, range).run();
-				host.pickApplet(range.from);
+				host.pickSkill(range.from);
 			},
 		},
 		{
@@ -286,20 +286,20 @@ export function insertEntity(editor: Editor, range: Range, entity: PickedEntity)
 }
 
 /**
- * The applets with a face, as commands that insert one where `at` is when
- * one is chosen: where the Applet command ran, wherever edits made while
+ * The skills with a face, as commands that insert one where `at` is when
+ * one is chosen: where the Skill command ran, wherever edits made while
  * the list was open have moved it. If the text it was in is gone, at the
  * caret.
  */
-export function appletCommands(applets: Applet[], at: Anchor): TreeCommand[] {
-	return applets
+export function skillCommands(skills: Skill[], at: Anchor): TreeCommand[] {
+	return skills
 		.filter((a) => a.has_face)
 		.map((a) => ({
 			label: a.name,
 			keywords: [a.id, ...(a.description ? [a.description.toLowerCase()] : [])],
 			icon: 'mynaui:grid',
 			run: (editor: Editor) => {
-				const type = editor.schema.nodes.applet;
+				const type = editor.schema.nodes.site;
 				if (!type) return;
 				const pos = at.resolve() ?? editor.state.selection.from;
 				insertBlock(editor, { from: pos, to: pos }, type.create({ ref: a.id }));
@@ -620,7 +620,7 @@ export const ListBackspace = Extension.create({
 
 /**
  * Backspace and Delete at a block's edge never take a widget or a code
- * block with them in one key. Beside a widget (an image, an applet, a file,
+ * block with them in one key. Beside a widget (an image, a skill, a file,
  * a rule) they select it, drawn as selected, and the next key deletes it,
  * as a table is selected before it goes. Beside a
  * code block they move the caret into it, and from a code block's edge

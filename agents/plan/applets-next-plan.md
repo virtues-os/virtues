@@ -20,7 +20,7 @@ The trigger decides when the applet wakes; the condition is checked after it
 wakes.
 
 Unbuilt: the trigger set is closed at cron · manual · tool · api · webhook ·
-message, validated in `scheduler/applets.rs` and `tools/applet_setup.rs`.
+message, validated in `scheduler/skills.rs` and `tools/skill_setup.rs`.
 Today cron-poll plus a condition covers everything a data trigger would, at a
 latency and efficiency cost, which is why this came last.
 

@@ -7,7 +7,7 @@
 //! such as a Mac, is found the same way as a Linux box with the default.
 //!
 //! Folders under the root that a dev checkout also needs (the lake, maps,
-//! authored applets) go through [`state_path`], which is the one place a dev
+//! authored skills) go through [`state_path`], which is the one place a dev
 //! fallback is decided.
 
 use std::ffi::OsString;
@@ -192,7 +192,7 @@ pub fn install_prefix() -> PathBuf {
 /// [`root_location`].
 pub const STATE_LOCATIONS: &[(&str, &str)] = &[
     ("STORAGE_PATH", "lake"),
-    ("VIRTUES_APPLET_STATE_DIR", "applets"),
+    ("VIRTUES_SKILL_STATE_DIR", "skills"),
     ("VIRTUES_BACKUP_RECIPIENT", "backup-recipient"),
     ("VIRTUES_BACKGROUNDS_DIR", "backgrounds"),
     ("VIRTUES_CODE_DIR", "code"),
@@ -203,9 +203,68 @@ pub const STATE_LOCATIONS: &[(&str, &str)] = &[
 ];
 
 /// The env key in [`STATE_LOCATIONS`] that `name` is, by key (`STORAGE_PATH`)
-/// or by its folder's name (`lake`).
+/// or by its folder's name (`lake`), under either name in
+/// [`FORMER_STATE_LOCATIONS`].
 pub fn location_key(name: &str) -> Option<&'static str> {
-    STATE_LOCATIONS.iter().find(|(k, n)| *k == name || *n == name).map(|(k, _)| *k)
+    STATE_LOCATIONS
+        .iter()
+        .find(|(k, n)| *k == name || *n == name)
+        .map(|(k, _)| *k)
+        .or_else(|| FORMER_STATE_LOCATIONS.iter().find(|(_, k, n)| *k == name || *n == name).map(|(k, _, _)| *k))
+}
+
+/// State locations whose key and folder were renamed: (the key now, the key
+/// before, the folder's name before). A server keeps the old key in its env
+/// file and install.json, and the folder under its old name, until the
+/// `skill-folders` repair moves it (`cli/system_repairs.rs`). The repair
+/// leaves a link under the old name, so a binary from before the rename
+/// still finds the folder.
+// TODO(2026-11-30): drop in release B of agents/plan/applet-removal-plan.md.
+pub const FORMER_STATE_LOCATIONS: &[(&str, &str, &str)] = &[("VIRTUES_SKILL_STATE_DIR", "VIRTUES_APPLET_STATE_DIR", "applets")];
+
+/// The key `key` had before a rename, if it had one.
+pub fn former_location_key(key: &str) -> Option<&'static str> {
+    FORMER_STATE_LOCATIONS.iter().find(|(k, _, _)| *k == key).map(|(_, f, _)| *f)
+}
+
+/// The folder name `key` has under the state root.
+fn location_name(key: &str) -> &str {
+    STATE_LOCATIONS.iter().find(|(k, _)| *k == key).map_or(key, |(_, n)| *n)
+}
+
+/// `path`, or the folder beside it under its name now when `path` names the
+/// folder under its name before the rename and the upgrade has moved it. An
+/// env file or install.json written before the move names the old folder.
+///
+/// Moved means the old name is the link `applets -> skills` and the new
+/// folder exists, which is what the move leaves. An empty new folder beside a real old one is not a
+/// move: something made it early, and the data is still under the old name.
+pub fn moved_location(key: &str, path: PathBuf) -> PathBuf {
+    let Some((_, _, former)) = FORMER_STATE_LOCATIONS.iter().find(|(k, _, _)| *k == key) else {
+        return path;
+    };
+    if path.file_name().is_some_and(|n| n == *former)
+        && std::fs::read_link(&path).is_ok_and(|t| t == Path::new(location_name(key)))
+    {
+        if let Some(moved) = path.parent().map(|p| p.join(location_name(key))).filter(|p| p.is_dir()) {
+            return moved;
+        }
+    }
+    path
+}
+
+/// Where `key`'s folder is under `root` when nothing names it: its name now,
+/// or its name before a rename on a server whose folder has not moved yet
+/// (the same test as [`moved_location`]).
+pub fn default_location(key: &str, root: &Path) -> PathBuf {
+    let now = root.join(location_name(key));
+    if let Some((_, _, former)) = FORMER_STATE_LOCATIONS.iter().find(|(k, _, _)| *k == key) {
+        let before = root.join(former);
+        if before.is_dir() && moved_location(key, before.clone()) == before {
+            return before;
+        }
+    }
+    now
 }
 
 /// Where a root process takes a state location from.
@@ -221,16 +280,29 @@ pub enum RootLocation {
 /// The rule for a root process: the manifest's entry for `key`; else the
 /// default under `root` when the env file's value is absent, empty or that
 /// default; else [`RootLocation::Unconfirmed`].
+///
+/// A key renamed in [`FORMER_STATE_LOCATIONS`] also takes the manifest's
+/// entry under its old key, and both that and the env file's value are read
+/// through [`moved_location`], so a server whose upgrade has moved the folder
+/// is not refused over the old folder's name.
 pub fn root_location(key: &str, env_value: Option<&std::ffi::OsStr>, manifest: Option<&InstallManifest>, root: &Path) -> RootLocation {
     if let Some(p) = manifest.and_then(|m| m.state_paths.get(key)) {
         return RootLocation::Trusted(p.clone());
     }
-    let name = STATE_LOCATIONS.iter().find(|(k, _)| *k == key).map_or(key, |(_, n)| *n);
-    let default = root.join(name);
+    if let Some(p) = manifest.zip(former_location_key(key)).and_then(|(m, former)| m.state_paths.get(former)) {
+        return RootLocation::Trusted(moved_location(key, p.clone()));
+    }
+    let default = default_location(key, root);
     match env_value.filter(|v| !v.is_empty()) {
         None => RootLocation::Trusted(default),
-        Some(v) if Path::new(v) == default => RootLocation::Trusted(default),
-        Some(v) => RootLocation::Unconfirmed(PathBuf::from(v)),
+        Some(v) => {
+            let v = moved_location(key, PathBuf::from(v));
+            if v == default {
+                RootLocation::Trusted(default)
+            } else {
+                RootLocation::Unconfirmed(v)
+            }
+        }
     }
 }
 
@@ -277,16 +349,16 @@ pub fn models_dir() -> PathBuf {
 /// Resolution, in order:
 ///
 /// 1. The env var `var`, when it is set and non-empty. The installer writes
-///    `STORAGE_PATH` and `VIRTUES_APPLET_STATE_DIR`; the others are for tests
+///    `STORAGE_PATH` and `VIRTUES_SKILL_STATE_DIR`; the others are for tests
 ///    and odd layouts.
 /// 2. `name` under the state root, when the state root exists.
 /// 3. In a debug build only, `dev` resolved against virtues-core's source
-///    folder, so `make dev`, `cargo test` and an applet binary run from any
+///    folder, so `make dev`, `cargo test` and a skill binary run from any
 ///    folder all name the same place.
 /// 4. `name` under the state root, even though the root does not exist yet.
 ///
 /// Keying step 2 on the root rather than on `name` matters: the lake or the
-/// applets folder legitimately does not exist on a server that has never
+/// skills folder legitimately does not exist on a server that has never
 /// written one, and falling back to a source path there would put data
 /// somewhere the server never reads.
 ///
@@ -379,6 +451,39 @@ mod tests {
         assert_eq!(location_key("lake"), Some("STORAGE_PATH"));
         assert_eq!(location_key("STORAGE_PATH"), Some("STORAGE_PATH"));
         assert_eq!(location_key("DATABASE_URL"), None);
+    }
+
+    /// The skills folder is found under its old name until the upgrade moves
+    /// it, and under its new name afterwards, from install.json's old key, the
+    /// env file's old value or neither.
+    #[test]
+    fn a_renamed_location_is_found_before_and_after_the_move() {
+        let key = "VIRTUES_SKILL_STATE_DIR";
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        let before = root.join("applets");
+        let after = root.join("skills");
+        assert_eq!(default_location(key, root), after, "a new server uses the new name");
+        std::fs::create_dir_all(&before).unwrap();
+        std::fs::create_dir_all(&after).unwrap();
+        // An empty `skills` made early, beside the real folder, is not a move.
+        assert_eq!(moved_location(key, before.clone()), before);
+        std::fs::remove_dir(&after).unwrap();
+        let mut m = InstallManifest::default();
+        m.state_paths.insert("VIRTUES_APPLET_STATE_DIR".into(), before.clone());
+        assert_eq!(default_location(key, root), before);
+        assert_eq!(root_location(key, None, Some(&m), root), RootLocation::Trusted(before.clone()));
+        assert_eq!(root_location(key, Some(before.as_os_str()), None, root), RootLocation::Trusted(before.clone()));
+
+        std::fs::rename(&before, &after).unwrap();
+        std::os::unix::fs::symlink("skills", &before).unwrap();
+        assert_eq!(default_location(key, root), after);
+        assert_eq!(root_location(key, None, Some(&m), root), RootLocation::Trusted(after.clone()));
+        assert_eq!(root_location(key, Some(before.as_os_str()), None, root), RootLocation::Trusted(after.clone()));
+        assert_eq!(moved_location(key, root.join("elsewhere")), root.join("elsewhere"));
+        assert_eq!(moved_location("STORAGE_PATH", before.clone()), before, "only a renamed key moves");
+        assert_eq!(location_key("applets"), Some(key));
+        assert_eq!(location_key("VIRTUES_APPLET_STATE_DIR"), Some(key));
     }
 
     #[test]

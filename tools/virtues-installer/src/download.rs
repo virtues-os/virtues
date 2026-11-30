@@ -25,10 +25,49 @@ use crate::platform::shell::Staged;
 use crate::steps::run_step;
 use crate::ui;
 
-/// The release tarball for one platform: `virtues-<tag>-<arch>-<os>.tar.gz`,
-/// as the release workflows name it (`os` is `linux` or `darwin`).
-pub(crate) fn tarball_name(version: &str, arch: &str, os: &str) -> String {
-    format!("virtues-{version}-{arch}-{os}.tar.gz")
+/// The names the release tarball for one platform can have, newest first:
+/// `virtues-server-<tag>-<arch>-<os>.tar.gz`, which release B and every
+/// release after it ship, and `virtues-<tag>-<arch>-<os>.tar.gz`, which every
+/// release before B ships (`os` is `linux` or `darwin`).
+///
+/// The new name is the stop in `agents/plan/applet-removal-plan.md` (slice 7,
+/// piece 7): an upgrader from before release A only looks for the old one, so
+/// it never installs B over a server that has not been through A. Core's
+/// `cli::upgrade::host_asset_names` reads both the same way.
+pub(crate) fn tarball_names(version: &str, arch: &str, os: &str) -> [String; 2] {
+    [format!("virtues-server-{version}-{arch}-{os}.tar.gz"), format!("virtues-{version}-{arch}-{os}.tar.gz")]
+}
+
+/// Which of [`tarball_names`] the release for `version` carries: the first
+/// whose file is in `cfg.artifacts_dir`, or the new name when the release
+/// serves its `.sha256` sidecar. The old name when the release answers that
+/// it has no such file, or when the folder has neither, so the error that
+/// follows names a file. Any other failure to ask is returned as it is.
+async fn tarball_in_release(cfg: &InstallConfig, version: &str, arch: &str, os: &str) -> Result<String> {
+    let [new, old] = tarball_names(version, arch, os);
+    if let Some(dir) = &cfg.artifacts_dir {
+        return Ok(if dir.join(&new).is_file() { new } else { old });
+    }
+    let url = format!("{}/{new}.sha256", release_base(cfg, version));
+    let client = reqwest::Client::builder().timeout(Duration::from_secs(30)).build()?;
+    let resp = client.get(&url).send().await.with_context(|| format!("GET {url}"))?;
+    match resp.status() {
+        s if s.is_success() => Ok(new),
+        reqwest::StatusCode::NOT_FOUND => Ok(old),
+        s => Err(anyhow!("GET {url}: {s}")),
+    }
+}
+
+/// Where the assets of the release for `version` are downloaded from.
+fn release_base(cfg: &InstallConfig, version: &str) -> String {
+    match &cfg.download_base {
+        Some(b) => b.clone(),
+        None => format!(
+            "https://github.com/{owner}/{repo}/releases/download/{version}",
+            owner = cfg.github_owner,
+            repo = cfg.github_repo,
+        ),
+    }
 }
 
 /// A release asset for `version`, checked against its `.sha256` sidecar:
@@ -74,14 +113,7 @@ pub(crate) async fn fetch_release_asset(cfg: &InstallConfig, version: &str, name
 
 /// `name` and its `.sha256` sidecar from the release for `version`.
 async fn download_with_sidecar(cfg: &InstallConfig, version: &str, name: &str) -> Result<(Vec<u8>, String)> {
-    let base = match &cfg.download_base {
-        Some(b) => b.clone(),
-        None => format!(
-            "https://github.com/{owner}/{repo}/releases/download/{version}",
-            owner = cfg.github_owner,
-            repo = cfg.github_repo,
-        ),
-    };
+    let base = release_base(cfg, version);
     let url = format!("{base}/{name}");
     let sha_url = format!("{url}.sha256");
     let client = reqwest::Client::builder()
@@ -112,7 +144,7 @@ async fn download_with_sidecar(cfg: &InstallConfig, version: &str, name: &str) -
 
 pub async fn download_binary(cfg: &mut InstallConfig, arch: &str, os: &str) -> Result<()> {
     let version = resolve_version(cfg, arch, os).await?;
-    let tar_name = tarball_name(&version, arch, os);
+    let tar_name = tarball_in_release(cfg, &version, arch, os).await?;
     let tmpdir = tempfile::tempdir().context("creating tempdir")?;
 
     let bytes = fetch_release_asset(cfg, &version, &tar_name).await?;
@@ -154,19 +186,20 @@ pub async fn download_binary(cfg: &mut InstallConfig, arch: &str, os: &str) -> R
         let _ = fs::copy(tmpdir.path().join("BUILD.json"), slot.join("BUILD.json"));
     }
     // Directories. Each is staged under a canonical SLOT name from whichever
-    // tarball dir exists — the actions→applets rename changed the tarball dir
-    // names (applets/ + applets-bin/), and an installer that only knew the old
-    // names would stage NOTHING from a renamed tarball, leaving a box with no
-    // cron actions at all. Prefer the new name, fall back to the legacy one.
+    // tarball dir exists. A rename changes the tarball's names (actions/ to
+    // applets/, and applets/ to skills/, which release B ships), and an
+    // installer that only knew the old names would stage NOTHING from a
+    // renamed tarball, leaving a server with no skills at all. Prefer the
+    // newest name, fall back to the older ones.
     let staged_bins;
     {
         // (canonical slot name, tarball candidate names in preference order, exec?)
         let dirs: [(&str, &[&str], bool); 3] = [
             ("web", &["web"], false),
-            ("applets", &["applets", "actions"], false),
-            ("applets-bin", &["applets-bin", "actions-bin"], true),
+            ("applets", &["skills", "applets", "actions"], false),
+            ("applets-bin", &["skills-bin", "applets-bin", "actions-bin"], true),
         ];
-        let mut applets_bin_staged = false;
+        let mut skills_bin_staged = false;
         for (canonical, candidates, is_exec) in dirs {
             let src = candidates
                 .iter()
@@ -183,13 +216,13 @@ pub async fn download_binary(cfg: &mut InstallConfig, arch: &str, os: &str) -> R
                             install_executable(&entry.path(), &dst.join(entry.file_name()))?;
                         }
                     }
-                    applets_bin_staged = true;
+                    skills_bin_staged = true;
                 }
                 Some(src) => copy_dir_all(&src, &slot.join(canonical))?,
                 None => ui::warn(&format!("{canonical}/ not in tarball — skipped")),
             }
         }
-        staged_bins = applets_bin_staged;
+        staged_bins = skills_bin_staged;
     }
     ui::ok(&format!("Staged release slot {slot_id}"));
 
@@ -203,10 +236,12 @@ pub async fn download_binary(cfg: &mut InstallConfig, arch: &str, os: &str) -> R
     atomic_flip(&share, &slot)?;
     let current = share.join("current");
     force_symlink(&current.join("web"), &share.join("web"))?;
-    // Applet dir routing under BOTH the new and legacy well-known names, so the
-    // runtime resolves it whether the box env points at VIRTUES_APPLETS_DIR
-    // (share/virtues/applets) or the legacy VIRTUES_ACTIONS_DIR
-    // (share/virtues/actions) — both land on the slot's `applets/`.
+    // The shipped skills under each well-known name an env file may use:
+    // VIRTUES_SKILLS_DIR (share/virtues/skills), VIRTUES_APPLETS_DIR
+    // (share/virtues/applets) and VIRTUES_ACTIONS_DIR (share/virtues/actions).
+    // All three land on the slot's folder, which slots still name `applets`
+    // because every older upgrader writes that name.
+    force_symlink(&current.join("applets"), &share.join("skills"))?;
     force_symlink(&current.join("applets"), &share.join("applets"))?;
     force_symlink(&current.join("applets"), &share.join("actions"))?;
     force_symlink(&current.join("virtues"), &cfg.binary_path())?;
@@ -219,7 +254,7 @@ pub async fn download_binary(cfg: &mut InstallConfig, arch: &str, os: &str) -> R
     if staged_bins {
         // The bin dir is a single filesystem path (libexec/virtues) regardless
         // of the env var name, so one symlink serves both schemes.
-        force_symlink(&current.join("applets-bin"), &cfg.applets_bin_dir())?;
+        force_symlink(&current.join("applets-bin"), &cfg.skills_bin_dir())?;
     }
     ui::ok(&format!("Activated {slot_id} (current → releases/{slot_id})"));
 
@@ -406,15 +441,20 @@ const PIN_HINT: &str = "Name the release with --version vX.Y.Z.";
 /// shape and is not a server tarball.
 fn tag_in_folder(names: impl Iterator<Item = String>, arch: &str, os: &str) -> Result<String, String> {
     let suffix = format!("-{arch}-{os}.tar.gz");
+    // Under either of `tarball_names`, the newer prefix first, since the
+    // older one is a prefix of it.
     let mut tags: Vec<String> = names
-        .filter_map(|n| n.strip_prefix("virtues-")?.strip_suffix(&suffix).map(str::to_string))
+        .filter_map(|n| {
+            let rest = n.strip_prefix("virtues-server-").or_else(|| n.strip_prefix("virtues-"))?;
+            rest.strip_suffix(&suffix).map(str::to_string)
+        })
         .filter(|tag| !tag.is_empty() && !tag.starts_with("postgres-"))
         .collect();
     tags.sort();
     tags.dedup();
     match tags.as_slice() {
         [tag] => Ok(tag.clone()),
-        [] => Err(format!("There is no {}", tarball_name("<tag>", arch, os))),
+        [] => Err(format!("There is no {}", tarball_names("<tag>", arch, os).join(" or "))),
         many => Err(format!("There are several releases ({})", many.join(", "))),
     }
 }
@@ -579,7 +619,7 @@ mod tests {
         assert_eq!(tag_in_folder(folder, "aarch64", "darwin").unwrap(), "v0.1.9");
 
         let none = names(&["virtues-postgres-18-aarch64-darwin.tar.gz"]);
-        assert!(tag_in_folder(none, "aarch64", "darwin").unwrap_err().contains("no virtues-<tag>-aarch64-darwin"));
+        assert!(tag_in_folder(none, "aarch64", "darwin").unwrap_err().contains("virtues-<tag>-aarch64-darwin"));
 
         let two = names(&["virtues-v0.1.8-aarch64-darwin.tar.gz", "virtues-v0.1.9-aarch64-darwin.tar.gz"]);
         assert!(tag_in_folder(two, "aarch64", "darwin").unwrap_err().contains("v0.1.8, v0.1.9"));
@@ -615,8 +655,31 @@ mod tests {
     /// The name release-server.yml uploads, which `download_binary` fetches.
     #[test]
     fn tarball_names_follow_the_release_workflow() {
-        assert_eq!(tarball_name("v0.1.5", "x86_64", "linux"), "virtues-v0.1.5-x86_64-linux.tar.gz");
-        assert_eq!(tarball_name("edge", "aarch64", "darwin"), "virtues-edge-aarch64-darwin.tar.gz");
+        assert_eq!(
+            tarball_names("v0.1.5", "x86_64", "linux"),
+            ["virtues-server-v0.1.5-x86_64-linux.tar.gz".to_string(), "virtues-v0.1.5-x86_64-linux.tar.gz".to_string()]
+        );
+        assert_eq!(tarball_names("edge", "aarch64", "darwin")[1], "virtues-edge-aarch64-darwin.tar.gz");
+    }
+
+    /// A folder holding a release from B on names it under the new prefix,
+    /// and the right file is picked from it.
+    #[tokio::test]
+    async fn a_folder_with_the_new_tarball_name_is_read() {
+        let names = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>().into_iter();
+        let folder = names(&["virtues-server-v0.3.0-aarch64-darwin.tar.gz", "virtues-postgres-18-aarch64-darwin.tar.gz"]);
+        assert_eq!(tag_in_folder(folder, "aarch64", "darwin").unwrap(), "v0.3.0");
+
+        let tmp = tempfile::tempdir().unwrap();
+        let mut cfg = InstallConfig::at(
+            &<crate::platform::macos::MacOs as crate::platform::Platform>::LAYOUT,
+            tmp.path().join("prefix"),
+            tmp.path().join("state"),
+        );
+        cfg.artifacts_dir = Some(tmp.path().to_path_buf());
+        assert_eq!(tarball_in_release(&cfg, "v0.3.0", "aarch64", "darwin").await.unwrap(), "virtues-v0.3.0-aarch64-darwin.tar.gz");
+        fs::write(tmp.path().join("virtues-server-v0.3.0-aarch64-darwin.tar.gz"), b"x").unwrap();
+        assert_eq!(tarball_in_release(&cfg, "v0.3.0", "aarch64", "darwin").await.unwrap(), "virtues-server-v0.3.0-aarch64-darwin.tar.gz");
     }
 
     /// The regression that matters: adopting the slot layout must not destroy

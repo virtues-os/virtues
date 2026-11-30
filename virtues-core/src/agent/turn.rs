@@ -28,7 +28,7 @@ pub(super) struct TurnState {
     /// The names of the tools this turn offers. The model can name any tool
     /// in a call, and the executor runs whatever it is handed, so a call to
     /// a tool the turn did not offer is refused here. Without this a run's
-    /// tool list (an applet's `allowed-tools`, the applet allowlist) only
+    /// tool list (a skill's `allowed-tools`, the skill allowlist) only
     /// decided what the model was shown.
     offered: std::collections::HashSet<String>,
 }
@@ -526,7 +526,7 @@ mod tests {
     }
 
     /// The model can name a tool the turn never offered, and the executor
-    /// would run it. An applet whose `allowed-tools` leaves out `sql_write`
+    /// would run it. A skill whose `allowed-tools` leaves out `sql_write`
     /// must not get it by asking.
     #[tokio::test]
     async fn a_call_to_a_tool_the_turn_did_not_offer_is_refused() {

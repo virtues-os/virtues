@@ -250,6 +250,17 @@ async fn fetch_names(
         };
     }
 
+    // A run of browsing is named "Browsing, Tuesday evening" until you name it.
+    if kind == "browsing" {
+        return match crate::api::browsing::labels(pool, ids).await {
+            Ok(labels) => labels.into_iter().map(|(id, label)| (id, label, None, None)).collect(),
+            Err(e) => {
+                tracing::warn!("[refs] browsing lookup failed: {}", e);
+                Vec::new()
+            }
+        };
+    }
+
     // A conversation with no title yet is named by its day and part of day,
     // in that day's zone (`api::conversations::labels`).
     if kind == "conversation" {

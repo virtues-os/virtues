@@ -12,14 +12,14 @@
  * resumes the next day. What the arrows do is in lib/backgrounds/browse.ts,
  * which loads with the home control rather than at launch.
  *
- * A site of yours can be the background too (`site:<applet id>`). Home draws
+ * A site of yours can be the background too (`site:<skill id>`). Home draws
  * it behind a new chat and it takes clicks (ChatView); the window's painting
  * shows nothing under it.
  */
 
 import { backendUrl } from '$lib/config/backend';
-import { getAssistantProfile, listApplets, request, updateUiPreferences } from '$lib/api/client';
-import { isYours } from '$lib/applets/kind';
+import { getAssistantProfile, listSkills, request, updateUiPreferences } from '$lib/api/client';
+import { isYours } from '$lib/skills/kind';
 import { getTheme, isThemeDark } from '$lib/utils/theme';
 import { BUILTIN_STYLES, isBuiltin, isStarter, starterFileUrl } from '$lib/backgrounds/builtin';
 import {
@@ -63,7 +63,7 @@ export type Shown =
 	| { kind: 'none' }
 	| { kind: 'picture'; key: string; avif: string; src: string; title: string; dim: boolean; strip: boolean; focus: [number, number]; ink: SceneInk; sample: string }
 	| { kind: 'drawn'; key: string; renderer: DrawnRenderer; params: unknown }
-	| { kind: 'site'; key: string; appletId: string };
+	| { kind: 'site'; key: string; skillId: string };
 
 /**
  * Whether it fades up out of the bottom of the window. Watercolors are
@@ -75,7 +75,7 @@ export function isStrip(s: Shown): boolean {
 	return s.kind === 'drawn' || (s.kind === 'picture' && s.strip);
 }
 
-/** A site that can be the background: its applet id and its name. */
+/** A site that can be the background: its skill id and its name. */
 export interface BackgroundSite {
 	id: string;
 	name: string;
@@ -221,7 +221,7 @@ class BackgroundStore {
 		const setting = parseSetting(this.setting);
 		if (setting.kind === 'default') return { kind: 'lake' };
 		if (setting.kind === 'plain') return { kind: 'none' };
-		if (setting.kind === 'site') return { kind: 'site', key: setting.id, appletId: setting.id };
+		if (setting.kind === 'site') return { kind: 'site', key: setting.id, skillId: setting.id };
 		const today = this.today;
 		if (!today) {
 			// Still loading: draw nothing rather than flash the lake. Loaded and
@@ -296,8 +296,8 @@ class BackgroundStore {
 	async ensureSites(): Promise<void> {
 		if (this.sites !== null) return;
 		try {
-			const applets = await listApplets();
-			this.sites = applets
+			const skills = await listSkills();
+			this.sites = skills
 				.filter((a) => a.kind === 'site' && !a.archived_at)
 				.sort((a, b) => Number(isYours(b)) - Number(isYours(a)) || a.name.localeCompare(b.name))
 				.map((a) => ({ id: a.id, name: a.name }));

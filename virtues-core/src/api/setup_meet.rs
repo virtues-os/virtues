@@ -1283,7 +1283,7 @@ pub async fn accept_tasks(pool: &PgPool, suggestion_id: &str, thread_id: &str, t
 
 // ── The skill's discoveries ─────────────────────────────────────────────────
 
-/// The shipped `meet-yourself` skill (`applets/meet-yourself/SKILL.md`).
+/// The shipped `meet-yourself` skill (`skills/meet-yourself/SKILL.md`).
 pub const SKILL_ID: &str = "meet-yourself";
 /// The skill runs only when the pass wrote at least this many days.
 const MIN_DAYS_FOR_SKILL: usize = 5;
@@ -1363,10 +1363,10 @@ async fn run_skill(pool: &PgPool, input: &Input) -> Result<Vec<Card>> {
     )
     .fetch_optional(pool)
     .await?;
-    let deps = crate::applet_runner::RunnerDeps { db: pool.clone(), yjs: crate::server::yjs::YjsState::new(pool.clone()) };
+    let deps = crate::skill_runner::RunnerDeps { db: pool.clone(), yjs: crate::server::yjs::YjsState::new(pool.clone()) };
     let payload = serde_json::json!({ "message": skill_brief(input, first_read.as_deref()) });
-    let result = crate::applet_runner::run_applet(&deps, SKILL_ID, "message", Some(&payload)).await?;
-    if result.status != crate::applet_runner::AppletRunStatus::Success {
+    let result = crate::skill_runner::run_skill(&deps, SKILL_ID, "message", Some(&payload)).await?;
+    if result.status != crate::skill_runner::SkillRunStatus::Success {
         tracing::warn!(status = ?result.status, error = ?result.error, "setup meet: the skill did not finish");
         return Ok(Vec::new());
     }

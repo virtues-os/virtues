@@ -1,8 +1,8 @@
 //! The thread pass's evidence and writes. The pass itself is a shipped
-//! skill, `applets/thread-pass/SKILL.md`: its gate picks the threads that are
+//! skill, `skills/thread-pass/SKILL.md`: its gate picks the threads that are
 //! due, its prompt says what to do, and its limits cap what it spends. The
 //! runner runs its prompt once per due thread (`each: thread`,
-//! `applet_runner::run_each_thread`) and calls [`open`] and [`close`] around
+//! `skill_runner::run_each_thread`) and calls [`open`] and [`close`] around
 //! each pass.
 //!
 //! For a thread, SQL gathers a pack: the thread's description, target and
@@ -127,8 +127,8 @@ pub async fn run_now(pool: &PgPool, yjs_state: &YjsState, thread_id: &str) -> Re
         return Err(crate::error::Error::NotFound(format!("No open thread {thread_id}")));
     }
     let started = Utc::now();
-    let deps = crate::applet_runner::RunnerDeps { db: pool.clone(), yjs: yjs_state.clone() };
-    let run = crate::applet_runner::run_applet(&deps, SKILL_ID, "manual", Some(&serde_json::json!({ "thread_id": thread_id })))
+    let deps = crate::skill_runner::RunnerDeps { db: pool.clone(), yjs: yjs_state.clone() };
+    let run = crate::skill_runner::run_skill(&deps, SKILL_ID, "manual", Some(&serde_json::json!({ "thread_id": thread_id })))
         .await?;
     let cost_micros: i64 = match &run.run_id {
         Some(id) => {
@@ -145,7 +145,10 @@ pub async fn run_now(pool: &PgPool, yjs_state: &YjsState, thread_id: &str) -> Re
             .fetch_one(pool)
             .await?;
     let suggestion: Option<String> = sqlx::query_scalar(
-        "SELECT sentence FROM app_suggestions WHERE thread_id = $1 AND created_at >= $2 ORDER BY created_at DESC LIMIT 1",
+        // A filing you took out of the thread (`suggestions::set_aside_filing`)
+        // was never this pass's suggestion.
+        "SELECT sentence FROM app_suggestions WHERE thread_id = $1 AND created_at >= $2 \
+         AND NOT payload ? 'taken_out' ORDER BY created_at DESC LIMIT 1",
     )
     .bind(thread_id)
     .bind(started)
@@ -345,8 +348,11 @@ pub(crate) async fn build_pack(pool: &PgPool, thread_id: &str) -> Result<Pack> {
         }
     }
 
+    // Filings you took out of the thread name no record here and are kept
+    // from coming back by `suggestions::filing_seen`, so they are left out.
     let suggested: Vec<(String, String)> = sqlx::query_as(
-        "SELECT sentence, status FROM app_suggestions WHERE thread_id = $1 ORDER BY created_at DESC LIMIT 20",
+        "SELECT sentence, status FROM app_suggestions WHERE thread_id = $1 \
+         AND NOT payload ? 'taken_out' ORDER BY created_at DESC LIMIT 20",
     )
     .bind(thread_id)
     .fetch_all(pool)

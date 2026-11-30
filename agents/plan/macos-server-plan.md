@@ -91,7 +91,7 @@ The ones that shape the design:
   [build/deployment.md](../build/deployment.md) ("Privilege") says why.
 - **The sandbox is systemd.** `sandbox::Unit` builds a transient unit's
   properties and runs it with `sudo -n systemd-run`; `api/code.rs` and
-  `applet_runner/sandboxed.rs` use it, and `door.rs` runs its own
+  `skill_runner/sandboxed.rs` use it, and `door.rs` runs its own
   `systemd-run`. Off Linux, a release build of `api/code.rs` refuses to run
   model code at all, which is the right behavior until the sandbox has a Mac
   backend.

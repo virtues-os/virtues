@@ -376,7 +376,7 @@ pub async fn list_chats(pool: &PgPool, limit: i64) -> Result<ChatListResponse> {
 }
 
 /// The person has this chat on screen as of now: every reply in it so far is
-/// read. Upserted, so the first open of a chat an applet started makes its row;
+/// read. Upserted, so the first open of a chat a skill started makes its row;
 /// an id with no chat behind it (a new chat not yet sent) is a no-op.
 pub async fn mark_seen(pool: &PgPool, chat_id: &str) -> Result<()> {
     sqlx::query(

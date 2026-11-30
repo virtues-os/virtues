@@ -1,4 +1,6 @@
 [
+  "add_note",
+  "answer_in_chat",
   "browse",
   "browser_click",
   "browser_handoff",
@@ -35,6 +37,8 @@
   "sql_query",
   "sql_write",
   "sudo",
+  "suggest_task",
+  "tell_skill",
   "think",
   "update_skill_memory",
   "update_task",

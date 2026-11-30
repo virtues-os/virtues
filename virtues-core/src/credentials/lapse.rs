@@ -147,7 +147,7 @@ async fn set_marker(pool: &PgPool, since: Option<DateTime<Utc>>) -> Result<()> {
 
 /// Revoke every active connection of a `release_on_lapse` source.
 async fn release(pool: &PgPool) -> Result<()> {
-    let keys: Vec<String> = crate::applet_templates::list_sources_sorted()
+    let keys: Vec<String> = crate::skill_templates::list_sources_sorted()
         .into_iter()
         .filter(|s| s.release_on_lapse)
         .map(|s| s.id)

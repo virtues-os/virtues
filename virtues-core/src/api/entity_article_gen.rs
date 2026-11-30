@@ -7,7 +7,7 @@
 //! prompt is the whole job. Everything after the first draft — deciding the
 //! article is due, researching what changed, and making a surgical edit that
 //! cannot lose a sentence the person wrote — belongs to the `wiki_editor`
-//! applet and its agent phase, which is the only place a Yjs-aware writer can
+//! skill and its agent phase, which is the only place a Yjs-aware writer can
 //! run.
 //!
 //! It is an *article*, not a summary: it summarizes nothing, because the thing
@@ -34,7 +34,7 @@
 //! What makes that safe is not a second consent but four small gates, all in
 //! `wiki_editor`: `maintenance <> 'never'`, no human edit inside six hours,
 //! rested past its interval (30 days for an entity, 7 for a year or thing),
-//! and the evidence fingerprint actually moved — then one article per applet
+//! and the evidence fingerprint actually moved — then one article per skill
 //! run, at most one run an hour. And it is disclosed where it is read rather
 //! than in a settings page: every article carries a colophon saying "The
 //! wiki editor wrote this and keeps it current", with the off switch in that line.
@@ -71,12 +71,12 @@ struct DueEntity {
 
 /// Write a subject's first article, now, because someone asked for it.
 ///
-/// This is the create path, and it is the one an applet subprocess can safely
+/// This is the create path, and it is the one a skill subprocess can safely
 /// take: a page with `content` and no `yjs_state` seeds its CRDT correctly on
 /// first open. Re-writing an existing article is refused rather than silently
 /// dropped: a subprocess has no `YjsState`, so its rewrite of a page with live
 /// CRDT state would be discarded by the next save. Revisions go through the
-/// wiki_editor applet's AGENT phase.
+/// wiki_editor skill's AGENT phase.
 pub async fn write_entity_article_now(
     pool: &PgPool,
     subject_type: &str,
@@ -493,7 +493,7 @@ fn cap(s: &str, n: usize) -> String {
 ///
 /// Background writing must not ride the slot the owner picked for
 /// conversation. It silently did, and the effect was that choosing a premium
-/// model to talk to made every applet premium too — the same call costing 15×
+/// model to talk to made every skill premium too — the same call costing 15×
 /// more without anyone deciding that. There is also no per-day spend ceiling
 /// anywhere in the system, so the model slot is the actual cost control.
 ///

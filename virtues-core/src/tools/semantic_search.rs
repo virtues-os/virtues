@@ -175,6 +175,10 @@ impl SemanticSearchTool {
             "message_session" | "email_session" | "ai_chat_session" | "audio_session" => Some(r.record_id.clone()),
             _ => None,
         };
+        // No model reads your browsing (the project owner, 2026-11-30: "No
+        // model"), so runs of browsing stay out of what this tool hands the
+        // model. They are still found by your own search on the server.
+        results.retain(|r| !MODEL_NEVER_SEES.contains(&r.ontology.as_str()));
         results = collapse(results, conversation_of, CONVERSATION_SLOTS);
         results.truncate(want);
         // An untitled conversation hit is named by its day, as its page is.
@@ -190,6 +194,7 @@ impl SemanticSearchTool {
                 .map_err(|e| ToolError::ExecutionFailed(format!("Semantic search failed: {}", e)))?
                 .into_iter()
                 .collect();
+
 
         // Each hit's time on the owner's clock, and spelled out with its
         // weekday, so the reply quotes a time instead of converting one.
@@ -231,6 +236,7 @@ impl SemanticSearchTool {
                     route
                 } else if is_conversation(&r.ontology) {
                     format!("/conversation/{}", r.record_id)
+
                 } else {
                     format!("/record/{}/{}", r.ontology, r.record_id)
                 };
@@ -286,6 +292,9 @@ impl SemanticSearchTool {
         Ok(ToolResult::success(body))
     }
 }
+
+/// Ontologies this tool never returns to the model.
+const MODEL_NEVER_SEES: &[&str] = &["browsing_session"];
 
 /// The most results one message conversation may hold.
 const CONVERSATION_SLOTS: usize = 2;

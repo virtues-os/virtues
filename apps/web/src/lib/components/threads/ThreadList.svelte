@@ -104,11 +104,15 @@
 		status?: string;
 		/** Has a row in `app_thread_items`, so it takes part in the order. */
 		ordered: boolean;
+		/** Why your server filed it here, when it did (Adding: Automatic). */
+		filedBecause?: string;
 	}
 
 	/** What a member is, from its route: its word, and the group it is listed in. */
 	function kindOf(url: string): [string, string] {
 		if (url.startsWith('/chat/')) return ['Chat', 'Chats'];
+		if (url.startsWith('/conversation/')) return ['Conversation', 'Conversations'];
+		if (url.startsWith('/browsing/')) return ['Browsing', 'Browsing'];
 		if (url.startsWith('/record/calendar_event/')) return ['Event', 'Events'];
 		if (url.startsWith('/record/communication_message/') || url.startsWith('/record/communication_email/')) return ['Message', 'Messages'];
 		if (url.startsWith('/record/')) return ['Record', 'Records'];
@@ -129,7 +133,7 @@
 		return PICTURE.test(name) ? 'mynaui:image' : 'mynaui:file';
 	}
 	const PICTURE = /\.(png|jpe?g|gif|webp|avif)$/i;
-	const GROUP_ORDER = ['Pages', 'Files', 'Links', 'Chats', 'Events', 'Messages', 'Records', 'People', 'Places', 'Organizations', 'Things', 'Days', 'Other'];
+	const GROUP_ORDER = ['Pages', 'Files', 'Links', 'Chats', 'Conversations', 'Browsing', 'Events', 'Messages', 'Records', 'People', 'Places', 'Organizations', 'Things', 'Days', 'Other'];
 	/** The groups each choice of `show` lists; `all` lists every group. */
 	const SHOWN: Record<ShowKind, string[] | null> = {
 		all: null,
@@ -163,6 +167,7 @@
 					role: i.role,
 					status: statusOverride[i.url] ?? i.status ?? undefined,
 					ordered: true,
+					filedBecause: i.added_by === 'model' ? (i.reason?.replace(/\.+$/, '') ?? undefined) : undefined,
 				};
 			});
 		const listed = new Set(ordered.map((r) => r.url));
@@ -740,6 +745,10 @@
 		</button>
 		{#if r.status === 'failed'}
 			<span class="retry">Reading failed. <TextAction inline onclick={() => retry(r.url)}>Try again</TextAction></span>
+		{:else if r.filedBecause && !readonly}
+			<span class="retry"
+				>Filed: {r.filedBecause}. <TextAction inline onclick={() => void removeFromProject(thread, r.url)}>Remove</TextAction></span
+			>
 		{/if}
 {/snippet}
 

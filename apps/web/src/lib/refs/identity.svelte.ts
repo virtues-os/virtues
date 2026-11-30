@@ -22,7 +22,7 @@ import { pagesStore } from '$lib/stores/pages.svelte';
 import { projectStore } from '$lib/stores/project.svelte';
 import { windowShellStore } from '$lib/stores/window-shell.svelte';
 import { parseRef } from '$lib/utils/refRoutes';
-import { renameConversation } from '$lib/conversations/api';
+import { renameBrowsing, renameConversation } from '$lib/conversations/api';
 
 export interface Identity {
 	kind: string;
@@ -36,13 +36,15 @@ export interface Identity {
  * A chat, page or thread also has its own icon and color; a conversation
  * only has a name.
  */
-export type OwnedKind = 'chat' | 'page' | 'thread' | 'conversation';
+export type OwnedKind = 'chat' | 'page' | 'thread' | 'conversation' | 'browsing';
+
+const OWNED_KINDS: readonly OwnedKind[] = ['chat', 'page', 'thread', 'conversation', 'browsing'];
 
 export function ownedRef(url: string): { kind: OwnedKind; id: string } | null {
 	const ref = parseRef(url);
 	if (!ref) return null;
-	if (ref.kind === 'chat' || ref.kind === 'page' || ref.kind === 'thread' || ref.kind === 'conversation') {
-		return { kind: ref.kind, id: ref.id };
+	if (OWNED_KINDS.includes(ref.kind as OwnedKind)) {
+		return { kind: ref.kind as OwnedKind, id: ref.id };
 	}
 	return null;
 }
@@ -53,6 +55,7 @@ export function untitled(kind: string): string {
 	if (kind === 'page') return 'Untitled page';
 	if (kind === 'thread') return 'Untitled thread';
 	if (kind === 'conversation') return 'Conversation';
+	if (kind === 'browsing') return 'Browsing';
 	return 'Untitled';
 }
 
@@ -90,7 +93,7 @@ function storeIdentity(url: string): Identity | null {
  * named by its date, and a view titles it better ("Wednesday, 30 September")
  * than its id would; an app screen has no record at all.
  */
-const NAMED = new Set(['chat', 'page', 'thread', 'conversation', 'person', 'place', 'org', 'thing', 'file', 'record']);
+const NAMED = new Set(['chat', 'page', 'thread', 'conversation', 'browsing', 'person', 'place', 'org', 'thing', 'file', 'record']);
 
 /** Resolved identities by url, filled in batches as surfaces ask. */
 const resolved = new SvelteMap<string, RefIdentity>();
@@ -201,6 +204,8 @@ export async function renameRef(url: string, title: string): Promise<boolean> {
 			await projectStore.update(owned.id, { name: title });
 		} else if (owned?.kind === 'conversation') {
 			await renameConversation(owned.id, title.trim() || null);
+		} else if (owned?.kind === 'browsing') {
+			await renameBrowsing(owned.id, title.trim() || null);
 		}
 		return true;
 	} catch (e) {

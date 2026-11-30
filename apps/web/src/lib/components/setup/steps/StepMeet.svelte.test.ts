@@ -211,11 +211,39 @@ describe('StepMeet, with little to read', () => {
 		api.getSetupReadiness.mockResolvedValue({ enough_days: false, sources: [] });
 		const onenter = open();
 		await settle();
-		expect(text()).toContain('Your server has nothing from it yet.');
+		expect(text()).toContain('Nothing has arrived yet.');
+		// With nothing to read, a pass would find nothing: no way to start one.
+		expect(button("Continue with what's here")).toBeUndefined();
 		button('Skip for now')!.click();
 		expect(onenter).toHaveBeenCalledWith('/chat');
 		expect(api.startSetupPass).not.toHaveBeenCalled();
 		expect(localStorage.getItem('virtues:meet-skipped')).toBe('yes');
+	});
+
+	it('asks again about a pass that ended with nothing, and lets it run again', async () => {
+		const empty = { ...base(), pass: { state: 'done' as const, started_at: '2026-11-23T09:00:00Z' }, days: [], compose: composed({ state: 'skipped', first_read: null, quote: null, tasks: {} }) };
+		api.getSetupMeet.mockResolvedValue(empty);
+		api.getSetupReadiness.mockResolvedValue({ enough_days: false, sources: ['messages'] });
+		open();
+		await settle();
+		expect(h1()).toBe('Your server has little to read yet');
+		expect(api.startSetupPass).not.toHaveBeenCalled();
+		api.getSetupMeet.mockResolvedValue(base());
+		button("Continue with what's here")!.click();
+		await settle();
+		expect(api.startSetupPass).toHaveBeenCalledTimes(1);
+	});
+
+	it('goes on by itself once enough has arrived while the page stands', async () => {
+		api.getSetupMeet.mockResolvedValue(fresh());
+		api.getSetupReadiness.mockResolvedValueOnce({ enough_days: false, sources: [] }).mockResolvedValue({ enough_days: true, sources: ['messages', 'health'] });
+		open();
+		await settle();
+		expect(h1()).toBe('Your server has little to read yet');
+		api.getSetupMeet.mockResolvedValueOnce(fresh()).mockResolvedValue(base());
+		await vi.advanceTimersByTimeAsync(15_000);
+		await settle();
+		expect(api.startSetupPass).toHaveBeenCalledTimes(1);
 	});
 
 	it('opens the phone step from Connect', async () => {

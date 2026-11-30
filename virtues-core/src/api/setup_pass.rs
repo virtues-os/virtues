@@ -54,7 +54,7 @@
 //! the wallet nothing and never count.
 //!
 //! The pass leaves those days unstamped: `narrated_at` stays NULL and no
-//! attempt is counted, so the hourly day writer (`applets/day_summary_eod`)
+//! attempt is counted, so the hourly day writer (`skills/day_summary_eod`)
 //! offers them as it offers any day it missed. It writes one day an hour,
 //! oldest first, takes any day before yesterday at any hour, and writes
 //! yesterday at the maintenance hour. Its catch-up takes only a day it can
@@ -324,8 +324,14 @@ pub async fn begin(pool: &PgPool) -> Result<DateTime<Utc>> {
             .fetch_one(&mut *tx)
             .await?;
     if let Some(at) = started {
-        tx.commit().await?;
-        return Ok(at);
+        // A pass that ended with nothing (no day written, nothing composed)
+        // ran before the data arrived. It does not count as the one pass:
+        // asking again starts over.
+        if !found_nothing(&mut tx).await? {
+            tx.commit().await?;
+            return Ok(at);
+        }
+        tracing::info!(first_started_at = %at, "setup pass: the earlier pass found nothing; starting again");
     }
     let at: DateTime<Utc> = sqlx::query_scalar(
         "UPDATE app_user_profile SET setup_pass_started_at = now(), setup_pass_suggested_at = NULL \
@@ -348,6 +354,22 @@ pub async fn begin(pool: &PgPool) -> Result<DateTime<Utc>> {
     tx.commit().await?;
     tracing::info!(started_at = %at, "setup pass: started");
     Ok(at)
+}
+
+/// Whether the pass that started has ended with nothing to show: every day
+/// settled and none written, and the compose step skipped. A pass still
+/// running has a day waiting or being written, or a compose step not yet
+/// skipped, so it is never taken for one.
+async fn found_nothing(tx: &mut sqlx::PgConnection) -> Result<bool> {
+    let (open, written): (i64, i64) = sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE state IN ('waiting', 'writing')), \
+                count(*) FILTER (WHERE state = 'written') FROM app_setup_pass_days",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    let compose: Option<String> =
+        sqlx::query_scalar("SELECT state FROM app_setup_meet WHERE id = 'meet'").fetch_optional(&mut *tx).await?;
+    Ok(open == 0 && written == 0 && compose.as_deref() == Some("skipped"))
 }
 
 /// Refuse without AI, else start the pass and run it in the background.
@@ -491,7 +513,7 @@ fn pass_features() -> Vec<&'static str> {
 /// `app_ai_calls` carries no tag for the pass, so its calls are found by
 /// what they record: one of [`pass_features`], made in this process, on or
 /// after `setup_pass_started_at`. "In this process" is `applet_run_id IS
-/// NULL`: the hourly day writer records the same features from an applet
+/// NULL`: the hourly day writer records the same features from a skill
 /// run, which carries its run id. A day page someone writes in the server in
 /// those minutes, such as a rewrite they ask for, records the same features
 /// and counts too, which can only stop the pass sooner. The one skill run
@@ -840,6 +862,27 @@ mod tests {
         .unwrap();
     }
 
+    /// A pass that ended with nothing ran before the data arrived: starting
+    /// again begins a new one. A pass that wrote a day, or is still running,
+    /// keeps its start.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_pass_that_found_nothing_starts_again(pool: PgPool) {
+        let first = begin(&pool).await.unwrap();
+        assert_eq!(begin(&pool).await.unwrap(), first, "a pass with days still waiting keeps its start");
+
+        sqlx::query("UPDATE app_setup_pass_days SET state = 'skipped', outcome = 'nothing'").execute(&pool).await.unwrap();
+        set_meet(&pool, "skipped").await;
+        let second = begin(&pool).await.unwrap();
+        assert!(second > first, "an empty pass does not count as the one pass");
+        let waiting: i64 = sqlx::query_scalar("SELECT count(*) FROM app_setup_pass_days WHERE state = 'waiting'").fetch_one(&pool).await.unwrap();
+        assert_eq!(waiting, DAYS);
+
+        sqlx::query("UPDATE app_setup_pass_days SET state = 'skipped'").execute(&pool).await.unwrap();
+        sqlx::query("UPDATE app_setup_pass_days SET state = 'written' WHERE date = (SELECT max(date) FROM app_setup_pass_days)").execute(&pool).await.unwrap();
+        set_meet(&pool, "skipped").await;
+        assert_eq!(begin(&pool).await.unwrap(), second, "a pass that wrote a day is the one pass");
+    }
+
     /// Starting twice keeps the first start and its days: the 7 finished
     /// days before today, each waiting, listed newest first.
     #[sqlx::test(migrations = "./migrations")]
@@ -968,7 +1011,7 @@ mod tests {
     }
 
     /// One recorded model call, the way the gateway client records it.
-    async fn ai_call(pool: &PgPool, feature: &str, route: Route, cost_micros: i64, applet_run_id: Option<&str>) {
+    async fn ai_call(pool: &PgPool, feature: &str, route: Route, cost_micros: i64, skill_run_id: Option<&str>) {
         crate::api::ai_calls::record_ai_call(
             pool,
             &AiCall {
@@ -976,7 +1019,7 @@ mod tests {
                 model: "m1".into(),
                 cost_micros,
                 route,
-                applet_run_id: applet_run_id.map(str::to_string),
+                skill_run_id: skill_run_id.map(str::to_string),
                 ..Default::default()
             },
         )

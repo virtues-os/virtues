@@ -31,7 +31,7 @@ pub struct WikiPerson {
     pub id: String,
     pub name: String,
     pub content: Option<String>,
-    /// Machine-written wikipedia-style record (entity_article applet). Never
+    /// Machine-written wikipedia-style record (entity_article skill). Never
     /// user-edited — `content`/`notes` carry the user's own writing.
     pub article: Option<String>,
     pub article_updated_at: Option<DateTime<Utc>>,
@@ -141,6 +141,8 @@ pub struct WikiPersonListItem {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WikiPlaceListItem {
     pub id: String,
+    /// The place's title (`place_review::titles`), so a place nobody named
+    /// reads as Home, the map's match or its city, not its coordinates.
     pub name: String,
     pub category: Option<String>,
     pub address: Option<String>,
@@ -679,7 +681,7 @@ pub async fn update_person(
 
     // An owner rename ends the contact's claim on the name: from here on the iOS
     // contacts ingest keeps its spellings as aliases and leaves `name` alone
-    // (see `contact_owns_name` in applets/ios_ingest/contacts.rs).
+    // (see `contact_owns_name` in skills/ios_ingest/contacts.rs).
     if req.name.is_some() {
         sqlx::query(
             "UPDATE wiki_people \
@@ -695,7 +697,7 @@ pub async fn update_person(
 
     // A picture the owner sets is theirs, and so is removing one (an empty
     // string, stored as no picture): the iOS contacts ingest never replaces
-    // either (see `contact_sets_picture` in applets/ios_ingest/contacts.rs).
+    // either (see `contact_sets_picture` in skills/ios_ingest/contacts.rs).
     if req.picture.is_some() {
         sqlx::query(
             "UPDATE wiki_people \
@@ -791,11 +793,17 @@ pub async fn list_wiki_places(pool: &PgPool) -> Result<Vec<WikiPlaceListItem>> {
     .await
     .map_err(|e| Error::Database(format!("Failed to list places: {}", e)))?;
 
+    // A place nobody named is stored under its coordinates. List it by the
+    // title the place questions and the timeline use: Home or Work, the map's
+    // match, or its city. A place with no stays has no title and keeps its name.
+    let ids: Vec<String> = rows.iter().map(|r| r.id.clone()).collect();
+    let mut titles = crate::api::place_review::titles(pool, &ids).await?;
+
     Ok(rows
         .into_iter()
         .map(|row| WikiPlaceListItem {
+            name: titles.remove(&row.id).map_or(row.name, |t| t.title),
             id: row.id,
-            name: row.name,
             category: row.category,
             address: row.address,
             ref_count: row.ref_count,

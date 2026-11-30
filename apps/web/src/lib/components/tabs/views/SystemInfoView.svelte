@@ -5,7 +5,7 @@
 	 *
 	 * It opens with one sentence for the first thing that needs you
 	 * (`serverLead` in lib/settings/serverStatus.ts). Below it: the disk and
-	 * the backup, a row each for Updates, Search and Applets with where each
+	 * the backup, a row each for Updates, Search and Skills with where each
 	 * stands, the last 24 hours from the server's stored samples
 	 * (`/system/history`), and the machine's name, system and uptime, with a
 	 * row for moving your server to another computer (coming soon). For
@@ -28,7 +28,7 @@
 		getBackupStatus,
 		getSearchStatus,
 		getUpdateStatus,
-		listApplets,
+		listSkills,
 		type BackupStatus,
 		type SearchStatus,
 		type UpdateStatus,
@@ -38,7 +38,7 @@
 	import { openSettingsPage } from '$lib/settings/focus';
 	import {
 		DISK_FULL_PCT,
-		appletsValue,
+		skillsValue,
 		dataDisk,
 		diskUsedPct,
 		formatBytes,
@@ -48,7 +48,7 @@
 		upFor,
 		type Health,
 	} from '$lib/settings/serverStatus';
-	import { needsYou } from '$lib/applets/standing';
+	import { needsYou } from '$lib/skills/standing';
 	import { formatTemperature } from '$lib/utils/units';
 	import { units } from '$lib/stores/units.svelte';
 
@@ -107,8 +107,8 @@
 	let backup = $state<BackupStatus | null>(null);
 	let update = $state<UpdateStatus | null>(null);
 	let search = $state<SearchStatus | null>(null);
-	/** Names of the applets that need you; null until the list loads. */
-	let appletsNeedingYou = $state<string[] | null>(null);
+	/** Names of the skills that need you; null until the list loads. */
+	let skillsNeedingYou = $state<string[] | null>(null);
 	/** Whether the troubleshooting fold is open, set by the fold's contents. */
 	let troubleOpen = $state(false);
 	let rawOpen = $state(false);
@@ -156,10 +156,10 @@
 	}
 
 	async function loadRows() {
-		const [b, s, a] = await Promise.allSettled([getBackupStatus(), getSearchStatus(), listApplets()]);
+		const [b, s, a] = await Promise.allSettled([getBackupStatus(), getSearchStatus(), listSkills()]);
 		backup = b.status === 'fulfilled' ? b.value : null;
 		search = s.status === 'fulfilled' ? s.value : null;
-		appletsNeedingYou = a.status === 'fulfilled' ? a.value.filter((applet) => needsYou(applet)).map((applet) => applet.name) : null;
+		skillsNeedingYou = a.status === 'fulfilled' ? a.value.filter((skill) => needsYou(skill)).map((skill) => skill.name) : null;
 	}
 
 	onMount(() => {
@@ -205,7 +205,7 @@
 	// ─── The opening sentence and the rows ──────────────────────────────────
 
 	const disk = $derived(dataDisk(t?.disks ?? []));
-	const lead = $derived(serverLead({ health, disk, backup, appletsNeedingYou }));
+	const lead = $derived(serverLead({ health, disk, backup, skillsNeedingYou }));
 	const diskPct = $derived(disk ? diskUsedPct(disk) : 0);
 
 	// ─── Last 24 hours ──────────────────────────────────────────────────────
@@ -393,7 +393,7 @@
 				label="Server tasks"
 				help="What runs on its own, and how its last runs went."
 				href="/virtues/server-tasks"
-				value={appletsValue(appletsNeedingYou)}
+				value={skillsValue(skillsNeedingYou)}
 			/>
 		</section>
 

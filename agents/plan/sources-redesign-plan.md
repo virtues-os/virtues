@@ -31,7 +31,7 @@ No page marks anything as on or off your server.
 
 ## What exists today
 
-- `applets/sources.toml` lists 11 sources: iPhone, Mac, Google, Notion,
+- `skills/sources.toml` lists 11 sources: iPhone, Mac, Google, Notion,
   Strava, Plaid, GitHub (stars), X (bookmarks), Instagram (saves), Grok
   (chats) and Chat History (a one-time import).
 - `virtues-core/src/tools/connection_registry.rs` `FEATURED` lists 9 MCP

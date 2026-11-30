@@ -63,7 +63,7 @@ export interface InboxItem {
 }
 
 /**
- * The icon a thing your server needs wears: a page for something an applet
+ * The icon a thing your server needs wears: a page for something a skill
  * wrote, a magnifier while search is rebuilt, and a warning for anything
  * that went wrong.
  */
@@ -99,12 +99,12 @@ const CHANGE_GLYPH: Record<Suggestion['kind'], string> = {
 };
 
 /**
- * A change the morning pass suggests, as a thing in the list. It says what
- * it would do and, where a task says when it is for, which thread it is for.
- * Only the List draws it.
+ * A change your server suggests, as a thing in the list. It says what it
+ * would do and, where a task says when it is for, which thread it is for. A
+ * suggestion about no thread says nothing there. Only the List draws it.
  */
 export function changeItem(s: Suggestion): InboxItem {
-	return { key: `change:${s.id}`, kind: 'insight', ring: 2, title: s.sentence, glyph: CHANGE_GLYPH[s.kind], meta: s.thread_name, threadId: s.thread_id, change: s };
+	return { key: `change:${s.id}`, kind: 'insight', ring: 2, title: s.sentence, glyph: CHANGE_GLYPH[s.kind], meta: s.thread_name ?? '', threadId: s.thread_id, change: s };
 }
 
 /** How many rows a section of the List shows before "Show all". */

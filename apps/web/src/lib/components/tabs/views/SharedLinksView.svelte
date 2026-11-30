@@ -4,7 +4,7 @@
 	 * this server has shared, in one place.
 	 *
 	 * Working links are rows with copy and turn off; turned-off and expired
-	 * ones fold underneath. A link's title opens the page, chat or applet it
+	 * ones fold underneath. A link's title opens the page, chat or skill it
 	 * came from, where its Share modal updates it. The links themselves are
 	 * served by the door (`api::publications`), and only while this server is
 	 * on. A link that asks the server for data each time it opens says so in
@@ -24,7 +24,7 @@
 	import LoadError from '$lib/components/settings/LoadError.svelte';
 	import { listPublications, revokePublication, type Publication } from '$lib/api/client';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
-	import { homeRoute } from '$lib/applets/routes';
+	import { homeRoute } from '$lib/skills/routes';
 
 	let all = $state<Publication[]>([]);
 	let loading = $state(true);

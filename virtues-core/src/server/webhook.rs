@@ -9,7 +9,7 @@
 //! actions anchored to IT (`app_skills.device_id`); the on-box console
 //! (loopback) may drive any action.
 //!
-//! The unified `applet_runner::run_applet` enforces trigger validation,
+//! The unified `skill_runner::run_applet` enforces trigger validation,
 //! condition evaluation, and dispatch. This handler only does auth + routing.
 
 use std::sync::Arc;
@@ -22,7 +22,7 @@ use axum::{
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::applet_runner::{AppletRunStatus, RunnerDeps};
+use crate::skill_runner::{SkillRunStatus, RunnerDeps};
 use crate::api::chat::ChatCancellationState;
 use crate::database::Database;
 use crate::middleware::auth::AuthUser;
@@ -91,7 +91,7 @@ impl axum::extract::FromRef<AppState> for crate::api::live_turn::LiveTurns {
 /// 4. Dispatch via `run_applet(.., "webhook", payload)`.
 pub async fn webhook(
     State(state): State<AppState>,
-    crate::server::api::applets::AppletIdPath(applet_id): crate::server::api::applets::AppletIdPath,
+    crate::server::api::skills::SkillIdPath(skill_id): crate::server::api::skills::SkillIdPath,
     user: AuthUser,
     headers: HeaderMap,
     payload: std::result::Result<Json<Value>, JsonRejection>,
@@ -114,7 +114,7 @@ pub async fn webhook(
         Ok(Json(v)) => v,
         Err(rej) => {
             tracing::warn!(
-                applet_id = %applet_id,
+                skill_id = %skill_id,
                 rejection = %rej,
                 content_length = ?headers.get("content-length"),
                 "webhook body rejected by Json extractor; returning 409 (retryable)"
@@ -145,7 +145,7 @@ pub async fn webhook(
             Value::Object(_) => "object",
         };
         tracing::warn!(
-            applet_id = %applet_id,
+            skill_id = %skill_id,
             kind = %kind,
             "webhook body is not a JSON object; returning 409 (retryable)"
         );
@@ -163,9 +163,9 @@ pub async fn webhook(
     // `user` (AuthUser) is already proven by the hard extractor above: the
     // request arrived over iroh with an allowlisted key (or from the on-box
     // console). Confirm the action exists, then that this device owns it.
-    tracing::debug!(device_id = %user.device_id, applet_id = %applet_id, "webhook authed by proven key");
+    tracing::debug!(device_id = %user.device_id, skill_id = %skill_id, "webhook authed by proven key");
 
-    if crate::scheduler::applets::get_applet(state.db.pool(), &applet_id)
+    if crate::scheduler::skills::get_skill(state.db.pool(), &skill_id)
         .await
         .is_err()
     {
@@ -182,20 +182,20 @@ pub async fn webhook(
     // only from the owner's own devices) is likewise owner-level.
     if user.device_id != crate::middleware::auth::CONSOLE_DEVICE_ID {
         // FAIL CLOSED. `.unwrap_or(None)` here meant a database error produced
-        // `None`, which the `if let Some` below reads as "this applet has no
+        // `None`, which the `if let Some` below reads as "this skill has no
         // device anchor, so anyone may drive it" — the authorization check was
         // skipped by the very thing that should have denied it. An ownership
         // question we could not answer must never resolve to "allowed".
-        let applet_device: Option<String> =
+        let skill_device: Option<String> =
             match sqlx::query_scalar("SELECT device_id FROM app_skills WHERE id = $1")
-                .bind(&applet_id)
+                .bind(&skill_id)
                 .fetch_one(state.db.pool())
                 .await
             {
                 Ok(d) => d,
                 Err(e) => {
                     tracing::error!(
-                        applet_id = %applet_id,
+                        skill_id = %skill_id,
                         proven_device = %user.device_id,
                         error = %e,
                         "webhook: could not resolve action ownership - denying"
@@ -207,12 +207,12 @@ pub async fn webhook(
                         .into_response();
                 }
             };
-        if let Some(owner_device) = applet_device {
+        if let Some(owner_device) = skill_device {
             if owner_device != user.device_id {
                 tracing::warn!(
-                    applet_id = %applet_id,
+                    skill_id = %skill_id,
                     proven_device = %user.device_id,
-                    applet_device = %owner_device,
+                    skill_device = %owner_device,
                     "webhook: proven device does not own this action"
                 );
                 return (
@@ -236,9 +236,9 @@ pub async fn webhook(
     // that device's every delivery until the row aged past RUN_STALE_TTL_SECS.
     // Spawned, it finishes and records its outcome whoever is still listening.
     let run = {
-        let applet_id = applet_id.clone();
+        let skill_id = skill_id.clone();
         tokio::spawn(async move {
-            crate::applet_runner::run_applet(&deps, &applet_id, "webhook", Some(&body)).await
+            crate::skill_runner::run_skill(&deps, &skill_id, "webhook", Some(&body)).await
         })
     };
     let outcome = match run.await {
@@ -248,7 +248,7 @@ pub async fn webhook(
 
     match outcome {
         Ok(result) => match result.status {
-            AppletRunStatus::Success => (
+            SkillRunStatus::Success => (
                 StatusCode::OK,
                 Json(WebhookResponse {
                     run_id: result.run_id,
@@ -263,7 +263,7 @@ pub async fn webhook(
             // 409 so the client keeps the records and resends on the next
             // cycle. `skipped` is not a 5xx, so it never trips the device's
             // server-error circuit breaker.
-            AppletRunStatus::Skipped => (
+            SkillRunStatus::Skipped => (
                 StatusCode::CONFLICT,
                 Json(WebhookResponse {
                     run_id: result.run_id,
@@ -276,7 +276,7 @@ pub async fn webhook(
             // device must keep the batch and resend rather than delete it. A
             // retryable 409 (not a 5xx) leaves the circuit breaker alone; the
             // post succeeds once the rolling window frees the budget.
-            AppletRunStatus::BudgetExceeded => (
+            SkillRunStatus::BudgetExceeded => (
                 StatusCode::CONFLICT,
                 Json(WebhookResponse {
                     run_id: result.run_id,
@@ -284,19 +284,19 @@ pub async fn webhook(
                 }),
             )
                 .into_response(),
-            AppletRunStatus::Forbidden => (
+            SkillRunStatus::Forbidden => (
                 StatusCode::FORBIDDEN,
                 Json(serde_json::json!({
                     "error": result.error.unwrap_or_else(|| "webhook trigger not allowed".into()),
                 })),
             )
                 .into_response(),
-            AppletRunStatus::NotFound => (
+            SkillRunStatus::NotFound => (
                 StatusCode::NOT_FOUND,
                 Json(serde_json::json!({ "error": "action disabled or not found" })),
             )
                 .into_response(),
-            AppletRunStatus::Failed => (
+            SkillRunStatus::Failed => (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(serde_json::json!({
                     "error": "webhook action failed",
@@ -307,7 +307,7 @@ pub async fn webhook(
                 .into_response(),
             // Webhook dispatch awaits via `run_applet`, never `_detached`,
             // so this arm is unreachable in practice.
-            AppletRunStatus::Running => (
+            SkillRunStatus::Running => (
                 StatusCode::ACCEPTED,
                 Json(WebhookResponse {
                     run_id: result.run_id,

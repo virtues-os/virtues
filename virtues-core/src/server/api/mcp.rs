@@ -43,7 +43,7 @@ pub const PATH: &str = "/api/mcp";
 const INSTRUCTIONS: &str = "This is the owner's Virtues server: their own record of their life \
 (messages, calendar, health, places, pages and more) in Postgres. Before writing SQL, call \
 sql_query with operation \"list_tables\", then \"get_schema\" for the tables you need. \
-Pages and applets are the owner's; change them only when asked.";
+Pages and skills are the owner's; change them only when asked.";
 
 pub fn routes(state: &AppState) -> Router<AppState> {
     let pool = state.db.pool().clone();
@@ -202,10 +202,10 @@ mod tests {
         assert!(tools.iter().all(|t| !t.input_schema.is_empty()), "every tool has an input schema");
     }
 
-    /// An applet can be listed, read, checked, put and run over MCP, as from
+    /// A skill can be listed, read, checked, put and run over MCP, as from
     /// the CLI. Editing and deleting one is not offered.
     #[test]
-    fn applet_actions_follow_the_cli() {
+    fn skill_actions_follow_the_cli() {
         let allows = |action: &str| mcp_allows("skill", &serde_json::json!({ "action": action }));
         assert!(allows("list"));
         assert!(allows("get"));

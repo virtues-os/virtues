@@ -149,7 +149,7 @@ pub async fn finalize_credential(
 /// OAuth or by pasting new fields: seal the new secrets, reset its expiry, and
 /// set it `active` again. `Some(metadata)` replaces the row's metadata, as a
 /// new OAuth grant does; `None` keeps it. The row keeps its id, name and
-/// applets, so its syncs carry on from their cursors.
+/// skills, so its syncs carry on from their cursors.
 ///
 /// Returns `false` when there is nothing to repair: the row is gone, belongs
 /// to another source, or was disconnected. A disconnected (`revoked`) row
@@ -393,9 +393,9 @@ async fn missing_or_revoked(db: &PgPool, credential_id: &str) -> AuthError {
 /// Return the per-device fan-out map: `command-name → app_skills.id` for every
 /// ingest action row anchored to this device. The key is `command[0]` (the
 /// action's program name, e.g. `ios_ingest`), which the device uses to route a
-/// flush to `POST /webhook/{applet_id}`. All iOS streams share the single
+/// flush to `POST /webhook/{skill_id}`. All iOS streams share the single
 /// `ios_ingest` action and disambiguate via the `stream` field in the body.
-pub async fn fanout_applet_ids(
+pub async fn fanout_skill_ids(
     db: &PgPool,
     device_id: &str,
 ) -> Result<HashMap<String, String>> {

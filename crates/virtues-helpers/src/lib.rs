@@ -41,6 +41,6 @@ pub mod mac;
 pub mod transport;
 
 // Hot-path re-exports (used by every action subprocess binary).
-pub use contract::{AppletInput, AppletOutput};
+pub use contract::{SkillInput, SkillOutput};
 pub use db::connect_from_env;
 pub use input::{output, output_with_records, read_input};

@@ -1,17 +1,17 @@
-# Applet architecture
+# Skill architecture
 
-The implementation contract for the applet system: how core loads, reconciles
-and runs applets. What an applet *is* and why it has this shape is in the design record,
+The implementation contract for the skill system: how core loads, reconciles
+and runs skills. What a skill *is* and why it has this shape is in the design record,
 [`applets.md`](../record/applets.md). How to write one is
-[`applets/AUTHORING.md`](../../applets/AUTHORING.md) (builtin, compiled) and
-[`applets/AGENTS.md`](../../applets/AGENTS.md) (chat-authored, declarative).
+[`skills/AUTHORING.md`](../../skills/AUTHORING.md) (builtin, compiled) and
+[`skills/AGENTS.md`](../../skills/AGENTS.md) (chat-authored, declarative).
 This page does not repeat either.
 
-## An applet's shape is derived from its fields
+## A skill's shape is derived from its fields
 
-An applet is a folder with a `SKILL.md` (`applet_templates/skill.rs` reads
+A skill is a folder with a `SKILL.md` (`skill_templates/skill.rs` reads
 it; a `manifest.toml` in the state root is converted first by
-`applet_templates/convert.rs`). There is no `runtime` field. `gate` is a
+`skill_templates/convert.rs`). There is no `runtime` field. `gate` is a
 read-only query whose empty result skips the run, `run` naming code makes a
 subprocess, the body an agent loop (after `run`, if both are set), and a
 `view.html` with none of these is a view core never invokes. Code that needs
@@ -21,31 +21,31 @@ declares it.
 ## Field ownership
 
 `SKILL.md` keys and `app_skills` columns are disjoint: the file owns what
-the applet *is*, SQL owns what state it is *in* (`enabled`, the current
+the skill *is*, SQL owns what state it is *in* (`enabled`, the current
 schedule, `memory`, runs, a fanned-out `credential_id`). The per-field table is
 in AUTHORING.md's "Field ownership" and is kept there. The contract here is the
 direction: **reconcile writes folder → SQL, never the reverse**, and a UI
 toggle writes SQL only. A new field is assigned to exactly one side.
 
-## Two applet roots
+## Two skill roots
 
 | root | path on a box | env override | lifecycle |
 |---|---|---|---|
 | **shipped** | `/usr/local/share/virtues/applets` | `VIRTUES_APPLETS_DIR` | package data: root-owned, replaced wholesale each release |
 | **state** | `/var/lib/virtues/applets` | `VIRTUES_APPLET_STATE_DIR` | per-box state: service-owned, never touched by the installer |
 
-In a dev checkout they are `applets/` and the gitignored `.applet-state/`
-(`shipped_root()` / `state_root()` in `applet_templates/mod.rs`).
+In a dev checkout they are `skills/` and the gitignored `.applet-state/`
+(`shipped_root()` / `state_root()` in `skill_templates/mod.rs`).
 
 - Everything core writes at runtime goes to the state root: chat-authored
-  applets under `user/<name>/`, forks of shipped applets under their own
-  name, and the owner's changes to shipped applets under `overrides/`.
-- `resolve_applet_dir()` checks state first, so an applet in the state root
+  skills under `user/<name>/`, forks of shipped skills under their own
+  name, and the owner's changes to shipped skills under `overrides/`.
+- `resolve_applet_dir()` checks state first, so a skill in the state root
   **shadows** a shipped one with the same dir, and deleting it reverts to the
   shipped version.
 - Reconcile's system-row GC is guarded on the **shipped** root's template
   count, not the merged catalog's. A shipped root that failed to load plus one
-  authored applet is a non-empty catalog, and guarding on that would delete
+  authored skill is a non-empty catalog, and guarding on that would delete
   every system row.
 
 ## Reconcile
@@ -65,17 +65,17 @@ It must be idempotent: back-to-back runs produce no diff
 
 ## Dispatch
 
-`applet_runner::run_applet` runs these gates in order, and an early exit never
+`skill_runner::run_applet` runs these gates in order, and an early exit never
 reaches the heavy phase:
 
-1. Fetch the row; reject a trigger the applet does not declare.
+1. Fetch the row; reject a trigger the skill does not declare.
 2. View-only (no `run`, no prompt): skip silently. The scheduler never
    enqueues these either.
 3. Webhook: must resolve to a `device_id` or a `credential_id`.
 4. `condition` (SQL): a falsy result skips **without** a run row. The
    `message` wake is exempt; `manual` is not.
 5. Singleton: a wake during a live run records a `skipped` run.
-6. Limits (`applet_runner/limits.rs`), then the run row, then credentials →
+6. Limits (`skill_runner/limits.rs`), then the run row, then credentials →
    the `gate` (no rows records a `skipped` run and starts no code or model) →
    subprocess → agent.
 
@@ -87,8 +87,8 @@ is cleared and rebuilt from `ENV_PASSTHROUGH`, which carries service
 endpoints and paths, never secrets. That is for shipped code, which runs
 directly as the box user.
 
-An applet whose folder does not resolve under the shipped root runs in the
-sandbox (`sandbox`, `applet_runner/sandboxed.rs`): a transient `systemd-run`
+A skill whose folder does not resolve under the shipped root runs in the
+sandbox (`sandbox`, `skill_runner/sandboxed.rs`): a transient `systemd-run`
 unit with a throwaway user, no network and the box's data hidden. It sees
 its folder read-only at `/skill` (its working directory), its own lake
 folder at `/lake` (indexed into `lake_objects` after each run, and refused
@@ -105,7 +105,7 @@ unsandboxed.
 iframe with an opaque origin, and every file carries a CSP `sandbox
 allow-scripts`, so a face loaded on its own (a link to it, a typed address)
 gets the same opaque origin and never the box's. Svelte components are never
-loaded from an applet folder: the app bundle is trusted code and applet
+loaded from a skill folder: the app bundle is trusted code and skill
 folders are not.
 
 ## Why subprocesses
@@ -121,8 +121,8 @@ dies with core.
 
 | What | Where |
 |---|---|
-| The format, and converting to it | [`virtues-core/src/applet_templates/skill.rs`](../../virtues-core/src/applet_templates/skill.rs), [`convert.rs`](../../virtues-core/src/applet_templates/convert.rs) |
-| Catalog, roots, reconcile | [`virtues-core/src/applet_templates/mod.rs`](../../virtues-core/src/applet_templates/mod.rs) |
-| Runner, sandbox, env | [`virtues-core/src/applet_runner/mod.rs`](../../virtues-core/src/applet_runner/mod.rs) |
+| The format, and converting to it | [`virtues-core/src/skill_templates/skill.rs`](../../virtues-core/src/skill_templates/skill.rs), [`convert.rs`](../../virtues-core/src/skill_templates/convert.rs) |
+| Catalog, roots, reconcile | [`virtues-core/src/skill_templates/mod.rs`](../../virtues-core/src/skill_templates/mod.rs) |
+| Runner, sandbox, env | [`virtues-core/src/skill_runner/mod.rs`](../../virtues-core/src/skill_runner/mod.rs) |
 | Faces | [`virtues-core/src/server/faces.rs`](../../virtues-core/src/server/faces.rs) |
-| Applets UI | [`apps/web/src/lib/components/applets/`](../../apps/web/src/lib/components/applets/) |
+| Skills UI | [`apps/web/src/lib/components/applets/`](../../apps/web/src/lib/components/skills/) |

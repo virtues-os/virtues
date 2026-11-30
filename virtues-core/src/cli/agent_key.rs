@@ -21,7 +21,7 @@ use base64::Engine;
 use sha2::{Digest, Sha256};
 use tokio::process::Command;
 
-use super::types::{AgentKeyCmd, AppletCmd, Cli, Commands};
+use super::types::{AgentKeyCmd, SkillCmd, Cli, Commands};
 use super::ui;
 
 const AGENT_USER: &str = "virtues-agent";
@@ -34,7 +34,12 @@ const COMMENT_PREFIX: &str = "virtues-agent:";
 
 /// The verbs an agent key may run. Lifecycle verbs (`upgrade`, `reset`,
 /// `backup`) are the owner's, at the box.
-const AGENT_VERBS: &[&str] = &["query", "search", "schema", "write", "applet", "page", "mcp"];
+const AGENT_VERBS: &[&str] = &["query", "search", "schema", "write", "skill", "page", "mcp"];
+
+/// `skill` under its name before the rename to skills, which a key made
+/// before it may still send. Accepted, and not listed.
+// TODO(2026-11-30): drop in release B of agents/plan/applet-removal-plan.md.
+const FORMER_VERBS: &[&str] = &["applet"];
 
 const KEY_TYPES: &[&str] = &[
     "ssh-ed25519",
@@ -287,7 +292,7 @@ fn parse_request(request: &str) -> Result<Request, String> {
     let Some(verb) = words.first() else {
         return Err(format!("no command given. An agent key can run: {}", AGENT_VERBS.join(", ")));
     };
-    if !AGENT_VERBS.contains(&verb.as_str()) {
+    if !AGENT_VERBS.contains(&verb.as_str()) && !FORMER_VERBS.contains(&verb.as_str()) {
         return Err(format!(
             "`{verb}` is not available to an agent key. It can run: {}",
             AGENT_VERBS.join(", ")
@@ -308,9 +313,9 @@ fn parse_request(request: &str) -> Result<Request, String> {
     let command = cli.command.ok_or("no command given")?;
     // A folder path names a directory on the box, which is not where the
     // agent's folder is.
-    if let Commands::Applet { cmd: AppletCmd::Check { path, .. } | AppletCmd::Put { path, .. } } = &command {
+    if let Commands::Skill { cmd: SkillCmd::Check { path, .. } | SkillCmd::Put { path, .. } } = &command {
         if path != "-" {
-            return Err("send the applet as JSON on stdin: `applet check -` or `applet put -`. A folder path would name a directory on the box, not on your machine".into());
+            return Err("send the skill as JSON on stdin: `applet check -` or `applet put -`. A folder path would name a directory on the box, not on your machine".into());
         }
     }
     Ok(Request::Run(command))
@@ -373,12 +378,12 @@ mod tests {
         };
         assert!(matches!(run("virtues query 'select 1'"), Some(Commands::Query { .. })));
         assert!(matches!(run("schema"), Some(Commands::Schema { .. })));
-        assert!(matches!(run("applet put -"), Some(Commands::Applet { .. })));
+        assert!(matches!(run("skill put -"), Some(Commands::Skill { .. })));
         assert!(matches!(run("virtues mcp"), Some(Commands::Mcp)));
         assert!(matches!(parse_request("query --help"), Ok(Request::Help(_))));
         for refused in ["upgrade", "reset --yes", "sh -c id", "virtues agent-key ls", "", "query 'unclosed"] {
             assert!(parse_request(refused).is_err(), "{refused}");
         }
-        assert!(parse_request("applet put /tmp/x").is_err(), "a box path");
+        assert!(parse_request("skill put /tmp/x").is_err(), "a box path");
     }
 }

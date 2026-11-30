@@ -71,7 +71,7 @@ fn assert_replaceable_lake(lake: &Path) -> Result<(), crate::Error> {
 pub(crate) struct Targets {
     pub database_url: String,
     pub lake: PathBuf,
-    pub applets: PathBuf,
+    pub skills: PathBuf,
     pub env_file: PathBuf,
 }
 
@@ -81,7 +81,7 @@ impl Targets {
             database_url: crate::database::normalize_database_url()
                 .map_err(|e| crate::Error::Other(format!("DATABASE_URL: {e}")))?,
             lake: crate::storage::lake::lake_root(),
-            applets: crate::applet_templates::state_root(),
+            skills: crate::skill_templates::state_root(),
             // The file the server unit loads. A key restored anywhere else
             // leaves a box that boots fine (`EnvironmentFile=-` makes a
             // missing file non-fatal) and cannot decrypt anything.
@@ -155,14 +155,14 @@ pub async fn run(
     // unit, writes the env file, and drives pg_restore). Root extracted the
     // files that `move_tree` moved or copied into place, so the restored trees
     // land root-owned while the service runs as `virtues`. Left
-    // that way, the box comes back up unable to write its own state: applet
+    // that way, the box comes back up unable to write its own state: skill
     // authoring fails with `mkdir failed: Permission denied` and lake writes
     // fail the same way. Hand ownership back before declaring success.
     //
     // Runs last, and never fatally: aborting here would leave a fully restored
     // box refusing to finish over a fixable permission, so a failure prints the
     // exact command instead.
-    for dir in [targets.lake.as_path(), targets.applets.as_path()] {
+    for dir in [targets.lake.as_path(), targets.skills.as_path()] {
         if dir.is_dir() {
             give_to_service_user(dir);
         }
@@ -182,12 +182,12 @@ pub async fn run(
 /// Run the system repairs, so the box matches the env file restore just
 /// wrote.
 ///
-/// The restricted Postgres logins that chat and applet SQL use have passwords
+/// The restricted Postgres logins that chat and skill SQL use have passwords
 /// derived from `VIRTUES_ENCRYPTION_KEY` (`database::restricted`). Postgres
 /// keeps roles for the whole cluster, so loading a dump never changes them.
 /// Restoring onto a reinstalled or new box brings back the archive's key while
 /// the logins still match the key the installer made, and the server cannot
-/// reset them itself. Every model and applet query would then fail until the
+/// reset them itself. Every model and skill query would then fail until the
 /// next upgrade or `sudo virtues migrate`. The `db-logins` repair reads the
 /// key from `<data dir>/virtues.env` on disk, the file `apply` wrote, so it
 /// follows the restored key.
@@ -277,7 +277,7 @@ fn ensure_room_to_unpack(archives: &[PathBuf]) -> Result<(), crate::Error> {
 /// fit beside the unpacked archive.
 ///
 /// `pg_restore` loads the database while the stage is still on disk, and a
-/// load that runs out of room stops halfway, after the lake, applets and env
+/// load that runs out of room stops halfway, after the lake, skills and env
 /// file have been replaced. `--clean` drops the current database first, so
 /// the load has the free space plus what that database takes. The dump's own
 /// size stands in for the restored database, which is larger once indexes are
@@ -480,7 +480,7 @@ fn db_command(program: &str) -> Command {
 
 /// Prove the database is reachable before destroying anything.
 ///
-/// `apply` replaces the lake, the applet state and the env file, and only THEN
+/// `apply` replaces the lake, the skill state and the env file, and only THEN
 /// loads the database. A connection failure at that last step therefore leaves
 /// a box with restored files and an untouched database — a half-restored state
 /// that looks like a completed restore until someone looks closely. It happened
@@ -524,16 +524,16 @@ pub(crate) fn apply(staging: &Path, targets: &Targets) -> Result<(), crate::Erro
         move_tree(&staged_lake, &lake.within())?;
     }
 
-    // Authored applets. Replace wholesale like the lake: the tarball is the
-    // intended state, and a merge would resurrect applets the user deleted.
-    let staged_applets = staging.join("applets");
-    if is_staged_dir(&staged_applets) {
+    // Authored skills. Replace wholesale like the lake: the tarball is the
+    // intended state, and a merge would resurrect skills the user deleted.
+    let staged_skills = staging.join("applets");
+    if is_staged_dir(&staged_skills) {
         println!(
-            "→ restoring authored applets at {}…",
-            targets.applets.display()
+            "→ restoring authored skills at {}…",
+            targets.skills.display()
         );
-        let applets = Target::recreate(&targets.applets, "applets")?;
-        move_tree(&staged_applets, &applets.within())?;
+        let skills = Target::recreate(&targets.skills, "applets")?;
+        move_tree(&staged_skills, &skills.within())?;
     }
 
     let staged_env = read_staged_env(&staging.join("env/virtues.env"))?;
@@ -576,7 +576,7 @@ pub(crate) fn apply(staging: &Path, targets: &Targets) -> Result<(), crate::Erro
     Ok(())
 }
 
-/// A folder restore empties and fills, the lake or the applet folder, reached
+/// A folder restore empties and fills, the lake or the skill folder, reached
 /// through the folder it opened rather than through its name.
 ///
 /// The folder above it belongs to the service user, so code running as that
@@ -1202,14 +1202,14 @@ mod drill {
     }
 
     #[sqlx::test]
-    async fn round_trip_restores_database_lake_applets_and_env(pool: sqlx::PgPool) {
+    async fn round_trip_restores_database_lake_skills_and_env(pool: sqlx::PgPool) {
         require_pg_tools();
         let url = scratch_url(&pool);
         let root = scratch_dir("state");
 
         // ── A box with something worth losing ────────────────────────────────
         let lake = root.join("lake");
-        let applets = root.join("applets");
+        let skills = root.join("applets");
         let env_file = root.join("virtues.env");
         // `streams/` is also what `assert_replaceable_lake` looks for, so this
         // doubles as coverage that a real lake passes the guard.
@@ -1225,7 +1225,7 @@ mod drill {
         let blob: Vec<u8> = (0u8..=255).collect();
         fs::create_dir_all(lake.join("media/ios")).unwrap();
         fs::write(lake.join("media/ios/clip.bin"), &blob).unwrap();
-        write(&applets.join("user/drill/manifest.json"), "{\"name\":\"drill\"}");
+        write(&skills.join("user/drill/manifest.json"), "{\"name\":\"drill\"}");
         let box_key = key(7);
         write(&env_file, &format!("VIRTUES_ENCRYPTION_KEY={box_key}\n"));
         sqlx::query(
@@ -1242,7 +1242,7 @@ mod drill {
         let sources = crate::cli::backup::Sources {
             database_url: url.clone(),
             lake: lake.clone(),
-            applets: applets.clone(),
+            skills: skills.clone(),
             env_file: Some(env_file.clone()),
         };
         // A throwaway keypair standing in for the box's. The test holds the
@@ -1292,7 +1292,7 @@ mod drill {
             .await
             .unwrap();
         fs::remove_dir_all(&lake).unwrap();
-        fs::remove_dir_all(&applets).unwrap();
+        fs::remove_dir_all(&skills).unwrap();
         fs::remove_file(&env_file).unwrap();
 
         // ── Restore, through the real gates ──────────────────────────────────
@@ -1319,7 +1319,7 @@ mod drill {
         let targets = Targets {
             database_url: url,
             lake: lake.clone(),
-            applets: applets.clone(),
+            skills: skills.clone(),
             env_file: env_file.clone(),
         };
         apply(staging, &targets).expect("restore");
@@ -1369,9 +1369,9 @@ mod drill {
             "binary lake content differs after restore"
         );
         assert_eq!(
-            fs::read_to_string(applets.join("user/drill/manifest.json")).unwrap(),
+            fs::read_to_string(skills.join("user/drill/manifest.json")).unwrap(),
             "{\"name\":\"drill\"}",
-            "applet state differs after restore"
+            "skill state differs after restore"
         );
         assert!(
             fs::read_to_string(&env_file).unwrap().contains(&box_key),
@@ -1406,7 +1406,7 @@ mod drill {
             &crate::cli::backup::Sources {
                 database_url: url,
                 lake,
-                applets: root.join("applets"),
+                skills: root.join("applets"),
                 env_file: Some(env_file),
             },
             &identity.to_public(),
@@ -1596,7 +1596,7 @@ mod drill {
         let targets = Targets {
             database_url: "postgres://invalid.invalid/none".into(),
             lake: dir.path().join("data/lake"),
-            applets: dir.path().join("data/applets"),
+            skills: dir.path().join("data/applets"),
             env_file: env_file.clone(),
         };
         assert!(apply(&stage, &targets).is_err(), "apply read a linked env file");
@@ -1751,7 +1751,7 @@ async fn run_from_volume(
     std::thread::sleep(std::time::Duration::from_secs(5));
 
     apply_from_volume(&root, &targets, identity)?;
-    for dir in [targets.lake.as_path(), targets.applets.as_path()] {
+    for dir in [targets.lake.as_path(), targets.skills.as_path()] {
         if dir.is_dir() {
             give_to_service_user(dir);
         }
@@ -1819,7 +1819,7 @@ fn read_dirs(path: &Path) -> Vec<PathBuf> {
 /// Restore from a backup volume: the newest full archive, then every increment.
 ///
 /// A volume backup is not one file. The newest `full-*` carries the database,
-/// applet state and env; the lake arrives as `lake-*` increments, each holding
+/// skill state and env; the lake arrives as `lake-*` increments, each holding
 /// the files that were new when it was written. Every increment is therefore
 /// required — each file exists in exactly one — and they must be applied in
 /// order so that a file is never shadowed by an older copy of itself.
@@ -1882,7 +1882,7 @@ pub(crate) fn apply_from_volume(
     ensure_room_for_database(targets, &manifest)?;
 
     // Past this line is destructive. The full archive goes first: it replaces
-    // the database and applet state wholesale, so increments moved in before
+    // the database and skill state wholesale, so increments moved in before
     // it would survive into a restore whose database does not describe them.
     super::backup::begin_changes()?;
     apply(&full_staging, targets)?;

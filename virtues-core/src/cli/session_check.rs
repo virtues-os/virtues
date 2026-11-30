@@ -40,6 +40,7 @@ pub async fn check(pool: &PgPool, days: Option<i32>) -> CliResult {
     ui::section("Grouping keys");
     grouping_keys(pool, days).await?;
     email_thread_gaps(pool, days).await?;
+    browsing_gaps(pool, days).await?;
 
     let gaps = message_gaps(pool, days).await?;
     if gaps.is_empty() {
@@ -116,6 +117,36 @@ async fn email_thread_gaps(pool: &PgPool, days: Option<i32>) -> CliResult {
     for days in [7.0, 30.0, 90.0] {
         let over = seconds.iter().filter(|s| **s >= days * 86_400.0).count();
         ui::kv(&format!("Split after {days:.0} quiet days"), &format!("{over} more conversations would start"));
+    }
+    Ok(())
+}
+
+/// The gaps between consecutive page visits, as a histogram, and how many runs
+/// of browsing a few candidate gaps would make. Runs cut at 30 minutes today
+/// (`sessionize::browsing`); this is what tunes it.
+async fn browsing_gaps(pool: &PgPool, days: Option<i32>) -> CliResult {
+    let seconds: Vec<f64> = sqlx::query_scalar::<_, Option<f64>>(
+        "SELECT EXTRACT(EPOCH FROM occurred_at - lag(occurred_at) OVER (ORDER BY occurred_at))::float8 \
+         FROM data_activity_web_browsing \
+         WHERE deleted_at_source IS NULL AND ($1::int IS NULL OR occurred_at > now() - make_interval(days => $1))",
+    )
+    .bind(days)
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .flatten()
+    .filter(|s: &f64| *s > 0.0)
+    .collect();
+    ui::section("Gaps between page visits");
+    if seconds.is_empty() {
+        ui::skip("No browsing with two or more pages, so there are no gaps to check.");
+        return Ok(());
+    }
+    ui::subsection(&format!("{} gaps", seconds.len()));
+    print_histogram(&seconds);
+    for minutes in [10.0, 20.0, 30.0, 60.0] {
+        let runs = 1 + seconds.iter().filter(|s| **s > minutes * 60.0).count();
+        ui::kv(&format!("Cut at {minutes:.0} minutes"), &format!("{runs} runs of browsing"));
     }
     Ok(())
 }

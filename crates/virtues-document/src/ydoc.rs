@@ -333,12 +333,19 @@ pub(crate) fn read_child<T: ReadTxn>(
             vec![]
         }
         Out::YXmlElement(el) => {
-            let tag = el.tag().to_string();
+            let stored = el.tag().to_string();
+            let tag = crate::contract().current_name(&stored).to_string();
             let here = if at.is_empty() {
                 format!("{tag}[{i}]")
             } else {
                 format!("{at} > {tag}[{i}]")
             };
+            // Stored under a name from an earlier contract version: read as
+            // the node it is now, and recorded, so the server writes it back
+            // under the current name (`put_back_in_contract`).
+            if tag != stored {
+                problems.push(Problem::new(&here, format!("stored under its former name `{stored}`")));
+            }
             let mut attrs = Map::new();
             for (k, v) in el.attributes(txn) {
                 match &v {

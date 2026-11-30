@@ -32,6 +32,9 @@ pub(crate) mod delete_data;
 pub(crate) mod google;
 pub(crate) mod sql_query;
 pub(crate) mod sql_write;
+pub(crate) mod answers;
+pub(crate) mod heard;
+pub(crate) mod notes;
 pub(crate) mod tasks;
 pub(crate) mod thread_pass;
 pub(crate) mod sudo_shell;
@@ -40,10 +43,10 @@ pub(crate) mod sudo_gate;
 mod page_editor;
 mod semantic_search;
 mod show;
-pub mod applet_schema;
-pub mod applet_setup;
-pub mod applet_management;
-pub(crate) mod use_applet;
+pub mod skill_schema;
+pub mod skill_setup;
+pub mod skill_management;
+pub(crate) mod use_skill;
 pub(crate) mod view_check;
 
 pub use executor::{
@@ -106,26 +109,26 @@ pub fn get_all_tool_definitions_for_llm() -> Vec<serde_json::Value> {
     virtues_registry::tools::default_tools()
         .into_iter()
         .filter(|tool| !SUDO_ONLY_TOOLS.contains(&tool.id.as_str()))
-        // An applet runs with nobody watching; the browser is the owner's.
+        // A skill runs with nobody watching; the browser is the owner's.
         .filter(|tool| !is_browser_tool(&tool.id))
         .map(llm_definition)
         .collect()
 }
 
-/// Tools only the admin applet lists: the owner's admin shell. Every other
+/// Tools only the admin skill lists: the owner's admin shell. Every other
 /// tool list is built by filtering these out or by an allowlist that never
 /// names them, and the executor refuses them outside a sudo turn as well.
 pub(crate) const SUDO_ONLY_TOOLS: &[&str] = &["sudo"];
 
-/// The explicit allowlist for a headless applet run — the runtime capability
-/// table from agents/record/applets.md, enforced. What an applet's
+/// The explicit allowlist for a headless skill run — the runtime capability
+/// table from agents/record/applets.md, enforced. What a skill's
 /// agent may do: think, read (sql_query/semantic_search/web_search), write
 /// its own skill_* tables (sql_write), keep notes (update_applet_memory),
-/// write pages, run commands in the sandbox (`shell`), and introspect applets read-only. Its
+/// write pages, run commands in the sandbox (`shell`), and introspect skills read-only. Its
 /// run RESULT posts to the linked chat — that's the delivery verb, not a
-/// tool. Everything else — applet management (self-modification), memory/
+/// tool. Everything else — skill management (self-modification), memory/
 /// profile/name writes, fan-out, image spend — is absent by construction.
-const APPLET_RUN_ALLOWED_TOOLS: &[&str] = &[
+const SKILL_RUN_ALLOWED_TOOLS: &[&str] = &[
     "think",
     "sql_query",
     "sql_write",
@@ -149,32 +152,57 @@ const APPLET_RUN_ALLOWED_TOOLS: &[&str] = &[
 /// pass over its own thread (`thread_pass::pass_thread`).
 const THREAD_PASS_TOOLS: &[&str] = &[thread_pass::STATUS_TOOL, thread_pass::SUGGEST_TOOL];
 
-/// The tools an applet's `allowed-tools` may name.
-pub(crate) fn applet_run_tool_ids() -> &'static [&'static str] {
-    APPLET_RUN_ALLOWED_TOOLS
+/// What a skill does with something the owner asked for: add a task, keep a
+/// note, pass a question on, or offer a task it is unsure of. Offered to a
+/// run only when its `allowed-tools` lists them. The last three only a
+/// shipped skill may list. `create_task` any skill may, and a run that lists
+/// it may add tasks: a skill that starts itself may change what its
+/// `allowed-tools` allow, and its run history says what it made.
+const REQUEST_TOOLS: &[&str] =
+    &[tasks::CREATE_TOOL, notes::ADD_TOOL, answers::ANSWER_TOOL, heard::SUGGEST_TOOL, heard::TELL_TOOL];
+
+/// What a run started by something said aloud may use: the tools that read,
+/// and the one that adds rows to the skill's own tables.
+const ADD_ONLY_TOOLS: &[&str] = &["think", "sql_query", "semantic_search", "sql_write"];
+
+/// Tools for a run started by something said near the owner's phone
+/// (`heard::tell`). Anyone there may have said it, so whatever the skill's
+/// file lists, the run gets no more than [`ADD_ONLY_TOOLS`], and `sql_write`
+/// takes an INSERT alone (`ToolContext::add_only`).
+pub fn tools_for_add_only_run(allowed: Option<&[String]>) -> Vec<serde_json::Value> {
+    get_tools_for_skill(false, allowed)
+        .into_iter()
+        .filter(|t| t["function"]["name"].as_str().is_some_and(|name| ADD_ONLY_TOOLS.contains(&name)))
+        .collect()
 }
 
-/// Tools for an autonomous **applet** run: the explicit allowlist above, and
-/// the applet tool with only its reads (`applet_management::execute` refuses
+/// The tools a skill's `allowed-tools` may name.
+pub(crate) fn skill_run_tool_ids() -> &'static [&'static str] {
+    SKILL_RUN_ALLOWED_TOOLS
+}
+
+/// Tools for an autonomous **skill** run: the explicit allowlist above, and
+/// the skill tool with only its reads (`skill_management::execute` refuses
 /// the rest from a run as well). `has_chat` is whether the run has a chat id;
 /// without one, sql_query is offered without `save_as`, which the tool
 /// refuses when there is no chat to keep the file in.
 ///
-/// `allowed` is the applet's own list (`allowed-tools` in a `SKILL.md`), which
+/// `allowed` is the skill's own list (`allowed-tools` in a `SKILL.md`), which
 /// narrows the allowlist; the tools in `ALWAYS_ALLOWED_TOOLS` stay. `None`
 /// gives the whole allowlist. This is the list the model is offered, and the
 /// agent loop refuses a call to a tool that was not offered.
-pub fn get_tools_for_applet(has_chat: bool, allowed: Option<&[String]>) -> Vec<serde_json::Value> {
+pub fn get_tools_for_skill(has_chat: bool, allowed: Option<&[String]>) -> Vec<serde_json::Value> {
     let ids: Vec<&str> = match allowed {
-        Some(list) => APPLET_RUN_ALLOWED_TOOLS
+        Some(list) => SKILL_RUN_ALLOWED_TOOLS
             .iter()
             .chain(THREAD_PASS_TOOLS)
+            .chain(REQUEST_TOOLS)
             .copied()
             .filter(|id| {
-                crate::applet_templates::ALWAYS_ALLOWED_TOOLS.contains(id) || list.iter().any(|t| t == id)
+                crate::skill_templates::ALWAYS_ALLOWED_TOOLS.contains(id) || list.iter().any(|t| t == id)
             })
             .collect(),
-        None => APPLET_RUN_ALLOWED_TOOLS.to_vec(),
+        None => SKILL_RUN_ALLOWED_TOOLS.to_vec(),
     };
     let mut tools = tools_named(&ids);
     if !has_chat {
@@ -182,8 +210,8 @@ pub fn get_tools_for_applet(has_chat: bool, allowed: Option<&[String]>) -> Vec<s
             *sql = llm_definition(virtues_registry::tools::sql_query_tool(false));
         }
     }
-    tools.push(llm_definition(virtues_registry::tools::applet_tool(
-        &virtues_registry::tools::APPLET_READ_ACTIONS,
+    tools.push(llm_definition(virtues_registry::tools::skill_tool(
+        &virtues_registry::tools::SKILL_READ_ACTIONS,
     )));
     tools
 }
@@ -200,23 +228,23 @@ const CLI_TOOLS: &[&str] = &["sql_query", "semantic_search", "get_page_content"]
 const CLI_WRITE_TOOLS: &[&str] = &["create_page", "edit_page", "sql_write"];
 
 /// Whether a CLI read verb may make this call. For `skill` that is
-/// `virtues applet ls` and `get`, and `check`, which always sends
+/// `virtues skill ls` and `get`, and `check`, which always sends
 /// `check_only` and so creates nothing.
 pub(crate) fn cli_reads(tool: &str, arguments: &serde_json::Value) -> bool {
     match tool {
         "skill" => {
-            applet_management::is_read(arguments)
-                || (applet_management::action(arguments) == Some("setup") && applet_setup::wants_check_only(arguments))
+            skill_management::is_read(arguments)
+                || (skill_management::action(arguments) == Some("setup") && skill_setup::wants_check_only(arguments))
         }
         _ => CLI_TOOLS.contains(&tool),
     }
 }
 
 /// Whether a CLI write verb may make this call. For `skill` that is
-/// `virtues applet put` (setup) and `run`; edit and delete have no verb.
+/// `virtues skill put` (setup) and `run`; edit and delete have no verb.
 pub(crate) fn cli_writes(tool: &str, arguments: &serde_json::Value) -> bool {
     match tool {
-        "skill" => matches!(applet_management::action(arguments), Some("setup" | "run")),
+        "skill" => matches!(skill_management::action(arguments), Some("setup" | "run")),
         _ => CLI_WRITE_TOOLS.contains(&tool),
     }
 }
@@ -489,22 +517,59 @@ mod sudo_scope {
             .collect()
     }
 
-    /// `allowed-tools` narrows an applet run's tools and keeps the ones
-    /// every prompt applet has.
+    /// `allowed-tools` narrows a skill run's tools and keeps the ones
+    /// every prompt skill has.
     #[test]
-    fn an_applets_allowed_tools_narrow_what_its_run_is_offered() {
+    fn an_skills_allowed_tools_narrow_what_its_run_is_offered() {
         let allowed = vec!["sql_query".to_string(), "sudo".to_string()];
-        let listed = names(&get_tools_for_applet(true, Some(&allowed)));
+        let listed = names(&get_tools_for_skill(true, Some(&allowed)));
         assert!(listed.contains(&"sql_query".to_string()));
         assert!(listed.contains(&"think".to_string()));
         assert!(listed.contains(&"update_skill_memory".to_string()));
         assert!(!listed.contains(&"create_page".to_string()), "not listed, not offered");
         assert!(!listed.contains(&"sudo".to_string()), "never beyond the allowlist");
-        assert!(names(&get_tools_for_applet(true, None)).contains(&"create_page".to_string()));
+        assert!(names(&get_tools_for_skill(true, None)).contains(&"create_page".to_string()));
+    }
+
+    /// A shipped skill that starts itself is offered every tool its file
+    /// lists. A tool the file names and the run is not offered is a skill
+    /// that can never do its job, and nothing else says so: the file reads
+    /// as valid, because a chat turn may use tools a run may not.
+    #[test]
+    fn a_shipped_skill_that_starts_itself_is_offered_every_tool_it_lists() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../skills");
+        let mut checked = 0;
+        for entry in std::fs::read_dir(&root).unwrap().flatten() {
+            let Ok(text) = std::fs::read_to_string(entry.path().join("SKILL.md")) else { continue };
+            let key = |k: &str| crate::skill_templates::key_value(&text, k);
+            // Started from chat as a turn, it gets chat's tools instead.
+            let starts_itself = key("trigger").is_some() || key("invoke").as_deref() == Some("none");
+            let Some(listed) = key("allowed-tools").filter(|_| starts_itself) else { continue };
+            let allowed: Vec<String> = listed.split_whitespace().map(str::to_string).collect();
+            let offered = names(&get_tools_for_skill(false, Some(&allowed)));
+            for tool in &allowed {
+                assert!(offered.contains(tool), "{}: `{tool}` is listed and never offered to its run", entry.path().display());
+            }
+            checked += 1;
+        }
+        assert!(checked >= 3, "found {checked} shipped skills that start themselves");
+    }
+
+    /// A run started by something said aloud gets the reading tools and the
+    /// one that adds rows, whatever its file lists.
+    #[test]
+    fn a_run_started_by_speech_reads_and_adds_and_nothing_else() {
+        let wide = names(&tools_for_add_only_run(None));
+        assert!(wide.contains(&"sql_write".to_string()) && wide.contains(&"sql_query".to_string()));
+        for tool in ["create_page", "edit_page", "web_search", "shell", "update_skill_memory", "skill"] {
+            assert!(!wide.contains(&tool.to_string()), "`{tool}` is offered to a run anyone could have started");
+        }
+        let allowed = vec!["sql_query".to_string(), "create_task".to_string(), "web_search".to_string()];
+        assert_eq!(names(&tools_for_add_only_run(Some(&allowed))), ["think", "sql_query"]);
     }
 
     #[test]
-    fn only_the_admin_applet_lists_the_shell() {
+    fn only_the_admin_skill_lists_the_shell() {
         let mode = |name| ChatMode::from_wire(name).tools();
         assert!(names(&mode("admin")).contains(&"sudo".to_string()));
         for listing in [
@@ -515,8 +580,8 @@ mod sudo_scope {
             mode("anything-else"),
             get_tool_definitions_for_llm(),
             get_all_tool_definitions_for_llm(),
-            get_tools_for_applet(true, None),
-            get_tools_for_applet(false, None),
+            get_tools_for_skill(true, None),
+            get_tools_for_skill(false, None),
             get_tools_for_subagent(),
         ] {
             assert!(!names(&listing).contains(&"sudo".to_string()));

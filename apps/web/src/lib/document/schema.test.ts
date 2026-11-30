@@ -235,9 +235,10 @@ describe('required node attributes', () => {
 		expect(render(doc)).toBe('<p>See Nick.</p>');
 	});
 
-	it('an applet without a ref is no applet', () => {
-		expect(types('<virtues-applet ref="sleep-week"></virtues-applet>')).toContain('applet');
-		expect(types('<virtues-applet></virtues-applet>')).not.toContain('applet');
+	it('a site without a ref is no site, under either tag', () => {
+		expect(types('<virtues-site ref="sleep-week"></virtues-site>')).toContain('site');
+		expect(types('<virtues-applet ref="sleep-week"></virtues-applet>')).toContain('site');
+		expect(types('<virtues-site></virtues-site>')).not.toContain('site');
 	});
 });
 

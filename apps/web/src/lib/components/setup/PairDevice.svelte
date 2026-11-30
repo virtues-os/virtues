@@ -6,10 +6,12 @@
 	behind (and a Mac paired this way is not a collector until its own Setup
 	turns collecting on).
 
-	An iPhone gets two codes side by side: one to get the app (a fixed code
-	for virtues.com/downloads, static/onboarding/get-the-app.svg) and one to
-	pair it (`session.scanQr`: this Mac app's handoff code, which works on any
-	network, else the server's, which works on the server's network). The
+	An iPhone gets two codes, one at a time: the two steps are Setup's picker
+	on the left (SetupChoices), and the picked step's code is on the right.
+	One gets the app (a fixed code for virtues.com/downloads,
+	static/onboarding/get-the-app.svg) and one pairs it (`session.scanQr`:
+	this Mac app's handoff code, which works on any network, else the
+	server's, which works on the server's network). The
 	address and code to type are one tap away, and open on their own when
 	there is no code to scan. When only the server's code is there, a line
 	under it says so, and, in the Mac app, why the code for any network is
@@ -27,6 +29,8 @@
 	import { openExternal } from "$lib/tauri/bridge";
 	import { DevicePairing, DOWNLOADS_URL, handoffReason } from "$lib/devices/pairing.svelte";
 	import TextAction from "$lib/components/TextAction.svelte";
+	import SetupChoices from "./SetupChoices.svelte";
+	import SetupSplit from "./SetupSplit.svelte";
 
 	let { deviceType, onpaired }: { deviceType: "ios" | "mac"; onpaired: () => void } = $props();
 
@@ -45,6 +49,9 @@
 	});
 
 	/** The address and code to type, shown by "Can't scan?". */
+	/** Which of the two codes is on show: the one to get the app, then the
+	 *  one to pair it. */
+	let step = $state<"get" | "pair">("get");
 	let typing = $state(false);
 	const typedOpen = $derived(typing || !session.scanQr);
 	/** Under the pairing code, when only the server's code is there. */
@@ -99,68 +106,72 @@
 	<p role="alert">Your server cancelled this code before your {device} used it. Make a new code to try again.</p>
 	<p><TextAction onclick={() => void session.start(deviceType, device)}>Make a new code</TextAction></p>
 {:else if deviceType === "ios"}
-	<div class="pair-cards">
-		<div class="pair-card">
-			<div class="pair-qr">
-				<img src="/onboarding/get-the-app.svg" alt="Code to get the Virtues app" width="176" height="176" />
-			</div>
-			<div class="pair-label">
-				<span class="pair-n" aria-hidden="true">1</span>
-				<span class="pair-words">
-					<span class="pair-title">Get the app</span>
-					<span class="pair-line">Scan with your iPhone's camera to install Virtues.</span>
-				</span>
-			</div>
-		</div>
-		<div class="pair-card">
-			{#if session.scanQr}
-				<div class="pair-qr" role="img" aria-label="Code to pair your iPhone">
-					<!-- eslint-disable-next-line svelte/no-at-html-tags -->
-					{@html session.scanQr}
-				</div>
-			{:else}
-				<div class="pair-qr pair-qr-none">
-					<p>There's no code to scan. Type the address and code below.</p>
-				</div>
-			{/if}
-			<div class="pair-label">
-				<span class="pair-n" aria-hidden="true">2</span>
-				<span class="pair-words">
-					<span class="pair-title">Pair it</span>
-					<!-- The iPhone's own words: its Setup step's card and
-					     buttons (StepServer). -->
-					<span class="pair-line">
-						{session.scanQr
+	<!-- One code at a time: the step picked on the left decides which code
+	     is on the right, so the wrong one can't be scanned first. -->
+	<SetupSplit>
+		{#snippet choices()}
+			<SetupChoices
+				label="Steps to connect your iPhone"
+				name="pair-step"
+				choices={[
+					{ id: "get", title: "1. Get the app", line: "Scan with your iPhone's camera to install Virtues." },
+					{
+						id: "pair",
+						title: "2. Pair it",
+						line: session.scanQr
 							? "In the app, choose Find my server, then Open the camera, and scan this."
-							: "In the app, choose Find my server, then Type the address and code."}
-					</span>
-					{#if scanNote}<span class="pair-line pair-quiet">{scanNote}</span>{/if}
-				</span>
+							: "In the app, choose Find my server, then Type the address and code.",
+					},
+				]}
+				value={step}
+				onchange={(id) => (step = id as "get" | "pair")}
+			/>
+		{/snippet}
+		{#snippet detail()}
+			<div class="pair-panel" hidden={step !== "get"}>
+				<div class="pair-qr">
+					<img src="/onboarding/get-the-app.svg" alt="Code to get the Virtues app" width="176" height="176" />
+				</div>
+				<p class="pair-note">
+					<TextAction onclick={() => (step = "pair")}>I have the app</TextAction>
+				</p>
 			</div>
-		</div>
-	</div>
-
-	{#if session.scanQr}
-		<button
-			type="button"
-			class="pair-toggle"
-			aria-expanded={typing}
-			aria-controls="pair-typed"
-			onclick={() => (typing = !typing)}
-		>
-			Can't scan? Type the address and code
-		</button>
-	{/if}
-	{#if typedOpen}
-		<div id="pair-typed" class="pair-typed">
-			{@render typed()}
-			<p class="pair-note">
-				{session.doorOrigin
-					? "Your iPhone needs to be on this computer's network. Your server doesn't have to be on it."
-					: "Your iPhone needs to be on the same network as your server."}
-			</p>
-		</div>
-	{/if}
+			<div class="pair-panel" hidden={step !== "pair"}>
+				{#if session.scanQr}
+					<div class="pair-qr" role="img" aria-label="Code to pair your iPhone">
+						<!-- eslint-disable-next-line svelte/no-at-html-tags -->
+						{@html session.scanQr}
+					</div>
+				{:else}
+					<div class="pair-qr pair-qr-none">
+						<p>There's no code to scan. Type the address and code below.</p>
+					</div>
+				{/if}
+				{#if scanNote}<p class="pair-note">{scanNote}</p>{/if}
+				{#if session.scanQr}
+					<button
+						type="button"
+						class="pair-toggle"
+						aria-expanded={typing}
+						aria-controls="pair-typed"
+						onclick={() => (typing = !typing)}
+					>
+						Can't scan? Type the address and code
+					</button>
+				{/if}
+				{#if typedOpen}
+					<div id="pair-typed" class="pair-typed">
+						{@render typed()}
+						<p class="pair-note">
+							{session.doorOrigin
+								? "Your iPhone needs to be on this computer's network. Your server doesn't have to be on it."
+								: "Your iPhone needs to be on the same network as your server."}
+						</p>
+					</div>
+				{/if}
+			</div>
+		{/snippet}
+	</SetupSplit>
 
 	<p class="pair-wait" role="status">Waiting for your iPhone. The code works for five minutes.</p>
 {:else}
@@ -211,21 +222,12 @@
 		font-variant-numeric: lining-nums tabular-nums;
 	}
 
-	/* Two codes side by side, each framed with its number and words under
-	   it. They stack when the step is narrow. */
-	.pair-cards {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 32px 56px;
-		margin-bottom: 24px;
-	}
-	.pair-card {
-		display: flex;
-		flex-direction: column;
-		gap: 14px;
-		width: 260px;
+	/* The code for the picked step, with what goes with it under it. */
+	.pair-panel[hidden] {
+		display: none;
 	}
 	.pair-qr {
+		margin-bottom: 16px;
 		box-sizing: border-box;
 		width: 208px;
 		height: 208px;
@@ -251,42 +253,6 @@
 		line-height: 20px;
 		color: var(--color-foreground-muted);
 		text-wrap: pretty;
-	}
-	.pair-label {
-		display: flex;
-		gap: 12px;
-	}
-	.pair-n {
-		flex: none;
-		width: 16px;
-		font-family: var(--font-serif);
-		font-size: var(--text-lead);
-		line-height: 24px;
-		color: var(--color-foreground-subtle);
-		font-variant-numeric: lining-nums tabular-nums;
-	}
-	.pair-words {
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
-		min-width: 0;
-	}
-	.pair-title {
-		font-family: var(--font-serif);
-		font-size: var(--text-lead);
-		line-height: 24px;
-	}
-	.pair-line {
-		font-size: var(--text-small);
-		line-height: 20px;
-		color: var(--color-foreground-muted);
-		text-wrap: pretty;
-	}
-	.pair-quiet {
-		margin-top: 4px;
-		font-size: var(--text-caption);
-		line-height: 16px;
-		color: var(--color-foreground-subtle);
 	}
 	.pair-toggle {
 		margin: 0 0 16px;
@@ -339,9 +305,9 @@
 		font-variant-numeric: lining-nums tabular-nums;
 	}
 	.pair-note {
-		font-size: var(--text-caption);
-		line-height: 16px;
-		color: var(--color-foreground-subtle);
+		font-size: var(--text-small);
+		line-height: 20px;
+		color: var(--color-foreground-muted);
 	}
 	.pair-wait {
 		color: var(--color-foreground-muted);

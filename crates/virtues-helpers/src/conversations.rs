@@ -31,7 +31,7 @@ pub struct ConversationMsg {
     /// When the message was sent, from the provider. Never the wall clock for
     /// a live sync: a guessed time would land the message on the wrong day.
     pub timestamp: DateTime<Utc>,
-    /// The applet that wrote the row (`chat_import`; older rows may say
+    /// The skill that wrote the row (`chat_import`; older rows may say
     /// `grok_chats`, from a sync that was removed).
     pub source_table: String,
 }

@@ -9,8 +9,14 @@
 //! `agents/plan/sessions-plan.md`, "Ids".
 //!
 //! Members are matched by time: a member belongs to the old session whose
-//! span holds its time. Message conversations and audio sessions both cut a
-//! time-ordered list, so one rule serves both.
+//! span holds its time. Every kind cuts a time-ordered list, so one rule
+//! serves them all. Whether a session lost words is judged from its text
+//! ([`lost_words`]) as well as its count, so a deletion and a backfill in one
+//! re-cut still count as a loss.
+//!
+//! A re-cut reads the old rows and writes the new ones under [`lock`], which
+//! a rename and the page's opened mark take too, so neither is lost to a
+//! re-cut running at the same time and two re-cuts never interleave.
 
 use std::collections::HashMap;
 
@@ -69,6 +75,84 @@ pub fn overlaps(
         .collect()
 }
 
+/// Whether words an old session held are missing from the session that kept
+/// its id: every line of the old `content` must appear in the new one, in
+/// order. A member deleted and another backfilled in one re-cut leaves the
+/// count and the span as they were, so only the words show the loss. An
+/// edited message counts as lost too, since the old words are gone.
+///
+/// With `speaker_first`, each line's leading "Name: " is left out of the
+/// comparison. A sender's name is filled in after the message arrives, which
+/// turns "Them: Sure" into "David Okafor: Sure" without changing a word said.
+pub fn lost_words(old: &str, new: &str, speaker_first: bool) -> bool {
+    let said = |line: &'_ str| -> String {
+        match line.split_once(": ") {
+            Some((_, rest)) if speaker_first => rest.to_string(),
+            _ => line.to_string(),
+        }
+    };
+    let mut new_lines = new.lines().map(said);
+    !old.lines().all(|line| {
+        let line = said(line);
+        new_lines.any(|n| n == line)
+    })
+}
+
+/// Make every writer of one session's rows take turns: a re-cut, a rename
+/// and the mark a page sets when you open it. Held until the transaction
+/// ends. `key` names what one re-cut rewrites: a conversation id, every
+/// audio session, or every run of browsing. A re-cut waits as long as it
+/// takes; a request from a page uses [`try_lock`] or [`lock_briefly`], so it
+/// never holds one of the server's few connections through a long re-cut.
+pub async fn lock(conn: &mut PgConnection, ontology: &str, key: &str) -> Result<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("{ontology}:{key}"))
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+/// [`lock`] if no one holds it now. False when a re-cut does.
+pub async fn try_lock(conn: &mut PgConnection, ontology: &str, key: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("{ontology}:{key}"))
+        .fetch_one(conn)
+        .await?)
+}
+
+/// How a request from a page takes a session's lock: an open does not wait
+/// (it skips the opened mark when a re-cut holds the lock), and a rename waits
+/// a few seconds.
+#[derive(Debug, Clone, Copy)]
+pub enum Wait {
+    Not,
+    Briefly,
+}
+
+/// [`try_lock`] or [`lock_briefly`], as `wait` says. False when a re-cut
+/// holds the lock; after [`Wait::Briefly`] the transaction has failed and the
+/// caller drops it.
+pub async fn lock_for_page(conn: &mut PgConnection, ontology: &str, key: &str, wait: Wait) -> Result<bool> {
+    match wait {
+        Wait::Not => try_lock(conn, ontology, key).await,
+        Wait::Briefly => lock_briefly(conn, ontology, key).await,
+    }
+}
+
+/// How long a rename waits for a re-cut to finish.
+const BRIEFLY: &str = "5s";
+
+/// [`lock`], waiting at most a few seconds. False when it timed out, which
+/// leaves the transaction failed: the caller drops it.
+pub async fn lock_briefly(conn: &mut PgConnection, ontology: &str, key: &str) -> Result<bool> {
+    sqlx::query(&format!("SET LOCAL lock_timeout = '{BRIEFLY}'")).execute(&mut *conn).await?;
+    match lock(conn, ontology, key).await {
+        Ok(()) => Ok(true),
+        Err(crate::error::Error::Sql(sqlx::Error::Database(e))) if e.code().as_deref() == Some("55P03") => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 /// Whether a piece that kept old piece `carried`'s id has fewer of its members
 /// than that piece had: some were deleted or moved to a neighbor.
 pub fn lost_members(shared: &HashMap<usize, usize>, carried: Option<usize>, had: impl Fn(usize) -> i32) -> bool {
@@ -82,6 +166,65 @@ pub fn mint(prefix: &str, parent: &str) -> String {
     crate::ids::generate_id(prefix, &[parent, &uuid::Uuid::new_v4().to_string()])
 }
 
+/// The page a session kind opens on, which is how a thread item names it.
+/// None for a kind with no page (audio), which no thread item names.
+pub fn page_base(ontology: &str) -> Option<&'static str> {
+    match ontology {
+        "message_session" | "email_session" | "ai_chat_session" => Some("/conversation"),
+        "browsing_session" => Some("/browsing"),
+        _ => None,
+    }
+}
+
+/// A thread item names a session by its page (`/conversation/<id>`, with
+/// `?exchange=<id>` for one exchange, or `/browsing/<id>`). When a re-cut
+/// merges the id away the item moves to the session that now holds it; when
+/// the id is gone with nothing holding it, the item goes, as a deleted
+/// record's item does. An item that would land where the thread already has
+/// one is dropped.
+async fn move_thread_items(tx: &mut PgConnection, base: &str, old_id: &str, to: Option<&str>) -> Result<()> {
+    let old = format!("{base}/{old_id}");
+    let matches = "(a.url = $1 OR a.url LIKE $1 || '?%')";
+    match to {
+        Some(to) => {
+            let new = format!("{base}/{to}");
+            let moved = "($2 || substr(a.url, length($1) + 1))";
+            sqlx::query(&format!(
+                "DELETE FROM app_thread_items a WHERE {matches} \
+                 AND EXISTS (SELECT 1 FROM app_thread_items b WHERE b.thread_id = a.thread_id AND b.url = {moved})"
+            ))
+            .bind(&old)
+            .bind(&new)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(&format!("UPDATE app_thread_items a SET url = {moved} WHERE {matches}"))
+                .bind(&old)
+                .bind(&new)
+                .execute(&mut *tx)
+                .await?;
+            // A filing you set aside, or a suggestion you already decided,
+            // follows the session too, so the model does not file the merged
+            // session where you took it out. Open suggestions are left for
+            // `forget_model_text`.
+            sqlx::query(
+                "UPDATE app_suggestions SET payload = jsonb_set(payload, '{route}', to_jsonb($2 || substr(payload->>'route', length($1) + 1))) \
+                 WHERE kind = 'file' AND status <> 'open' AND (payload->>'route' = $1 OR payload->>'route' LIKE $1 || '?%')",
+            )
+            .bind(&old)
+            .bind(&new)
+            .execute(&mut *tx)
+            .await?;
+        }
+        None => {
+            sqlx::query(&format!("DELETE FROM app_thread_items a WHERE {matches}"))
+                .bind(&old)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+    Ok(())
+}
+
 /// After a re-cut has written its new sessions, settle the old ids. Returns
 /// the old ids no new session kept.
 ///
@@ -91,8 +234,11 @@ pub fn mint(prefix: &str, parent: &str) -> String {
 /// - A session that is gone takes its links with it, and one that lost
 ///   members keeps its links without their reasons, which were written from
 ///   its words.
-/// - A session that is gone leaves the search index. One that changed is
-///   embedded again by the indexer, because its text changed.
+/// - A session that is gone, or lost members, leaves the search index at once;
+///   the indexer embeds a changed one again from its new text. Text a model
+///   wrote about it elsewhere goes too ([`forget_model_text`]).
+/// - A thread item that named an old id moves with it, or goes with it
+///   ([`move_thread_items`]).
 ///
 /// `old_ids` and `shared` are indexed as [`overlaps`] indexed them; `new_ids`
 /// holds the new sessions' ids in cut order.
@@ -116,6 +262,9 @@ pub async fn settle(
             .filter_map(|(n, m)| m.get(&o).map(|k| (*k, n)))
             .max()
             .map(|(_, n)| new_ids[n].clone());
+        if let Some(base) = page_base(ontology) {
+            move_thread_items(tx, base, old_id, heir.as_deref()).await?;
+        }
         match heir {
             Some(to) => {
                 sqlx::query("UPDATE wiki_session_redirects SET to_id = $3 WHERE from_ontology = $1 AND to_id = $2")
@@ -167,6 +316,86 @@ pub async fn settle(
     .bind(lost_ids)
     .execute(&mut *tx)
     .await?;
-    crate::search::evict::evict_records(&mut *tx, &[ontology], &gone).await?;
+    // A session that is gone leaves search. So does one that lost members:
+    // its search text holds their words until the indexer embeds it again
+    // from what is left, which it does because its text changed.
+    let out_of_search: Vec<String> = gone.iter().chain(lost_ids).cloned().collect();
+    crate::search::evict::evict_records(&mut *tx, &[ontology], &out_of_search).await?;
+    if let Some(base) = page_base(ontology) {
+        forget_model_text(tx, base, &out_of_search, lost_ids).await?;
+    }
     Ok(gone)
+}
+
+/// What a model wrote about a session outside its own row goes with the
+/// words it was written from: the reason on a thread item it filed, and an
+/// open `file` or story-arc suggestion that names the session. For a session
+/// that only lost members, the item stays, without its reason.
+async fn forget_model_text(tx: &mut PgConnection, base: &str, ids: &[String], lost_ids: &[String]) -> Result<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let routes: Vec<String> = ids.iter().map(|id| format!("{base}/{id}")).collect();
+    let lost_routes: Vec<String> = lost_ids.iter().map(|id| format!("{base}/{id}")).collect();
+    sqlx::query(
+        "UPDATE app_thread_items i SET reason = NULL \
+         FROM unnest($1::text[]) r(url) \
+         WHERE i.added_by = 'model' AND i.reason IS NOT NULL AND (i.url = r.url OR i.url LIKE r.url || '?%')",
+    )
+    .bind(&lost_routes)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "DELETE FROM app_suggestions s USING unnest($1::text[]) r(url) \
+         WHERE s.status = 'open' AND s.kind = 'file' \
+           AND (s.payload->>'route' = r.url OR s.payload->>'route' LIKE r.url || '?%')",
+    )
+    .bind(&routes)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "DELETE FROM app_thread_suggestions s \
+         WHERE s.status = 'open' AND s.source = 'arc' \
+           AND EXISTS (SELECT 1 FROM jsonb_array_elements(s.evidence) e WHERE e->>'route' = ANY($1))",
+    )
+    .bind(&routes)
+    .execute(&mut *tx)
+    .await?;
+    Ok(())
+}
+
+/// When a re-cut after a deletion fails, take these sessions out of search
+/// now and open them, so the next background pass, which re-cuts every open
+/// session, cuts them again from the members that are left. `table` is the
+/// kind's session table.
+pub async fn cut_again_later(pool: &sqlx::PgPool, table: &str, ontology: &str, ids: &[String]) -> Result<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let mut tx = pool.begin().await?;
+    sqlx::query(&format!("UPDATE {table} SET is_open = true, closed_by = NULL WHERE id = ANY($1)"))
+        .bind(ids)
+        .execute(&mut *tx)
+        .await?;
+    crate::search::evict::evict_records(&mut *tx, &[ontology], ids).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn words_are_lost_when_an_old_line_is_missing_from_the_new_text() {
+        assert!(!lost_words("You: Sure\nNick: See you", "You: Sure\nDavid Okafor: Running late\nNick: See you", true));
+        assert!(lost_words("You: Sure\nNick: See you", "You: Sure\nDavid Okafor: Running late", true));
+        // A line said twice must be there twice.
+        assert!(lost_words("You: Ok\nYou: Ok", "You: Ok", true));
+        assert!(!lost_words("", "You: Ok", true));
+        // A sender's name filled in later is not a loss; a page title is
+        // compared whole.
+        assert!(!lost_words("Them: Sure", "David Okafor: Sure", true));
+        assert!(lost_words("Them: Sure", "David Okafor: Sure", false));
+    }
 }

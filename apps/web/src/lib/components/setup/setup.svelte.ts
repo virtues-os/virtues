@@ -116,6 +116,12 @@ const LABELS: Record<SetupStepId, string> = {
 	meet: 'Meet yourself',
 };
 
+/** "Next: Your phone", for the step after this one. Nothing after the last. */
+export function nextStepLine(id: SetupStepId): string | undefined {
+	const after = ORDER[ORDER.indexOf(id) + 1];
+	return after ? `Next: ${LABELS[after]}` : undefined;
+}
+
 /** In a dev build every step can be opened from the progress list, so each
  *  page can be checked without walking the steps before it. A release build
  *  keeps the rule that a step opens only once every step before it is

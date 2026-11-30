@@ -28,7 +28,7 @@ const PREFIX: &str = "pending_release:";
 
 /// Whether a source's grant has to be released at the proxy.
 pub fn needs_release(source_id: &str) -> bool {
-    crate::applet_templates::lookup_source(source_id).is_some_and(|s| s.release_on_lapse)
+    crate::skill_templates::lookup_source(source_id).is_some_and(|s| s.release_on_lapse)
 }
 
 /// Keep a grant until the proxy releases it. Called before the credential is

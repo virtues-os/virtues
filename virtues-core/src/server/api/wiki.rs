@@ -499,13 +499,13 @@ pub async fn subject_backlinks_handler(
 
 /// Write a subject's article, now, because someone asked for it.
 ///
-/// A plain handler rather than a trip through the applet runner. The applet
+/// A plain handler rather than a trip through the skill runner. The skill
 /// path looked available — `entity_article` declares a `manual` trigger — but
 /// it ships `default_enabled = false` and `prepare_run` refuses disabled
-/// applets, so the button would 404 on a fresh box; its singleton concurrency
+/// skills, so the button would 404 on a fresh box; its singleton concurrency
 /// gate turns a second click into a `skipped` run, which is wrong for
 /// per-subject work; and its entry point takes no target, so there is no way to
-/// say *this one*. The applet stays the cron host; this is the door.
+/// say *this one*. The skill stays the cron host; this is the door.
 ///
 /// Synchronous on purpose: it is one model call the user is waiting for, and
 /// returning 202 would mean polling `app_skill_runs` to find out whether your

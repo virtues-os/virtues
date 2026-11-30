@@ -184,6 +184,16 @@
 			// No server yet: the first half runs here, and there is nothing
 			// to reach until it pairs.
 			if (prePair.active) {
+				// A phone that launches with no server lands on connecting to
+				// one, whichever step its start address names: the app opens
+				// on Welcome, and a phone is nearly always joining a server
+				// someone already answered Welcome's question on. This runs
+				// once, at launch, so Welcome can still be opened from the list.
+				if ((isIOS || isPhoneBrowser) && (!step || step === "welcome")) {
+					await goto("/onboarding/server", { replaceState: true });
+					ready = true;
+					return;
+				}
 				ready = true;
 				route();
 				return;

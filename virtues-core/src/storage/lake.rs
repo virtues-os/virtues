@@ -97,7 +97,7 @@ pub fn storage_from_env() -> Result<Storage> {
 /// diverge on another. One function is the fix.
 ///
 /// `STORAGE_PATH` first, which the installer writes as `<data_dir>/lake` and
-/// systemd hands every process, server and applet subprocess alike. Then
+/// systemd hands every process, server and skill subprocess alike. Then
 /// `lake` under the state root, with a dev folder in a debug build that has
 /// none (`paths::state_path`).
 pub fn lake_root() -> std::path::PathBuf {

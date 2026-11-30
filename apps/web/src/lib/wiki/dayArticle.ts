@@ -293,8 +293,6 @@ export function abstractOf(markdown: string | null | undefined): string {
 
 // ── The margin's computed marks ──────────────────────────────────────────
 
-/** A silence shorter than this gets no mark. */
-export const GAP_MIN_MINUTES = 30;
 /** No more than this many "new" marks on a page. */
 export const FIRSTS_PER_PAGE = 3;
 
@@ -314,46 +312,10 @@ export function clockMinutes(t: number, zone: string, dayEnd: number): number {
 	return ((local % 1440) + 1440) % 1440;
 }
 
-/** "12:25–10:22 AM", or "11:20 AM–1:05 PM" across noon, on the day's clock. */
-export function timeRange(start: number, end: number, zone: string): string {
-	const fmt = (t: number) =>
-		new Date(t).toLocaleTimeString("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).replace(/\s+/g, " ");
-	const [a, b] = [fmt(start), fmt(end)];
-	const [time, half] = a.split(" ");
-	return half === b.split(" ")[1] ? `${time}–${b}` : `${a}–${b}`;
-}
-
-/**
- * The silences in a day's recording: every stretch of at least
- * `GAP_MIN_MINUTES` between `start` and `end` (or now, on a day still going)
- * that no recorded span covers. No coverage at all is not a mark: the day had
- * no recording to have gaps in.
- */
-export function recordingGaps(
-	coverage: [string, string][] | null,
-	start: number,
-	end: number,
-	now = Date.now(),
-): { start: number; end: number }[] {
-	if (!coverage?.length) return [];
-	const until = Math.min(end, now);
-	const spans = coverage.map(([s, e]) => [Date.parse(s), Date.parse(e)] as const).sort((x, y) => x[0] - y[0]);
-	const out: { start: number; end: number }[] = [];
-	let at = start;
-	for (const [s, e] of spans) {
-		const to = Math.min(s, until);
-		if (to - at >= GAP_MIN_MINUTES * MINUTE) out.push({ start: at, end: to });
-		at = Math.max(at, e);
-	}
-	if (until - at >= GAP_MIN_MINUTES * MINUTE) out.push({ start: at, end: until });
-	return out;
-}
-
-/** What the margin says beside a paragraph, besides your notes. */
-export type MarginMark =
-	| { kind: "gap"; spans: string[] }
-	/** `title` is what's new when it has a name; `veil` is what the veil hides. */
-	| { kind: "first"; title: string | null; line: string; veil: string[] };
+/** What the margin says beside a paragraph, besides your notes: the first
+ *  time a place or a person is in the record. `title` is what's new when it
+ *  has a name; `veil` is what the veil hides. */
+export type MarginMark = { kind: "first"; title: string | null; line: string; veil: string[] };
 
 /** A first, ready to place: its moment on the day's clock, and how much it matters. */
 export interface FirstMark {
@@ -382,9 +344,7 @@ function evidenceMinutes(block: ArticleBlock): number[] {
 /**
  * Where each computed mark goes, by block index: only beside paragraphs.
  *
- * A gap goes beside the first paragraph whose first evidence is at or after
- * the gap's end (before all the evidence, the first paragraph; after it, the
- * last), and gaps that land on one paragraph share one mark. A first goes
+ * A first goes
  * beside the paragraph whose evidence spans its moment, else the next one
  * after it; one to a paragraph, `FIRSTS_PER_PAGE` to a page, lowest rank
  * first. A first with no name (a place nobody named) shows once a section:
@@ -392,28 +352,15 @@ function evidenceMinutes(block: ArticleBlock): number[] {
  * "First visit in your record" under one heading only repeats the first.
  * Times are minutes on the day's clock.
  */
-export function placeMarks(
-	blocks: ArticleBlock[],
-	gaps: { end: number; label: string }[],
-	firsts: FirstMark[],
-): Map<number, MarginMark[]> {
+export function placeMarks(blocks: ArticleBlock[], firsts: FirstMark[]): Map<number, MarginMark[]> {
 	const out = new Map<number, MarginMark[]>();
 	const paragraphs = blocks.flatMap((b, i) => (b.kind === "paragraph" ? [{ i, times: evidenceMinutes(b) }] : []));
 	if (!paragraphs.length) return out;
 	const timed = paragraphs
 		.filter((p) => p.times.length)
-		.map((p) => ({ i: p.i, first: p.times[0], lo: Math.min(...p.times), hi: Math.max(...p.times) }));
-	const earliest = Math.min(...timed.map((p) => p.lo));
-	const firstParagraph = paragraphs[0].i;
+		.map((p) => ({ i: p.i, lo: Math.min(...p.times), hi: Math.max(...p.times) }));
 	const lastParagraph = paragraphs[paragraphs.length - 1].i;
 	const add = (i: number, mark: MarginMark) => out.set(i, [...(out.get(i) ?? []), mark]);
-
-	for (const g of gaps) {
-		const home = g.end <= earliest ? firstParagraph : (timed.find((p) => p.first >= g.end)?.i ?? lastParagraph);
-		const there = out.get(home)?.find((m) => m.kind === "gap");
-		if (there?.kind === "gap") there.spans.push(g.label);
-		else add(home, { kind: "gap", spans: [g.label] });
-	}
 
 	const sectionOf = (i: number) => blocks.slice(0, i).filter((b) => b.kind === "heading").length;
 	let shown = 0;

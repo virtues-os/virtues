@@ -6,7 +6,7 @@
 //!
 //! Each path comes from the function its writer uses, so the list cannot
 //! point somewhere the writer does not write. The database, the lake, the env
-//! file's key and the authored applets are not here: the commands handle each
+//! file's key and the authored skills are not here: the commands handle each
 //! of those in steps of their own.
 
 use std::path::{Path, PathBuf};
@@ -49,9 +49,9 @@ pub fn all() -> Vec<BoxFile> {
             on_reset: OnReset::Remove,
         },
         BoxFile {
-            what: "applet run files",
-            why: "decrypted keys and source tokens from an applet run the server did not finish",
-            path: crate::applet_runner::RunFile::dir(),
+            what: "skill run files",
+            why: "decrypted keys and source tokens from a skill run the server did not finish",
+            path: crate::skill_runner::RunFile::dir(),
             on_reset: OnReset::Remove,
         },
         // Kept by reset: a restore's stage belongs to root, and a failed

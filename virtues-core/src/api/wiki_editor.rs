@@ -5,7 +5,7 @@
 //!
 //! This module holds the parts that are pure functions of text — prompt
 //! assembly, the lede, provenance, and the invariant the server enforces on
-//! every machine edit. They are here rather than inside the applet because
+//! every machine edit. They are here rather than inside the skill because
 //! they are the half of article resolution that can be tested without a model,
 //! a CRDT or a scheduler, and because the invariant is the thing that makes
 //! two pens on one article safe.
@@ -71,7 +71,7 @@ pub fn system_prompt(subject_type: &str, rules: &[String]) -> Result<String> {
 /// What the editor agent is handed for one article: the rules it writes
 /// under, then the run's task and material.
 ///
-/// The agent phase runs in the generic applet runner, whose system prompt
+/// The agent phase runs in the generic skill runner, whose system prompt
 /// knows nothing about the wiki. Without this, every revision and every first
 /// write of a chapter or thing was made with no constitution, no brief and none
 /// of the owner's standing rules, while the task told it the rules were
@@ -1087,7 +1087,7 @@ pub struct Revision {
     /// False when the revision is on the page but its save failed and waits
     /// in the save loop for a retry.
     pub saved: bool,
-    /// The article's page, so an applet run can record what it wrote.
+    /// The article's page, so a skill run can record what it wrote.
     pub page_id: String,
 }
 

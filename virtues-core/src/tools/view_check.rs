@@ -517,7 +517,7 @@ mod tests {
     /// checks, so the example it copies is one setup accepts.
     #[test]
     fn the_guides_example_view_passes() {
-        let guide = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../applets/AGENTS.md")).unwrap();
+        let guide = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../skills/AGENTS.md")).unwrap();
         let start = guide.find("```html\n").expect("the guide has a view") + "```html\n".len();
         let view = &guide[start..start + guide[start..].find("```").unwrap()];
         assert!(view.contains("<script type=\"module\">") && view.contains("virtues.query"));

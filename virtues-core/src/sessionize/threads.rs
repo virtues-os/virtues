@@ -3,11 +3,10 @@
 //!
 //! Nothing is cut here. An email's `conversation_id` (the Gmail threadId or
 //! the Outlook conversationId) and an imported AI chat's `conversation_id`
-//! name the conversation, and every member with that id is in it. A thread
-//! revived after a long gap stays one conversation until measurements say
-//! where to split it (the project owner, 2026-11-30: "Measure first"). Ids are
-//! still minted and carried by overlap (`super::carry`), so a split added
-//! later keeps every link.
+//! name the conversation, and every member with that id is in it, however
+//! long the thread goes quiet (the project owner, 2026-11-30, after the gaps
+//! were measured: "Yes, settle both"). Ids are still minted and carried by
+//! overlap (`super::carry`), so a split added later keeps every link.
 //!
 //! **Email** text is read for people: quoted replies and signatures are split
 //! off ([`split_quoted`]), so a thread's text is each email's own words once.
@@ -27,7 +26,7 @@ use std::collections::HashMap;
 use chrono::{DateTime, Duration, Utc};
 use sqlx::{PgPool, Row};
 
-use super::carry::{carry, lost_members, mint, overlaps};
+use super::carry::{carry, lost_members, lost_words, mint, overlaps};
 use super::Kind;
 use crate::error::Result;
 
@@ -107,7 +106,7 @@ pub fn assistant_name(provider: &str) -> &'static str {
 }
 
 /// One conversation's members, oldest first.
-pub async fn load_members(pool: &PgPool, kind: Kind, conversation_id: &str) -> Result<Vec<Member>> {
+pub async fn load_members<'e>(db: impl sqlx::PgExecutor<'e>, kind: Kind, conversation_id: &str) -> Result<Vec<Member>> {
     let mut out = Vec::new();
     match kind {
         Kind::Email => {
@@ -117,7 +116,7 @@ pub async fn load_members(pool: &PgPool, kind: Kind, conversation_id: &str) -> R
                  WHERE conversation_id = $1 AND deleted_at_source IS NULL ORDER BY occurred_at, id",
             )
             .bind(conversation_id)
-            .fetch_all(pool)
+            .fetch_all(db)
             .await?
             {
                 let from_me = r.try_get::<Option<String>, _>("direction")?.as_deref() == Some("sent");
@@ -148,7 +147,7 @@ pub async fn load_members(pool: &PgPool, kind: Kind, conversation_id: &str) -> R
                  WHERE conversation_id = $1 AND deleted_at_source IS NULL ORDER BY occurred_at, id",
             )
             .bind(conversation_id)
-            .fetch_all(pool)
+            .fetch_all(db)
             .await?
             {
                 let role: Option<String> = r.try_get("role")?;
@@ -217,10 +216,12 @@ struct OldSession {
     started_at: DateTime<Utc>,
     ended_at: DateTime<Utc>,
     member_count: i32,
+    content: String,
     title: Option<String>,
     summary: Option<String>,
     summary_model: Option<String>,
     summarized_at: Option<DateTime<Utc>>,
+    summary_tried_at: Option<DateTime<Utc>>,
     is_title_yours: bool,
     opened_at: Option<DateTime<Utc>>,
     created_at: DateTime<Utc>,
@@ -229,14 +230,17 @@ struct OldSession {
 /// Rebuild one conversation from its members. A conversation with no members
 /// left is removed.
 pub async fn resessionize(pool: &PgPool, kind: Kind, conversation_id: &str) -> Result<()> {
-    let members = load_members(pool, kind, conversation_id).await?;
+    // Read under the lock a rename and the opened mark take too.
+    let mut tx = pool.begin().await?;
+    super::carry::lock(&mut tx, kind.ontology(), conversation_id).await?;
+    let members = load_members(&mut *tx, kind, conversation_id).await?;
     let table = kind.table();
     let old_rows = sqlx::query(&format!(
-        "SELECT id, started_at, ended_at, member_count, title, summary, summary_model, summarized_at, \
-                is_title_yours, opened_at, created_at FROM {table} WHERE conversation_id = $1 ORDER BY started_at"
+        "SELECT id, started_at, ended_at, member_count, content, title, summary, summary_model, summarized_at, \
+                summary_tried_at, is_title_yours, opened_at, created_at FROM {table} WHERE conversation_id = $1 ORDER BY started_at"
     ))
     .bind(conversation_id)
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?;
     let mut old = Vec::with_capacity(old_rows.len());
     for r in &old_rows {
@@ -245,10 +249,12 @@ pub async fn resessionize(pool: &PgPool, kind: Kind, conversation_id: &str) -> R
             started_at: r.try_get("started_at")?,
             ended_at: r.try_get("ended_at")?,
             member_count: r.try_get("member_count")?,
+            content: r.try_get::<Option<String>, _>("content")?.unwrap_or_default(),
             title: r.try_get("title")?,
             summary: r.try_get("summary")?,
             summary_model: r.try_get("summary_model")?,
             summarized_at: r.try_get("summarized_at")?,
+            summary_tried_at: r.try_get("summary_tried_at")?,
             is_title_yours: r.try_get("is_title_yours")?,
             opened_at: r.try_get("opened_at")?,
             created_at: r.try_get("created_at")?,
@@ -272,7 +278,7 @@ pub async fn resessionize(pool: &PgPool, kind: Kind, conversation_id: &str) -> R
             )
             .bind(kind.ontology())
             .bind(&old_ids)
-            .fetch_all(pool)
+            .fetch_all(&mut *tx)
             .await?
             {
                 m.entry(r.try_get("session_id")?).or_default().push((
@@ -296,14 +302,13 @@ pub async fn resessionize(pool: &PgPool, kind: Kind, conversation_id: &str) -> R
     )
     .bind(kind.member_table())
     .bind(&ids)
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?
     {
         people.entry(r.try_get("source_id")?).or_default().push(r.try_get("entity_id")?);
     }
 
     let now = Utc::now();
-    let mut tx = pool.begin().await?;
     sqlx::query("DELETE FROM data_session_exchange WHERE session_ontology = $1 AND session_id = ANY($2)")
         .bind(kind.ontology())
         .bind(&old_ids)
@@ -320,7 +325,9 @@ pub async fn resessionize(pool: &PgPool, kind: Kind, conversation_id: &str) -> R
         let first = &ms[0];
         let last = &ms[ms.len() - 1];
         let kept = carried[n].map(|o| &old[o]);
-        let lost = lost_members(&shared[n], carried[n], |o| old[o].member_count);
+        let text = content(ms);
+        let lost = lost_members(&shared[n], carried[n], |o| old[o].member_count)
+            || kept.is_some_and(|o| lost_words(&o.content, &text, true));
         let grew = carried[n].is_some_and(|o| shared[n].get(&o).copied().unwrap_or(0) < ms.len());
         let retitle = lost || (grew && kept.is_some_and(|o| o.opened_at.is_none()));
         let yours = kept.is_some_and(|o| o.is_title_yours);
@@ -338,15 +345,15 @@ pub async fn resessionize(pool: &PgPool, kind: Kind, conversation_id: &str) -> R
         let is_open = now - last.at < OPEN_FOR;
 
         let (extra_cols, extra_vals) = match kind {
-            Kind::Email => (", subject, is_automated", ", $18, $19"),
+            Kind::Email => (", subject, is_automated", ", $19, $20"),
             _ => ("", ""),
         };
         let sql = format!(
             "INSERT INTO {table} \
                (id, conversation_id, started_at, ended_at, member_count, participant_ids, content, title, summary, \
                 summary_model, summarized_at, is_open, closed_by, is_title_yours, opened_at, source_provider, \
-                created_at, updated_at{extra_cols}) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, now(){extra_vals})"
+                created_at, summary_tried_at, updated_at{extra_cols}) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, now(){extra_vals})"
         );
         let mut q = sqlx::query(&sql)
             .bind(&id)
@@ -355,7 +362,7 @@ pub async fn resessionize(pool: &PgPool, kind: Kind, conversation_id: &str) -> R
             .bind(last.at)
             .bind(ms.len() as i32)
             .bind(&participants)
-            .bind(content(ms))
+            .bind(&text)
             .bind(if yours { kept.and_then(|o| o.title.clone()) } else { keep(kept.map(|o| &o.title)) })
             .bind(keep(kept.map(|o| &o.summary)))
             .bind(keep(kept.map(|o| &o.summary_model)))
@@ -365,7 +372,9 @@ pub async fn resessionize(pool: &PgPool, kind: Kind, conversation_id: &str) -> R
             .bind(yours)
             .bind(kept.and_then(|o| o.opened_at))
             .bind(&first.provider)
-            .bind(kept.map_or(now, |o| o.created_at));
+            .bind(kept.map_or(now, |o| o.created_at))
+            // A failed title call waits its day across a re-cut.
+            .bind(if retitle { None } else { kept.and_then(|o| o.summary_tried_at) });
         if kind == Kind::Email {
             q = q.bind(ms.iter().find_map(|m| m.subject.clone())).bind(only_automated(ms));
         }
@@ -414,17 +423,21 @@ pub async fn resessionize(pool: &PgPool, kind: Kind, conversation_id: &str) -> R
 pub struct PassOutcome {
     pub conversations: usize,
     pub failed: usize,
+    /// The conversations that failed, for the next pass to try again.
+    pub retry: Vec<super::Retry>,
 }
 
 /// Rebuild every conversation of `kind` with a member written or changed
-/// after `since` (every conversation when `None`), and every open one, which
-/// may now close.
-pub async fn run_pass(pool: &PgPool, kind: Kind, since: Option<DateTime<Utc>>) -> Result<PassOutcome> {
+/// after `since` (every conversation when `None`), every open one, which may
+/// now close, and the ones in `retry` that an earlier pass failed. One that
+/// fails is returned in [`PassOutcome::retry`] until it has failed
+/// [`super::MAX_TRIES`] passes in a row.
+pub async fn run_pass(pool: &PgPool, kind: Kind, since: Option<DateTime<Utc>>, retry: Vec<super::Retry>) -> Result<PassOutcome> {
     let member_table = kind.member_table();
     let mut targets: Vec<String> = sqlx::query_scalar(&format!(
         "SELECT DISTINCT conversation_id FROM {member_table} \
          WHERE conversation_id IS NOT NULL AND conversation_id <> '' \
-           AND ($1::timestamptz IS NULL OR created_at > $1 OR updated_at > $1)"
+           AND ($1::timestamptz IS NULL OR updated_at > $1)"
     ))
     .bind(since)
     .fetch_all(pool)
@@ -432,6 +445,8 @@ pub async fn run_pass(pool: &PgPool, kind: Kind, since: Option<DateTime<Utc>>) -
     let open: Vec<String> =
         sqlx::query_scalar(&format!("SELECT conversation_id FROM {} WHERE is_open", kind.table())).fetch_all(pool).await?;
     targets.extend(open);
+    let tries: HashMap<String, u32> = retry.iter().map(|r| (r.conversation.clone(), r.tries)).collect();
+    targets.extend(retry.into_iter().map(|r| r.conversation));
     targets.sort();
     targets.dedup();
 
@@ -442,6 +457,11 @@ pub async fn run_pass(pool: &PgPool, kind: Kind, since: Option<DateTime<Utc>>) -
             Err(e) => {
                 outcome.failed += 1;
                 tracing::warn!(kind = kind.ontology(), conversation = %crate::ids::generate_id("conv", &[&c]), error = %e, "conversation not rebuilt");
+                let tried = tries.get(&c).copied().unwrap_or(0);
+                match super::Retry::again(c, None, tried) {
+                    Some(r) => outcome.retry.push(r),
+                    None => tracing::warn!(kind = kind.ontology(), "a conversation failed {} passes in a row; it is rebuilt when it changes", super::MAX_TRIES),
+                }
             }
         }
     }
@@ -457,7 +477,8 @@ pub async fn resume_from(pool: &PgPool, kind: Kind) -> Result<Option<DateTime<Ut
 }
 
 /// Rebuild the conversations of `kind` overlapping `from..=to`: what a
-/// deletion of their members calls.
+/// deletion of their members calls. One that fails does not stop the rest; it
+/// is taken out of search and opened, so the next pass cuts it again.
 pub async fn rebuild_span(pool: &PgPool, kind: Kind, from: DateTime<Utc>, to: DateTime<Utc>) -> Result<()> {
     let conversations: Vec<String> = sqlx::query_scalar(&format!(
         "SELECT DISTINCT conversation_id FROM {} WHERE ended_at >= $1 AND started_at <= $2",
@@ -467,10 +488,22 @@ pub async fn rebuild_span(pool: &PgPool, kind: Kind, from: DateTime<Utc>, to: Da
     .bind(to)
     .fetch_all(pool)
     .await?;
+    let mut first_error = None;
     for c in conversations {
-        resessionize(pool, kind, &c).await?;
+        if let Err(e) = resessionize(pool, kind, &c).await {
+            // Opened again and out of search, it is cut again by the next pass.
+            let ids: Vec<String> = sqlx::query_scalar(&format!("SELECT id FROM {} WHERE conversation_id = $1", kind.table()))
+                .bind(&c)
+                .fetch_all(pool)
+                .await?;
+            super::carry::cut_again_later(pool, kind.table(), kind.ontology(), &ids).await?;
+            first_error.get_or_insert(e);
+        }
     }
-    Ok(())
+    match first_error {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -553,7 +586,7 @@ mod tests {
         resessionize(&pool, Kind::Email, "thread-1").await.unwrap();
         let after: (String, i32) =
             sqlx::query_as("SELECT id, member_count FROM data_email_session").fetch_one(&pool).await.unwrap();
-        assert_eq!(after, (id, 3), "a revived thread stays one conversation for now");
+        assert_eq!(after, (id, 3), "a revived thread stays one conversation");
 
         sqlx::query("DELETE FROM data_communication_email").execute(&pool).await.unwrap();
         rebuild_span(&pool, Kind::Email, "2026-03-01T00:00:00Z".parse().unwrap(), "2026-03-31T00:00:00Z".parse().unwrap())

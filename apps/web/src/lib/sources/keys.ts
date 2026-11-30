@@ -2,7 +2,7 @@
  * What the paste form says for a source connected with a key: a name for
  * each field the catalog declares, and where in the service the key is made.
  *
- * The catalog (`applets/sources.toml`) names fields the way the sync reads
+ * The catalog (`skills/sources.toml`) names fields the way the sync reads
  * them (`api_key`, `token`), which is not how a person reads them. A source
  * missing here gets its field names as they are.
  */

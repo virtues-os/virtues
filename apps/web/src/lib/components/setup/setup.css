@@ -73,7 +73,7 @@
 /* The background picked on You, behind the sheet as the app's window shows
    it: a strip style stands along the bottom, a picture fills the window. */
 .setup-window-scene {
-	--strip-height: 52%;
+	--strip-height: 34%;
 	--strip-mask: var(--window-scene-mask);
 	position: absolute;
 	inset: 0;
@@ -258,6 +258,12 @@ button.setup-step:hover {
 
 /* Centered in the window on the recovery screens. The sheet's column
    (above) sets its own width and padding, and wins inside the sheet. */
+/* A step in two columns uses these, so the right column starts at the
+   same place on every step (SetupSplit and each step's own grid). */
+.setup {
+	--setup-split: minmax(0, 11fr) minmax(0, 12fr);
+	--setup-split-gap: 40px;
+}
 .setup-column {
 	max-width: 576px;
 	margin: 0 auto;
@@ -273,6 +279,11 @@ button.setup-step:hover {
 	line-height: 56px;
 	color: var(--color-foreground);
 	text-wrap: balance;
+}
+/* A step with no sentence under its title keeps the room one line would
+   take, so every step's content starts on the same line. */
+.setup-sheet .setup-column > h1:not(:has(+ .setup-lead)) {
+	margin-bottom: 72px;
 }
 .setup .setup-lead {
 	margin: -8px 0 40px;
@@ -408,6 +419,13 @@ button.setup-step:hover {
 	padding-top: 32px;
 	/* A step that scrolls fades out under them instead of being cut. */
 	background: linear-gradient(transparent, var(--color-surface) 24px);
+}
+/* What comes after this step, at the left of the ways on. */
+.setup-sheet .setup-ways > .setup-next {
+	margin: 0 auto 0 0;
+	font-size: var(--text-small);
+	line-height: 20px;
+	color: var(--color-foreground-subtle);
 }
 .setup-sheet .setup-ways > .v-btn[data-variant="primary"] {
 	min-width: 200px;

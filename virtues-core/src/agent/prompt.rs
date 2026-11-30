@@ -397,23 +397,23 @@ pub fn build_personalized_prompt(
         );
     }
 
-    // Chat and every applet have tools, so tool-usage guidance always rides;
-    // chat's own guidance follows, and an applet's body is in the turn's tail.
+    // Chat and every skill have tools, so tool-usage guidance always rides;
+    // chat's own guidance follows, and a skill's body is in the turn's tail.
     prompt.push_str(TOOL_USAGE_PROMPT);
-    // An applet `/name` starts brings its own tool list, so the page
+    // A skill `/name` starts brings its own tool list, so the page
     // guidance rides only where a page tool is actually callable rather than
-    // telling a model to reach for something it cannot call; and the applet's
+    // telling a model to reach for something it cannot call; and the skill's
     // body is NOT here — it is appended to the turn's tail by chat.rs, so the
     // cached prefix is the same whatever the chat is doing.
     let has_page_tools = match mode {
-        ChatMode::Applet(a) => a.tools.iter().any(|t| t == "edit_page"),
+        ChatMode::Skill(a) => a.tools.iter().any(|t| t == "edit_page"),
         _ => true,
     };
     if has_page_tools {
         prompt.push_str(PAGE_TOOL_PROMPT);
     }
     match mode {
-        ChatMode::Applet(_) => {}
+        ChatMode::Skill(_) => {}
         // The interview and getting started have prompts of their own and
         // never reach here (chat.rs `build_system_prompt`).
         ChatMode::Chat | ChatMode::Interview | ChatMode::GettingStarted => {
@@ -460,10 +460,10 @@ mod tests {
         assert!(!prompt.contains("<narrative_identity>"));
     }
 
-    /// An applet without page tools must not be told to reach for them.
+    /// A skill without page tools must not be told to reach for them.
     #[test]
     fn page_guidance_rides_with_the_modes_that_have_page_tools() {
-        let skill = build_personalized_prompt("Ari", "Adam", None, &crate::api::chat_mode::tests::fixture_applet(), "");
+        let skill = build_personalized_prompt("Ari", "Adam", None, &crate::api::chat_mode::tests::fixture_skill(), "");
         assert!(!skill.contains("get_page_content"));
         assert!(!skill.contains("edit_page"));
 

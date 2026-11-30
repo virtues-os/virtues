@@ -43,7 +43,7 @@
 		type MicPermission,
 		type SheetStream,
 	} from "$lib/tauri/devicePermissions";
-	import { HEALTH_STREAMS, SENDS, setup } from "../setup.svelte";
+	import { HEALTH_STREAMS, SENDS, nextStepLine, setup } from "../setup.svelte";
 	import Button from "$lib/components/Button.svelte";
 	import Card from "$lib/components/Card.svelte";
 	import TextAction from "$lib/components/TextAction.svelte";
@@ -207,7 +207,11 @@
 {/snippet}
 
 {#if isIOS}
-	<StepFrame title="Connect this {phoneName}" subtitle="Turn on what you want to share, and your {phoneName} asks you about each one.">
+	<StepFrame
+		title="Connect this {phoneName}"
+		subtitle="Turn on what you want to share, and your {phoneName} asks you about each one."
+		next={nextStepLine("phone")}
+	>
 		<div class="phone-list">
 			<Card list>
 				<ul aria-label="What this {phoneName} can share">
@@ -282,7 +286,11 @@
 		{/snippet}
 	</StepFrame>
 {:else}
-	<StepFrame title="Connect your phone" subtitle="Your phone sends where you go, your health, photos, contacts and calendar.">
+	<StepFrame
+		title="Connect your phone"
+		subtitle="Your phone sends where you go, your health, photos, contacts and calendar."
+		next={nextStepLine("phone")}
+	>
 		<div class="phone">
 			{#if paired}
 				<div class="phone-grid">
@@ -380,9 +388,8 @@
 	}
 	.phone-grid {
 		display: grid;
-		grid-template-columns: minmax(0, 480px) minmax(0, 520px);
-		justify-content: space-between;
-		gap: 40px;
+		grid-template-columns: var(--setup-split);
+		gap: var(--setup-split-gap);
 	}
 	.phone-right {
 		display: flex;

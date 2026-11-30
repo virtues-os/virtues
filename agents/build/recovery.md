@@ -68,8 +68,8 @@ The installer writes `<data_dir>/virtues.env` (`env_file_path` in
 `box_env::path` (`virtues-core/src/box_env.rs`) is the one resolver for that
 file. It reads the data dir from the install manifest (`paths::data_dir`),
 so an install that moved `DATA_DIR` is found without any setting, and
-backup, restore, the CLI's own env load and the applet runtime
-(`applets/src/lib.rs`) all go through it. `VIRTUES_ENV_FILE` and
+backup, restore, the CLI's own env load and the skill runtime
+(`skills/src/lib.rs`) all go through it. `VIRTUES_ENV_FILE` and
 `VIRTUES_DATA_DIR` still override it, but they are test overrides, not
 operator settings. `box_env::installed_path` ignores both. It answers
 whether this machine is an install, for the CLI's switch to the service
@@ -320,7 +320,7 @@ show-buffer` prints it.
 
 The archive is `tar → gzip → age`, written to
 `/var/lib/virtues/backups/virtues-<utc-iso>.tar.gz.age`. It carries the Postgres
-dump, the lake, the applet state, the env file (i.e. the encryption key), and a
+dump, the lake, the skill state, the env file (i.e. the encryption key), and a
 `manifest.json` with a sha256 of every member. **Because the env file is inside,
 the tarball is as sensitive as the box itself.**
 
@@ -364,7 +364,7 @@ current lake as used, because it is still on the disk until every archive is
 unpacked and checked, so restoring over a box that holds about as much as the
 archive needs room for both.
 
-It then replaces the lake and applet state, writes the archive's env file to
+It then replaces the lake and skill state, writes the archive's env file to
 `box_env::path`, and drops and reloads the database. The env file is skipped
 in one case: when the archive's env file has no `VIRTUES_ENCRYPTION_KEY` and
 the box's has one, the box keeps its own (`apply` in `cli/restore.rs`).
@@ -375,7 +375,7 @@ The `db-logins` repair sets the passwords of `virtues_face_reader` and
 (`database/restricted.rs`). Roles belong to the cluster, so `pg_restore`
 never touches them, and on a reinstalled or new box the restored key differs
 from the one the installer set them from. Without the repair, every chat SQL
-call, applet face and sandboxed applet write fails until the next upgrade. Last,
+call, skill face and sandboxed skill write fails until the next upgrade. Last,
 `check_restored_key` tries the key against the restored `credentials` and
 fails the command if it opens none of them. The repairs run before that
 check, so the logins follow whatever key the env file holds even when the
@@ -405,7 +405,7 @@ archive's regular files, and every move and read refuses a link
 one there. The env file is written beside its target and renamed over it, so
 a link at `virtues.env` is replaced, never written through.
 
-The lake and applet folders sit in folders the service user owns too, so
+The lake and skill folders sit in folders the service user owns too, so
 restore treats them the same way. It removes each one, makes it again as
 root's and 0700, opens it, and moves files in through that descriptor, then
 sets it to 0755 for the hand-back (`Target` in `cli/restore.rs`). The
@@ -574,7 +574,7 @@ virtues status --json
 
 Emits `{schema_version, virtues_version, diag_enabled, box_id, auth, pair,
 billing, actions, network, recent_events}` — device count, pair-token counts,
-auto-top-up and BYO state, applet health, and the last 10 auth events. Excluded by design: secrets of any kind,
+auto-top-up and BYO state, skill health, and the last 10 auth events. Excluded by design: secrets of any kind,
 user content, and paired-device IPs — so it is safe to paste.
 
 If the daemon won't start far enough to run it:

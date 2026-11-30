@@ -3,7 +3,7 @@ paths:
   - "**/*.sql"
   - "virtues-core/src/**/*.rs"
   - "crates/**/*.rs"
-  - "applets/**/*.rs"
+  - "skills/**/*.rs"
 ---
 
 # Column naming

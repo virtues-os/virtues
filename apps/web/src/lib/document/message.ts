@@ -22,7 +22,7 @@ import { CONTRACT_ONLY, contractExtensions, type ContractPart } from './schema';
 /**
  * What a message holds: paragraphs, lists, a quote, code, line breaks,
  * mentions, and the marks typed in a line. No headings, tables, media,
- * applets or to-dos: the chat shows a message as typed, so `# ` and
+ * skills or to-dos: the chat shows a message as typed, so `# ` and
  * `- [ ] ` stay the text they are.
  */
 export const MESSAGE: ContractPart = {

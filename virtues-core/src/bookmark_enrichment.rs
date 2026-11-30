@@ -40,7 +40,7 @@ use crate::fetch;
 use crate::image_reading::{self, parse_record, ExtractionRecord, Loaded};
 use virtues_registry::models::ModelSlot;
 
-/// Bookmarks enriched in one run. Small on purpose: the applet is on a cron, so
+/// Bookmarks enriched in one run. Small on purpose: the skill is on a cron, so
 /// a modest batch every few minutes drains a backlog without one run holding a
 /// subprocess open for an hour.
 const BATCH_SIZE: i64 = 20;
@@ -82,7 +82,7 @@ const STALE_CLAIM_SECS: f64 = 900.0;
 /// related-links.
 const MAX_PROMPT_CHARS: usize = 12_000;
 
-/// What one run did. Reported in the applet's run summary.
+/// What one run did. Reported in the skill's run summary.
 #[derive(Debug, Default, Clone, Serialize)]
 pub struct EnrichmentSummary {
     pub enriched: usize,
@@ -335,7 +335,7 @@ async fn enrich_one(db: &PgPool, item: &Claimed) -> Result<Outcome> {
             .description
             .as_deref()
             .or(record.description.as_deref()),
-        page.article.image_url.as_deref(),
+        post_picture(item.source_platform.as_deref(), page.article.image_url.as_deref()),
         &record,
         ModelSlot::Lite,
     )
@@ -344,6 +344,17 @@ async fn enrich_one(db: &PgPool, item: &Claimed) -> Result<Outcome> {
     crate::bookmark_facts::write_page_facts(db, &item.id, &facts).await?;
 
     Ok(Outcome::Enriched)
+}
+
+/// The path segment of an X profile photo's address. X gives a post with no
+/// picture of its own its author's profile photo as the page's preview image,
+/// so a text-only post would show a large photo of whoever wrote it.
+pub const X_PROFILE_PHOTO: &str = "/profile_images/";
+
+/// The page's preview image as the bookmark's picture, or `None` when it is an
+/// X author's profile photo standing in for a post with no picture.
+fn post_picture<'a>(source_platform: Option<&str>, image_url: Option<&'a str>) -> Option<&'a str> {
+    image_url.filter(|url| !(source_platform == Some("x") && url.contains(X_PROFILE_PHOTO)))
 }
 
 /// Write a finished record back. Shared by the page and image paths so there is
@@ -530,6 +541,16 @@ async fn compose_record(db: &PgPool, page: &fetch::FetchedPage) -> Result<Extrac
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_x_profile_photo_is_not_a_post_picture() {
+        let avatar = "https://pbs.twimg.com/profile_images/1/nick_400x400.jpg";
+        let media = "https://pbs.twimg.com/media/abc.jpg";
+        assert_eq!(post_picture(Some("x"), Some(avatar)), None, "a text-only post shows no picture");
+        assert_eq!(post_picture(Some("x"), Some(media)), Some(media), "a post's own picture stays");
+        assert_eq!(post_picture(Some("chrome"), Some(avatar)), Some(avatar), "only X posts are checked");
+        assert_eq!(post_picture(Some("x"), None), None);
+    }
 
     #[test]
     fn parses_a_clean_reply() {

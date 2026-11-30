@@ -164,7 +164,7 @@ which is the boundary that matters. `agent-key` is box-only.
    `page get` reads the saved page, not live Yjs state, so it can trail an
    open editor by the last save.
 2. **`applet check`.** Built 2026-10-05. The check is one function,
-   `applet_setup::check` over a parsed `Draft`, and applet `setup` takes
+   `skill_setup::check` over a parsed `Draft`, and applet `setup` takes
    `check_only` to run it and create nothing (no "I allow" in chat, since it
    writes nothing). `virtues applet check <dir>` maps a folder to the tool's
    arguments: `manifest.toml`, `face/index.html`, and the schema versions this

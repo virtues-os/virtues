@@ -318,10 +318,10 @@ function isOwnerProofRefusal(e: unknown): boolean {
 // Actions — new schema (post cutover + PR 2 endpoints)
 // ============================================================================
 
-export type AppletTrigger = 'cron' | 'manual' | 'tool' | 'api' | 'webhook' | 'message' | 'data' | 'after';
+export type SkillTrigger = 'cron' | 'manual' | 'tool' | 'api' | 'webhook' | 'message' | 'data' | 'after';
 
-/** A data trigger: the applet starts on rows in one of your data tables. */
-export interface AppletWatch {
+/** A data trigger: the skill starts on rows in one of your data tables. */
+export interface SkillWatch {
 	table: string;
 	/** `new` rows, a time `before` each row starts, or a time after it ends. */
 	kind: 'new' | 'before' | 'after_end';
@@ -330,7 +330,7 @@ export interface AppletWatch {
 	label: string;
 }
 
-export interface AppletRun {
+export interface SkillRun {
 	id: string;
 	skill_id: string | null;
 	/** `budget_exceeded` is not a failure: a spend ceiling the owner set in
@@ -341,7 +341,7 @@ export interface AppletRun {
 	completed_at: string | null;
 	records_processed: number;
 	error: string | null;
-	trigger: AppletTrigger;
+	trigger: SkillTrigger;
 	result_summary: string | null;
 	/** What the user said, for `message` runs. This plus `result_summary` is
 	 *  the exchange — the conversation lives on the run, not in a chat. */
@@ -356,7 +356,7 @@ export interface AppletRun {
 	created_at: string;
 }
 
-/** Requests to one host through an applet run's egress proxy. */
+/** Requests to one host through a skill run's egress proxy. */
 export interface HostRequests {
 	host: string;
 	requests: number;
@@ -366,7 +366,7 @@ export interface HostRequests {
 	received_bytes: number;
 }
 
-export interface AppletLastRun {
+export interface SkillLastRun {
 	status: string;
 	started_at: string | null;
 	completed_at?: string | null;
@@ -376,23 +376,23 @@ export interface AppletLastRun {
 }
 
 /**
- * Which of the four things made this applet — the facet lists and filters use.
+ * Which of the four things made this skill — the facet lists and filters use.
  *
  * Derived server-side, not stored: `owner` is the write-authority field
  * (reconcile overwrites and GCs `system` rows, leaves `user`/`ai` alone), and
  * every source fan-out row is `system` under it. Faceting on `owner` therefore
  * files a Gmail sync with the embedding indexer; `origin` splits them.
  */
-export type AppletOrigin = 'source' | 'system' | 'user' | 'ai';
+export type SkillOrigin = 'source' | 'system' | 'user' | 'ai';
 
 /** A site, a skill, or a task of the server's. */
-export type AppletKind = 'site' | 'server_task' | 'skill';
+export type SkillKind = 'site' | 'server_task' | 'skill';
 
-export interface Applet {
+export interface Skill {
 	id: string;
 	owner: 'system' | 'user' | 'ai';
 	name: string;
-	/** The applet's one-sentence intent, from its SKILL.md — what it is for,
+	/** The skill's one-sentence intent, from its SKILL.md — what it is for,
 	 *  in the user's terms. The list row's plain-English line and the detail
 	 *  headline. */
 	description: string | null;
@@ -400,31 +400,31 @@ export interface Applet {
 	schedule: string | null;
 	enabled: boolean;
 	config: Record<string, unknown>;
-	triggers: AppletTrigger[];
+	triggers: SkillTrigger[];
 	/** Its data trigger, when its file has one. */
-	watch?: AppletWatch | null;
+	watch?: SkillWatch | null;
 	memory: string | null;
-	/** Set when the applet is one source connection's fan-out (OAuth/API-key). */
+	/** Set when the skill is one source connection's fan-out (OAuth/API-key). */
 	credential_id: string | null;
-	/** Set when the applet is one paired device's ingest webhook (iOS/Mac). */
+	/** Set when the skill is one paired device's ingest webhook (iOS/Mac). */
 	device_id: string | null;
-	origin: AppletOrigin;
+	origin: SkillOrigin;
 	/** What it is to the person who meets it, as the server decides it. */
-	kind: AppletKind;
+	kind: SkillKind;
 	/** Polyglot escape: explicit argv to spawn instead of resolving a Cargo
 	 *  binary by `function_name`. Null when the action uses the function_name
 	 *  shortcut. */
 	command: string[] | null;
-	/** A shipped applet you changed: its prompt or schedule is yours, kept
+	/** A shipped skill you changed: its prompt or schedule is yours, kept
 	 *  apart from the shipped file so a shipped fix still reaches the rest.
 	 *  `reset` in a patch returns it to what ships. */
 	has_override?: boolean;
 	/** Lifecycle: null = forever · "once" = archive after first success ·
 	 *  anything else = SQL boolean checked after each success. */
 	until: string | null;
-	/** Set when the lifecycle completed; archived applets are disabled. */
+	/** Set when the lifecycle completed; archived skills are disabled. */
 	archived_at: string | null;
-	/** The scheduled slot this applet currently owes. Null when it has no
+	/** The scheduled slot this skill currently owes. Null when it has no
 	 *  schedule, or the scheduler has not seen it yet. Far enough in the past
 	 *  means it was expected and didn't run. */
 	next_due_at: string | null;
@@ -432,45 +432,45 @@ export interface Applet {
 	 *  skipped. Not the same as the last run's `started_at`: a catch-up run at
 	 *  07:12 handles the 06:00 slot. */
 	last_slot_at: string | null;
-	/** True when the applet folder ships a face/ (sandboxed-iframe HTML UI). */
+	/** True when the skill folder ships a face/ (sandboxed-iframe HTML UI). */
 	has_face: boolean;
-	/** The named keys the applet declares (`secrets` in its manifest), each
+	/** The named keys the skill declares (`secrets` in its manifest), each
 	 *  with whether the owner has set it. Names only. On the single-applet
 	 *  response; absent from list rows and from boxes older than the field. */
 	secrets?: { name: string; is_set: boolean }[];
 	/** The last 10 run statuses, newest first — the card's pulse. Comes with
-	 *  the row so the list does not fetch it per applet. */
-	pulse: AppletRun['status'][];
-	/** The last successful run's summary — what the applet last produced. */
+	 *  the row so the list does not fetch it per skill. */
+	pulse: SkillRun['status'][];
+	/** The last successful run's summary — what the skill last produced. */
 	last_success_summary: string | null;
-	/** LLM spend charged to this applet over the last 7 days, in micros-USD.
+	/** LLM spend charged to this skill over the last 7 days, in micros-USD.
 	 *  0 for everything deterministic, which is most of them. `null` means the
 	 *  box could not read it — NOT that it was free; render those differently
 	 *  from a real zero or the column quietly reassures. */
 	spend_week_micros: number | null;
 	created_at: string;
 	updated_at: string;
-	last_run: AppletLastRun | null;
+	last_run: SkillLastRun | null;
 }
 
-export interface AppletDetail extends Applet {
-	recent_runs?: AppletRun[];
+export interface SkillDetail extends Skill {
+	recent_runs?: SkillRun[];
 }
 
 export async function mintFaceToken(
-	appletId: string
+	skillId: string
 ): Promise<{ token: string; expires_in_seconds: number }> {
-	return request(`/skills/${encodeURIComponent(appletId)}/view-token`);
+	return request(`/skills/${encodeURIComponent(skillId)}/view-token`);
 }
 
-export function listApplets(): Promise<Applet[]> {
+export function listSkills(): Promise<Skill[]> {
 	// `GET /api/skills` is still the `/` menu for apps built before the rename.
 	// TODO(2026-11-30): ask `/skills` in release B (agents/plan/applet-removal-plan.md).
-	return apiGet<Applet[]>('/applets');
+	return apiGet<Skill[]>('/applets');
 }
 
-export function getApplet(id: string): Promise<Applet> {
-	return apiGet<Applet>(`/skills/${encodeURIComponent(id)}`);
+export function getSkill(id: string): Promise<Skill> {
+	return apiGet<Skill>(`/skills/${encodeURIComponent(id)}`);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -626,50 +626,50 @@ export function applyUpdate(): Promise<ApplyUpdateResponse> {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Applets
+// Skills
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** POST /api/admin/reconcile — re-reads manifests and upserts applet rows. */
+/** POST /api/admin/reconcile — re-reads manifests and upserts skill rows. */
 export function adminReconcile(): Promise<{ upserted: number }> {
 	return apiSend<{ upserted: number }>('POST', '/admin/reconcile');
 }
 
-export interface PatchAppletBody {
+export interface PatchSkillBody {
 	name?: string;
 	agent?: string | null;
 	schedule?: string | null;
 	enabled?: boolean;
 	config?: Record<string, unknown>;
-	triggers?: AppletTrigger[];
+	triggers?: SkillTrigger[];
 	memory?: string | null;
-	/** Remove your changes to a shipped applet. */
+	/** Remove your changes to a shipped skill. */
 	reset?: boolean;
 }
 
-export function patchApplet(id: string, patch: PatchAppletBody): Promise<Applet> {
-	return apiSend<Applet>('PATCH', `/skills/${encodeURIComponent(id)}`, patch);
+export function patchSkill(id: string, patch: PatchSkillBody): Promise<Skill> {
+	return apiSend<Skill>('PATCH', `/skills/${encodeURIComponent(id)}`, patch);
 }
 
-/** The owner opened an applet's page, which clears its "new" Inbox item. */
-export async function markAppletSeen(id: string): Promise<void> {
+/** The owner opened a skill's page, which clears its "new" Inbox item. */
+export async function markSkillSeen(id: string): Promise<void> {
 	await request(`/skills/${encodeURIComponent(id)}/seen`, { method: 'POST' });
 }
 
-export async function deleteApplet(id: string, dropData = false): Promise<void> {
+export async function deleteSkill(id: string, dropData = false): Promise<void> {
 	await request(`/skills/${encodeURIComponent(id)}`, {
 		method: 'DELETE',
 		query: { drop_data: dropData ? 'true' : undefined },
 	});
 }
 
-/** One line of an applet's log: consecutive runs that shared an outcome,
- *  counted. `occurrences > 1` means the applet repeated itself — which on a
+/** One line of a skill's log: consecutive runs that shared an outcome,
+ *  counted. `occurrences > 1` means the skill repeated itself — which on a
  *  real box is most of history, since a poll that finds nothing still records
  *  a run. An agent's output varies, so its entries never group. */
-export interface AppletLogEntry {
+export interface SkillLogEntry {
 	run_id: string | null;
-	status: AppletRun['status'];
-	trigger: AppletTrigger | null;
+	status: SkillRun['status'];
+	trigger: SkillTrigger | null;
 	summary: string | null;
 	/** What the user said, for `message` runs. */
 	message: string | null;
@@ -695,49 +695,49 @@ export interface RunMade {
 	change: 'made' | 'changed';
 }
 
-/** A page an applet's runs wrote, with the last time one of them did. */
-export interface AppletPage {
+/** A page a skill's runs wrote, with the last time one of them did. */
+export interface SkillPage {
 	page_id: string;
 	title: string;
 	written_at: string;
 	run_id: string;
 }
 
-/** The pages an applet wrote, most recently written first. */
-export function getAppletPages(id: string): Promise<AppletPage[]> {
-	return apiGet<AppletPage[]>(`/skills/${encodeURIComponent(id)}/pages`);
+/** The pages a skill wrote, most recently written first. */
+export function getSkillPages(id: string): Promise<SkillPage[]> {
+	return apiGet<SkillPage[]>(`/skills/${encodeURIComponent(id)}/pages`);
 }
 
-export function getAppletLog(id: string, limit = 50): Promise<AppletLogEntry[]> {
-	return apiGet<AppletLogEntry[]>(`/skills/${encodeURIComponent(id)}/log`, { limit });
+export function getSkillLog(id: string, limit = 50): Promise<SkillLogEntry[]> {
+	return apiGet<SkillLogEntry[]>(`/skills/${encodeURIComponent(id)}/log`, { limit });
 }
 
-/** Say something to an applet — the `message` wake. Returns once the run row
+/** Say something to a skill — the `message` wake. Returns once the run row
  *  exists; the agent turn continues detached. */
-export function messageApplet(id: string, message: string): Promise<{ run_id: string | null; status: string }> {
+export function messageSkill(id: string, message: string): Promise<{ run_id: string | null; status: string }> {
 	return apiSend('POST', `/skills/${encodeURIComponent(id)}/message`, { message });
 }
 
-/** The private tables an applet owns — shown on the delete confirm so the user
+/** The private tables a skill owns — shown on the delete confirm so the user
  *  can choose whether to also drop its data. Empty when it owns none. */
-export interface AppletData {
+export interface SkillData {
 	schema: string | null;
 	tables: string[];
 }
 
-export function getAppletData(id: string): Promise<AppletData> {
-	return apiGet<AppletData>(`/skills/${encodeURIComponent(id)}/data`);
+export function getSkillData(id: string): Promise<SkillData> {
+	return apiGet<SkillData>(`/skills/${encodeURIComponent(id)}/data`);
 }
 
 export interface TriggerActionResponse {
 	run_id: string | null;
-	applet_id: string;
+	skill_id: string;
 	status: string;
 	summary: string;
 	error: string | null;
 }
 
-export async function runApplet(
+export async function runSkill(
 	id: string,
 	payload?: Record<string, unknown>
 ): Promise<TriggerActionResponse> {
@@ -753,42 +753,42 @@ export async function runApplet(
 	return res.json();
 }
 
-// ── Applet source ───────────────────────────────────────────────────────────
-// Reading the code that ran. Every applet, whatever its provenance.
+// ── Skill source ───────────────────────────────────────────────────────────
+// Reading the code that ran. Every skill, whatever its provenance.
 
-export interface AppletSourceFile {
+export interface SkillSourceFile {
 	path: string;
 	size: number;
 	/** False for binary or oversized files — don't offer to open them. */
 	readable: boolean;
 }
 
-export interface AppletSourceListing {
+export interface SkillSourceListing {
 	dir: string;
 	/** Which root the folder resolved in — `shipped` came with the box. */
 	origin_root: 'shipped' | 'state';
 	/** `<origin>@<version>` the folder was copied from, when its manifest records it. */
 	forked_from: string | null;
-	files: AppletSourceFile[];
+	files: SkillSourceFile[];
 	truncated: boolean;
 }
 
-export async function getAppletSource(id: string): Promise<AppletSourceListing> {
-	return apiGet<AppletSourceListing>(`/skills/${encodeURIComponent(id)}/source`);
+export async function getSkillSource(id: string): Promise<SkillSourceListing> {
+	return apiGet<SkillSourceListing>(`/skills/${encodeURIComponent(id)}/source`);
 }
 
 /**
- * Copy a shipped applet onto this box so it can be changed. Reverting is
+ * Copy a shipped skill onto this box so it can be changed. Reverting is
  * deleting the copy; the shipped version is never touched.
  */
-export async function forkApplet(id: string): Promise<{ status: string; dir: string }> {
+export async function forkSkill(id: string): Promise<{ status: string; dir: string }> {
 	return apiSend<{ status: string; dir: string }>(
 		'POST',
 		`/skills/${encodeURIComponent(id)}/fork`
 	);
 }
 
-export async function getAppletSourceFile(
+export async function getSkillSourceFile(
 	id: string,
 	path: string
 ): Promise<{ path: string; text: string }> {
@@ -802,9 +802,9 @@ export function listRuns(opts?: {
 	limit?: number;
 	status?: string;
 	skill_id?: string;
-}): Promise<AppletRun[]> {
+}): Promise<SkillRun[]> {
 	// `||` keeps the old rule: an empty status/skill_id is left off the query.
-	return apiGet<AppletRun[]>('/runs', {
+	return apiGet<SkillRun[]>('/runs', {
 		limit: opts?.limit,
 		status: opts?.status || undefined,
 		skill_id: opts?.skill_id || undefined,
@@ -849,7 +849,7 @@ export interface Credential {
 	device_info: DeviceInfo | null;
 	last_seen_at: string | null;
 	created_at: string;
-	applet_count: number;
+	skill_count: number;
 	/** Tier-2 init-sync lifecycle for active credentials:
 	 *  'connected' → 'backfilling' → 'live'. Absent for pending/revoked. */
 	sync_state?: 'connected' | 'backfilling' | 'live';
@@ -869,13 +869,13 @@ export async function revokeCredential(id: string): Promise<void> {
 
 // Keys (api/keys.rs)
 
-/** A named key an applet can be given (`OPENAI_API_KEY`). Names only. */
+/** A named key a skill can be given (`OPENAI_API_KEY`). Names only. */
 export interface KeyItem {
 	name: string;
 	is_set: boolean;
 	/** When the value last changed; null for a declared key not yet set. */
 	updated_at: string | null;
-	/** The applets that declare it, by name. */
+	/** The skills that declare it, by name. */
 	used_by: string[];
 }
 
@@ -1010,7 +1010,7 @@ export interface StreamHealth {
 	display_name: string;
 	/** never = source never connected · live = data in last 24h ·
 	 *  stalled = was flowing this week, silent for a day · idle = nothing in 7d ·
-	 *  blocked = the applet writing this stream is failing, so the emptiness has
+	 *  blocked = the skill writing this stream is failing, so the emptiness has
 	 *  a known cause and must not be drawn as quiet. */
 	status: 'never' | 'live' | 'stalled' | 'idle' | 'blocked';
 	total: number;
@@ -1023,7 +1023,7 @@ export interface StreamHealth {
 	/** At least one of those sources is connected. Distinguishes "nothing
 	 *  provides this" from "provided, but switched off or not yet delivering". */
 	connected: boolean;
-	/** Why the stream is `blocked`, from the failing applet's last run. */
+	/** Why the stream is `blocked`, from the failing skill's last run. */
 	blocked_reason?: string | null;
 	/** No source writes it, yet rows exist — the box computes it from other
 	 *  streams, so "connect something" is the wrong advice. */
@@ -2195,6 +2195,10 @@ export interface ProjectItem {
 	sort_order: number;
 	role: ProjectItemRole;
 	added_at: string;
+	/** `user` (you filed it), `magnet`, or `model` (filed into a thread set to Adding: Automatic). Absent from an older box. */
+	added_by?: 'user' | 'magnet' | 'model';
+	/** Why the model filed it, one line. */
+	reason?: string | null;
 	/** Resolved by the server with the project. Absent from a box older than the field. */
 	title?: string;
 	kind?: string;
@@ -2727,15 +2731,15 @@ export interface RefSearchResult {
 	created_at?: string;
 }
 
-/** An applet `/name` starts, as the composer's `/` menu lists it
+/** A skill `/name` starts, as the composer's `/` menu lists it
  *  (`GET /api/composer/skills`). */
 export interface SkillSummary {
 	name: string;
 	description: string;
 	icon?: string | null;
 	source: "shipped" | "authored";
-	/** The applet behind it. A server from before the field leaves it out. */
-	applet_id?: string;
+	/** The skill behind it. A server from before the field leaves it out. */
+	skill_id?: string;
 }
 
 export interface SkillList {
@@ -2745,7 +2749,7 @@ export interface SkillList {
 }
 
 /** The skills the `/` menu offers: shipped first, then the person's own. */
-export function listSkills(): Promise<SkillList> {
+export function listSkillMenu(): Promise<SkillList> {
 	return apiGet<SkillList>("/composer/skills");
 }
 
@@ -3586,7 +3590,7 @@ export function searchUnsplash<T = unknown>(body: Record<string, unknown>): Prom
 // Publications — pages the owner shared through the door (api::publications)
 // ============================================================================
 
-/** What a link shares: an applet's face or a page. */
+/** What a link shares: a skill's face or a page. */
 export type ShareProducer = { kind: 'skill' | 'page' | 'chat'; id: string };
 
 function producerParams(p: ShareProducer): Record<string, string> {
@@ -3619,7 +3623,7 @@ export interface SharedQuery {
 	sample: Record<string, unknown>[];
 }
 
-/** What sharing an applet's page would send, before anything leaves. */
+/** What sharing a skill's page would send, before anything leaves. */
 export interface SharePreview {
 	title: string;
 	/** The page as it will appear, or null when it cannot be shared as it is. */
@@ -3635,7 +3639,7 @@ export interface SharePreview {
 	/** Images not stored in Drive (from another site, or a file that never arrived), left out of the shared copy. */
 	images_left_out: number;
 	/**
-	 * A block page's applets, audio, video and files, which stay on the
+	 * A block page's skills, audio, video and files, which stay on the
 	 * server. Absent from a server older than block pages.
 	 */
 	embeds_left_out?: number;
@@ -3878,8 +3882,9 @@ export function dismissThreadSuggestion(id: string): Promise<Record<string, neve
 export interface Suggestion {
 	id: string;
 	kind: 'task' | 'file' | 'archive';
-	thread_id: string;
-	thread_name: string;
+	/** The thread it is about. A task your server was unsure you asked for has none. */
+	thread_id: string | null;
+	thread_name: string | null;
 	sentence: string;
 	evidence: { text: string; route: string }[];
 	payload: { title?: string; due_on?: string; route?: string };

@@ -14,7 +14,7 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Datelike, NaiveDate, Timelike, Utc};
 use serde::Serialize;
-use sqlx::{PgPool, Row};
+use sqlx::{PgConnection, PgPool, Row};
 
 use crate::error::{Error, Result};
 use crate::sessionize::messages::{day_tz, ONTOLOGY};
@@ -120,6 +120,37 @@ pub struct Conversation {
     pub earlier: Option<Neighbor>,
     pub later: Option<Neighbor>,
     pub links: Vec<Link>,
+    /// The threads it, or one of its exchanges, is filed in.
+    pub threads: Vec<InThread>,
+}
+
+/// A thread a conversation is filed in, for the page's "In" row.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct InThread {
+    pub id: String,
+    pub name: String,
+    /// Why the model filed it there; None when you did.
+    pub reason: Option<String>,
+}
+
+/// The threads holding the session at `route` (`/conversation/<id>`,
+/// `/browsing/<id>`), or any of its exchanges.
+pub(crate) async fn in_threads(pool: &PgPool, route: &str) -> Result<Vec<InThread>> {
+    let rows = sqlx::query(
+        "SELECT DISTINCT ON (t.id) t.id, t.name, i.reason FROM app_thread_items i \
+         JOIN app_threads t ON t.id = i.thread_id AND t.deleted_at IS NULL \
+         WHERE i.url = $1 OR i.url LIKE $1 || '?%' \
+         ORDER BY t.id, i.added_by = 'model'",
+    )
+    .bind(route)
+    .fetch_all(pool)
+    .await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for r in rows {
+        out.push(InThread { id: r.try_get("id")?, name: r.try_get("name")?, reason: r.try_get("reason")? });
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(out)
 }
 
 /// One row of a list of conversations.
@@ -144,35 +175,69 @@ pub struct PartOf {
 /// What kind of conversation `id` is, and the id it has now: `id` itself, or
 /// where a merge sent it. NotFound when neither exists.
 pub async fn resolve(pool: &PgPool, id: &str) -> Result<(Kind, String)> {
+    let mut conn = pool.acquire().await?;
     for kind in Kind::ALL {
-        let found: Option<String> = sqlx::query_scalar(&format!(
-            "SELECT id FROM {table} WHERE id = $1 \
-             UNION ALL \
-             SELECT r.to_id FROM wiki_session_redirects r \
-               JOIN {table} s ON s.id = r.to_id \
-             WHERE r.from_ontology = $2 AND r.from_id = $1 \
-             LIMIT 1",
-            table = kind.table()
-        ))
-        .bind(id)
-        .bind(kind.ontology())
-        .fetch_optional(pool)
-        .await?;
-        if let Some(found) = found {
+        if let Some(found) = find(&mut conn, kind, id).await? {
             return Ok((kind, found));
         }
     }
-    Err(Error::NotFound("That conversation isn't on your server. Its messages may have been deleted.".into()))
+    Err(not_found())
+}
+
+fn not_found() -> Error {
+    Error::NotFound("That conversation isn't on your server. Its messages may have been deleted.".into())
+}
+
+/// The id a conversation of `kind` has now: `id`, or where a merge sent it.
+async fn find(conn: &mut PgConnection, kind: Kind, id: &str) -> Result<Option<String>> {
+    Ok(sqlx::query_scalar(&format!(
+        "SELECT id FROM {table} WHERE id = $1 \
+         UNION ALL \
+         SELECT r.to_id FROM wiki_session_redirects r \
+           JOIN {table} s ON s.id = r.to_id \
+         WHERE r.from_ontology = $2 AND r.from_id = $1 \
+         LIMIT 1",
+        table = kind.table()
+    ))
+    .bind(id)
+    .bind(kind.ontology())
+    .fetch_optional(conn)
+    .await?)
+}
+
+/// The message a rename answers with when a re-cut held the conversation for
+/// longer than it waits.
+const BUSY: &str = "Your server is regrouping this conversation right now. Try renaming it again in a moment.";
+
+/// Take the lock a re-cut of this conversation takes, so a write here lands
+/// before the re-cut reads the row or after it writes the new one. Returns
+/// the id the conversation has now, and whether the lock is held: false when
+/// a re-cut held it and `wait` gave up. The id is looked up again after the
+/// lock, since a re-cut that finished while this waited may have merged it.
+async fn hold(tx: &mut PgConnection, kind: Kind, id: &str, wait: crate::sessionize::carry::Wait) -> Result<(String, bool)> {
+    // A merge since `resolve` moved the id: follow it before asking for the
+    // conversation it belongs to.
+    let current = find(&mut *tx, kind, id).await?.ok_or_else(not_found)?;
+    let conversation_id: Option<String> =
+        sqlx::query_scalar(&format!("SELECT conversation_id FROM {} WHERE id = $1", kind.table()))
+            .bind(&current)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let conversation_id = conversation_id.ok_or_else(not_found)?;
+    if !crate::sessionize::carry::lock_for_page(&mut *tx, kind.ontology(), &conversation_id, wait).await? {
+        return Ok((current, false));
+    }
+    Ok((find(tx, kind, &current).await?.ok_or_else(not_found)?, true))
 }
 
 /// The label a conversation shows while it has no title: the day and the part
-/// of it when it started, in that day's zone. A start before 5am belongs to
-/// the night before.
+/// of it when it started, in that day's zone. A start before 4am belongs to
+/// the night before, where a message conversation's night splits.
 pub fn fixed_label(local: &DateTime<chrono_tz::Tz>) -> String {
     let hour = local.hour();
     let (day, part) = match hour {
-        0..=4 => (local.date_naive().pred_opt().unwrap_or(local.date_naive()), "night"),
-        5..=11 => (local.date_naive(), "morning"),
+        0..=3 => (local.date_naive().pred_opt().unwrap_or(local.date_naive()), "night"),
+        4..=11 => (local.date_naive(), "morning"),
         12..=16 => (local.date_naive(), "afternoon"),
         17..=20 => (local.date_naive(), "evening"),
         _ => (local.date_naive(), "night"),
@@ -192,13 +257,24 @@ fn weekday(day: NaiveDate) -> &'static str {
     }
 }
 
-/// Day zones by local-ish date, so a list asks once per day.
+/// Day zones by local date, so a list asks once per day.
 #[derive(Default)]
 struct Zones(HashMap<NaiveDate, chrono_tz::Tz>);
 
 impl Zones {
+    /// The zone of the local day holding `at`, as `sessionize::messages::zone_at`
+    /// finds it: by the UTC date, then by the local date that zone gives.
     async fn of(&mut self, pool: &PgPool, at: DateTime<Utc>) -> Result<chrono_tz::Tz> {
-        let date = at.date_naive();
+        let utc_date = at.date_naive();
+        let tz = self.day(pool, utc_date).await?;
+        let local_date = at.with_timezone(&tz).date_naive();
+        if local_date == utc_date {
+            return Ok(tz);
+        }
+        self.day(pool, local_date).await
+    }
+
+    async fn day(&mut self, pool: &PgPool, date: NaiveDate) -> Result<chrono_tz::Tz> {
         if let Some(tz) = self.0.get(&date) {
             return Ok(*tz);
         }
@@ -219,6 +295,17 @@ impl Zones {
 /// keeps its title from changing if a backfill later adds messages to it.
 pub async fn get_conversation(pool: &PgPool, id: &str) -> Result<Conversation> {
     let (kind, id) = resolve(pool, id).await?;
+    let mut tx = pool.begin().await?;
+    // While a re-cut holds the conversation the page opens without the mark;
+    // the next open sets it.
+    let (id, held) = hold(&mut tx, kind, &id, crate::sessionize::carry::Wait::Not).await?;
+    if held {
+        sqlx::query(&format!("UPDATE {} SET opened_at = COALESCE(opened_at, now()) WHERE id = $1", kind.table()))
+            .bind(&id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+    }
     match kind {
         Kind::Messages => message_conversation(pool, id).await,
         Kind::Email | Kind::AiChat => thread_conversation(pool, kind, id).await,
@@ -228,9 +315,9 @@ pub async fn get_conversation(pool: &PgPool, id: &str) -> Result<Conversation> {
 /// A message conversation, whole.
 async fn message_conversation(pool: &PgPool, id: String) -> Result<Conversation> {
     let row = sqlx::query(
-        "UPDATE data_message_session SET opened_at = COALESCE(opened_at, now()) WHERE id = $1 \
-         RETURNING conversation_id, is_group_message, started_at, ended_at, participant_ids, title, \
-                   is_title_yours, summary, summary_model, is_open",
+        "SELECT conversation_id, is_group_message, started_at, ended_at, participant_ids, title, \
+                is_title_yours, summary, summary_model, is_open \
+         FROM data_message_session WHERE id = $1",
     )
     .bind(&id)
     .fetch_one(pool)
@@ -253,6 +340,7 @@ async fn message_conversation(pool: &PgPool, id: String) -> Result<Conversation>
                 metadata->'attachments' AS attachments, channel \
          FROM data_communication_message \
          WHERE conversation_id = $1 AND occurred_at >= $2 AND occurred_at <= $3 \
+           AND deleted_at_source IS NULL \
          ORDER BY occurred_at, id",
     )
     .bind(&conversation_id)
@@ -354,6 +442,7 @@ async fn message_conversation(pool: &PgPool, id: String) -> Result<Conversation>
     let later = neighbor(pool, &mut zones, Kind::Messages, &conversation_id, started_at, false).await?;
     let links = links(pool, &mut zones, &id).await?;
 
+    let threads = in_threads(pool, &format!("/conversation/{id}")).await?;
     Ok(Conversation {
         id,
         kind: "messages",
@@ -373,6 +462,7 @@ async fn message_conversation(pool: &PgPool, id: String) -> Result<Conversation>
         how: how.unwrap_or_else(|| "Messages".to_string()),
         with,
         exchanges,
+        threads,
         earlier,
         later,
         links,
@@ -385,9 +475,9 @@ async fn message_conversation(pool: &PgPool, id: String) -> Result<Conversation>
 async fn thread_conversation(pool: &PgPool, kind: Kind, id: String) -> Result<Conversation> {
     let subject_col = if kind == Kind::Email { "subject" } else { "NULL::text AS subject" };
     let row = sqlx::query(&format!(
-        "UPDATE {} SET opened_at = COALESCE(opened_at, now()) WHERE id = $1 \
-         RETURNING conversation_id, started_at, ended_at, participant_ids, title, is_title_yours, summary, \
-                   summary_model, is_open, source_provider, {subject_col}",
+        "SELECT conversation_id, started_at, ended_at, participant_ids, title, is_title_yours, summary, \
+                summary_model, is_open, source_provider, {subject_col} \
+         FROM {} WHERE id = $1",
         kind.table()
     ))
     .bind(&id)
@@ -458,6 +548,7 @@ async fn thread_conversation(pool: &PgPool, kind: Kind, id: String) -> Result<Co
     let earlier = neighbor(pool, &mut zones, kind, &conversation_id, started_at, true).await?;
     let later = neighbor(pool, &mut zones, kind, &conversation_id, started_at, false).await?;
 
+    let threads = in_threads(pool, &format!("/conversation/{id}")).await?;
     Ok(Conversation {
         id,
         kind: if kind == Kind::Email { "email" } else { "ai_chat" },
@@ -477,6 +568,7 @@ async fn thread_conversation(pool: &PgPool, kind: Kind, id: String) -> Result<Co
         how,
         with,
         exchanges,
+        threads,
         earlier,
         later,
         links: Vec::new(),
@@ -610,15 +702,21 @@ pub async fn rename(pool: &PgPool, id: &str, title: Option<&str>) -> Result<Conv
     if title.as_ref().is_some_and(|t| t.chars().count() > TITLE_MAX) {
         return Err(Error::InvalidInput(format!("A conversation's title can be up to {TITLE_MAX} characters.")));
     }
+    let mut tx = pool.begin().await?;
+    let (id, held) = hold(&mut tx, kind, &id, crate::sessionize::carry::Wait::Briefly).await?;
+    if !held {
+        return Err(Error::InvalidInput(BUSY.into()));
+    }
     match &title {
         Some(t) => {
             sqlx::query(&format!("UPDATE {table} SET title = $2, is_title_yours = true WHERE id = $1"))
                 .bind(&id)
                 .bind(t)
-                .execute(pool)
+                .execute(&mut *tx)
                 .await?;
         }
-        // The model's title comes back on the next pass that reaches it.
+        // The server asks the Lite slot for a title again at once
+        // (`sessionize::summaries::title_again`), however old the conversation.
         None => {
             sqlx::query(&format!(
                 "UPDATE {table} \
@@ -626,10 +724,11 @@ pub async fn rename(pool: &PgPool, id: &str, title: Option<&str>) -> Result<Conv
                  WHERE id = $1"
             ))
             .bind(&id)
-            .execute(pool)
+            .execute(&mut *tx)
             .await?;
         }
     }
+    tx.commit().await?;
     get_conversation(pool, &id).await
 }
 
@@ -844,7 +943,8 @@ mod tests {
         assert_eq!(fixed_label(&at(14)), "Tuesday afternoon");
         assert_eq!(fixed_label(&at(19)), "Tuesday evening");
         assert_eq!(fixed_label(&at(23)), "Tuesday night");
-        assert_eq!(fixed_label(&at(2)), "Monday night", "before 5am is the night before");
+        assert_eq!(fixed_label(&at(2)), "Monday night", "before 4am is the night before");
+        assert_eq!(fixed_label(&at(4)), "Tuesday morning", "4am starts the next day, as the night splits there");
     }
 
     fn turn(id: &str, minute: u32, body: &str) -> crate::sessionize::messages::Msg {
@@ -906,7 +1006,7 @@ mod db_tests {
     }
 
     async fn cut(pool: &PgPool) {
-        crate::sessionize::messages::run_pass(pool, crate::sessionize::messages::Scope::Everything).await.unwrap();
+        crate::sessionize::messages::run_pass(pool, crate::sessionize::messages::Scope::Everything, Vec::new()).await.unwrap();
     }
 
     async fn ids(pool: &PgPool) -> Vec<String> {
@@ -1059,6 +1159,14 @@ mod db_tests {
         cut(&pool).await;
         let [night, morning] = <[String; 2]>::try_from(ids(&pool).await).unwrap();
 
+        // You filed the morning in a thread, and one of its exchanges too.
+        sqlx::query("INSERT INTO app_threads (id, name) VALUES ('t_1', 'Late nights')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO app_thread_items (thread_id, url, sort_order, role, added_by) VALUES ('t_1', $1, 0, 'library', 'user')")
+            .bind(format!("/conversation/{morning}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+
         // Sleep recorded from 6:30 moves that night's split from 4am to 6:30,
         // so the two are one conversation. The night has more messages and
         // keeps its id; the morning's id points at it.
@@ -1074,6 +1182,10 @@ mod db_tests {
             .unwrap();
         assert_eq!(ids(&pool).await, vec![night.clone()], "the two are one");
         assert_eq!(resolve(&pool, &morning).await.unwrap(), (Kind::Messages, night.clone()), "the merged id redirects");
-        assert_eq!(get_conversation(&pool, &morning).await.unwrap().id, night);
+        let merged = get_conversation(&pool, &morning).await.unwrap();
+        assert_eq!(merged.id, night);
+        let url: String = sqlx::query_scalar("SELECT url FROM app_thread_items").fetch_one(&pool).await.unwrap();
+        assert_eq!(url, format!("/conversation/{night}"), "the thread item moved with the merge");
+        assert_eq!(merged.threads, vec![InThread { id: "t_1".into(), name: "Late nights".into(), reason: None }]);
     }
 }

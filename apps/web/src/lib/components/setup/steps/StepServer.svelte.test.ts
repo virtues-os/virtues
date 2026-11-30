@@ -57,8 +57,8 @@ const button = (name: string) =>
 	[...target.querySelectorAll('button')].find((b) => b.textContent?.trim() === name) as HTMLButtonElement | undefined;
 /** The card for an answer: `mini` or `here`. */
 const radio = (value: string) =>
-	target.querySelector<HTMLButtonElement>(`[role="radio"][aria-describedby="server-line-${value}"]`);
-const picked = (value: string) => radio(value)?.getAttribute('aria-checked') === 'true';
+	target.querySelector<HTMLInputElement>(`input[type="radio"][name="server"][value="${value}"]`);
+const picked = (value: string) => radio(value)?.checked === true;
 const h1 = () => target.querySelector('h1')?.textContent;
 /** The install section under way. */
 const current = () => target.querySelector('[aria-current="step"]')?.textContent?.trim();
@@ -106,23 +106,23 @@ describe('Where Virtues runs', () => {
 		flushSync();
 
 		expect(target.querySelector('h1')?.textContent).toBe('Where Virtues runs');
-		expect(text()).toContain('Virtues runs on a computer you own, called your server.');
+		expect(target.querySelector('.setup-lead')).toBeNull();
 		expect(text()).toContain('A separate server');
 		expect(text()).toContain('Recommended');
-		expect(text()).toContain('Already have a server?');
-		expect(text()).toContain('Find it on this network, or type its address and code.');
+		expect(text()).toContain('Already set one up?');
+		expect(text()).toContain('I already have a server');
 		expect(radio('have')).toBeNull();
-		expect(text()).toContain('Choose a mini computer');
+		expect(text()).toContain('Need one? See recommended servers');
 		expect(text()).toContain('curl -sSL https://virtues.com/sh | sudo sh');
 		expect(text()).toContain('This Mac, for now');
-		expect(text()).toContain('Not recommended for lasting use');
+		expect(text()).toContain('Not for lasting use');
 		expect(radio('here')).not.toBeNull();
 		expect(text()).not.toMatch(/Mac mini/i);
 		expect(picked('mini')).toBe(true);
 		expect(button('Continue')).toBeUndefined();
 		expect(prePair.serversOnNetwork).not.toHaveBeenCalled();
 
-		button('Find my server')!.click();
+		button('I already have a server')!.click();
 		await vi.waitFor(() => expect(prePair.serversOnNetwork).toHaveBeenCalled());
 		flushSync();
 		expect(target.querySelector('h1')?.textContent).toBe('Find your server');
@@ -140,22 +140,19 @@ describe('Where Virtues runs', () => {
 		radio('here')!.click();
 		flushSync();
 		expect(picked('here')).toBe(true);
-		expect(text()).toContain('Virtues will download its server to this Mac and install it.');
-		expect(text()).toContain('macOS will ask for your password once, then this app will pair with it.');
-		expect(text()).toContain('While this Mac sleeps, your phone keeps what it collects and sends it later.');
-		expect(text()).toContain('Settings › Server › Move your server');
+		expect(text()).toContain("While this Mac sleeps, your days aren't written and your phone can't reach your server.");
 		// Outside the Mac app the install cannot run, and nothing says it is coming.
 		expect(button('Install on this Mac')?.disabled).toBe(true);
 		expect(text()).not.toContain("isn't available yet");
-		// The band under the cards stays for someone who has a server already.
-		expect(button('Find my server')).toBeDefined();
+		// Having a server already is an option of the separate server card.
+		expect(button('I already have a server')).toBeUndefined();
 		expect(text()).not.toContain('curl');
 
 		radio('mini')!.click();
 		flushSync();
 		expect(button('Install on this Mac')).toBeUndefined();
 		expect(text()).toContain('curl -sSL https://virtues.com/sh | sudo sh');
-		expect(button('Find my server')).toBeDefined();
+		expect(button('I already have a server')).toBeDefined();
 	});
 
 	it('never calls either computer more private', () => {
@@ -171,7 +168,7 @@ describe('Where Virtues runs', () => {
 	it('tells a Mac that a paired iPhone can make it a code', async () => {
 		mounted = mount(StepServer, { target, props: { onpaired: vi.fn() } });
 		flushSync();
-		button('Find my server')!.click();
+		button('I already have a server')!.click();
 		await vi.waitFor(() => expect(prePair.serversOnNetwork).toHaveBeenCalled());
 		flushSync();
 		button('Enter address and code')!.click();
@@ -180,32 +177,38 @@ describe('Where Virtues runs', () => {
 		expect(text()).toContain('open Devices and choose Add a device.');
 	});
 
-	it('finds a server set up before from the band under the cards, whichever card is picked', async () => {
+	it('finds a server set up before from the separate server card, and not from This Mac', async () => {
 		mounted = mount(StepServer, { target, props: { onpaired: vi.fn() } });
 		flushSync();
 		radio('here')!.click();
 		flushSync();
-		expect(text()).toContain('Find it on this network, or type its address and code.');
+		expect(button('I already have a server')).toBeUndefined();
+		radio('mini')!.click();
+		flushSync();
 		expect(text()).not.toContain('scan');
-		button('Find my server')!.click();
+		button('I already have a server')!.click();
 		await vi.waitFor(() => expect(prePair.serversOnNetwork).toHaveBeenCalled());
 	});
 
-	it('shows an iPhone the mini computer and a server set up before, then the scan', () => {
+	it('opens an iPhone on the scan, with the server choices one press away', () => {
 		platform.isIOS = true;
 		platform.isMacOS = false;
 		prePair.canJoinExisting = true;
 		mounted = mount(StepServer, { target, props: { onpaired: vi.fn() } });
 		flushSync();
 
+		// A phone is nearly always joining a server that exists.
+		expect(target.querySelector('h1')?.textContent).toBe("Scan your server's code");
+		expect(prePair.serversOnNetwork).not.toHaveBeenCalled();
+		button("I don't have a server yet")!.click();
+		flushSync();
 		expect(target.querySelector('h1')?.textContent).toBe('Where Virtues runs');
 		expect(text()).toContain('A separate server');
 		expect(text()).not.toContain('for now');
 		expect(radio('here')).toBeNull();
 		expect(radio('mini')).not.toBeNull();
-		expect(text()).toContain('Scan its code, find it on this network, or type its address and code.');
 
-		button('Find my server')!.click();
+		button('I already have a server')!.click();
 		flushSync();
 		expect(target.querySelector('h1')?.textContent).toBe("Scan your server's code");
 		expect(prePair.serversOnNetwork).not.toHaveBeenCalled();
@@ -231,7 +234,7 @@ describe('Where Virtues runs, on a paired device', () => {
 
 		expect(target.querySelector('h1')?.textContent).toBe('Where Virtues runs');
 		expect(text()).toContain('This Mac is paired with your server.');
-		expect(button('Find my server')).toBeUndefined();
+		expect(button('I already have a server')).toBeUndefined();
 
 		// Continue stays whichever choice is open.
 		radio('here')!.click();
@@ -280,7 +283,7 @@ describe('Where Virtues runs, on a paired device', () => {
 		flushSync();
 
 		expect(text()).toContain('This iPhone is paired with your server.');
-		expect(button('Find my server')).toBeUndefined();
+		expect(button('I already have a server')).toBeUndefined();
 		button('Continue')!.click();
 		expect(oncontinue).toHaveBeenCalledOnce();
 	});
@@ -324,7 +327,8 @@ describe('Install on this Mac', () => {
 		expect(text()).toContain('Checking that the server runs');
 		expect(text()).toContain('Pairing this Mac with it');
 		expect(current()).toBe('Checking this Mac');
-		expect(text()).toContain('See mini computers');
+		expect(text()).toContain('Look at our recommended servers');
+		expect(text()).toContain('See recommended servers');
 
 		await vi.advanceTimersByTimeAsync(1000);
 		// A section the list doesn't know is shown after the known ones.
@@ -432,19 +436,25 @@ describe('Install on this Mac', () => {
 		expect(button('Try again')).toBeUndefined();
 	});
 
-	it('installs the released server unless Early is chosen', async () => {
+	it('installs the released server unless Beta is chosen', async () => {
 		bridge.serverInstallTakesChannel.mockResolvedValue(true);
 		await chooseHere();
-		expect(text()).toContain('Releases that have been tested.');
-		expect(text()).toContain('Builds before they’re released. They can break.');
+		// Beta waits behind a quiet link, so nobody picks it by accident.
+		expect(text()).toContain('Installs the released server.');
+		expect(target.querySelector('input[name="server-build"]')).toBeNull();
+		expect(text()).not.toContain('They can break.');
 		button('Install on this Mac')!.click();
 		await vi.advanceTimersByTimeAsync(0);
 		expect(bridge.startServerInstall).toHaveBeenCalledWith('stable');
 	});
 
-	it('installs an early build when Early is chosen', async () => {
+	it('installs an early build when Beta is chosen', async () => {
 		bridge.serverInstallTakesChannel.mockResolvedValue(true);
 		await chooseHere();
+		button('Choose a beta build instead')!.click();
+		flushSync();
+		expect(text()).toContain('Releases that have been tested.');
+		expect(text()).toContain('Builds before they’re released, for testing. They can break.');
 		const builds = [...target.querySelectorAll<HTMLInputElement>('input[name="server-build"]')];
 		expect(builds).toHaveLength(2);
 		builds[1].click();
@@ -460,12 +470,12 @@ describe('Install on this Mac', () => {
 		expect(text()).not.toContain('They can break.');
 	});
 
-	it('says to choose Early when the released server refuses a Mac', async () => {
+	it('says to choose Beta when the released server refuses a Mac', async () => {
 		await chooseHere();
 		bridge.serverInstallStatus.mockResolvedValue(status({ state: 'failed', error: 'Linux-only. Detected: Darwin' }));
 		button('Install on this Mac')!.click();
 		await vi.advanceTimersByTimeAsync(0);
-		expect(text()).toContain("The released server doesn't run on a Mac yet. Go back and choose Early to install an early build.");
+		expect(text()).toContain("The released server doesn't run on a Mac yet. Go back and choose Beta to install a beta build.");
 	});
 
 	it('keeps the install off outside the Mac app', async () => {
@@ -485,7 +495,7 @@ describe('Finding the server', () => {
 	async function findMyServer() {
 		mounted = mount(StepServer, { target, props: { onpaired: vi.fn() } });
 		flushSync();
-		button('Find my server')!.click();
+		button('I already have a server')!.click();
 		await vi.waitFor(() => expect(prePair.serversOnNetwork).toHaveBeenCalled());
 		flushSync();
 	}
@@ -506,7 +516,7 @@ describe('Finding the server', () => {
 	it('links to the guide for choosing a mini computer, and opens it in the browser', () => {
 		mounted = mount(StepServer, { target, props: { onpaired: vi.fn() } });
 		flushSync();
-		const link = [...target.querySelectorAll('a')].find((a) => a.textContent?.trim() === 'Choose a mini computer');
+		const link = [...target.querySelectorAll('a')].find((a) => a.textContent?.trim() === 'Need one? See recommended servers');
 		expect(link?.getAttribute('href')).toBe('https://virtues.com/server');
 		link!.click();
 		expect(bridge.openExternal).toHaveBeenCalledWith('https://virtues.com/server');
@@ -583,8 +593,6 @@ describe('Finding the server', () => {
 		prePair.canJoinExisting = true;
 		mounted = mount(StepServer, { target, props: { onpaired: vi.fn() } });
 		flushSync();
-		button('Find my server')!.click();
-		flushSync();
 		expect(h1()).toBe("Scan your server's code");
 		expect(text()).toContain('Your server printed a QR code when it finished installing.');
 
@@ -597,9 +605,9 @@ describe('Finding the server', () => {
 		button('scan the code it shows')!.click();
 		expect(prePair.joinExisting).toHaveBeenCalledTimes(2);
 
-		button('Back')!.click();
+		button("I don't have a server yet")!.click();
 		flushSync();
-		button('Find my server')!.click();
+		button('I already have a server')!.click();
 		flushSync();
 		button('Type the address and code')!.click();
 		await vi.waitFor(() => expect(h1()).toBe('Connect to your server'));
@@ -616,7 +624,7 @@ describe('Pairing by address', () => {
 		const onpairing = vi.fn();
 		mounted = mount(StepServer, { target, props: { onpaired, onpairing } });
 		await vi.advanceTimersByTimeAsync(0);
-		button('Find my server')!.click();
+		button('I already have a server')!.click();
 		await vi.advanceTimersByTimeAsync(0);
 		button('Enter address and code')!.click();
 		await vi.advanceTimersByTimeAsync(0);
@@ -639,7 +647,7 @@ describe('Pairing by address', () => {
 		const onpaired = vi.fn();
 		mounted = mount(StepServer, { target, props: { onpaired } });
 		await vi.advanceTimersByTimeAsync(0);
-		button('Find my server')!.click();
+		button('I already have a server')!.click();
 		await vi.advanceTimersByTimeAsync(0);
 		button('Enter address and code')!.click();
 		await vi.advanceTimersByTimeAsync(0);
@@ -689,7 +697,7 @@ describe('Pairing by address', () => {
 		const onpaired = vi.fn();
 		mounted = mount(StepServer, { target, props: { onpaired } });
 		await vi.advanceTimersByTimeAsync(0);
-		button('Find my server')!.click();
+		button('I already have a server')!.click();
 		await vi.advanceTimersByTimeAsync(0);
 		button('Enter address and code')!.click();
 		await vi.advanceTimersByTimeAsync(0);

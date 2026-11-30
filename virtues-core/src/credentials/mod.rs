@@ -1,7 +1,7 @@
 //! The credentials Vault: one table, `credentials`, for every secret on the box.
 //!
 //! - `kind` says what a row is: `source` (what a sync uses, keyed by source
-//!   id), `box` (the box's own keys) and `env` (named keys applets declare),
+//!   id), `box` (the box's own keys) and `env` (named keys skills declare),
 //!   both through `crate::secrets`, `login` (a saved password,
 //!   `api/passwords.rs`) and `connection` (`tools/connection.rs`). `key`
 //!   names what the row unlocks.

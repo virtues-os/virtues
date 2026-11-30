@@ -15,6 +15,8 @@
 </script>
 
 <script lang="ts">
+	import Button from "$lib/components/Button.svelte";
+
 	interface Props {
 		/** The sources your server already has, in words: "your messages". */
 		has: string[];
@@ -23,10 +25,13 @@
 		onconnect: (source: GateSource) => void;
 		oncontinue: () => void;
 		onskip: () => void;
+		/** Something has arrived to read. With nothing, a pass would find
+		 *  nothing, so the page waits and says so. */
+		canContinue?: boolean;
 		busy?: boolean;
 	}
 
-	let { has, missing, onconnect, oncontinue, onskip, busy = false }: Props = $props();
+	let { has, missing, onconnect, oncontinue, onskip, canContinue = true, busy = false }: Props = $props();
 
 	const ROWS: Record<GateSource, { name: string; line: string }> = {
 		phone: { name: "Your iPhone", line: "Your sleep, the places you went and your favorite photos" },
@@ -40,7 +45,7 @@
 	const lead = $derived(
 		has.length
 			? `Meet yourself is written from your last week. So far your server has ${andList(has)}.`
-			: "Meet yourself is written from your last week. Your server has nothing from it yet.",
+			: "Meet yourself is written from your last week. Nothing has arrived yet. Your devices are still sending, and this page checks again as it comes in.",
 	);
 </script>
 
@@ -63,7 +68,12 @@
 						<span class="gate-name">{ROWS[source].name}</span>
 						<span class="gate-line">{ROWS[source].line}</span>
 					</span>
-					<button type="button" class="gate-btn" class:first={source === missing[0]} onclick={() => onconnect(source)} disabled={busy}>Connect</button>
+					<Button
+						variant={source === missing[0] ? "primary" : "secondary"}
+						onclick={() => onconnect(source)}
+						disabled={busy}
+						label="Connect {ROWS[source].name.toLowerCase()}">Connect</Button
+					>
 				</li>
 			{/each}
 		</ul>
@@ -71,8 +81,10 @@
 
 	<div class="gate-ways">
 		<span class="gate-buttons">
-			<button type="button" class="gate-way" onclick={oncontinue} disabled={busy}>Continue with what's here</button>
-			<button type="button" class="gate-way" onclick={onskip} disabled={busy}>Skip for now</button>
+			{#if canContinue}
+				<Button variant="secondary" onclick={oncontinue} disabled={busy}>Continue with what's here</Button>
+			{/if}
+			<Button variant="secondary" onclick={onskip} disabled={busy}>Skip for now</Button>
 		</span>
 		<p class="gate-after">After a skip, your server writes each day as it ends, and Virtues tells you when Meet yourself is ready.</p>
 	</div>
@@ -103,8 +115,8 @@
 		margin: 24px 0 0;
 		font-family: var(--font-serif);
 		font-weight: 400;
-		font-size: 44px;
-		line-height: 52px;
+		font-size: 48px;
+		line-height: 56px;
 	}
 	.gate-lead {
 		margin: 12px 0 0;
@@ -140,33 +152,18 @@
 	}
 	.gate-name {
 		font-family: var(--font-serif);
-		font-size: 20px;
-		line-height: 26px;
+		font-size: var(--text-lead);
+		line-height: 24px;
 	}
 	.gate-line {
 		font-size: var(--text-small);
 		line-height: 20px;
 		color: var(--color-foreground-muted);
 	}
-	.gate-btn,
-	.gate-way {
-		flex: none;
-		border-radius: var(--radius-full);
-		border: 1px solid color-mix(in srgb, var(--color-foreground) 18%, transparent);
-		background: color-mix(in srgb, var(--color-surface) 70%, transparent);
-		color: var(--color-foreground);
-		font-family: inherit;
-		cursor: pointer;
-	}
-	.gate-btn {
-		height: 36px;
-		padding: 0 16px;
-		font-size: var(--text-small);
-	}
-	.gate-btn.first {
-		border-color: var(--color-foreground);
-		background: var(--color-foreground);
-		color: var(--color-background);
+	/* Setup's buttons, at Continue's height for the two ways on. */
+	.gate-buttons > :global(.v-btn) {
+		min-height: 44px;
+		min-width: 160px;
 	}
 	.gate-ways {
 		display: flex;
@@ -180,16 +177,6 @@
 		flex-wrap: wrap;
 		justify-content: center;
 		gap: 12px;
-	}
-	.gate-way {
-		height: 44px;
-		padding: 0 22px;
-		font-size: var(--text-body);
-	}
-	.gate-btn:disabled,
-	.gate-way:disabled {
-		opacity: 0.6;
-		cursor: default;
 	}
 	.gate-after {
 		margin: 0;

@@ -130,9 +130,9 @@ async fn preflight(client: &Virtues) {
     // would be worse than no log line at all.
     tracing::info!("Using storage path: {}", crate::storage::lake::lake_root().display());
 
-    // Prove the lake is writable before serving. Every applet that ingests
+    // Prove the lake is writable before serving. Every skill that ingests
     // anything writes here as the `virtues` user, and when the directory was
-    // root-owned the only symptom was each applet failing with EACCES on its
+    // root-owned the only symptom was each skill failing with EACCES on its
     // own schedule — a 500 every five minutes, forever, that no health surface
     // asked about and no human saw. One probe at boot turns days of silent
     // failure into a line in the log at the moment it becomes true.
@@ -154,7 +154,7 @@ async fn preflight(client: &Virtues) {
     // Reap runs left in `running` by a crash/restart mid-execution, so a stale
     // lock doesn't survive a reboot. (The concurrency gate also age-bounds stale
     // runs at request time; this just keeps the runs table honest on boot.)
-    match crate::scheduler::applets::cleanup_stale_runs(pool).await {
+    match crate::scheduler::skills::cleanup_stale_runs(pool).await {
         Ok(n) if n > 0 => tracing::info!("Reaped {} stale 'running' action run(s) on startup", n),
         Ok(_) => {}
         Err(e) => tracing::warn!("Failed to reap stale action runs: {}", e),
@@ -171,9 +171,9 @@ async fn preflight(client: &Virtues) {
         tracing::warn!("Failed to seed home_timezone: {}", e);
     }
 
-    // Face-reader grants: idempotent default-deny SELECT surface for applet
+    // Face-reader grants: idempotent default-deny SELECT surface for skill
     // faces (data_*/wiki_* tables + applet_* schemas). Best-effort.
-    if let Err(e) = faces::ensure_applet_db_grants(pool).await {
+    if let Err(e) = faces::ensure_skill_db_grants(pool).await {
         tracing::warn!("face reader grants failed: {e}");
     }
     // Their logins, where this process may set them (dev, CI). On a box the
@@ -194,19 +194,19 @@ async fn preflight(client: &Virtues) {
         tracing::warn!("Failed to probe search_vectors table: {}", e);
     }
 
-    // Skills saved before skills were applets become applets, before the
+    // Skills saved before skills were skills become skills, before the
     // catalog reads the state root.
-    // And any applet still written as a manifest.toml becomes a SKILL.md,
+    // And any skill still written as a manifest.toml becomes a SKILL.md,
     // which is the only form the catalog loads.
-    let converted = crate::applet_templates::convert_state_root(pool).await;
-    if crate::api::chat_applets::move_saved_skills() + converted > 0 {
-        crate::applet_templates::reload_catalog();
+    let converted = crate::skill_templates::convert_state_root(pool).await;
+    if crate::api::chat_skills::move_saved_skills() + converted > 0 {
+        crate::skill_templates::reload_catalog();
     }
 
     // Reconcile action templates from per-folder manifests — creates/updates
     // system action rows. Safe to call on every startup (user-managed runtime
     // state preserved).
-    if let Err(e) = crate::applet_templates::reconcile_templates(pool).await {
+    if let Err(e) = crate::skill_templates::reconcile_templates(pool).await {
         tracing::warn!("Failed to reconcile action templates: {}", e);
     }
 
@@ -692,7 +692,7 @@ fn public_routes() -> Router<AppState> {
             post(crate::api::pair::consume_handler),
         )
         .route("/auth/session", get(api::chat::auth_session_handler))
-        // Applet faces — the CORS-permissive, token-gated leaves only. The
+        // Skill faces — the CORS-permissive, token-gated leaves only. The
         // mint route is AUTHENTICATED (in protected_routes): the token is the
         // sole gate on the data door, so obtaining one must require owner auth.
         // The query bridge validates the token; the file routes serve inert
@@ -732,13 +732,13 @@ fn public_routes() -> Router<AppState> {
         // a hard `AuthUser` in the handler.
         .route(
             "/api/devices/skill-ids",
-            get(api::applets::device_applet_ids_handler),
+            get(api::skills::device_skill_ids_handler),
         )
         // The path before the rename, which a collector built before release
         // A asks. TODO(2026-11-30): drop in release B.
         .route(
             "/api/devices/applet-ids",
-            get(api::applets::device_applet_ids_handler),
+            get(api::skills::device_skill_ids_handler),
         )
 }
 
@@ -748,7 +748,7 @@ fn public_routes() -> Router<AppState> {
 /// to no area.
 fn protected_routes(state: &AppState) -> Router<AppState> {
     Router::new()
-        .merge(api::applets::routes())
+        .merge(api::skills::routes())
         .merge(api::imports::routes())
         .merge(api::connections::routes())
         .merge(api::console::routes())
@@ -1981,7 +1981,7 @@ mod owner_proof_route_tests {
         assert!(body.contains("AI is not connected"), "{body}");
         let (status, _) = text(app.call(chat("admin", Some(&proof))).await.unwrap()).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "a replayed admin proof");
-        // An app from before admin was an applet asks for `sudo` and is told
+        // An app from before admin was a skill asks for `sudo` and is told
         // to update. Ordinary chat needs no proof.
         let (status, body) = text(app.call(chat("sudo", None)).await.unwrap()).await;
         assert_eq!(status, StatusCode::FORBIDDEN);

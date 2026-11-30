@@ -17,7 +17,7 @@
 //! - `Lite` — the profile's background pin (`get_background_model`), because
 //!   the Lite pin exists FOR background work: it is the owner's one cost lever
 //!   over these jobs (see entity_article_gen's history — a premium chat pin
-//!   once made every applet call premium too). Honoring it here is the point.
+//!   once made every skill call premium too). Honoring it here is the point.
 //! - anything else — the slot default.
 //!
 //! A new background caller goes through [`system_completion`] and never

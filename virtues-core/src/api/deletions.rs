@@ -15,6 +15,8 @@
 //!     once too little of what it rests on is left;
 //!   - takes it out of every task made from it (`forget_task_sources`): the
 //!     task stays, without its source link or the words copied into it;
+//!   - takes it out of every note you asked for out loud
+//!     (`forget_note_sources`): the note stays and no longer names it;
 //!   - deletes the files it owns: a message's attachments, a recording's
 //!     audio.
 //!
@@ -148,6 +150,9 @@ async fn table(pool: &PgPool, name: &str) -> Result<Table> {
                 .to_string(),
             "data_ai_chat_session" => "data_ai_chat_session is rebuilt from imported AI chats. Delete their turns \
                  (data_content_conversation) instead, and the conversations follow."
+                .to_string(),
+            "data_browsing_session" => "data_browsing_session is rebuilt from page visits. Delete the visits \
+                 (data_activity_web_browsing) instead, and the runs follow."
                 .to_string(),
             _ => format!("`{name}` has no source id, so its rows cannot be kept from coming back."),
         }));
@@ -652,6 +657,9 @@ pub struct Removed {
     email_span: Option<(DateTime<Utc>, DateTime<Utc>)>,
     #[serde(skip)]
     ai_chat_span: Option<(DateTime<Utc>, DateTime<Utc>)>,
+    /// The span whose runs of browsing are re-cut.
+    #[serde(skip)]
+    browsing_span: Option<(DateTime<Utc>, DateTime<Utc>)>,
     /// The `source_provider` of every row deleted, which says whose raw files
     /// to read.
     #[serde(skip)]
@@ -956,7 +964,9 @@ async fn delete_batch(
         .await?
         .rows_affected();
     let routes = record_routes(table, ids);
-    let quotes = forget_quotes(&mut tx, &routes).await? + forget_task_sources(&mut tx, &routes).await?;
+    let quotes = forget_quotes(&mut tx, &routes).await?
+        + forget_task_sources(&mut tx, &routes).await?
+        + forget_note_sources(&mut tx, &routes).await?;
     let records = sqlx::query(&format!("DELETE FROM public.{} WHERE id = ANY($1)", table.name))
         .bind(ids)
         .execute(&mut *tx)
@@ -983,6 +993,7 @@ async fn delete_batch(
                 "data_communication_message" => removed.message_span = widen(removed.message_span, e, l),
                 "data_communication_email" => removed.email_span = widen(removed.email_span, e, l),
                 "data_content_conversation" => removed.ai_chat_span = widen(removed.ai_chat_span, e, l),
+                "data_activity_web_browsing" => removed.browsing_span = widen(removed.browsing_span, e, l),
                 _ => {}
             }
         }
@@ -1075,6 +1086,26 @@ async fn forget_task_sources(tx: &mut Transaction<'_, Postgres>, routes: &[Strin
                              THEN NULL ELSE notes END, \
                 updated_at = now() \
           WHERE source_url = ANY($1)",
+    )
+    .bind(routes)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected())
+}
+
+/// Take the deleted records out of the notes you asked for out loud. The
+/// note stays, in your words, and no longer names the recording. A note the
+/// server wrote itself must cite something (`wiki_notes_machine_must_cite`),
+/// so those are left as they are.
+async fn forget_note_sources(tx: &mut Transaction<'_, Postgres>, routes: &[String]) -> Result<u64> {
+    if routes.is_empty() {
+        return Ok(0);
+    }
+    Ok(sqlx::query(
+        "UPDATE wiki_notes SET source_refs = \
+            (SELECT coalesce(jsonb_agg(e), '[]'::jsonb) FROM jsonb_array_elements(source_refs) e \
+              WHERE NOT (jsonb_typeof(e) = 'string' AND (e #>> '{}') = ANY($1))) \
+          WHERE author = 'human' AND source_refs ?| $1",
     )
     .bind(routes)
     .execute(&mut **tx)
@@ -1176,15 +1207,21 @@ async fn rebuild_audio_sessions(pool: &PgPool, removed: &Removed) {
 }
 
 /// Email and AI chat conversations carry their members' words, and later a
-/// title and summary written from them. Rebuild every one overlapping the
-/// deleted span; one with no members left is removed. A failure is logged,
-/// and the next background pass redoes it.
+/// title and summary written from them; runs of browsing carry page titles.
+/// Rebuild every one overlapping the deleted span; one with no members left
+/// is removed. One that fails leaves search and is opened, and the next
+/// background pass cuts it again (`sessionize::carry::cut_again_later`).
 async fn rebuild_thread_sessions(pool: &PgPool, removed: &Removed) {
-    use crate::sessionize::{threads, Kind};
+    use crate::sessionize::{browsing, threads, Kind};
     for (kind, span) in [(Kind::Email, removed.email_span), (Kind::AiChat, removed.ai_chat_span)] {
         let Some((earliest, latest)) = span else { continue };
         if let Err(e) = threads::rebuild_span(pool, kind, earliest, latest).await {
             tracing::warn!(kind = kind.ontology(), error = %e, "deletion: conversations not rebuilt");
+        }
+    }
+    if let Some((earliest, latest)) = removed.browsing_span {
+        if let Err(e) = browsing::rebuild_span(pool, earliest, latest).await {
+            tracing::warn!(error = %e, "deletion: browsing not rebuilt");
         }
     }
 }
@@ -1193,8 +1230,8 @@ async fn rebuild_thread_sessions(pool: &PgPool, removed: &Removed) {
 /// words, and later a title and summary written from them. Re-cut every
 /// conversation with a session in the deleted span: a session that lost a
 /// member drops its title, summary and headings, and one with no members left
-/// is removed. A failure is logged, and the next background pass redoes it,
-/// because the re-cut reads the messages that are left.
+/// is removed. A conversation whose re-cut fails leaves search and is opened,
+/// and the next background pass cuts it again from the messages that are left.
 async fn rebuild_message_sessions(pool: &PgPool, removed: &Removed) {
     let Some((earliest, latest)) = removed.message_span else { return };
     if let Err(e) = crate::sessionize::messages::rebuild_span(pool, earliest, latest).await {
@@ -1227,7 +1264,7 @@ mod tests {
     /// What the server does at boot, which a fresh test database has not
     /// had: the reader login's SELECT on the data tables.
     async fn grant_reader(pool: &PgPool) {
-        crate::server::faces::ensure_applet_db_grants(pool).await.unwrap();
+        crate::server::faces::ensure_skill_db_grants(pool).await.unwrap();
     }
 
     /// A test that used the reader login ends with this: `#[sqlx::test]`
@@ -1478,6 +1515,41 @@ mod tests {
         assert_eq!(removed.records, 2);
         assert_eq!(count(&pool, "SELECT count(*) FROM data_audio_recording").await, 0);
         assert_eq!(count(&pool, "SELECT count(*) FROM app_tombstones").await, 2);
+    }
+
+    /// A note you asked for out loud stays when its recording goes, and no
+    /// longer names it. A note the server wrote keeps what it cites.
+    #[sqlx::test]
+    async fn a_note_said_aloud_stays_without_its_recording(pool: PgPool) {
+        sqlx::query(
+            "INSERT INTO data_communication_transcription (id, text, started_at, source_stream_id, source_table, source_provider) \
+             VALUES ('tr_1', 'Virtues, note that the gate code changed.', '2026-03-03T10:00:00Z', 'ios:mic:1', 'stream_ios_microphone', 'ios')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO wiki_days (id, date) VALUES ('day_1', '2026-03-03')").execute(&pool).await.unwrap();
+        let source = "/record/communication_transcription/tr_1";
+        crate::api::wiki_notes::create_note_from(&pool, "day", "day_1", "The gate code changed.", Some(source)).await.unwrap();
+        sqlx::query(
+            "INSERT INTO wiki_notes (subject_type, subject_id, kind, body, author, source_refs) \
+             VALUES ('day', 'day_1', 'observation', 'A code was mentioned.', 'ai', jsonb_build_array($1::text))",
+        )
+        .bind(source)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        delete_rows(&pool, "data_communication_transcription", &["tr_1".to_string()]).await.unwrap();
+        let left: Vec<(String, String, serde_json::Value)> =
+            sqlx::query_as("SELECT author, body, source_refs FROM wiki_notes ORDER BY id").fetch_all(&pool).await.unwrap();
+        assert_eq!(
+            left,
+            [
+                ("human".to_string(), "The gate code changed.".to_string(), json!([])),
+                ("ai".to_string(), "A code was mentioned.".to_string(), json!([source])),
+            ]
+        );
     }
 
     /// A task made from a transcript stays when the transcript goes. It loses

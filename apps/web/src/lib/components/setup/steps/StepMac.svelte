@@ -34,13 +34,14 @@
 	import Button from "$lib/components/Button.svelte";
 	import Card from "$lib/components/Card.svelte";
 	import TextAction from "$lib/components/TextAction.svelte";
+	import Icon from "$lib/components/Icon.svelte";
 	import MacPermissions from "$lib/components/devices/MacPermissions.svelte";
 	import * as api from "$lib/api/client";
 	import { getCollectorStatus, installCollector, recheckCollector, type CollectorStatus } from "$lib/tauri/bridge";
 	import { macReady } from "$lib/devices/shared";
 	import { whenInWords } from "$lib/utils/dateUtils";
 	import { isIOS, isMacOS, isTauri } from "$lib/utils/platform";
-	import { SENDS, setup } from "../setup.svelte";
+	import { SENDS, nextStepLine, setup } from "../setup.svelte";
 	import StepFrame from "../StepFrame.svelte";
 	import PairDevice from "../PairDevice.svelte";
 
@@ -114,14 +115,6 @@
 	const ready = $derived(
 		here === "mac" ? macReady(mac) || setup.receiving("communication_message") : !!setup.mac || macPaired,
 	);
-	/** What Continue is waiting for, beside it and as its description. */
-	const waitingFor = $derived(
-		here !== "mac"
-			? "Pair a Mac first, or skip this step for now."
-			: mac?.running
-				? "Allow Full Disk Access first, or go on without it."
-				: "Turn on collecting first, or skip this step for now.",
-	);
 
 	/** A row per kind of data the server is receiving from the Mac, with
 	 *  when the last of it arrived. No counts: Setup shows none. */
@@ -143,11 +136,24 @@
 	}
 </script>
 
+<!-- A filled check for on, an empty ring for off, as MacPermissions marks
+     its rows. The line under the title still says the state in words. -->
+{#snippet mark(on: boolean)}
+	<span class="mac-mark" class:on aria-hidden="true">
+		{#if on}
+			<Icon icon="mynaui:check-circle-solid" width="18" height="18" />
+		{:else}
+			<svg viewBox="0 0 20 20" width="18" height="18"><circle cx="10" cy="10" r="8" /></svg>
+		{/if}
+	</span>
+{/snippet}
+
 <StepFrame
 	title={here === "mac" ? "Connect this Mac" : "Connect your Mac"}
 	subtitle={here === "computer"
 		? "Collecting works on a Mac for now. Pair one here, or skip this step."
 		: "Your Mac sends all your messages, your browser history and bookmarks, the apps you use and when you step away."}
+	next={nextStepLine("mac")}
 >
 	<div class="mac">
 		<div class="mac-grid">
@@ -156,14 +162,11 @@
 					<div class="mac-needs" role="group" aria-label="What this Mac needs">
 						<Card list>
 							<div class="mac-row">
-								<div class="mac-row-title">Collecting</div>
+								<div class="mac-row-title">{@render mark(!!mac?.running)}Collecting</div>
 								{#if mac?.running}
 									<div class="mac-row-line">It's on. Your Mac sends what it reads to your server.</div>
 								{:else}
 									<div class="mac-row-line">It's off. Turn it on so your Mac can send what it reads to your server.</div>
-									<div class="mac-row-act">
-										<Button variant="secondary" loading={turningOn} onclick={turnOnMac}>Collect from this Mac</Button>
-									</div>
 								{/if}
 							</div>
 							{#if mac?.running}
@@ -172,13 +175,13 @@
 								<!-- The permissions wait for collecting: the collector is what
 								     macOS grants them to, so there is nothing to open yet. -->
 								<div class="mac-row">
-									<div class="mac-row-title">Full Disk Access</div>
+									<div class="mac-row-title">{@render mark(false)}Full Disk Access</div>
 									<div class="mac-row-line">
 										It isn't on yet. Messages, their attachments up to 10 MB each, and Safari history need it.
 									</div>
 								</div>
 								<div class="mac-row">
-									<div class="mac-row-title">Accessibility<span class="mac-row-optional"> (optional)</span></div>
+									<div class="mac-row-title">{@render mark(false)}Accessibility<span class="mac-row-optional"> (optional)</span></div>
 									<div class="mac-row-line">It isn't on yet. It adds window titles to the apps you use.</div>
 								</div>
 							{/if}
@@ -199,8 +202,7 @@
 						}}
 					/>
 				{:else}
-					<p>Have a Mac? Pair it with your server to bring in what it holds.</p>
-					<p><Button variant="secondary" onclick={() => (pairing = true)}>Pair a Mac</Button></p>
+					<p>Pair your Mac with your server to bring in what it holds.</p>
 				{/if}
 
 				{#if error}<p role="alert">{error}</p>{/if}
@@ -227,16 +229,19 @@
 	</div>
 
 	{#snippet actions()}
+		<!-- One main way at a time: what this step needs next, then Continue. -->
 		{#if ready}
 			<Button onclick={next}>Continue</Button>
+		{:else if halfway}
+			<span class="mac-waiting">Allow Full Disk Access above, or go on without it.</span>
+			<TextAction quiet onclick={next}>Go on without Messages and Safari history</TextAction>
 		{:else}
-			{#if halfway}
-				<TextAction quiet onclick={next}>Go on without Messages and Safari history</TextAction>
-			{:else}
-				<TextAction quiet onclick={skip}>Skip for now</TextAction>
+			<TextAction quiet onclick={skip}>Skip for now</TextAction>
+			{#if here === "mac"}
+				<Button loading={turningOn} onclick={turnOnMac}>Collect from this Mac</Button>
+			{:else if !pairing}
+				<Button onclick={() => (pairing = true)}>Pair a Mac</Button>
 			{/if}
-			<span id="mac-waiting" class="mac-waiting">{waitingFor}</span>
-			<Button disabled describedby="mac-waiting">Continue</Button>
 		{/if}
 	{/snippet}
 </StepFrame>
@@ -248,9 +253,8 @@
 	}
 	.mac-grid {
 		display: grid;
-		grid-template-columns: minmax(0, 520px) minmax(0, 480px);
-		justify-content: space-between;
-		gap: 40px;
+		grid-template-columns: var(--setup-split);
+		gap: var(--setup-split-gap);
 	}
 	@container (max-width: 800px) {
 		.mac-grid {
@@ -280,6 +284,24 @@
 	.mac-allowed :global(li) {
 		padding: 8px 0;
 	}
+	.mac-row-title {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+	.mac-mark {
+		display: flex;
+		flex: none;
+		color: var(--color-foreground-subtle);
+	}
+	.mac-mark.on {
+		color: var(--color-success);
+	}
+	.mac-mark svg circle {
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.5;
+	}
 	.mac-row-title,
 	.mac-needs :global(li > div:first-child),
 	.mac-allowed :global(li > div:first-child) {
@@ -306,9 +328,6 @@
 		color: var(--color-foreground-muted);
 		text-wrap: pretty;
 	}
-	.mac-row-act {
-		margin-top: 12px;
-	}
 
 	/* What your server has received: unframed rows, since none is pressable. */
 	.mac-said {
@@ -322,7 +341,11 @@
 		color: var(--color-foreground);
 		text-wrap: pretty;
 	}
+	/* Nothing yet is a quiet note, so the empty side does not lead the page. */
 	.mac-said-line.is-none {
+		font-family: var(--font-sans);
+		font-size: var(--text-small);
+		line-height: 20px;
 		color: var(--color-foreground-subtle);
 	}
 	.mac-received {

@@ -138,13 +138,13 @@ Built on wave on 2026-11-21 and seen in the dev app.
   names none.
 - The chat's line for a setup says what is being made when the call's own
   keys say so: "Setting up a site", "a task" or "a skill"
-  (`applets/words.ts`). A call that changes one key of something made earlier
+  (`skills/words.ts`). A call that changes one key of something made earlier
   says "Setting it up". "In this chat" labels what was made the same way.
 - The glossary's Task entry covers your tasks, requests and your server's
   tasks. Skill is new, and Job is gone. It does not yet say the assistant's
   tasks can repeat. The manual publishes from `main`, so that sentence goes
   in when slice D is in a release.
-- `applets/AGENTS.md` opens with the three words, and the applet tool's setup
+- `skills/AGENTS.md` opens with the three words, and the applet tool's setup
   line tells the assistant which word to use. That line was 47 characters
   over the tool budget, so the view guidance beside it was shortened.
 - Left: the Mac app's files still say "applet". The server's error messages
@@ -157,11 +157,11 @@ server from before the field, so what ran there was the app's own copy of the
 rule. The server's side is covered by its test, and answered requests in the
 slice G run.
 
-- `kind_of` in `scheduler/applets.rs` applies the rule and returns `site`,
+- `kind_of` in `scheduler/skills.rs` applies the rule and returns `site`,
   `server_task`, `assistant_task` or `skill`. The applets list, the detail and
   the PATCH reply carry it as `kind`. The third step of the rule checks only
   that it starts itself, so a row with a check and no prompt still gets a kind.
-- The app reads it through `kindOf` (`applets/kind.ts`), which applies the
+- The app reads it through `kindOf` (`skills/kind.ts`), which applies the
   same rule to the parts when a server is too old to say. The two copies have
   the same test table.
 - An address starts with the word for the kind: `/site/<name>`,
@@ -272,7 +272,7 @@ The small parts are built on wave (2026-11-21) and seen in a scratch app.
   with your server. A row opens the skill's page, where it is turned off,
   changed or deleted. What it can do links to it.
 - The door lists your sites and nothing else (`inSitesDoor` in
-  `applets/kind.ts`). A task of yours stays in it only on a server from
+  `skills/kind.ts`). A task of yours stays in it only on a server from
   before task rows.
 - Left: the Skills page is not on the Settings landing page or in Settings
   search, because `settings/index.ts` held another change in progress. The
@@ -286,7 +286,7 @@ The small parts are built on wave (2026-11-21) and seen in a scratch app.
 Built on wave (2026-11-21) and seen in a scratch app, in the web app only.
 
 - **A failed run says why in a sentence.** `plainReason` in
-  `applets/palette.ts` matches the runner's own error strings and the usual
+  `skills/palette.ts` matches the runner's own error strings and the usual
   HTTP and OS errors to ten sentences, such as "Its program couldn't start",
   "It took too long and was stopped" and "A service it uses asked it to slow
   down". Rows on Server tasks, a site's card, a site's page and a repeating
@@ -297,7 +297,7 @@ Built on wave (2026-11-21) and seen in a scratch app, in the web app only.
 - **A site left open survives a server restart.** The server keeps view
   tokens in memory and forgets them when it restarts. `FaceFrame` asks once a
   minute while the window is showing, and each time the window comes back,
-  whether its token still stands (`applets/viewToken.ts`), and loads the view
+  whether its token still stands (`skills/viewToken.ts`), and loads the view
   again with a new token when the server answers 401. A view that is already
   showing stays up while the server is away and asks for a token again every
   30 seconds. A card's preview in the Sites door does not check.
@@ -344,7 +344,7 @@ server's key was not on the Mac.
 - The first site the assistant built opened empty while the chat said it was
   up. Its script awaited at the top of a plain `<script>`, which is a syntax
   error, and the guidance had invited it. The setup line and
-  `applets/AGENTS.md` now say the script is `<script type="module">`, and
+  `skills/AGENTS.md` now say the script is `<script type="module">`, and
   setup refuses a plain script that awaits with no `async` in it. Asked to
   fix the site, the assistant rewrote it as a module, and it drew its chart
   from the real rows.
@@ -425,9 +425,9 @@ The owner decided the four questions the audit raised on 2026-11-22
   started each, what it said or made, and why it failed in a sentence with
   the error's own text under it. The day dots, the month calendar, the count
   of failed runs and the "N times" on a repeated run are gone
-  (`RunHistory.svelte`, `AppletInfo.svelte`). `applets/days.ts`,
+  (`RunHistory.svelte`, `AppletInfo.svelte`). `skills/days.ts`,
   `RecentDots.svelte` and `DayDot.svelte` are deleted, and `needsYou` moved
-  to `applets/standing.ts`. Seen in a scratch app.
+  to `skills/standing.ts`. Seen in a scratch app.
 - **The dot cloud is removed.** Its folder is deleted, and a server drops the
   row of a shipped applet whose folder is gone when it starts, so no
   migration was needed. The server's screen, which once defaulted to it, was
@@ -482,14 +482,14 @@ tests and not seen in an app:
   last-run sentence, which no longer says "Last ran" for a skipped run.
 - **Words.** Recent's Sites filter holds only sites, and `#skills` no longer
   lists them. A skill of yours may not be named `new-applet`.
-- **The guides had no working view.** `applets/AGENTS.md` writes the water
+- **The guides had no working view.** `skills/AGENTS.md` writes the water
   log's view out in full, and a test checks setup accepts it.
 - **Dead code.** The run-days route, its query and the web call went with
   the day dots.
 
 Left from the reviews, not fixed: saving Technical details does not reload
 the lists; the Inbox's "new" item and the task row's "New" clear separately;
-dead exports in `applets/palette.ts`; no test covers the site page's address
+dead exports in `skills/palette.ts`; no test covers the site page's address
 handling or the frame; and a link a site builds at run time from its own
 data still opens inside its frame.
 

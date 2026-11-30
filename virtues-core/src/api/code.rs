@@ -10,7 +10,7 @@
 //! The command runs with `bash -c` and no stdin. Its working directory is the
 //! run's workspace, and the pinned Python environment is first on `PATH`
 //! (both in `api/code_env.rs`). Under systemd they are mounted at `/work` and
-//! `/opt/py`; under Seatbelt the code sees their real paths. An applet's run
+//! `/opt/py`; under Seatbelt the code sees their real paths. A skill's run
 //! also gets its folder read-only (`/skill` under systemd). The shell has no
 //! network, in chat and in a run. Everything else of the server's stays
 //! hidden, other chats' workspaces included.
@@ -51,7 +51,7 @@ pub struct ShellRequest {
     pub command: String,
     /// Seconds, clamped to 5..=120.
     pub timeout: u32,
-    /// An applet's folder, mounted read-only at `/skill`.
+    /// A skill's folder, mounted read-only at `/skill`.
     pub folder: Option<PathBuf>,
 }
 
@@ -257,7 +257,7 @@ const BUNDLED_PYTHON: &str = "/opt/python";
 
 /// The sandboxed unit for one run: the workspace at `/work`, the package
 /// environment read-only at `/opt/py`, a bundled Python read-only, and for
-/// an applet its folder at `/skill`.
+/// a skill its folder at `/skill`.
 fn sandbox_unit(timeout_secs: u32, workspace: &Path, env: Option<&Path>, request: &ShellRequest) -> Unit {
     let mut binds = vec![Bind { host: workspace.to_path_buf(), inside: "/work".into(), writable: true }];
     if let Some(env) = env {
@@ -415,12 +415,12 @@ mod tests {
             assert!(props.iter().any(|p| p == must), "missing {must}");
         }
         assert!(props.iter().any(|p| p == "RestrictAddressFamilies=AF_UNIX"));
-        assert!(!props.iter().any(|p| p.contains("/skill")), "only an applet's run has a folder");
+        assert!(!props.iter().any(|p| p.contains("/skill")), "only a skill's run has a folder");
     }
 
-    /// An applet's run sees its folder at /skill, and has no way out.
+    /// A skill's run sees its folder at /skill, and has no way out.
     #[test]
-    fn an_applets_shell_sees_its_folder_and_no_network() {
+    fn an_skills_shell_sees_its_folder_and_no_network() {
         let req = ShellRequest { command: "true".into(), timeout: 30, folder: Some("/applets/user/tides".into()) };
         let props = sandbox_unit(30, Path::new("/ws"), None, &req).properties();
         assert!(props.iter().any(|p| p == "BindReadOnlyPaths=/applets/user/tides:/skill"));

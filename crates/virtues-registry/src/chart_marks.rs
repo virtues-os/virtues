@@ -2,7 +2,7 @@
 //!
 //! `show` checks a call's purpose and mark against this table and picks from
 //! it. The model reads the same charts in the charts skill
-//! (`applets/charts/SKILL.md`), which it loads before drawing; a test keeps
+//! (`skills/charts/SKILL.md`), which it loads before drawing; a test keeps
 //! the two naming the same purposes and marks. The plan is
 //! `agents/plan/chart-purpose-plan.md`.
 //!
@@ -204,6 +204,13 @@ pub const MARKS: &[ChartMark] = &[
         max_rows: 30,
     },
     ChartMark {
+        mark: "dayline",
+        name: "Day line",
+        kind: "timeline",
+        purposes: &["events"],
+        max_rows: 60,
+    },
+    ChartMark {
         mark: "timeline",
         name: "Timeline",
         kind: "timeline",
@@ -310,12 +317,12 @@ mod tests {
     /// references is about a mark here.
     #[test]
     fn the_charts_skill_names_every_purpose_and_mark() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../applets/charts");
-        let skill = std::fs::read_to_string(dir.join("SKILL.md")).expect("applets/charts/SKILL.md");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/charts");
+        let skill = std::fs::read_to_string(dir.join("SKILL.md")).expect("skills/charts/SKILL.md");
         for id in PURPOSES.iter().map(|p| p.id).chain(MARKS.iter().map(|m| m.mark)) {
             assert!(skill.contains(&format!("`{id}`")), "the charts skill never names `{id}`");
         }
-        for entry in std::fs::read_dir(dir.join("references")).expect("applets/charts/references") {
+        for entry in std::fs::read_dir(dir.join("references")).expect("skills/charts/references") {
             let name = entry.unwrap().file_name().into_string().unwrap();
             let stem = name.strip_suffix(".md").expect("a reference is markdown");
             assert!(mark(stem).is_some(), "references/{name} is not about a mark in MARKS");

@@ -1281,6 +1281,41 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
             continuous_agg: None,
             is_activation_signal: false,
         },
+        // A run of BROWSING: page visits cut at a long gap or when another app
+        // held your attention, by `sessionize::browsing`. People see it as
+        // "Browsing". No lane (it would count the visits twice). No model reads
+        // it; it is searchable on the server by a header (the day in the home
+        // zone and its top sites) and its page titles, once closed.
+        OntologyDescriptor {
+            name: "browsing_session",
+            display_name: "Browsing",
+            description: "A run of page visits, cut at a long gap or a switch to another app (rollup of web browsing)",
+            domain: "activity",
+            lane: None,
+            table_name: "data_browsing_session",
+            source_streams: vec!["stream_mac_browser"],
+            timestamp_column: "started_at",
+            end_timestamp_column: Some("ended_at"),
+            embedding: Some(EmbeddingConfig {
+                embed_text_sql: "'Browsing, ' || to_char(t.started_at AT TIME ZONE COALESCE( \
+                      (SELECT u.home_timezone FROM app_user_profile u \
+                       WHERE u.home_timezone IN (SELECT name FROM pg_timezone_names) LIMIT 1), 'UTC'), \
+                      'FMDay, FMMonth FMDD, YYYY') \
+                    || COALESCE(': ' || array_to_string(t.domains, ', '), '') \
+                    || E'\n' || COALESCE(t.title || E'\n', '') || t.content",
+                content_type: "browsing",
+                title_sql: Some("t.title"),
+                preview_sql: "SUBSTR(t.content, 1, 200)",
+                author_sql: None,
+                timestamp_sql: "t.started_at",
+                embed_where: Some("AND NOT t.is_open AND t.content <> ''"),
+            }),
+            extraction: None,
+            temporal_type: TemporalType::Discrete,
+            day_source: None,
+            continuous_agg: None,
+            is_activation_signal: false,
+        },
         // An EXCHANGE: a stretch of back and forth inside a session, cut at a
         // long gap. What a thread links. One table for every conversation kind.
         OntologyDescriptor {
@@ -1694,7 +1729,7 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
         // Left in the same ontology, a nightly maintenance pass over a few
         // dozen articles would fill the day view with "you wrote a page today"
         // for prose the user never touched. That is the same provenance failure
-        // that once read calendar RSVPs as attendance, and it lands at applet
+        // that once read calendar RSVPs as attendance, and it lands at skill
         // volume rather than one row at a time.
         //
         // So: `day_source: None`. An article is not something you did.

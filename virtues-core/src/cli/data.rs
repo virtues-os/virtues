@@ -20,7 +20,7 @@ use console::style;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
-use super::types::{AppletCmd, OutputArgs, PageCmd};
+use super::types::{SkillCmd, OutputArgs, PageCmd};
 use super::ui;
 use super::types::Commands;
 use crate::server::api::console::AGENT_KEY_HEADER;
@@ -30,7 +30,7 @@ use crate::tools::{cli_reads, ToolContext, ToolExecutor};
 const MAX_CELL: usize = 60;
 
 /// A tool's data says it failed even when the call itself succeeded:
-/// `sql_write` returns `status: "error"`, an applet edit `"refused"`, the
+/// `sql_write` returns `status: "error"`, a skill edit `"refused"`, the
 /// check `"check_failed"`.
 fn failed_status(data: &Value) -> Option<String> {
     let status = data.get("status").and_then(Value::as_str)?;
@@ -197,7 +197,7 @@ impl Console {
         Ok(body.get("data").cloned().unwrap_or(Value::Null))
     }
 
-    /// Turn an applet on or off: the app's own Enable switch.
+    /// Turn a skill on or off: the app's own Enable switch.
     async fn set_enabled(&self, id: &str, on: bool) -> Result<Value, String> {
         self.send(reqwest::Method::PATCH, &format!("/api/skills/{id}"), &json!({ "enabled": on })).await
     }
@@ -405,7 +405,7 @@ impl Verbs {
         Ok(())
     }
 
-    /// Applet setup arguments from a folder, or from JSON on stdin (`-`).
+    /// Skill setup arguments from a folder, or from JSON on stdin (`-`).
     async fn draft_args(&self, path: &str) -> Result<(Value, Vec<Value>), String> {
         if path == "-" {
             let text = std::io::read_to_string(std::io::stdin()).map_err(|e| format!("reading stdin: {e}"))?;
@@ -413,14 +413,14 @@ impl Verbs {
             return Ok((args, Vec::new()));
         }
         if self.local.is_none() {
-            return Err("an applet folder is read on this machine; send its JSON on stdin with `-`".into());
+            return Err("a skill folder is read on this machine; send its JSON on stdin with `-`".into());
         }
         folder_args(std::path::Path::new(path)).await
     }
 
-    pub async fn applet(&self, cmd: AppletCmd) -> Result<(), String> {
+    pub async fn skill(&self, cmd: SkillCmd) -> Result<(), String> {
         match cmd {
-            AppletCmd::Ls { all, out } => {
+            SkillCmd::Ls { all, out } => {
                 let data = self.call("skill", json!({ "action": "list", "include_archived": all })).await?;
                 if out.json {
                     return print_json(&data);
@@ -438,7 +438,7 @@ impl Verbs {
                 table(&["id", "name", "owner", "enabled", "schedule", "last_run", "last_run_at"], &rows);
                 Ok(())
             }
-            AppletCmd::Get { id, out } => {
+            SkillCmd::Get { id, out } => {
                 let data = self.call("skill", json!({ "action": "get", "id": id })).await?;
                 if out.json {
                     return print_json(&data);
@@ -464,7 +464,7 @@ impl Verbs {
                 }
                 Ok(())
             }
-            AppletCmd::Put { path, off, out } => {
+            SkillCmd::Put { path, off, out } => {
                 let (mut args, findings) = self.draft_args(&path).await?;
                 if !findings.is_empty() {
                     // The write would drop these silently; say so instead.
@@ -498,9 +498,9 @@ impl Verbs {
                 }
                 Ok(())
             }
-            AppletCmd::On { id } => self.switch(&id, true).await,
-            AppletCmd::Off { id } => self.switch(&id, false).await,
-            AppletCmd::Run { id, date, out } => {
+            SkillCmd::On { id } => self.switch(&id, true).await,
+            SkillCmd::Off { id } => self.switch(&id, false).await,
+            SkillCmd::Run { id, date, out } => {
                 let mut args = json!({ "action": "run", "id": &id });
                 if let Some(d) = date {
                     args["date"] = json!(d);
@@ -510,12 +510,12 @@ impl Verbs {
                     print_json(&data)?;
                 }
                 // Anything but a run that happened is an error here: a refused
-                // trigger or a disabled applet comes back with no run id, and
+                // trigger or a disabled skill comes back with no run id, and
                 // printing that as success is a silent no-op.
                 let status = data["status"].as_str().unwrap_or("");
                 match status {
                     "success" | "skipped" | "running" => {}
-                    "not_found" => return Err(format!("no enabled applet {id}; `virtues applet on {id}` turns it on")),
+                    "not_found" => return Err(format!("no enabled skill {id}; `virtues skill on {id}` turns it on")),
                     _ => {
                         let error = cell(&data["error"]);
                         return Err(if error.is_empty() { format!("the run ended: {status}") } else { error });
@@ -532,7 +532,7 @@ impl Verbs {
                 }
                 Ok(())
             }
-            AppletCmd::Check { path, out } => {
+            SkillCmd::Check { path, out } => {
                 let (mut args, mut findings) = self.draft_args(&path).await?;
                 args["action"] = json!("setup");
                 args["check_only"] = json!(true);
@@ -815,7 +815,7 @@ fn array_of(v: &Value) -> &[Value] {
     v.as_array().map(Vec::as_slice).unwrap_or(&[])
 }
 
-/// An applet folder as applet setup arguments, plus the findings only the
+/// A skill folder as skill setup arguments, plus the findings only the
 /// folder can have (a `SKILL.md` that does not load, or says something
 /// `setup` cannot write).
 ///
@@ -824,7 +824,7 @@ fn array_of(v: &Value) -> &[Value] {
 /// None pending means none submitted, which is what a re-put would send.
 async fn folder_args(dir: &std::path::Path) -> Result<(Value, Vec<Value>), String> {
     let mut findings = Vec::new();
-    let mut args = match crate::applet_templates::skill_md_as_setup_args(dir) {
+    let mut args = match crate::skill_templates::skill_md_as_setup_args(dir) {
         Ok(args) => args,
         Err(why) => {
             findings.push(json!({ "field": "SKILL.md", "error": why }));
@@ -840,7 +840,7 @@ async fn folder_args(dir: &std::path::Path) -> Result<(Value, Vec<Value>), Strin
 
     // Every version together is the whole schema; setup adds what the box
     // lacks.
-    let versions = crate::tools::applet_schema::versions_on_disk(dir);
+    let versions = crate::tools::skill_schema::versions_on_disk(dir);
     if !versions.is_empty() {
         let all: Vec<&str> = versions.iter().map(|(_, _, sql)| sql.as_str()).collect();
         args["tables"] = json!(all.join("\n\n"));
@@ -952,7 +952,7 @@ pub async fn run(verbs: &Verbs, command: Commands) -> Result<(), String> {
         }
         Commands::Schema { tables, out } => verbs.schema(tables, out).await,
         Commands::Write { sql, out } => verbs.write(sql, out).await,
-        Commands::Applet { cmd } => verbs.applet(cmd).await,
+        Commands::Skill { cmd } => verbs.skill(cmd).await,
         Commands::Page { cmd } => verbs.page(cmd).await,
         _ => Err("not a data verb".into()),
     }

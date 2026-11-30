@@ -21,22 +21,21 @@ anywhere.
    five answers. It sets what you see first when Setup ends, at **Meet
    yourself**. Choose **Begin onboarding**.
 2. At **Where Virtues runs**, choose where your server is:
-   - **Already have a server?**: choose **Find my server** in the band under
-     the two cards and go on to step 3.
    - **A separate server**: the page shows the command that installs
      Virtues on a computer that stays on. [Install
      script](/docs/setup/install) explains it. Run it there, then choose
-     **Find my server**.
+     **I already have a server**. If your server is already set up, choose
+     **I already have a server** and go on to step 3.
    - **This Mac, for now**, which isn't recommended for lasting use: the
      app installs the server on this Mac. Choose
-     **Released** for a tested release or **Early** for a build before it
+     **Released** for a tested release or **Beta** for a build before it
      is released, which can break. Then choose **Install on this Mac**.
      macOS asks for your password once. The page lists every step of the
      install and checks each one off as it runs, pairs your Mac with the server when it finishes, and goes
      on to step 5. Keep your Mac awake until then. While your Mac sleeps,
      your phone keeps what it collects and sends it later. If the page says
      the released server doesn't run on a Mac yet, go back and choose
-     **Early**.
+     **Beta**.
 3. At **Find your server**, the app looks for your server on your network.
    If it finds one, it opens **Connect to your server** with the address
    already filled in. If it finds more than one, choose yours. If it finds

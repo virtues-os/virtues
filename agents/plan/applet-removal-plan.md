@@ -1,7 +1,8 @@
 # Skills: one folder, three paths, and the end of "applet"
 
-Status: decided on 2026-11-29. Slices 1 to 6 are built on `wave`, and slice 6
-was tried on a copy of a real server's snapshot on 2026-11-30. Slice 7 is not
+Status: decided on 2026-11-29. Slices 1 to 7 (release A) are built on
+`wave`. Slice 6 was tried on a copy of a real server's snapshot on
+2026-11-30, and so was release A as a whole, the same day. Release B is not
 built.
 
 People see three words: task, skill and site
@@ -35,7 +36,7 @@ inventory of everything that depends on the old word is in
 
 A skill is one folder with one `SKILL.md`. The server makes one row from it,
 or one row per connected account for a source sync (`per_credential`,
-`applet_templates/mod.rs`).
+`skill_templates/mod.rs`).
 
 ```
 skills/<name>/
@@ -53,14 +54,14 @@ A skill takes one of three paths.
 |---|---|---|
 | Code | The program `metadata.run` names runs on its trigger. No prompt. | the Gmail sync, document extraction, backups |
 | Model | The body of `SKILL.md` is the prompt, run as an agent loop with the tools in `allowed-tools`. | weekly-review, morning-examen |
-| Code, then model | The program runs first, and what it returns is given to the prompt (`applet_runner/mod.rs:536-541`). | wiki-editor |
+| Code, then model | The program runs first, and what it returns is given to the prompt (`skill_runner/mod.rs:536-541`). | wiki-editor |
 
 Any path may have a gate: read-only SQL that runs first, on the reader
-login (`applet_runner/run_sql.rs`, `server/faces.rs:415`). When it returns no
+login (`skill_runner/run_sql.rs`, `server/faces.rs:415`). When it returns no
 rows, the run stops before anything else starts and costs nothing. The model
 sees what the gate returned. The gate applies only to runs that start
 themselves; a skill started from chat skips it
-(`applet_runner/mod.rs:446-458`).
+(`skill_runner/mod.rs:446-458`).
 
 "Code" means no prompt. A program can still call a model inside its own
 code: transcription, bookmark reading, photo reading and the nightly day
@@ -106,8 +107,8 @@ For each photo, say whether a plant in it looks dry...
 ### Rule 1: `gate` is its own key
 
 Today `run` holds one value, a program or SQL, never both
-(`applet_templates/skill.rs:202-206`). With SQL and no prompt, the runner
-records the row count and returns (`applet_runner/mod.rs:474-481`). So a
+(`skill_templates/skill.rs:202-206`). With SQL and no prompt, the runner
+records the row count and returns (`skill_runner/mod.rs:474-481`). So a
 program cannot have a gate today, and nothing reads `run: sql` as anything
 but a gate in front of a prompt.
 
@@ -120,7 +121,7 @@ but a gate in front of a prompt.
 - Skills already saved on servers say `run: sql`. The reader accepts it as a
   gate for one release with a dated `TODO`, and the setup tool writes `gate:`
   from the same slice: its guidance (`crates/virtues-registry/src/tools.rs:1291`),
-  its `run` parameter and `explain_run_sql` (`api/applet_setup.rs:88, 222-229,
+  its `run` parameter and `explain_run_sql` (`api/skill_setup.rs:88, 222-229,
   332`), the reader's error at `skill.rs:578`, and the comments in
   `server/faces.rs:481, 567`.
 - This reverses slice 7 of [applet-shape.md](applet-shape.md), which put the
@@ -145,10 +146,10 @@ Standard, wiki-editor and charts among them. So `model:` cannot also mean
   through, and which already reads the run id
   (`VIRTUES_APPLET_RUN_ID`, `client.rs:987`). It is per route, because the
   same client also carries calls that are not model calls, such as Plaid's
-  (`applet_runner/mod.rs:1115-1118`).
+  (`skill_runner/mod.rs:1115-1118`).
 - A `$ per run` limit does not reach a program today: `max_cost_micros`
-  reaches only the agent loop (`agent/applet_runner.rs:135`), and the
-  pre-run check covers only the daily cap (`applet_runner/limits.rs:227`).
+  reaches only the agent loop (`agent/skill_runner.rs:135`), and the
+  pre-run check covers only the daily cap (`skill_runner/limits.rs:227`).
   The same check in `post_json` sums the run's spend and refuses past the
   per-run limit.
 - A refused call gets a plain sentence in
@@ -156,7 +157,7 @@ Standard, wiki-editor and charts among them. So `model:` cannot also mean
   error. Limits for the four programs are set above what they spend on an
   ordinary day: a refused transcription is a voice memo nobody can read.
 - Code people add runs in the sandbox, with no route to the server's API
-  (`applet_runner/sandboxed.rs`). It cannot spend the server's model money.
+  (`skill_runner/sandboxed.rs`). It cannot spend the server's model money.
   An author who declares `secrets:` can pay a provider with their own key
   through the egress proxy.
 - An override file may set `model` today (`skill.rs:54`). It may not set
@@ -202,7 +203,7 @@ author column, a daily cap per author, and new copy for the Triage row
 - **The same as the spec:** `name` and `description` (required), `license`,
   `compatibility`, `allowed-tools`, a `metadata` map of strings, and the
   folders `scripts/`, `references/` and `assets/`. The runner offers
-  `references/` to the model (`agent/applet_runner.rs:128`).
+  `references/` to the model (`agent/skill_runner.rs:128`).
 - **Ours, under `metadata`:** `invoke`, `trigger`, `gate`, `run`, `model`,
   `models`, `limit`, `source`, `writes`, `secrets`, `enabled`, `icon`,
   `color`, `forked-from`, `id`. The spec allows extra keys there.
@@ -222,7 +223,7 @@ author column, a daily cap per author, and new copy for the Triage row
 
 ## What a row is, said once
 
-`kind_of` in `scheduler/applets.rs:1029` is the one rule that says what a
+`kind_of` in `scheduler/skills.rs:1029` is the one rule that says what a
 row is; `derived_kind` wraps it. Today it gives four kinds: a site (it has a
 view), the server's task (a program), the assistant's task (a prompt that
 starts itself), and a skill (a prompt nothing starts). With agent tasks
@@ -232,7 +233,7 @@ runs. Whether a row has a view is a file on disk, so the kind is worked out
 when it is asked for.
 
 Who made a row is worked out the same way, from where its folder lives:
-`origin_of` (`scheduler/applets.rs:1008`) gives system, user, ai or source.
+`origin_of` (`scheduler/skills.rs:1008`) gives system, user, ai or source.
 The server's own work has `invoke: none` and is listed only on Server
 tasks.
 
@@ -275,7 +276,7 @@ In order.
    server's time), and `$0.05 per run, $0.20 per day, 8 steps`. Three runner
    changes made it possible: `each: thread`, one pass per thread the gate
    returns, which opens the thread's pack and handles before the pass and
-   marks the thread looked at after it (`applet_runner::run_each_thread`,
+   marks the thread looked at after it (`skill_runner::run_each_thread`,
    `thread_pass::open` and `close`); the thread id in the run's tool context;
    and `N steps` in `limit:`. The reader login may now read
    `app_assistant_profile.is_suggesting` for the gate. The loop in
@@ -293,12 +294,12 @@ In order.
 6. **The ids.** Built on `wave`, in two commits. The first made the server
    ready: migration 0125 adds `app_applets.former_id`, every route that
    takes an id from outside resolves a former id to the current one
-   (`scheduler::applets::current_id`, the `AppletIdPath` extractor), and
+   (`scheduler::skills::current_id`, the `AppletIdPath` extractor), and
    the code that reads meaning from an id reads both forms. The second
    switched: the reader gives a skill its name as its id and keeps the old
    one as its former id (`skill::id_for_dir`, `former_id_for_dir`); one
    account's row is `<name>.<account id>`; and every reconcile first moves
-   rows still under a former id (`applet_templates/former_ids.rs`). See
+   rows still under a former id (`skill_templates/former_ids.rs`). See
    [The ids](#the-ids).
 
    **The rehearsal, 2026-11-30.** A copy of a real server's database from
@@ -327,10 +328,10 @@ In order.
       its schema and the tables: it rewrites them once, keeping a copy of
       each file it changes, and also rewrites a skill's own former id.
       Built on `wave` with migration 0128 and
-      `applet_templates/skill_rename.rs`: the rewrite runs before every
+      `skill_templates/skill_rename.rs`: the rewrite runs before every
       reconcile, keeps copies under `.before-skill-rename/` in the state
       root, and a table file changed only by the rename keeps its applied
-      version (`tools::applet_schema::replay_pending` turns the text back to
+      version (`tools::skill_schema::replay_pending` turns the text back to
       compare checksums). The migration also rewrites a skill's memory and
       the queries published pages run. A schema the server's login does not
       own keeps its name, with a warning. The column `applet_id` in the runs
@@ -391,16 +392,183 @@ In order.
          `applet_id`) follow, and the saved-file rewrite renames the columns
          in saved skills. Other JSON keys called `applet_id`, in tool
          results and the `/` menu, change with the Rust names in part 4.
-      3. The page block's node name, through a contract version.
+      3. The page block's node name, through a contract version. Built on
+         `wave` as contract version 4: the node is `site`, with
+         `"formerly": ["applet"]`. The server reads an element stored under
+         a former name as the new node and records it, so the repair it
+         runs when it opens a page (`put_back_in_contract`) writes the
+         block back as `site`, keeping its attributes and id, before any
+         app binds. Apps on contract 3 are refused a page at 4, as with
+         every bump, and take the new web bundle from their server.
       4. Rust modules and types, and the command `virtues skill`.
-      5. The web app's identifiers.
+      5. The web app's identifiers. Built on `wave`: `lib/skills/`,
+         `components/skills/`, `stores/skills.svelte.ts`, the components
+         named Skill… and `ServerTasksPage`; the `/` menu's store is
+         `skillMenu`. Data keys keep their old names (retired tool names,
+         search words, icon names, the `applet_id` old chats hold). Tab
+         types are `skill` and `skills`, and a tab saved under `applet`,
+         `applets` or `applet-view` restores as one of them. The setup
+         tool's result and the run trigger's reply say `skill_id`. Left:
+         the word in comments and messages, in the server and the app.
       6. The repo folder and the crate, with piece 6's paths, and the lints
-         and docs.
+         and docs. Built on `wave` without piece 6's paths: the repo folder
+         is `skills/` and the crate `virtues-skills`; the dev checkout, the
+         tests, the build commands, the lints and their baseline,
+         `.gitignore`, the rules' path globs, the docs and the comments that
+         cite the folder follow, and the current docs say skill. The
+         release archive still names its folders `applets` and
+         `applets-bin`, which every installed server's upgrader looks for;
+         the release script copies `skills/` into `applets/`. Piece 6 moves
+         the archive's folders with the installed paths.
    6. **What the upgrade moves**: the environment variables, the installed
       paths, the archive's folders, and the two roles, which only `postgres`
       can rename. This piece needs a run on each platform the release script
-      targets.
+      targets. In steps, each safe to ship before the next:
+      1. Read either name. Built on `wave`: the server reads
+         `VIRTUES_SKILLS_DIR`, `VIRTUES_SKILLS_BIN_DIR` and
+         `VIRTUES_SKILL_STATE_DIR` before the old names, looks for
+         `/usr/local/share/virtues/skills` before `applets`, reads a state
+         root's `skills` folder once one sits beside `applets`, and in a dev
+         checkout `.skill-state/` before `.applet-state/`. The runner gives a
+         program its run id as `VIRTUES_SKILL_RUN_ID` and
+         `VIRTUES_APPLET_RUN_ID`. Nothing on a server moves yet.
+      2. The archive's folders. Built on `wave`: the upgrader (both of its
+         paths and `--only skills`) and the installer take `skills/` and
+         `skills-bin/` first, then `applets/` and `applets-bin/`, then
+         `actions/`. Release A's archive keeps the old names, which the
+         upgrader on a server before A looks for; with the stop (piece 7),
+         every later upgrade is done by an upgrader from A on, so release B
+         renames the archive's folders without carrying both.
+      3. The upgrade and the installer write the new names. Built on
+         `wave`: a root repair, `skill-folders` (`cli/system_repairs.rs`,
+         Linux and Mac), moves the state root's `applets` to `skills` and
+         leaves the link `applets -> skills`, links
+         `share/virtues/skills` to what `share/virtues/applets` reaches, and
+         adds `VIRTUES_SKILL_STATE_DIR`, `VIRTUES_SKILLS_DIR` and
+         `VIRTUES_SKILLS_BIN_DIR` to the env file and the first to
+         `install.json`. The installer moves the folder the same way before
+         it makes `skills`, writes the new keys (from the old keys' values
+         where those name a folder someone chose), and links
+         `share/virtues/skills` on activation. The old keys, the old
+         `install.json` entry and the links stay, so a binary from before A
+         still finds both folders after a rollback. The state location's key
+         is `VIRTUES_SKILL_STATE_DIR`; root reads the old key's value and
+         install.json entry through `paths::moved_location` and removes the
+         old key from its environment, so nothing in root reads it
+         unchecked. The move is skipped under `migrate --check`, which runs
+         while the old server is still up, and happens in the upgrade's own
+         `migrate`, with the server stopped. A real `applets` beside
+         `skills`, which a restore by a binary from before A can leave, is
+         moved when `skills` is empty and otherwise stops the repair, which
+         names both folders. `virtues storage set-path` writes the old key
+         too. Release slots keep `applets/` and `applets-bin/` inside,
+         which every upgrader before A writes. The service units name no
+         skills path.
+      4. The roles. Built on `wave` as the half that reads either name: the
+         server and the root repair ask the cluster which names the roles
+         have (`database::restricted::learn_role_names`) and use those in
+         every login, password and grant, and the bundled `pg_hba.conf`
+         that the installer and `virtues postgres move` write names each
+         role under both names (an upgrade does not rewrite that file, so a
+         bundled cluster installed earlier has the old names only). Every
+         cluster keeps
+         `virtues_face_reader` and `virtues_applet_writer` in release A.
+         The rename itself, as `postgres`, to `virtues_view_reader` and
+         `virtues_skill_writer`, with both passwords reset and the
+         `pg_hba.conf` lines rewritten on both the distro's and the bundled
+         Postgres, moves to release B. A rename in A would leave a rollback
+         to a binary from before A unable to log in; in B, a rollback lands
+         on A, which reads either name. B renames both roles in one
+         transaction, because A reads a cluster with one renamed role as
+         having the old names, and B's rename first drops roles that A's
+         installer may have made again under the old names
+         (`SEPARATION_ROLES`) after a rollback.
    7. **The stop**: an upgrade from before release A installs A first.
+      Built on `wave` as release A's half. An upgrader from
+      v0.2.0-staging.17 on picks the newest release that carries its server
+      tarball under the one name it knows, `virtues-<tag>-<arch>-<os>.tar.gz`,
+      so the stop is the tarball's name. From A on, the upgrader, the update
+      check and the auto-update (`cli::upgrade::host_asset_names`) and the
+      installer (`download::tarball_names`) also take
+      `virtues-server-<tag>-<arch>-<os>.tar.gz`, and prefer it. Every release
+      up to B keeps the old name; B and every release after it ship only the
+      new one.
+
+      What each server does once B is out:
+      - From staging.17 on: it never sees B, upgrades to the newest release
+        before B, which does everything A does, and reaches B on the next
+        upgrade with A's upgrader. This holds while a release with the old
+        name is among the newest 30 on GitHub (`list_releases` reads one
+        page, Mac releases included); after that it finds no release and
+        stays where it is.
+      - v0.1.1 and staging.6 to .16: their upgrader picks a release without
+        looking at its files, so it picks B, finds no tarball under the old
+        name, and changes nothing, on every try. Such a server reaches the A
+        line only with `virtues upgrade --version <A-line tag>`.
+      - Any server asked for B by `--version` finds no tarball and changes
+        nothing.
+
+      So before B ships: publish an A-line release as stable (v0.1.1 is the
+      only stable release, and stable servers run it), give servers time to
+      take it, and put the `--version` step in B's release notes and the
+      manual.
+
+      Release B's half:
+      - `tools/build-release.sh` names the tarball and its `.sha256`
+        `virtues-server-…` (`tar_name` and the header comment) and
+        `release-server.yml` checks for that name (the asset loop and its
+        header comment); `THIRD_PARTY_NOTICES.txt` names the tarball too.
+        The `find` in `build-release.sh` and `install-test.sh` already match
+        either name.
+      - A rolling `edge` release that ever carried an old-name tarball has
+        it deleted, because uploading the new name leaves the old file.
+      - A reinstall goes around the stop: `tools/bootstrap.sh` picks the
+        installer by its own name, which does not change, so
+        `curl virtues.com/sh | sudo sh` on a server from before A runs B's
+        installer over it. B's installer refuses over an install that has
+        not been through A (an `applets` state folder that is not the link
+        to `skills` is the sign) and names the A-line release to install
+        first.
+
+**The rehearsal of release A, 2026-11-30.** A copy of a real server's
+database from 2026-11-29 was restored into a Postgres cluster of its own,
+with the two restricted roles made NOLOGIN as an installer makes them, and
+the server's identity deleted from the copy. The server binary from
+committed `wave` (cc766d520), built in a scratch clone, ran against it with
+an env file of its own written the way an installer before A writes one,
+and a copy of the snapshot's skill state folder. What it showed:
+
+- `virtues migrate` applied every pending migration, release A's renames
+  among them. Every row, run, run output, table version, value and page
+  count matched before and after under the new names, every `applet`
+  value became `skill`, and the only thing gone was the empty
+  `applet_daily_readings` schema, which 0128 drops on purpose. Runs with no
+  skill were already without one in the snapshot.
+- The first boot rewrote every saved skill file that named an old table and
+  kept a copy of each in `.before-skill-rename/`. The second rewrote
+  nothing. Skill ids moved to names, the removed Daily Readings row went,
+  and the newly shipped skills arrived switched on (switched off by hand at
+  once, as before).
+- With the logins switched on by hand, as `db-logins` does, a view logged in
+  as the reader under its old name, read its own `skill_` schema through
+  `/api/view/query` and through `/api/face/query`, and was refused
+  `credentials`. `/api/skills/:id`, `/api/applets/:id` and `view-token`
+  answered.
+- After the folder was moved by hand the way `skill-folders` moves it
+  (`applets -> skills`), the server read every skill and view with the env
+  file's old key alone and with the new keys added.
+- With both roles renamed in one transaction, as release B will, the same
+  binary found the new names, logged in as `virtues_view_reader` and read a
+  `skill_` schema, and both new names held the grants on every `skill_`
+  schema. So a rollback from B to A works for the roles.
+- No page in the snapshot holds an old `applet` block, so the block's
+  rewrite on load (contract version 4) was not exercised; every page that
+  mentions the word opened.
+
+Not covered: the root repairs themselves (`skill-folders`, `db-logins`)
+running as root, the installer, a Linux server, a rollback to a binary from
+before A, the scheduler running skills, and anything that needs a model. The
+copy and the scratch cluster were deleted afterwards.
 
 What stays in code, in the server's own loops (`server/mod.rs`,
 `spawn_background`):
@@ -479,9 +647,9 @@ What has to change with it:
    `app_ai_calls` keeps run ids, not skill ids, and the schema and lake
    folder names are the same for both forms, so neither moves.
 2. **Code that reads meaning out of an id**: `applet_slug`
-   (`scheduler/applets.rs:268`), `template_for_applet_id`
-   (`applet_templates/mod.rs:1329`), the id built from the folder path
-   (`applet_templates/skill.rs`), the prefix match in `google_push.rs:24`,
+   (`scheduler/skills.rs:268`), `template_for_applet_id`
+   (`skill_templates/mod.rs:1329`), the id built from the folder path
+   (`skill_templates/skill.rs`), the prefix match in `google_push.rs:24`,
    and the web's address reader.
 3. **A `former_id` column** for what SQL cannot reach:
    - A paired phone keeps the ids from pairing until it is paired again,
@@ -496,7 +664,7 @@ What has to change with it:
    device picks them up when it next pairs or asks.
 
 The schema a skill's tables live in, `applet_<name>`
-(`scheduler/applets.rs:257`), is a separate name from the id. It is renamed
+(`scheduler/skills.rs:257`), is a separate name from the id. It is renamed
 with the other stored names below.
 
 ## The rename
@@ -538,13 +706,14 @@ the old ones, except where noted.
 | Stored name | Where it is saved | Release A | Release B |
 |---|---|---|---|
 | Tables `app_applets`, `app_applet_runs`, `app_applet_run_outputs`, `app_applet_run_requests`, `app_applet_schema_migrations` | the database | a claimed migration renames them to `app_skills`, `app_skill_runs` and so on | nothing left |
-| Text that names those tables or an `applet_` schema | gates and prompts in skills saved in the state root, table files (checksummed, `tools/applet_schema.rs`), one shipped prompt and one shipped program (`applet_daily_readings`) | the reader rewrites the names in saved skill files once, keeps a copy of each file it changed, and records new checksums; shipped files are changed in the repo | nothing left |
+| Text that names those tables or an `applet_` schema | gates and prompts in skills saved in the state root, table files (checksummed, `tools/skill_schema.rs`), one shipped prompt and one shipped program (`applet_daily_readings`) | the reader rewrites the names in saved skill files once, keeps a copy of each file it changed, and records new checksums; shipped files are changed in the repo | nothing left |
 | Schemas `applet_<name>` | the database | `ALTER SCHEMA … RENAME TO skill_<name>` in the same migration | nothing left |
 | Values `applet` in `app_ai_calls.feature`, `app_publications.producer_kind`, `app_visits.kind`, attention keys, the lake's kind and its `applets/<name>/` prefix, the crash reporter's `applet:` tag | the database, the lake | a migration rewrites the values; the lake folder is moved | nothing left |
-| Roles `virtues_applet_writer`, `virtues_face_reader` | the Postgres cluster, `pg_hba.conf`, and each login's password, which is an HMAC over the role name (`database/restricted.rs:61-66`) | the upgrade, as `postgres`, renames each role (`ALTER ROLE … RENAME TO virtues_skill_writer`, `virtues_view_reader`), resets both passwords from the new names, rewrites the `pg_hba.conf` lines and reloads; the installer's `SEPARATION_ROLES` and `platform/postgres.rs` change with it | nothing left |
+| Roles `virtues_applet_writer`, `virtues_face_reader` | the Postgres cluster, `pg_hba.conf`, and each login's password, which is an HMAC over the role name (`database/restricted.rs:61-66`) | the server and the root repair work with either name (`learn_role_names`), and the bundled `pg_hba.conf` names both; the roles keep their old names | the upgrade, as `postgres`, renames each role (`ALTER ROLE … RENAME TO virtues_skill_writer`, `virtues_view_reader`), resets both passwords from the new names, rewrites the distro `pg_hba.conf` lines and reloads; the installer's `SEPARATION_ROLES`, `make db` and CI change with it |
+| The server tarball's name, `virtues-<tag>-<arch>-<os>.tar.gz` | release assets, which an upgrader from before A picks by this name | the upgrader and the installer also take `virtues-server-<tag>-<arch>-<os>.tar.gz`; releases keep the old name | releases carry only `virtues-server-…`, which is the stop |
 | Folders in the release archive, `applets` and `applets-bin` | release archives; the previous release's upgrader looks for them (`cli/upgrade.rs:173-176`) | the archive carries `skills` and `skills-bin`, and also the old names; the upgrader reads either | the archive carries only the new names |
-| Installed paths `/usr/local/share/virtues/applets`, `applets-bin`, the state root `/var/lib/virtues/applets`, `.applet-state/` | each server's disk | the upgrade moves them, and the server reads either | old paths no longer read |
-| Variables `VIRTUES_APPLETS_DIR`, `VIRTUES_APPLETS_BIN_DIR`, `VIRTUES_APPLET_STATE_DIR`, `VIRTUES_APPLET_RUN_ID`, and the old `VIRTUES_ACTIONS_*` | each server's env file | the upgrade rewrites the env file, and the server reads either | old names no longer read |
+| Installed paths `/usr/local/share/virtues/applets`, `applets-bin`, the state root `/var/lib/virtues/applets`, `.applet-state/` | each server's disk | the upgrade moves the state root to `skills` and links `share/virtues/skills`, leaving links under the old names; the server reads either | old paths and links no longer read; release slots name their folders `skills` and `skills-bin` |
+| Variables `VIRTUES_APPLETS_DIR`, `VIRTUES_APPLETS_BIN_DIR`, `VIRTUES_APPLET_STATE_DIR`, `VIRTUES_APPLET_RUN_ID`, and the old `VIRTUES_ACTIONS_*` | each server's env file | the upgrade adds the new keys to the env file and keeps the old ones, and the server reads either | old names no longer read, and removed from the env file |
 | Routes under `/api/applets` and `/api/face`, `/face/` | the CLI, outside agents, saved links | new routes under `/api/skills`; the old ones answer as well. `GET /api/skills` lists the `/` menu today, so the menu moves to its own path first | old routes removed |
 | Ids `applet_…` | devices, pages | see [The ids](#the-ids) | `former_id` stays while a device paired before A is in use |
 | The page block `virtues-applet` | page content, which SQL cannot rewrite | the document contract gains `virtues-site`; the reader reads the old tag and writes the new one when the page is next saved | old tag still read |

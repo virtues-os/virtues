@@ -6,7 +6,7 @@
  * (decorations, carets, node views) or acts on the person's input; none
  * rewrites what it is given. That is why `TrailingNode` is absent: its
  * `appendTransaction` adds a paragraph after a page ending in a table, an
- * image or an applet, once per client that opens it, a write nobody made. A
+ * image or a skill, once per client that opens it, a write nobody made. A
  * click below the last block adds that paragraph as the person's own edit,
  * and the gap cursor lets typing land after a final table.
  */
@@ -96,7 +96,7 @@ export interface TreeAiDriver {
  * Where a click below the last block puts the caret: at the end of the
  * page's last text, followed down through the containers that end the page
  * (a list, a quote, a callout) to the deepest last block. When that is a
- * widget (an image, an applet, a rule) or a table, its text is no end to
+ * widget (an image, a skill, a rule) or a table, its text is no end to
  * type at, and a new paragraph goes after it, in the container it ends, or
  * at the top level if that container holds none there. Never a selection of
  * the widget, which the next key would replace.

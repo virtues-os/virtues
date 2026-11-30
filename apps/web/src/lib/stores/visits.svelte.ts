@@ -8,7 +8,7 @@
  * serves the frecency read that ⌘K ranks by.
  *
  * What counts:
- *   - a chat, page, project or applet route;
+ *   - a chat, page, project or skill route;
  *   - reached by a gesture of theirs — the shell marks opens the assistant
  *     made on their behalf, and those are dropped;
  *   - held for a few seconds. Flicking through tabs is not visiting them.
@@ -23,8 +23,8 @@
  */
 import { getFrecency, getRecentVisits, recordVisit, type VisitKind } from '$lib/api/client';
 import { parseRef } from '$lib/utils/refRoutes';
-import { readAddress } from '$lib/applets/routes';
-import { appletsStore } from '$lib/stores/applets.svelte';
+import { readAddress } from '$lib/skills/routes';
+import { skillsStore } from '$lib/stores/skills.svelte';
 
 /** How long a route has to stay active before it is a visit. */
 const DWELL_MS = 3000;
@@ -33,13 +33,13 @@ const DEDUPE_MS = 60_000;
 /** The frecency read is cached this long; ⌘K opens refresh it past this. */
 const FRECENCY_TTL_MS = 60_000;
 
-/** Visits are kept for chats, pages and projects (⌘K ranks these) and applets (Recent shows them). */
+/** Visits are kept for chats, pages and projects (⌘K ranks these) and skills (Recent shows them). */
 function parseVisit(route: string): { kind: VisitKind; id: string } | null {
 	const address = readAddress(route);
 	if (address) {
 		// An address that shows only a name can mean two ids. The list says which exists.
 		const other = address.otherId;
-		const id = other && appletsStore.list.some((a) => a.id === other) && !appletsStore.list.some((a) => a.id === address.id) ? other : address.id;
+		const id = other && skillsStore.list.some((a) => a.id === other) && !skillsStore.list.some((a) => a.id === address.id) ? other : address.id;
 		return { kind: 'skill', id };
 	}
 	const ref = parseRef(route);

@@ -363,7 +363,7 @@ pub async fn get_timezone(db: &PgPool) -> Result<Option<String>> {
 /// "Wednesday, September 17, 2025 at 6:31 PM PDT" — now, where the person is.
 ///
 /// The interactive chat prompt has always used the person's timezone; the
-/// applet and worker prompts each formatted `Utc::now()` and appended "UTC",
+/// skill and worker prompts each formatted `Utc::now()` and appended "UTC",
 /// so a worker asked about "yesterday" after 5pm Pacific computed tomorrow's
 /// date. One helper, so the three cannot drift again.
 pub async fn local_datetime_line(db: &PgPool) -> String {

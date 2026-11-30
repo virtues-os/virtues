@@ -67,16 +67,16 @@ pub async fn attention(db: &Database) -> Result<Vec<AttentionItem>> {
         Err(e) => tracing::warn!("attention: credential expiry unreadable: {e}"),
     }
 
-    match failed_applets(db).await {
-        Ok(rows) => failed_applet_items(&mut items, rows),
-        Err(e) => tracing::warn!("attention: applet runs unreadable: {e}"),
+    match failed_skills(db).await {
+        Ok(rows) => failed_skill_items(&mut items, rows),
+        Err(e) => tracing::warn!("attention: skill runs unreadable: {e}"),
     }
 
     items.extend(stream_attention(db).await);
 
-    match new_from_applets(db).await {
-        Ok(rows) => new_applet_items(&mut items, rows),
-        Err(e) => tracing::warn!("attention: applet results unreadable: {e}"),
+    match new_from_skills(db).await {
+        Ok(rows) => new_skill_items(&mut items, rows),
+        Err(e) => tracing::warn!("attention: skill results unreadable: {e}"),
     }
 
     match crate::search::next_index::status(db.pool()).await {
@@ -149,18 +149,18 @@ fn search_rebuild_items(items: &mut Vec<AttentionItem>, model: Option<String>) {
     });
 }
 
-/// `(applet id, name, error)` for each applet that is on and whose latest
+/// `(skill id, name, error)` for each skill that is on and whose latest
 /// finished run failed. It stays until a run succeeds, or the owner turns the
-/// applet off.
+/// skill off.
 ///
 /// A sync whose sign-in needs the owner is left out. The runner refuses to
 /// load such a sign-in, so every run fails, and [`broken_sources`] already
 /// asks the owner to sign in again: one cause is one item.
 ///
 /// The latest run is the newest by `created_at`, which the runs index
-/// `(applet_id, created_at DESC)` answers without sorting an applet's whole
+/// `(applet_id, created_at DESC)` answers without sorting a skill's whole
 /// history. A run is inserted when it starts, so the two times agree.
-async fn failed_applets(db: &Database) -> Result<Vec<(String, String, Option<String>)>> {
+async fn failed_skills(db: &Database) -> Result<Vec<(String, String, Option<String>)>> {
     Ok(sqlx::query_as(
         "SELECT a.id, a.name, r.error FROM app_skills a \
          JOIN LATERAL (SELECT id, status, error FROM app_skill_runs \
@@ -177,7 +177,7 @@ async fn failed_applets(db: &Database) -> Result<Vec<(String, String, Option<Str
 }
 
 /// A failure the owner can act on, in plain words, for the errors that
-/// recur across applets. Anything else is quoted as the run reported it.
+/// recur across skills. Anything else is quoted as the run reported it.
 fn plain_failure(error: &str) -> Option<&'static str> {
     let e = error.to_ascii_lowercase();
     if e.contains("embedding endpoint unreachable") {
@@ -195,7 +195,7 @@ fn plain_failure(error: &str) -> Option<&'static str> {
     }
 }
 
-fn failed_applet_items(items: &mut Vec<AttentionItem>, rows: Vec<(String, String, Option<String>)>) {
+fn failed_skill_items(items: &mut Vec<AttentionItem>, rows: Vec<(String, String, Option<String>)>) {
     for (id, name, error) in rows {
         let why = error
             .as_deref()
@@ -207,7 +207,7 @@ fn failed_applet_items(items: &mut Vec<AttentionItem>, rows: Vec<(String, String
                 }
             })
             .filter(|e| !e.is_empty());
-        // Keyed by the applet, not the run: a scheduled applet that keeps
+        // Keyed by the skill, not the run: a scheduled skill that keeps
         // failing makes a new run every few minutes, and the Mac app notifies
         // each new key. One failure episode is one notification.
         items.push(AttentionItem {
@@ -223,12 +223,12 @@ fn failed_applet_items(items: &mut Vec<AttentionItem>, rows: Vec<(String, String
     }
 }
 
-/// `(applet id, name, run id, page title, what the run said)` for each applet
+/// `(skill id, name, run id, page title, what the run said)` for each skill
 /// with an unattended run since the owner last opened it that has something
-/// to read: a page it wrote, or what a prompt applet said. A sync's or a
-/// shipped applet's own report is left out, so a run that only keeps things
-/// current never lights the Inbox. One row per applet, its latest such run.
-async fn new_from_applets(db: &Database) -> Result<Vec<(String, String, String, Option<String>, Option<String>)>> {
+/// to read: a page it wrote, or what a prompt skill said. A sync's or a
+/// shipped skill's own report is left out, so a run that only keeps things
+/// current never lights the Inbox. One row per skill, its latest such run.
+async fn new_from_skills(db: &Database) -> Result<Vec<(String, String, String, Option<String>, Option<String>)>> {
     Ok(sqlx::query_as(
         "SELECT DISTINCT ON (a.id) a.id, a.name, r.id, p.title, r.result_summary \
            FROM app_skills a \
@@ -246,7 +246,7 @@ async fn new_from_applets(db: &Database) -> Result<Vec<(String, String, String, 
     .await?)
 }
 
-fn new_applet_items(items: &mut Vec<AttentionItem>, rows: Vec<(String, String, String, Option<String>, Option<String>)>) {
+fn new_skill_items(items: &mut Vec<AttentionItem>, rows: Vec<(String, String, String, Option<String>, Option<String>)>) {
     for (id, name, run_id, page, said) in rows {
         let (title, body) = match page {
             Some(page) => (format!("{name} wrote {page}"), "Open it to read the page.".to_string()),
@@ -833,10 +833,10 @@ mod tests {
     }
 
     #[test]
-    fn an_applet_item_opens_its_applet_and_says_what_happened() {
+    fn an_skill_item_opens_its_skill_and_says_what_happened() {
         let mut items = vec![];
-        failed_applet_items(&mut items, vec![("applet_user__tides".into(), "Tides".into(), Some("its SQL failed: relation does not exist\nmore".into()))]);
-        new_applet_items(&mut items, vec![
+        failed_skill_items(&mut items, vec![("applet_user__tides".into(), "Tides".into(), Some("its SQL failed: relation does not exist\nmore".into()))]);
+        new_skill_items(&mut items, vec![
             ("applet_morning_examen".into(), "Morning examen".into(), "run_2".into(), Some("Tuesday, 3 March".into()), None),
             ("applet_user__garden".into(), "Garden".into(), "run_3".into(), None, Some("The tomatoes are ready.\nAnd more.".into())),
         ]);
@@ -846,23 +846,23 @@ mod tests {
         assert_eq!((items[2].title.as_str(), items[2].body.as_str()), ("Garden has something for you", "The tomatoes are ready."));
         assert_ne!(items[1].key, items[2].key);
 
-        // A failure that recurs across applets is said in plain words.
+        // A failure that recurs across skills is said in plain words.
         let mut items = vec![];
-        failed_applet_items(&mut items, vec![("a".into(), "Weather sync".into(), Some("failed to spawn action command: No such file or directory (os error 2)".into()))]);
+        failed_skill_items(&mut items, vec![("a".into(), "Weather sync".into(), Some("failed to spawn action command: No such file or directory (os error 2)".into()))]);
         assert_eq!(items[0].body, "Its program is missing from your server. Open it to see what happened.");
         assert_eq!(items[0].key, "skill:a", "one key per skill, so a run that fails again is not a new notice");
 
         // The embedder's startup error names a Linux command; the notice says what is wrong.
         let mut items = vec![];
-        failed_applet_items(&mut items, vec![("e".into(), "Embedding index".into(), Some("Error: embedding endpoint unreachable at http://127.0.0.1:18181 — nothing accepted a connection; check: systemctl status virtues-embed".into()))]);
+        failed_skill_items(&mut items, vec![("e".into(), "Embedding index".into(), Some("Error: embedding endpoint unreachable at http://127.0.0.1:18181 — nothing accepted a connection; check: systemctl status virtues-embed".into()))]);
         assert_eq!(items[0].body, "Your server's embedding service isn't answering. Open it to see what happened.");
     }
 
     /// A scheduled run with something to read is in the Inbox until the
-    /// owner opens the applet; a failed sync is there until a run succeeds;
+    /// owner opens the skill; a failed sync is there until a run succeeds;
     /// and the rows a run wrote add up on the run.
     #[sqlx::test]
-    async fn applet_results_and_failures_reach_the_inbox(pool: sqlx::PgPool) {
+    async fn skill_results_and_failures_reach_the_inbox(pool: sqlx::PgPool) {
         let db = Database::from_pool(pool.clone());
         sqlx::query(
             "INSERT INTO app_skills (id, name, owner, agent, enabled) VALUES \
@@ -873,33 +873,33 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
-        let run = |id: &'static str, applet: &'static str, status: &'static str, trigger: &'static str, said: Option<&'static str>, secs: f64| {
+        let run = |id: &'static str, skill: &'static str, status: &'static str, trigger: &'static str, said: Option<&'static str>, secs: f64| {
             let pool = pool.clone();
             async move {
                 sqlx::query(
                     "INSERT INTO app_skill_runs (id, skill_id, status, trigger, result_summary, error, started_at) \
                      VALUES ($1, $2, $3, $4, $5, CASE WHEN $3 = 'error' THEN 'token expired. sign in again' END, now() - make_interval(secs => $6))",
                 )
-                .bind(id).bind(applet).bind(status).bind(trigger).bind(said).bind(secs)
+                .bind(id).bind(skill).bind(status).bind(trigger).bind(said).bind(secs)
                 .execute(&pool).await.unwrap();
             }
         };
         run("run_r1", "applet_user__review", "success", "cron", Some("Your week was mostly meetings."), 60.0).await;
         run("run_r2", "applet_user__review", "success", "manual", Some("Started by hand."), 30.0).await;
-        run("run_q1", "applet_quiet", "success", "cron", Some("A shipped applet's own report."), 30.0).await;
+        run("run_q1", "applet_quiet", "success", "cron", Some("A shipped skill's own report."), 30.0).await;
         run("run_s1", "applet_sync", "error", "cron", None, 30.0).await;
 
-        let new = new_from_applets(&db).await.unwrap();
+        let new = new_from_skills(&db).await.unwrap();
         assert_eq!(new.len(), 1, "one item, for the unattended run: {new:?}");
         assert_eq!(new[0].2, "run_r1");
-        let failed = failed_applets(&db).await.unwrap();
+        let failed = failed_skills(&db).await.unwrap();
         assert_eq!(failed.len(), 1);
         assert_eq!(failed[0].0, "applet_sync");
 
-        crate::scheduler::applets::mark_seen(&pool, "applet_user__review").await.unwrap();
-        assert!(new_from_applets(&db).await.unwrap().is_empty(), "opening the applet clears it");
+        crate::scheduler::skills::mark_seen(&pool, "applet_user__review").await.unwrap();
+        assert!(new_from_skills(&db).await.unwrap().is_empty(), "opening the skill clears it");
         run("run_s2", "applet_sync", "success", "cron", Some("Synced 4."), 10.0).await;
-        assert!(failed_applets(&db).await.unwrap().is_empty(), "a later success clears it");
+        assert!(failed_skills(&db).await.unwrap().is_empty(), "a later success clears it");
 
         // A sync that fails because its sign-in ended is the sign-in's item.
         sqlx::query(
@@ -914,18 +914,18 @@ mod tests {
             .await
             .unwrap();
         run("run_s3", "applet_sync", "error", "cron", None, 5.0).await;
-        assert_eq!(failed_applets(&db).await.unwrap().len(), 1, "a failure with a working sign-in is the applet's");
+        assert_eq!(failed_skills(&db).await.unwrap().len(), 1, "a failure with a working sign-in is the skill's");
         sqlx::query("UPDATE credentials SET status = 'reauth_required' WHERE id = 'cred_gone'")
             .execute(&pool)
             .await
             .unwrap();
-        assert!(failed_applets(&db).await.unwrap().is_empty(), "the sign-in's own item covers it");
+        assert!(failed_skills(&db).await.unwrap().is_empty(), "the sign-in's own item covers it");
         assert_eq!(broken_sources(&db).await.unwrap().len(), 1);
 
-        crate::scheduler::applets::record_rows_output(&pool, "run_r1", "applet_water.drinks", 2).await.unwrap();
-        crate::scheduler::applets::record_rows_output(&pool, "run_r1", "applet_water.drinks", 3).await.unwrap();
-        let made = crate::scheduler::applets::made_by_runs(&pool, &["run_r1".to_string()]).await.unwrap();
+        crate::scheduler::skills::record_rows_output(&pool, "run_r1", "applet_water.drinks", 2).await.unwrap();
+        crate::scheduler::skills::record_rows_output(&pool, "run_r1", "applet_water.drinks", 3).await.unwrap();
+        let made = crate::scheduler::skills::made_by_runs(&pool, &["run_r1".to_string()]).await.unwrap();
         assert_eq!(made["run_r1"][0].count, 5);
-        assert!(crate::scheduler::applets::run_made_rows(&pool, "run_r1").await.unwrap());
+        assert!(crate::scheduler::skills::run_made_rows(&pool, "run_r1").await.unwrap());
     }
 }

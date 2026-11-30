@@ -44,7 +44,7 @@ pub struct Readiness {
     /// At least [`READY_DAYS`] of the last [`WINDOW_DAYS`] finished days have
     /// enough for a page, by the test the day writer itself applies.
     pub enough_days: bool,
-    /// The sources connected to this server, by id.
+    /// The sources that have sent this server something, by id.
     pub sources: Vec<&'static str>,
 }
 
@@ -63,7 +63,9 @@ pub async fn readiness(pool: &PgPool) -> Result<Readiness> {
     let health = crate::api::stream_health::stream_health(&db).await?;
     let sources = SOURCES
         .iter()
-        .filter(|(_, streams)| health.iter().any(|h| h.connected && streams.contains(&h.name.as_str())))
+        // A source counts once something of it has arrived: a stream that
+        // is connected and still empty has given the server nothing to read.
+        .filter(|(_, streams)| health.iter().any(|h| h.connected && h.total > 0 && streams.contains(&h.name.as_str())))
         .map(|(id, _)| *id)
         .collect();
     Ok(Readiness { enough_days: enough >= READY_DAYS, sources })

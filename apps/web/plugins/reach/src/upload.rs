@@ -33,10 +33,10 @@ pub async fn drain(client: &VirtuesIrohClient, rec: &PairedBox) -> Result<usize>
             break;
         }
         // Resolve the concrete action id for this stream's ingest action.
-        let applet_key = outbox::applet_key_for(&stream)?.unwrap_or_else(|| "ios_ingest".into());
-        let applet_id = rec
+        let skill_key = outbox::skill_key_for(&stream)?.unwrap_or_else(|| "ios_ingest".into());
+        let skill_id = rec
             .skill_ids
-            .get(&applet_key)
+            .get(&skill_key)
             .or_else(|| rec.skill_ids.get("ios_ingest"))
             .or_else(|| rec.skill_ids.values().next())
             .ok_or_else(|| anyhow!("no ingest action id in pairing — re-pair to fix"))?
@@ -51,7 +51,7 @@ pub async fn drain(client: &VirtuesIrohClient, rec: &PairedBox) -> Result<usize>
             if batch.ids.is_empty() {
                 break;
             }
-            match post_batch(client, &applet_id, &stream, &batch.records).await {
+            match post_batch(client, &skill_id, &stream, &batch.records).await {
                 Ok(true) => {
                     outbox::ack(&batch.ids)?;
                     total += batch.ids.len();
@@ -89,13 +89,13 @@ pub async fn drain(client: &VirtuesIrohClient, rec: &PairedBox) -> Result<usize>
 /// POST one batch; returns `true` only on a durable `{status:"success"}`.
 async fn post_batch(
     client: &VirtuesIrohClient,
-    applet_id: &str,
+    skill_id: &str,
     stream: &str,
     records: &[serde_json::Value],
 ) -> Result<bool> {
     let body = json!({ "stream": stream, "records": records }).to_string();
     let raw = format!(
-        "POST /webhook/{applet_id} HTTP/1.1\r\nHost: box\r\nContent-Type: application/json\r\n\
+        "POST /webhook/{skill_id} HTTP/1.1\r\nHost: box\r\nContent-Type: application/json\r\n\
          Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );

@@ -40,7 +40,7 @@ pub struct StreamHealth {
     pub display_name: String,
     /// `never` | `live` | `stalled` | `idle` | `blocked`.
     ///
-    /// `blocked` outranks every freshness verdict: it means the applet that
+    /// `blocked` outranks every freshness verdict: it means the skill that
     /// writes this stream is failing, so the emptiness has a known cause and
     /// must not be drawn as quiet.
     pub status: String,
@@ -64,7 +64,7 @@ pub struct StreamHealth {
     /// streams (a sessionizer). "Connect something" is the wrong advice here,
     /// so the UI must not offer it.
     pub derived: bool,
-    /// Why this stream is `blocked`, verbatim from the failing applet's last
+    /// Why this stream is `blocked`, verbatim from the failing skill's last
     /// run. `None` for every other status.
     pub blocked_reason: Option<String>,
     /// For the stays stream only: how much of the week's tracked time its
@@ -248,7 +248,7 @@ pub async fn stream_health(db: &Database) -> Result<Vec<StreamHealth>> {
                 "idle"
             };
             let name: String = r.get("name");
-            let writers = crate::applet_templates::sources_writing(&name);
+            let writers = crate::skill_templates::sources_writing(&name);
             StreamHealth {
                 display_name: r.get("display_name"),
                 status: status.to_string(),
@@ -260,7 +260,7 @@ pub async fn stream_health(db: &Database) -> Result<Vec<StreamHealth>> {
                 provided_by: writers
                     .iter()
                     .map(|id| {
-                        crate::applet_templates::lookup_source(id)
+                        crate::skill_templates::lookup_source(id)
                             .map(|s| s.display_name)
                             .unwrap_or_else(|| id.clone())
                     })
@@ -290,12 +290,12 @@ pub async fn stream_health(db: &Database) -> Result<Vec<StreamHealth>> {
     .collect();
 
     for s in &mut out {
-        let ids = crate::applet_templates::sources_writing(&s.name);
+        let ids = crate::skill_templates::sources_writing(&s.name);
         s.connected = ids.iter().any(|id| live_sources.contains(id));
     }
 
     // Streams whose writer is failing. Without this, freshness alone decides
-    // the verdict — and a stream whose applet has errored on every run for
+    // the verdict — and a stream whose skill has errored on every run for
     // three days has exactly the row counts of one with nothing to say, so it
     // was reported as `idle`. That is the surface on /home and /sources, which
     // means this is where "blocked" was being rendered as "quiet".
@@ -330,10 +330,10 @@ pub async fn stream_health(db: &Database) -> Result<Vec<StreamHealth>> {
     Ok(out)
 }
 
-/// Ontologies whose writing applet's most recent run failed, mapped to that
+/// Ontologies whose writing skill's most recent run failed, mapped to that
 /// run's error text.
 ///
-/// Keyed on the LATEST run per applet rather than a failure count: one error
+/// Keyed on the LATEST run per skill rather than a failure count: one error
 /// followed by a success is a transient the user need not see, while a failing
 /// latest run means the stream is not being written right now. The error text
 /// is passed through verbatim — "Permission denied (os error 13)" is exactly
@@ -357,10 +357,10 @@ async fn blocked_streams(db: &Database) -> Result<Vec<(String, String)>> {
 
     let mut out = Vec::new();
     for row in rows {
-        let applet_id: String = row.get("skill_id");
+        let skill_id: String = row.get("skill_id");
         let error: Option<String> = row.get("error");
         let reason = error.unwrap_or_else(|| "last run failed".to_string());
-        for ontology in crate::applet_templates::ontologies_written_by_applet_id(&applet_id) {
+        for ontology in crate::skill_templates::ontologies_written_by_skill_id(&skill_id) {
             out.push((ontology, reason.clone()));
         }
     }

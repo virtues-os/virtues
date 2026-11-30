@@ -34,12 +34,12 @@ pub async fn run(pool: &PgPool, args: &Value, context: &ToolContext) -> ToolResu
         };
     }
 
-    // Only where the owner is present to see the card. An applet's run or a
+    // Only where the owner is present to see the card. A skill's run or a
     // background task has nobody to allow it.
     let Some(chat_id) = context.chat_id.as_deref() else {
         return ToolResult::error("Deleting data needs the owner in a chat to allow it. Nothing was proposed.");
     };
-    if context.applet_id.is_some() {
+    if context.skill_id.is_some() {
         return ToolResult::error(
             "Deleting data needs the owner in a chat to allow it. This run has nobody watching, so nothing was proposed.",
         );
@@ -90,7 +90,7 @@ mod tests {
     use super::*;
 
     async fn seed(pool: &PgPool) {
-        crate::server::faces::ensure_applet_db_grants(pool).await.unwrap();
+        crate::server::faces::ensure_skill_db_grants(pool).await.unwrap();
         sqlx::query(
             "INSERT INTO data_health_heart_rate (id, bpm, occurred_at, source_stream_id, source_table, source_provider) \
              VALUES ('hr_a', 60, '2026-03-03T10:00:00Z', 'ios:hr:a', 'stream_ios_healthkit', 'ios')",
@@ -137,13 +137,13 @@ mod tests {
         crate::database::restricted::close_pools(&pool).await;
     }
 
-    /// Nobody is watching an applet's run, so it may not propose a deletion.
+    /// Nobody is watching a skill's run, so it may not propose a deletion.
     #[sqlx::test]
     async fn a_run_with_nobody_watching_proposes_nothing(pool: PgPool) {
         seed(&pool).await;
         for ctx in [
             ToolContext::default(),
-            ToolContext { chat_id: Some("chat_a".into()), applet_id: Some("applet_a".into()), ..Default::default() },
+            ToolContext { chat_id: Some("chat_a".into()), skill_id: Some("applet_a".into()), ..Default::default() },
         ] {
             let result = run(&pool, &args(), &ctx).await;
             assert!(!result.success);

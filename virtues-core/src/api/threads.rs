@@ -187,6 +187,11 @@ pub struct ThreadItem {
     /// retrieval so a draft is never cited back at you) | `pin` (nav-only).
     pub role: String,
     pub added_at: Timestamp,
+    /// `user` (you filed it), `magnet`, or `model` (the Lite slot filed a
+    /// conversation into a thread set to Adding: Automatic).
+    pub added_by: String,
+    /// Why the model filed it, one line, shown beside it. None for yours.
+    pub reason: Option<String>,
     /// What the member is called and what it is, resolved in one batch by
     /// `get_thread` (the same resolver the chat prompt uses). The page used
     /// to ask for each member's name itself, one request per member.
@@ -496,7 +501,7 @@ pub async fn get_thread(pool: &PgPool, id: &str) -> Result<ThreadDetail> {
 
     let mut items = sqlx::query_as::<_, ThreadItem>(
         r#"
-        SELECT url, sort_order, role, added_at
+        SELECT url, sort_order, role, added_at, added_by, reason
         FROM app_thread_items
         WHERE thread_id = $1
               AND NOT EXISTS (SELECT 1 FROM app_pages p WHERE url = '/page/' || p.id AND p.deleted_at IS NOT NULL)
@@ -748,6 +753,41 @@ pub async fn touch_thread(pool: &PgPool, id: &str) -> Result<()> {
 // ============================================================================
 
 /// Add a member URL to a Thread. Idempotent on (thread_id, url).
+/// File a conversation (or one exchange of it) into a thread as the Lite slot
+/// read it: `added_by = 'model'`, with the model's one-line reason. Only into
+/// an active thread set to Adding: Automatic, and never over something
+/// already there, yours or the model's. Returns whether it was filed.
+pub async fn file_by_model(pool: &PgPool, thread_id: &str, url: &str, reason: &str) -> Result<bool> {
+    let mut tx = pool.begin().await?;
+    crate::api::suggestions::lock_filing(&mut tx, thread_id).await?;
+    // You took it out of this thread before, or a suggestion to file it was
+    // already made: the model does not put it back.
+    if crate::api::suggestions::filing_seen(&mut tx, thread_id, url).await? {
+        return Ok(false);
+    }
+    let filed = sqlx::query(
+        "INSERT INTO app_thread_items (thread_id, url, sort_order, role, added_by, reason) \
+         SELECT t.id, $2, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM app_thread_items WHERE thread_id = t.id), \
+                'library', 'model', $3 \
+         FROM app_threads t \
+         WHERE t.id = $1 AND t.is_adding_automatic AND t.deleted_at IS NULL AND t.archived_at IS NULL \
+         ON CONFLICT (thread_id, url) DO NOTHING",
+    )
+    .bind(thread_id)
+    .bind(url)
+    .bind(reason)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    if filed.rows_affected() == 0 {
+        return Ok(false);
+    }
+    if let Err(e) = touch_thread(pool, thread_id).await {
+        tracing::warn!(thread = %thread_id, error = %e, "could not mark the thread as changed");
+    }
+    Ok(true)
+}
+
 pub async fn add_thread_item(pool: &PgPool, thread_id: &str, req: AddThreadItemRequest) -> Result<ThreadItem> {
     let url = req.url.trim();
     if url.is_empty() {
@@ -804,7 +844,7 @@ pub async fn add_thread_item(pool: &PgPool, thread_id: &str, req: AddThreadItemR
                 WHEN app_thread_items.role = 'pin' THEN 'library'
                 ELSE app_thread_items.role
             END
-        RETURNING url, sort_order, role, added_at
+        RETURNING url, sort_order, role, added_at, added_by, reason
         "#,
     )
     .bind(thread_id)
@@ -892,19 +932,30 @@ pub async fn remove_thread_item(pool: &PgPool, thread_id: &str, url: &str) -> Re
             .map_err(|e| Error::Database(format!("Failed to detach chat from thread: {}", e)))?;
     }
 
-    let result = sqlx::query(r#"DELETE FROM app_thread_items WHERE thread_id = $1 AND url = $2"#)
-        .bind(thread_id)
-        .bind(url)
-        .execute(pool)
-        .await
-        .map_err(|e| Error::Database(format!("Failed to remove thread item: {}", e)))?;
+    // Removing and setting aside commit together, under the lock the model's
+    // filing takes.
+    let mut tx = pool.begin().await?;
+    crate::api::suggestions::lock_filing(&mut tx, thread_id).await?;
+    let removed: Option<String> =
+        sqlx::query_scalar(r#"DELETE FROM app_thread_items WHERE thread_id = $1 AND url = $2 RETURNING added_by"#)
+            .bind(thread_id)
+            .bind(url)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|e| Error::Database(format!("Failed to remove thread item: {}", e)))?;
 
-    if result.rows_affected() == 0 {
+    let Some(added_by) = removed else {
         return Err(Error::NotFound(format!(
             "Member not found in thread: {} / {}",
             thread_id, url
         )));
+    };
+    // A conversation the model filed is titled again after a re-cut, and that
+    // call would file it here again. Setting the filing aside stops it.
+    if added_by == "model" {
+        crate::api::suggestions::set_aside_filing(&mut tx, thread_id, url).await?;
     }
+    tx.commit().await?;
 
     if let Err(e) = touch_thread(pool, thread_id).await {
         tracing::warn!(thread = %thread_id, error = %e, "could not mark the thread as changed");
@@ -1172,7 +1223,7 @@ pub async fn set_thread_item_role(
         r#"
         UPDATE app_thread_items SET role = $3
         WHERE thread_id = $1 AND url = $2
-        RETURNING url, sort_order, role, added_at
+        RETURNING url, sort_order, role, added_at, added_by, reason
         "#,
     )
     .bind(thread_id)

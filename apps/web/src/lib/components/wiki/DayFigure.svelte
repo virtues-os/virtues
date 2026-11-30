@@ -3,13 +3,20 @@
 	for a route, emits a fenced `figure` block; DayArticleBody parses it into
 	`fields` and places this in the text column.
 
-	- quote: words from the record, set large, with who said them and when.
+	- quote: words from the record at the prose's size on a quiet ground,
+	  with who said them and when.
 	- route: where the phone was (lib/wiki/dayRoute.ts), one map of the day's
 	  city when it has anything to frame, and a second of the long move when
 	  the day crossed one.
 	- thread: messages from one conversation set as dialogue.
 	- picture: a painting of a place the page names (api/day_picture.rs), with
 	  its caption. The caption veils the place as the page does.
+	- chart: a figure drawn from the rows kept in the block (`data`, a `show`
+	  result on one line), by the component that draws one in a chat, with
+	  its caption under it. It fetches nothing, as a report's chart figure
+	  does (FigureNode).
+
+	A map and a chart sit on the page's card (DayCard).
 
 	A quote, a thread, or a figure with a `ref` opens its record through
 	`oncite`. With the veil on, the record's words and the names in them are
@@ -18,7 +25,10 @@
 <script lang="ts">
 	import type { Snippet } from "svelte";
 	import { getRecord, type OntologyRecord } from "$lib/api/client";
+	import Show from "$lib/components/chat/show/Show.svelte";
+	import { keptShowOutput } from "$lib/components/chat/show/show";
 	import MovementMap from "$lib/components/timeline/MovementMap.svelte";
+	import DayCard from "./DayCard.svelte";
 	import { backendUrl } from "$lib/config/backend";
 	import { veiled } from "$lib/actions/veil";
 	import { veil } from "$lib/stores/veil.svelte";
@@ -55,6 +65,10 @@
 	/** The caption's words, and the place in it the veil hides. */
 	const caption = $derived(veilMarks(fields.caption ?? "", "text"));
 	const made = $derived(fields.style === "pencil" ? "Drawn from the record" : "Painted from the record");
+
+	// ── chart ──
+	/** The chart's kept rows, or null when they are missing or unreadable. */
+	const chart = $derived(kind === "chart" ? keptShowOutput(fields.data) : null);
 
 	// ── route ──
 	let route = $state<DayRoute | null>(null);
@@ -149,15 +163,17 @@
 	</figure>
 {:else if kind === "route" && route}
 	<figure class="day-figure fig-route">
-		<div class="panels" class:two={!!route.city && !!route.long}>
-			{#if route.city}
-				<MovementMap track={route.city.track} stops={route.city.stops} height={220} interactive={false} />
-			{/if}
-			{#if route.long}
-				<MovementMap track={route.long.track} stops={route.long.stops} height={220} interactive={false} />
-			{/if}
-		</div>
-		<figcaption>Where your phone was.{#if route.quiet} Dashed where it went quiet.{/if}</figcaption>
+		<DayCard flush>
+			<div class="panels" class:two={!!route.city && !!route.long}>
+				{#if route.city}
+					<MovementMap track={route.city.track} stops={route.city.stops} height={220} interactive={false} />
+				{/if}
+				{#if route.long}
+					<MovementMap track={route.long.track} stops={route.long.stops} height={220} interactive={false} />
+				{/if}
+			</div>
+		</DayCard>
+		<figcaption>Where your phone was.{#if route.quiet}{" "}Dashed where it went quiet.{/if}</figcaption>
 	</figure>
 {:else if kind === "thread" && lines.length}
 	<figure class="day-figure fig-thread">
@@ -188,6 +204,17 @@
 			{/if}
 		</figcaption>
 	</figure>
+{:else if kind === "chart"}
+	<figure class="day-figure fig-chart">
+		{#if chart}
+			<DayCard><Show part={{ state: "output-available", output: chart }} active={false} working={false} /></DayCard>
+		{:else}
+			<p class="missing">This figure's rows were not kept, so it cannot be drawn.</p>
+		{/if}
+		{#if caption.markdown}
+			<figcaption use:veiled={{ hiding: veil.hiding, phrases: caption.phrases }}>{caption.markdown}</figcaption>
+		{/if}
+	</figure>
 {/if}
 
 <style>
@@ -213,27 +240,29 @@
 	}
 
 	/* ── quote ── */
+	/* The same size as the prose, set apart by its ground. */
+	.fig-quote .hit {
+		padding: 1rem 1.25rem;
+		border-radius: var(--radius-md);
+		background: var(--color-surface-elevated);
+	}
+
 	.fig-quote q {
 		display: block;
 		font-family: var(--font-serif);
-		font-size: 1.875rem;
-		line-height: 1.25;
+		font-size: var(--md-article-size);
+		line-height: var(--md-article-lh);
 		color: var(--color-foreground);
 		quotes: "\201C" "\201D";
-		/* The opening mark hangs in the margin so the words keep the text's left edge. */
+		/* The opening mark hangs so the words keep one left edge. */
 		text-indent: -0.42em;
-	}
-
-	.fig-quote q::before,
-	.fig-quote q::after {
-		color: var(--color-primary);
 	}
 
 	.who {
 		display: block;
-		margin-top: 0.625rem;
+		margin-top: 0.25rem;
 		font-family: var(--font-sans);
-		font-size: 0.8125rem;
+		font-size: 0.75rem;
 		color: var(--color-foreground-subtle);
 	}
 
@@ -241,7 +270,14 @@
 	.panels {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
-		gap: 0.75rem;
+		gap: 1px;
+		background: var(--color-border);
+	}
+
+	/* The card is the map's frame, so the map brings no edge of its own. */
+	.panels :global(.movement-map) {
+		border: none;
+		border-radius: 0;
 	}
 
 	.panels.two {
@@ -249,12 +285,26 @@
 	}
 
 	.fig-route figcaption,
+	.fig-chart figcaption,
 	.fig-picture figcaption {
 		margin-top: 0.5rem;
 		font-family: var(--font-sans);
 		font-size: 0.8125rem;
 		line-height: 1.45;
 		color: var(--color-foreground-subtle);
+	}
+
+	/* ── chart ── */
+	/* The chart keeps the figure's own margins, not a chat reply's. */
+	.fig-chart :global(.show) {
+		margin: 0;
+	}
+
+	.missing {
+		margin: 0;
+		font-family: var(--font-sans);
+		font-size: 0.8125rem;
+		color: var(--color-foreground-muted);
 	}
 
 	/* ── thread ── */
@@ -320,10 +370,6 @@
 	@media (max-width: 560px) {
 		.panels.two {
 			grid-template-columns: minmax(0, 1fr);
-		}
-
-		.fig-quote q {
-			font-size: 1.5rem;
 		}
 	}
 </style>

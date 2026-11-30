@@ -7,9 +7,9 @@
 
 import { buildCitationContextFromParts, getToolName, isToolCallPart, webKey } from '$lib/citations/builder';
 import { getEntityTypeFromRoute, isRecordRoute, linkTarget, refIcon } from '$lib/utils/refRoutes';
-import { wordForMade } from '$lib/applets/words';
+import { wordForMade } from '$lib/skills/words';
 
-/** What the chat made with the applet tool, as the row's label says it. */
+/** What the chat made with the skill tool, as the row's label says it. */
 const WORD = { site: 'Site', skill: 'Skill' } as const;
 
 export interface AsideItem {
@@ -317,9 +317,10 @@ export function inThisChat(messages: readonly unknown[]): InThisChat {
 				case 'applet':
 				case 'setup_applet': {
 					if ((name === 'skill' || name === 'applet') && input.action !== 'setup') break;
-					const appletId = str(out.applet_id);
-					if (appletId && out.status !== 'check_failed') {
-						made.add({ key: `applet:${appletId}`, label: str(out.name) ?? WORD[wordForMade(out)], icon: 'mynaui:sparkles', detail: out.status === 'updated' ? `${WORD[wordForMade(out)]} changed` : WORD[wordForMade(out)] }, id);
+					// `applet_id` in a chat from before the rename to skills.
+					const skillId = str(out.skill_id) ?? str(out['applet_id']);
+					if (skillId && out.status !== 'check_failed') {
+						made.add({ key: `applet:${skillId}`, label: str(out.name) ?? WORD[wordForMade(out)], icon: 'mynaui:sparkles', detail: out.status === 'updated' ? `${WORD[wordForMade(out)]} changed` : WORD[wordForMade(out)] }, id);
 					}
 					break;
 				}

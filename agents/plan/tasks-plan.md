@@ -143,7 +143,7 @@ Register the new columns in `sql_catalog.rs` with the rest of `app_tasks`.
 `agent::headless::run_headless` runs one pass of the loop from a
 `HeadlessJob`: chat, model, prompt, tools, a spend ceiling and the AI-call
 attribution. It loads the chat, posts the person's message and the reply,
-and records every call. `agent::applet_runner` builds a job from an applet
+and records every call. `agent::skill_runner` builds a job from an applet
 row; `crate::task_runner` builds one from a request.
 
 ### The worker

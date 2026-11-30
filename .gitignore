@@ -191,8 +191,9 @@ tmp/*
 /.agent-scratch/
 
 # Chat/AI-authored applets materialize here per-box at runtime — they are
-# local state, not shipped source (builtin applets live under applets/<name>/).
-/applets/user/
+# local state, not shipped source (built-in skills live under skills/<name>/).
+/skills/user/
+/.skill-state/
 /.applet-state/
 /.publication-state/
 /.page-conversion-state/
@@ -226,3 +227,4 @@ tmp/*
 apps/web/static/onboarding/hello.mp3
 # The editor converter's own cargo build (apps/web/scripts/build-converter.mjs)
 /.converter-target/
+

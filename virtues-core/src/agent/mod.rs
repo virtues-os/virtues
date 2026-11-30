@@ -33,7 +33,7 @@
 //! }
 //! ```
 
-pub mod applet_runner;
+pub mod skill_runner;
 pub(crate) mod cache_watch;
 pub mod citations;
 pub mod caps;

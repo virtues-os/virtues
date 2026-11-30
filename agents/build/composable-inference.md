@@ -96,7 +96,7 @@ instead of re-embedding.
 
 - **~128-token windows**: 96 words, 14-word overlap, 2048-char cap
   (`search/indexer.rs`). Short personal records are usually one window.
-- **Drain mode.** The `embedding_index` applet loops full batches under a pg
+- **Drain mode.** The `embedding_index` skill loops full batches under a pg
   advisory lock with a 2-hour internal ceiling, and its manifest raises its
   subprocess timeout to `timeout_s = 7500` so the runner does not SIGKILL it
   mid-drain. First indexing of a large corpus takes hours, not weeks.
@@ -111,10 +111,10 @@ instead of re-embedding.
   `embedder.rs` (the installer cannot depend on the core crate). Both quantize
   each component to `(x * 10000).round() as i32` LE bytes before SHA-256, for
   float-formatting stability. Change one, change both.
-- **The applet runner's default subprocess timeout is 300s**
-  (`applet_runner/limits.rs`); a long-running applet declares its own
+- **The skill runner's default subprocess timeout is 300s**
+  (`skill_runner/limits.rs`); a long-running skill declares its own
   `[config.limits] timeout_s`. The concurrency gate (`has_active_run`) treats a
-  `running` row older than 600s as dead, so for anything longer the applet's
+  `running` row older than 600s as dead, so for anything longer the skill's
   own advisory lock is what prevents a second concurrent run.
 - **`curl | sh` cannot prompt on stdin**; cliclack reads `/dev/tty` directly.
   No TTY and no env override is a clear error, not a hang.

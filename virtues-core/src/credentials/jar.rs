@@ -6,7 +6,7 @@
 //! loads `jar` as it is. `domain` arrives without a leading dot, because the
 //! Mac's cookie store does not keep whether a cookie was host-only: load a
 //! `__Host-` cookie as host-only (no domain) and the rest as domain cookies.
-//! Replay applets read their header or named cookies from it, and fall back
+//! Replay skills read their header or named cookies from it, and fall back
 //! to the named fields a shell older than `jar` sent.
 
 use chrono::{DateTime, Utc};

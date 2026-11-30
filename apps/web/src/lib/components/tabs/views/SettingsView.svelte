@@ -20,7 +20,7 @@
 	  Billing      /virtues/billing        — subscription, balance, auto top-up
 	  Your data    /virtues/data           — backup, export, keep recordings, deleting
 	               /virtues/data/shared    — every link shared through the door
-	               /virtues/data/keys      — the named keys applets use
+	               /virtues/data/keys      — the named keys skills use
 	               /virtues/data/deleted   — every deletion of records, and one (/:id)
 	               /virtues/data/streams   — every stream your server keeps, and how full each is
 	               /virtues/data/query     — SQL against your own records
@@ -65,7 +65,7 @@
 	import KeysView from '$lib/components/tabs/views/KeysView.svelte';
 	import StreamsView from '$lib/components/tabs/views/StreamsView.svelte';
 	import DeveloperSqlView from '$lib/components/tabs/views/DeveloperSqlView.svelte';
-	import AppletsPage from '$lib/components/settings/AppletsPage.svelte';
+	import ServerTasksPage from '$lib/components/settings/ServerTasksPage.svelte';
 	import SkillsPage from '$lib/components/settings/SkillsPage.svelte';
 	import DeletedRecordsPage from '$lib/components/settings/DeletedRecordsPage.svelte';
 	import DeletionPage from '$lib/components/settings/DeletionPage.svelte';
@@ -278,7 +278,7 @@
 		{:else if section === 'search'}
 			<SearchPage />
 		{:else if section === 'server-tasks'}
-			<AppletsPage />
+			<ServerTasksPage />
 		{:else if section === 'move'}
 			<MovePage />
 		{:else if section === 'devices'}

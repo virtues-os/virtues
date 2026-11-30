@@ -5,7 +5,7 @@
 //!
 //! The box had five tracing setups and four unrelated ledgers, and 535 log
 //! call sites between them without a single `#[instrument]`. Every piece was
-//! honest and none could name another: a failed applet run could not find its
+//! honest and none could name another: a failed skill run could not find its
 //! own journal lines, because nothing on those lines said which run they
 //! belonged to. Grep by time and hope was the whole story.
 //!
@@ -27,8 +27,8 @@
 //! | `kind` | what happened, dotted, noun first: `box.crashed`, `applet.run.failed` |
 //! | `source` | which process or device produced it: `box`, `skill:<id>`, `device:<id>` |
 //! | `request_id` | one HTTP request; also returned as the `x-request-id` header |
-//! | `run_id` | one applet run (`app_skill_runs.id`) |
-//! | `applet_id` | which applet the run belongs to |
+//! | `run_id` | one skill run (`app_skill_runs.id`) |
+//! | `applet_id` | which skill the run belongs to |
 //! | `chat_id` / `turn_id` | a chat and one turn within it |
 //! | `device_id` | the paired device acting |
 //!
@@ -43,7 +43,7 @@
 //! json` plus `jq` can filter on the keys above. `VIRTUES_LOG_FORMAT=text|json`
 //! forces one when the guess is wrong (piping dev output through `tee`, say).
 //!
-//! One process opts out of the guess: an applet subprocess, whose stderr is a
+//! One process opts out of the guess: a skill subprocess, whose stderr is a
 //! pipe read by the runner rather than a journal, asks for `Format::Text` — see
 //! [`init_with`]. Detection would say "not a terminal" and be right about the
 //! terminal and wrong about the destination.
@@ -81,7 +81,7 @@ pub fn init(default_filter: &str) {
 /// As [`init`], but with the format stated rather than guessed.
 ///
 /// `Format::Text` exists for one case: a process whose stderr is a **pipe read
-/// by another process of ours**, not a journal. An applet subprocess is the
+/// by another process of ours**, not a journal. A skill subprocess is the
 /// example. Under `Auto` it sees a pipe, correctly concludes "not a terminal",
 /// and emits JSON — which the runner then re-emits line by line inside the
 /// `message` field of its own JSON line. The result is double-encoded: a
@@ -116,7 +116,7 @@ pub fn init_with(default_filter: &str, format: Format) {
             .with_env_filter(env_filter)
             // Color only for a human at a terminal. The formatter's default is
             // ANSI-always, which is wrong for every text-mode consumer we have:
-            // an applet's stderr is a pipe read by the runner, so the escape
+            // a skill's stderr is a pipe read by the runner, so the escape
             // codes ended up INSIDE the runner's JSON `message` field, where
             // they break grep and read as line noise. Seen on a real box.
             .with_ansi(console::Term::stderr().is_term())
@@ -141,10 +141,10 @@ pub fn request_span(request_id: &str, method: &str, path: &str) -> Span {
     tracing::info_span!("request", request_id, method, path)
 }
 
-/// One applet run. `run_id` is `app_skill_runs.id`, so a row in the run log
+/// One skill run. `run_id` is `app_skill_runs.id`, so a row in the run log
 /// and the lines that produced it share a key.
-pub fn run_span(run_id: &str, applet_id: &str) -> Span {
-    tracing::info_span!("applet_run", run_id, applet_id)
+pub fn run_span(run_id: &str, skill_id: &str) -> Span {
+    tracing::info_span!("skill_run", run_id, skill_id)
 }
 
 /// One chat turn. `turn_id` is minted per request because nothing persists it
@@ -236,7 +236,7 @@ mod tests {
         tracing::subscriber::with_default(subscriber, || {
             let span = run_span("run_123", "day_summary");
             let _g = span.enter();
-            tracing::warn!(kind = "applet.stderr", "applet stderr: boom");
+            tracing::warn!(kind = "applet.stderr", "skill stderr: boom");
         });
 
         let out = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
@@ -244,7 +244,7 @@ mod tests {
             serde_json::from_str(out.lines().next().expect("a line")).expect("valid JSON");
 
         assert_eq!(line["span"]["run_id"], "run_123");
-        assert_eq!(line["span"]["applet_id"], "day_summary");
+        assert_eq!(line["span"]["skill_id"], "day_summary");
         // Event fields flattened to the top level, not nested under "fields".
         assert_eq!(line["kind"], "applet.stderr");
         assert_eq!(line["level"], "WARN");

@@ -133,8 +133,10 @@
 			{:else if shown.kind === "picture"}
 				<!-- Styles are AVIF; the img's own src is the widest file, which is
 				     WebP only for a style built before AVIF only. -->
+				<!-- A strip's picture is about three windows wide on a phone
+				     (`.layer.strip img`), so it takes the widest file there. -->
 				<picture>
-					<source srcset={shown.avif} sizes="100vw" type="image/avif" />
+					<source srcset={shown.avif} sizes={shown.strip ? "(max-width: 700px) 300vw, 100vw" : "100vw"} type="image/avif" />
 					<img use:loaded={layer.id} class:dim={shown.dim} src={shown.src} alt="" aria-hidden="true" decoding="async" style:object-position={shown.strip ? position : `${shown.focus[0] * 100}% ${shown.focus[1] * 100}%`} />
 				</picture>
 			{/if}
@@ -158,10 +160,21 @@
 		transition: opacity var(--fade) cubic-bezier(0.33, 0, 0.2, 1);
 	}
 	.layer.strip {
+		position: relative;
 		align-self: end;
 		height: var(--strip-height, 100%);
+		overflow: hidden;
 		-webkit-mask-image: var(--strip-mask, none);
 		mask-image: var(--strip-mask, none);
+	}
+	/* A painting's top is unpainted, so the strip shows its lower part at
+	   most. In a wide window the crop to the strip's shape already does
+	   that; in a narrow one the picture is drawn taller than the strip. */
+	.layer.strip img {
+		position: absolute;
+		left: 0;
+		bottom: 0;
+		height: 180%;
 	}
 	.layer.in {
 		opacity: 1;

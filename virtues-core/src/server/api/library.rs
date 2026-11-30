@@ -639,7 +639,7 @@ pub async fn empty_trash_handler(State(state): State<AppState>) -> Response {
 // Visits — the frecency log behind ⌘K (`api::visits`)
 // ============================================================================
 
-/// POST /api/visits — the owner opened a chat, page, thread or applet themselves.
+/// POST /api/visits — the owner opened a chat, page, thread or skill themselves.
 pub async fn record_visit_handler(
     State(state): State<AppState>,
     Json(req): Json<crate::api::visits::RecordVisitRequest>,
@@ -669,7 +669,7 @@ pub async fn list_publications_handler(State(state): State<AppState>) -> Respons
     api_response(crate::api::publications::list(state.db.pool()).await)
 }
 
-/// POST /api/publications — share an applet's face.
+/// POST /api/publications — share a skill's face.
 pub async fn create_publication_handler(
     State(state): State<AppState>,
     Json(req): Json<crate::api::publications::CreateRequest>,
@@ -679,7 +679,10 @@ pub async fn create_publication_handler(
 
 #[derive(Debug, Deserialize)]
 pub struct PreviewQuery {
-    pub applet_id: Option<String>,
+    /// `applet_id` is the name a caller from before the rename to skills
+    /// sends. TODO(2026-11-30): drop the alias in release B.
+    #[serde(alias = "applet_id")]
+    pub skill_id: Option<String>,
     pub page_id: Option<String>,
     pub chat_id: Option<String>,
 }
@@ -689,7 +692,7 @@ pub async fn preview_publication_handler(
     State(state): State<AppState>,
     Query(q): Query<PreviewQuery>,
 ) -> Response {
-    let producer = match crate::api::publications::Producer::from_ids(q.applet_id, q.page_id, q.chat_id) {
+    let producer = match crate::api::publications::Producer::from_ids(q.skill_id, q.page_id, q.chat_id) {
         Ok(p) => p,
         Err(e) => return error_response(e),
     };

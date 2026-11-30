@@ -68,7 +68,7 @@ passwordless sudo (`/etc/sudoers.d/virtues`), because the account has no
 password and the owner's admin shell is the auth-gated web terminal running as
 that user; the unit sets `NoNewPrivileges=false` so that works. The boundary is
 therefore authentication to the box, not the uid. Code the box did not ship
-(imported applets) runs under `systemd-run` with `NoNewPrivileges=yes` so it
+(imported skills) runs under `systemd-run` with `NoNewPrivileges=yes` so it
 cannot take that route to root; see [architecture.md](architecture.md#dispatch).
 
 `cli/upgrade.rs` disables and removes a leftover `virtues-wireguard.service`

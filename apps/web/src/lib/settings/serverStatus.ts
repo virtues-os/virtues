@@ -4,7 +4,7 @@
  *
  * The opening sentence names the first thing that needs you, in this order:
  * the database can't be reached, the disk is almost full, the last backup
- * failed, there is no recent backup, an applet needs you. With none of those
+ * failed, there is no recent backup, a skill needs you. With none of those
  * it says the server is running well. An update never takes it: your server
  * installs updates on its own, and the Updates row says when one is ready.
  */
@@ -37,8 +37,8 @@ export interface LeadInput {
 	disk: Disk | null;
 	/** Null when the backup status didn't answer. */
 	backup: BackupStatus | null;
-	/** Names of the applets that need you (`needsYou`). Null when the list didn't load. */
-	appletsNeedingYou: string[] | null;
+	/** Names of the skills that need you (`needsYou`). Null when the list didn't load. */
+	skillsNeedingYou: string[] | null;
 }
 
 export interface Lead {
@@ -74,7 +74,7 @@ export function dataDisk<T extends Disk & { mount: string }>(disks: T[]): T | nu
 }
 
 export function serverLead(input: LeadInput): Lead {
-	const { health, disk, backup, appletsNeedingYou } = input;
+	const { health, disk, backup, skillsNeedingYou } = input;
 
 	if (health && (health.status !== 'healthy' || health.database !== 'connected')) {
 		return {
@@ -128,11 +128,11 @@ export function serverLead(input: LeadInput): Lead {
 		}
 	}
 
-	if (appletsNeedingYou && appletsNeedingYou.length > 0) {
-		const one = appletsNeedingYou.length === 1;
+	if (skillsNeedingYou && skillsNeedingYou.length > 0) {
+		const one = skillsNeedingYou.length === 1;
 		return {
 			kind: 'applets',
-			sentence: one ? `${appletsNeedingYou[0]} needs you.` : 'Some of what your server runs needs you.',
+			sentence: one ? `${skillsNeedingYou[0]} needs you.` : 'Some of what your server runs needs you.',
 			sub: one
 				? 'Server tasks says what happened and what fixes it.'
 				: 'Server tasks says what happened to each and what fixes it.',
@@ -176,8 +176,8 @@ export function searchValue(status: SearchStatus | null): string | undefined {
 	return status.reachable ? 'Answering' : 'Not answering';
 }
 
-/** The Applets row's value, from the names of the applets that need you. */
-export function appletsValue(needingYou: string[] | null): string | undefined {
+/** The Skills row's value, from the names of the skills that need you. */
+export function skillsValue(needingYou: string[] | null): string | undefined {
 	if (!needingYou) return undefined;
 	if (needingYou.length === 0) return 'Running on schedule';
 	return needingYou.length === 1 ? `${needingYou[0]} needs you` : 'Some need you';

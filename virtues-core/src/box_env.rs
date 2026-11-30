@@ -68,8 +68,10 @@ pub const ROOT_IGNORES: &[&str] = &[
     "VIRTUES_DATA_DIR",
     "VIRTUES_ENV_FILE",
     "STATIC_DIR",
+    "VIRTUES_SKILLS_DIR",
     "VIRTUES_APPLETS_DIR",
     "VIRTUES_ACTIONS_DIR",
+    "VIRTUES_SKILLS_BIN_DIR",
     "VIRTUES_APPLETS_BIN_DIR",
     "VIRTUES_ACTIONS_BIN_DIR",
     // A library the process loads.

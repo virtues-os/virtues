@@ -198,22 +198,22 @@ fi
 
 # Applets must not build a bare reqwest client.
 #
-# `applets/Cargo.toml` builds reqwest with `rustls-tls-no-provider`, so a bare
+# `skills/Cargo.toml` builds reqwest with `rustls-tls-no-provider`, so a bare
 # `reqwest::Client::new()` compiles fine and then PANICS ("No provider set") on
 # its first HTTPS call. That failure only surfaces at runtime, on a box, for a
 # source someone actually connected — which is how google/notion/strava sat
-# broken. `virtues_applets::http_client()` installs the ring provider (and adds
+# broken. `virtues_skills::http_client()` installs the ring provider (and adds
 # a timeout a bare client lacks).
-if [ -d "applets" ]; then
-    violations=$(grep -rEn 'reqwest::Client::(new|builder)\(\)' applets/ \
+if [ -d "skills" ]; then
+    violations=$(grep -rEn 'reqwest::Client::(new|builder)\(\)' skills/ \
         --include='*.rs' \
-        | grep -v '^applets/src/' \
+        | grep -v '^skills/src/' \
         | grep -vE ':[[:space:]]*//' \
         || true)
     if [ -n "$violations" ]; then
         report \
             "applet builds its own reqwest client" \
-            "reqwest is built rustls-tls-no-provider here, so a bare client panics 'No provider set' on first use — at runtime, on a box. Use virtues_applets::http_client()." \
+            "reqwest is built rustls-tls-no-provider here, so a bare client panics 'No provider set' on first use — at runtime, on a box. Use virtues_skills::http_client()." \
             "$violations"
     fi
 fi

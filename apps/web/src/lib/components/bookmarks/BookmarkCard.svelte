@@ -23,6 +23,31 @@
 	const shown = (key: string, src: string | null) => (src && !failed[key] ? src : null);
 	const hide = (key: string) => () => (failed = { ...failed, [key]: true });
 	const picture = $derived(shown('picture', shape.picture));
+
+	/**
+	 * How a page's picture sits: a cover above the title when it is a wide
+	 * photo, a thumbnail beside the title when it is small or square, which is
+	 * what a site's logo or icon usually is. Drawn as a cover, a logo filled the
+	 * card. Decided from the picture's own size once it loads; until then the
+	 * card shows no picture, so it never jumps from one form to the other.
+	 */
+	let pictureForm = $state<'unknown' | 'cover' | 'thumb'>('unknown');
+	$effect(() => {
+		const src = shape.kind === 'page' ? picture : null;
+		pictureForm = 'unknown';
+		if (!src) return;
+		const probe = new Image();
+		probe.onload = () => {
+			const ratio = probe.naturalWidth / Math.max(1, probe.naturalHeight);
+			pictureForm = probe.naturalWidth < 320 || (ratio > 0.8 && ratio < 1.25) ? 'thumb' : 'cover';
+		};
+		probe.onerror = hide('picture');
+		probe.src = src;
+		return () => {
+			probe.onload = null;
+			probe.onerror = null;
+		};
+	});
 </script>
 
 {#snippet pictureBlock()}
@@ -38,7 +63,8 @@
 	{#if shape.kind === 'post'}
 		{#if shape.handle || shape.authorName}
 			<span class="byline">
-				{#if shown('avatar', shape.authorPicture)}
+				<!-- A post with no picture is its words alone: no author photo either. -->
+				{#if picture && shown('avatar', shape.authorPicture)}
 					<img class="avatar" src={shape.authorPicture} alt="" loading="lazy" onerror={hide('avatar')} />
 				{/if}
 				{#if shape.authorName}<span class="name">{shape.authorName}</span>{/if}
@@ -50,16 +76,29 @@
 		{#if !shape.pictureFirst}{@render pictureBlock()}{/if}
 		{#if shape.preview}<LinkPreviewCard preview={shape.preview} />{/if}
 	{:else if shape.kind === 'page'}
-		{@render pictureBlock()}
-		{#if shape.site}
-			<span class="byline">
-				{#if shown('icon', shape.icon)}
-					<img class="icon" src={shape.icon} alt="" loading="lazy" onerror={hide('icon')} />
-				{/if}
-				{shape.site}
-			</span>
+		{#if pictureForm === 'cover'}{@render pictureBlock()}{/if}
+		{#snippet siteLine()}
+			{#if shape.site}
+				<span class="byline">
+					{#if shown('icon', shape.icon)}
+						<img class="icon" src={shape.icon} alt="" loading="lazy" onerror={hide('icon')} />
+					{/if}
+					{shape.site}
+				</span>
+			{/if}
+		{/snippet}
+		{#if pictureForm === 'thumb' && picture}
+			<div class="lead">
+				<img class="thumb" src={picture} alt="" onerror={hide('picture')} />
+				<div class="lead-text">
+					{@render siteLine()}
+					<h3 class="title">{shape.headline}</h3>
+				</div>
+			</div>
+		{:else}
+			{@render siteLine()}
+			<h3 class="title">{shape.headline}</h3>
 		{/if}
-		<h3 class="title">{shape.headline}</h3>
 		{#if shape.summary}<p class="summary">{shape.summary}</p>{/if}
 		{#if shape.facts.length}<span class="facts">{shape.facts.join(' · ')}</span>{/if}
 	{:else if shape.kind === 'picture'}
@@ -121,6 +160,27 @@
 		height: 16px;
 		border-radius: var(--radius-sm);
 		object-fit: contain;
+	}
+
+	.lead {
+		display: flex;
+		align-items: flex-start;
+		gap: 12px;
+	}
+
+	.lead-text {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		min-width: 0;
+	}
+
+	.thumb {
+		flex: none;
+		width: 52px;
+		height: 52px;
+		border-radius: var(--radius-md);
+		object-fit: cover;
 	}
 
 	.foot,

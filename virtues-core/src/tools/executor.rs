@@ -18,8 +18,8 @@ pub enum SubagentStatus {
     Failed,
 }
 
-/// Ceiling on an applet's notes. Generous for a scratchpad, small enough that
-/// a runaway transcript is refused before it becomes the applet's context on
+/// Ceiling on a skill's notes. Generous for a scratchpad, small enough that
+/// a runaway transcript is refused before it becomes the skill's context on
 /// every future run.
 const MEMORY_MAX_BYTES: usize = 8000;
 
@@ -71,8 +71,8 @@ pub struct ToolContext {
     pub scope_mode: crate::search::ScopeMode,
     /// Chat ID (for permission checking)
     pub chat_id: Option<String>,
-    /// Applet ID (set when running as an action — for action memory tool)
-    pub applet_id: Option<String>,
+    /// Skill ID (set when running as an action — for action memory tool)
+    pub skill_id: Option<String>,
     /// Side-channel for streaming Deep Research subagent status to the live panel.
     /// Set by the chat handler; `None` for headless/action runs.
     pub subagent_tx: Option<tokio::sync::mpsc::Sender<SubagentUpdate>>,
@@ -89,20 +89,24 @@ pub struct ToolContext {
     pub temporary: bool,
     /// Where a ghost's grants live for as long as the ghost does.
     pub ghost_permissions: Option<crate::api::chat_permissions::GhostPermissions>,
-    /// The turn runs the admin applet: the owner picked it in this chat. Nothing
+    /// The turn runs the admin skill: the owner picked it in this chat. Nothing
     /// asks before it runs, and `sudo` runs at all. Set only by the chat
-    /// handler — applet runs and subagents build their context without it.
+    /// handler — skill runs and subagents build their context without it.
     pub sudo: bool,
-    /// The applet whose prompt this turn or run follows: a `/name` turn or
-    /// an applet's run. `use_skill` then reads only that applet's files.
-    pub own_applet: Option<String>,
-    /// The applet run this call is part of, so what the run's `shell` reaches
-    /// is recorded on it. `None` outside an applet run.
-    pub applet_run_id: Option<String>,
+    /// The skill whose prompt this turn or run follows: a `/name` turn or
+    /// a skill's run. `use_skill` then reads only that skill's files.
+    pub own_skill: Option<String>,
+    /// The skill run this call is part of, so what the run's `shell` reaches
+    /// is recorded on it. `None` outside a skill run.
+    pub skill_run_id: Option<String>,
     /// The IANA zone the owner's client is in, the one the prompt's clock is
-    /// written in. SQL tools read dates in it. `None` (an applet run, a
-    /// worker) falls back to `home_timezone`.
+    /// written in. SQL tools read dates in it. A skill run has the owner's
+    /// home zone here. `None` (a worker) falls back to `home_timezone`.
     pub timezone: Option<String>,
+    /// The run was started by something said near the owner's phone, which
+    /// anyone there may have said. It may only add: `sql_write` takes an
+    /// INSERT and nothing else (`tools::heard`).
+    pub add_only: bool,
     /// The chat turn the call is part of, made afresh for each turn by the
     /// chat handler. A page's read base made in a turn serves only that
     /// turn (`page_reads::serves_turn`). `None` outside a chat turn.
@@ -120,15 +124,15 @@ pub struct ToolContext {
 }
 
 impl ToolContext {
-    /// The schema of the applet whose run or `/name` turn this is. Its SQL
-    /// names the applet's own tables without it.
-    pub fn applet_schema(&self) -> Option<String> {
-        let id = match (&self.applet_id, &self.own_applet) {
+    /// The schema of the skill whose run or `/name` turn this is. Its SQL
+    /// names the skill's own tables without it.
+    pub fn skill_schema(&self) -> Option<String> {
+        let id = match (&self.skill_id, &self.own_skill) {
             (Some(id), _) => id.clone(),
-            (None, Some(name)) => crate::applet_templates::chat_applet_named(name)?.applet_id,
+            (None, Some(name)) => crate::skill_templates::chat_skill_named(name)?.skill_id,
             (None, None) => return None,
         };
-        crate::scheduler::applets::applet_schema_name(&id)
+        crate::scheduler::skills::skill_schema_name(&id)
     }
 }
 
@@ -140,16 +144,17 @@ impl Default for ToolContext {
             thread_id: None,
             scope_mode: crate::search::ScopeMode::default(),
             chat_id: None,
-            applet_id: None,
+            skill_id: None,
             subagent_tx: None,
             cancel_token: None,
             worker_budget: None,
             temporary: false,
             ghost_permissions: None,
             sudo: false,
-            own_applet: None,
-            applet_run_id: None,
+            own_skill: None,
+            skill_run_id: None,
             timezone: None,
+            add_only: false,
             turn: None,
             console: false,
             owner_confirmed: false,
@@ -279,7 +284,7 @@ impl ToolExecutor {
     }
 
     /// Create a new tool executor with YjsState for real-time page editing
-    /// and action dispatch (required by the applet tool's run action).
+    /// and action dispatch (required by the skill tool's run action).
     pub fn new_with_yjs(pool: PgPool, yjs_state: YjsState) -> Self {
         warm_code_env();
         let pool = Arc::new(pool);
@@ -317,9 +322,9 @@ impl ToolExecutor {
     /// destroy something or take a real-world / outbound action. Everything else runs freely
     /// (reversible, local). The free/gated split is the whole permission model.
     const PERMISSION_REQUIRED: &'static [&'static str] = &[
-        // Every applet action but the reads (list, get): run and delete run,
+        // Every skill action but the reads (list, get): run and delete run,
         // or stop running, something on a schedule of its own; setup writes
-        // an applet to disk and runs its schema DDL; edit rewrites one that
+        // a skill to disk and runs its schema DDL; edit rewrites one that
         // exists, including its prompt and its schedule. Gating run and not
         // these meant the model could not run the daily digest without being
         // asked, but could rewrite what the digest says and set it to fire
@@ -346,72 +351,72 @@ impl ToolExecutor {
         if !Self::PERMISSION_REQUIRED.contains(&tool_name) {
             return Ok(None);
         }
-        let applet_action = (tool_name == "skill")
-            .then(|| super::applet_management::action(arguments))
+        let skill_action = (tool_name == "skill")
+            .then(|| super::skill_management::action(arguments))
             .flatten();
-        // Listing and reading applets change nothing.
-        if tool_name == "skill" && super::applet_management::is_read(arguments) {
+        // Listing and reading skills change nothing.
+        if tool_name == "skill" && super::skill_management::is_read(arguments) {
             return Ok(None);
         }
         if tool_name == super::google::CALENDAR_TOOL && !super::google::is_delete(arguments) {
             return Ok(None);
         }
         // A dry run writes nothing: `check_only` validates and creates nothing.
-        if applet_action == Some("setup") && super::applet_setup::wants_check_only(arguments) {
+        if skill_action == Some("setup") && super::skill_setup::wants_check_only(arguments) {
             return Ok(None);
         }
         // Sudo is the owner's bypass: these run, and a delete in SQL or the
-        // shell asks for itself (`sudo_gate`). Deleting an applet and
+        // shell asks for itself (`sudo_gate`). Deleting a skill and
         // spending money still ask.
         if context.sudo
-            && context.applet_id.is_none()
-            && applet_action != Some("delete")
+            && context.skill_id.is_none()
+            && skill_action != Some("delete")
             && tool_name != "generate_image"
         {
             return Ok(None);
         }
         // Only interactive chat is gated. Autonomous action runs set `applet_id` (and may carry a
         // linked `chat_id`) but have no user present to approve, so they must run ungated.
-        if context.applet_id.is_some() {
+        if context.skill_id.is_some() {
             return Ok(None);
         }
         // Headless calls with no chat aren't gated either.
         let Some(chat_id) = context.chat_id.as_deref() else {
             return Ok(None);
         };
-        // What is being asked for. Some gated tools name an existing applet in
+        // What is being asked for. Some gated tools name an existing skill in
         // `id`; the rest act with no target of their own — `sql_write` deletes
-        // rows, `generate_image` spends money, applet setup writes a new one
+        // rows, `generate_image` spends money, skill setup writes a new one
         // to disk — and for those the tool itself is what the person grants.
         // Keying only on `id` meant a tool without one returned "not gated",
         // which is the quiet way a gate stops being a gate.
         let (entity_id, entity_type, title, verb) =
             match arguments.get("id").and_then(|v| v.as_str()) {
-                Some(applet_id) => {
-                    let title = crate::scheduler::applets::get_applet(self._pool.as_ref(), applet_id)
+                Some(skill_id) => {
+                    let title = crate::scheduler::skills::get_skill(self._pool.as_ref(), skill_id)
                         .await
                         .map(|a| a.name)
-                        .unwrap_or_else(|_| "this applet".to_string());
-                    let verb = match applet_action {
+                        .unwrap_or_else(|_| "this skill".to_string());
+                    let verb = match skill_action {
                         Some("delete") => "delete",
                         Some("edit") => "change",
                         _ => "run",
                     };
-                    (applet_id.to_string(), "action", title, verb)
+                    (skill_id.to_string(), "action", title, verb)
                 }
                 None => {
                     let (title, verb) = match tool_name {
                         "sql_write" => ("your records".to_string(), "write to"),
                         "generate_image" => ("an image".to_string(), "generate"),
                         "calendar_event" => ("an event on your calendar".to_string(), "delete"),
-                        // Setup names the applet it writes, new or changed.
+                        // Setup names the skill it writes, new or changed.
                         "skill" => (
                             arguments
                                 .get("name")
                                 .and_then(|v| v.as_str())
                                 .map(str::trim)
                                 .filter(|n| !n.is_empty())
-                                .unwrap_or("a new applet")
+                                .unwrap_or("a new skill")
                                 .to_string(),
                             "set up",
                         ),
@@ -467,7 +472,7 @@ impl ToolExecutor {
 
         // A tool the owner turned off in Settings (api::capabilities). Chat
         // does not offer it; this refuses it for a model that names it anyway,
-        // in applet runs and subagents too. The owner's own CLI and MCP agents
+        // in skill runs and subagents too. The owner's own CLI and MCP agents
         // (`context.console`) are not the assistant, so the switches leave them be.
         if !context.console {
             let off = crate::api::capabilities::off_capability(&self._pool, tool_name, &arguments)
@@ -537,7 +542,7 @@ impl ToolExecutor {
             // app's own role. `list_tables` / `get_schema` stay as they are.
             "sql_query" | "sql_write"
                 if context.sudo
-                    && context.applet_id.is_none()
+                    && context.skill_id.is_none()
                     && arguments.get("operation").and_then(|v| v.as_str()).unwrap_or("query")
                         == "query" =>
             {
@@ -550,23 +555,24 @@ impl ToolExecutor {
             "sql_query" => {
                 // A saved chat can keep a result as a file for shell.
                 let chat_id = context.chat_id.as_deref().filter(|_| !context.temporary);
-                let schema = context.applet_schema();
+                let schema = context.skill_schema();
                 self.sql_query.execute(arguments, chat_id, context.timezone.as_deref(), schema.as_deref()).await
             }
             "sql_write" => {
-                let schema = context.applet_schema();
+                let schema = context.skill_schema();
                 super::sql_write::execute(
                     &self._pool,
                     arguments,
                     context.timezone.as_deref(),
-                    context.applet_run_id.as_deref(),
+                    context.skill_run_id.as_deref(),
                     schema.as_deref(),
+                    context.add_only,
                 )
                 .await
             }
             // The tool lists already keep it out of every other mode; this is
             // the second lock, for a model that names a tool it was not given.
-            "sudo" if context.sudo && context.applet_id.is_none() => {
+            "sudo" if context.sudo && context.skill_id.is_none() => {
                 use super::sudo_gate;
                 let command =
                     arguments.get("command").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
@@ -576,11 +582,11 @@ impl ToolExecutor {
                 super::sudo_shell::execute(arguments).await
             }
             "sudo" => Err(ToolError::ExecutionFailed(
-                "sudo runs only in the admin applet, which the owner picks with /admin in the chat".into(),
+                "sudo runs only in the admin skill, which the owner picks with /admin in the chat".into(),
             )),
             "read_asset" => self.execute_read_asset(arguments).await,
             "show" => {
-                let schema = context.applet_schema();
+                let schema = context.skill_schema();
                 super::show::execute(&self.sql_query, arguments, context.timezone.as_deref(), schema.as_deref()).await
             }
             // The chat's browsing task, run by its own loop, whose steps come
@@ -601,6 +607,14 @@ impl ToolExecutor {
             super::google::CALENDAR_TOOL => Ok(super::google::calendar_event(&self._pool, &arguments, context).await),
             super::tasks::CREATE_TOOL => Ok(super::tasks::create(&self._pool, &arguments, context).await),
             super::tasks::UPDATE_TOOL => Ok(super::tasks::update(&self._pool, &arguments, context).await),
+            super::answers::ANSWER_TOOL => {
+                Ok(super::answers::answer(&self._pool, self.yjs_state.as_ref(), &arguments, context).await)
+            }
+            super::heard::SUGGEST_TOOL => Ok(super::heard::suggest(&self._pool, &arguments, context).await),
+            super::heard::TELL_TOOL => {
+                Ok(super::heard::tell(&self._pool, self.yjs_state.as_ref(), &arguments).await)
+            }
+            super::notes::ADD_TOOL => Ok(super::notes::add(&self._pool, &self.page_editor, &arguments, context).await),
             super::thread_pass::STATUS_TOOL => Ok(super::thread_pass::set_status(&self._pool, &arguments, context).await),
             super::thread_pass::SUGGEST_TOOL => Ok(super::thread_pass::suggest(&self._pool, &arguments, context).await),
             name if crate::browser::TOOLS.contains(&name) => {
@@ -608,12 +622,12 @@ impl ToolExecutor {
             }
             "shell" => self.execute_shell(arguments, context).await,
             // Deep Research fan-out: spawn read-only research workers in parallel.
-            // Only a shipped applet's own turn that lists it may, as with
+            // Only a shipped skill's own turn that lists it may, as with
             // `sudo`: the turn loop refuses a tool it did not offer, and this
             // holds even if a list offers it by mistake.
             "dispatch_subagents" => {
-                let allowed = context.applet_id.is_none()
-                    && context.own_applet.as_deref().and_then(crate::applet_templates::chat_applet_named).is_some_and(
+                let allowed = context.skill_id.is_none()
+                    && context.own_skill.as_deref().and_then(crate::skill_templates::chat_skill_named).is_some_and(
                         |a| a.shipped && a.tools.as_ref().is_some_and(|t| t.iter().any(|t| t == "dispatch_subagents")),
                     );
                 if !allowed {
@@ -635,7 +649,7 @@ impl ToolExecutor {
                 let yjs = self.yjs_state.as_ref().ok_or_else(|| {
                     ToolError::ExecutionFailed(
                         "revise_article needs the live document layer; it runs in an \
-                         applet's agent phase, not in a subprocess"
+                         skill's agent phase, not in a subprocess"
                             .to_string(),
                     )
                 })?;
@@ -683,13 +697,13 @@ impl ToolExecutor {
                     }))),
                 }
             }
-            // Applets: list / get / setup / edit / run / delete, by `action`
+            // Skills: list / get / setup / edit / run / delete, by `action`
             "skill" => {
-                super::applet_management::execute(&self._pool, self.yjs_state.as_ref(), arguments, context).await
+                super::skill_management::execute(&self._pool, self.yjs_state.as_ref(), arguments, context).await
             }
-            super::use_applet::TOOL => super::use_applet::execute(&arguments, context.own_applet.as_deref()),
-            // Applet memory (persistent scratchpad for actions across runs)
-            "update_skill_memory" => self.execute_update_applet_memory(arguments, context).await,
+            super::use_skill::TOOL => super::use_skill::execute(&arguments, context.own_skill.as_deref()),
+            // Skill memory (persistent scratchpad for actions across runs)
+            "update_skill_memory" => self.execute_update_skill_memory(arguments, context).await,
             // Dayline event CRUD (used by hourly/EOD actions)
             // Project item fetch (for attached project context lens)
             "get_project_item" => self.execute_get_project_item(arguments).await,
@@ -730,8 +744,8 @@ impl ToolExecutor {
     }
 
     /// Run a model-written command in the sandbox (api/code.rs), in the
-    /// chat's workspace when it has one (api/code_env.rs). From an applet's
-    /// run it also sees the applet's folder, and reaches the hosts its file
+    /// chat's workspace when it has one (api/code_env.rs). From a skill's
+    /// run it also sees the skill's folder, and reaches the hosts its file
     /// asks for that the owner allowed, with each request recorded on the run.
     async fn execute_shell(
         &self,
@@ -757,12 +771,12 @@ impl ToolExecutor {
         }
         .map_err(ToolError::ExecutionFailed)?;
 
-        // The shell is offline wherever it runs, in chat and in an applet's
-        // run alike. An applet's own folder is mounted for its `scripts/`.
+        // The shell is offline wherever it runs, in chat and in a skill's
+        // run alike. A skill's own folder is mounted for its `scripts/`.
         let mut request = crate::api::code::ShellRequest { command: command.to_string(), timeout, ..Default::default() };
-        if let Some(applet_id) = context.applet_id.as_deref() {
-            request.folder = crate::applet_templates::dir_for_applet_id(applet_id)
-                .map(|d| crate::applet_templates::resolve_applet_dir(&d))
+        if let Some(skill_id) = context.skill_id.as_deref() {
+            request.folder = crate::skill_templates::dir_for_skill_id(skill_id)
+                .map(|d| crate::skill_templates::resolve_skill_dir(&d))
                 .filter(|p| p.is_dir());
         }
         let response = crate::api::code::run_shell(request, &ws).await;
@@ -915,7 +929,7 @@ impl ToolExecutor {
 
     /// Update an action's persistent memory (markdown scratchpad across runs).
     /// Only works when called from an action context (chat_id must map to an action).
-    async fn execute_update_applet_memory(
+    async fn execute_update_skill_memory(
         &self,
         arguments: serde_json::Value,
         context: &ToolContext,
@@ -925,7 +939,7 @@ impl ToolExecutor {
             .and_then(|v| v.as_str())
             .ok_or_else(|| ToolError::InvalidParameters("content is required".into()))?;
 
-        let applet_id = context.applet_id.as_deref()
+        let skill_id = context.skill_id.as_deref()
             .ok_or_else(|| ToolError::ExecutionFailed("No action context — this tool can only be used by actions".into()))?;
 
         // Refuse rather than mutilate.
@@ -933,8 +947,8 @@ impl ToolExecutor {
         // This used to slice the first 8000 chars and save them without a
         // word. Two things were wrong with that. Notes are usually written
         // oldest-first, so keeping the HEAD threw away exactly the newest
-        // thing the applet had just learned — and it did so silently, so the
-        // applet's next run read a scratchpad that looked complete and was
+        // thing the skill had just learned — and it did so silently, so the
+        // skill's next run read a scratchpad that looked complete and was
         // not. Refusing leaves the previous memory intact: stale, but whole
         // and coherent, and the model is in a loop that can retry shorter.
         if content.len() > MEMORY_MAX_BYTES {
@@ -950,7 +964,7 @@ impl ToolExecutor {
             })));
         }
 
-        crate::scheduler::applets::update_memory(&self._pool, &applet_id, content)
+        crate::scheduler::skills::update_memory(&self._pool, &skill_id, content)
             .await
             .map_err(|e| ToolError::ExecutionFailed(format!("Failed to update action memory: {}", e)))?;
 

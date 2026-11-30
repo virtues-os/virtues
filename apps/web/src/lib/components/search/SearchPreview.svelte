@@ -151,7 +151,7 @@
 					return { kind: "page", title: rec.title, meta: `Edited ${dateOf(rec.page.updated_at)}${threads ? `, in ${threads}` : ""}`, text: rec.page.excerpt || null };
 				}
 				if (rec.kind === "thread") return threadPreview(rec.project.id, rec.title);
-				return { kind: "plain", title: rec.title, meta: null, text: rec.applet.description };
+				return { kind: "plain", title: rec.title, meta: null, text: rec.skill.description };
 			}
 			case "bookmark": {
 				const b = r.bookmark;

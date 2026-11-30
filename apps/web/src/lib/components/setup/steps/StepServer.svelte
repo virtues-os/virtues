@@ -68,9 +68,12 @@
 	import Button from "$lib/components/Button.svelte";
 	import TextAction from "$lib/components/TextAction.svelte";
 	import Icon from "$lib/components/Icon.svelte";
+	import SetupChoices, { type Choice } from "$lib/components/setup/SetupChoices.svelte";
+	import SetupSplit from "$lib/components/setup/SetupSplit.svelte";
 	import StepFrame from "../StepFrame.svelte";
 	import ServerPicture from "../ServerPicture.svelte";
 	import { prePair } from "../prepair.svelte";
+	import { nextStepLine } from "../setup.svelte";
 	import {
 		openExternal,
 		serverInstallStatus,
@@ -81,7 +84,7 @@
 		type ServerChannel,
 		type ServerInstallStatus,
 	} from "$lib/tauri/bridge";
-	import { RELEASED, EARLY } from "$lib/settings/updateChannels";
+	import { RELEASED, BETA } from "$lib/settings/updateChannels";
 	import { getBackendOrigin } from "$lib/config/backend";
 	import { isIOS, isIPad, isMacOS, isPhoneBrowser } from "$lib/utils/platform";
 	import { pairError, servedFrom, serverLabel, splitPasted } from "../pairing";
@@ -128,7 +131,6 @@
 	/** What asks for the password, and what pairs, once this computer can
 	 *  be the server. */
 	const asks = isMacOS ? "macOS" : "Your computer";
-	const app = isMacOS ? "this app" : "the Virtues app";
 
 	/** The choice on a computer: a mini computer, or this one for now. */
 	let where = $state<Where>("mini");
@@ -139,15 +141,15 @@
 	/** The cards, in order. A phone cannot be the server, so it has no card
 	 *  for itself. Someone who already has a server goes on from the band
 	 *  under the cards. */
-	const choices: { id: Where; title: string; tag?: string; line: string; warn?: string }[] = [
+	const whereChoices: Choice[] = [
 		{ id: "mini", title: "A separate server", tag: "Recommended", line: "A mini computer at home that stays on." },
 		...(offerHere
 			? [
 					{
 						id: "here" as const,
 						title: `${ThisComputer}, for now`,
-						line: `Start on ${thisComputer} and move to a mini computer later.`,
-						warn: "Not recommended for lasting use",
+						line: "Fine to start. Move to a mini computer anytime.",
+						warn: "Not for lasting use",
 					},
 				]
 			: []),
@@ -163,19 +165,6 @@
 		"Checking that the server runs",
 	];
 
-	/** The cards are one radio group: the picked card is its tab stop, and
-	 *  the arrows move the pick. */
-	function cardKeys(e: KeyboardEvent) {
-		const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
-		if (!step) return;
-		e.preventDefault();
-		const group = e.currentTarget as HTMLElement;
-		const i = choices.findIndex((c) => c.id === where);
-		const j = (i + step + choices.length) % choices.length;
-		where = choices[j].id;
-		void tick().then(() => group.querySelectorAll<HTMLElement>('[role="radio"]')[j]?.focus());
-	}
-
 	/** Where this device's server is, when the page knows: the address it
 	 *  paired with in this launch, or the page's own host where the server
 	 *  serves it. A loopback address says nothing to the person (an install
@@ -190,10 +179,6 @@
 	 *  installer printed: scanning it is what the person expects to do, and
 	 *  it needs nothing typed. */
 	const scanFirst = isIOS && prePair.canJoinExisting;
-	/** What the band under the cards says the next step does. */
-	const findLine = scanFirst
-		? "Scan its code, find it on this network, or type its address and code."
-		: "Find it on this network, or type its address and code.";
 	let phase = $state<Phase>("where");
 	let network = $state<NetworkServer[]>([]);
 	let error = $state<string | null>(null);
@@ -270,6 +255,9 @@
 	let takesChannel = $state(false);
 	/** Which build to install here. */
 	let channel = $state<ServerChannel>("stable");
+	/** The choice of build is open: only after "Choose a beta build
+	 *  instead", or once a released install has said to choose Beta. */
+	let showBuilds = $state(false);
 	let install = $state<ServerInstallStatus | null>(null);
 	/** The install could not start, or failed, in words for the person. */
 	let installError = $state<string | null>(null);
@@ -315,7 +303,7 @@
 		// The released install script before the server ran on a Mac says only
 		// which system it wants.
 		if (/Linux-only/i.test(line)) {
-			return "The released server doesn't run on a Mac yet. Go back and choose Early to install an early build.";
+			return "The released server doesn't run on a Mac yet. Go back and choose Beta to install a beta build.";
 		}
 		if (/^[A-Z][^\n]{8,400}[.!?]$/.test(line)) return line;
 		if (raw) console.error("[setup] the installer stopped", raw);
@@ -413,6 +401,8 @@
 			}
 			if (s.state === "failed" || s.state === "done") {
 				installError = installFailure(s.error);
+				// Told to choose Beta: the choice is open when they go back.
+				if (/Linux-only/i.test(s.error ?? "")) showBuilds = true;
 				return;
 			}
 			await new Promise((r) => setTimeout(r, INSTALL_POLL_MS));
@@ -449,6 +439,10 @@
 		if (scanFirst) phase = "scan";
 		else void look();
 	}
+
+	/** The way back to where Virtues runs. A phone opened on connecting, so
+	 *  there it is the way on for someone with no server. */
+	const backLabel = phone ? "I don't have a server yet" : "Back";
 
 	/** Back to where Virtues runs, for someone who has no server yet. */
 	function toWhere() {
@@ -586,6 +580,10 @@
 			.then((t) => (takesChannel = t))
 			.catch((e) => console.info("[setup] could not tell whether this app can install an early build", e));
 		if (!phone) void resumeInstall();
+		// A phone is nearly always joining a server that exists, so it opens
+		// on connecting to it: the scan where it can, else the search. The
+		// choice of where Virtues runs is one press away.
+		else if (!paired) haveServer();
 		return () => {
 			gen++;
 			clearTimeout(copiedTimer);
@@ -614,7 +612,9 @@
 	/** The one sentence under the title. */
 	const subtitle = $derived(
 		phase === "where"
-			? "Virtues runs on a computer you own, called your server."
+			? paired
+				? `${cap(here)} is paired with your server${knownAt ? ` at ${knownAt}` : ""}.`
+				: ""
 			: phase === "installing"
 				? `${asks} asks for your password once, and the install takes a few minutes.`
 				: phase === "paired"
@@ -633,85 +633,68 @@
 	);
 </script>
 
-<StepFrame {title} {subtitle}>
+<StepFrame {title} {subtitle} next={phase === "where" ? nextStepLine("server") : undefined}>
 	{#if phase === "where"}
-		<div class="server-cards" role="radiogroup" aria-label="Where Virtues runs" tabindex="-1" onkeydown={cardKeys}>
-			{#each choices as c (c.id)}
-				<button
-					type="button"
-					role="radio"
-					class="server-card"
-					aria-checked={where === c.id}
-					aria-describedby="server-line-{c.id}"
-					tabindex={where === c.id ? 0 : -1}
-					onclick={() => (where = c.id)}
-				>
-					<span class="server-card-pic"><ServerPicture kind={c.id} on={where === c.id} /></span>
-					<span class="server-card-words">
-						<span class="server-card-title">{c.title}{#if c.tag}<span class="server-card-tag">{c.tag}</span>{/if}</span>
-						<span class="server-card-line" id="server-line-{c.id}">
-							{c.line}
-							{#if c.warn}<span class="server-card-warn"><Icon icon="mynaui:danger-triangle" width="14" height="14" />{c.warn}</span>{/if}
-						</span>
-					</span>
-					<span class="server-card-radio" aria-hidden="true"></span>
-				</button>
-			{/each}
-		</div>
-		<div class="server-detail" aria-live="polite">
+		<SetupSplit>
+			{#snippet choices()}
+				<SetupChoices label="Where Virtues runs" name="server" choices={whereChoices} value={where} onchange={(id) => (where = id as Where)} />
+			{/snippet}
+			{#snippet detail()}
+		<div class="server-detail">
+			<div class="server-pic"><ServerPicture kind={where} on /></div>
 			{#if where === "mini"}
 				<p>
-					No server yet?
-					<TextAction inline href={SERVER_GUIDE_URL} onclick={openGuide}>Choose a mini computer</TextAction>,
-					then install Virtues on it from its terminal.
+					Run this on your mini computer.
+					<TextAction inline href={SERVER_GUIDE_URL} onclick={openGuide}>Need one? See recommended servers</TextAction>
 				</p>
 				<div class="server-install-line">
 					<pre><code>{INSTALL_LINE}</code></pre>
-					<Button variant="secondary" onclick={copyInstallLine}>{copied ? "Copied" : "Copy"}</Button>
+					<button type="button" class="server-copy" onclick={copyInstallLine}>{copied ? "Copied" : "Copy"}</button>
 				</div>
+				{#if !paired}
+					<p class="server-have-line">
+						Already set one up?
+						<TextAction inline onclick={haveServer}>I already have a server</TextAction>
+					</p>
+				{/if}
 			{:else}
-				<p>
-					Virtues will download its server to {thisComputer} and install it. {asks} will ask for your password once,
-					then {app} will pair with it. While {thisComputer} sleeps, your phone keeps what it collects and sends it later.
+				<p class="server-why">
+					While {thisComputer} sleeps, your days aren't written and your phone can't reach your server.
 				</p>
-				<p>You can move to a mini computer later, from Settings › Server › Move your server.</p>
 				{#if canInstall && takesChannel}
-					<div class="server-builds" role="radiogroup" aria-label="Which build to install">
-						<label class="server-build">
-							<input type="radio" name="server-build" checked={channel === "stable"} onchange={() => (channel = "stable")} />
-							<span>
-								<span class="server-build-name">Released</span>
-								<span class="server-build-sub">{RELEASED}</span>
-							</span>
-						</label>
-						<label class="server-build">
-							<input type="radio" name="server-build" checked={channel === "prerelease"} onchange={() => (channel = "prerelease")} />
-							<span>
-								<span class="server-build-name">Early</span>
-								<span class="server-build-sub">{EARLY}</span>
-							</span>
-						</label>
-					</div>
+					<!-- The released server unless asked: Beta sits behind a quiet
+					     link, so nobody picks a build that can break by accident. -->
+					{#if showBuilds}
+						<div class="server-builds" role="radiogroup" aria-label="Which build to install">
+							<label class="server-build">
+								<input type="radio" name="server-build" checked={channel === "stable"} onchange={() => (channel = "stable")} />
+								<span>
+									<span class="server-build-name">Released</span>
+									<span class="server-build-sub">{RELEASED}</span>
+								</span>
+							</label>
+							<label class="server-build">
+								<input type="radio" name="server-build" checked={channel === "prerelease"} onchange={() => (channel = "prerelease")} />
+								<span>
+									<span class="server-build-name">Beta</span>
+									<span class="server-build-sub">{BETA}</span>
+								</span>
+							</label>
+						</div>
+					{:else}
+						<p class="setup-quiet">
+							Installs the released server.
+							<TextAction inline onclick={() => (showBuilds = true)}>Choose a beta build instead</TextAction>
+						</p>
+					{/if}
 				{/if}
 				{#if !canInstall && installSupport === "update"}
 					<p class="setup-quiet">Update the Virtues app to install the server from here.</p>
 				{/if}
 			{/if}
 		</div>
-		{#if paired}
-			<p>{cap(here)} is paired with your server{knownAt ? ` at ${knownAt}` : ""}.</p>
-		{:else}
-			<!-- Someone with a server already, or with the mini computer just
-			     installed, goes on from here. -->
-			<div class="server-have">
-				<span class="server-have-pic"><ServerPicture kind="have" /></span>
-				<span class="server-have-words">
-					<span class="server-have-title">Already have a server?</span>
-					<span class="server-have-line">{findLine}</span>
-				</span>
-				<button type="button" class="server-have-find" onclick={haveServer}>Find my server</button>
-			</div>
-		{/if}
+			{/snippet}
+		</SetupSplit>
 	{:else if phase === "installing"}
 		<div class="server-install">
 			<div class="server-install-progress">
@@ -764,9 +747,9 @@
 				<span class="server-install-pic"><ServerPicture kind="here" /></span>
 				<section class="server-wait" aria-labelledby="server-wait-title">
 					<span class="server-wait-label">While you wait</span>
-					<h2 id="server-wait-title">A server that stays on</h2>
-					<p>A mini computer at home keeps Virtues running while {thisComputer} sleeps. You can move to one later.</p>
-					<TextAction href={SERVER_GUIDE_URL} onclick={openGuide}>See mini computers</TextAction>
+					<h2 id="server-wait-title">Look at our recommended servers</h2>
+					<p>Pick a mini computer that stays on at home. It keeps Virtues running while {thisComputer} sleeps, and you can move to it later.</p>
+					<TextAction href={SERVER_GUIDE_URL} onclick={openGuide}>See recommended servers</TextAction>
 				</section>
 			</aside>
 		</div>
@@ -785,6 +768,14 @@
 		{:else if connecting}
 			<p class="setup-quiet server-connecting"><svg class="server-install-spin" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="10" cy="10" r="8" /><path d="M10 2a8 8 0 0 1 8 8" /></svg> Connecting to {pairedName === "Your server" ? "your server" : pairedName}. This can take a minute.</p>
 		{/if}
+	{:else if phase === "scan"}
+		<!-- Three ways in, each a button: the camera first, since scanning
+		     needs nothing typed. -->
+		<div class="server-ways">
+			<Button onclick={() => prePair.joinExisting()}>Open the camera</Button>
+			<Button variant="secondary" onclick={look}>Find it on this network</Button>
+			<Button variant="secondary" onclick={() => toAddress()}>Type the address and code</Button>
+		</div>
 	{:else if phase === "looking"}
 		<p class="setup-quiet">If {here} asks to find devices on your network, allow it.</p>
 	{:else if phase === "choose" && nothing}
@@ -867,23 +858,20 @@
 		{:else if phase === "where" && where === "here"}
 			<Button disabled={!canInstall} onclick={installHere}>Install on {thisComputer}</Button>
 		{:else if phase === "installing" && installError}
-			<TextAction quiet onclick={toWhere}>Back</TextAction>
+			<TextAction quiet onclick={toWhere}>{backLabel}</TextAction>
 			<Button onclick={installHere}>Try again</Button>
 		{:else if phase === "scan"}
-			<TextAction quiet onclick={toWhere}>Back</TextAction>
-			<TextAction quiet onclick={() => toAddress()}>Type the address and code</TextAction>
-			<TextAction quiet onclick={look}>Find it on this network</TextAction>
-			<Button onclick={() => prePair.joinExisting()}>Open the camera</Button>
+			<TextAction quiet onclick={toWhere}>{backLabel}</TextAction>
 		{:else if phase === "looking"}
-			<TextAction quiet onclick={toWhere}>Back</TextAction>
+			<TextAction quiet onclick={toWhere}>{backLabel}</TextAction>
 		{:else if phase === "choose" && nothing}
-			<TextAction quiet onclick={toWhere}>Back</TextAction>
+			<TextAction quiet onclick={toWhere}>{backLabel}</TextAction>
 			<Button onclick={() => toAddress()}>Enter address and code</Button>
 		{:else if phase === "choose"}
-			<TextAction quiet onclick={toWhere}>Back</TextAction>
+			<TextAction quiet onclick={toWhere}>{backLabel}</TextAction>
 			<TextAction quiet onclick={() => toAddress()}>Enter address and code</TextAction>
 		{:else if phase === "address" || phase === "pairing"}
-			<TextAction quiet onclick={toWhere} disabled={phase === "pairing"}>Back</TextAction>
+			<TextAction quiet onclick={toWhere} disabled={phase === "pairing"}>{backLabel}</TextAction>
 			<TextAction quiet onclick={look} disabled={phase === "pairing"}>Find it on this network</TextAction>
 			<!-- The form's own submit button, so Return in either field pairs. -->
 			<Button type="submit" form="setup-pair" loading={phase === "pairing"}>Connect</Button>
@@ -892,128 +880,18 @@
 </StepFrame>
 
 <style>
-	/* Where Virtues runs: a compact card per answer, the drawing on the left
-	   and the words beside it, the whole card pressable, as the app's Card
-	   (1px border, radius 12, no shadow). Hover darkens the edge; the picked
-	   card's edge turns to ink, drawn inside so nothing moves, and the filled
-	   radio carries the accent. */
-	.server-cards {
-		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-		gap: 16px;
-		margin-bottom: 28px;
-		outline: none;
-	}
-	.server-card {
-		position: relative;
+	/* The picture of the picked answer heads its detail. */
+	.server-pic {
 		display: flex;
-		align-items: center;
-		gap: 20px;
-		margin: 0;
-		padding: 16px 44px 16px 16px;
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-xl);
-		background: var(--color-surface);
-		color: var(--color-foreground);
-		font: inherit;
-		text-align: left;
-		cursor: pointer;
-		transition:
-			border-color var(--motion-hover-out) var(--ease-premium),
-			transform var(--motion-release) var(--ease-premium);
-	}
-	.server-card:hover {
-		border-color: var(--color-border-strong);
-		transition-duration: var(--motion-hover-in), var(--motion-release);
-	}
-	.server-card[aria-checked="true"] {
-		border-color: var(--color-foreground);
-		outline: 0.5px solid var(--color-foreground);
-		outline-offset: -1.5px;
-	}
-	.server-card:active {
-		transform: scale(0.992);
-		transition-duration: var(--motion-press);
-	}
-	.server-card-pic {
-		flex: none;
-		display: flex;
-		align-items: center;
 		justify-content: center;
-		width: 128px;
-		height: 88px;
-		border-radius: var(--radius-sm);
+		margin-bottom: 20px;
+		padding: 8px;
+		border-radius: var(--radius-xl);
 		background: var(--color-background);
 	}
-	.server-card-pic :global(.server-picture) {
-		width: 120px;
+	.server-pic :global(.server-picture) {
+		width: min(280px, 100%);
 		height: auto;
-	}
-	.server-card-words {
-		display: flex;
-		flex-direction: column;
-		gap: 4px;
-		min-width: 0;
-	}
-	.server-card-radio {
-		position: absolute;
-		right: 16px;
-		top: 16px;
-		box-sizing: border-box;
-		width: 16px;
-		height: 16px;
-		border: 1.5px solid var(--color-border-field);
-		border-radius: 50%;
-		background: var(--color-surface);
-		transition: border-color var(--motion-state) var(--ease-premium);
-	}
-	.server-card-radio::after {
-		content: "";
-		position: absolute;
-		inset: 2.5px;
-		border-radius: 50%;
-		background: var(--color-primary);
-		transform: scale(0);
-		transition: transform var(--motion-exit) var(--ease-exit);
-	}
-	.server-card[aria-checked="true"] .server-card-radio {
-		border-color: var(--color-primary);
-	}
-	.server-card[aria-checked="true"] .server-card-radio::after {
-		transform: scale(1);
-		transition: transform var(--motion-release) var(--ease-premium);
-	}
-	.server-card-title {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: baseline;
-		column-gap: 8px;
-		font-family: var(--font-serif);
-		font-size: var(--text-heading);
-		line-height: 28px;
-	}
-	.server-card-tag {
-		font-family: var(--font-sans);
-		font-size: var(--text-small);
-		line-height: 20px;
-		color: var(--color-foreground);
-	}
-	.server-card-line {
-		display: block;
-		font-size: var(--text-small);
-		line-height: 20px;
-		color: var(--color-foreground-muted);
-		text-wrap: pretty;
-	}
-	.server-card-warn {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		margin-top: 4px;
-		color: var(--color-error);
-	}
-	.server-detail {
-		max-width: 640px;
 	}
 	/* Which build an install on this Mac takes: two plain radios. */
 	.server-builds {
@@ -1065,83 +943,49 @@
 		margin: 0;
 		min-width: 0;
 	}
-	/* Already have a server: the band under the cards, in the accent, with
-	   its button in the surface color. */
-	.server-have {
-		display: flex;
-		align-items: center;
-		gap: 24px;
-		margin-top: 12px;
-		padding: 20px 20px 20px 24px;
+	/* The install command is the way on for a separate server, so it carries
+	   the accent: the command on the primary color, its Copy in the surface. */
+	.server-install-line {
+		padding: 12px 12px 12px 16px;
 		border-radius: var(--radius-xl);
 		background: var(--color-primary);
 		color: var(--color-surface);
 	}
-	.server-have-pic {
-		flex: none;
-		display: flex;
-		width: 72px;
-	}
-	.server-have-pic :global(.server-picture) {
-		width: 72px;
-		height: auto;
-		color: var(--color-surface);
-	}
-	.server-have-words {
+	.server-install-line pre,
+	.server-install-line code {
 		flex: 1;
-		display: flex;
-		flex-direction: column;
-		gap: 4px;
-		min-width: 0;
+		padding: 0;
+		border: 0;
+		background: transparent;
+		color: inherit;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
 	}
-	.server-have-title {
-		font-family: var(--font-serif);
-		font-size: var(--text-heading);
-		line-height: 28px;
-	}
-	.server-have-line {
-		font-size: var(--text-small);
-		line-height: 20px;
-		opacity: 0.8;
-	}
-	.server-have-find {
+	.server-copy {
 		flex: none;
-		min-width: 180px;
-		min-height: 44px;
-		padding: 0 22px;
+		min-height: 36px;
+		padding: 0 16px;
 		border: 0;
 		border-radius: var(--radius-md);
 		background: var(--color-surface);
 		color: var(--color-primary);
 		font: inherit;
+		font-size: var(--text-small);
 		cursor: pointer;
 		transition: opacity var(--motion-hover-out) var(--ease-premium);
 	}
-	.server-have-find:hover {
+	.server-copy:hover {
 		opacity: 0.9;
 		transition-duration: var(--motion-hover-in);
 	}
-	@media (max-width: 720px) {
-		.server-card {
-			gap: 12px;
-			padding: 12px 40px 12px 12px;
-		}
-		.server-card-pic {
-			width: 72px;
-			height: 56px;
-		}
-		.server-card-pic :global(.server-picture) {
-			width: 68px;
-		}
-		.server-have {
-			flex-wrap: wrap;
-		}
-		.server-have-pic {
-			display: none;
-		}
-		.server-have-find {
-			flex: 1 0 100%;
-		}
+	.server-have-line {
+		margin: 0;
+		font-size: var(--text-small);
+		line-height: 20px;
+		color: var(--color-foreground-muted);
+	}
+	.server-why {
+		color: var(--color-foreground-muted);
 	}
 
 	/* Installing here: every section listed from the start, under a bar in
@@ -1172,6 +1016,15 @@
 		color: var(--color-foreground-muted);
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
+	}
+	.server-ways {
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+		max-width: 420px;
+	}
+	.server-ways :global(button) {
+		width: 100%;
 	}
 	.server-connecting {
 		display: flex;
@@ -1310,10 +1163,7 @@
 		}
 	}
 	@media (prefers-reduced-motion: reduce) {
-		.server-card,
-		.server-card-radio,
-		.server-card-radio::after,
-		.server-have-find {
+		.server-copy {
 			transition: none;
 		}
 		.server-install-spin,
