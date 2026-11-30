@@ -170,12 +170,8 @@ pub async fn run(
     // subset — every member but `virtues` itself is optional.
     let new_llama = find_named(&extracted, "llama-server").ok();
     let web_src = find_dir_named(&extracted, "web").ok();
-    let actions_src = find_dir_named(&extracted, "applets")
-        .or_else(|_| find_dir_named(&extracted, "actions"))
-        .ok();
-    let actions_bin_src = find_dir_named(&extracted, "applets-bin")
-        .or_else(|_| find_dir_named(&extracted, "actions-bin"))
-        .ok();
+    let actions_src = first_dir_named(&extracted, SKILLS_DIRS);
+    let actions_bin_src = first_dir_named(&extracted, SKILLS_BIN_DIRS);
     let build_json = find_named(&extracted, "BUILD.json").ok();
     let new_pdfium = find_named(&extracted, PDFIUM_DYLIB).ok();
 
@@ -209,7 +205,7 @@ pub async fn run(
                     Some(src) => refresh_named("web UI", src, &canonical(&dirs.web)),
                     None => ui::warn("tarball carries no web/ — skipped"),
                 },
-                "applets" | "actions" => {
+                "skills" | "applets" | "actions" => {
                     match &actions_src {
                         Some(src) => refresh_named("applets", src, &canonical(&dirs.actions)),
                         None => ui::warn("tarball carries no applets/ — skipped"),
@@ -763,12 +759,8 @@ pub async fn prepare(force: bool) -> Result<Prepared, crate::Error> {
     let extracted = work_path.join("extracted");
     let new_llama = find_named(&extracted, "llama-server").ok();
     let web_src = find_dir_named(&extracted, "web").ok();
-    let actions_src = find_dir_named(&extracted, "applets")
-        .or_else(|_| find_dir_named(&extracted, "actions"))
-        .ok();
-    let actions_bin_src = find_dir_named(&extracted, "applets-bin")
-        .or_else(|_| find_dir_named(&extracted, "actions-bin"))
-        .ok();
+    let actions_src = first_dir_named(&extracted, SKILLS_DIRS);
+    let actions_bin_src = first_dir_named(&extracted, SKILLS_BIN_DIRS);
     let build_json = find_named(&extracted, "BUILD.json").ok();
     let new_pdfium = find_named(&extracted, PDFIUM_DYLIB).ok();
     let build = read_build_manifest(&extracted);
@@ -2044,6 +2036,21 @@ fn extract_binary(file: File, work: &Path) -> Result<PathBuf, crate::Error> {
     Ok(bin)
 }
 
+/// What a release archive names its skill files and its programs, in order:
+/// the names since the rename to skills, then the ones before, then the ones
+/// before that. Release A's archive still uses `applets/` and `applets-bin/`,
+/// which the upgrader on a server before A looks for; an upgrader from A on
+/// reads either, so release B can drop the old names
+/// (agents/plan/applet-removal-plan.md, slice 7, piece 6).
+const SKILLS_DIRS: &[&str] = &["skills", "applets", "actions"];
+const SKILLS_BIN_DIRS: &[&str] = &["skills-bin", "applets-bin", "actions-bin"];
+
+/// The first of `names` that is a top-level directory of the extracted
+/// release, by [`find_dir_named`].
+fn first_dir_named(dir: &Path, names: &[&str]) -> Option<PathBuf> {
+    names.iter().find_map(|n| find_dir_named(dir, n).ok())
+}
+
 /// A top-level directory of the extracted release (`web/`, `applets/`, …).
 ///
 /// Top level only: the release tarball lays its components out flat
@@ -2315,6 +2322,25 @@ const SLOT_HEADROOM: u64 = UNPACK_INFLATION;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A release archive's skills are found under `skills/` once release B
+    /// names them so, and under `applets/` or `actions/` in the archives
+    /// before; the newest name wins when two are present.
+    #[test]
+    fn the_skills_are_found_under_any_name_an_archive_has_used() {
+        for (made, found) in [("skills", "skills"), ("applets", "applets"), ("actions", "actions")] {
+            let d = tempfile::tempdir().unwrap();
+            fs::create_dir_all(d.path().join(made)).unwrap();
+            fs::create_dir_all(d.path().join(format!("{made}-bin"))).unwrap();
+            assert_eq!(first_dir_named(d.path(), SKILLS_DIRS), Some(d.path().join(found)));
+            assert_eq!(first_dir_named(d.path(), SKILLS_BIN_DIRS), Some(d.path().join(format!("{found}-bin"))));
+        }
+        let both = tempfile::tempdir().unwrap();
+        fs::create_dir_all(both.path().join("skills")).unwrap();
+        fs::create_dir_all(both.path().join("applets")).unwrap();
+        assert_eq!(first_dir_named(both.path(), SKILLS_DIRS), Some(both.path().join("skills")));
+        assert_eq!(first_dir_named(tempfile::tempdir().unwrap().path(), SKILLS_DIRS), None);
+    }
 
     #[test]
     fn a_failed_unit_is_read_from_systemds_journal_entry() {

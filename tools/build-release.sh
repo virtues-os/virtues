@@ -314,9 +314,10 @@ cmd_stage() {
   #   applets/       the repo's skills/: skill files, views and sources.toml →
   #                  /usr/local/share/virtues/applets/ (VIRTUES_APPLETS_DIR).
   #                  The folder keeps its name in the archive, because the
-  #                  upgrader on every installed server looks for it
-  #                  (`cli/upgrade.rs`); piece 6 of
-  #                  agents/plan/applet-removal-plan.md moves it.
+  #                  upgrader on a server from before release A looks for
+  #                  it. Upgraders from release A on, and the installer, read
+  #                  skills/ and skills-bin/ too, so release B renames both
+  #                  (agents/plan/applet-removal-plan.md, slice 7, piece 6).
   #                  Core reads them at run time; they are not in the binary.
   #   applets-bin/   the applet programs and virtues-door →
   #                  /usr/local/libexec/virtues/ (VIRTUES_APPLETS_BIN_DIR)

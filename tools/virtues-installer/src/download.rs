@@ -154,17 +154,18 @@ pub async fn download_binary(cfg: &mut InstallConfig, arch: &str, os: &str) -> R
         let _ = fs::copy(tmpdir.path().join("BUILD.json"), slot.join("BUILD.json"));
     }
     // Directories. Each is staged under a canonical SLOT name from whichever
-    // tarball dir exists — the actions→applets rename changed the tarball dir
-    // names (applets/ + applets-bin/), and an installer that only knew the old
-    // names would stage NOTHING from a renamed tarball, leaving a box with no
-    // cron actions at all. Prefer the new name, fall back to the legacy one.
+    // tarball dir exists. A rename changes the tarball's names (actions/ to
+    // applets/, and applets/ to skills/, which release B ships), and an
+    // installer that only knew the old names would stage NOTHING from a
+    // renamed tarball, leaving a server with no skills at all. Prefer the
+    // newest name, fall back to the older ones.
     let staged_bins;
     {
         // (canonical slot name, tarball candidate names in preference order, exec?)
         let dirs: [(&str, &[&str], bool); 3] = [
             ("web", &["web"], false),
-            ("applets", &["applets", "actions"], false),
-            ("applets-bin", &["applets-bin", "actions-bin"], true),
+            ("applets", &["skills", "applets", "actions"], false),
+            ("applets-bin", &["skills-bin", "applets-bin", "actions-bin"], true),
         ];
         let mut skills_bin_staged = false;
         for (canonical, candidates, is_exec) in dirs {

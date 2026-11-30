@@ -431,8 +431,13 @@ In order.
          checkout `.skill-state/` before `.applet-state/`. The runner gives a
          program its run id as `VIRTUES_SKILL_RUN_ID` and
          `VIRTUES_APPLET_RUN_ID`. Nothing on a server moves yet.
-      2. The archive carries `skills/` and `skills-bin/` beside the old
-         folders, and the upgrader reads either.
+      2. The archive's folders. Built on `wave`: the upgrader (both of its
+         paths and `--only skills`) and the installer take `skills/` and
+         `skills-bin/` first, then `applets/` and `applets-bin/`, then
+         `actions/`. Release A's archive keeps the old names, which the
+         upgrader on a server before A looks for; with the stop (piece 7),
+         every later upgrade is done by an upgrader from A on, so release B
+         renames the archive's folders without carrying both.
       3. The upgrade and the installer write the new names: they move the
          installed folders and the state root, and rewrite the env file, the
          install manifest's `state_paths` and the service units.
