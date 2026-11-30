@@ -151,6 +151,20 @@ pub async fn get_all_skills(db: &PgPool) -> Result<Vec<Skill>> {
     rows.iter().map(skill_from_row).collect()
 }
 
+/// The id a request names, as the row has it now. An id from before ids
+/// became skill names (`app_skills.former_id`) is saved where no migration
+/// can reach it: a paired phone's keychain, a site block in a page, a pin.
+/// It gives the current one. Any other id comes back as it was, so a lookup
+/// after this fails the way it always did.
+pub async fn current_id(db: &PgPool, id: &str) -> Result<String> {
+    let current: Option<String> = sqlx::query_scalar("SELECT id FROM app_skills WHERE former_id = $1")
+        .bind(id)
+        .fetch_optional(db)
+        .await?;
+    // absent-ok: no row has it as a former id, so it is current or unknown.
+    Ok(current.unwrap_or_else(|| id.to_string()))
+}
+
 pub async fn get_skill(db: &PgPool, skill_id: &str) -> Result<Skill> {
     let row = sqlx::query("SELECT * FROM app_skills WHERE id = $1")
         .bind(skill_id)
@@ -1418,6 +1432,19 @@ mod tests {
         assert_eq!(skill_schema_name("meeting-prep"), skill_schema_name("applet_meeting_prep"));
         assert_eq!(skill_schema_name("google-mail.cred_1"), skill_schema_name("applet_google_mail_cred_1"));
         assert_eq!(skill_schema_name("Water Log"), None);
+    }
+
+    /// An id from before ids became skill names gives the row's current id;
+    /// any other id comes back as it was.
+    #[sqlx::test]
+    async fn a_former_id_resolves_to_the_current_one(pool: PgPool) {
+        sqlx::query("INSERT INTO app_skills (id, name, owner, former_id) VALUES ('water-log', 'Water log', 'user', 'applet_user__water_log')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(current_id(&pool, "applet_user__water_log").await.unwrap(), "water-log");
+        assert_eq!(current_id(&pool, "water-log").await.unwrap(), "water-log");
+        assert_eq!(current_id(&pool, "applet_nothing").await.unwrap(), "applet_nothing");
     }
 
     #[test]

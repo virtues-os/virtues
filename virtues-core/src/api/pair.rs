@@ -1366,7 +1366,7 @@ pub(crate) async fn assemble_skill_fanout(
     crate::skill_templates::reconcile_templates(pool).await?;
     virtues_helpers::auth::fanout_skill_ids(pool, device_id)
         .await
-        .map_err(|e| crate::Error::Other(format!("fanout_applet_ids: {e}")))
+        .map_err(|e| crate::Error::Other(format!("fanout_skill_ids: {e}")))
 }
 
 /// Atomically claim a pair token by its hash: locks the valid 'authorized' row

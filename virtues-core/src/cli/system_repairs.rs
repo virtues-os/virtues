@@ -162,15 +162,17 @@ fn skill_folders(data_dir: &std::path::Path) -> Outcome {
     let manifest = crate::install_manifest::load_trusted(&crate::install_manifest::manifest_path());
     let old_entry = manifest.as_ref().and_then(|m| m.state_paths.get(OLD_KEY).cloned());
     let has_new_entry = manifest.as_ref().is_some_and(|m| m.state_paths.contains_key(KEY));
+    // The default folder moves; one someone chose stays where it is, as the
+    // installer leaves it (`former_skill_state` there).
     let state = match &old_entry {
-        Some(old) if !has_new_entry && old.file_name().is_some_and(|n| n == "applets") => old.with_file_name("skills"),
+        Some(old) if !has_new_entry && *old == data_dir.join("applets") => data_dir.join("skills"),
         Some(old) if !has_new_entry => old.clone(),
         _ => trusted,
     };
 
     // The folder.
-    if state.file_name().is_some_and(|n| n == "skills") {
-        match move_to_skills(&state.with_file_name("applets")) {
+    if state == data_dir.join("skills") {
+        match move_to_skills(&data_dir.join("applets")) {
             Ok(Some(what)) => done.push(what),
             Ok(None) => {}
             Err(why) => return Outcome::Failed(why),
@@ -197,12 +199,27 @@ fn skill_folders(data_dir: &std::path::Path) -> Outcome {
     let share = prefix.join("share/virtues");
     let current = share.join("current");
     if current.is_dir() {
-        // A slot staged by an upgrader before the rename names its folders
-        // `applets` and `applets-bin`; the next upgrade stages `skills`.
-        let named = if current.join("skills").is_dir() { "skills" } else { "applets" };
+        // Every slot names its folders `skills` and `skills-bin`, so the links
+        // below stay right when `current` flips back to an earlier slot (a
+        // failed start, `virtues rollback`). A slot an upgrader from before
+        // this release staged has them as `applets` and `applets-bin`. The
+        // slots are root's, so nothing here follows a link someone else made.
+        if let Ok(slots) = std::fs::read_dir(share.join("releases")) {
+            for slot in slots.flatten().map(|e| e.path()).filter(|p| p.is_dir() && !p.is_symlink()) {
+                for (old, new) in [("applets", "skills"), ("applets-bin", "skills-bin")] {
+                    let (from, to) = (slot.join(old), slot.join(new));
+                    if from.is_dir() && !from.is_symlink() && std::fs::symlink_metadata(&to).is_err() {
+                        if let Err(e) = std::fs::rename(&from, &to) {
+                            return Outcome::Failed(format!("could not move {} to {new}: {e}", from.display()));
+                        }
+                        done.push(format!("moved {} to {}", from.display(), to.display()));
+                    }
+                }
+            }
+        }
         for (link, target) in [
-            (share.join("skills"), current.join(named)),
-            (prefix.join("libexec/virtues"), current.join(format!("{named}-bin"))),
+            (share.join("skills"), current.join("skills")),
+            (prefix.join("libexec/virtues"), current.join("skills-bin")),
         ] {
             match point_link(&link, &target) {
                 Ok(true) => done.push(format!("linked {} to {}", link.display(), target.display())),
@@ -235,8 +252,16 @@ fn skill_folders(data_dir: &std::path::Path) -> Outcome {
     };
     let old_value = |k: &str| env.get(k).filter(|v| !v.is_empty()).cloned();
     let mut set: Vec<(&str, String)> = Vec::new();
-    if env.get(KEY).map(String::as_str) != Some(&*state.display().to_string()) {
-        set.push((KEY, state.display().to_string()));
+    // A folder someone chose in the env file alone, on a server whose
+    // install.json names none, stays theirs under the new key. It is not
+    // recorded in install.json: the service user can write the env file.
+    let chosen_in_env = (old_entry.is_none() && !has_new_entry)
+        .then(|| old_value(OLD_KEY))
+        .flatten()
+        .filter(|v| std::path::Path::new(v) != data_dir.join("applets"));
+    let state_value = chosen_in_env.unwrap_or_else(|| state.display().to_string());
+    if env.get(KEY) != Some(&state_value) {
+        set.push((KEY, state_value));
     }
     if env.get("VIRTUES_SKILLS_DIR").is_none() {
         let chosen = old_value("VIRTUES_APPLETS_DIR").filter(|v| !v.ends_with("/share/virtues/applets") && !v.ends_with("/share/virtues/actions"));
@@ -326,6 +351,14 @@ fn move_to_skills(old: &std::path::Path) -> Result<Option<String>, String> {
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn db_logins(data_dir: &std::path::Path) -> Outcome {
     let cluster = crate::database::cluster::get();
+    // `migrate --check` runs while the server from before the upgrade is
+    // still up, and that server logs in under the roles' old names. Renaming
+    // them then would cut it off until it restarts, or for good if it is
+    // older than the release that reads either name. The upgrade's own
+    // `migrate`, with the server stopped, renames them.
+    if std::env::args().any(|a| a == "--check") && still_has_former_roles(&cluster) {
+        return Outcome::Converged;
+    }
     let Some(key) = crate::box_env::read(&data_dir.join("virtues.env"))
         .and_then(|mut env| env.remove("VIRTUES_ENCRYPTION_KEY"))
         .filter(|k| !k.is_empty())
@@ -419,6 +452,16 @@ fn rename_roles(cluster: &crate::database::cluster::Cluster) -> Result<Vec<&'sta
         }
     }
     Ok(renamed)
+}
+
+/// Whether `cluster` still has a restricted role under its name before the
+/// rename to skills. A failed check reads as no, so the repair goes on and
+/// says what it found.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn still_has_former_roles(cluster: &crate::database::cluster::Cluster) -> bool {
+    use crate::database::restricted::Login;
+    let names = Login::ALL.iter().map(|l| format!("'{}'", l.former_role())).collect::<Vec<_>>().join(", ");
+    superuser_query(cluster, &format!("SELECT count(*) > 0 FROM pg_roles WHERE rolname IN ({names})")).is_ok_and(|v| v == "t")
 }
 
 /// One value from `sql`, run as the Postgres superuser on `cluster`. For SQL

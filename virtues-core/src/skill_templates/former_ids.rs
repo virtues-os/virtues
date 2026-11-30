@@ -18,7 +18,8 @@
 //! (`ON UPDATE CASCADE`). The stores below keep an id by value and are
 //! updated here. What SQL cannot reach (a paired device's ids, the `ref` of a
 //! site placed in a page, a browser's saved tabs) is answered through
-//! `app_skills.former_id` (`scheduler::skills::current_id`).
+//! `app_skills.former_id` (`scheduler::skills::current_id`, which the skill
+//! routes and the webhook call).
 
 use sqlx::PgPool;
 
@@ -69,14 +70,27 @@ const FOLLOWERS: &[&str] = &[
      WHERE n.key = 'skill:' || a.former_id \
        AND NOT (n.kind = 'raised' AND EXISTS ( \
            SELECT 1 FROM app_note_events x WHERE x.kind = 'raised' AND x.key = 'skill:' || a.id))",
-    // A pinned site page, with anything after its id kept.
-    "UPDATE app_pins p SET url = '/applet/' || a.id || substr(p.url, length('/applet/' || a.former_id) + 1) \
-     FROM app_skills a \
-     WHERE (p.url = '/applet/' || a.former_id \
-            OR starts_with(p.url, '/applet/' || a.former_id || '/') \
-            OR starts_with(p.url, '/applet/' || a.former_id || '?')) \
-       AND NOT EXISTS (SELECT 1 FROM app_pins x \
-           WHERE x.url = '/applet/' || a.id || substr(p.url, length('/applet/' || a.former_id) + 1))",
+    // A pinned site at an address from before the rename to skills,
+    // `/applet/<id>` with anything after the id, opens at `/site/<id>`; the
+    // page moves itself to the word for its kind. A former id gives the
+    // current one, and a pin already at that address is kept instead.
+    // Two old pins can name one site; only the earliest moves, so the
+    // update never breaks the pins' unique url.
+    "WITH m AS ( \
+         SELECT p.id, '/site/' || coalesce(s.id, o.old) AS target, \
+                row_number() OVER (PARTITION BY coalesce(s.id, o.old) ORDER BY p.pinned_at, p.id) AS n \
+           FROM app_pins p \
+           CROSS JOIN LATERAL (SELECT split_part(split_part(substr(p.url, 9), '/', 1), '?', 1) AS old) o \
+           LEFT JOIN app_skills s ON s.former_id = o.old \
+          WHERE starts_with(p.url, '/applet/')) \
+     UPDATE app_pins p SET url = m.target FROM m \
+      WHERE p.id = m.id AND m.n = 1 \
+        AND NOT EXISTS (SELECT 1 FROM app_pins x WHERE x.url = m.target)",
+    // The Sites icon under its name before the rename, which the icon picker
+    // saved on a page, a pin or a chat.
+    "UPDATE app_pages SET icon = 'atlas:skills' WHERE icon = 'atlas:applets'",
+    "UPDATE app_pins SET icon = 'atlas:skills' WHERE icon = 'atlas:applets'",
+    "UPDATE app_chats SET icon = 'atlas:skills' WHERE icon = 'atlas:applets'",
     // A site chosen as the background, for always and for today.
     "UPDATE app_assistant_profile p \
      SET ui_preferences = jsonb_set(p.ui_preferences, '{background}', to_jsonb('site:' || a.id)) \
@@ -220,7 +234,7 @@ mod tests {
         };
         assert_eq!(one("SELECT skill_id FROM app_skill_runs WHERE id = 'run_1'").await, "water-log");
         assert_eq!(one("SELECT skill_id FROM app_skill_schema_migrations").await, "water-log");
-        assert_eq!(one("SELECT url FROM app_pins").await, "/applet/water-log?panel=info");
+        assert_eq!(one("SELECT url FROM app_pins").await, "/site/water-log");
         assert_eq!(one("SELECT key FROM app_note_dismissals").await, "skill:google-gmail-sync.cred_1a2b");
         assert_eq!(one("SELECT record_id FROM app_visits").await, "water-log");
         assert_eq!(one("SELECT ui_preferences->>'background' FROM app_assistant_profile").await, "site:water-log");

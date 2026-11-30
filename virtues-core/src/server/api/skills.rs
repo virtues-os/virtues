@@ -17,19 +17,26 @@ use crate::server::AppState;
 
 /// This area's authenticated routes. Merged into the protected router, whose
 /// `route_layer` requires a resolved `AuthUser`.
-/// A skill's id from the path.
+/// A skill's id from the path, as its row has it now. An id from before ids
+/// became skill names, which a paired phone, a page or a pin still holds,
+/// resolves to the current one (`scheduler::skills::current_id`).
 pub struct SkillIdPath(pub String);
 
 #[axum::async_trait]
 impl<S> axum::extract::FromRequestParts<S> for SkillIdPath
 where
+    sqlx::PgPool: axum::extract::FromRef<S>,
     S: Send + Sync,
 {
     type Rejection = Response;
 
     async fn from_request_parts(parts: &mut axum::http::request::Parts, state: &S) -> Result<Self, Self::Rejection> {
         let Path(id) = Path::<String>::from_request_parts(parts, state).await.map_err(IntoResponse::into_response)?;
-        Ok(SkillIdPath(id))
+        let pool = <sqlx::PgPool as axum::extract::FromRef<S>>::from_ref(state);
+        crate::scheduler::skills::current_id(&pool, &id)
+            .await
+            .map(SkillIdPath)
+            .map_err(IntoResponse::into_response)
     }
 }
 
@@ -157,7 +164,7 @@ const CHAT_IMPORT_MAX_BYTES: usize = 4 * 1024 * 1024 * 1024;
 /// from inside it. The file streams into the staging folder, so a large
 /// export never sits in memory, and the `chat_import` action starts in the
 /// background. The response is 202 with the run id; the UI follows the run in
-/// `/api/runs?applet_id=chat-import` for its summary or error.
+/// `/api/runs?skill_id=chat-import` for its summary or error.
 pub async fn chat_import_upload_handler(
     State(state): State<AppState>,
     mut multipart: axum::extract::Multipart,
@@ -713,7 +720,7 @@ pub async fn list_skill_runs_handler(
     Ok(Json(runs))
 }
 
-/// GET /api/runs?status=&applet_id=&limit= — global run history.
+/// GET /api/runs?status=&skill_id=&limit= — global run history.
 pub async fn list_runs_handler(
     State(state): State<AppState>,
     axum::extract::Query(q): axum::extract::Query<RunsQuery>,
@@ -889,7 +896,7 @@ pub async fn patch_credential_handler(
         } else {
             // Re-activating is not supported via PATCH. A revoked device must
             // be re-paired via the QR / manual-link flow so a fresh
-            // device_token and applet_ids fan-out are generated.
+            // device_token and the skill ids fan-out are generated.
             return (
                 StatusCode::BAD_REQUEST,
                 Json(serde_json::json!({
@@ -909,7 +916,7 @@ pub async fn patch_credential_handler(
 ///   modal; the row never had a token or fan-out actions, so nothing to
 ///   preserve).
 /// - `active`   → revoke (drop fan-out actions, keep history with
-///   `applet_id = NULL`).
+///   `skill_id = NULL`).
 /// - `revoked`  → already revoked, idempotent 204.
 pub async fn delete_credential_handler(
     State(state): State<AppState>,
@@ -1105,8 +1112,9 @@ mod sql_console_tests {
         assert_eq!(v["code"], "owner_proof_required");
     }
 
-    /// A skill answers at `/api/skills/:id`, the list at `/api/skills` and
-    /// the `/` menu at its own path; nothing answers under the old ones.
+    /// A skill answers at `/api/skills/:id`, under its id or the id it had
+    /// before ids were names, the list at `/api/skills` and the `/` menu at
+    /// its own path; nothing answers under the old paths.
     #[sqlx::test(migrations = "./migrations")]
     async fn a_skill_answers_at_its_path_and_the_menu_at_its_own(pool: sqlx::PgPool) {
         let mac = virtues_iroh::SecretKey::from_bytes(&[44; 32]);
@@ -1119,7 +1127,7 @@ mod sql_console_tests {
         .execute(&pool)
         .await
         .unwrap();
-        sqlx::query("INSERT INTO app_skills (id, name, owner) VALUES ('tea-log', 'Tea log', 'ai')")
+        sqlx::query("INSERT INTO app_skills (id, name, owner, former_id) VALUES ('tea-log', 'Tea log', 'ai', 'applet_user__tea_log')")
             .execute(&pool)
             .await
             .unwrap();
@@ -1138,7 +1146,7 @@ mod sql_console_tests {
             live_turns: crate::api::live_turn::LiveTurns::new(),
             day_rewrites: crate::api::day_rewrites::DayRewrites::new(),
         });
-        for uri in ["/api/skills/tea-log"] {
+        for uri in ["/api/skills/tea-log", "/api/skills/applet_user__tea_log"] {
             let mut req = Request::builder().uri(uri).header("host", "127.0.0.1:7117").body(Body::empty()).unwrap();
             req.extensions_mut().insert(virtues_iroh::ProvenPeer(mac.public()));
             let res = app.call(req).await.unwrap();

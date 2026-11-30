@@ -79,7 +79,7 @@ fn validate_token(token: &str) -> Option<String> {
         .map(|t| t.skill_id.clone())
 }
 
-/// `GET /api/actions/:id/face-token` — minted by the authenticated app per
+/// `GET /api/skills/:id/view-token`: minted by the authenticated app per
 /// iframe load. (Reaching this route at all required the proven transport.)
 pub async fn mint_face_token_handler(
     crate::server::api::skills::SkillIdPath(skill_id): crate::server::api::skills::SkillIdPath,
@@ -488,9 +488,9 @@ pub(crate) async fn run_face_query(pool: &sqlx::PgPool, sql: &str, schema: Optio
 pub async fn ensure_skill_db_grants(pool: &sqlx::PgPool) -> crate::error::Result<()> {
     // Role MEMBERSHIP must hold for the *connected* login role, or SET LOCAL
     // ROLE fails ("permission denied to set role") and every face query and
-    // skill write breaks. Migrations 0052/0054 grant membership to whoever
-    // ran them — which on a cloud/externally-managed DB may differ from the
-    // app's pool role. Re-establish it here, at boot, as the pool role itself.
+    // skill write breaks. The installer grants membership to `virtues`, which
+    // on a cloud or externally managed database may not be the app's pool
+    // role. Re-establish it here, at boot, as the pool role itself.
     sqlx::query("GRANT virtues_view_reader, virtues_skill_writer TO current_user")
     .execute(pool)
     .await

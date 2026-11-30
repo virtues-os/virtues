@@ -385,8 +385,8 @@ jobs:
 
       # Create the one thing `#[sqlx::test]`'s throwaway databases SHARE.
       #
-      # Roles are cluster-wide, not per-database, and migration 0052 does
-      # check-then-create on `virtues_view_reader`. So N tests migrating their
+      # Roles are cluster-wide, not per-database, and creating them is a
+      # check-then-create. So N tests migrating their
       # scratch DBs in parallel can all see the role missing and race to CREATE
       # it: one wins, the losers die with `duplicate key value violates unique
       # constraint "pg_authid_rolname_index"`, and that takes the whole suite
@@ -452,8 +452,7 @@ jobs:
 
       - name: Pre-create the shared cluster roles
         run: |
-          # BOTH roles the migrations create, not just one. 0052 makes
-          # virtues_view_reader and 0054 makes virtues_skill_writer, and each
+          # BOTH roles, virtues_view_reader and virtues_skill_writer, and each
           # races the same way — this step originally covered only the first,
           # so the second stayed latent until enough parallel sqlx tests
           # existed to hit it. Adding tests is what surfaced it.

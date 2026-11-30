@@ -158,11 +158,8 @@ pub async fn download_binary(cfg: &mut InstallConfig, arch: &str, os: &str) -> R
     if tmpdir.path().join("BUILD.json").is_file() {
         let _ = fs::copy(tmpdir.path().join("BUILD.json"), slot.join("BUILD.json"));
     }
-    // Directories. Each is staged under a canonical SLOT name from whichever
-    // tarball dir exists. A rename changes the tarball's names, and an
-    // installer that only knew the old names would stage NOTHING from a
-    // renamed tarball, leaving a server with no skills at all. Prefer the
-    // newest name, fall back to the older ones.
+    // Directories, each staged under its slot name from the tarball's folder
+    // of the same name.
     let staged_bins;
     {
         // (canonical slot name, tarball candidate names in preference order, exec?)
@@ -225,8 +222,8 @@ pub async fn download_binary(cfg: &mut InstallConfig, arch: &str, os: &str) -> R
         force_symlink(&current.join(PDFIUM_DYLIB), &cfg.pdfium_lib_path())?;
     }
     if staged_bins {
-        // The bin dir is a single filesystem path (libexec/virtues) regardless
-        // of the env var name, so one symlink serves both schemes.
+        // The programs' folder is one path, libexec/virtues, as a link
+        // through `current`.
         force_symlink(&current.join("skills-bin"), &cfg.skills_bin_dir())?;
     }
     ui::ok(&format!("Activated {slot_id} (current → releases/{slot_id})"));

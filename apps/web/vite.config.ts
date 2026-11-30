@@ -112,10 +112,6 @@ export default defineConfig(({ mode }) => {
 					target: env.BACKEND_URL || 'http://localhost:8000',
 					changeOrigin: true
 				},
-				'/face': {
-					target: env.BACKEND_URL || 'http://localhost:8000',
-					changeOrigin: true
-				},
 				'/service': {
 					target: env.BACKEND_URL || 'http://localhost:8000',
 					changeOrigin: true

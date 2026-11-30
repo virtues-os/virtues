@@ -124,7 +124,7 @@
       "html": [{ "tag": "td" }]
     },
     "site": {
-      "group": "block", "atom": true, "id": true,
+      "group": "block", "atom": true, "id": true, "formerly": ["applet"],
       "attrs": {
         "ref": { "type": "string", "required": true, "html": "ref" },
         "height": { "type": "int", "default": null, "html": "height" }
