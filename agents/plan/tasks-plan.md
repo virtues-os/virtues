@@ -6,6 +6,8 @@ running in the background, `5d9e3a1e8`) and slice 2 (the page rebuilt around
 what they produce, and the spending limits in Settings) are built on `wave`
 and not yet on `staging`. What is left is under Later and Open.
 
+**Removal planned 2026-11-29:** agent tasks are removed, and a prompt that starts itself becomes a skill with a trigger. Requests to the assistant and Hand to assistant go; what goes is listed in [applet-removal-plan.md](applet-removal-plan.md#removing-agent-tasks).
+
 ## Why the first version fell short
 
 The first version shipped a list shaped like Apple Reminders, with an

@@ -1,121 +1,443 @@
-# One row per folder: what "applet" stays as, and what follows
+# Skills: one folder, three paths, and the end of "applet"
 
-Status: decided on 2026-11-22. What follows from it is partly built; see below.
+Status: decided on 2026-11-29. Nothing is built.
 
 People see three words: task, skill and site
-([task-skill-site-plan.md](task-skill-site-plan.md)). On 2026-11-22 the owner
-asked for the word "applet" to leave the database and the code, and a first
-version of this plan split the one `app_applets` table into a table per
-word. An audit the same day found that plan unsafe to start, and the owner
-decided to keep one row per folder. This is what that decision settles, the
-small work that follows from it, and what is still his to decide.
-
-The inventory the audit made, of everything that depends on the word or on
-an id, is kept in
+([task-skill-site-plan.md](task-skill-site-plan.md)). The code and the
+database still say "applet" for the one row a folder makes. This plan
+replaces that word with "skill", in the sense the Agent Skills spec uses it:
+a folder with a `SKILL.md`. It says what a skill is, the rules that make its
+paths hold, the work in order, and how the stored names change. The
+inventory of everything that depends on the old word is in
 [applet-name-dependencies.md](../record/applet-name-dependencies.md).
 
-## What the owner decided
+## Decided
 
-| Date | Decision | His words |
+- One row per folder, and no table per word (2026-11-22).
+- The folder is a skill. "Applet" leaves the code, the database and every
+  stored name: tables, schemas, roles, routes and ids.
+- A skill is code that runs with no model, a model, or code then a model,
+  with an optional gate first.
+- Source syncs are skills.
+- Ids become the skill's name.
+- Agent tasks are removed: a prompt that starts itself is a skill with a
+  trigger. Assistant tasks already on servers are deleted.
+- In the code, "skill" means the folder. On the Skills page it means a
+  prompt nothing starts.
+- The Skills page opens filtered to the skills you or the assistant made,
+  with a way to see all of them.
+- A skill that starts itself may change anything its tools allow.
+- Embedding calls do not count as model calls.
+
+## What a skill is
+
+A skill is one folder with one `SKILL.md`. The server makes one row from it,
+or one row per connected account for a source sync (`per_credential`,
+`applet_templates/mod.rs`).
+
+```
+skills/<name>/
+├── SKILL.md      name, description, allowed-tools, metadata
+├── scripts/      optional code
+├── references/   optional files the model may read (charts has one)
+├── assets/       optional files the skill uses
+├── view.html     optional view; a skill with a view is what people call a site
+└── tables/       optional tables the skill owns, append-only
+```
+
+A skill takes one of three paths.
+
+| Path | What runs | Example today |
 |---|---|---|
-| 2026-11-22 | He wanted the word out of the code and the database. | "I think we should rename for sites & tasks as such and rm applets" |
-| 2026-11-22 | If a folder on disk needs a word, it is "package". | "package if so yes, probably" |
-| 2026-11-22 | After the audit: one row per folder, and no table per word. | Asked "Keep one row per folder and drop the split into separate tables?", he answered "Yes, one row". |
+| Code | The program `metadata.run` names runs on its trigger. No prompt. | the Gmail sync, document extraction, backups |
+| Model | The body of `SKILL.md` is the prompt, run as an agent loop with the tools in `allowed-tools`. | weekly-review, morning-examen |
+| Code, then model | The program runs first, and what it returns is given to the prompt (`applet_runner/mod.rs:536-541`). | wiki-editor |
 
-Three answers he gave earlier that day were to the first version and do not
-stand as decisions now: sites and tasks as different tables, the server's
-tasks in the task table, and "One cut" over a staged rollout. Each was an
-answer about a split that is not happening.
+Any path may have a gate: read-only SQL that runs first, on the reader
+login (`applet_runner/run_sql.rs`, `server/faces.rs:415`). When it returns no
+rows, the run stops before anything else starts and costs nothing. The model
+sees what the gate returned. The gate applies only to runs that start
+themselves; a skill started from chat skips it
+(`applet_runner/mod.rs:446-458`).
 
-## Why one row
+"Code" means no prompt. A program can still call a model inside its own
+code: transcription, bookmark reading, photo reading and the nightly day
+chain all do. Rule 2 is how a skill says so.
 
-A folder on disk has one `SKILL.md`: one name, one description, one prompt
-and one trigger. The server rebuilds its row from that file on every start
-(`applet_templates/mod.rs`). A site, a skill and a task made from one folder
-would be three copies of one file's facts.
+### Examples
 
-The design record says the same of the table as it is:
-[applets.md](../record/applets.md), "a sync, a dashboard and a reminder are
-one row with different fields set".
+Both are invented.
 
-What the split would have cost, in short:
+A code skill with a gate, writing its own table:
 
-- It did not remove the derivation of what a row is. It moved it into the
-  task table, as a test of which columns are filled.
-- The server's syncs do not fit the to-do table. A to-do ends, has a due
-  date and a place in a list. A sync never ends.
-- A person would have seen one thing three times.
+```markdown
+---
+name: trip-costs
+description: Each night, totals what you spent on each trip you named, into its own table.
+metadata:
+  invoke: none
+  trigger: cron 0 0 3 * * *
+  gate: SELECT 1 FROM data_financial_transaction WHERE created_at > now() - interval '1 day' LIMIT 1
+  run: scripts/total.py
+---
+```
+
+A model skill with a gate:
+
+```markdown
+---
+name: plant-check
+description: Looks at your new plant photos and says which plant looks dry.
+allowed-tools: think sql_query
+metadata:
+  invoke: none
+  trigger: new data_content_photo
+  gate: SELECT id FROM new_rows WHERE extraction->>'subject' ILIKE '%plant%'
+  model: lite
+  limit: $0.02 per run, $0.10 per day
+---
+For each photo, say whether a plant in it looks dry...
+```
+
+## The rules that make the paths hold
+
+### Rule 1: `gate` is its own key
+
+Today `run` holds one value, a program or SQL, never both
+(`applet_templates/skill.rs:202-206`). With SQL and no prompt, the runner
+records the row count and returns (`applet_runner/mod.rs:474-481`). So a
+program cannot have a gate today, and nothing reads `run: sql` as anything
+but a gate in front of a prompt.
+
+- `gate:` holds the SQL. `run:` holds only a program.
+- A program after a gate is new behavior: the runner runs the gate, then the
+  program, and hands the program the rows.
+- A gate with nothing after it stays valid and records the row count, as a
+  SQL-only skill does today. `skill.rs:224` refuses that shape once `run` is
+  gone, so the reader changes with it.
+- Skills already saved on servers say `run: sql`. The reader accepts it as a
+  gate for one release with a dated `TODO`, and the setup tool writes `gate:`
+  from the same slice: its guidance (`crates/virtues-registry/src/tools.rs:1291`),
+  its `run` parameter and `explain_run_sql` (`api/applet_setup.rs:88, 222-229,
+  332`), the reader's error at `skill.rs:578`, and the comments in
+  `server/faces.rs:481, 567`.
+- This reverses slice 7 of [applet-shape.md](applet-shape.md), which put the
+  SQL into `run` (migration 0072).
+
+### Rule 2: a program that calls a model says which
+
+`model:` today is the prompt's slot. A missing key reads as `standard`
+(`skill.rs:242-250`), the writer only emits `deep` or `lite`
+(`skill.rs:498-501`), and the slot is stored only when there is a prompt
+(`skill.rs:341`). Ten shipped prompt skills have no `model:` line and run on
+Standard, wiki-editor and charts among them. So `model:` cannot also mean
+"this skill uses a model". A body already says that.
+
+- `model:` stays the prompt's slot, unchanged.
+- A new key, `models:`, lists the slots a program calls inside its own code:
+  `models: omni` for transcription and photo reading, `models: lite, omni`
+  for bookmark reading, `models: standard, lite` for the day chain.
+- A model call made inside a run whose skill has no prompt and no `models:`
+  is refused. The check sits in `BearerClient::post_json`
+  (`virtues_api/client.rs:717`), which every shipped model call goes
+  through, and which already reads the run id
+  (`VIRTUES_APPLET_RUN_ID`, `client.rs:987`). It is per route, because the
+  same client also carries calls that are not model calls, such as Plaid's
+  (`applet_runner/mod.rs:1115-1118`).
+- A `$ per run` limit does not reach a program today: `max_cost_micros`
+  reaches only the agent loop (`agent/applet_runner.rs:135`), and the
+  pre-run check covers only the daily cap (`applet_runner/limits.rs:227`).
+  The same check in `post_json` sums the run's spend and refuses past the
+  per-run limit.
+- A refused call gets a plain sentence in
+  `apps/web/src/lib/applets/palette.ts` (`PLAIN_REASONS`), not the raw
+  error. Limits for the four programs are set above what they spend on an
+  ordinary day: a refused transcription is a voice memo nobody can read.
+- Code people add runs in the sandbox, with no route to the server's API
+  (`applet_runner/sandboxed.rs`). It cannot spend the server's model money.
+  An author who declares `secrets:` can pay a provider with their own key
+  through the egress proxy.
+- An override file may set `model` today (`skill.rs:54`). It may not set
+  `models:`, so an override cannot turn model use on for a shipped program.
+- Embeddings go to the on-box embedding server or an endpoint set in
+  Settings (`search/embedder.rs`), not through `post_json`. They do not
+  count as a model call under this rule.
+- Nothing on screen says which path a skill takes. Where data goes is in the
+  manual and in [privacy-boundary.md](../build/privacy-boundary.md).
+
+### Rule 3: a skill that starts itself may change what its tools allow
+
+A skill starts one of two ways: from chat or the `/` menu, or by itself on a
+schedule, a data trigger or a webhook. Either way it may change anything its
+tools allow, including tasks, threads, people, places and links you made.
+
+What bounds a skill that starts itself is what bounds any skill:
+
+- `allowed-tools` in its `SKILL.md`, which says which records it can write;
+- its `limit:`, which caps what it spends and how long it runs;
+- its run history, which records each run and, after slice 3, the records
+  the run created, changed or deleted;
+- a deletion goes through `api::deletions` like any other, so it leaves a
+  tombstone.
+
+A skill may still ask before it changes something. The morning thread pass
+does: it suggests tasks, filings and archiving in the Inbox
+([thread-agent-plan.md](thread-agent-plan.md)), and stays as built.
+
+The tool that carries suggestions works only inside a thread pass today:
+`make_suggestion` refuses unless a pass is running
+(`tools/thread_pass.rs:31-35`), and `propose` (`api/suggestions.rs:187`)
+needs a thread, accepts only task, file or archive (migration 0116), keeps
+one suggestion per thread per day, and has no author. A second skill that
+wants to ask first needs it widened: a nullable thread, more kinds, an
+author column, a daily cap per author, and new copy for the Triage row
+(`apps/web/src/lib/components/inbox/SuggestionDetail.svelte:35`).
+
+## How it fits the Agent Skills spec
+
+`SKILL.md` already follows the open spec (agentskills.io).
+
+- **The same as the spec:** `name` and `description` (required), `license`,
+  `compatibility`, `allowed-tools`, a `metadata` map of strings, and the
+  folders `scripts/`, `references/` and `assets/`. The runner offers
+  `references/` to the model (`agent/applet_runner.rs:128`).
+- **Ours, under `metadata`:** `invoke`, `trigger`, `gate`, `run`, `model`,
+  `models`, `limit`, `source`, `writes`, `secrets`, `enabled`, `icon`,
+  `color`, `forked-from`, `id`. The spec allows extra keys there.
+- **Ours, beside `SKILL.md`:** `view.html` and `tables/`. The spec allows
+  extra files.
+- **Where we differ, and should not:** the reader refuses any `metadata` key
+  it does not know (`skill.rs:165`) and any unknown name in `allowed-tools`
+  (`skill.rs:947`). A skill from the market, with `author` or `version` in
+  its metadata, is refused. The reader should ignore unknown metadata keys,
+  drop unknown tool names, and say on the skill's page what it ignored.
+- **Where we differ on purpose:** in the spec a model always reads the
+  skill. Ours can run a program on a trigger with no model.
+- **Not self-contained yet:** a shipped program is named by its binary
+  (`skill.rs:1326`), and its source sits in a second folder
+  (`applets/bookmark-enrichment/` holds `SKILL.md`, `applets/bookmark_enrichment/`
+  holds `main.rs`).
 
 ## What a row is, said once
 
-The server says what a row is, in one place: `derived_kind` in
-`scheduler/applets.rs`, returned as `kind` by the list, the detail and the
-PATCH. A view is a site, a program is the server's task, a prompt that
-starts itself is the assistant's task, and a prompt nothing starts is a
-skill.
+`kind_of` in `scheduler/applets.rs:1029` is the one rule that says what a
+row is; `derived_kind` wraps it. Today it gives four kinds: a site (it has a
+view), the server's task (a program), the assistant's task (a prompt that
+starts itself), and a skill (a prompt nothing starts). With agent tasks
+removed it gives three: site, server task, and skill. A prompt that starts
+itself is a skill with a trigger, listed on the Skills page with when it
+runs. Whether a row has a view is a file on disk, so the kind is worked out
+when it is asked for.
 
-Whether a row has a view is a file on disk, so `kind` is worked out when it
-is asked for and is not a stored column.
+Who made a row is worked out the same way, from where its folder lives:
+`origin_of` (`scheduler/applets.rs:1008`) gives system, user, ai or source.
+The server's own work has `invoke: none` and is listed only on Server
+tasks.
 
-## What follows
+- **The Skills page** opens filtered to yours (`origin_of` user or ai), with
+  a way to see all of them, the built-in ones included.
+- **The `/` menu** lists yours, and typing a name finds a built-in one too,
+  so `/weekly-review` works on a new server.
 
-None of these is a rename. Items 1 and 3 were built on `wave` on 2026-11-22,
-with tests, and seen in a scratch app.
+## Slices
 
-1. **The web's copy of the rule is gone.** `kindOf` in
-   `apps/web/src/lib/applets/kind.ts` repeated the server's rule for a
-   server from before `kind`, which the app never meets, since the server
-   ships it. `Applet.kind` is required and the app reads it. `startsItself`
-   stays: server tasks are grouped by it, and it says whether a site has a
-   refresh.
-2. **Merge and run what is waiting.** Pull request 15 carries the last of
-   the task, skill and site work. It has not run on a real server.
-3. **Four simplifications** from the audit's experience review:
-   - **A server task is one page.** Its page had a side for the task, which
-     listed its runs, and an Options side, which listed them again. It is
-     now one page: what it does, what needs you with the fix beside it, when
-     it runs, its runs and its technical details. The review asked for a
-     server task to open on the same page as any other task. That page is a
-     row in `app_tasks`, and the owner's decision keeps the server's work
-     out of that table, so the server task has a page of its own built the
-     same way.
-   - **A site with nothing to run has no switch and no Options toggle**
-     (`isPlainSite`: no refresh, no prompt, no program). Its switch did
-     nothing to its view. Options is in its More menu, with a way back to
-     the site. The Sites door no longer calls one "Off" or "Not run yet".
-   - **The Skills page and the `/` menu are one list.** The menu lists yours
-     first, as the page does, and leaves out a skill turned off on the page.
-     Each row on the page says the `/name` that starts it. The menu has
-     Manage skills beside New skill, which opens the page in a tab beside
-     the chat.
-   - **The delete dialog says what goes with the thing**: "/packing-list
-     leaves the / menu", "its refresh stops". It no longer prints the
-     schema name of its tables, which showed the word "applet".
+In order. None is built.
 
-## Open questions
+1. **The manifest.** `gate:` and the runner change that lets a program run
+   after one; `run: sql` read as a gate for one release; the setup tool,
+   its guidance and `AUTHORING.md` rewritten around the three paths; the
+   reader ignoring unknown metadata keys and tool names.
+2. **The model check.** `models:` on transcription, bookmark reading, photo
+   reading and the day chain; the check and the per-run sum in `post_json`;
+   a test for each; the plain reason for a refused call.
+3. **What a run changed.** A run that started itself records the records it
+   created, changed or deleted, on its run history. Widening `suggest` for a
+   second skill waits until a skill needs it.
+4. **The thread pass becomes a skill.** This reverses the choice in
+   [thread-agent-plan.md](thread-agent-plan.md), slice 1, that the pass has
+   no skill file and no runner change. The runner needs three things it
+   does not have: one run per row the gate returns (today fan-out is one row
+   per account, made when the folder is read, and a data trigger is one run
+   per batch, `scheduler/watch.rs`), a thread id in the run's context with
+   the pass's evidence pack and its handles (`thread_pass.rs:90-97`), and a
+   step limit in `limit:` (the agent loop has a fixed `max_steps`,
+   `agent/mod.rs:87`; the pass stops at 8 and runs its last step with no
+   tools, `thread_pass.rs:63`).
+5. **Agent tasks removed.** See [Removing agent tasks](#removing-agent-tasks).
+   It comes before the ids, so the migration that rewrites ids has fewer
+   columns to reach.
+6. **The ids.** See [The ids](#the-ids).
+7. **The rename, in two releases.** See [The rename](#the-rename).
 
-Each is for the owner, with what I would pick.
+What stays in code, in the server's own loops (`server/mod.rs`,
+`spawn_background`):
 
-| # | Question | Pick |
-|---|---|---|
-| Q1 | With one row per folder, does the code's word still change from "applet" to "package"? Example: the table `app_applets` would become `app_packages`, and the folder `applets/` would become `packages/`. | No. Nobody sees the word, a table rename breaks text saved on servers, and seven things outside the server would have to change in step (the record lists them). |
-| Q2 | A repeating task of the assistant's is stored twice: its row, and a row in `app_tasks` that stands for it in your list. Does the second row stay? | Yes, until it has run on a real server. It gives the task a page, a thread, notes and a history. Take it out only if it keeps producing defects. |
-| Q3 | Is "Keep this answered" worth designing? On any reply you would say keep it, and get one page for that standing question: the chart on top, the written answers under it by date, and one line saying when and how it runs. Example: a Sunday sleep review whose chart and words are on one page, where today the chart is in Sites and the words are in Tasks. | Yes, as an experience to sketch first. It fits one row per folder: one folder with a view, a prompt and a schedule. |
-| Q4 | Two smaller ideas from the review: handing a to-do to a skill ("Plan the Lisbon trip", with Trip planner), and giving a skill a schedule from where you ran it ("Do this every Sunday"). Build either? | The second first. It is one more way to reach what setup already makes. |
+- **People, place and merchant matching** (`maintenance/entity_resolver.rs`).
+  It rebuilds visits at startup so it never races the writer, and the
+  threads, the day chain and the people pages read what it writes. A switch
+  on Server tasks would let a person turn off their own record.
+- **Notes** (`api/notes.rs`). Its loop only records when a note was first
+  seen; reading a note writes nothing.
+- **The day picture** (`api/day_picture.rs`). It writes into a page's live
+  document state, which a skill run does not have.
+- **The loops that run the server itself**: telemetry, the model catalog,
+  the scheduler, the sweeper, updates, pairing and the review pair code,
+  maps, credential lapse, the outbox, the console socket, the document save
+  processor, and the setup pass's resume.
+
+## Removing agent tasks
+
+A task assigned to the assistant comes in two forms today, and both go.
+
+- **A request**: a one-time task with `assignee = 'assistant'`, worked
+  headlessly by `task_runner.rs`, which ends at `ready` with a result to
+  accept (migration 0059). The assistant can hand it back with
+  `give_back_task`.
+- **A standing task**: the row in `app_tasks` that stands for a skill with
+  a schedule (`app_tasks.applet_id`, migration 0098), kept in step by
+  `api/repeating_tasks.rs` and opened by `open_standing_task`
+  (`api/tasks.rs:1345`).
+
+What goes:
+
+- Server: `task_runner.rs` and its loop in `server/mod.rs`,
+  `api/repeating_tasks.rs`, the request queries in `api/tasks.rs` (the
+  `assignee = 'assistant'` branches near lines 1175, 1258, 1324 and 1372),
+  the tool `give_back_task`, the `assignee` argument of the task tools, and
+  the request prompt.
+- Rows and columns, in a claimed migration: every assistant task, request
+  or standing, is deleted; then `assignee`, the `ready` status, `result`,
+  `result_url`, `next_run_at`, `attempts`, `applet_id` and the queued index
+  are dropped. `chat_id` stays only if something else reads it.
+- App: `lib/tasks/requests.ts` and `lib/tasks/standing.ts` with their
+  tests, the assistant branch of `nextMove` and the "With the assistant"
+  section and shelf (`lib/inbox/items.ts`, `InboxView.svelte`), the
+  Assignee property, and the assignee choice in `NewTaskDialog.svelte` and
+  `TaskDetail.svelte`.
+- Plans that describe them: requests in [tasks-plan.md](tasks-plan.md),
+  slice D in [task-skill-site-plan.md](task-skill-site-plan.md), and the
+  "With the assistant" work in [inbox-list-plan.md](inbox-list-plan.md).
+  No manual page describes requests.
+
+Something you want done once is a chat. Something you want done on a
+schedule is a skill with a trigger, and its output is its pages and its run
+history.
+
+## The ids
+
+Ids become the skill's name:
+
+- A shipped skill: its name, `google-gmail-sync`.
+- One account's row of a source sync: the name, a dot, the account id,
+  `google-gmail-sync.<account id>`. A dot is safe in the webhook path.
+- A skill of yours: its name. The `applet_user__` prefix goes, so the reader
+  refuses a skill of yours whose name a shipped skill already has. Today
+  the prefix is the only thing keeping them apart.
+
+What has to change with it:
+
+1. **A claimed migration** rewrites every column that holds an id: runs,
+   run outputs and requests, `app_ai_calls`, tools turned off in Settings
+   (`api/capabilities.rs`), attention keys, and run outputs that name
+   `applet_<name>.<table>`.
+2. **Code that reads meaning out of an id**: `applet_slug`
+   (`scheduler/applets.rs:268`), `template_for_applet_id`
+   (`applet_templates/mod.rs:1329`), the id built from the folder path
+   (`applet_templates/skill.rs`), the prefix match in `google_push.rs:24`,
+   and the web's address reader.
+3. **A `former_id` column** for what SQL cannot reach:
+   - A paired phone keeps the ids from pairing until it is paired again,
+     and a Mac asks again only when a post is refused. The webhook route
+     answers to `former_id` while any device paired before the change is in
+     use.
+   - A page with a site placed in it stores the old id in its content, in
+     the `virtues-applet` block's `ref`. The block resolves `former_id`.
+   - Links in pages and chat text, and tabs kept in a browser, hold old
+     addresses. The address reader resolves them.
+4. **The pairing replies and the device-ids route** send the new ids, so a
+   device picks them up when it next pairs or asks.
+
+The schema a skill's tables live in, `applet_<name>`
+(`scheduler/applets.rs:257`), is a separate name from the id. It is renamed
+with the other stored names below.
+
+## The rename
+
+The code's names change from applet to skill, and the names the model and
+people read change with them, so nobody meets two words for one thing.
+
+- Rust modules and types, the folder `applets/` in the repo, the crate
+  `virtues-applets`, and the web app's identifiers.
+- What the model reads: the setup tool's description ("An applet is a short
+  file", `tools.rs:1291`), the SQL catalog's description of the tables, and
+  the tool names `applet`, `use_applet` and `update_applet_memory`. Stored
+  chats draw a tool call by its name (`apps/web` tool presentation), so the
+  old names stay readable there.
+- The command `virtues applet`.
+- `AUTHORING.md`, `docs/understand/glossary.md:123-126` (a skill there is
+  instructions the assistant follows), and a page in `docs/whats-new/` for
+  each slice that changes what an author writes.
+- The names left from the rename before this one: the runner's "action"
+  comments, `connect_from_env("virtues-action-…")`, and the old
+  `VIRTUES_ACTIONS_*` variables.
+- The lints that test for a folder named `applets` (`arch-lint.sh:207-210`,
+  `check-swallowed-queries.sh:95`).
+- Saved web state: tab types `applet`, `applets` and `applet-view`, and the
+  sidebar door `applets` in the profile, are read in their old form and
+  written in the new one.
+
+### The stored names, in two releases
+
+Each of these is saved on servers, in backups, in paired devices or in
+pages, so each needs a release that reads both names before one that writes
+only the new name. A server can skip a release (nothing makes an upgrade
+stop at a given one), so the first release also adds that stop: an upgrade
+from before release A to anything after it installs A first.
+
+Release A reads both names and writes the new ones. Release B stops reading
+the old ones, except where noted.
+
+| Stored name | Where it is saved | Release A | Release B |
+|---|---|---|---|
+| Tables `app_applets`, `app_applet_runs`, `app_applet_run_outputs`, `app_applet_run_requests`, `app_applet_schema_migrations` | the database | a claimed migration renames them to `app_skills`, `app_skill_runs` and so on | nothing left |
+| Text that names those tables or an `applet_` schema | gates and prompts in skills saved in the state root, table files (checksummed, `tools/applet_schema.rs`), one shipped prompt and one shipped program (`applet_daily_readings`) | the reader rewrites the names in saved skill files once, keeps a copy of each file it changed, and records new checksums; shipped files are changed in the repo | nothing left |
+| Schemas `applet_<name>` | the database | `ALTER SCHEMA … RENAME TO skill_<name>` in the same migration | nothing left |
+| Values `applet` in `app_ai_calls.feature`, `app_publications.producer_kind`, `app_visits.kind`, attention keys, the lake's kind and its `applets/<name>/` prefix, the crash reporter's `applet:` tag | the database, the lake | a migration rewrites the values; the lake folder is moved | nothing left |
+| Roles `virtues_applet_writer`, `virtues_face_reader` | the Postgres cluster, `pg_hba.conf`, and each login's password, which is an HMAC over the role name (`database/restricted.rs:61-66`) | the upgrade, as `postgres`, renames each role (`ALTER ROLE … RENAME TO virtues_skill_writer`, `virtues_view_reader`), resets both passwords from the new names, rewrites the `pg_hba.conf` lines and reloads; the installer's `SEPARATION_ROLES` and `platform/postgres.rs` change with it | nothing left |
+| Folders in the release archive, `applets` and `applets-bin` | release archives; the previous release's upgrader looks for them (`cli/upgrade.rs:173-176`) | the archive carries `skills` and `skills-bin`, and also the old names; the upgrader reads either | the archive carries only the new names |
+| Installed paths `/usr/local/share/virtues/applets`, `applets-bin`, the state root `/var/lib/virtues/applets`, `.applet-state/` | each server's disk | the upgrade moves them, and the server reads either | old paths no longer read |
+| Variables `VIRTUES_APPLETS_DIR`, `VIRTUES_APPLETS_BIN_DIR`, `VIRTUES_APPLET_STATE_DIR`, `VIRTUES_APPLET_RUN_ID`, and the old `VIRTUES_ACTIONS_*` | each server's env file | the upgrade rewrites the env file, and the server reads either | old names no longer read |
+| Routes under `/api/applets` and `/api/face`, `/face/` | the CLI, outside agents, saved links | new routes under `/api/skills`; the old ones answer as well. `GET /api/skills` lists the `/` menu today, so the menu moves to its own path first | old routes removed |
+| Ids `applet_…` | devices, pages | see [The ids](#the-ids) | `former_id` stays while a device paired before A is in use |
+| The page block `virtues-applet` | page content, which SQL cannot rewrite | the document contract gains `virtues-site`; the reader reads the old tag and writes the new one when the page is next saved | old tag still read |
+| The pairing key `applet_ids` and the Mac's `appletIds` | pairing replies, the Mac's config | replies carry `skill_ids` and `applet_ids`; the native apps read either | `applet_ids` dropped once no app older than A is in use |
+| Backup members `applets/…` | backup archives already taken | restore reads either | restore keeps reading the old names, because old backups exist |
+
+The last three rows keep reading an old name after B. Each gets a comment
+saying which saved data needs it, which is the only reason a removed name
+may stay in code.
 
 ## Traps
 
-- **A rename is larger than it looks.** The record counts about 370 files,
-  and names the gates, table files and prompts saved on servers that name a
-  table, a schema or an id.
-- **An id is read for meaning.** Code takes the folder, the schema and
-  whether it is yours out of an id's text. A change to how ids are made is a
-  change to those readers.
-- **`kind` cannot be a stored column** while a view is a file: the two would
-  drift whenever a file is added or removed by hand.
+- **An id is read for meaning** until slice 6 rewrites its readers.
+- **`kind` cannot be a stored column** while a view is a file.
+- **Shipped code is trusted.** The check in `post_json` is the only thing
+  that stops a shipped program calling a model it did not list. A call that
+  goes around `BearerClient` is not seen.
+- **A limit that is too low stops the record.** Transcription, photo
+  reading and the day chain fail a run that hits its limit.
+- **Two folders per shipped program** until a later change gives each skill
+  one folder.
+- **The roles are cluster objects.** Only `postgres` can rename them, the
+  server's own login cannot, and every platform the release script targets
+  (Ubuntu, Arch, macOS) has to be tried. A role renamed without its password
+  reset locks both logins out.
+- **Rewriting saved skill files writes to files a person made.** It keeps a
+  copy of each file it changes, and it is tried on a copy of a real server's
+  snapshot before release A.
 
 ## Not in this plan
 
-- Any table per word, and any move of the server's work into `app_tasks`.
-- A rename, unless Q1 is answered yes.
-- One runner for one-time requests and scheduled work.
+- A table per word, and any move of the server's work into `app_tasks`.
+- Which skills do the thread, linking and conversation work. The shape here
+  is what they are built on.

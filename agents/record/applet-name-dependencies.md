@@ -2,9 +2,11 @@
 
 Written on 2026-11-22, from an audit of a plan to take the word "applet" out
 of the database and the code. The owner decided that day to keep one row per
-folder, so no rename is planned. This is the inventory the audit produced,
-kept for whoever weighs a rename again: it is what such a change would have
-to reach.
+folder. On 2026-11-29 the code's word, the ids and the stored names were set to
+change to skill; [applet-removal-plan.md](../plan/applet-removal-plan.md) plans
+it. This is the inventory the audit produced: it is what such a change has
+to reach. One line below is out of date: the web no longer repeats the kind
+rule, and reads `kind` from the server (`apps/web/src/lib/applets/kind.ts`).
 
 The lists come from three reviews of the code on `wave`. The claims marked
 in the audit as checked were read in the code a second time: the fan-out of
