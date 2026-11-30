@@ -718,6 +718,7 @@ mod tests {
     /// A page saved before version 4 holds its site block as an `applet`
     /// element. Reading it gives a `site` node, and putting the page back in
     /// the contract writes it under the new name with its attributes and id.
+    #[cfg(feature = "yjs")]
     #[test]
     fn a_block_under_its_former_name_is_written_back_under_the_new_one() {
         use yrs::{WriteTxn, Xml, XmlElementPrelim, XmlOut};
