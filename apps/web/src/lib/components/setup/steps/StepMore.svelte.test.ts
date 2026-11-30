@@ -40,8 +40,12 @@ vi.mock('$lib/components/sources/ImportCard.svelte', () => ({
 		forms.importing.push(props.sourceId);
 	},
 }));
+// `connectsLaterInSetup` stays the real rule.
 const dispatch = vi.hoisted(() => ({ connectIntent: vi.fn(), reloadOnReturn: vi.fn() }));
-vi.mock('$lib/components/sources/connectDispatch', () => dispatch);
+vi.mock('$lib/components/sources/connectDispatch', async (orig) => ({
+	...(await orig<Record<string, unknown>>()),
+	...dispatch,
+}));
 
 const { default: StepMore } = await import('./StepMore.svelte');
 
@@ -173,6 +177,15 @@ describe('connecting a row', () => {
 		expect(api.listSourceCatalog).toHaveBeenCalledTimes(1);
 	});
 
+	it('leaves a source signed in at its site for later, with no Connect button', async () => {
+		const login = { url: 'https://x.example.com/login', cookies: ['session'] };
+		await open([source('x', 'X', { auth_kind: 'api_key', fields: ['session'], login })]);
+
+		expect(target.querySelector('.more-row')?.textContent).toContain('Set this one up later in Virtues');
+		expect(button('Connect X')).toBeUndefined();
+		expect(dispatch.connectIntent).not.toHaveBeenCalled();
+	});
+
 	it("says a failed connect in the step's words and logs the server's", async () => {
 		const error = vi.spyOn(console, 'error').mockImplementation(() => {});
 		dispatch.connectIntent.mockResolvedValue({ kind: 'error', message: '502 Bad Gateway from the proxy' });
@@ -233,6 +246,14 @@ describe('a connected row', () => {
 		await open([source('amazon', 'Amazon', { auth_kind: 'api_key', credential_count: 1 })]);
 		expect(text()).toContain('Connected');
 		expect(button('Add another Amazon account')).toBeUndefined();
+	});
+
+	it('offers no second account for a source signed in at its site', async () => {
+		const login = { url: 'https://x.example.com/login', cookies: ['session'] };
+		await open([source('x', 'X', { auth_kind: 'api_key', credential_count: 1, login })]);
+		expect(text()).toContain('Connected');
+		expect(text()).not.toContain('Set this one up later');
+		expect(button('Add another X account')).toBeUndefined();
 	});
 });
 

@@ -20,6 +20,11 @@
 	its own credential, through virtues-api's Truto route as well, so a second
 	Google account sits beside the first.
 
+	A source signed in by logging in to its site (X, Instagram) says "Set this
+	one up later in Virtues" where its Connect button would be
+	(`connectsLaterInSetup`): that login needs the app's Browser pane, which
+	Setup does not have.
+
 	A failed connect is said in the step's own words, and the error itself
 	goes to the console.
 
@@ -41,7 +46,7 @@
 	import TextAction from "$lib/components/TextAction.svelte";
 	import ApiKeyConnectModal from "$lib/components/sources/ApiKeyConnectModal.svelte";
 	import ImportCard from "$lib/components/sources/ImportCard.svelte";
-	import { connectIntent, reloadOnReturn } from "$lib/components/sources/connectDispatch";
+	import { connectIntent, connectsLaterInSetup, reloadOnReturn } from "$lib/components/sources/connectDispatch";
 	import {
 		listCredentials,
 		listSourceCatalog,
@@ -99,9 +104,10 @@
 	}
 
 	/** A sign-in or key source takes a second account. A download is
-	 *  imported again from its own form. */
+	 *  imported again from its own form, and a site login waits for Sources. */
 	function takesAnother(s: SourceCatalogItem): boolean {
-		return !isImportSource(s.id) && (s.auth_kind === "via_proxy" || s.auth_kind === "api_key");
+		if (isImportSource(s.id) || connectsLaterInSetup(s)) return false;
+		return s.auth_kind === "via_proxy" || s.auth_kind === "api_key";
 	}
 
 	// ── kinds ─────────────────────────────────────────────────────────────
@@ -232,6 +238,8 @@
 												<span class="more-end" class:more-end-on={on}>
 													{#if on}
 														<span class="more-on">Connected</span>
+													{:else if connectsLaterInSetup(s)}
+														<span class="more-later">Set this one up later in Virtues</span>
 													{:else if importing !== s.id}
 														<Button
 															variant="secondary"
@@ -400,6 +408,22 @@
 		white-space: nowrap;
 		text-overflow: ellipsis;
 		animation: more-fade 0.3s var(--ease-premium) backwards;
+	}
+	/* In place of the button, for a source Setup leaves for later. It wraps
+	   rather than ending in an ellipsis, so the whole sentence shows. */
+	.more-later {
+		display: block;
+		font-size: var(--text-small);
+		line-height: 20px;
+		color: var(--color-foreground-subtle);
+		text-align: end;
+		text-wrap: balance;
+	}
+	/* On a phone it takes two lines, leaving the description its room. */
+	@container (max-width: 480px) {
+		.more-later {
+			max-width: 120px;
+		}
 	}
 	.more-import {
 		padding: 0 16px 16px;
