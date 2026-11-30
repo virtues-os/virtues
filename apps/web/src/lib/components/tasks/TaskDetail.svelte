@@ -177,7 +177,7 @@
 			}
 			toast(`You'll see it again ${remindPhrase(when, new Date())}`);
 		} catch (e) {
-			toast.error("Your server couldn't save that reminder", { description: e instanceof Error ? e.message : undefined });
+			toast.error("Your server couldn't move that task to later", { description: e instanceof Error ? e.message : undefined });
 		}
 	}
 
@@ -191,7 +191,7 @@
 				if (fetched?.id === id) fetched = saved;
 			}
 		} catch (e) {
-			toast.error("Your server couldn't remove that reminder", { description: e instanceof Error ? e.message : undefined });
+			toast.error("Your server couldn't remove that time", { description: e instanceof Error ? e.message : undefined });
 		}
 	}
 
@@ -516,7 +516,7 @@
 				<!-- The reminders still to come, each with a menu that takes it off,
 				     then the way to set one. A reminder keeps the task out of the
 				     Inbox until its time. -->
-				<dt>{upcoming.length > 1 ? 'Reminders' : 'Reminder'}</dt>
+				<dt>Later</dt>
 				<dd class="many">
 					{#each upcoming as r (r.id)}
 						<Popover placement="bottom-start" offset={4}>
@@ -524,15 +524,15 @@
 								<button type="button" class="val" onclick={toggleReminder}>{remindLabel(new Date(r.remind_at), new Date())}</button>
 							{/snippet}
 							{#snippet children({ close })}
-								<div class="menu" role="menu" aria-label="This reminder">
-									<MenuItem label="Remove this reminder" onclick={() => { close(); void unremind(r.id); }} />
+								<div class="menu" role="menu" aria-label="This time">
+									<MenuItem label="Remove this time" onclick={() => { close(); void unremind(r.id); }} />
 								</div>
 							{/snippet}
 						</Popover>
 					{/each}
 					<Popover bind:open={remindOpen} placement="bottom-start" offset={4}>
 						{#snippet trigger({ toggle: toggleRemind })}
-							<button type="button" class="val unset" aria-label={upcoming.length > 0 ? 'Add a reminder' : undefined} onclick={toggleRemind}>
+							<button type="button" class="val unset" aria-label={upcoming.length > 0 ? 'Add another time' : undefined} onclick={toggleRemind}>
 								{#if upcoming.length > 0}<Icon icon="mynaui:plus" width="14" />{:else}None{/if}
 							</button>
 						{/snippet}

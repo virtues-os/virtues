@@ -383,14 +383,14 @@
 								<button
 									type="button"
 									class="remind"
-									aria-label={`Remind me about ${it.title}`}
-									title="Remind me (H)"
+									aria-label={`Set ${it.title} for later`}
+									title="Later (H)"
 									onclick={(e) => {
 										e.stopPropagation();
 										onRemind?.(it.key);
 									}}
 								>
-									<Icon icon="mynaui:bell-snooze" width="16" />
+									<Icon icon="mynaui:clock-circle" width="16" />
 								</button>
 							{/if}
 						</li>

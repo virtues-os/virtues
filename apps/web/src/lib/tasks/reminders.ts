@@ -3,6 +3,10 @@
  * page. A task takes any number of them (`Task.reminders`). A reminder
  * still to come keeps the task out of the Inbox until its time, and the
  * task comes back at each one.
+ *
+ * Nothing is sent when a reminder's time comes: the task only returns to
+ * the Inbox. So the app calls this "Later", and "reminder" stays the word
+ * in code and in the API.
  */
 import type { Task, TaskReminder } from '$lib/api/client';
 import { fromIsoDay, readDue } from './due';

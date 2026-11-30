@@ -356,12 +356,12 @@
 				description: task.title,
 				action: made ? { label: 'Undo', onClick: () =>
 							void tasksStore.unremind(task.id, made.id).catch((e) =>
-								toast.error("Your server couldn't take that reminder off", { description: e instanceof Error ? e.message : undefined }),
+								toast.error("Your server couldn't bring that task back", { description: e instanceof Error ? e.message : undefined }),
 							) } : undefined,
 			});
 		} catch (e) {
 			console.error('[InboxView] saving the reminder failed:', e);
-			toast.error("Your server couldn't save that reminder", { description: 'The task is still here. Try again' });
+			toast.error("Your server couldn't move that task to later", { description: 'The task is still here. Try again' });
 		}
 	}
 	/** Finish a task from its check in the list, with the way back. A task that recurs says its own. */
@@ -386,7 +386,7 @@
 	/** The menu a right-click on a row opens. */
 	function rowMenu(e: MouseEvent, it: InboxItem) {
 		const menu: ContextMenuItem[] = [];
-		if (it.task && !it.reminded) menu.push({ id: 'remind', label: 'Remind me', icon: 'mynaui:bell-snooze', shortcut: 'H', action: () => askRemind(it.key) });
+		if (it.task && !it.reminded) menu.push({ id: 'remind', label: 'Later', icon: 'mynaui:clock-circle', shortcut: 'H', action: () => askRemind(it.key) });
 		if (it.kind === 'task' && it.task) menu.push({ id: 'done', label: 'Mark done', icon: 'mynaui:check', shortcut: 'X', action: () => finish(it) });
 		if (it.kind === 'task' && it.task && it.triage) menu.push({ id: 'keep', label: 'Keep as is', icon: 'mynaui:archive', shortcut: 'E', action: () => void keepAsIs(it.task!) });
 		if (it.suggestion) {
@@ -893,7 +893,7 @@
 		...ARRANGEMENTS.map(
 			(a): ContextMenuItem => ({ id: a, label: ARRANGE_LABEL[a], role: 'menuitemradio', checked: a === arrange, action: () => setArrange(a) }),
 		),
-		{ id: 'reminded', label: 'Show reminded', role: 'menuitemcheckbox', checked: showReminded, dividerBefore: true, action: () => void (showReminded = !showReminded) },
+		{ id: 'reminded', label: 'Show tasks set for later', role: 'menuitemcheckbox', checked: showReminded, dividerBefore: true, action: () => void (showReminded = !showReminded) },
 	];
 	const newItems = (): ContextMenuItem[] => [
 		{ id: 'task', label: 'New task', shortcut: 'C', action: newTaskHere },
@@ -938,7 +938,7 @@
 		<p class="para">Tasks you add show up here. So do notes and questions from your server, once it has something to read.</p>
 		{#if anyReminded}
 			<p class="para">
-				The tasks you asked to be reminded of are out until their time.
+				The tasks you set for later are out until their time.
 				<TextAction inline onclick={() => (showReminded = true)}>Show them</TextAction>.
 			</p>
 		{/if}
@@ -1028,7 +1028,7 @@
 				{#if upkeepRows.length > 0}
 					<button type="button" class="zero-note lq" onclick={() => pick(upkeepRows[0].key)}>Your server needs a look</button>
 				{:else if anyReminded}
-					<button type="button" class="zero-note lq" onclick={() => (showReminded = true)}>Show tasks waiting on a reminder</button>
+					<button type="button" class="zero-note lq" onclick={() => (showReminded = true)}>Show tasks set for later</button>
 				{/if}
 			</div>
 		</div>
@@ -1269,8 +1269,8 @@
 		<!-- The reminder bar: in the middle of the page, over the list and the thing beside it. -->
 		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 		<div class="remind-veil" onclick={() => (reminding = null)}>
-			<div class="remind-bar" role="dialog" aria-label="Remind me" tabindex="-1" onclick={(e) => e.stopPropagation()}>
-				<p class="remind-about">Remind me about {remindItem.title}</p>
+			<div class="remind-bar" role="dialog" aria-label="Later" tabindex="-1" onclick={(e) => e.stopPropagation()}>
+				<p class="remind-about">When should {remindItem.title} come back?</p>
 				<RemindChoices {now} onPick={(when) => remindAt(remindItem, when)} />
 			</div>
 		</div>

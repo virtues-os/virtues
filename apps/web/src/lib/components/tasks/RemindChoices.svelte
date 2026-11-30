@@ -28,7 +28,7 @@
 
 	/** The row under the field: what it says, and what pressing it or Return does. */
 	const row = $derived.by((): { says: string; act: (() => void) | null } => {
-		if (when) return { says: 'Remind me then', act: () => onPick(when) };
+		if (when) return { says: 'Bring it back then', act: () => onPick(when) };
 		if (known || asked.is === 'read') return { says: 'That time has passed', act: null };
 		if (asked.is === 'asking') return { says: 'Your server is reading it…', act: null };
 		if (asked.is === 'unread') return { says: "Your server couldn't read that as a day or a time", act: null };
@@ -45,7 +45,7 @@
 		bind:this={field}
 		bind:value={text}
 		type="text"
-		aria-label="When to remind you"
+		aria-label="When it comes back"
 		placeholder="Type a day or a time, like fri 9am"
 		onkeydown={(e) => {
 			if (e.key !== 'Enter' || !row.act) return;

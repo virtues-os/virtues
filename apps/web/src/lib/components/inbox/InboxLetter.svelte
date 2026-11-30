@@ -229,8 +229,8 @@
 			<article class="letter" aria-label="Letter">
 				<div class="stamp">{letterStamp('day', now)}</div>
 				{#if allReminded}
-					<h1 class="lede">Nothing needs you until a reminder brings something back.</h1>
-					<p class="para first">The things you asked to be reminded of come back to this letter on their day.</p>
+					<h1 class="lede">Nothing needs you until a task you set for later comes back.</h1>
+					<p class="para first">The tasks you set for later come back to this letter on their day.</p>
 				{:else}
 					<h1 class="lede">Your letter has nothing in it yet.</h1>
 					<p class="para first">Your server writes this letter from your tasks, your threads and what it notices. Add a task, or connect a source for it to read.</p>
