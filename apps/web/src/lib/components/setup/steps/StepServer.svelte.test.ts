@@ -191,13 +191,18 @@ describe('Where Virtues runs', () => {
 		await vi.waitFor(() => expect(prePair.serversOnNetwork).toHaveBeenCalled());
 	});
 
-	it('shows an iPhone the mini computer and a server set up before, then the scan', () => {
+	it('opens an iPhone on the scan, with the server choices one press away', () => {
 		platform.isIOS = true;
 		platform.isMacOS = false;
 		prePair.canJoinExisting = true;
 		mounted = mount(StepServer, { target, props: { onpaired: vi.fn() } });
 		flushSync();
 
+		// A phone is nearly always joining a server that exists.
+		expect(target.querySelector('h1')?.textContent).toBe("Scan your server's code");
+		expect(prePair.serversOnNetwork).not.toHaveBeenCalled();
+		button("I don't have a server yet")!.click();
+		flushSync();
 		expect(target.querySelector('h1')?.textContent).toBe('Where Virtues runs');
 		expect(text()).toContain('A separate server');
 		expect(text()).not.toContain('for now');
@@ -583,8 +588,6 @@ describe('Finding the server', () => {
 		prePair.canJoinExisting = true;
 		mounted = mount(StepServer, { target, props: { onpaired: vi.fn() } });
 		flushSync();
-		button('Find my server')!.click();
-		flushSync();
 		expect(h1()).toBe("Scan your server's code");
 		expect(text()).toContain('Your server printed a QR code when it finished installing.');
 
@@ -597,7 +600,7 @@ describe('Finding the server', () => {
 		button('scan the code it shows')!.click();
 		expect(prePair.joinExisting).toHaveBeenCalledTimes(2);
 
-		button('Back')!.click();
+		button("I don't have a server yet")!.click();
 		flushSync();
 		button('Find my server')!.click();
 		flushSync();
