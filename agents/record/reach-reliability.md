@@ -98,9 +98,20 @@ first):
   1.2 signs stateless resets with a key it draws at random for each endpoint
   (`Blake3HmacKey::new` in its `socket.rs`), with no setting to keep one, so
   the client discards the restarted server's resets. Every 6 s status probe in
-  that window timed out. `VirtuesIrohClient::request_idempotent` gives a held
-  connection 3 s to answer the `/auth/session` probe, then drops it and dials
-  again, so the first probe after a restart gets through.
+  that window timed out, and pages open in the app hung on the loopback.
+
+  The fix watches each wait (`QuietWatch` in `client.rs`). A live server
+  acknowledges what the client sends within a round trip, and both sides send
+  a keep-alive after 5 s without traffic. So a server that sends nothing for
+  4 s after a request, or for 10 s at any point of a wait, is gone. The client
+  then closes that connection, which fails every stream still waiting on it,
+  and the next request dials again. The watch counts decrypted frames (acks,
+  pings, stream data), not datagrams: a restarted server answers the client's
+  packets with stateless resets, and those count as received datagrams. The
+  status probe (`request_idempotent`) asks again on the fresh dial. The
+  loopback (`proxy_stream`) keeps the first request on each local connection
+  until the server answers, so it can send a GET or HEAD again on the fresh
+  dial. Any other method fails instead of being sent twice.
 - **An address that belongs to another server makes most dials fail at
   once.** iroh sends a dial's first packets to every address it has for the
   server. When another iroh endpoint at one of them answers first, the

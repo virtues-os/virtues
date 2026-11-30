@@ -1,7 +1,9 @@
+use std::time::{Duration, Instant};
+
 use anyhow::{Context, Result};
-use iroh::endpoint::{Connection, ConnectionError, VarInt};
+use iroh::endpoint::{Connection, ConnectionError, RecvStream, SendStream, VarInt};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayUrl};
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::Mutex;
 
 use crate::endpoint::VIRTUES_ALPN;
@@ -51,6 +53,120 @@ fn explain(conn: &Connection, err: anyhow::Error) -> anyhow::Error {
 
 /// Max response body we'll buffer from a single request stream (64 MiB).
 const MAX_RESPONSE: usize = 64 * 1024 * 1024;
+
+/// How long a connection gets to hear anything at all from the box after this
+/// side sends it data. A live box acknowledges data within a round trip, and
+/// the acknowledgements keep arriving while a slow answer is being written.
+/// Silence this long means the box behind the connection is gone: it
+/// restarted, or the path to it broke.
+///
+/// QUIC's own idle timeout says so only after about 30 s. A restarted box
+/// can't end the old connection sooner either: it keeps its identity and port
+/// but loses its QUIC state, and iroh signs stateless resets with a key it
+/// draws fresh in each process, so this side discards the restarted box's
+/// resets. Until something closes it, the old connection takes new streams
+/// and bytes and answers none of them.
+const QUIET: Duration = Duration::from_secs(4);
+
+/// The longest a live box goes without sending this side anything, with a
+/// margin. Both sides send a keep-alive after 5 s without traffic, and the
+/// other side acknowledges it. Silence this long at any point of a wait means
+/// the box is gone even when something arrived after the request went out:
+/// packets the box sent just before it died can land after that.
+const SILENT: Duration = Duration::from_secs(10);
+
+/// How often a waiting request looks at the connection's counters.
+const WATCH_TICK: Duration = Duration::from_millis(250);
+
+/// The QUIC close code this side sends when it gives up on a connection whose
+/// box went quiet.
+const CLOSE_BOX_QUIET: u32 = 2;
+
+/// The largest first request on a loopback connection that
+/// [`VirtuesIrohClient::proxy_stream`] keeps so it can send it again.
+const RESEND_LIMIT: usize = 64 * 1024;
+
+/// The box went quiet while this side waited on it (see [`QuietWatch`]), and
+/// its connection was closed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct BoxQuiet;
+
+impl std::fmt::Display for BoxQuiet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the server stopped answering on this connection")
+    }
+}
+
+impl std::error::Error for BoxQuiet {}
+
+/// Frames received on `conn` so far that show the box is alive:
+/// acknowledgements (ACK, and PATH_ACK on a multipath connection), keep-alive
+/// pings and stream data. They come only from packets that decrypt. The raw
+/// datagram count is no use here: a restarted box answers this side's packets
+/// with stateless resets this side can't use, and those count as received
+/// datagrams.
+fn received(conn: &Connection) -> u64 {
+    let frames = conn.stats().frame_rx;
+    frames.acks + frames.path_acks + frames.ping + frames.stream
+}
+
+/// Watches one connection while this side waits on it, from the moment this
+/// side sends.
+#[derive(Default)]
+struct QuietWatch {
+    armed: Option<Heard>,
+}
+
+struct Heard {
+    /// When the watch was armed, or when the box was last heard after that.
+    at: Instant,
+    /// [`received`] at that moment.
+    frames: u64,
+    /// Whether the box has been heard since the watch was armed.
+    since_armed: bool,
+}
+
+impl QuietWatch {
+    fn arm(&mut self, conn: &Connection) {
+        if self.armed.is_none() {
+            self.armed = Some(Heard { at: Instant::now(), frames: received(conn), since_armed: false });
+        }
+    }
+
+    /// True once the box has sent nothing for [`QUIET`] since the watch was
+    /// armed, or nothing for [`SILENT`] since it was last heard.
+    fn box_gone(&mut self, conn: &Connection) -> bool {
+        let Some(heard) = self.armed.as_mut() else {
+            return false;
+        };
+        let frames = received(conn);
+        if frames != heard.frames {
+            *heard = Heard { at: Instant::now(), frames, since_armed: true };
+            return false;
+        }
+        heard.at.elapsed() >= if heard.since_armed { SILENT } else { QUIET }
+    }
+}
+
+/// How the box first responded to a loopback connection's first request.
+enum FirstAnswer {
+    /// The box's first bytes.
+    Bytes(Vec<u8>),
+    /// The box ended the stream without a byte, or the local client left
+    /// without asking anything.
+    Ended,
+    /// The box side failed before answering: it went quiet, or its stream or
+    /// connection broke.
+    BoxFailed(anyhow::Error),
+}
+
+/// Whether [`VirtuesIrohClient::proxy_stream`] may send a first request again
+/// on a fresh connection: a GET or HEAD it kept whole. Any other method could
+/// change something on the box, and the box might have run it before it went
+/// quiet.
+fn may_resend(first: &[u8]) -> bool {
+    first.len() <= RESEND_LIMIT && (first.starts_with(b"GET ") || first.starts_with(b"HEAD "))
+}
 
 /// Which network path the connection to the box is using right now — for a
 /// live "Direct · LAN / Relay / Offline" status readout.
@@ -206,56 +322,71 @@ impl VirtuesIrohClient {
             Ok(streams) => streams,
             Err(e) => return Err(explain(&conn, e)),
         };
-        if let Err(e) = send.write_all(raw_http).await.context("write request") {
-            return Err(explain(&conn, e));
-        }
         // Do NOT finish() the send half before reading: on a bidirectional QUIC
         // stream that FIN reads as "peer closed" to the server's hyper, which
         // then aborts before responding. hyper completes the request from its
         // headers (Content-Length / no body) and, with `Connection: close`,
         // finishes its own send half after the response — the EOF we read to.
-        let resp = match recv.read_to_end(MAX_RESPONSE).await.context("read response") {
-            Ok(resp) => resp,
-            Err(e) => return Err(explain(&conn, e)),
+        let exchange = async {
+            send.write_all(raw_http).await.context("write request")?;
+            recv.read_to_end(MAX_RESPONSE).await.context("read response")
+        };
+        let resp = match self.unless_quiet(&conn, exchange).await {
+            Ok(Ok(resp)) => resp,
+            Ok(Err(e)) => return Err(explain(&conn, e)),
+            Err(quiet) => return Err(quiet),
         };
         let _ = send.finish(); // now safe: response is in hand
         Ok(resp)
     }
 
     /// [`request`](Self::request), for a request the box may receive twice,
-    /// such as a GET. A connection this client already held gets `quiet_after`
-    /// to answer. If it doesn't, it is dropped and the request goes out again
-    /// on a fresh dial.
-    ///
-    /// This is for a box that restarted. It keeps its identity and port but
-    /// loses its QUIC state, so a connection cached before the restart still
-    /// takes the stream and the bytes, and then nothing answers until QUIC's
-    /// idle timeout closes it about 30 s later. The box can't end it sooner:
-    /// iroh signs stateless resets with a key it draws fresh in each process,
-    /// so this client discards the restarted box's resets.
-    pub async fn request_idempotent(
-        &self,
-        raw_http: &[u8],
-        quiet_after: std::time::Duration,
-    ) -> Result<Vec<u8>> {
-        let held = self.conn.lock().await.as_ref().map(Connection::stable_id);
-        let Some(held) = held else {
-            return self.request(raw_http).await;
-        };
-        match tokio::time::timeout(quiet_after, self.request(raw_http)).await {
-            Ok(result) => result,
-            Err(_) => {
-                tracing::debug!("held connection to the box gave no answer; dialing a fresh one");
-                // Only the connection that went quiet: another request may
-                // have replaced it with a fresh one in the meantime.
-                {
-                    let mut guard = self.conn.lock().await;
-                    if guard.as_ref().map(Connection::stable_id) == Some(held) {
-                        *guard = None;
-                    }
-                }
+    /// such as a GET: when the box behind the held connection went quiet,
+    /// the request goes out once more on a fresh dial.
+    pub async fn request_idempotent(&self, raw_http: &[u8]) -> Result<Vec<u8>> {
+        match self.request(raw_http).await {
+            Err(e) if e.is::<BoxQuiet>() => {
+                tracing::debug!("the box stopped answering on its connection; asking again on a fresh one");
                 self.request(raw_http).await
             }
+            other => other,
+        }
+    }
+
+    /// Await `exchange`, which sends `conn` data and waits for the answer. If
+    /// the box goes quiet (see [`QuietWatch`]), give up on `conn` and return
+    /// [`BoxQuiet`].
+    async fn unless_quiet<T>(
+        &self,
+        conn: &Connection,
+        exchange: impl std::future::Future<Output = T>,
+    ) -> Result<T> {
+        tokio::pin!(exchange);
+        let mut watch = QuietWatch::default();
+        watch.arm(conn);
+        let mut tick = tokio::time::interval(WATCH_TICK);
+        loop {
+            tokio::select! {
+                out = &mut exchange => return Ok(out),
+                _ = tick.tick() => {
+                    if watch.box_gone(conn) {
+                        self.give_up(conn).await;
+                        return Err(anyhow::Error::new(BoxQuiet));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Close `conn` and stop caching it, so every stream still waiting on it
+    /// fails now and the next request dials again. A newer cached connection
+    /// is left alone.
+    async fn give_up(&self, conn: &Connection) {
+        tracing::info!("the box stopped answering on its connection; closing it");
+        conn.close(VarInt::from_u32(CLOSE_BOX_QUIET), b"server stopped answering");
+        let mut guard = self.conn.lock().await;
+        if guard.as_ref().map(Connection::stable_id) == Some(conn.stable_id()) {
+            *guard = None;
         }
     }
 
@@ -264,28 +395,143 @@ impl VirtuesIrohClient {
     /// HTTP/1 keep-alive is preserved end-to-end because the box serves each
     /// bi-stream as a hyper connection. Used by the desktop `:7117` helper:
     /// one inbound TCP connection ⇄ one iroh bi-stream.
+    ///
+    /// The first request on the local connection is kept until the box starts
+    /// answering it. When the box behind the cached connection went quiet, or
+    /// that connection broke first, a GET or HEAD goes out again on a fresh
+    /// dial, so the page that asked gets its answer. Later requests on the
+    /// local connection ride the same stream as the first.
     pub async fn proxy_stream<S>(&self, io: &mut S) -> Result<()>
     where
         S: AsyncRead + AsyncWrite + Unpin + ?Sized,
     {
-        // On ANY failure, drop the cached connection so the NEXT inbound
-        // connection redials a fresh one — otherwise a single dead box
-        // connection (restart / network change / relay hiccup) would wedge the
-        // whole `:7117` helper, since every proxied connection shares this one
-        // warm Connection.
-        let (send, recv) = match self.connection().await?.open_bi().await {
-            Ok(streams) => streams,
-            Err(e) => {
-                self.drop_connection().await;
-                return Err(anyhow::Error::new(e)).context("open_bi");
+        let mut first = Vec::new();
+        let mut client_done = false;
+        let mut resent = false;
+        loop {
+            // On ANY box-side failure, drop the cached connection so the NEXT
+            // inbound connection redials a fresh one — otherwise a single dead
+            // box connection would wedge the whole loopback, since every
+            // proxied connection shares this one warm Connection.
+            let conn = self.connection().await?;
+            let (mut send, mut recv) = match conn.open_bi().await {
+                Ok(streams) => streams,
+                Err(e) => {
+                    self.drop_connection().await;
+                    return Err(anyhow::Error::new(e)).context("open_bi");
+                }
+            };
+            let answer = self
+                .first_answer(&conn, io, &mut send, &mut recv, &mut first, &mut client_done)
+                .await?;
+            match answer {
+                FirstAnswer::Bytes(bytes) => {
+                    io.write_all(&bytes).await.context("write answer")?;
+                    let mut box_io = tokio::io::join(recv, send);
+                    if let Err(e) = tokio::io::copy_bidirectional(io, &mut box_io).await {
+                        self.drop_connection().await;
+                        return Err(e).context("proxy copy_bidirectional");
+                    }
+                    return Ok(());
+                }
+                FirstAnswer::Ended => return Ok(()),
+                FirstAnswer::BoxFailed(e) => {
+                    // A quiet box was already given up on, which also stops
+                    // caching its connection.
+                    if !e.is::<BoxQuiet>() {
+                        self.drop_connection().await;
+                    }
+                    if resent || !may_resend(&first) {
+                        return Err(e);
+                    }
+                    tracing::debug!(error = %format!("{e:#}"), "sending the first request again on a fresh connection");
+                    resent = true;
+                }
             }
-        };
-        let mut box_io = tokio::io::join(recv, send);
-        if let Err(e) = tokio::io::copy_bidirectional(io, &mut box_io).await {
-            self.drop_connection().await;
-            return Err(e).context("proxy copy_bidirectional");
         }
-        Ok(())
+    }
+
+    /// Forward the local client's bytes to the box until the box sends its
+    /// first bytes back. What was forwarded is kept in `first`, which stops
+    /// growing past [`RESEND_LIMIT`]. On a resend, `first` goes out before
+    /// anything new. An `Err` is a failure on the local side.
+    async fn first_answer<S>(
+        &self,
+        conn: &Connection,
+        io: &mut S,
+        send: &mut SendStream,
+        recv: &mut RecvStream,
+        first: &mut Vec<u8>,
+        client_done: &mut bool,
+    ) -> Result<FirstAnswer>
+    where
+        S: AsyncRead + Unpin + ?Sized,
+    {
+        let mut watch = QuietWatch::default();
+        if !first.is_empty() {
+            if let Err(e) = send.write_all(first).await {
+                return Ok(FirstAnswer::BoxFailed(anyhow::Error::new(e).context("resend request")));
+            }
+            watch.arm(conn);
+        }
+        let mut from_client = vec![0u8; 16 * 1024];
+        let mut from_box = vec![0u8; 16 * 1024];
+        let mut tick = tokio::time::interval(WATCH_TICK);
+        loop {
+            if *client_done && first.is_empty() {
+                return Ok(FirstAnswer::Ended);
+            }
+            tokio::select! {
+                read = io.read(&mut from_client), if !*client_done => {
+                    let n = read.context("read local request")?;
+                    if n == 0 {
+                        // Not passed on yet: the box's hyper takes a FIN for
+                        // a closed connection and doesn't answer. The splice
+                        // after the first answer passes the end along.
+                        *client_done = true;
+                        continue;
+                    }
+                    let chunk = &from_client[..n];
+                    if first.len() <= RESEND_LIMIT {
+                        first.extend_from_slice(chunk);
+                    }
+                    // Watched too: a write waits on the box's flow control,
+                    // which a gone box never extends.
+                    watch.arm(conn);
+                    let write = send.write_all(chunk);
+                    tokio::pin!(write);
+                    loop {
+                        tokio::select! {
+                            written = &mut write => {
+                                if let Err(e) = written {
+                                    return Ok(FirstAnswer::BoxFailed(anyhow::Error::new(e).context("write request")));
+                                }
+                                break;
+                            }
+                            _ = tick.tick() => {
+                                if watch.box_gone(conn) {
+                                    self.give_up(conn).await;
+                                    return Ok(FirstAnswer::BoxFailed(anyhow::Error::new(BoxQuiet)));
+                                }
+                            }
+                        }
+                    }
+                }
+                got = recv.read(&mut from_box) => {
+                    return Ok(match got {
+                        Ok(Some(n)) => FirstAnswer::Bytes(from_box[..n].to_vec()),
+                        Ok(None) => FirstAnswer::Ended,
+                        Err(e) => FirstAnswer::BoxFailed(explain(conn, anyhow::Error::new(e).context("read answer"))),
+                    });
+                }
+                _ = tick.tick() => {
+                    if watch.box_gone(conn) {
+                        self.give_up(conn).await;
+                        return Ok(FirstAnswer::BoxFailed(anyhow::Error::new(BoxQuiet)));
+                    }
+                }
+            }
+        }
     }
 
     /// Graceful shutdown — flush the QUIC close frame before exit.
