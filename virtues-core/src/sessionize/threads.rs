@@ -3,11 +3,10 @@
 //!
 //! Nothing is cut here. An email's `conversation_id` (the Gmail threadId or
 //! the Outlook conversationId) and an imported AI chat's `conversation_id`
-//! name the conversation, and every member with that id is in it. A thread
-//! revived after a long gap stays one conversation until measurements say
-//! where to split it (the project owner, 2026-11-30: "Measure first"). Ids are
-//! still minted and carried by overlap (`super::carry`), so a split added
-//! later keeps every link.
+//! name the conversation, and every member with that id is in it, however
+//! long the thread goes quiet (the project owner, 2026-11-30, after the gaps
+//! were measured: "Yes, settle both"). Ids are still minted and carried by
+//! overlap (`super::carry`), so a split added later keeps every link.
 //!
 //! **Email** text is read for people: quoted replies and signatures are split
 //! off ([`split_quoted`]), so a thread's text is each email's own words once.
@@ -587,7 +586,7 @@ mod tests {
         resessionize(&pool, Kind::Email, "thread-1").await.unwrap();
         let after: (String, i32) =
             sqlx::query_as("SELECT id, member_count FROM data_email_session").fetch_one(&pool).await.unwrap();
-        assert_eq!(after, (id, 3), "a revived thread stays one conversation for now");
+        assert_eq!(after, (id, 3), "a revived thread stays one conversation");
 
         sqlx::query("DELETE FROM data_communication_email").execute(&pool).await.unwrap();
         rebuild_span(&pool, Kind::Email, "2026-03-01T00:00:00Z".parse().unwrap(), "2026-03-31T00:00:00Z".parse().unwrap())

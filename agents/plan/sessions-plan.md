@@ -68,6 +68,10 @@ Quoted from the project owner, by date.
     measure".
 12. **The audit** (2026-11-30): "Yes, fix them" (the eight defects), then "Yes,
     rewrite it" (this document).
+13. **The exchange gap and revived email threads** (2026-11-30), after gap
+    histograms read from a copy of the project owner's own server: "Yes,
+    settle both". The exchange gap is an hour, and an email thread stays one
+    conversation however long it goes quiet.
 
 ## Which records get a session
 
@@ -182,8 +186,9 @@ conversation is cut again when its messages next change.
 **Messages** (`messages.rs`). A conversation is a conversation-day: it splits at
 a recorded sleep start of three hours or more between two messages, or at 4am in
 the day's time zone on a night with no sleep recorded. Inside a day it splits
-into exchanges at the exchange gap: `VIRTUES_EXCHANGE_GAP_MINUTES`, else fitted
-from 30 or more gap labels (`virtues label-gaps`), else an hour. Reactions are
+into exchanges at the exchange gap, an hour (decision 13). A server can set
+its own with `VIRTUES_EXCHANGE_GAP_MINUTES`, or by fitting 30 or more gap
+labels (`virtues label-gaps`). Reactions are
 members and never start an exchange. Group chats split the same way.
 
 The rule rests on hypotheses about message timing, which `virtues session-check`
@@ -193,8 +198,9 @@ the counts fall off with no valley; the clear break is overnight.
 **Email and AI chats** (`threads.rs`). The thread or the imported chat is the
 conversation. Each email's quoted replies and signature are split off its own
 words (`split_quoted`). A thread only automated senders wrote to is
-`is_automated` (`virtues_helpers::handles::is_automated_address`). A revived
-thread stays one conversation until the gap histogram decides (open decision 2).
+`is_automated` (`virtues_helpers::handles::is_automated_address`). A thread
+stays one conversation however long it goes quiet (decision 13): on the
+project owner's server, threads revived after days were rare.
 An AI chat's exchanges are each question and the answers to it.
 
 **Audio** (`audio.rs`). Changepoints in loudness and speaker count, cut per day.
@@ -381,10 +387,10 @@ Lite model through a local virtues-api, and slices 3, 6, 7 and 8 in the browser.
 
 ## What is still owed
 
-**Measurements on a real server**, each feeding an open decision:
-`virtues session-check` (message, email and browsing gaps), `virtues label-gaps`,
-`virtues audio-check`, and a `questions.jsonl` for `virtues search-eval`, scored
-before and after.
+**Measurements on a real server**, each feeding an open decision: the
+browsing gap histogram in `virtues session-check` (the project owner's server
+copy has no browsing yet), `virtues audio-check`, and a `questions.jsonl` for
+`virtues search-eval`, scored before and after.
 
 **Not built:**
 - Meeting-tool calls as audio conversations.
@@ -403,24 +409,24 @@ before and after.
 
 **A smaller defect from the audit:** `day_article.rs` keeps a `Chunk.end` field
 nothing reads since slice 5. The other seven are fixed: re-cuts and the
-writes that race them take one lock; a failed conversation is opened and
-handed to the next pass; a loss is judged by words as well as count; the
+writes that race them take one lock; a failed conversation is handed to the
+next pass; a loss is judged by words as well as count; the
 fixed label turns at 4am; a day's zone is looked up by its local date; a
 cleared title is asked for again at once; a filing you removed stays out.
 
 ## Open decisions
 
-1. **The exchange gap.** Labels from `virtues label-gaps` decide.
-2. **When a revived email thread becomes a new conversation.** The email gap
-   histogram in `virtues session-check` decides.
-3. **The four audio boundaries.** `virtues audio-check` decides.
-4. **The browsing gap.** The page-gap histogram in `virtues session-check`
+1. **The four audio boundaries.** `virtues audio-check` decides, run on a copy
+   of a real server. Phone audio there is broken by long silences several
+   times a day; whether the changepoint cut already splits at them is not yet
+   known.
+2. **The browsing gap.** The page-gap histogram in `virtues session-check`
    decides.
-5. **Speaker continuity in transcription:** pass the previous chunk's summary
+3. **Speaker continuity in transcription:** pass the previous chunk's summary
    and speakers into the next chunk's call, at a higher cost per chunk.
-6. **Conversations of one or two messages:** each gets a row today, which keeps
+4. **Conversations of one or two messages:** each gets a row today, which keeps
    membership and linking simple; whether they should have none stays open.
-7. **Travel.** A night falls at 4am in the day's time zone, so a flight that
+5. **Travel.** A night falls at 4am in the day's time zone, so a flight that
    crosses zones moves it. Whether that needs more waits for a real trip.
 
 ## Mistakes to avoid
