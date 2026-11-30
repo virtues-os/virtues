@@ -1,8 +1,8 @@
 /**
  * Chats, against invented chat histories: what came in shows only what the
- * server holds, in words, a site row opens to its export steps, the page's
- * own import takes files one export at a time, and an agent's import reads
- * the server's history again.
+ * server holds, in words, a site row keeps its Request export on screen and
+ * opens to its detail, and the page's one file button takes exports and
+ * agent files, one file at a time.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -63,6 +63,12 @@ const line = () => target.querySelector('.chats-lines p')?.textContent?.trim();
 /** What a screen reader hears of the import. */
 const status = () => target.querySelector('.chats-lines [role="status"]')?.textContent?.trim();
 const alert = () => target.querySelector('[role="alert"]')?.textContent?.trim();
+const fileInput = () => target.querySelector<HTMLInputElement>('input[aria-label="Chat file"]')!;
+/** Open a row's detail with its chevron. */
+function more(name: string) {
+	target.querySelector<HTMLButtonElement>(`button[aria-label="More about ${name}"]`)!.click();
+	flushSync();
+}
 
 function show() {
 	onnext = vi.fn();
@@ -72,7 +78,7 @@ function show() {
 
 /** Choose files with the page's own file button. */
 function choose(...files: File[]) {
-	const input = target.querySelector<HTMLInputElement>('input[aria-label="Export file"]')!;
+	const input = fileInput();
 	Object.defineProperty(input, 'files', { value: files, configurable: true });
 	input.dispatchEvent(new Event('change', { bubbles: true }));
 }
@@ -139,32 +145,47 @@ describe('what came in', () => {
 });
 
 describe('a site row', () => {
-	it('opens to its export steps and asks for the export', async () => {
+	it('keeps Request export on screen after the export is asked for', async () => {
 		show();
-		const head = [...target.querySelectorAll<HTMLButtonElement>('button[aria-expanded]')].find((b) =>
-			b.textContent?.includes('ChatGPT'),
-		)!;
-		expect(head.getAttribute('aria-expanded')).toBe('false');
-		expect(button('Request export')).toBeUndefined();
+		expect(text()).toContain('Your export arrives by email, sometimes days later.');
+		const requests = () => [...target.querySelectorAll('button')].filter((b) => b.textContent?.trim() === 'Request export');
+		expect(requests()).toHaveLength(2);
 
-		head.click();
-		flushSync();
-		expect(head.getAttribute('aria-expanded')).toBe('true');
-		expect(text()).toContain('In ChatGPT, open Settings, then Data controls, then Export data.');
-
-		button('Request export')!.click();
+		requests()[0].click();
 		await vi.waitFor(() => expect(bridge.openExternal).toHaveBeenCalledWith('https://chatgpt.com/#settings/DataControls'));
 		flushSync();
 		expect(fakeSetup.askedExport).toHaveBeenCalledWith('chatgpt', expect.any(String));
-		expect(text()).toContain('You asked for your export today.');
-		expect(button('Request export')).toBeUndefined();
+		expect(text()).toContain('You asked today. Your export arrives by email.');
+		expect(requests()).toHaveLength(2);
 		expect(button('Continue')).toBeTruthy();
+
+		// Asking again, after a closed tab, opens the setting again.
+		requests()[0].click();
+		await vi.waitFor(() => expect(bridge.openExternal).toHaveBeenCalledTimes(2));
+	});
+
+	it('opens to where the export setting is, and the action does not toggle it', async () => {
+		show();
+		const toggle = target.querySelector<HTMLButtonElement>('button[aria-label="More about ChatGPT"]')!;
+		expect(toggle.getAttribute('aria-expanded')).toBe('false');
+		expect(text()).not.toContain('Data controls');
+
+		button('Request export')!.click();
+		flushSync();
+		expect(toggle.getAttribute('aria-expanded')).toBe('false');
+
+		more('ChatGPT');
+		expect(toggle.getAttribute('aria-expanded')).toBe('true');
+		expect(text()).toContain('In ChatGPT, open Settings, then Data controls, then Export data. When the email comes, download the zip.');
+		await vi.waitFor(() => expect(bridge.openExternal).toHaveBeenCalledTimes(1));
 	});
 
 	it('says the span of a site whose chats are in', () => {
 		fakeSetup.chats = [{ provider: 'claude', months: [{ month: '2026-05', messages: 1 }, { month: '2026-11', messages: 1 }] }];
 		show();
 		expect(text()).toContain('Your chats from May to November 2026 are in.');
+		more('Claude');
+		expect(text()).toContain('A newer export adds only what is new.');
 	});
 });
 
@@ -190,14 +211,14 @@ describe("the page's own import", () => {
 		choose(new File(['a'], 'chatgpt.zip'));
 		await vi.waitFor(() => expect(imports.importFile).toHaveBeenCalledTimes(1));
 		flushSync();
-		expect(line()).toBe('Uploading your export, 40%');
+		expect(line()).toBe('Uploading your file, 40%');
 		// The percent is seen, not announced.
-		expect(status()).toBe('Uploading your export.');
+		expect(status()).toBe('Uploading your file.');
 		expect(target.querySelector('.chats-lines p')?.hasAttribute('aria-live')).toBe(false);
 
 		drop({ files: [new File(['b'], 'claude.zip')] });
 		expect(imports.importFile).toHaveBeenCalledTimes(1);
-		expect(alert()).toBe('Your server reads one export at a time. Add this one when the current one finishes.');
+		expect(alert()).toBe('Your server reads one file at a time. Add this one when the current one finishes.');
 
 		finish('Brought in your ChatGPT chats.');
 		await vi.waitFor(() => expect(status()).toBe('Brought in your ChatGPT chats.'));
@@ -208,7 +229,7 @@ describe("the page's own import", () => {
 		show();
 		drop({ folder: true });
 		expect(imports.importFile).not.toHaveBeenCalled();
-		expect(alert()).toBe('That is a folder. Drop the conversations.json inside it, or the zip itself.');
+		expect(alert()).toBe('That is a folder. Drop the zip itself, or the chat file inside the folder.');
 	});
 
 	it("says a failure in the step's words, as an alert, and keeps what did come in", async () => {
@@ -258,36 +279,59 @@ describe('moving on', () => {
 });
 
 describe('an agent on this computer', () => {
-	it('reads the server history again once its import finishes', async () => {
+	it('has no file button of its own: the one file button takes its file', async () => {
 		show();
-		const input = target.querySelector<HTMLInputElement>('input[aria-label="Hermes Agent file"]')!;
-		expect(input).toBeTruthy();
-		const file = new File(['x'], 'state.db');
-		Object.defineProperty(input, 'files', { value: [file], configurable: true });
-		input.dispatchEvent(new Event('change', { bubbles: true }));
+		expect([...target.querySelectorAll('button')].filter((b) => /choose/i.test(b.textContent ?? ''))).toHaveLength(1);
+		expect(target.querySelectorAll('input[type="file"]')).toHaveLength(1);
+		expect(fileInput().accept).toContain('.db');
+		expect(fileInput().accept).toContain('.sqlite');
+		expect(line()).toBe('Choose or drop the zip from ChatGPT or Claude, or the chat file from Hermes Agent or OpenClaw.');
 
+		const file = new File(['x'], 'state.db');
+		choose(file);
 		await vi.waitFor(() => expect(fakeSetup.refresh).toHaveBeenCalledTimes(1));
 		expect(imports.importFile).toHaveBeenCalledWith('chat_import', file, expect.anything());
 	});
 
+	it("says a failed agent file in the agent's words", async () => {
+		imports.importFile.mockRejectedValueOnce(new Error('This Hermes Agent file has no chats in it.'));
+		show();
+		choose(new File(['x'], 'state.db'));
+		await vi.waitFor(() =>
+			expect(alert()).toBe('This file has no chats in it. Group chats, scheduled runs and subagents are left out.'),
+		);
+	});
+
+	it('says in one line where its file is, with the detail one tap away', () => {
+		show();
+		expect(text()).toContain('Hermes Agent');
+		expect(text()).toContain('Its chat file is in a hidden folder.');
+		expect(text()).not.toContain('.hermes');
+
+		more('Hermes Agent');
+		expect(text()).toContain('Choose state.db from .hermes in your home folder.');
+	});
+
 	it('says how to show hidden folders only on a Mac', () => {
 		show();
-		expect(text()).not.toContain('show hidden folders');
+		more('OpenClaw');
+		expect(text()).not.toContain('hidden folders');
 		unmount(mounted!);
 
 		platform.isAppleKeyboard = true;
 		show();
-		expect(text()).toContain('press Command, Shift and the period key together to show hidden folders.');
+		more('OpenClaw');
+		expect(text()).toContain('In the file dialog, press Command-Shift-period to see hidden folders.');
 	});
 });
 
 describe('on a phone', () => {
-	it('offers the file button and no agent list', () => {
+	it('offers the file button for exports and no agents', () => {
 		platform.isPhoneBrowser = true;
 		show();
-		expect(text()).not.toContain('On this computer');
-		expect(target.querySelector('input[aria-label="Hermes Agent file"]')).toBeNull();
-		expect(line()).toBe('Already have an export? Choose the zip here.');
+		expect(text()).not.toContain('Hermes Agent');
+		expect(line()).toBe('Choose the zip from ChatGPT or Claude.');
+		expect(fileInput().accept).not.toContain('.db');
 		expect(button('Choose a file')).toBeTruthy();
 	});
 });
