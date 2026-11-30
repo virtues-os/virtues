@@ -1,7 +1,8 @@
 # Skills: one folder, three paths, and the end of "applet"
 
-Status: decided on 2026-11-29. Slices 1 to 6 are built on `wave`, and slice 6
-was tried on a copy of a real server's snapshot on 2026-11-30. Slice 7 is not
+Status: decided on 2026-11-29. Slices 1 to 7 (release A) are built on
+`wave`. Slice 6 was tried on a copy of a real server's snapshot on
+2026-11-30, and so was release A as a whole, the same day. Release B is not
 built.
 
 People see three words: task, skill and site
@@ -528,6 +529,46 @@ In order.
         not been through A (an `applets` state folder that is not the link
         to `skills` is the sign) and names the A-line release to install
         first.
+
+**The rehearsal of release A, 2026-11-30.** A copy of a real server's
+database from 2026-11-29 was restored into a Postgres cluster of its own,
+with the two restricted roles made NOLOGIN as an installer makes them, and
+the server's identity deleted from the copy. The server binary from
+committed `wave` (cc766d520), built in a scratch clone, ran against it with
+an env file of its own written the way an installer before A writes one,
+and a copy of the snapshot's skill state folder. What it showed:
+
+- `virtues migrate` applied every pending migration, release A's renames
+  among them. Every row, run, run output, table version, value and page
+  count matched before and after under the new names, every `applet`
+  value became `skill`, and the only thing gone was the empty
+  `applet_daily_readings` schema, which 0128 drops on purpose. Runs with no
+  skill were already without one in the snapshot.
+- The first boot rewrote every saved skill file that named an old table and
+  kept a copy of each in `.before-skill-rename/`. The second rewrote
+  nothing. Skill ids moved to names, the removed Daily Readings row went,
+  and the newly shipped skills arrived switched on (switched off by hand at
+  once, as before).
+- With the logins switched on by hand, as `db-logins` does, a view logged in
+  as the reader under its old name, read its own `skill_` schema through
+  `/api/view/query` and through `/api/face/query`, and was refused
+  `credentials`. `/api/skills/:id`, `/api/applets/:id` and `view-token`
+  answered.
+- After the folder was moved by hand the way `skill-folders` moves it
+  (`applets -> skills`), the server read every skill and view with the env
+  file's old key alone and with the new keys added.
+- With both roles renamed in one transaction, as release B will, the same
+  binary found the new names, logged in as `virtues_view_reader` and read a
+  `skill_` schema, and both new names held the grants on every `skill_`
+  schema. So a rollback from B to A works for the roles.
+- No page in the snapshot holds an old `applet` block, so the block's
+  rewrite on load (contract version 4) was not exercised; every page that
+  mentions the word opened.
+
+Not covered: the root repairs themselves (`skill-folders`, `db-logins`)
+running as root, the installer, a Linux server, a rollback to a binary from
+before A, the scheduler running skills, and anything that needs a model. The
+copy and the scratch cluster were deleted afterwards.
 
 What stays in code, in the server's own loops (`server/mod.rs`,
 `spawn_background`):
