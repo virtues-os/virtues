@@ -76,7 +76,7 @@ Read from the code on 2026-11-30.
   `apps/web/plugins/audio/ios/Sources/Audio.swift`. A request said at the
   start of a chunk waits for the chunk to end, and a request can be cut in
   two at a chunk edge.
-- **Transcription runs every two minutes.** `applets/transcription-resolution`
+- **Transcription runs every two minutes.** `skills/transcription-resolution`
   drains untranscribed `data_audio_recording` rows on the Omni slot (flex
   tier, slower serving) and writes one `data_communication_transcription` row
   per recording, with `ON CONFLICT (source_stream_id) DO NOTHING`. Speech from
@@ -125,7 +125,7 @@ Read from the code on 2026-11-30.
 
 ## How it is built: one skill
 
-Spoken capture is a skill, `applets/spoken-capture/SKILL.md`. The rules about
+Spoken capture is a skill, `skills/spoken-capture/SKILL.md`. The rules about
 what counts live in its prompt, in prose; the filter lives in its gate, in SQL.
 Code keeps only what must hold every time, inside the tools.
 
@@ -327,7 +327,7 @@ add, change or finish your tasks. That follows from decision 20, and a task's
 history shows each change.
 
 A question through the always-on mic is answered with tools that only read.
-The run that answers it (`applets/spoken-answer`) may not add, change or
+The run that answers it (`skills/spoken-answer`) may not add, change or
 finish anything, which keeps the first door to its rule.
 
 Two limits follow from the names. Siri opens the door by the app's name, so
@@ -633,7 +633,7 @@ new messages.
 
 **What it cost.** One migration (`app_skill_taken`, and `after` among the
 triggers a run row may name), one trigger form in the skill reader with its
-lines in `applets/AUTHORING.md` and `agents/plan/applet-shape.md`, and the
+lines in `skills/AUTHORING.md` and `agents/plan/applet-shape.md`, and the
 runner calling the scheduler when a run ends (`run_ended` in
 `skill_runner/mod.rs`). A skipped `after` start is remembered in memory, so
 a restart forgets it and the skill's own schedule picks the work up. A run
@@ -756,7 +756,7 @@ Found on 2026-11-30 by reading the plan and the build as a whole.
    that…" does.
 7. **The other plans.** [thread-agent-plan.md](thread-agent-plan.md) still
    says filing by a model's judgment was cut, and needs a line saying a
-   model now files conversations. `applets/AUTHORING.md` has its lines.
+   model now files conversations. `skills/AUTHORING.md` has its lines.
 
 ## Decisions
 

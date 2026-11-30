@@ -2,7 +2,7 @@
 //!
 //! Two on-disk inputs:
 //!
-//! 1. `applets/sources.toml`: the source catalog, `[[source]]` entries, one
+//! 1. `skills/sources.toml`: the source catalog, `[[source]]` entries, one
 //!    tile per provider on the Sources UI. Baked into the binary as a
 //!    fallback for when the file is missing at runtime.
 //! 2. Skill folders, each with a `SKILL.md` ([`skill`]): the shipped tree
@@ -336,7 +336,7 @@ fn default_true() -> bool {
 
 /// Compile-time fallback for the source catalog — used when `actions/sources.toml`
 /// can't be read at runtime (binary shipped without the tree, tests, etc.).
-const SOURCES_TOML: &str = include_str!("../../../applets/sources.toml");
+const SOURCES_TOML: &str = include_str!("../../../skills/sources.toml");
 
 /// Absolute path to the on-disk `actions/` root. Resolved in priority order:
 ///
@@ -347,7 +347,7 @@ const SOURCES_TOML: &str = include_str!("../../../applets/sources.toml");
 /// 2. The well-known install location (`/usr/local/share/virtues/actions`,
 ///    mirroring where the installer drops `web/`) — used only if it exists, so
 ///    dev builds fall through to (3).
-/// 3. In a debug build, the in-tree `applets/` relative to this crate
+/// 3. In a debug build, the in-tree `skills/` relative to this crate
 ///    (`paths::dev_checkout`), so `cargo run`/tests work regardless of the
 ///    user's CWD. A release build names (2) even when it is missing.
 ///
@@ -464,7 +464,7 @@ fn write_atomic(path: &std::path::Path, text: &str) -> Result<()> {
 /// installer copies `actions/` to and sets `VIRTUES_ACTIONS_DIR` to.
 const WELL_KNOWN_SKILLS_DIR: &str = "/usr/local/share/virtues/applets";
 /// Dev-only skill state, relative to virtues-core. Deliberately NOT
-/// `applets/user/` — that lives inside the shipped tree, which is the mixing
+/// `skills/user/` — that lives inside the shipped tree, which is the mixing
 /// this split exists to undo. Gitignored.
 const DEV_SKILL_STATE_DIR_FROM_CORE: &str = "../.applet-state";
 /// Pre-rename deployments (transition fallback; removed once the fleet moves).
@@ -473,7 +473,7 @@ const WELL_KNOWN_SKILLS_DIR_LEGACY: &str = "/usr/local/share/virtues/actions";
 /// The shipped skills directory, relative to virtues-core. Resolved by
 /// `paths::dev_checkout` in a debug build so `cargo run` works regardless of
 /// the user's CWD.
-const ACTIONS_DIR_FROM_CORE: &str = "../applets";
+const ACTIONS_DIR_FROM_CORE: &str = "../skills";
 
 /// Cached merged catalog. Initialized lazily on first access; the inner
 /// `RwLock` allows `reload_catalog()` to replace the contents in-place when

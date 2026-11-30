@@ -231,7 +231,7 @@ keeps the table of what was built, and outlives this plan:
   which runs out before the sudo total does.
 - The CLI: `virtues page edit --find --replace` and `page get` (`cli/data.rs`)
   get the block form; find/replace stays for markdown pages until slice 7.
-  Applets get `edit_page` too ([applets/AGENTS.md](../../applets/AGENTS.md)).
+  Applets get `edit_page` too ([skills/AGENTS.md](../../skills/AGENTS.md)).
 - **Measure before default:** fixed real edit tasks on real pages, run
   against the production chat models and the applet runner's, counting
   refusals, recoveries on retry, and wrong edits.

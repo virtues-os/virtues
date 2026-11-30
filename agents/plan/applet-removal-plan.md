@@ -410,7 +410,15 @@ In order.
          tool's result and the run trigger's reply say `skill_id`. Left:
          the word in comments and messages, in the server and the app.
       6. The repo folder and the crate, with piece 6's paths, and the lints
-         and docs.
+         and docs. Built on `wave` without piece 6's paths: the repo folder
+         is `skills/` and the crate `virtues-skills`; the dev checkout, the
+         tests, the build commands, the lints and their baseline,
+         `.gitignore`, the rules' path globs, the docs and the comments that
+         cite the folder follow, and the current docs say skill. The
+         release archive still names its folders `applets` and
+         `applets-bin`, which every installed server's upgrader looks for;
+         the release script copies `skills/` into `applets/`. Piece 6 moves
+         the archive's folders with the installed paths.
    6. **What the upgrade moves**: the environment variables, the installed
       paths, the archive's folders, and the two roles, which only `postgres`
       can rename. This piece needs a run on each platform the release script

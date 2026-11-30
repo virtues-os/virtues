@@ -885,7 +885,7 @@ mod account_lookup {
     /// untick either on the consent screen, and whichever scope they keep
     /// names the account.
     // TODO(2026-10-28): migrate these into the google [[source]] entry in
-    // applets/sources.toml, so core reads them from the catalog and holds no
+    // skills/sources.toml, so core reads them from the catalog and holds no
     // provider's URLs (tools/arch-lint.sh, lint 1).
     const GOOGLE: &[Lookup<'static>] = &[
         Lookup {

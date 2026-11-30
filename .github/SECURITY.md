@@ -17,7 +17,7 @@ vulnerability.
 A useful report says:
 
 - what an attacker can do, and from where: on the LAN, as a paired device,
-  through the relay, as an applet, or from the internet;
+  through the relay, as a skill, or from the internet;
 - the release it affects: `virtues --version` on the server, or which app
   and its version;
 - the steps that reproduce it.
@@ -30,8 +30,8 @@ the report; a fictional stand-in shows the same bug.
 
 Everything in this repository:
 
-- the server: `virtues-core`, the installer and `bootstrap.sh`, applets and
-  the applet runner;
+- the server: `virtues-core`, the installer and `bootstrap.sh`, skills and
+  the skill runner;
 - the clients: the web app, the Mac, iOS, Windows and Linux desktop apps, and
   the Mac collector;
 - the services: `virtues-api` and `virtues-atlas`;

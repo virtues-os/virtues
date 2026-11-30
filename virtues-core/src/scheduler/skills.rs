@@ -292,7 +292,7 @@ pub(crate) fn skill_slug(skill_id: &str) -> Option<String> {
     // The one shape that must NOT resolve is `applet_user_foo`: one underscore
     // short, the malformed id that once silently cost a skill its private
     // schema. It is indistinguishable by string from a shipped folder called
-    // `user_foo`, so `user_` is simply reserved — `applets/user/` is where
+    // `user_foo`, so `user_` is simply reserved — `skills/user/` is where
     // authored skills live, and no shipped folder may be named for it.
     //
     // An id that does not start with `applet_` is a skill's name (`water-log`)

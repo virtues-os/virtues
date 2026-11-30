@@ -55,8 +55,8 @@ RUST_LOG ?= warn
 # it's missing we print a hint and fall back to a plain one-shot run.
 WATCH ?= 0
 CARGO_WATCH := $(shell command -v cargo-watch 2>/dev/null)
-# Core runs as the binary the one `cargo build -p virtues -p virtues-applets
-# -p virtues-door` produced, not through `cargo run -p virtues`. virtues-applets
+# Core runs as the binary the one `cargo build -p virtues -p virtues-skills
+# -p virtues-door` produced, not through `cargo run -p virtues`. virtues-skills
 # depends on the virtues lib, so building them together unifies features across
 # all three; `cargo run -p virtues` alone resolves a different set and compiled
 # sqlx-macros, sqlx, pgvector, virtues-helpers and virtues a second time (~20s
@@ -67,8 +67,8 @@ DEV_CORE_RUN = "$(DEV_CORE_BIN)"
 ifeq ($(WATCH),1)
 ifneq ($(CARGO_WATCH),)
 # Rebuild the applet binaries on every restart too, or an .rs edit under
-# applets/ restarts core against stale (or missing) siblings.
-DEV_CORE_RUN = cargo watch -x 'build -p virtues -p virtues-applets -p virtues-door' -s '"$(DEV_CORE_BIN)"'
+# skills/ restarts core against stale (or missing) siblings.
+DEV_CORE_RUN = cargo watch -x 'build -p virtues -p virtues-skills -p virtues-door' -s '"$(DEV_CORE_BIN)"'
 endif
 endif
 
@@ -282,7 +282,7 @@ dev-core: ## Run virtues-core on the host (HTTP :8000, auto-migrates + prod-seed
 	@if [ "$(WATCH)" = "1" ] && [ -z "$(CARGO_WATCH)" ]; then \
 	  echo "→ WATCH=1 but cargo-watch not found — running once. Install: cargo install cargo-watch"; \
 	fi
-# Applet binaries (package `virtues-applets`) are spawned as siblings of the
+# Applet binaries (package `virtues-skills`) are spawned as siblings of the
 # running virtues binary in the shared target dir (resolve_program in
 # virtues-core/src/skill_runner/mod.rs). Nothing else in the dev loop builds
 # them, so on a fresh checkout every applet run fails instantly with "failed
@@ -290,7 +290,7 @@ dev-core: ## Run virtues-core on the host (HTTP :8000, auto-migrates + prod-seed
 # in ONE cargo invocation shares the dependency graph, so this is one parallel
 # build rather than two serial ones, and the `cargo run` below starts with
 # nothing left to compile. Warm-tree cost: a freshness check, ~1s.
-	SQLX_OFFLINE="$(SQLX_OFFLINE)" cargo build -p virtues -p virtues-applets -p virtues-door
+	SQLX_OFFLINE="$(SQLX_OFFLINE)" cargo build -p virtues -p virtues-skills -p virtues-door
 # The dev server's page dials the box's sockets through its proxy, which
 # passes the page's Origin as sent (apps/web/vite.config.ts). The box lists
 # that origin for the page socket alone; its terminal refuses it.

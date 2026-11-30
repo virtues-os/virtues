@@ -1,5 +1,5 @@
 //! The thread pass's evidence and writes. The pass itself is a shipped
-//! skill, `applets/thread-pass/SKILL.md`: its gate picks the threads that are
+//! skill, `skills/thread-pass/SKILL.md`: its gate picks the threads that are
 //! due, its prompt says what to do, and its limits cap what it spends. The
 //! runner runs its prompt once per due thread (`each: thread`,
 //! `skill_runner::run_each_thread`) and calls [`open`] and [`close`] around

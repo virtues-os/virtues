@@ -35,7 +35,7 @@ edition, and the tool budget.
 
 They are `.md` files rather than Rust string constants so that the text people
 review is exactly the text that runs. `include_str!` from outside the crate is an
-established pattern here (`applets/sources.toml`). **Never paraphrase a prompt
+established pattern here (`skills/sources.toml`). **Never paraphrase a prompt
 into a doc** — that is how the two prompts we already had drifted apart.
 
 ## Why there is one constitution and many briefs
@@ -176,7 +176,7 @@ add `event` to `wiki_articles.subject_type` or give it a brief.
 
 The failure this doc exists to prevent: a brief or a maintenance function that
 describes the right design (edit through the same find/replace path the
-assistant uses on pages, in an applet's AGENT phase, so edits are reviewable
+assistant uses on pages, in a skill's AGENT phase, so edits are reviewable
 diffs rather than rewrites) while nothing calls it. It looks like working code,
-does nothing, and its applet ships disabled for months. **Do not add
+does nothing, and its skill ships disabled for months. **Do not add
 a brief for a subject kind until something actually runs it.**

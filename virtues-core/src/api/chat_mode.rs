@@ -643,7 +643,7 @@ pub(crate) mod tests {
         assert!(ChatMode::Skill(not_shipped).is_sudo());
     }
 
-    /// The admin prompt moved from the chat prompt into `applets/admin`.
+    /// The admin prompt moved from the chat prompt into `skills/admin`.
     /// The sudo shell starts from a clean environment (`tools::sudo_shell`),
     /// and the gate asks before the recovery key (`tools::sudo_gate`).
     #[test]

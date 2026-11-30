@@ -15,7 +15,7 @@ paths:
   - "agents/**"
   - "**/prompts/**"
   - "**/*prompt*"
-  - "applets/**/manifest.toml"
+  - "skills/**/manifest.toml"
 ---
 
 # Fixtures, examples and prose quote only invented text

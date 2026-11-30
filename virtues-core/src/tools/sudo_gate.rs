@@ -24,7 +24,7 @@
 //!
 //! This catches the plain spellings, and is not a sandbox: a script can remove
 //! a file without saying `rm`. Beyond that, the admin skill relies on its
-//! prompt (`applets/admin/SKILL.md`) and on Stop. When unsure the check asks, which costs
+//! prompt (`skills/admin/SKILL.md`) and on Stop. When unsure the check asks, which costs
 //! the owner one click.
 //!
 //! A grant is for one exact command in one chat, so allowing

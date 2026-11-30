@@ -564,7 +564,7 @@ and stands 16px above the doors, the same 16px as from the doors to Threads.
 
 The sidebar is one list (`HomePanel`):
 
-1. **Doors**: New chat, Threads, Pages, Applets, Wiki, Storage
+1. **Doors**: New chat, Threads, Pages, Skills, Wiki, Storage
    (`DOORS` in `lib/stores/sidebarDoors.svelte.ts`). Every door opens a page;
    none lists its contents. A door can be reordered and hidden on the desktop
    (drag, Alt and an arrow, or Move up and Move down in its menu), saved on
@@ -576,7 +576,7 @@ The sidebar is one list (`HomePanel`):
    tile tinted 16% in its own color, holding its glyph. One opens at a time
    to show what is in it, newest first. A thread row takes a dropped row or
    tab, which files it there. Threads move by drag or by Alt and an arrow.
-3. **Recent**: chats, pages, threads and applets you opened or changed,
+3. **Recent**: chats, pages, threads and skills you opened or changed,
    newest first (`lib/sidebar/recents.svelte.ts`).
    It shows as many as fit, up to ten, then "See all". A filter in the
    group's heading narrows it to one kind and is remembered.
@@ -635,7 +635,7 @@ its own).
   `usePageActions`, then buttons from `paneActions.set`, two inline and the
   rest behind a `···`.
 
-The status says the page's state, and for an applet which model slot runs
+The status says the page's state, and for a skill which model slot runs
 it. It never marks work as on or off your server.
 
 The phone has no toolbar. There a page keeps its title and controls at its

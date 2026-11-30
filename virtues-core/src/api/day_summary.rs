@@ -1759,7 +1759,7 @@ async fn day_movement_segments(pool: &PgPool, start_str: &str, end_str: &str) ->
 /// its calendar claims. This is deliberately a NEGATIVE instrument — it is far
 /// better at proving where someone wasn't than at describing what they did.
 ///
-/// Sessions are already correctly built upstream (`applets/mac_ingest/sessionize.rs`
+/// Sessions are already correctly built upstream (`skills/mac_ingest/sessionize.rs`
 /// holds them open across upload batches), so this only has to merge them into
 /// runs. Individual sessions are useless here — a working hour is a hundred app
 /// switches, which would bury the dossier — so consecutive sessions are folded

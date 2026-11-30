@@ -679,7 +679,7 @@ pub async fn update_person(
 
     // An owner rename ends the contact's claim on the name: from here on the iOS
     // contacts ingest keeps its spellings as aliases and leaves `name` alone
-    // (see `contact_owns_name` in applets/ios_ingest/contacts.rs).
+    // (see `contact_owns_name` in skills/ios_ingest/contacts.rs).
     if req.name.is_some() {
         sqlx::query(
             "UPDATE wiki_people \
@@ -695,7 +695,7 @@ pub async fn update_person(
 
     // A picture the owner sets is theirs, and so is removing one (an empty
     // string, stored as no picture): the iOS contacts ingest never replaces
-    // either (see `contact_sets_picture` in applets/ios_ingest/contacts.rs).
+    // either (see `contact_sets_picture` in skills/ios_ingest/contacts.rs).
     if req.picture.is_some() {
         sqlx::query(
             "UPDATE wiki_people \

@@ -13,7 +13,7 @@
 //! the model: it supplies the task's title and day and names the record.
 //!
 //! System-only: a skill that listens for spoken requests is given it
-//! (`applets/spoken-capture`).
+//! (`skills/spoken-capture`).
 
 use chrono::NaiveDate;
 use serde_json::{json, Value};

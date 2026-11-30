@@ -255,7 +255,7 @@ cmd_stage() {
   # programs (ios_*, day_summary_eod, google_*_sync, plaid_*, …) are separate
   # executables the server starts by name. They are not compiled into
   # `virtues`, so without them the server has manifest rows it can never run.
-  # `--bins` builds every [[bin]] in applets/Cargo.toml.
+  # `--bins` builds every [[bin]] in skills/Cargo.toml.
   #
   # VIRTUES_BUILD_VERSION puts the tag into `virtues --version` (build.rs
   # reads it; a shallow checkout has no tags for `git describe`). sqlx checks
@@ -264,7 +264,7 @@ cmd_stage() {
     cargo build --profile "$profile" --target "$TARGET" \
       -p virtues --bin virtues \
       -p virtues-installer --bin virtues-installer \
-      -p virtues-applets --bins \
+      -p virtues-skills --bins \
       -p virtues-door --bin virtues-door
   rel="${CARGO_TARGET_DIR:-$(cargo metadata --format-version 1 --no-deps | jq -r .target_directory)}/$TARGET/$profile"
   [ -x "$rel/virtues" ] || die "virtues not built at $rel/virtues"
@@ -311,21 +311,25 @@ cmd_stage() {
   #   virtues        the server, which the installer links into /usr/local/bin/
   #   llama-server   the embedding sidecar's engine
   #   web/           the SvelteKit static build → /usr/local/share/virtues/web/
-  #   applets/       applet manifests, views and sources.toml →
+  #   applets/       the repo's skills/: skill files, views and sources.toml →
   #                  /usr/local/share/virtues/applets/ (VIRTUES_APPLETS_DIR).
+  #                  The folder keeps its name in the archive, because the
+  #                  upgrader on every installed server looks for it
+  #                  (`cli/upgrade.rs`); piece 6 of
+  #                  agents/plan/applet-removal-plan.md moves it.
   #                  Core reads them at run time; they are not in the binary.
   #   applets-bin/   the applet programs and virtues-door →
   #                  /usr/local/libexec/virtues/ (VIRTUES_APPLETS_BIN_DIR)
   #   BUILD.json     the build's identity
   cp "$rel/virtues" "$server/virtues"
   cp -R apps/web/build "$server/web"
-  cp -R applets "$server/applets"
+  cp -R skills "$server/applets"
   # Ship only what the server reads at run time: manifests, faces, schemas
   # and sources.toml. The Rust sources are already compiled into applets-bin,
   # and the crate's Cargo.toml, shared src/, the dev-only example and the
   # authoring docs are opened by nothing on a server.
   #
-  # applets/user/ is a person's own chat-authored applets: per-server state,
+  # skills/user/ is a person's own chat-authored skills: per-server state,
   # gitignored, never package data. It is absent on a clean CI checkout and
   # present on any machine that has authored one, so a local release build
   # would ship someone's private applets. It goes whether or not the checkout
@@ -340,11 +344,11 @@ cmd_stage() {
   [ "$(find "$server/applets" -name SKILL.md | wc -l)" -gt 0 ] || die "no applets staged"
 
   # Every applet binary, listed by cargo metadata so it follows
-  # applets/Cargo.toml's [[bin]] entries with no second list to keep.
+  # skills/Cargo.toml's [[bin]] entries with no second list to keep.
   mkdir -p "$server/applets-bin"
   local bins b
   bins=$(cargo metadata --format-version 1 --no-deps \
-    | jq -r '.packages[] | select(.name=="virtues-applets") | .targets[] | select(.kind[]=="bin") | .name')
+    | jq -r '.packages[] | select(.name=="virtues-skills") | .targets[] | select(.kind[]=="bin") | .name')
   [ -n "$bins" ] || die "no applet binaries found via cargo metadata"
   for b in $bins; do
     [ -x "$rel/$b" ] || die "applet binary $b not built at $rel/$b"

@@ -106,7 +106,7 @@ model in it. The fused, narrated version of the day arrives the next morning.
 Once per completed day, one agent reconstructs the authoritative timeline. The
 code calls this segmentation step "the detective" (`SEGMENT_PROMPT` in
 `virtues-core/src/api/day_summary.rs`, step 1 of
-`applets/day_summary_eod/main.rs`), and this doc uses the same name.
+`skills/day_summary_eod/main.rs`), and this doc uses the same name.
 
 ### Gapless, with Unknown as a first-class event
 

@@ -572,7 +572,7 @@ pub async fn ensure_skill_db_grants(pool: &sqlx::PgPool) -> crate::error::Result
     .map_err(|e| crate::error::Error::Database(format!("skill db grants failed: {e}")))?;
 
     // A run's `gate` runs as the reader, and the cooldown that
-    // applets/AGENTS.md recommends asks when this skill last succeeded. Only
+    // skills/AGENTS.md recommends asks when this skill last succeeded. Only
     // those columns: a run's error and summary text stay the server's.
     sqlx::query(
         "GRANT SELECT (id, skill_id, status, trigger, started_at, completed_at) \
@@ -582,7 +582,7 @@ pub async fn ensure_skill_db_grants(pool: &sqlx::PgPool) -> crate::error::Result
     .await
     .map_err(|e| crate::error::Error::Database(format!("grant on app_skill_runs failed: {e}")))?;
     // Whether the owner has suggestions turned on, which the thread pass's
-    // gate reads (`applets/thread-pass/SKILL.md`). Only that column.
+    // gate reads (`skills/thread-pass/SKILL.md`). Only that column.
     sqlx::query("GRANT SELECT (is_suggesting) ON public.app_assistant_profile TO virtues_face_reader")
         .execute(&mut *tx)
         .await

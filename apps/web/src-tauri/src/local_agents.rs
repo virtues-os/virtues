@@ -1,5 +1,5 @@
 //! The chats an AI agent keeps on this computer, copied for the chat import
-//! (`applets/chat_import`, which reads them on the box).
+//! (`skills/chat_import`, which reads them on the box).
 //!
 //! Hermes Agent keeps them in `~/.hermes/state.db`, and one more per named
 //! profile in `~/.hermes/profiles/<name>/state.db`. OpenClaw keeps one file
@@ -35,7 +35,7 @@ use serde::Serialize;
 const SQLITE3: &str = "/usr/bin/sqlite3";
 
 /// The tables the chat import reads from a Hermes Agent database, and the
-/// columns it reads from each (`applets/chat_import/hermes.rs`).
+/// columns it reads from each (`skills/chat_import/hermes.rs`).
 const HERMES_TABLES: &[(&str, &[&str])] = &[
     ("sessions", &["id", "source", "chat_type", "model_config", "parent_session_id", "started_at", "end_reason"]),
     (
@@ -44,7 +44,7 @@ const HERMES_TABLES: &[(&str, &[&str])] = &[
     ),
 ];
 
-/// The same for an OpenClaw agent database (`applets/chat_import/openclaw.rs`).
+/// The same for an OpenClaw agent database (`skills/chat_import/openclaw.rs`).
 const OPENCLAW_TABLES: &[(&str, &[&str])] = &[
     (
         "session_windows",

@@ -60,7 +60,7 @@ the old names, so they stay.
    pass with a server restart).
 
 Between 2 and 3, the indexer (`search::next_index`, inside the embedding
-applet's run, under its lock) builds the new model's vectors from the chunk
+skill's run, under its lock) builds the new model's vectors from the chunk
 text into `search_vectors_next` while search keeps using the old model. When
 every chunk has one, it swaps the two tables in one short transaction
 (`lock_timeout` 5s, so it retries rather than holds search), promotes

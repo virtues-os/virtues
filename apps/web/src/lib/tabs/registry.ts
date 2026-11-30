@@ -788,7 +788,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	// ========================================================================
 	// A SITE, A SKILL OR A SERVER TASK: /site/{name}, /skill/{name} and
 	// /server-task/{name}, each with /options for its other side
-	// (`applets/routes.ts`). The addresses used before (/site/{old name},
+	// (`skills/routes.ts`). The addresses used before (/site/{old name},
 	// /applet/applet_{id} with /view or ?panel=, and /job/{name}) resolve to
 	// these.
 	// ========================================================================

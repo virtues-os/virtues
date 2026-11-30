@@ -60,17 +60,17 @@ Checked against Google's Gmail and Calendar scope pages on 2026-10-31.
 - **Sign-in.** The proxy's Google entry asks for the three scopes above
   (`oauth.rs`, `provider_cfg`). The box pulls the grant through `/exchange` and
   refreshes it through `/refresh`.
-- **Mail sync.** `applets/google_gmail_sync` lists message ids since a cursor
+- **Mail sync.** `skills/google_gmail_sync` lists message ids since a cursor
   and stores each message once in `data_communication_email`, labels included
   as they were at fetch time. Nothing updates a row after that, so a message
   archived in Gmail still looks like it is in the inbox on the box.
-- **Calendar sync.** `applets/google_calendar_sync` keeps `data_calendar_event`
+- **Calendar sync.** `skills/google_calendar_sync` keeps `data_calendar_event`
   current with a sync token.
 - **Data triggers.** `trigger: new <table>` wakes an applet on new rows
-  (`applets/AUTHORING.md`, `virtues-core/src/scheduler/watch.rs`).
+  (`skills/AUTHORING.md`, `virtues-core/src/scheduler/watch.rs`).
 - **Undo window.** `virtues-core/src/outbox.rs` holds an iMessage send for
   `UNDO_WINDOW` (5 seconds) so the owner can cancel it.
-- **Morning brief.** `applets/morning-brief` already has a "Waiting on you"
+- **Morning brief.** `skills/morning-brief` already has a "Waiting on you"
   section for messages and emails that need a reply.
 
 ## Slices

@@ -327,7 +327,7 @@ Virtues AI or utility upstream authenticates with the device api_key:
   `chats::generate_title`, `compaction` background summary.
 - AI (streaming): `agent/stream.rs::stream_llm_response` uses
   `BearerClient::stream("/v1/ai/chat/completions", …)`, so `chat_handler` and
-  every agent-loop call (including the applet runner) go through it.
+  every agent-loop call (including the skill runner) go through it.
   `LlmConfig` carries the `BearerClient` rather than url+user_id+secret.
 - Utilities (`virtues-core/src/api/`): `places.rs` → `/v1/places/*`,
   `web_search.rs` → `/v1/ai/search`, `unsplash.rs` → `/v1/unsplash/search`;

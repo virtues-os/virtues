@@ -177,10 +177,10 @@ server, so you don't have to rely on our promises:
 of these: it reads your private data, it reads text someone else wrote, and it
 can send something out. A hostile email can tell the model to mail your
 records to a stranger, and with all three the model can do it. Removing any one
-of the three breaks that attack. We design the assistant and applets so a run
+of the three breaks that attack. We design the assistant and skills so a run
 has at most two. On Virtues, your messages and email are your data but were
 written by other people, so anything that reads your records already has two.
-An applet that reads your records gets no way out unless you add one yourself
+A skill that reads your records gets no way out unless you add one yourself
 on its page.
 
 Essays are in [the Library](https://virtues.com/library). Engineering notes
@@ -447,10 +447,10 @@ directly over iroh, without the relay.
 <a id="build-on-it"></a>
 ## <picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/headings/h2-build-on-it-dark.svg"><img alt="Build on it" src=".github/images/headings/h2-build-on-it-light.svg" height="28"></picture>
 
-**Applets** are how you extend Virtues. An applet is a subprocess, written in
+**Skills** are how you extend Virtues. A skill is a subprocess, written in
 any language and described by a `manifest.toml`, that the server starts and
-supervises. New data sources and scheduled jobs are both written as applets.
-See [`applets/AUTHORING.md`](applets/AUTHORING.md).
+supervises. New data sources and scheduled jobs are both written as skills.
+See [`skills/AUTHORING.md`](skills/AUTHORING.md).
 
 **Pages** are collaborative documents (ProseMirror + Yjs) with version history,
 AI editing, and `[[entity]]` links to people, places, and other wiki entries.
@@ -507,7 +507,7 @@ migration number.
 ```
 virtues/
 ├── virtues-core/            # The Rust server (crate `virtues`): API, ingestion, assistant, wiki, day timeline
-├── applets/                 # Built-in applets: data sources and jobs that run as subprocesses
+├── skills/                 # Built-in skills: data sources and jobs that run as subprocesses
 ├── crates/                  # Shared libraries: iroh transport, reach client, NPU daemon, registry
 ├── services/                # Cloud services: virtues-api (model proxy), atlas (accounts)
 ├── apps/                    # Clients: web (also the Tauri iOS/desktop app), desktop helper, Mac collector

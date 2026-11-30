@@ -1283,7 +1283,7 @@ pub async fn accept_tasks(pool: &PgPool, suggestion_id: &str, thread_id: &str, t
 
 // ── The skill's discoveries ─────────────────────────────────────────────────
 
-/// The shipped `meet-yourself` skill (`applets/meet-yourself/SKILL.md`).
+/// The shipped `meet-yourself` skill (`skills/meet-yourself/SKILL.md`).
 pub const SKILL_ID: &str = "meet-yourself";
 /// The skill runs only when the pass wrote at least this many days.
 const MIN_DAYS_FOR_SKILL: usize = 5;

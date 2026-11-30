@@ -40,25 +40,25 @@ existing one.
    ([agent/skill_runner.rs:95](../../virtues-core/src/agent/skill_runner.rs#L95)).
 4. **When it does not run, nothing tells you.** A skipped, missed or never
    scheduled time leaves no record. Times show no zone, and every future time
-   reads "now" ([palette.ts:59](../../apps/web/src/lib/applets/palette.ts#L59)).
+   reads "now" ([palette.ts:59](../../apps/web/src/lib/skills/palette.ts#L59)).
 5. **Faces go blank.** The face sandbox blocks every outside host
    ([faces.rs:133](../../virtues-core/src/server/faces.rs#L133)) and the guide
    never tells the model, so a dashboard that loads Chart.js or a web font from
    a CDN renders empty. Turning an applet on replaces the page's data with a
    reply that has no `has_face`, so the face vanishes until reload
-   ([AppletDetailView.svelte:297](../../apps/web/src/lib/components/tabs/views/AppletDetailView.svelte#L297)).
+   ([AppletDetailView.svelte:297](../../apps/web/src/lib/components/tabs/views/SkillDetailView.svelte#L297)).
    The face token is minted once and dies after an hour or a restart
-   ([FaceFrame.svelte:23](../../apps/web/src/lib/components/applets/FaceFrame.svelte#L23)),
+   ([FaceFrame.svelte:23](../../apps/web/src/lib/components/skills/FaceFrame.svelte#L23)),
    and faces always render light because `data-theme` holds a theme name, never
-   `dark` ([FaceFrame.svelte:24](../../apps/web/src/lib/components/applets/FaceFrame.svelte#L24)).
+   `dark` ([FaceFrame.svelte:24](../../apps/web/src/lib/components/skills/FaceFrame.svelte#L24)).
 6. **The screens show machinery.** The list is a crontab grid where bank syncs
    and box upkeep outnumber what the owner asked for. The page leads with
    settings, edits schedules as cron text, and tells the owner about
    "the applet's manifest" and "reconciling"
-   ([AppletDetailView.svelte:547](../../apps/web/src/lib/components/tabs/views/AppletDetailView.svelte#L547)).
+   ([AppletDetailView.svelte:547](../../apps/web/src/lib/components/tabs/views/SkillDetailView.svelte#L547)).
    The chat card is a snapshot that says "Running." whether or not anything
    will run
-   ([AppletProposalCard.svelte:115](../../apps/web/src/lib/components/chat/AppletProposalCard.svelte#L115)).
+   ([AppletProposalCard.svelte:115](../../apps/web/src/lib/components/chat/SkillProposalCard.svelte#L115)).
 7. **Some of it damages data whether or not anyone uses applets.**
    - Reconcile overwrites every shipped applet's `config`
      ([skill_templates/mod.rs:1380](../../virtues-core/src/skill_templates/mod.rs#L1380)),
@@ -179,7 +179,7 @@ Syncs and ingest under their connection in Sources; upkeep in System. The
 - [record/applets-surface-audit.md](../record/applets-surface-audit.md) marks two
   fixes as shipped that are not (the row toggle and glossed fields); correct it
   in slice 3.
-- [applets/AGENTS.md](../../applets/AGENTS.md) and
+- [skills/AGENTS.md](../../skills/AGENTS.md) and
   `MANIFEST_SCHEMA.json` (deleted on 2026-10-27, when applets became
   `SKILL.md` folders) are rewritten
   against the code in slices 0 and 1: the run contract, the gate, faces, and

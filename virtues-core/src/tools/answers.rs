@@ -12,7 +12,7 @@
 //! a skill has one run going at most and a second question would be skipped.
 //!
 //! System-only: a skill that listens for spoken requests is given it
-//! (`applets/spoken-capture`).
+//! (`skills/spoken-capture`).
 
 use serde_json::{json, Value};
 use sqlx::PgPool;
@@ -193,7 +193,7 @@ mod tests {
     /// file is where that is kept, so it is held to tools that read.
     #[test]
     fn the_answering_skill_can_only_read() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../applets").join(ANSWER_SKILL).join("SKILL.md");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../skills").join(ANSWER_SKILL).join("SKILL.md");
         let text = std::fs::read_to_string(&path).unwrap();
         let tools = crate::skill_templates::key_value(&text, "allowed-tools").expect("it lists its tools");
         for tool in tools.split_whitespace() {

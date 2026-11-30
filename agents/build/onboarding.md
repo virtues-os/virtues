@@ -658,7 +658,7 @@ table, so the state survives reinstalls, restores and changes made elsewhere:
 claimed = unrevoked device rows · account = the subscription link in the vault
 · network = a primary IP · first_source = an active non-device credential ·
 remote_access = the iroh endpoint is homed on the relay (or reachable on the
-LAN with the relay switched off) · first_sync = a successful applet run ·
+LAN with the relay switched off) · first_sync = a successful skill run ·
 narrative_identity_ready = the narrative-identity article exists in
 `wiki_articles`.
 

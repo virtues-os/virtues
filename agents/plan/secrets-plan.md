@@ -32,7 +32,7 @@ which needed somewhere to keep site sessions.
   `DATABASE_URL`, which reaches it. Both stay there: neither can live inside
   the table it unlocks. `box_env::path` is the one resolver for the file
   (`<data dir>/virtues.env`, from the install manifest). The applet runtime
-  (`applets/src/lib.rs`) and `relay.rs` still read the default path, under a
+  (`skills/src/lib.rs`) and `relay.rs` still read the default path, under a
   dated TODO in `box_env.rs`.
 - **Developer overrides in the environment.** `VIRTUES_API_KEY` is a dev
   override of the box's linked key, read at five call sites in four files:
@@ -227,7 +227,7 @@ carries `0f5feff2b` refuses its reveal, pair and AI key requests.
    The box drops Cloudflare's cookies, sets `expires_at` from the source's
    login cookies, and attention warns three days before a session ends.
    Applets read `jar` first and fall back to the old fields
-   (`virtues_applets::cookie`, `cookie_header`). `domain` arrives without a
+   (`virtues_skills::cookie`, `cookie_header`). `domain` arrives without a
    leading dot, because the Mac's cookie store does not keep whether a
    cookie was host-only; anything loading `jar` into a browser treats a
    `__Host-` cookie as host-only.
