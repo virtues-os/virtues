@@ -13,6 +13,8 @@
 //!   - takes its quoted line out of every suggestion that rests on it
 //!     (`forget_quotes`), and drops a suggestion still waiting on an answer
 //!     once too little of what it rests on is left;
+//!   - takes it out of every task made from it (`forget_task_sources`): the
+//!     task stays, without its source link or the words copied into it;
 //!   - deletes the files it owns: a message's attachments, a recording's
 //!     audio.
 //!
@@ -940,7 +942,8 @@ async fn delete_batch(
         .execute(&mut *tx)
         .await?
         .rows_affected();
-    let quotes = forget_quotes(&mut tx, &record_routes(table, ids)).await?;
+    let routes = record_routes(table, ids);
+    let quotes = forget_quotes(&mut tx, &routes).await? + forget_task_sources(&mut tx, &routes).await?;
     let records = sqlx::query(&format!("DELETE FROM public.{} WHERE id = ANY($1)", table.name))
         .bind(ids)
         .execute(&mut *tx)
@@ -1036,6 +1039,31 @@ async fn forget_quotes(tx: &mut Transaction<'_, Postgres>, routes: &[String]) ->
             .rows_affected();
     }
     Ok(changed)
+}
+
+/// Take the deleted records out of the tasks made from them. The task stays,
+/// because it is yours now; it loses its source link, and its notes when the
+/// assistant wrote them from the record and nobody has edited them since. A
+/// task a skill made from a transcript holds the words said in its notes, so
+/// without this they would outlive the recording.
+async fn forget_task_sources(tx: &mut Transaction<'_, Postgres>, routes: &[String]) -> Result<u64> {
+    if routes.is_empty() {
+        return Ok(0);
+    }
+    Ok(sqlx::query(
+        "UPDATE app_tasks t SET source_url = NULL, \
+                notes = CASE WHEN EXISTS (SELECT 1 FROM app_task_events e \
+                                           WHERE e.task_id = t.id AND e.kind = 'created' AND e.author = 'assistant') \
+                              AND NOT EXISTS (SELECT 1 FROM app_task_events e \
+                                               WHERE e.task_id = t.id AND e.kind = 'edited' AND e.body ? 'notes') \
+                             THEN NULL ELSE notes END, \
+                updated_at = now() \
+          WHERE source_url = ANY($1)",
+    )
+    .bind(routes)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected())
 }
 
 /// Delete the files a batch of rows owns. Returns how many went.
@@ -1420,6 +1448,54 @@ mod tests {
         assert_eq!(removed.records, 2);
         assert_eq!(count(&pool, "SELECT count(*) FROM data_audio_recording").await, 0);
         assert_eq!(count(&pool, "SELECT count(*) FROM app_tombstones").await, 2);
+    }
+
+    /// A task made from a transcript stays when the transcript goes. It loses
+    /// its source, and the words the assistant copied into its notes unless
+    /// you have edited them.
+    #[sqlx::test]
+    async fn a_task_made_from_a_deleted_transcript_stays_without_its_words(pool: PgPool) {
+        sqlx::query(
+            "INSERT INTO data_communication_transcription (id, text, started_at, source_stream_id, source_table, source_provider) \
+             VALUES ('tr_1', 'Virtues, remind me to water the ferns.', '2026-03-03T10:00:00Z', 'ios:mic:1', 'stream_ios_microphone', 'ios')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let source = "/record/communication_transcription/tr_1";
+        let assistant = crate::api::tasks::Writer { author: crate::api::tasks::Actor::Assistant, chat_id: None };
+        let made = crate::api::tasks::create_tasks(
+            &pool,
+            ["Water the ferns", "Buy fern food"]
+                .map(|title| crate::api::tasks::NewTask {
+                    title: title.into(),
+                    notes: Some("\"Virtues, remind me to water the ferns.\"".into()),
+                    source_url: Some(source.into()),
+                    ..Default::default()
+                })
+                .to_vec(),
+            crate::api::tasks::Origin::Chat,
+            &assistant,
+        )
+        .await
+        .unwrap();
+        let owner = crate::api::tasks::Writer { author: crate::api::tasks::Actor::Owner, chat_id: None };
+        let patch = crate::api::tasks::TaskPatch { notes: Some(Some("The big pot too.".into())), ..Default::default() };
+        crate::api::tasks::update_task(&pool, &made[1].id, patch, &owner).await.unwrap();
+
+        delete_rows(&pool, "data_communication_transcription", &["tr_1".to_string()]).await.unwrap();
+        let left: Vec<(String, Option<String>, Option<String>)> =
+            sqlx::query_as("SELECT title, notes, source_url FROM app_tasks ORDER BY title DESC")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            left,
+            [
+                ("Water the ferns".to_string(), None, None),
+                ("Buy fern food".to_string(), Some("The big pot too.".to_string()), None),
+            ]
+        );
     }
 
     async fn deletion(pool: &PgPool, id: &str, status: &str, approved: Option<&str>) {

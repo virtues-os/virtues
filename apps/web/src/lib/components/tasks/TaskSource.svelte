@@ -48,7 +48,29 @@
 		return parts.join(' · ');
 	});
 
-	const label = $derived(KIND_LABEL[kind] ?? record?.display_name ?? 'Source');
+	/**
+	 * A task you asked for out loud near your phone: "From what you said at
+	 * 5:40 pm", with "yesterday" or the date when it was not today.
+	 */
+	const spoken = $derived.by(() => {
+		if (kind !== 'recording' || row.source_table !== 'stream_ios_microphone') return null;
+		const raw = record?.timestamp_column ? row[record.timestamp_column] : null;
+		if (typeof raw !== 'string') return 'From what you said';
+		const at = new Date(raw);
+		const time = at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).toLowerCase();
+		const day = (d: Date) => d.toDateString();
+		const yesterday = new Date();
+		yesterday.setDate(yesterday.getDate() - 1);
+		const when =
+			day(at) === day(new Date())
+				? ''
+				: day(at) === day(yesterday)
+					? 'yesterday '
+					: `on ${at.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} `;
+		return `From what you said ${when}at ${time}`;
+	});
+
+	const label = $derived(spoken ?? KIND_LABEL[kind] ?? record?.display_name ?? 'Source');
 </script>
 
 {#if ref}
@@ -56,7 +78,7 @@
 		<span class="kicker">
 			<Icon icon={identity?.icon || 'mynaui:file-text'} width="14" />
 			<span>{label}</span>
-			{#if meta}<span class="meta">{meta}</span>{/if}
+			{#if meta && !spoken}<span class="meta">{meta}</span>{/if}
 		</span>
 		{#if failed}
 			<span class="quiet">Your server couldn't load this record. It may have been removed.</span>

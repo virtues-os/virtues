@@ -332,6 +332,13 @@ async fn prepare_run(
     })
 }
 
+/// Whether a gate reads its data trigger's rows. Such a gate decides what
+/// the prompt sees: a skill that filters transcripts for a few words must not
+/// hand the model every new transcript along with the ones that matched.
+fn gate_reads_new_rows(gate: Option<&str>) -> bool {
+    gate.is_some_and(|sql| sql.to_ascii_lowercase().contains("new_rows"))
+}
+
 /// A data trigger's rows as the prompt reads them: `new_rows`, as a table.
 async fn new_rows_for_prompt(db: &PgPool, batch: &Batch, schema: Option<&str>) -> Result<String> {
     if batch.range.is_none() {
@@ -509,8 +516,9 @@ async fn execute_prepared_inner(
 
     // 6c. A data trigger hands its rows to the prompt as `new_rows`, before
     // whatever `run` returned, so a prompt that reads them has them even
-    // when `run` only decided whether to wake it.
-    if let (Some(b), true) = (&batch, has_prompt) {
+    // when `run` only decided whether to wake it. A gate that reads
+    // `new_rows` has already chosen which rows and columns the prompt sees.
+    if let (Some(b), true) = (&batch, has_prompt && !gate_reads_new_rows(action.run_sql.as_deref())) {
         let rows = match new_rows_for_prompt(&deps.db, b, schema.as_deref()).await {
             Ok(rows) => rows,
             Err(e) => return fail(&deps, &run_id, &applet_id, e.to_string()).await,
@@ -2199,6 +2207,63 @@ mod applet_stderr_tests {
         sqlx::query("UPDATE app_threads SET is_suggesting = true").execute(&pool).await.unwrap();
         sqlx::query("UPDATE app_assistant_profile SET is_suggesting = false").execute(&pool).await.unwrap();
         assert!(due(pool.clone(), gate).await.is_empty(), "suggestions off for the owner");
+    }
+
+    /// The spoken capture gate, as it ships, keeps only phone transcripts
+    /// with the name or a reminder phrase, or whose recording before ends
+    /// mid-sentence after one, and hands the prompt the end of the recording
+    /// before. A recording after a finished request is left out. It
+    /// runs on the reader login, so this also proves the login may read the
+    /// transcripts. Every line is invented.
+    #[sqlx::test]
+    async fn the_spoken_capture_gate_keeps_only_requests(pool: PgPool) {
+        crate::server::faces::ensure_applet_db_grants(&pool).await.unwrap();
+        let text = std::fs::read_to_string(crate::applet_templates::shipped_root().join("spoken-capture/SKILL.md")).unwrap();
+        let gate = crate::applet_templates::key_value(&text, "gate").expect("a gate");
+        assert!(gate_reads_new_rows(Some(&gate)), "the prompt must see only the gate's rows");
+
+        let said = [
+            ("tr_a", 30, "stream_ios_microphone", "Okay so the lights are fine. Virtues, remind me to renew the parking permit on Friday."),
+            ("tr_b", 25, "stream_ios_microphone", "We should leave by six if the traffic is bad."),
+            ("tr_c", 20, "stream_ios_microphone", "That reminds me of the trip, it was cold the whole time."),
+            ("tr_d", 15, "stream_ios_microphone", "Anyway, note to self, check the tire pressure. And don’t let me forget the charger"),
+            ("tr_e", 10, "stream_ios_microphone", "the charger in the blue bag. Okay."),
+            ("tr_f", 5, "stream_fathom", "Remind me to send the deck after this call."),
+        ];
+        for (id, minutes_ago, table, words) in said {
+            sqlx::query(
+                "INSERT INTO data_communication_transcription (id, text, started_at, source_stream_id, source_table, source_provider) \
+                 VALUES ($1, $2, now() - make_interval(mins => $3), $1, $4, 'ios')",
+            )
+            .bind(id)
+            .bind(words)
+            .bind(minutes_ago)
+            .bind(table)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let new_rows = "WITH new_rows AS (SELECT * FROM data_communication_transcription) ";
+        let r = run_sql::run(&pool, &gate, Some(new_rows), None).await.unwrap();
+        let sources: Vec<&str> = r.rows.iter().filter_map(|row| row.get("source").and_then(|v| v.as_str())).collect();
+        assert_eq!(
+            sources,
+            [
+                "/record/communication_transcription/tr_a",
+                "/record/communication_transcription/tr_d",
+                "/record/communication_transcription/tr_e",
+            ],
+            "b follows a finished request, c says \"reminds me\", f is not from the phone, and e finishes d's request"
+        );
+        let e = r.rows.iter().find(|row| row["source"] == "/record/communication_transcription/tr_e").unwrap();
+        assert!(e["end_of_previous"].as_str().unwrap().ends_with("don’t let me forget the charger"), "{e:?}");
+    }
+
+    #[test]
+    fn a_gate_that_reads_new_rows_chooses_what_the_prompt_sees() {
+        assert!(gate_reads_new_rows(Some("SELECT text FROM new_rows WHERE text ~* 'remind me'")));
+        assert!(!gate_reads_new_rows(Some("SELECT 1")));
+        assert!(!gate_reads_new_rows(None));
     }
 
     #[test]

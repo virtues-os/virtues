@@ -77,6 +77,7 @@ Rules:
 - Never repeat a phrase more than twice, even if the audio seems to loop or a song repeats it: a loop is a transcription error, and a chorus is kept twice at most.
 - Background TV, radio, or podcast is NOT the wearer speaking. Note it as a "background_media" sound; never attribute its words as first-person speech.
 - entities: only names explicitly spoken and unambiguous. entities[].said quotes the clause verbatim, <=15 words. Omit anything uncertain — never guess a plausible-sounding name. For tech and AI terms that are clearly spoken, spell the real word (Claude, Cursor, Codex, GPT, Gemini, repo, agent) rather than an acoustically similar non-word: "Claude", not "claw"/"cloud". That is spelling a word you heard, not guessing a name.
+- "Virtues" is the name of the wearer's assistant. When someone clearly says it to the assistant ("Virtues, remind me to…"), write "Virtues" in text, not "virtue's" or "virtue". Never write it for a word you did not hear.
 - title: 1-4 words, a heading for the clip. With speech, name the subject spoken about, never the act of speaking: no "Conversation about", "Discussion of", "Talk about", and no description of who is speaking. Without speech, name the most distinct sound, or "Mostly quiet". Sentence case, no trailing punctuation.
 - confidence: confidence in the SPEECH transcript only (0.0 if no speech, 0.9+ if clear).
 - MOSTLY-QUIET audio (no clear speech, only faint or indistinct sound): text:"", confidence:0.0, list only sounds you can distinctly name (often none), summary:"Mostly quiet". Do NOT build a narrative, routine, or agenda from faint ambience.
@@ -697,8 +698,8 @@ async fn transcribe(
         "reasoning_effort": "low",
         // Google's flex tier bills about half the standard rate (measured
         // $0.0025 vs $0.0053 for a 5-minute chunk) in exchange for slower,
-        // lower-priority serving. Transcription runs on a 2-hour cron, so the
-        // extra seconds cost nothing. virtues-api merges its ZDR flag into this
+        // lower-priority serving. Nothing waits on a transcript to the second,
+        // so the extra seconds cost nothing. virtues-api merges its ZDR flag into this
         // object rather than replacing it.
         "providerOptions": { "google": { "serviceTier": "flex" } }
         // NOTE: no `response_format` — the Vercel gateway rejects it for Gemini

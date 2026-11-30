@@ -56,6 +56,13 @@ pub async fn create(pool: &PgPool, args: &Value, context: &ToolContext) -> ToolR
             (Ok(home), Ok(links)) => (home.flatten(), links),
             (Err(e), _) | (_, Err(e)) => return ToolResult::error(e),
         };
+        let source = match item.get("source").and_then(Value::as_str) {
+            Some(route) => match record_source(pool, route).await {
+                Ok(route) => Some(route),
+                Err(e) => return ToolResult::error(e),
+            },
+            None => context.chat_id.as_ref().map(|id| format!("/chat/{id}")),
+        };
         // A task given no home is filed in the chat's thread.
         let home = home.or_else(|| context.thread_id.clone().map(|id| TaskLink { kind: Subject::Thread, id }));
         let at = |kind: Subject| home.as_ref().filter(|h| h.kind == kind).map(|h| h.id.clone());
@@ -72,7 +79,7 @@ pub async fn create(pool: &PgPool, args: &Value, context: &ToolContext) -> ToolR
             also_about,
             recur_every: item.get("recur_every").and_then(Value::as_i64).and_then(|n| i32::try_from(n).ok()),
             recur_unit: item.get("recur_unit").and_then(Value::as_str).map(str::to_string),
-            source_url: context.chat_id.as_ref().map(|id| format!("/chat/{id}")),
+            source_url: source,
             ..Default::default()
         });
     }
@@ -196,6 +203,32 @@ pub async fn update(pool: &PgPool, args: &Value, context: &ToolContext) -> ToolR
     }
 }
 
+/// `source`: the record a task was made from, `/record/<ontology>/<id>`,
+/// such as the transcript a skill run heard the request in. The record must
+/// exist, so a model cannot cite one it made up. The task's page shows it
+/// under "Where it came from".
+async fn record_source(pool: &PgPool, route: &str) -> Result<String, String> {
+    let route = route.trim();
+    let bad = || format!("`{route}` is not a record. Pass `source` as /record/<ontology>/<id>, from the rows you were given.");
+    let Some((table, id)) = route.starts_with("/record/").then(|| crate::api::record_refs::record_table(route)).flatten()
+    else {
+        return Err(bad());
+    };
+    let columns = crate::api::record_refs::columns_of(pool, &table).await.map_err(|e| e.to_string())?;
+    if !columns.contains("id") {
+        return Err(bad());
+    }
+    let found: bool = sqlx::query_scalar(&format!("SELECT EXISTS (SELECT 1 FROM public.{table} WHERE id = $1)"))
+        .bind(&id)
+        .fetch_one(pool)
+        .await
+        .map_err(|e| e.to_string())?;
+    if !found {
+        return Err(format!("There is no record at `{route}`."));
+    }
+    Ok(format!("/record/{}/{id}", table.trim_start_matches("data_")))
+}
+
 /// A due date as the model writes it: a day (`2026-10-23`), or a day and a
 /// local time in the owner's zone (`2026-10-23T17:00`).
 /// `due` as the model passes it: a day is the deadline (`due_on`), a day with
@@ -272,6 +305,35 @@ mod tests {
         let bad = update(&pool, &json!({ "id": id, "status": "finished" }), &ctx).await;
         assert!(!bad.success);
         assert!(!create(&pool, &json!({ "tasks": [] }), &ctx).await.success);
+    }
+
+    /// A run that started on a record names it as the task's source. A
+    /// record that does not exist, or a route that is not a record, is
+    /// refused, so a model cannot cite one it made up.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_task_names_the_record_it_was_asked_for_in(pool: PgPool) {
+        sqlx::query(
+            "INSERT INTO data_communication_transcription (id, text, started_at, source_stream_id, source_table, source_provider) \
+             VALUES ('tr_1', 'Virtues, remind me to water the ferns.', now(), 'rec_1', 'stream_ios_microphone', 'ios')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let ctx = ToolContext { applet_run_id: None, ..Default::default() };
+        let source = "/record/communication_transcription/tr_1";
+        let made = create(
+            &pool,
+            &json!({ "tasks": [{ "title": "Water the ferns", "notes": "Virtues, remind me to water the ferns.", "source": source }], "origin": "asked" }),
+            &ctx,
+        )
+        .await;
+        assert!(made.success, "{:?}", made.error);
+        assert_eq!(made.data["tasks"][0]["source_url"], source);
+
+        for route in ["/record/communication_transcription/tr_missing", "/record/no_such_table/tr_1", "/chat/x", "tr_1"] {
+            let refused = create(&pool, &json!({ "tasks": [{ "title": "Water the ferns", "source": route }] }), &ctx).await;
+            assert!(!refused.success, "{route} should be refused");
+        }
     }
 
 }
