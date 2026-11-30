@@ -36,7 +36,7 @@
 	import { chatActivity } from "$lib/stores/chatActivity.svelte";
 	import { projectStore } from "$lib/stores/project.svelte";
 	import ProjectGlyph from "$lib/components/ProjectGlyph.svelte";
-	import SearchList from "$lib/components/search/SearchList.svelte";
+	import type SearchList from "$lib/components/search/SearchList.svelte";
 	import { tick, untrack } from "svelte";
 	import DrawerAdd from "./DrawerAdd.svelte";
 
@@ -73,6 +73,12 @@
 	const searching = $derived(mobileLayout.searchOpen);
 	let query = $state("");
 	let results = $state<SearchList | null>(null);
+	// The results list loads when search first opens, so the menu does not
+	// carry it into the app's first paint. It is there before you can type.
+	let searchList = $state<Promise<typeof import("$lib/components/search/SearchList.svelte")> | null>(null);
+	$effect(() => {
+		if (searching && !searchList) searchList = import("$lib/components/search/SearchList.svelte");
+	});
 	const typed = $derived(query.trim().length > 0);
 	// Each search starts empty.
 	$effect(() => {
@@ -174,7 +180,11 @@
 
 	{#if searching && typed}
 		<div class="results" data-search>
-			<SearchList bind:this={results} bind:query here={activeRoute || null} onClose={searchDone} />
+			{#await searchList then loaded}
+				{#if loaded}
+					<loaded.default bind:this={results} bind:query here={activeRoute || null} onClose={searchDone} />
+				{/if}
+			{/await}
 		</div>
 	{:else}
 	<div class="list" class:faded={searching}>

@@ -23,17 +23,8 @@
 	import { openWebLink } from '$lib/utils/webLinks';
 	import type { Tab } from '$lib/tabs/types';
 	import { toast } from 'svelte-sonner';
-	import {
-		browsingRoute,
-		bySite,
-		clock,
-		clockSpan,
-		getBrowsing,
-		whenInWords,
-		withoutRepeats,
-		type Browsing,
-		type BrowsingPage,
-	} from '$lib/conversations/api';
+	import { browsingRoute, clock, getBrowsing, whenInWords, type Browsing, type BrowsingPage } from '$lib/conversations/api';
+	import { bySite, clockSpan, withoutRepeats } from '$lib/conversations/browsing';
 
 	let { tab }: { tab: Tab } = $props();
 

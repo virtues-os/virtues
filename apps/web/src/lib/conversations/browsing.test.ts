@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { bySite, clockSpan, withoutRepeats, type BrowsingPage } from './api';
+import type { BrowsingPage } from './api';
+import { bySite, clockSpan, withoutRepeats } from './browsing';
 
 const page = (id: string, at: string, site: string | null): BrowsingPage => ({ id, at, url: null, site, title: id });
 
