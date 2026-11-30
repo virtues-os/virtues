@@ -5,8 +5,10 @@ eight defects an end-to-end audit found are fixed (`9ab6dbbb9`), and so are
 seven of its eight smaller ones. On 2026-11-30 every cut was run on a copy of
 a real server's data: none failed, a second pass changed no id, and sampled
 conversation and browsing pages, a person's list, "Part of" and a deletion
-all returned. Titles, search indexing and the pages in a browser have not
-been run on real data, and nothing has shipped. This plan now describes what is built, what
+all returned. Twenty real conversations were titled through a local gateway
+with no failure, and the project owner read the titles and summaries: "They
+read right". Search indexing and the pages in a browser have not been run on
+real data, and nothing has shipped. This plan now describes what is built, what
 is still owed, and the decisions waiting on measurements from a real server.
 When it ships it splits as "When this ships" says.
 
