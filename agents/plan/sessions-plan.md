@@ -72,6 +72,16 @@ Quoted from the project owner, by date.
     histograms read from a copy of the project owner's own server: "Yes,
     settle both". The exchange gap is an hour, and an email thread stays one
     conversation however long it goes quiet.
+14. **Speaker continuity and travel** (2026-11-30). Passing each audio chunk
+    the speakers of the one before: "leave as is for now, we'll have to
+    diarize and identify with a better pipeline in the future". Nights on
+    travel days stay at 4am in the day's time zone: "whatever your rec is,
+    timezones with our days and apps and data is mightily finnicky", and the
+    recommendation was to change nothing.
+15. **Audio boundaries are to be redesigned** (2026-11-30). On cutting by
+    loudness and the number of speakers: "I think this is just the wrong thing
+    to 'look for' holistically for conversation changes: Let's ideate a better
+    boundary system."
 
 ## Which records get a session
 
@@ -416,18 +426,25 @@ cleared title is asked for again at once; a filing you removed stays out.
 
 ## Open decisions
 
-1. **The four audio boundaries.** `virtues audio-check` decides, run on a copy
-   of a real server. Phone audio there is broken by long silences several
-   times a day; whether the changepoint cut already splits at them is not yet
-   known.
-2. **The browsing gap.** The page-gap histogram in `virtues session-check`
-   decides.
-3. **Speaker continuity in transcription:** pass the previous chunk's summary
-   and speakers into the next chunk's call, at a higher cost per chunk.
-4. **Conversations of one or two messages:** each gets a row today, which keeps
-   membership and linking simple; whether they should have none stays open.
-5. **Travel.** A night falls at 4am in the day's time zone, so a flight that
-   crosses zones moves it. Whether that needs more waits for a real trip.
+1. **What ends an audio conversation** (decision 15). Read from a copy of the
+   project owner's server: the changepoint cut often keeps a long silence
+   inside one session and sometimes cuts between two back-to-back chunks of
+   speech, so loudness is a poor signal. The proposal under discussion is to
+   cut where speech stops for a set time or you arrive at a new place, to
+   leave subject changes to headings inside a conversation, and to mark a run
+   with one voice throughout as something other than a conversation. Whether
+   a model may draw a boundary is part of the question; today no boundary
+   needs one.
+2. **The browsing gap, and whether content matters.** On the same copy a
+   longer gap makes runs span most of a day, and most changes of site inside a
+   run go back to a site already visited in it, so cutting at each change
+   would shred runs. Open: keep 30 minutes and group a run's pages by site
+   inside it, or something else.
+3. **What counts as a conversation.** Many message conversation-days are one
+   message, or one side only (a code, an alert, something you did not answer).
+   Each gets a row today, which keeps membership and linking simple. Open:
+   whether "conversation" needs a reply from each side, and what the rest are
+   called and where they show.
 
 ## Mistakes to avoid
 
