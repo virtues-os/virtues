@@ -39,6 +39,7 @@ struct Gap {
 pub async fn check(pool: &PgPool, days: Option<i32>) -> CliResult {
     ui::section("Grouping keys");
     grouping_keys(pool, days).await?;
+    email_thread_gaps(pool, days).await?;
 
     let gaps = message_gaps(pool, days).await?;
     if gaps.is_empty() {
@@ -84,6 +85,38 @@ pub async fn check(pool: &PgPool, days: Option<i32>) -> CliResult {
 
     per_conversation_valleys(&gaps);
     sleep_coverage(pool, days).await?;
+    Ok(())
+}
+
+/// The gaps between consecutive emails of one thread, as a histogram, and how
+/// many would start a new conversation at a few candidate rules. Each thread
+/// is one conversation today; this is what decides whether a thread revived
+/// after a long quiet should split (sessions-plan, open decision 2).
+async fn email_thread_gaps(pool: &PgPool, days: Option<i32>) -> CliResult {
+    let seconds: Vec<f64> = sqlx::query_scalar::<_, Option<f64>>(
+        "SELECT EXTRACT(EPOCH FROM occurred_at - lag(occurred_at) OVER (PARTITION BY conversation_id ORDER BY occurred_at))::float8 \
+         FROM data_communication_email \
+         WHERE conversation_id IS NOT NULL AND deleted_at_source IS NULL \
+           AND ($1::int IS NULL OR occurred_at > now() - make_interval(days => $1))",
+    )
+    .bind(days)
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .flatten()
+    .filter(|s: &f64| *s > 0.0)
+    .collect();
+    ui::section("Gaps inside email threads");
+    if seconds.is_empty() {
+        ui::skip("No email thread with two or more emails, so there are no gaps to check.");
+        return Ok(());
+    }
+    ui::subsection(&format!("{} gaps", seconds.len()));
+    print_histogram(&seconds);
+    for days in [7.0, 30.0, 90.0] {
+        let over = seconds.iter().filter(|s| **s >= days * 86_400.0).count();
+        ui::kv(&format!("Split after {days:.0} quiet days"), &format!("{over} more conversations would start"));
+    }
     Ok(())
 }
 

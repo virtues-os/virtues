@@ -228,8 +228,8 @@ async fn plan(pool: &PgPool, draft: &Draft) -> Result<Plan, Vec<serde_json::Valu
             // A data trigger's rows are `new_rows`, empty here.
             let new_rows = crate::applet_templates::key_value(&text, "trigger")
                 .and_then(|t| crate::applet_templates::watch_in(&t))
-                .and_then(|watch| crate::scheduler::watch::Batch { watch, range: None }.cte().ok());
-            if let Err(e) = explain_run_sql(pool, gate, new_rows.as_deref(), &format!("applet_{slug}")).await {
+                .and_then(|watch| crate::scheduler::watch::Batch::empty(watch).cte().ok());
+            if let Err(e) = explain_run_sql(pool, gate, new_rows.as_deref(), &format!("{}{slug}", crate::scheduler::applets::SKILL_SCHEMA_PREFIX)).await {
                 let suggestion = did_you_mean(pool, &e).await;
                 findings.push(finding("gate", &e, suggestion.as_deref()));
             }
@@ -460,7 +460,7 @@ pub async fn execute(pool: &PgPool, arguments: serde_json::Value) -> Result<Tool
     let has_tables = plan.migration.is_some() || folder.join(crate::tools::applet_schema::TABLES_DIR).is_dir();
     let mut capabilities = vec!["reads your records".to_string()];
     if has_tables {
-        capabilities.push(format!("keeps its own tables in applet_{}", plan.slug));
+        capabilities.push(format!("keeps its own tables in {}{}", crate::scheduler::applets::SKILL_SCHEMA_PREFIX, plan.slug));
     }
     let has_view = draft.view.is_some() || folder.join("view.html").is_file();
     if has_view {
@@ -477,7 +477,7 @@ pub async fn execute(pool: &PgPool, arguments: serde_json::Value) -> Result<Tool
         "applet_id": applet_id,
         "name": draft.name,
         "folder": folder_label,
-        "tables_schema": has_tables.then(|| format!("applet_{}", plan.slug)),
+        "tables_schema": has_tables.then(|| format!("{}{}", crate::scheduler::applets::SKILL_SCHEMA_PREFIX, plan.slug)),
         "enabled": enabled,
         "description": crate::applet_templates::key_value(&plan.text, "description"),
         "schedule": schedule,
@@ -681,7 +681,7 @@ mod tests {
         let d = draft(serde_json::json!({
             "name": "Water log",
             "description": "Counts the glasses of water you drink. Use when someone says they drank water.",
-            "prompt": "Log what they drank in applet_water_log.drinks.",
+            "prompt": "Log what they drank in skill_water_log.drinks.",
             "trigger": "every day at 21:00",
             "tools": ["sql_query", "sql_write"],
         }));
@@ -698,7 +698,7 @@ mod tests {
         assert_eq!(read("invoke").as_deref(), Some("assistant"));
         assert_eq!(read("model").as_deref(), Some("lite"));
         assert_eq!(read("limit").as_deref(), Some(DEFAULT_DAILY_LIMIT));
-        assert_eq!(read("prompt").as_deref(), Some("Log what they drank in applet_water_log.drinks."));
+        assert_eq!(read("prompt").as_deref(), Some("Log what they drank in skill_water_log.drinks."));
 
         // An update changes only what it sends, and a limit with a daily cap
         // keeps it.
@@ -725,9 +725,9 @@ mod tests {
         crate::server::faces::ensure_applet_db_grants(&pool).await.unwrap();
         let sql = "select title from new_rows where title ilike '%review%'";
         let watch = crate::applet_templates::watch_in("every day at 07:00, new data_calendar_event").expect("a data trigger");
-        let cte = crate::scheduler::watch::Batch { watch, range: None }.cte().unwrap();
-        assert_eq!(explain_run_sql(&pool, sql, Some(&cte), "applet_reviews").await, Ok(()));
-        let e = explain_run_sql(&pool, sql, None, "applet_reviews").await.unwrap_err();
+        let cte = crate::scheduler::watch::Batch::empty(watch).cte().unwrap();
+        assert_eq!(explain_run_sql(&pool, sql, Some(&cte), "skill_reviews").await, Ok(()));
+        let e = explain_run_sql(&pool, sql, None, "skill_reviews").await.unwrap_err();
         assert!(e.contains("new_rows"), "{e}");
     }
 

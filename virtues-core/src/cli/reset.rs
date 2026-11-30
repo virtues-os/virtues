@@ -70,8 +70,10 @@ pub async fn run(keep_data: bool, yes: bool, force: bool) -> Result<(), crate::E
     // survive, so re-migration's `CREATE EXTENSION IF NOT EXISTS` is a no-op.
     // Works regardless of who owns the schema and needs no superuser.
     //
-    // **And the `applet_*` schemas, which this used to miss entirely.** An
-    // authored applet gets a schema of its own (`faces`/`applet_schema`), so a
+    // **And each skill's own schema, `skill_*`, which this used to miss
+    // entirely.** A skill gets a schema of its own (`faces`/`applet_schema`),
+    // and one the rename from `applet_*` could not move keeps the old name,
+    // so both are dropped. Without this a
     // wipe scoped to `public` left every one of them — tables, rows and all —
     // standing in a database that had just reported itself erased. On this
     // machine that was three schemas of the owner's own data.
@@ -80,9 +82,9 @@ pub async fn run(keep_data: bool, yes: bool, force: bool) -> Result<(), crate::E
     // database erased while the owner's applet data stays in it is a false
     // claim about where their data is.
     //
-    // `LIKE 'applet\_%'` with the underscore escaped: unescaped, `_` is a
+    // `LIKE 'skill\_%'` with the underscore escaped: unescaped, `_` is a
     // single-character wildcard and would also match a schema called
-    // `appletx...`. Nothing is named that today, which is exactly when this
+    // `skillx...`. Nothing is named that today, which is exactly when this
     // sort of thing gets written wrong and stays wrong.
     println!();
     println!("→ dropping all database objects (keeping extensions)…");
@@ -104,7 +106,8 @@ pub async fn run(keep_data: bool, yes: bool, force: bool) -> Result<(), crate::E
                LOOP \
                  EXECUTE format('DROP TYPE IF EXISTS public.%I CASCADE', r.typname); \
                END LOOP; \
-               FOR r IN SELECT nspname FROM pg_namespace WHERE nspname LIKE 'applet\\_%' LOOP \
+               FOR r IN SELECT nspname FROM pg_namespace \
+                 WHERE nspname LIKE 'skill\\_%' OR nspname LIKE 'applet\\_%' LOOP \
                  EXECUTE format('DROP SCHEMA IF EXISTS %I CASCADE', r.nspname); \
                END LOOP; \
                /* Routines too — dropping a table takes its triggers but NOT \

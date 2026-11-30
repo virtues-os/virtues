@@ -14,7 +14,7 @@
 //! 5. Resolve credentials from the `credentials` Vault and decrypt secrets
 //!    (if `credential_id` set). Subprocess receives plaintext JSON.
 //! 6. **Subprocess phase**: if `command` set, resolve argv[0] + spawn, pipe stdin
-//!    JSON, read stdout JSON, save returned config to `app_applets.state`.
+//!    JSON, read stdout JSON, save returned config to `app_skills.state`.
 //! 7. **Agent phase**: if `agent` (instruction) set, run LLM agent loop with the
 //!    subprocess result as context.
 //! 8. Complete run row with final status + result summary.
@@ -127,7 +127,7 @@ pub async fn run_applet(
     trigger: &str,
     payload: Option<&serde_json::Value>,
 ) -> Result<AppletRunResult> {
-    match prepare_run(deps, applet_id, trigger).await? {
+    match prepare_run(deps, applet_id, trigger, false).await? {
         PrepareOutcome::Early(result) => Ok(result),
         PrepareOutcome::Ready { action, run_id, batch } => {
             let payload = payload.cloned();
@@ -149,7 +149,7 @@ pub async fn run_applet_detached(
     trigger: &str,
     payload: Option<&serde_json::Value>,
 ) -> Result<AppletRunResult> {
-    match prepare_run(deps, applet_id, trigger).await? {
+    match prepare_run(deps, applet_id, trigger, false).await? {
         PrepareOutcome::Early(result) => Ok(result),
         PrepareOutcome::Ready { action, run_id, batch } => {
             let payload = payload.cloned();
@@ -178,6 +178,7 @@ async fn prepare_run(
     deps: &RunnerDeps,
     applet_id: &str,
     trigger: &str,
+    early: bool,
 ) -> Result<PrepareOutcome> {
     RunFile::sweep_once();
 
@@ -248,6 +249,11 @@ async fn prepare_run(
         .unwrap_or(false)
     {
         tracing::info!(applet_id, "previous run still active; skipping");
+        // A start that names another skill's run is not repeated by a clock,
+        // so it is kept and made again when the run going now ends.
+        if trigger == "after" {
+            START_AGAIN.lock().expect("start-again set").insert(action.id.clone());
+        }
         let run = applets::create_run(&deps.db, Some(&action.id), trigger).await?;
         applets::complete_run(
             &deps.db,
@@ -309,7 +315,11 @@ async fn prepare_run(
     // 4c. A data trigger's rows: any run of the applet takes the rows that
     // have come since its last one (`scheduler::watch`). A poll that finds
     // none, because another run took them, starts nothing.
-    let batch = crate::scheduler::watch::claim(&deps.db, &action).await?;
+    let batch = if early {
+        crate::scheduler::watch::claim_early(&deps.db, &action).await?
+    } else {
+        crate::scheduler::watch::claim(&deps.db, &action).await?
+    };
     let nothing_new = match &batch {
         Some(b) if trigger == "data" => b.is_empty(&deps.db).await?,
         _ => trigger == "data",
@@ -332,9 +342,16 @@ async fn prepare_run(
     })
 }
 
+/// Whether a gate reads its data trigger's rows. Such a gate decides what
+/// the prompt sees: a skill that filters transcripts for a few words must not
+/// hand the model every new transcript along with the ones that matched.
+fn gate_reads_new_rows(gate: Option<&str>) -> bool {
+    gate.is_some_and(|sql| sql.to_ascii_lowercase().contains("new_rows"))
+}
+
 /// A data trigger's rows as the prompt reads them: `new_rows`, as a table.
 async fn new_rows_for_prompt(db: &PgPool, batch: &Batch, schema: Option<&str>) -> Result<String> {
-    if batch.range.is_none() {
+    if batch.names_nothing() {
         return Ok(batch.nothing());
     }
     let result = run_sql::run(db, &batch.listing_sql()?, Some(&batch.cte()?), schema).await?;
@@ -364,9 +381,118 @@ async fn execute_prepared(
     // future instead attaches the span to it, so it follows the work into the
     // spawned task, which is the behavior we actually want here.
     let span = crate::observe::run_span(&run_id, &action.id);
-    execute_prepared_inner(deps, action, run_id, trigger, payload, batch)
+    let (skill_id, taken) = (action.id.clone(), batch.clone());
+    let result = execute_prepared_inner(deps.clone(), action, run_id, trigger, payload, batch)
         .instrument(span)
-        .await
+        .await;
+    run_ended(&deps, &skill_id, taken.as_ref(), &result).await;
+    result
+}
+
+/// Skills whose `after <skill>` start found them running. Each starts again
+/// when its run ends ([`run_ended`]). Kept in memory: after a restart the
+/// skill's own schedule picks the work up.
+static START_AGAIN: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// What a run's end sets going. Nothing here changes the run's own result.
+///
+/// - A run that failed, or stopped on its spending limit, gives the rows its
+///   data trigger took back, so they are tried again (`watch::give_back`).
+/// - A run that succeeded with at least one record starts the skills that
+///   name it in `after <skill>`, and lets data triggers take the rows it
+///   wrote at once (`watch::poll_early`).
+/// - A skill whose `after` start was skipped while this run was going starts
+///   now.
+async fn run_ended(deps: &RunnerDeps, skill_id: &str, batch: Option<&Batch>, result: &AppletRunResult) {
+    let failed = matches!(result.status, AppletRunStatus::Failed | AppletRunStatus::BudgetExceeded);
+    if let (true, Some(batch)) = (failed, batch) {
+        match crate::scheduler::watch::give_back(&deps.db, skill_id, batch).await {
+            Ok(0) => {}
+            Ok(left) => {
+                tracing::warn!(applet_id = skill_id, left, "rows left after the most attempts a data trigger makes");
+                if let Some(run_id) = &result.run_id {
+                    let note = format!(
+                        " It gave up on {left} row{} after {} tries.",
+                        if left == 1 { "" } else { "s" },
+                        crate::scheduler::watch::MAX_ATTEMPTS
+                    );
+                    if let Err(e) = applets::append_run_error(&deps.db, run_id, &note).await {
+                        tracing::warn!(applet_id = skill_id, error = %e, "could not note the rows a run gave up on");
+                    }
+                }
+            }
+            Err(e) => tracing::error!(applet_id = skill_id, error = %e, "could not give a failed run's rows back"),
+        }
+    }
+
+    if result.status == AppletRunStatus::Success {
+        let records = match &result.run_id {
+            Some(run_id) => applets::run_records(&deps.db, run_id).await,
+            None => Ok(0),
+        };
+        match records {
+            Ok(n) if n > 0 => {
+                if let Err(e) = start_after(deps, skill_id).await {
+                    tracing::warn!(applet_id = skill_id, error = %e, "could not start the skills that follow this one");
+                }
+                if let Err(e) = crate::scheduler::watch::poll_early(deps).await {
+                    tracing::warn!(applet_id = skill_id, error = %e, "early data trigger poll failed");
+                }
+            }
+            Ok(_) => {}
+            Err(e) => tracing::warn!(applet_id = skill_id, error = %e, "could not read a finished run's records"),
+        }
+    }
+
+    if START_AGAIN.lock().expect("start-again set").remove(skill_id) {
+        start_run(deps.clone(), skill_id.to_string(), "after", false);
+    }
+}
+
+/// Start every skill whose `trigger` says `after <this skill>`. An account's
+/// own row (`ios-ingest.<account>`) counts as its skill.
+async fn start_after(deps: &RunnerDeps, skill_id: &str) -> Result<()> {
+    let name = skill_id.split('.').next().unwrap_or(skill_id);
+    let ids: Vec<String> = sqlx::query_scalar(
+        "SELECT id FROM app_skills \
+          WHERE enabled AND archived_at IS NULL AND triggers @> '[\"after\"]'::jsonb \
+            AND config->'after' ? $1 AND id <> $2",
+    )
+    .bind(name)
+    .bind(skill_id)
+    .fetch_all(&deps.db)
+    .await?;
+    for id in ids {
+        start_run(deps.clone(), id, "after", false);
+    }
+    Ok(())
+}
+
+/// Start a data trigger's run in its own task. `early` takes rows that have
+/// not settled (`watch::claim_early`).
+pub(crate) fn start_data_run(deps: RunnerDeps, skill_id: String, early: bool) {
+    start_run(deps, skill_id, "data", early);
+}
+
+/// Start a run in its own task. The task's future is boxed with a named
+/// type, because a run's end starts other runs and the compiler cannot work
+/// out a future that contains itself.
+fn start_run(deps: RunnerDeps, skill_id: String, trigger: &'static str, early: bool) {
+    let run: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> = Box::pin(async move {
+        let outcome = match prepare_run(&deps, &skill_id, trigger, early).await {
+            Ok(PrepareOutcome::Early(_)) => Ok(()),
+            Ok(PrepareOutcome::Ready { action, run_id, batch }) => {
+                execute_prepared(deps.clone(), action, run_id, trigger.to_string(), None, batch).await;
+                Ok(())
+            }
+            Err(e) => Err(e),
+        };
+        if let Err(e) = outcome {
+            tracing::error!(applet_id = %skill_id, trigger, error = %e, "a started run failed before it began");
+        }
+    });
+    tokio::spawn(run);
 }
 
 async fn execute_prepared_inner(
@@ -509,8 +635,9 @@ async fn execute_prepared_inner(
 
     // 6c. A data trigger hands its rows to the prompt as `new_rows`, before
     // whatever `run` returned, so a prompt that reads them has them even
-    // when `run` only decided whether to wake it.
-    if let (Some(b), true) = (&batch, has_prompt) {
+    // when `run` only decided whether to wake it. A gate that reads
+    // `new_rows` has already chosen which rows and columns the prompt sees.
+    if let (Some(b), true) = (&batch, has_prompt && !gate_reads_new_rows(action.run_sql.as_deref())) {
         let rows = match new_rows_for_prompt(&deps.db, b, schema.as_deref()).await {
             Ok(rows) => rows,
             Err(e) => return fail(&deps, &run_id, &applet_id, e.to_string()).await,
@@ -976,7 +1103,7 @@ fn subprocess_timeout(action: &Applet) -> std::time::Duration {
 }
 
 /// What a successful subprocess phase produced: the one-line summary plus the
-/// processed-record count (for `app_applet_runs.records_processed`).
+/// processed-record count (for `app_skill_runs.records_processed`).
 struct SubprocessOutcome {
     summary: String,
     records: i64,
@@ -1258,7 +1385,7 @@ fn missing_secrets_sentence(missing: &[String]) -> String {
 /// laid over it, so a sync gets its cursor back and a manifest change (a new
 /// limit) still wins over a stale copy the code returned.
 async fn input_config(db: &PgPool, action: &Applet) -> Result<serde_json::Value> {
-    let state: serde_json::Value = sqlx::query_scalar("SELECT state FROM app_applets WHERE id = $1")
+    let state: serde_json::Value = sqlx::query_scalar("SELECT state FROM app_skills WHERE id = $1")
         .bind(&action.id)
         .fetch_one(db)
         .await
@@ -1432,7 +1559,7 @@ async fn run_subprocess(
     // What the code hands back is its state for the next run. It goes in
     // `state`, never `config`: reconcile replaces a shipped applet's config
     // with the manifest's, and a cursor kept there was wiped on every boot.
-    sqlx::query("UPDATE app_applets SET state = $1, updated_at = now() WHERE id = $2")
+    sqlx::query("UPDATE app_skills SET state = $1, updated_at = now() WHERE id = $2")
         .bind(&applet_output.config)
         .bind(&action.id)
         .execute(db)
@@ -1499,7 +1626,7 @@ async fn run_subprocess(
 /// real diagnostic and far short of a flood.
 fn emit_subprocess_stderr(applet_id: &str, stderr: &str) {
     const MAX_LINES: usize = 200;
-    let source = format!("applet:{applet_id}");
+    let source = format!("skill:{applet_id}");
     let mut lines = stderr.lines().filter(|l| !l.trim().is_empty());
     let mut shown = 0usize;
     for line in lines.by_ref().take(MAX_LINES) {
@@ -1550,7 +1677,7 @@ fn parse_applet_line(line: &str) -> Option<AppletRecord> {
     let kind = obj
         .get("kind")
         .and_then(|k| k.as_str())
-        .unwrap_or("applet.log")
+        .unwrap_or("skill.log")
         .to_string();
 
     // Everything the applet added beyond the standard envelope. `target` is
@@ -1773,7 +1900,7 @@ mod tests {
     /// message is skipped.
     async fn applet_that_finds_nothing(pool: &sqlx::PgPool, id: &str, triggers: &str) {
         sqlx::query(
-            "INSERT INTO app_applets (id, name, owner, agent, run_sql, triggers, enabled) \
+            "INSERT INTO app_skills (id, name, owner, agent, run_sql, triggers, enabled) \
              VALUES ($1, $1, 'user', 'Say hello.', 'select 1 where false', $2::jsonb, TRUE)",
         )
         .bind(id)
@@ -1784,7 +1911,7 @@ mod tests {
     }
 
     async fn run_count(pool: &sqlx::PgPool, id: &str) -> i64 {
-        sqlx::query_scalar("SELECT count(*) FROM app_applet_runs WHERE applet_id = $1")
+        sqlx::query_scalar("SELECT count(*) FROM app_skill_runs WHERE skill_id = $1")
             .bind(id)
             .fetch_one(pool)
             .await
@@ -1797,7 +1924,7 @@ mod tests {
     async fn run_sql_with_no_rows_skips_the_prompt(pool: sqlx::PgPool) {
         let deps = RunnerDeps { db: pool.clone(), yjs: YjsState::new(pool.clone()) };
         sqlx::query(
-            "INSERT INTO app_applets (id, name, owner, agent, run_sql, triggers, enabled) VALUES \
+            "INSERT INTO app_skills (id, name, owner, agent, run_sql, triggers, enabled) VALUES \
              ('applet_quiet', 'Quiet', 'user', 'Say what happened.', 'select 1 where false', '[\"cron\",\"manual\"]', TRUE), \
              ('applet_count', 'Count', 'user', NULL, 'select g from generate_series(1, 3) g', '[\"cron\",\"manual\"]', TRUE)",
         )
@@ -1808,14 +1935,14 @@ mod tests {
         let quiet = run_applet(&deps, "applet_quiet", "cron", None).await.unwrap();
         assert_eq!(quiet.status, AppletRunStatus::Skipped);
         let (status, summary): (String, Option<String>) =
-            sqlx::query_as("SELECT status, result_summary FROM app_applet_runs WHERE applet_id = 'applet_quiet'")
+            sqlx::query_as("SELECT status, result_summary FROM app_skill_runs WHERE skill_id = 'applet_quiet'")
                 .fetch_one(&pool)
                 .await
                 .unwrap();
         assert_eq!(status, "skipped", "the skip is recorded, unlike a falsy condition");
         assert!(summary.unwrap().contains("no rows"));
         let calls: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM app_ai_calls c JOIN app_applet_runs r ON r.id = c.applet_run_id WHERE r.applet_id = 'applet_quiet'",
+            "SELECT count(*) FROM app_ai_calls c JOIN app_skill_runs r ON r.id = c.skill_run_id WHERE r.skill_id = 'applet_quiet'",
         )
         .fetch_one(&pool)
         .await
@@ -1831,7 +1958,7 @@ mod tests {
     /// `run_sql` and `agent` as given.
     async fn watching_applet(pool: &sqlx::PgPool, id: &str, agent: Option<&str>, run_sql: Option<&str>) {
         sqlx::query(
-            "INSERT INTO app_applets (id, name, owner, agent, run_sql, triggers, watch, watched_through) \
+            "INSERT INTO app_skills (id, name, owner, agent, run_sql, triggers, watch, watched_through) \
              VALUES ($1, $1, 'user', $2, $3, '[\"manual\",\"data\"]', \
                      '{\"table\":\"data_calendar_event\",\"kind\":\"new\",\"minutes\":0,\"label\":\"calendar events\"}', \
                      now() - interval '10 minutes')",
@@ -1870,6 +1997,120 @@ mod tests {
         let again = run_applet(&deps, "applet_watch", "data", None).await.unwrap();
         assert_eq!((again.status, again.run_id), (AppletRunStatus::Skipped, None));
         assert_eq!(run_count(&pool, "applet_watch").await, 1);
+    }
+
+    /// A skill with only a gate: its run ends with as many records as the
+    /// gate returns rows.
+    async fn gate_skill(pool: &sqlx::PgPool, id: &str, gate: &str, triggers: &str, config: &str) {
+        sqlx::query(
+            "INSERT INTO app_skills (id, name, owner, run_sql, triggers, config, enabled) \
+             VALUES ($1, $1, 'user', $2, $3::jsonb, $4::jsonb, TRUE)",
+        )
+        .bind(id)
+        .bind(gate)
+        .bind(triggers)
+        .bind(config)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    /// Wait for the runs a finished run started in their own tasks.
+    async fn runs_with(pool: &sqlx::PgPool, id: &str, trigger: &str, status: &str, at_least: i64) -> i64 {
+        let count = || async {
+            let runs = applets::query_runs(pool, Some(id), Some(status), 50).await.unwrap();
+            runs.iter().filter(|r| r.trigger == trigger).count() as i64
+        };
+        for _ in 0..100 {
+            if count().await >= at_least {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        count().await
+    }
+
+    /// `after <skill>`: a run that ends with a record starts the skill that
+    /// names it, and a run that ends with none starts nothing.
+    #[sqlx::test]
+    async fn a_run_that_did_something_starts_the_skill_after_it(pool: sqlx::PgPool) {
+        crate::server::faces::ensure_applet_db_grants(&pool).await.unwrap();
+        let deps = RunnerDeps { db: pool.clone(), yjs: YjsState::new(pool.clone()) };
+        gate_skill(&pool, "chain-first", "select 1", r#"["manual"]"#, "{}").await;
+        gate_skill(&pool, "chain-idle", "select 1 where false", r#"["manual"]"#, "{}").await;
+        gate_skill(&pool, "chain-second", "select 1", r#"["manual","after"]"#, r#"{"after":["chain-first"]}"#).await;
+        gate_skill(&pool, "chain-never", "select 1", r#"["manual","after"]"#, r#"{"after":["chain-idle"]}"#).await;
+
+        // An account's own row counts as its skill.
+        gate_skill(&pool, "chain-first.acct_1", "select 1", r#"["manual"]"#, "{}").await;
+
+        let first = run_applet(&deps, "chain-first", "manual", None).await.unwrap();
+        assert_eq!(first.status, AppletRunStatus::Success, "{:?}", first.error);
+        assert_eq!(runs_with(&pool, "chain-second", "after", "success", 1).await, 1);
+
+        run_applet(&deps, "chain-first.acct_1", "manual", None).await.unwrap();
+        assert_eq!(runs_with(&pool, "chain-second", "after", "success", 2).await, 2);
+
+        run_applet(&deps, "chain-idle", "manual", None).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert_eq!(run_count(&pool, "chain-never").await, 0);
+    }
+
+    /// An `after` start that finds the skill running is made again when that
+    /// run ends.
+    #[sqlx::test]
+    async fn a_start_skipped_for_a_running_skill_is_made_when_the_run_ends(pool: sqlx::PgPool) {
+        crate::server::faces::ensure_applet_db_grants(&pool).await.unwrap();
+        let deps = RunnerDeps { db: pool.clone(), yjs: YjsState::new(pool.clone()) };
+        gate_skill(&pool, "again-skill", "select 1", r#"["manual","after"]"#, r#"{"after":["again-source"]}"#).await;
+
+        let going = applets::create_run(&pool, Some("again-skill"), "manual").await.unwrap();
+        let skipped = prepare_run(&deps, "again-skill", "after", false).await.unwrap();
+        assert!(matches!(skipped, PrepareOutcome::Early(AppletRunResult { status: AppletRunStatus::Skipped, .. })));
+        assert_eq!(runs_with(&pool, "again-skill", "after", "success", 1).await, 0, "nothing starts while it runs");
+
+        applets::complete_run(&pool, &going.id, "success", 0, None, Some("done")).await.unwrap();
+        let ended = AppletRunResult { run_id: Some(going.id), status: AppletRunStatus::Success, summary: String::new(), error: None };
+        run_ended(&deps, "again-skill", None, &ended).await;
+        assert_eq!(runs_with(&pool, "again-skill", "after", "success", 1).await, 1);
+    }
+
+    /// When a run ends having written something, a data trigger takes the
+    /// new rows at once, and a failed run gives them back for the next one.
+    #[sqlx::test]
+    async fn rows_are_taken_early_and_given_back_by_a_failed_run(pool: sqlx::PgPool) {
+        let deps = RunnerDeps { db: pool.clone(), yjs: YjsState::new(pool.clone()) };
+        watching_applet(&pool, "early-watch", None, Some("select title from new_rows")).await;
+        sqlx::query(
+            "INSERT INTO data_calendar_event (id, title, started_at, ended_at, source_stream_id, source_table, source_provider) \
+             VALUES ('ev_fresh', 'Standup', now() + interval '1 day', now() + interval '1 day 1 hour', 'ev_fresh', 'stream_calendar', 'google')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        crate::scheduler::watch::poll_early(&deps).await.unwrap();
+        assert_eq!(runs_with(&pool, "early-watch", "data", "success", 1).await, 1);
+        let summary = applets::last_run(&pool, "early-watch").await.unwrap().and_then(|r| r.result_summary);
+        assert_eq!(summary.as_deref(), Some("3 rows."), "the two settled rows and the one written just now");
+        let taken: i64 = sqlx::query_scalar("SELECT count(*) FROM app_skill_taken WHERE NOT is_waiting").fetch_one(&pool).await.unwrap();
+        assert_eq!(taken, 3);
+
+        // The ordinary poll finds nothing left to take.
+        let again = run_applet(&deps, "early-watch", "data", None).await.unwrap();
+        assert_eq!((again.status, again.run_id), (AppletRunStatus::Skipped, None));
+
+        // A run that fails gives its rows back.
+        let applet = applets::get_applet(&pool, "early-watch").await.unwrap();
+        let batch = crate::scheduler::watch::Batch {
+            with: vec!["ev_fresh".into()],
+            ..crate::scheduler::watch::Batch::empty(applet.watch.clone().unwrap())
+        };
+        let failed = AppletRunResult { run_id: None, status: AppletRunStatus::Failed, summary: String::new(), error: None };
+        run_ended(&deps, "early-watch", Some(&batch), &failed).await;
+        let waiting: Vec<String> =
+            sqlx::query_scalar("SELECT row_id FROM app_skill_taken WHERE is_waiting").fetch_all(&pool).await.unwrap();
+        assert_eq!(waiting, ["ev_fresh"]);
     }
 
     /// The prompt is handed the rows that woke it as `new_rows`, whether or
@@ -1934,7 +2175,7 @@ mod tests {
         assert_eq!(run_count(&pool, "applet_m").await, before + 1);
 
         let said: Option<String> =
-            sqlx::query_scalar("SELECT message FROM app_applet_runs WHERE applet_id = 'applet_m' AND trigger = 'message'")
+            sqlx::query_scalar("SELECT message FROM app_skill_runs WHERE skill_id = 'applet_m' AND trigger = 'message'")
                 .fetch_one(&pool)
                 .await
                 .unwrap();
@@ -1948,7 +2189,7 @@ mod tests {
     async fn a_shipped_applets_state_survives_a_reconcile(pool: sqlx::PgPool) {
         crate::applet_templates::reconcile_templates(&pool).await.expect("reconcile");
         let set = sqlx::query(
-            "UPDATE app_applets SET state = '{\"cursor\": \"c-41\"}'::jsonb \
+            "UPDATE app_skills SET state = '{\"cursor\": \"c-41\"}'::jsonb \
              WHERE id = 'embedding-index' AND owner = 'system'",
         )
         .execute(&pool)
@@ -1958,7 +2199,7 @@ mod tests {
 
         crate::applet_templates::reconcile_templates(&pool).await.expect("reconcile");
         let (state, config): (serde_json::Value, serde_json::Value) =
-            sqlx::query_as("SELECT state, config FROM app_applets WHERE id = 'embedding-index'")
+            sqlx::query_as("SELECT state, config FROM app_skills WHERE id = 'embedding-index'")
                 .fetch_one(&pool)
                 .await
                 .unwrap();
@@ -1981,7 +2222,7 @@ mod tests {
         crate::applet_templates::reconcile_templates(&pool).await.expect("reconcile");
         let id = "embedding-index";
         let set = sqlx::query(
-            "UPDATE app_applets SET command = $1::jsonb, triggers = '[\"manual\"]', enabled = TRUE WHERE id = $2",
+            "UPDATE app_skills SET command = $1::jsonb, triggers = '[\"manual\"]', enabled = TRUE WHERE id = $2",
         )
         .bind(serde_json::json!(["/usr/bin/python3", "-c", script]))
         .bind(id)
@@ -1993,14 +2234,14 @@ mod tests {
         for _ in 0..2 {
             let run = run_applet(&deps, id, "manual", None).await.unwrap();
             assert_eq!(run.status, AppletRunStatus::Success, "{run:?}");
-            sqlx::query("UPDATE app_applets SET config = '{\"limits\": {}}' WHERE id = $1")
+            sqlx::query("UPDATE app_skills SET config = '{\"limits\": {}}' WHERE id = $1")
                 .bind(id)
                 .execute(&pool)
                 .await
                 .unwrap();
         }
         let state: serde_json::Value =
-            sqlx::query_scalar("SELECT state FROM app_applets WHERE id = 'embedding-index'")
+            sqlx::query_scalar("SELECT state FROM app_skills WHERE id = 'embedding-index'")
                 .fetch_one(&pool)
                 .await
                 .unwrap();
@@ -2013,7 +2254,7 @@ mod tests {
     #[sqlx::test]
     async fn migration_0092_moves_a_stale_cursor_out_of_config(pool: sqlx::PgPool) {
         sqlx::query(
-            "INSERT INTO app_applets (id, name, owner, command, config, state) VALUES \
+            "INSERT INTO app_skills (id, name, owner, command, config, state) VALUES \
              ('applet_sync_cred_x', 'Sync', 'system', '[\"x\"]', \
               '{\"limits\": {\"timeout_s\": 60}, \"last_sync_unix\": 1, \"newest_id\": \"a\"}', \
               '{\"last_sync_unix\": 2}')",
@@ -2021,12 +2262,14 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
-        sqlx::raw_sql(include_str!("../../migrations/0092_move_applet_cursors_to_state.sql"))
+        // The migration as written names the table before migration 0128.
+        let migration = include_str!("../../migrations/0092_move_applet_cursors_to_state.sql").replace("app_applets", "app_skills");
+        sqlx::raw_sql(&migration)
             .execute(&pool)
             .await
             .unwrap();
         let (config, state): (serde_json::Value, serde_json::Value) =
-            sqlx::query_as("SELECT config, state FROM app_applets WHERE id = 'applet_sync_cred_x'")
+            sqlx::query_as("SELECT config, state FROM app_skills WHERE id = 'applet_sync_cred_x'")
                 .fetch_one(&pool)
                 .await
                 .unwrap();
@@ -2140,7 +2383,7 @@ mod applet_stderr_tests {
     fn a_line_without_kind_still_parses() {
         let line = r#"{"level":"WARN","message":"slow","target":"x"}"#;
         let rec = parse_applet_line(line).expect("one of ours");
-        assert_eq!(rec.kind, "applet.log");
+        assert_eq!(rec.kind, "skill.log");
         assert_eq!(rec.detail, "", "nothing but the envelope means no detail");
     }
 
@@ -2197,6 +2440,98 @@ mod applet_stderr_tests {
         sqlx::query("UPDATE app_threads SET is_suggesting = true").execute(&pool).await.unwrap();
         sqlx::query("UPDATE app_assistant_profile SET is_suggesting = false").execute(&pool).await.unwrap();
         assert!(due(pool.clone(), gate).await.is_empty(), "suggestions off for the owner");
+    }
+
+    /// The spoken capture gate, as it ships, keeps only phone transcripts
+    /// with the name or a reminder phrase, or whose recording before ends
+    /// mid-sentence after one, and hands the prompt the end of the recording
+    /// before. A recording after a finished request is left out. It
+    /// runs on the reader login, so this also proves the login may read the
+    /// transcripts. Every line is invented.
+    #[sqlx::test]
+    async fn the_spoken_capture_gate_keeps_only_requests(pool: PgPool) {
+        crate::server::faces::ensure_applet_db_grants(&pool).await.unwrap();
+        let text = std::fs::read_to_string(crate::applet_templates::shipped_root().join("spoken-capture/SKILL.md")).unwrap();
+        let gate = crate::applet_templates::key_value(&text, "gate").expect("a gate");
+        assert!(gate_reads_new_rows(Some(&gate)), "the prompt must see only the gate's rows");
+
+        let said = [
+            ("tr_a", 30, "stream_ios_microphone", "Okay so the lights are fine. Virtues, remind me to renew the parking permit on Friday."),
+            ("tr_b", 25, "stream_ios_microphone", "We should leave by six if the traffic is bad."),
+            ("tr_c", 20, "stream_ios_microphone", "That reminds me of the trip, it was cold the whole time."),
+            ("tr_d", 15, "stream_ios_microphone", "Anyway, note to self, check the tire pressure. And don’t let me forget the charger"),
+            ("tr_e", 10, "stream_ios_microphone", "the charger in the blue bag. Okay."),
+            ("tr_f", 5, "stream_fathom", "Remind me to send the deck after this call."),
+        ];
+        for (id, minutes_ago, table, words) in said {
+            sqlx::query(
+                "INSERT INTO data_communication_transcription (id, text, started_at, source_stream_id, source_table, source_provider) \
+                 VALUES ($1, $2, now() - make_interval(mins => $3), $1, $4, 'ios')",
+            )
+            .bind(id)
+            .bind(words)
+            .bind(minutes_ago)
+            .bind(table)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let new_rows = "WITH new_rows AS (SELECT * FROM data_communication_transcription) ";
+        let r = run_sql::run(&pool, &gate, Some(new_rows), None).await.unwrap();
+        let sources: Vec<&str> = r.rows.iter().filter_map(|row| row.get("source").and_then(|v| v.as_str())).collect();
+        assert_eq!(
+            sources,
+            [
+                "/record/communication_transcription/tr_a",
+                "/record/communication_transcription/tr_d",
+                "/record/communication_transcription/tr_e",
+            ],
+            "b follows a finished request, c says \"reminds me\", f is not from the phone, and e finishes d's request"
+        );
+        let e = r.rows.iter().find(|row| row["source"] == "/record/communication_transcription/tr_e").unwrap();
+        assert!(e["end_of_previous"].as_str().unwrap().ends_with("don’t let me forget the charger"), "{e:?}");
+    }
+
+    /// The transcription gate, as it ships, starts a run only while a
+    /// recording has no transcript and has not been given up on. It runs on
+    /// the reader login, so this also proves the login may read recordings.
+    #[sqlx::test]
+    async fn the_transcription_gate_passes_only_with_a_recording_to_read(pool: PgPool) {
+        crate::server::faces::ensure_applet_db_grants(&pool).await.unwrap();
+        let text =
+            std::fs::read_to_string(crate::applet_templates::shipped_root().join("transcription-resolution/SKILL.md")).unwrap();
+        let gate = crate::applet_templates::key_value(&text, "gate").expect("a gate");
+        let passes = |pool: PgPool, gate: String| async move { run_sql::run(&pool, &gate, None, None).await.unwrap().total > 0 };
+        assert!(!passes(pool.clone(), gate.clone()).await, "nothing recorded");
+
+        sqlx::query(
+            "INSERT INTO data_audio_recording (id, source_stream_id, started_at, source_table, source_provider) \
+             VALUES ('rec_1', 'ios:mic:1', now(), 'stream_ios_microphone', 'ios')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert!(passes(pool.clone(), gate.clone()).await, "a recording with no transcript");
+
+        sqlx::query("UPDATE data_audio_recording SET metadata = '{\"transcribe_attempts\": 4}'").execute(&pool).await.unwrap();
+        assert!(!passes(pool.clone(), gate.clone()).await, "given up on");
+
+        sqlx::query("UPDATE data_audio_recording SET metadata = '{}'").execute(&pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO data_communication_transcription (id, text, started_at, source_stream_id, source_table, source_provider) \
+             VALUES ('tr_1', 'An invented sentence.', now(), 'ios:mic:1', 'stream_ios_microphone', 'ios')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert!(!passes(pool, gate).await, "transcribed");
+    }
+
+    #[test]
+    fn a_gate_that_reads_new_rows_chooses_what_the_prompt_sees() {
+        assert!(gate_reads_new_rows(Some("SELECT text FROM new_rows WHERE text ~* 'remind me'")));
+        assert!(!gate_reads_new_rows(Some("SELECT 1")));
+        assert!(!gate_reads_new_rows(None));
     }
 
     #[test]

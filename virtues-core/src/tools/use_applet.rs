@@ -1,4 +1,4 @@
-//! `use_applet`: the assistant loads an applet into the turn that calls it.
+//! `use_skill`: the assistant loads a skill into the turn that calls it.
 //!
 //! The Agent Skills spec loads a skill in three stages: its name and
 //! description up front, its body when it is used, and its other files when
@@ -17,9 +17,9 @@ use super::executor::{ToolError, ToolResult};
 use crate::applet_templates::UsableApplet;
 use virtues_registry::tools::UsableEntry;
 
-pub(crate) const TOOL: &str = "use_applet";
+pub(crate) const TOOL: &str = "use_skill";
 
-/// The largest file `use_applet` returns. A reference longer than this is
+/// The largest file `use_skill` returns. A reference longer than this is
 /// more than a turn should carry; split it into files the prompt names.
 const MAX_FILE_BYTES: u64 = 64 * 1024;
 
@@ -100,7 +100,7 @@ fn load(applet: &UsableApplet) -> Result<ToolResult, ToolError> {
         next.push_str(&format!(" Its own tables are in schema {schema}: name them {schema}.<table> in this turn."));
     }
     Ok(ToolResult::success(serde_json::json!({
-        "applet": applet.name,
+        "skill": applet.name,
         "instructions": applet.body,
         "files": applet.files,
         "next": next,
@@ -139,7 +139,7 @@ fn read_file(applet: &UsableApplet, file: &str) -> Result<ToolResult, ToolError>
     let text = String::from_utf8(bytes)
         .map_err(|_| ToolError::ExecutionFailed(format!("{file} is not text, so it cannot be read into the turn")))?;
     Ok(ToolResult::success(serde_json::json!({
-        "applet": applet.name,
+        "skill": applet.name,
         "file": file,
         "text": text,
     })))

@@ -1,3 +1,28 @@
+<script lang="ts" module>
+	/**
+	 * The returns you have seen, so a task that came back gets its wash once.
+	 * Kept in this browser only; with storage blocked, once per page load.
+	 */
+	const SEEN_KEY = 'inbox.cameBackSeen';
+	const seen: Set<string> = (() => {
+		try {
+			return new Set<string>(JSON.parse(localStorage.getItem(SEEN_KEY) ?? '[]'));
+		} catch {
+			return new Set<string>();
+		}
+	})();
+	function firstSight(id: string): boolean {
+		if (seen.has(id)) return false;
+		seen.add(id);
+		try {
+			localStorage.setItem(SEEN_KEY, JSON.stringify([...seen].slice(-200)));
+		} catch {
+			// Storage is blocked: the set above still holds it for this page load.
+		}
+		return true;
+	}
+</script>
+
 <script lang="ts">
 	/**
 	 * The Inbox's list, the same in every view that shows one. A row is one
@@ -21,9 +46,12 @@
 	 * mouse, or moved a step with Alt and an arrow key. A press that does not
 	 * move is a click.
 	 *
-	 * Where the host takes reminders (`onRemind`), pointing at a task shows a
-	 * button at the end of its row that asks when to bring it back. A task
-	 * that is out until its reminder is drawn faint, with the time it returns.
+	 * Where the host takes Later (`onLater`), pointing at a task shows a clock
+	 * at the end of its row. The clock opens the times it can come back at,
+	 * just under it, and the row shows the time you point at before you pick.
+	 * A task set for later is drawn faint, with the time it returns. On the
+	 * day a task comes back, its row says when you put it off, and the first
+	 * time you see it, it carries a wash that fades.
 	 */
 	import { tick, type Snippet } from 'svelte';
 	import { canDrop, dropAt, type CalendarDrop } from '$lib/inbox/calendar-drop';
@@ -33,13 +61,17 @@
 	import ProjectGlyph from '$lib/components/ProjectGlyph.svelte';
 	import TextAction from '$lib/components/TextAction.svelte';
 	import TaskCheck from '$lib/components/tasks/TaskCheck.svelte';
+	import LaterClock from '$lib/components/tasks/LaterClock.svelte';
+	import RemindChoices from '$lib/components/tasks/RemindChoices.svelte';
+	import Popover from '$lib/floating/primitives/Popover.svelte';
+	import { backLabel, remindLabel, sameDay } from '$lib/tasks/reminders';
 	import { projectColor } from '$lib/sidebar/pin-colors';
 	import { toggleTaskDone } from '$lib/tasks/actions';
 	import { durationLabel } from '$lib/tasks/duration';
 	import { subjectIcon } from '$lib/tasks/homes';
 	import { isoDay, taskDay } from '$lib/tasks/due';
 	import { motionMs } from '$lib/utils/motion';
-	import { slide, type TransitionConfig } from '$lib/utils/transitions';
+	import { setAside, slide, type TransitionConfig } from '$lib/utils/transitions';
 	import InboxMark from './InboxMark.svelte';
 
 	let {
@@ -56,7 +88,10 @@
 		onSubject,
 		onMoveThread,
 		onMoveTask,
-		onRemind,
+		onLater,
+		later = $bindable(null),
+		sweeping = null,
+		moving = null,
 		onDone,
 		onMenu,
 		under,
@@ -89,8 +124,14 @@
 		onMoveThread?: (ids: string[]) => void;
 		/** A task and the keys of its section's rows in their new order. Given, a task can be dragged within its section. */
 		onMoveTask?: (key: string, keys: string[]) => void;
-		/** Ask when to be reminded of a task. Given, a task's row offers it. */
-		onRemind?: (key: string) => void;
+		/** Set a task for later, at `when`. Given, a task's row offers its clock. */
+		onLater?: (key: string, when: Date) => void;
+		/** The row whose Later times are open, and whether the keyboard opened them (then 1 to 4 pick). */
+		later?: { key: string; keys: boolean } | null;
+		/** The row whose clock hand is turning, as it is set for later. */
+		sweeping?: string | null;
+		/** The row leaving for later, or coming back by Undo: it slides as it goes or comes. */
+		moving?: string | null;
 		/** Finish a task from its check. The host can then offer the way back. */
 		onDone?: (it: InboxItem) => void;
 		/** A right-click on a row, for the host's menu. */
@@ -251,6 +292,8 @@
 	 */
 	function whenOf(it: InboxItem, section: string): string {
 		if (it.reminded) return it.reminded.label;
+		const now = new Date();
+		if (it.cameBackAt && it.cameBackFrom && sameDay(it.cameBackAt, now)) return backLabel(it.cameBackFrom, now);
 		// What your server needs sits under its own heading, which says where it is from.
 		if (it.attention) return '';
 		if (it.task && it.kind === 'needs') return it.meta;
@@ -266,7 +309,24 @@
 	 * question leaves one row at a time. The other sections change by the
 	 * dozen when the arrangement does, and stay instant.
 	 */
-	const rowEase = (node: Element, on: boolean): TransitionConfig => (on ? slide(node) : { duration: 0 });
+	const rowEase = (node: Element, how: { triage: boolean; later: boolean }): TransitionConfig =>
+		how.later ? setAside(node) : how.triage ? slide(node) : { duration: 0 };
+
+	/** The time the pointer or the typing is on in a row's Later times, shown in the row before you pick. */
+	let preview = $state<{ key: string; when: Date } | null>(null);
+	const laterOpen = (key: string) => later?.key === key;
+	function setLaterOpen(key: string, open: boolean) {
+		if (open) later = { key, keys: false };
+		else if (later?.key === key) later = null;
+	}
+
+	/** On the day a task comes back, the first time its row is drawn, a wash fades from it. */
+	function cameBack(node: HTMLElement, it: InboxItem) {
+		if (!it.cameBackAt || !sameDay(it.cameBackAt, new Date())) return;
+		if (!firstSight(`${it.key}@${it.cameBackAt.getTime()}`)) return;
+		node.classList.add('back');
+		node.addEventListener('animationend', () => node.classList.remove('back'), { once: true });
+	}
 	/** A question's panel is tall, so it opens at the pace of a pane. */
 	const panelEase = (node: Element): TransitionConfig => slide(node, { duration: motionMs('--motion-layout', 300) });
 </script>
@@ -336,7 +396,8 @@
 						{@const mine = it.kind === 'task' && it.task}
 						{@const when = whenOf(it, s.name)}
 						{@const openUnder = !!under && !!(it.question || it.suggestion) && it.key === picked}
-						{@const canRemind = !!onRemind && !!it.task && !it.reminded}
+						{@const canLater = !!onLater && !!it.task && !it.reminded}
+						{@const ghost = preview?.key === it.key && laterOpen(it.key) ? remindLabel(preview.when, new Date()) : null}
 						<!-- Only a task under a thread's heading, or No thread, keeps an order you give it. -->
 						{@const movable = it.kind === 'task' && !!it.task && (!!s.thread || s.key === 'thread:')}
 						<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
@@ -345,7 +406,9 @@
 							class:on={it.key === picked}
 							class:lifted={drag?.kind === 'task' && drag.key === it.key}
 							class:reminded={!!it.reminded}
-							class:offers={canRemind}
+							class:offers={canLater}
+							class:later-open={laterOpen(it.key)}
+							class:sweeping={sweeping === it.key}
 							class:lit={lit === `k:${it.key}`}
 							data-inbox-key={it.key}
 							onmouseenter={() => onLink?.(`k:${it.key}`)}
@@ -353,7 +416,8 @@
 							oncontextmenu={(e) => onMenu?.(e, it)}
 							onpointerdown={(e) => press(e, { kind: 'task', key: it.key, section: s.key }, movable)}
 							onclick={(e) => !justDragged && onPick(it.key, e.currentTarget)}
-							transition:rowEase={s.name === TRIAGE_SECTION}
+							transition:rowEase={{ triage: s.name === TRIAGE_SECTION, later: it.key === moving }}
+							use:cameBack={it}
 						>
 							<!-- svelte-ignore a11y_no_static_element_interactions -->
 							<span class="mk" class:swap={mine} onclick={(e) => mine && e.stopPropagation()}>
@@ -376,22 +440,46 @@
 							>
 								{it.title}
 							</button>
-							{#if when}
+							{#if ghost}
+								<span class="when ghost">{ghost}</span>
+							{:else if when}
 								<span class="when">{when}</span>
 							{/if}
-							{#if canRemind}
-								<button
-									type="button"
-									class="remind"
-									aria-label={`Remind me about ${it.title}`}
-									title="Remind me (H)"
-									onclick={(e) => {
-										e.stopPropagation();
-										onRemind?.(it.key);
-									}}
-								>
-									<Icon icon="mynaui:bell-snooze" width="16" />
-								</button>
+							{#if canLater}
+								<div class="later-at">
+									<Popover
+										bind:open={() => laterOpen(it.key), (v) => setLaterOpen(it.key, v)}
+										placement="bottom-end"
+										offset={4}
+									>
+										{#snippet trigger({ toggle })}
+											<button
+												type="button"
+												class="remind"
+												aria-label={`Set ${it.title} for later`}
+												title="Later (H)"
+												onclick={(e) => {
+													e.stopPropagation();
+													toggle();
+												}}
+											>
+												<LaterClock sweep={sweeping === it.key} />
+											</button>
+										{/snippet}
+										{#snippet children()}
+											<div class="later-menu">
+												<RemindChoices
+													numbered={later?.keys ?? false}
+													onPreview={(w) => (preview = w ? { key: it.key, when: w } : preview?.key === it.key ? null : preview)}
+													onPick={(w) => {
+														later = null;
+														onLater?.(it.key, w);
+													}}
+												/>
+											</div>
+										{/snippet}
+									</Popover>
+								</div>
 							{/if}
 						</li>
 						{#if openUnder && under}
@@ -552,10 +640,12 @@
 	.row {
 		position: relative;
 	}
-	.remind {
+	.later-at {
 		position: absolute;
 		top: 6px;
 		right: 8px;
+	}
+	.remind {
 		display: grid;
 		place-items: center;
 		width: 24px;
@@ -581,6 +671,37 @@
 	}
 	.row.offers:focus-within .remind {
 		opacity: 1;
+	}
+	/* While its Later times are open, the row keeps its clock and shows the
+	   time beside it: the one it has, or the one you point at. */
+	.row.later-open .remind,
+	.row.sweeping .remind {
+		opacity: 1;
+		color: var(--color-foreground);
+		background: var(--active-bg);
+	}
+	.row.offers.later-open .when,
+	.row.offers.sweeping .when {
+		visibility: visible;
+		margin-right: 28px;
+	}
+	.when.ghost {
+		color: var(--color-foreground-subtle);
+	}
+	.later-menu {
+		padding: 4px;
+	}
+	/* Back today, seen for the first time. */
+	.row:global(.back) {
+		animation: came-back 2s var(--ease-premium);
+	}
+	@keyframes came-back {
+		from {
+			background: color-mix(in srgb, var(--color-primary) 14%, transparent);
+		}
+		to {
+			background: transparent;
+		}
 	}
 	.mk {
 		position: relative;

@@ -11,7 +11,7 @@
 //!    to 30 ahead. The periodic resolver looks back only 30 hours.
 //! 3. It asks for thread suggestions once
 //!    ([`crate::api::thread_suggestions::generate_setup_suggestions`]).
-//! 4. It writes each of the last 14 finished days, oldest first, so each
+//! 4. It writes each of the last 7 finished days, oldest first, so each
 //!    page can read the ones before it. A day goes through the nightly
 //!    chain: its timeline is cut and scored
 //!    ([`crate::api::day_summary::cut_day`], [`crate::dayline::rescore_day`]),
@@ -86,7 +86,7 @@ use crate::error::{Error, Result};
 use crate::server::AppState;
 
 /// The finished days the pass writes, ending yesterday.
-const DAYS: i64 = 14;
+const DAYS: i64 = 7;
 /// The window people are matched over, around now.
 const PEOPLE_BACK_DAYS: i64 = 90;
 const PEOPLE_AHEAD_DAYS: i64 = 30;
@@ -125,8 +125,9 @@ const LIMIT_OUTCOME: &str = "setup_limit";
 const WALLET_OUTCOME: &str = "wallet_empty";
 /// The most wallet calls the pass makes, whatever they cost. The spend limit
 /// adds up what the gateway reports, and a call it reports no cost for adds
-/// nothing, so this bounds a pass the costs can't see. Fourteen days take two
-/// to four calls each, and the suggestions a few more.
+/// nothing, so this bounds a pass the costs can't see. Seven days take four
+/// or five calls each, and the suggestions, Meet yourself and the people a
+/// few more.
 const CALL_LIMIT: i64 = 120;
 /// The feature `day_summary::call_virtues_api` records for cutting a day's
 /// timeline.
@@ -313,7 +314,7 @@ async fn findings(pool: &PgPool, tz: Tz) -> Result<Vec<Finding>> {
 // ── Starting ────────────────────────────────────────────────────────────────
 
 /// Start the pass if it has not started: stamp the start and make a row for
-/// each of the last 14 finished days in the home zone. Returns when it
+/// each of the last 7 finished days in the home zone. Returns when it
 /// started. Calling it again changes nothing.
 pub async fn begin(pool: &PgPool) -> Result<DateTime<Utc>> {
     let today = crate::timezone::home_today(pool).await;
@@ -510,8 +511,8 @@ async fn wallet_use(pool: &PgPool) -> Result<(i64, i64)> {
     let used: (i64, i64) = sqlx::query_as(
         "SELECT COALESCE(SUM(cost_micros), 0)::bigint, count(*) FROM app_ai_calls \
          WHERE route = 'wallet' \
-           AND ((applet_run_id IS NULL AND feature = ANY($1)) \
-             OR applet_run_id IN (SELECT id FROM app_applet_runs WHERE applet_id = $2)) \
+           AND ((skill_run_id IS NULL AND feature = ANY($1)) \
+             OR skill_run_id IN (SELECT id FROM app_skill_runs WHERE skill_id = $2)) \
            AND created_at >= (SELECT setup_pass_started_at FROM app_user_profile LIMIT 1)",
     )
     .bind(pass_features())
@@ -839,7 +840,7 @@ mod tests {
         .unwrap();
     }
 
-    /// Starting twice keeps the first start and its days: the 14 finished
+    /// Starting twice keeps the first start and its days: the 7 finished
     /// days before today, each waiting, listed newest first.
     #[sqlx::test(migrations = "./migrations")]
     async fn starting_twice_keeps_the_first_start(pool: PgPool) {
@@ -1159,9 +1160,9 @@ mod tests {
                 "days": [],
                 "findings": [],
                 "suggestions": { "ordinary": [], "sensitive": [] },
-                "wall": { "coming_up": [], "places": [], "people": [], "photos": [], "sleep": null },
+                "wall": { "coming_up": [], "places": [], "people": [], "photos": [], "sleep": null, "week": null, "hours": null, "talked": [] },
                 "compose": {
-                    "state": "waiting", "now_line": null, "always_line": null, "first_read": null, "quote": null,
+                    "state": "waiting", "now_line": null, "now_receipts": [], "always_line": null, "first_read": null, "quote": null,
                     "tasks": {}, "discoveries": [], "years": { "people": [], "places": [] },
                 },
             })
@@ -1193,9 +1194,9 @@ mod tests {
             k
         };
         assert_eq!(keys(&v), ["compose", "days", "findings", "pass", "suggestions", "wall"]);
-        assert_eq!(keys(&v["compose"]), ["always_line", "discoveries", "first_read", "now_line", "quote", "state", "tasks", "years"]);
+        assert_eq!(keys(&v["compose"]), ["always_line", "discoveries", "first_read", "now_line", "now_receipts", "quote", "state", "tasks", "years"]);
         assert_eq!(v["compose"]["state"], "waiting", "begin opens the compose step");
-        assert_eq!(keys(&v["wall"]), ["coming_up", "people", "photos", "places", "sleep", "sources"]);
+        assert_eq!(keys(&v["wall"]), ["coming_up", "hours", "people", "photos", "places", "sleep", "sources", "talked", "week"]);
         assert_eq!(v["pass"]["state"], "running");
         assert!(v["pass"]["started_at"].is_string());
 

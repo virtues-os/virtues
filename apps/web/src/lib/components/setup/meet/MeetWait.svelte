@@ -2,7 +2,7 @@
 	Meet yourself's wait screen, while the setup pass runs. It says what your
 	server is making and why, in the pass's own order: it matches people
 	across contacts, calendar and mail, asks what you're in the middle of,
-	writes each of the last two weeks, and then composes the wall. The
+	writes each day of the last week, and then composes the wall. The
 	findings are computed when the page asks, so their line is done once
 	any arrive. Under the steps, the rings say how far each source has been
 	read. "Open Virtues now" leaves: the pass keeps going, and Meet yourself
@@ -35,6 +35,25 @@
 	const daysDone = $derived(days.length > 0 && left.length === 0);
 	const compose = $derived(meet?.compose);
 
+	/** Roughly how long each part takes on the Standard model, measured on a
+	 *  Mac server on 2026-11-30: a day page about 100 seconds, matching people
+	 *  and asking for suggestions about two minutes, the compose call and the
+	 *  skill about two minutes together. */
+	const SECONDS_PER_DAY = 100;
+	const SECONDS_BEFORE_DAYS = 120;
+	const SECONDS_AFTER_DAYS = 120;
+	/** "About 9 minutes left.", from what is still to do. Null once the
+	 *  page is composing, when a minute or two is all that is left. */
+	const estimate = $derived.by(() => {
+		if (!meet || compose?.state === "done" || compose?.state === "skipped") return null;
+		const seconds =
+			(daysStarted ? 0 : SECONDS_BEFORE_DAYS) +
+			(daysDone ? 0 : (left.length || days.length) * SECONDS_PER_DAY) +
+			(compose?.state === "running" ? SECONDS_AFTER_DAYS / 2 : SECONDS_AFTER_DAYS);
+		const minutes = Math.ceil(seconds / 60);
+		return minutes <= 1 ? "About a minute left." : `About ${minutes} minutes left.`;
+	});
+
 	function longDate(date: string): string {
 		return parseDateSlug(date).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
 	}
@@ -64,7 +83,7 @@
 				state: daysStarted || suggested ? "done" : "pending",
 			},
 			{
-				label: "Writing your last two weeks, one day at a time",
+				label: "Writing your last week, one day at a time",
 				state: daysDone ? "done" : daysStarted ? "current" : "pending",
 				detail: dayDetail,
 			},
@@ -90,8 +109,9 @@
 			<circle cx="7" cy="23" r="4.5" />
 			<circle cx="27" cy="23" r="4.5" />
 		</svg>
-		<h1>Reading your last two weeks</h1>
-		<p class="wait-lead">So the first thing you see is about your life. This takes a few minutes, and your server keeps going if you leave.</p>
+		<h1>Reading your last week</h1>
+		<p class="wait-lead">So the first thing you see is about your life. Your server keeps going if you leave.</p>
+		{#if estimate}<p class="wait-estimate">{estimate}</p>{/if}
 	</div>
 
 	<ol class="lq wait-steps" aria-label="What your server is doing">
@@ -125,6 +145,11 @@
 </div>
 
 <style>
+	.wait-estimate {
+		margin: 4px 0 0;
+		font-size: var(--text-small);
+		color: var(--color-foreground);
+	}
 	.wait {
 		box-sizing: border-box;
 		min-height: 100vh;

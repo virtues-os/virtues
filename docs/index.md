@@ -26,7 +26,7 @@ your tables, search over the record, and a sandbox. Its answers come from what
 is in your record.
 
 Each day is written after it ends. At the end of Setup, your server also
-writes the last two weeks from what your devices and sources have sent
+writes the last week from what your devices and sources have sent
 ([Meet yourself](/docs/setup/meet-yourself)). `virtues status` shows what is
 coming in.
 

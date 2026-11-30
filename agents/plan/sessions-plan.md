@@ -2,7 +2,7 @@
 
 **Status:** Proposed 2026-11-29, revised the same day after an audit. The word,
 the page's main choices and three of the plan's decisions are the project
-owner's. Slices 0, 1 and 2 are built on wave and have not been run on a real
+owner's. Slices 0 to 6 are built on wave and have not been run on a real
 server.
 
 ## Why records need a session
@@ -193,8 +193,11 @@ re-cut.
 - **Splits and merges.** When a session splits, the half with more members keeps
   the id. When two merge, the one with more members keeps its id and the other
   id redirects to it, so links and thread items still resolve. Exchanges follow
-  the same rule inside their parent. The redirect table arrives in slice 3,
-  with the first page anything can link to; until then nothing holds an id.
+  the same rule inside their parent. The redirects are `wiki_session_redirects`
+  (slice 3): a re-cut points an id no session kept at the session holding most
+  of its members, moves redirects that pointed at it, and removes them when no
+  members are left. Exchange ids get no redirects yet, since nothing links an
+  exchange until slice 7.
 
 ## Opening and closing
 
@@ -275,8 +278,9 @@ split, so it adds work for few cases. The labels can bring it back.
   propose a `continues` link with its reason. It never merges sessions, so no id
   is lost to a model's judgment.
 - A title is written once. A session that grows keeps its title unless you have
-  not opened it yet. Slice 2 keeps it in every case except a lost member;
-  "not opened yet" needs the page, so it arrives in slice 3.
+  not opened it yet. Opening the page sets `opened_at` (slice 3). A title you
+  give it (`is_title_yours`) stays through every re-cut and the Lite call
+  never writes over it; clearing it gives the conversation back to the model.
 - The summary describes what happened and who was there in plain sentences about
   "you". It does not judge, score or diagnose.
 - A chain of `continues` links about one subject that no thread holds is a
@@ -475,13 +479,103 @@ phone number or an address, and is sent as "Them". Nothing on a page marks it.
    so the prompt now forbids both, and an answer that still uses a gendered
    pronoun is asked for once more. Three runs after that had no slips; a
    conversation cost about $0.0001 to $0.0006.
-3. **The conversation page.** The route, the anatomy above, "Part of" on record
-   cards, and the person page's conversations.
-4. **Search.** Session ontologies, headers on raw rows, a hit returned with its
-   conversation, the collapse, the re-embed note.
-5. **Audio onto the shape.** Shared columns, minted ids, the added boundary
-   features, embedding, and the day article reading audio conversations.
-6. **Email conversations and AI chats.**
+3. **The conversation page. Built 2026-11-30, not yet run on a real server.**
+   Checked in the browser against invented chats on a scratch database.
+   Migration 0127 adds `wiki_session_redirects`, `is_title_yours` and
+   `opened_at`. `api/conversations.rs` serves `/api/conversations/:id` (GET,
+   which follows a redirect and marks the page opened; PATCH renames),
+   `/api/messages/:id/conversation` and `/api/wiki/person/:id/conversations`,
+   and names conversations for tabs and pills (`refs.rs`). A conversation with
+   no title shows a fixed label from its day and part of day in that day's
+   zone ("Tuesday evening"). `ConversationView.svelte` has the title, With,
+   When and How, the summary with a fold saying a model wrote it, exchange
+   headings with their time, turns as a transcript (your words a step lighter
+   in ink, the speaker's name only when it changes), pictures from the message
+   attachments route, tapbacks as a line under their message, the outline in
+   the margin, arrival at `?at=<message id>`, Continues links, Earlier and
+   Later on the arrow keys, and a line to the day page. It is renamed in place
+   from the page bar or a tab. A message's record card and record page say
+   "Part of" with a link that arrives at the message, and the person page lists
+   that person's conversations above the record. Left for later: Where (it
+   needs audio, slice 5), In and Add to thread (slice 7), Ask about this
+   conversation, and Delete these messages.
+4. **Search. Built 2026-11-30, not yet run on a real server.**
+   `message_session` is searchable once closed: "Messages with <people>, <day
+   in the home zone>", then the title and summary when written, then the turns,
+   in the indexer's usual word windows (windowing at exchange boundaries is not
+   built). A re-cut that removes a session evicts its search rows. A message's
+   embed text is now "iMessage with David Okafor" and a line "You: Sure":
+   how it was sent, who the chat was with (resolved people, else the sender),
+   then the sender and words. It carries no date, so changing the home zone
+   re-embeds only sessions. `semantic_search` maps "message", "messages",
+   "text" and "sms" to messages and their conversations, asks the engine for
+   twice the results, keeps at most two per conversation, and gives each
+   message hit a `conversation` object: its ref, label, summary, exchange
+   heading and up to four turns either side of the hit, held to 1,200
+   characters (`api::conversations::around_messages`). A conversation hit's
+   ref is `/conversation/<id>`. A test runs every searchable ontology's embed
+   text against the real schema.
+
+   **The re-embed, for the release note.** The new message text changes every
+   message's `doc_hash`, so every message is embedded again by the normal
+   15-minute drain, the last 30 days first, at most two hours a run. Search
+   keeps answering from the old vectors until each message is rewritten, and
+   nothing has to be run by hand. Measured with `virtues reindex` on 10,000
+   invented messages and their 1,361 conversations (12,138 records) through
+   llama-server with EmbeddingGemma 2 on CPU: 185 seconds, about 66 records
+   a second on an Apple M5 Pro. A server's CPU is slower; the code's own
+   estimate is about 50 a second, so 100,000 messages take about half an hour
+   of drain time and a million about five and a half hours, spread over the
+   drain's runs. Conversations add about one record for every five messages.
+5. **Audio onto the shape. Built 2026-11-30, not yet run on a real server.**
+   Migration 0130 renames `chunk_count` to `member_count` and gives
+   `data_audio_session` the shared columns (people, title, summary and who
+   wrote it, open and closed, your title, opened). `sessionize_day` now keeps
+   each session's id through a re-cut by the chunks two cuts share, redirects
+   an id it merged away, and drops a model's text from a session that lost a
+   chunk. The carrying, redirects, links and search eviction moved out of the
+   message sessionizer into `sessionize/carry.rs`, which both kinds use.
+   Sessions with speech are searchable ("Recorded conversation, <day>", then
+   the stitched chunk summaries). The day article groups its transcripts by
+   the audio session holding each chunk and cuts the day's sessions itself
+   before reading; the ten-minute rule is deleted. Nothing writes audio titles
+   or summaries yet, and the conversation page does not open audio sessions.
+
+   **The added boundaries are measured, not on (the project owner, 11-30:
+   "Measure first").** `virtues audio-check [--days N]` prints, as counts
+   only, how often a change of place (location visits), a meeting's start or
+   end (a timed calendar event with someone invited, not declined), and a
+   silence of 30 minutes or more (a gap, or a run of chunks with no speech)
+   would cut, and how many of those cuts today's changepoint already makes
+   within a chunk. Call start and stop has no source yet: no call recordings
+   reach the server. Turning any boundary on waits for the numbers from a real
+   server.
+6. **Email conversations and AI chats. Built 2026-11-30, not yet run on a
+   real server.** The project owner's picks, 11-30: revived threads "Measure
+   first", AI chats "Pairs as exchanges", scope "your recommendation" (titles
+   and summaries, and the page). Migration 0132 adds `data_email_session` (one
+   per thread, with `subject` and `is_automated`) and `data_ai_chat_session`
+   (one per imported chat), and lets `data_session_exchange` hold AI chat
+   exchanges: a question and the answers to it. `sessionize/threads.rs` rolls
+   both up from their `conversation_id`, carries ids like the other kinds,
+   splits each email's quoted replies and signature off its own words, and
+   marks a thread only automated senders wrote to (`is_automated_address`
+   moved to `virtues_helpers::handles`). A conversation closes a day after its
+   last member. `sessionize::Kind` names the three kinds; one background loop
+   (`sessionize::spawn`) keeps all three current and titles what closed. The
+   Lite call takes an email thread email by email (no headings) and an AI chat
+   exchange by exchange; an automated thread gets no call, and one email or
+   one question and answer is enough for a call. Both kinds are searchable
+   once closed, and their search hits link to the conversation page, which
+   shows an email thread one section per email with the rest of each email
+   folded, and an AI chat question by question. "Part of" covers emails and
+   AI chat turns (`/api/conversations/of/:id`), a person's conversations
+   include email threads, and deleting an email or a turn re-cuts its
+   conversation. `virtues session-check` adds a histogram of the gaps inside
+   email threads and how many conversations a 7, 30 or 90 day split would
+   add. The semantic search domain "email" now means email; it pointed at
+   messages before. Tried on the real Lite model with invented threads and
+   chats; not run on a real server.
 7. **Threads.** Items that link conversations and exchanges, magnets filing
    them, the Lite call filing into Automatic threads and suggesting the rest,
    arcs as suggestions, links moved on a merge.
@@ -490,7 +584,9 @@ phone number or an address, and is sent as "Them". Nothing on a page marks it.
 ## Open decisions
 
 1. **The exchange gap.** The labels decide.
-2. **When a revived email thread** becomes a new conversation.
+2. **When a revived email thread** becomes a new conversation. Each thread is
+   one conversation until `virtues session-check`'s email gap histogram has
+   been read on a real server (the project owner, 11-30: "Measure first").
 3. **Speaker continuity in transcription:** pass the previous chunk's summary
    and speakers into the next chunk's call, at a higher cost per chunk.
 4. **Conversations of one or two messages:** a row for each (built that way,

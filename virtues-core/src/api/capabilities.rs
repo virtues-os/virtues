@@ -16,7 +16,7 @@
 //!
 //! "Make and change applets" stops only the changes: creating, editing and
 //! deleting. Listing applets, checking one and running one stay available,
-//! so the `applet` tool stays offered and the executor refuses the changes.
+//! so the `skill` tool stays offered and the executor refuses the changes.
 
 use std::collections::HashSet;
 
@@ -33,7 +33,7 @@ pub fn capabilities() -> Vec<(&'static str, Vec<&'static str>)> {
     vec![
         ("web_search", vec!["web_search"]),
         ("browser", browser),
-        ("applets", vec!["applet"]),
+        ("skills", vec!["skill"]),
         ("pages", vec!["create_page", "edit_page"]),
         // Google's tools. The Google source's page shows these two switches,
         // and Settings lists them with the rest.
@@ -176,7 +176,7 @@ pub(crate) fn subset(stored: &Value, switches: &Value) -> Value {
     )
 }
 
-/// Whether an `applet` call changes an applet (create, edit, delete) rather
+/// Whether a `skill` call changes a skill (create, edit, delete) rather
 /// than reading or running one.
 fn changes_an_applet(arguments: &Value) -> bool {
     !crate::tools::applet_management::is_read(arguments)
@@ -192,7 +192,7 @@ pub async fn off_capability(pool: &PgPool, tool: &str, arguments: &Value) -> Res
     else {
         return Ok(None);
     };
-    if tool == "applet" && !changes_an_applet(arguments) {
+    if tool == "skill" && !changes_an_applet(arguments) {
         return Ok(None);
     }
     let off = off_tools(&enabled_tools(pool).await?);
@@ -203,7 +203,7 @@ pub async fn off_capability(pool: &PgPool, tool: &str, arguments: &Value) -> Res
 pub async fn without_off(pool: &PgPool, tools: Vec<Value>) -> Result<Vec<Value>> {
     let mut off = off_tools(&enabled_tools(pool).await?);
     // Listing and running applets stay on; the executor refuses the changes.
-    off.remove("applet");
+    off.remove("skill");
     if off.is_empty() {
         return Ok(tools);
     }
@@ -222,7 +222,7 @@ pub fn refusal(capability: &str) -> String {
     let what = match capability {
         "web_search" => "searching the web",
         "browser" => "using the browser",
-        "applets" => "making and changing applets (listing and running them still works)",
+        "skills" => "making and changing skills and sites (listing and running them still works)",
         "pages" => "writing pages",
         "email" => "changing your mail",
         "calendar" => "changing your calendar",
@@ -325,14 +325,14 @@ mod tests {
 
     #[sqlx::test(migrations = "./migrations")]
     async fn the_applets_switch_stops_changes_and_leaves_reads_and_runs(pool: PgPool) {
-        set(&pool, "applets", false).await.unwrap();
+        set(&pool, "skills", false).await.unwrap();
         for read in ["list", "get", "run"] {
-            assert_eq!(off_capability(&pool, "applet", &json!({ "action": read })).await.unwrap(), None, "{read}");
+            assert_eq!(off_capability(&pool, "skill", &json!({ "action": read })).await.unwrap(), None, "{read}");
         }
         for change in ["edit", "delete"] {
-            assert_eq!(off_capability(&pool, "applet", &json!({ "action": change })).await.unwrap(), Some("applets"), "{change}");
+            assert_eq!(off_capability(&pool, "skill", &json!({ "action": change })).await.unwrap(), Some("skills"), "{change}");
         }
-        let offered = without_off(&pool, vec![json!({ "function": { "name": "applet" } })]).await.unwrap();
+        let offered = without_off(&pool, vec![json!({ "function": { "name": "skill" } })]).await.unwrap();
         assert_eq!(offered.len(), 1, "the tool stays offered for reads and runs");
     }
 

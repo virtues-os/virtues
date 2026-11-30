@@ -538,7 +538,7 @@ impl Producer {
 
     fn from_row(kind: &str, id: &str) -> Result<Self> {
         match kind {
-            "applet" => Ok(Producer::Applet(id.to_string())),
+            "skill" => Ok(Producer::Applet(id.to_string())),
             "page" => Ok(Producer::Page(id.to_string())),
             "chat" => Ok(Producer::Chat(id.to_string())),
             other => Err(Error::Other(format!("unknown publication producer {other:?}"))),
@@ -547,7 +547,7 @@ impl Producer {
 
     fn kind(&self) -> &'static str {
         match self {
-            Producer::Applet(_) => "applet",
+            Producer::Applet(_) => "skill",
             Producer::Page(_) => "page",
             Producer::Chat(_) => "chat",
         }

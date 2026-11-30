@@ -18,6 +18,7 @@
 //! none of whom you had ever written to. An address with automated signals
 //! (`is_automated_address`) never becomes a person at all.
 
+use virtues_helpers::handles::is_automated_address;
 use std::collections::HashSet;
 
 use uuid::Uuid;
@@ -150,35 +151,6 @@ async fn owner_addresses(db: &Database) -> Result<HashSet<String>> {
     .fetch_all(db.pool())
     .await?;
     Ok(rows.into_iter().collect())
-}
-
-/// Does this address belong to a machine rather than a person?
-///
-/// Narrow on purpose, and only ever used to *refuse* a new person: a false
-/// positive costs one person you can still add by hand, a false negative a
-/// robot on your People list.
-fn is_automated_address(addr: &str) -> bool {
-    let Some((local, domain)) = addr.rsplit_once('@') else {
-        return true;
-    };
-    let local = local.split('+').next().unwrap_or(local).to_ascii_lowercase();
-    let domain = domain.to_ascii_lowercase();
-    // Rooms, resource calendars and group calendars are attendees, not people.
-    if domain.ends_with("calendar.google.com") {
-        return true;
-    }
-    let squashed: String = local.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
-    const PREFIXES: [&str; 3] = ["noreply", "donotreply", "mailerdaemon"];
-    if PREFIXES.iter().any(|p| squashed.starts_with(p)) {
-        return true;
-    }
-    const EXACT: [&str; 22] = [
-        "notifications", "notification", "notify", "alerts", "alert", "billing",
-        "info", "news", "newsletter", "newsletters", "updates", "postmaster",
-        "bounce", "bounces", "receipts", "receipt", "marketing", "support",
-        "invoice", "invoices", "calendar", "reply",
-    ];
-    EXACT.contains(&squashed.as_str())
 }
 
 /// Who an address belongs to, if anyone.
@@ -1338,25 +1310,6 @@ mod two_way_tests {
             .fetch_all(pool)
             .await
             .unwrap()
-    }
-
-    #[test]
-    fn machines_are_not_people() {
-        for a in [
-            "no-reply@shop.example.com",
-            "noreply+1234@example.com",
-            "do_not_reply@example.com",
-            "notifications@example.com",
-            "info@example.com",
-            "c_123abc@resource.calendar.google.com",
-            "team_abc@group.calendar.google.com",
-            "not-an-address",
-        ] {
-            assert!(is_automated_address(a), "{a}");
-        }
-        for a in ["nick@example.com", "david.okafor@example.com", "supporting.cast@example.com"] {
-            assert!(!is_automated_address(a), "{a}");
-        }
     }
 
     /// A newsletter, a receipt and a stranger's cold email are not people.

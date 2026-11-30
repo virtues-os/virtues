@@ -35,10 +35,10 @@ pub async fn drain(client: &VirtuesIrohClient, rec: &PairedBox) -> Result<usize>
         // Resolve the concrete action id for this stream's ingest action.
         let applet_key = outbox::applet_key_for(&stream)?.unwrap_or_else(|| "ios_ingest".into());
         let applet_id = rec
-            .applet_ids
+            .skill_ids
             .get(&applet_key)
-            .or_else(|| rec.applet_ids.get("ios_ingest"))
-            .or_else(|| rec.applet_ids.values().next())
+            .or_else(|| rec.skill_ids.get("ios_ingest"))
+            .or_else(|| rec.skill_ids.values().next())
             .ok_or_else(|| anyhow!("no ingest action id in pairing — re-pair to fix"))?
             .clone();
 

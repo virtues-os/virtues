@@ -124,7 +124,7 @@ mod tests {
             relay_url: None,
             box_direct_addrs: vec![],
             device_secret_hex: secret,
-            applet_ids: Default::default(),
+            skill_ids: Default::default(),
         })))
     }
 

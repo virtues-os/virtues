@@ -49,6 +49,7 @@ const PasswordsView: ViewLoader = () => import('$lib/components/tabs/views/Passw
 const PhotosView: ViewLoader = () => import('$lib/components/tabs/views/PhotosView.svelte');
 const PhotoDetailView: ViewLoader = () => import('$lib/components/tabs/views/PhotoDetailView.svelte');
 const BookmarkDetailView: ViewLoader = () => import('$lib/components/tabs/views/BookmarkDetailView.svelte');
+const ConversationView: ViewLoader = () => import('$lib/components/tabs/views/ConversationView.svelte');
 const ThreadsView: ViewLoader = () => import('$lib/components/tabs/views/ThreadsView.svelte');
 const ThreadView: ViewLoader = () => import('$lib/components/tabs/views/ThreadView.svelte');
 const TaskView: ViewLoader = () => import('$lib/components/tabs/views/TaskView.svelte');
@@ -446,6 +447,25 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 		defaultLabel: 'Bookmark',
 		component: BookmarkDetailView,
 		detailComponent: BookmarkDetailView,
+	},
+
+	// CONVERSATION: /conversation/{id}, one conversation-day of one chat.
+	// `?at=<message id>` arrives at that message.
+	conversation: {
+		match: (path) => /^\/conversation\/.+$/.test(path),
+		parse: (path) => ({
+			type: 'conversation',
+			label: 'Conversation',
+			icon: 'mynaui:chat-messages',
+			entityId: path.match(/^\/conversation\/([^?#]+)/)?.[1],
+		}),
+		serialize: (id) => (id ? `conversation_${id}` : 'conversation'),
+		deserialize: (serialized) =>
+			serialized.startsWith('conversation_') ? `/conversation/${serialized.slice(13)}` : '/',
+		icon: 'mynaui:chat-messages',
+		defaultLabel: 'Conversation',
+		component: ConversationView,
+		detailComponent: ConversationView,
 	},
 
 	// PHOTO FAVORITES: /photos, and one photo at /photo/{id}.
@@ -1112,6 +1132,7 @@ export function parseRoute(route: string): ParsedRoute {
 		// unreachable — this array is what routing actually walks.
 		'bookmark',
 		'bookmarks',
+		'conversation',
 		'photo',
 		'photos',
 		'passwords',

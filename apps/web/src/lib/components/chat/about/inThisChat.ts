@@ -313,9 +313,10 @@ export function inThisChat(messages: readonly unknown[]): InThisChat {
 					);
 					break;
 				}
+				case 'skill':
 				case 'applet':
 				case 'setup_applet': {
-					if (name === 'applet' && input.action !== 'setup') break;
+					if ((name === 'skill' || name === 'applet') && input.action !== 'setup') break;
 					const appletId = str(out.applet_id);
 					if (appletId && out.status !== 'check_failed') {
 						made.add({ key: `applet:${appletId}`, label: str(out.name) ?? WORD[wordForMade(out)], icon: 'mynaui:sparkles', detail: out.status === 'updated' ? `${WORD[wordForMade(out)]} changed` : WORD[wordForMade(out)] }, id);

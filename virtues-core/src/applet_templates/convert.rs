@@ -14,6 +14,9 @@
 //!   plan decided.
 //! - `tool` in `triggers` becomes `invoke: assistant`, and `invoke` is always
 //!   written, so a converted prompt applet does not appear in the `/` menu.
+//!   A folder with nothing to run (no prompt, `command` or `condition`) gets
+//!   `invoke: none`, a plain site, because the reader refuses
+//!   `invoke: assistant` there.
 //! - `command` becomes `run`: a binary by name, or a script moved under
 //!   `scripts/`. A `condition` becomes `gate: select 1 where (…)`, which
 //!   skips the run when it is false.
@@ -125,14 +128,22 @@ pub(crate) fn skill_md_for(
         .filter(|c| !c.is_empty())
         .map(|condition| format!("select 1 where ({condition})"));
 
-    // Who starts it by hand.
-    let invoke = if t.triggers.iter().any(|t| t == "tool") { vec!["assistant".into()] } else { vec!["none".into()] };
-
     // Ceilings, model, the rest of config.
     let config = t.config.as_ref().and_then(|c| serde_json::to_value(c).ok()).unwrap_or_default();
     let limit = config.get("limits").and_then(|l| l.as_object()).and_then(super::skill::limit_from_config);
     let slot = config.get("model_slot").and_then(|m| m.as_str());
     let has_prompt = !body.trim().is_empty();
+
+    // Who starts it by hand. `tool` let the assistant start it, which means
+    // nothing for a folder with no prompt, program or condition, such as a
+    // view over its own tables. The reader refuses that pairing, so such a
+    // folder becomes a plain site.
+    let runs = has_prompt || run.is_some() || gate.is_some();
+    let by_tool = t.triggers.iter().any(|t| t == "tool");
+    if by_tool && !runs {
+        notes.push("`tool` in `triggers` was dropped: it has nothing to run, so it is a site.".into());
+    }
+    let invoke = if by_tool && runs { vec!["assistant".into()] } else { vec!["none".into()] };
     if let Some(obj) = config.as_object() {
         for key in obj.keys().filter(|k| !matches!(k.as_str(), "limits" | "model_slot")) {
             notes.push(format!("`[config.{key}]` was dropped."));
@@ -349,6 +360,12 @@ pub(crate) fn next_once(cron: &str, tz: chrono_tz::Tz, now: chrono::DateTime<chr
 pub async fn convert_state_root(pool: &sqlx::PgPool) -> usize {
     let root = super::state_root();
     recover(&root);
+    // Saved text names the tables and schemas migration 0128 renamed, and
+    // the lake keeps skills' files under the folder's old name until moved.
+    super::skill_rename::rewrite_state_root(&root);
+    if let Err(e) = crate::storage::lake::move_skill_folder(pool).await {
+        tracing::error!(error = %e, "could not move the skills' lake folder; files already there stay in applets/ until the next start");
+    }
     let mut dirs: Vec<String> = Vec::new();
     let Ok(entries) = std::fs::read_dir(&root) else { return 0 };
     for entry in entries.flatten() {
@@ -484,6 +501,40 @@ mod tests {
         assert!(!folder.exists());
         let left: Vec<_> = std::fs::read_dir(root.path()).unwrap().flatten().map(|e| e.file_name()).collect();
         assert_eq!(left, ["pack"], "no staging, backup or journal is left");
+    }
+
+    /// A view over its own tables, which the assistant could "start" with
+    /// nothing to run, converts to a plain site that loads, keeping its
+    /// former id and its legacy `schema.sql` as table version 1.
+    #[test]
+    fn a_view_with_nothing_to_run_becomes_a_site() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("user/tea_log");
+        std::fs::create_dir_all(folder.join("face")).unwrap();
+        std::fs::write(folder.join("face/index.html"), "<p>tea</p>").unwrap();
+        std::fs::write(
+            folder.join("schema.sql"),
+            "CREATE SCHEMA IF NOT EXISTS applet_tea_log;\nCREATE TABLE IF NOT EXISTS applet_tea_log.cups (id int);\n",
+        )
+        .unwrap();
+        std::fs::write(
+            folder.join("manifest.toml"),
+            "name = \"Tea log\"\ndescription = \"Shows the tea you drink.\"\nowner = \"ai\"\n\
+             triggers = [\"manual\", \"tool\"]\ndefault_enabled = true\n[config]\nchat_id = \"chat_x\"\n",
+        )
+        .unwrap();
+        let c = convert_folder(root.path(), "user/tea_log", false, &|_| None).unwrap();
+        assert!(c.notes.iter().any(|n| n.contains("it is a site")), "{:?}", c.notes);
+        let new = root.path().join(&c.dir);
+        assert!(new.join("view.html").is_file());
+        let text = std::fs::read_to_string(new.join("SKILL.md")).unwrap();
+        assert!(text.contains("invoke: none"), "{text}");
+        let t = super::super::skill::parse(&text, &new, &c.dir, false).unwrap();
+        assert_eq!(t.id_prefix.as_deref(), Some("tea-log"));
+        assert_eq!(t.former_id.as_deref(), Some("applet_user__tea_log"));
+        assert_eq!(t.owner, "ai");
+        let versions = crate::tools::applet_schema::versions_on_disk(&new);
+        assert_eq!(versions.iter().map(|(v, _, _)| *v).collect::<Vec<_>>(), [1]);
     }
 
     /// An import's folder kept its hyphens in the old id, so the converted

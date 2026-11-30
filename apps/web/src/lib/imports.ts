@@ -169,7 +169,7 @@ export async function importFile(
 		await wait(POLL_MS, opts.signal);
 		let runs;
 		try {
-			runs = await listRuns({ applet_id: source.appletId, limit: 10 });
+			runs = await listRuns({ skill_id: source.appletId, limit: 10 });
 			misses = 0;
 		} catch {
 			// A dropped poll is not a failed import; ask again, a few times.

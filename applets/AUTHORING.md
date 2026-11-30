@@ -21,6 +21,8 @@ A program that calls a model inside its own code lists the slots in `metadata.mo
 
 `metadata.each: thread` runs the prompt once per thread its gate returns in a `thread_id` column. Each pass gets that thread's evidence as its message and may use the thread pass's two writes on that thread only; the thread is marked looked at after its pass. With `each`, `$ per run` caps each pass, and `$ per day` is checked before each one. `limit` also takes `N steps`, the most model steps in one pass. `applets/thread-pass` is the one skill that uses `each`.
 
+`trigger: after <skill>` starts a skill when a run of the named skill ends in success with at least one record, such as `after ios-ingest` on `transcription-resolution`. A start that finds the skill running is made again when that run ends. A data trigger (`new <table>`) takes rows as soon as a finished run has written them, and a run that fails gives its rows back to the next one, three times at most. A gate that reads `new_rows` decides what the prompt sees: the prompt gets the gate's rows, not every new row.
+
 A gate's rows reach the code as `gate` in its input (`{"columns", "rows", "total"}`, the first rows only) and the prompt as a table. A skill saved before `gate` existed may still say `run: sql …`; the reader reads it as a gate, and a save through setup moves it to `gate`.
 
 `SKILL.md` follows the [Agent Skills](https://agentskills.io/specification) spec: `name` (the folder's name, lowercase words joined by `-`) and `description` are required, and the Virtues keys live under `metadata` as strings. The reader (`virtues-core/src/applet_templates/skill.rs`) refuses a file with a sentence for each problem. A `metadata` key or a tool name it does not know is left out and logged, so a skill written for another runner still loads.
@@ -121,7 +123,7 @@ inp = json.load(sys.stdin)
 # do the work...
 result = "synced 42 records"
 
-print(json.dumps({"result": result, "config": inp["config"], "wrote": {"applet_tides.tides": 42}}))
+print(json.dumps({"result": result, "config": inp["config"], "wrote": {"skill_tides.tides": 42}}))
 ```
 
 `config` comes back as the applet's state for its next run. `wrote`, optional,
@@ -138,7 +140,7 @@ throwaway user, and sees:
 | `/skill` | its folder, read-only; the working directory |
 | `/lake`, `STORAGE_PATH` | its own lake folder, writable; indexed after each run, refused while over 2 GB |
 | `/data/lake` | the whole lake, read-only, only when `allowed-tools` lists `lake` |
-| `DATABASE_URL` | the Postgres socket as `virtues_applet_writer`, which writes applet schemas only |
+| `DATABASE_URL` | the Postgres socket as `virtues_applet_writer`, which writes skill schemas only |
 | `$CREDENTIALS_DIRECTORY/credentials.json` | its credentials; `inp["credentials"]` is `None` |
 | `HTTPS_PROXY`, `HTTP_PROXY` | the box's egress proxy, which reaches any public host and refuses the box and its network. Every request is recorded on the run |
 
@@ -192,7 +194,7 @@ A `manifest.toml` folder in the state root (an import, a restore from an older b
 
 ## Field ownership
 
-`SKILL.md` is **declarative** — what the applet *is*. SQL (`app_applets`) holds **runtime state** — what it's doing right now:
+`SKILL.md` is **declarative** — what the applet *is*. SQL (`app_skills`) holds **runtime state** — what it's doing right now:
 
 | Field | Lives in | Wins on conflict |
 |---|---|---|
@@ -212,7 +214,7 @@ metadata:
   source: google
 ```
 
-Reconcile materializes one `app_applets` row per active credential of that source. Each row gets `credential_id` set; runtime auto-injects the matching credential into `AppletInput.credentials` when the applet fires.
+Reconcile materializes one `app_skills` row per active credential of that source. Each row gets `credential_id` set; runtime auto-injects the matching credential into `AppletInput.credentials` when the applet fires.
 
 A `webhook` trigger **requires** a `source`, so the post resolves to an identity.
 

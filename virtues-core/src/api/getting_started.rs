@@ -347,8 +347,8 @@ pub async fn compute(pool: &PgPool) -> Result<GettingStartedState> {
     .map_err(|e| Error::Database(format!("list connected sources: {e}")))?;
     let sending_devices: Vec<String> = sqlx::query_scalar(
         "SELECT DISTINCT d.source_id FROM app_device d \
-           JOIN app_applets a ON a.device_id = d.id \
-           JOIN app_applet_runs r ON r.applet_id = a.id \
+           JOIN app_skills a ON a.device_id = d.id \
+           JOIN app_skill_runs r ON r.skill_id = a.id \
           WHERE d.revoked_at IS NULL AND d.source_id IS NOT NULL \
             AND r.status = 'success'",
     )
@@ -888,7 +888,7 @@ mod tests {
         .execute(&pool)
         .await?;
         sqlx::query(
-            "INSERT INTO app_applets (id, name, owner, agent, device_id) \
+            "INSERT INTO app_skills (id, name, owner, agent, device_id) \
              VALUES ('applet_phone', 'applet_phone', 'user', 'x', 'dev_phone')",
         )
         .execute(&pool)

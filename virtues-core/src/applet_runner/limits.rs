@@ -141,8 +141,8 @@ pub async fn spend_micros_last_day(db: &PgPool, applet_id: &str) -> Result<i64> 
     let total: Option<i64> = sqlx::query_scalar(
         r#"SELECT COALESCE(SUM(c.cost_micros), 0)::bigint
              FROM app_ai_calls c
-             JOIN app_applet_runs r ON r.id = c.applet_run_id
-            WHERE r.applet_id = $1
+             JOIN app_skill_runs r ON r.id = c.skill_run_id
+            WHERE r.skill_id = $1
               AND c.created_at > now() - interval '24 hours'"#,
     )
     .bind(applet_id)
@@ -160,8 +160,8 @@ pub async fn spend_micros_last_day(db: &PgPool, applet_id: &str) -> Result<i64> 
 pub async fn run_count_within(db: &PgPool, applet_id: &str, hours: i32) -> Result<i64> {
     let n: Option<i64> = sqlx::query_scalar(
         r#"SELECT COUNT(*)
-             FROM app_applet_runs
-            WHERE applet_id = $1
+             FROM app_skill_runs
+            WHERE skill_id = $1
               AND status <> 'skipped'
               AND started_at > now() - make_interval(hours => $2)"#,
     )
@@ -184,7 +184,7 @@ pub enum Refusal {
 }
 
 impl Refusal {
-    /// The `app_applet_runs.status` this refusal is recorded as.
+    /// The `app_skill_runs.status` this refusal is recorded as.
     pub fn status(&self) -> &'static str {
         match self {
             Refusal::RateLimited(_) => "skipped",

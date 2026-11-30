@@ -318,7 +318,7 @@ function isOwnerProofRefusal(e: unknown): boolean {
 // Actions — new schema (post cutover + PR 2 endpoints)
 // ============================================================================
 
-export type AppletTrigger = 'cron' | 'manual' | 'tool' | 'api' | 'webhook' | 'message' | 'data';
+export type AppletTrigger = 'cron' | 'manual' | 'tool' | 'api' | 'webhook' | 'message' | 'data' | 'after';
 
 /** A data trigger: the applet starts on rows in one of your data tables. */
 export interface AppletWatch {
@@ -332,7 +332,7 @@ export interface AppletWatch {
 
 export interface AppletRun {
 	id: string;
-	applet_id: string | null;
+	skill_id: string | null;
 	/** `budget_exceeded` is not a failure: a spend ceiling the owner set in
 	 *  `config.limits` was reached, so the run stopped deliberately. It stays
 	 *  out of the needs-attention strip for that reason. */
@@ -460,15 +460,17 @@ export interface AppletDetail extends Applet {
 export async function mintFaceToken(
 	appletId: string
 ): Promise<{ token: string; expires_in_seconds: number }> {
-	return request(`/applets/${encodeURIComponent(appletId)}/face-token`);
+	return request(`/skills/${encodeURIComponent(appletId)}/view-token`);
 }
 
 export function listApplets(): Promise<Applet[]> {
+	// `GET /api/skills` is still the `/` menu for apps built before the rename.
+	// TODO(2026-11-30): ask `/skills` in release B (agents/plan/applet-removal-plan.md).
 	return apiGet<Applet[]>('/applets');
 }
 
 export function getApplet(id: string): Promise<Applet> {
-	return apiGet<Applet>(`/applets/${encodeURIComponent(id)}`);
+	return apiGet<Applet>(`/skills/${encodeURIComponent(id)}`);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -645,16 +647,16 @@ export interface PatchAppletBody {
 }
 
 export function patchApplet(id: string, patch: PatchAppletBody): Promise<Applet> {
-	return apiSend<Applet>('PATCH', `/applets/${encodeURIComponent(id)}`, patch);
+	return apiSend<Applet>('PATCH', `/skills/${encodeURIComponent(id)}`, patch);
 }
 
 /** The owner opened an applet's page, which clears its "new" Inbox item. */
 export async function markAppletSeen(id: string): Promise<void> {
-	await request(`/applets/${encodeURIComponent(id)}/seen`, { method: 'POST' });
+	await request(`/skills/${encodeURIComponent(id)}/seen`, { method: 'POST' });
 }
 
 export async function deleteApplet(id: string, dropData = false): Promise<void> {
-	await request(`/applets/${encodeURIComponent(id)}`, {
+	await request(`/skills/${encodeURIComponent(id)}`, {
 		method: 'DELETE',
 		query: { drop_data: dropData ? 'true' : undefined },
 	});
@@ -703,17 +705,17 @@ export interface AppletPage {
 
 /** The pages an applet wrote, most recently written first. */
 export function getAppletPages(id: string): Promise<AppletPage[]> {
-	return apiGet<AppletPage[]>(`/applets/${encodeURIComponent(id)}/pages`);
+	return apiGet<AppletPage[]>(`/skills/${encodeURIComponent(id)}/pages`);
 }
 
 export function getAppletLog(id: string, limit = 50): Promise<AppletLogEntry[]> {
-	return apiGet<AppletLogEntry[]>(`/applets/${encodeURIComponent(id)}/log`, { limit });
+	return apiGet<AppletLogEntry[]>(`/skills/${encodeURIComponent(id)}/log`, { limit });
 }
 
 /** Say something to an applet — the `message` wake. Returns once the run row
  *  exists; the agent turn continues detached. */
 export function messageApplet(id: string, message: string): Promise<{ run_id: string | null; status: string }> {
-	return apiSend('POST', `/applets/${encodeURIComponent(id)}/message`, { message });
+	return apiSend('POST', `/skills/${encodeURIComponent(id)}/message`, { message });
 }
 
 /** The private tables an applet owns — shown on the delete confirm so the user
@@ -724,7 +726,7 @@ export interface AppletData {
 }
 
 export function getAppletData(id: string): Promise<AppletData> {
-	return apiGet<AppletData>(`/applets/${encodeURIComponent(id)}/data`);
+	return apiGet<AppletData>(`/skills/${encodeURIComponent(id)}/data`);
 }
 
 export interface TriggerActionResponse {
@@ -739,7 +741,7 @@ export async function runApplet(
 	id: string,
 	payload?: Record<string, unknown>
 ): Promise<TriggerActionResponse> {
-	const res = await fetch(`${API_BASE}/applets/${encodeURIComponent(id)}/run`, {
+	const res = await fetch(`${API_BASE}/skills/${encodeURIComponent(id)}/run`, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify(payload ? { payload } : {})
@@ -772,7 +774,7 @@ export interface AppletSourceListing {
 }
 
 export async function getAppletSource(id: string): Promise<AppletSourceListing> {
-	return apiGet<AppletSourceListing>(`/applets/${encodeURIComponent(id)}/source`);
+	return apiGet<AppletSourceListing>(`/skills/${encodeURIComponent(id)}/source`);
 }
 
 /**
@@ -782,7 +784,7 @@ export async function getAppletSource(id: string): Promise<AppletSourceListing> 
 export async function forkApplet(id: string): Promise<{ status: string; dir: string }> {
 	return apiSend<{ status: string; dir: string }>(
 		'POST',
-		`/applets/${encodeURIComponent(id)}/fork`
+		`/skills/${encodeURIComponent(id)}/fork`
 	);
 }
 
@@ -792,20 +794,20 @@ export async function getAppletSourceFile(
 ): Promise<{ path: string; text: string }> {
 	const safe = path.split('/').map(encodeURIComponent).join('/');
 	return apiGet<{ path: string; text: string }>(
-		`/applets/${encodeURIComponent(id)}/source/${safe}`
+		`/skills/${encodeURIComponent(id)}/source/${safe}`
 	);
 }
 
 export function listRuns(opts?: {
 	limit?: number;
 	status?: string;
-	applet_id?: string;
+	skill_id?: string;
 }): Promise<AppletRun[]> {
-	// `||` keeps the old rule: an empty status/applet_id is left off the query.
+	// `||` keeps the old rule: an empty status/skill_id is left off the query.
 	return apiGet<AppletRun[]>('/runs', {
 		limit: opts?.limit,
 		status: opts?.status || undefined,
-		applet_id: opts?.applet_id || undefined,
+		skill_id: opts?.skill_id || undefined,
 	});
 }
 
@@ -1072,7 +1074,7 @@ export async function getStreamHealth(): Promise<StreamHealth[]> {
 export interface AttentionItem {
 	key: string;
 	/** `key` | `update` | `disk` | `backup` | `source` | `connection` |
-	 *  `stream` | `applet` | `applet_new`, most urgent first. */
+	 *  `stream` | `skill` | `skill_new`, most urgent first. */
 	kind: string;
 	title: string;
 	body: string;
@@ -1243,7 +1245,7 @@ export interface ImportResponse {
  * POST /api/chat-import/upload — multipart upload of a chat export: the zip
  * Claude or ChatGPT emails, or the conversations.json inside it. The server
  * reads which site each chat came from. Returns as soon as the import has
- * started; follow `run_id` in `listRuns({ applet_id: 'chat-import' })`
+ * started; follow `run_id` in `listRuns({ skill_id: 'chat-import' })`
  * for the result. `chat-import.ts` does both. `onProgress` reports the
  * upload as a percentage; an export can be gigabytes.
  */
@@ -1881,7 +1883,7 @@ export function emptyTrash(): Promise<{ deleted_count: number }> {
 // Visits — the frecency log behind ⌘K (`api::visits` on the box)
 // ============================================================================
 
-export type VisitKind = 'chat' | 'page' | 'thread' | 'applet';
+export type VisitKind = 'chat' | 'page' | 'thread' | 'skill';
 
 export interface Frecency {
 	kind: VisitKind;
@@ -2726,7 +2728,7 @@ export interface RefSearchResult {
 }
 
 /** An applet `/name` starts, as the composer's `/` menu lists it
- *  (`GET /api/skills`, the path from when these were skills). */
+ *  (`GET /api/composer/skills`). */
 export interface SkillSummary {
 	name: string;
 	description: string;
@@ -2744,7 +2746,7 @@ export interface SkillList {
 
 /** The skills the `/` menu offers: shipped first, then the person's own. */
 export function listSkills(): Promise<SkillList> {
-	return apiGet<SkillList>("/skills");
+	return apiGet<SkillList>("/composer/skills");
 }
 
 /** One part of a day in the chat sky (`api::sky::Moment`). Hours count from
@@ -3191,7 +3193,7 @@ export function undoSettingsChange(id: number): Promise<{ ok: boolean }> {
 
 /** One thing the assistant can do, as the owner switched it (`api/capabilities.rs`). */
 export interface Capability {
-	id: 'web_search' | 'browser' | 'applets' | 'pages' | 'email' | 'calendar';
+	id: 'web_search' | 'browser' | 'skills' | 'pages' | 'email' | 'calendar';
 	on: boolean;
 }
 
@@ -3585,7 +3587,7 @@ export function searchUnsplash<T = unknown>(body: Record<string, unknown>): Prom
 // ============================================================================
 
 /** What a link shares: an applet's face or a page. */
-export type ShareProducer = { kind: 'applet' | 'page' | 'chat'; id: string };
+export type ShareProducer = { kind: 'skill' | 'page' | 'chat'; id: string };
 
 function producerParams(p: ShareProducer): Record<string, string> {
 	return { [`${p.kind}_id`]: p.id };
@@ -3594,7 +3596,7 @@ function producerParams(p: ShareProducer): Record<string, string> {
 /** One shared link. `link` is null until the door has started, and after revoke. */
 export interface Publication {
 	id: string;
-	producer_kind: 'applet' | 'page' | 'chat';
+	producer_kind: 'skill' | 'page' | 'chat';
 	producer_id: string;
 	title: string;
 	size_bytes: number;
@@ -3762,9 +3764,27 @@ export interface SetupMeetWall {
 	/** `progress` 0 to 1, or null when your server can't tell how far along
 	 *  a source is. */
 	sources: { id: SetupSourceId; label: string; state: 'reading' | 'read'; progress: number | null }[];
-	/** Each night of the two weeks beside your usual range (the middle half
-	 *  of the nights before), or null with too few nights. */
+	/** Each night of the week beside your usual range (the middle half of
+	 *  the nights before), or null with too few nights. */
 	sleep?: { nights: { date: string; hours: number }[]; usual: { low: number; high: number } | null } | null;
+	/** The week on your calendar: each day's timed events, in minutes from
+	 *  that day's midnight. Null with no timed events in the week. */
+	week?: { date: string; blocks: { start_min: number; end_min: number; title: string; route: string }[] }[] | null;
+	/** The hours of the day you sent messages, 24 shares of the busiest
+	 *  hour (0 to 1). Null with too few to draw. */
+	hours?: number[] | null;
+	/** The people who wrote to you in the week, by name, each with their
+	 *  latest message. */
+	talked?: { name: string; receipt: SetupReceipt }[];
+}
+
+/** A record, as a card shows it beside what rests on it. */
+export interface SetupReceipt {
+	/** "Message · Tue 6:42 pm", "Mail", "Day page · Friday". */
+	label: string;
+	/** The record's own words, cut short; empty when the label says it all. */
+	text: string;
+	route: string;
 }
 
 export interface SetupMeetPhoto {
@@ -3798,8 +3818,10 @@ export interface SetupDiscovery {
 
 export interface SetupMeetCompose {
 	state: 'waiting' | 'running' | 'done' | 'skipped';
-	/** "Right now you're …": your life these two weeks, in one sentence. */
+	/** "Right now you're …": your life this week, in one sentence. */
 	now_line?: string | null;
+	/** The records that sentence rests on. */
+	now_receipts?: SetupReceipt[];
 	/** "For years: …": what runs through your longer history. */
 	always_line?: string | null;
 	first_read: { title: string; route: string; lede: string } | null;
@@ -3818,6 +3840,19 @@ export function startSetupPass(): Promise<{ started_at: string }> {
 /** GET /api/setup/meet: what the setup pass has found so far. */
 export function getSetupMeet(): Promise<SetupMeet> {
 	return apiGet<SetupMeet>('/setup/meet');
+}
+
+/** Whether Meet yourself has enough to read: at least three of the last
+ *  seven days have enough for a page, and which sources have sent anything
+ *  (the wall's source ids, and `bank`). */
+export interface SetupReadiness {
+	enough_days: boolean;
+	sources: string[];
+}
+
+/** GET /api/setup/readiness: asked before the setup pass starts. */
+export function getSetupReadiness(): Promise<SetupReadiness> {
+	return apiGet<SetupReadiness>('/setup/readiness');
 }
 
 /** GET /api/thread-suggestions: the open suggestions the Inbox lists. */

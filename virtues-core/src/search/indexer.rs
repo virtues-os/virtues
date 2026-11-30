@@ -1435,7 +1435,7 @@ mod order_tests {
         // A run picks up only what arrived since the last one.
         message(&pool, "m0", "Cafe at noon instead.", now).await;
         assert_eq!(drain_with(&pool, &embedder, 2).await.unwrap(), 1);
-        assert_eq!(seen.lock().unwrap()[before..], ["From Nick: Cafe at noon instead."]);
+        assert_eq!(seen.lock().unwrap()[before..], ["iMessage with Nick\nNick: Cafe at noon instead."]);
     }
 
     /// The list is matched by name, so a renamed ontology would drop out of it
@@ -1536,6 +1536,74 @@ mod date_tests {
             "a day's article is dated at noon on that day",
         );
         assert_eq!(occurred_at(&pool, "page-person").await, None, "a person is not dated");
+    }
+
+    /// Every searchable ontology's text, title, preview and author run
+    /// against the real schema, and a message and a conversation read as the
+    /// registry says. An embed text that fails is spliced raw into the
+    /// backlog query, so it would stop that ontology's indexing on a server.
+    #[sqlx::test]
+    async fn every_embed_text_runs(pool: PgPool) {
+        for sql in [
+            "INSERT INTO wiki_people (id, name) VALUES ('person_david', 'David Okafor')",
+            "INSERT INTO data_communication_message
+               (id, message_id, conversation_id, channel, body, from_identifier, from_name, occurred_at, metadata,
+                source_stream_id, source_table, source_provider)
+             VALUES ('m1', 'm1', 'c1', 'imessage', 'Sure', 'me', NULL, '2026-03-03T19:00:00Z',
+                     '{\"is_from_me\": true}', 'test:m1', 'test', 'test')",
+            "INSERT INTO wiki_refs (id, entity_type, entity_id, source_table, source_id, role)
+             VALUES ('r1', 'person', 'person_david', 'data_communication_message', 'm1', 'participant')",
+            "INSERT INTO data_message_session
+               (id, conversation_id, started_at, ended_at, member_count, participant_ids, content, title, summary,
+                is_open, source_provider)
+             VALUES ('msess_1', 'c1', '2026-03-03T19:00:00Z', '2026-03-03T19:05:00Z', 2, '{person_david}',
+                     'David Okafor: Dinner?\nYou: Sure', 'Planning dinner', 'You and David Okafor planned dinner.',
+                     false, 'test')",
+        ] {
+            sqlx::query(sql).execute(&pool).await.unwrap();
+        }
+        for o in virtues_registry::ontologies::registered_ontologies() {
+            let Some(c) = o.embedding.as_ref() else { continue };
+            let sql = format!(
+                "SELECT ({}) AS embed_text, ({}) AS title, ({}) AS preview, ({}) AS author FROM {} t WHERE true {}",
+                c.embed_text_sql,
+                c.title_sql.map(prefix_col).unwrap_or_else(|| "NULL".into()),
+                prefix_col(c.preview_sql),
+                c.author_sql.map(prefix_col).unwrap_or_else(|| "NULL".into()),
+                o.table_name,
+                c.embed_where.unwrap_or(""),
+            );
+            if let Err(e) = sqlx::query(&sql).fetch_all(&pool).await {
+                panic!("{}: embed text does not run: {e}", o.name);
+            }
+        }
+
+        let text = |ontology: &'static str, table: &'static str| {
+            let pool = pool.clone();
+            async move {
+                let c = virtues_registry::ontologies::get_ontology(ontology).unwrap().embedding.unwrap();
+                sqlx::query_scalar::<_, String>(&format!("SELECT ({}) FROM {table} t", c.embed_text_sql))
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap()
+            }
+        };
+        sqlx::query(
+            "INSERT INTO data_audio_session (id, started_at, ended_at, speaker_mode, member_count, content, source_table, source_provider)
+             VALUES ('aud_1', '2026-03-04T18:00:00Z', '2026-03-04T18:20:00Z', 2, 4, 'Talking about the garden.', 'test', 'test')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            text("audio_session", "data_audio_session").await,
+            "Recorded conversation, Wednesday, March 4, 2026\nTalking about the garden.",
+        );
+        assert_eq!(text("communication_message", "data_communication_message").await, "iMessage with David Okafor\nYou: Sure");
+        assert_eq!(
+            text("message_session", "data_message_session").await,
+            "Messages with David Okafor, Tuesday, March 3, 2026\nPlanning dinner\nYou and David Okafor planned dinner.\nDavid Okafor: Dinner?\nYou: Sure",
+        );
     }
 }
 

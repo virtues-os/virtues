@@ -1,19 +1,33 @@
 <script lang="ts">
 	/**
-	 * When to be reminded of a task: a field for a typed day or time, and the
-	 * usual times under it. The Inbox's reminder bar and the task page's
-	 * reminder menu both draw this. A typed time is read the way the due
-	 * date field reads one ("fri 9am", "tomorrow", "5pm", "7p"), and Return
-	 * takes it. A time that has passed says so. Text the reader cannot read
-	 * can be sent to your server to read (`TimeAsk`): Return asks, the row
-	 * shows what it read, and Return again takes it.
+	 * When a task set for later comes back: a field for a typed day or time,
+	 * and the usual times under it. The Inbox's Later popover and the task
+	 * page's Later menu both draw this. A typed time is read the way the due
+	 * date field reads one ("fri 9am", "tomorrow", "5pm", "7p"), and becomes
+	 * the first choice as you type; Return takes it. Until then text that is
+	 * not a time is only "Not a time yet". Text the reader cannot read can be
+	 * sent to your server to read (`TimeAsk`): Return asks, the row shows
+	 * what it read, and Return again takes it.
+	 *
+	 * `onPreview` hears the time the pointer or the typing is on, so the row
+	 * can show it before you pick. `numbered` (the popover was opened from
+	 * the keyboard) lets 1 to 4 pick a choice while the field is empty.
 	 */
 	import { onMount } from 'svelte';
 	import { readDue } from '$lib/tasks/due';
 	import { TimeAsk } from '$lib/tasks/askTime.svelte';
-	import { readReminder, reminderFor, remindChoices, remindLabel } from '$lib/tasks/reminders';
+	import { readReminder, reminderFor, remindChoices, remindClock, remindDay } from '$lib/tasks/reminders';
 
-	let { onPick, now = new Date() }: { onPick: (when: Date) => void; now?: Date } = $props();
+	let {
+		onPick,
+		onPreview,
+		numbered = false,
+		now = new Date(),
+	}: { onPick: (when: Date) => void; onPreview?: (when: Date | null) => void; numbered?: boolean; now?: Date } = $props();
+
+	const choices = $derived(remindChoices(now));
+	/** The choice the pointer is on. */
+	let pointed = $state<Date | null>(null);
 
 	let text = $state('');
 	let field = $state<HTMLInputElement | null>(null);
@@ -28,14 +42,18 @@
 
 	/** The row under the field: what it says, and what pressing it or Return does. */
 	const row = $derived.by((): { says: string; act: (() => void) | null } => {
-		if (when) return { says: 'Remind me then', act: () => onPick(when) };
+		if (when) return { says: remindDay(when, now), act: () => onPick(when) };
 		if (known || asked.is === 'read') return { says: 'That time has passed', act: null };
 		if (asked.is === 'asking') return { says: 'Your server is reading it…', act: null };
 		if (asked.is === 'unread') return { says: "Your server couldn't read that as a day or a time", act: null };
 		if (asked.is === 'failed') return { says: "Your server couldn't read that. Try again", act: () => void ask.ask(text) };
 		if (ask.canAsk) return { says: 'Ask your server to read it', act: () => void ask.ask(text) };
-		return { says: "That isn't a day or a time", act: null };
+		return { says: 'Not a time yet', act: null };
 	});
+
+	// What the row shows before you pick: the time you point at, else the one you typed.
+	$effect(() => onPreview?.(pointed ?? when));
+	$effect(() => () => onPreview?.(null));
 
 	onMount(() => field?.focus({ preventScroll: true }));
 </script>
@@ -45,37 +63,53 @@
 		bind:this={field}
 		bind:value={text}
 		type="text"
-		aria-label="When to remind you"
+		aria-label="When it comes back"
 		placeholder="Type a day or a time, like fri 9am"
 		onkeydown={(e) => {
+			const n = numbered && !text ? Number(e.key) : NaN;
+			if (n >= 1 && n <= choices.length) {
+				e.preventDefault();
+				onPick(choices[n - 1].when);
+				return;
+			}
 			if (e.key !== 'Enter' || !row.act) return;
 			e.preventDefault();
 			row.act();
 		}}
 	/>
 	{#if text.trim()}
-		<button type="button" class="opt" disabled={!row.act} onclick={() => row.act?.()}>
+		<button type="button" class="opt" class:lead={!!when} disabled={!row.act} onclick={() => row.act?.()}>
 			<span>{row.says}</span>
-			{#if when}<span class="at">{remindLabel(when, now)}</span>{/if}
+			{#if when}<span class="at">{remindClock(when)}<span class="key">↵</span></span>{/if}
 		</button>
 		{#if asked.is === 'failed' && asked.why}
 			<p class="why">{asked.why}</p>
 		{/if}
 	{/if}
-	{#each remindChoices(now) as choice (choice.name)}
-		<button type="button" class="opt" onclick={() => onPick(choice.when)}>
-			<span>{choice.name}</span>
-			<span class="at">{choice.at}</span>
-		</button>
-	{/each}
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<div class="choices" onmouseleave={() => (pointed = null)}>
+		{#each choices as choice, i (choice.name)}
+			<button type="button" class="opt" onclick={() => onPick(choice.when)} onmouseenter={() => (pointed = choice.when)}>
+				<span>{choice.name}</span>
+				<span class="at">{choice.at}{#if numbered && !text}<span class="key">{i + 1}</span>{/if}</span>
+			</button>
+		{/each}
+	</div>
 </div>
 
 <style>
-	.remind {
+	.remind,
+	.choices {
 		display: flex;
 		flex-direction: column;
 		gap: 4px;
+	}
+	.remind {
 		min-width: 280px;
+	}
+	/* What you typed, read as a time: the choice Return takes. */
+	.opt.lead {
+		background: var(--active-bg);
 	}
 	input {
 		height: 34px;
@@ -124,10 +158,18 @@
 		cursor: default;
 	}
 	.at {
+		display: inline-flex;
+		align-items: center;
+		gap: 10px;
 		font-size: var(--text-caption);
 		color: var(--color-foreground-muted);
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
+	}
+	.key {
+		min-width: 8px;
+		text-align: right;
+		color: var(--color-foreground-subtle);
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.opt {

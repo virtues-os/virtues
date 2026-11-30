@@ -32,7 +32,7 @@ pub struct AttentionItem {
     /// Stable while the condition holds; a new key is a new problem.
     pub key: String,
     /// `key` | `update` | `disk` | `backup` | `source` | `connection` |
-    /// `stream` | `applet` | `applet_new` | `search`, most urgent first.
+    /// `stream` | `skill` | `skill_new` | `search`, most urgent first.
     pub kind: &'static str,
     pub title: String,
     pub body: String,
@@ -162,9 +162,9 @@ fn search_rebuild_items(items: &mut Vec<AttentionItem>, model: Option<String>) {
 /// history. A run is inserted when it starts, so the two times agree.
 async fn failed_applets(db: &Database) -> Result<Vec<(String, String, Option<String>)>> {
     Ok(sqlx::query_as(
-        "SELECT a.id, a.name, r.error FROM app_applets a \
-         JOIN LATERAL (SELECT id, status, error FROM app_applet_runs \
-                        WHERE applet_id = a.id AND status IN ('success', 'error', 'budget_exceeded') \
+        "SELECT a.id, a.name, r.error FROM app_skills a \
+         JOIN LATERAL (SELECT id, status, error FROM app_skill_runs \
+                        WHERE skill_id = a.id AND status IN ('success', 'error', 'budget_exceeded') \
                         ORDER BY created_at DESC LIMIT 1) r ON true \
          WHERE a.enabled AND a.archived_at IS NULL AND r.status = 'error' \
            AND NOT EXISTS (SELECT 1 FROM credentials c \
@@ -211,8 +211,8 @@ fn failed_applet_items(items: &mut Vec<AttentionItem>, rows: Vec<(String, String
         // failing makes a new run every few minutes, and the Mac app notifies
         // each new key. One failure episode is one notification.
         items.push(AttentionItem {
-            key: format!("applet:{id}"),
-            kind: "applet",
+            key: format!("skill:{id}"),
+            kind: "skill",
             title: format!("{name} didn't finish its last run"),
             body: match why {
                 Some(why) => format!("{why}. Open it to see what happened."),
@@ -231,9 +231,9 @@ fn failed_applet_items(items: &mut Vec<AttentionItem>, rows: Vec<(String, String
 async fn new_from_applets(db: &Database) -> Result<Vec<(String, String, String, Option<String>, Option<String>)>> {
     Ok(sqlx::query_as(
         "SELECT DISTINCT ON (a.id) a.id, a.name, r.id, p.title, r.result_summary \
-           FROM app_applets a \
-           JOIN app_applet_runs r ON r.applet_id = a.id \
-           LEFT JOIN app_applet_run_outputs o ON o.run_id = r.id AND o.kind = 'page' \
+           FROM app_skills a \
+           JOIN app_skill_runs r ON r.skill_id = a.id \
+           LEFT JOIN app_skill_run_outputs o ON o.run_id = r.id AND o.kind = 'page' \
            LEFT JOIN app_pages p ON p.id = o.ref_id AND p.deleted_at IS NULL \
           WHERE a.enabled AND a.archived_at IS NULL \
             AND r.status = 'success' AND r.trigger IN ('cron', 'webhook', 'data') \
@@ -262,8 +262,8 @@ fn new_applet_items(items: &mut Vec<AttentionItem>, rows: Vec<(String, String, S
             }
         };
         items.push(AttentionItem {
-            key: format!("applet_new:{run_id}"),
-            kind: "applet_new",
+            key: format!("skill_new:{run_id}"),
+            kind: "skill_new",
             title,
             body,
             route: format!("/applet/{id}"),
@@ -850,7 +850,7 @@ mod tests {
         let mut items = vec![];
         failed_applet_items(&mut items, vec![("a".into(), "Weather sync".into(), Some("failed to spawn action command: No such file or directory (os error 2)".into()))]);
         assert_eq!(items[0].body, "Its program is missing from your server. Open it to see what happened.");
-        assert_eq!(items[0].key, "applet:a", "one key per applet, so a run that fails again is not a new notice");
+        assert_eq!(items[0].key, "skill:a", "one key per skill, so a run that fails again is not a new notice");
 
         // The embedder's startup error names a Linux command; the notice says what is wrong.
         let mut items = vec![];
@@ -865,7 +865,7 @@ mod tests {
     async fn applet_results_and_failures_reach_the_inbox(pool: sqlx::PgPool) {
         let db = Database::from_pool(pool.clone());
         sqlx::query(
-            "INSERT INTO app_applets (id, name, owner, agent, enabled) VALUES \
+            "INSERT INTO app_skills (id, name, owner, agent, enabled) VALUES \
              ('applet_user__review', 'Week in review', 'ai', 'Write the review.', TRUE), \
              ('applet_sync', 'Calendar sync', 'system', NULL, TRUE), \
              ('applet_quiet', 'Quiet', 'system', 'Think.', TRUE)",
@@ -877,7 +877,7 @@ mod tests {
             let pool = pool.clone();
             async move {
                 sqlx::query(
-                    "INSERT INTO app_applet_runs (id, applet_id, status, trigger, result_summary, error, started_at) \
+                    "INSERT INTO app_skill_runs (id, skill_id, status, trigger, result_summary, error, started_at) \
                      VALUES ($1, $2, $3, $4, $5, CASE WHEN $3 = 'error' THEN 'token expired. sign in again' END, now() - make_interval(secs => $6))",
                 )
                 .bind(id).bind(applet).bind(status).bind(trigger).bind(said).bind(secs)
@@ -909,7 +909,7 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
-        sqlx::query("UPDATE app_applets SET credential_id = 'cred_gone' WHERE id = 'applet_sync'")
+        sqlx::query("UPDATE app_skills SET credential_id = 'cred_gone' WHERE id = 'applet_sync'")
             .execute(&pool)
             .await
             .unwrap();

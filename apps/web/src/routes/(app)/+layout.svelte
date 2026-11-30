@@ -461,6 +461,12 @@
 	<title>{windowTitle}</title>
 </svelte:head>
 
+<!-- Says when Meet yourself is ready, after "Open Virtues now" left its wait.
+     Loaded after the first paint, which does not need it. -->
+{#await import("$lib/components/setup/meet/MeetReadyNotice.svelte") then notice}
+	<notice.default />
+{/await}
+
 <!-- Top-center everywhere, as onboarding and auth already are. On desktop the
      offset drops the toast just below the chrome row (tab bar + pane toolbar),
      so it reads as falling out of the chrome rather than sitting on it. On the

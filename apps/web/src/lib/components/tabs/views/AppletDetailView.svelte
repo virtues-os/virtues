@@ -783,7 +783,7 @@
 	{#if action}
 		<DeleteAppletModal {action} bind:open={deleting} onDeleted={() => windowShellStore.closeTab(tab.id)} />
 		{#if action.has_face}
-			<ShareSheet open={sharing} producer={{ kind: 'applet', id: action.id }} onClose={() => (sharing = false)} />
+			<ShareSheet open={sharing} producer={{ kind: 'skill', id: action.id }} onClose={() => (sharing = false)} />
 		{/if}
 	{/if}
 </div>

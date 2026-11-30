@@ -250,6 +250,18 @@ async fn fetch_names(
         };
     }
 
+    // A conversation with no title yet is named by its day and part of day,
+    // in that day's zone (`api::conversations::labels`).
+    if kind == "conversation" {
+        return match crate::api::conversations::labels(pool, ids).await {
+            Ok(labels) => labels.into_iter().map(|(id, label)| (id, label, None, None)).collect(),
+            Err(e) => {
+                tracing::warn!("[refs] conversation lookup failed: {}", e);
+                Vec::new()
+            }
+        };
+    }
+
     // Drive files carry two extra columns, so they get their own query rather
     // than a lowest-common-denominator shape shared with the entity tables.
     if kind == "drive" {

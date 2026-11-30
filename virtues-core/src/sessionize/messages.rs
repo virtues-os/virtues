@@ -47,6 +47,9 @@ use std::collections::HashMap;
 use chrono::{DateTime, Datelike as _, Duration, NaiveDate, TimeZone, Utc};
 use sqlx::{PgPool, Row};
 
+use super::carry::{carry, lost_members, mint, overlaps};
+#[cfg(test)]
+use super::carry::holder;
 use crate::error::Result;
 
 /// The ontology name of a message session, and what an exchange's
@@ -75,11 +78,11 @@ const RECUT_SLACK: Duration = Duration::hours(48);
 const CLOSE_AFTER_QUIET: Duration = Duration::hours(48);
 
 /// How often the background pass runs.
-const TICK: std::time::Duration = std::time::Duration::from_secs(900);
+pub(super) const TICK: std::time::Duration = std::time::Duration::from_secs(900);
 
 /// A pass reads rows changed since the last pass started, less this, so a row
 /// committed while the last pass was reading is not missed.
-const SINCE_SLACK: Duration = Duration::minutes(5);
+pub(super) const SINCE_SLACK: Duration = Duration::minutes(5);
 
 /// One message, as the sessionizer reads it.
 #[derive(Debug, Clone)]
@@ -176,7 +179,7 @@ impl Nights {
 }
 
 /// The zone a day is windowed in, as every reader of a day uses it.
-pub(super) async fn day_tz(pool: &PgPool, date: NaiveDate) -> Result<chrono_tz::Tz> {
+pub(crate) async fn day_tz(pool: &PgPool, date: NaiveDate) -> Result<chrono_tz::Tz> {
     let name = crate::timezone::day_timezone(pool, date).await?;
     // An unknown zone name is read as UTC: the day still gets a boundary.
     Ok(name.parse().unwrap_or(chrono_tz::UTC))
@@ -220,55 +223,6 @@ pub fn cut(msgs: &[Msg], nights: &Nights, exchange_gap: Duration) -> Vec<Cut> {
     exchanges.push(ex_start..msgs.len());
     out.push(Cut { members: start..msgs.len(), exchanges });
     out
-}
-
-/// Pair new pieces with old ones by shared members. `shared[n]` maps each old
-/// piece's index to how many members it shares with new piece `n`. Returns,
-/// for each new piece, the old piece whose id it keeps. The largest overlaps
-/// pair first, and each old piece goes to at most one new piece, so when a
-/// session splits, the half with more members keeps the id.
-pub fn carry(shared: &[HashMap<usize, usize>]) -> Vec<Option<usize>> {
-    let mut pairs: Vec<(usize, usize, usize)> =
-        shared.iter().enumerate().flat_map(|(n, m)| m.iter().map(move |(&o, &c)| (c, n, o))).collect();
-    // Largest overlap first; ties to the earlier piece on both sides.
-    pairs.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
-    let mut out = vec![None; shared.len()];
-    let mut taken = std::collections::HashSet::new();
-    for (_, n, o) in pairs {
-        if out[n].is_none() && !taken.contains(&o) {
-            out[n] = Some(o);
-            taken.insert(o);
-        }
-    }
-    out
-}
-
-/// For each message, the index of the old span holding its time. `spans` are
-/// sorted and do not overlap.
-fn holder(spans: &[(DateTime<Utc>, DateTime<Utc>)], at: DateTime<Utc>) -> Option<usize> {
-    let i = spans.partition_point(|(start, _)| *start <= at);
-    let i = i.checked_sub(1)?;
-    (at <= spans[i].1).then_some(i)
-}
-
-/// How many members each new piece shares with each old span.
-fn overlaps(
-    msgs: &[Msg],
-    pieces: &[std::ops::Range<usize>],
-    old: &[(DateTime<Utc>, DateTime<Utc>)],
-) -> Vec<HashMap<usize, usize>> {
-    pieces
-        .iter()
-        .map(|r| {
-            let mut m = HashMap::new();
-            for msg in &msgs[r.clone()] {
-                if let Some(o) = holder(old, msg.at) {
-                    *m.entry(o).or_default() += 1;
-                }
-            }
-            m
-        })
-        .collect()
 }
 
 /// What a pass needs besides the messages.
@@ -327,6 +281,8 @@ struct OldSession {
     summary: Option<String>,
     summary_model: Option<String>,
     summarized_at: Option<DateTime<Utc>>,
+    is_title_yours: bool,
+    opened_at: Option<DateTime<Utc>>,
     created_at: DateTime<Utc>,
 }
 
@@ -376,7 +332,8 @@ pub async fn resessionize(pool: &PgPool, conversation_id: &str, from: Option<Dat
     let msgs = load_messages(pool, conversation_id, range_start, None).await?;
 
     let old_rows = sqlx::query(
-        "SELECT id, started_at, ended_at, member_count, title, summary, summary_model, summarized_at, created_at \
+        "SELECT id, started_at, ended_at, member_count, title, summary, summary_model, summarized_at, \
+                is_title_yours, opened_at, created_at \
          FROM data_message_session \
          WHERE conversation_id = $1 AND ($2::timestamptz IS NULL OR started_at >= $2) \
          ORDER BY started_at",
@@ -396,6 +353,8 @@ pub async fn resessionize(pool: &PgPool, conversation_id: &str, from: Option<Dat
             summary: r.try_get("summary")?,
             summary_model: r.try_get("summary_model")?,
             summarized_at: r.try_get("summarized_at")?,
+            is_title_yours: r.try_get("is_title_yours")?,
+            opened_at: r.try_get("opened_at")?,
             created_at: r.try_get("created_at")?,
         });
     }
@@ -440,7 +399,8 @@ pub async fn resessionize(pool: &PgPool, conversation_id: &str, from: Option<Dat
     let cuts = cut(&msgs, &ctx.nights, ctx.exchange_gap);
     let old_spans: Vec<(DateTime<Utc>, DateTime<Utc>)> = old.iter().map(|o| (o.started_at, o.ended_at)).collect();
     let session_ranges: Vec<std::ops::Range<usize>> = cuts.iter().map(|c| c.members.clone()).collect();
-    let shared = overlaps(&msgs, &session_ranges, &old_spans);
+    let times: Vec<DateTime<Utc>> = msgs.iter().map(|m| m.at).collect();
+    let shared = overlaps(&times, &session_ranges, &old_spans);
     let carried = carry(&shared);
 
     let mut tx = pool.begin().await?;
@@ -457,14 +417,20 @@ pub async fn resessionize(pool: &PgPool, conversation_id: &str, from: Option<Dat
     let mut outcome = Outcome::default();
     // Old ids that a new session kept, and those of them that lost members.
     let mut kept_ids: Vec<String> = Vec::new();
+    let mut new_ids: Vec<String> = Vec::new();
     let mut lost_ids: Vec<String> = Vec::new();
     for (n, c) in cuts.iter().enumerate() {
         let members = &msgs[c.members.clone()];
         let first = &members[0];
         let last = &members[members.len() - 1];
         let kept = carried[n].map(|o| &old[o]);
-        // A carried session that lost a member drops what was written from it.
+        // A carried session that lost a member drops what the model wrote from
+        // it. One that gained members is titled again while you have not
+        // opened it, so a title you have read does not change under you.
         let lost = lost_members(&shared[n], carried[n], |o| old[o].member_count);
+        let grew = carried[n].is_some_and(|o| shared[n].get(&o).copied().unwrap_or(0) < members.len());
+        let retitle = lost || (grew && kept.is_some_and(|o| o.opened_at.is_none()));
+        let yours = kept.is_some_and(|o| o.is_title_yours);
         let id = kept.map_or_else(|| mint("msess", conversation_id), |o| o.id.clone());
         if kept.is_some() {
             kept_ids.push(id.clone());
@@ -491,13 +457,13 @@ pub async fn resessionize(pool: &PgPool, conversation_id: &str, from: Option<Dat
         participants.sort();
         participants.dedup();
 
-        let keep = |v: Option<&Option<String>>| if lost { None } else { v.cloned().flatten() };
+        let keep = |v: Option<&Option<String>>| if retitle { None } else { v.cloned().flatten() };
         sqlx::query(
             "INSERT INTO data_message_session \
                (id, conversation_id, is_group_message, started_at, ended_at, member_count, participant_ids, \
                 content, title, summary, summary_model, summarized_at, is_open, closed_by, source_provider, \
-                created_at, updated_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, now())",
+                is_title_yours, opened_at, created_at, updated_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, now())",
         )
         .bind(&id)
         .bind(conversation_id)
@@ -507,27 +473,31 @@ pub async fn resessionize(pool: &PgPool, conversation_id: &str, from: Option<Dat
         .bind(members.len() as i32)
         .bind(&participants)
         .bind(content(members))
-        .bind(keep(kept.map(|o| &o.title)))
+        // Your title stays whatever happens to the members.
+        .bind(if yours { kept.and_then(|o| o.title.clone()) } else { keep(kept.map(|o| &o.title)) })
         .bind(keep(kept.map(|o| &o.summary)))
         .bind(keep(kept.map(|o| &o.summary_model)))
-        .bind(if lost { None } else { kept.and_then(|o| o.summarized_at) })
+        .bind(if retitle { None } else { kept.and_then(|o| o.summarized_at) })
         .bind(!closed)
         .bind(closed_by)
         .bind(&first.provider)
+        .bind(yours)
+        .bind(kept.and_then(|o| o.opened_at))
         .bind(kept.map_or(ctx.now, |o| o.created_at))
         .execute(&mut *tx)
         .await?;
         outcome.sessions += 1;
+        new_ids.push(id.clone());
 
         // Exchanges carry inside the session that kept the id.
         let olds: &[OldExchange] = kept.and_then(|o| old_exchanges.get(&o.id)).map_or(&[], |v| v.as_slice());
         let ex_spans: Vec<(DateTime<Utc>, DateTime<Utc>)> = olds.iter().map(|e| (e.started_at, e.ended_at)).collect();
-        let ex_shared = overlaps(&msgs, &c.exchanges, &ex_spans);
+        let ex_shared = overlaps(&times, &c.exchanges, &ex_spans);
         let ex_carried = carry(&ex_shared);
         for (k, r) in c.exchanges.iter().enumerate() {
             let ex = &msgs[r.clone()];
             let kept_ex = ex_carried[k].map(|o| &olds[o]);
-            let lost_ex = lost || lost_members(&ex_shared[k], ex_carried[k], |o| olds[o].member_count);
+            let lost_ex = retitle || lost_members(&ex_shared[k], ex_carried[k], |o| olds[o].member_count);
             let ex_id = kept_ex.map_or_else(|| mint("exch", &id), |o| o.id.clone());
             sqlx::query(
                 "INSERT INTO data_session_exchange \
@@ -550,27 +520,7 @@ pub async fn resessionize(pool: &PgPool, conversation_id: &str, from: Option<Dat
             outcome.exchanges += 1;
         }
     }
-    // Links follow their sessions: a session that is gone takes its links with
-    // it, and one that lost members keeps them without the reason, which was
-    // written from its words.
-    let gone: Vec<String> = old_ids.iter().filter(|o| !kept_ids.contains(o)).cloned().collect();
-    sqlx::query(
-        "DELETE FROM wiki_session_links \
-         WHERE (from_ontology = $1 AND from_id = ANY($2)) OR (to_ontology = $1 AND to_id = ANY($2))",
-    )
-    .bind(ONTOLOGY)
-    .bind(&gone)
-    .execute(&mut *tx)
-    .await?;
-    sqlx::query(
-        "UPDATE wiki_session_links SET reason = NULL, updated_at = now() \
-         WHERE reason IS NOT NULL \
-           AND ((from_ontology = $1 AND from_id = ANY($2)) OR (to_ontology = $1 AND to_id = ANY($2)))",
-    )
-    .bind(ONTOLOGY)
-    .bind(&lost_ids)
-    .execute(&mut *tx)
-    .await?;
+    let gone = super::carry::settle(&mut tx, ONTOLOGY, &old_ids, &kept_ids, &lost_ids, &new_ids, &shared).await?;
     tx.commit().await?;
     outcome.removed = gone.len();
     Ok(outcome)
@@ -578,7 +528,7 @@ pub async fn resessionize(pool: &PgPool, conversation_id: &str, from: Option<Dat
 
 /// One conversation's messages in order, from `from` and up to `to` (each
 /// open when `None`).
-pub(super) async fn load_messages(
+pub(crate) async fn load_messages(
     pool: &PgPool,
     conversation_id: &str,
     from: Option<DateTime<Utc>>,
@@ -618,22 +568,9 @@ pub(super) async fn load_messages(
     Ok(msgs)
 }
 
-/// Whether a piece that kept old piece `carried`'s id has fewer of its members
-/// than that piece had: some were deleted or moved to a neighbor.
-fn lost_members(shared: &HashMap<usize, usize>, carried: Option<usize>, had: impl Fn(usize) -> i32) -> bool {
-    let Some(o) = carried else { return false };
-    let kept = shared.get(&o).copied();
-    kept.map_or(true, |k| k < had(o).max(0) as usize)
-}
-
-/// A new id: unique, and tied to nothing that can change.
-fn mint(prefix: &str, parent: &str) -> String {
-    crate::ids::generate_id(prefix, &[parent, &uuid::Uuid::new_v4().to_string()])
-}
-
 /// The session's words in order, for search: one line per turn, reactions
 /// left out.
-pub(super) fn content(members: &[Msg]) -> String {
+pub(crate) fn content(members: &[Msg]) -> String {
     members
         .iter()
         .filter(|m| !m.is_reaction)
@@ -804,52 +741,6 @@ pub async fn rebuild_span(pool: &PgPool, from: DateTime<Utc>, to: DateTime<Utc>)
     Ok(outcome)
 }
 
-/// Run the pass every [`TICK`] in the background, then title what closed
-/// ([`super::summaries`]). The first pass runs at once; on a server with no
-/// sessions it cuts every conversation from its start.
-pub fn spawn(pool: PgPool) {
-    tokio::spawn(async move {
-        let mut ticker = tokio::time::interval(TICK);
-        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        let mut since: Option<DateTime<Utc>> = None;
-        loop {
-            ticker.tick().await;
-            let started = Utc::now();
-            let scope = since.map_or(Scope::Auto, Scope::Since);
-            match run_pass(&pool, scope).await {
-                Ok(o) => {
-                    since = Some(started - SINCE_SLACK);
-                    if o.conversations > 0 || o.failed > 0 {
-                        tracing::info!(
-                            conversations = o.conversations,
-                            failed = o.failed,
-                            sessions = o.written.sessions,
-                            exchanges = o.written.exchanges,
-                            "message sessions rebuilt"
-                        );
-                    }
-                }
-                // `since` stays where it was, so the next pass covers this one.
-                Err(e) => tracing::warn!(error = %e, "message session pass failed"),
-            }
-            // Then title what closed, on the Lite slot. A failure leaves the
-            // conversations untitled and is tried again later.
-            let since = Utc::now() - super::summaries::RECENT;
-            match super::summaries::run_pass(&pool, since, super::summaries::PER_PASS, true).await {
-                Ok(o) if o.asked > 0 => tracing::info!(
-                    asked = o.asked,
-                    written = o.written,
-                    moved = o.moved,
-                    failed = o.failed,
-                    "message conversations titled"
-                ),
-                Ok(_) => {}
-                Err(e) => tracing::warn!(error = %e, "message conversation titles failed"),
-            }
-        }
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -986,14 +877,20 @@ mod tests {
         assert_eq!(first.iter().map(|s| s.1).collect::<Vec<_>>(), vec![2, 1]);
 
         // A backfilled message lands inside the first evening; both ids stay.
+        // You have opened the first, so its title stays.
         sqlx::query("UPDATE data_message_session SET title = 'Invented title'").execute(&pool).await.unwrap();
+        sqlx::query("UPDATE data_message_session SET opened_at = now() WHERE id = $1")
+            .bind(&first[0].0)
+            .execute(&pool)
+            .await
+            .unwrap();
         let since = Utc::now() - Duration::minutes(1);
         insert(&pool, "m0", "conv_a", "2025-03-01T19:58:00Z").await;
         run_pass(&pool, Scope::Since(since)).await.unwrap();
         let grown = sessions(&pool).await;
         assert_eq!(grown.iter().map(|s| s.0.clone()).collect::<Vec<_>>(), first.iter().map(|s| s.0.clone()).collect::<Vec<_>>());
         assert_eq!(grown[0].1, 3);
-        assert_eq!(grown[0].2.as_deref(), Some("Invented title"), "a session that only grew keeps its title");
+        assert_eq!(grown[0].2.as_deref(), Some("Invented title"), "an opened session that only grew keeps its title");
 
         // Deleting a member re-cuts the session: the id stays, the title goes.
         crate::api::deletions::delete_rows(&pool, "data_communication_message", &["m2".to_string()]).await.unwrap();
@@ -1003,8 +900,16 @@ mod tests {
         assert_eq!(after[0].2, None, "a title written from deleted words is dropped");
         assert_eq!(after[1].2.as_deref(), Some("Invented title"), "the untouched evening keeps its title");
 
-        // Deleting the second evening's only message removes its session.
-        crate::api::deletions::delete_rows(&pool, "data_communication_message", &["m3".to_string()]).await.unwrap();
+        // The second evening was never opened, so one that grows is titled again.
+        let since = Utc::now() - Duration::minutes(1);
+        insert(&pool, "m4", "conv_a", "2025-03-02T19:58:00Z").await;
+        run_pass(&pool, Scope::Since(since)).await.unwrap();
+        assert_eq!(sessions(&pool).await[1].2, None, "an unopened session that grew is titled again");
+
+        // Deleting the second evening's messages removes its session.
+        crate::api::deletions::delete_rows(&pool, "data_communication_message", &["m3".to_string(), "m4".to_string()])
+            .await
+            .unwrap();
         assert_eq!(sessions(&pool).await.len(), 1);
     }
 

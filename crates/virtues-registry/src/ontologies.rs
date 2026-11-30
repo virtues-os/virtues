@@ -914,8 +914,27 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
             source_streams: vec!["stream_mac_imessage"],
             timestamp_column: "occurred_at",
             end_timestamp_column: None,
+            // A header names how it was sent and who the chat was with, then the
+            // sender and the words: "iMessage with David Okafor\nYou: Sure". A
+            // reply like "Sure" says nothing alone; the header lets a search
+            // for a person or a service find it. Who comes from the people
+            // resolved on the message (wiki_refs), else the sender's name, so
+            // a message embeds again once its people are known. No date: the
+            // date filters cover it, and a date in the owner's zone would
+            // re-embed every message when the zone changes.
             embedding: Some(EmbeddingConfig {
-                embed_text_sql: "'From ' || COALESCE(t.from_name, 'Unknown') || ': ' || COALESCE(t.body, '')",
+                embed_text_sql: "COALESCE(NULLIF(t.metadata->>'service', ''), \
+                    CASE lower(t.channel) WHEN 'imessage' THEN 'iMessage' WHEN 'sms' THEN 'SMS' \
+                      WHEN 'email' THEN 'Email' ELSE 'Message' END) \
+                    || ' with ' || COALESCE( \
+                      (SELECT string_agg(p.name, ', ' ORDER BY p.name) FROM wiki_refs r \
+                       JOIN wiki_people p ON p.id = r.entity_id \
+                       WHERE r.source_table = 'data_communication_message' AND r.source_id = t.id \
+                         AND r.entity_type = 'person' AND p.name <> ''), \
+                      NULLIF(t.from_name, ''), 'someone') \
+                    || E'\n' || CASE WHEN t.metadata->>'is_from_me' = 'true' THEN 'You' \
+                      ELSE COALESCE(NULLIF(t.from_name, ''), 'Unknown') END \
+                    || ': ' || COALESCE(t.body, '')",
                 content_type: "message",
                 title_sql: None,
                 preview_sql: "SUBSTR(t.body, 1, 200)",
@@ -1098,8 +1117,10 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
         // coherent context (a conversation, a drive, a stretch of sleep), rolled up
         // from the 5-minute chunks by `sessionize::audio`. This is the "visit" of
         // audio: raw recording → chunk transcript → session, mirroring
-        // point → visit. No embedding/extraction here yet — those stay on the chunk
-        // ontology until search is repurposed (agents/build/event-timeline.md).
+        // point → visit. Sessions with speech are searchable as a whole: a header
+        // (how many voices, and the day in the home zone), the title and summary
+        // once written, then the stitched chunk summaries. The chunks stay
+        // searchable on their own ontology, for the exact words.
         OntologyDescriptor {
             name: "audio_session",
             display_name: "Audio Sessions",
@@ -1110,7 +1131,21 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
             source_streams: vec!["stream_ios_microphone"],
             timestamp_column: "started_at",
             end_timestamp_column: Some("ended_at"),
-            embedding: None,
+            embedding: Some(EmbeddingConfig {
+                embed_text_sql: "CASE WHEN t.speaker_mode >= 2 THEN 'Recorded conversation' ELSE 'Recorded audio' END \
+                    || ', ' || to_char(t.started_at AT TIME ZONE COALESCE( \
+                      (SELECT u.home_timezone FROM app_user_profile u \
+                       WHERE u.home_timezone IN (SELECT name FROM pg_timezone_names) LIMIT 1), 'UTC'), \
+                      'FMDay, FMMonth FMDD, YYYY') \
+                    || E'\n' || COALESCE(t.title || E'\n', '') || COALESCE(t.summary || E'\n', '') \
+                    || t.content",
+                content_type: "conversation",
+                title_sql: Some("t.title"),
+                preview_sql: "COALESCE(t.summary, SUBSTR(t.content, 1, 200))",
+                author_sql: None,
+                timestamp_sql: "t.started_at",
+                embed_where: Some("AND t.content IS NOT NULL AND t.content <> ''"),
+            }),
             extraction: None,
             temporal_type: TemporalType::Discrete,
             day_source: Some(DaySourceConfig {
@@ -1134,8 +1169,13 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
         // A message SESSION: one conversation-day, cut from messages by
         // `sessionize::messages` at each night. People see it as a
         // "conversation". It is derived from the messages lane, so it has no
-        // lane of its own (it would count those messages twice), and no
-        // embedding until search reads sessions (sessions-plan slice 4).
+        // lane of its own (it would count those messages twice).
+        //
+        // Searchable once it closes, so a chat still going is not embedded
+        // again on every pass. The text is a header (who, and the day in the
+        // owner's home zone), then the title and summary when the Lite slot
+        // has written them, then the turns. A session is embedded again when
+        // it is titled or re-cut, and evicted when a re-cut removes it.
         OntologyDescriptor {
             name: "message_session",
             display_name: "Message conversations",
@@ -1146,7 +1186,95 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
             source_streams: vec!["stream_mac_imessage"],
             timestamp_column: "started_at",
             end_timestamp_column: Some("ended_at"),
-            embedding: None,
+            embedding: Some(EmbeddingConfig {
+                embed_text_sql: "'Messages with ' || COALESCE( \
+                      (SELECT string_agg(p.name, ', ' ORDER BY p.name) FROM wiki_people p \
+                       WHERE p.id = ANY(t.participant_ids) AND p.name <> ''), 'someone') \
+                    || ', ' || to_char(t.started_at AT TIME ZONE COALESCE( \
+                      (SELECT u.home_timezone FROM app_user_profile u \
+                       WHERE u.home_timezone IN (SELECT name FROM pg_timezone_names) LIMIT 1), 'UTC'), \
+                      'FMDay, FMMonth FMDD, YYYY') \
+                    || E'\n' || COALESCE(t.title || E'\n', '') || COALESCE(t.summary || E'\n', '') \
+                    || t.content",
+                content_type: "conversation",
+                title_sql: Some("t.title"),
+                preview_sql: "COALESCE(t.summary, SUBSTR(t.content, 1, 200))",
+                author_sql: None,
+                timestamp_sql: "t.started_at",
+                embed_where: Some("AND NOT t.is_open AND t.content <> ''"),
+            }),
+            extraction: None,
+            temporal_type: TemporalType::Discrete,
+            day_source: None,
+            continuous_agg: None,
+            is_activation_signal: false,
+        },
+        // An EMAIL conversation: one thread, rolled up by `sessionize::threads`.
+        // Like message conversations it has no lane (it would count the emails
+        // twice). Searchable once closed: a header (who, the subject, the day
+        // in the home zone), the title and summary once written, then each
+        // email's own words, quoted replies and signatures left out.
+        OntologyDescriptor {
+            name: "email_session",
+            display_name: "Email conversations",
+            description: "One email thread, each email's own words in order (rollup of email)",
+            domain: "communication",
+            lane: None,
+            table_name: "data_email_session",
+            source_streams: vec!["stream_google_gmail"],
+            timestamp_column: "started_at",
+            end_timestamp_column: Some("ended_at"),
+            embedding: Some(EmbeddingConfig {
+                embed_text_sql: "'Email with ' || COALESCE( \
+                      (SELECT string_agg(p.name, ', ' ORDER BY p.name) FROM wiki_people p \
+                       WHERE p.id = ANY(t.participant_ids) AND p.name <> ''), 'someone') \
+                    || COALESCE(', about ' || t.subject, '') \
+                    || ', ' || to_char(t.started_at AT TIME ZONE COALESCE( \
+                      (SELECT u.home_timezone FROM app_user_profile u \
+                       WHERE u.home_timezone IN (SELECT name FROM pg_timezone_names) LIMIT 1), 'UTC'), \
+                      'FMDay, FMMonth FMDD, YYYY') \
+                    || E'\n' || COALESCE(t.title || E'\n', '') || COALESCE(t.summary || E'\n', '') \
+                    || t.content",
+                content_type: "conversation",
+                title_sql: Some("COALESCE(t.title, t.subject)"),
+                preview_sql: "COALESCE(t.summary, SUBSTR(t.content, 1, 200))",
+                author_sql: None,
+                timestamp_sql: "t.started_at",
+                embed_where: Some("AND NOT t.is_open AND t.content <> ''"),
+            }),
+            extraction: None,
+            temporal_type: TemporalType::Discrete,
+            day_source: None,
+            continuous_agg: None,
+            is_activation_signal: false,
+        },
+        // An AI CHAT conversation: one chat imported from another assistant,
+        // rolled up by `sessionize::threads`, with each question and its
+        // answers as an exchange. Searchable once closed.
+        OntologyDescriptor {
+            name: "ai_chat_session",
+            display_name: "AI chat conversations",
+            description: "One chat imported from another assistant, questions and answers in order (rollup of AI conversations)",
+            domain: "content",
+            lane: None,
+            table_name: "data_ai_chat_session",
+            source_streams: vec!["stream_chat_import"],
+            timestamp_column: "started_at",
+            end_timestamp_column: Some("ended_at"),
+            embedding: Some(EmbeddingConfig {
+                embed_text_sql: "'A chat with an AI assistant, ' || to_char(t.started_at AT TIME ZONE COALESCE( \
+                      (SELECT u.home_timezone FROM app_user_profile u \
+                       WHERE u.home_timezone IN (SELECT name FROM pg_timezone_names) LIMIT 1), 'UTC'), \
+                      'FMDay, FMMonth FMDD, YYYY') \
+                    || E'\n' || COALESCE(t.title || E'\n', '') || COALESCE(t.summary || E'\n', '') \
+                    || t.content",
+                content_type: "conversation",
+                title_sql: Some("t.title"),
+                preview_sql: "COALESCE(t.summary, SUBSTR(t.content, 1, 200))",
+                author_sql: None,
+                timestamp_sql: "t.started_at",
+                embed_where: Some("AND NOT t.is_open AND t.content <> ''"),
+            }),
             extraction: None,
             temporal_type: TemporalType::Discrete,
             day_source: None,
@@ -1158,7 +1286,7 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
         OntologyDescriptor {
             name: "session_exchange",
             display_name: "Exchanges",
-            description: "A stretch of back and forth inside a conversation (part of a message session)",
+            description: "A stretch of back and forth inside a conversation, or a question and its answers in an AI chat",
             domain: "communication",
             lane: None,
             table_name: "data_session_exchange",

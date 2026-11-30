@@ -120,7 +120,7 @@ pub(crate) const SUDO_ONLY_TOOLS: &[&str] = &["sudo"];
 /// The explicit allowlist for a headless applet run — the runtime capability
 /// table from agents/record/applets.md, enforced. What an applet's
 /// agent may do: think, read (sql_query/semantic_search/web_search), write
-/// its own applet_* tables (sql_write), keep notes (update_applet_memory),
+/// its own skill_* tables (sql_write), keep notes (update_applet_memory),
 /// write pages, run commands in the sandbox (`shell`), and introspect applets read-only. Its
 /// run RESULT posts to the linked chat — that's the delivery verb, not a
 /// tool. Everything else — applet management (self-modification), memory/
@@ -131,7 +131,7 @@ const APPLET_RUN_ALLOWED_TOOLS: &[&str] = &[
     "sql_write",
     "semantic_search",
     "web_search",
-    "update_applet_memory",
+    "update_skill_memory",
     "create_page",
     "get_page_content",
     "edit_page",
@@ -199,12 +199,12 @@ const CLI_TOOLS: &[&str] = &["sql_query", "semantic_search", "get_page_content"]
 /// anything [`cli_reads`] or [`cli_writes`] does not allow.
 const CLI_WRITE_TOOLS: &[&str] = &["create_page", "edit_page", "sql_write"];
 
-/// Whether a CLI read verb may make this call. For `applet` that is
+/// Whether a CLI read verb may make this call. For `skill` that is
 /// `virtues applet ls` and `get`, and `check`, which always sends
 /// `check_only` and so creates nothing.
 pub(crate) fn cli_reads(tool: &str, arguments: &serde_json::Value) -> bool {
     match tool {
-        "applet" => {
+        "skill" => {
             applet_management::is_read(arguments)
                 || (applet_management::action(arguments) == Some("setup") && applet_setup::wants_check_only(arguments))
         }
@@ -212,18 +212,18 @@ pub(crate) fn cli_reads(tool: &str, arguments: &serde_json::Value) -> bool {
     }
 }
 
-/// Whether a CLI write verb may make this call. For `applet` that is
+/// Whether a CLI write verb may make this call. For `skill` that is
 /// `virtues applet put` (setup) and `run`; edit and delete have no verb.
 pub(crate) fn cli_writes(tool: &str, arguments: &serde_json::Value) -> bool {
     match tool {
-        "applet" => matches!(applet_management::action(arguments), Some("setup" | "run")),
+        "skill" => matches!(applet_management::action(arguments), Some("setup" | "run")),
         _ => CLI_WRITE_TOOLS.contains(&tool),
     }
 }
 
 /// The tools `/api/mcp` lists (`server/api/mcp.rs`). Its callers are agents
 /// the owner runs on their own machine, the same caller as the CLI's verbs on
-/// another transport, so these are the CLI's reads and writes and `applet`.
+/// another transport, so these are the CLI's reads and writes and `skill`.
 /// agents/plan/mcp-plan.md.
 const MCP_TOOLS: &[&str] = &[
     "sql_query",
@@ -232,7 +232,7 @@ const MCP_TOOLS: &[&str] = &[
     "create_page",
     "edit_page",
     "sql_write",
-    "applet",
+    "skill",
 ];
 
 /// The registry rows `/api/mcp` lists, in registry order, each with whether
@@ -249,7 +249,7 @@ pub(crate) fn tools_for_mcp() -> Vec<(virtues_registry::tools::ToolConfig, bool)
 }
 
 /// Whether `/api/mcp` may make this call: a listed tool, with arguments a CLI
-/// verb could send. For `applet` that rules out edit and delete.
+/// verb could send. For `skill` that rules out edit and delete.
 pub(crate) fn mcp_allows(tool: &str, arguments: &serde_json::Value) -> bool {
     MCP_TOOLS.contains(&tool) && (cli_reads(tool, arguments) || cli_writes(tool, arguments))
 }
@@ -497,7 +497,7 @@ mod sudo_scope {
         let listed = names(&get_tools_for_applet(true, Some(&allowed)));
         assert!(listed.contains(&"sql_query".to_string()));
         assert!(listed.contains(&"think".to_string()));
-        assert!(listed.contains(&"update_applet_memory".to_string()));
+        assert!(listed.contains(&"update_skill_memory".to_string()));
         assert!(!listed.contains(&"create_page".to_string()), "not listed, not offered");
         assert!(!listed.contains(&"sudo".to_string()), "never beyond the allowlist");
         assert!(names(&get_tools_for_applet(true, None)).contains(&"create_page".to_string()));

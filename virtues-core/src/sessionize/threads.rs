@@ -1,0 +1,611 @@
+//! Conversations whose source already says what belongs together: an email
+//! thread, and a chat imported from another assistant.
+//!
+//! Nothing is cut here. An email's `conversation_id` (the Gmail threadId or
+//! the Outlook conversationId) and an imported AI chat's `conversation_id`
+//! name the conversation, and every member with that id is in it. A thread
+//! revived after a long gap stays one conversation until measurements say
+//! where to split it (the project owner, 2026-11-30: "Measure first"). Ids are
+//! still minted and carried by overlap (`super::carry`), so a split added
+//! later keeps every link.
+//!
+//! **Email** text is read for people: quoted replies and signatures are split
+//! off ([`split_quoted`]), so a thread's text is each email's own words once.
+//! A thread that only automated senders wrote to (receipts, newsletters) is
+//! marked `is_automated` and gets no title or summary.
+//!
+//! **AI chats** are cut into exchanges: each question you asked and the
+//! answers to it are one exchange, so a question is read and searched with
+//! its answer.
+//!
+//! A conversation is open while a member arrived in the last [`OPEN_FOR`];
+//! after that it is closed and can be titled. A new member opens it again.
+//! See `agents/plan/sessions-plan.md`, slice 6.
+
+use std::collections::HashMap;
+
+use chrono::{DateTime, Duration, Utc};
+use sqlx::{PgPool, Row};
+
+use super::carry::{carry, lost_members, mint, overlaps};
+use super::Kind;
+use crate::error::Result;
+
+/// How long after its last member a conversation stays open.
+const OPEN_FOR: Duration = Duration::days(1);
+
+/// The most of one member's own words a conversation's text keeps.
+const MEMBER_CHARS: usize = 4_000;
+
+/// A pass reads rows changed since the last pass started, less this.
+const SINCE_SLACK: Duration = Duration::minutes(5);
+
+/// One email or one AI chat turn, as a conversation reads it.
+#[derive(Debug, Clone)]
+pub struct Member {
+    pub id: String,
+    pub at: DateTime<Utc>,
+    pub from_me: bool,
+    /// "You", the sender's name or address, or the assistant's name.
+    pub who: String,
+    /// An email's sender address; `None` for a chat turn.
+    pub address: Option<String>,
+    pub subject: Option<String>,
+    /// The member's own words: an email without its quoted replies and
+    /// signature.
+    pub text: String,
+    /// What was split off an email: the quoted replies and the signature.
+    pub quoted: Option<String>,
+    pub provider: String,
+}
+
+/// An email body cut into the sender's own words and the rest: the quoted
+/// earlier emails and the signature. The rest starts at the first line that
+/// begins a quote ("> …", "On … wrote:", an Outlook header block, a forwarded
+/// or original message marker) or a signature ("-- ", "Sent from my …").
+pub fn split_quoted(body: &str) -> (String, Option<String>) {
+    let lines: Vec<&str> = body.lines().collect();
+    let starts_rest = |i: usize| {
+        let l = lines[i].trim();
+        let next = |k: usize| lines.get(i + k).map(|s| s.trim()).unwrap_or("");
+        l.starts_with('>')
+            || l == "--"
+            || lines[i] == "-- "
+            || l.starts_with("Sent from my ")
+            || l.contains("-----Original Message-----")
+            || l.contains("---------- Forwarded message")
+            || l.starts_with("________________________________")
+            || (l.starts_with("On ") && (l.ends_with("wrote:") || next(1).ends_with("wrote:")))
+            || (l.starts_with("From: ") && (1..=4).any(|k| next(k).starts_with("Sent: ") || next(k).starts_with("Date: ")))
+    };
+    let cut = (0..lines.len()).find(|&i| starts_rest(i)).unwrap_or(lines.len());
+    let own = lines[..cut].join("\n").trim().to_string();
+    let rest = lines[cut..].join("\n").trim().to_string();
+    (own, (!rest.is_empty()).then_some(rest))
+}
+
+/// A subject without its reply and forward prefixes.
+fn clean_subject(subject: &str) -> String {
+    let mut s = subject.trim();
+    loop {
+        let lower = s.to_ascii_lowercase();
+        let Some(rest) = ["re:", "fw:", "fwd:", "aw:"].iter().find_map(|p| lower.starts_with(p).then(|| &s[p.len()..])) else {
+            return s.to_string();
+        };
+        s = rest.trim_start();
+    }
+}
+
+/// The assistant's name as you would say it.
+pub fn assistant_name(provider: &str) -> &'static str {
+    match provider.to_ascii_lowercase().as_str() {
+        "claude" | "anthropic" => "Claude",
+        "chatgpt" | "openai" => "ChatGPT",
+        "gemini" | "google" => "Gemini",
+        _ => "The assistant",
+    }
+}
+
+/// One conversation's members, oldest first.
+pub async fn load_members(pool: &PgPool, kind: Kind, conversation_id: &str) -> Result<Vec<Member>> {
+    let mut out = Vec::new();
+    match kind {
+        Kind::Email => {
+            for r in sqlx::query(
+                "SELECT id, occurred_at, direction, from_name, from_email, subject, body, source_provider \
+                 FROM data_communication_email \
+                 WHERE conversation_id = $1 AND deleted_at_source IS NULL ORDER BY occurred_at, id",
+            )
+            .bind(conversation_id)
+            .fetch_all(pool)
+            .await?
+            {
+                let from_me = r.try_get::<Option<String>, _>("direction")?.as_deref() == Some("sent");
+                let name: Option<String> = r.try_get("from_name")?;
+                let address: Option<String> = r.try_get("from_email")?;
+                let body: Option<String> = r.try_get("body")?;
+                let (own, quoted) = split_quoted(body.as_deref().unwrap_or(""));
+                out.push(Member {
+                    id: r.try_get("id")?,
+                    at: r.try_get("occurred_at")?,
+                    from_me,
+                    who: if from_me {
+                        "You".into()
+                    } else {
+                        name.filter(|n| !n.trim().is_empty()).or(address.clone()).unwrap_or_else(|| "Someone".into())
+                    },
+                    address,
+                    subject: r.try_get::<Option<String>, _>("subject")?.map(|s| clean_subject(&s)).filter(|s| !s.is_empty()),
+                    text: own,
+                    quoted,
+                    provider: r.try_get("source_provider")?,
+                });
+            }
+        }
+        Kind::AiChat => {
+            for r in sqlx::query(
+                "SELECT id, occurred_at, role, content, provider, source_provider FROM data_content_conversation \
+                 WHERE conversation_id = $1 AND deleted_at_source IS NULL ORDER BY occurred_at, id",
+            )
+            .bind(conversation_id)
+            .fetch_all(pool)
+            .await?
+            {
+                let role: Option<String> = r.try_get("role")?;
+                let from_me = role.as_deref() == Some("user");
+                let provider: Option<String> = r.try_get("provider")?;
+                out.push(Member {
+                    id: r.try_get("id")?,
+                    at: r.try_get("occurred_at")?,
+                    from_me,
+                    who: if from_me { "You".into() } else { assistant_name(provider.as_deref().unwrap_or("")).into() },
+                    address: None,
+                    subject: None,
+                    text: r.try_get::<Option<String>, _>("content")?.unwrap_or_default().trim().to_string(),
+                    quoted: None,
+                    provider: r.try_get("source_provider")?,
+                });
+            }
+        }
+        Kind::Messages => unreachable!("message conversations are cut by sessionize::messages"),
+    }
+    Ok(out)
+}
+
+/// A conversation's words in order, for search and the Lite call: one
+/// "Name: words" block per member, each held to [`MEMBER_CHARS`].
+pub fn content(members: &[Member]) -> String {
+    members
+        .iter()
+        .filter(|m| !m.text.is_empty())
+        .map(|m| {
+            let text: String = m.text.chars().take(MEMBER_CHARS).collect();
+            format!("{}: {}", m.who, text)
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+/// Each exchange of an AI chat as a range of its members: a question you
+/// asked and the answers to it. Turns before your first question are their
+/// own exchange.
+pub fn exchanges(members: &[Member]) -> Vec<std::ops::Range<usize>> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    for i in 1..members.len() {
+        if members[i].from_me && !members[i - 1].from_me {
+            out.push(start..i);
+            start = i;
+        }
+    }
+    if !members.is_empty() {
+        out.push(start..members.len());
+    }
+    out
+}
+
+/// Whether only automated senders wrote to this thread, and you never did.
+fn only_automated(members: &[Member]) -> bool {
+    !members.is_empty()
+        && members.iter().all(|m| {
+            !m.from_me && m.address.as_deref().is_some_and(virtues_helpers::handles::is_automated_address)
+        })
+}
+
+struct OldSession {
+    id: String,
+    started_at: DateTime<Utc>,
+    ended_at: DateTime<Utc>,
+    member_count: i32,
+    title: Option<String>,
+    summary: Option<String>,
+    summary_model: Option<String>,
+    summarized_at: Option<DateTime<Utc>>,
+    is_title_yours: bool,
+    opened_at: Option<DateTime<Utc>>,
+    created_at: DateTime<Utc>,
+}
+
+/// Rebuild one conversation from its members. A conversation with no members
+/// left is removed.
+pub async fn resessionize(pool: &PgPool, kind: Kind, conversation_id: &str) -> Result<()> {
+    let members = load_members(pool, kind, conversation_id).await?;
+    let table = kind.table();
+    let old_rows = sqlx::query(&format!(
+        "SELECT id, started_at, ended_at, member_count, title, summary, summary_model, summarized_at, \
+                is_title_yours, opened_at, created_at FROM {table} WHERE conversation_id = $1 ORDER BY started_at"
+    ))
+    .bind(conversation_id)
+    .fetch_all(pool)
+    .await?;
+    let mut old = Vec::with_capacity(old_rows.len());
+    for r in &old_rows {
+        old.push(OldSession {
+            id: r.try_get("id")?,
+            started_at: r.try_get("started_at")?,
+            ended_at: r.try_get("ended_at")?,
+            member_count: r.try_get("member_count")?,
+            title: r.try_get("title")?,
+            summary: r.try_get("summary")?,
+            summary_model: r.try_get("summary_model")?,
+            summarized_at: r.try_get("summarized_at")?,
+            is_title_yours: r.try_get("is_title_yours")?,
+            opened_at: r.try_get("opened_at")?,
+            created_at: r.try_get("created_at")?,
+        });
+    }
+    let old_ids: Vec<String> = old.iter().map(|o| o.id.clone()).collect();
+    let old_spans: Vec<_> = old.iter().map(|o| (o.started_at, o.ended_at)).collect();
+    let times: Vec<DateTime<Utc>> = members.iter().map(|m| m.at).collect();
+    // One conversation per id today; the carry still runs, so a split rule
+    // added later keeps ids.
+    let pieces: Vec<std::ops::Range<usize>> = if members.is_empty() { Vec::new() } else { vec![0..members.len()] };
+    let shared = overlaps(&times, &pieces, &old_spans);
+    let carried = carry(&shared);
+
+    let old_exchanges: HashMap<String, Vec<(String, DateTime<Utc>, DateTime<Utc>, i32, Option<String>, DateTime<Utc>)>> =
+        if kind == Kind::AiChat {
+            let mut m: HashMap<String, Vec<_>> = HashMap::new();
+            for r in sqlx::query(
+                "SELECT id, session_id, started_at, ended_at, member_count, heading, created_at FROM data_session_exchange \
+                 WHERE session_ontology = $1 AND session_id = ANY($2) ORDER BY session_id, ordinal",
+            )
+            .bind(kind.ontology())
+            .bind(&old_ids)
+            .fetch_all(pool)
+            .await?
+            {
+                m.entry(r.try_get("session_id")?).or_default().push((
+                    r.try_get("id")?,
+                    r.try_get("started_at")?,
+                    r.try_get("ended_at")?,
+                    r.try_get("member_count")?,
+                    r.try_get("heading")?,
+                    r.try_get("created_at")?,
+                ));
+            }
+            m
+        } else {
+            HashMap::new()
+        };
+
+    let mut people: HashMap<String, Vec<String>> = HashMap::new();
+    let ids: Vec<String> = members.iter().map(|m| m.id.clone()).collect();
+    for r in sqlx::query(
+        "SELECT source_id, entity_id FROM wiki_refs WHERE source_table = $1 AND entity_type = 'person' AND source_id = ANY($2)",
+    )
+    .bind(kind.member_table())
+    .bind(&ids)
+    .fetch_all(pool)
+    .await?
+    {
+        people.entry(r.try_get("source_id")?).or_default().push(r.try_get("entity_id")?);
+    }
+
+    let now = Utc::now();
+    let mut tx = pool.begin().await?;
+    sqlx::query("DELETE FROM data_session_exchange WHERE session_ontology = $1 AND session_id = ANY($2)")
+        .bind(kind.ontology())
+        .bind(&old_ids)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(&format!("DELETE FROM {table} WHERE id = ANY($1)"))
+        .bind(&old_ids)
+        .execute(&mut *tx)
+        .await?;
+
+    let (mut kept_ids, mut lost_ids, mut new_ids) = (Vec::new(), Vec::new(), Vec::new());
+    for (n, piece) in pieces.iter().enumerate() {
+        let ms = &members[piece.clone()];
+        let first = &ms[0];
+        let last = &ms[ms.len() - 1];
+        let kept = carried[n].map(|o| &old[o]);
+        let lost = lost_members(&shared[n], carried[n], |o| old[o].member_count);
+        let grew = carried[n].is_some_and(|o| shared[n].get(&o).copied().unwrap_or(0) < ms.len());
+        let retitle = lost || (grew && kept.is_some_and(|o| o.opened_at.is_none()));
+        let yours = kept.is_some_and(|o| o.is_title_yours);
+        let keep = |v: Option<&Option<String>>| if retitle { None } else { v.cloned().flatten() };
+        let id = kept.map_or_else(|| mint(kind.id_prefix(), conversation_id), |o| o.id.clone());
+        if kept.is_some() {
+            kept_ids.push(id.clone());
+            if lost {
+                lost_ids.push(id.clone());
+            }
+        }
+        let mut participants: Vec<String> = ms.iter().flat_map(|m| people.get(&m.id).into_iter().flatten().cloned()).collect();
+        participants.sort();
+        participants.dedup();
+        let is_open = now - last.at < OPEN_FOR;
+
+        let (extra_cols, extra_vals) = match kind {
+            Kind::Email => (", subject, is_automated", ", $18, $19"),
+            _ => ("", ""),
+        };
+        let sql = format!(
+            "INSERT INTO {table} \
+               (id, conversation_id, started_at, ended_at, member_count, participant_ids, content, title, summary, \
+                summary_model, summarized_at, is_open, closed_by, is_title_yours, opened_at, source_provider, \
+                created_at, updated_at{extra_cols}) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, now(){extra_vals})"
+        );
+        let mut q = sqlx::query(&sql)
+            .bind(&id)
+            .bind(conversation_id)
+            .bind(first.at)
+            .bind(last.at)
+            .bind(ms.len() as i32)
+            .bind(&participants)
+            .bind(content(ms))
+            .bind(if yours { kept.and_then(|o| o.title.clone()) } else { keep(kept.map(|o| &o.title)) })
+            .bind(keep(kept.map(|o| &o.summary)))
+            .bind(keep(kept.map(|o| &o.summary_model)))
+            .bind(if retitle { None } else { kept.and_then(|o| o.summarized_at) })
+            .bind(is_open)
+            .bind(if is_open { None } else { Some("quiet") })
+            .bind(yours)
+            .bind(kept.and_then(|o| o.opened_at))
+            .bind(&first.provider)
+            .bind(kept.map_or(now, |o| o.created_at));
+        if kind == Kind::Email {
+            q = q.bind(ms.iter().find_map(|m| m.subject.clone())).bind(only_automated(ms));
+        }
+        q.execute(&mut *tx).await?;
+
+        if kind == Kind::AiChat {
+            let olds = kept.and_then(|o| old_exchanges.get(&o.id)).map_or(&[][..], |v| v.as_slice());
+            let ex_spans: Vec<_> = olds.iter().map(|e| (e.1, e.2)).collect();
+            let ranges = exchanges(ms);
+            let ex_times: Vec<DateTime<Utc>> = ms.iter().map(|m| m.at).collect();
+            let ex_shared = overlaps(&ex_times, &ranges, &ex_spans);
+            let ex_carried = carry(&ex_shared);
+            for (k, r) in ranges.iter().enumerate() {
+                let ex = &ms[r.clone()];
+                let kept_ex = ex_carried[k].map(|o| &olds[o]);
+                let lost_ex = retitle || lost_members(&ex_shared[k], ex_carried[k], |o| olds[o].3);
+                sqlx::query(
+                    "INSERT INTO data_session_exchange \
+                       (id, session_ontology, session_id, ordinal, started_at, ended_at, member_count, heading, \
+                        source_provider, created_at, updated_at) \
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now())",
+                )
+                .bind(kept_ex.map_or_else(|| mint("exch", &id), |o| o.0.clone()))
+                .bind(kind.ontology())
+                .bind(&id)
+                .bind(k as i32)
+                .bind(ex[0].at)
+                .bind(ex[ex.len() - 1].at)
+                .bind(ex.len() as i32)
+                .bind(if lost_ex { None } else { kept_ex.and_then(|o| o.4.clone()) })
+                .bind(&first.provider)
+                .bind(kept_ex.map_or(now, |o| o.5))
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
+        new_ids.push(id);
+    }
+    super::carry::settle(&mut tx, kind.ontology(), &old_ids, &kept_ids, &lost_ids, &new_ids, &shared).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// What a pass did.
+#[derive(Debug, Default)]
+pub struct PassOutcome {
+    pub conversations: usize,
+    pub failed: usize,
+}
+
+/// Rebuild every conversation of `kind` with a member written or changed
+/// after `since` (every conversation when `None`), and every open one, which
+/// may now close.
+pub async fn run_pass(pool: &PgPool, kind: Kind, since: Option<DateTime<Utc>>) -> Result<PassOutcome> {
+    let member_table = kind.member_table();
+    let mut targets: Vec<String> = sqlx::query_scalar(&format!(
+        "SELECT DISTINCT conversation_id FROM {member_table} \
+         WHERE conversation_id IS NOT NULL AND conversation_id <> '' \
+           AND ($1::timestamptz IS NULL OR created_at > $1 OR updated_at > $1)"
+    ))
+    .bind(since)
+    .fetch_all(pool)
+    .await?;
+    let open: Vec<String> =
+        sqlx::query_scalar(&format!("SELECT conversation_id FROM {} WHERE is_open", kind.table())).fetch_all(pool).await?;
+    targets.extend(open);
+    targets.sort();
+    targets.dedup();
+
+    let mut outcome = PassOutcome::default();
+    for c in targets {
+        match resessionize(pool, kind, &c).await {
+            Ok(()) => outcome.conversations += 1,
+            Err(e) => {
+                outcome.failed += 1;
+                tracing::warn!(kind = kind.ontology(), conversation = %crate::ids::generate_id("conv", &[&c]), error = %e, "conversation not rebuilt");
+            }
+        }
+    }
+    Ok(outcome)
+}
+
+/// Where a background pass of `kind` resumes: the newest write to its
+/// conversations, less a little, or from the start on a server with none.
+pub async fn resume_from(pool: &PgPool, kind: Kind) -> Result<Option<DateTime<Utc>>> {
+    let newest: Option<DateTime<Utc>> =
+        sqlx::query_scalar(&format!("SELECT max(updated_at) FROM {}", kind.table())).fetch_one(pool).await?;
+    Ok(newest.map(|t| t - SINCE_SLACK))
+}
+
+/// Rebuild the conversations of `kind` overlapping `from..=to`: what a
+/// deletion of their members calls.
+pub async fn rebuild_span(pool: &PgPool, kind: Kind, from: DateTime<Utc>, to: DateTime<Utc>) -> Result<()> {
+    let conversations: Vec<String> = sqlx::query_scalar(&format!(
+        "SELECT DISTINCT conversation_id FROM {} WHERE ended_at >= $1 AND started_at <= $2",
+        kind.table()
+    ))
+    .bind(from)
+    .bind(to)
+    .fetch_all(pool)
+    .await?;
+    for c in conversations {
+        resessionize(pool, kind, &c).await?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quoted_replies_and_signatures_are_split_off() {
+        let (own, rest) = split_quoted("Friday works.\n\nOn Tue, Mar 3, 2026 at 9:00 AM Nick <nick@example.com> wrote:\n> Does Friday work?");
+        assert_eq!(own, "Friday works.");
+        assert!(rest.unwrap().starts_with("On Tue"));
+
+        let (own, rest) = split_quoted("See the draft.\n-- \nDavid Okafor\nExample Co");
+        assert_eq!((own.as_str(), rest.as_deref()), ("See the draft.", Some("-- \nDavid Okafor\nExample Co".trim())));
+
+        let (own, _) = split_quoted("Sounds good\n\nFrom: Nick\nSent: Tuesday\nTo: you\nSubject: Plans");
+        assert_eq!(own, "Sounds good");
+
+        let (own, rest) = split_quoted("Just my words.");
+        assert_eq!((own.as_str(), rest), ("Just my words.", None));
+    }
+
+    #[test]
+    fn subjects_lose_their_reply_prefixes() {
+        assert_eq!(clean_subject("Re: Fwd: RE: The lease"), "The lease");
+        assert_eq!(clean_subject("Reunion plans"), "Reunion plans");
+    }
+
+    fn turn(id: &str, from_me: bool) -> Member {
+        Member {
+            id: id.into(),
+            at: Utc::now(),
+            from_me,
+            who: if from_me { "You".into() } else { "Claude".into() },
+            address: None,
+            subject: None,
+            text: "invented".into(),
+            quoted: None,
+            provider: "test".into(),
+        }
+    }
+
+    #[test]
+    fn a_question_and_its_answers_are_one_exchange() {
+        let ms = [turn("a", true), turn("b", false), turn("c", false), turn("d", true), turn("e", true), turn("f", false)];
+        assert_eq!(exchanges(&ms), vec![0..3, 3..6]);
+        let opening = [turn("x", false), turn("y", true), turn("z", false)];
+        assert_eq!(exchanges(&opening), vec![0..1, 1..3]);
+    }
+
+    async fn email(pool: &PgPool, id: &str, at: &str, direction: &str, from: &str, body: &str) {
+        sqlx::query(
+            "INSERT INTO data_communication_email \
+               (id, message_id, conversation_id, subject, body, from_email, from_name, direction, occurred_at, \
+                source_stream_id, source_table, source_provider) \
+             VALUES ($1, $1, 'thread-1', 'Re: The lease', $2, $3, 'David Okafor', $4, $5::timestamptz, 'test:' || $1, 'test', 'gmail')",
+        )
+        .bind(id)
+        .bind(body)
+        .bind(from)
+        .bind(direction)
+        .bind(at)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    #[sqlx::test]
+    async fn an_email_thread_is_one_conversation_and_keeps_its_id(pool: PgPool) {
+        email(&pool, "e1", "2026-03-03T09:00:00Z", "received", "david@example.com", "Can you read clause 9?").await;
+        email(&pool, "e2", "2026-03-03T10:00:00Z", "sent", "me@example.com", "Yes.\n\nOn Tue David wrote:\n> Can you read clause 9?").await;
+        resessionize(&pool, Kind::Email, "thread-1").await.unwrap();
+        let (id, subject, content, open): (String, Option<String>, String, bool) =
+            sqlx::query_as("SELECT id, subject, content, is_open FROM data_email_session").fetch_one(&pool).await.unwrap();
+        assert_eq!(subject.as_deref(), Some("The lease"));
+        assert_eq!(content, "David Okafor: Can you read clause 9?\n\nYou: Yes.", "quoted text is left out");
+        assert!(!open, "a thread quiet for a day is closed");
+
+        email(&pool, "e3", "2026-03-20T10:00:00Z", "received", "david@example.com", "One more thing.").await;
+        resessionize(&pool, Kind::Email, "thread-1").await.unwrap();
+        let after: (String, i32) =
+            sqlx::query_as("SELECT id, member_count FROM data_email_session").fetch_one(&pool).await.unwrap();
+        assert_eq!(after, (id, 3), "a revived thread stays one conversation for now");
+
+        sqlx::query("DELETE FROM data_communication_email").execute(&pool).await.unwrap();
+        rebuild_span(&pool, Kind::Email, "2026-03-01T00:00:00Z".parse().unwrap(), "2026-03-31T00:00:00Z".parse().unwrap())
+            .await
+            .unwrap();
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM data_email_session").fetch_one(&pool).await.unwrap();
+        assert_eq!(left, 0, "a thread with no emails left is removed");
+    }
+
+    #[sqlx::test]
+    async fn deleting_an_email_rebuilds_its_thread(pool: PgPool) {
+        email(&pool, "e1", "2026-03-03T09:00:00Z", "received", "david@example.com", "Can you read clause 9?").await;
+        email(&pool, "e2", "2026-03-03T10:00:00Z", "sent", "me@example.com", "Yes.").await;
+        resessionize(&pool, Kind::Email, "thread-1").await.unwrap();
+        sqlx::query("UPDATE data_email_session SET title = 'Invented title', summarized_at = now()").execute(&pool).await.unwrap();
+
+        crate::api::deletions::delete_rows(&pool, "data_communication_email", &["e2".to_string()]).await.unwrap();
+        let (count, title, content): (i32, Option<String>, String) =
+            sqlx::query_as("SELECT member_count, title, content FROM data_email_session").fetch_one(&pool).await.unwrap();
+        assert_eq!((count, title, content.as_str()), (1, None, "David Okafor: Can you read clause 9?"));
+    }
+
+    #[sqlx::test]
+    async fn a_thread_only_automated_senders_wrote_is_marked(pool: PgPool) {
+        email(&pool, "e1", "2026-03-03T09:00:00Z", "received", "noreply@shop.example.com", "Your order shipped.").await;
+        resessionize(&pool, Kind::Email, "thread-1").await.unwrap();
+        let automated: bool = sqlx::query_scalar("SELECT is_automated FROM data_email_session").fetch_one(&pool).await.unwrap();
+        assert!(automated);
+    }
+
+    #[sqlx::test]
+    async fn an_ai_chat_is_cut_into_question_and_answer_exchanges(pool: PgPool) {
+        for (i, (role, at)) in [("user", "09:00"), ("assistant", "09:01"), ("user", "09:05"), ("assistant", "09:06")].iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO data_content_conversation \
+                   (id, conversation_id, message_id, role, content, provider, occurred_at, source_stream_id, source_table, source_provider) \
+                 VALUES ($1, 'chat-1', $1, $2, 'An invented turn.', 'claude', $3::timestamptz, 'test:' || $1, 'test', 'claude')",
+            )
+            .bind(format!("c{i}"))
+            .bind(role)
+            .bind(format!("2026-03-03T{at}:00Z"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        resessionize(&pool, Kind::AiChat, "chat-1").await.unwrap();
+        let content: String = sqlx::query_scalar("SELECT content FROM data_ai_chat_session").fetch_one(&pool).await.unwrap();
+        assert!(content.starts_with("You: An invented turn.\n\nClaude: An invented turn."), "{content}");
+        let exchanges: i64 = sqlx::query_scalar("SELECT count(*) FROM data_session_exchange WHERE session_ontology = 'ai_chat_session'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(exchanges, 2);
+    }
+}

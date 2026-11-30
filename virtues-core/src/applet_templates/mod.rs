@@ -10,7 +10,7 @@
 //!    applets under `user/`, imports under their slug). A `manifest.toml`
 //!    folder in the state root converts to `SKILL.md` first ([`convert`]).
 //!
-//! `reconcile_templates` upserts one `app_applets` row per folder, or one
+//! `reconcile_templates` upserts one `app_skills` row per folder, or one
 //! per matching credential for an applet with a `source`. How much of the
 //! row follows the file depends on who owns it; `upsert_row` says.
 
@@ -18,6 +18,7 @@ use std::sync::{OnceLock, RwLock};
 
 mod convert;
 mod former_ids;
+pub(crate) mod skill_rename;
 
 pub use convert::convert_state_root;
 mod skill;
@@ -194,7 +195,7 @@ struct Template {
     /// via PATH. Used by both `function` and `service` runtimes; unset for `view`.
     #[serde(default)]
     command: Option<Vec<String>>,
-    /// Free-form config that flows from manifest into `app_applets.config`.
+    /// Free-form config that flows from manifest into `app_skills.config`.
     /// Notable use: `[config.limits]`, the ceilings the runner enforces (see
     /// `applet_runner::limits`). The old `[config.view]` key is gone with the
     /// Svelte view registry it addressed — faces are sandboxed iframes now.
@@ -259,7 +260,7 @@ struct Template {
     #[serde(skip)]
     folder: Option<std::path::PathBuf>,
     /// The files under `references/` and `assets/`, relative to the folder:
-    /// what its prompt may read with `use_applet` (the spec's third stage).
+    /// what its prompt may read with `use_skill` (the spec's third stage).
     #[serde(skip)]
     files: Vec<String>,
     /// Manifest folder relative to the actions root. Populated by the loader
@@ -407,7 +408,7 @@ pub fn state_root() -> std::path::PathBuf {
     crate::paths::state_path("VIRTUES_APPLET_STATE_DIR", "applets", DEV_APPLET_STATE_DIR_FROM_CORE)
 }
 
-/// Resolve a `dir` (as recorded on an `app_applets` row) to its folder on
+/// Resolve a `dir` (as recorded on an `app_skills` row) to its folder on
 /// disk. State wins over shipped.
 ///
 /// Precedence is a feature, not just conflict resolution: authoring an applet
@@ -700,7 +701,7 @@ fn load_catalog() -> ParsedTemplates {
     //    - any imported slug (e.g. `team-pack/`) — owned by that import.
     //
     // The `dir` recorded on each Template is the folder path relative to the
-    // actions root, and reconcile writes it onto every `app_applets` row. The
+    // actions root, and reconcile writes it onto every `app_skills` row. The
     // id is the folder's own name, so folders in different namespaces can
     // collide; the check below keeps the first.
     // Both roots, shipped first: the state root's entries override shipped
@@ -767,6 +768,11 @@ fn scan_root(root: &std::path::Path, shipped: bool, overrides: Option<&std::path
                 Some(s) => s.to_string(),
                 None => continue,
             };
+            // A dot folder is not a skill, such as the copies the rename to
+            // skills keeps (`skill_rename::COPIES_DIR`).
+            if folder_name.starts_with('.') {
+                continue;
+            }
 
             // Skills saved before skills were applets, in the old format,
             // until `chat_applets::move_saved_skills` has moved them.
@@ -1107,7 +1113,7 @@ pub fn chat_applet_named(name: &str) -> Option<ChatApplet> {
     chat_applets().into_iter().find(|a| a.name == name)
 }
 
-/// An applet as `use_applet` reaches it: its prompt, loaded into the turn
+/// An applet as `use_skill` reaches it: its prompt, loaded into the turn
 /// that calls it, and the files that prompt may read.
 #[derive(Debug, Clone)]
 pub struct UsableApplet {
@@ -1160,7 +1166,7 @@ fn usable_applets() -> Vec<UsableApplet> {
     out.into_iter().map(|(_, a)| a).collect()
 }
 
-/// The applets the assistant may load by name, in the order `use_applet`
+/// The applets the assistant may load by name, in the order `use_skill`
 /// lists them.
 pub fn assistant_applets() -> Vec<UsableApplet> {
     // A name loads the first applet that has it, the shipped one, so a second
@@ -1449,7 +1455,7 @@ pub fn list_sources_sorted() -> Vec<Source> {
 // Reconciliation
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Reconcile `app_applets` rows against the on-disk catalog.
+/// Reconcile `app_skills` rows against the on-disk catalog.
 ///
 /// Snapshots the catalog under a brief read lock, releases the lock, then
 /// performs SQL writes against the snapshot. This avoids holding the
@@ -1490,14 +1496,14 @@ pub async fn reconcile_templates(db: &PgPool) -> Result<usize> {
           OR (device_id IS NOT NULL \
              AND device_id NOT IN (SELECT id FROM app_device WHERE revoked_at IS NULL))";
     let pruned = sqlx::query(&format!(
-        "UPDATE app_applet_runs SET applet_id = NULL \
-         WHERE applet_id IN (SELECT id FROM app_applets WHERE {ORPHAN_PREDICATE})"
+        "UPDATE app_skill_runs SET skill_id = NULL \
+         WHERE skill_id IN (SELECT id FROM app_skills WHERE {ORPHAN_PREDICATE})"
     ))
     .execute(db)
     .await?
     .rows_affected();
 
-    let deleted = sqlx::query(&format!("DELETE FROM app_applets WHERE {ORPHAN_PREDICATE}"))
+    let deleted = sqlx::query(&format!("DELETE FROM app_skills WHERE {ORPHAN_PREDICATE}"))
         .execute(db)
         .await?
         .rows_affected();
@@ -1692,9 +1698,9 @@ pub async fn reconcile_templates(db: &PgPool) -> Result<usize> {
     // shipped tree is briefly unreadable (mid-upgrade, bad mount, bad env).
     if templates.shipped_count > 0 {
         sqlx::query(
-            r#"UPDATE app_applet_runs SET applet_id = NULL
-               WHERE applet_id IN (
-                   SELECT id FROM app_applets
+            r#"UPDATE app_skill_runs SET skill_id = NULL
+               WHERE skill_id IN (
+                   SELECT id FROM app_skills
                    WHERE owner = 'system' AND id <> ALL($1::text[])
                )"#,
         )
@@ -1703,7 +1709,7 @@ pub async fn reconcile_templates(db: &PgPool) -> Result<usize> {
         .await?;
 
         let removed = sqlx::query(
-            r#"DELETE FROM app_applets
+            r#"DELETE FROM app_skills
                WHERE owner = 'system' AND id <> ALL($1::text[])"#,
         )
         .bind(&live_ids)
@@ -1792,7 +1798,7 @@ async fn upsert_row(
     // and the next poll sets it to now (`scheduler::watch`). The label is
     // only how the table is named, so a new one keeps it.
     let sql = r#"
-        INSERT INTO app_applets (
+        INSERT INTO app_skills (
             id, name, owner, agent, schedule, enabled, config, triggers,
             credential_id, command, device_id, until, description, run_sql, watch
         )
@@ -1802,7 +1808,7 @@ async fn upsert_row(
             owner          = EXCLUDED.owner,
             agent          = EXCLUDED.agent,
             schedule       = EXCLUDED.schedule,
-            config         = (app_applets.config - 'limits' - 'model_slot' - 'models' - 'each' - 'allowed_tools' - 'net_hosts')
+            config         = (app_skills.config - 'limits' - 'model_slot' - 'models' - 'each' - 'allowed_tools' - 'net_hosts')
                              || EXCLUDED.config,
             triggers       = EXCLUDED.triggers,
             credential_id  = EXCLUDED.credential_id,
@@ -1813,8 +1819,8 @@ async fn upsert_row(
             run_sql        = EXCLUDED.run_sql,
             watch          = EXCLUDED.watch,
             watched_through = CASE
-                WHEN app_applets.watch - 'label' IS DISTINCT FROM EXCLUDED.watch - 'label' THEN NULL
-                ELSE app_applets.watched_through
+                WHEN app_skills.watch - 'label' IS DISTINCT FROM EXCLUDED.watch - 'label' THEN NULL
+                ELSE app_skills.watched_through
             END,
             updated_at     = now()
     "#;
@@ -2225,7 +2231,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
     }
 
     /// Reconcile must be idempotent: a second back-to-back call against the
-    /// same DB and templates produces zero `app_applets` row diffs.
+    /// same DB and templates produces zero `app_skills` row diffs.
     ///
     /// This is the precondition for triggering reconcile from auth handlers
     /// (Phase 3 + Phase 4). If reconcile churns rows, every double-callback
@@ -2245,7 +2251,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         reconcile_templates(&pool).await.expect("reconcile");
 
         let missing: Vec<String> = sqlx::query_scalar(
-            "SELECT id FROM app_applets \
+            "SELECT id FROM app_skills \
              WHERE owner = 'system' AND (description IS NULL OR btrim(description) = '') \
              ORDER BY id",
         )
@@ -2346,7 +2352,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
     async fn the_row_follows_the_file_and_keeps_the_boxs_own_state(pool: sqlx::PgPool) {
         reconcile_templates(&pool).await.expect("reconcile");
         sqlx::query(
-            "UPDATE app_applets SET config = '{\"limits\": {\"max_llm_cost\": 5}, \"chat_id\": \"chat_x\"}'::jsonb, \
+            "UPDATE app_skills SET config = '{\"limits\": {\"max_llm_cost\": 5}, \"chat_id\": \"chat_x\"}'::jsonb, \
              agent = 'Changed in the row.', enabled = FALSE, memory = 'Kept.' WHERE id = 'morning-examen'",
         )
         .execute(&pool)
@@ -2355,7 +2361,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         reconcile_templates(&pool).await.expect("reconcile");
 
         let (config, agent, enabled, memory): (serde_json::Value, Option<String>, bool, Option<String>) = sqlx::query_as(
-            "SELECT config, agent, enabled, memory FROM app_applets WHERE id = 'morning-examen'",
+            "SELECT config, agent, enabled, memory FROM app_skills WHERE id = 'morning-examen'",
         )
         .fetch_one(&pool)
         .await
@@ -2374,7 +2380,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
     #[sqlx::test]
     async fn an_edited_description_overwrites_on_reconcile(pool: sqlx::PgPool) {
         reconcile_templates(&pool).await.expect("reconcile");
-        sqlx::query("UPDATE app_applets SET description = 'stale' WHERE owner = 'system'")
+        sqlx::query("UPDATE app_skills SET description = 'stale' WHERE owner = 'system'")
             .execute(&pool)
             .await
             .unwrap();
@@ -2382,7 +2388,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         reconcile_templates(&pool).await.expect("second reconcile");
 
         let stale: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM app_applets WHERE description = 'stale'",
+            "SELECT count(*) FROM app_skills WHERE description = 'stale'",
         )
         .fetch_one(&pool)
         .await
@@ -2407,14 +2413,14 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         std::fs::create_dir_all(&schema_dir).unwrap();
         std::fs::write(
             schema_dir.join("0001_entries.sql"),
-            "CREATE SCHEMA IF NOT EXISTS applet_replay_probe;\n\
-             CREATE TABLE IF NOT EXISTS applet_replay_probe.entries (\n\
+            "CREATE SCHEMA IF NOT EXISTS skill_replay_probe;\n\
+             CREATE TABLE IF NOT EXISTS skill_replay_probe.entries (\n\
                  id text PRIMARY KEY DEFAULT gen_random_uuid()::text\n\
              );\n",
         )
         .unwrap();
         // The migrations table references the applet row, as on a real box.
-        sqlx::query("INSERT INTO app_applets (id, name) VALUES ($1, $2)")
+        sqlx::query("INSERT INTO app_skills (id, name) VALUES ($1, $2)")
             .bind("applet_replay_probe")
             .bind("Replay Probe")
             .execute(&pool)
@@ -2432,7 +2438,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
 
         let table: Option<String> = sqlx::query_scalar(
             "SELECT table_name FROM information_schema.tables \
-              WHERE table_schema = 'applet_replay_probe' AND table_name = 'entries'",
+              WHERE table_schema = 'skill_replay_probe' AND table_name = 'entries'",
         )
         .fetch_optional(&pool)
         .await
@@ -2449,8 +2455,8 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         .await;
         assert_eq!(ran_again, 0, "a version must be applied exactly once");
         let recorded: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM app_applet_schema_migrations \
-              WHERE applet_id = 'applet_replay_probe'",
+            "SELECT count(*) FROM app_skill_schema_migrations \
+              WHERE skill_id = 'applet_replay_probe'",
         )
         .fetch_one(&pool)
         .await
@@ -2468,7 +2474,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
             ("virtues_applet_writer", "INSERT"),
         ] {
             let ok: bool = sqlx::query_scalar(
-                "SELECT has_table_privilege($1, 'applet_replay_probe.entries', $2)",
+                "SELECT has_table_privilege($1, 'skill_replay_probe.entries', $2)",
             )
             .bind(role)
             .bind(priv_)
@@ -2497,7 +2503,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         assert!(first > 0, "first reconcile should populate some rows");
 
         let snapshot_before: Vec<(String, String, String, String, Option<String>)> = sqlx::query_as(
-            "SELECT id, name, owner, triggers::text, credential_id FROM app_applets ORDER BY id",
+            "SELECT id, name, owner, triggers::text, credential_id FROM app_skills ORDER BY id",
         )
         .fetch_all(&pool)
         .await
@@ -2511,7 +2517,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         );
 
         let snapshot_after: Vec<(String, String, String, String, Option<String>)> = sqlx::query_as(
-            "SELECT id, name, owner, triggers::text, credential_id FROM app_applets ORDER BY id",
+            "SELECT id, name, owner, triggers::text, credential_id FROM app_skills ORDER BY id",
         )
         .fetch_all(&pool)
         .await
@@ -2551,7 +2557,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         seed("cred_one", "Brex").await;
         reconcile_templates(&pool).await.expect("reconcile one");
         let solo: Vec<String> = sqlx::query_scalar(
-            "SELECT name FROM app_applets WHERE credential_id = 'cred_one' ORDER BY id",
+            "SELECT name FROM app_skills WHERE credential_id = 'cred_one' ORDER BY id",
         )
         .fetch_all(&pool)
         .await
@@ -2566,7 +2572,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         seed("cred_two", "SoFi").await;
         reconcile_templates(&pool).await.expect("reconcile two");
         let names: Vec<String> = sqlx::query_scalar(
-            "SELECT name FROM app_applets WHERE credential_id IN ('cred_one', 'cred_two')",
+            "SELECT name FROM app_skills WHERE credential_id IN ('cred_one', 'cred_two')",
         )
         .fetch_all(&pool)
         .await
@@ -2617,7 +2623,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
             serde_json::Value,
             serde_json::Value,
         ) = sqlx::query_as(
-            "SELECT name, owner, schedule, agent, triggers, config FROM app_applets \
+            "SELECT name, owner, schedule, agent, triggers, config FROM app_skills \
              WHERE id = 'weekly-review'",
         )
         .fetch_one(&pool)
@@ -2649,7 +2655,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         };
         let watched = || async {
             sqlx::query_as::<_, (serde_json::Value, Option<chrono::DateTime<chrono::Utc>>)>(
-                "SELECT watch, watched_through FROM app_applets WHERE id = 'applet_meeting_notes'",
+                "SELECT watch, watched_through FROM app_skills WHERE id = 'applet_meeting_notes'",
             )
             .fetch_one(&pool)
             .await
@@ -2660,7 +2666,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         upsert_row(&pool, &t, "applet_meeting_notes", None, None, None).await.unwrap();
         let (watch, _) = watched().await;
         assert_eq!(watch["kind"], "after_end");
-        sqlx::query("UPDATE app_applets SET watched_through = now() WHERE id = 'applet_meeting_notes'")
+        sqlx::query("UPDATE app_skills SET watched_through = now() WHERE id = 'applet_meeting_notes'")
             .execute(&pool)
             .await
             .unwrap();
@@ -2706,7 +2712,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
             }
         };
         reconcile(pool.clone()).await;
-        sqlx::query("UPDATE app_applets SET config = config || '{\"chat_id\": \"chat_a\"}'::jsonb WHERE id = $1")
+        sqlx::query("UPDATE app_skills SET config = config || '{\"chat_id\": \"chat_a\"}'::jsonb WHERE id = $1")
             .bind(id)
             .execute(&pool)
             .await
@@ -2723,7 +2729,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         reconcile(pool.clone()).await;
 
         let (schedule, agent, config): (Option<String>, Option<String>, serde_json::Value) =
-            sqlx::query_as("SELECT schedule, agent, config FROM app_applets WHERE id = $1")
+            sqlx::query_as("SELECT schedule, agent, config FROM app_skills WHERE id = $1")
                 .bind(id)
                 .fetch_one(&pool)
                 .await

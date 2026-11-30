@@ -22,10 +22,27 @@
 //! "quiet, no speakers, 10h, at home, overnight" into "Sleeping" — is the day
 //! detective's job, where the full context (time, place, duration) lives.
 
-use super::changepoint;
+use super::{carry, changepoint};
 use crate::error::Result;
-use crate::ids;
 use sqlx::{PgPool, Row};
+
+/// The ontology name of an audio session, as links and redirects name it.
+pub const ONTOLOGY: &str = "audio_session";
+
+/// An audio session as the last cut of its day left it.
+struct OldSession {
+    id: String,
+    started_at: chrono::DateTime<chrono::Utc>,
+    ended_at: chrono::DateTime<chrono::Utc>,
+    member_count: i32,
+    title: Option<String>,
+    summary: Option<String>,
+    summary_model: Option<String>,
+    summarized_at: Option<chrono::DateTime<chrono::Utc>>,
+    is_title_yours: bool,
+    opened_at: Option<chrono::DateTime<chrono::Utc>>,
+    created_at: chrono::DateTime<chrono::Utc>,
+}
 
 /// A transcribed 5-minute recording, the input unit.
 #[derive(Debug, Clone)]
@@ -39,6 +56,8 @@ pub struct Chunk {
     /// The chunk's own summary, stitched into the session verbatim (never a model
     /// call here).
     pub summary: Option<String>,
+    /// The voice detector heard no speech (`text = ''`).
+    pub is_silent: bool,
 }
 
 /// A coherent-context session: a span, the chunks it covers, their stitched
@@ -80,6 +99,15 @@ fn speaker_bucket(s: Option<i64>) -> f64 {
 /// shifts. Overridable per run via `VIRTUES_AUDIO_PENALTY` while it is tuned
 /// against a labelled week.
 pub const DEFAULT_PENALTY: f64 = 2.0;
+
+/// The penalty a cut uses: `VIRTUES_AUDIO_PENALTY` while it is being tuned
+/// against real days, else [`DEFAULT_PENALTY`].
+pub fn penalty() -> f64 {
+    std::env::var("VIRTUES_AUDIO_PENALTY")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(DEFAULT_PENALTY)
+}
 
 /// Speakers weigh more than loudness: a conversation is defined by voices, and dB
 /// is only a weak proxy for environment.
@@ -154,28 +182,10 @@ pub fn sessionize(chunks: &[Chunk], penalty: f64) -> Vec<Session> {
         .collect()
 }
 
-/// Sessionize one day and rebuild its `data_audio_session` rows.
-///
-/// Wipe-and-rebuild for the day: sessions are a derived, re-derivable projection,
-/// and this runs nightly on a complete day, so recomputing from scratch is the
-/// simplest idempotent contract — no open-session bookkeeping needed (that is for
-/// the intra-day rollups; this is nightly, the day is done).
-///
-/// Returns the number of sessions written.
-pub async fn sessionize_day(pool: &PgPool, date: chrono::NaiveDate) -> Result<u32> {
-    // The day is a tz-aware window, not `started_at::date` — that cast uses the
-    // session timezone and silently shifts the day boundary (it cut a UTC-full day
-    // of 271 chunks down to 223 in the wrong zone). Use the same "where you woke
-    // up" boundary the rest of the day pipeline uses.
-    let tz = crate::timezone::day_timezone(pool, date).await?;
-    let (start_str, end_str) = crate::api::day_summary::day_boundaries_utc(date, Some(&tz));
-
-    // The day's chunks: transcription (speech + summary + speaker count) joined to
-    // its recording (loudness), in time order. Left join so a chunk with no
-    // recording row still contributes its speaker/summary. Keyed on
-    // source_stream_id, NOT audio_url — metadata-only silent chunks carry NULL
-    // audio_url on both sides, and NULL = NULL never matches.
-    //
+/// A day's chunks between `start` and `end` (RFC 3339), in time order: each
+/// transcript of this server's own audio, with its recording's loudness.
+/// Meeting-tool transcripts are whole calls and are left out.
+pub(crate) async fn day_chunks(pool: &PgPool, start: &str, end: &str) -> Result<Vec<Chunk>> {
     // A silent chunk contributes its TIMING and LOUDNESS but never its prose.
     // `text = ''` is the pipeline's canonical silence marker (set by the
     // transcription drainer's silent path); `summary` is not — the model writes a
@@ -193,15 +203,15 @@ pub async fn sessionize_day(pool: &PgPool, date: chrono::NaiveDate) -> Result<u3
     let rows = sqlx::query(
         "SELECT t.started_at, t.ended_at, t.speaker_count, \
                 CASE WHEN t.text = '' THEN NULL ELSE t.summary END AS summary, \
-                r.average_db_level AS db \
+                r.average_db_level AS db, t.text = '' AS is_silent \
          FROM data_communication_transcription t \
          LEFT JOIN data_audio_recording r ON r.source_stream_id = t.source_stream_id \
          WHERE t.started_at >= $1::timestamptz AND t.started_at < $2::timestamptz \
            AND t.source_table <> 'meeting' \
          ORDER BY t.started_at",
     )
-    .bind(&start_str)
-    .bind(&end_str)
+    .bind(start)
+    .bind(end)
     .fetch_all(pool)
     .await?;
 
@@ -216,35 +226,106 @@ pub async fn sessionize_day(pool: &PgPool, date: chrono::NaiveDate) -> Result<u3
             // session read as "silent" even mid-conversation. Decode the real type.
             speaker_count: row.get::<Option<i32>, _>("speaker_count").map(|n| n as i64),
             summary: row.get::<Option<String>, _>("summary"),
+            // absent-ok: a transcript with no text yet is not known to be silent.
+            is_silent: row.get::<Option<bool>, _>("is_silent").unwrap_or(false),
         })
         .collect();
+    Ok(chunks)
+}
 
-    // Env override is a tuning hook while the penalty is being calibrated against
-    // real days; unset uses the default.
-    let penalty = std::env::var("VIRTUES_AUDIO_PENALTY")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(DEFAULT_PENALTY);
-    let sessions = sessionize(&chunks, penalty);
+/// Sessionize one day and rebuild its `data_audio_session` rows.
+///
+/// The day is cut again from scratch, and each new session keeps the id of
+/// the old session it shares the most chunks with, so a link, a thread item or
+/// a search hit that names it survives the re-cut. An old id that no session
+/// kept redirects to the session holding most of its chunks. It runs on a
+/// finished day, so every session it writes is closed.
+///
+/// Returns the number of sessions written.
+pub async fn sessionize_day(pool: &PgPool, date: chrono::NaiveDate) -> Result<u32> {
+    // The day is a tz-aware window, not `started_at::date` — that cast uses the
+    // session timezone and silently shifts the day boundary (it cut a UTC-full day
+    // of 271 chunks down to 223 in the wrong zone). Use the same "where you woke
+    // up" boundary the rest of the day pipeline uses.
+    let tz = crate::timezone::day_timezone(pool, date).await?;
+    let (start_str, end_str) = crate::api::day_summary::day_boundaries_utc(date, Some(&tz));
+
+    // The day's chunks: transcription (speech + summary + speaker count) joined to
+    // its recording (loudness), in time order. Left join so a chunk with no
+    // recording row still contributes its speaker/summary. Keyed on
+    // source_stream_id, NOT audio_url — metadata-only silent chunks carry NULL
+    // audio_url on both sides, and NULL = NULL never matches.
+    //
+    let chunks = day_chunks(pool, &start_str, &end_str).await?;
+
+    let sessions = sessionize(&chunks, penalty());
+
+    // Each session keeps its id through the re-cut: the old session of this
+    // day that shares the most chunks with it lends its id (`sessionize::carry`).
+    let old_rows = sqlx::query(
+        "SELECT id, started_at, ended_at, member_count, title, summary, summary_model, summarized_at, \
+                is_title_yours, opened_at, created_at \
+         FROM data_audio_session \
+         WHERE started_at >= $1::timestamptz AND started_at < $2::timestamptz ORDER BY started_at",
+    )
+    .bind(&start_str)
+    .bind(&end_str)
+    .fetch_all(pool)
+    .await?;
+    let mut old = Vec::with_capacity(old_rows.len());
+    for r in &old_rows {
+        old.push(OldSession {
+            id: r.try_get("id")?,
+            started_at: r.try_get("started_at")?,
+            ended_at: r.try_get("ended_at")?,
+            member_count: r.try_get("member_count")?,
+            title: r.try_get("title")?,
+            summary: r.try_get("summary")?,
+            summary_model: r.try_get("summary_model")?,
+            summarized_at: r.try_get("summarized_at")?,
+            is_title_yours: r.try_get("is_title_yours")?,
+            opened_at: r.try_get("opened_at")?,
+            created_at: r.try_get("created_at")?,
+        });
+    }
+    let old_ids: Vec<String> = old.iter().map(|o| o.id.clone()).collect();
+    let old_spans: Vec<_> = old.iter().map(|o| (o.started_at, o.ended_at)).collect();
+    let times: Vec<chrono::DateTime<chrono::Utc>> = chunks.iter().map(|c| c.start).collect();
+    let pieces: Vec<std::ops::Range<usize>> =
+        sessions.iter().map(|s| s.chunk_idx[0]..s.chunk_idx[s.chunk_idx.len() - 1] + 1).collect();
+    let shared = carry::overlaps(&times, &pieces, &old_spans);
+    let carried = carry::carry(&shared);
+    let now = chrono::Utc::now();
 
     let mut tx = pool.begin().await?;
-    sqlx::query("DELETE FROM data_audio_session WHERE started_at >= $1::timestamptz AND started_at < $2::timestamptz")
-        .bind(&start_str)
-        .bind(&end_str)
+    sqlx::query("DELETE FROM data_audio_session WHERE id = ANY($1)")
+        .bind(&old_ids)
         .execute(&mut *tx)
         .await?;
 
-    for s in &sessions {
-        // Deterministic id from the session's boundaries, so a re-run of an
-        // unchanged day produces the same ids.
-        let id = ids::generate_id(
-            "aud",
-            &[&s.start.to_rfc3339(), &s.end.to_rfc3339()],
-        );
+    let (mut kept_ids, mut lost_ids, mut new_ids) = (Vec::new(), Vec::new(), Vec::new());
+    for (n, s) in sessions.iter().enumerate() {
+        let kept = carried[n].map(|o| &old[o]);
+        // As for message conversations: text a model wrote from chunks that
+        // are gone is dropped, and a session that grew is titled again only
+        // while you have not opened it. Your own title stays.
+        let lost = carry::lost_members(&shared[n], carried[n], |o| old[o].member_count);
+        let grew = carried[n].is_some_and(|o| shared[n].get(&o).copied().unwrap_or(0) < s.chunk_idx.len());
+        let retitle = lost || (grew && kept.is_some_and(|o| o.opened_at.is_none()));
+        let yours = kept.is_some_and(|o| o.is_title_yours);
+        let keep = |v: Option<&Option<String>>| if retitle { None } else { v.cloned().flatten() };
+        let id = kept.map_or_else(|| carry::mint("aud", &date.to_string()), |o| o.id.clone());
+        if kept.is_some() {
+            kept_ids.push(id.clone());
+            if lost {
+                lost_ids.push(id.clone());
+            }
+        }
         sqlx::query(
             "INSERT INTO data_audio_session \
-             (id, started_at, ended_at, speaker_mode, avg_db, chunk_count, content) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7)",
+             (id, started_at, ended_at, speaker_mode, avg_db, member_count, content, title, summary, \
+              summary_model, summarized_at, is_title_yours, opened_at, created_at, updated_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, now())",
         )
         .bind(&id)
         .bind(s.start)
@@ -253,9 +334,18 @@ pub async fn sessionize_day(pool: &PgPool, date: chrono::NaiveDate) -> Result<u3
         .bind(s.avg_db)
         .bind(s.chunk_idx.len() as i32)
         .bind(if s.stitched.is_empty() { None } else { Some(&s.stitched) })
+        .bind(if yours { kept.and_then(|o| o.title.clone()) } else { keep(kept.map(|o| &o.title)) })
+        .bind(keep(kept.map(|o| &o.summary)))
+        .bind(keep(kept.map(|o| &o.summary_model)))
+        .bind(if retitle { None } else { kept.and_then(|o| o.summarized_at) })
+        .bind(yours)
+        .bind(kept.and_then(|o| o.opened_at))
+        .bind(kept.map_or(now, |o| o.created_at))
         .execute(&mut *tx)
         .await?;
+        new_ids.push(id);
     }
+    carry::settle(&mut tx, ONTOLOGY, &old_ids, &kept_ids, &lost_ids, &new_ids, &shared).await?;
     tx.commit().await?;
 
     tracing::info!(date = %date, chunks = chunks.len(), sessions = sessions.len(), "audio sessionized");
@@ -274,6 +364,7 @@ mod tests {
             db: Some(db),
             speaker_count: Some(spk),
             summary: Some(s.to_string()),
+            is_silent: false,
         }
     }
 
@@ -392,5 +483,55 @@ mod tests {
             "a silent chunk's summary must never reach session content, got: {joined:?}",
         );
     }
-}
 
+    async fn chunk_at(pool: &sqlx::PgPool, id: &str, start: chrono::DateTime<chrono::Utc>, speakers: i32, text: &str) {
+        sqlx::query(
+            "INSERT INTO data_communication_transcription \
+             (id, text, summary, started_at, ended_at, speaker_count, \
+              source_stream_id, source_table, source_provider) \
+             VALUES ($1, $2, $2, $3, $4, $5, $1, 'stream_ios_microphone', 'ios')",
+        )
+        .bind(id)
+        .bind(text)
+        .bind(start)
+        .bind(start + chrono::Duration::minutes(5))
+        .bind(speakers)
+        .execute(pool)
+        .await
+        .expect("insert chunk");
+    }
+
+    async fn ids(pool: &sqlx::PgPool) -> Vec<(String, i32, Option<String>)> {
+        sqlx::query_as("SELECT id, member_count, title FROM data_audio_session ORDER BY started_at")
+            .fetch_all(pool)
+            .await
+            .expect("read sessions")
+    }
+
+    #[sqlx::test]
+    async fn an_audio_session_keeps_its_id_through_a_re_cut(pool: sqlx::PgPool) {
+        let date = chrono::NaiveDate::from_ymd_opt(2026, 7, 20).unwrap();
+        let at = |h: u32, m: u32| date.and_hms_opt(h, m, 0).unwrap().and_utc();
+        for (i, m) in [0, 5, 10].into_iter().enumerate() {
+            chunk_at(&pool, &format!("t{i}"), at(14, m), 2, "an invented chat about the garden").await;
+        }
+        sessionize_day(&pool, date).await.expect("sessionize");
+        let first = ids(&pool).await;
+        assert_eq!(first.len(), 1);
+
+        // A chunk that arrives late, inside the same conversation, moves its
+        // end; the id stays, and so does a title you have read.
+        sqlx::query("UPDATE data_audio_session SET title = 'Invented title', opened_at = now()")
+            .execute(&pool)
+            .await
+            .unwrap();
+        chunk_at(&pool, "t3", at(14, 15), 2, "more of the invented chat").await;
+        sessionize_day(&pool, date).await.expect("sessionize again");
+        assert_eq!(ids(&pool).await, vec![(first[0].0.clone(), 4, Some("Invented title".to_string()))]);
+
+        // Deleting a chunk drops a title the model wrote from it.
+        sqlx::query("DELETE FROM data_communication_transcription WHERE id = 't1'").execute(&pool).await.unwrap();
+        sessionize_day(&pool, date).await.expect("sessionize after a deletion");
+        assert_eq!(ids(&pool).await, vec![(first[0].0.clone(), 3, None)]);
+    }
+}

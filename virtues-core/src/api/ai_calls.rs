@@ -96,7 +96,7 @@ pub async fn record_ai_call(pool: &PgPool, call: &AiCall) -> Result<(), sqlx::Er
         r#"
         INSERT INTO app_ai_calls
             (id, feature, model, prompt_tokens, completion_tokens,
-             reasoning_tokens, cost_micros, route, chat_id, applet_run_id)
+             reasoning_tokens, cost_micros, route, chat_id, skill_run_id)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
         "#,
     )

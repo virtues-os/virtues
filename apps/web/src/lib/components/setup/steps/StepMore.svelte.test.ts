@@ -101,19 +101,15 @@ afterEach(() => {
 });
 
 describe('leaving Connections', () => {
-	it('starts the setup pass and goes on by Skip, even when the server refuses it', async () => {
-		api.startSetupPass.mockRejectedValue(new Error('400: AI is not connected'));
-		const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+	it('goes on by Skip without starting the setup pass, which Meet yourself starts', async () => {
 		const onnext = await open();
 
 		button('Skip for now')!.click();
 		await vi.waitFor(() => expect(onnext).toHaveBeenCalledTimes(1));
 
-		expect(api.startSetupPass).toHaveBeenCalledTimes(1);
+		expect(api.startSetupPass).not.toHaveBeenCalled();
 		expect(gettingStarted.skip).toHaveBeenCalledWith('connect_world', true);
 		expect(fakeSetup.pass).toHaveBeenCalledWith('more', 'skipped');
-		await vi.waitFor(() => expect(info).toHaveBeenCalled());
-		info.mockRestore();
 	});
 
 	it('records Continue as continued once something is connected', async () => {

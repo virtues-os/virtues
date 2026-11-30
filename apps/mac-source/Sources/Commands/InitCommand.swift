@@ -37,7 +37,7 @@ struct InitCommand: ParsableCommand {
                 let config = Config(
                     deviceId: pair.deviceId,
                     apiEndpoint: pair.endpoint,
-                    appletIds: pair.appletIds,
+                    skillIds: pair.skillIds,
                     boxNodeId: pair.boxNodeId,
                     relayUrl: pair.relayUrl,
                     createdAt: Date(),
@@ -47,7 +47,7 @@ struct InitCommand: ParsableCommand {
                 PrivateFiles.restrictNewFiles()
                 try config.save()
 
-                if config.appletIds["mac_ingest"] == nil {
+                if config.skillIds["mac_ingest"] == nil {
                     print("⚠️ Warning: the box returned no 'mac_ingest' action — uploads")
                     print("   won't work until the box is updated. Re-run `init` after upgrading.")
                 }

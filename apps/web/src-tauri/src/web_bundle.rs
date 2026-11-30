@@ -287,7 +287,7 @@ fn pinned(app_data: &Path) -> Option<Option<String>> {
 /// (an image that renders nothing, an upload that "succeeds") and started a
 /// new page load in the middle of the page, moving its bundle pin.
 pub fn is_backend_path(uri_path: &str) -> bool {
-    const PREFIXES: [&str; 7] = ["/api", "/auth", "/webhook", "/health", "/face", "/ws", "/oauth"];
+    const PREFIXES: [&str; 8] = ["/api", "/auth", "/webhook", "/health", "/view", "/face", "/ws", "/oauth"];
     PREFIXES
         .iter()
         .any(|p| uri_path == *p || uri_path.starts_with(&format!("{p}/")))

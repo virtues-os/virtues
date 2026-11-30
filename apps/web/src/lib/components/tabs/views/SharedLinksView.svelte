@@ -75,7 +75,7 @@
 	}
 
 	function line(p: Publication): string {
-		const what = p.producer_kind === 'applet' ? 'A site, shared' : p.producer_kind === 'chat' ? 'A chat, shared' : 'Shared';
+		const what = p.producer_kind === 'skill' ? 'A site, shared' : p.producer_kind === 'chat' ? 'A chat, shared' : 'Shared';
 		return `${what} ${when(p.created_at)}.${p.is_live ? ' Shows current data each time it opens.' : ''}`;
 	}
 

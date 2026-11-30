@@ -50,8 +50,6 @@ use virtues_registry::models::ModelSlot;
 
 /// A transcript chunk shorter than this is a cough or a word; it carries no day.
 const MIN_CHUNK_CHARS: usize = 40;
-/// Chunks further apart than this belong to different conversations.
-const CONVERSATION_GAP_MIN: i64 = 10;
 /// A silence in the recording longer than this is worth telling the scout, so
 /// the day's shape says where the record goes quiet.
 const GAP_MINUTES: i64 = 30;
@@ -94,6 +92,9 @@ pub(crate) struct Chunk {
     /// the writer reads them ("Quarterly planning, from Fathom"). `None` for
     /// a chunk of this server's own audio.
     pub meeting: Option<String>,
+    /// The audio session holding this chunk (`sessionize::audio`): chunks of
+    /// one session are one conversation. `None` for a meeting.
+    pub session: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -230,7 +231,20 @@ pub(crate) async fn assemble(
         if text.chars().count() < MIN_CHUNK_CHARS {
             continue; // silence: counted as coverage above, carries no words
         }
-        chunks.push(Chunk { id: r.try_get("id")?, start: s, end: e, hm: hm(&s, tz), text, meeting });
+        chunks.push(Chunk { id: r.try_get("id")?, start: s, end: e, hm: hm(&s, tz), text, meeting, session: None });
+    }
+    // Which conversation each chunk of this server's audio is in: the audio
+    // session whose span holds its start.
+    let spans: Vec<(String, DateTime<Utc>, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT id, started_at, ended_at FROM data_audio_session \
+         WHERE started_at < $2::timestamptz AND ended_at > $1::timestamptz ORDER BY started_at",
+    )
+    .bind(start)
+    .bind(end)
+    .fetch_all(pool)
+    .await?;
+    for c in chunks.iter_mut().filter(|c| c.meeting.is_none()) {
+        c.session = spans.iter().find(|(_, s, e)| *s <= c.start && c.start <= *e).map(|(id, _, _)| id.clone());
     }
 
     // ── people ──
@@ -606,6 +620,12 @@ fn meeting_name(title: Option<String>, provider: &str) -> String {
     }
 }
 
+/// Whether two chunks of this server's audio are one conversation: the same
+/// audio session holds both. A chunk no session holds stands alone.
+fn same_conversation(a: &Chunk, b: &Chunk) -> bool {
+    a.session.is_some() && a.session == b.session
+}
+
 fn conversations_block(chunks: &[Chunk]) -> String {
     let mut out = String::new();
     let mut i = 0;
@@ -622,10 +642,7 @@ fn conversations_block(chunks: &[Chunk]) -> String {
             continue;
         }
         let mut j = i;
-        while j + 1 < chunks.len()
-            && chunks[j + 1].meeting.is_none()
-            && (chunks[j + 1].start - chunks[j].end).num_minutes() <= CONVERSATION_GAP_MIN
-        {
+        while j + 1 < chunks.len() && chunks[j + 1].meeting.is_none() && same_conversation(&chunks[j], &chunks[j + 1]) {
             j += 1;
         }
         out.push_str(&format!("## Conversation {}–{}\n", chunks[i].hm, chunks[j].hm));
@@ -840,6 +857,10 @@ pub(crate) fn writer_prompt(brief: &Brief, input: &DayInput) -> String {
 /// choice and the record it points at, and writes. One call doing both took
 /// long enough on a full day to outlast the completion timeout.
 pub(crate) async fn write_day(pool: &PgPool, date: NaiveDate, tz: Option<&Tz>, start: &str, end: &str) -> Result<Option<String>> {
+    // The transcripts are grouped by the day's audio sessions, so cut them
+    // first rather than trust that another job already has. A re-cut keeps
+    // every session's id.
+    crate::sessionize::audio::sessionize_day(pool, date).await?;
     let input = assemble(pool, date, tz, start, end).await?;
     if !input.has_substance() {
         tracing::info!(date = %date, "not enough of the day to write from - no model call");
@@ -1373,7 +1394,7 @@ fn evidence_for(tags: &[String], input: &DayInput) -> String {
             let lo = i.saturating_sub(2);
             let hi = (i + 2).min(input.chunks.len() - 1);
             let ctx: Vec<String> = (lo..=hi)
-                .filter(|&j| j != i && ((input.chunks[j].start - input.chunks[i].end).num_minutes().abs() <= CONVERSATION_GAP_MIN * 3))
+                .filter(|&j| j != i && same_conversation(&input.chunks[i], &input.chunks[j]))
                 .map(|j| format!("[{}] {}", input.chunks[j].hm, cut(&input.chunks[j].text, 1500)))
                 .collect();
             if !ctx.is_empty() {
@@ -1813,8 +1834,8 @@ mod tests {
         DayInput {
             user_prompt: String::new(),
             chunks: vec![
-                Chunk { id: "tr_a".into(), start: t(17, 14), end: t(17, 19), hm: "17:14".into(), text: "[Speaker 1]: cross Fifth and Main, Nick".into(), meeting: None },
-                Chunk { id: "tr_b".into(), start: t(17, 39), end: t(17, 44), hm: "17:39".into(), text: "[Speaker 2]: which way is the station?".into(), meeting: None },
+                Chunk { id: "tr_a".into(), start: t(17, 14), end: t(17, 19), hm: "17:14".into(), text: "[Speaker 1]: cross Fifth and Main, Nick".into(), meeting: None, session: None },
+                Chunk { id: "tr_b".into(), start: t(17, 39), end: t(17, 44), hm: "17:39".into(), text: "[Speaker 2]: which way is the station?".into(), meeting: None, session: None },
             ],
             messages: vec![
                 msg("msg_1", "th_dad", "19:40", "you", "home, walked the dog", true),
@@ -1950,8 +1971,35 @@ mod tests {
             hm: "15:42".into(),
             text: "[Speaker]: There's no rye left at Mossy Godwit.  Wasn't it delivered\nthis morning? [Speaker]: Not today.".into(),
             meeting: None,
+            session: None,
         });
         inp
+    }
+
+    #[test]
+    fn a_conversation_is_the_audio_session_that_holds_its_chunks() {
+        let t = |h, m| Utc.with_ymd_and_hms(2026, 1, 7, h, m, 0).unwrap();
+        let chunk = |id: &str, h, m, session: Option<&str>| Chunk {
+            id: id.into(),
+            start: t(h, m),
+            end: t(h, m + 5),
+            hm: format!("{h:02}:{m:02}"),
+            text: "[Speaker]: an invented line about the garden".into(),
+            meeting: None,
+            session: session.map(Into::into),
+        };
+        // Twenty minutes apart in one session is one conversation; five minutes
+        // apart across two sessions is two; a chunk no session holds stands alone.
+        let chunks = vec![
+            chunk("a", 9, 0, Some("aud_1")),
+            chunk("b", 9, 25, Some("aud_1")),
+            chunk("c", 9, 35, Some("aud_2")),
+            chunk("d", 9, 45, None),
+        ];
+        let block = conversations_block(&chunks);
+        assert!(block.contains("## Conversation 09:00–09:25"), "{block}");
+        assert!(block.contains("## Conversation 09:35–09:35"), "{block}");
+        assert_eq!(block.matches("## Conversation").count(), 3, "{block}");
     }
 
     #[test]
@@ -1964,6 +2012,8 @@ mod tests {
             hm: format!("{h:02}:{m:02}"),
             text: "[Speaker]: the train was late again".into(),
             meeting: None,
+            // One audio session around the meeting: still not merged across it.
+            session: Some("aud_1".into()),
         };
         let meeting = Chunk {
             id: "tr_m".into(),
@@ -1972,6 +2022,7 @@ mod tests {
             hm: "10:06".into(),
             text: "[David Okafor]: Let's move the launch to Thursday. [Nick]: Fine by me.".into(),
             meeting: Some(meeting_name(Some("Launch review".into()), "fathom")),
+            session: None,
         };
         let chunks = vec![audio("tr_a", 10, 0), meeting, audio("tr_b", 10, 41)];
         let block = conversations_block(&chunks);

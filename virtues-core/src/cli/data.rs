@@ -39,7 +39,7 @@ fn failed_status(data: &Value) -> Option<String> {
     }
     let error = cell(&data["error"]);
     let error = if error.is_empty() { status.to_string() } else { error };
-    // The tool's hint names the fix (`sql_write`: "applet_* schemas only").
+    // The tool's hint names the fix (`sql_write`: "skill_* schemas only").
     Some(match data.get("hint").and_then(Value::as_str) {
         Some(hint) => format!("{error}\n{hint}"),
         None => error,
@@ -199,7 +199,7 @@ impl Console {
 
     /// Turn an applet on or off: the app's own Enable switch.
     async fn set_enabled(&self, id: &str, on: bool) -> Result<Value, String> {
-        self.send(reqwest::Method::PATCH, &format!("/api/applets/{id}"), &json!({ "enabled": on })).await
+        self.send(reqwest::Method::PATCH, &format!("/api/skills/{id}"), &json!({ "enabled": on })).await
     }
 
     /// Move every markdown page of a kind (`which`: user pages or articles)
@@ -421,7 +421,7 @@ impl Verbs {
     pub async fn applet(&self, cmd: AppletCmd) -> Result<(), String> {
         match cmd {
             AppletCmd::Ls { all, out } => {
-                let data = self.call("applet", json!({ "action": "list", "include_archived": all })).await?;
+                let data = self.call("skill", json!({ "action": "list", "include_archived": all })).await?;
                 if out.json {
                     return print_json(&data);
                 }
@@ -439,7 +439,7 @@ impl Verbs {
                 Ok(())
             }
             AppletCmd::Get { id, out } => {
-                let data = self.call("applet", json!({ "action": "get", "id": id })).await?;
+                let data = self.call("skill", json!({ "action": "get", "id": id })).await?;
                 if out.json {
                     return print_json(&data);
                 }
@@ -473,7 +473,7 @@ impl Verbs {
                 }
                 let console = &self.console;
                 args["action"] = json!("setup");
-                let data = console.tool("applet", args).await?;
+                let data = console.tool("skill", args).await?;
                 if data["status"] == "check_failed" {
                     let findings = array(&data, "findings");
                     table(&["field", "error", "suggestion"], findings);
@@ -505,7 +505,7 @@ impl Verbs {
                 if let Some(d) = date {
                     args["date"] = json!(d);
                 }
-                let data = self.console.tool_data("applet", args).await?;
+                let data = self.console.tool_data("skill", args).await?;
                 if out.json {
                     print_json(&data)?;
                 }
@@ -536,7 +536,7 @@ impl Verbs {
                 let (mut args, mut findings) = self.draft_args(&path).await?;
                 args["action"] = json!("setup");
                 args["check_only"] = json!(true);
-                let data = self.call("applet", args).await?;
+                let data = self.call("skill", args).await?;
                 findings.extend(array(&data, "findings").iter().cloned());
                 if out.json {
                     print_json(&json!({

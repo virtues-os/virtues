@@ -132,7 +132,7 @@ pub async fn run_now(pool: &PgPool, yjs_state: &YjsState, thread_id: &str) -> Re
         .await?;
     let cost_micros: i64 = match &run.run_id {
         Some(id) => {
-            sqlx::query_scalar("SELECT COALESCE(SUM(cost_micros), 0)::bigint FROM app_ai_calls WHERE applet_run_id = $1")
+            sqlx::query_scalar("SELECT COALESCE(SUM(cost_micros), 0)::bigint FROM app_ai_calls WHERE skill_run_id = $1")
                 .bind(id)
                 .fetch_one(pool)
                 .await?

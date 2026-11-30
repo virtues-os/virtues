@@ -18,7 +18,7 @@
 //!   per iframe load, short-lived, bound to one applet) and executes logged
 //!   in as the `virtues_face_reader` PG role (`database::restricted`) —
 //!   default-deny, SELECT granted only on `data_*` / `wiki_*` tables and
-//!   `applet_*` schemas — inside a READ ONLY transaction with a statement
+//!   `skill_*` schemas — inside a READ ONLY transaction with a statement
 //!   timeout.
 //! - Face documents get a strict CSP: no external hosts, ever.
 
@@ -153,7 +153,7 @@ fn cors_headers(headers: &mut HeaderMap) {
 /// Strict CSP for a face's files: same-URL-origin subresources only, no
 /// external hosts, and the document sandboxed as `FaceFrame`'s
 /// `<iframe sandbox="allow-scripts">` sandboxes it. The route is public, so
-/// a face can be loaded top-level too: a link to `/face/<id>/` in a page
+/// a face can be loaded top-level too: a link to `/view/<id>/` in a page
 /// (a file block's card, its Open), or a typed address. Unsandboxed there,
 /// its script would run on the box's own origin, where every `/api` route
 /// answers it as the owner. The CSP's sandbox gives it the frame's opaque
@@ -189,7 +189,7 @@ fn face_csp(req_headers: &HeaderMap) -> String {
     )
 }
 
-/// `GET /face/:applet_id/` and `GET /face/:applet_id/*path` — static files
+/// `GET /view/:applet_id/` and `GET /view/:applet_id/*path` (and the same under `/face/`) — static files
 /// from the applet's `face/` directory. `virtues.js` / `virtues.css` resolve
 /// from the injected runtime, shadowing any local file of the same name.
 pub async fn face_file_handler(
@@ -313,7 +313,7 @@ pub struct FaceQueryParams {
     pub vt: Option<String>,
 }
 
-/// `POST /api/face/query?vt=<token>` — the one data door for faces.
+/// `POST /api/view/query?vt=<token>` (and `/api/face/query`) — the one data door for views.
 ///
 /// Executes the SQL as `virtues_face_reader` (default-deny grants) inside a
 /// READ ONLY, rolled-back transaction with a statement timeout, the session
@@ -436,7 +436,7 @@ pub(crate) async fn reader_transaction(
 
 /// Put an applet's own schema on a transaction's search path, with `public`
 /// after it when `public` is true. The name comes from
-/// `scheduler::applets::applet_schema_name`, which only makes `applet_`
+/// `scheduler::applets::applet_schema_name`, which only makes `skill_`
 /// and lowercase letters, digits and underscores; anything else is refused
 /// rather than written into SQL.
 pub(crate) async fn set_applet_search_path(
@@ -445,7 +445,7 @@ pub(crate) async fn set_applet_search_path(
     public: bool,
 ) -> std::result::Result<(), String> {
     let Some(schema) = schema else { return Ok(()) };
-    let safe = schema.starts_with("applet_")
+    let safe = schema.starts_with(crate::scheduler::applets::SKILL_SCHEMA_PREFIX)
         && schema.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
     if !safe {
         return Err(format!("`{schema}` is not an applet's schema"));
@@ -482,13 +482,13 @@ pub(crate) async fn run_face_query(pool: &sqlx::PgPool, sql: &str, schema: Optio
 /// after each applet setup's schema apply.
 ///
 /// - `virtues_face_reader`: SELECT on `data_*` / `wiki_*` tables, every
-///   `applet_*` schema (the faces' read-only bridge), pages, tasks and
+///   `skill_*` schema (the faces' read-only bridge), pages, tasks and
 ///   threads; on the columns of
-///   `app_applet_runs` that say when each applet ran, which a skill's
+///   `app_skill_runs` that say when each applet ran, which a skill's
 ///   `gate` reads to wait between runs; and on the columns of
 ///   `app_chats` and `app_chat_messages` that say who wrote what, in which
 ///   chat and thread and when.
-/// - `virtues_applet_writer`: DML strictly inside `applet_*` schemas (the
+/// - `virtues_applet_writer`: DML strictly inside `skill_*` schemas (the
 ///   `sql_write` tool) — the write scope is PG grants, not SQL parsing.
 pub async fn ensure_applet_db_grants(pool: &sqlx::PgPool) -> crate::error::Result<()> {
     // Role MEMBERSHIP must hold for the *connected* login role, or SET LOCAL
@@ -539,14 +539,14 @@ pub async fn ensure_applet_db_grants(pool: &sqlx::PgPool) -> crate::error::Resul
                              OR c.relname LIKE 'wiki\_%'
                              OR c.relname IN ('app_pages', 'app_tasks', 'app_task_links',
                                              'app_threads', 'app_thread_items')))
-                       OR n.nspname LIKE 'applet\_%')
+                       OR n.nspname LIKE 'skill\_%')
             LOOP
                 EXECUTE format('GRANT SELECT ON %I.%I TO virtues_face_reader',
                                t.schemaname, t.tablename);
             END LOOP;
             FOR t IN
                 SELECT schemaname, tablename FROM pg_tables
-                WHERE schemaname LIKE 'applet\_%'
+                WHERE schemaname LIKE 'skill\_%'
             LOOP
                 EXECUTE format(
                     'GRANT SELECT, INSERT, UPDATE, DELETE ON %I.%I TO virtues_applet_writer',
@@ -554,7 +554,7 @@ pub async fn ensure_applet_db_grants(pool: &sqlx::PgPool) -> crate::error::Resul
             END LOOP;
             FOR t IN
                 SELECT nspname AS schemaname, NULL::text AS tablename
-                FROM pg_namespace WHERE nspname LIKE 'applet\_%'
+                FROM pg_namespace WHERE nspname LIKE 'skill\_%'
             LOOP
                 EXECUTE format('GRANT USAGE ON SCHEMA %I TO virtues_face_reader',
                                t.schemaname);
@@ -575,12 +575,12 @@ pub async fn ensure_applet_db_grants(pool: &sqlx::PgPool) -> crate::error::Resul
     // applets/AGENTS.md recommends asks when this applet last succeeded. Only
     // those columns: a run's error and summary text stay the server's.
     sqlx::query(
-        "GRANT SELECT (id, applet_id, status, trigger, started_at, completed_at) \
-         ON public.app_applet_runs TO virtues_face_reader",
+        "GRANT SELECT (id, skill_id, status, trigger, started_at, completed_at) \
+         ON public.app_skill_runs TO virtues_face_reader",
     )
     .execute(&mut *tx)
     .await
-    .map_err(|e| crate::error::Error::Database(format!("grant on app_applet_runs failed: {e}")))?;
+    .map_err(|e| crate::error::Error::Database(format!("grant on app_skill_runs failed: {e}")))?;
     // Whether the owner has suggestions turned on, which the thread pass's
     // gate reads (`applets/thread-pass/SKILL.md`). Only that column.
     sqlx::query("GRANT SELECT (is_suggesting) ON public.app_assistant_profile TO virtues_face_reader")
@@ -624,7 +624,7 @@ const VIRTUES_JS: &str = r#"// virtues.js — the face runtime bridge (read-only
   if (surface) document.documentElement.dataset.surface = surface;
 
   async function query(sql) {
-    const res = await fetch(`/api/face/query?vt=${encodeURIComponent(token)}`, {
+    const res = await fetch(`/api/view/query?vt=${encodeURIComponent(token)}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ sql }),
@@ -757,8 +757,8 @@ mod tests {
                 .unwrap()
             }
         };
-        assert!(can_read_column("app_applet_runs", "started_at").await, "a run's SQL cannot see when the applet last ran");
-        assert!(!can_read_column("app_applet_runs", "error").await, "a run's error text is readable");
+        assert!(can_read_column("app_skill_runs", "started_at").await, "a run's SQL cannot see when the applet last ran");
+        assert!(!can_read_column("app_skill_runs", "error").await, "a run's error text is readable");
         assert!(can_read_column("app_chat_messages", "content").await, "an applet cannot read a chat");
         assert!(!can_read_column("app_chat_messages", "tool_calls").await, "a chat's tool results are readable");
         assert!(!can_read_column("app_chat_messages", "reasoning").await, "a chat's reasoning is readable");
@@ -772,7 +772,7 @@ mod tests {
         ensure_applet_db_grants(&pool).await.expect("grant sweep");
         crate::database::restricted::ensure_logins(&pool).await;
         let escape = "SELECT set_config('role', session_user, true) AS r, \
-                      query_to_xml('select count(*) as n from app_applets', true, false, '') AS x";
+                      query_to_xml('select count(*) as n from app_skills', true, false, '') AS x";
         let err = run_face_query(&pool, escape, None).await.expect_err("the escape must be refused");
         assert!(err.contains("permission denied"), "{err}");
     }
@@ -781,13 +781,13 @@ mod tests {
     /// reads the record's tables, which are in `public`.
     #[sqlx::test]
     async fn a_view_names_its_own_tables_without_the_schema(pool: sqlx::PgPool) {
-        sqlx::query("CREATE SCHEMA applet_water_log").execute(&pool).await.unwrap();
-        sqlx::query("CREATE TABLE applet_water_log.drinks (ml integer)").execute(&pool).await.unwrap();
-        sqlx::query("INSERT INTO applet_water_log.drinks VALUES (250), (500)").execute(&pool).await.unwrap();
+        sqlx::query("CREATE SCHEMA skill_water_log").execute(&pool).await.unwrap();
+        sqlx::query("CREATE TABLE skill_water_log.drinks (ml integer)").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO skill_water_log.drinks VALUES (250), (500)").execute(&pool).await.unwrap();
         ensure_applet_db_grants(&pool).await.expect("grant sweep");
         crate::database::restricted::ensure_logins(&pool).await;
         let sql = "SELECT sum(ml)::int AS ml, (SELECT count(*) FROM data_calendar_event)::int AS events FROM drinks";
-        let rows = run_face_query(&pool, sql, Some("applet_water_log")).await.unwrap();
+        let rows = run_face_query(&pool, sql, Some("skill_water_log")).await.unwrap();
         assert_eq!(rows, serde_json::json!([{ "ml": 750, "events": 0 }]));
         assert!(run_face_query(&pool, sql, None).await.is_err(), "without its schema `drinks` is unknown");
         assert!(run_face_query(&pool, sql, Some("public; drop table x")).await.is_err());

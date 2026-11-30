@@ -53,9 +53,10 @@ pub struct HandoffPayload {
     /// The phone's iroh seed, minted by the laptop. The secret.
     pub seed: String,
     /// The box's answer to `enroll-peer`, verbatim — `device_id`,
-    /// `box_node_id`, `relay_url`, `box_direct_addrs`, `applet_ids`. Kept as
-    /// the raw JSON string so `finish_consume` parses the box's own words
-    /// rather than a re-encoding of them.
+    /// `box_node_id`, `relay_url`, `box_direct_addrs`, `skill_ids` (only
+    /// `applet_ids` from a server before the rename to skills). Kept as the
+    /// raw JSON string so `finish_consume` parses the box's own words rather
+    /// than a re-encoding of them.
     pub box_json: String,
 }
 

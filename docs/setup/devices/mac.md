@@ -15,8 +15,9 @@ anywhere.
 > Not yet tested on real hardware.
 
 1. On your Mac, download the Virtues desktop app from
-   [virtues.com/downloads](https://virtues.com/downloads), and open it.
-   Setup opens at **What brings you here?** If you like, pick one of the
+   [virtues.com/downloads](https://virtues.com/downloads). In the window
+   that opens, drag Virtues to Applications, then open Virtues from your
+   Applications folder. Setup opens at **What brings you here?** If you like, pick one of the
    five answers. It sets what you see first when Setup ends, at **Meet
    yourself**. Choose **Begin onboarding**.
 2. At **Where Virtues runs**, choose where your server is:
@@ -75,8 +76,7 @@ anywhere.
    Agent or OpenClaw, the same step brings in the chats they keep on this
    Mac.
 10. At **Add other connections**, connect any other account you use, or
-    choose **Skip for now**. You can add more later in Sources. When you move
-    on, your server starts writing your last two weeks.
+    choose **Skip for now**. You can add more later in Sources.
 11. At **Meet yourself**, read what your server has found so far.
     [Meet yourself](/docs/setup/meet-yourself) explains the page. Choose
     **Open Virtues**.

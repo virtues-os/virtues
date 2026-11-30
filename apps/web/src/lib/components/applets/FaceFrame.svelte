@@ -13,7 +13,7 @@
 	 * iframe. sandbox="allow-scripts" (deliberately NO allow-same-origin)
 	 * gives the document an opaque origin — no cookies, no storage, no
 	 * parent access; its only data door is the token-scoped, read-only
-	 * /api/face/query bridge injected via virtues.js.
+	 * /api/view/query bridge injected via virtues.js.
 	 */
 	let {
 		appletId,
@@ -104,7 +104,7 @@
 				// Behind a new chat the view is told so (`virtues.surface`), and may
 				// drop its title and fill the window.
 				src = backendUrl(
-					`/face/${encodeURIComponent(id)}/?vt=${encodeURIComponent(token)}&theme=${theme}${fill ? '&surface=background' : ''}`
+					`/view/${encodeURIComponent(id)}/?vt=${encodeURIComponent(token)}&theme=${theme}${fill ? '&surface=background' : ''}`
 				);
 			} catch (e) {
 				if (gone) return;

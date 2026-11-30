@@ -21,6 +21,7 @@ const api = vi.hoisted(() => ({
 	},
 	startSetupPass: vi.fn(),
 	getSetupMeet: vi.fn(),
+	getSetupReadiness: vi.fn(),
 	acceptThreadSuggestion: vi.fn(),
 }));
 vi.mock('$lib/api/client', () => api);
@@ -29,7 +30,10 @@ const fakeSetup = vi.hoisted(() => ({
 	profile: { preferred_name: 'Nick' },
 	/** Welcome's answer, which orders the wall. */
 	startWith: null as string | null,
+	iphone: null as { id: string } | null,
 }));
+const nav = vi.hoisted(() => ({ goto: vi.fn() }));
+vi.mock('$app/navigation', () => nav);
 vi.mock('../setup.svelte', async (orig) => {
 	const real = await orig<typeof import('../setup.svelte')>();
 	return { ...real, setup: fakeSetup };
@@ -138,8 +142,11 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	api.startSetupPass.mockResolvedValue({ started_at: '2026-11-23T09:00:00Z' });
 	api.getSetupMeet.mockResolvedValue(base());
+	api.getSetupReadiness.mockResolvedValue({ enough_days: true, sources: ['messages', 'health'] });
 	api.acceptThreadSuggestion.mockResolvedValue({ thread_id: 't1', route: '/thread/t1' });
 	fakeSetup.startWith = null;
+	fakeSetup.iphone = null;
+	localStorage.clear();
 	target = document.createElement('div');
 	document.body.appendChild(target);
 });
@@ -161,22 +168,90 @@ describe('StepMeet, while the pass runs', () => {
 		open();
 		await settle();
 		expect(api.startSetupPass).toHaveBeenCalledTimes(1);
-		expect(api.getSetupMeet).toHaveBeenCalledTimes(1);
-		await vi.advanceTimersByTimeAsync(5000);
+		// One read to see whether the pass has started, then the page's own.
 		expect(api.getSetupMeet).toHaveBeenCalledTimes(2);
+		await vi.advanceTimersByTimeAsync(5000);
+		expect(api.getSetupMeet).toHaveBeenCalledTimes(3);
 		api.getSetupMeet.mockResolvedValue(wallReady());
 		await vi.advanceTimersByTimeAsync(5000);
 		await vi.advanceTimersByTimeAsync(20000);
-		expect(api.getSetupMeet).toHaveBeenCalledTimes(3);
+		expect(api.getSetupMeet).toHaveBeenCalledTimes(4);
+	});
+});
+
+describe('StepMeet, with little to read', () => {
+	const fresh = () => ({ ...base(), pass: { state: 'not_started' as const, started_at: null }, days: [] });
+
+	it('asks before the pass starts, naming what your server has and what would add the most', async () => {
+		api.getSetupMeet.mockResolvedValue(fresh());
+		api.getSetupReadiness.mockResolvedValue({ enough_days: false, sources: ['messages', 'calendar', 'browser'] });
+		open();
+		await settle();
+		expect(h1()).toBe('Your server has little to read yet');
+		expect(text()).toContain('So far your server has your messages, your calendar and your Safari history.');
+		expect([...target.querySelectorAll('.gate-name')].map((n) => n.textContent)).toEqual(['Your iPhone', 'Your mail', 'Your bank']);
+		expect(api.startSetupPass).not.toHaveBeenCalled();
+		expect(text()).not.toMatch(/\d/);
+	});
+
+	it('starts the pass on Continue with what is here', async () => {
+		api.getSetupMeet.mockResolvedValue(fresh());
+		api.getSetupReadiness.mockResolvedValue({ enough_days: false, sources: ['messages'] });
+		open();
+		await settle();
+		api.getSetupMeet.mockResolvedValue(base());
+		button("Continue with what's here")!.click();
+		await settle();
+		expect(api.startSetupPass).toHaveBeenCalledTimes(1);
+		expect(h1()).toBe('Reading your last week');
+	});
+
+	it('goes into Virtues on Skip for now without starting the pass, and remembers the skip', async () => {
+		api.getSetupMeet.mockResolvedValue(fresh());
+		api.getSetupReadiness.mockResolvedValue({ enough_days: false, sources: [] });
+		const onenter = open();
+		await settle();
+		expect(text()).toContain('Your server has nothing from it yet.');
+		button('Skip for now')!.click();
+		expect(onenter).toHaveBeenCalledWith('/chat');
+		expect(api.startSetupPass).not.toHaveBeenCalled();
+		expect(localStorage.getItem('virtues:meet-skipped')).toBe('yes');
+	});
+
+	it('opens the phone step from Connect', async () => {
+		api.getSetupMeet.mockResolvedValue(fresh());
+		api.getSetupReadiness.mockResolvedValue({ enough_days: true, sources: ['messages', 'mail', 'bank'] });
+		open();
+		await settle();
+		expect([...target.querySelectorAll('.gate-name')].map((n) => n.textContent)).toEqual(['Your iPhone']);
+		button('Connect')!.click();
+		expect(nav.goto).toHaveBeenCalledWith('/onboarding/phone');
+	});
+
+	it('goes straight on with enough days and a phone, or on a server without the question', async () => {
+		api.getSetupMeet.mockResolvedValueOnce(fresh()).mockResolvedValue(base());
+		open();
+		await settle();
+		expect(api.startSetupPass).toHaveBeenCalledTimes(1);
+		unmount(mounted!);
+		mounted = null;
+		api.startSetupPass.mockClear();
+		api.getSetupMeet.mockReset().mockResolvedValueOnce(fresh()).mockResolvedValue(base());
+		api.getSetupReadiness.mockRejectedValue(new api.ApiError(404, 'not found'));
+		open();
+		await settle();
+		expect(api.startSetupPass).toHaveBeenCalledTimes(1);
 	});
 
 	it('waits while the wall is composed, saying what your server is doing', async () => {
 		const onenter = open();
 		await settle();
-		expect(h1()).toBe('Reading your last two weeks');
-		expect(text()).toContain('Writing your last two weeks, one day at a time');
+		expect(h1()).toBe('Reading your last week');
+		expect(text()).toContain('Writing your last week, one day at a time');
 		expect(text()).toContain('Friday, November 20 is written. Saturday is next.');
 		expect(text()).toContain('Putting together Meet yourself');
+		// How long is left, in minutes, from the days still to write.
+		expect(text()).toMatch(/About \d+ minutes left\./);
 		// The rings name each source, with no numbers.
 		expect(target.querySelector('[aria-label="Messages: reading"]')).not.toBeNull();
 		expect(text()).not.toMatch(/\d+%/);
@@ -192,7 +267,7 @@ describe('StepMeet, while the pass runs', () => {
 		open();
 		await settle();
 		expect(h1()).toBe('Meet yourself');
-		expect(text()).toContain('A long lunch with David Okafor');
+		expect(text()).toContain('Your server read your last week.');
 	});
 });
 
@@ -202,13 +277,12 @@ describe('StepMeet, the wall', () => {
 		open();
 		await settle();
 		expect(h1()).toBe('Meet yourself');
-		expect(text()).toContain('A long lunch with David Okafor');
+		expect(text()).not.toContain('A long lunch with David Okafor');
 		expect(text()).toContain('You sleep longer on nights after a day without meetings.');
 		expect(text()).toContain('Moving to Austin');
 		expect(text()).toContain('Two weeks of early walks and a move taking shape');
 		expect(text()).toContain('The light on the river path was the best part of the day.');
 		expect(text()).toContain('Dinner with Maya');
-		expect(text()).toContain('David Okafor and Maya');
 		expect(text()).toContain('Café Rosa and River path');
 		expect(text()).not.toMatch(/\b\d+ (days|people|places|messages|times)\b/);
 	});
@@ -244,14 +318,12 @@ describe('StepMeet, the wall', () => {
 		expect(text()).toContain("Right now you're packing up the study and planning a move to Austin.");
 		expect(text()).toContain('For years: long walks by the river and dinners with David.');
 		expect(text()).not.toContain('This is what it found');
-		expect(text()).toContain('Over the years');
-		expect(text()).toContain('These two weeks');
 		expect(text()).toContain('Friends around a long table · Nov 20');
 		expect(text()).toContain('Blue Lake · 2023');
 		expect(text()).toContain('Café Rosa');
 		expect(text()).toContain('since 2020');
 		expect(text()).toContain('since 2016');
-		expect(target.querySelector('[aria-label="Hours asleep each night for two weeks, beside your usual range"]')).not.toBeNull();
+		expect(target.querySelector('[aria-label="Hours asleep each night this week, beside your usual range"]')).not.toBeNull();
 		expect(target.querySelectorAll('svg.sleep rect.night')).toHaveLength(14);
 		expect(text()).not.toMatch(/\b\d+ (days|people|places|messages|times|visits|nights)\b/);
 	});
@@ -278,7 +350,7 @@ describe('StepMeet, the wall', () => {
 		);
 		open();
 		await settle();
-		expect(text()).toContain('Your server writes more of your last two weeks later, one day at a time.');
+		expect(text()).toContain('Your server writes more of your last week later, one day at a time.');
 	});
 });
 
@@ -291,6 +363,76 @@ describe('StepMeet, starting threads', () => {
 		flushSync();
 		return onenter;
 	}
+
+	it('says what the iPhone adds when nothing from it has arrived', async () => {
+		const ready = wallReady();
+		ready.wall!.sources = [{ id: 'messages', label: 'Messages', state: 'read', progress: 1 }];
+		api.getSetupMeet.mockResolvedValue(ready);
+		open();
+		await settle();
+		expect(text()).toContain("Your server can't see these yet");
+		expect(text()).toContain('They come from your iPhone.');
+		expect(target.querySelector('a[href="/onboarding/phone"]')).not.toBeNull();
+	});
+
+	it('shows each record beside what rests on it, and the week as pictures', async () => {
+		const ready = wallReady();
+		ready.compose = composed({
+			now_line: "Right now you're getting ready for Lisbon and a Thursday dinner at Maya's.",
+			now_receipts: [
+				{ label: 'Mail', text: 'Your fare to Lisbon is confirmed', route: '/record/communication_email/e1' },
+				{ label: 'Day page · Thursday', text: '', route: '/day/day_2026-11-19' },
+			],
+		});
+		ready.wall = {
+			...ready.wall!,
+			week: [
+				{ date: '2026-11-16', blocks: [{ start_min: 570, end_min: 600, title: 'Standup', route: '/record/calendar_event/c1' }] },
+				{ date: '2026-11-17', blocks: [] },
+			],
+			hours: Array.from({ length: 24 }, (_, h) => (h >= 18 && h <= 21 ? 1 : 0.1)),
+			talked: [
+				{ name: 'David Okafor', receipt: { label: 'Message · Mon 12:10 pm', text: 'Lunch Monday?', route: '/record/communication_message/m3' } },
+				{ name: 'Maya', receipt: { label: 'Message · Tue 6:42 pm', text: 'Can you bring the pie dish on Thursday?', route: '/record/communication_message/m1' } },
+			],
+		};
+		ready.suggestions.ordinary[0].evidence = [{ text: 'The lease draft from the landlord', route: '/record/communication_email/e2' }];
+		api.getSetupMeet.mockResolvedValue(ready);
+		open();
+		await settle();
+		const chips = [...target.querySelectorAll('.chips a')].map((a) => [a.textContent?.trim(), a.getAttribute('href')]);
+		expect(chips).toEqual([
+			['Mail: Your fare to Lisbon is confirmed', '/record/communication_email/e1'],
+			['Day page · Thursday', '/day/day_2026-11-19'],
+		]);
+		expect(target.querySelectorAll('svg.weekgrid rect.block')).toHaveLength(1);
+		expect(target.querySelector('svg.weekgrid a')?.getAttribute('href')).toBe('/record/calendar_event/c1');
+		expect(text()).toContain('Your messages come mostly in the evening.');
+		expect(target.querySelectorAll('svg.hours rect')).toHaveLength(24);
+		expect(text()).toContain('Can you bring the pie dish on Thursday?');
+		expect(target.querySelector('a.rc[href="/record/communication_email/e2"]')?.textContent?.trim()).toBe('The lease draft from the landlord');
+		expect(text()).not.toMatch(/\b\d+ (days|people|places|messages|times)\b/);
+	});
+
+	it('shares one side across both when the other has nothing', async () => {
+		const ready = wallReady({ findings: [] });
+		ready.wall!.photos = [];
+		api.getSetupMeet.mockResolvedValue(ready);
+		open();
+		await settle();
+		const plane = target.querySelector('.plane');
+		expect(plane).not.toBeNull();
+		const [left, , right] = [...plane!.querySelectorAll('.row > div')];
+		expect(left.querySelectorAll('.cell').length).toBeGreaterThan(0);
+		expect(right.querySelectorAll('.cell').length).toBeGreaterThan(0);
+	});
+
+	it('leaves the iPhone card out once a phone source arrives', async () => {
+		api.getSetupMeet.mockResolvedValue(wallReady());
+		open();
+		await settle();
+		expect(text()).not.toContain("Your server can't see these yet");
+	});
 
 	it('starts only the threads you check, with the first tasks you keep', async () => {
 		const onenter = await toThreads();

@@ -439,7 +439,7 @@ dev-pull: db ## Snapshot the live box's Postgres into a throwaway local db (~min
 	$(PG_BIN)/psql -d $(DEV_BOXCOPY_DB) -c "CREATE EXTENSION IF NOT EXISTS vector" >/dev/null; \
 	$(PG_BIN)/pg_restore --no-owner --role=virtues -d $(DEV_BOXCOPY_DB) "$$dump" || true; \
 	echo "→ disarming applets in the copy…"; \
-	$(PG_BIN)/psql -d $(DEV_BOXCOPY_DB) -tAc "UPDATE app_applets SET enabled = false WHERE enabled" >/dev/null 2>&1 || true; \
+	$(PG_BIN)/psql -d $(DEV_BOXCOPY_DB) -tAc "UPDATE app_skills SET enabled = false WHERE enabled" >/dev/null 2>&1 || true; \
 	echo "✓ '$(DEV_BOXCOPY_DB)' refreshed ($$($(PG_BIN)/psql -d $(DEV_BOXCOPY_DB) -tAc "SELECT pg_size_pretty(pg_database_size('$(DEV_BOXCOPY_DB)'))")), applets disabled. Raw dump deleted. Run 'make dev-real'."
 
 dev-real: db ## Run dev-core + dev-web against your real-box snapshot (virtues_boxcopy). Auto-pulls on first use. Ctrl-C stops all.

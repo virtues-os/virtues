@@ -18,7 +18,7 @@
 //! (`ON UPDATE CASCADE`). The stores below keep an id by value and are
 //! updated here. What SQL cannot reach (a paired device's ids, the `ref` of a
 //! site placed in a page, a browser's saved tabs) is answered through
-//! `app_applets.former_id` (`scheduler::applets::current_id`).
+//! `app_skills.former_id` (`scheduler::applets::current_id`).
 
 use sqlx::PgPool;
 
@@ -53,22 +53,25 @@ pub(super) fn new_id_for(templates: &[Template], old: &str) -> Option<String> {
 /// the old one inert.
 const FOLLOWERS: &[&str] = &[
     // Pages a site published.
-    "UPDATE app_publications p SET producer_id = a.id FROM app_applets a \
-     WHERE p.producer_kind = 'applet' AND p.producer_id = a.former_id",
+    "UPDATE app_publications p SET producer_id = a.id FROM app_skills a \
+     WHERE p.producer_kind = 'skill' AND p.producer_id = a.former_id",
     // Visits to a site's page.
-    "UPDATE app_visits v SET record_id = a.id FROM app_applets a \
-     WHERE v.kind = 'applet' AND v.record_id = a.former_id",
+    "UPDATE app_visits v SET record_id = a.id FROM app_skills a \
+     WHERE v.kind = 'skill' AND v.record_id = a.former_id",
+    // A file a skill keeps in the lake names the skill that wrote it.
+    "UPDATE lake_objects o SET stream_name = a.id FROM app_skills a \
+     WHERE o.kind = 'skill' AND o.stream_name = a.former_id",
     // A failed run's notice, and its dismissal (`api::attention`).
-    "UPDATE app_note_dismissals n SET key = 'applet:' || a.id FROM app_applets a \
-     WHERE n.key = 'applet:' || a.former_id \
-       AND NOT EXISTS (SELECT 1 FROM app_note_dismissals x WHERE x.key = 'applet:' || a.id)",
-    "UPDATE app_note_events n SET key = 'applet:' || a.id FROM app_applets a \
-     WHERE n.key = 'applet:' || a.former_id \
+    "UPDATE app_note_dismissals n SET key = 'skill:' || a.id FROM app_skills a \
+     WHERE n.key = 'skill:' || a.former_id \
+       AND NOT EXISTS (SELECT 1 FROM app_note_dismissals x WHERE x.key = 'skill:' || a.id)",
+    "UPDATE app_note_events n SET key = 'skill:' || a.id FROM app_skills a \
+     WHERE n.key = 'skill:' || a.former_id \
        AND NOT (n.kind = 'raised' AND EXISTS ( \
-           SELECT 1 FROM app_note_events x WHERE x.kind = 'raised' AND x.key = 'applet:' || a.id))",
+           SELECT 1 FROM app_note_events x WHERE x.kind = 'raised' AND x.key = 'skill:' || a.id))",
     // A pinned site page, with anything after its id kept.
     "UPDATE app_pins p SET url = '/applet/' || a.id || substr(p.url, length('/applet/' || a.former_id) + 1) \
-     FROM app_applets a \
+     FROM app_skills a \
      WHERE (p.url = '/applet/' || a.former_id \
             OR starts_with(p.url, '/applet/' || a.former_id || '/') \
             OR starts_with(p.url, '/applet/' || a.former_id || '?')) \
@@ -77,10 +80,10 @@ const FOLLOWERS: &[&str] = &[
     // A site chosen as the background, for always and for today.
     "UPDATE app_assistant_profile p \
      SET ui_preferences = jsonb_set(p.ui_preferences, '{background}', to_jsonb('site:' || a.id)) \
-     FROM app_applets a WHERE p.ui_preferences->>'background' = 'site:' || a.former_id",
+     FROM app_skills a WHERE p.ui_preferences->>'background' = 'site:' || a.former_id",
     "UPDATE app_assistant_profile p \
      SET ui_preferences = jsonb_set(p.ui_preferences, '{background_today}', to_jsonb('site:' || a.id)) \
-     FROM app_applets a WHERE p.ui_preferences->>'background_today' = 'site:' || a.former_id",
+     FROM app_skills a WHERE p.ui_preferences->>'background_today' = 'site:' || a.former_id",
 ];
 
 /// Move every row still under a former id to its id, recording the former
@@ -88,7 +91,7 @@ const FOLLOWERS: &[&str] = &[
 /// leaves every id as it was. Returns how many rows moved.
 pub(super) async fn move_to_names(db: &PgPool, templates: &[Template]) -> Result<usize> {
     // `_` is a LIKE wildcard, so the prefix is matched with `starts_with`.
-    let old: Vec<String> = sqlx::query_scalar("SELECT id FROM app_applets WHERE starts_with(id, 'applet_')")
+    let old: Vec<String> = sqlx::query_scalar("SELECT id FROM app_skills WHERE starts_with(id, 'applet_')")
         .fetch_all(db)
         .await?;
     let mut tx = db.begin().await?;
@@ -102,7 +105,7 @@ pub(super) async fn move_to_names(db: &PgPool, templates: &[Template]) -> Result
         if &new == id {
             continue;
         }
-        let taken: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app_applets WHERE id = $1)")
+        let taken: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app_skills WHERE id = $1)")
             .bind(&new)
             .fetch_one(&mut *tx)
             .await?;
@@ -110,7 +113,7 @@ pub(super) async fn move_to_names(db: &PgPool, templates: &[Template]) -> Result
             tracing::warn!(old = %id, new = %new, "a row already has this skill's new id; leaving the old row as it is");
             continue;
         }
-        sqlx::query("UPDATE app_applets SET id = $1, former_id = $2, updated_at = now() WHERE id = $2")
+        sqlx::query("UPDATE app_skills SET id = $1, former_id = $2, updated_at = now() WHERE id = $2")
             .bind(&new)
             .bind(id)
             .execute(&mut *tx)
@@ -160,7 +163,7 @@ mod tests {
             ("applet_user__water_log", "Water log", "ai"),
             ("applet_gone", "Gone", "system"),
         ] {
-            sqlx::query("INSERT INTO app_applets (id, name, owner) VALUES ($1, $2, $3)")
+            sqlx::query("INSERT INTO app_skills (id, name, owner) VALUES ($1, $2, $3)")
                 .bind(id)
                 .bind(name)
                 .bind(owner)
@@ -168,12 +171,12 @@ mod tests {
                 .await
                 .unwrap();
         }
-        sqlx::query("INSERT INTO app_applet_runs (id, applet_id, status) VALUES ('run_1', 'applet_user__water_log', 'success')")
+        sqlx::query("INSERT INTO app_skill_runs (id, skill_id, status) VALUES ('run_1', 'applet_user__water_log', 'success')")
             .execute(&pool)
             .await
             .unwrap();
         sqlx::query(
-            "INSERT INTO app_applet_schema_migrations (applet_id, version, name, checksum) \
+            "INSERT INTO app_skill_schema_migrations (skill_id, version, name, checksum) \
              VALUES ('applet_user__water_log', 1, 'schema', 'x')",
         )
         .execute(&pool)
@@ -183,11 +186,11 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO app_note_dismissals (key) VALUES ('applet:applet_google_gmail_sync_cred_1a2b')")
+        sqlx::query("INSERT INTO app_note_dismissals (key) VALUES ('skill:applet_google_gmail_sync_cred_1a2b')")
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO app_visits (kind, record_id) VALUES ('applet', 'applet_user__water_log')")
+        sqlx::query("INSERT INTO app_visits (kind, record_id) VALUES ('skill', 'applet_user__water_log')")
             .execute(&pool)
             .await
             .unwrap();
@@ -202,7 +205,7 @@ mod tests {
         assert_eq!(move_to_names(&pool, &catalog).await.unwrap(), 2);
 
         let rows: Vec<(String, Option<String>)> =
-            sqlx::query_as("SELECT id, former_id FROM app_applets ORDER BY id").fetch_all(&pool).await.unwrap();
+            sqlx::query_as("SELECT id, former_id FROM app_skills ORDER BY id").fetch_all(&pool).await.unwrap();
         assert_eq!(
             rows,
             [
@@ -215,10 +218,10 @@ mod tests {
             let pool = pool.clone();
             async move { sqlx::query_scalar::<_, String>(sql).fetch_one(&pool).await.unwrap() }
         };
-        assert_eq!(one("SELECT applet_id FROM app_applet_runs WHERE id = 'run_1'").await, "water-log");
-        assert_eq!(one("SELECT applet_id FROM app_applet_schema_migrations").await, "water-log");
+        assert_eq!(one("SELECT skill_id FROM app_skill_runs WHERE id = 'run_1'").await, "water-log");
+        assert_eq!(one("SELECT skill_id FROM app_skill_schema_migrations").await, "water-log");
         assert_eq!(one("SELECT url FROM app_pins").await, "/applet/water-log?panel=info");
-        assert_eq!(one("SELECT key FROM app_note_dismissals").await, "applet:google-gmail-sync.cred_1a2b");
+        assert_eq!(one("SELECT key FROM app_note_dismissals").await, "skill:google-gmail-sync.cred_1a2b");
         assert_eq!(one("SELECT record_id FROM app_visits").await, "water-log");
         assert_eq!(one("SELECT ui_preferences->>'background' FROM app_assistant_profile").await, "site:water-log");
         assert_eq!(one("SELECT ui_preferences->>'glass' FROM app_assistant_profile").await, "low");

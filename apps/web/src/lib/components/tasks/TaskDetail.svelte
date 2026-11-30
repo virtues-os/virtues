@@ -24,6 +24,7 @@
 	import DuePicker from '$lib/components/tasks/DuePicker.svelte';
 	import { DURATION_CHOICES, durationLabel } from '$lib/tasks/duration';
 	import RemindChoices from '$lib/components/tasks/RemindChoices.svelte';
+	import LaterClock from '$lib/components/tasks/LaterClock.svelte';
 	import { remindLabel, remindPhrase, reminderState } from '$lib/tasks/reminders';
 	import { slide } from '$lib/utils/transitions';
 	import TaskHome from '$lib/components/tasks/TaskHome.svelte';
@@ -165,8 +166,12 @@
 		return true;
 	}
 
-	/** Remind you of the task at `when`. It leaves the Inbox until then. */
-	async function remind(when: Date) {
+	/**
+	 * Set the task for later, at `when`. It leaves the Inbox until then. A
+	 * task has one such time: the new one is saved first, then any other
+	 * time still to come is taken off.
+	 */
+	async function remind(when: Date, others: string[]) {
 		if (!task) return;
 		const id = task.id;
 		try {
@@ -175,23 +180,28 @@
 				const saved = await addTaskReminder(id, when.toISOString());
 				if (fetched?.id === id) fetched = saved;
 			}
-			toast(`You'll see it again ${remindPhrase(when, new Date())}`);
+			toast(`Back ${remindPhrase(when, new Date())}`);
 		} catch (e) {
-			toast.error("Your server couldn't save that reminder", { description: e instanceof Error ? e.message : undefined });
+			toast.error("Your server couldn't move that task to later", { description: e instanceof Error ? e.message : undefined });
+			return;
 		}
+		await unremind(others);
 	}
 
-	async function unremind(reminderId: string) {
+	/** Take times off the task. With every time still to come gone, it is back in the Inbox. */
+	async function unremind(reminderIds: string[]) {
 		if (!task) return;
 		const id = task.id;
 		try {
-			if (tasksStore.find(id)) await tasksStore.unremind(id, reminderId);
-			else {
-				const saved = await removeTaskReminder(id, reminderId);
-				if (fetched?.id === id) fetched = saved;
+			for (const reminderId of reminderIds) {
+				if (tasksStore.find(id)) await tasksStore.unremind(id, reminderId);
+				else {
+					const saved = await removeTaskReminder(id, reminderId);
+					if (fetched?.id === id) fetched = saved;
+				}
 			}
 		} catch (e) {
-			toast.error("Your server couldn't remove that reminder", { description: e instanceof Error ? e.message : undefined });
+			toast.error("Your server couldn't bring that task back", { description: e instanceof Error ? e.message : undefined });
 		}
 	}
 
@@ -285,6 +295,8 @@
 	let statusOpen = $state(false);
 	let timeOpen = $state(false);
 	let remindOpen = $state(false);
+	/** The Later menu has moved on from its two choices to picking a new time. */
+	let changing = $state(false);
 	/** The history is closed until you open it. */
 	let historyOpen = $state(false);
 	$effect(() => {
@@ -513,34 +525,29 @@
 			{/if}
 
 			{#if !closed}
-				<!-- The reminders still to come, each with a menu that takes it off,
-				     then the way to set one. A reminder keeps the task out of the
-				     Inbox until its time. -->
-				<dt>{upcoming.length > 1 ? 'Reminders' : 'Reminder'}</dt>
-				<dd class="many">
-					{#each upcoming as r (r.id)}
-						<Popover placement="bottom-start" offset={4}>
-							{#snippet trigger({ toggle: toggleReminder })}
-								<button type="button" class="val" onclick={toggleReminder}>{remindLabel(new Date(r.remind_at), new Date())}</button>
-							{/snippet}
-							{#snippet children({ close })}
-								<div class="menu" role="menu" aria-label="This reminder">
-									<MenuItem label="Remove this reminder" onclick={() => { close(); void unremind(r.id); }} />
-								</div>
-							{/snippet}
-						</Popover>
-					{/each}
-					<Popover bind:open={remindOpen} placement="bottom-start" offset={4}>
+				<!-- When the task comes back to the Inbox, if you set it for later.
+				     It has one time: a menu changes it or brings the task back now. -->
+				{@const until = upcoming.length > 0 ? new Date(upcoming[0].remind_at) : null}
+				<dt>Later</dt>
+				<dd>
+					<Popover bind:open={remindOpen} placement="bottom-start" offset={4} onClose={() => (changing = false)}>
 						{#snippet trigger({ toggle: toggleRemind })}
-							<button type="button" class="val unset" aria-label={upcoming.length > 0 ? 'Add a reminder' : undefined} onclick={toggleRemind}>
-								{#if upcoming.length > 0}<Icon icon="mynaui:plus" width="14" />{:else}None{/if}
+							<button type="button" class="val" class:unset={!until} onclick={toggleRemind}>
+								{#if until}<LaterClock size={14} />{remindLabel(until, new Date())}{:else}None{/if}
 							</button>
 						{/snippet}
 						{#snippet children({ close })}
-							<div class="menu">
-								<RemindChoices onPick={(when) => { close(); void remind(when); }} />
-								<p class="menu-note">It leaves the Inbox until then.</p>
-							</div>
+							{#if until && !changing}
+								<div class="menu" role="menu" aria-label="Later">
+									<MenuItem label="Change the time…" onclick={() => (changing = true)} />
+									<MenuItem label="Bring it back now" onclick={() => { close(); void unremind(upcoming.map((r) => r.id)); }} />
+								</div>
+							{:else}
+								<div class="menu">
+									<RemindChoices onPick={(when) => { close(); void remind(when, upcoming.map((r) => r.id)); }} />
+									<p class="menu-note">It leaves the Inbox until then.</p>
+								</div>
+							{/if}
 						{/snippet}
 					</Popover>
 				</dd>
@@ -661,10 +668,6 @@
 		min-height: 28px;
 		margin: 0;
 		color: var(--color-foreground);
-	}
-	.props dd.many {
-		flex-wrap: wrap;
-		gap: 0 8px;
 	}
 	/* A value that opens its choices. It sits on the column's left edge and
 	   shows its box on hover. */

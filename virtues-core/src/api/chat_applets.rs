@@ -98,7 +98,7 @@ pub fn menu(off: &std::collections::HashSet<String>) -> Menu {
 
 /// The applets turned off, which the menu leaves out.
 pub async fn off_applets(pool: &sqlx::PgPool) -> crate::error::Result<std::collections::HashSet<String>> {
-    let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM app_applets WHERE NOT enabled OR archived_at IS NOT NULL")
+    let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM app_skills WHERE NOT enabled OR archived_at IS NOT NULL")
         .fetch_all(pool)
         .await?;
     Ok(ids.into_iter().collect())
@@ -248,7 +248,7 @@ fn parse_saved(src: &str) -> Result<SavedSkill, String> {
                 for t in value.split(',').map(str::trim).filter(|t| !t.is_empty()) {
                     let t = match t {
                         "setup_applet" | "list_applets" | "get_applet" | "edit_applet" | "delete_applet"
-                        | "run_applet" => "applet",
+                        | "run_applet" => "skill",
                         "code_interpreter" => "shell",
                         other => other,
                     };
@@ -286,7 +286,7 @@ mod tests {
         assert_eq!(menu.create.as_ref().map(|c| c.name.as_str()), Some(CREATE_APPLET));
         assert!(!names.contains(&CREATE_APPLET));
         let create = turn_named(CREATE_APPLET).expect("new-skill resolves");
-        assert_eq!(create.tools, ["applet"]);
+        assert_eq!(create.tools, ["skill"]);
     }
 
     /// A skill turned off is not offered, and the create row stays.
@@ -309,7 +309,7 @@ mod tests {
                    tools: sql_query, code_interpreter, list_applets, save_skill\nmax_steps: 20\n\
                    max_cost_usd: 2.5\nmax_minutes: 8\nmodel: deep\n---\nSay what grew.\n";
         let saved = parse_saved(src).unwrap();
-        assert_eq!(saved.tools, ["sql_query", "shell", "applet"]);
+        assert_eq!(saved.tools, ["sql_query", "shell", "skill"]);
         assert_eq!((saved.max_cost_usd, saved.max_minutes, saved.deep), (2.5, 8, true));
         assert_eq!(saved.body, "Say what grew.");
         assert!(parse_saved("no frontmatter").is_err());

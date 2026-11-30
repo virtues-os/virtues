@@ -230,6 +230,18 @@
 	/** Pairing with the server an install here just made. The page stays on
 	 *  the install while it runs. */
 	let pairingInstall = $state(false);
+	/** Paired, and waiting for the server to answer through this device's
+	 *  new connection before Setup goes on. */
+	let connecting = $state(false);
+
+	/** "Show details" is open under the install. */
+	let detailsOpen = $state(false);
+	let detailsEl = $state<HTMLPreElement | null>(null);
+	/** Keep the newest line in view while the details are open. */
+	$effect(() => {
+		void install?.log?.length;
+		if (detailsEl) detailsEl.scrollTop = detailsEl.scrollHeight;
+	});
 
 	/** The install line was just copied. */
 	let copied = $state(false);
@@ -266,13 +278,14 @@
 	 *  last section the installer started is under way (or failed, with
 	 *  `installError`), the ones before it are done, the rest to come. A
 	 *  section the installer names that this list doesn't know goes after
-	 *  the known ones. */
+	 *  the known ones. The furthest section seen counts, so a section the
+	 *  installer names again never moves the bar back. */
 	const installRows = $derived.by(() => {
 		const seen = install?.phases ?? [];
 		const sections = [...INSTALL_STEPS];
 		for (const p of seen) if (!sections.includes(p)) sections.push(p);
 		const rows = [...sections, `Pairing ${thisComputer} with it`];
-		const at = pairingInstall ? rows.length - 1 : seen.length ? rows.indexOf(seen[seen.length - 1]) : -1;
+		const at = pairingInstall ? rows.length - 1 : Math.max(-1, ...seen.map((p) => rows.indexOf(p)));
 		return rows.map((label, i) => ({
 			label,
 			state: i < at ? "done" : i === at ? (installError ? "failed" : "current") : "pending",
@@ -538,7 +551,12 @@
 		if (fingerprint) return;
 		// Long enough to read the name.
 		await new Promise((r) => setTimeout(r, 1500));
-		await onpaired();
+		connecting = true;
+		try {
+			await onpaired();
+		} finally {
+			connecting = false;
+		}
 	}
 
 	/** The fingerprint didn't match: forget that server and go back to the
@@ -735,6 +753,12 @@
 				{:else}
 					<p class="setup-quiet">Keep {thisComputer} awake until it finishes.</p>
 				{/if}
+				{#if install?.log?.length}
+					<TextAction quiet onclick={() => (detailsOpen = !detailsOpen)}>{detailsOpen ? "Hide details" : "Show details"}</TextAction>
+					{#if detailsOpen}
+						<pre class="server-install-log" bind:this={detailsEl} aria-label="The installer's output">{install.log.join("\n")}</pre>
+					{/if}
+				{/if}
 			</div>
 			<aside class="server-install-aside">
 				<span class="server-install-pic"><ServerPicture kind="here" /></span>
@@ -758,6 +782,8 @@
 		{/if}
 		{#if pairedNote}
 			<p>{pairedNote}</p>
+		{:else if connecting}
+			<p class="setup-quiet server-connecting"><svg class="server-install-spin" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="10" cy="10" r="8" /><path d="M10 2a8 8 0 0 1 8 8" /></svg> Connecting to {pairedName === "Your server" ? "your server" : pairedName}. This can take a minute.</p>
 		{/if}
 	{:else if phase === "looking"}
 		<p class="setup-quiet">If {here} asks to find devices on your network, allow it.</p>
@@ -1133,6 +1159,25 @@
 		gap: 4px;
 		margin: 8px 0 24px;
 	}
+	.server-install-log {
+		max-height: 240px;
+		margin: 0;
+		padding: 12px;
+		overflow: auto;
+		border-radius: var(--radius-md);
+		background: var(--color-surface);
+		font-family: var(--font-mono); /* design-ok: the installer's own output, as a terminal prints it */
+		font-size: var(--text-caption);
+		line-height: 16px;
+		color: var(--color-foreground-muted);
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	.server-connecting {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
 	.server-install-part {
 		position: relative;
 		overflow: hidden;
@@ -1146,8 +1191,9 @@
 	.server-install-part[data-state="failed"] {
 		background: var(--color-error);
 	}
-	/* The section under way fills slowly back and forth: the installer says
-	   when a section starts, not how far along it is. */
+	/* The section under way fills slowly toward its end and holds there: the
+	   installer says when a section starts, not how far along it is, and a
+	   fill that moved back read as the install going backwards. */
 	.server-install-part[data-state="current"]::after {
 		content: "";
 		position: absolute;
@@ -1155,7 +1201,7 @@
 		width: 40%;
 		border-radius: var(--radius-xs);
 		background: var(--color-primary);
-		animation: server-install-fill 6s ease-in-out infinite alternate;
+		animation: server-install-fill 90s cubic-bezier(0.1, 0.6, 0.3, 1) forwards;
 	}
 	@keyframes server-install-fill {
 		from {

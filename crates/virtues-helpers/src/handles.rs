@@ -76,6 +76,37 @@ pub fn normalized_handles<'a>(
     out
 }
 
+/// Does this address belong to a machine rather than a person?
+///
+/// Narrow on purpose. Entity resolution uses it only to *refuse* a new
+/// person, and an email thread only automated senders wrote is kept without
+/// a title or summary. For a person: a false
+/// positive costs one person you can still add by hand, a false negative a
+/// robot on your People list.
+pub fn is_automated_address(addr: &str) -> bool {
+    let Some((local, domain)) = addr.rsplit_once('@') else {
+        return true;
+    };
+    let local = local.split('+').next().unwrap_or(local).to_ascii_lowercase();
+    let domain = domain.to_ascii_lowercase();
+    // Rooms, resource calendars and group calendars are attendees, not people.
+    if domain.ends_with("calendar.google.com") {
+        return true;
+    }
+    let squashed: String = local.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    const PREFIXES: [&str; 3] = ["noreply", "donotreply", "mailerdaemon"];
+    if PREFIXES.iter().any(|p| squashed.starts_with(p)) {
+        return true;
+    }
+    const EXACT: [&str; 22] = [
+        "notifications", "notification", "notify", "alerts", "alert", "billing",
+        "info", "news", "newsletter", "newsletters", "updates", "postmaster",
+        "bounce", "bounces", "receipts", "receipt", "marketing", "support",
+        "invoice", "invoices", "calendar", "reply",
+    ];
+    EXACT.contains(&squashed.as_str())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -116,5 +147,24 @@ mod tests {
     #[test]
     fn international_is_preserved() {
         assert_eq!(normalize_phone("+44 20 7946 0958").unwrap(), "+442079460958");
+    }
+
+    #[test]
+    fn machines_are_not_people() {
+        for a in [
+            "no-reply@shop.example.com",
+            "noreply+1234@example.com",
+            "do_not_reply@example.com",
+            "notifications@example.com",
+            "info@example.com",
+            "c_123abc@resource.calendar.google.com",
+            "team_abc@group.calendar.google.com",
+            "not-an-address",
+        ] {
+            assert!(is_automated_address(a), "{a}");
+        }
+        for a in ["nick@example.com", "david.okafor@example.com", "supporting.cast@example.com"] {
+            assert!(!is_automated_address(a), "{a}");
+        }
     }
 }

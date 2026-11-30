@@ -87,6 +87,31 @@ pub struct InstallStatus {
     pub pair: Option<PairLine>,
     /// What went wrong, in a sentence, when `state` is `failed`.
     pub error: Option<String>,
+    /// The installer's last lines, for "Show details": terminal codes
+    /// stripped, the pairing line replaced so its code is not shown twice.
+    pub log: Vec<String>,
+}
+
+/// How many of the installer's lines the status keeps.
+const LOG_LINES: usize = 200;
+
+/// Keep one line of the installer's output for "Show details".
+fn keep_line(s: &mut InstallStatus, raw: &str) {
+    let line = strip_ansi(raw);
+    let line = line.trim_end();
+    if line.trim().is_empty() {
+        return;
+    }
+    let line = if line.trim_start().starts_with(PAIR_MARK) {
+        "(the pairing code, used by this page)".to_string()
+    } else {
+        line.to_string()
+    };
+    s.log.push(line);
+    if s.log.len() > LOG_LINES {
+        let over = s.log.len() - LOG_LINES;
+        s.log.drain(..over);
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, PartialEq)]
@@ -251,7 +276,10 @@ fn follow(log: &Path, reading: &AtomicBool) {
                     while let Some(end) = partial.find('\n') {
                         let line: String = partial.drain(..=end).collect();
                         let seen = read_line(&line);
-                        update(|s| apply(s, seen));
+                        update(|s| {
+                            keep_line(s, &line);
+                            apply(s, seen)
+                        });
                     }
                 }
             }
@@ -259,7 +287,10 @@ fn follow(log: &Path, reading: &AtomicBool) {
         if !more {
             if !partial.is_empty() {
                 let seen = read_line(&partial);
-                update(|s| apply(s, seen));
+                update(|s| {
+                    keep_line(s, &partial);
+                    apply(s, seen)
+                });
             }
             return;
         }
@@ -488,6 +519,21 @@ mod tests {
             Seen::Fatal("Virtues needs macOS 26.2 or later, and this Mac runs macOS 15.1.".into())
         );
         assert_eq!(read_line("  x  must be run as root.\n"), Seen::Fatal("must be run as root.".into()));
+    }
+
+    #[test]
+    fn details_keep_plain_lines_hide_the_code_and_stay_short() {
+        let mut s = InstallStatus::default();
+        keep_line(&mut s, "  \u{1b}[1m∴\u{1b}[0m  Pre-flight\n");
+        keep_line(&mut s, "   \n");
+        keep_line(&mut s, "VIRTUES_PAIR {\"code\":\"123456\"}\n");
+        assert_eq!(s.log, ["  ∴  Pre-flight", "(the pairing code, used by this page)"]);
+        assert!(!s.log.iter().any(|l| l.contains("123456")));
+        for i in 0..(LOG_LINES + 5) {
+            keep_line(&mut s, &format!("line {i}\n"));
+        }
+        assert_eq!(s.log.len(), LOG_LINES);
+        assert_eq!(s.log.last().map(String::as_str), Some(format!("line {}", LOG_LINES + 4).as_str()));
     }
 
     #[test]

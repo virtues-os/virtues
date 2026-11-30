@@ -104,9 +104,14 @@ export default defineConfig(({ mode }) => {
 					target: env.BACKEND_URL || 'http://localhost:8000',
 					changeOrigin: true
 				},
-				// Applet face runtime — sandboxed-iframe HTML/JS/CSS served by
-				// core (the `/api/face/query` bridge already rides `/api`). The
-				// `/service` proxy fronts service-URL faces the same way.
+				// A skill's view — sandboxed-iframe HTML/JS/CSS served by core
+				// (the `/api/view/query` bridge already rides `/api`). `/face`
+				// is the path before the rename to skills. The `/service` proxy
+				// fronts service-URL views the same way.
+				'/view': {
+					target: env.BACKEND_URL || 'http://localhost:8000',
+					changeOrigin: true
+				},
 				'/face': {
 					target: env.BACKEND_URL || 'http://localhost:8000',
 					changeOrigin: true

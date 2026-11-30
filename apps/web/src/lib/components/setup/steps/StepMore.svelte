@@ -32,10 +32,8 @@
 	`connect_world` step, which it counts done once something is also sending,
 	and records on this device how the step was left (`setup.pass`), so the
 	Setup bar can say "Connected" or "Not now".
-	It also starts the server's setup pass (POST /api/setup/pass), so the
-	pass reads what the devices, chats and connections sent while the person
-	reaches Meet yourself. Meet yourself starts it too; the call is
-	idempotent.
+	It does not start the server's setup pass: Meet yourself does, after it
+	has asked whether there is enough to read (MeetGate).
 -->
 <script lang="ts">
 	import { onMount } from "svelte";
@@ -49,7 +47,6 @@
 	import {
 		listCredentials,
 		listSourceCatalog,
-		startSetupPass,
 		type Credential,
 		type SourceCatalogItem,
 	} from "$lib/api/client";
@@ -169,9 +166,6 @@
 	async function moveOn(how: "continued" | "skipped") {
 		if (moving) return;
 		moving = true;
-		// Nobody waits on it. A server whose AI is not connected yet refuses
-		// it (400), and Meet yourself asks again.
-		startSetupPass().catch((e) => console.info("[setup] the setup pass did not start here; Meet yourself asks again", e));
 		try {
 			await gettingStarted.skip("connect_world", true);
 		} catch (e) {
@@ -285,7 +279,7 @@
 	{#if error}<p role="alert">{error}</p>{/if}
 
 	{#snippet actions()}
-		<p class="more-note">When you go on, your server starts writing up your last two weeks.</p>
+		<p class="more-note">Next, your server reads your last week.</p>
 		{#if anyConnected}
 			<Button disabled={moving} onclick={() => moveOn("continued")}>Continue</Button>
 		{:else}

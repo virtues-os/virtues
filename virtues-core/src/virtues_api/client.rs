@@ -331,7 +331,7 @@ pub const SKILL_RUN_LIMIT: &str = "skill_run_limit";
 /// refusal to return in place of the call, or `None` to make it.
 async fn refusal_for(pool: &PgPool, run_id: &str, body: &Value) -> Result<Option<ApiResponse>> {
     let row: Option<(String, Value)> = sqlx::query_as(
-        "SELECT a.id, a.config FROM app_applet_runs r JOIN app_applets a ON a.id = r.applet_id WHERE r.id = $1",
+        "SELECT a.id, a.config FROM app_skill_runs r JOIN app_skills a ON a.id = r.skill_id WHERE r.id = $1",
     )
     .bind(run_id)
     .fetch_optional(pool)
@@ -362,7 +362,7 @@ async fn refusal_for(pool: &PgPool, run_id: &str, body: &Value) -> Result<Option
     }
     if let Some(cap) = crate::applet_runner::limits::Limits::from_config(&config).max_llm_cost_micros {
         let spent: i64 =
-            sqlx::query_scalar("SELECT COALESCE(SUM(cost_micros), 0)::bigint FROM app_ai_calls WHERE applet_run_id = $1")
+            sqlx::query_scalar("SELECT COALESCE(SUM(cost_micros), 0)::bigint FROM app_ai_calls WHERE skill_run_id = $1")
                 .bind(run_id)
                 .fetch_one(pool)
                 .await
@@ -1993,13 +1993,13 @@ mod skill_model_tests {
     use super::*;
 
     async fn skill(pool: &PgPool, id: &str, config: Value) {
-        sqlx::query("INSERT INTO app_applets (id, name, owner, config) VALUES ($1, $1, 'system', $2)")
+        sqlx::query("INSERT INTO app_skills (id, name, owner, config) VALUES ($1, $1, 'system', $2)")
             .bind(id)
             .bind(config)
             .execute(pool)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO app_applet_runs (id, applet_id, trigger) VALUES ($1, $2, 'cron')")
+        sqlx::query("INSERT INTO app_skill_runs (id, skill_id, trigger) VALUES ($1, $2, 'cron')")
             .bind(format!("run_{id}"))
             .bind(id)
             .execute(pool)
@@ -2023,7 +2023,7 @@ mod skill_model_tests {
         skill(&pool, "applet_reader", json!({ "models": ["lite"], "limits": { "max_llm_cost": 0.05 } })).await;
         assert!(refusal_for(&pool, "run_applet_reader", &body).await.unwrap().is_none());
         sqlx::query(
-            "INSERT INTO app_ai_calls (id, feature, model, prompt_tokens, completion_tokens, reasoning_tokens, cost_micros, route, applet_run_id) \
+            "INSERT INTO app_ai_calls (id, feature, model, prompt_tokens, completion_tokens, reasoning_tokens, cost_micros, route, skill_run_id) \
              VALUES ('call_1', 'test', 'example/model', 1, 1, 0, 50000, 'wallet', 'run_applet_reader')",
         )
         .execute(&pool)

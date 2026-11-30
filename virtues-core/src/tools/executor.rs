@@ -94,7 +94,7 @@ pub struct ToolContext {
     /// handler — applet runs and subagents build their context without it.
     pub sudo: bool,
     /// The applet whose prompt this turn or run follows: a `/name` turn or
-    /// an applet's run. `use_applet` then reads only that applet's files.
+    /// an applet's run. `use_skill` then reads only that applet's files.
     pub own_applet: Option<String>,
     /// The applet run this call is part of, so what the run's `shell` reaches
     /// is recorded on it. `None` outside an applet run.
@@ -324,7 +324,7 @@ impl ToolExecutor {
         // these meant the model could not run the daily digest without being
         // asked, but could rewrite what the digest says and set it to fire
         // hourly, silently.
-        "applet",
+        "skill",
         // Deletes rows, in the person's own record.
         "sql_write",
         // Real money, per call.
@@ -346,11 +346,11 @@ impl ToolExecutor {
         if !Self::PERMISSION_REQUIRED.contains(&tool_name) {
             return Ok(None);
         }
-        let applet_action = (tool_name == "applet")
+        let applet_action = (tool_name == "skill")
             .then(|| super::applet_management::action(arguments))
             .flatten();
         // Listing and reading applets change nothing.
-        if tool_name == "applet" && super::applet_management::is_read(arguments) {
+        if tool_name == "skill" && super::applet_management::is_read(arguments) {
             return Ok(None);
         }
         if tool_name == super::google::CALENDAR_TOOL && !super::google::is_delete(arguments) {
@@ -405,7 +405,7 @@ impl ToolExecutor {
                         "generate_image" => ("an image".to_string(), "generate"),
                         "calendar_event" => ("an event on your calendar".to_string(), "delete"),
                         // Setup names the applet it writes, new or changed.
-                        "applet" => (
+                        "skill" => (
                             arguments
                                 .get("name")
                                 .and_then(|v| v.as_str())
@@ -684,12 +684,12 @@ impl ToolExecutor {
                 }
             }
             // Applets: list / get / setup / edit / run / delete, by `action`
-            "applet" => {
+            "skill" => {
                 super::applet_management::execute(&self._pool, self.yjs_state.as_ref(), arguments, context).await
             }
             super::use_applet::TOOL => super::use_applet::execute(&arguments, context.own_applet.as_deref()),
             // Applet memory (persistent scratchpad for actions across runs)
-            "update_applet_memory" => self.execute_update_applet_memory(arguments, context).await,
+            "update_skill_memory" => self.execute_update_applet_memory(arguments, context).await,
             // Dayline event CRUD (used by hourly/EOD actions)
             // Project item fetch (for attached project context lens)
             "get_project_item" => self.execute_get_project_item(arguments).await,

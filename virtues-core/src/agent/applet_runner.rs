@@ -143,7 +143,7 @@ pub async fn run_agent_loop(
             },
             tool_context,
             max_cost_micros: limits.max_llm_cost_micros,
-            feature: "applet",
+            feature: "skill",
             applet_run_id: Some(run_id.to_string()),
         },
         config,

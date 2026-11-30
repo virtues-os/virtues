@@ -22,6 +22,7 @@ const ROUTE_TO_TYPE: Record<string, string> = {
 	'/sources': 'source',
 	'/source': 'source',
 	'/record': 'record',
+	'/conversation': 'conversation',
 };
 
 // Entity type → iconify icon name (for typed pills). All registered in icons.ts.
@@ -38,6 +39,7 @@ const TYPE_TO_ICON: Record<string, string> = {
 	year: 'mynaui:calendar',
 	source: 'mynaui:at',
 	record: 'mynaui:database',
+	conversation: 'mynaui:chat-messages',
 };
 
 /** Icon name for an entity type (falls back to the generic @ icon). */

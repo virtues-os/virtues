@@ -1,5 +1,4 @@
 [
-  "applet",
   "browse",
   "browser_click",
   "browser_handoff",
@@ -31,14 +30,15 @@
   "set_thread_status",
   "shell",
   "show",
+  "skill",
   "skip_step",
   "sql_query",
   "sql_write",
   "sudo",
   "think",
-  "update_applet_memory",
+  "update_skill_memory",
   "update_task",
-  "use_applet",
+  "use_skill",
   "web_search",
   "write_it_up"
 ]

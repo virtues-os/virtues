@@ -1,13 +1,26 @@
 ---
 title: Meet yourself
-description: The last step of Setup in Virtues, where your server reads your last two weeks, shows what it found and suggests threads to start with.
+description: The last step of Setup in Virtues, where your server reads your last week, shows what it found and suggests threads to start with.
 updated: 2026-11-29
 ---
 
-Meet yourself is the last step of Setup, after Connections. When you leave
-Connections, your server starts a one-time setup pass with the AI you
-connected. Meet yourself waits while the pass reads, then shows what it
-found, then suggests threads to start with.
+Meet yourself is the last step of Setup, after Connections. It starts a
+one-time setup pass with the AI you connected, waits while the pass reads,
+then shows what it found, then suggests threads to start with.
+
+## When there's little to read
+
+Meet yourself is written from your last week. Before the pass starts, your
+server checks whether at least three of those days have enough to write a
+page from, and whether anything has come from an iPhone. If not, the page
+says **Your server has little to read yet**, names the sources it already
+has, and lists what would add the most, each with **Connect**: your iPhone
+(sleep, places, favorite photos), your mail, and your bank.
+
+- **Continue with what's here** starts the pass on what your server has.
+- **Skip for now** goes into Virtues. Your server writes each day as it
+  ends. Once there is enough to read, Virtues starts the pass and tells you
+  when Meet yourself is ready, with **Open**.
 
 ## While your server reads
 
@@ -15,15 +28,16 @@ The first screen lists what your server is doing, in order:
 
 1. Matching the people across your contacts, calendar and mail.
 2. Finding what you're in the middle of.
-3. Writing your last two weeks, one day at a time, oldest first. The screen
+3. Writing your last week, one day at a time, oldest first. The screen
    says which day is written and which is next.
 4. Looking for patterns in your own history.
 5. Putting together Meet yourself.
 
 Under the list, a ring for each source you connected shows whether your
-server is still reading it. This takes a few minutes. Choose **Open Virtues
-now** to go into the app while it works. Your server keeps going, and Meet
-yourself waits for you.
+server is still reading it. The screen says about how many minutes are
+left, usually about fifteen. Choose **Open Virtues now** to go into the
+app while it works. Your server keeps going, and when Meet yourself is
+ready, Virtues says so with **Open**.
 
 ## What your server found
 
@@ -31,42 +45,51 @@ When the pass is done, Meet yourself shows what it made as cards on one
 page you can drag around. In a narrow window or on a phone, the cards are
 one column you scroll. Choose a card to open what it rests on.
 
-**Meet yourself** stands in the middle with two sentences under it: what
-your life is about right now, and what has run through it for years. Above
-it are your last two weeks, one day at a time, and each written day opens
-its page. Below it is your first read: a short piece about your two weeks,
-written from your day pages and findings and saved as a page you can keep,
-edit or delete.
+Every line your AI wrote stands beside the record it rests on, so you can
+check it at a glance.
 
-On one side, **Over the years**:
+**Meet yourself** stands in the middle with a sentence about what your life
+is about right now. Under it are the records that sentence rests on, such as
+a mail, a calendar entry or a day page, and each opens. A second sentence
+says what has run through your life for years, when your server has that
+history. Below is your first read: a short piece about your week, written
+from your day pages and findings and saved as a page you can keep, edit or
+delete.
 
-- **From your favorites.** Photos you marked as favorites on your iPhone,
-  newest first, from any year. Each shows what you wrote on it, or the
-  place you named where it was taken, and when.
-- **Places you go back to.** Places on your calendar across at least two
-  years, said in words, such as "summers since 2021" or "2022 and 2025".
-  Call links and places you go to all the time, such as an office, are left
-  out.
-- **People who've been around.** People who first wrote to you at least two
-  years ago and wrote lately, in name order, with the year it started.
-- **From your own data.** Parts of your own history set side by side, such
-  as how you sleep before an early start, or from June to August against
-  December to February. A finding shows only when the difference is clear,
-  with a small chart and a line that says what was compared.
+On one side is your week as pictures, read on your server in code:
 
-On the other side, **These two weeks**:
+- **Your week.** Your calendar as blocks, a column a day from morning to
+  night. Each block opens its event.
+- **Who you talked with.** The people who wrote to you this week, in name
+  order, with their latest message.
+- **Sleep each night**, beside your usual range, the middle half of your
+  nights in the three months before.
+- **When you write.** The hours of the day you send messages, as shade,
+  with no numbers.
+- **Where you went**, from the places you named, and what's **coming up**
+  on your calendar.
+- **Your server can't see these yet.** Until your iPhone sends anything,
+  a card says what is missing, your sleep, the places you went and your
+  photos, with **Connect your iPhone**.
 
-- **Sleep each night.** Each night of the two weeks beside your usual
-  range, the middle half of your nights in the three months before. The
-  range shows once there are enough of those nights.
-- **Where you went**, from the places you named.
-- **Your server noticed.** Your server looks through your records once more
-  for things the other cards don't show, such as a place you went back to.
-  These cards appear when they're ready.
+On the other side:
+
 - **What you're in the middle of.** The threads your server suggests from
-  your last 30 days.
-- **A line from your days**, word for word, what's **coming up** on your
-  calendar, and the people your day pages name.
+  your last 30 days, each with the records it rests on.
+- **Your server noticed.** Your server looks through your records once more
+  for things the other cards don't show. A find shows only when it names a
+  record you can open.
+- **A line from your days**, word for word.
+- **From your favorites.** Photos you marked as favorites on your iPhone,
+  newest first, from any year.
+- **Places you go back to** and **people who've been around**, from your
+  calendar and messages across at least two years.
+- **From your own data.** Parts of your own history set side by side, such
+  as how you sleep from June to August against December to February, with
+  a small chart.
+
+When one side has nothing to show, the other side's cards spread across
+both.
 
 What you chose on the Welcome page sets which cards stand first on each
 side. Nothing on the page counts or ranks anything you did.

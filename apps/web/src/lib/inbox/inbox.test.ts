@@ -312,11 +312,11 @@ describe('buildItems', () => {
 	});
 
 	it('marks a problem on your server with a warning, and a page an applet wrote with a page', () => {
-		const wrote: AttentionItem = { key: 'applet_new:r1', kind: 'applet_new', title: 'Morning brief wrote Monday', body: 'Open it to read the page.', route: '/applet/a' };
+		const wrote: AttentionItem = { key: 'skill_new:r1', kind: 'skill_new', title: 'Morning brief wrote Monday', body: 'Open it to read the page.', route: '/applet/a' };
 		const items = buildItems({ tasks: [], notes: [], attention: [alert, wrote], active: new Set(), now: NOW });
 		const glyph = (key: string) => items.find((i) => i.key === `attention:${key}`)?.glyph;
 		expect(glyph('backup')).toBe('mynaui:danger-triangle');
-		expect(glyph('applet_new:r1')).toBe('mynaui:file-text');
+		expect(glyph('skill_new:r1')).toBe('mynaui:file-text');
 	});
 
 	it('files a note under its first thread, and shows a thread that is not active as none', () => {

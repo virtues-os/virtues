@@ -75,7 +75,7 @@ const BRAND_SPELLINGS: &[(&str, &str)] = &[
 /// Tools every unattended run has whatever `allowed-tools` says: thinking and
 /// its own notes are not permissions. A turn `/name` starts has only what is
 /// listed, `think` included.
-pub(crate) const ALWAYS_ALLOWED_TOOLS: &[&str] = &["think", "update_applet_memory"];
+pub(crate) const ALWAYS_ALLOWED_TOOLS: &[&str] = &["think", "update_skill_memory"];
 
 /// The largest per-run spend `limit` may set.
 const MAX_DOLLARS_PER_RUN: f64 = 10.0;
@@ -242,7 +242,8 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
     if invoke.contains(&Invoke::Assistant) && !has_prompt && command.is_none() && run_sql.is_none() {
         errors.push("`invoke: assistant` lets the assistant start it, but it has no prompt, no `run` and no `gate`, so a run would do nothing.".into());
     }
-    let starts_alone = triggers.schedule.is_some() || triggers.webhook || triggers.watch.is_some();
+    let starts_alone =
+        triggers.schedule.is_some() || triggers.webhook || triggers.watch.is_some() || !triggers.after.is_empty();
     if starts_alone && !has_prompt && command.is_none() && run_sql.is_none() {
         errors.push("`trigger` starts it, but it has no prompt, no `run` and no `gate`, so a run would do nothing.".into());
     }
@@ -354,6 +355,10 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
 
     let former = former_id(meta("id"), dir, &mut errors);
 
+    if let Some(own) = name.as_deref().filter(|n| triggers.after.iter().any(|s| s == n)) {
+        errors.push(format!("`after {own}` would start it when its own run ends, and each run would start the next."));
+    }
+
     if !errors.is_empty() {
         return Err(errors);
     }
@@ -380,6 +385,9 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
     if triggers.watch.is_some() {
         trigger_list.push("data".into());
     }
+    if !triggers.after.is_empty() {
+        trigger_list.push("after".into());
+    }
 
     let mut config = toml::value::Table::new();
     if !limits.is_empty() {
@@ -390,6 +398,9 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
     }
     if let Some(e) = &each {
         config.insert("each".into(), toml::Value::String(e.clone()));
+    }
+    if !triggers.after.is_empty() {
+        config.insert("after".into(), toml::Value::Array(triggers.after.iter().cloned().map(toml::Value::String).collect()));
     }
     if !models.is_empty() {
         config.insert("models".into(), toml::Value::Array(models.into_iter().map(toml::Value::String).collect()));
@@ -643,7 +654,7 @@ pub(crate) fn apply_patch(text: &str, patch: &serde_json::Map<String, serde_json
             "schedule" => {
                 let mut kept: Vec<String> = trigger_entries(&text_of(&meta, "trigger"))
                     .into_iter()
-                    .filter(|t| t == "webhook" || is_watch_entry(t))
+                    .filter(|t| t == "webhook" || is_watch_entry(t) || after_entry(t).is_some())
                     .collect();
                 if let Some(cron) = value.as_str().filter(|c| !c.trim().is_empty()) {
                     kept.insert(0, format!("cron {}", cron.trim()));
@@ -1107,6 +1118,8 @@ struct Triggers {
     webhook: bool,
     /// `new <table>`, `N minutes before <table>` or `N minutes after <table> ends`.
     watch: Option<Watch>,
+    /// `after <skill>`: the skills whose finished runs start this one.
+    after: Vec<String>,
 }
 
 /// `trigger`'s entries. A comma separates two entries, except inside a
@@ -1141,6 +1154,15 @@ fn parse_triggers(value: &str, errors: &mut Vec<String>) -> Triggers {
             out.webhook = true;
             continue;
         }
+        if let Some(skill) = after_entry(part) {
+            let named = !skill.is_empty() && skill.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+            if !named {
+                errors.push(format!("\"{part}\": `after` takes a skill's name, such as `after ios-ingest`."));
+            } else if !out.after.iter().any(|s| s == skill) {
+                out.after.push(skill.to_string());
+            }
+            continue;
+        }
         if is_watch_entry(part) {
             match parse_watch(part) {
                 Ok(_) if out.watch.is_some() => errors.push("`trigger` has more than one data trigger. An applet has one.".into()),
@@ -1168,6 +1190,16 @@ fn parse_triggers(value: &str, errors: &mut Vec<String>) -> Triggers {
 /// The data trigger in a `trigger` value, when it has one that reads.
 pub(crate) fn watch_in(trigger: &str) -> Option<Watch> {
     trigger_entries(trigger).iter().filter(|e| is_watch_entry(e)).find_map(|e| parse_watch(e).ok())
+}
+
+/// The skill an `after <skill>` entry names: this skill starts when a run of
+/// that one ends having processed something. `15 minutes after <table> ends`
+/// is a data trigger and has more words.
+fn after_entry(entry: &str) -> Option<&str> {
+    match entry.split_whitespace().collect::<Vec<_>>().as_slice() {
+        ["after", skill] => Some(skill),
+        _ => None,
+    }
 }
 
 /// Whether a `trigger` entry has a data trigger's shape: `new …`,
@@ -1733,6 +1765,26 @@ mod tests {
 
         let t = ok(&format!("{BASE}\nmetadata:\n  trigger: new data_health_heart_rate\n  gate: select * from new_rows where bpm > 120"), "");
         assert!(t.run_sql.is_some() && t.agent.is_none());
+    }
+
+    #[test]
+    fn a_skill_can_start_after_another_one() {
+        let t = ok(&format!("{BASE}\nmetadata:\n  trigger: after ios-ingest, after mac-ingest, cron 0 */2 * * * *"), "Read it.");
+        assert!(t.triggers.contains(&"after".to_string()) && t.triggers.contains(&"cron".to_string()), "{:?}", t.triggers);
+        let after: Vec<&str> = t.config.as_ref().expect("config")["after"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
+        assert_eq!(after, ["ios-ingest", "mac-ingest"]);
+        assert!(t.watch.is_none(), "`after <skill>` is not a data trigger");
+
+        // With a table and `ends` it is the data trigger it always was.
+        let t = ok(&format!("{BASE}\nmetadata:\n  trigger: 15 minutes after data_health_workout ends"), "Ask how it went.");
+        assert!(t.watch.is_some() && !t.triggers.contains(&"after".to_string()));
+
+        let e = refused(&format!("{BASE}\nmetadata:\n  trigger: after weekly-review"), "Do it.");
+        assert!(e.contains("its own run ends"), "{e}");
+        let e = refused(&format!("{BASE}\nmetadata:\n  trigger: after Ios_Ingest"), "Do it.");
+        assert!(e.contains("takes a skill's name"), "{e}");
+        let e = refused(&format!("{BASE}\nmetadata:\n  trigger: after ios-ingest"), "");
+        assert!(e.contains("a run would do nothing"), "{e}");
     }
 
     #[test]

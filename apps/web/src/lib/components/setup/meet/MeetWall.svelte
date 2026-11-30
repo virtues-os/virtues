@@ -5,33 +5,36 @@
 	your server has. A card you click without dragging opens what it rests
 	on.
 
-	"Meet yourself" stands in the middle with two sentences under it: your
-	life right now, and what has run through it for years (`now_line`,
-	`always_line`, from the compose step). Above it are the two weeks a day
-	at a time, and below it the first read. The left side is "Over the
-	years": favorite photos from any year, the places your calendar goes
-	back to, the people you have messaged for years, and the findings, which
-	compare years of nights. The right side is "These two weeks": each
-	night's sleep beside your usual range, where you went, what your server
-	noticed (the skill's cards fade in when they arrive), the threads you're
-	in the middle of, a line from a day page, what's coming up, and who the
-	days name. Welcome's answer sets which cards stand first on each side
-	(`YEARS_ORDER`, `WEEKS_ORDER`).
+	Every line a model wrote stands beside the record it rests on, so it can
+	be checked at a glance. "Meet yourself" is in the middle with the
+	sentence about now (`now_line`) and its records as chips under it
+	(`now_receipts`), the sentence about the years, and the first read below.
 
-	Nothing on it counts or ranks anything you did: people are in name order
-	with the year they first wrote, places say when in words, and sleep
-	stands beside your own usual range.
+	The left side is your week as pictures, read in code: the calendar as
+	blocks a day (`wall.week`), who you talked with and their latest message
+	(`wall.talked`), each night's sleep beside your usual range, the hours
+	you write (`wall.hours`), where you went, and what's coming up. With
+	nothing from an iPhone, a card says what your server can't see yet. The
+	right side is what you're in the middle of, each thread with its
+	records, what your server noticed (only finds that name a record), a
+	line from a day page, your favorites, and what runs back for years.
+	Welcome's answer orders each side (`WEEK_ORDER`, `REST_ORDER`). When one
+	side has nothing, the other's cards spread across both.
 
-	Below 900px the wall is one column: the title, the first read, the days,
-	then each side under its heading, and the page scrolls.
+	Nothing on it counts or ranks anything you did: people are in name
+	order, places say when in words, sleep stands beside your own usual
+	range, and the hours you write are shade with no numbers.
+
+	Below 900px the wall is one column: the title, the first read, then the
+	cards, and the page scrolls.
 -->
 <script lang="ts">
 	import { onMount, tick } from "svelte";
+	import { goto } from "$app/navigation";
 	import type {
 		SetupDiscovery,
 		SetupFinding,
 		SetupMeet,
-		SetupMeetDay,
 		SetupMeetPhoto,
 		SetupMeetWall,
 		SetupMeetYears,
@@ -68,28 +71,35 @@
 		| { kind: "thread"; key: string; thread: ThreadSuggestion }
 		| { kind: "quote"; key: string; text: string; route: string; label: string }
 		| { kind: "coming_up"; key: string; events: SetupMeetWall["coming_up"] }
-		| { kind: "people"; key: string; people: SetupMeetWall["people"] };
+		| { kind: "week"; key: string; week: NonNullable<SetupMeetWall["week"]> }
+		| { kind: "talked"; key: string; talked: NonNullable<SetupMeetWall["talked"]> }
+		| { kind: "hours"; key: string; hours: number[] }
+		| { kind: "phone"; key: string };
 	type Kind = Item["kind"];
 	type Answer = StartWith | "none";
 
-	/** Which cards stand first on each side, by Welcome's answer. */
-	const YEARS_ORDER: Record<Answer, Kind[]> = {
-		insights: ["finding", "favorites", "people_years", "places_back"],
-		numbers: ["finding", "favorites", "places_back", "people_years"],
-		days: ["favorites", "people_years", "places_back", "finding"],
-		threads: ["people_years", "favorites", "places_back", "finding"],
-		ownership: ["favorites", "people_years", "places_back", "finding"],
-		none: ["favorites", "people_years", "places_back", "finding"],
+	/** Which cards stand first on each side, by Welcome's answer. The left
+	 *  side is your week as pictures; the right is what you're in the middle
+	 *  of and what runs back further. */
+	const WEEK_ORDER: Record<Answer, Kind[]> = {
+		insights: ["week", "talked", "sleep", "hours", "map", "phone", "coming_up"],
+		numbers: ["sleep", "hours", "week", "map", "talked", "phone", "coming_up"],
+		days: ["week", "talked", "map", "sleep", "hours", "phone", "coming_up"],
+		threads: ["week", "coming_up", "talked", "hours", "sleep", "map", "phone"],
+		ownership: ["week", "talked", "sleep", "hours", "map", "phone", "coming_up"],
+		none: ["week", "talked", "sleep", "hours", "map", "phone", "coming_up"],
 	};
-	const WEEKS_ORDER: Record<Answer, Kind[]> = {
-		insights: ["discovery", "sleep", "thread", "map", "quote", "coming_up", "people"],
-		numbers: ["sleep", "map", "discovery", "thread", "quote", "coming_up", "people"],
-		days: ["quote", "map", "sleep", "discovery", "thread", "coming_up", "people"],
-		threads: ["thread", "coming_up", "discovery", "sleep", "map", "quote", "people"],
-		ownership: ["sleep", "discovery", "map", "thread", "quote", "coming_up", "people"],
-		none: ["sleep", "discovery", "map", "thread", "quote", "coming_up", "people"],
+	const REST_ORDER: Record<Answer, Kind[]> = {
+		insights: ["finding", "thread", "discovery", "favorites", "quote", "people_years", "places_back"],
+		numbers: ["finding", "thread", "favorites", "discovery", "places_back", "people_years", "quote"],
+		days: ["thread", "quote", "favorites", "discovery", "people_years", "places_back", "finding"],
+		threads: ["thread", "discovery", "people_years", "favorites", "places_back", "finding", "quote"],
+		ownership: ["thread", "favorites", "discovery", "people_years", "places_back", "finding", "quote"],
+		none: ["thread", "favorites", "discovery", "people_years", "places_back", "finding", "quote"],
 	};
 	const answer = $derived<Answer>(startWith ?? "none");
+	/** The wall's sources only an iPhone sends. */
+	const PHONE_SOURCES = ["health", "places", "photos"];
 
 	/** Stable: cards of one kind keep their order. */
 	function ordered(items: Item[], order: Kind[]): Item[] {
@@ -99,35 +109,42 @@
 	const compose = $derived(meet.compose);
 	const wall = $derived(meet.wall);
 
-	const yearsItems = $derived.by((): Item[] => {
+	/** Your week, as pictures from what your devices sent. */
+	const weekItems = $derived.by((): Item[] => {
 		const out: Item[] = [];
+		if (wall?.week?.length) out.push({ kind: "week", key: "week", week: wall.week });
+		if (wall?.talked?.length) out.push({ kind: "talked", key: "talked", talked: wall.talked });
+		if (wall?.sleep?.nights.length) out.push({ kind: "sleep", key: "sleep", sleep: wall.sleep });
+		if (wall?.hours?.length) out.push({ kind: "hours", key: "hours", hours: wall.hours });
+		if (wall?.places.length) out.push({ kind: "map", key: "map", places: wall.places });
+		// Favorites, places and sleep come from the iPhone. With none of
+		// them arriving, the page says what it can't see yet.
+		if (!(wall?.sources ?? []).some((src) => PHONE_SOURCES.includes(src.id))) out.push({ kind: "phone", key: "phone" });
+		if (wall?.coming_up.length) out.push({ kind: "coming_up", key: "coming-up", events: wall.coming_up.slice(0, 3) });
+		return ordered(out, WEEK_ORDER[answer]);
+	});
+
+	/** What you're in the middle of, each with its records, and what runs
+	 *  back further. */
+	const restItems = $derived.by((): Item[] => {
+		const out: Item[] = [];
+		for (const t of ordinary) out.push({ kind: "thread", key: `t-${t.id}`, thread: t });
+		for (const x of compose?.discoveries ?? []) if (x.routes.length) out.push({ kind: "discovery", key: `x-${x.id}`, discovery: x });
+		if (compose?.quote) out.push({ kind: "quote", key: "quote", ...compose.quote });
 		const photos = wall?.photos ?? [];
 		if (photos.length) out.push({ kind: "favorites", key: "favorites", photos: photos.slice(0, 4) });
 		const years = compose?.years;
 		if (years?.places.length) out.push({ kind: "places_back", key: "places-back", places: years.places });
 		if (years?.people.length) out.push({ kind: "people_years", key: "people-years", people: years.people });
 		for (const f of meet.findings) out.push({ kind: "finding", key: `f-${f.id}`, finding: f });
-		return ordered(out, YEARS_ORDER[answer]);
+		return ordered(out, REST_ORDER[answer]);
 	});
 
-	const weeksItems = $derived.by((): Item[] => {
-		const out: Item[] = [];
-		if (wall?.sleep?.nights.length) out.push({ kind: "sleep", key: "sleep", sleep: wall.sleep });
-		if (wall?.places.length) out.push({ kind: "map", key: "map", places: wall.places });
-		for (const x of compose?.discoveries ?? []) out.push({ kind: "discovery", key: `x-${x.id}`, discovery: x });
-		for (const t of ordinary) out.push({ kind: "thread", key: `t-${t.id}`, thread: t });
-		if (compose?.quote) out.push({ kind: "quote", key: "quote", ...compose.quote });
-		if (wall?.coming_up.length) out.push({ kind: "coming_up", key: "coming-up", events: wall.coming_up.slice(0, 3) });
-		if (wall?.people.length) out.push({ kind: "people", key: "people", people: wall.people });
-		return ordered(out, WEEKS_ORDER[answer]);
-	});
-
-	/** The two weeks, oldest first: written days open their page. */
-	const days = $derived([...meet.days].reverse());
 	const firstRead = $derived(compose?.first_read ?? null);
 	const nowLine = $derived(compose?.now_line ?? null);
 	const alwaysLine = $derived(compose?.always_line ?? null);
-	const empty = $derived(!yearsItems.length && !weeksItems.length && !days.length && !firstRead);
+	const nowReceipts = $derived(compose?.now_receipts ?? []);
+	const empty = $derived(!weekItems.length && !restItems.length && !firstRead);
 
 	// ── the plane ─────────────────────────────────────────────────────────
 	let width = $state(1280);
@@ -148,8 +165,16 @@
 		items.forEach((it, i) => out[i % n].push(it));
 		return out;
 	}
-	const leftCols = $derived(spread(yearsItems, sideCols).reverse());
-	const rightCols = $derived(spread(weeksItems, sideCols));
+	/** When one side has no cards, the other side's cards are shared across
+	 *  both, so neither side stands empty beside the middle. */
+	const sides = $derived.by(() => {
+		if (weekItems.length && restItems.length) return { left: weekItems, right: restItems };
+		const only = weekItems.length ? weekItems : restItems;
+		const half = Math.ceil(only.length / 2);
+		return { left: only.slice(0, half), right: only.slice(half) };
+	});
+	const leftCols = $derived(spread(sides.left, sideCols).reverse());
+	const rightCols = $derived(spread(sides.right, sideCols));
 
 	let x = $state(0);
 	let y = $state(0);
@@ -201,11 +226,17 @@
 		if (route) onopen(route);
 	}
 
-	// ── words ─────────────────────────────────────────────────────────────
-	function tileDate(date: string) {
-		const d = parseDateSlug(date);
-		return `${d.toLocaleDateString("en-US", { weekday: "short" })} ${d.getDate()}`;
+	/** The phone card goes to Setup's phone step, which stays open. */
+	function openPhone(e: MouseEvent) {
+		e.preventDefault();
+		if (suppressClick) {
+			suppressClick = false;
+			return;
+		}
+		void goto("/onboarding/phone");
 	}
+
+	// ── words ─────────────────────────────────────────────────────────────
 	function shortDate(date: string) {
 		return parseDateSlug(date).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 	}
@@ -272,6 +303,43 @@
 			const cx = 18 + ((p.lon - c) / w) * 196;
 			return { name: p.name, cx, cy: 104 - ((p.lat - a) / h) * 84, anchor: cx > 150 ? "end" : "start" };
 		});
+	}
+
+	/** The calendar week: a column a day, from 7 in the morning to 10 at
+	 *  night, each timed event a block. */
+	const WEEK_W = 264;
+	const WEEK_H = 120;
+	const DAY_FROM = 7 * 60;
+	const DAY_TO = 22 * 60;
+	function weekChart(week: NonNullable<SetupMeetWall["week"]>) {
+		const n = week.length;
+		const gap = 6;
+		const colW = (WEEK_W - (n - 1) * gap) / n;
+		const top = 14;
+		const yOf = (min: number) => top + ((Math.min(Math.max(min, DAY_FROM), DAY_TO) - DAY_FROM) / (DAY_TO - DAY_FROM)) * (WEEK_H - top);
+		return week.map((d, i) => ({
+			key: d.date,
+			letter: parseDateSlug(d.date).toLocaleDateString("en-US", { weekday: "narrow" }),
+			x: i * (colW + gap),
+			w: colW,
+			blocks: d.blocks
+				.filter((b) => b.end_min > DAY_FROM && b.start_min < DAY_TO)
+				.map((b) => ({ ...b, y: yOf(b.start_min), h: Math.max(3, yOf(b.end_min) - yOf(b.start_min)) })),
+		}));
+	}
+
+	/** When you write: the part of the day your messages mostly come in,
+	 *  from each hour's share. */
+	function hoursLine(hours: number[]): string {
+		const parts: [string, number[]][] = [
+			["in the morning", [5, 6, 7, 8, 9, 10, 11]],
+			["in the afternoon", [12, 13, 14, 15, 16]],
+			["in the evening", [17, 18, 19, 20, 21]],
+			["late at night", [22, 23, 0, 1, 2, 3, 4]],
+		];
+		const sums = parts.map(([, hs]) => hs.reduce((t, h) => t + (hours[h] ?? 0), 0) / hs.length);
+		const best = sums.indexOf(Math.max(...sums));
+		return `Your messages come mostly ${parts[best][0]}.`;
 	}
 
 	onMount(() => {
@@ -341,7 +409,7 @@
 		{@const c = sleepChart(it.sleep)}
 		<section class="lq g" aria-label="Sleep each night">
 			<span class="sleep-head"><span class="t ink">Sleep each night</span>{#if c.band}<span class="k legend"><span class="swatch"></span>Your usual</span>{/if}</span>
-			<svg class="sleep" viewBox="0 0 {SLEEP_W} {SLEEP_H}" role="img" aria-label="Hours asleep each night for two weeks{c.band ? ', beside your usual range' : ''}">
+			<svg class="sleep" viewBox="0 0 {SLEEP_W} {SLEEP_H}" role="img" aria-label="Hours asleep each night this week{c.band ? ', beside your usual range' : ''}">
 				{#if c.band}<rect class="band" x="0" y={c.band.y} width={SLEEP_W} height={c.band.h} />{/if}
 				{#each c.bars as b (b.key)}<rect class="night" x={b.x} y={b.y} width={b.w} height={b.h} rx="1.5" />{/each}
 				<line class="base" x1="0" x2={SLEEP_W} y1={SLEEP_H - 1.5} y2={SLEEP_H - 1.5} />
@@ -350,7 +418,7 @@
 		</section>
 	{:else if it.kind === "map"}
 		<section class="lq g g-tight" aria-label="Where you went">
-			<svg class="map" viewBox="0 0 284 124" role="img" aria-label="Where you went these two weeks: {andList(it.places.slice(0, 5).map((p) => p.name))}">
+			<svg class="map" viewBox="0 0 284 124" role="img" aria-label="Where you went this week: {andList(it.places.slice(0, 5).map((p) => p.name))}">
 				<rect width="284" height="124" rx="7" />
 				{#each dots(it.places) as dot (dot.name)}
 					<circle cx={dot.cx} cy={dot.cy} r="5" />
@@ -370,12 +438,23 @@
 		<div class="lq g">
 			<span class="k">You're in the middle of</span>
 			<span class="s">{it.thread.name}</span>
-			<span class="t clamp">{it.thread.brief}</span>
+			{#each it.thread.evidence.filter((e) => e.route).slice(0, 2) as ev (ev.route)}
+				<a class="rc" href={ev.route} onclick={(e) => open(e, ev.route ?? "")}><span class="rt">{ev.text}</span></a>
+			{:else}
+				<span class="t clamp">{it.thread.brief}</span>
+			{/each}
 		</div>
 	{:else if it.kind === "quote"}
 		<a class="lq g g-link" href={it.route} onclick={(e) => open(e, it.route)}>
 			<span class="s s-quote">{it.text}</span>
 			<span class="k">{it.label}</span>
+		</a>
+	{:else if it.kind === "phone"}
+		<a class="lq g g-link" href="/onboarding/phone" onclick={(e) => openPhone(e)}>
+			<span class="k">Your server can't see these yet</span>
+			<span class="s">Your sleep, the places you went and your photos</span>
+			<span class="t">They come from your iPhone.</span>
+			<span class="more">Connect your iPhone</span>
 		</a>
 	{:else if it.kind === "coming_up"}
 		<div class="lq g">
@@ -384,37 +463,51 @@
 				<a class="s s-line" href={ev.route} onclick={(e) => open(e, ev.route)}>{when(ev.starts_at, ev.all_day)} · {ev.title}</a>
 			{/each}
 		</div>
-	{:else if it.kind === "people"}
-		<div class="lq g">
-			<span class="k">Around your two weeks</span>
-			<span class="s">
-				{#each it.people as p, i (p.route)}<a href={p.route} onclick={(e) => open(e, p.route)}>{p.name}</a>{i < it.people.length - 2 ? ", " : i === it.people.length - 2 ? " and " : ""}{/each}
-			</span>
-		</div>
-	{/if}
-{/snippet}
-
-{#snippet strip(list: SetupMeetDay[])}
-	<section class="strip" aria-label="Your two weeks, a day at a time">
-		<span class="k">Your two weeks</span>
-		<span class="tiles">
-			{#each list as d (d.date)}
-				{#if d.state === "written" && d.route}
-					<a class="day" href={d.route} onclick={(e) => open(e, d.route ?? "")}>
-						<span class="d">{tileDate(d.date)}</span>
-						<span class="n">{d.title ?? ""}</span>
+	{:else if it.kind === "week"}
+		<section class="lq g" aria-label="Your week">
+			<span class="k">Your week</span>
+			<svg class="weekgrid" viewBox="0 0 {WEEK_W} {WEEK_H}" role="img" aria-label="Your calendar this week, a column a day from morning to night">
+				{#each weekChart(it.week) as d (d.key)}
+					<text x={d.x + d.w / 2} y="9" text-anchor="middle">{d.letter}</text>
+					<rect class="col-bg" x={d.x} y="14" width={d.w} height={WEEK_H - 14} rx="3" />
+					{#each d.blocks as b (b.route)}
+						<a href={b.route} onclick={(e) => open(e, b.route)}><rect class="block" x={d.x + 1.5} y={b.y} width={d.w - 3} height={b.h} rx="2"><title>{b.title}</title></rect></a>
+					{/each}
+				{/each}
+			</svg>
+			<span class="k">From your calendar</span>
+		</section>
+	{:else if it.kind === "talked"}
+		<section class="lq g" aria-label="Who you talked with">
+			<span class="k">Who you talked with</span>
+			<span class="people">
+				{#each it.talked as p (p.name)}
+					<a class="who" href={p.receipt.route} onclick={(e) => open(e, p.receipt.route)}>
+						<span class="av" aria-hidden="true">{initials(p.name)}</span>
+						<span class="who-name">{p.name}</span>
 					</a>
-				{:else if d.state === "writing"}
-					<span class="day wait" aria-current="step">
-						<span class="d">{tileDate(d.date)}</span>
-						<span class="n writing"><svg class="spin" aria-hidden="true" width="11" height="11" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" /><path d="M10 2 A8 8 0 0 1 18 10" /></svg>Writing</span>
-					</span>
-				{:else}
-					<span class="day wait"><span class="d">{tileDate(d.date)}</span></span>
-				{/if}
+				{/each}
+			</span>
+			{#each it.talked.slice(0, 2) as p (p.name)}
+				<a class="rc" href={p.receipt.route} onclick={(e) => open(e, p.receipt.route)}>
+					<span class="k">{p.receipt.label} · {p.name}</span>
+					<span class="bub">{p.receipt.text}</span>
+				</a>
 			{/each}
-		</span>
-	</section>
+		</section>
+	{:else if it.kind === "hours"}
+		<section class="lq g" aria-label="When you write">
+			<span class="k">When you write</span>
+			<span class="s">{hoursLine(it.hours)}</span>
+			<svg class="hours" viewBox="0 0 264 36" role="img" aria-label="The hours of the day you sent messages, darker where there were more">
+				{#each it.hours as share, h (h)}
+					<rect x={h * 11} y="2" width="9" height="18" rx="2" style:opacity={0.06 + share * 0.84} />
+				{/each}
+				<text x="0" y="33">Midnight</text><text x="132" y="33" text-anchor="middle">Noon</text><text x="264" y="33" text-anchor="end">Night</text>
+			</svg>
+			<span class="k">From Messages</span>
+		</section>
+	{/if}
 {/snippet}
 
 {#snippet titleBlock()}
@@ -427,8 +520,15 @@
 		<h1>Meet yourself</h1>
 		{#if nowLine}
 			<p class="now">{nowLine}</p>
+			{#if nowReceipts.length}
+				<span class="chips">
+					{#each nowReceipts as r (r.route)}
+						<a class="chip" href={r.route} onclick={(e) => open(e, r.route)} title={r.text || undefined}>{r.label}{r.text ? `: ${r.text}` : ""}</a>
+					{/each}
+				</span>
+			{/if}
 		{:else}
-			<p class="lead">Your server read your last two weeks. This is what it found, and it keeps reading.</p>
+			<p class="lead">Your server read your last week. This is what it found, and it keeps reading.</p>
 		{/if}
 		{#if alwaysLine}<p class="always">{alwaysLine}</p>{/if}
 		<button type="button" class="start" onclick={onstart} disabled={entering}>{startLabel}</button>
@@ -456,33 +556,22 @@
 		{@render titleBlock()}
 		<div class="stack">
 			{@render read()}
-			{#if days.length}{@render strip(days)}{/if}
-			{#if yearsItems.length}
-				<h2 class="side">Over the years</h2>
-				{#each yearsItems as it, i (it.key)}<div class="cell" style:--i={i}>{@render card(it)}</div>{/each}
-			{/if}
-			{#if weeksItems.length}
-				<h2 class="side">These two weeks</h2>
-				{#each weeksItems as it, i (it.key)}<div class="cell" style:--i={i}>{@render card(it)}</div>{/each}
-			{/if}
+			{#each [...weekItems, ...restItems] as it, i (it.key)}<div class="cell" style:--i={i}>{@render card(it)}</div>{/each}
 		</div>
 	{:else}
 		<div class="plane" bind:this={plane} style:width="{planeW}px" style:transform="translate({x}px, {y}px)">
 			<div class="row" style:column-gap="{GAP}px">
 				{#each leftCols as col, c (c)}
 					<div class="col" style:width="{COL}px">
-						{#if c === leftCols.length - 1 && yearsItems.length}<h2 class="side">Over the years</h2>{:else}<span class="side-space"></span>{/if}
 						{#each col as it, i (it.key)}<div class="cell" style:--i={i + c}>{@render card(it)}</div>{/each}
 					</div>
 				{/each}
 				<div class="center" style:width="{CENTER}px">
-					{#if days.length}{@render strip(days)}{/if}
 					{@render titleBlock()}
 					{@render read()}
 				</div>
 				{#each rightCols as col, c (c)}
 					<div class="col" style:width="{COL}px">
-						{#if c === 0 && weeksItems.length}<h2 class="side">These two weeks</h2>{:else}<span class="side-space"></span>{/if}
 						{#each col as it, i (it.key)}<div class="cell" style:--i={i + c}>{@render card(it)}</div>{/each}
 					</div>
 				{/each}
@@ -542,22 +631,6 @@
 		align-items: center;
 		gap: 36px;
 		padding-top: 56px;
-	}
-	.side,
-	.side-space {
-		display: block;
-		height: 24px;
-		margin: 0;
-	}
-	.side {
-		font-family: var(--font-serif);
-		font-weight: 400;
-		font-size: 17px;
-		line-height: 24px;
-		color: var(--color-foreground-subtle);
-	}
-	.narrow .side {
-		margin-top: 16px;
 	}
 	.cell {
 		animation: rise 0.6s var(--ease-premium) backwards;
@@ -637,73 +710,6 @@
 	}
 	.start:disabled {
 		opacity: 0.6;
-	}
-	.strip {
-		display: flex;
-		flex-direction: column;
-		gap: 6px;
-		width: 100%;
-	}
-	.tiles {
-		display: grid;
-		grid-template-columns: repeat(7, minmax(0, 1fr));
-		gap: 6px;
-	}
-	.day {
-		display: flex;
-		flex-direction: column;
-		gap: 4px;
-		box-sizing: border-box;
-		height: 54px;
-		padding: 6px 8px;
-		overflow: hidden;
-		border-radius: var(--radius-md);
-		background: var(--glass);
-		border: 1px solid var(--glass-edge);
-		color: inherit;
-		text-decoration: none;
-	}
-	.day.wait {
-		background: transparent;
-		border: 1px dashed color-mix(in srgb, var(--color-foreground) 22%, transparent);
-	}
-	.day .d {
-		font-size: 10px;
-		line-height: 12px;
-		color: var(--color-foreground-subtle);
-	}
-	.day .n {
-		display: -webkit-box;
-		-webkit-line-clamp: 2;
-		line-clamp: 2;
-		-webkit-box-orient: vertical;
-		overflow: hidden;
-		font-size: 11px;
-		line-height: 14px;
-	}
-	.writing {
-		display: flex !important;
-		align-items: center;
-		gap: 4px;
-		color: var(--color-foreground-muted);
-	}
-	.spin {
-		fill: none;
-		animation: turn 1s linear infinite;
-	}
-	.spin circle {
-		stroke: color-mix(in srgb, var(--color-foreground) 15%, transparent);
-		stroke-width: 3;
-	}
-	.spin path {
-		stroke: var(--color-foreground);
-		stroke-width: 3;
-		stroke-linecap: round;
-	}
-	@keyframes turn {
-		to {
-			transform: rotate(360deg);
-		}
 	}
 	.g-read {
 		width: 100%;
@@ -850,7 +856,6 @@
 		line-height: 25px;
 		color: var(--color-foreground);
 	}
-	.s a,
 	.s-line {
 		color: inherit;
 		text-decoration: none;
@@ -958,13 +963,87 @@
 		font-size: 20px;
 		line-height: 28px;
 	}
-	.narrow .tiles {
-		grid-template-columns: repeat(4, minmax(0, 1fr));
+	/* A receipt: the record a card rests on, in its own words. */
+	.rc {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		margin-top: 4px;
+		padding: 8px;
+		border-radius: var(--radius-md);
+		background: color-mix(in srgb, var(--color-foreground) 5%, transparent);
+		color: inherit;
+		text-decoration: none;
+	}
+	.rc:hover {
+		background: color-mix(in srgb, var(--color-foreground) 8%, transparent);
+	}
+	.rt {
+		font-size: var(--text-small);
+		line-height: 18px;
+	}
+	.bub {
+		align-self: flex-start;
+		max-width: 100%;
+		padding: 4px 8px;
+		border-radius: var(--radius-xl) var(--radius-xl) var(--radius-xl) var(--radius-xs);
+		background: color-mix(in srgb, var(--color-foreground) 9%, transparent);
+		font-size: var(--text-small);
+		line-height: 18px;
+	}
+	.chips {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 6px;
+		margin-top: 12px;
+	}
+	.chip {
+		max-width: 100%;
+		overflow: hidden;
+		padding: 4px 12px;
+		border-radius: var(--radius-full);
+		background: var(--glass);
+		border: 1px solid var(--glass-edge);
+		font-size: var(--text-caption);
+		line-height: 16px;
+		color: var(--color-foreground-muted);
+		text-decoration: none;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.chip:hover {
+		color: var(--color-foreground);
+	}
+	.weekgrid,
+	.hours {
+		display: block;
+		width: 100%;
+		height: auto;
+		margin: 4px 0;
+	}
+	.weekgrid text,
+	.hours text {
+		font-family: var(--font-sans);
+		font-size: 9px;
+		fill: var(--color-foreground-subtle);
+	}
+	.weekgrid .col-bg {
+		fill: color-mix(in srgb, var(--color-foreground) 5%, transparent);
+	}
+	.weekgrid .block {
+		fill: var(--color-primary);
+		opacity: 0.85;
+	}
+	.weekgrid a:hover .block {
+		opacity: 1;
+	}
+	.hours rect {
+		fill: var(--color-primary);
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.cell,
-		.g-new,
-		.spin {
+		.g-new {
 			animation: none;
 		}
 		.g-link {

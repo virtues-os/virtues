@@ -508,7 +508,7 @@ pub async fn subject_backlinks_handler(
 /// say *this one*. The applet stays the cron host; this is the door.
 ///
 /// Synchronous on purpose: it is one model call the user is waiting for, and
-/// returning 202 would mean polling `app_applet_runs` to find out whether your
+/// returning 202 would mean polling `app_skill_runs` to find out whether your
 /// own click worked.
 /// GET one subject's article row — the join, not the prose. The frontend
 /// uses `page_id` to open the article in the page editor.

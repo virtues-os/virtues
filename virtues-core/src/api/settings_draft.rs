@@ -116,7 +116,7 @@ pub const FIELDS: &[Field] = &[
     ),
     f("capabilities.web_search", "capabilities", Kind::Switch, Store::Capability, "whether the assistant may search the web"),
     f("capabilities.browser", "capabilities", Kind::Switch, Store::Capability, "whether the assistant may use a web browser"),
-    f("capabilities.applets", "capabilities", Kind::Switch, Store::Capability, "whether the assistant may make and change applets"),
+    f("capabilities.skills", "capabilities", Kind::Switch, Store::Capability, "whether the assistant may make and change skills and sites"),
     f("capabilities.pages", "capabilities", Kind::Switch, Store::Capability, "whether the assistant may write and edit pages"),
     f("capabilities.email", "capabilities", Kind::Switch, Store::Capability, "whether the assistant may archive, label and draft the owner's Google mail"),
     f("capabilities.calendar", "capabilities", Kind::Switch, Store::Capability, "whether the assistant may add and change events in the owner's Google calendar"),

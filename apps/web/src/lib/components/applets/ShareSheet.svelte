@@ -221,7 +221,7 @@
 				<div>
 					<p class="warn-title">You can't share this page yet</p>
 					<p>{preview.problem}</p>
-					{#if producer.kind === 'applet'}
+					{#if producer.kind === 'skill'}
 						<p>Ask the assistant to rewrite it so everything is inside the page.</p>
 					{/if}
 				</div>

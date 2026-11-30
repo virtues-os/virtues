@@ -32,7 +32,7 @@ use serde::{Deserialize, Serialize};
 /// Input piped to the action subprocess via stdin.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppletInput {
-    /// Settings + code-managed state from `app_applets.config`.
+    /// Settings + code-managed state from `app_skills.config`.
     pub config: serde_json::Value,
 
     /// Decrypted credentials from the `credentials` Vault, resolved by the
@@ -83,14 +83,14 @@ impl AppletInput {
 pub struct AppletOutput {
     /// One-line summary of what the action did.
     pub result: String,
-    /// Updated config to persist back into `app_applets.config`.
+    /// Updated config to persist back into `app_skills.config`.
     pub config: serde_json::Value,
     /// How many records this run processed (synced/transformed/transcribed).
-    /// Surfaced as `app_applet_runs.records_processed` for the Telemetry tab.
+    /// Surfaced as `app_skill_runs.records_processed` for the Telemetry tab.
     /// Optional + defaulted, so older action binaries that omit it record 0.
     #[serde(default)]
     pub records: i64,
-    /// Rows this run wrote, by table: `{"applet_tides.tides": 40}`. The run's
+    /// Rows this run wrote, by table: `{"skill_tides.tides": 40}`. The run's
     /// page shows it as what the run made; nothing else trusts it.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub wrote: std::collections::BTreeMap<String, i64>,

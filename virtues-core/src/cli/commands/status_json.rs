@@ -216,23 +216,23 @@ async fn collect_billing(pool: &PgPool) -> BillingSection {
 
 async fn collect_applets(pool: &PgPool) -> AppletsSection {
     let total: Option<(i64,)> =
-        sqlx::query_as("SELECT COUNT(*) FROM app_applets")
+        sqlx::query_as("SELECT COUNT(*) FROM app_skills")
             .fetch_optional(pool)
             .await
             .ok()
             .flatten();
     let enabled: Option<(i64,)> =
-        sqlx::query_as("SELECT COUNT(*) FROM app_applets WHERE enabled = TRUE")
+        sqlx::query_as("SELECT COUNT(*) FROM app_skills WHERE enabled = TRUE")
             .fetch_optional(pool)
             .await
             .ok()
             .flatten();
     let counts: Vec<(String, i64)> = sqlx::query_as(
         "SELECT status, COUNT(*) FROM ( \
-            SELECT DISTINCT ON (applet_id) status \
-            FROM app_applet_runs \
-            WHERE applet_id IS NOT NULL \
-            ORDER BY applet_id, created_at DESC \
+            SELECT DISTINCT ON (skill_id) status \
+            FROM app_skill_runs \
+            WHERE skill_id IS NOT NULL \
+            ORDER BY skill_id, created_at DESC \
          ) recent GROUP BY status",
     )
     .fetch_all(pool)

@@ -8,7 +8,7 @@
 //! The migrations are what makes the folder portable: a fresh box, or one
 //! restored from a backup, replays them in order (`replay_pending`) and gets
 //! the same tables. Each runs once and is recorded in
-//! `app_applet_schema_migrations`.
+//! `app_skill_schema_migrations`.
 //!
 //! The assistant used to send each change as its own migration, and to know
 //! that `CREATE TABLE IF NOT EXISTS` on an existing table adds no column. A
@@ -56,8 +56,8 @@ pub struct AppliedMigration {
 /// Versions this box has already run for an applet, oldest first.
 pub async fn applied(pool: &PgPool, applet_id: &str) -> Result<Vec<AppliedMigration>, String> {
     let rows: Vec<(i32, String)> = sqlx::query_as(
-        "SELECT version, checksum FROM app_applet_schema_migrations \
-         WHERE applet_id = $1 ORDER BY version",
+        "SELECT version, checksum FROM app_skill_schema_migrations \
+         WHERE skill_id = $1 ORDER BY version",
     )
     .bind(applet_id)
     .fetch_all(pool)
@@ -78,8 +78,8 @@ pub async fn record(
     checksum: &str,
 ) -> Result<(), String> {
     sqlx::query(
-        "INSERT INTO app_applet_schema_migrations (applet_id, version, name, checksum) \
-         VALUES ($1, $2, $3, $4) ON CONFLICT (applet_id, version) DO NOTHING",
+        "INSERT INTO app_skill_schema_migrations (skill_id, version, name, checksum) \
+         VALUES ($1, $2, $3, $4) ON CONFLICT (skill_id, version) DO NOTHING",
     )
     .bind(applet_id)
     .bind(version)
@@ -88,6 +88,19 @@ pub async fn record(
     .execute(pool)
     .await
     .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Record a new checksum for a version that ran, for a file whose only change
+/// is the rename to skills ([`replay_pending`]).
+async fn record_checksum(pool: &PgPool, applet_id: &str, version: i32, checksum: &str) -> Result<(), String> {
+    sqlx::query("UPDATE app_skill_schema_migrations SET checksum = $1 WHERE skill_id = $2 AND version = $3")
+        .bind(checksum)
+        .bind(applet_id)
+        .bind(version)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -176,15 +189,33 @@ pub async fn replay_pending(
     if on_disk.is_empty() {
         return 0;
     }
-    let already = applied(pool, applet_id).await.unwrap_or_default();
+    let already = match applied(pool, applet_id).await {
+        Ok(a) => a,
+        Err(e) => {
+            // Without what ran here, every version would look new.
+            tracing::warn!(applet_id, error = %e, "could not read which table versions ran; skipping");
+            return 0;
+        }
+    };
     let mut ran = 0usize;
 
     for (version, name, sql) in on_disk {
         if let Some(prior) = already.iter().find(|a| a.version == version) {
             // A file whose contents no longer match what this box ran is a
             // divergence, not an update. Refusing loudly beats re-running DDL
-            // against tables that were built from something else.
-            if prior.checksum != checksum(&sql) {
+            // against tables that were built from something else. The one
+            // change accepted is the rename to skills, which only renamed
+            // the schema and the tables the file names: its new checksum is
+            // recorded.
+            let now = checksum(&sql);
+            if prior.checksum == now {
+                continue;
+            }
+            if prior.checksum == checksum(&crate::applet_templates::skill_rename::before_rename(&sql)) {
+                if let Err(e) = record_checksum(pool, applet_id, version, &now).await {
+                    tracing::warn!(applet_id, version, error = %e, "could not record a renamed table file's checksum");
+                }
+            } else {
                 tracing::warn!(
                     applet_id,
                     version,
@@ -225,7 +256,7 @@ pub async fn replay_pending(
 /// nothing is dropped: a table or column left out of `desired` stays.
 pub async fn delta(pool: &PgPool, desired: &str, slug: &str) -> Result<Option<String>, String> {
     validate_statements(desired, slug)?;
-    let schema = format!("applet_{slug}");
+    let schema = format!("{}{slug}", crate::scheduler::applets::SKILL_SCHEMA_PREFIX);
     let live: Vec<(String, String)> = sqlx::query_as(
         "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = $1",
     )
@@ -491,7 +522,7 @@ const FORBIDDEN_WORDS: &[&str] = &["select", "set_config", "ts_stat"];
 /// is the applet's own schema.
 pub fn validate_text(ddl: &str, slug: &str) -> Result<(), String> {
     validate_statements(ddl, slug)?;
-    let expected = format!("applet_{slug}");
+    let expected = format!("{}{slug}", crate::scheduler::applets::SKILL_SCHEMA_PREFIX);
     if !ddl.to_lowercase().contains(&expected) {
         return Err(format!(
             "schema_sql must create tables in schema {expected} (start with CREATE SCHEMA IF NOT EXISTS {expected};)"
@@ -537,10 +568,12 @@ fn validate_statements(ddl: &str, slug: &str) -> Result<(), String> {
             ));
         }
     }
-    let expected = format!("applet_{slug}");
+    let expected = format!("{}{slug}", crate::scheduler::applets::SKILL_SCHEMA_PREFIX);
     for token in lowered.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.')) {
         if let Some((schema, _)) = token.split_once('.') {
-            if (schema.starts_with("applet_") && schema != expected)
+            // Another skill's schema, under either name: one the rename left
+            // as `applet_…` belongs to some other skill all the same.
+            if ((schema.starts_with(crate::scheduler::applets::SKILL_SCHEMA_PREFIX) || schema.starts_with("applet_")) && schema != expected)
                 || schema == "public"
                 || schema.starts_with("data_")
                 || schema.starts_with("app_")
@@ -594,12 +627,12 @@ async fn run_schema_statements(pool: &PgPool, ddl: &str, slug: &str, commit: boo
     // name (`CREATE TABLE drinks`) lands there and `public` is never on it:
     // an unqualified `data_location_points` resolves to nothing and errors.
     // Combined with validate_text rejecting any qualified name outside
-    // applet_<slug>, this DDL cannot touch data_*/wiki_*/app_*/public. The
+    // skill_<slug>, this DDL cannot touch data_*/wiki_*/app_*/public. The
     // slug is lowercase letters, digits and underscores, from the folder.
     if !slug.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') {
         return Err(format!("`{slug}` is not an applet slug"));
     }
-    sqlx::query(&format!("SET LOCAL search_path = applet_{slug}"))
+    sqlx::query(&format!("SET LOCAL search_path = {}{slug}", crate::scheduler::applets::SKILL_SCHEMA_PREFIX))
         .execute(&mut *tx)
         .await
         .map_err(|e| e.to_string())?;
@@ -631,19 +664,17 @@ mod tests {
     /// authoring loop writes still passes.
     #[test]
     fn schema_sql_creates_tables_and_nothing_else() {
-        let ok = "-- the \"log\", which nobody selects from\nCREATE SCHEMA IF NOT EXISTS applet_water;\n\
-                  CREATE TABLE IF NOT EXISTS applet_water.drinks (id TEXT PRIMARY KEY, ml INTEGER NOT NULL DEFAULT 250, at TIMESTAMPTZ DEFAULT now());\n\
-                  CREATE INDEX ON applet_water.drinks (at);\nALTER TABLE applet_water.drinks ADD COLUMN note TEXT;";
+        let ok = "-- the \"log\", which nobody selects from\nCREATE SCHEMA IF NOT EXISTS skill_water;\n\
+                  CREATE TABLE IF NOT EXISTS skill_water.drinks (id TEXT PRIMARY KEY, ml INTEGER NOT NULL DEFAULT 250, at TIMESTAMPTZ DEFAULT now());\n\
+                  CREATE INDEX ON skill_water.drinks (at);\nALTER TABLE skill_water.drinks ADD COLUMN note TEXT;";
         assert_eq!(validate_text(ok, "water"), Ok(()));
-        let shipped = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../applets/daily-readings/tables/0001_schema.sql");
-        assert_eq!(validate_text(&std::fs::read_to_string(shipped).unwrap(), "daily_readings"), Ok(()));
         for bad in [
-            "CREATE SCHEMA IF NOT EXISTS applet_water; CREATE TABLE applet_water.t AS SELECT * FROM \"public\".\"credentials\";",
-            "CREATE SCHEMA IF NOT EXISTS applet_water; CREATE TABLE applet_water.t AS SELECT 1;",
-            "CREATE SCHEMA IF NOT EXISTS applet_water; DO $$ BEGIN END $$;",
-            "CREATE SCHEMA IF NOT EXISTS applet_water; CREATE FUNCTION applet_water.f() RETURNS int AS 'select 1' LANGUAGE sql;",
-            "CREATE SCHEMA IF NOT EXISTS applet_water; ALTER TABLE applet_water.t ADD COLUMN x xml DEFAULT database_to_xml(true, true, '');",
-            "CREATE SCHEMA IF NOT EXISTS applet_water; CREATE VIEW applet_water.v AS (VALUES (1));",
+            "CREATE SCHEMA IF NOT EXISTS skill_water; CREATE TABLE skill_water.t AS SELECT * FROM \"public\".\"credentials\";",
+            "CREATE SCHEMA IF NOT EXISTS skill_water; CREATE TABLE skill_water.t AS SELECT 1;",
+            "CREATE SCHEMA IF NOT EXISTS skill_water; DO $$ BEGIN END $$;",
+            "CREATE SCHEMA IF NOT EXISTS skill_water; CREATE FUNCTION skill_water.f() RETURNS int AS 'select 1' LANGUAGE sql;",
+            "CREATE SCHEMA IF NOT EXISTS skill_water; ALTER TABLE skill_water.t ADD COLUMN x xml DEFAULT database_to_xml(true, true, '');",
+            "CREATE SCHEMA IF NOT EXISTS skill_water; CREATE VIEW skill_water.v AS (VALUES (1));",
         ] {
             assert!(validate_text(bad, "water").is_err(), "{bad}");
         }
@@ -651,7 +682,7 @@ mod tests {
 
     #[test]
     fn classify_recognizes_an_unchanged_resubmit() {
-        let ddl = "CREATE TABLE applet_x.a (id int);";
+        let ddl = "CREATE TABLE skill_x.a (id int);";
         let applied = vec![AppliedMigration {
             version: 1,
             checksum: checksum(ddl),
@@ -666,7 +697,7 @@ mod tests {
     #[test]
     fn classify_numbers_the_first_and_the_next() {
         assert_eq!(
-            classify("CREATE TABLE applet_x.a (id int);", &[]),
+            classify("CREATE TABLE skill_x.a (id int);", &[]),
             Submission::NewVersion { version: 1 }
         );
         let applied = vec![AppliedMigration {
@@ -674,14 +705,14 @@ mod tests {
             checksum: "other".into(),
         }];
         assert_eq!(
-            classify("ALTER TABLE applet_x.a ADD COLUMN b int;", &applied),
+            classify("ALTER TABLE skill_x.a ADD COLUMN b int;", &applied),
             Submission::NewVersion { version: 2 }
         );
     }
 
     async fn insert_applet(pool: &PgPool, id: &str) {
         sqlx::query(
-            "INSERT INTO app_applets (id, name, owner, agent) VALUES ($1, $1, 'ai', 'x')",
+            "INSERT INTO app_skills (id, name, owner, agent) VALUES ($1, $1, 'ai', 'x')",
         )
         .bind(id)
         .execute(pool)
@@ -694,7 +725,7 @@ mod tests {
     fn versions_are_read_from_tables_when_the_folder_has_it() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join(TABLES_DIR)).unwrap();
-        std::fs::write(dir.path().join(TABLES_DIR).join("0001_log.sql"), "create table applet_x.log (id int);").unwrap();
+        std::fs::write(dir.path().join(TABLES_DIR).join("0001_log.sql"), "create table skill_x.log (id int);").unwrap();
         let v = versions_on_disk(dir.path());
         assert_eq!(v.len(), 1);
         assert_eq!(v[0].0, 1);
@@ -717,8 +748,8 @@ mod tests {
         write_version(
             tmp.path(),
             "0001_schema.sql",
-            "CREATE SCHEMA IF NOT EXISTS applet_t1; \
-             CREATE TABLE IF NOT EXISTS applet_t1.entries (id TEXT PRIMARY KEY);",
+            "CREATE SCHEMA IF NOT EXISTS skill_t1; \
+             CREATE TABLE IF NOT EXISTS skill_t1.entries (id TEXT PRIMARY KEY);",
         );
 
         assert_eq!(replay_pending(&pool, id, "t1", tmp.path()).await, 1);
@@ -739,8 +770,8 @@ mod tests {
         write_version(
             tmp.path(),
             "0001_schema.sql",
-            "CREATE SCHEMA IF NOT EXISTS applet_t2; \
-             CREATE TABLE IF NOT EXISTS applet_t2.entries (id TEXT PRIMARY KEY);",
+            "CREATE SCHEMA IF NOT EXISTS skill_t2; \
+             CREATE TABLE IF NOT EXISTS skill_t2.entries (id TEXT PRIMARY KEY);",
         );
         assert_eq!(replay_pending(&pool, id, "t2", tmp.path()).await, 1);
 
@@ -748,12 +779,12 @@ mod tests {
         write_version(
             tmp.path(),
             "0002_schema.sql",
-            "ALTER TABLE applet_t2.entries ADD COLUMN kcal INTEGER;",
+            "ALTER TABLE skill_t2.entries ADD COLUMN kcal INTEGER;",
         );
         assert_eq!(replay_pending(&pool, id, "t2", tmp.path()).await, 1);
 
         let cols: Vec<String> = sqlx::query_scalar(
-            "SELECT column_name FROM information_schema.columns WHERE table_schema = 'applet_t2' AND table_name = 'entries'",
+            "SELECT column_name FROM information_schema.columns WHERE table_schema = 'skill_t2' AND table_name = 'entries'",
         )
         .fetch_all(&pool)
         .await
@@ -764,21 +795,21 @@ mod tests {
     #[test]
     fn a_semicolon_in_a_comment_does_not_split_a_statement() {
         let ddl = "-- it is honest; a made-up number is not\n\
-                   CREATE TABLE applet_x.t (id TEXT);\n\
+                   CREATE TABLE skill_x.t (id TEXT);\n\
                    -- and another; here\n\
-                   CREATE TABLE applet_x.u (id TEXT);";
+                   CREATE TABLE skill_x.u (id TEXT);";
         let stmts: Vec<String> = split_statements(ddl)
             .into_iter()
             .filter(|s| !s.trim().is_empty())
             .collect();
         assert_eq!(stmts.len(), 2, "comments must not terminate statements");
-        assert!(stmts[0].contains("applet_x.t"));
-        assert!(stmts[1].contains("applet_x.u"));
+        assert!(stmts[0].contains("skill_x.t"));
+        assert!(stmts[1].contains("skill_x.u"));
     }
 
     #[test]
     fn a_semicolon_in_a_string_literal_does_not_split_either() {
-        let ddl = "CREATE TABLE applet_x.t (k TEXT DEFAULT 'a;b', j TEXT DEFAULT \'it\'\'s\');";
+        let ddl = "CREATE TABLE skill_x.t (k TEXT DEFAULT 'a;b', j TEXT DEFAULT \'it\'\'s\');";
         let stmts: Vec<String> = split_statements(ddl)
             .into_iter()
             .filter(|s| !s.trim().is_empty())
@@ -794,12 +825,12 @@ mod tests {
         let first = "CREATE TABLE drinks (id TEXT PRIMARY KEY, ml INTEGER NOT NULL);\n\
                      CREATE INDEX ON drinks (ml);";
         let ddl = delta(&pool, first, "water").await.unwrap().expect("a first migration");
-        assert!(ddl.starts_with("CREATE SCHEMA IF NOT EXISTS applet_water;"), "{ddl}");
+        assert!(ddl.starts_with("CREATE SCHEMA IF NOT EXISTS skill_water;"), "{ddl}");
         assert!(ddl.contains("CREATE INDEX ON drinks"), "{ddl}");
         apply(&pool, &ddl, "water").await.unwrap();
         assert_eq!(delta(&pool, first, "water").await.unwrap(), None, "nothing is missing");
 
-        let more = "CREATE TABLE IF NOT EXISTS applet_water.drinks (id TEXT PRIMARY KEY, ml INTEGER NOT NULL, \
+        let more = "CREATE TABLE IF NOT EXISTS skill_water.drinks (id TEXT PRIMARY KEY, ml INTEGER NOT NULL, \
                     note TEXT DEFAULT 'none');\nCREATE INDEX ON drinks (ml);\nCREATE TABLE goals (day DATE PRIMARY KEY, ml INTEGER);";
         let ddl = delta(&pool, more, "water").await.unwrap().expect("a second migration");
         assert!(ddl.contains("ALTER TABLE drinks ADD COLUMN IF NOT EXISTS note TEXT DEFAULT 'none'"), "{ddl}");
@@ -807,7 +838,7 @@ mod tests {
         assert!(!ddl.contains("CREATE INDEX"), "the old table's index is not made again: {ddl}");
         apply(&pool, &ddl, "water").await.unwrap();
         let columns: Vec<String> = sqlx::query_scalar(
-            "SELECT column_name FROM information_schema.columns WHERE table_schema = 'applet_water' AND table_name = 'drinks' ORDER BY column_name",
+            "SELECT column_name FROM information_schema.columns WHERE table_schema = 'skill_water' AND table_name = 'drinks' ORDER BY column_name",
         )
         .fetch_all(&pool)
         .await

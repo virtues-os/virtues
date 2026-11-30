@@ -743,7 +743,7 @@ pub enum Commands {
 
     /// Insert, update or delete rows in an applet's own tables.
     ///
-    /// Runs as the applet writer role: `applet_*` schemas only, never your
+    /// Runs as the applet writer role: `skill_*` schemas only, never your
     /// record. Pass `-` to read the SQL from stdin. Needs the virtues server
     /// running on this machine.
     Write {
@@ -934,12 +934,11 @@ pub enum Commands {
     #[command(hide = true)]
     SessionizeMessages,
 
-    /// Write titles, summaries and exchange headings for closed message
-    /// conversations that have none, on the Lite slot, the newest of them in
-    /// the order they happened. The
-    /// server does the last two weeks by itself; this reaches further back.
-    /// Each conversation is one call, which sends its turns to the Lite
-    /// slot's provider.
+    /// Write titles, summaries and exchange headings for closed message, email
+    /// and AI chat conversations that have none, on the Lite slot, the newest
+    /// of them in the order they happened. The server does the last two weeks
+    /// by itself; this reaches further back. Each conversation is one call,
+    /// which sends its words to the Lite slot's provider.
     #[command(hide = true)]
     SummarizeConversations {
         /// Conversations that ended in the last this many days.
@@ -957,6 +956,16 @@ pub enum Commands {
     #[command(hide = true)]
     SessionCheck {
         /// Only the last this many days. Omit for everything.
+        #[arg(long)]
+        days: Option<i32>,
+    },
+
+    /// Count how often each proposed audio boundary would cut (a change of
+    /// place, a meeting's start or end, a long silence) against today's cuts.
+    /// Prints aggregate counts only.
+    #[command(hide = true)]
+    AudioCheck {
+        /// Only the last this many days. Omit for every day with audio.
         #[arg(long)]
         days: Option<i32>,
     },
