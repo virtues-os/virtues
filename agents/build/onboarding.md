@@ -329,9 +329,12 @@ sheet.
       password once, this app pairs with it, and while the computer sleeps
       the phone keeps what it collects and sends it later; a move to a mini
       computer comes later from Settings › Server › Move your server.
-      The way on is **Install on this Mac**, disabled with "Installing on this Mac isn't available yet. Choose a separate server for now."
-      until the server for macOS is released (`MAC_SERVER_RELEASED`; slices
-      4 to 6 of [macos-server-plan.md](../plan/macos-server-plan.md)).
+      The way on is **Install on this Mac**. In the Mac app from command
+      surface 23, two radios above it choose the build: **Released** (the
+      default) or **Early**, in the words Settings › Updates uses. The app
+      sends `stable` or `prerelease` and runs `virtues.com/sh` or
+      `virtues.com/sh-pre`. Until a stable release carries the server for
+      macOS, Released ends with a sentence that says to choose Early.
     - **I already have a server**: connect this device to a server set up
       before. Under the cards: find it on this network or type its address
       and code, and on an iPhone that can scan, scan its code. The way on is

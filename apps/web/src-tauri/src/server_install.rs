@@ -32,8 +32,24 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-/// The install script, the same one the manual gives for a terminal.
-const INSTALL_SCRIPT_URL: &str = "https://virtues.com/sh";
+/// The install script for released servers, the same one the manual gives
+/// for a terminal.
+const RELEASED_SCRIPT_URL: &str = "https://virtues.com/sh";
+
+/// The install script for early builds, the manual's line for the prerelease
+/// channel.
+const EARLY_SCRIPT_URL: &str = "https://virtues.com/sh-pre";
+
+/// The script for a channel the page names. The page sends a name and never
+/// an address, so root only ever downloads one of these two. No name means
+/// released, which is what a page older than the choice asks for.
+fn script_url(channel: Option<&str>) -> Result<&'static str, String> {
+    match channel {
+        None | Some("stable") => Ok(RELEASED_SCRIPT_URL),
+        Some("prerelease") => Ok(EARLY_SCRIPT_URL),
+        Some(_) => Err("The app doesn't know that kind of build. Nothing was installed.".into()),
+    }
+}
 
 /// The whole environment of what root downloads and runs, the one `sudo`
 /// would give a terminal install.
@@ -105,12 +121,14 @@ fn update(f: impl FnOnce(&mut InstallStatus)) {
 
 /// Start installing the server on this Mac. Returns at once; the page follows
 /// the install with [`server_install_status`]. A second call while one runs
-/// is refused.
+/// is refused. `channel` is `stable` or `prerelease`, the server's own names
+/// for released and early builds (`cli/channel.rs`).
 #[tauri::command]
-pub fn server_install_start() -> Result<(), String> {
+pub fn server_install_start(channel: Option<String>) -> Result<(), String> {
     if !cfg!(target_os = "macos") {
         return Err("The server installs from the app only on a Mac.".into());
     }
+    let url = script_url(channel.as_deref())?;
     {
         let mut s = status().lock().unwrap_or_else(|e| e.into_inner());
         if s.state == InstallState::Running {
@@ -136,7 +154,7 @@ pub fn server_install_start() -> Result<(), String> {
         return Ok(());
     };
     let folder = new_folder();
-    thread::spawn(move || run(&login, uid, &folder));
+    thread::spawn(move || run(&login, uid, &folder, url));
     Ok(())
 }
 
@@ -148,8 +166,8 @@ pub fn server_install_status() -> InstallStatus {
 
 /// Run the install as root through macOS's administrator prompt, and follow
 /// its log until it ends.
-fn run(login: &str, uid: u32, folder: &Path) {
-    let script = shell_command(login, uid, folder);
+fn run(login: &str, uid: u32, folder: &Path, url: &str) {
+    let script = shell_command(login, uid, folder, url);
     let log = &log_in(folder);
     // The prompt blocks `osascript` until the install ends, so the log is read
     // from another thread while it runs.
@@ -367,7 +385,7 @@ fn strip_ansi(s: &str) -> String {
 ///   proxy and certificate variables and the install script's own overrides
 ///   (`VIRTUES_GITHUB_OWNER` and the rest) are gone, and `curl -q` skips
 ///   the login's `~/.curlrc`.
-fn shell_command(login: &str, uid: u32, folder: &Path) -> String {
+fn shell_command(login: &str, uid: u32, folder: &Path, url: &str) -> String {
     let folder = quote(&folder.display().to_string());
     format!(
         "d={folder}; /bin/mkdir -m 0711 \"$d\" || exit 1; \
@@ -376,7 +394,7 @@ fn shell_command(login: &str, uid: u32, folder: &Path) -> String {
          {{ {clean} /usr/bin/curl -q -fsSL {url} -o \"$f\" && {clean} /bin/sh \"$f\" --from-app {login}; }} >>\"$log\" 2>&1; \
          s=$?; /bin/rm -f \"$f\"; exit $s",
         clean = CLEAN_ENV,
-        url = quote(INSTALL_SCRIPT_URL),
+        url = quote(url),
         login = quote(login),
     )
 }
@@ -483,7 +501,7 @@ mod tests {
 
     #[test]
     fn the_root_command_quotes_what_it_is_given() {
-        let cmd = shell_command("nick", 501, Path::new("/private/tmp/it's a folder"));
+        let cmd = shell_command("nick", 501, Path::new("/private/tmp/it's a folder"), RELEASED_SCRIPT_URL);
         assert!(cmd.starts_with("d='/private/tmp/it'\\''s a folder'; /bin/mkdir -m 0711 \"$d\" || exit 1;"));
         assert!(cmd.contains("--from-app 'nick'"));
         assert!(cmd.contains("/usr/sbin/chown 501 \"$log\" && /bin/chmod 600 \"$log\""));
@@ -493,8 +511,19 @@ mod tests {
     }
 
     #[test]
+    fn a_channel_name_picks_one_of_two_scripts_and_nothing_else() {
+        assert_eq!(script_url(None), Ok("https://virtues.com/sh"));
+        assert_eq!(script_url(Some("stable")), Ok("https://virtues.com/sh"));
+        assert_eq!(script_url(Some("prerelease")), Ok("https://virtues.com/sh-pre"));
+        assert!(script_url(Some("https://example.com/sh")).is_err());
+        assert!(script_url(Some("")).is_err());
+        let cmd = shell_command("nick", 501, Path::new("/private/tmp/virtues-install-1"), EARLY_SCRIPT_URL);
+        assert!(cmd.contains("/usr/bin/curl -q -fsSL 'https://virtues.com/sh-pre' -o \"$f\""));
+    }
+
+    #[test]
     fn the_root_command_takes_nothing_from_the_apps_environment() {
-        let cmd = shell_command("nick", 501, Path::new("/private/tmp/virtues-install-1"));
+        let cmd = shell_command("nick", 501, Path::new("/private/tmp/virtues-install-1"), RELEASED_SCRIPT_URL);
         // Root makes the folder, and everything it opens is inside it.
         assert!(cmd.contains("/bin/mkdir -m 0711 \"$d\" || exit 1;"));
         assert!(cmd.contains("log=\"$d/install.log\"; f=\"$d/install.sh\";"));
