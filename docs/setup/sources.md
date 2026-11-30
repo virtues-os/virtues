@@ -56,9 +56,9 @@ yet. Your iPhone sends more than any account.
   Granola makes keys on its Business and Enterprise plans.
 - **GitHub:** the repositories you star, with a read-only access token you
   create on GitHub.
-- **X:** the posts you bookmark. You sign in on X's own page. X lets your
-  server read only your 800 most recent bookmarks, so older ones don't come
-  in.
+- **X:** the posts you bookmark. You sign in on X's own page. When you
+  connect, your server brings in your 500 most recent bookmarks, then each
+  new one as you save it. Older bookmarks don't come in.
 - **Instagram:** the posts you save. In the Mac app you sign in to Instagram
   in a window. In a browser you paste its cookies.
 - **Past chats:** your conversations from a Claude or ChatGPT export. A newer

@@ -115,8 +115,9 @@ description = "Your meeting notes and transcripts."
 auth = { kind = "api_key", fields = ["api_key"] }
 
 # X's official API (GET /2/users/:id/bookmarks), signed in through the OAuth
-# proxy with Virtues' own X app. X bills each read to that app's credits, and
-# the endpoint returns only the 800 most recent bookmarks.
+# proxy with Virtues' own X app. X bills each post read to that app's credits,
+# so the sync reads at most 500 posts a run (the first sync's 500 most recent);
+# the endpoint itself returns only the 800 most recent bookmarks.
 [[source]]
 id = "x"
 display_name = "X"

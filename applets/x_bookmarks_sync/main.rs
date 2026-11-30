@@ -12,9 +12,9 @@
 //! when that post is one it already has. Only when there is something new does
 //! it page on, 100 at a time, until it reaches a post from the last run.
 //!
-//! X lists only a person's 800 most recent bookmarks, so the first run brings
-//! at most those 800. Later runs keep up as long as fewer than 800 are saved
-//! between two runs.
+//! A run reads at most [`MAX_POSTS_PER_RUN`] posts. So the first sync brings
+//! in the 500 most recent bookmarks, and a run that finds more than 500 new
+//! ones keeps the newest 500 of them. X itself lists only the 800 most recent.
 //!
 //! Bookmarks are an EVENT source, not a snapshot: a post's absence from a page
 //! means nothing, so there is no tombstoning here. Un-bookmarks are a known
@@ -37,13 +37,17 @@ const PROBE_SIZE: u32 = 1;
 /// X's largest page.
 const PAGE_SIZE: u32 = 100;
 
-/// Runaway guard. Ten pages reach past X's 800, so a first run is never cut
-/// short by it; reaching it is said in the summary.
+/// The most posts one run reads. X bills Virtues for each one, so this caps
+/// a run at $2.50 at X's $0.005 a post. Reaching it is said in the summary.
+const MAX_POSTS_PER_RUN: u32 = 500;
+
+/// Runaway guard on requests, for an X answer that keeps handing out new
+/// page tokens with no posts. A run within the post cap needs six.
 const MAX_PAGES: u32 = 10;
 
 /// How many of the newest bookmark ids a run remembers. A run stops at the
 /// first of these it meets, so removing a few recent bookmarks on X does not
-/// send the next run through all 800 again.
+/// send the next run through a whole cap's worth again.
 const RECENT_KEEP: usize = 20;
 
 /// The fields asked for on each bookmark. X's API names them `post.*`.
@@ -90,13 +94,19 @@ async fn main() -> Result<()> {
 
     let recent = recent_ids(&input.config);
     let mut seen: Vec<String> = Vec::new();
+    let mut read: u32 = 0;
     let mut total_written = 0usize;
     let mut next_token: Option<String> = None;
     let mut reached_recent = false;
-    let mut hit_page_cap = true;
+    // Cleared when the run ends on its own: at a post a recent run saw, or at
+    // the end of X's list. Still set means a cap stopped it.
+    let mut stopped_early = true;
 
-    for page_no in 0..MAX_PAGES {
-        let size = if page_no == 0 && !recent.is_empty() { PROBE_SIZE } else { PAGE_SIZE };
+    for _ in 0..MAX_PAGES {
+        let size = page_size(read, !recent.is_empty());
+        if size == 0 {
+            break;
+        }
         let mut query = vec![
             ("max_results", size.to_string()),
             ("post.fields", POST_FIELDS.to_string()),
@@ -112,6 +122,7 @@ async fn main() -> Result<()> {
         lake::archive_cloud(&pool, &storage, "x", ACTION, "bookmarks", &[body.clone()]).await?;
 
         let page = transform::parse_page(&body)?;
+        read += body.get("data").and_then(Value::as_array).map_or(0, |d| d.len() as u32);
 
         // Take rows down to the first one a recent run saw; everything above
         // it is new.
@@ -128,7 +139,7 @@ async fn main() -> Result<()> {
         total_written += transform::write_bookmarks(&pool, &fresh).await?;
 
         if reached_recent {
-            hit_page_cap = false;
+            stopped_early = false;
             break;
         }
         // Advance, unless there is no next page or X handed back the token
@@ -136,7 +147,7 @@ async fn main() -> Result<()> {
         match page.next_token {
             Some(t) if Some(&t) != next_token.as_ref() => next_token = Some(t),
             _ => {
-                hit_page_cap = false;
+                stopped_early = false;
                 break;
             }
         }
@@ -149,14 +160,26 @@ async fn main() -> Result<()> {
     } else {
         format!("synced {total_written} X bookmarks")
     };
-    if hit_page_cap {
+    if stopped_early && recent.is_empty() {
+        summary.push_str(&format!(", your {MAX_POSTS_PER_RUN} most recent; older ones are not brought in"));
+    } else if stopped_early {
         summary.push_str(&format!(
-            "; stopped at the {MAX_PAGES}-page limit, so older bookmarks are not synced yet"
+            "; stopped at {MAX_POSTS_PER_RUN} posts, so older ones from this batch are not brought in"
         ));
-    } else if recent.is_empty() && seen.len() >= 800 {
-        summary.push_str("; X lists only your 800 most recent bookmarks");
     }
     output(&summary, &input.config)
+}
+
+/// How many posts the next request asks for, given how many this run has
+/// read. A run that has seen bookmarks before starts with one; every request
+/// stays inside [`MAX_POSTS_PER_RUN`]. Zero means the run has read its share.
+fn page_size(read: u32, has_recent: bool) -> u32 {
+    let left = MAX_POSTS_PER_RUN.saturating_sub(read);
+    if read == 0 && has_recent {
+        PROBE_SIZE.min(left)
+    } else {
+        PAGE_SIZE.min(left)
+    }
 }
 
 /// One GET against X's API. A 401 means the sign-in is gone even after the
@@ -233,6 +256,16 @@ fn remember_recent(config: &mut Value, seen: &[String], recent: &[String]) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_run_starts_with_one_post_and_never_reads_past_the_cap() {
+        assert_eq!(page_size(0, true), PROBE_SIZE, "a later run probes first");
+        assert_eq!(page_size(0, false), PAGE_SIZE, "a first sync starts with a full page");
+        assert_eq!(page_size(1, true), PAGE_SIZE);
+        assert_eq!(page_size(450, false), 50, "the last request asks only for what is left");
+        assert_eq!(page_size(500, false), 0);
+        assert_eq!(page_size(501, true), 0);
+    }
 
     #[test]
     fn an_older_config_keeps_its_place_through_newest_id() {

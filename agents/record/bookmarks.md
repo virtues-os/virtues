@@ -46,8 +46,10 @@ the owner's session cookies, because it offers no read API for your own saves.
 X syncs through its official API, `GET /2/users/:id/bookmarks`, signed in
 through the OAuth proxy with Virtues' own X app (since 2026-11-29; it replayed
 X's web client before that). The endpoint lists only the 800 most recent
-bookmarks, and X bills every post it returns to the app, so a run first asks
-for one post and stops when it already has it. An earlier measurement found
+bookmarks, and X bills every post it returns to the app ($0.005 each), so a
+run first asks for one post and stops when it already has it, and reads at
+most 500 posts. The first sync therefore brings in the 500 most recent
+bookmarks; Virtues pays for these reads (owner's call, 2026-11-30). An earlier measurement found
 the endpoint's paging stopped after a few pages; that has not been checked
 against the current API. X's folder endpoints return folder names and post
 ids, and the sync does not read them yet.
