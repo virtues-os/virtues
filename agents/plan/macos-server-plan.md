@@ -470,9 +470,9 @@ to do.
   to the console group, and one closing line `VIRTUES_PAIR {json}` from
   `virtues pair --no-wait --json`. The page lists the installer's sections
   as they start, then pairs with that code at `http://127.0.0.1:8000`. A
-  failed install says what failed and how to try again. The button stays
-  "Coming soon." outside dev builds until the release with the darwin leg
-  (`MAC_SERVER_RELEASED`).
+  failed install says what failed and how to try again. The page offers
+  a released server or an early build; the app runs `virtues.com/sh` or
+  `virtues.com/sh-pre` for the name it is given and takes no address.
 
 - `StepServer.svelte` checks for `/usr/local/share/virtues/install.json`
   and the console socket. When both are there, it fills the address and asks

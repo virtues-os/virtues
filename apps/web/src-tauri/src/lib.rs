@@ -102,6 +102,9 @@ pub mod web_bundle;
 /// |   | image or Downloads into Applications (`app_location.rs`) |
 /// | 22 | `stop_dictation` (desktop; the Mac implements it): a second ⌘D, or
 /// |   | sending the message, stops the dictation `start_dictation` began |
+/// | 23 | `server_install_start` takes `channel` (`stable` or `prerelease`):
+/// |   | "This Mac, for now" can install an early build. An older shell
+/// |   | ignores the argument and installs the released server |
 ///
 /// `bundle-contract.json` requires 9. No shell below it has ever run a box
 /// bundle (they all boot white), so requiring it strands no client: they keep
@@ -109,7 +112,7 @@ pub mod web_bundle;
 ///
 /// Lives here rather than in main.rs so mobile can see it: main.rs is the
 /// desktop bin and is never compiled for iOS/Android.
-pub const COMMAND_SURFACE_VERSION: u32 = 22;
+pub const COMMAND_SURFACE_VERSION: u32 = 23;
 
 /// What the native shell knows about itself.
 ///

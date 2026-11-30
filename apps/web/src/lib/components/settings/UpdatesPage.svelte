@@ -35,12 +35,11 @@
 	import { reloadApp } from '$lib/reload';
 	import { lightPendingSetting } from '$lib/settings/light';
 	import { BUILD, buildLabel } from '$lib/build';
+	import { RELEASED, EARLY } from '$lib/settings/updateChannels';
 	import { formatDate } from '$lib/utils/dateUtils';
 	import { shellIdentity, describeOtaCheck, runsOwnCopy, stagedBundle, type ShellIdentity } from '$lib/tauri/bridge';
 
 	const GUIDE = 'https://virtues.com/docs/operate/upgrading';
-	const RELEASED = 'Releases that have been tested.';
-	const EARLY = 'Builds before they’re released. They can break.';
 
 	let status = $state<UpdateStatus | null>(null);
 	let loading = $state(true);

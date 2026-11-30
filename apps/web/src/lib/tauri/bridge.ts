@@ -547,11 +547,25 @@ export interface ServerInstallStatus {
 	error: string | null;
 }
 
+/** The surface where `server_install_start` takes a channel
+ *  (lib.rs `COMMAND_SURFACE_VERSION`). An older app ignores the argument and
+ *  installs the released server, so the choice is offered only from here. */
+export const SERVER_INSTALL_CHANNEL_SURFACE = 23;
+
+/** Whether this app can install an early build of the server. */
+export async function serverInstallTakesChannel(): Promise<boolean> {
+	if (!isMacOS || isIOS || !(await getInvoke())) return false;
+	return shellSupports(SERVER_INSTALL_CHANNEL_SURFACE);
+}
+
+/** Which builds an install takes, in the server's own names (cli/channel.rs). */
+export type ServerChannel = 'stable' | 'prerelease';
+
 /** Start installing the server on this Mac. macOS asks for the password. */
-export async function startServerInstall(): Promise<void> {
+export async function startServerInstall(channel: ServerChannel = 'stable'): Promise<void> {
 	const invoke = await getInvoke();
 	if (!invoke) throw new Error('Install the server from the Virtues app on your Mac.');
-	await invoke('server_install_start');
+	await invoke('server_install_start', { channel });
 }
 
 /** How the install on this Mac is going. */

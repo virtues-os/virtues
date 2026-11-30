@@ -11,8 +11,8 @@
 	                      Recommended: the guide to choosing a mini computer,
 	                      and the line that installs Virtues on one.
 	                here  "This Mac, for now": what installing here will do,
-	                      and "Install on this Mac". The card shows once the
-	                      server for macOS is released, and in dev builds.
+	                      "Install on this Mac", and the choice between
+	                      a released server and an early build.
 	                have  "I already have a server": how the next step finds
 	                      it.
 	              mini and have both go on with "Find my server", to the scan
@@ -70,10 +70,13 @@
 		openExternal,
 		serverInstallStatus,
 		serverInstallSupport,
+		serverInstallTakesChannel,
 		startServerInstall,
 		type NetworkServer,
+		type ServerChannel,
 		type ServerInstallStatus,
 	} from "$lib/tauri/bridge";
+	import { RELEASED, EARLY } from "$lib/settings/updateChannels";
 	import { getBackendOrigin } from "$lib/config/backend";
 	import { isIOS, isIPad, isMacOS, isPhoneBrowser } from "$lib/utils/platform";
 	import { pairError, servedFrom, serverLabel, splitPasted } from "../pairing";
@@ -105,16 +108,6 @@
 		void openExternal(SERVER_GUIDE_URL);
 	}
 	const INSTALL_LINE = "curl -sSL https://virtues.com/sh | sudo sh";
-	/** Whether the server for macOS is released. Until it is, "Install on this
-	 *  Mac" works only in dev builds, because the install script refuses a Mac
-	 *  and the person would see a password prompt and then a failure.
-	 *  TODO(2026-11-23): set true with the release that carries the darwin
-	 *  leg (agents/plan/macos-server-plan.md slice 4). */
-	const MAC_SERVER_RELEASED = false;
-	/** A dev build, which installs before the release. Vitest's DEV is true
-	 *  too, so tests run as a release build unless they set MODE
-	 *  (`vi.stubEnv("MODE", "development")`). */
-	const devBuild = () => import.meta.env.DEV && import.meta.env.MODE !== "test";
 	/** The server an install on this Mac puts there, as this Mac reaches it. */
 	const LOCAL_SERVER = "http://127.0.0.1:8000";
 	/** How often the page asks how the install is going. */
@@ -136,10 +129,8 @@
 	let where = $state<Where>("mini");
 
 	type Where = "mini" | "here" | "have";
-	/** Whether this computer can be offered as the server: not a phone, and
-	 *  only once the server for macOS is released (or in a dev build). Until
-	 *  then the card is left out, not shown disabled. */
-	const offerHere = !phone && (MAC_SERVER_RELEASED || devBuild());
+	/** Whether this computer can be offered as the server: not a phone. */
+	const offerHere = !phone;
 	/** The cards, in order. A phone cannot be the server, so it has no card
 	 *  for itself. */
 	const choices: { id: Where; title: string; tag?: string; line: string }[] = [
@@ -233,7 +224,12 @@
 
 	/** Whether this app can install the server here. */
 	let installSupport = $state<"ready" | "update" | "elsewhere">("elsewhere");
-	const canInstall = $derived(installSupport === "ready" && (MAC_SERVER_RELEASED || devBuild()));
+	const canInstall = $derived(installSupport === "ready");
+	/** Whether this app can install an early build. An app older than the
+	 *  choice installs the released server whatever it is asked. */
+	let takesChannel = $state(false);
+	/** Which build to install here. */
+	let channel = $state<ServerChannel>("stable");
 	let install = $state<ServerInstallStatus | null>(null);
 	/** The install could not start, or failed, in words for the person. */
 	let installError = $state<string | null>(null);
@@ -258,6 +254,11 @@
 	 *  program's output, gets the general sentence. */
 	function installFailure(raw: string | null): string {
 		const line = raw?.trim().replace(/`/g, "") ?? "";
+		// The released install script before the server ran on a Mac says only
+		// which system it wants.
+		if (/Linux-only/i.test(line)) {
+			return "The released server doesn't run on a Mac yet. Go back and choose Early to install an early build.";
+		}
 		if (/^[A-Z][^\n]{8,400}[.!?]$/.test(line)) return line;
 		if (raw) console.error("[setup] the installer stopped", raw);
 		return "The install stopped before it finished. Check your connection, then choose Try again.";
@@ -290,7 +291,7 @@
 		phase = "installing";
 		onpairing?.();
 		try {
-			await startServerInstall();
+			await startServerInstall(channel);
 		} catch (e) {
 			if (my !== gen) return;
 			// An install already running, from an earlier visit to this step,
@@ -518,6 +519,9 @@
 		serverInstallSupport()
 			.then((s) => (installSupport = s))
 			.catch((e) => console.info("[setup] could not tell whether this app can install the server", e));
+		serverInstallTakesChannel()
+			.then((t) => (takesChannel = t))
+			.catch((e) => console.info("[setup] could not tell whether this app can install an early build", e));
 		if (!phone) void resumeInstall();
 		return () => {
 			gen++;
@@ -605,6 +609,24 @@
 					then {app} will pair with it. While {thisComputer} sleeps, your phone keeps what it collects and sends it later.
 				</p>
 				<p>You can move to a mini computer later, from Settings › Server › Move your server.</p>
+				{#if canInstall && takesChannel}
+					<div class="server-builds" role="radiogroup" aria-label="Which build to install">
+						<label class="server-build">
+							<input type="radio" name="server-build" checked={channel === "stable"} onchange={() => (channel = "stable")} />
+							<span>
+								<span class="server-build-name">Released</span>
+								<span class="server-build-sub">{RELEASED}</span>
+							</span>
+						</label>
+						<label class="server-build">
+							<input type="radio" name="server-build" checked={channel === "prerelease"} onchange={() => (channel = "prerelease")} />
+							<span>
+								<span class="server-build-name">Early</span>
+								<span class="server-build-sub">{EARLY}</span>
+							</span>
+						</label>
+					</div>
+				{/if}
 				{#if !canInstall && installSupport === "update"}
 					<p class="setup-quiet">Update the Virtues app to install the server from here.</p>
 				{/if}
@@ -882,6 +904,38 @@
 	}
 	.server-detail {
 		max-width: 640px;
+	}
+	/* Which build an install on this Mac takes: two plain radios. */
+	.server-builds {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		margin-bottom: 16px;
+	}
+	.server-build {
+		display: grid;
+		grid-template-columns: 16px minmax(0, 1fr);
+		align-items: start;
+		gap: 12px;
+		padding: 4px 0;
+		cursor: pointer;
+	}
+	.server-build input {
+		width: 16px;
+		height: 16px;
+		margin: 4px 0 0;
+		accent-color: var(--color-primary);
+		cursor: pointer;
+	}
+	.server-build-name {
+		display: block;
+		color: var(--color-foreground);
+	}
+	.server-build-sub {
+		display: block;
+		font-size: var(--text-small);
+		line-height: 1.45;
+		color: var(--color-foreground-muted);
 	}
 	/* The fingerprint reads in groups, with even digits. */
 	.server-fingerprint {

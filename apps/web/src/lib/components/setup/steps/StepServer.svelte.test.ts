@@ -1,7 +1,6 @@
 /**
  * The Server step. Where Virtues runs, before the search for a server: a card
- * per answer. On a Mac, a separate server, this Mac (only in a dev build until
- * the server for macOS is released) and a server you already have; on an iPhone, which cannot be the server, no
+ * per answer. On a Mac, a separate server, this Mac and a server you already have; on an iPhone, which cannot be the server, no
  * card for itself. "Find my server" goes on to the scan or the search, and
  * Back returns. On a device that is already paired, the same page says so
  * and goes on with Continue. Then the search, the address and code, pairing,
@@ -41,7 +40,8 @@ vi.mock('../prepair.svelte', () => ({ prePair }));
 const bridge = vi.hoisted(() => ({
 	openExternal: vi.fn(async () => {}),
 	serverInstallSupport: vi.fn(async (): Promise<'ready' | 'update' | 'elsewhere'> => 'elsewhere'),
-	startServerInstall: vi.fn(async (): Promise<void> => {}),
+	serverInstallTakesChannel: vi.fn(async (): Promise<boolean> => false),
+	startServerInstall: vi.fn(async (_channel?: 'stable' | 'prerelease'): Promise<void> => {}),
 	serverInstallStatus: vi.fn(),
 }));
 const idle = { state: 'idle', phases: [], pair: null, error: null };
@@ -80,6 +80,7 @@ beforeEach(() => {
 	prePair.canJoinExisting = false;
 	prePair.pairedAt = null;
 	bridge.serverInstallSupport.mockResolvedValue('elsewhere');
+	bridge.serverInstallTakesChannel.mockResolvedValue(false);
 	bridge.serverInstallStatus.mockReset().mockResolvedValue(idle);
 	bridge.startServerInstall.mockReset().mockResolvedValue(undefined);
 	prePair.serversOnNetwork.mockReset().mockResolvedValue([]);
@@ -108,9 +109,8 @@ describe('Where Virtues runs', () => {
 		expect(text()).toContain('I already have a server');
 		expect(text()).toContain('Choose a mini computer');
 		expect(text()).toContain('curl -sSL https://virtues.com/sh | sudo sh');
-		// A release build, before the server for macOS is released.
-		expect(text()).not.toContain('This Mac, for now');
-		expect(radio('here')).toBeNull();
+		expect(text()).toContain('This Mac, for now');
+		expect(radio('here')).not.toBeNull();
 		expect(text()).not.toMatch(/Mac mini/i);
 		expect(picked('mini')).toBe(true);
 		expect(button('Continue')).toBeUndefined();
@@ -126,8 +126,7 @@ describe('Where Virtues runs', () => {
 		expect(target.querySelector('h1')?.textContent).toBe('Where Virtues runs');
 	});
 
-	it('in a dev build, shows what This Mac will do until the mini computer is chosen again', () => {
-		vi.stubEnv('MODE', 'development');
+	it('shows what This Mac will do until the mini computer is chosen again', () => {
 		mounted = mount(StepServer, { target, props: { onpaired: vi.fn() } });
 		flushSync();
 		expect(button('Install on this Mac')).toBeUndefined();
@@ -150,11 +149,9 @@ describe('Where Virtues runs', () => {
 		expect(button('Install on this Mac')).toBeUndefined();
 		expect(text()).toContain('curl -sSL https://virtues.com/sh | sudo sh');
 		expect(button('Find my server')).toBeDefined();
-		vi.unstubAllEnvs();
 	});
 
 	it('never calls either computer more private', () => {
-		vi.stubEnv('MODE', 'development');
 		mounted = mount(StepServer, { target, props: { onpaired: vi.fn() } });
 		flushSync();
 		for (const id of ['mini', 'here', 'have']) {
@@ -162,7 +159,6 @@ describe('Where Virtues runs', () => {
 			flushSync();
 			expect(text()).not.toMatch(/private/i);
 		}
-		vi.unstubAllEnvs();
 	});
 
 	it('tells a Mac that a paired iPhone can make it a code', () => {
@@ -296,14 +292,11 @@ describe('Install on this Mac', () => {
 		return onpaired;
 	}
 
-	// A dev build, where the install works before the release.
 	beforeEach(() => {
 		vi.useFakeTimers();
-		vi.stubEnv('MODE', 'development');
 	});
 	afterEach(() => {
 		vi.useRealTimers();
-		vi.unstubAllEnvs();
 	});
 
 	it('installs from the Mac app, lists the sections, then pairs with the server it installed', async () => {
@@ -378,14 +371,40 @@ describe('Install on this Mac', () => {
 		expect(button('Try again')).toBeUndefined();
 	});
 
-	it('leaves This Mac out of a release build, before the server for macOS is released', async () => {
-		vi.unstubAllEnvs();
-		bridge.serverInstallSupport.mockResolvedValue('ready');
-		mounted = mount(StepServer, { target, props: { onpaired: vi.fn() } });
+	it('installs the released server unless Early is chosen', async () => {
+		bridge.serverInstallTakesChannel.mockResolvedValue(true);
+		await chooseHere();
+		expect(text()).toContain('Releases that have been tested.');
+		expect(text()).toContain('Builds before they’re released. They can break.');
+		button('Install on this Mac')!.click();
 		await vi.advanceTimersByTimeAsync(0);
-		expect(radio('here')).toBeNull();
-		expect(button('Install on this Mac')).toBeUndefined();
-		expect(text()).not.toContain("isn't available yet");
+		expect(bridge.startServerInstall).toHaveBeenCalledWith('stable');
+	});
+
+	it('installs an early build when Early is chosen', async () => {
+		bridge.serverInstallTakesChannel.mockResolvedValue(true);
+		await chooseHere();
+		const builds = [...target.querySelectorAll<HTMLInputElement>('input[name="server-build"]')];
+		expect(builds).toHaveLength(2);
+		builds[1].click();
+		flushSync();
+		button('Install on this Mac')!.click();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(bridge.startServerInstall).toHaveBeenCalledWith('prerelease');
+	});
+
+	it('offers no choice of build in an app that would ignore it', async () => {
+		await chooseHere();
+		expect(target.querySelector('input[name="server-build"]')).toBeNull();
+		expect(text()).not.toContain('They can break.');
+	});
+
+	it('says to choose Early when the released server refuses a Mac', async () => {
+		await chooseHere();
+		bridge.serverInstallStatus.mockResolvedValue(status({ state: 'failed', error: 'Linux-only. Detected: Darwin' }));
+		button('Install on this Mac')!.click();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(text()).toContain("The released server doesn't run on a Mac yet. Go back and choose Early to install an early build.");
 	});
 
 	it('keeps the install off outside the Mac app', async () => {
@@ -635,13 +654,11 @@ describe('Install on this Mac, when it goes wrong or is already running', () => 
 
 	beforeEach(() => {
 		vi.useFakeTimers();
-		vi.stubEnv('MODE', 'development');
 		vi.spyOn(console, 'error').mockImplementation(() => {});
 		bridge.serverInstallSupport.mockResolvedValue('ready');
 	});
 	afterEach(() => {
 		vi.useRealTimers();
-		vi.unstubAllEnvs();
 		vi.mocked(console.error).mockRestore();
 	});
 
