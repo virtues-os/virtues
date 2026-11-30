@@ -211,11 +211,14 @@ export function errorHeadline(error: string, max = 160): string {
 /**
  * The kinds of failure a run's error text names, each with the sentence a
  * person reads. The patterns are the runner's own strings
- * (`applet_runner/mod.rs`) and the usual shapes of an HTTP or OS error. The
+ * (`applet_runner/mod.rs`), the codes of a model call the server refused
+ * (`virtues_api/client.rs`), and the usual shapes of an HTTP or OS error. The
  * first match wins, so a narrow kind sits above a broad one: an expired
  * sign-in is also a failed request.
  */
 const PLAIN_REASONS: { pattern: RegExp; text: string }[] = [
+	{ pattern: /skill_model_undeclared/, text: "Its program called a model its SKILL.md doesn't list" },
+	{ pattern: /skill_run_limit/, text: 'It reached its spending limit for one run' },
 	{
 		pattern: /sign-in expired|invalid_grant|reauthori[sz]e|token (?:has )?expired|401 unauthorized/i,
 		text: 'An account it uses needs you to sign in again',

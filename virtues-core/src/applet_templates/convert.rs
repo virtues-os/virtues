@@ -405,6 +405,11 @@ mod tests {
             let chat =
                 ["admin", "clarity-review", "deep-research", "delete-data", "insight-report", "meeting-prep", "morning-brief", "trip-planner", "weekly-review", "new-skill"];
             assert_eq!(t.invoke_chat, chat.contains(&dir.as_str()), "{dir}");
+            // The programs that call a model inside their own code, which the
+            // model client refuses unless `models:` says so.
+            let calls_a_model = ["transcription-resolution", "bookmark-enrichment", "photo-enrichment", "day-summary-eod"];
+            let models = t.config.as_ref().and_then(|c| c.get("models")).is_some();
+            assert_eq!(models, calls_a_model.contains(&dir.as_str()), "{dir}: `models:` is for exactly these programs");
             loaded += 1;
         }
         assert!(loaded >= 30, "only {loaded} applets loaded");

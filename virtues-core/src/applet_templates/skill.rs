@@ -41,8 +41,8 @@ const SPEC_KEYS: &[&str] = &[
 
 /// The Virtues keys under `metadata`.
 const METADATA_KEYS: &[&str] = &[
-    "invoke", "trigger", "gate", "run", "source", "limit", "model", "enabled", "icon", "color", "writes", "secrets",
-    "forked-from", "id",
+    "invoke", "trigger", "gate", "run", "source", "limit", "model", "models", "enabled", "icon", "color", "writes",
+    "secrets", "forked-from", "id",
 ];
 
 /// Shipped applets that re-encrypt stored secrets and so are given the
@@ -270,6 +270,18 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
             "standard"
         }
     };
+    // The slots a program calls inside its own code. `model` is the prompt's
+    // slot; this is the program's, and a program that calls a model with no
+    // `models` is refused at the call (`virtues_api::client`).
+    let models: Vec<String> = meta("models").map(list).unwrap_or_default();
+    for m in &models {
+        if virtues_registry::models::ModelSlot::from_name(m).is_none() {
+            errors.push(format!("`models` has \"{m}\". Use `lite`, `standard`, `deep`, `omni` or `image`."));
+        }
+    }
+    if !models.is_empty() && command.is_none() {
+        errors.push("`models` lists the slots a program calls, and there is no program in `run`. A prompt's slot is `model`.".into());
+    }
     let enabled = match meta("enabled").map(str::trim) {
         None | Some("true") => true,
         Some("false") => false,
@@ -362,6 +374,9 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
     }
     if has_prompt {
         config.insert("model_slot".into(), toml::Value::String(model.into()));
+    }
+    if !models.is_empty() {
+        config.insert("models".into(), toml::Value::Array(models.into_iter().map(toml::Value::String).collect()));
     }
     if let Some(tools) = allowed_tools {
         config.insert(
@@ -1995,5 +2010,24 @@ mod tests {
         assert!(e.contains("Did you mean `trigger`?"), "{e}");
         let e = refused(&format!("{BASE}\nallowed-tools: sql_qeury"), "Do it.");
         assert!(e.contains("Did you mean `sql_query`?"), "{e}");
+    }
+
+    /// `models` lists the slots a program calls, and needs a program.
+    #[test]
+    fn models_lists_a_programs_slots() {
+        let f = folder();
+        std::fs::create_dir_all(f.path().join("scripts")).unwrap();
+        std::fs::write(f.path().join("scripts/read.py"), "print('{}')\n").unwrap();
+        let text = skill(
+            "name: reader\ndescription: Reads your pages.\nmetadata:\n  trigger: every hour\n  run: scripts/read.py\n  models: lite, omni",
+            "",
+        );
+        let t = parse(&text, f.path(), "user/reader", false).unwrap();
+        let models = t.config.expect("config")["models"].clone();
+        assert_eq!(models.as_array().map(|a| a.len()), Some(2), "{models:?}");
+        let e = refused(&format!("{BASE}\nmetadata:\n  models: lite"), "Do it.");
+        assert!(e.contains("there is no program in `run`"), "{e}");
+        let e = parse(&text.replace("lite, omni", "lite, turbo"), f.path(), "user/reader", false).unwrap_err().join(" ");
+        assert!(e.contains("\"turbo\""), "{e}");
     }
 }

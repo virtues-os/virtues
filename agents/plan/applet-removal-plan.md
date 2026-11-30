@@ -1,6 +1,6 @@
 # Skills: one folder, three paths, and the end of "applet"
 
-Status: decided on 2026-11-29. Slice 1 is built on `wave`; the rest is not.
+Status: decided on 2026-11-29. Slices 1 and 2 are built on `wave`; the rest is not.
 
 People see three words: task, skill and site
 ([task-skill-site-plan.md](task-skill-site-plan.md)). The code and the
@@ -251,9 +251,14 @@ In order.
    tool names, which the load log and setup's reply (`left_out`) name, while
    a name one or two letters off a known one is still refused as a typo.
    Left: showing what was left out on the skill's page.
-2. **The model check.** `models:` on transcription, bookmark reading, photo
-   reading and the day chain; the check and the per-run sum in `post_json`;
-   a test for each; the plain reason for a refused call.
+2. **The model check.** Built on `wave`: `models:` in the reader (a program
+   only), on transcription, bookmark reading, photo reading and the day
+   chain, with a test that exactly these four carry it; the check and the
+   per-run sum in `post_json`, with the codes `skill_model_undeclared` and
+   `skill_run_limit`; the plain reasons on the run log. The slot is logged,
+   not enforced, because one model can fill several slots. The four keep
+   the limits they had: none has a `$ per run` limit yet, and one is set
+   only after what each spends in a run has been measured.
 3. **What a run changed.** A run that started itself records the records it
    created, changed or deleted, on its run history. Widening `suggest` for a
    second skill waits until a skill needs it.

@@ -17,6 +17,8 @@ An applet's shape is **derived from which keys you set**, never declared. It tak
 | `metadata.gate` | read-only SQL that runs first, before the code and the prompt; no rows skips the run |
 | a `view.html` and none of the above | a view — never invoked server-side |
 
+A program that calls a model inside its own code lists the slots in `metadata.models` (`models: lite, omni`). A model call from a program whose skill lists none is refused, and so is one past the skill's `$ per run` limit. `model` stays the prompt's slot.
+
 A gate's rows reach the code as `gate` in its input (`{"columns", "rows", "total"}`, the first rows only) and the prompt as a table. A skill saved before `gate` existed may still say `run: sql …`; the reader reads it as a gate, and a save through setup moves it to `gate`.
 
 `SKILL.md` follows the [Agent Skills](https://agentskills.io/specification) spec: `name` (the folder's name, lowercase words joined by `-`) and `description` are required, and the Virtues keys live under `metadata` as strings. The reader (`virtues-core/src/applet_templates/skill.rs`) refuses a file with a sentence for each problem. A `metadata` key or a tool name it does not know is left out and logged, so a skill written for another runner still loads.

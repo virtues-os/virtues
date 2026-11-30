@@ -5,6 +5,7 @@ metadata:
   invoke: none
   trigger: cron 0 */10 * * * *
   run: bookmark_enrichment
+  models: lite, omni
   limit: 1200 seconds
 ---
 

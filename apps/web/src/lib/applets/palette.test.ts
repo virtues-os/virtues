@@ -136,6 +136,13 @@ describe('plainReason', () => {
 		expect(plainReason('Database error: condition sql failed: column "steps" does not exist')).toBe('A query it runs has an error');
 	});
 
+	it('names a model call the server refused, ahead of the program error it caused', () => {
+		expect(plainReason('subprocess exited with status 1: 403 {"error":{"code":"skill_model_undeclared"}}')).toBe(
+			"Its program called a model its SKILL.md doesn't list"
+		);
+		expect(plainReason('subprocess exited with status 1: {"code":"skill_run_limit"}')).toBe('It reached its spending limit for one run');
+	});
+
 	it('puts an expired sign-in ahead of the failed request it caused', () => {
 		expect(plainReason('HTTP error: 401 Unauthorized: error sending request')).toBe('An account it uses needs you to sign in again');
 	});
