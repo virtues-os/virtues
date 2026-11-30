@@ -237,9 +237,9 @@
 		margin: 0;
 		font-family: var(--font-serif);
 		font-weight: 400;
-		/* Above design.md's largest step (36), as the Welcome design sets it. */
-		font-size: 44px;
-		line-height: 52px;
+		/* The size of every Setup step's title (setup.css). */
+		font-size: 48px;
+		line-height: 56px;
 	}
 
 	.note {
@@ -291,8 +291,8 @@
 	}
 	.splash span {
 		font-family: var(--font-serif);
-		font-size: 44px;
-		line-height: 52px;
+		font-size: 48px;
+		line-height: 56px;
 		animation:
 			rise 0.8s var(--ease-premium) 0.1s both,
 			liftout 0.35s var(--ease-exit) 1.3s forwards;

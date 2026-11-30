@@ -14,9 +14,11 @@
 		subtitle?: string;
 		children?: Snippet;
 		actions?: Snippet;
+		/** What comes after this step, said at the left of the ways on. */
+		next?: string;
 	}
 
-	let { title, subtitle, children, actions }: Props = $props();
+	let { title, subtitle, children, actions, next }: Props = $props();
 </script>
 
 <section class="setup-column">
@@ -24,6 +26,9 @@
 	{#if subtitle}<p class="setup-lead">{subtitle}</p>{/if}
 	{@render children?.()}
 	{#if actions}
-		<div class="setup-actions setup-ways">{@render actions()}</div>
+		<div class="setup-actions setup-ways">
+			{#if next}<p class="setup-next">{next}</p>{/if}
+			{@render actions()}
+		</div>
 	{/if}
 </section>

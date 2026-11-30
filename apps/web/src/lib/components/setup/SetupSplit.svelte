@@ -20,8 +20,8 @@
 	.split {
 		container-type: inline-size;
 		display: grid;
-		grid-template-columns: minmax(0, 11fr) minmax(0, 12fr);
-		gap: 40px;
+		grid-template-columns: var(--setup-split);
+		gap: var(--setup-split-gap);
 		align-items: start;
 	}
 	.split-detail > :global(:last-child) {

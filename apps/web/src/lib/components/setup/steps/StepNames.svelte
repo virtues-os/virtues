@@ -46,7 +46,7 @@
 	import Segmented from "$lib/components/Segmented.svelte";
 	import Select from "$lib/components/Select.svelte";
 	import { CITIES, cityForZone, zoneLeaf } from "../cities";
-	import { setup } from "../setup.svelte";
+	import { nextStepLine, setup } from "../setup.svelte";
 	import StepFrame from "../StepFrame.svelte";
 	import YouPreview from "./YouPreview.svelte";
 
@@ -308,7 +308,11 @@
 	}
 </script>
 
-<StepFrame title="Introduce yourself" subtitle="Name your assistant, say what it should call you, and say where home is.">
+<StepFrame
+	title="Introduce yourself"
+	subtitle="Name your assistant, say what it should call you, and say where home is."
+	next={nextStepLine("names")}
+>
 	<div class="you">
 		<div class="you-fields">
 			<form
@@ -446,8 +450,8 @@
 	.you {
 		container-type: inline-size;
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-		gap: 40px 48px;
+		grid-template-columns: var(--setup-split);
+		gap: var(--setup-split-gap);
 		align-items: start;
 	}
 	.you-fields > :last-child {

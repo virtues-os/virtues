@@ -73,6 +73,7 @@
 	import StepFrame from "../StepFrame.svelte";
 	import ServerPicture from "../ServerPicture.svelte";
 	import { prePair } from "../prepair.svelte";
+	import { nextStepLine } from "../setup.svelte";
 	import {
 		openExternal,
 		serverInstallStatus,
@@ -611,7 +612,9 @@
 	/** The one sentence under the title. */
 	const subtitle = $derived(
 		phase === "where"
-			? ""
+			? paired
+				? `${cap(here)} is paired with your server${knownAt ? ` at ${knownAt}` : ""}.`
+				: ""
 			: phase === "installing"
 				? `${asks} asks for your password once, and the install takes a few minutes.`
 				: phase === "paired"
@@ -630,7 +633,7 @@
 	);
 </script>
 
-<StepFrame {title} {subtitle}>
+<StepFrame {title} {subtitle} next={phase === "where" ? nextStepLine("server") : undefined}>
 	{#if phase === "where"}
 		<SetupSplit>
 			{#snippet choices()}
@@ -692,9 +695,6 @@
 		</div>
 			{/snippet}
 		</SetupSplit>
-		{#if paired}
-			<p>{cap(here)} is paired with your server{knownAt ? ` at ${knownAt}` : ""}.</p>
-		{/if}
 	{:else if phase === "installing"}
 		<div class="server-install">
 			<div class="server-install-progress">

@@ -54,7 +54,7 @@
 	import SetupChoices, { type Choice } from "../SetupChoices.svelte";
 	import SetupSplit from "../SetupSplit.svelte";
 	import StepFrame from "../StepFrame.svelte";
-	import { setup } from "../setup.svelte";
+	import { nextStepLine, setup } from "../setup.svelte";
 
 	let { onnext }: { onnext: () => void } = $props();
 
@@ -419,6 +419,7 @@
 					: "Your AI is connected"
 		: "Connect your AI"}
 	subtitle={done ? `${name} can answer now.` : undefined}
+	next={nextStepLine("ai")}
 >
 	{#if !loaded}
 		<p>Checking your server…</p>
