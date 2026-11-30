@@ -14,7 +14,8 @@ The Virtues iPhone app needs iOS 26.2 or later.
    opens at **What brings you here?** If you like, pick one of the five
    answers. It sets what you see first when Setup ends, at **Meet
    yourself**. Choose **Begin onboarding**.
-2. At **Where Virtues runs**, choose **I have a server**. Your server is a
+2. At **Where Virtues runs**, choose **Find my server** under **Already have
+   a server?**. Your server is a
    computer that stays on, not your iPhone. If you don't have one yet,
    [Install script](/docs/setup/install) explains how to set one up.
 3. At **Scan your server's code**, choose **Open the camera** and point it at
@@ -33,14 +34,10 @@ The Virtues iPhone app needs iOS 26.2 or later.
      email, open the link we send, and choose **Attach box**. Checkout then
      opens in your browser, where you confirm. If you already have an
      account, choose **I already have an account**.
-   - **Your ChatGPT plan** signs in from the Virtues app on your Mac. To use
-     it, [pair your Mac](/docs/setup/devices/mac#pair-your-mac-as-a-later-device):
-     its Setup opens at **Connect your AI**, where you sign in, and goes on
-     from there.
    - **Your own AI**: enter its address and key, then choose **Connect my
      AI**.
 
-   [Bring your own AI](/docs/understand/byo-ai) explains the last two. When
+   [Bring your own AI](/docs/understand/byo-ai) explains your own AI. When
    your AI is connected, choose **Continue**.
 7. At **Connect this iPhone**, choose **Turn on** for each thing you want it
    to share: Location, Health, Microphone, Photo favorites, Contacts and Calendar.
@@ -56,7 +53,7 @@ The Virtues iPhone app needs iOS 26.2 or later.
     on, your server starts writing your last two weeks.
 11. At **Meet yourself**, read what your server has found so far.
     [Meet yourself](/docs/setup/meet-yourself) explains the page. Choose
-    **Open Virtues**. **A note from us** opens the founder's letter.
+    **Open Virtues**.
 
 You can skip any step between **Connect your AI** and **Meet yourself** and
 do it later: your devices from Devices, and chats and accounts from Sources.

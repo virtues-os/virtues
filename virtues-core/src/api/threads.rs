@@ -1196,7 +1196,7 @@ const ENTITY_PREFIXES: [&str; 4] = ["/person/", "/place/", "/org/", "/thing/"];
 /// Pull entity ref URLs out of markdown. Refs are stored inline as
 /// `[@Label](/person/pe_x)` — there is no link table — so this scans for the
 /// closing `](` of a link and reads the URL, mirroring `get_page_backlinks`.
-fn extract_entity_urls(content: &str) -> std::collections::HashSet<String> {
+pub(crate) fn extract_entity_urls(content: &str) -> std::collections::HashSet<String> {
     let mut out = std::collections::HashSet::new();
     for prefix in ENTITY_PREFIXES {
         let needle = format!("]({}", prefix);

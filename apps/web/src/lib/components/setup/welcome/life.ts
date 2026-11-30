@@ -39,18 +39,20 @@ export interface Piece {
 	r: number;
 }
 
-/** Back to front in the order they land. */
+/** In the order they land. At rest they lie in three loose columns, tilted
+ *  at most 1.5 degrees, with at least 15px between any two, so none covers
+ *  another. */
 export const PIECES: readonly Piece[] = [
-	{ id: 'dinner', w: 216, h: 160, x: 440, y: 172, r: -4 },
-	{ id: 'invite', w: 224, h: 72, x: 176, y: 140, r: 3 },
-	{ id: 'text', w: 232, h: 72, x: 200, y: 260, r: -2 },
-	{ id: 'sleep', w: 168, h: 96, x: 580, y: 300, r: 4 },
-	{ id: 'heard', w: 248, h: 96, x: 380, y: 348, r: 2 },
-	{ id: 'hr', w: 200, h: 96, x: 160, y: 436, r: 2 },
-	{ id: 'map', w: 216, h: 144, x: 448, y: 476, r: -3 },
-	{ id: 'card', w: 208, h: 72, x: 212, y: 564, r: 4 },
-	{ id: 'mail', w: 232, h: 96, x: 548, y: 608, r: 3 },
-	{ id: 'reminder', w: 224, h: 72, x: 300, y: 664, r: -2 },
+	{ id: 'dinner', w: 216, h: 160, x: 364, y: 97, r: 1.5 },
+	{ id: 'invite', w: 224, h: 72, x: 126, y: 60, r: -1 },
+	{ id: 'text', w: 232, h: 72, x: 132, y: 238, r: 1 },
+	{ id: 'sleep', w: 168, h: 96, x: 578, y: 84, r: 1 },
+	{ id: 'heard', w: 248, h: 96, x: 536, y: 251, r: -1.5 },
+	{ id: 'hr', w: 200, h: 96, x: 364, y: 371, r: -0.5 },
+	{ id: 'map', w: 216, h: 144, x: 364, y: 635, r: 1.5 },
+	{ id: 'card', w: 208, h: 72, x: 128, y: 420, r: -1 },
+	{ id: 'mail', w: 232, h: 96, x: 544, y: 490, r: 1 },
+	{ id: 'reminder', w: 224, h: 72, x: 126, y: 610, r: 0.5 },
 ];
 
 /** How a piece leaves once it reaches its place in a picture: it shrinks
@@ -136,7 +138,7 @@ export const low = {
 	})),
 };
 
-// ── Taking my life back: every piece gathers into the ∴ ──────────────────
+// ── Owning my data outright: every piece gathers into the ∴ ──────────────
 
 export const MARK_CENTER = [336, 228] as const;
 const NODES = [
@@ -165,7 +167,7 @@ export const sparks = RING.map(([x, y], i) => {
 /** What the ownership picture says once the mark has formed. */
 export const OWNED = ['Your server keeps your data.', 'Nobody sells it or builds a profile from it.'];
 
-// ── Keeping up with everything: listed threads on a week axis ────────────
+// ── A second brain that fills itself: threads on a week axis ─────────────
 
 const wx = (w: number) => 332 + w * 42;
 
@@ -211,7 +213,7 @@ export const caught = [
 	{ y: 620, icon: 'mynaui:chat', what: 'Text David back about Sunday.', source: 'He asked on Friday.', d: 0.79 },
 ];
 
-// ── My own numbers: ninety days of resting heart rate, with life on it ───
+// ── Knowing my normal: ninety days of resting heart rate, with life on it ─
 
 const hx = (i: number) => 40 + (i * 552) / 89;
 const hy = (v: number) => 296 - ((v - 52) / 14) * 144;
@@ -287,7 +289,7 @@ export const tiles = METRICS.map(([label, value, note, c, lo, hi, today, dv], k)
 	};
 });
 
-// ── My days, written: the day as a timeline, thirty pixels an hour ───────
+// ── A journal that writes itself: the day as a timeline, 30px an hour ────
 // Sleep and transit are compressed, and an hour nothing explains is dashed.
 
 type BlockKind = 'event' | 'muted' | 'unknown';

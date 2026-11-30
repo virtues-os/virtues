@@ -108,7 +108,8 @@ pub async fn list_pages_handler(
 
 /// GET /api/default-pages - the pages the server made for its owner once
 /// (`api::default_pages`) that still exist, as `[{ key, page_id, title }]`.
-/// A trashed or purged one is left out.
+/// A trashed or purged one is left out. Released apps' Setup reads it to
+/// link the founder's letter; current apps don't, so it stays for them.
 pub async fn list_default_pages_handler(State(pool): State<PgPool>) -> Response {
     api_response(crate::api::default_pages::list(&pool).await)
 }

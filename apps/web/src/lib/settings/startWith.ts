@@ -15,23 +15,28 @@ export interface StartWithChoice {
 	id: StartWith;
 	/** The answer, in the person's own voice. */
 	title: string;
-	/** One line on what that means in Virtues. */
+	/** One line on what that means in Virtues, in the same voice. */
 	line: string;
-	/** A Myna name, written out in full so scripts/myna-icons.mjs bundles it. */
-	icon: string;
 }
 
 export const START_WITH: readonly StartWithChoice[] = [
-	{ id: 'insights', title: 'Insights about my life', line: "Patterns I wouldn't spot myself.", icon: 'mynaui:eye' },
-	{ id: 'days', title: 'My days, written', line: 'Every day, written from how I spent it.', icon: 'mynaui:file-text' },
+	{ id: 'insights', title: 'Insights about my life', line: "Patterns I wouldn't spot myself." },
+	{
+		id: 'days',
+		title: 'A journal that writes itself',
+		line: 'Each day written down from where I went, who I saw and what I did.',
+	},
 	{
 		id: 'threads',
-		title: 'Keeping up with everything',
-		line: "What I'm in the middle of, and what is next.",
-		icon: 'mynaui:layers-three',
+		title: 'A second brain that fills itself',
+		line: "It knows what I'm in the middle of without me writing it down.",
 	},
-	{ id: 'numbers', title: 'My own numbers', line: "Against what's normal for me.", icon: 'mynaui:chart-bar' },
-	{ id: 'ownership', title: 'Taking my life back', line: 'My server keeps my data. Nobody sells it.', icon: 'mynaui:lock' },
+	{ id: 'numbers', title: 'Knowing my normal', line: 'My sleep, heart and spending, charted against my own history.' },
+	{
+		id: 'ownership',
+		title: 'Owning my data outright',
+		line: 'It lives on my own server. No company has it, not even Virtues.',
+	},
 ];
 
 export function isStartWith(s: unknown): s is StartWith {

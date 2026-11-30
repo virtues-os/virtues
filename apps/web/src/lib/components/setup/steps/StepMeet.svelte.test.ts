@@ -1,12 +1,14 @@
 /**
  * Meet yourself, against invented setup-pass answers: it starts the pass
- * once, reads it every five seconds while it runs, keeps the sensitive
- * threads closed until opened, and answers a choice in words.
+ * once and reads it every five seconds while it runs. It waits while the
+ * pass composes the wall, then shows the wall (never a count), and Get
+ * started opens the threads step, where checked threads start with the
+ * first tasks kept.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
-import type { SetupMeet, StreamHealth } from '$lib/api/client';
+import type { SetupMeet, SetupMeetCompose } from '$lib/api/client';
 
 const api = vi.hoisted(() => ({
 	ApiError: class ApiError extends Error {
@@ -20,57 +22,42 @@ const api = vi.hoisted(() => ({
 	startSetupPass: vi.fn(),
 	getSetupMeet: vi.fn(),
 	acceptThreadSuggestion: vi.fn(),
-	dismissThreadSuggestion: vi.fn(),
 }));
 vi.mock('$lib/api/client', () => api);
 
-const defaultPages = vi.hoisted(() => ({ findDefaultPage: vi.fn() }));
-vi.mock('$lib/api/defaultPages', () => defaultPages);
-
-function stream(name: string, status: StreamHealth['status']): StreamHealth {
-	return {
-		name,
-		display_name: name,
-		status,
-		total: 0,
-		count_24h: 0,
-		count_7d: 0,
-		last_event: null,
-		last_ingest: null,
-		provided_by: [],
-		connected: status !== 'never',
-		derived: false,
-	};
-}
-
 const fakeSetup = vi.hoisted(() => ({
 	profile: { preferred_name: 'Nick' },
-	chats: [
-		{
-			provider: 'chatgpt',
-			months: [
-				{ month: '2026-09', messages: 214 },
-				{ month: '2026-10', messages: 187 },
-			],
-		},
-		{ provider: 'hermes', months: [{ month: '2026-10', messages: 42 }] },
-	],
-	streams: [] as StreamHealth[],
-	/** Set from the real `arriving` when the module loads. */
-	receiving: (..._names: string[]): boolean => false,
-	arrived: (device: string) => (device === 'mac' ? 'Your server is receiving your messages.' : null),
-	/** Welcome's answer, which orders the parts. */
+	/** Welcome's answer, which orders the wall. */
 	startWith: null as string | null,
 }));
 vi.mock('../setup.svelte', async (orig) => {
 	const real = await orig<typeof import('../setup.svelte')>();
-	fakeSetup.receiving = (...names) => names.some((n) => real.arriving(fakeSetup.streams, n));
 	return { ...real, setup: fakeSetup };
 });
 
 const { default: StepMeet } = await import('./StepMeet.svelte');
 
-function running(): SetupMeet {
+function composed(over: Partial<SetupMeetCompose> = {}): SetupMeetCompose {
+	return {
+		state: 'done',
+		first_read: {
+			title: 'Two weeks of early walks and a move taking shape',
+			route: '/page/page_first',
+			lede: 'You walked most mornings and spent the evenings packing.',
+		},
+		quote: { text: 'The light on the river path was the best part of the day.', route: '/day/day_2026-11-20', label: 'From your Friday page' },
+		tasks: {
+			s1: [
+				{ id: 'k1', title: 'Sign the lease', from_route: '/mail/m1', from_label: 'Mail · Nov 18' },
+				{ id: 'k2', title: 'Confirm the movers', from_route: '/record/calendar_event/c1', from_label: 'Calendar · Dec 2' },
+			],
+		},
+		discoveries: [],
+		...over,
+	};
+}
+
+function base(): SetupMeet {
 	return {
 		pass: { state: 'running', started_at: '2026-11-23T09:00:00Z' },
 		days: [
@@ -93,8 +80,8 @@ function running(): SetupMeet {
 					kind: 'bars',
 					unit: 'hours',
 					series: [
-						{ label: 'After a day without meetings', value: 7.6 },
-						{ label: 'After a day with meetings', value: 6.4 },
+						{ label: 'No meetings', value: 7.6 },
+						{ label: 'Meetings', value: 6.4 },
 					],
 				},
 			},
@@ -105,33 +92,41 @@ function running(): SetupMeet {
 					id: 's1',
 					name: 'Moving to Austin',
 					brief: 'Leases, movers and a new commute, across mail and your calendar.',
-					evidence: [
-						{ text: 'Lease draft from the landlord', route: '/mail/m1' },
-						{ text: 'Movers booked for December', route: null },
-					],
+					evidence: [{ text: 'Lease draft from the landlord', route: '/mail/m1' }],
 				},
 				{ id: 's2', name: 'The garden', brief: 'Seed orders and weekend planting.', evidence: [] },
 			],
-			sensitive: [
-				{
-					id: 's3',
-					name: 'Sleep and evenings',
-					brief: 'Late nights and how the next day goes.',
-					evidence: [{ text: 'A note to Maya about evenings', route: null }],
-				},
+		},
+		wall: {
+			coming_up: [{ title: 'Dinner with Maya', starts_at: '2026-11-26T19:30:00Z', all_day: false, route: '/record/calendar_event/c9' }],
+			places: [
+				{ name: 'Café Rosa', route: '/place/p1', lat: 30.26, lon: -97.74 },
+				{ name: 'River path', route: '/place/p2', lat: 30.25, lon: -97.75 },
+			],
+			people: [
+				{ name: 'David Okafor', route: '/person/person_d' },
+				{ name: 'Maya', route: '/person/person_m' },
+			],
+			photos: [],
+			sources: [
+				{ id: 'messages', label: 'Messages', state: 'reading', progress: 0.6 },
+				{ id: 'calendar', label: 'Calendar', state: 'read', progress: 1 },
+				{ id: 'health', label: 'Health', state: 'reading', progress: null },
 			],
 		},
+		compose: composed({ state: 'running', first_read: null, quote: null, tasks: {} }),
 	};
 }
 
-function done(over: Partial<SetupMeet> = {}): SetupMeet {
-	return { ...running(), pass: { state: 'done', started_at: '2026-11-23T09:00:00Z' }, ...over };
+function wallReady(over: Partial<SetupMeet> = {}): SetupMeet {
+	return { ...base(), pass: { state: 'done', started_at: '2026-11-23T09:00:00Z' }, compose: composed(), ...over };
 }
 
 let target: HTMLElement;
 let mounted: ReturnType<typeof mount> | null = null;
 const text = () => (target.textContent ?? '').replace(/\s+/g, ' ');
-const buttons = (label: string) => [...target.querySelectorAll('button')].filter((b) => b.textContent?.trim() === label);
+const button = (label: string) => [...target.querySelectorAll('button')].find((b) => b.textContent?.trim() === label);
+const h1 = () => target.querySelector('h1')?.textContent?.trim();
 
 async function settle() {
 	await vi.advanceTimersByTimeAsync(0);
@@ -142,12 +137,9 @@ beforeEach(() => {
 	vi.useFakeTimers();
 	vi.clearAllMocks();
 	api.startSetupPass.mockResolvedValue({ started_at: '2026-11-23T09:00:00Z' });
-	api.getSetupMeet.mockResolvedValue(running());
-	api.acceptThreadSuggestion.mockResolvedValue({ thread_id: 't1', route: '/threads/t1' });
-	api.dismissThreadSuggestion.mockResolvedValue({});
-	defaultPages.findDefaultPage.mockResolvedValue(null);
+	api.getSetupMeet.mockResolvedValue(base());
+	api.acceptThreadSuggestion.mockResolvedValue({ thread_id: 't1', route: '/thread/t1' });
 	fakeSetup.startWith = null;
-	fakeSetup.streams = [stream('health_sleep', 'live'), stream('calendar_event', 'stalled')];
 	target = document.createElement('div');
 	document.body.appendChild(target);
 });
@@ -164,365 +156,185 @@ function open(onenter = vi.fn()) {
 	return onenter;
 }
 
-describe('StepMeet', () => {
-	it('shows what the pass found and keeps the sensitive threads closed', async () => {
-		open();
-		await settle();
-
-		expect(target.querySelector('h1')?.textContent).toBe('Welcome home, Nick.');
-		expect(text()).toContain('Here is what your server has found so far, and it keeps working after you go on.');
-		// The day being written is a line; the waiting day is not listed.
-		expect(text()).toContain('Writing Saturday.');
-		expect(text()).not.toContain('Sunday');
-		// A written day is one card that opens its page: date, title, abstract.
-		const day = target.querySelector<HTMLAnchorElement>('a[href="/day/day_2026-11-20"]');
-		expect(day?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
-			'Friday, November 20 A long lunch with David Okafor You and David talked through the move over tacos, then you walked home the long way.',
-		);
-
-		expect(text()).toContain('You sleep longer on nights after a day without meetings.');
-		expect(text()).toContain('After a day without meetings');
-		expect(text()).toContain('7.6 hours');
-		expect(target.querySelector('.setup-quiet')?.textContent).toContain('Hours asleep after days');
-
-		expect(text()).toContain('Moving to Austin');
-		expect(target.querySelector('a[href="/mail/m1"]')?.textContent).toBe('Lease draft from the landlord');
-
-		const disclosure = target.querySelector<HTMLButtonElement>('button[aria-controls="meet-sensitive"]');
-		expect(disclosure).not.toBeNull();
-		expect(disclosure?.getAttribute('aria-expanded')).toBe('false');
-		expect(disclosure?.textContent?.trim()).toBe('Sensitive threads');
-		expect(target.querySelector('#meet-sensitive')?.children).toHaveLength(0);
-		expect(text()).not.toContain('Sleep and evenings');
-		expect(text()).not.toContain('hard to see written down');
-
-		disclosure!.click();
-		flushSync();
-		expect(disclosure?.getAttribute('aria-expanded')).toBe('true');
-		expect(text()).toContain(
-			'These touch on things that can be hard to see written down. They stay here until you choose.',
-		);
-		expect(text()).toContain('Sleep and evenings');
-
-		// Closing it takes them off the page again.
-		disclosure!.click();
-		flushSync();
-		expect(disclosure?.getAttribute('aria-expanded')).toBe('false');
-		expect(text()).not.toContain('Sleep and evenings');
-
-		// No counts, percentages or tallies anywhere.
-		expect(text()).not.toMatch(/%|\b\d+ (days|threads|findings|people)\b/);
-	});
-
-	it("puts the part Welcome's answer names first", async () => {
-		const headings = () => [...target.querySelectorAll('h2')].map((h) => h.textContent);
-
-		open();
-		await settle();
-		expect(headings()).toEqual(['Your last two weeks', 'From your own record', "What you're in the middle of"]);
-		unmount(mounted!);
-
-		fakeSetup.startWith = 'threads';
-		open();
-		await settle();
-		expect(headings()).toEqual(["What you're in the middle of", 'Your last two weeks', 'From your own record']);
-		unmount(mounted!);
-
-		fakeSetup.startWith = 'numbers';
-		open();
-		await settle();
-		expect(headings()).toEqual(['From your own record', 'Your last two weeks', "What you're in the middle of"]);
-	});
-
+describe('StepMeet, while the pass runs', () => {
 	it('starts the pass once and reads it every five seconds until it is done', async () => {
 		open();
 		await settle();
 		expect(api.startSetupPass).toHaveBeenCalledTimes(1);
 		expect(api.getSetupMeet).toHaveBeenCalledTimes(1);
-
 		await vi.advanceTimersByTimeAsync(5000);
 		expect(api.getSetupMeet).toHaveBeenCalledTimes(2);
-
-		api.getSetupMeet.mockResolvedValue(done());
+		api.getSetupMeet.mockResolvedValue(wallReady());
 		await vi.advanceTimersByTimeAsync(5000);
-		expect(api.getSetupMeet).toHaveBeenCalledTimes(3);
-		await vi.advanceTimersByTimeAsync(20_000);
-		expect(api.getSetupMeet).toHaveBeenCalledTimes(3);
-		expect(api.startSetupPass).toHaveBeenCalledTimes(1);
-	});
-
-	it('stops reading when the person leaves', async () => {
-		open();
-		await settle();
-		unmount(mounted!);
-		mounted = null;
-		await vi.advanceTimersByTimeAsync(20_000);
-		expect(api.getSetupMeet).toHaveBeenCalledTimes(1);
-	});
-
-	it('says in words what each choice did, and keeps it after the server stops listing it', async () => {
-		open();
-		await settle();
-
-		buttons('Start this thread')[0].click();
-		await settle();
-		expect(api.acceptThreadSuggestion).toHaveBeenCalledWith('s1');
-		expect(text()).toContain("Started. It's in Threads.");
-
-		buttons('Not now')[0].click();
-		await settle();
-		expect(api.dismissThreadSuggestion).toHaveBeenCalledWith('s2');
-		expect(text()).toContain('You set this aside.');
-
-		const after = running();
-		after.suggestions.ordinary = [];
-		api.getSetupMeet.mockResolvedValue(after);
-		await vi.advanceTimersByTimeAsync(5000);
-		flushSync();
-		expect(text()).toContain('Moving to Austin');
-		expect(text()).toContain("Started. It's in Threads.");
-		expect(text()).toContain('You set this aside.');
-	});
-
-	it("says the server's own reason when it turns a choice down", async () => {
-		api.dismissThreadSuggestion.mockRejectedValue(
-			new api.ApiError(400, 'This suggestion is already a thread. You can end the thread from its page.'),
-		);
-		api.acceptThreadSuggestion.mockRejectedValue(new api.ApiError(502, 'Bad Gateway'));
-		open();
-		await settle();
-
-		buttons('Not now')[0].click();
-		await settle();
-		expect(text()).toContain('This suggestion is already a thread. You can end the thread from its page.');
-		expect(buttons('Not now')).toHaveLength(2);
-
-		buttons('Start this thread')[1].click();
-		await settle();
-		expect(text()).toContain("Your server couldn't start this thread. Try again.");
-		expect(text()).not.toContain('Bad Gateway');
-	});
-
-	it('says what is still being looked for while a part has nothing yet', async () => {
-		api.getSetupMeet.mockResolvedValue({
-			...running(),
-			days: [],
-			findings: [],
-			suggestions: { ordinary: [], sensitive: [] },
-		});
-		open();
-		await settle();
-		expect(text()).toContain('Reading your last two weeks.');
-		expect(text()).toContain('Looking for patterns in your sleep and calendar.');
-		expect(text()).toContain("Looking for what you're in the middle of.");
-		expect(target.querySelector('[aria-controls="meet-sensitive"]')).toBeNull();
-	});
-
-	it('names only what is arriving while it looks for patterns', async () => {
-		api.getSetupMeet.mockResolvedValue({ ...running(), findings: [] });
-		fakeSetup.streams = [stream('health_sleep', 'live'), stream('calendar_event', 'never')];
-		open();
-		await settle();
-		expect(text()).toContain('Looking for patterns in your sleep.');
-		unmount(mounted!);
-
-		fakeSetup.streams = [stream('health_sleep', 'never')];
-		open();
-		await settle();
-		const line = target.querySelector('[aria-labelledby="meet-findings"] .meet-sub')?.textContent;
-		expect(line).toBe('Looking for patterns in your own record.');
-	});
-
-	it('stops waiting after three failed reads and shows what it can say without the pass', async () => {
-		api.getSetupMeet.mockRejectedValue(new Error('502'));
-		open();
-		await settle();
-		expect(api.getSetupMeet).toHaveBeenCalledTimes(1);
-		expect(text()).toContain('Reading your last two weeks.');
-
-		await vi.advanceTimersByTimeAsync(5000);
-		expect(api.getSetupMeet).toHaveBeenCalledTimes(2);
-		expect(text()).toContain('Reading your last two weeks.');
-
-		await vi.advanceTimersByTimeAsync(5000);
-		flushSync();
-		expect(api.getSetupMeet).toHaveBeenCalledTimes(3);
-		expect(text()).not.toContain('Reading your last two weeks.');
-		expect(text()).toContain('Your server is receiving your messages.');
-		expect(text()).toContain('Your server writes a page for each day after it ends.');
-		expect(buttons('Open Virtues')).toHaveLength(1);
-
-		await vi.advanceTimersByTimeAsync(20_000);
+		await vi.advanceTimersByTimeAsync(20000);
 		expect(api.getSetupMeet).toHaveBeenCalledTimes(3);
 	});
 
-	it('says at once what it can on a server older than the setup pass', async () => {
-		api.startSetupPass.mockRejectedValue(new api.ApiError(404, 'not_found'));
-		api.getSetupMeet.mockRejectedValue(new api.ApiError(404, 'not_found'));
-		open();
-		await settle();
-		expect(api.getSetupMeet).not.toHaveBeenCalled();
-		expect(text()).not.toContain('Reading your last two weeks.');
-		expect(text()).toContain('Your server writes a page for each day after it ends.');
-		expect(buttons('Open Virtues')).toHaveLength(1);
-
-		await vi.advanceTimersByTimeAsync(20_000);
-		expect(api.getSetupMeet).not.toHaveBeenCalled();
-	});
-
-	it('stops at the first read that says the server has no setup pass', async () => {
-		api.getSetupMeet.mockRejectedValue(new api.ApiError(404, 'not_found'));
-		open();
-		await settle();
-		expect(api.getSetupMeet).toHaveBeenCalledTimes(1);
-		expect(text()).not.toContain('Reading your last two weeks.');
-		expect(text()).toContain('Your server writes a page for each day after it ends.');
-
-		await vi.advanceTimersByTimeAsync(20_000);
-		expect(api.getSetupMeet).toHaveBeenCalledTimes(1);
-	});
-
-	it('says the wallet ran out when that stopped the pass, instead of showing an empty page', async () => {
-		api.getSetupMeet.mockResolvedValue({
-			pass: { state: 'done', started_at: '2026-11-23T09:00:00Z', stopped_for_wallet: true },
-			days: [],
-			findings: [],
-			suggestions: { ordinary: [], sensitive: [] },
-		});
-		open();
-		await settle();
-		expect(text()).toContain('Your wallet ran out, so your server stopped writing your days.');
-		expect(text()).not.toContain('Your server writes a page for each day after it ends.');
-	});
-
-	it('reads once and does not wait when the pass could not start', async () => {
-		api.startSetupPass.mockRejectedValue(new Error('400: AI is not connected'));
-		api.getSetupMeet.mockResolvedValue({
-			pass: { state: 'not_started', started_at: null },
-			days: [],
-			findings: [],
-			suggestions: { ordinary: [], sensitive: [] },
-		});
-		open();
-		await settle();
-		expect(api.getSetupMeet).toHaveBeenCalledTimes(1);
-		expect(text()).not.toContain('Reading your last two weeks.');
-		expect(text()).toContain('Your server writes a page for each day after it ends.');
-
-		await vi.advanceTimersByTimeAsync(20_000);
-		expect(api.getSetupMeet).toHaveBeenCalledTimes(1);
-	});
-
-	it('says in one quiet line that the rest of the days come later when the setup limit stopped the pass', async () => {
-		const limited = done({ pass: { state: 'done', started_at: '2026-11-23T09:00:00Z', stopped_at_limit: true } });
-		limited.days = limited.days.filter((d) => d.state === 'written');
-		api.getSetupMeet.mockResolvedValue(limited);
-		open();
-		await settle();
-
-		const line = 'Your server writes more of your last two weeks later, one day at a time.';
-		const quiet = [...target.querySelectorAll('#meet-days ~ .setup-quiet')];
-		expect(quiet.map((p) => p.textContent)).toEqual([line]);
-		expect(text()).toContain('A long lunch with David Okafor');
-		expect(text()).not.toContain('Your server writes a page for each day after it ends.');
-		// No amount, count or alarm.
-		expect(text()).not.toMatch(/\$|limit|spen[dt]|%|\b\d+ (days|pages|dollars)\b/i);
-
-		// With no day written, the line stands alone under the heading.
-		api.getSetupMeet.mockResolvedValue({ ...limited, days: [] });
-		unmount(mounted!);
-		open();
-		await settle();
-		expect(text()).toContain(line);
-		expect(text()).not.toContain('Your server writes a page for each day after it ends.');
-	});
-
-	it('says nothing about the setup limit when the pass did not reach it', async () => {
-		api.getSetupMeet.mockResolvedValue(
-			done({ pass: { state: 'done', started_at: '2026-11-23T09:00:00Z', stopped_at_limit: false } }),
-		);
-		open();
-		await settle();
-		expect(text()).not.toContain('more of your last two weeks');
-	});
-
-	it('has its own short page when the pass is done and found nothing', async () => {
-		api.getSetupMeet.mockResolvedValue(
-			done({ days: [], findings: [], suggestions: { ordinary: [], sensitive: [] } }),
-		);
-		open();
-		await settle();
-		expect(target.querySelector('h1')?.textContent).toBe('Welcome home, Nick.');
-		expect(text()).toContain('Your server is receiving your messages.');
-		expect(text()).toContain('Your server has your chats from ChatGPT and Hermes Agent.');
-		expect(text()).toContain('Your server writes a page for each day after it ends.');
-		expect(text()).not.toContain('Your last two weeks');
-		expect(buttons('Open Virtues')).toHaveLength(1);
-	});
-
-	it('frames only what can be acted on: a day with a page, a thread, never a finding', async () => {
-		const unlinked = running();
-		unlinked.days.push({
-			date: '2026-11-19',
-			state: 'written',
-			title: 'A quiet Thursday',
-			abstract: null,
-			route: null,
-		});
-		api.getSetupMeet.mockResolvedValue(unlinked);
-		open();
-		await settle();
-
-		// Each card is the app's Card, inside the link or the article it acts for.
-		const cards = [...target.querySelectorAll('.meet-card')];
-		expect(cards.every((c) => c.classList.contains('v-card'))).toBe(true);
-		expect(cards.map((c) => c.parentElement?.tagName)).toEqual(['A', 'ARTICLE', 'ARTICLE']);
-		// The day with no page is its words alone, not a link.
-		expect(text()).toContain('A quiet Thursday');
-		expect([...target.querySelectorAll('a')].some((a) => a.textContent?.includes('A quiet Thursday'))).toBe(false);
-		expect(target.querySelector('.meet-finding')?.classList.contains('meet-card')).toBe(false);
-	});
-
-	it('holds a choice still while the server answers it', async () => {
-		let answer!: () => void;
-		api.acceptThreadSuggestion.mockReturnValue(new Promise<void>((r) => (answer = r)));
-		open();
-		await settle();
-
-		buttons('Start this thread')[0].click();
-		flushSync();
-		const card = target.querySelector('article.meet-thread')!;
-		const [start, notNow] = [...card.querySelectorAll('button')];
-		expect(start.disabled).toBe(true);
-		expect(start.getAttribute('aria-busy')).toBe('true');
-		expect(notNow.disabled).toBe(true);
-
-		answer();
-		await settle();
-		expect(card.querySelector('[role="status"]')?.textContent).toBe("Started. It's in Threads.");
-	});
-
-	it('goes on into the app through onenter, from a link or Open Virtues', async () => {
+	it('waits while the wall is composed, saying what your server is doing', async () => {
 		const onenter = open();
 		await settle();
-		target.querySelector<HTMLAnchorElement>('a[href="/day/day_2026-11-20"]')!.click();
-		expect(onenter).toHaveBeenCalledWith('/day/day_2026-11-20');
-		buttons('Open Virtues')[0].click();
+		expect(h1()).toBe('Reading your last two weeks');
+		expect(text()).toContain('Writing your last two weeks, one day at a time');
+		expect(text()).toContain('Friday, November 20 is written. Saturday is next.');
+		expect(text()).toContain('Putting together Meet yourself');
+		// The rings name each source, with no numbers.
+		expect(target.querySelector('[aria-label="Messages: reading"]')).not.toBeNull();
+		expect(text()).not.toMatch(/\d+%/);
+		button('Open Virtues now')!.click();
 		expect(onenter).toHaveBeenCalledWith('/chat');
 	});
 
-	it('opens the letter page through onenter while that page exists', async () => {
-		defaultPages.findDefaultPage.mockResolvedValue({ key: 'founders_letter', page_id: 'page_letter', title: 'A note from us' });
-		const onenter = open();
-		await settle();
-		buttons('A note from us')[0].click();
-		expect(onenter).toHaveBeenCalledWith('/page/page_letter');
-	});
-
-	it('has no letter button once the letter page is gone', async () => {
-		defaultPages.findDefaultPage.mockResolvedValue(null);
+	it('shows the wall on an older server once a day is written', async () => {
+		const older = base();
+		delete older.compose;
+		delete older.wall;
+		api.getSetupMeet.mockResolvedValue(older);
 		open();
 		await settle();
-		expect(buttons('A note from us')).toHaveLength(0);
+		expect(h1()).toBe('Meet yourself');
+		expect(text()).toContain('A long lunch with David Okafor');
+	});
+});
+
+describe('StepMeet, the wall', () => {
+	it('shows what the pass made, and never a count', async () => {
+		api.getSetupMeet.mockResolvedValue(wallReady());
+		open();
+		await settle();
+		expect(h1()).toBe('Meet yourself');
+		expect(text()).toContain('A long lunch with David Okafor');
+		expect(text()).toContain('You sleep longer on nights after a day without meetings.');
+		expect(text()).toContain('Moving to Austin');
+		expect(text()).toContain('Two weeks of early walks and a move taking shape');
+		expect(text()).toContain('The light on the river path was the best part of the day.');
+		expect(text()).toContain('Dinner with Maya');
+		expect(text()).toContain('David Okafor and Maya');
+		expect(text()).toContain('Café Rosa and River path');
+		expect(text()).not.toMatch(/\b\d+ (days|people|places|messages|times)\b/);
+	});
+
+	it('shows you now and over the years, with no tally', async () => {
+		const ready = wallReady();
+		ready.compose = composed({
+			now_line: "Right now you're packing up the study and planning a move to Austin.",
+			always_line: 'For years: long walks by the river and dinners with David.',
+			years: {
+				people: [
+					{ name: 'David Okafor', route: '/person/person_d', since: 2016 },
+					{ name: 'Nick', route: '/person/person_n', since: 2012 },
+				],
+				places: [{ name: 'Café Rosa', when: 'since 2020' }],
+			},
+		});
+		ready.wall = {
+			...ready.wall!,
+			photos: [
+				{ caption: 'Friends around a long table', place: null, when: 'Nov 20', src: '/api/drive/files/a1/download', route: '/photo/p1' },
+				{ caption: null, place: 'Blue Lake', when: '2023', src: '/api/drive/files/a2/download', route: '/photo/p2' },
+				{ caption: null, place: null, when: '2018', src: '/api/drive/files/a3/download', route: '/photo/p3' },
+			],
+			sleep: {
+				nights: Array.from({ length: 14 }, (_, i) => ({ date: `2026-11-${String(9 + i).padStart(2, '0')}`, hours: 6.5 + (i % 3) * 0.4 })),
+				usual: { low: 6.8, high: 7.6 },
+			},
+		};
+		api.getSetupMeet.mockResolvedValue(ready);
+		open();
+		await settle();
+		expect(text()).toContain("Right now you're packing up the study and planning a move to Austin.");
+		expect(text()).toContain('For years: long walks by the river and dinners with David.');
+		expect(text()).not.toContain('This is what it found');
+		expect(text()).toContain('Over the years');
+		expect(text()).toContain('These two weeks');
+		expect(text()).toContain('Friends around a long table · Nov 20');
+		expect(text()).toContain('Blue Lake · 2023');
+		expect(text()).toContain('Café Rosa');
+		expect(text()).toContain('since 2020');
+		expect(text()).toContain('since 2016');
+		expect(target.querySelector('[aria-label="Hours asleep each night for two weeks, beside your usual range"]')).not.toBeNull();
+		expect(target.querySelectorAll('svg.sleep rect.night')).toHaveLength(14);
+		expect(text()).not.toMatch(/\b\d+ (days|people|places|messages|times|visits|nights)\b/);
+	});
+
+	it('opens a card through onenter', async () => {
+		api.getSetupMeet.mockResolvedValue(wallReady());
+		const onenter = open();
+		await settle();
+		target.querySelector<HTMLAnchorElement>('a[href="/page/page_first"]')!.click();
+		expect(onenter).toHaveBeenCalledWith('/page/page_first');
+	});
+
+	it('goes straight into the app when there are no threads to start', async () => {
+		api.getSetupMeet.mockResolvedValue(wallReady({ suggestions: { ordinary: [] } }));
+		const onenter = open();
+		await settle();
+		button('Open Virtues')!.click();
+		expect(onenter).toHaveBeenCalledWith('/chat');
+	});
+
+	it('says why some days come later', async () => {
+		api.getSetupMeet.mockResolvedValue(
+			wallReady({ pass: { state: 'done', started_at: '2026-11-23T09:00:00Z', stopped_at_limit: true } }),
+		);
+		open();
+		await settle();
+		expect(text()).toContain('Your server writes more of your last two weeks later, one day at a time.');
+	});
+});
+
+describe('StepMeet, starting threads', () => {
+	async function toThreads() {
+		api.getSetupMeet.mockResolvedValue(wallReady());
+		const onenter = open();
+		await settle();
+		button('Get started')!.click();
+		flushSync();
+		return onenter;
+	}
+
+	it('starts only the threads you check, with the first tasks you keep', async () => {
+		const onenter = await toThreads();
+		expect(h1()).toBe('Start with these threads');
+		// Tasks show once their thread is checked.
+		expect(text()).not.toContain('Sign the lease');
+		target.querySelector<HTMLInputElement>('#meet-t-s1')!.click();
+		flushSync();
+		expect(text()).toContain('Sign the lease');
+		target.querySelector<HTMLInputElement>('#meet-k-k2')!.click();
+		flushSync();
+		button('Start and open Virtues')!.click();
+		await settle();
+		expect(api.acceptThreadSuggestion).toHaveBeenCalledTimes(1);
+		expect(api.acceptThreadSuggestion).toHaveBeenCalledWith('s1', ['k1']);
+		expect(onenter).toHaveBeenCalledWith('/threads');
+	});
+
+	it('says when a thread could not start, and stays', async () => {
+		api.acceptThreadSuggestion.mockRejectedValue(new Error('offline'));
+		const onenter = await toThreads();
+		target.querySelector<HTMLInputElement>('#meet-t-s2')!.click();
+		flushSync();
+		button('Start and open Virtues')!.click();
+		await settle();
+		expect(text()).toContain("Your server couldn't start this thread. Try again.");
+		expect(onenter).not.toHaveBeenCalled();
+	});
+
+	it('goes in without starting any with Not now', async () => {
+		const onenter = await toThreads();
+		button('Not now')!.click();
+		expect(api.acceptThreadSuggestion).not.toHaveBeenCalled();
+		expect(onenter).toHaveBeenCalledWith('/chat');
+	});
+});
+
+describe('StepMeet, on a server without the pass', () => {
+	it('says what it can and opens Virtues', async () => {
+		api.startSetupPass.mockRejectedValue(new api.ApiError(404, 'Not found'));
+		const onenter = open();
+		await settle();
+		expect(h1()).toBe('Welcome home');
+		button('Open Virtues')!.click();
+		expect(onenter).toHaveBeenCalledWith('/chat');
 	});
 });

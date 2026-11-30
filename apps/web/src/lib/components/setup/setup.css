@@ -2,7 +2,9 @@
 	Setup's one stylesheet, also loaded by the recovery screens.
 
 	A step is a sheet of paper on the desk, with a watercolor standing along the
-	bottom of the window and showing in the even frame around the sheet. Along
+	bottom of the window and showing in the even frame around the sheet. From
+	You on, a background picked there takes the watercolor's place
+	(`.setup-window-scene`). Along
 	the sheet's top is the page bar (SetupBar.svelte): back, forward, and the
 	path "Setup / <step>" whose "Setup" opens the list of steps. Under it, the
 	step's title at Welcome's size, one sentence, the step, and the ways on at
@@ -64,6 +66,17 @@
 	bottom: 0;
 	width: 100%;
 	height: auto;
+	pointer-events: none;
+	user-select: none;
+	animation: setup-fade 0.9s var(--ease-premium) backwards;
+}
+/* The background picked on You, behind the sheet as the app's window shows
+   it: a strip style stands along the bottom, a picture fills the window. */
+.setup-window-scene {
+	--strip-height: 52%;
+	--strip-mask: var(--window-scene-mask);
+	position: absolute;
+	inset: 0;
 	pointer-events: none;
 	user-select: none;
 	animation: setup-fade 0.9s var(--ease-premium) backwards;
@@ -429,6 +442,7 @@ button.setup-step:hover {
 }
 @media (prefers-reduced-motion: reduce) {
 	.setup-scene,
+	.setup-window-scene,
 	.setup-sheet {
 		animation: none;
 	}
@@ -469,7 +483,8 @@ button.setup-step:hover {
 		border: 0;
 		border-radius: 0;
 	}
-	.setup-scene {
+	.setup-scene,
+	.setup-window-scene {
 		display: none;
 	}
 	.setup-sheet .setup-column {

@@ -116,7 +116,7 @@ describe('the Setup bar', () => {
 		button(/^Setup$/)!.click();
 		flushSync();
 		const said = () => [...document.querySelectorAll('#setup-steps .setup-step-said')].map((el) => el.textContent);
-		expect(said()).toEqual(['Keeping up with everything', 'Nick, Portland', 'Not now', 'Not now']);
+		expect(said()).toEqual(['A second brain that fills itself', 'Nick, Portland', 'Not now', 'Not now']);
 		button(/^Setup$/)!.click();
 		flushSync();
 		store.passedIds = [];

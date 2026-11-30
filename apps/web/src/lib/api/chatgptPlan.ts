@@ -10,6 +10,12 @@
 
 import { apiGet, apiSendProven } from './client';
 
+/** Whether Setup and Settings offer the ChatGPT plan's sign-in. The owner
+ *  hid it on 2026-11-29 until it is ready to offer again. A server already
+ *  signed in, or whose sign-in ended, still shows the plan in Settings, with
+ *  Sign out. Tests turn it on to cover the sign-in. */
+export const chatgptPlanOffer = { shown: false };
+
 /** ChatGPT's usage settings, where a person sees and changes their plan's
  *  limits. OpenAI's guidelines name it as the Manage usage link. */
 export const CHATGPT_USAGE_URL = 'https://chatgpt.com/settings/usage';

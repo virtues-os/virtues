@@ -29,6 +29,13 @@ vi.mock("$lib", async () => ({
   Input: (await import("$lib/components/Input.svelte")).default,
 }));
 
+// Where the ChatGPT plan stands. The sign-in itself belongs to ChatGptPlan;
+// here it only has to be mounted or not.
+const plan = vi.hoisted(() => ({ getChatGptPlan: vi.fn() }));
+vi.mock("$lib/api/chatgptPlan", async (orig) => ({ ...(await orig()), ...plan }));
+const chatGptPlan = vi.hoisted(() => vi.fn());
+vi.mock("$lib/components/ai/ChatGptPlan.svelte", () => ({ default: chatGptPlan }));
+
 const { default: ByoPage } = await import("./ByoPage.svelte");
 
 const NONE = {
@@ -72,6 +79,7 @@ async function open() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  plan.getChatGptPlan.mockResolvedValue({ connected: false, sign_in_ended: false });
   target = document.createElement("div");
   document.body.appendChild(target);
 });
@@ -137,5 +145,20 @@ describe("Removing the key", () => {
       "Key removed. Your server no longer sends AI calls to your endpoint.",
     );
     expect(said).not.toMatch(/subscription/);
+  });
+});
+
+describe("The ChatGPT plan", () => {
+  it("offers no sign-in while the plan is hidden and the server has none", async () => {
+    api.getByoKey.mockResolvedValue(NONE);
+    await open();
+    expect(chatGptPlan).not.toHaveBeenCalled();
+  });
+
+  it("still shows a plan the server is signed in to, so it can sign out", async () => {
+    api.getByoKey.mockResolvedValue(NONE);
+    plan.getChatGptPlan.mockResolvedValue({ connected: true, sign_in_ended: false, slot_models: {} });
+    await open();
+    expect(chatGptPlan).toHaveBeenCalledTimes(1);
   });
 });

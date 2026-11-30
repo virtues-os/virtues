@@ -3682,10 +3682,8 @@ export function revokePublication(id: string): Promise<Publication> {
 // The setup pass runs once, on the server. Setup asks for it as the person
 // leaves Connections and again at Meet yourself, and the server starts it
 // only the first time. It writes the last two weeks of day pages, computes
-// findings against the person's own history, and suggests threads.
-// Suggestions that touch health, intimacy, grief, family conflict, money
-// trouble or a habit the person may be trying to change come back in
-// `sensitive`, which the page keeps closed until the person opens it.
+// findings against the person's own history, and suggests threads, in one
+// list (`suggestions.ordinary`; the server's `sensitive` is always empty).
 
 export type SetupPassState = 'not_started' | 'running' | 'done';
 
@@ -3741,7 +3739,75 @@ export interface SetupMeet {
 	/** Newest first. */
 	days: SetupMeetDay[];
 	findings: SetupFinding[];
-	suggestions: { ordinary: ThreadSuggestion[]; sensitive: ThreadSuggestion[] };
+	suggestions: { ordinary: ThreadSuggestion[] };
+	/** The wall's cards your server reads from its own tables, and how far
+	 *  it has read each source. A server older than the wall sends none. */
+	wall?: SetupMeetWall;
+	/** What the compose step wrote, once: the first read, a pull quote,
+	 *  first tasks per suggested thread, and the skill's discoveries. A
+	 *  server older than the wall sends none. */
+	compose?: SetupMeetCompose;
+}
+
+export type SetupSourceId = 'messages' | 'calendar' | 'health' | 'places' | 'browser' | 'mail' | 'photos';
+
+export interface SetupMeetWall {
+	coming_up: { title: string; starts_at: string; all_day: boolean; route: string }[];
+	places: { name: string; route: string | null; lat: number; lon: number }[];
+	people: { name: string; route: string }[];
+	/** Favorite photos from any year, newest first. `when` is "Nov 26" this
+	 *  year and the year alone before. A server before favorites from any
+	 *  year sends `caption` only. */
+	photos: SetupMeetPhoto[];
+	/** `progress` 0 to 1, or null when your server can't tell how far along
+	 *  a source is. */
+	sources: { id: SetupSourceId; label: string; state: 'reading' | 'read'; progress: number | null }[];
+	/** Each night of the two weeks beside your usual range (the middle half
+	 *  of the nights before), or null with too few nights. */
+	sleep?: { nights: { date: string; hours: number }[]; usual: { low: number; high: number } | null } | null;
+}
+
+export interface SetupMeetPhoto {
+	caption: string | null;
+	place?: string | null;
+	when?: string;
+	src: string;
+	route: string;
+}
+
+/** Your longer history: people you have messaged for years, by the year it
+ *  started, and calendar places you go back to, said in words. */
+export interface SetupMeetYears {
+	people: { name: string; route: string; since: number }[];
+	places: { name: string; when: string }[];
+}
+
+export interface SetupTaskProposal {
+	id: string;
+	title: string;
+	from_route: string;
+	from_label: string;
+}
+
+export interface SetupDiscovery {
+	id: string;
+	title: string;
+	line: string;
+	routes: string[];
+}
+
+export interface SetupMeetCompose {
+	state: 'waiting' | 'running' | 'done' | 'skipped';
+	/** "Right now you're …": your life these two weeks, in one sentence. */
+	now_line?: string | null;
+	/** "For years: …": what runs through your longer history. */
+	always_line?: string | null;
+	first_read: { title: string; route: string; lede: string } | null;
+	quote: { text: string; route: string; label: string } | null;
+	/** By suggestion id. */
+	tasks: Record<string, SetupTaskProposal[]>;
+	discoveries: SetupDiscovery[];
+	years?: SetupMeetYears;
 }
 
 /** POST /api/setup/pass: start the setup pass. Idempotent. */
@@ -3759,9 +3825,10 @@ export function listThreadSuggestions(): Promise<ThreadSuggestion[]> {
 	return apiGet<ThreadSuggestion[]>('/thread-suggestions');
 }
 
-/** Make the suggested thread. */
-export function acceptThreadSuggestion(id: string): Promise<{ thread_id: string; route: string }> {
-	return apiSend('POST', `/thread-suggestions/${encodeURIComponent(id)}/accept`);
+/** Make the suggested thread, and from Meet yourself the first tasks kept
+ *  for it (`taskIds`, from `SetupMeetCompose.tasks`). */
+export function acceptThreadSuggestion(id: string, taskIds?: string[]): Promise<{ thread_id: string; route: string }> {
+	return apiSend('POST', `/thread-suggestions/${encodeURIComponent(id)}/accept`, taskIds ? { task_ids: taskIds } : undefined);
 }
 
 /** Set the suggestion aside. */

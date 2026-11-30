@@ -275,7 +275,7 @@ week it runs there before release.
 - **How a passed date looks on a task.** A quiet mark: the date in a muted
   color, no red, no "past due" label (decision 9). It keeps to the rule
   against overdue alarms.
-- **Sensitive threads** are set aside for now (owner, 2026-11-25).
+- **Sensitive threads** were removed (owner, 2026-11-30): suggestions are one list, with no group kept closed.
 
 ## Slices
 

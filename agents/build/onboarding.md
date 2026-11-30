@@ -223,8 +223,8 @@ or an older shell still opens the step.
 The founder's letter is not a step: a standing pair code lasts 20 minutes at
 most (`STANDING_TTL_MIN`), so nothing stands between opening the app and
 pairing. The letter is a default page every server makes once
-(`api/default_pages.rs`, with About Virtues and How to use Virtues). Meet
-yourself offers it as "A note from us" while that page exists.
+(`api/default_pages.rs`, with About Virtues and How to use Virtues), and it
+waits in Pages. Setup doesn't link it.
 
 ### How the pages look
 
@@ -233,7 +233,9 @@ edge of the window, with a watercolor (`static/onboarding/ridgelines.webp`)
 standing along the bottom of the window and showing in that frame.
 `lib/components/setup/setup.css` draws it on the app's theme tokens. On a
 phone, or any window under 720px, the sheet fills the window and the
-watercolor goes.
+watercolor goes. From You on, once a background is picked, the window shows
+it in the watercolor's place, drawn by the app's `Background.svelte`
+(`.setup-window-scene`); on a phone it isn't loaded at all.
 
 Along the top of the sheet is the page bar (`SetupBar.svelte`), drawn like
 the app's own page bar: back and forward between steps, then the path
@@ -277,14 +279,18 @@ sheet.
 - **Welcome** (`StepWelcome.svelte`) is the one designed page in Setup. It
   fills the window, light only, with no page bar. It asks "What brings
   you here?" with the note "You get all of Virtues either way. This sets what
-  you see first." and five answers as radio cards, whose copy is in
-  `$lib/settings/startWith`:
-  Insights about my life, My days, written, Keeping up with everything, My
-  own numbers, and Taking my life back. On the right is a sheet of ten pieces
-  from an invented week (`welcome/life.ts`, `WelcomeSheet.svelte`). Picking
-  an answer turns the pieces into a picture of it: a sleep insight, a day
-  page beside its timeline, threads by week with what the server caught, a
-  resting heart rate chart with six measures, or the ∴ on a dark sheet. The
+  you see first." Under that are two columns of one height. On the left are
+  the five answers as one list of radios between hairlines, with **Begin
+  Setup** under them. Their copy is in `$lib/settings/startWith`: Insights
+  about my life, A journal that writes itself, A second brain that fills
+  itself, Knowing my normal, and Owning my data outright. On the right, under
+  the line "An example week. Pick an answer to see what Virtues makes of
+  it.", ten pieces from an invented week lie on the desk with no box around
+  them (`welcome/life.ts`, `WelcomeSheet.svelte`). The sheet is scaled to the
+  left column's height. Picking an answer turns the pieces into a picture
+  of it: a sleep insight, a day page beside its timeline, threads by week
+  with what the server caught, a resting heart rate chart with six
+  measures, or the ∴ on a dark panel. The
   first visit on a device opens with "Welcome to Virtues" in the middle of
   the window; a later visit, or reduced motion, skips it. The answer is
   optional. It is the profile's `start_with`, kept out of the assistant's
@@ -315,16 +321,19 @@ sheet.
   header:
   - **where** opens first, before any network search, as "Where Virtues
     runs", with the sentence "Virtues runs on a computer you own, called
-    your server." Its answers are three large cards in a row, one radio
-    group (the arrows move the pick), each with a line drawing
-    (`ServerPicture.svelte`), a serif title and one line:
+    your server." Its answers are two compact cards side by side, one radio
+    group (the arrows move the pick), each with a line drawing on the left
+    (`ServerPicture.svelte`), a serif title and one line beside it. Hover
+    darkens a card's edge; the picked card's edge turns to ink:
     - **A separate server**, marked Recommended and picked to start: a mini
       computer at home that stays on. Under the cards it shows **Choose a
       mini computer** (`SERVER_GUIDE_URL`, virtues.com/server, which is
       being rewritten as the hardware guide; dated TODO in the component)
-      and the install command, and the way on is **Find my server**.
+      and the install command. Once that server is installed, the way on
+      is the band's **Find my server**.
     - **This Mac, for now** (or "This computer"): start here and move to a
-      mini computer later. Under the cards it says what installing will do:
+      mini computer later, with "Not recommended for lasting use" under its
+      line in the error color. Under the cards it says what installing will do:
       Virtues downloads its server here and installs it, macOS asks for the
       password once, this app pairs with it, and while the computer sleeps
       the phone keeps what it collects and sends it later; a move to a mini
@@ -335,14 +344,24 @@ sheet.
       sends `stable` or `prerelease` and runs `virtues.com/sh` or
       `virtues.com/sh-pre`. Until a stable release carries the server for
       macOS, Released ends with a sentence that says to choose Early.
-    - **I already have a server**: connect this device to a server set up
-      before. Under the cards: find it on this network or type its address
-      and code, and on an iPhone that can scan, scan its code. The way on is
-      **Find my server**.
+
+    Under the cards and what they say, a band in the accent color:
+    **Already have a server?**, "Find it on this network, or type its
+    address and code." (on an iPhone that can scan, "Scan its code, …"
+    first), and **Find my server**. On a device that is already paired, a
+    line saying so takes the band's place, and the way on is **Continue**.
+
+    While an install on this Mac runs, the page lists every section of it
+    from the start (`INSTALL_STEPS`, worded as `server_install.rs` words
+    them, then "Pairing this Mac with it"): done ones checked, the one under
+    way with a spinner, the rest in the subtle color, under a bar in as many
+    parts. Beside them, "While you wait": a mini computer keeps Virtues
+    running while this Mac sleeps, with **See mini computers** (the guide).
 
     It never calls either computer more private, since both are computers
     the person owns. On a phone (the iPhone app or a phone's browser), which
-    cannot be the server, there is no card for itself. The page names no
+    cannot be the server, there is no card for itself, so it shows the
+    separate server card and the band. The page names no
     model of computer. An install already running when the step opens (left
     mid-way by the bar) is followed again, and pairs when its code arrives.
   - **scan**, on an iPhone whose shell can join (`prePair.canJoinExisting`):
@@ -458,25 +477,45 @@ sheet.
   setup pass (`startSetupPass`) without waiting on it. A refusal, such as the
   400 a server sends while AI is not connected, is logged and does not stop
   the step.
-- **Meet yourself** opens with "Welcome home, {name}." It calls
-  `POST /api/setup/pass` again (the call is idempotent) and reads
-  `GET /api/setup/meet` every five seconds while the pass runs. Its sections
-  come in the order Welcome's answer sets (`partsFor`: findings first for
-  insights or numbers, threads first for threads, otherwise days first). They
-  are Your last two weeks (each written day as a link with its abstract, and
-  a line for the day being written), From your own record (findings, each
-  with a bar chart in ink and the line that says how it was
-  computed), What you're in the middle of (thread suggestions, each with what
-  it rests on and **Start this thread** or **Not now**), and Sensitive
-  threads, a closed disclosure (a button with `aria-expanded`) whose
-  suggestions are not on the page until it is opened. The page shows no counts, percentages or tallies. **Open
-  Virtues** and every link into the app release the app's gate first, so a
-  link into a day page does not bounce back here; **A note from us** opens
-  the letter. The page draws only once the step is reachable, so a typed
-  `/onboarding/meet` does not start the pass on a server with little to read.
-  When the pass has nothing yet and is not running, the page says what is
-  connected and that the server writes a page for each day after it ends.
-  While it looks for findings it names only the sources actually arriving.
+- **Meet yourself** (`steps/StepMeet.svelte`, the parts in `setup/meet/`)
+  calls `POST /api/setup/pass` again (the call is idempotent) and reads
+  `GET /api/setup/meet` every five seconds while the pass runs. It has three
+  phases over the plaster ground, with no SetupBar:
+  - **Wait** (`MeetWait`) while the pass composes: on a server with the
+    compose step, until `compose.state` is `done` or `skipped`; on an older
+    one, until a day is written. It lists the pass's steps in order with the
+    newest written day and the next, and a ring per source (`MeetRings`)
+    that says reading or read, with no number. "Open Virtues now" leaves.
+  - **Wall** (`MeetWall`): glass cards on one draggable plane, one column
+    below 900px. "Meet yourself" stands in the middle with the compose
+    step's two sentences (`now_line`, `always_line`), the two weeks as day
+    tiles above it and the first read below. The left side is "Over the
+    years": favorites from any year, `compose.years` (calendar places you
+    go back to, people who have written for years, with the year), and the
+    findings. The right side is "These two weeks": `wall.sleep` (each night
+    beside your usual range), named places, the skill's discoveries,
+    threads, the quote, coming up and the days' people. Welcome's answer
+    orders each side (`YEARS_ORDER`, `WEEKS_ORDER`). **Get started** goes
+    to the threads, or reads **Open Virtues** when there are none.
+  - **Threads** (`MeetThreads`): a checkbox per suggestion. A checked one
+    shows its first tasks, each kept until unchecked. **Start and open
+    Virtues** accepts each checked suggestion with its kept `task_ids` and
+    enters on `/threads`; **Not now** enters on `/chat`.
+
+  The server side is `api::setup_meet`: `wall()` reads existing tables with
+  no model call, `compose()` first reads the longer history in code
+  (`read_years`, kept on the row because it reads years of rows) and then
+  makes the pass's one Standard call for the two sentences, the first read,
+  the quote and first tasks, and `discover()` runs the
+  `meet-yourself` skill once (at least five written days, and its $0.40 run
+  limit must fit under the pass's $10, which counts the skill's calls by run
+  id). Code checks every part the model writes before it is stored. The
+  page shows no counts, percentages or tallies. **Open Virtues** and every
+  card release the app's gate first, so a link into a day page does not
+  bounce back here. The page draws only once the step is reachable, so a
+  typed `/onboarding/meet` does not start the pass on a server with little
+  to read. A server without the pass gets "Welcome home" and **Open
+  Virtues**.
 
 ### A device that has just paired
 
@@ -579,7 +618,7 @@ the gate by setting `active` (`skipOnboarding(true)`) when it is not already,
 and says so with a way to try again when the server refuses.
 
 There is no `/setup` route, and no letter route: the letter is a default page
-(`/page/<id>`, found through `GET /api/default-pages`).
+(`/page/<id>`), listed in Pages.
 
 ### `/api/setup/state` (`api/box_status.rs::compute_setup_state`, public)
 
@@ -628,8 +667,8 @@ yourself calls it again. The pass:
 2. matches people across contacts, calendar and mail from 90 days back to 30
    ahead;
 3. asks once for thread suggestions over the last 30 days
-   (`api/thread_suggestions.rs`, table `app_thread_suggestions`, which marks
-   the sensitive ones with `is_sensitive`);
+   (`api/thread_suggestions.rs`, table `app_thread_suggestions`), in one
+   list;
 4. writes each of the last 14 finished days, oldest first, through the
    nightly chain. A day with too little in it gets no page, and a day that
    already has a page keeps it.

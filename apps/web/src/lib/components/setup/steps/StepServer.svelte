@@ -5,26 +5,30 @@
 
 	The phases:
 
-	  where       first, before any search: three cards for where Virtues
-	              runs, one radio group.
+	  where       first, before any search: two compact cards for where a new
+	              server runs, one radio group, and under them a band for
+	              someone who already has one.
 	                mini  "A separate server", picked at first and marked
 	                      Recommended: the guide to choosing a mini computer,
 	                      and the line that installs Virtues on one.
-	                here  "This Mac, for now": what installing here will do,
+	                here  "This Mac, for now", marked "Not recommended for
+	                      lasting use": what installing here will do,
 	                      "Install on this Mac", and the choice between
 	                      a released server and an early build.
-	                have  "I already have a server": how the next step finds
-	                      it.
-	              mini and have both go on with "Find my server", to the scan
-	              on an iPhone that can scan and to the search elsewhere. A
-	              phone cannot be the server, so it gets the mini and have
-	              cards only. On a device that is already paired (`paired`),
-	              the same page opens with a line saying so (and the server's
-	              address when the page knows it) and Continue in place of
-	              "Find my server".
+	              The band, "Already have a server?", goes on with "Find my
+	              server", to the scan on an iPhone that can scan and to the
+	              search elsewhere. It is also the last step of the mini
+	              path, once that server is installed. A phone cannot be the
+	              server, so it gets the mini card only. On a device that is
+	              already paired (`paired`), the band gives way to a line
+	              saying so (and the server's address when the page knows
+	              it) and Continue.
 	  installing  the app runs the install through macOS's password prompt
-	              (`server_install.rs`) and lists the installer's sections as
-	              they start. When the installer prints its pairing code, the
+	              (`server_install.rs`). Every section of the install is
+	              listed from the start (`INSTALL_STEPS`), each done, under
+	              way or still to come, under a bar in as many parts, with
+	              the guide to a mini computer beside it for the wait. When
+	              the installer prints its pairing code, the
 	              page pairs with http://127.0.0.1:8000 on its own and goes on
 	              to paired. A failed install, or a failed pairing with the
 	              server it made, says why, with Try again (the whole install
@@ -63,6 +67,7 @@
 	import { onMount, tick } from "svelte";
 	import Button from "$lib/components/Button.svelte";
 	import TextAction from "$lib/components/TextAction.svelte";
+	import Icon from "$lib/components/Icon.svelte";
 	import StepFrame from "../StepFrame.svelte";
 	import ServerPicture from "../ServerPicture.svelte";
 	import { prePair } from "../prepair.svelte";
@@ -128,15 +133,34 @@
 	/** The choice on a computer: a mini computer, or this one for now. */
 	let where = $state<Where>("mini");
 
-	type Where = "mini" | "here" | "have";
+	type Where = "mini" | "here";
 	/** Whether this computer can be offered as the server: not a phone. */
 	const offerHere = !phone;
 	/** The cards, in order. A phone cannot be the server, so it has no card
-	 *  for itself. */
-	const choices: { id: Where; title: string; tag?: string; line: string }[] = [
+	 *  for itself. Someone who already has a server goes on from the band
+	 *  under the cards. */
+	const choices: { id: Where; title: string; tag?: string; line: string; warn?: string }[] = [
 		{ id: "mini", title: "A separate server", tag: "Recommended", line: "A mini computer at home that stays on." },
-		...(offerHere ? [{ id: "here" as const, title: `${ThisComputer}, for now`, line: `Start on ${thisComputer} and move to a mini computer later.` }] : []),
-		{ id: "have", title: "I already have a server", line: `Connect ${here} to a server you set up before.` },
+		...(offerHere
+			? [
+					{
+						id: "here" as const,
+						title: `${ThisComputer}, for now`,
+						line: `Start on ${thisComputer} and move to a mini computer later.`,
+						warn: "Not recommended for lasting use",
+					},
+				]
+			: []),
+	];
+	/** Every section of an install here, in the order the installer runs
+	 *  them, as `server_install.rs` (`phase_label`) words them, then the
+	 *  pairing this page does once the installer prints its code. */
+	const INSTALL_STEPS = [
+		"Checking this Mac",
+		"Setting up search",
+		"Installing the database",
+		"Installing the server",
+		"Checking that the server runs",
 	];
 
 	/** The cards are one radio group: the picked card is its tab stop, and
@@ -166,6 +190,10 @@
 	 *  installer printed: scanning it is what the person expects to do, and
 	 *  it needs nothing typed. */
 	const scanFirst = isIOS && prePair.canJoinExisting;
+	/** What the band under the cards says the next step does. */
+	const findLine = scanFirst
+		? "Scan its code, find it on this network, or type its address and code."
+		: "Find it on this network, or type its address and code.";
 	let phase = $state<Phase>("where");
 	let network = $state<NetworkServer[]>([]);
 	let error = $state<string | null>(null);
@@ -233,6 +261,23 @@
 	let install = $state<ServerInstallStatus | null>(null);
 	/** The install could not start, or failed, in words for the person. */
 	let installError = $state<string | null>(null);
+
+	/** The install's rows: every section, and the pairing after them. The
+	 *  last section the installer started is under way (or failed, with
+	 *  `installError`), the ones before it are done, the rest to come. A
+	 *  section the installer names that this list doesn't know goes after
+	 *  the known ones. */
+	const installRows = $derived.by(() => {
+		const seen = install?.phases ?? [];
+		const sections = [...INSTALL_STEPS];
+		for (const p of seen) if (!sections.includes(p)) sections.push(p);
+		const rows = [...sections, `Pairing ${thisComputer} with it`];
+		const at = pairingInstall ? rows.length - 1 : seen.length ? rows.indexOf(seen[seen.length - 1]) : -1;
+		return rows.map((label, i) => ({
+			label,
+			state: i < at ? "done" : i === at ? (installError ? "failed" : "current") : "pending",
+		}));
+	});
 
 	/** Why the install did not start, in words for the person. The app's
 	 *  refusal of a second install never reaches here: that install is
@@ -583,12 +628,15 @@
 					tabindex={where === c.id ? 0 : -1}
 					onclick={() => (where = c.id)}
 				>
-					<span class="server-card-pic">
-						<ServerPicture kind={c.id} on={where === c.id} />
-						<span class="server-card-radio" aria-hidden="true"></span>
+					<span class="server-card-pic"><ServerPicture kind={c.id} on={where === c.id} /></span>
+					<span class="server-card-words">
+						<span class="server-card-title">{c.title}{#if c.tag}<span class="server-card-tag">{c.tag}</span>{/if}</span>
+						<span class="server-card-line" id="server-line-{c.id}">
+							{c.line}
+							{#if c.warn}<span class="server-card-warn"><Icon icon="mynaui:danger-triangle" width="14" height="14" />{c.warn}</span>{/if}
+						</span>
 					</span>
-					<span class="server-card-title">{c.title}{#if c.tag}<span class="server-card-tag">{c.tag}</span>{/if}</span>
-					<span class="server-card-line" id="server-line-{c.id}">{c.line}</span>
+					<span class="server-card-radio" aria-hidden="true"></span>
 				</button>
 			{/each}
 		</div>
@@ -603,7 +651,7 @@
 					<pre><code>{INSTALL_LINE}</code></pre>
 					<Button variant="secondary" onclick={copyInstallLine}>{copied ? "Copied" : "Copy"}</Button>
 				</div>
-			{:else if where === "here"}
+			{:else}
 				<p>
 					Virtues will download its server to {thisComputer} and install it. {asks} will ask for your password once,
 					then {app} will pair with it. While {thisComputer} sleeps, your phone keeps what it collects and sends it later.
@@ -630,39 +678,74 @@
 				{#if !canInstall && installSupport === "update"}
 					<p class="setup-quiet">Update the Virtues app to install the server from here.</p>
 				{/if}
-			{:else}
-				<p>
-					{scanFirst
-						? "Next, scan its code, find it on this network, or type its address and code."
-						: "Next, find it on this network, or type its address and code."}
-				</p>
-				<p class="setup-quiet">A code works once, for a short while. For a new one, run <code>virtues pair</code> on your server.</p>
-				{#if !phone}
-					<p class="setup-quiet">{fromAnotherDevice}</p>
-				{/if}
-			{/if}
-			{#if paired}
-				<p>{cap(here)} is paired with your server{knownAt ? ` at ${knownAt}` : ""}.</p>
 			{/if}
 		</div>
-	{:else if phase === "installing"}
-		{#if install?.phases.length}
-			<ul>
-				{#each install.phases as p, i (i)}
-					<li>{p}{!installError && i === install.phases.length - 1 ? "…" : ""}</li>
-				{/each}
-			</ul>
-		{:else if !installError}
-			<p class="setup-quiet">Waiting for your password…</p>
-		{/if}
-		{#if installError}
-			<p role="alert">{installError}</p>
-			<p class="setup-quiet">Try again runs the whole install again.</p>
-		{:else if pairingInstall}
-			<p class="setup-quiet">Pairing {app} with the server on {thisComputer}…</p>
+		{#if paired}
+			<p>{cap(here)} is paired with your server{knownAt ? ` at ${knownAt}` : ""}.</p>
 		{:else}
-			<p class="setup-quiet">Keep {thisComputer} awake until it finishes.</p>
+			<!-- Someone with a server already, or with the mini computer just
+			     installed, goes on from here. -->
+			<div class="server-have">
+				<span class="server-have-pic"><ServerPicture kind="have" /></span>
+				<span class="server-have-words">
+					<span class="server-have-title">Already have a server?</span>
+					<span class="server-have-line">{findLine}</span>
+				</span>
+				<button type="button" class="server-have-find" onclick={haveServer}>Find my server</button>
+			</div>
 		{/if}
+	{:else if phase === "installing"}
+		<div class="server-install">
+			<div class="server-install-progress">
+				<div
+					class="server-install-bar"
+					role="progressbar"
+					aria-label="Install progress"
+					aria-valuemin={0}
+					aria-valuemax={installRows.length}
+					aria-valuenow={installRows.filter((r) => r.state === "done").length}
+				>
+					{#each installRows as r (r.label)}
+						<span class="server-install-part" data-state={r.state}></span>
+					{/each}
+				</div>
+				<ol class="server-install-steps">
+					{#each installRows as r (r.label)}
+						<li data-state={r.state} aria-current={r.state === "current" ? "step" : undefined}>
+							<span class="server-install-mark" aria-hidden="true">
+								{#if r.state === "done"}
+									<Icon icon="mynaui:check-circle-solid" width="20" height="20" />
+								{:else if r.state === "failed"}
+									<Icon icon="mynaui:danger-circle-solid" width="20" height="20" />
+								{:else if r.state === "current"}
+									<svg class="server-install-spin" viewBox="0 0 20 20" width="20" height="20"><circle cx="10" cy="10" r="8" /><path d="M10 2a8 8 0 0 1 8 8" /></svg>
+								{:else}
+									<svg viewBox="0 0 20 20" width="20" height="20"><circle cx="10" cy="10" r="8" /></svg>
+								{/if}
+							</span>
+							{r.label}
+						</li>
+					{/each}
+				</ol>
+				{#if installError}
+					<p role="alert">{installError}</p>
+					<p class="setup-quiet">Try again runs the whole install again.</p>
+				{:else if !install?.phases.length}
+					<p class="setup-quiet">Waiting for your password…</p>
+				{:else}
+					<p class="setup-quiet">Keep {thisComputer} awake until it finishes.</p>
+				{/if}
+			</div>
+			<aside class="server-install-aside">
+				<span class="server-install-pic"><ServerPicture kind="here" /></span>
+				<section class="server-wait" aria-labelledby="server-wait-title">
+					<span class="server-wait-label">While you wait</span>
+					<h2 id="server-wait-title">A server that stays on</h2>
+					<p>A mini computer at home keeps Virtues running while {thisComputer} sleeps. You can move to one later.</p>
+					<TextAction href={SERVER_GUIDE_URL} onclick={openGuide}>See mini computers</TextAction>
+				</section>
+			</aside>
+		</div>
 	{:else if phase === "paired"}
 		{#if knownAt}
 			<p>Your server is at {knownAt}.</p>
@@ -757,10 +840,6 @@
 			<Button onclick={() => oncontinue?.()}>Continue</Button>
 		{:else if phase === "where" && where === "here"}
 			<Button disabled={!canInstall} onclick={installHere}>Install on {thisComputer}</Button>
-		{:else if phase === "where"}
-			<!-- A separate server, once it is installed, and one set up before,
-			     are both found the same way. -->
-			<Button onclick={haveServer}>Find my server</Button>
 		{:else if phase === "installing" && installError}
 			<TextAction quiet onclick={toWhere}>Back</TextAction>
 			<Button onclick={installHere}>Try again</Button>
@@ -787,23 +866,25 @@
 </StepFrame>
 
 <style>
-	/* Where Virtues runs: a card per answer, the whole card pressable, as the
-	   app's Card (1px border, radius 12, no shadow). The picked card's edge
-	   turns to ink, drawn inside so nothing moves; the filled radio carries
-	   the accent. */
+	/* Where Virtues runs: a compact card per answer, the drawing on the left
+	   and the words beside it, the whole card pressable, as the app's Card
+	   (1px border, radius 12, no shadow). Hover darkens the edge; the picked
+	   card's edge turns to ink, drawn inside so nothing moves, and the filled
+	   radio carries the accent. */
 	.server-cards {
 		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-		gap: 28px;
+		grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+		gap: 16px;
 		margin-bottom: 28px;
 		outline: none;
 	}
 	.server-card {
+		position: relative;
 		display: flex;
-		flex-direction: column;
-		align-items: stretch;
+		align-items: center;
+		gap: 20px;
 		margin: 0;
-		padding: 8px;
+		padding: 16px 44px 16px 16px;
 		border: 1px solid var(--color-border);
 		border-radius: var(--radius-xl);
 		background: var(--color-surface);
@@ -819,8 +900,6 @@
 		border-color: var(--color-border-strong);
 		transition-duration: var(--motion-hover-in), var(--motion-release);
 	}
-	/* The picked edge is half a pixel heavier, drawn inside the border so
-	   nothing moves. */
 	.server-card[aria-checked="true"] {
 		border-color: var(--color-foreground);
 		outline: 0.5px solid var(--color-foreground);
@@ -831,30 +910,29 @@
 		transition-duration: var(--motion-press);
 	}
 	.server-card-pic {
-		position: relative;
-		display: block;
+		flex: none;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 128px;
+		height: 88px;
 		border-radius: var(--radius-sm);
 		background: var(--color-background);
 	}
-	/* The hover wash lies over the drawing's ground, under the drawing. */
-	.server-card-pic::before {
-		content: "";
-		position: absolute;
-		inset: 0;
-		border-radius: var(--radius-sm);
-		background: var(--hover-bg);
-		opacity: 0;
-		pointer-events: none;
-		transition: opacity var(--motion-hover-out) var(--ease-premium);
+	.server-card-pic :global(.server-picture) {
+		width: 120px;
+		height: auto;
 	}
-	.server-card:hover .server-card-pic::before {
-		opacity: 1;
-		transition-duration: var(--motion-hover-in);
+	.server-card-words {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		min-width: 0;
 	}
 	.server-card-radio {
 		position: absolute;
-		left: 12px;
-		top: 12px;
+		right: 16px;
+		top: 16px;
 		box-sizing: border-box;
 		width: 16px;
 		height: 16px;
@@ -881,9 +959,9 @@
 	}
 	.server-card-title {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: baseline;
-		gap: 8px;
-		padding: 16px 12px 0;
+		column-gap: 8px;
 		font-family: var(--font-serif);
 		font-size: var(--text-heading);
 		line-height: 28px;
@@ -892,15 +970,21 @@
 		font-family: var(--font-sans);
 		font-size: var(--text-small);
 		line-height: 20px;
-		color: var(--color-foreground-subtle);
+		color: var(--color-foreground);
 	}
 	.server-card-line {
 		display: block;
-		padding: 4px 12px 12px;
 		font-size: var(--text-small);
 		line-height: 20px;
 		color: var(--color-foreground-muted);
 		text-wrap: pretty;
+	}
+	.server-card-warn {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		margin-top: 4px;
+		color: var(--color-error);
 	}
 	.server-detail {
 		max-width: 640px;
@@ -955,12 +1039,240 @@
 		margin: 0;
 		min-width: 0;
 	}
+	/* Already have a server: the band under the cards, in the accent, with
+	   its button in the surface color. */
+	.server-have {
+		display: flex;
+		align-items: center;
+		gap: 24px;
+		margin-top: 12px;
+		padding: 20px 20px 20px 24px;
+		border-radius: var(--radius-xl);
+		background: var(--color-primary);
+		color: var(--color-surface);
+	}
+	.server-have-pic {
+		flex: none;
+		display: flex;
+		width: 72px;
+	}
+	.server-have-pic :global(.server-picture) {
+		width: 72px;
+		height: auto;
+		color: var(--color-surface);
+	}
+	.server-have-words {
+		flex: 1;
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		min-width: 0;
+	}
+	.server-have-title {
+		font-family: var(--font-serif);
+		font-size: var(--text-heading);
+		line-height: 28px;
+	}
+	.server-have-line {
+		font-size: var(--text-small);
+		line-height: 20px;
+		opacity: 0.8;
+	}
+	.server-have-find {
+		flex: none;
+		min-width: 180px;
+		min-height: 44px;
+		padding: 0 22px;
+		border: 0;
+		border-radius: var(--radius-md);
+		background: var(--color-surface);
+		color: var(--color-primary);
+		font: inherit;
+		cursor: pointer;
+		transition: opacity var(--motion-hover-out) var(--ease-premium);
+	}
+	.server-have-find:hover {
+		opacity: 0.9;
+		transition-duration: var(--motion-hover-in);
+	}
+	@media (max-width: 720px) {
+		.server-card {
+			gap: 12px;
+			padding: 12px 40px 12px 12px;
+		}
+		.server-card-pic {
+			width: 72px;
+			height: 56px;
+		}
+		.server-card-pic :global(.server-picture) {
+			width: 68px;
+		}
+		.server-have {
+			flex-wrap: wrap;
+		}
+		.server-have-pic {
+			display: none;
+		}
+		.server-have-find {
+			flex: 1 0 100%;
+		}
+	}
+
+	/* Installing here: every section listed from the start, under a bar in
+	   as many parts, with the guide to a mini computer beside them. */
+	.server-install {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) minmax(0, 400px);
+		gap: 64px;
+		align-items: start;
+	}
+	.server-install-bar {
+		display: grid;
+		grid-auto-flow: column;
+		grid-auto-columns: minmax(0, 1fr);
+		gap: 4px;
+		margin: 8px 0 24px;
+	}
+	.server-install-part {
+		position: relative;
+		overflow: hidden;
+		height: 4px;
+		border-radius: var(--radius-xs);
+		background: var(--color-border);
+	}
+	.server-install-part[data-state="done"] {
+		background: var(--color-primary);
+	}
+	.server-install-part[data-state="failed"] {
+		background: var(--color-error);
+	}
+	/* The section under way fills slowly back and forth: the installer says
+	   when a section starts, not how far along it is. */
+	.server-install-part[data-state="current"]::after {
+		content: "";
+		position: absolute;
+		inset: 0 auto 0 0;
+		width: 40%;
+		border-radius: var(--radius-xs);
+		background: var(--color-primary);
+		animation: server-install-fill 6s ease-in-out infinite alternate;
+	}
+	@keyframes server-install-fill {
+		from {
+			width: 12%;
+		}
+		to {
+			width: 88%;
+		}
+	}
+	.server-install-steps {
+		list-style: none;
+		margin: 0 0 20px;
+		padding: 0;
+	}
+	.server-install-steps li {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		min-height: 44px;
+		border-bottom: 1px solid var(--color-border-subtle);
+		color: var(--color-foreground);
+	}
+	.server-install-steps li:last-child {
+		border-bottom: 0;
+	}
+	.server-install-steps li[data-state="pending"] {
+		color: var(--color-foreground-subtle);
+	}
+	.server-install-mark {
+		display: flex;
+		flex: none;
+		color: var(--color-primary);
+	}
+	.server-install-steps li[data-state="failed"] .server-install-mark {
+		color: var(--color-error);
+	}
+	.server-install-mark svg {
+		fill: none;
+		stroke: var(--color-border-strong);
+		stroke-width: 1.5;
+	}
+	.server-install-spin {
+		animation: server-install-turn 1s linear infinite;
+	}
+	.server-install-spin circle {
+		stroke: var(--color-border);
+		stroke-width: 2;
+	}
+	.server-install-spin path {
+		stroke: var(--color-primary);
+		stroke-width: 2;
+		stroke-linecap: round;
+	}
+	@keyframes server-install-turn {
+		to {
+			transform: rotate(360deg);
+		}
+	}
+	.server-install-aside {
+		display: flex;
+		flex-direction: column;
+		gap: 16px;
+	}
+	.server-install-pic {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		height: 200px;
+		border-radius: var(--radius-xl);
+		background: var(--color-background);
+	}
+	.server-install-pic :global(.server-picture) {
+		width: 240px;
+		height: auto;
+	}
+	.server-wait {
+		padding: 20px;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-xl);
+	}
+	.server-wait-label {
+		display: block;
+		font-size: var(--text-small);
+		color: var(--color-foreground-subtle);
+	}
+	.server-wait h2 {
+		margin: 4px 0 4px;
+		font-family: var(--font-serif);
+		font-weight: 400;
+		font-size: var(--text-heading);
+		line-height: 28px;
+	}
+	.server-wait p {
+		margin: 0 0 12px;
+		font-size: var(--text-small);
+		line-height: 20px;
+		color: var(--color-foreground-muted);
+	}
+	@media (max-width: 899px) {
+		.server-install {
+			grid-template-columns: minmax(0, 1fr);
+			gap: 24px;
+		}
+		.server-install-pic {
+			display: none;
+		}
+	}
 	@media (prefers-reduced-motion: reduce) {
 		.server-card,
-		.server-card-pic::before,
 		.server-card-radio,
-		.server-card-radio::after {
+		.server-card-radio::after,
+		.server-have-find {
 			transition: none;
+		}
+		.server-install-spin,
+		.server-install-part[data-state="current"]::after {
+			animation: none;
 		}
 	}
 </style>

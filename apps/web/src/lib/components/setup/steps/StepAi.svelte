@@ -6,7 +6,8 @@
 
 	THREE CHOICES, as native radios: a Virtues subscription (chosen when the
 	page opens), your ChatGPT plan (ChatGptPlan, the same sign-in Settings
-	mounts) and your own AI. The way forward follows the choice. Signing in
+	mounts) and your own AI. The ChatGPT plan is hidden while
+	`chatgptPlanOffer.shown` is false (`$lib/api/chatgptPlan`). The way forward follows the choice. Signing in
 	to an account that already pays is a link under the subscription,
 	because it is not another kind of AI. The prices are written here and in
 	BillingSettings: the app has no price source to read them from.
@@ -47,6 +48,7 @@
 	import { startCheckout } from "$lib/api/checkout";
 	import { gettingStarted } from "$lib/stores/gettingStarted.svelte";
 	import ChatGptPlan, { type ChatGptPlanButton } from "$lib/components/ai/ChatGptPlan.svelte";
+	import { chatgptPlanOffer } from "$lib/api/chatgptPlan";
 	import Button from "$lib/components/Button.svelte";
 	import TextAction from "$lib/components/TextAction.svelte";
 	import StepFrame from "../StepFrame.svelte";
@@ -409,6 +411,7 @@
 			who: `${name} answers with your own AI, at the address you give.`,
 			lines: [
 				"Any service that answers OpenAI-style chat completions works: a gateway such as OpenRouter, a provider's own API, or Ollama.",
+				"Your server sends your assistant's requests to that provider, which keeps them under its own terms.",
 				"Web search, place search and bank connections still need a subscription.",
 			],
 		},
@@ -451,11 +454,13 @@
 						<span class="ai-q">A Virtues subscription, $29 a month</span>
 						<span class="ai-sub">Includes $20 of AI each month, plus bank data, places, maps and remote access. Extra AI is sold at cost.</span>
 					</label>
-					<label>
-						<input type="radio" name="how" value="chatgpt" checked={pick === "chatgpt"} onchange={() => choose("chatgpt")} />
-						<span class="ai-q">Your ChatGPT plan</span>
-						<span class="ai-sub">Sign in with ChatGPT, and your server uses the models your plan includes.</span>
-					</label>
+					{#if chatgptPlanOffer.shown}
+						<label>
+							<input type="radio" name="how" value="chatgpt" checked={pick === "chatgpt"} onchange={() => choose("chatgpt")} />
+							<span class="ai-q">Your ChatGPT plan</span>
+							<span class="ai-sub">Sign in with ChatGPT, and your server uses the models your plan includes.</span>
+						</label>
+					{/if}
 					<label>
 						<input type="radio" name="how" value="byo" checked={pick === "byo"} onchange={() => choose("byo")} />
 						<span class="ai-q">Your own AI. You pay your provider.</span>

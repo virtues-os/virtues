@@ -1,9 +1,9 @@
 <!--
-	Welcome's sheet: ten pieces of an invented week (life.ts) lie scattered on
-	it. Picking an answer flies the pieces that answer uses to their places in
-	a picture, where they shrink into dots, melt into a chart or photo, or
-	turn into points of light, and the rest leave. Each picture then draws
-	itself:
+	Welcome's sheet: ten pieces of an invented week (life.ts) lie on the desk
+	in three loose columns. Picking an answer flies the pieces that answer
+	uses to their places in a picture, where they shrink into dots, melt into
+	a chart or photo, or turn into points of light, and the rest leave. Each
+	picture then draws itself:
 
 	  - Insights: nights after a morning walk against other nights, and the
 	    three short nights that began a hard week.
@@ -15,18 +15,20 @@
 	  - Ownership: the sheet goes dark and every piece gathers into the ∴.
 
 	The week is invented and belongs to Nick, a made-up person, so the
-	captions name him rather than "you", and a quiet "An example week ·
-	Nick" sits over the sheet at every size. The ownership picture shows no
-	week, so the label is hidden there (it keeps its space).
+	captions name him rather than "you". One line over the sheet says it is
+	an example and what to do with it, at every size. The ownership picture
+	shows no week, so that line is hidden there (it keeps its space).
 
-	The sheet is drawn in its own 672 x 720 frame and scaled to fit the room
-	it is given. Below three quarters (a phone) its 12-13px labels would
-	land under 10px, so they hide and the picture's shapes and larger lines
-	stay; the screen-reader label still says all of it. Motion follows design.md: arriving on --ease-premium,
-	leaving on --ease-exit and quicker, nothing loops. Reduced motion shows
-	each picture at once, with no travel.
+	The sheet has no box: the pieces and the pictures sit on the desk, and
+	only the ownership picture darkens a panel behind the mark. It is drawn
+	in its own 672 x 720 frame and scaled to fit the room it is given. Below
+	three quarters its 12-13px labels would land under 10px, so they hide and
+	the picture's shapes and larger lines stay; the screen-reader label
+	still says all of it. Motion follows design.md: arriving on
+	--ease-premium, leaving on --ease-exit and quicker, nothing loops.
+	Reduced motion shows each picture at once, with no travel.
 
-	The pieces are slips of paper laid on the sheet, so they keep a soft
+	The pieces are slips of paper laid on the desk, so they keep a soft
 	shadow, the one exception to design.md's no-shadow rule on this page.
 -->
 <script lang="ts">
@@ -67,11 +69,15 @@
 
 	let { pick, prev, at = 0, pictureAt = 0, maxHeight = SHEET_H }: Props = $props();
 
-	/** The example label over the sheet: its 16px line and the 8px under it. */
-	const CAPTION_H = 24;
+	/** The caption over the sheet, measured because a narrow column wraps
+	 *  it, and the space under it. */
+	let captionH = $state(20);
+	const CAPTION_GAP = 20;
 
 	let avail = $state(0);
-	const scale = $derived(Math.max(0, Math.min(avail / SHEET_W, (maxHeight - CAPTION_H) / SHEET_H, 1.2)));
+	const scale = $derived(
+		Math.max(0, Math.min(avail / SHEET_W, (maxHeight - captionH - CAPTION_GAP) / SHEET_H, 1.2)),
+	);
 	/** Too small for the sheet's 12-13px labels to read. */
 	const small = $derived(scale < 0.75);
 
@@ -211,7 +217,9 @@
 {/snippet}
 
 <div class="fit" bind:clientWidth={avail}>
-	<p class="example rise6" class:away={pick === 'ownership'} style:--d={s(at)}>An example week · Nick</p>
+	<p class="caption rise6" class:away={pick === 'ownership'} style:--d={s(at)} bind:clientHeight={captionH}>
+		An example week. Pick an answer to see what Virtues makes of it.
+	</p>
 	<div
 		class="sheet rise6"
 		role="img"
@@ -223,11 +231,7 @@
 		style:--d={s(at)}
 	>
 		<div class="stage" style:transform="scale({scale})" style:--o={s(pictureAt)}>
-			{#if !pick && !small}
-				<!-- Below three quarters the line is too small to read, and the
-				     answers beside or under the sheet say the same. -->
-				<span class="serif empty fade5" style:--d={s(at + 0.6)}>Pick an answer to see what Virtues makes of a week like this.</span>
-			{:else if pick === 'days'}
+			{#if pick === 'days'}
 				<div class="layer">
 					<span class="lbl rise4" style="left: 40px; top: 48px" style:--d=".1s">Tuesday, November 10</span>
 					<span class="serif t36 rise5" style="left: 40px; width: 592px; top: 72px" style:--d=".16s"
@@ -449,21 +453,18 @@
 </div>
 
 <style>
-	/* The sheet and its caption sit against the frame's right edge, so the
-	   margin there matches the one on the left when height limits the scale. */
+	/* The caption and the sheet start at the column's left edge. */
 	.fit {
-		display: grid;
-		justify-content: end;
 		width: 100%;
 	}
 	/* Outside the scaled stage, so it reads at its own size at every scale. */
-	.example {
-		margin: 0 0 8px;
-		font-size: var(--text-caption);
-		line-height: 16px;
+	.caption {
+		margin: 0 0 20px;
+		font-size: var(--text-small);
+		line-height: 20px;
 		color: var(--color-foreground-subtle);
 	}
-	.example.away {
+	.caption.away {
 		visibility: hidden;
 	}
 	.sheet.small .lbl,
@@ -472,24 +473,19 @@
 	.sheet.small .blk-time {
 		visibility: hidden;
 	}
+	/* No box, so the pieces lie on the desk and their shadows are not cut at
+	   the edge. The ownership picture darkens a panel behind the mark, and
+	   leaving it is quicker than going dark. */
 	.sheet {
 		position: relative;
 		box-sizing: border-box;
-		overflow: hidden;
-		border: 1px solid var(--color-border);
 		border-radius: var(--radius-xl);
-		background-color: var(--color-surface);
-		/* Leaving the dark sheet is quicker than going dark. */
-		transition:
-			background-color 0.2s var(--ease-exit),
-			border-color 0.2s var(--ease-exit);
+		background-color: transparent;
+		transition: background-color 0.2s var(--ease-exit);
 	}
 	.sheet.dark {
 		background-color: var(--color-foreground);
-		border-color: var(--color-foreground);
-		transition:
-			background-color 0.6s var(--ease-premium),
-			border-color 0.6s var(--ease-premium);
+		transition: background-color 0.6s var(--ease-premium);
 	}
 	.stage {
 		position: absolute;
@@ -522,8 +518,8 @@
 		position: absolute;
 	}
 
-	/* Type, on design.md's steps, except the 48px figure, which matches the
-	   48px question beside it (above the scale's 36; the owner's call). */
+	/* Type, on design.md's steps, except the numbers picture's 48px figure,
+	   above the scale's 36 (the owner's call). */
 	.serif {
 		font-family: var(--font-serif);
 		font-weight: 400;
@@ -572,16 +568,6 @@
 	}
 	.accent-fill {
 		fill: var(--color-primary);
-	}
-
-	.empty {
-		position: absolute;
-		left: 40px;
-		top: 36px;
-		z-index: 3;
-		font-size: 18px;
-		line-height: 24px;
-		color: var(--color-foreground-subtle);
 	}
 
 	/* The pieces. */
@@ -895,9 +881,6 @@
 	.fade4 {
 		animation: fade 0.4s var(--ease-premium) calc(var(--d, 0s) + var(--o, 0s)) both;
 	}
-	.fade5 {
-		animation: fade 0.5s var(--ease-premium) calc(var(--d, 0s) + var(--o, 0s)) both;
-	}
 	.pop25,
 	.pop3 {
 		transform-box: fill-box;
@@ -1132,7 +1115,7 @@
 			transition-duration: 0s !important;
 			transition-delay: 0s !important;
 		}
-		.example,
+		.caption,
 		.sheet,
 		.sheet :global(*) {
 			animation-duration: 0.01s !important;
