@@ -1,7 +1,8 @@
 # Skills: one folder, three paths, and the end of "applet"
 
-Status: decided on 2026-11-29. Slices 1 to 6 are built on `wave`; slice 6 is
-not yet tried on a copy of a real server's snapshot, and slice 7 is not built.
+Status: decided on 2026-11-29. Slices 1 to 6 are built on `wave`, and slice 6
+was tried on a copy of a real server's snapshot on 2026-11-30. Slice 7 is not
+built.
 
 People see three words: task, skill and site
 ([task-skill-site-plan.md](task-skill-site-plan.md)). The code and the
@@ -299,6 +300,21 @@ In order.
    account's row is `<name>.<account id>`; and every reconcile first moves
    rows still under a former id (`applet_templates/former_ids.rs`). See
    [The ids](#the-ids).
+
+   **The rehearsal, 2026-11-30.** A copy of a real server's database from
+   2026-11-29 was migrated to `wave` and reconciled with its own skill
+   folders, the way boot does it, from a scratch clone. Every row with a
+   folder in the catalog moved to its name. No row, run, memory, saved state,
+   on/off setting or table version was lost, every run followed its skill, and
+   a second reconcile moved nothing. Account rows came out as
+   `<name>.cred_…` and device rows as `<name>.dev_…`. Rows with no folder
+   keep their old ids and work as before: rows made outside a folder, and a
+   skill the converter refuses. That refusal predates this plan: a
+   `manifest.toml` with only a view and tables converts to a `SKILL.md`
+   that says `invoke: assistant` with nothing to run, which the reader
+   refuses, so the folder has not loaded since the converter shipped. Once
+   the converter writes such a folder as a plain site, the next reconcile
+   moves its row.
 7. **The rename, in two releases.** See [The rename](#the-rename).
 
 What stays in code, in the server's own loops (`server/mod.rs`,
