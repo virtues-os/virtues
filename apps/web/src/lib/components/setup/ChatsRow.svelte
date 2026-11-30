@@ -1,7 +1,7 @@
 <!--
-	One row of Chats' framed list: an assistant's name, one line under it,
-	the row's action at the right when it has one, and a chevron that opens
-	a line or two of detail. StepChats draws ChatGPT and Claude with it, and
+	One row of Chats' framed list: the assistant's mark (MarkTile), its name
+	and one line under it, the row's action at the right when it has one,
+	and a chevron that opens a line or two of detail. StepChats draws ChatGPT and Claude with it, and
 	LocalAgentImport draws Hermes Agent and OpenClaw.
 
 	The chevron is the row's only toggle, and its hit area covers the whole
@@ -13,9 +13,12 @@
 -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import MarkTile from '$lib/components/sources/MarkTile.svelte';
+	import type { Mark } from '$lib/sources/brands';
 
 	let {
 		id,
+		mark,
 		name,
 		line,
 		delay = 0,
@@ -25,6 +28,7 @@
 	}: {
 		/** Unique on the page; names the detail for `aria-controls`. */
 		id: string;
+		mark: Mark;
 		name: string;
 		line: string;
 		/** When the row rises in, in seconds. */
@@ -39,6 +43,7 @@
 
 <div class="row" style="--row-d: {delay}s">
 	<div class="row-head">
+		<MarkTile {mark} class="row-mark" />
 		<span class="row-words">
 			<span class="row-name">{name}</span>
 			<span class="row-line">{line}</span>
@@ -86,7 +91,7 @@
 		align-items: center;
 		gap: 12px;
 		min-height: 44px;
-		padding: 8px 12px 8px 16px;
+		padding: 12px 12px 12px 16px;
 		transition: background-color 0.2s var(--ease-premium);
 	}
 	.row-head:has(.row-toggle:hover) {
@@ -96,6 +101,10 @@
 	.row-head:has(.row-toggle:active) {
 		background: var(--press-bg);
 		transition-duration: 0.06s;
+	}
+	/* At the top of a row whose line wraps. */
+	.row-head :global(.row-mark) {
+		align-self: flex-start;
 	}
 	.row-words {
 		flex: 1;
@@ -155,18 +164,21 @@
 		.row-toggle {
 			order: 1;
 		}
+		/* Under the words, past the mark and its gap. */
 		.row-action {
 			order: 2;
 			flex-basis: 100%;
+			padding-left: 52px;
 		}
 	}
 
+	/* In line with the words, past the mark and its gap. */
 	.row-more,
 	.row-below {
 		display: flex;
 		flex-direction: column;
 		gap: 4px;
-		padding: 0 16px 12px;
+		padding: 0 16px 12px 68px;
 	}
 	.row-more {
 		animation: row-rise 0.35s var(--ease-premium) backwards;

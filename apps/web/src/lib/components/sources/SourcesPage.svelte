@@ -30,6 +30,7 @@
 	import { relativeTime } from '$lib/applets/palette';
 	import { isMacOS, isTauri, thisComputerLabel } from '$lib/utils/platform';
 	import { sourceMark, toolMark, type Mark } from '$lib/sources/brands';
+	import MarkTile from './MarkTile.svelte';
 	import { isImportSource } from '$lib/imports';
 	import { reloadOnReturn } from './connectDispatch';
 	import type { Tab } from '$lib/tabs/types';
@@ -344,11 +345,6 @@
 	}
 </script>
 
-{#snippet tile(mark: Mark)}
-	<span class="tile" aria-hidden="true">
-		<Icon icon={mark.icon} width="20" style={mark.color ? `color: ${mark.color}` : undefined} />
-	</span>
-{/snippet}
 
 <Page title="Sources" description="What your server reads from, and the tools your assistant can use for you." maxWidth="medium">
 	{#if notice}
@@ -402,7 +398,7 @@
 			{#each connectedSources as r (r.source.id)}
 				<li>
 					<button type="button" class="row link" onclick={() => openSource(r.source.id, r.source.name)}>
-						{@render tile(r.mark)}
+						<MarkTile mark={r.mark} />
 						<span class="text">
 							<span class="name">{r.source.name}</span>
 							<span class="about">{sourceLine(r)}</span>
@@ -417,7 +413,7 @@
 			{/each}
 			{#each tools as t (t.id)}
 				<li class="row">
-					{@render tile(toolMark(t.registry))}
+					<MarkTile mark={toolMark(t.registry)} />
 					<span class="text">
 						<span class="name">{t.name}</span>
 						<span class="about">{t.needs_sign_in ? 'Sign-in expired' : 'Your assistant can work here'}</span>
@@ -437,7 +433,7 @@
 			{#each orphans as [id] (id)}
 				<li>
 					<button type="button" class="row link" onclick={() => openSource(id, id)}>
-						{@render tile({ icon: 'mynaui:question-circle' })}
+						<MarkTile mark={{ icon: 'mynaui:question-circle' }} />
 						<span class="text">
 							<span class="name">{id}</span>
 							<span class="about">No longer installed. Nothing runs for it. Open it to disconnect.</span>
@@ -457,7 +453,7 @@
 		<ul class="grid">
 			{#each unconnectedSources as r (r.source.id)}
 				<li class="row">
-					{@render tile(r.mark)}
+					<MarkTile mark={r.mark} />
 					<span class="text">
 						<span class="name">{r.source.name}</span>
 						<span class="about">{r.source.description ?? ''}</span>
@@ -477,7 +473,7 @@
 		<ul class="grid">
 			{#each unconnectedTools as l (l.registry)}
 				<li class="row">
-					{@render tile(toolMark(l.registry))}
+					<MarkTile mark={toolMark(l.registry)} />
 					<span class="text">
 						<span class="name">{l.title}</span>
 						<span class="about">{toolMark(l.registry).about ?? l.about}</span>
@@ -645,19 +641,6 @@
 	}
 	.link:active {
 		background: var(--active-bg);
-	}
-
-	.tile {
-		width: 40px;
-		height: 40px;
-		box-sizing: border-box;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-lg);
-		background: var(--color-background);
-		color: var(--color-foreground);
 	}
 
 	.text {

@@ -5,8 +5,8 @@
 	The page has two columns, stacked when the step is narrow:
 
 	  - On the left, one framed list of the assistants (ChatsRow). Each row
-	    has a name, one line, and a chevron that opens a line or two of
-	    detail. ChatGPT and Claude send an export by email, sometimes days
+	    has the assistant's mark, its name, one line, and a chevron that
+	    opens a line or two of detail. ChatGPT and Claude send an export by email, sometimes days
 	    later, so their rows always show "Request export", which opens the
 	    site's own export setting; the row then says when it was asked for,
 	    on this device. On a computer, Hermes Agent and OpenClaw follow,
@@ -44,6 +44,7 @@
 	import Card from "$lib/components/Card.svelte";
 	import TextAction from "$lib/components/TextAction.svelte";
 	import LocalAgentImport from "$lib/components/setup/LocalAgentImport.svelte";
+	import { chatMark } from "$lib/sources/brands";
 	import ChatsRow from "../ChatsRow.svelte";
 	import { importErrorLine, type ImportKind } from "../importError";
 	import { setup } from "../setup.svelte";
@@ -315,7 +316,13 @@
 			<Card list>
 				{#each SITES as site, k (site.id)}
 					{@const h = historyOf(site.id)}
-					<ChatsRow id="chats-{site.id}" name={site.name} line={siteLine(site, h)} delay={0.08 + k * 0.04}>
+					<ChatsRow
+						id="chats-{site.id}"
+						mark={chatMark(site.id)}
+						name={site.name}
+						line={siteLine(site, h)}
+						delay={0.08 + k * 0.04}
+					>
 						{#snippet action()}
 							<Button variant="secondary" onclick={() => requestExport(site)} label="Request export from {site.name}"
 								>Request export</Button

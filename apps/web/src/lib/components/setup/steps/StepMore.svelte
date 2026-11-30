@@ -41,7 +41,6 @@
 	import { onMount } from "svelte";
 	import Button from "$lib/components/Button.svelte";
 	import Card from "$lib/components/Card.svelte";
-	import Icon from "$lib/components/Icon.svelte";
 	import Segmented from "$lib/components/Segmented.svelte";
 	import TextAction from "$lib/components/TextAction.svelte";
 	import ApiKeyConnectModal from "$lib/components/sources/ApiKeyConnectModal.svelte";
@@ -56,6 +55,7 @@
 	} from "$lib/api/client";
 	import { isImportSource } from "$lib/imports";
 	import { sourceMark } from "$lib/sources/brands";
+	import MarkTile from "$lib/components/sources/MarkTile.svelte";
 	import { gettingStarted } from "$lib/stores/gettingStarted.svelte";
 	import { setup } from "../setup.svelte";
 	import StepFrame from "../StepFrame.svelte";
@@ -211,9 +211,7 @@
 										{@const mark = sourceMark(s.id, s.icon)}
 										<li class="more-row" style="--more-d: {0.04 + i * 0.04}s">
 											<div class="more-head">
-												<span class="more-tile" aria-hidden="true">
-													<Icon icon={mark.icon} width="20" style={mark.color ? `color: ${mark.color}` : undefined} />
-												</span>
+												<MarkTile {mark} class="more-tile" />
 												<span class="more-words">
 													<span class="more-name">{s.name}</span>
 													{#if names.length}
@@ -345,20 +343,10 @@
 		min-height: 64px;
 		padding: 12px 16px;
 	}
-	/* The source's mark, in the tile Sources draws it in. */
-	.more-tile {
-		flex: none;
+	/* The source's mark, in the tile Sources draws it in, at the top of a
+	   row whose accounts run to several lines. */
+	.more-head :global(.more-tile) {
 		align-self: flex-start;
-		width: 40px;
-		height: 40px;
-		box-sizing: border-box;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-lg);
-		background: var(--color-background);
-		color: var(--color-foreground);
 	}
 	.more-words {
 		flex: 1;

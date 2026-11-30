@@ -23,6 +23,7 @@
 	import { importFile, isAbort, type ImportPhase } from '$lib/imports';
 	import { shellSupports } from '$lib/tauri/bridge';
 	import { isAppleKeyboard, isTauri } from '$lib/utils/platform';
+	import { chatMark } from '$lib/sources/brands';
 	import ChatsRow from './ChatsRow.svelte';
 	import { importErrorLine } from './importError';
 
@@ -170,6 +171,7 @@
 
 <ChatsRow
 	id="chats-{kind}"
+	mark={chatMark(kind)}
 	name={agent.name}
 	{line}
 	{delay}
