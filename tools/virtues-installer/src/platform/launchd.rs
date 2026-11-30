@@ -76,6 +76,16 @@ fn path(p: &Path) -> Value {
     Value::String(p.display().to_string())
 }
 
+/// The Mac app's bundle id. With it on a job, macOS names Virtues in
+/// System Settings, General, Login Items and in its "can run in the
+/// background" notice, where it otherwise names the signing developer. It
+/// applies when the app is installed; without the app the key is ignored.
+const APP_BUNDLE_ID: &str = "com.virtues.desktop";
+
+fn associated_app() -> (&'static str, Value) {
+    ("AssociatedBundleIdentifiers", strings(vec![APP_BUNDLE_ID.to_string()]))
+}
+
 fn strings(items: Vec<String>) -> Value {
     Value::Array(items.into_iter().map(Value::String).collect())
 }
@@ -136,6 +146,7 @@ fn kept_alive(
     let log = path(log);
     let mut keys = vec![
         ("Label", string(label)),
+        associated_app(),
         ("ProgramArguments", strings(program)),
         ("UserName", string(user)),
         ("GroupName", string(user)),
@@ -230,6 +241,7 @@ fn updater(cfg: &InstallConfig) -> LaunchDaemon {
         label: UPDATER,
         keys: vec![
             ("Label", string(UPDATER)),
+            associated_app(),
             (
                 "ProgramArguments",
                 strings(vec![

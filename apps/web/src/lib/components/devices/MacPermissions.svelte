@@ -26,6 +26,7 @@
 -->
 <script lang="ts">
 	import { Button, TextAction } from "$lib";
+	import Icon from "$lib/components/Icon.svelte";
 	import { onMount } from "svelte";
 	import {
 		closePermissionTile,
@@ -140,8 +141,17 @@
 	<ul>
 		{#each all as perm (perm.key)}
 			<li class="p-4">
-				<div class="text-sm text-foreground">
-					{perm.label}{#if !perm.required}<span class="text-foreground-muted"> (optional)</span>{/if}
+				<div class="text-sm text-foreground perm-title">
+					<!-- A filled check for on, an empty ring for the rest: the state
+					     reads at a glance, and the words under it still say it. -->
+					<span class="perm-mark" class:on={perm.granted === true} aria-hidden="true">
+						{#if perm.granted === true}
+							<Icon icon="mynaui:check-circle-solid" width="18" height="18" />
+						{:else}
+							<svg viewBox="0 0 20 20" width="18" height="18"><circle cx="10" cy="10" r="8" /></svg>
+						{/if}
+					</span>
+					<span>{perm.label}{#if !perm.required}<span class="text-foreground-muted"> (optional)</span>{/if}</span>
 				</div>
 				{#if perm.granted === true}
 					<div class="text-xs text-foreground-muted mt-0.5">On.{perm.reads ? ` ${perm.reads}.` : ""}</div>
@@ -173,3 +183,24 @@
 		</div>
 	{/if}
 {/if}
+
+<style>
+	.perm-title {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+	.perm-mark {
+		display: flex;
+		flex: none;
+		color: var(--color-foreground-subtle);
+	}
+	.perm-mark.on {
+		color: var(--color-success);
+	}
+	.perm-mark svg circle {
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.5;
+	}
+</style>

@@ -34,6 +34,7 @@
 	import Button from "$lib/components/Button.svelte";
 	import Card from "$lib/components/Card.svelte";
 	import TextAction from "$lib/components/TextAction.svelte";
+	import Icon from "$lib/components/Icon.svelte";
 	import MacPermissions from "$lib/components/devices/MacPermissions.svelte";
 	import * as api from "$lib/api/client";
 	import { getCollectorStatus, installCollector, recheckCollector, type CollectorStatus } from "$lib/tauri/bridge";
@@ -143,6 +144,18 @@
 	}
 </script>
 
+<!-- A filled check for on, an empty ring for off, as MacPermissions marks
+     its rows. The line under the title still says the state in words. -->
+{#snippet mark(on: boolean)}
+	<span class="mac-mark" class:on aria-hidden="true">
+		{#if on}
+			<Icon icon="mynaui:check-circle-solid" width="18" height="18" />
+		{:else}
+			<svg viewBox="0 0 20 20" width="18" height="18"><circle cx="10" cy="10" r="8" /></svg>
+		{/if}
+	</span>
+{/snippet}
+
 <StepFrame
 	title={here === "mac" ? "Connect this Mac" : "Connect your Mac"}
 	subtitle={here === "computer"
@@ -156,7 +169,7 @@
 					<div class="mac-needs" role="group" aria-label="What this Mac needs">
 						<Card list>
 							<div class="mac-row">
-								<div class="mac-row-title">Collecting</div>
+								<div class="mac-row-title">{@render mark(!!mac?.running)}Collecting</div>
 								{#if mac?.running}
 									<div class="mac-row-line">It's on. Your Mac sends what it reads to your server.</div>
 								{:else}
@@ -172,13 +185,13 @@
 								<!-- The permissions wait for collecting: the collector is what
 								     macOS grants them to, so there is nothing to open yet. -->
 								<div class="mac-row">
-									<div class="mac-row-title">Full Disk Access</div>
+									<div class="mac-row-title">{@render mark(false)}Full Disk Access</div>
 									<div class="mac-row-line">
 										It isn't on yet. Messages, their attachments up to 10 MB each, and Safari history need it.
 									</div>
 								</div>
 								<div class="mac-row">
-									<div class="mac-row-title">Accessibility<span class="mac-row-optional"> (optional)</span></div>
+									<div class="mac-row-title">{@render mark(false)}Accessibility<span class="mac-row-optional"> (optional)</span></div>
 									<div class="mac-row-line">It isn't on yet. It adds window titles to the apps you use.</div>
 								</div>
 							{/if}
@@ -279,6 +292,24 @@
 	}
 	.mac-allowed :global(li) {
 		padding: 8px 0;
+	}
+	.mac-row-title {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+	.mac-mark {
+		display: flex;
+		flex: none;
+		color: var(--color-foreground-subtle);
+	}
+	.mac-mark.on {
+		color: var(--color-success);
+	}
+	.mac-mark svg circle {
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.5;
 	}
 	.mac-row-title,
 	.mac-needs :global(li > div:first-child),
