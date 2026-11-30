@@ -2,7 +2,7 @@
 
 **Status:** Proposed 2026-11-29, revised the same day after an audit. The word,
 the page's main choices and three of the plan's decisions are the project
-owner's. Slices 0 to 3 are built on wave and have not been run on a real
+owner's. Slices 0 to 4 are built on wave and have not been run on a real
 server.
 
 ## Why records need a session
@@ -499,8 +499,34 @@ phone number or an address, and is sent as "Them". Nothing on a page marks it.
    that person's conversations above the record. Left for later: Where (it
    needs audio, slice 5), In and Add to thread (slice 7), Ask about this
    conversation, and Delete these messages.
-4. **Search.** Session ontologies, headers on raw rows, a hit returned with its
-   conversation, the collapse, the re-embed note.
+4. **Search. Built 2026-11-30, not yet run on a real server.**
+   `message_session` is searchable once closed: "Messages with <people>, <day
+   in the home zone>", then the title and summary when written, then the turns,
+   in the indexer's usual word windows (windowing at exchange boundaries is not
+   built). A re-cut that removes a session evicts its search rows. A message's
+   embed text is now "iMessage with David Okafor" and a line "You: Sure":
+   how it was sent, who the chat was with (resolved people, else the sender),
+   then the sender and words. It carries no date, so changing the home zone
+   re-embeds only sessions. `semantic_search` maps "message", "messages",
+   "text" and "sms" to messages and their conversations, asks the engine for
+   twice the results, keeps at most two per conversation, and gives each
+   message hit a `conversation` object: its ref, label, summary, exchange
+   heading and up to four turns either side of the hit, held to 1,200
+   characters (`api::conversations::around_messages`). A conversation hit's
+   ref is `/conversation/<id>`. A test runs every searchable ontology's embed
+   text against the real schema.
+
+   **The re-embed, for the release note.** The new message text changes every
+   message's `doc_hash`, so every message is embedded again by the normal
+   15-minute drain, the last 30 days first, at most two hours a run. Search
+   keeps answering from the old vectors until each message is rewritten, and
+   nothing has to be run by hand. Measured with `virtues reindex` on 10,000
+   invented messages and their 1,361 conversations (12,138 records) through
+   llama-server with EmbeddingGemma 2 on CPU: 185 seconds, about 66 records
+   a second on an Apple M5 Pro. A server's CPU is slower; the code's own
+   estimate is about 50 a second, so 100,000 messages take about half an hour
+   of drain time and a million about five and a half hours, spread over the
+   drain's runs. Conversations add about one record for every five messages.
 5. **Audio onto the shape.** Shared columns, minted ids, the added boundary
    features, embedding, and the day article reading audio conversations.
 6. **Email conversations and AI chats.**

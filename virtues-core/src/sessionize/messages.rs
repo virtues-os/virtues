@@ -632,6 +632,9 @@ pub async fn resessionize(pool: &PgPool, conversation_id: &str, from: Option<Dat
     .bind(&lost_ids)
     .execute(&mut *tx)
     .await?;
+    // A session that is gone leaves the search index with it; one that changed
+    // is embedded again because its text changed.
+    crate::search::evict::evict_records(&mut tx, &[ONTOLOGY], &gone).await?;
     tx.commit().await?;
     outcome.removed = gone.len();
     Ok(outcome)
@@ -639,7 +642,7 @@ pub async fn resessionize(pool: &PgPool, conversation_id: &str, from: Option<Dat
 
 /// One conversation's messages in order, from `from` and up to `to` (each
 /// open when `None`).
-pub(super) async fn load_messages(
+pub(crate) async fn load_messages(
     pool: &PgPool,
     conversation_id: &str,
     from: Option<DateTime<Utc>>,
@@ -694,7 +697,7 @@ fn mint(prefix: &str, parent: &str) -> String {
 
 /// The session's words in order, for search: one line per turn, reactions
 /// left out.
-pub(super) fn content(members: &[Msg]) -> String {
+pub(crate) fn content(members: &[Msg]) -> String {
     members
         .iter()
         .filter(|m| !m.is_reaction)

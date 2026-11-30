@@ -535,6 +535,112 @@ pub async fn labels(pool: &PgPool, ids: &[String]) -> Result<Vec<(String, String
     Ok(out)
 }
 
+/// What a search hit on a message carries about its conversation, so an
+/// answer can read the exchange instead of one stray line.
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct HitContext {
+    /// The conversation's id; `/conversation/<id>` opens it.
+    pub id: String,
+    pub label: String,
+    pub summary: Option<String>,
+    /// The heading of the exchange the message is in, once written.
+    pub heading: Option<String>,
+    /// The turns around the message in its exchange, one "Name: words" line
+    /// each, the message's own line included.
+    pub around: String,
+}
+
+/// Turns on each side of a hit that its context shows.
+const AROUND_TURNS: usize = 4;
+
+/// The longest `around` text, in characters. Ten hits at this size stay
+/// well under what one tool result may carry.
+const AROUND_CHARS: usize = 1_200;
+
+/// The conversation context of each of these messages that has been cut into
+/// a conversation, keyed by message id.
+pub async fn around_messages(pool: &PgPool, message_ids: &[String]) -> Result<HashMap<String, HitContext>> {
+    let mut out = HashMap::new();
+    if message_ids.is_empty() {
+        return Ok(out);
+    }
+    let rows = sqlx::query(
+        "SELECT m.id AS message_id, s.id, s.conversation_id, s.title, s.summary, s.started_at, s.ended_at, \
+                e.heading, e.started_at AS ex_started_at, e.ended_at AS ex_ended_at \
+         FROM data_communication_message m \
+         JOIN data_message_session s \
+           ON s.conversation_id = m.conversation_id AND m.occurred_at BETWEEN s.started_at AND s.ended_at \
+         LEFT JOIN data_session_exchange e \
+           ON e.session_ontology = $2 AND e.session_id = s.id AND m.occurred_at BETWEEN e.started_at AND e.ended_at \
+         WHERE m.id = ANY($1)",
+    )
+    .bind(message_ids)
+    .bind(ONTOLOGY)
+    .fetch_all(pool)
+    .await?;
+    let mut zones = Zones::default();
+    for r in rows {
+        let message_id: String = r.try_get("message_id")?;
+        let conversation_id: String = r.try_get("conversation_id")?;
+        let started_at: DateTime<Utc> = r.try_get("started_at")?;
+        // The exchange when the message falls in one, else the whole session.
+        let from: DateTime<Utc> = r.try_get::<Option<DateTime<Utc>>, _>("ex_started_at")?.unwrap_or(started_at);
+        let to: DateTime<Utc> = match r.try_get::<Option<DateTime<Utc>>, _>("ex_ended_at")? {
+            Some(t) => t,
+            None => r.try_get("ended_at")?,
+        };
+        let msgs = crate::sessionize::messages::load_messages(pool, &conversation_id, Some(from), Some(to)).await?;
+        let title: Option<String> = r.try_get("title")?;
+        out.insert(
+            message_id.clone(),
+            HitContext {
+                id: r.try_get("id")?,
+                label: zones.label(pool, title.as_deref(), started_at).await?,
+                summary: r.try_get("summary")?,
+                heading: r.try_get("heading")?,
+                around: around(&msgs, &message_id),
+            },
+        );
+    }
+    Ok(out)
+}
+
+/// Up to [`AROUND_TURNS`] turns either side of `hit`, reactions left out,
+/// dropping the farthest turns first until the text fits [`AROUND_CHARS`].
+fn around(msgs: &[crate::sessionize::messages::Msg], hit: &str) -> String {
+    let turns: Vec<&crate::sessionize::messages::Msg> = msgs.iter().filter(|m| !m.is_reaction).collect();
+    if turns.is_empty() {
+        return String::new();
+    }
+    // A hit on a reaction centres on the turn just before it.
+    let at = match turns.iter().position(|m| m.id == hit) {
+        Some(i) => i,
+        None => {
+            let when = msgs.iter().find(|m| m.id == hit).map(|m| m.at);
+            when.map_or(0, |w| turns.iter().rposition(|m| m.at <= w).unwrap_or(0))
+        }
+    };
+    let mut lo = at.saturating_sub(AROUND_TURNS);
+    let mut hi = (at + AROUND_TURNS + 1).min(turns.len());
+    loop {
+        let window: Vec<crate::sessionize::messages::Msg> = turns[lo..hi].iter().map(|m| (*m).clone()).collect();
+        let text = crate::sessionize::messages::content(&window);
+        if text.chars().count() <= AROUND_CHARS || hi - lo == 1 {
+            return if text.chars().count() <= AROUND_CHARS {
+                text
+            } else {
+                format!("{}…", text.chars().take(AROUND_CHARS).collect::<String>())
+            };
+        }
+        // Drop from the side that reaches farther from the hit.
+        if at - lo >= hi - 1 - at && lo < at {
+            lo += 1;
+        } else {
+            hi -= 1;
+        }
+    }
+}
+
 /// A person's conversations, newest first, `limit` at a time, before `before`.
 pub async fn for_person(
     pool: &PgPool,
@@ -584,6 +690,32 @@ mod tests {
         assert_eq!(fixed_label(&at(19)), "Tuesday evening");
         assert_eq!(fixed_label(&at(23)), "Tuesday night");
         assert_eq!(fixed_label(&at(2)), "Monday night", "before 5am is the night before");
+    }
+
+    fn turn(id: &str, minute: u32, body: &str) -> crate::sessionize::messages::Msg {
+        crate::sessionize::messages::Msg {
+            id: id.into(),
+            at: chrono::Utc.with_ymd_and_hms(2026, 3, 3, 19, minute, 0).unwrap(),
+            is_reaction: false,
+            is_group: false,
+            from_me: false,
+            from_name: Some("Nick".into()),
+            body: Some(body.into()),
+            provider: "test".into(),
+        }
+    }
+
+    #[test]
+    fn around_keeps_the_nearest_turns_and_fits_its_cap() {
+        let msgs: Vec<_> = (0..20).map(|i| turn(&format!("m{i}"), i, &format!("turn {i}"))).collect();
+        let text = around(&msgs, "m10");
+        assert_eq!(text.lines().count(), 2 * AROUND_TURNS + 1);
+        assert!(text.contains("Nick: turn 6") && text.contains("Nick: turn 14") && !text.contains("turn 5\n"));
+
+        let long: Vec<_> = (0..9).map(|i| turn(&format!("l{i}"), i, &"word ".repeat(80))).collect();
+        let text = around(&long, "l4");
+        assert!(text.chars().count() <= AROUND_CHARS);
+        assert!(text.lines().count() >= 1);
     }
 
     #[test]
@@ -680,6 +812,27 @@ mod db_tests {
 
         let back = rename(&pool, &id, Some(" ")).await.unwrap();
         assert_eq!((back.title, back.is_title_yours), (None, false));
+    }
+
+    #[sqlx::test]
+    async fn a_search_hit_on_a_message_carries_its_exchange(pool: PgPool) {
+        let svc = serde_json::json!({});
+        message(&pool, "m1", "2026-03-03T19:00:00Z", true, "Dinner Thursday?", svc.clone()).await;
+        message(&pool, "m2", "2026-03-03T19:04:00Z", false, "Yes, the noodle place", svc.clone()).await;
+        message(&pool, "m3", "2026-03-03T21:30:00Z", false, "Can you bring the game back?", svc.clone()).await;
+        message(&pool, "m4", "2026-03-03T21:31:00Z", true, "Will do", svc).await;
+        cut(&pool).await;
+        sqlx::query("UPDATE data_session_exchange SET heading = 'The board game' WHERE ordinal = 1")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let ctx = around_messages(&pool, &["m4".to_string(), "missing".to_string()]).await.unwrap();
+        assert_eq!(ctx.len(), 1, "a message with no conversation has no context");
+        let c = &ctx["m4"];
+        assert_eq!(c.heading.as_deref(), Some("The board game"));
+        assert_eq!(c.around, "David Okafor: Can you bring the game back?\nYou: Will do", "only its own exchange");
+        assert_eq!(c.label, "Tuesday evening");
     }
 
     #[sqlx::test]

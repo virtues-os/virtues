@@ -85,6 +85,9 @@ impl SemanticSearchTool {
         let num_results = arguments
             .get("num_results")
             .and_then(|v| v.as_i64());
+        // Ask for twice as many, so a conversation folded to its two best
+        // hits still leaves as many results as were asked for.
+        let want = num_results.unwrap_or(10).clamp(1, 50) as usize;
 
         let opts = crate::search::query::SearchOptions {
             ontologies: domains.unwrap_or_default(),
@@ -93,7 +96,7 @@ impl SemanticSearchTool {
             entities: entities.unwrap_or_default(),
             thread_id: thread_id.map(str::to_string),
             scope_mode,
-            limit: num_results,
+            limit: Some((want as i64 * 2).min(50)),
         };
         let mut results = self
             .engine
@@ -156,6 +159,37 @@ impl SemanticSearchTool {
             .await
             .unwrap_or_default();
 
+        // A message hit carries its conversation: the title, the summary and
+        // the turns around it, so an answer reads the exchange instead of one
+        // stray line. One conversation holds at most two of the results.
+        let message_ids: Vec<String> = results
+            .iter()
+            .filter(|r| r.ontology == "communication_message")
+            .map(|r| r.record_id.clone())
+            .collect();
+        let contexts = crate::api::conversations::around_messages(&self.pool, &message_ids)
+            .await
+            .map_err(|e| ToolError::ExecutionFailed(format!("Semantic search failed: {}", e)))?;
+        let conversation_of = |r: &crate::search::query::SearchResult| match r.ontology.as_str() {
+            "communication_message" => contexts.get(&r.record_id).map(|c| c.id.clone()),
+            "message_session" => Some(r.record_id.clone()),
+            _ => None,
+        };
+        results = collapse(results, conversation_of, CONVERSATION_SLOTS);
+        results.truncate(want);
+        // An untitled conversation hit is named by its day, as its page is.
+        let session_ids: Vec<String> = results
+            .iter()
+            .filter(|r| r.ontology == "message_session")
+            .map(|r| r.record_id.clone())
+            .collect();
+        let session_labels: std::collections::HashMap<String, String> =
+            crate::api::conversations::labels(&self.pool, &session_ids)
+                .await
+                .map_err(|e| ToolError::ExecutionFailed(format!("Semantic search failed: {}", e)))?
+                .into_iter()
+                .collect();
+
         // Each hit's time on the owner's clock, and spelled out with its
         // weekday, so the reply quotes a time instead of converting one.
         let zone = crate::timezone::resolve_timezone(&*self.pool, timezone)
@@ -194,10 +228,16 @@ impl SemanticSearchTool {
                     }
                     route.push_str(&format!("{sep}hl={}", r.record_id));
                     route
+                } else if r.ontology == "message_session" {
+                    format!("/conversation/{}", r.record_id)
                 } else {
                     format!("/record/{}/{}", r.ontology, r.record_id)
                 };
-                serde_json::json!({
+                let title = match r.ontology.as_str() {
+                    "message_session" => session_labels.get(&r.record_id).cloned().or_else(|| r.title.clone()),
+                    _ => r.title.clone(),
+                };
+                let mut hit = serde_json::json!({
                     "ontology": r.ontology,
                     "record_id": r.record_id,
                     // Rank, not "score": the engine min-max normalizes within
@@ -206,7 +246,7 @@ impl SemanticSearchTool {
                     // one ("1.000") — manufactured confidence the model then
                     // cited. Rank claims only what is true: relative order.
                     "rank": i + 1,
-                    "title": r.title,
+                    "title": title,
                     // Transcript previews carry per-chunk speaker numbers on old
                     // rows; flatten them as every other narrator read does.
                     "preview": r.preview.as_deref().map(crate::transcript::flatten_speaker_tags),
@@ -218,14 +258,24 @@ impl SemanticSearchTool {
                     // the raw record in the data viewer. Cite it inline (see
                     // the tool-usage prompt).
                     "ref": ref_route,
-                })
+                });
+                if let Some(c) = contexts.get(&r.record_id).filter(|_| r.ontology == "communication_message") {
+                    hit["conversation"] = serde_json::json!({
+                        "ref": format!("/conversation/{}", c.id),
+                        "title": c.label,
+                        "summary": c.summary,
+                        "exchange": c.heading,
+                        "around": c.around,
+                    });
+                }
+                hit
             })
             .collect();
 
         let mut body = serde_json::json!({
             "results": result_json,
             "count": results.len(),
-            "tip": "Use sql_query with record IDs to get full details for specific results."
+            "tip": "Use sql_query with record IDs to get full details for specific results. A message hit carries its conversation for context: cite the message's ref for what was said, and the conversation's ref when you describe the whole conversation."
         });
         // Keys serialize in sorted order, and this one sorts ahead of
         // `results`, so the model reads the wiki first.
@@ -234,6 +284,26 @@ impl SemanticSearchTool {
         }
         Ok(ToolResult::success(body))
     }
+}
+
+/// The most results one message conversation may hold.
+const CONVERSATION_SLOTS: usize = 2;
+
+/// Keep each result unless `key` puts it in a group that already has `slots`
+/// results above it. Order is kept; results with no group are always kept.
+fn collapse<T>(results: Vec<T>, key: impl Fn(&T) -> Option<String>, slots: usize) -> Vec<T> {
+    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    results
+        .into_iter()
+        .filter(|r| match key(r) {
+            Some(k) => {
+                let n = seen.entry(k).or_insert(0);
+                *n += 1;
+                *n <= slots
+            }
+            None => true,
+        })
+        .collect()
 }
 
 /// Map a friendly domain alias to the real ontology name(s) the search filters
@@ -245,9 +315,12 @@ fn normalize_domain(raw: &str) -> Vec<String> {
         "document" | "documents" | "doc" | "docs" | "file" | "files" | "pdf" | "paper"
         | "papers" => &["uploaded_document"],
         "highlight" | "highlights" | "annotation" | "annotations" => &["document_marginalia"],
-        "message" | "messages" | "email" | "emails" | "sms" | "text" => {
-            &["communication_message"]
+        // Message conversations come with messages; "conversation" stays the
+        // assistant's own chats, the word's older meaning here.
+        "message" | "messages" | "sms" | "text" | "texts" | "imessage" => {
+            &["communication_message", "message_session"]
         }
+        "email" | "emails" => &["communication_message"],
         "transcription" | "transcript" | "transcripts" | "audio" | "recording" => {
             &["communication_transcription"]
         }
@@ -284,6 +357,19 @@ mod tests {
             normalize_domain("chat"),
             vec!["app_chat", "app_chat_message"]
         );
+    }
+
+    #[test]
+    fn messages_include_their_conversations() {
+        assert_eq!(normalize_domain("messages"), vec!["communication_message", "message_session"]);
+        assert_eq!(normalize_domain("email"), vec!["communication_message"]);
+    }
+
+    #[test]
+    fn one_conversation_holds_at_most_two_results() {
+        let hits = vec![("a", Some("c1")), ("b", Some("c1")), ("c", None), ("d", Some("c1")), ("e", Some("c2"))];
+        let kept = super::collapse(hits, |h| h.1.map(str::to_string), 2);
+        assert_eq!(kept.iter().map(|h| h.0).collect::<Vec<_>>(), vec!["a", "b", "c", "e"]);
     }
 
     #[test]
