@@ -5,21 +5,27 @@
 //! A request said to the server by name that is for one of the owner's own
 //! skills: "Virtues, log two glasses of water" (slice 7 of the plan below).
 //! Called with no `skill`, it lists the skills that can take a request: the
-//! ones the owner made, or had the assistant make, that are on and have a
-//! prompt. Called with one, it starts that skill with the words as its
-//! message and returns; the skill's run does the rest.
+//! ones the owner made, or had the assistant make, that are on, have a
+//! prompt, run no program and do not run once for each thread. Called with
+//! one, it starts that skill with the words as its message and returns; the
+//! skill's run does the rest.
 //!
 //! The always-on mic can be anyone near the phone, so a run started this way
 //! may only add. It is offered the tools that read and the one that adds rows
-//! to the skill's own tables, and that tool takes an INSERT alone
-//! (`ToolContext::add_only`, `tools_for_add_only_run`). A skill that needs
-//! more than that to do its job says so in its run, and does nothing.
+//! to the skill's own tables, and that tool takes an INSERT into those
+//! tables alone (`ToolContext::add_only`, `tools_for_add_only_run`). A
+//! program is not held to that, and neither is a pass over each thread, so
+//! the runner refuses to start either from speech
+//! (`skill_runner::said_aloud`). A skill that needs more than adding to do
+//! its job says so in its run, and does nothing.
 //!
 //! # `suggest_task`
 //!
 //! Something the owner said that sounded like a request, when the skill that
-//! heard it is not sure it was one (agents/plan/spoken-capture-plan.md,
-//! slice 6).
+//! heard it is not sure it was one (agents/plan/semantic-resolution-plan.md,
+//! slice 6). Also what reads like a task in a message or email
+//! conversation: someone else wrote it, or the owner wrote it to someone
+//! else, so it is only ever offered (`skills/semantic-resolution-written`).
 //!
 //! A request that is plainly theirs becomes a task (`create_task`). One the
 //! skill is unsure of is offered: a suggestion with no thread, resting on the
@@ -32,7 +38,7 @@
 //! the model: it supplies the task's title and day and names the record.
 //!
 //! System-only: a skill that listens for spoken requests is given it
-//! (`skills/spoken-capture`).
+//! (`skills/semantic-resolution`).
 
 use chrono::NaiveDate;
 use serde_json::{json, Value};
@@ -56,12 +62,17 @@ pub struct Listener {
 }
 
 /// The owner's own skills that can take a request: made by them or by the
-/// assistant for them, on, and with a prompt to read the request.
+/// assistant for them, on, and with a prompt to read the request. One that
+/// runs a program, or once for each thread, is left out: a run started by
+/// speech may only add, and neither of those is held to that. `command` is a
+/// JSON list in text; anything but none or an empty one counts as a program.
 pub async fn listeners(pool: &PgPool) -> crate::error::Result<Vec<Listener>> {
     Ok(sqlx::query_as::<_, Listener>(
         "SELECT id AS skill, name, description FROM app_skills \
           WHERE owner IN ('user', 'ai') AND enabled AND archived_at IS NULL \
             AND agent IS NOT NULL AND btrim(agent) <> '' \
+            AND (command IS NULL OR btrim(command) IN ('', '[]', 'null')) \
+            AND config->>'each' IS DISTINCT FROM 'thread' \
           ORDER BY name",
     )
     .fetch_all(pool)
@@ -87,21 +98,48 @@ pub async fn tell(pool: &PgPool, yjs: Option<&crate::server::yjs::YjsState>, arg
             "`{skill}` is not one of their skills that can take a request. Call tell_skill with no `skill` to see the ones that can."
         ));
     }
+    let source = match args.get("source").and_then(Value::as_str) {
+        Some(route) => match super::tasks::record_source(pool, route).await {
+            Ok(route) => Some(route),
+            Err(e) => return ToolResult::error(e),
+        },
+        None => None,
+    };
+    // A run that failed after passing this request on is tried again, and the
+    // second try reads the same recording. The skill already had the words.
+    if let Some(route) = &source {
+        let started: bool = match sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM app_skill_runs WHERE skill_id = $1 AND said_source = $2 AND message = $3)",
+        )
+        .bind(skill)
+        .bind(route)
+        .bind(request)
+        .fetch_one(pool)
+        .await
+        {
+            Ok(started) => started,
+            Err(e) => return ToolResult::error(e.to_string()),
+        };
+        if started {
+            return ToolResult::success(json!({ "started": false, "already_started": true, "skill": skill }));
+        }
+    }
 
     let deps = crate::skill_runner::RunnerDeps {
         db: pool.clone(),
         yjs: yjs.cloned().unwrap_or_else(|| crate::server::yjs::YjsState::new(pool.clone())),
     };
-    start_later(deps, skill.to_string(), request.to_string());
+    start_later(deps, skill.to_string(), request.to_string(), source);
     ToolResult::success(json!({ "started": true, "skill": skill }))
 }
 
 /// Start the skill with the request as its message, marked as said aloud,
-/// in its own task. The future is boxed with a named type: a skill's run
-/// starts this, and this starts a skill's run.
-fn start_later(deps: crate::skill_runner::RunnerDeps, skill: String, request: String) {
+/// with the recording it was heard in, in its own task. The future is boxed
+/// with a named type: a skill's run starts this, and this starts a skill's
+/// run.
+fn start_later(deps: crate::skill_runner::RunnerDeps, skill: String, request: String, source: Option<String>) {
     let work: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> = Box::pin(async move {
-        let payload = json!({ "message": request, "said": true });
+        let payload = json!({ "message": request, "said": true, "source": source });
         match crate::skill_runner::run_skill(&deps, &skill, "message", Some(&payload)).await {
             Ok(run) => tracing::info!(skill_id = %skill, status = ?run.status, "a spoken request was passed to a skill"),
             Err(e) => tracing::error!(skill_id = %skill, error = %e, "a spoken request could not start its skill"),
@@ -143,10 +181,7 @@ pub async fn suggest(pool: &PgPool, args: &Value, context: &ToolContext) -> Tool
         None => crate::timezone::home_timezone_or_utc(pool, chrono::Utc::now().date_naive()).await,
     };
     let zone: chrono_tz::Tz = zone.parse().unwrap_or(chrono_tz::UTC);
-    let sentence = match said_at {
-        Some(at) => format!("Heard something like a request at {}: {title}", at.with_timezone(&zone).format("%-I:%M %P")),
-        None => format!("Heard something like a request: {title}"),
-    };
+    let sentence = sentence(&source, said_at.map(|at| at.with_timezone(&zone)), title);
 
     let new = NewSuggestion {
         kind: Kind::Task,
@@ -163,9 +198,33 @@ pub async fn suggest(pool: &PgPool, args: &Value, context: &ToolContext) -> Tool
     }
 }
 
+/// The suggestion's sentence, written here from the record and never by the
+/// model. What the phone heard says when; a conversation in messages or
+/// email says where, and its evidence line names the conversation.
+fn sentence(source: &str, said_at: Option<chrono::DateTime<chrono_tz::Tz>>, title: &str) -> String {
+    let ontology = crate::api::record_refs::record_table(source).map(|(table, _)| table).unwrap_or_default();
+    match (ontology.as_str(), said_at) {
+        ("data_message_session", _) => format!("A possible task from your messages: {title}"),
+        ("data_email_session", _) => format!("A possible task from your email: {title}"),
+        (_, Some(at)) => format!("Heard something like a request at {}: {title}", at.format("%-I:%M %P")),
+        (_, None) => format!("Heard something like a request: {title}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_suggestion_says_where_it_came_from() {
+        let at = chrono::TimeZone::with_ymd_and_hms(&chrono_tz::UTC, 2030, 1, 3, 17, 40, 0).unwrap();
+        assert_eq!(
+            sentence("/record/communication_transcription/tr_1", Some(at), "Bring the charger"),
+            "Heard something like a request at 5:40 pm: Bring the charger"
+        );
+        assert_eq!(sentence("/record/message_session/ms_1", Some(at), "Send Nick the slides"), "A possible task from your messages: Send Nick the slides");
+        assert_eq!(sentence("/record/email_session/es_1", None, "Reply to David"), "A possible task from your email: Reply to David");
+    }
 
     async fn heard(pool: &PgPool, id: &str, text: &str) {
         sqlx::query(
@@ -277,6 +336,55 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
         assert_eq!(said.as_deref(), Some("log two glasses of water"));
+    }
+
+    /// A run that fails after passing a request on is tried again from the
+    /// same recording. The skill already had those words, so it is not
+    /// started again. The same words heard in another recording are a new
+    /// request.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_second_try_from_the_same_recording_starts_the_skill_once(pool: PgPool) {
+        skill(&pool, "water-log", "user", Some("Log what they drank."), true).await;
+        for (id, text) in [("tr_1", "Virtues, log two glasses of water."), ("tr_2", "Virtues, log two glasses of water.")] {
+            sqlx::query(
+                "INSERT INTO data_communication_transcription (id, text, started_at, source_stream_id, source_table, source_provider) \
+                 VALUES ($1, $2, now(), $1, 'stream_ios_microphone', 'ios')",
+            )
+            .bind(id)
+            .bind(text)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let ask = |tr: &str| json!({ "skill": "water-log", "request": "log two glasses of water", "source": format!("/record/communication_transcription/{tr}") });
+        let runs_from = |tr: &'static str| {
+            let pool = pool.clone();
+            async move {
+                let mut n: i64 = 0;
+                for _ in 0..100 {
+                    n = sqlx::query_scalar("SELECT count(*) FROM app_skill_runs WHERE skill_id = 'water-log' AND said_source = $1")
+                        .bind(format!("/record/communication_transcription/{tr}"))
+                        .fetch_one(&pool)
+                        .await
+                        .unwrap();
+                    if n > 0 {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
+                n
+            }
+        };
+
+        assert_eq!(tell(&pool, None, &ask("tr_1")).await.data["started"], true);
+        assert_eq!(runs_from("tr_1").await, 1);
+        let again = tell(&pool, None, &ask("tr_1")).await;
+        assert_eq!((again.data["started"].clone(), again.data["already_started"].clone()), (json!(false), json!(true)));
+
+        assert_eq!(tell(&pool, None, &ask("tr_2")).await.data["started"], true, "another recording is a new request");
+        assert_eq!(runs_from("tr_2").await, 1);
+        let refused = tell(&pool, None, &json!({ "skill": "water-log", "request": "log water", "source": "/record/communication_transcription/tr_none" })).await;
+        assert!(!refused.success, "a made-up source is refused");
     }
 
     #[sqlx::test(migrations = "./migrations")]

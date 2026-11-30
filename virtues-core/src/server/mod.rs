@@ -154,6 +154,13 @@ async fn preflight(client: &Virtues) {
     // Reap runs left in `running` by a crash/restart mid-execution, so a stale
     // lock doesn't survive a reboot. (The concurrency gate also age-bounds stale
     // runs at request time; this just keeps the runs table honest on boot.)
+    // First, the rows a data trigger had handed those runs go back, or the
+    // skill's watermark has already passed them and no run reads them again.
+    match crate::scheduler::watch::give_back_interrupted(pool).await {
+        Ok(n) if n > 0 => tracing::info!("Gave back the rows of {} run(s) a restart cut off", n),
+        Ok(_) => {}
+        Err(e) => tracing::warn!("Failed to give back the rows of cut-off runs: {}", e),
+    }
     match crate::scheduler::skills::cleanup_stale_runs(pool).await {
         Ok(n) if n > 0 => tracing::info!("Reaped {} stale 'running' action run(s) on startup", n),
         Ok(_) => {}

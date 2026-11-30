@@ -41,6 +41,7 @@ pub async fn create(pool: &PgPool, args: &Value, context: &ToolContext) -> ToolR
     };
 
     let mut new = Vec::with_capacity(items.len());
+    let mut already = Vec::new();
     for item in items {
         let Some(title) = item.get("title").and_then(Value::as_str) else {
             return ToolResult::error("Every task needs a `title`.");
@@ -63,6 +64,19 @@ pub async fn create(pool: &PgPool, args: &Value, context: &ToolContext) -> ToolR
             },
             None => context.chat_id.as_ref().map(|id| format!("/chat/{id}")),
         };
+        // A run that failed after adding this task is tried again, and the
+        // second try reads the same record. The task it already made stands.
+        if let Some(route) = source.as_deref().filter(|r| r.starts_with("/record/")) {
+            let notes = item.get("notes").and_then(Value::as_str);
+            match made_from(pool, route, title, notes).await {
+                Ok(Some(id)) => {
+                    already.push(json!({ "id": id, "title": title }));
+                    continue;
+                }
+                Ok(None) => {}
+                Err(e) => return ToolResult::error(e.to_string()),
+            }
+        }
         // A task given no home is filed in the chat's thread.
         let home = home.or_else(|| context.thread_id.clone().map(|id| TaskLink { kind: Subject::Thread, id }));
         let at = |kind: Subject| home.as_ref().filter(|h| h.kind == kind).map(|h| h.id.clone());
@@ -84,6 +98,9 @@ pub async fn create(pool: &PgPool, args: &Value, context: &ToolContext) -> ToolR
         });
     }
 
+    if new.is_empty() {
+        return ToolResult::success(json!({ "tasks": [], "already_made": already }));
+    }
     match tasks::create_tasks(pool, new, origin, &writer(context)).await {
         Ok(created) => {
             tasks::estimate_durations_later(pool, &created);
@@ -96,10 +113,29 @@ pub async fn create(pool: &PgPool, args: &Value, context: &ToolContext) -> ToolR
                     }
                 }
             }
-            ToolResult::success(json!({ "tasks": created }))
+            if already.is_empty() {
+                ToolResult::success(json!({ "tasks": created }))
+            } else {
+                ToolResult::success(json!({ "tasks": created, "already_made": already }))
+            }
         }
         Err(e) => ToolResult::error(e.to_string()),
     }
+}
+
+/// The task already made from this record for this request: the same
+/// record, and the same title or the same quoted words, compared without
+/// case or punctuation. Two requests in one recording have different words,
+/// and a second try at one request quotes the same ones.
+async fn made_from(pool: &PgPool, route: &str, title: &str, notes: Option<&str>) -> Result<Option<String>, sqlx::Error> {
+    use crate::api::suggestions::fold;
+    let made: Vec<(String, String, Option<String>)> =
+        sqlx::query_as("SELECT id, title, notes FROM app_tasks WHERE source_url = $1").bind(route).fetch_all(pool).await?;
+    let (title, notes) = (fold(title), notes.map(fold).filter(|n| !n.is_empty()));
+    Ok(made
+        .into_iter()
+        .find(|(_, t, n)| fold(t) == title || (notes.is_some() && n.as_deref().map(fold) == notes))
+        .map(|(id, _, _)| id))
 }
 
 pub async fn update(pool: &PgPool, args: &Value, context: &ToolContext) -> ToolResult {
@@ -334,6 +370,38 @@ mod tests {
             let refused = create(&pool, &json!({ "tasks": [{ "title": "Water the ferns", "source": route }] }), &ctx).await;
             assert!(!refused.success, "{route} should be refused");
         }
+    }
+
+    /// A run that fails after adding a task is tried again from the same
+    /// recording. The second try may word the title differently, and it
+    /// quotes the same words, so the task is not made twice. A second request
+    /// in the same recording is still made.
+    #[sqlx::test]
+    async fn a_second_try_from_the_same_recording_adds_no_second_task(pool: PgPool) {
+        sqlx::query(
+            "INSERT INTO data_communication_transcription (id, text, started_at, source_stream_id, source_table, source_provider) \
+             VALUES ('tr_1', 'Virtues, remind me to water the ferns, and to call the vet.', now(), 'rec_1', 'stream_ios_microphone', 'ios')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let ctx = ToolContext::default();
+        let source = "/record/communication_transcription/tr_1";
+        let quote = "Virtues, remind me to water the ferns.";
+        let task = |title: &str, notes: &str| json!({ "tasks": [{ "title": title, "notes": notes, "source": source }] });
+
+        assert!(create(&pool, &task("Water the ferns", quote), &ctx).await.success);
+        let again = create(&pool, &task("Water the ferns.", "\"virtues, remind me to water the ferns\""), &ctx).await;
+        assert!(again.success, "{:?}", again.error);
+        assert_eq!(again.data["tasks"], json!([]));
+        assert_eq!(again.data["already_made"][0]["title"], "Water the ferns.");
+        let reworded = create(&pool, &task("Give the ferns water", quote), &ctx).await;
+        assert_eq!(reworded.data["tasks"], json!([]), "the same quoted words");
+
+        let other = create(&pool, &task("Call the vet", "and to call the vet."), &ctx).await;
+        assert_eq!(other.data["tasks"].as_array().unwrap().len(), 1);
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM app_tasks").fetch_one(&pool).await.unwrap();
+        assert_eq!(count, 2);
     }
 
 }

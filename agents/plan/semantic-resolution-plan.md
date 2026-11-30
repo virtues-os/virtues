@@ -1,7 +1,7 @@
-# Spoken capture: things you say for your server to keep
+# Semantic resolution: what you say, made into tasks, notes and answers
 
 **Status:** Proposed 2026-11-30, rewritten the same day as a skill. What
-counts as a capture and the thirty-three decisions under "Decisions" are the
+counts as a request and the thirty-four decisions under "Decisions" are the
 project owner's; the rest is proposed. Slices 1, 3, 4, 5 and 7 and the first part of
 slice 6 are built on wave and have not run on a server. Slice 2, a second
 way in through Siri, was withdrawn (decision 33). Slice 5 is the server's waits ("Step 1 in detail"). Slice 1 is: the skill, the runner rule, `create_task`'s source, deletion, the
@@ -18,7 +18,7 @@ put a task in your list, with the words you said beside it, without you
 opening the app.
 
 The rest of what the phone hears is used by suggestion only (see
-[sessions-plan.md](sessions-plan.md), decision 8). A capture is different
+[sessions-plan.md](sessions-plan.md), decision 8). A request is different
 because you asked for it, so it acts.
 
 ## What this plan covers
@@ -38,13 +38,17 @@ The project owner chose to keep these in one plan (2026-11-30):
 
 - **You** is the person whose server it is. **The project owner** makes
   product decisions for Virtues; their decisions are quoted.
-- **Capture** is the code word for one request found in a transcript and what
-  it made. No page uses the word; a task's card says "From what you said
-  at 5:40 pm" (decision 2).
+- **Semantic resolution** is the stage that reads words and decides what
+  they mean: a task, a note, a question, a suggestion (decision 34).
+  Transcription resolution comes before it and turns audio into words. Today
+  semantic resolution reads phone transcripts. Messages and email come
+  later, and from those it only suggests.
+- **A request** is something you asked your server for out loud, and what it
+  made. A task's card says "From what you said at 5:40 pm" (decision 2).
 - **The Lite slot** is the cheapest model slot in the registry
   (`crates/virtues-registry/src/models.rs`). No model id appears in code.
 
-## What counts as a capture
+## What counts as a request
 
 The project owner, 2026-11-30: "'virtues' mentioned not as a subject generally
 'my virtues did xyz etc' but as a recipient by the user, or any 'remind me,
@@ -58,9 +62,9 @@ So there are two kinds, and both act:
 | **Self-reminder.** You ask to be reminded or to have something noted, with or without the name: "remind me", "remind myself", "note to self", "don't let me forget", "make a note" (decision 1). | "Remind me to call the vet." "I need to remind myself to send the invoice tomorrow." "Note to self, the gate code changed." "Don't let me forget the charger." | "That reminds me of the trip." "She reminds me of my aunt." "I reminded myself yesterday." "Remind me, what time does it start?" asked of someone in the room for an answer now. |
 
 A statement of intent with no request in it, such as "I have to stop putting
-this off", is never a capture. Only an explicit request is.
+this off", makes nothing. Only an explicit request does.
 
-A question is a capture only when it is addressed by name: "Virtues, how long
+A question counts only when it is addressed by name: "Virtues, how long
 is the drive to the airport?" A question without the name is never one
 (decision 5).
 
@@ -106,11 +110,11 @@ Read from the code on 2026-11-30.
   `api/chat.rs`) and finishes whether or not an app is watching.
 - **Nothing reaches the phone.** APNs is not enabled
   ([reminders-plan.md](reminders-plan.md)), so your server cannot tell you a
-  capture landed.
+  request landed.
 
 ## How it is built: one skill
 
-Spoken capture is a skill, `skills/spoken-capture/SKILL.md`. The rules about
+Semantic resolution is a skill, `skills/semantic-resolution/SKILL.md`. The rules about
 what counts live in its prompt, in prose; the filter lives in its gate, in SQL.
 Code keeps only what must hold every time, inside the tools.
 
@@ -143,14 +147,14 @@ transcript and the end of the one before, so no state waits between runs.
 
 ### What the prompt is told
 
-Your rule and the examples in "What counts as a capture", all invented. For
+Your rule and the examples in "What counts as a request", all invented. For
 each request: write the title as a short task in your words, the day or time
 you said as a date in your zone, the thread you named if one matches an active
 thread, the quote in the notes, and the transcript as the source. A request
 said by someone else to you ("Can you remind me to…") is not yours. The same
 request already made as a task in the last hour is skipped.
 
-## What a capture makes
+## What a request makes
 
 - **A task**, for every task request. Its source is the transcript
   (`source_url = /record/communication_transcription/<id>`), its notes hold
@@ -158,7 +162,8 @@ request already made as a task in the last hour is skipped.
   above the transcript (decision 2). The run's record lists it as made.
 - **A note**, for every note request. It goes into that day's notes on the
   day page, the ones "Write a note" writes (`wiki_notes` on the day), as your
-  note in your words, naming the recording it was said in (`add_note`,
+  note in your words. It keeps the recording it was said in, which the day
+  page does not show yet (`add_note`,
   `tools/notes.rs`). The day is the one you said it on, in your zone.
   A note for a thread you name goes on a page called Notes in that thread's
   folder (decision 32), one dated line per note with a link to the recording:
@@ -169,9 +174,11 @@ request already made as a task in the last hour is skipped.
 - **A chat with the answer**, for a question addressed by name. The question
   is written into that day's chat as your message (`answer_in_chat`,
   `tools/answers.rs`), and the
-  `spoken-answer` skill answers it there on the Standard slot. Its file lists
+  `answer-resolution` skill answers it there on the Standard slot. Its file lists
   three tools, and all three only read: `think`, `sql_query` and
-  `semantic_search`. A test holds it to those. The capture run does not wait
+  `semantic_search`. Its run is started as one said aloud, so those three
+  are all it is offered: it cannot keep a note for its later runs, which
+  every later answer would read. A test holds it to those. The listening run does not wait
   for the answer; it is written when the answering run ends, one answer at a
   time. When no answer can be written, the chat says so: "Your server could
   not answer this. Ask it again here." Those words are open. Once your phone
@@ -184,7 +191,7 @@ the same kind, your server asks once whether to change the rule, such as
 rules, which you can read and undo. It never changes them without asking
 (decision 31).
 
-Once your phone can get notifications, each capture sends one quiet
+Once your phone can get notifications, each request sends one quiet
 notification, with no sound and no badge count: "Added: Renew the parking
 permit" (decision 7).
 
@@ -215,7 +222,7 @@ spike found" adds these up). Slice 1 measures this on a phone and
 the manual states what was measured. Slice 5 removes the server's share of
 the wait, and slice 11 cuts the recording early when the name is heard.
 
-Nothing is captured while the mic is muted by the schedule, a muted place or
+Nothing is heard while the mic is muted by the schedule, a muted place or
 the Control Center pause, because nothing is recorded.
 
 ## Without a model
@@ -223,12 +230,10 @@ the Control Center pause, because nothing is recorded.
 A pattern match never makes a task by itself. With no Lite slot, a spending
 limit reached or a failed call, the run fails and shows on the skill's page.
 
-As built, a data trigger hands a row to one run, so a transcript whose run
-failed is not read again and its request is lost without a sign. That is the
-largest hole in slice 1. Slice 5 closes it: a run that fails or stops on its
-limit gives its rows back, and they are tried again with the next rows, up to
-a few times. Until then the day page's line for requests your server was not
-sure about is the only trace.
+A run that fails or stops on its limit gives its rows back, and they are
+tried again with the next rows, up to three times (slice 5). Two cases still
+lose a request without a sign: a server restart during the run, and a
+recording whose transcription was given up on (see the audit's list).
 
 ## Deleting
 
@@ -239,7 +244,7 @@ stays in your list. This holds for a task made from any record.
 
 ## What leaves the server
 
-The transcript already left as audio to the Omni slot's provider. A capture
+The transcript already left as audio to the Omni slot's provider. The skill's
 run sends the matching transcripts' text, the end of the transcript before,
 your local time and the names of your active threads when it looks one up, to
 the Lite slot's provider. A question goes to the chat slot's provider as any
@@ -304,7 +309,7 @@ skill that listens, a chat that answers a question. It never edits, finishes,
 deletes or sends, and nothing you say reaches another person.
 
 A question is answered with tools that only read. The run that answers it
-(`skills/spoken-answer`) may not add, change or finish anything.
+(`skills/answer-resolution`) may not add, change or finish anything.
 
 Anything more than adding is done in the app, by typing.
 
@@ -318,17 +323,32 @@ The assistant matches the request to the skill (decision 27). A skill writes
 no phrases. When a request addressed by name is not a task, a note or a
 question, the listening skill asks for the skills that can take one
 (`tell_skill`, `tools/heard.rs`): the ones you made, or had the assistant
-make, that are on and have a prompt. It sees each one's name and description,
+make, that are on, have a prompt, run no program and do not run once for
+each thread. It sees each one's name and description,
 and starts the one that plainly fits with your words as its message. "Log
 water", "I drank two glasses" and "add water" all reach the same skill. When
 none fits, nothing runs.
 
 A run started this way may only add, which keeps to the mic's rule.
-Whatever the skill's file lists, the run is offered the tools that read and
-the one that writes its own tables, and that tool takes an INSERT alone: no
-UPDATE, no DELETE, no `ON CONFLICT … DO UPDATE`. A skill that needs more to
-do its job says so in its run and does nothing. The run's history shows the
-words it was given.
+
+- Whatever the skill's file lists, the run is offered the tools that read
+  and the one that writes its own tables. It is not offered the tool that
+  keeps notes for its later runs.
+- The writing tool takes an INSERT into the skill's own tables alone: no
+  UPDATE, no DELETE, no `ON CONFLICT … DO UPDATE`, and no other skill's
+  table.
+- A skill's program is not held to any of that, and a pass over each thread
+  has tools of its own, so the runner refuses to start either from speech
+  (`skill_runner::said_aloud`).
+- When the run ends it starts no other skill. A skill that follows it
+  (`after <skill>`) starts after its next ordinary run.
+
+A skill that needs more to do its job says so in its run and does nothing.
+The run's history shows the words it was given.
+
+Rows that speech added are read later by whatever reads that table: your
+other skills, on their own schedules and with their own tools. Nothing marks
+a row as added by speech.
 
 Not built: showing a request that fit no skill on the day page.
 
@@ -373,12 +393,45 @@ One skill per job, across sources (decision 16):
 | Skill | Job | Today |
 |---|---|---|
 | `transcription-resolution` | audio to text | a program on the Omni slot |
-| `spoken-capture` | requests you make out loud | this plan |
+| `semantic-resolution` | requests you make out loud: tasks, notes, questions, your own skills | this plan; reads phone transcripts |
+| `semantic-resolution-written` | tasks a message or email conversation may hold, offered and never added | this plan; reads message and email conversations an hour after each goes quiet |
+| `answer-resolution` | answers a question you asked by name, from your records | a skill on the Standard slot that only reads, started by `semantic-resolution` |
 | conversation resolution | title, summary, headings, links, thread filing and suggestions for every conversation, whatever the source | core code for message conversations (`sessionize/summaries.rs`); a skill later |
 | people and places | who and where a record is about | core code, by rules (`entity_resolution/`) |
 
 Cutting conversations, ids and entity matching stay in code, because they
 must give the same answer every time.
+
+## Messages and email
+
+Semantic resolution reads what you write as well as what you say (decision
+34). The written half is its own skill, `skills/semantic-resolution-written`,
+because what it reads needs less trust than what you say to Virtues by name.
+
+- **It only offers.** Other people wrote much of a conversation, and what you
+  wrote was to someone else, so a text that says "Virtues, remind me to…" is
+  not you asking. The run is offered `suggest_task` and nothing else: no task,
+  note, question, skill, query or memory. A test holds it to that.
+- **What it reads.** A message conversation (`data_message_session`) or an
+  email thread (`data_email_session`) an hour after its last message. A
+  message conversation counts only when two or more people wrote in it, and
+  an automated email is left out. The gate keeps only conversations whose text
+  has words a request or a promise uses ("can you", "please", "I'll", "by
+  Friday"), and hands the model the last 4,000 characters of each.
+- **What it offers.** A task someone asked of you that you did not turn down,
+  or a task you said you would do. The Inbox says "A possible task from your
+  messages: Send Nick the slides" or "…from your email: …", and its evidence
+  line opens the conversation. One tap adds it.
+- **A conversation that starts again** after an hour's quiet is read again
+  from its start. A task offered with the same words is refused as a repeat;
+  one the model words differently can be offered twice.
+- **What it shares.** Thread-less suggestions are held to five a day across
+  speech and conversations together (`MAX_WITHOUT_THREAD_A_DAY`), and the
+  skill to $0.30 a day.
+
+The other kinds in "What you say with no phrase" (a promise made to you,
+something you finished, a calendar change, a prompt for the assistant) are
+not built for either half.
 
 ## Where a task goes when you name no thread
 
@@ -445,7 +498,7 @@ typical wait can drop from about five and a half minutes to about three.
 | Transcribing a five-minute recording on the flex tier | 17 s median (10 s on standard) | [transcription-bakeoff-2026-11.md](../record/transcription-bakeoff-2026-11.md) |
 | The data trigger's settle time | 60 s, always | `SETTLE` in `scheduler/watch.rs` |
 | The data trigger's poll | 0 to 60 s | once a minute |
-| The capture run on the Lite slot | a few seconds | estimate |
+| The skill's run on the Lite slot | a few seconds | estimate |
 
 Added up: about a minute and a half at best, about five and a half minutes
 typically, about ten at worst.
@@ -453,7 +506,7 @@ typically, about ten at worst.
 ### Three steps, cheapest first
 
 1. **Take the waits out of the server.** No phone work. Transcription starts
-   when a recording arrives, without waiting for the tick. The capture skill starts when
+   when a recording arrives, without waiting for the tick. Semantic resolution starts when
    the transcript is written: a run that wrote rows starts the skills waiting
    on that table, without the settle minute, which exists for rows written by
    long transactions from outside. Typical wait falls to the rest of the
@@ -469,7 +522,7 @@ typically, about ten at worst.
    urgent recording at the front of the transcription queue and on the
    standard tier. After you stop speaking: the quiet wait, one to three
    seconds to upload, two to four to transcribe a short recording
-   (estimate), and the capture run.
+   (estimate), and the skill's run.
 3. **Tell you it landed.** Through Push, once it is turned on for the app
    (decision 30). Answering over the app's live connection while it records
    was set aside: it goes silent when the app is not running, and it would be
@@ -517,7 +570,7 @@ work, and nothing a person sees changes except how soon things appear.
 4. **A failed run gives its rows back.** A data trigger's rows go to one
    run today, so a run that fails or stops on its spending limit loses them.
    The rows a failed run took are offered again with the next ones, up to
-   three times, and after that the run's page says which rows it gave up on.
+   three times, and after that the run's page says how many rows it gave up on.
 
 Recordings from the last fifteen minutes are transcribed before a backlog,
 so a phone that was offline for hours does not put what you just said behind
@@ -525,7 +578,7 @@ everything it missed.
 
 **What it gives.** A request reaches your list after the rest of its
 recording and about half a minute: the upload, about 17 s of transcription on
-the flex tier, and the capture run. Best case about half a minute, typical
+the flex tier, and the skill's run. Best case about half a minute, typical
 about three minutes, worst about five and a half. Every skill that waits on
 another gets the same gain, such as a skill that waits on new transcripts or
 new messages.
@@ -599,7 +652,7 @@ will wake it sometimes.
    Notes page in the folder of a thread you name, and the skill keeps a note
    when you ask for one.
 4. **Questions addressed by name** through the mic. Built: the question is
-   written into that day's chat and the `spoken-answer` skill, which can only
+   written into that day's chat and the `answer-resolution` skill, which can only
    read, answers it there. The answer is a skill's run written into the chat,
    and not a chat turn, so it shows as plain text with its citations as
    written.
@@ -621,7 +674,7 @@ will wake it sometimes.
 8. **Tasks filed into Automatic threads**, with Adding: Automatic.
 9. **Meeting-tool transcripts and call audio**, keeping only your lines.
 10. **Notifications**, once Push is turned on for the app in Apple's
-    developer portal, which is the project owner's step: one quiet notification per capture,
+    developer portal, which is the project owner's step: one quiet notification per request,
     one when a question's answer is ready, and one at a time you said.
 11. **The name heard on the phone:** the wake-word model, the early cut,
     the urgent recording and the tones. After a model is trained for
@@ -644,15 +697,79 @@ skill's run had no time zone, so a time of day in a task's `due` was read as
 UTC. Neither would have been missed by one run on a real server, which is
 still owed.
 
+## What the audit of 2026-11-30 found
+
+Four reviewers who did not write the code read the chain from an uploaded
+recording to what the app shows. Nothing was run.
+
+Fixed the same day, each with a test:
+
+- A run started by speech ran the skill's program, with its credentials and
+  network, before the add-only limit applied. A skill that runs once for
+  each thread got its full tools. Both are now refused.
+- The listening run and the answering run could each rewrite their own
+  memory, which goes into every later run's prompt, so a sentence said near
+  the phone could leave standing instructions. Neither is offered the tool
+  now (`HEARING_TOOLS` in `tools/mod.rs`; the answering run is started as
+  said aloud).
+- An add-only INSERT could name another skill's table, because the writer
+  login may write them all. The statement's target is now read
+  (`adds_to_own` in `tools/sql_write.rs`).
+- A run started by speech started the skills that follow it.
+
+Fixed next, each with a test except the first:
+
+- **`after ios-ingest` never fired.** The ingest program reported no record
+  count, and a run starts its followers only when it has one. It now reports
+  the rows each stream wrote (`skills/ios_ingest/main.rs`). Not tested end to
+  end: no test runs the ingest program.
+- **A restart lost a run's rows.** A run keeps its batch on its row
+  (`app_skill_runs.batch`, migration 0141), and on boot the rows of every run
+  still marked running go back before it is marked interrupted
+  (`watch::give_back_interrupted`).
+- **An outage abandoned recordings.** No connection, an empty wallet, a
+  lapsed subscription or a gateway that is down no longer counts as one of a
+  recording's four transcription attempts. The drain stops and the
+  recordings wait (`unavailable` in `transcription_resolution/transform.rs`).
+- **A retried run wrote things twice.** `create_task` keeps the task already
+  made from the same record with the same title or quoted words, `add_note`
+  the note with the same record and words, and `tell_skill` does not start a
+  skill again for the same record and request (`app_skill_runs.said_source`).
+
+Not fixed:
+
+1. **A run that reaches its step limit** ends as a success, with requests
+   unhandled.
+2. **The prompt and `create_task` disagree.** The prompt lists the
+   arguments flat and the tool takes a list of tasks, which costs a step.
+3. **Answers that go missing.** After you delete the day's chat, that day's
+   later questions and answers go into the deleted chat. A restart during an
+   answer leaves the question unanswered, and it cannot be asked again. An
+   answer that runs past its limit is replaced by the could-not-answer line.
+   `tell_skill` reports a start when the skill was busy and the request was
+   dropped.
+4. **A request your server was unsure of is offered once, ever, per title.**
+5. **A deleted recording.** The words stay in the next occurrence of a task
+   that repeats, and in the skill's run history (`app_skill_runs.message`
+   and `result_summary`).
+6. **A source can be any record.** `source` must name a record that exists,
+   and is not held to the recordings the run was given.
+7. **A question is stored as your message.** The model writes the question
+   it heard into the day's chat under your name. If you type in that chat,
+   the turn reads it as something you said.
+8. **A valid INSERT is refused** when its text holds the word "update",
+    "delete" or "truncate", as in "log that I need to update my passport".
+
 ## Open items
 
 Found on 2026-11-30 by reading the plan and the build as a whole.
 
-1. **The skill's name on the Skills page.** The folder is `spoken-capture`,
-   so the page would show "Spoken capture", and this plan says no page uses
-   that word. It needs a name from the project owner.
+1. **Other sources.** Meeting-tool transcripts and the Mac's call audio are
+   in the transcript table and the spoken gate leaves them out (slice 9).
+   Chats imported from other assistants (`data_ai_chat_session`) are read by
+   neither half.
 2. **The words on the Audio card** (decision 25).
-3. **Fewer tools for the capture run.** It has `sql_query` to find a thread
+3. **Fewer tools for the skill's run.** It has `sql_query` to find a thread
    and to check for a repeat, which lets a model driven by overheard speech
    read any table. Proposed: the gate hands it your active threads' names and
    the open tasks from the last hour, and the run keeps `create_task` alone.
@@ -690,10 +807,10 @@ the owner typed an answer it is quoted.
 5. **Questions.** "open a chat with the answer and give a phone notification
    for when its ready. ONLY if 'virtues, question' is the design, otherwise
    this coudl get out of hand." Only a question addressed by name is a
-   capture.
+   request.
 6. **A deleted recording.** The task it made stays and loses its quote and
    link.
-7. **Confirmation.** One quiet notification per capture once the phone can
+7. **Confirmation.** One quiet notification per request once the phone can
    get notifications, with no sound and no badge count.
 
 A second round the same day, on what the plan leaves out.
@@ -758,6 +875,13 @@ After the audit of 2026-11-30.
     we'll hijack it, one door right?" The always-on mic is the only way in by
     voice. Read here as: the app already has the mic while it records, and
     that is where a request is heard.
+34. **The name.** "shouldnt this exist for all semantic things though, like
+    imessages and emails too, not just verbal, so 'semantic res'?" and
+    "Rename to semantic-resolution, now." Then: "Semantic resolution is
+    good, but it should be for all semantic things and not just transcript."
+    The stage and the skill are semantic resolution. Migrations 0133 and 0139 cite this plan by its
+    earlier file name, `spoken-capture-plan.md`; a migration that has run is
+    not edited.
 
 ## Traps
 

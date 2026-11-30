@@ -261,7 +261,8 @@ fn tell_skill_tool() -> ToolConfig {
             "type": "object",
             "properties": {
                 "skill": { "type": "string", "description": "One of the listed skills. Leave out to list them" },
-                "request": { "type": "string", "description": "What they asked for, in their words, without your name" }
+                "request": { "type": "string", "description": "What they asked for, in their words, without your name" },
+                "source": { "type": "string", "description": "The record it was heard in, /record/<ontology>/<id>" }
             }
         }),
         tool_type: ToolType::Builtin,

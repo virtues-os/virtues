@@ -90,6 +90,12 @@ OVERRIDING RULE: better to report too little than to add anything unclear. Never
 enum TranscribeError {
     #[error("virtues-api rate limited (429)")]
     RateLimited,
+    /// The call never reached a model: no connection, an empty wallet, a
+    /// lapsed subscription, or a gateway that is down. Nothing is wrong with
+    /// the recording, so it does not count as one of its attempts, and the
+    /// drain stops until the next run, as it does for a rate limit.
+    #[error("{0}")]
+    Unavailable(String),
     /// Gemini returned an empty response body — the recording has no
     /// transcribable speech (silent/near-silent audio). Deterministic, NOT
     /// transient, so the caller records it as a silent transcript and marks it
@@ -99,6 +105,16 @@ enum TranscribeError {
     EmptyResponse,
     #[error("{0}")]
     Other(#[from] anyhow::Error),
+}
+
+/// Answers that say the call could not be served, whatever the recording:
+/// no subscription or an empty wallet (401, 402, 403), and a gateway that is
+/// down (502, 503, 504). A recording that gets one of these keeps its
+/// attempts. A 500 still counts, because a recording the provider cannot read
+/// can cause one, and counting it is what stops one recording being sent
+/// forever.
+fn unavailable(status: u16) -> bool {
+    matches!(status, 401 | 402 | 403 | 502 | 503 | 504)
 }
 
 #[derive(Debug, Deserialize)]
@@ -486,6 +502,15 @@ pub async fn drain(db: &PgPool, batch_size: i64) -> Result<(usize, usize, usize)
                 );
                 return Ok((transcribed, skipped, failed));
             }
+            Err(TranscribeError::Unavailable(why)) => {
+                let remaining = pending.len() - transcribed - skipped - failed;
+                tracing::warn!(
+                    reason = %why,
+                    "transcription is unavailable — stopping the drain; {} recordings wait, with no attempt counted",
+                    remaining
+                );
+                return Ok((transcribed, skipped, failed));
+            }
             Err(TranscribeError::EmptyResponse) => {
                 // Silent/no-speech audio: record an empty transcript so it's
                 // marked DONE and never re-sent. Without this the same recording
@@ -713,10 +738,16 @@ async fn transcribe(
     let response = client
         .post_json("/v1/ai/chat/completions", &request_body)
         .await
-        .map_err(|e| TranscribeError::Other(anyhow!("virtues-api request failed: {e}")))?;
+        .map_err(|e| TranscribeError::Unavailable(format!("virtues-api request failed: {e}")))?;
 
     if response.status == 429 {
         return Err(TranscribeError::RateLimited);
+    }
+    if unavailable(response.status) {
+        return Err(TranscribeError::Unavailable(format!(
+            "virtues-api returned {}: {}",
+            response.status, response.body
+        )));
     }
     if !response.is_success() {
         return Err(TranscribeError::Other(anyhow!(
@@ -918,6 +949,19 @@ fn is_degenerate(text: &str) -> bool {
 #[cfg(test)]
 mod degeneracy_tests {
     use super::*;
+
+    /// An outage, an empty wallet or a lapsed subscription is not the
+    /// recording's fault, so it costs the recording none of its attempts. An
+    /// answer the recording itself may have caused still counts.
+    #[test]
+    fn a_call_that_could_not_be_served_is_not_held_against_the_recording() {
+        for status in [401, 402, 403, 502, 503, 504] {
+            assert!(unavailable(status), "{status}");
+        }
+        for status in [200, 400, 413, 422, 500] {
+            assert!(!unavailable(status), "{status}");
+        }
+    }
 
     /// The skill's gate decides whether a run starts, and `drain` decides
     /// what a run reads. Both stop at the same number of failed attempts, or

@@ -19,6 +19,10 @@
 //!   such a row is not passed over.
 //! - A skill does not wake on rows it writes itself: the reader refuses
 //!   `new` on a table in the skill's own `writes`.
+//! - `before` and `after … ends` may watch several tables the same way,
+//!   such as message and email conversations an hour after each ends. Their
+//!   rows come as one `new_rows` with four columns: `from_table`, `id`,
+//!   `moment` and `row`, the whole row as JSON ([`Watch::also`]).
 //! - While a run is going, or the skill is at its hourly limit, rows wait,
 //!   and the next run takes all of them. A data trigger gets
 //!   [`RUNS_PER_HOUR`] when its file sets no hourly limit.
@@ -29,6 +33,10 @@
 //! - A run that fails, or stops on its spending limit, gives its rows back
 //!   ([`give_back`]). The next run takes them again, [`MAX_ATTEMPTS`] times
 //!   at most.
+//! - A run keeps its batch on its row while it goes (`app_skill_runs.batch`).
+//!   A restart cuts a run off before it can give anything back, so on boot
+//!   the server gives back the rows of every run still marked running
+//!   ([`give_back_interrupted`]).
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
@@ -63,6 +71,11 @@ pub struct Watch {
     /// page.
     #[serde(default)]
     pub label: String,
+    /// More tables watched the same way, with the same offset. Only for
+    /// `before` and `after … ends`: those keep no record of single rows, so
+    /// one watermark serves every table.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,30 +94,52 @@ pub fn data_table(table: &str) -> Option<virtues_registry::OntologyDescriptor> {
 }
 
 impl Watch {
-    /// The table, and the time column its moment is read from: the end for
-    /// `after_end`, the table's own time otherwise.
+    /// Every table it watches, the first one first.
+    pub fn tables(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.table.as_str()).chain(self.also.iter().map(String::as_str))
+    }
+
+    /// The first table, and the time column its moment is read from.
     fn columns(&self) -> Result<(&'static str, &'static str)> {
-        let o = data_table(&self.table).ok_or_else(|| Error::Other(format!("`{}` is not a data table", self.table)))?;
+        self.columns_of(&self.table)
+    }
+
+    /// A watched table, and the time column its moment is read from: the end
+    /// for `after_end`, the table's own time otherwise.
+    fn columns_of(&self, table: &str) -> Result<(&'static str, &'static str)> {
+        let o = data_table(table).ok_or_else(|| Error::Other(format!("`{table}` is not a data table")))?;
         let time = match self.kind {
             WatchKind::AfterEnd => o
                 .end_timestamp_column
-                .ok_or_else(|| Error::Other(format!("`{}` has no end time", self.table)))?,
+                .ok_or_else(|| Error::Other(format!("`{table}` has no end time")))?,
             _ => o.timestamp_column,
         };
         Ok((o.table_name, time))
     }
 
-    /// The rows whose moment is after `after` and at or before `through`,
-    /// both SQL expressions. Each range is written on the table's own time
-    /// column where it can be, which is what that column's index serves.
+    /// The rows of the first table whose moment is after `after` and at or
+    /// before `through`, both SQL expressions.
+    #[cfg(test)]
     fn rows_sql(&self, after: &str, through: &str) -> Result<String> {
-        let table = self.columns()?.0;
-        Ok(format!("SELECT * FROM {table} WHERE {}", self.range_sql(after, through)?))
+        self.rows_sql_of(&self.table, after, through)
     }
 
-    /// The condition [`Self::rows_sql`] selects by.
+    /// [`Self::rows_sql`] for one watched table. Each range is written on
+    /// the table's own time column where it can be, which is what that
+    /// column's index serves.
+    fn rows_sql_of(&self, table: &str, after: &str, through: &str) -> Result<String> {
+        let table = self.columns_of(table)?.0;
+        Ok(format!("SELECT * FROM {table} WHERE {}", self.range_sql_of(table, after, through)?))
+    }
+
+    /// The condition the first table's rows are selected by.
     fn range_sql(&self, after: &str, through: &str) -> Result<String> {
-        let time = self.columns()?.1;
+        self.range_sql_of(&self.table, after, through)
+    }
+
+    /// The condition one watched table's rows are selected by.
+    fn range_sql_of(&self, table: &str, after: &str, through: &str) -> Result<String> {
+        let time = self.columns_of(table)?.1;
         let m = self.minutes;
         let range = match self.kind {
             WatchKind::New => format!(
@@ -123,7 +158,7 @@ impl Watch {
 }
 
 /// The rows one run takes.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Batch {
     pub watch: Watch,
     /// The moments it covers: after the first, through the second. None
@@ -156,8 +191,14 @@ impl Batch {
         self.range.is_none() && self.with.is_empty()
     }
 
-    /// `WITH new_rows AS (…)`, put in front of the run's SQL.
+    /// `WITH new_rows AS (…)`, put in front of the run's SQL. One table's
+    /// rows come as they are. Several tables' rows come as `from_table`,
+    /// `id`, `moment` and `row`, the whole row as JSON, because their columns
+    /// differ.
     pub fn cte(&self) -> Result<String> {
+        if !self.watch.also.is_empty() {
+            return self.cte_of_several();
+        }
         let table = self.watch.columns()?.0;
         let mut rows = match self.range {
             Some((after, through)) => {
@@ -176,6 +217,23 @@ impl Batch {
         Ok(format!("WITH new_rows AS (SELECT * FROM {table} WHERE {rows}) "))
     }
 
+    /// [`Self::cte`] for a watch on several tables. Rows taken by id only
+    /// come from `new`, which watches one table.
+    fn cte_of_several(&self) -> Result<String> {
+        let mut parts = Vec::new();
+        for table in self.watch.tables() {
+            let (table, time) = self.watch.columns_of(table)?;
+            let rows = match self.range {
+                Some((after, through)) => self.watch.range_sql_of(table, &literal(after), &literal(through))?,
+                None => "false".to_string(),
+            };
+            parts.push(format!(
+                "SELECT '{table}'::text AS from_table, t.id::text AS id, t.{time} AS moment, to_jsonb(t) AS row FROM {table} t WHERE {rows}"
+            ));
+        }
+        Ok(format!("WITH new_rows AS ({}) ", parts.join(" UNION ALL ")))
+    }
+
     /// Whether it holds no rows.
     pub async fn is_empty(&self, db: &PgPool) -> Result<bool> {
         if self.names_nothing() {
@@ -187,12 +245,16 @@ impl Batch {
 
     /// The rows in the order the prompt reads them.
     pub fn listing_sql(&self) -> Result<String> {
+        if !self.watch.also.is_empty() {
+            return Ok("SELECT * FROM new_rows ORDER BY moment".to_string());
+        }
         Ok(format!("SELECT * FROM new_rows ORDER BY {}", self.watch.columns()?.1))
     }
 
     /// The line above the rows in the prompt's context.
     pub fn heading(&self) -> String {
-        let Watch { table, minutes, .. } = &self.watch;
+        let table = self.watch.tables().collect::<Vec<_>>().join(" and ");
+        let minutes = self.watch.minutes;
         match self.watch.kind {
             WatchKind::New => format!("new_rows, the rows new in {table} since this skill's last run:"),
             WatchKind::Before => format!("new_rows, the rows in {table} that start in {minutes} minutes:"),
@@ -202,13 +264,17 @@ impl Batch {
 
     /// What a run with no rows to take says to its prompt.
     pub fn nothing(&self) -> String {
-        format!("new_rows is empty: no rows in {} have come up since this skill's last run.", self.watch.table)
+        format!(
+            "new_rows is empty: no rows in {} have come up since this skill's last run.",
+            self.watch.tables().collect::<Vec<_>>().join(" or ")
+        )
     }
 
     /// The payload code receives on stdin.
     pub fn payload(&self) -> serde_json::Value {
         serde_json::json!({
             "table": self.watch.table,
+            "tables": self.watch.tables().collect::<Vec<_>>(),
             "after": self.range.map(|r| r.0),
             "through": self.range.map(|r| r.1),
         })
@@ -321,6 +387,54 @@ pub async fn give_back(db: &PgPool, skill_id: &str, batch: &Batch) -> Result<i64
     .await?)
 }
 
+/// Keep a run's batch on its row, so a restart that cuts the run off can
+/// give the rows back ([`give_back_interrupted`]). A batch that names no rows
+/// is not kept.
+pub async fn keep_on_run(db: &PgPool, run_id: &str, batch: &Batch) -> Result<()> {
+    if batch.names_nothing() {
+        return Ok(());
+    }
+    sqlx::query("UPDATE app_skill_runs SET batch = $2 WHERE id = $1")
+        .bind(run_id)
+        .bind(serde_json::to_value(batch).map_err(|e| Error::Other(e.to_string()))?)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Give back the rows of every run a restart cut off: the runs still marked
+/// running when the server starts, before they are marked interrupted. Each
+/// row counts the attempt it was in, as a failed run's rows do. Returns how
+/// many runs gave rows back.
+pub async fn give_back_interrupted(db: &PgPool) -> Result<u64> {
+    let cut_off: Vec<(String, String, serde_json::Value)> = sqlx::query_as(
+        "SELECT id, skill_id, batch FROM app_skill_runs \
+          WHERE status = 'running' AND batch IS NOT NULL AND skill_id IS NOT NULL",
+    )
+    .fetch_all(db)
+    .await?;
+    let mut gave = 0;
+    for (run_id, skill_id, batch) in cut_off {
+        let batch: Batch = match serde_json::from_value(batch) {
+            Ok(b) => b,
+            Err(e) => {
+                tracing::warn!(run_id = %run_id, error = %e, "a cut-off run's batch could not be read; its rows are not given back");
+                continue;
+            }
+        };
+        match give_back(db, &skill_id, &batch).await {
+            Ok(left) => {
+                gave += 1;
+                if left > 0 {
+                    tracing::warn!(run_id = %run_id, skill_id = %skill_id, left, "rows left after the most attempts a data trigger makes");
+                }
+            }
+            Err(e) => tracing::error!(run_id = %run_id, skill_id = %skill_id, error = %e, "could not give back a cut-off run's rows"),
+        }
+    }
+    Ok(gave)
+}
+
 /// Forget the remembered rows `watched_through` has passed, for a skill with
 /// no run going. A row in a run that is still going keeps its count of
 /// attempts until the run ends.
@@ -399,8 +513,12 @@ async fn due(db: &PgPool, skill: &Skill) -> Result<bool> {
         .await?;
         return Ok(false);
     };
-    let rows = watch.rows_sql(&literal(after.into()), &format!("now() - {SETTLE}"))?;
-    let waiting: bool = sqlx::query_scalar(&format!("SELECT EXISTS ({rows} AND {NOT_TAKEN}) OR {GIVEN_BACK}"))
+    let mut any = Vec::new();
+    for table in watch.tables() {
+        let rows = watch.rows_sql_of(table, &literal(after.into()), &format!("now() - {SETTLE}"))?;
+        any.push(format!("EXISTS ({rows} AND {NOT_TAKEN})"));
+    }
+    let waiting: bool = sqlx::query_scalar(&format!("SELECT {} OR {GIVEN_BACK}", any.join(" OR ")))
         .bind(&skill.id)
         .fetch_one(db)
         .await?;
@@ -450,7 +568,7 @@ mod tests {
     use super::*;
 
     fn watch(kind: WatchKind, minutes: i64) -> Watch {
-        Watch { table: "data_calendar_event".into(), kind, minutes, label: "calendar events".into() }
+        Watch { table: "data_calendar_event".into(), kind, minutes, label: "calendar events".into(), also: Vec::new() }
     }
 
     #[test]
