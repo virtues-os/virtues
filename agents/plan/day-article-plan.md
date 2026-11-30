@@ -16,8 +16,8 @@ and Metadata sections, and the Article/Data transition.
 one reading column, with the day from midnight to midnight and the way to
 the records under the story. Gone: the numbers strip (DayNumbers), the
 Article | Data switch, the lane chart (DaylineChart) and the margin's
-"Nothing recorded" marks. Not built: a cover picture, which needs a daily
-picture the server does not paint yet.
+"Nothing recorded" marks. The weekly picture inside a section gave way to
+a cover painted for each day (see "Figures").
 
 ## Why
 
@@ -317,31 +317,42 @@ and then a picture.
   the phone's own fixes, dashed into any fix that came more than ten minutes
   after the one before. Caption: "Where your phone was. Dashed where it went
   quiet." Nothing draws without location data.
-- **The weekly picture** (`api/day_picture.rs`): about once a week, a
-  painting of one place a page names, set into its section.
-  - Only what an image model can draw accurately: a well-known public place
-    the page names (a church, an airport, a stadium, a museum, a skyline),
-    or one of a short list of generic settings (an airport gate, the view
-    from a plane window, a train platform, a beach, a park, a rainy street,
-    a lakeshore, a hiking trail) when the page's own words put the day
-    there. Never a particular person: people only as a few small figures
-    seen from behind or far away, with no faces. Never a home, a medical
-    place, a workplace, or anything from a hard or private conversation.
-  - A director on the Lite slot reads the page, footnotes stripped, and picks
-    a section, a subject, a scene for the painter (the place, the light, the
-    weather, the season, the time of day) and a caption, or nothing. Code
-    checks the pick: the section is on the page and holds no picture; the
-    subject is on the page, or is a generic setting the page's words support,
-    and is no home or medical place; neither scene nor caption names a person
-    from the page or a veiled phrase other than the subject; the caption is
-    25 words at most. A failed check means nothing is painted, and it is not retried.
+- **The cover** (`api/day_picture.rs`): a painting for each finished day,
+  drawn as a band across the top of the page with its caption on it.
+  - Only what an image model can draw truthfully, the first of these the
+    page gives: a well-known public place the page names (a church, an
+    airport, a stadium, a museum), a setting of travel the page's words put
+    the day in (an airport gate, the view from a plane window, a train
+    platform), a thing the day turned on, painted as a still life (a chess
+    board, a puzzle box), the city the day was in, another setting (a beach,
+    a park, a rainy street, a lakeshore, a hiking trail), and last the sky
+    that day, which every day has. Never a particular person: people only as
+    a few small figures seen from behind or far away, with no faces. Never a
+    home, a medical place, a workplace, or anything from a hard or private
+    conversation.
+  - Code finds the candidates: the places the page veils that read as
+    names, each marked when it is the day's first visit in the record; the
+    settings its words cue; and the sky. A director on the Lite slot reads
+    the page, footnotes stripped, the candidates and the captions of the last
+    two weeks' covers, and picks a candidate by its number, or names a thing
+    in the page's own words, with a scene for the painter and a caption of
+    one sentence. Code checks the pick: the candidate is on the list, or the
+    thing stands on the page in a sentence that veils no hard matter; the
+    subject is no person and no home or medical place; neither scene nor
+    caption names a person from the page or a veiled phrase other than the
+    subject; both name the subject; and it is not yesterday's subject again
+    (the sky may repeat). A failed check is asked once more, told why.
   - The Image slot paints it (about $0.067) in the owner's style: oil by
     default, watercolor, pencil or gouache, or no pictures at all (the
     ⋯ menu's Pictures choice). Every prompt carries the guardrails: no text,
     no logos, no signature, no frame, no faces. Stored as a JPEG, longest side
-    1400 px, in the media store, and set in as a `picture` figure at the end
-    of its section under "Painted from the record" ("Drawn from the record"
-    for pencil), its caption veiling the place as the page does.
+    1400 px, in the media store, and set in as a `picture` figure after the
+    Abstract, before the first section. A picture figure there is the page's
+    cover: the day page lifts it out of the story and draws it above the
+    title, its caption veiling the place as the page does, and the days on
+    either side show theirs small. A rewrite keeps it (`carry_pictures`).
+  - A picture figure inside a section is an older page's, from when one was
+    painted a week. It is still drawn where it sits; nothing paints one now.
   - It is saved the same way as a rewrite: under the day's lock, through
     the editor's document, after a restore point, as a version credited to
     the server ("Added a picture" in History). The edition (`machine_text`)
@@ -349,15 +360,14 @@ and then a picture.
     a page look edited by its owner.
   - **Paint this day** in the ⋯ menu asks for one now
     (`POST /api/wiki/day/:date/picture`, optional `{style}`, about twenty
-    seconds). It answers `{painted: true}`, and the page reloads its text,
-    or a reason (`nothing_to_paint`, `busy`, `billing`, `failed`) the page
-    says in a line above the Abstract. Otherwise a daily tick in the core
+    seconds), and paints over a cover the page already has. It answers
+    `{painted: true}`, and the page reloads its text, or a reason
+    (`nothing_to_paint`, `busy`, `billing`, `failed`) the page says in a line
+    above the Abstract. Otherwise a daily tick in the core
     (`day_picture::spawn`, off in a dev checkout unless
-    `VIRTUES_DAY_PICTURES=1`) paints when pictures are on and no page dated
-    in the last seven days has a picture and none was painted in that
-    time: it walks that week's past days with pages, most unlike the usual
-    first, skipping pages whose upkeep is off, and asks the director about
-    three at most.
+    `VIRTUES_DAY_PICTURES=1`) paints, when pictures are on, the finished days
+    of the last three that have a page and no cover, newest first, skipping
+    pages whose upkeep is off. A failure stops the tick.
 
 ### Open
 
@@ -465,7 +475,6 @@ Open on the page:
   `/api/wiki/day/:date/measures` route is still there). Custom measures
   described in a sentence, and practices with a check-in, were in an
   earlier mockup.
-- A cover picture for the day, and the picture pipeline to paint one a day.
 - A clip or video of the day's moment (see Figures).
 
 ## Slices

@@ -3,7 +3,9 @@
 
 	One day (agents/plan/day-article-plan.md): the date, the year and the
 	weather under it, then the story in a reading column centered in the
-	page, with its margin to the right (DayArticleBody). Under the story is
+	page, with its margin to the right (DayArticleBody). When your server
+	has painted the day, its cover is a band across the top of the page with
+	its caption on it; the days on either side show theirs small. Under the story is
 	the day from midnight to midnight (DayHours) with the way on to every
 	record, then the days on either side.
 
@@ -100,6 +102,7 @@
 		type StartRefusal,
 	} from "$lib/wiki/dayRewrite";
 	import { veiled } from "$lib/actions/veil";
+	import { backendUrl } from "$lib/config/backend";
 	import { veil } from "$lib/stores/veil.svelte";
 	import { Popover } from "$lib/floating";
 
@@ -738,6 +741,12 @@
 	 * Abstract that opens on anything but a plain word (a link, a veiled
 	 * passage, emphasis) keeps its drop cap and has no lead word.
 	 */
+	/** The cover's caption, and the place in it the veil hides. */
+	const coverCaption = $derived(veilMarks(parsed.cover?.caption ?? "", "text"));
+	const coverMade = $derived(parsed.cover?.style === "pencil" ? "Drawn from this page" : "Painted from this page");
+	/** The cover whose file would not load: the page is drawn without it. */
+	let coverFailed = $state<string | null>(null);
+
 	const abstractLead = $derived.by(() => {
 		const m = /^([\p{L}\p{N}][\p{L}\p{N}'’-]*)(.*)$/su.exec(parsed.abstract);
 		return { word: m?.[1] ?? "", ...veilMarks(m ? m[2] : parsed.abstract) };
@@ -761,19 +770,41 @@
 			: null,
 	);
 
+	/**
+	 * How much of what your server collects reached this day: the kinds of
+	 * record with something on the day, out of the kinds it had been
+	 * collecting in the month before. It says why a page is thin, so it names
+	 * what is missing. Null until the facts load, and on a server that does
+	 * not send them.
+	 */
+	const completeness = $derived.by(() => {
+		const kinds = facts?.sources;
+		if (!kinds?.length) return null;
+		const names = (present: boolean) => [...new Set(kinds.filter((k) => k.present === present).map((k) => getOntologyName(k.source_type)))];
+		const [here, missing] = [names(true), names(false).filter((n) => !names(true).includes(n))];
+		const total = here.length + missing.length;
+		if (!total) return null;
+		const share = here.length / total;
+		const words = missing.length
+			? `${here.length} of the ${total} kinds of record your server collects have something from this day. Nothing from: ${missing.join(", ")}.`
+			: `All ${total} kinds of record your server collects have something from this day.`;
+		return { share, percent: Math.round(share * 100), words };
+	});
+
 	function shiftSlug(slug: string, days: number): string {
 		const d = new Date(`${slug}T12:00:00`);
 		d.setDate(d.getDate() + days);
 		return getLocalDateSlug(d);
 	}
 
-	type Neighbor = { slug: string; date: Date; abstract: string };
+	type Neighbor = { slug: string; date: Date; abstract: string; cover: string | null };
 	let prevDay = $state<Neighbor | null>(null);
 	let nextDay = $state<Neighbor | null>(null);
 
 	async function neighbor(slug: string): Promise<Neighbor> {
 		const d = await getDayByDate(slug).catch(() => null);
-		return { slug, date: parseDateSlug(slug), abstract: abstractOf(d?.article) };
+		const cover = d?.article ? parseDayArticle(d.article).cover : null;
+		return { slug, date: parseDateSlug(slug), abstract: abstractOf(d?.article), cover: cover?.src ? backendUrl(cover.src) : null };
 	}
 
 	const loadNeighbors = makeLoader(
@@ -1160,7 +1191,7 @@
 		{ value: "off", label: "Off" },
 	];
 	const PAINT_COPY: Record<string, string> = {
-		nothing_to_paint: "Nothing on this page is a place your server can paint without guessing.",
+		nothing_to_paint: "Your server found nothing on this page to paint, so the page hasn't changed.",
 		busy: "Your server is writing this day's page right now. Try painting it in a few minutes.",
 		billing: "Billing stopped your server before it could paint this day, so the page hasn't changed. Check Billing, then try again.",
 		failed: "Your server couldn't paint this day, so the page hasn't changed. Try again later.",
@@ -1335,7 +1366,7 @@
 								>
 							{/each}
 						</div>
-						<span class="menu-hint">About one a week, of a place from your pages</span>
+						<span class="menu-hint">A cover for each day, painted from its page</span>
 					</div>
 				</div>
 			{/snippet}
@@ -1383,6 +1414,19 @@
 				</div>
 			{/if}
 
+			{#if view === "article" && parsed.cover?.src && coverFailed !== parsed.cover.src}
+				<!-- The caption says what the picture is, so the picture's own text is
+				     empty beside it. With names hidden, a picture of a place the page
+				     veils is blurred: it would say where you were. -->
+				{@const src = parsed.cover.src}
+				<figure class="day-cover" class:under-bar={!dayToolbar.inToolbar} class:hidden-place={veil.hiding && coverCaption.phrases.length > 0}>
+					<img src={backendUrl(src)} alt={coverCaption.markdown ? "" : coverMade} onerror={() => (coverFailed = src)} />
+					{#if coverCaption.markdown}
+						<figcaption title={coverMade} use:veiled={{ hiding: veil.hiding, phrases: coverCaption.phrases }}>{coverCaption.markdown}</figcaption>
+					{/if}
+				</figure>
+			{/if}
+
 			<div class="day-content" class:reading={view === "article"}>
 				<header class="day-header">
 					<h1 class="day-title">
@@ -1399,6 +1443,15 @@
 					<p class="dateline">
 						<span>{date.getFullYear()}</span>
 						{#if weather}<span in:fade><span class="dot" aria-hidden="true">·</span><span title="High and low, from a weather model">{weather}</span></span>{/if}
+						{#if completeness && currentDateSlug < todaySlug}
+							<span in:fade
+								><span class="dot" aria-hidden="true">·</span><span class="complete" title={completeness.words}
+									><svg class="source-ring" viewBox="0 0 16 16" aria-hidden="true"
+										><circle cx="8" cy="8" r="6" /><circle class="arc" cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="{completeness.percent} 100" /></svg
+									>{completeness.percent}% of your sources<span class="sr-only">. {completeness.words}</span></span
+								></span
+							>
+						{/if}
 					</p>
 				</header>
 
@@ -1507,7 +1560,8 @@
 					{#if prevDay || nextDay}
 						<nav class="adjacent" aria-label="Adjacent days" in:fade>
 							{#if prevDay}
-								<button type="button" class="adjacent-day" onclick={() => navigateToDay(prevDay!.date)}>
+								<button type="button" class="adjacent-day" class:pictured={!!prevDay.cover} onclick={() => navigateToDay(prevDay!.date)}>
+									{#if prevDay.cover}<img class="adjacent-cover" class:hidden-place={veil.hiding} src={prevDay.cover} alt="" loading="lazy" onerror={(e) => ((e.currentTarget as HTMLImageElement).hidden = true)} />{/if}
 									<span class="adjacent-when">← {neighborLabel(prevDay)}</span>
 									{#if prevDay.abstract}<span class="adjacent-abstract" use:veiled={{ hiding: veil.hiding, whole: true }}>{prevDay.abstract}</span>{:else}<span class="adjacent-none">No page yet</span>{/if}
 								</button>
@@ -1515,7 +1569,8 @@
 								<span></span>
 							{/if}
 							{#if nextDay}
-								<button type="button" class="adjacent-day adjacent-next" onclick={() => navigateToDay(nextDay!.date)}>
+								<button type="button" class="adjacent-day adjacent-next" class:pictured={!!nextDay.cover} onclick={() => navigateToDay(nextDay!.date)}>
+									{#if nextDay.cover}<img class="adjacent-cover" class:hidden-place={veil.hiding} src={nextDay.cover} alt="" loading="lazy" onerror={(e) => ((e.currentTarget as HTMLImageElement).hidden = true)} />{/if}
 									<span class="adjacent-when">{neighborLabel(nextDay)} →</span>
 									{#if nextDay.abstract}<span class="adjacent-abstract" use:veiled={{ hiding: veil.hiding, whole: true }}>{nextDay.abstract}</span>{:else}<span class="adjacent-none">No page yet</span>{/if}
 								</button>
@@ -1769,6 +1824,41 @@
 		color: var(--color-foreground-disabled);
 	}
 
+	/* How much of what your server collects reached the day: a small ring,
+	   filled by that share from the top, and the share in words. */
+	.complete {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.3rem;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.source-ring {
+		width: 0.875rem;
+		height: 0.875rem;
+		transform: rotate(-90deg);
+	}
+
+	.source-ring circle {
+		fill: none;
+		stroke: var(--color-border-strong);
+		stroke-width: 2;
+	}
+
+	.source-ring .arc {
+		stroke: var(--color-foreground-muted);
+		stroke-linecap: round;
+	}
+
+	.sr-only {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+
 	/* ── Rewrite this page: its news, above the Abstract ── */
 	.rewrite-line {
 		margin: 0 0 1rem;
@@ -1802,6 +1892,41 @@
 
 	.adjacent-next {
 		text-align: right;
+	}
+
+	/* A neighbor that has its cover shows it small beside its words: on the
+	   outer side, so the two days' words meet in the middle. */
+	.adjacent-day.pictured {
+		display: grid;
+		grid-template-columns: 5.25rem minmax(0, 1fr);
+		column-gap: 0.875rem;
+		row-gap: 0.3rem;
+		align-content: start;
+	}
+
+	.adjacent-next.pictured {
+		grid-template-columns: minmax(0, 1fr) 5.25rem;
+	}
+
+	.adjacent-cover {
+		grid-row: 1 / span 2;
+		width: 5.25rem;
+		height: 3.5rem;
+		border-radius: var(--radius-md);
+		object-fit: cover;
+		background: var(--color-surface-elevated);
+	}
+
+	.adjacent-next .adjacent-cover {
+		grid-column: 2;
+	}
+
+	.adjacent-day.pictured > span {
+		grid-column: 2;
+	}
+
+	.adjacent-next.pictured > span {
+		grid-column: 1;
 	}
 
 	.adjacent-when,
@@ -1955,6 +2080,57 @@
 		display: none;
 	}
 
+
+	/* ── the cover: the day's painting as a band across the page, from edge to
+	   edge of the pane and up to the toolbar, with its caption on it ── */
+	.day-cover {
+		position: relative;
+		margin: -0.5rem -2rem 2.5rem;
+		/* A blurred picture stays inside its band. */
+		overflow: hidden;
+	}
+
+	.day-cover.hidden-place img {
+		filter: blur(24px);
+	}
+
+	/* A neighbor's picture may show a place too, and its caption is not at
+	   hand to say, so with names hidden every small cover is blurred. */
+	.adjacent-cover.hidden-place {
+		filter: blur(6px);
+	}
+
+	/* Without the app's toolbar the page draws its own bar above the cover. */
+	.day-cover.under-bar {
+		margin-top: 0;
+	}
+
+	.day-cover img {
+		display: block;
+		width: 100%;
+		height: clamp(9rem, 22vw, 15.75rem);
+		object-fit: cover;
+		background: var(--color-surface-elevated);
+	}
+
+	/* Small, on a frosted ground, at the foot of the picture and in line
+	   with the reading column's right edge where the column is centered. */
+	.day-cover figcaption {
+		position: absolute;
+		right: max(1rem, calc((100% - var(--day-col)) / 2));
+		bottom: 0.875rem;
+		max-width: calc(100% - 2rem);
+		padding: 0.25rem 0.75rem;
+		border: 1px solid color-mix(in srgb, var(--color-surface) 60%, transparent);
+		border-radius: var(--radius-full);
+		background: color-mix(in srgb, var(--color-surface) 50%, transparent);
+		-webkit-backdrop-filter: blur(14px) saturate(170%);
+		backdrop-filter: blur(14px) saturate(170%);
+		font-family: var(--font-sans);
+		font-size: 0.75rem;
+		line-height: 1.35;
+		color: var(--color-foreground);
+	}
 
 	.day-content {
 		max-width: var(--page-width);
@@ -2115,6 +2291,18 @@
 
 		.day-article {
 			padding: 1rem;
+		}
+
+		.day-cover {
+			margin: -1rem -1rem 1.5rem;
+		}
+
+		/* A caption that wraps is a small plate at the picture's foot, not a pill. */
+		.day-cover figcaption {
+			right: 0.75rem;
+			bottom: 0.75rem;
+			max-width: calc(100% - 1.5rem);
+			border-radius: var(--radius-lg);
 		}
 	}
 

@@ -378,3 +378,25 @@ describe("runInBlock", () => {
 		expect(runInBlock(parseDayArticle("Lede.").blocks)).toBe(-1);
 	});
 });
+
+describe("the cover", () => {
+	const COVER = "```figure\nkind: picture\nsrc: /api/drive/files/f_1/download\ncaption: Rain at ⟦the Ashgrove Museum⟧.\nstyle: oil\n```";
+
+	it("is the picture before the first section, and leaves the story", () => {
+		const a = parseDayArticle(`A day at the museum.\n\n${COVER}\n\n## The museum\n\nYou stayed until it closed.`);
+		expect(a.cover).toMatchObject({ kind: "picture", src: "/api/drive/files/f_1/download", caption: "Rain at ⟦the Ashgrove Museum⟧." });
+		expect(a.blocks.map((b) => b.kind)).toEqual(["heading", "paragraph"]);
+	});
+
+	it("leaves a short page its one paragraph, so the Abstract still runs in", () => {
+		const a = parseDayArticle(`A quiet Sunday.\n\n${COVER}\n\nYou set dinner with Nick for six thirty.`);
+		expect(a.cover?.src).toBe("/api/drive/files/f_1/download");
+		expect(runInBlock(a.blocks)).toBe(0);
+	});
+
+	it("is not a picture inside a section, which stays in the story", () => {
+		const a = parseDayArticle(`A day at the museum.\n\n## The museum\n\nYou stayed until it closed.\n\n${COVER}`);
+		expect(a.cover).toBeNull();
+		expect(a.blocks.map((b) => b.kind)).toEqual(["heading", "paragraph", "figure"]);
+	});
+});

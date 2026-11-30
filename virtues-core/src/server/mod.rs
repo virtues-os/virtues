@@ -262,8 +262,8 @@ fn spawn_background(client: &Virtues, yjs_state: &yjs::YjsState) {
     // See `crate::credentials::lapse`.
     crate::credentials::lapse::spawn(pool.clone());
 
-    // The day's picture: daily, paint one day of the last week when the
-    // week's pages hold no picture yet. See `crate::api::day_picture`.
+    // The day's cover: daily, paint the last few finished days whose page has
+    // none yet. See `crate::api::day_picture`.
     crate::api::day_picture::spawn(
         pool.clone(),
         yjs_state.clone(),
