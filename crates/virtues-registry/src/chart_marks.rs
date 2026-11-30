@@ -204,6 +204,13 @@ pub const MARKS: &[ChartMark] = &[
         max_rows: 30,
     },
     ChartMark {
+        mark: "dayline",
+        name: "Day line",
+        kind: "timeline",
+        purposes: &["events"],
+        max_rows: 60,
+    },
+    ChartMark {
         mark: "timeline",
         name: "Timeline",
         kind: "timeline",

@@ -8,6 +8,7 @@ import {
 	isDateColumn,
 	isShowOutput,
 	isTimeColumn,
+	keptShowOutput,
 	labelIndices,
 	niceTicks,
 	parseTime,
@@ -76,6 +77,17 @@ describe("isShowOutput", () => {
 		expect(isShowOutput({ kind: "chart" })).toBe(true);
 		expect(isShowOutput({ kind: "pie" })).toBe(false);
 		expect(isShowOutput(null)).toBe(false);
+	});
+});
+
+describe("keptShowOutput", () => {
+	it("reads a result kept with a figure, and nothing else", () => {
+		const kept = JSON.stringify({ kind: "timeline", mark: "dayline", columns: ["start", "end", "label"], rows: [] });
+		expect(keptShowOutput(kept)?.mark).toBe("dayline");
+		expect(keptShowOutput(undefined)).toBeNull();
+		expect(keptShowOutput("{not json")).toBeNull();
+		expect(keptShowOutput(JSON.stringify({ kind: "pie", columns: [], rows: [] }))).toBeNull();
+		expect(keptShowOutput(JSON.stringify({ kind: "chart", columns: ["day"] }))).toBeNull();
 	});
 });
 

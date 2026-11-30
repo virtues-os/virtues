@@ -45,9 +45,14 @@
 		swimlanes: () => import("./marks/moments.js"),
 		lollipop: () => import("./marks/renewals.js"),
 		itinerary: () => import("./marks/tripline.js"),
+		dayline: () => import("./marks/dayline.js"),
 		route: () => import("./marks/path.js"),
 		density: () => import("./marks/stipple.js"),
 	};
+
+	/** The marks whose block is shorter than a chart's (readout and plot, as
+	 * each module's `blockHeight` gives it), so the placeholder is their height. */
+	const SHORT: Partial<Record<KitMark, number>> = { itinerary: 146, dayline: 106 };
 
 	let el: HTMLDivElement;
 	let phase = $state<"loading" | "drawn" | "failed">("loading");
@@ -79,7 +84,7 @@
 </script>
 
 {#if phase === "loading"}
-	<Drawing />
+	<Drawing height={SHORT[out.mark]} />
 {:else if phase === "failed"}
 	<p class="failed">This chart didn't load. Reload the page to try again.</p>
 {/if}

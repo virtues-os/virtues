@@ -10,6 +10,10 @@
 	- thread: messages from one conversation set as dialogue.
 	- picture: a painting of a place the page names (api/day_picture.rs), with
 	  its caption. The caption veils the place as the page does.
+	- chart: a figure drawn from the rows kept in the block (`data`, a `show`
+	  result on one line), by the component that draws one in a chat, with
+	  its caption under it. It fetches nothing, as a report's chart figure
+	  does (FigureNode).
 
 	A quote, a thread, or a figure with a `ref` opens its record through
 	`oncite`. With the veil on, the record's words and the names in them are
@@ -18,6 +22,8 @@
 <script lang="ts">
 	import type { Snippet } from "svelte";
 	import { getRecord, type OntologyRecord } from "$lib/api/client";
+	import Show from "$lib/components/chat/show/Show.svelte";
+	import { keptShowOutput } from "$lib/components/chat/show/show";
 	import MovementMap from "$lib/components/timeline/MovementMap.svelte";
 	import { backendUrl } from "$lib/config/backend";
 	import { veiled } from "$lib/actions/veil";
@@ -55,6 +61,10 @@
 	/** The caption's words, and the place in it the veil hides. */
 	const caption = $derived(veilMarks(fields.caption ?? "", "text"));
 	const made = $derived(fields.style === "pencil" ? "Drawn from the record" : "Painted from the record");
+
+	// ── chart ──
+	/** The chart's kept rows, or null when they are missing or unreadable. */
+	const chart = $derived(kind === "chart" ? keptShowOutput(fields.data) : null);
 
 	// ── route ──
 	let route = $state<DayRoute | null>(null);
@@ -188,6 +198,17 @@
 			{/if}
 		</figcaption>
 	</figure>
+{:else if kind === "chart"}
+	<figure class="day-figure fig-chart">
+		{#if chart}
+			<Show part={{ state: "output-available", output: chart }} active={false} working={false} />
+		{:else}
+			<p class="missing">This figure's rows were not kept, so it cannot be drawn.</p>
+		{/if}
+		{#if caption.markdown}
+			<figcaption use:veiled={{ hiding: veil.hiding, phrases: caption.phrases }}>{caption.markdown}</figcaption>
+		{/if}
+	</figure>
 {/if}
 
 <style>
@@ -249,12 +270,26 @@
 	}
 
 	.fig-route figcaption,
+	.fig-chart figcaption,
 	.fig-picture figcaption {
 		margin-top: 0.5rem;
 		font-family: var(--font-sans);
 		font-size: 0.8125rem;
 		line-height: 1.45;
 		color: var(--color-foreground-subtle);
+	}
+
+	/* ── chart ── */
+	/* The chart keeps the figure's own margins, not a chat reply's. */
+	.fig-chart :global(.show) {
+		margin: 0;
+	}
+
+	.missing {
+		margin: 0;
+		font-family: var(--font-sans);
+		font-size: 0.8125rem;
+		color: var(--color-foreground-muted);
 	}
 
 	/* ── thread ── */

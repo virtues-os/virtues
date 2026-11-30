@@ -93,6 +93,9 @@ an interval, so the scale reads in minutes and hours.
 - `itinerary`: stays in order. place, started_at and ended_at, and an optional
   mode (Train, Flight) only when a record says so. The first stay may have no
   started_at and the last no ended_at.
+- `dayline`: one day, midnight to midnight. start, end and label for each
+  stretch of it, none overlapping, and an optional mode (Flight, Drive) for a
+  stretch spent travelling. Hours with no row are drawn as nothing recorded.
 - `timeline`: start, an optional end, and label. The fallback.
 
 `place`: where?

@@ -28,7 +28,7 @@
 	import { mediaSrc } from "$lib/document/media";
 	import type { ViewState } from "$lib/document/nodeviews.svelte";
 	import Show from "$lib/components/chat/show/Show.svelte";
-	import { isShowOutput } from "$lib/components/chat/show/show";
+	import { keptShowOutput } from "$lib/components/chat/show/show";
 
 	let { view }: { view: ViewState } = $props();
 
@@ -48,22 +48,8 @@
 	const UNNAMED = new Set(["You", "In a recording", "In a message"]);
 	const made = $derived(field("style") === "pencil" ? "Drawn from the record" : "Painted from the record");
 
-	/**
-	 * A chart's kept rows, or null when they are missing or unreadable. The
-	 * value comes from the document, which anyone editing the page can write,
-	 * so its shape is checked before the chart reads it.
-	 */
-	const chartData = $derived.by(() => {
-		if (kind !== "chart") return null;
-		try {
-			const parsed: unknown = JSON.parse(field("data"));
-			if (!isShowOutput(parsed)) return null;
-			const out = parsed as { rows?: unknown; columns?: unknown };
-			return Array.isArray(out.rows) && Array.isArray(out.columns) ? parsed : null;
-		} catch {
-			return null;
-		}
-	});
+	/** A chart's kept rows, or null when they are missing or unreadable. */
+	const chartData = $derived(kind === "chart" ? keptShowOutput(field("data")) : null);
 
 	let el: HTMLElement;
 
