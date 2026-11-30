@@ -41,6 +41,7 @@ const SettingsView: ViewLoader = () => import('$lib/components/tabs/views/Settin
 const StorageView: ViewLoader = () => import('$lib/components/tabs/views/StorageView.svelte');
 const DesignView: ViewLoader = () => import('$lib/components/tabs/views/DesignView.svelte');
 const InboxView: ViewLoader = () => import('$lib/components/tabs/views/InboxView.svelte');
+const TasksView: ViewLoader = () => import('$lib/components/tabs/views/TasksView.svelte');
 const AssetView: ViewLoader = () => import('$lib/components/tabs/views/AssetView.svelte');
 const PagesView: ViewLoader = () => import('$lib/components/tabs/views/PagesView.svelte');
 const PageDetailView: ViewLoader = () => import('$lib/components/tabs/views/PageDetailView.svelte');
@@ -528,17 +529,18 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	// the Project* types in api/client.ts to thread names once the files that
 	// import them hold no other session's uncommitted work.
 	//
-	// `/threads` is the list of every thread. Tasks and insights live in
-	// the Inbox, which also answers the old `/tasks` addresses.
+	// `/threads` is the list of every thread, and `/threads?view=graph` its
+	// Graph. Tasks live at `/tasks`.
 	// ========================================================================
 	thread: {
 		match: (path) =>
 			path === '/threads' ||
 			path === '/thread' ||
 			/^\/thread\/[^/]+$/.test(path),
-		parse: (path) => {
+		parse: (path, params) => {
 			if (!/^\/thread\/[^/]+$/.test(path)) {
-				return { type: 'thread', label: 'Threads', icon: THREAD_ICON, normalizedRoute: '/threads' };
+				const query = params?.get('view') === 'graph' ? '?view=graph' : '';
+				return { type: 'thread', label: 'Threads', icon: THREAD_ICON, normalizedRoute: `/threads${query}` };
 			}
 			const match = path.match(/^\/thread\/([^/]+)$/);
 			return {
@@ -582,7 +584,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	},
 
 	// ========================================================================
-	// TASK: /task/{id}, one task's page. It sits under the Threads door.
+	// TASK: /task/{id}, one task's page. It sits under the Tasks door.
 	// ========================================================================
 	task: {
 		match: (path) => /^\/task\/[^/]+$/.test(path),
@@ -596,7 +598,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 		// `task_task_…`, and the type prefix comes off whole.
 		serialize: (id) => (id ? `task_${id}` : 'task'),
 		deserialize: (serialized) =>
-			serialized.startsWith('task_') && serialized.length > 5 ? `/task/${serialized.slice(5)}` : '/inbox',
+			serialized.startsWith('task_') && serialized.length > 5 ? `/task/${serialized.slice(5)}` : '/tasks',
 		icon: 'atlas:tasks',
 		defaultLabel: 'Task',
 		component: TaskView,
@@ -990,23 +992,15 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	},
 
 	// ========================================================================
-	// INBOX: /inbox. Tasks, insights and what your server needs, with the
-	// chosen one whole beside the list. The page opens on its list; any
-	// other view is in the query (`?view=map`, and the others InboxView
-	// names). The sidebar's Inbox row opens it. The day on a map is its Map
-	// view, so the address the Timeline page had (`/timeline`, and
-	// `/timeline/YYYY-MM-DD` from an old link or pin) opens that view.
+	// INBOX: /inbox. What waits on you, with the chosen one whole beside the
+	// list, in List or Letter (`?view=letter`). The sidebar's Inbox row opens
+	// it. A link to a view that moved to Tasks opens the List.
 	// ========================================================================
 	inbox: {
-		match: (path) =>
-			path === '/inbox' ||
-			/^\/tasks(\/(assistant|all))?$/.test(path) ||
-			path === '/timeline' || /^\/timeline\/\d{4}-\d{2}-\d{2}$/.test(path),
-		parse: (path, params) => {
-			// An old link to the week view opens the Calendar, which replaced it.
-			const asked = path.startsWith('/timeline') ? 'map' : params?.get('view');
-			const view = asked === 'week' ? 'calendar' : asked;
-			const query = view && ['list', 'table', 'calendar', 'map', 'graph', 'letter'].includes(view) ? `?view=${view}` : '';
+		match: (path) => path === '/inbox',
+		parse: (_path, params) => {
+			const view = params?.get('view');
+			const query = view === 'list' || view === 'letter' ? `?view=${view}` : '';
 			return { type: 'inbox', label: 'Inbox', icon: 'mynaui:inbox', normalizedRoute: `/inbox${query}` };
 		},
 		serialize: () => 'inbox',
@@ -1014,6 +1008,29 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 		icon: 'mynaui:inbox',
 		defaultLabel: 'Inbox',
 		component: InboxView,
+	},
+
+	// ========================================================================
+	// TASKS: /tasks. Every open task, in List, Table, Calendar or Map
+	// (`?view=map`). The sidebar's Tasks row opens it. The day on a map is
+	// its Map view, so the address the Timeline page had (`/timeline`, and
+	// `/timeline/YYYY-MM-DD` from an old link or pin) opens that view.
+	// ========================================================================
+	tasks: {
+		match: (path) =>
+			/^\/tasks(\/(assistant|all))?$/.test(path) || path === '/timeline' || /^\/timeline\/\d{4}-\d{2}-\d{2}$/.test(path),
+		parse: (path, params) => {
+			// An old link to the week view opens the Calendar, which replaced it.
+			const asked = path.startsWith('/timeline') ? 'map' : params?.get('view');
+			const view = asked === 'week' ? 'calendar' : asked;
+			const query = view && ['list', 'table', 'calendar', 'map'].includes(view) ? `?view=${view}` : '';
+			return { type: 'tasks', label: 'Tasks', icon: 'atlas:tasks', normalizedRoute: `/tasks${query}` };
+		},
+		serialize: () => 'tasks',
+		deserialize: () => '/tasks',
+		icon: 'atlas:tasks',
+		defaultLabel: 'Tasks',
+		component: TasksView,
 	},
 
 	// ========================================================================
@@ -1106,7 +1123,8 @@ export function parseRoute(route: string): ParsedRoute {
 		'drive', // Has /drive/* pattern
 		'trash', // Drive trash
 		'design', // The design system: /design
-		'inbox', // /inbox, and the Timeline page's old /timeline
+		'inbox', // /inbox
+		'tasks', // /tasks, and the Timeline page's old /timeline
 		'chat-history', // Chat history list (before 'chat')
 		// Entity namespaces
 		'chat', // Also matches /

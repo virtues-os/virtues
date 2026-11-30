@@ -21,7 +21,8 @@ export type TabType =
 	| 'thread' // Threads: the door at /threads, a thread at /thread/{id}
 	| 'task' // One task's page: /task/{id}
 	| 'insight' // One note's page: /insight/{key}
-	| 'inbox' // Tasks, insights and what your server needs, in the views InboxView names: /inbox
+	| 'inbox' // What waits on you, in List or Letter: /inbox
+	| 'tasks' // Every open task, in List, Table, Calendar or Map: /tasks
 	| 'bookmarks' // Saved web content (browser bookmarks, stars, saved links): /bookmarks
 	| 'bookmark' // One saved thing, and the note on it: /bookmark/{id}
 	| 'conversation' // One message conversation, cut at a night: /conversation/{id}

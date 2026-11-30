@@ -1,8 +1,12 @@
 <script lang="ts">
 	/**
-	 * The Inbox: everything that asks something of you, in one place. That is
-	 * your open tasks, what your server asks you, what it noticed, and what
-	 * it needs.
+	 * The split page that three homes share: the Inbox, Tasks, and the
+	 * Threads page's Graph (`home`). Each home shows only its own views:
+	 *
+	 *   Inbox    List and Letter: your tasks, what your server asks you,
+	 *            what it noticed, and what it needs
+	 *   Tasks    List, Table, Calendar and Map: your tasks and nothing else
+	 *   Threads  Graph. The Threads page draws its own List.
 	 *
 	 * The page is always split. The left side is how you find a thing, and
 	 * the right side is the thing itself: a task's page, an insight's page or
@@ -20,15 +24,12 @@
 	 *   Graph    a field of points, laid out by threads, time, people or places
 	 *   Letter   the Inbox written as a letter, one column
 	 *
-	 * The view is in the route (`?view=list`), so a link can open any of
-	 * them. J and K walk the things shown, Enter opens the chosen one on its
-	 * own page, and Escape lets go.
+	 * The view is in the route (`/tasks?view=table`), so a link can open any
+	 * of them. J and K walk the things shown, Enter opens the chosen one on
+	 * its own page, and Escape lets go.
 	 *
-	 * The sidebar's Inbox row opens it.
-	 *
-	 * TODO(2026-11-19): migrate ThreadsView onto this view. It is meant to
-	 * replace ThreadsView's Overview, Tasks, All threads and Insights, which
-	 * /threads still serves.
+	 * The sidebar's Inbox and Tasks rows open their homes; TasksView and
+	 * ThreadsView draw this view with their `home`.
 	 */
 	import { onMount, untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
@@ -97,10 +98,11 @@
 	import { reducedMotion } from '$lib/stores/motion.svelte';
 	import { newProject, openProject } from '$lib/utils/projectActions';
 
-	let { tab, active = false }: { tab: Tab; active?: boolean } = $props();
+	type Home = 'inbox' | 'tasks' | 'threads';
+	let { tab, active = false, home = 'inbox' }: { tab: Tab; active?: boolean; home?: Home } = $props();
 
 	type View = 'list' | 'table' | 'calendar' | 'graph' | 'map' | 'letter';
-	const VIEWS: { id: View; label: string }[] = [
+	const ALL_VIEWS: { id: View; label: string }[] = [
 		{ id: 'list', label: 'List' },
 		{ id: 'table', label: 'Table' },
 		{ id: 'calendar', label: 'Calendar' },
@@ -108,21 +110,32 @@
 		{ id: 'map', label: 'Map' },
 		{ id: 'letter', label: 'Letter' },
 	];
+	const HOME_VIEWS: Record<Home, View[]> = { inbox: ['list', 'letter'], tasks: ['list', 'table', 'calendar', 'map'], threads: ['graph'] };
+	const HOME_LABEL: Record<Home, string> = { inbox: 'Inbox', tasks: 'Tasks', threads: 'Threads' };
+	/** The home a view draws never changes once it is drawn. */
+	const at = untrack(() => home);
+	const VIEWS = ALL_VIEWS.filter((v) => HOME_VIEWS[at].includes(v.id));
+	const homeLabel = HOME_LABEL[at];
+	const homeRoute = `/${at}`;
+	/** Where this home keeps a choice on your server: `inbox_arrange`, `tasks_arrange`, and so on. */
+	const pref = (name: string) => `${at}_${name}`;
+	/** Tasks shows your tasks alone; the Inbox and the Graph also show what your server raises. */
+	const tasksOnly = at === 'tasks';
 	/**
-	 * The view the Inbox opens on when its link names none: the List until
+	 * The view a home opens on when its link names none: its first view until
 	 * you make another the default from the view menu. Your server keeps it
-	 * (`ui_preferences.inbox_default_view`), and this browser keeps a copy so
-	 * the first paint is already the right view.
+	 * (`ui_preferences.inbox_default_view`, `tasks_default_view`), and this
+	 * browser keeps a copy so the first paint is already the right view.
 	 */
-	const DEFAULT_VIEW_KEY = 'virtues-inbox-default-view';
+	const DEFAULT_VIEW_KEY = `virtues-${at}-default-view`;
 	const isView = (v: unknown): v is View => VIEWS.some((x) => x.id === v);
 	let defaultView = $state<View>(
 		(() => {
 			try {
 				const v = localStorage.getItem(DEFAULT_VIEW_KEY);
-				return isView(v) ? v : 'list';
+				return isView(v) ? v : VIEWS[0].id;
 			} catch {
-				return 'list';
+				return VIEWS[0].id;
 			}
 		})(),
 	);
@@ -133,8 +146,8 @@
 		} catch {
 			// A browser that keeps nothing still has your server's copy.
 		}
-		updateUiPreferences({ inbox_default_view: next }).catch((e) => console.error('[InboxView] saving the default view failed:', e));
-		toast(`The Inbox opens on ${VIEWS.find((x) => x.id === next)?.label} now`);
+		updateUiPreferences({ [pref('default_view')]: next }).catch((e) => console.error('[InboxView] saving the default view failed:', e));
+		toast(`${homeLabel} opens on ${VIEWS.find((x) => x.id === next)?.label} now`);
 	}
 	const view = $derived.by<View>(() => {
 		const v = new URLSearchParams(tab.route.split('?')[1] ?? '').get('view');
@@ -143,7 +156,7 @@
 	function setView(next: View) {
 		// A search belongs to the List; another view has no field to clear it.
 		closeSearch();
-		windowShellStore.updateTab(tab.id, { route: `/inbox?view=${next}` });
+		windowShellStore.updateTab(tab.id, { route: `${homeRoute}?view=${next}` });
 	}
 
 	/** The time, read again each minute, so a thing moves to Today when its day comes. */
@@ -182,8 +195,8 @@
 	const items = $derived(
 		buildItems({
 			tasks: tasksStore.open,
-			notes: notesStore.items,
-			attention: attention.items,
+			notes: tasksOnly ? [] : notesStore.items,
+			attention: tasksOnly ? [] : attention.items,
 			active: new Set(activeThreads.map((p) => p.id)),
 			showReminded,
 			now,
@@ -236,11 +249,11 @@
 	}
 
 	/** What your server asks you. Only the List draws these. */
-	const asks = $derived(questionsStore.items.map(questionItem));
+	const asks = $derived(tasksOnly ? [] : questionsStore.items.map(questionItem));
 	/** The threads your server suggests. Only the List draws these. */
-	const suggests = $derived(threadSuggestionsStore.items.map(suggestionItem));
+	const suggests = $derived(tasksOnly ? [] : threadSuggestionsStore.items.map(suggestionItem));
 	/** The changes the morning pass suggests. Only the List draws these. */
-	const changes = $derived(suggestionsStore.items.map(changeItem));
+	const changes = $derived(tasksOnly ? [] : suggestionsStore.items.map(changeItem));
 	/** The rows that are not in `items`, which only the List draws. */
 	const listOnly = $derived([...asks, ...suggests, ...changes]);
 	/** Every part of the list has arrived once, so its rows do not move down as you start to read. */
@@ -248,8 +261,9 @@
 
 	/**
 	 * How the list groups your own things. Each view that shows the list
-	 * keeps its own arrangement, and your server remembers it
-	 * (`ui_preferences.inbox_arrange`), so it follows you to another device.
+	 * keeps its own arrangement, and your server remembers it per home
+	 * (`ui_preferences.inbox_arrange`, `tasks_arrange`), so it follows you to
+	 * another device.
 	 */
 	const ARRANGE_DEFAULT: Record<View, Arrangement> = { list: 'time', table: 'time', calendar: 'threads', graph: 'threads', map: 'places', letter: 'time' };
 	let arranged = $state<Partial<Record<View, Arrangement>>>({});
@@ -257,7 +271,7 @@
 	onMount(() => {
 		getAssistantProfile<{ ui_preferences?: Record<string, unknown> }>()
 			.then((p) => {
-				const dv = p?.ui_preferences?.inbox_default_view;
+				const dv = p?.ui_preferences?.[pref('default_view')];
 				if (isView(dv) && dv !== defaultView) {
 					defaultView = dv;
 					try {
@@ -266,9 +280,9 @@
 						// Nothing kept here; your server's copy is enough.
 					}
 				}
-				const was = p?.ui_preferences?.inbox_folded;
+				const was = p?.ui_preferences?.[pref('folded')];
 				if (Array.isArray(was)) for (const key of was) if (typeof key === 'string') folded.add(key);
-				const saved = p?.ui_preferences?.inbox_arrange;
+				const saved = p?.ui_preferences?.[pref('arrange')];
 				if (!saved || typeof saved !== 'object') return;
 				const next: Partial<Record<View, Arrangement>> = {};
 				for (const v of VIEWS) {
@@ -283,19 +297,19 @@
 	});
 	function setArrange(next: Arrangement) {
 		arranged = { ...arranged, [view]: next };
-		updateUiPreferences({ inbox_arrange: arranged }).catch((e) => console.error('[InboxView] saving the arrangement failed:', e));
+		updateUiPreferences({ [pref('arrange')]: arranged }).catch((e) => console.error('[InboxView] saving the arrangement failed:', e));
 	}
 
 	/**
-	 * The sections you folded, by key. Your server remembers them
-	 * (`ui_preferences.inbox_folded`), so a section you fold, such as your
-	 * server's, is still folded the next time you open the Inbox.
+	 * The sections you folded, by key. Your server remembers them per home
+	 * (`ui_preferences.inbox_folded`, `tasks_folded`), so a section you fold,
+	 * such as your server's, is still folded the next time you open it.
 	 */
 	const folded = new SvelteSet<string>();
 	function setFolded(key: string, to: boolean) {
 		if (to) folded.add(key);
 		else folded.delete(key);
-		updateUiPreferences({ inbox_folded: [...folded] }).catch((e) => console.error('[InboxView] saving the folded sections failed:', e));
+		updateUiPreferences({ [pref('folded')]: [...folded] }).catch((e) => console.error('[InboxView] saving the folded sections failed:', e));
 	}
 
 	/** The sections you asked to see all of, by key. Each of the others shows its first few rows. */
@@ -909,13 +923,13 @@
 	}
 	/**
 	 * The page bar's path names the view, and the view's segment opens the
-	 * view menu: "Inbox / Calendar". The view changes the whole page, so its
+	 * view menu: "Tasks / Calendar". The view changes the whole page, so its
 	 * control sits where the page says what it is, in every view alike.
 	 */
 	const crumbs = usePageCrumbs(() => ({
-		glyph: crumbsForRoute('/inbox', 'Inbox').glyph,
+		glyph: crumbsForRoute(homeRoute, homeLabel).glyph,
 		crumbs: [
-			{ label: 'Inbox', route: '/inbox' },
+			{ label: homeLabel, route: homeRoute },
 			{ label: VIEWS.find((v) => v.id === view)?.label ?? 'List', menu: { kind: 'choices', items: viewItems } },
 		],
 	}));
@@ -927,18 +941,25 @@
 	 * view menu and the list's controls.
 	 */
 	usePageActions(() => (phone ? phoneControls : pageControls), { phone: true });
-	/** Each view, the default marked as such, then a way to make the one you are on the default. */
+	/**
+	 * Each view, the default marked as such, then a way to make the one you
+	 * are on the default. On the Threads page the List is ThreadsView's own,
+	 * so it leads the menu and the Graph has no default to set.
+	 */
 	const viewItems = (): ContextMenuItem[] => [
+		...(at === 'threads'
+			? [{ id: 'threads-list', label: 'List', role: 'menuitemradio', checked: false, action: () => windowShellStore.updateTab(tab.id, { route: '/threads' }) } satisfies ContextMenuItem]
+			: []),
 		...VIEWS.map(
 			(v): ContextMenuItem => ({
 				id: v.id,
-				label: v.id === defaultView ? `${v.label} (default)` : v.label,
+				label: v.id === defaultView && VIEWS.length > 1 ? `${v.label} (default)` : v.label,
 				role: 'menuitemradio',
 				checked: v.id === view,
 				action: () => setView(v.id),
 			}),
 		),
-		...(view === defaultView
+		...(view === defaultView || VIEWS.length < 2
 			? []
 			: [{ id: 'make-default', label: `Make ${VIEWS.find((x) => x.id === view)?.label} the default`, dividerBefore: true, action: () => makeDefault(view) } satisfies ContextMenuItem]),
 	];
@@ -992,8 +1013,13 @@
 <!-- An Inbox with nothing in it: what it is for, and the ways to start. -->
 {#snippet emptyInbox()}
 	<div class="inbox-empty">
-		<h2 class="h2">Your inbox is empty.</h2>
-		<p class="para">Tasks you add show up here. So do notes and questions from your server, once it has something to read.</p>
+		{#if tasksOnly}
+			<h2 class="h2">You have no open tasks.</h2>
+			<p class="para">Tasks you add show up here, under the day they are for.</p>
+		{:else}
+			<h2 class="h2">Your inbox is empty.</h2>
+			<p class="para">Tasks you add show up here. So do notes and questions from your server, once it has something to read.</p>
+		{/if}
 		{#if anyReminded}
 			<p class="para">
 				{#if nextBack}The next one comes back {remindPhrase(nextBack, now)}.{/if}
@@ -1106,7 +1132,7 @@
 	{/if}
 	<!-- A phone shows no title: the lit door says where you are, and the
 	     view menu's bar starts the page. -->
-	<Page title={phone ? undefined : "Inbox"} maxWidth="none" padding="none" scrollable={false} class="flex flex-col md:flex-row">
+	<Page title={phone ? undefined : homeLabel} maxWidth="none" padding="none" scrollable={false} class="flex flex-col md:flex-row">
 		<div
 			class="main"
 			class:list={listLeft && wide && !atEmpty}

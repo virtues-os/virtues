@@ -38,9 +38,8 @@
 		}
 	}
 
-	/** Tasks live in the Inbox. */
 	function openTasks() {
-		windowShellStore.openTabFromRoute("/inbox", { label: "Inbox", focusExisting: true });
+		windowShellStore.openTabFromRoute("/tasks", { label: "Tasks", focusExisting: true });
 	}
 </script>
 

@@ -55,6 +55,7 @@
 	import ProjectGlyph from '$lib/components/ProjectGlyph.svelte';
 	import { projectColor } from '$lib/sidebar/pin-colors';
 	import { newThreadDialog } from '$lib/stores/newThread.svelte';
+	import { newTaskDialog } from '$lib/stores/newTask.svelte';
 	import { memberIcon, memberName, openProject } from '$lib/utils/projectActions';
 	import { renameRef, ownedRef, untitled, isUntitled } from '$lib/refs/identity.svelte';
 	import {
@@ -576,6 +577,10 @@
 		windowShellStore.openTabFromRoute('/inbox', { label: 'Inbox', focusExisting: true });
 	}
 
+	function openTasks() {
+		windowShellStore.openTabFromRoute('/tasks', { label: 'Tasks', focusExisting: true });
+	}
+
 	function openWiki() {
 		windowShellStore.openTabFromRoute('/wiki', { label: 'Wiki', focusExisting: true });
 	}
@@ -585,15 +590,27 @@
 	}
 
 	/**
-	 * What each door does. Pages carries a + on hover: the word
-	 * is the list, the plus is a new one. The Inbox never shows a count: the
-	 * tasks on its page do not nag from the sidebar. The Wiki opens its front
-	 * page, whose links reach its sections.
+	 * What each door does. Pages and Tasks carry a + on hover: the word
+	 * is the list, the plus is a new one. Neither the Inbox nor Tasks shows a
+	 * count: what is on their pages does not nag from the sidebar. The Wiki
+	 * opens its front page, whose links reach its sections.
 	 */
 	const doorActions: Record<DoorId, { open: () => void; add?: { label: string; key?: string; run: (e: MouseEvent) => void } }> = {
 		'new-chat': { open: openCreateMenu },
 		pages: { open: openPages, add: { label: 'New page', key: 'mod+shift+n', run: newPage } },
 		threads: { open: openInbox },
+		tasks: {
+			open: openTasks,
+			add: {
+				label: 'New task',
+				key: 'mod+shift+e',
+				run: (e) => {
+					e.preventDefault();
+					e.stopPropagation();
+					newTaskDialog.open();
+				},
+			},
+		},
 		wiki: { open: openWiki },
 		storage: { open: openBookmarks },
 	};
@@ -961,24 +978,40 @@
 
 <!-- A group's head: the label folds the group; the chevron says so on
      approach and stays while the group is shut, because a folded group has
-     to be able to say so — absence reads as missing data, not a decision.
-     Every label folds. Projects' label used to be a door to the full list
-     with the fold moved onto its chevron, which made it the one head that
-     went somewhere when the others folded; the doors now sit behind the
-     head's ⋯, and one click means one thing across the column. -->
-{#snippet groupHead(id: string, label: string, rows: number, action?: import('svelte').Snippet, actionShown = false)}
+     to be able to say so. Absence reads as missing data, not a decision.
+     A head given `open` is a place of its own: its label opens that page
+     and its chevron, a button of its own, folds the group. Threads is the
+     one such head, since the threads listed under it have no door. -->
+{#snippet groupHead(id: string, label: string, rows: number, action?: import('svelte').Snippet, actionShown = false, open?: () => void)}
 	<div class="group-head" class:folded={folded(id)} style={foldStyle(rows)}>
-		<button
-			type="button"
-			class="group-label group-toggle"
-			aria-expanded={!folded(id)}
-			onclick={(e) => toggleGroup(id, e.currentTarget.parentElement as HTMLElement)}
-		>
-			<span>{label}</span>
-			<svg class="chev" width="9" height="6" viewBox="0 0 10 6" fill="none" aria-hidden="true">
-				<path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
-			</svg>
-		</button>
+		{#if open}
+			<button type="button" class="group-label" onclick={open}>
+				<span>{label}</span>
+			</button>
+			<button
+				type="button"
+				class="group-label group-toggle group-fold"
+				aria-expanded={!folded(id)}
+				aria-label={folded(id) ? `Show ${label.toLowerCase()}` : `Hide ${label.toLowerCase()}`}
+				onclick={(e) => toggleGroup(id, e.currentTarget.parentElement as HTMLElement)}
+			>
+				<svg class="chev" width="9" height="6" viewBox="0 0 10 6" fill="none" aria-hidden="true">
+					<path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+				</svg>
+			</button>
+		{:else}
+			<button
+				type="button"
+				class="group-label group-toggle"
+				aria-expanded={!folded(id)}
+				onclick={(e) => toggleGroup(id, e.currentTarget.parentElement as HTMLElement)}
+			>
+				<span>{label}</span>
+				<svg class="chev" width="9" height="6" viewBox="0 0 10 6" fill="none" aria-hidden="true">
+					<path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+				</svg>
+			</button>
+		{/if}
 		{#if action}
 			<span class="group-actions" class:shown={actionShown}>{@render action()}</span>
 		{/if}
@@ -1103,7 +1136,7 @@
 <!-- Threads: every active thread, in your order. A row takes a dropped row
      or tab; one thread opens at a time to show what is in it. -->
 <div class="threads-zone" role="group" aria-label="Threads">
-	{@render groupHead('threads', 'Threads', Math.max(1, activeThreads.length), threadHeadActions, false)}
+	{@render groupHead('threads', 'Threads', Math.max(1, activeThreads.length), threadHeadActions, false, openProjects)}
 	<div class="sidebar-expandable fold threads-scroll" class:expanded={!folded('threads')}>
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div
@@ -1466,6 +1499,13 @@
 
 	.group-label:hover {
 		color: var(--color-foreground-muted);
+	}
+
+	/* A head whose label opens a page folds from its chevron alone, which
+	   sits right after the label. */
+	.group-fold {
+		padding: 0 4px;
+		margin-left: 2px;
 	}
 
 	/* ONE MOTION for the fold: chevron and body share a duration (--fold-ms,

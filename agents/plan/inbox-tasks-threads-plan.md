@@ -1,7 +1,8 @@
 # Inbox, Tasks and Threads: one home each
 
-**Status:** open. Nothing is built. Written 2026-11-30 against `wave`, and
-revised the same day after an audit of the first draft.
+**Status:** open. Slice 1 is built on `wave` (2026-11-30); slices 0 and 2 to
+9 are not started. Written 2026-11-30 against `wave`, and revised the same day
+after an audit of the first draft.
 
 Today the Inbox is the only home for tasks and insights. It lists every open
 task by time, holds Triage and "Your server", and carries six views. Tasks,
@@ -270,6 +271,16 @@ Each has a default, which is what gets built if nothing else is said.
    switch using `InboxGraph`. `InboxView` keeps List and Letter. Remove the
    `TODO(2026-11-19)` in `InboxView` about moving `ThreadsView` onto it, which
    this replaces.
+   **Built 2026-11-30.** `InboxView` takes a `home` (`inbox`, `tasks`,
+   `threads`) that picks its views, its route, its title and the keys it
+   saves choices under (`tasks_arrange`, `tasks_folded`,
+   `tasks_default_view`). `TasksView` draws it with `home="tasks"`, which
+   leaves out notes, questions, suggestions and what your server needs.
+   `ThreadsView` draws it with `home="threads"` at `/threads?view=graph`.
+   The phone's door bar has Tasks too. An old link to `/inbox?view=calendar`
+   (or table, map, graph) opens the Inbox's List. Routing is tested in
+   `lib/tabs/homes.svelte.test.ts`. Checked in the browser with invented
+   tasks and threads.
 2. **Waiting on you.** Server. A route, `GET /api/inbox/waiting`, works out
    the message, email and invite items with the rule from slice 0. Because it
    works them out on each read, an item clears itself as soon as its condition

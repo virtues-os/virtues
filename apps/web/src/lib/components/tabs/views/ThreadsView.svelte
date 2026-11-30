@@ -5,7 +5,8 @@
 	 *   Active    open threads
 	 *   Archived  threads you finished or archived
 	 *
-	 * Tasks and insights live in the Inbox. A click opens a thread, J and K
+	 * Graph, beside the tabs, shows the same threads as a field of points.
+	 * Tasks live in Tasks. The sidebar's Threads heading opens this page. A click opens a thread, J and K
 	 * walk the list, Enter opens the chosen one, F2 renames it, C makes a new
 	 * thread. A row takes a dropped chat, page or pin.
 	 */
@@ -31,9 +32,20 @@
 		REF_DRAG_TYPE,
 	} from '$lib/utils/projectActions';
 	import { renameRef } from '$lib/refs/identity.svelte';
+	import { windowShellStore } from '$lib/stores/window-shell.svelte';
+	import InboxView from './InboxView.svelte';
 	import { onMount } from 'svelte';
 
-	let { tab: _tab, active = false }: { tab: Tab; active?: boolean } = $props();
+	let { tab, active = false }: { tab: Tab; active?: boolean } = $props();
+
+	/**
+	 * The page's two views: this List, and the Graph (`?view=graph`), which
+	 * is the split page the Inbox and Tasks draw, with the Graph alone.
+	 */
+	const graph = $derived(new URLSearchParams(tab.route.split('?')[1] ?? '').get('view') === 'graph');
+	function showGraph() {
+		windowShellStore.updateTab(tab.id, { route: '/threads?view=graph' });
+	}
 
 	type Filter = 'active' | 'archived';
 	const FILTERS: { id: Filter; label: string }[] = [
@@ -70,7 +82,7 @@
 	}
 
 	function onKey(e: KeyboardEvent) {
-		if (!active || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+		if (!active || graph || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
 		if (e.key === 'Enter' && e.target instanceof Element && e.target.closest('button, a, [role="dialog"]')) return;
 		if (newTaskDialog.isOpen || newThreadDialog.isOpen || dialogStore.pending) return;
 		const target = e.target;
@@ -146,12 +158,18 @@
 	/>
 {/snippet}
 
+{#if graph}
+<InboxView {tab} {active} home="threads" />
+{:else}
 <Page title="Threads" maxWidth="medium" {heading}>
 
-	<div class="filters" role="tablist" aria-label="Show">
-		{#each FILTERS as f (f.id)}
-			<button class="vt" role="tab" aria-selected={filter === f.id} onclick={() => (filter = f.id)}>{f.label}</button>
-		{/each}
+	<div class="tools">
+		<div class="filters" role="tablist" aria-label="Show">
+			{#each FILTERS as f (f.id)}
+				<button class="vt" role="tab" aria-selected={filter === f.id} onclick={() => (filter = f.id)}>{f.label}</button>
+			{/each}
+		</div>
+		<button type="button" class="vt" onclick={showGraph}>Graph</button>
 	</div>
 
 	{#if firstLoad}
@@ -242,12 +260,19 @@
 		</div>
 	{/if}
 </Page>
+{/if}
 
 <style>
+	.tools {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 4px;
+		margin: 24px 0 8px;
+	}
 	.filters {
 		display: flex;
 		gap: 4px;
-		margin: 24px 0 8px;
 	}
 	.vt {
 		height: 28px;

@@ -23,9 +23,8 @@ export function kindGlyph(url: string): string {
 	if (url.startsWith('/chat')) return 'chats';
 	if (url.startsWith('/thread/')) return 'projects';
 	if (/^\/(sites?|skill|server-task)(\/|$)/.test(url)) return 'skills';
-	// A task, linked by `?task=`. A pin made before Tasks joined the
-	// Threads door still says /tasks, and opens the door's Tasks view.
-	if (url.startsWith('/tasks')) return 'tasks';
+	// The Tasks door, and a task's own page.
+	if (/^\/tasks?(\/|\?|$)/.test(url)) return 'tasks';
 	if (url.startsWith('/threads')) return 'projects';
 	if (url.startsWith('/wiki')) return 'wiki';
 	if (url.startsWith('/day/')) return 'day';

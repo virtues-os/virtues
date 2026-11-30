@@ -56,7 +56,8 @@ export interface CrumbPath {
 /** A door in the sidebar and the routes that sit under it. */
 const DOORS: { prefixes: string[]; root: Crumb; glyph: string }[] = [
 	{ prefixes: ['/page'], root: { label: 'Pages', route: '/page', menu: { kind: 'pages' } }, glyph: 'pages' },
-	{ prefixes: ['/threads', '/thread', '/task', '/insight'], root: threadsCrumb(), glyph: 'projects' },
+	{ prefixes: ['/tasks', '/task'], root: { label: 'Tasks', route: '/tasks' }, glyph: 'tasks' },
+	{ prefixes: ['/threads', '/thread', '/insight'], root: threadsCrumb(), glyph: 'projects' },
 	{ prefixes: ['/sites', '/site'], root: { label: 'Sites', route: '/sites', menu: { kind: 'sites' } }, glyph: 'skills' },
 ];
 
