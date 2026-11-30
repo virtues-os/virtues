@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TaskReminder } from '$lib/api/client';
-import { readReminder, remindChoices, remindLabel, remindPhrase, reminderState } from './reminders';
+import { backLabel, readReminder, remindChoices, remindDay, remindLabel, remindPhrase, reminderState } from './reminders';
 
 // An invented clock: a Thursday, half past one in the afternoon.
 const NOW = new Date(2026, 2, 12, 13, 30);
@@ -14,7 +14,7 @@ const task = (reminders: TaskReminder[], due: { on?: string; at?: Date } = {}) =
 
 describe('reminderState', () => {
 	it('leaves a task with no reminders in the Inbox', () => {
-		expect(reminderState(task([]), NOW)).toEqual({ hiddenUntil: null, cameBackAt: null, upcoming: [] });
+		expect(reminderState(task([]), NOW)).toEqual({ hiddenUntil: null, cameBackAt: null, cameBackFrom: null, upcoming: [] });
 	});
 
 	it('keeps a task out until its reminder, then brings it back', () => {
@@ -23,6 +23,7 @@ describe('reminderState', () => {
 		const later = reminderState(one, at(12, 15, 1));
 		expect(later.hiddenUntil).toBeNull();
 		expect(later.cameBackAt).toEqual(at(12, 15));
+		expect(later.cameBackFrom).toEqual(at(12, 13));
 	});
 
 	it('brings a task back at each of two reminders asked for together', () => {
@@ -67,6 +68,25 @@ describe('the reminder menu', () => {
 		expect(remindChoices(at(12, 17, 30)).map((c) => c.name)).toEqual(['In an hour', 'Tomorrow', 'Next week']);
 	});
 
+	it('names Monday when it is three days off or less, and Sunday for tomorrow on a Saturday', () => {
+		expect(remindChoices(at(13, 15, 10)).map((c) => [c.name, c.at])).toEqual([
+			['In an hour', '4:10 PM'],
+			['This evening', '6:00 PM'],
+			['Tomorrow', '8:00 AM'],
+			['Monday', '8:00 AM'],
+		]);
+		expect(remindChoices(at(14, 10)).map((c) => c.name)).toEqual(['In an hour', 'This evening', 'Sunday', 'Monday']);
+	});
+
+	it('says the day alone beside a time, and where a task came back from', () => {
+		expect(remindDay(at(12, 18), NOW)).toBe('Today');
+		expect(remindDay(at(13, 8), NOW)).toBe('Tomorrow');
+		expect(remindDay(at(16, 8), NOW)).toBe('Monday');
+		expect(backLabel(at(12, 9), NOW)).toBe('Back from earlier');
+		expect(backLabel(at(11, 9), NOW)).toBe('Back from yesterday');
+		expect(backLabel(at(10, 9), NOW)).toBe('Back from Tuesday');
+	});
+
 	it('goes to the next Monday when today is Monday', () => {
 		expect(remindChoices(at(16, 9)).at(-1)?.when).toEqual(at(23, 8));
 	});
@@ -74,7 +94,7 @@ describe('the reminder menu', () => {
 	it('says when in a sentence and in a row', () => {
 		expect(remindPhrase(at(12, 15), NOW)).toBe('at 3:00 PM');
 		expect(remindPhrase(at(13, 8), NOW)).toBe('tomorrow at 8:00 AM');
-		expect(remindPhrase(at(16, 8), NOW)).toBe('on Monday at 8:00 AM');
+		expect(remindPhrase(at(16, 8), NOW)).toBe('Monday at 8:00 AM');
 		expect(remindLabel(at(12, 15), NOW)).toBe('3:00 PM');
 		expect(remindLabel(at(13, 8), NOW)).toBe('Tomorrow 8:00 AM');
 		expect(remindLabel(at(16, 8), NOW)).toBe('Mon 8:00 AM');

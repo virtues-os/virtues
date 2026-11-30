@@ -67,6 +67,7 @@
 <div
 	bind:this={submenuRef}
 	class="submenu"
+	data-context-submenu
 	class:open-left={openDirection === 'left'}
 	style="top: {position.y}px; left: {position.x}px"
 	role="menu"

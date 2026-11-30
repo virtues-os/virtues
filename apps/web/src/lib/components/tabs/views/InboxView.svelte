@@ -92,7 +92,8 @@
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { subjectName, subjectUrl } from '$lib/tasks/homes';
 	import { isClosed, toggleTaskDone } from '$lib/tasks/actions';
-	import { remindLabel, remindPhrase, reminderState } from '$lib/tasks/reminders';
+	import { remindChoices, remindLabel, remindPhrase, reminderState } from '$lib/tasks/reminders';
+	import { reducedMotion } from '$lib/stores/motion.svelte';
 	import { newProject, openProject } from '$lib/utils/projectActions';
 
 	let { tab, active = false }: { tab: Tab; active?: boolean } = $props();
@@ -170,6 +171,11 @@
 	let showReminded = $state(false);
 	/** Some task is out until a reminder, which an empty Inbox says, so it is not mistaken for a finished one. */
 	const anyReminded = $derived(!showReminded && tasksStore.open.some((t) => reminderState(t, now).hiddenUntil !== null));
+	/** When the next task set for later comes back. */
+	const nextBack = $derived.by(() => {
+		const times = tasksStore.open.flatMap((t) => reminderState(t, now).hiddenUntil ?? []);
+		return times.length > 0 ? new Date(Math.min(...times.map((d) => d.getTime()))) : null;
+	});
 	const nameOf = (p: Pick<ProjectSummary, 'name'>) => p.name || 'Untitled thread';
 
 	const items = $derived(
@@ -335,34 +341,76 @@
 	function moveThreads(ids: string[]) {
 		projectStore.reorder(ids).catch(orderFailed);
 	}
-	// ── reminders ──────────────────────────────────────────────────────────
-	/** The thing the reminder bar is asking about, by key. */
-	let reminding = $state<string | null>(null);
-	const remindItem = $derived.by(() =>
-		reminding ? (items.find((it) => it.key === reminding && it.task) ?? (current?.key === reminding && current.task ? current : null)) : null,
-	);
-	function askRemind(key: string) {
-		reminding = key;
+	// ── later ──────────────────────────────────────────────────────────────
+	/**
+	 * The task whose Later times are open, and whether the keyboard opened
+	 * them. In the list they open under the row's clock; anywhere else (the
+	 * table, a folded section) in a bar over the page.
+	 */
+	let later = $state<{ key: string; keys: boolean } | null>(null);
+	/** Whether the list shows a task's row, so its Later times can open under its clock. */
+	const inList = (key: string) =>
+		listLeft && listReady && sections.some((s) => !shownFolded.has(s.key) && s.rows.some((r) => r.key === key));
+	const laterBarItem = $derived.by(() => {
+		if (!later || inList(later.key)) return null;
+		const key = later.key;
+		return items.find((it) => it.key === key && it.task) ?? (current?.key === key && current.task ? current : null);
+	});
+	function askLater(key: string, keys = true) {
+		later = { key, keys };
 	}
-	/** Put a task off until `when`. It leaves the list, and the toast is the way back. */
-	async function remindAt(it: InboxItem, when: Date) {
-		reminding = null;
+	/** The row whose clock hand turns, and the row that slides as it leaves or comes back. */
+	let sweeping = $state<string | null>(null);
+	let moving = $state<string | null>(null);
+	/** The hand turns before the row goes, so you see what happened to it. */
+	const SWEEP_MS = 300;
+	/** Mark a row to slide while it leaves or comes back, then stop. */
+	function slideRow(key: string) {
+		moving = key;
+		setTimeout(() => {
+			if (moving === key) moving = null;
+		}, 600);
+	}
+	/** Set a task for later, at `when`. It leaves the list, and the toast is the way back. */
+	async function laterAt(it: InboxItem, when: Date) {
+		later = null;
 		const task = it.task;
 		if (!task) return;
+		if (!reducedMotion() && inList(it.key)) {
+			sweeping = it.key;
+			await new Promise((r) => setTimeout(r, SWEEP_MS));
+		}
+		slideRow(it.key);
 		try {
 			const saved = await tasksStore.remind(task.id, when);
 			const made = (saved.reminders ?? []).find((r) => new Date(r.remind_at).getTime() === when.getTime());
-			toast(`You'll see it again ${remindPhrase(when, new Date())}`, {
+			toast(`Back ${remindPhrase(when, new Date())}`, {
 				description: task.title,
-				action: made ? { label: 'Undo', onClick: () =>
-							void tasksStore.unremind(task.id, made.id).catch((e) =>
-								toast.error("Your server couldn't bring that task back", { description: e instanceof Error ? e.message : undefined }),
-							) } : undefined,
+				action: made
+					? {
+							label: 'Undo',
+							onClick: () => {
+								slideRow(it.key);
+								void tasksStore.unremind(task.id, made.id).catch((e) =>
+									toast.error("Your server couldn't bring that task back", { description: e instanceof Error ? e.message : undefined }),
+								);
+							},
+						}
+					: undefined,
 			});
 		} catch (e) {
-			console.error('[InboxView] saving the reminder failed:', e);
+			console.error('[InboxView] setting the task for later failed:', e);
 			toast.error("Your server couldn't move that task to later", { description: 'The task is still here. Try again' });
+		} finally {
+			if (sweeping === it.key) sweeping = null;
 		}
+	}
+	/** The times on offer in the row menu's Later submenu, then the way to type one. */
+	function laterItems(it: InboxItem): ContextMenuItem[] {
+		return [
+			...remindChoices(new Date()).map((c): ContextMenuItem => ({ id: `later:${c.name}`, label: c.name, shortcut: c.at, action: () => void laterAt(it, c.when) })),
+			{ id: 'later:pick', label: 'Pick a day or time…', shortcut: 'H', dividerBefore: true, action: () => askLater(it.key, false) },
+		];
 	}
 	/** Finish a task from its check in the list, with the way back. A task that recurs says its own. */
 	async function finish(it: InboxItem) {
@@ -386,7 +434,7 @@
 	/** The menu a right-click on a row opens. */
 	function rowMenu(e: MouseEvent, it: InboxItem) {
 		const menu: ContextMenuItem[] = [];
-		if (it.task && !it.reminded) menu.push({ id: 'remind', label: 'Later', icon: 'mynaui:clock-circle', shortcut: 'H', action: () => askRemind(it.key) });
+		if (it.task && !it.reminded) menu.push({ id: 'later', label: 'Later', icon: 'mynaui:clock-circle', submenu: laterItems(it) });
 		if (it.kind === 'task' && it.task) menu.push({ id: 'done', label: 'Mark done', icon: 'mynaui:check', shortcut: 'X', action: () => finish(it) });
 		if (it.kind === 'task' && it.task && it.triage) menu.push({ id: 'keep', label: 'Keep as is', icon: 'mynaui:archive', shortcut: 'E', action: () => void keepAsIs(it.task!) });
 		if (it.suggestion) {
@@ -797,11 +845,11 @@
 		// Enter on a focused button or link is that control's, not the list's.
 		if (e.key === 'Enter' && e.target instanceof Element && e.target.closest('button, a, [role="dialog"]')) return;
 		if (newTaskDialog.isOpen || newThreadDialog.isOpen || dialogStore.pending) return;
-		// The reminder bar has the keys while it is open. Escape closes it.
-		if (reminding) {
+		// The Later times have the keys while they are open. Escape closes them.
+		if (later) {
 			if (e.key === 'Escape') {
 				e.preventDefault();
-				reminding = null;
+				later = null;
 			}
 			return;
 		}
@@ -829,7 +877,7 @@
 			void newProject();
 		} else if (e.key === 'h' && listLeft && current?.task && !current.reminded) {
 			e.preventDefault();
-			askRemind(current.key);
+			askLater(current.key);
 		} else if (e.key === 'Escape' && (!atRest || current)) {
 			letGo();
 		} else if (e.key === 'j' || e.key === 'ArrowDown') {
@@ -938,8 +986,8 @@
 		<p class="para">Tasks you add show up here. So do notes and questions from your server, once it has something to read.</p>
 		{#if anyReminded}
 			<p class="para">
-				The tasks you set for later are out until their time.
-				<TextAction inline onclick={() => (showReminded = true)}>Show them</TextAction>.
+				{#if nextBack}The next one comes back {remindPhrase(nextBack, now)}.{/if}
+				<TextAction inline onclick={() => (showReminded = true)}>Show tasks set for later</TextAction>.
 			</p>
 		{/if}
 		<div class="inbox-empty-acts">
@@ -1024,11 +1072,16 @@
 		<div class="empty-scene" transition:fade>
 			<Background position="70% 100%" />
 			<div class="zero-words">
-				<p class="zero-line lq">Nothing needs you today.</p>
 				{#if upkeepRows.length > 0}
+					<p class="zero-line lq">Nothing needs you today.</p>
 					<button type="button" class="zero-note lq" onclick={() => pick(upkeepRows[0].key)}>Your server needs a look</button>
 				{:else if anyReminded}
-					<button type="button" class="zero-note lq" onclick={() => (showReminded = true)}>Show tasks set for later</button>
+					<p class="zero-line lq">Nothing needs you now.</p>
+					<button type="button" class="zero-note lq" onclick={() => (showReminded = true)}>
+						{nextBack ? `The next one comes back ${remindPhrase(nextBack, now)}` : 'Show tasks set for later'}
+					</button>
+				{:else}
+					<p class="zero-line lq">Nothing needs you today.</p>
 				{/if}
 			</div>
 		</div>
@@ -1117,7 +1170,13 @@
 						onSubject={(link) => windowShellStore.openTabFromRoute(subjectUrl(link), { label: subjectName(link), focusExisting: true })}
 						onMoveThread={arrange === 'threads' ? moveThreads : undefined}
 						onMoveTask={arrange === 'threads' ? moveTask : undefined}
-						onRemind={askRemind}
+						onLater={(key, when) => {
+							const it = items.find((x) => x.key === key);
+							if (it) void laterAt(it, when);
+						}}
+						bind:later
+						{sweeping}
+						{moving}
 						onDone={finish}
 						onMenu={rowMenu}
 						under={wide ? undefined : rowUnder}
@@ -1265,13 +1324,13 @@
 		/>
 	{/if}
 
-	{#if remindItem}
-		<!-- The reminder bar: in the middle of the page, over the list and the thing beside it. -->
+	{#if laterBarItem}
+		<!-- Later for a task with no row in the list to open under: a bar over the page. -->
 		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-		<div class="remind-veil" onclick={() => (reminding = null)}>
+		<div class="remind-veil" onclick={() => (later = null)}>
 			<div class="remind-bar" role="dialog" aria-label="Later" tabindex="-1" onclick={(e) => e.stopPropagation()}>
-				<p class="remind-about">When should {remindItem.title} come back?</p>
-				<RemindChoices {now} onPick={(when) => remindAt(remindItem, when)} />
+				<p class="remind-about">When should {laterBarItem.title} come back?</p>
+				<RemindChoices {now} numbered={later?.keys ?? false} onPick={(when) => laterAt(laterBarItem, when)} />
 			</div>
 		</div>
 	{/if}

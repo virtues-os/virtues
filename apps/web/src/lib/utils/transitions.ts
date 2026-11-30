@@ -129,6 +129,21 @@ export function floatOut(node: Element, params: { duration?: number } = {}): Tra
 }
 
 /**
+ * A list row set aside for later, or put back by Undo: it slides a little
+ * to the right as it fades, and the rows under it close up. The same motion
+ * plays backwards when it returns. Under reduced motion it only fades.
+ */
+export function setAside(node: Element): TransitionConfig {
+	if (reducedMotion()) return reducedFade(node);
+	const height = (node as HTMLElement).offsetHeight;
+	return {
+		duration: 220,
+		easing: easePremium,
+		css: (t) => `overflow: hidden; height: ${t * height}px; opacity: ${t}; transform: translateX(${(1 - t) * 12}px)`,
+	};
+}
+
+/**
  * For a see-through layer that only catches clicks (a menu's backdrop): it
  * stays while what it holds plays its exit, and stops taking the pointer at
  * once so the next click reaches the page.

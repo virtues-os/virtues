@@ -11,12 +11,26 @@
 	import { floatOut, originFor, release } from '$lib/utils/transitions';
 	import { focusOwner, pointFocusAt, type PointedAt } from './activeDescendant';
 	import type { Placement } from '@floating-ui/dom';
+	import { aimingAt, type Point } from './aim';
 
 	let menuRef = $state<HTMLElement | null>(null);
 	let menuRect = $state<DOMRect | null>(null);
 	/** Where the menu grows from: the pointer, or the side facing its anchor. */
 	let origin = $state('top left');
 	let itemRects = $state<Map<string, DOMRect>>(new Map());
+	/** The pointer's last two places, to tell a trip toward an open submenu from a move down the menu. */
+	let pointerFrom: Point | null = null;
+	let pointerAt: Point | null = null;
+	function trackPointer(e: PointerEvent) {
+		pointerFrom = pointerAt;
+		pointerAt = { x: e.clientX, y: e.clientY };
+	}
+	/** Whether the pointer is on its way into the open submenu. */
+	function headedForSubmenu(): boolean {
+		const el = document.querySelector('[data-context-submenu]');
+		if (!el || !pointerFrom || !pointerAt) return false;
+		return aimingAt(pointerFrom, pointerAt, el.getBoundingClientRect());
+	}
 
 	// Use the new floating hook for smart positioning
 	const floating = useFloating(
@@ -215,6 +229,7 @@
 		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 		<div
 			bind:this={menuRef}
+			onpointermove={trackPointer}
 			class="context-menu"
 			id={MENU_ID}
 			style="top: {menuPosition.y}px; left: {menuPosition.x}px"
@@ -237,9 +252,12 @@
 						focused={contextMenu.focusedIndex === index}
 						onHover={() => {
 							contextMenu.focusedIndex = index;
-							// Onto a sibling row: its submenu, if one is open, goes.
+							// Onto a sibling row: its submenu, if one is open, goes, unless
+							// the pointer is crossing this row on its way into the submenu.
+							// Then it gets a moment to arrive, and arriving keeps it open.
 							if (contextMenu.openSubmenuId && contextMenu.openSubmenuId !== item.id) {
-								contextMenu.closeSubmenu();
+								if (headedForSubmenu()) contextMenu.scheduleSubmenuClose(300);
+								else contextMenu.closeSubmenu();
 							}
 							// Update rect when hovering for submenu positioning
 							const wrapper = document.querySelector(`[data-item-id="${item.id}"]`);

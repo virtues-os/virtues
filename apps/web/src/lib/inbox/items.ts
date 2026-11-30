@@ -52,6 +52,8 @@ export interface InboxItem {
 	triage?: boolean;
 	/** When a reminder brought the task back, which puts it first under Today. */
 	cameBackAt?: Date;
+	/** When you set it for later, before it came back. */
+	cameBackFrom?: Date;
 	note?: Note;
 	attention?: AttentionItem;
 	question?: Question;
@@ -365,6 +367,7 @@ export function buildItems(src: {
 			reminded: reminders.hiddenUntil ? { until: reminders.hiddenUntil, label: remindLabel(reminders.hiddenUntil, now) } : undefined,
 			triage: needsTriage(t) || undefined,
 			cameBackAt: reminders.cameBackAt ?? undefined,
+			cameBackFrom: reminders.cameBackFrom ?? undefined,
 			title: t.title,
 			meta: taskWhen(t, now) || 'No date',
 			threadId: home(t.thread_id),

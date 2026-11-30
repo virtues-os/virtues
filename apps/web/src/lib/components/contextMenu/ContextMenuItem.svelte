@@ -43,15 +43,22 @@
 		}
 	}
 
+	/** A submenu opens after the pointer rests on its row a moment, so passing over the row does not flash it. */
+	const OPEN_AFTER_MS = 80;
+	let openTimer: ReturnType<typeof setTimeout> | null = null;
+
 	function handleMouseEnter() {
 		onHover?.();
 		item.onMouseEnter?.();
 		if (item.submenu) {
-			contextMenu.openSubmenu(item.id);
+			if (contextMenu.openSubmenuId === item.id) contextMenu.cancelSubmenuClose();
+			else openTimer = setTimeout(() => contextMenu.openSubmenu(item.id), OPEN_AFTER_MS);
 		}
 	}
 
 	function handleMouseLeave() {
+		if (openTimer) clearTimeout(openTimer);
+		openTimer = null;
 		item.onMouseLeave?.();
 		if (item.submenu && contextMenu.openSubmenuId === item.id) {
 			contextMenu.scheduleSubmenuClose();
