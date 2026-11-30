@@ -304,7 +304,7 @@ fn publish_blocks(nodes: Vec<Node>, out: &mut Collected) -> Vec<Node> {
     let mut kept = Vec::with_capacity(nodes.len());
     for mut node in nodes {
         match node.kind.as_str() {
-            "applet" => out.embeds_left_out += 1,
+            "site" => out.embeds_left_out += 1,
             "figure" => publish_figure(&node, &mut kept, out),
             // A figure fence that did not convert holds the figure's fields,
             // record ids among them, as code.

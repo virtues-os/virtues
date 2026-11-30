@@ -391,7 +391,14 @@ In order.
          `applet_id`) follow, and the saved-file rewrite renames the columns
          in saved skills. Other JSON keys called `applet_id`, in tool
          results and the `/` menu, change with the Rust names in part 4.
-      3. The page block's node name, through a contract version.
+      3. The page block's node name, through a contract version. Built on
+         `wave` as contract version 4: the node is `site`, with
+         `"formerly": ["applet"]`. The server reads an element stored under
+         a former name as the new node and records it, so the repair it
+         runs when it opens a page (`put_back_in_contract`) writes the
+         block back as `site`, keeping its attributes and id, before any
+         app binds. Apps on contract 3 are refused a page at 4, as with
+         every bump, and take the new web bundle from their server.
       4. Rust modules and types, and the command `virtues skill`.
       5. The web app's identifiers.
       6. The repo folder and the crate, with piece 6's paths, and the lints

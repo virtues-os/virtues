@@ -792,7 +792,7 @@ fn leaf_md(c: &Contract, n: &Node, in_table: bool) -> String {
             format!("![{}]({})", name.replace('|', "&#124;"), destination(&src))
         }
         "table" => table_md(c, n),
-        "applet" => {
+        "site" => {
             let mut s = String::new();
             node_html(c, n, &Options { ids: false }, &mut s);
             s

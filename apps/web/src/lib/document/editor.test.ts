@@ -424,7 +424,7 @@ describe('a click below the last block', () => {
 			],
 			[
 				'<blockquote><p>Quote</p><virtues-applet ref="sleep-week"></virtues-applet></blockquote>',
-				'[["blockquote",["paragraph","Quote"],["applet"],["paragraph","x"]]]',
+				'[["blockquote",["paragraph","Quote"],["site"],["paragraph","x"]]]',
 			],
 			['<ul><li><p>Item</p><hr></li></ul>', '[["bulletList",["listItem",["paragraph","Item"],["horizontalRule"],["paragraph","x"]]]]'],
 			['<p>Intro</p><img src="/api/media/harbour.png">', '[["paragraph","Intro"],["image"],["paragraph","x"]]'],
@@ -1537,7 +1537,7 @@ describe('node views', () => {
 			const { doc } = pageDoc(FIXTURE);
 			bind(doc);
 			expect(mounted.some((m) => m.name === 'AppletNode')).toBe(false);
-			const applet = observers.find((o) => o.el?.classList.contains('doc-widget-applet'));
+			const applet = observers.find((o) => o.el?.classList.contains('doc-widget-site'));
 			const placeholder = applet?.el?.querySelector('.doc-applet-placeholder');
 			expect(placeholder?.textContent).toBe('sleep-week');
 			// Named once its name is read, as the mounted applet is named, and
@@ -3313,7 +3313,7 @@ describe('the page moving under a panel, a menu or a picker', () => {
 			'paragraph:Added on the phone first.',
 			'heading:Moved: Trip to Lisbon',
 			'paragraph:Lunch with Nick on Friday.',
-			'applet:',
+			'site:',
 		]);
 	});
 

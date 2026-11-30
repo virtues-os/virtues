@@ -465,7 +465,7 @@ fn similar(a: &Node, b: &Node, aw: &Words, bw: &Words) -> bool {
     match a.kind.as_str() {
         "figure" => return attr(a, "kind") == attr(b, "kind"),
         "image" | "audio" | "video" | "file" => return attr(a, "src") == attr(b, "src"),
-        "applet" => return attr(a, "ref") == attr(b, "ref"),
+        "site" => return attr(a, "ref") == attr(b, "ref"),
         _ => {}
     }
     let ((a_words, a_total), (b_words, b_total)) = (aw, bw);

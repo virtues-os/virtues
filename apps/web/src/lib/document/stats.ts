@@ -6,7 +6,7 @@ import type { Mark, Node as PmNode } from '@tiptap/pm/model';
 import type { DocStats } from '$lib/components/pages/stats';
 
 /** Block widgets the media count counts. */
-export const MEDIA_TYPES = new Set(['image', 'audio', 'video', 'file', 'applet']);
+export const MEDIA_TYPES = new Set(['image', 'audio', 'video', 'file', 'site']);
 
 /** What an inline widget reads as: a mention as its name, anything else as nothing. */
 function leafText(node: PmNode): string {

@@ -299,7 +299,7 @@ export function appletCommands(applets: Applet[], at: Anchor): TreeCommand[] {
 			keywords: [a.id, ...(a.description ? [a.description.toLowerCase()] : [])],
 			icon: 'mynaui:grid',
 			run: (editor: Editor) => {
-				const type = editor.schema.nodes.applet;
+				const type = editor.schema.nodes.site;
 				if (!type) return;
 				const pos = at.resolve() ?? editor.state.selection.from;
 				insertBlock(editor, { from: pos, to: pos }, type.create({ ref: a.id }));

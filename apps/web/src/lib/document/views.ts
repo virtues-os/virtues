@@ -30,7 +30,7 @@ export function pageNodeViews(): Extras {
 			audio: media,
 			video: media,
 			file: media,
-			applet: {
+			site: {
 				selectable: true,
 				draggable: true,
 				addNodeView: () => svelteNodeView(AppletNode, 'div', { lazy: true, placeholder: appletPlaceholder }),
