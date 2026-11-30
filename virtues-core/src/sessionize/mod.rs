@@ -100,6 +100,7 @@ pub fn spawn(pool: PgPool) {
         let mut message_since: Option<DateTime<Utc>> = None;
         let mut thread_since: HashMap<Kind, DateTime<Utc>> = HashMap::new();
         let mut browsing_since: Option<DateTime<Utc>> = None;
+        let mut healed_at: Option<DateTime<Utc>> = None;
         loop {
             ticker.tick().await;
             let started = Utc::now();
@@ -150,6 +151,13 @@ pub fn spawn(pool: PgPool) {
                     }
                 }
                 Err(e) => tracing::warn!(error = %e, "browsing pass failed"),
+            }
+            // Once a day, re-cut any run holding fewer pages than it says.
+            if healed_at.is_none_or(|t| Utc::now() - t >= chrono::Duration::days(1)) {
+                match browsing::heal(&pool).await {
+                    Ok(_) => healed_at = Some(Utc::now()),
+                    Err(e) => tracing::warn!(error = %e, "browsing check failed"),
+                }
             }
             // Then title what closed. A failure leaves the conversations
             // untitled and is tried again later.

@@ -175,6 +175,10 @@ impl SemanticSearchTool {
             "message_session" | "email_session" | "ai_chat_session" | "audio_session" => Some(r.record_id.clone()),
             _ => None,
         };
+        // No model reads your browsing (the project owner, 2026-11-30: "No
+        // model"), so runs of browsing stay out of what this tool hands the
+        // model. They are still found by your own search on the server.
+        results.retain(|r| !MODEL_NEVER_SEES.contains(&r.ontology.as_str()));
         results = collapse(results, conversation_of, CONVERSATION_SLOTS);
         results.truncate(want);
         // An untitled conversation hit is named by its day, as its page is.
@@ -184,19 +188,13 @@ impl SemanticSearchTool {
             .filter(|r| is_conversation(&r.ontology))
             .map(|r| r.record_id.clone())
             .collect();
-        let mut session_labels: std::collections::HashMap<String, String> =
+        let session_labels: std::collections::HashMap<String, String> =
             crate::api::conversations::labels(&self.pool, &session_ids)
                 .await
                 .map_err(|e| ToolError::ExecutionFailed(format!("Semantic search failed: {}", e)))?
                 .into_iter()
                 .collect();
-        let browsing_ids: Vec<String> =
-            results.iter().filter(|r| r.ontology == "browsing_session").map(|r| r.record_id.clone()).collect();
-        session_labels.extend(
-            crate::api::browsing::labels(&self.pool, &browsing_ids)
-                .await
-                .map_err(|e| ToolError::ExecutionFailed(format!("Semantic search failed: {}", e)))?,
-        );
+
 
         // Each hit's time on the owner's clock, and spelled out with its
         // weekday, so the reply quotes a time instead of converting one.
@@ -238,15 +236,12 @@ impl SemanticSearchTool {
                     route
                 } else if is_conversation(&r.ontology) {
                     format!("/conversation/{}", r.record_id)
-                } else if r.ontology == "browsing_session" {
-                    format!("/browsing/{}", r.record_id)
+
                 } else {
                     format!("/record/{}/{}", r.ontology, r.record_id)
                 };
                 let title = match r.ontology.as_str() {
-                    o if is_conversation(o) || o == "browsing_session" => {
-                        session_labels.get(&r.record_id).cloned().or_else(|| r.title.clone())
-                    }
+                    o if is_conversation(o) => session_labels.get(&r.record_id).cloned().or_else(|| r.title.clone()),
                     _ => r.title.clone(),
                 };
                 let mut hit = serde_json::json!({
@@ -298,6 +293,9 @@ impl SemanticSearchTool {
     }
 }
 
+/// Ontologies this tool never returns to the model.
+const MODEL_NEVER_SEES: &[&str] = &["browsing_session"];
+
 /// The most results one message conversation may hold.
 const CONVERSATION_SLOTS: usize = 2;
 
@@ -333,7 +331,6 @@ fn normalize_domain(raw: &str) -> Vec<String> {
             &["communication_message", "message_session"]
         }
         "email" | "emails" | "mail" => &["communication_email", "email_session"],
-        "browsing" | "web" | "history" | "browser" | "websites" => &["browsing_session"],
         "transcription" | "transcript" | "transcripts" | "audio" | "recording" => {
             &["communication_transcription"]
         }

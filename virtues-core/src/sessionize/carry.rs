@@ -138,8 +138,9 @@ async fn move_thread_items(tx: &mut PgConnection, base: &str, old_id: &str, to: 
 /// - A session that is gone takes its links with it, and one that lost
 ///   members keeps its links without their reasons, which were written from
 ///   its words.
-/// - A session that is gone leaves the search index. One that changed is
-///   embedded again by the indexer, because its text changed.
+/// - A session that is gone, or lost members, leaves the search index at once;
+///   the indexer embeds a changed one again from its new text. Text a model
+///   wrote about it elsewhere goes too ([`forget_model_text`]).
 /// - A thread item that named an old id moves with it, or goes with it
 ///   ([`move_thread_items`]).
 ///
@@ -219,6 +220,68 @@ pub async fn settle(
     .bind(lost_ids)
     .execute(&mut *tx)
     .await?;
-    crate::search::evict::evict_records(&mut *tx, &[ontology], &gone).await?;
+    // A session that is gone leaves search. So does one that lost members:
+    // its search text holds their words until the indexer embeds it again
+    // from what is left, which it does because its text changed.
+    let out_of_search: Vec<String> = gone.iter().chain(lost_ids).cloned().collect();
+    crate::search::evict::evict_records(&mut *tx, &[ontology], &out_of_search).await?;
+    if let Some(base) = page_base(ontology) {
+        forget_model_text(tx, base, &out_of_search, lost_ids).await?;
+    }
     Ok(gone)
+}
+
+/// What a model wrote about a session outside its own row goes with the
+/// words it was written from: the reason on a thread item it filed, and an
+/// open `file` or story-arc suggestion that names the session. For a session
+/// that only lost members, the item stays, without its reason.
+async fn forget_model_text(tx: &mut PgConnection, base: &str, ids: &[String], lost_ids: &[String]) -> Result<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let routes: Vec<String> = ids.iter().map(|id| format!("{base}/{id}")).collect();
+    let lost_routes: Vec<String> = lost_ids.iter().map(|id| format!("{base}/{id}")).collect();
+    sqlx::query(
+        "UPDATE app_thread_items i SET reason = NULL \
+         FROM unnest($1::text[]) r(url) \
+         WHERE i.added_by = 'model' AND i.reason IS NOT NULL AND (i.url = r.url OR i.url LIKE r.url || '?%')",
+    )
+    .bind(&lost_routes)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "DELETE FROM app_suggestions s USING unnest($1::text[]) r(url) \
+         WHERE s.status = 'open' AND s.kind = 'file' \
+           AND (s.payload->>'route' = r.url OR s.payload->>'route' LIKE r.url || '?%')",
+    )
+    .bind(&routes)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "DELETE FROM app_thread_suggestions s \
+         WHERE s.status = 'open' AND s.source = 'arc' \
+           AND EXISTS (SELECT 1 FROM jsonb_array_elements(s.evidence) e WHERE e->>'route' = ANY($1))",
+    )
+    .bind(&routes)
+    .execute(&mut *tx)
+    .await?;
+    Ok(())
+}
+
+/// When a re-cut after a deletion fails, take these sessions out of search
+/// now and open them, so the next background pass, which re-cuts every open
+/// session, cuts them again from the members that are left. `table` is the
+/// kind's session table.
+pub async fn cut_again_later(pool: &sqlx::PgPool, table: &str, ontology: &str, ids: &[String]) -> Result<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let mut tx = pool.begin().await?;
+    sqlx::query(&format!("UPDATE {table} SET is_open = true, closed_by = NULL WHERE id = ANY($1)"))
+        .bind(ids)
+        .execute(&mut *tx)
+        .await?;
+    crate::search::evict::evict_records(&mut *tx, &[ontology], ids).await?;
+    tx.commit().await?;
+    Ok(())
 }

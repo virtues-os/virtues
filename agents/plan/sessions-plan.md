@@ -612,11 +612,27 @@ phone number or an address, and is sent as "Them". Nothing on a page marks it.
    `carry::page_base` lets thread items follow merges for every kind with a
    page. `virtues session-check` adds a histogram of the gaps between pages
    and how many runs a 10, 20, 30 or 60 minute gap makes. The semantic search
-   domains "browsing", "web" and "history" mean runs of browsing. A deleted page
-   leaves its run within one pass: the pass re-cuts any run holding fewer
-   pages than it says. The immediate re-cut from `api/deletions.rs`, as
-   message, email and AI chat deletions have, is not built yet; that file held
-   another agent's change.
+   domains "browsing", "web" and "history" mean runs of browsing. Deleting pages
+   re-cuts their runs at once (`api/deletions.rs`), and once a day the loop
+   re-cuts any run holding fewer pages than it says (`browsing::heal`).
+
+   **Audit fixes, 2026-11-30.** An end-to-end audit found eight defects,
+   fixed together: messages deleted at their source stayed in their
+   conversation (now skipped everywhere); a session that lost members kept its
+   search text until re-embedded (now evicted at once, browsing included);
+   model text about a session outside its row survived a deletion (a filed
+   item's reason, open `file` and arc suggestions now go with it); a failed
+   re-cut after a deletion was never retried (`carry::cut_again_later` opens
+   the sessions and takes them out of search, and `rebuild_span` keeps going);
+   browsing reached the chat model through `semantic_search` (now left out of
+   that tool; the manual says so); the first browsing cut was quadratic (away
+   spans merged and binary-searched); the passes scanned whole tables every 15
+   minutes (migration 0138 indexes `updated_at` and each source's newest
+   message, the passes read `updated_at` only, the browsing check runs once a
+   day); a failed title call was retried on every new message in its chat (the
+   stamp now survives a re-cut). The privacy-boundary rows for email, AI chats
+   and thread names landed with them. The rest of the audit, this plan's stale
+   text first, is still to do.
 
 ## Open decisions
 

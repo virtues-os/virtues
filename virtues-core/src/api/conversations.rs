@@ -284,6 +284,7 @@ async fn message_conversation(pool: &PgPool, id: String) -> Result<Conversation>
                 metadata->'attachments' AS attachments, channel \
          FROM data_communication_message \
          WHERE conversation_id = $1 AND occurred_at >= $2 AND occurred_at <= $3 \
+           AND deleted_at_source IS NULL \
          ORDER BY occurred_at, id",
     )
     .bind(&conversation_id)

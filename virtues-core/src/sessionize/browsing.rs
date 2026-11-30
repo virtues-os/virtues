@@ -13,7 +13,6 @@
 //! server by its page titles. Ids are minted once and carried by overlap
 //! (`super::carry`), so a link or a thread item to a run survives a re-cut.
 
-use std::collections::HashMap;
 
 use chrono::{DateTime, Duration, Utc};
 use sqlx::{PgPool, Row};
@@ -94,11 +93,29 @@ impl End {
     }
 }
 
-/// How long other apps were in front between `a` and `b`. `away` are the
-/// spans other apps had focus, sorted.
-fn away_between(away: &[(DateTime<Utc>, DateTime<Utc>)], a: DateTime<Utc>, b: DateTime<Utc>) -> Duration {
-    away.iter()
-        .filter(|(s, e)| *s < b && *e > a)
+/// The spans other apps had focus, merged where they overlap, so they are
+/// sorted by start and by end alike.
+fn merge(away: &[(DateTime<Utc>, DateTime<Utc>)]) -> Vec<(DateTime<Utc>, DateTime<Utc>)> {
+    let mut spans: Vec<_> = away.iter().copied().filter(|(s, e)| e > s).collect();
+    spans.sort();
+    let mut out: Vec<(DateTime<Utc>, DateTime<Utc>)> = Vec::with_capacity(spans.len());
+    for (s, e) in spans {
+        match out.last_mut() {
+            Some(last) if s <= last.1 => last.1 = last.1.max(e),
+            _ => out.push((s, e)),
+        }
+    }
+    out
+}
+
+/// How long other apps were in front between `a` and `b`. `merged` comes
+/// from [`merge`], so the first span that could overlap is found by binary
+/// search and only the spans that do are read.
+fn away_between(merged: &[(DateTime<Utc>, DateTime<Utc>)], a: DateTime<Utc>, b: DateTime<Utc>) -> Duration {
+    let from = merged.partition_point(|(_, e)| *e <= a);
+    merged[from..]
+        .iter()
+        .take_while(|(s, _)| *s < b)
         .map(|(s, e)| (*e).min(b) - (*s).max(a))
         .fold(Duration::zero(), |sum, d| sum + d)
 }
@@ -110,12 +127,13 @@ pub fn cut(visits: &[Visit], away: &[(DateTime<Utc>, DateTime<Utc>)], gap: Durat
     if visits.is_empty() {
         return out;
     }
+    let away = merge(away);
     let mut start = 0;
     for i in 1..visits.len() {
         let (a, b) = (visits[i - 1].at, visits[i].at);
         let end = if b - a > gap {
             Some(End::Gap)
-        } else if away_between(away, a, b) >= AWAY {
+        } else if away_between(&away, a, b) >= AWAY {
             Some(End::App)
         } else {
             None
@@ -170,6 +188,7 @@ struct OldRun {
     id: String,
     started_at: DateTime<Utc>,
     ended_at: DateTime<Utc>,
+    member_count: i32,
     title: Option<String>,
     is_title_yours: bool,
     opened_at: Option<DateTime<Utc>>,
@@ -223,7 +242,7 @@ pub async fn rebuild(pool: &PgPool, from: Option<DateTime<Utc>>) -> Result<usize
 
     let mut old = Vec::new();
     for r in sqlx::query(
-        "SELECT id, started_at, ended_at, title, is_title_yours, opened_at, created_at FROM data_browsing_session \
+        "SELECT id, started_at, ended_at, member_count, title, is_title_yours, opened_at, created_at FROM data_browsing_session \
          WHERE ($1::timestamptz IS NULL OR started_at >= $1) ORDER BY started_at",
     )
     .bind(range_start)
@@ -234,6 +253,7 @@ pub async fn rebuild(pool: &PgPool, from: Option<DateTime<Utc>>) -> Result<usize
             id: r.try_get("id")?,
             started_at: r.try_get("started_at")?,
             ended_at: r.try_get("ended_at")?,
+            member_count: r.try_get("member_count")?,
             title: r.try_get("title")?,
             is_title_yours: r.try_get("is_title_yours")?,
             opened_at: r.try_get("opened_at")?,
@@ -253,7 +273,7 @@ pub async fn rebuild(pool: &PgPool, from: Option<DateTime<Utc>>) -> Result<usize
 
     let mut tx = pool.begin().await?;
     sqlx::query("DELETE FROM data_browsing_session WHERE id = ANY($1)").bind(&old_ids).execute(&mut *tx).await?;
-    let (mut kept_ids, mut new_ids) = (Vec::new(), Vec::new());
+    let (mut kept_ids, mut lost_ids, mut new_ids) = (Vec::new(), Vec::new(), Vec::new());
     let mut written = 0;
     for (n, (range, end)) in runs.iter().enumerate() {
         let vs = &visits[range.clone()];
@@ -262,6 +282,11 @@ pub async fn rebuild(pool: &PgPool, from: Option<DateTime<Utc>>) -> Result<usize
         let id = kept.map_or_else(|| mint("bsess", &first.at.to_rfc3339()), |o| o.id.clone());
         if kept.is_some() {
             kept_ids.push(id.clone());
+            // A run that lost pages leaves search until it is embedded again
+            // from the pages that are left.
+            if super::carry::lost_members(&shared[n], carried[n], |o| old[o].member_count) {
+                lost_ids.push(id.clone());
+            }
         }
         let is_open = end.is_none() && now - last.at < gap;
         let closed_by = match end {
@@ -295,18 +320,15 @@ pub async fn rebuild(pool: &PgPool, from: Option<DateTime<Utc>>) -> Result<usize
         new_ids.push(id);
         written += 1;
     }
-    super::carry::settle(&mut tx, ONTOLOGY, &old_ids, &kept_ids, &Vec::new(), &new_ids, &shared).await?;
+    super::carry::settle(&mut tx, ONTOLOGY, &old_ids, &kept_ids, &lost_ids, &new_ids, &shared).await?;
     tx.commit().await?;
     Ok(written)
 }
 
-/// Cut again what changed after `since`: new or edited visits, app focus that
-/// changed, the open run, which may now close, and any run that holds fewer
-/// pages than it says, because a visit in it was deleted or tombstoned. That
-/// last check is how a deleted page's title leaves its run's text and search
-/// within one pass, whatever deleted it. With `since` None, a server with no
-/// runs is cut from the start, and one with runs resumes from its newest
-/// write.
+/// Cut again what changed after `since`: new, edited or tombstoned visits,
+/// app focus that changed, and the open run, which may now close. With
+/// `since` None, a server with no runs is cut from the start, and one with
+/// runs resumes from its newest write.
 pub async fn run_pass(pool: &PgPool, since: Option<DateTime<Utc>>) -> Result<usize> {
     let since = match since {
         Some(s) => s,
@@ -321,13 +343,9 @@ pub async fn run_pass(pool: &PgPool, since: Option<DateTime<Utc>>) -> Result<usi
     };
     let changed: Option<DateTime<Utc>> = sqlx::query_scalar(
         "SELECT min(t) FROM ( \
-           SELECT min(occurred_at) AS t FROM data_activity_web_browsing WHERE created_at > $1 OR updated_at > $1 \
-           UNION ALL SELECT min(started_at) FROM data_activity_app_session WHERE created_at > $1 OR updated_at > $1 \
+           SELECT min(occurred_at) AS t FROM data_activity_web_browsing WHERE updated_at > $1 \
+           UNION ALL SELECT min(started_at) FROM data_activity_app_session WHERE updated_at > $1 \
            UNION ALL SELECT min(started_at) FROM data_browsing_session WHERE is_open \
-           UNION ALL SELECT min(s.started_at) FROM data_browsing_session s \
-             WHERE s.member_count <> (SELECT count(*) FROM data_activity_web_browsing w \
-                                      WHERE w.deleted_at_source IS NULL \
-                                        AND w.occurred_at >= s.started_at AND w.occurred_at <= s.ended_at) \
          ) c",
     )
     .bind(since)
@@ -337,6 +355,43 @@ pub async fn run_pass(pool: &PgPool, since: Option<DateTime<Utc>>) -> Result<usi
         Some(from) => rebuild(pool, Some(from)).await,
         None => Ok(0),
     }
+}
+
+/// Cut again from the first run that holds fewer pages than it says: a page
+/// deleted where no deletion re-cut it, or one whose re-cut failed. It reads
+/// every run, so the background loop runs it once a day; a deletion through
+/// `api::deletions` re-cuts its runs at once.
+pub async fn heal(pool: &PgPool) -> Result<usize> {
+    let from: Option<DateTime<Utc>> = sqlx::query_scalar(
+        "SELECT min(s.started_at) FROM data_browsing_session s \
+         LEFT JOIN LATERAL (SELECT count(*) AS n FROM data_activity_web_browsing w \
+                            WHERE w.deleted_at_source IS NULL \
+                              AND w.occurred_at >= s.started_at AND w.occurred_at <= s.ended_at) c ON true \
+         WHERE s.member_count <> c.n",
+    )
+    .fetch_one(pool)
+    .await?;
+    match from {
+        Some(from) => rebuild(pool, Some(from)).await,
+        None => Ok(0),
+    }
+}
+
+/// Re-cut the runs a deletion of pages between `from` and `to` touched. When
+/// it fails, those runs leave search and are opened, so the next pass cuts
+/// them again.
+pub async fn rebuild_span(pool: &PgPool, from: DateTime<Utc>, to: DateTime<Utc>) -> Result<()> {
+    if let Err(e) = rebuild(pool, Some(from)).await {
+        let ids: Vec<String> =
+            sqlx::query_scalar("SELECT id FROM data_browsing_session WHERE ended_at >= $1 AND started_at <= $2")
+                .bind(from)
+                .bind(to)
+                .fetch_all(pool)
+                .await?;
+        super::carry::cut_again_later(pool, "data_browsing_session", ONTOLOGY, &ids).await?;
+        return Err(e);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -367,6 +422,14 @@ mod tests {
     }
 
     #[test]
+    fn time_away_counts_overlapping_spans_once() {
+        let merged = merge(&[(at(10), at(20)), (at(15), at(25)), (at(40), at(42))]);
+        assert_eq!(merged, vec![(at(10), at(25)), (at(40), at(42))]);
+        assert_eq!(away_between(&merged, at(12), at(41)), Duration::minutes(13) + Duration::minutes(1));
+        assert_eq!(away_between(&merged, at(26), at(39)), Duration::zero());
+    }
+
+    #[test]
     fn a_run_is_named_by_its_most_visited_sites_and_reads_as_its_pages() {
         let vs = [
             visit("a", 0, "www.example.com", "Front page"),
@@ -392,13 +455,13 @@ mod tests {
     }
 
     #[sqlx::test]
-    async fn a_deleted_page_leaves_its_run_on_the_next_pass(pool: PgPool) {
+    async fn a_page_deleted_behind_its_back_leaves_its_run_when_healed(pool: PgPool) {
         for (id, min) in [("a", 0), ("b", 5), ("c", 10)] {
             page(&pool, id, min).await;
         }
         rebuild(&pool, None).await.unwrap();
         sqlx::query("DELETE FROM data_activity_web_browsing WHERE id = 'b'").execute(&pool).await.unwrap();
-        run_pass(&pool, Some(Utc::now())).await.unwrap();
+        heal(&pool).await.unwrap();
         let count: i32 = sqlx::query_scalar("SELECT member_count FROM data_browsing_session").fetch_one(&pool).await.unwrap();
         assert_eq!(count, 2);
     }

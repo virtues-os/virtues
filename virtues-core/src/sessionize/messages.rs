@@ -240,8 +240,19 @@ impl Context {
         // A re-cut reaches back RECUT_SLACK and then to the start of the session
         // there, which can be a day longer; the nights cover both.
         let nights = Nights::load(pool, from - RECUT_SLACK - Duration::days(2), now + Duration::days(2)).await?;
+        // One index probe per source: the sources are walked through the
+        // (source_provider, occurred_at) index instead of grouping every message.
         let rows = sqlx::query(
-            "SELECT source_provider, max(occurred_at) AS latest FROM data_communication_message GROUP BY 1",
+            "WITH RECURSIVE p AS ( \
+               (SELECT source_provider FROM data_communication_message ORDER BY source_provider LIMIT 1) \
+               UNION ALL \
+               SELECT (SELECT m.source_provider FROM data_communication_message m \
+                       WHERE m.source_provider > p.source_provider ORDER BY m.source_provider LIMIT 1) \
+               FROM p WHERE p.source_provider IS NOT NULL \
+             ) \
+             SELECT p.source_provider, \
+                    (SELECT max(m.occurred_at) FROM data_communication_message m WHERE m.source_provider = p.source_provider) AS latest \
+             FROM p WHERE p.source_provider IS NOT NULL",
         )
         .fetch_all(pool)
         .await?;
@@ -281,6 +292,7 @@ struct OldSession {
     summary: Option<String>,
     summary_model: Option<String>,
     summarized_at: Option<DateTime<Utc>>,
+    summary_tried_at: Option<DateTime<Utc>>,
     is_title_yours: bool,
     opened_at: Option<DateTime<Utc>>,
     created_at: DateTime<Utc>,
@@ -333,7 +345,7 @@ pub async fn resessionize(pool: &PgPool, conversation_id: &str, from: Option<Dat
 
     let old_rows = sqlx::query(
         "SELECT id, started_at, ended_at, member_count, title, summary, summary_model, summarized_at, \
-                is_title_yours, opened_at, created_at \
+                summary_tried_at, is_title_yours, opened_at, created_at \
          FROM data_message_session \
          WHERE conversation_id = $1 AND ($2::timestamptz IS NULL OR started_at >= $2) \
          ORDER BY started_at",
@@ -353,6 +365,7 @@ pub async fn resessionize(pool: &PgPool, conversation_id: &str, from: Option<Dat
             summary: r.try_get("summary")?,
             summary_model: r.try_get("summary_model")?,
             summarized_at: r.try_get("summarized_at")?,
+            summary_tried_at: r.try_get("summary_tried_at")?,
             is_title_yours: r.try_get("is_title_yours")?,
             opened_at: r.try_get("opened_at")?,
             created_at: r.try_get("created_at")?,
@@ -462,8 +475,8 @@ pub async fn resessionize(pool: &PgPool, conversation_id: &str, from: Option<Dat
             "INSERT INTO data_message_session \
                (id, conversation_id, is_group_message, started_at, ended_at, member_count, participant_ids, \
                 content, title, summary, summary_model, summarized_at, is_open, closed_by, source_provider, \
-                is_title_yours, opened_at, created_at, updated_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, now())",
+                is_title_yours, opened_at, summary_tried_at, created_at, updated_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, now())",
         )
         .bind(&id)
         .bind(conversation_id)
@@ -483,6 +496,9 @@ pub async fn resessionize(pool: &PgPool, conversation_id: &str, from: Option<Dat
         .bind(&first.provider)
         .bind(yours)
         .bind(kept.and_then(|o| o.opened_at))
+        // A failed title call waits its day even when a new message re-cuts
+        // the session; only a session with new words is asked again at once.
+        .bind(if retitle { None } else { kept.and_then(|o| o.summary_tried_at) })
         .bind(kept.map_or(ctx.now, |o| o.created_at))
         .execute(&mut *tx)
         .await?;
@@ -541,7 +557,8 @@ pub(crate) async fn load_messages(
                 (metadata->>'is_from_me') = 'true' AS from_me, \
                 from_name, body, source_provider \
          FROM data_communication_message \
-         WHERE conversation_id = $1 AND ($2::timestamptz IS NULL OR occurred_at >= $2) \
+         WHERE conversation_id = $1 AND deleted_at_source IS NULL \
+           AND ($2::timestamptz IS NULL OR occurred_at >= $2) \
            AND ($3::timestamptz IS NULL OR occurred_at <= $3) \
          ORDER BY occurred_at, id",
     )
@@ -640,10 +657,11 @@ pub async fn run_pass(pool: &PgPool, scope: Scope) -> Result<PassOutcome> {
                     *t = (*t).min(from);
                 }
             };
-            // New or edited messages, from the earliest of them.
+            // New, edited or tombstoned messages, from the earliest of them.
+            // Every message's updated_at is set on insert, so it alone answers.
             for r in sqlx::query(
                 "SELECT conversation_id, min(occurred_at) AS from_at FROM data_communication_message \
-                 WHERE conversation_id IS NOT NULL AND (created_at > $1 OR updated_at > $1) GROUP BY 1",
+                 WHERE conversation_id IS NOT NULL AND updated_at > $1 GROUP BY 1",
             )
             .bind(since)
             .fetch_all(pool)
@@ -721,6 +739,8 @@ pub async fn run_pass(pool: &PgPool, scope: Scope) -> Result<PassOutcome> {
 
 /// Re-cut every conversation with a session overlapping `from..=to`: what a
 /// deletion of messages in that span calls, so sessions follow their members.
+/// A conversation that fails does not stop the rest; its sessions are taken
+/// out of search and opened, so the next pass cuts them again.
 pub async fn rebuild_span(pool: &PgPool, from: DateTime<Utc>, to: DateTime<Utc>) -> Result<PassOutcome> {
     let conversations: Vec<String> = sqlx::query_scalar(
         "SELECT DISTINCT conversation_id FROM data_message_session WHERE ended_at >= $1 AND started_at <= $2",
@@ -734,11 +754,35 @@ pub async fn rebuild_span(pool: &PgPool, from: DateTime<Utc>, to: DateTime<Utc>)
         return Ok(outcome);
     }
     let ctx = Context::load(pool, from).await?;
+    let mut first_error = None;
     for c in conversations {
-        outcome.written += resessionize(pool, &c, Some(from), &ctx).await?;
-        outcome.conversations += 1;
+        match resessionize(pool, &c, Some(from), &ctx).await {
+            Ok(o) => {
+                outcome.written += o;
+                outcome.conversations += 1;
+            }
+            Err(e) => {
+                // Opened again, the sessions are cut again by the next
+                // background pass; out of search now, their words cannot be
+                // found in the meantime.
+                outcome.failed += 1;
+                let ids: Vec<String> = sqlx::query_scalar(
+                    "SELECT id FROM data_message_session WHERE conversation_id = $1 AND ended_at >= $2 AND started_at <= $3",
+                )
+                .bind(&c)
+                .bind(from)
+                .bind(to)
+                .fetch_all(pool)
+                .await?;
+                super::carry::cut_again_later(pool, "data_message_session", ONTOLOGY, &ids).await?;
+                first_error.get_or_insert(e);
+            }
+        }
     }
-    Ok(outcome)
+    match first_error {
+        Some(e) => Err(e),
+        None => Ok(outcome),
+    }
 }
 
 #[cfg(test)]
@@ -935,6 +979,83 @@ mod tests {
             .await
             .unwrap();
         assert!(open);
+    }
+
+    #[sqlx::test]
+    async fn a_message_deleted_at_its_source_leaves_its_conversation(pool: PgPool) {
+        for (id, t) in [("m1", "2025-03-01T20:00:00Z"), ("m2", "2025-03-01T20:05:00Z"), ("m3", "2025-03-01T20:10:00Z")] {
+            insert(&pool, id, "conv_a", t).await;
+        }
+        sqlx::query("UPDATE data_communication_message SET deleted_at_source = now() WHERE id = 'm2'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        run_pass(&pool, Scope::Everything).await.unwrap();
+        assert_eq!(sessions(&pool).await[0].1, 2);
+    }
+
+    #[sqlx::test]
+    async fn a_lost_message_takes_the_conversation_out_of_search_and_its_model_text_elsewhere(pool: PgPool) {
+        for (id, t) in [("m1", "2025-03-01T20:00:00Z"), ("m2", "2025-03-01T20:05:00Z"), ("m3", "2025-03-01T20:10:00Z")] {
+            insert(&pool, id, "conv_a", t).await;
+        }
+        run_pass(&pool, Scope::Everything).await.unwrap();
+        let id = sessions(&pool).await[0].0.clone();
+        let route = format!("/conversation/{id}");
+        for (sql, binds) in [
+            (
+                "INSERT INTO search_embeddings (id, ontology, record_id, model, chunk_index, content, bm25_len, doc_hash, created_at) \
+                 VALUES ('message_session:' || $1 || ':0', 'message_session', $1, 'm', 0, 'Invented words', 2, 'h', now())",
+                vec![id.clone()],
+            ),
+            ("INSERT INTO app_threads (id, name) VALUES ('t_1', 'Dinners'), ('t_2', 'Trips')", vec![]),
+            (
+                "INSERT INTO app_thread_items (thread_id, url, sort_order, role, added_by, reason) VALUES ('t_1', $1, 0, 'library', 'model', 'about dinner')",
+                vec![route.clone()],
+            ),
+            (
+                "INSERT INTO app_suggestions (id, key, kind, thread_id, sentence, evidence, payload, status) \
+                 VALUES ('s_1', 'k_1', 'file', 't_2', 'File this here: an invented reason', \
+                         jsonb_build_array(jsonb_build_object('text', 'Invented', 'route', $1::text)), \
+                         jsonb_build_object('route', $1::text), 'open')",
+                vec![route.clone()],
+            ),
+        ] {
+            let mut q = sqlx::query(sql);
+            for b in binds {
+                q = q.bind(b);
+            }
+            q.execute(&pool).await.unwrap();
+        }
+
+        crate::api::deletions::delete_rows(&pool, "data_communication_message", &["m3".to_string()]).await.unwrap();
+        let searchable: i64 = sqlx::query_scalar("SELECT count(*) FROM search_embeddings WHERE record_id = $1")
+            .bind(&id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(searchable, 0, "out of search until it is embedded again from what is left");
+        let reason: Option<String> = sqlx::query_scalar("SELECT reason FROM app_thread_items").fetch_one(&pool).await.unwrap();
+        assert_eq!(reason, None, "the item stays, without the model's reason");
+        let open: i64 = sqlx::query_scalar("SELECT count(*) FROM app_suggestions").fetch_one(&pool).await.unwrap();
+        assert_eq!(open, 0, "a suggestion written from the deleted words goes");
+    }
+
+    #[sqlx::test]
+    async fn a_failed_title_waits_its_day_across_a_re_cut(pool: PgPool) {
+        insert(&pool, "m1", "conv_a", "2025-03-01T20:00:00Z").await;
+        insert(&pool, "m2", "conv_a", "2025-03-01T20:05:00Z").await;
+        run_pass(&pool, Scope::Everything).await.unwrap();
+        sqlx::query("UPDATE data_message_session SET summary_tried_at = now()").execute(&pool).await.unwrap();
+        // A message the next evening re-cuts the evening before it.
+        insert(&pool, "m3", "conv_a", "2025-03-02T20:00:00Z").await;
+        run_pass(&pool, Scope::Since(chrono::Utc::now() - Duration::minutes(1))).await.unwrap();
+        let tried: Vec<bool> =
+            sqlx::query_scalar("SELECT summary_tried_at IS NOT NULL FROM data_message_session ORDER BY started_at")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(tried, vec![true, false]);
     }
 
     #[sqlx::test]

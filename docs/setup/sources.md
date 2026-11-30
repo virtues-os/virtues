@@ -41,19 +41,8 @@ yet. Your iPhone sends more than any account.
   stays.
 - **Mac:** messages, the apps you use and your browsing, collected by the
   Virtues desktop app. What it may read depends on the permissions you grant
-  in System Settings on that Mac. Your server groups your messages into
-  conversations, one per chat per day. For each one with three or more
-  messages, a model provider reads its messages and the names in it and
-  writes a title and a short summary, which your server keeps. It is also
-  sent the names and descriptions of your active threads, so it can file the
-  conversation into the ones it is about. Email threads and past chats below
-  are read the same way. Your browsing is grouped into runs you can search
-  and open, cut where you stopped for half an hour or switched to another
-  app; no model reads it.
-- **Google:** your mail and calendar. Your server groups each email thread
-  into a conversation. For a thread that isn't only from automated senders,
-  a model provider reads its emails and the names in it and writes a title
-  and a short summary, which your server keeps.
+  in System Settings on that Mac.
+- **Google:** your mail and calendar.
 - **Notion:** your pages and databases.
 - **Strava:** your runs, rides and swims.
 - **Banks:** spending, balances and investments, through Plaid.
@@ -74,9 +63,7 @@ yet. Your iPhone sends more than any account.
 - **Instagram:** the posts you save. In the Mac app you sign in to Instagram
   in a window. In a browser you paste its cookies.
 - **Past chats:** your conversations from a Claude or ChatGPT export. A newer
-  export adds only what is new. For chats from the last two weeks, a model
-  provider reads each chat and writes a title and a short summary, which your
-  server keeps.
+  export adds only what is new.
 - **Spotify, Amazon and Discord:** a data download you request from each
   service and import here, the same way as past chats. Spotify's extended
   streaming history brings every song, podcast and audiobook you played.
@@ -98,6 +85,26 @@ yet. Your iPhone sends more than any account.
   The import window asks for your email in Slack, and your server keeps only
   the conversations you are in. On Slack's free plan an export reaches back
   90 days.
+
+## Conversations and browsing
+
+Your server groups what you read and write into units you can open:
+
+- **Conversations.** Messages from any source, one conversation per chat
+  per day. Each email thread. Each past chat, question by question.
+- **Browsing.** The pages you opened, in runs cut where you stopped for
+  half an hour or switched to another app.
+
+When a conversation from the last two weeks ends, a model provider reads
+its words and the names in it, and the names and descriptions of your active
+threads. It writes a title and a short summary, which your server keeps, and
+says which threads the conversation belongs in. A message conversation needs
+three or more messages first, and an email thread only automated senders
+wrote to is never sent. Deleting a message, an email or a chat removes what
+was written from it.
+
+No model titles or summarizes your browsing, and your assistant's search
+leaves it out. Your own search finds it.
 
 ## Where Google mail travels
 
