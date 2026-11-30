@@ -176,6 +176,36 @@ export interface Browsing {
 	threads: { id: string; name: string; reason: string | null }[];
 }
 
+/** A run's pages on one site, in the order you opened them. */
+export interface SiteGroup {
+	/** The site, or null for pages with none. */
+	site: string | null;
+	pages: BrowsingPage[];
+}
+
+/**
+ * A run's pages grouped by site, sites in the order you first opened them.
+ * Going back to a site adds to its group, so reading, a game and reading
+ * again show as two groups with the reading together.
+ */
+export function bySite(pages: BrowsingPage[]): SiteGroup[] {
+	const groups: SiteGroup[] = [];
+	for (const page of pages) {
+		const group = groups.find((g) => g.site === page.site);
+		if (group) group.pages.push(page);
+		else groups.push({ site: page.site, pages: [page] });
+	}
+	return groups;
+}
+
+/** "9:10 to 11:20 am", or one time when both read the same. */
+export function clockSpan(from: string, to: string, timezone: string): string {
+	const a = clock(from, timezone);
+	const b = clock(to, timezone);
+	if (a === b) return a;
+	return `${a.slice(-2) === b.slice(-2) ? a.slice(0, -3) : a} to ${b}`;
+}
+
 export function getBrowsing(id: string): Promise<Browsing> {
 	const path = `/browsing/${encodeURIComponent(id)}`;
 	return said(request<Browsing>(path, { cache: 'no-store' }), path, (status) =>
