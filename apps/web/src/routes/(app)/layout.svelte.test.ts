@@ -25,9 +25,9 @@ function server(onboarding_status: string) {
 	}) as unknown as typeof fetch;
 }
 
-async function run(fetch: typeof globalThis.fetch) {
+async function run(fetch: typeof globalThis.fetch, loadFn: typeof load = load) {
 	try {
-		return { data: await (load as (e: unknown) => Promise<unknown>)({ fetch, url: new URL('http://localhost/chat') }) };
+		return { data: await (loadFn as (e: unknown) => Promise<unknown>)({ fetch, url: new URL('http://localhost/chat') }) };
 	} catch (e) {
 		return { thrown: e };
 	}
@@ -71,9 +71,17 @@ function slowSession(ms: number | null, failFirst = false) {
 }
 
 const shell = window as unknown as { __VIRTUES_MOBILE__?: boolean };
+const verified = () => localStorage.getItem('virtues-install-verified');
 
 describe("the phone's wait for its server", () => {
-	beforeEach(() => vi.useFakeTimers());
+	// A fresh copy of the layout per test: it remembers, for the life of the
+	// page, whether it has shown the shell yet.
+	let freshLoad: typeof load;
+	beforeEach(async () => {
+		vi.resetModules();
+		freshLoad = (await import('./+layout')).load;
+		vi.useFakeTimers();
+	});
 	afterEach(() => {
 		vi.useRealTimers();
 		delete shell.__VIRTUES_MOBILE__;
@@ -82,7 +90,7 @@ describe("the phone's wait for its server", () => {
 	/** Run the load and report whether it has finished after `ms`. */
 	async function runFor(fetch: typeof globalThis.fetch, ms: number) {
 		let done = false;
-		const result = run(fetch).finally(() => (done = true));
+		const result = run(fetch, freshLoad).finally(() => (done = true));
 		await vi.advanceTimersByTimeAsync(ms);
 		return { done, result };
 	}
@@ -108,9 +116,34 @@ describe("the phone's wait for its server", () => {
 		expect((await result).data).toMatchObject({ preferredName: 'Nick' });
 	});
 
+	it('keeps the shell when a later run misses the deadline', async () => {
+		// A page change re-runs this load. Sending the phone to /reconnect then
+		// would throw away the page being opened over one slow moment.
+		shell.__VIRTUES_MOBILE__ = true;
+		expect((await run(server('active'), freshLoad)).data).toMatchObject({ preferredName: 'Nick' });
+		const later = await runFor(slowSession(null), 8_000);
+		expect(later.done).toBe(true);
+		expect((await later.result).data).toMatchObject({ session: null });
+	});
+
+	it('marks the install once the phone has a session', async () => {
+		// The launch page waits for its probe on an install without this mark,
+		// so a launch that reached the app another way still has to set it.
+		shell.__VIRTUES_MOBILE__ = true;
+		await run(server('active'), freshLoad);
+		expect(verified()).toBe('true');
+	});
+
+	it('does not mark an install whose server did not answer', async () => {
+		shell.__VIRTUES_MOBILE__ = true;
+		await (await runFor(slowSession(null), 8_000)).result;
+		expect(verified()).toBeNull();
+	});
+
 	it('leaves other shells waiting as before', async () => {
 		const { done, result } = await runFor(slowSession(20_000), 20_000);
 		expect(done).toBe(true);
 		expect((await result).data).toMatchObject({ preferredName: 'Nick' });
+		expect(verified()).toBeNull();
 	});
 });

@@ -486,14 +486,17 @@
       //     this server" escape. A box that is off or far away does not fail
       //     quickly: the probe gives up after about 12 s, and each request the
       //     app makes waits up to 20 s for its own dial. So the app opens, and
-      //     `(app)/+layout.ts` gives the phone's session request 8 s before it
-      //     sends the phone to `/reconnect`.
+      //     `(app)/+layout.ts` gives the phone's first session request 8 s
+      //     before it sends the phone to `/reconnect`.
       //
       // ONLY AN INSTALL THAT HAS REACHED ITS SERVER RACES. The pairing lives
       // in the Keychain and survives deleting the app, while this page's
       // storage does not. A reinstalled phone is paired to a server this
       // install has never reached, so it waits for the probe's answer
-      // (`Router.pairedWait`). The first `authed` marks the install.
+      // (`Router.pairedWait`). The first `authed` marks the install, and so
+      // does the app's shell (`(app)/+layout.ts`) whenever the phone gets a
+      // session, which covers a launch whose probe was slower than the
+      // server and a launch that reached the app through `/reconnect`.
       //
       // There is no minimum hold. A floor exists to stop something being shown
       // for three frames; with nothing shown, waiting is only ever cost.
