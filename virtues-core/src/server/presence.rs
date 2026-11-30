@@ -16,6 +16,14 @@
 //! system already answers for on the network (`<host>.local`), so the address
 //! the desktop app builds is the one `virtues pair` prints.
 //!
+//! Who answers depends on the system. On a Mac, macOS's own responder
+//! (mDNSResponder) already owns `<host>.local`, so the server registers the
+//! service with it ([`bonjour`]) and publishes no address records itself. A
+//! second responder announcing the same host name looks to macOS like
+//! another computer using it, and macOS renames the Mac (`<host>-2.local`)
+//! every time the server starts. Elsewhere the server runs its own responder
+//! (`mdns-sd`), which announces the machine's addresses under that name.
+//!
 //! A Linux box installed before the server advertised itself has Avahi
 //! publishing the same service from [`AVAHI_SERVICE`]. Two responders with one
 //! instance name give a browser two answers for one server, so the server
@@ -29,23 +37,41 @@ use std::path::Path;
 /// for Avahi.
 const AVAHI_SERVICE: &str = "/etc/avahi/services/virtues.service";
 
+#[cfg(not(target_os = "macos"))]
 const SERVICE_TYPE: &str = "_http._tcp.local.";
+
+/// The TXT records a browse checks.
+const PROPERTIES: [(&str, &str); 2] = [("path", "/"), ("service", "virtues")];
 
 /// The server's registration with its mDNS responder, withdrawn when the
 /// server stops so other devices drop it at once rather than after its TTL.
-pub(crate) struct Advertisement {
+pub(crate) struct Advertisement(Responder);
+
+#[cfg(target_os = "macos")]
+type Responder = bonjour::Registration;
+
+#[cfg(not(target_os = "macos"))]
+struct Responder {
     daemon: mdns_sd::ServiceDaemon,
     fullname: String,
 }
 
 impl Advertisement {
-    /// Send the goodbye for the registration and stop the responder. Waits
-    /// up to a second for the goodbye to go out.
+    /// Send the goodbye for the registration. On a Mac, mDNSResponder sends
+    /// it when the registration is released. Elsewhere this stops the
+    /// server's own responder, waiting up to a second for the goodbye to go
+    /// out.
     pub(crate) fn withdraw(self) {
-        if let Ok(done) = self.daemon.unregister(&self.fullname) {
-            let _ = done.recv_timeout(std::time::Duration::from_secs(1));
+        #[cfg(target_os = "macos")]
+        drop(self.0);
+        #[cfg(not(target_os = "macos"))]
+        {
+            let Responder { daemon, fullname } = self.0;
+            if let Ok(done) = daemon.unregister(&fullname) {
+                let _ = done.recv_timeout(std::time::Duration::from_secs(1));
+            }
+            let _ = daemon.shutdown();
         }
-        let _ = self.daemon.shutdown();
     }
 }
 
@@ -61,7 +87,27 @@ pub(crate) fn advertise(port: u16) -> Option<Advertisement> {
         return None;
     }
     let host = host_name();
-    let info = match service_info(&host, port) {
+    responder(&host, port).map(Advertisement)
+}
+
+#[cfg(target_os = "macos")]
+fn responder(host: &str, port: u16) -> Option<Responder> {
+    let name = instance_name(host);
+    match bonjour::register(&name, "_http._tcp", port, &PROPERTIES) {
+        Ok(registration) => {
+            tracing::info!("Advertising {name} on port {port} through Bonjour");
+            Some(registration)
+        }
+        Err(e) => {
+            tracing::warn!("Couldn't advertise this server through Bonjour, so apps won't find it by name: {e}");
+            None
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn responder(host: &str, port: u16) -> Option<Responder> {
+    let info = match service_info(host, port) {
         Ok(info) => info,
         Err(e) => {
             tracing::warn!("Couldn't describe the mDNS advertisement for {host}: {e}");
@@ -82,15 +128,108 @@ pub(crate) fn advertise(port: u16) -> Option<Advertisement> {
         return None;
     }
     tracing::info!("Advertising {fullname} on port {port}");
-    Some(Advertisement { daemon, fullname })
+    Some(Responder { daemon, fullname })
 }
 
 /// The registration: every address of this machine, updated as interfaces
 /// come and go.
+#[cfg(not(target_os = "macos"))]
 fn service_info(host: &str, port: u16) -> Result<mdns_sd::ServiceInfo, mdns_sd::Error> {
-    let properties = [("path", "/"), ("service", "virtues")];
-    Ok(mdns_sd::ServiceInfo::new(SERVICE_TYPE, &instance_name(host), &format!("{host}.local."), "", port, &properties[..])?
+    Ok(mdns_sd::ServiceInfo::new(SERVICE_TYPE, &instance_name(host), &format!("{host}.local."), "", port, &PROPERTIES[..])?
         .enable_addr_auto())
+}
+
+/// The service registered with macOS's own responder, through the DNS-SD
+/// API in libSystem (`dns_sd.h`).
+#[cfg(target_os = "macos")]
+mod bonjour {
+    use std::ffi::{c_char, c_void, CString};
+
+    type ServiceRef = *mut c_void;
+    type Reply = unsafe extern "C" fn(ServiceRef, u32, i32, *const c_char, *const c_char, *const c_char, *mut c_void);
+
+    extern "C" {
+        fn DNSServiceRegister(
+            sd_ref: *mut ServiceRef,
+            flags: u32,
+            interface_index: u32,
+            name: *const c_char,
+            regtype: *const c_char,
+            domain: *const c_char,
+            host: *const c_char,
+            port: u16,
+            txt_len: u16,
+            txt_record: *const c_void,
+            callback: Option<Reply>,
+            context: *mut c_void,
+        ) -> i32;
+        fn DNSServiceRefDeallocate(sd_ref: ServiceRef);
+    }
+
+    /// A live registration. mDNSResponder answers for it until it is
+    /// dropped, or until this process exits, however it exits. Nothing
+    /// watches mDNSResponder, so if it restarts the service is gone until
+    /// the server restarts; apps that scan the subnet still find it.
+    pub(super) struct Registration(ServiceRef);
+
+    // The reference is only released, once, from whichever thread drops it.
+    unsafe impl Send for Registration {}
+
+    impl Drop for Registration {
+        fn drop(&mut self) {
+            // SAFETY: the reference came from a successful DNSServiceRegister
+            // and is released exactly once, here.
+            unsafe { DNSServiceRefDeallocate(self.0) }
+        }
+    }
+
+    /// Register `name` as `regtype` on `port` with these TXT records, in the
+    /// local domain, on every interface, at this Mac's own host name.
+    /// Without a callback mDNSResponder renames the instance itself if
+    /// another one on the network has the name, so nothing has to read its
+    /// replies.
+    pub(super) fn register(name: &str, regtype: &str, port: u16, properties: &[(&str, &str)]) -> Result<Registration, String> {
+        let name = CString::new(name).map_err(|e| e.to_string())?;
+        let regtype = CString::new(regtype).map_err(|e| e.to_string())?;
+        let txt = txt_record(properties)?;
+        let txt_len = u16::try_from(txt.len()).map_err(|_| "the TXT record is too long".to_string())?;
+        let mut sd_ref: ServiceRef = std::ptr::null_mut();
+        // SAFETY: every pointer is valid for the call, null where dns_sd.h
+        // allows it (domain, host, callback, context), and the port is in
+        // network byte order as the API takes it.
+        let err = unsafe {
+            DNSServiceRegister(
+                &mut sd_ref,
+                0,
+                0,
+                name.as_ptr(),
+                regtype.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                port.to_be(),
+                txt_len,
+                txt.as_ptr().cast(),
+                None,
+                std::ptr::null_mut(),
+            )
+        };
+        if err != 0 || sd_ref.is_null() {
+            return Err(format!("DNSServiceRegister returned {err}"));
+        }
+        Ok(Registration(sd_ref))
+    }
+
+    /// A TXT record's wire form: each `key=value` behind its length byte.
+    pub(super) fn txt_record(properties: &[(&str, &str)]) -> Result<Vec<u8>, String> {
+        let mut out = Vec::new();
+        for (k, v) in properties {
+            let entry = format!("{k}={v}");
+            let len = u8::try_from(entry.len()).map_err(|_| format!("the TXT entry {k} is longer than 255 bytes"))?;
+            out.push(len);
+            out.extend_from_slice(entry.as_bytes());
+        }
+        Ok(out)
+    }
 }
 
 /// The instance name Avahi's file gave the service (`Virtues on %h`).
@@ -169,6 +308,7 @@ mod tests {
     /// What a browse for the server keeps:
     /// `_http._tcp`, a `service=virtues` TXT record, and a host name it can
     /// turn into `http://<host>:<port>`.
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn the_advertisement_is_what_the_apps_look_for() {
         let info = service_info("virtues", 8000).unwrap();
@@ -179,6 +319,15 @@ mod tests {
         assert_eq!(info.get_property_val_str("service"), Some("virtues"));
         assert_eq!(info.get_property_val_str("path"), Some("/"));
         assert!(info.is_addr_auto(), "addresses follow the machine's interfaces");
+    }
+
+    /// What mDNSResponder publishes for the server: `path=/` and
+    /// `service=virtues`, each behind its length byte.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_bonjour_txt_record_is_what_the_apps_look_for() {
+        let txt = bonjour::txt_record(&PROPERTIES).unwrap();
+        assert_eq!(txt, b"\x06path=/\x0fservice=virtues".to_vec());
     }
 
     #[test]

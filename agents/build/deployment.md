@@ -79,14 +79,17 @@ remains.
 
 ## Networking: mDNS on the LAN
 
-The server advertises itself on every platform (`server::presence`, the
-`mdns-sd` crate): `_http._tcp` on its port, named `Virtues on <host name>`,
+The server advertises itself on every platform (`server::presence`):
+`_http._tcp` on its port, named `Virtues on <host name>`,
 with TXT `path=/` and `service=virtues`, under the name the machine already
 answers for (`virtues.local` on a Linux box installed with `--appliance`). The
 desktop app's browse keeps only answers with `service=virtues`; the phone
 and Mac apps scan the subnet on port 8000 instead. It runs only on an
 install, so a dev checkout stays quiet, and it withdraws the advertisement
-when the server stops.
+when the server stops. On Linux the server runs its own responder (the
+`mdns-sd` crate). On a Mac it registers the service with macOS's own
+responder through the DNS-SD API, because a second responder announcing the
+Mac's host name makes macOS rename the Mac.
 
 Boxes installed before this have Avahi and
 `/etc/avahi/services/virtues.service`. The installer leaves both, and the
