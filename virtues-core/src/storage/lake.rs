@@ -104,6 +104,69 @@ pub fn lake_root() -> std::path::PathBuf {
     crate::paths::state_path("STORAGE_PATH", "lake", "../data/lake")
 }
 
+/// The lake folder that holds each skill's own folder, `skills/<name>/`,
+/// which its sandboxed code writes and the runner indexes as `kind = 'skill'`.
+pub const SKILLS_FOLDER: &str = "skills";
+
+/// What that folder was called before the rename to skills.
+const FORMER_SKILLS_FOLDER: &str = "applets";
+
+/// Move `applets/` in the lake to `skills/`, with the `storage_key`s of the
+/// files indexed under it, once (agents/plan/applet-removal-plan.md, slice 7,
+/// piece 2). The folder and the rows move together so no row names a file
+/// that is not there. Runs before reconcile at startup, so before any skill
+/// runs; afterwards there is no `applets/` and it does nothing.
+///
+/// When both folders exist, which only a failed earlier move leaves, each
+/// skill's folder that `skills/` lacks is moved and the rest stay, logged.
+pub async fn move_skill_folder(db: &sqlx::PgPool) -> crate::Result<()> {
+    move_skill_folder_in(db, &lake_root()).await
+}
+
+async fn move_skill_folder_in(db: &sqlx::PgPool, root: &std::path::Path) -> crate::Result<()> {
+    let old = root.join(FORMER_SKILLS_FOLDER);
+    if !old.is_dir() {
+        return Ok(());
+    }
+    let new = root.join(SKILLS_FOLDER);
+    if !new.exists() {
+        std::fs::rename(&old, &new)
+            .map_err(|e| crate::Error::Other(format!("could not move {} to {}: {e}", old.display(), new.display())))?;
+    } else {
+        for entry in std::fs::read_dir(&old).map_err(|e| crate::Error::Other(format!("reading {}: {e}", old.display())))?.flatten() {
+            let to = new.join(entry.file_name());
+            if to.exists() {
+                tracing::warn!(from = %entry.path().display(), "a skill's lake folder is in both applets/ and skills/; left in applets/");
+                continue;
+            }
+            std::fs::rename(entry.path(), &to)
+                .map_err(|e| crate::Error::Other(format!("could not move {}: {e}", entry.path().display())))?;
+        }
+        // Gone only when it emptied; a folder left behind keeps its rows.
+        let _ = std::fs::remove_dir(&old);
+    }
+    // Rows whose file moved: every row when the folder moved whole, otherwise
+    // the ones whose file is now under skills/.
+    let rows: Vec<String> = sqlx::query_scalar("SELECT storage_key FROM lake_objects WHERE starts_with(storage_key, $1)")
+        .bind(format!("{FORMER_SKILLS_FOLDER}/"))
+        .fetch_all(db)
+        .await?;
+    let mut moved = 0usize;
+    for key in rows {
+        let rest = &key[FORMER_SKILLS_FOLDER.len() + 1..];
+        if root.join(SKILLS_FOLDER).join(rest).exists() && !root.join(FORMER_SKILLS_FOLDER).join(rest).exists() {
+            sqlx::query("UPDATE lake_objects SET storage_key = $1 WHERE storage_key = $2")
+                .bind(format!("{SKILLS_FOLDER}/{rest}"))
+                .bind(&key)
+                .execute(db)
+                .await?;
+            moved += 1;
+        }
+    }
+    tracing::info!(files = moved, "moved the skills' lake folder from applets/ to skills/");
+    Ok(())
+}
+
 /// Below this much free disk, the lake stops accepting new raw-stream archives.
 ///
 /// `archive()` runs BEFORE the transform, on every stream, from every device. That
@@ -460,6 +523,30 @@ fn time_window(records: &[Value]) -> (Option<DateTime<Utc>>, Option<DateTime<Utc
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The folder moves with its rows, once; a second run does nothing.
+    #[sqlx::test]
+    async fn the_skills_folder_moves_with_its_rows(pool: sqlx::PgPool) {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("applets/tea_log")).unwrap();
+        std::fs::write(root.path().join("applets/tea_log/cups.csv"), "1\n").unwrap();
+        sqlx::query(
+            "INSERT INTO lake_objects (id, kind, storage_key, provider, stream_name, size_bytes, sha256, metadata) \
+             VALUES ('obj_t', 'skill', 'applets/tea_log/cups.csv', 'skill', 'tea-log', 2, 'x', '{}')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        move_skill_folder_in(&pool, root.path()).await.unwrap();
+        assert!(root.path().join("skills/tea_log/cups.csv").is_file());
+        assert!(!root.path().join("applets").exists());
+        let key: String = sqlx::query_scalar("SELECT storage_key FROM lake_objects WHERE id = 'obj_t'").fetch_one(&pool).await.unwrap();
+        assert_eq!(key, "skills/tea_log/cups.csv");
+
+        move_skill_folder_in(&pool, root.path()).await.unwrap();
+        assert!(root.path().join("skills/tea_log/cups.csv").is_file(), "a second run does nothing");
+    }
 
     /// The guard is only worth having if it can actually read the disk. If mount
     /// matching silently fails, `free_bytes` returns None, the guard never fires, and

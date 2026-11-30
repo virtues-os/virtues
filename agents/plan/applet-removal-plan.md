@@ -338,7 +338,14 @@ In order.
       and Rust names it maps to change.
    2. **Stored values**: `applet` in `app_ai_calls.feature`,
       `producer_kind`, `app_visits.kind` and attention keys, the lake's kind
-      and folder, and the crash reporter's tag.
+      and folder, and the crash reporter's tag. Built on `wave` with
+      migration 0129: each becomes `skill` (`skill:`, `skill_new:` for the
+      keys, `skill.log` for the log kind), the lake's `applets/` folder moves
+      to `skills/` with its rows at startup
+      (`storage::lake::move_skill_folder`), a visit sent as `applet` by an
+      app built before the rename is kept as `skill`, and the crash reporter
+      reads both tags. The capability switch `applets` and the tool names in
+      `enabled_tools` move with piece 5.
    3. **What a device or page keeps**: the pairing key `skill_ids` beside
       `applet_ids`, and the page block `virtues-site`, read in both forms.
    4. **Routes**: the `/` menu moves to its own path, then `/api/skills`,

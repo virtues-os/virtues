@@ -32,7 +32,7 @@ pub struct AttentionItem {
     /// Stable while the condition holds; a new key is a new problem.
     pub key: String,
     /// `key` | `update` | `disk` | `backup` | `source` | `connection` |
-    /// `stream` | `applet` | `applet_new` | `search`, most urgent first.
+    /// `stream` | `skill` | `skill_new` | `search`, most urgent first.
     pub kind: &'static str,
     pub title: String,
     pub body: String,
@@ -211,8 +211,8 @@ fn failed_applet_items(items: &mut Vec<AttentionItem>, rows: Vec<(String, String
         // failing makes a new run every few minutes, and the Mac app notifies
         // each new key. One failure episode is one notification.
         items.push(AttentionItem {
-            key: format!("applet:{id}"),
-            kind: "applet",
+            key: format!("skill:{id}"),
+            kind: "skill",
             title: format!("{name} didn't finish its last run"),
             body: match why {
                 Some(why) => format!("{why}. Open it to see what happened."),
@@ -262,8 +262,8 @@ fn new_applet_items(items: &mut Vec<AttentionItem>, rows: Vec<(String, String, S
             }
         };
         items.push(AttentionItem {
-            key: format!("applet_new:{run_id}"),
-            kind: "applet_new",
+            key: format!("skill_new:{run_id}"),
+            kind: "skill_new",
             title,
             body,
             route: format!("/applet/{id}"),
@@ -850,7 +850,7 @@ mod tests {
         let mut items = vec![];
         failed_applet_items(&mut items, vec![("a".into(), "Weather sync".into(), Some("failed to spawn action command: No such file or directory (os error 2)".into()))]);
         assert_eq!(items[0].body, "Its program is missing from your server. Open it to see what happened.");
-        assert_eq!(items[0].key, "applet:a", "one key per applet, so a run that fails again is not a new notice");
+        assert_eq!(items[0].key, "skill:a", "one key per skill, so a run that fails again is not a new notice");
 
         // The embedder's startup error names a Linux command; the notice says what is wrong.
         let mut items = vec![];

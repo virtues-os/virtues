@@ -102,8 +102,9 @@ const SCOPES: Record<string, Scope> = {
 	page: 'page', pages: 'page',
 	project: 'thread', projects: 'thread',
 	thread: 'thread', threads: 'thread',
-	applet: 'applet', applets: 'applet',
-	site: 'applet', sites: 'applet',
+	applet: 'skill', applets: 'skill',
+	site: 'skill', sites: 'skill',
+	skill: 'skill', skills: 'skill',
 	command: 'command', commands: 'command',
 	setting: 'setting', settings: 'setting',
 	bookmark: 'bookmark', bookmarks: 'bookmark',
@@ -153,7 +154,7 @@ export function isQuestion(text: string): boolean {
 
 /** Frecency for the kinds the box keeps it for. */
 function frecency(row: RecentRow): number {
-	return row.kind === 'applet' ? 0 : visits.score(row.kind, row.url.slice(row.url.lastIndexOf('/') + 1));
+	return row.kind === 'skill' ? 0 : visits.score(row.kind, row.url.slice(row.url.lastIndexOf('/') + 1));
 }
 
 /** Records by match quality, then how often and lately you open them, then
@@ -325,7 +326,7 @@ export function contentGlyph(hit: LocalSearchHit): string {
 	return ROOMS[hit.ontology]?.glyph ?? 'atlas:sources';
 }
 
-const RECORD_NOUN: Record<RecentKind, string> = { chat: 'Chat', page: 'Page', thread: 'Thread', applet: 'Site' };
+const RECORD_NOUN: Record<RecentKind, string> = { chat: 'Chat', page: 'Page', thread: 'Thread', skill: 'Site' };
 
 /** `content_bookmark` → "Bookmark": the kind as a noun, without the table's prefix. */
 function contentNoun(hit: LocalSearchHit): string {

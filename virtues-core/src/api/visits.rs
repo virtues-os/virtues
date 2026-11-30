@@ -26,7 +26,7 @@ pub const VISIT_RETENTION_DAYS: i64 = 90;
 /// Two opens of one record inside this window are one visit.
 const DEDUPE_WINDOW: &str = "1 minute";
 
-const KINDS: [&str; 4] = ["chat", "page", "thread", "applet"];
+const KINDS: [&str; 4] = ["chat", "page", "thread", "skill"];
 
 /// How many records `recent` returns. The sidebar shows ten after it drops
 /// pinned and deleted records, so this leaves room for both.
@@ -46,10 +46,15 @@ pub struct Frecency {
 }
 
 /// Append a visit unless the same record was visited within the last minute.
-pub async fn record_visit(pool: &PgPool, req: RecordVisitRequest) -> Result<()> {
+pub async fn record_visit(pool: &PgPool, mut req: RecordVisitRequest) -> Result<()> {
+    // An app built before the rename to skills still sends `applet`.
+    // TODO(2026-11-30): drop in release B of agents/plan/applet-removal-plan.md.
+    if req.kind == "applet" {
+        req.kind = "skill".into();
+    }
     if !KINDS.contains(&req.kind.as_str()) {
         return Err(Error::InvalidInput(format!(
-            "unknown visit kind '{}' (chat | page | thread | applet)",
+            "unknown visit kind '{}' (chat | page | thread | skill)",
             req.kind
         )));
     }
@@ -125,4 +130,19 @@ pub async fn prune(pool: &PgPool) -> Result<u64> {
     .map_err(|e| Error::Database(format!("Failed to prune visits: {e}")))?
     .rows_affected();
     Ok(n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An app built before the rename still sends `applet`, which is kept
+    /// as `skill`.
+    #[sqlx::test]
+    async fn a_visit_sent_as_applet_is_kept_as_skill(pool: PgPool) {
+        record_visit(&pool, RecordVisitRequest { kind: "applet".into(), record_id: "tea-log".into() }).await.unwrap();
+        let kind: String = sqlx::query_scalar("SELECT kind FROM app_visits").fetch_one(&pool).await.unwrap();
+        assert_eq!(kind, "skill");
+        assert!(record_visit(&pool, RecordVisitRequest { kind: "folder".into(), record_id: "x".into() }).await.is_err());
+    }
 }

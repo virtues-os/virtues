@@ -1072,7 +1072,7 @@ export async function getStreamHealth(): Promise<StreamHealth[]> {
 export interface AttentionItem {
 	key: string;
 	/** `key` | `update` | `disk` | `backup` | `source` | `connection` |
-	 *  `stream` | `applet` | `applet_new`, most urgent first. */
+	 *  `stream` | `skill` | `skill_new`, most urgent first. */
 	kind: string;
 	title: string;
 	body: string;
@@ -1881,7 +1881,7 @@ export function emptyTrash(): Promise<{ deleted_count: number }> {
 // Visits — the frecency log behind ⌘K (`api::visits` on the box)
 // ============================================================================
 
-export type VisitKind = 'chat' | 'page' | 'thread' | 'applet';
+export type VisitKind = 'chat' | 'page' | 'thread' | 'skill';
 
 export interface Frecency {
 	kind: VisitKind;
@@ -3585,7 +3585,7 @@ export function searchUnsplash<T = unknown>(body: Record<string, unknown>): Prom
 // ============================================================================
 
 /** What a link shares: an applet's face or a page. */
-export type ShareProducer = { kind: 'applet' | 'page' | 'chat'; id: string };
+export type ShareProducer = { kind: 'skill' | 'page' | 'chat'; id: string };
 
 function producerParams(p: ShareProducer): Record<string, string> {
 	return { [`${p.kind}_id`]: p.id };
@@ -3594,7 +3594,7 @@ function producerParams(p: ShareProducer): Record<string, string> {
 /** One shared link. `link` is null until the door has started, and after revoke. */
 export interface Publication {
 	id: string;
-	producer_kind: 'applet' | 'page' | 'chat';
+	producer_kind: 'skill' | 'page' | 'chat';
 	producer_id: string;
 	title: string;
 	size_bytes: number;

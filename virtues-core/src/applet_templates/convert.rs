@@ -360,8 +360,12 @@ pub(crate) fn next_once(cron: &str, tz: chrono_tz::Tz, now: chrono::DateTime<chr
 pub async fn convert_state_root(pool: &sqlx::PgPool) -> usize {
     let root = super::state_root();
     recover(&root);
-    // Saved text names the tables and schemas migration 0128 renamed.
+    // Saved text names the tables and schemas migration 0128 renamed, and
+    // the lake keeps skills' files under the folder's old name until moved.
     super::skill_rename::rewrite_state_root(&root);
+    if let Err(e) = crate::storage::lake::move_skill_folder(pool).await {
+        tracing::error!(error = %e, "could not move the skills' lake folder; files already there stay in applets/ until the next start");
+    }
     let mut dirs: Vec<String> = Vec::new();
     let Ok(entries) = std::fs::read_dir(&root) else { return 0 };
     for entry in entries.flatten() {

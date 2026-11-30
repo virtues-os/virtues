@@ -21,7 +21,7 @@ import { isUntitled, untitled } from '$lib/refs/identity.svelte';
 import { type Applet, type PageSummary, type ProjectSummary } from '$lib/api/client';
 import { pageOf } from '$lib/applets/kind';
 
-export type RecentKind = 'chat' | 'page' | 'thread' | 'applet';
+export type RecentKind = 'chat' | 'page' | 'thread' | 'skill';
 
 interface RecentBase {
 	/** The thing's route, which is also its key. */
@@ -36,14 +36,14 @@ export type RecentRow =
 	| (RecentBase & { kind: 'chat'; session: ChatSession })
 	| (RecentBase & { kind: 'page'; page: PageSummary })
 	| (RecentBase & { kind: 'thread'; project: ProjectSummary })
-	| (RecentBase & { kind: 'applet'; applet: Applet });
+	| (RecentBase & { kind: 'skill'; applet: Applet });
 
 /** The noun for each kind, for the filter and the row's tooltip. */
 export const RECENT_KIND_LABEL: Record<RecentKind, string> = {
 	chat: 'Chat',
 	page: 'Page',
 	thread: 'Thread',
-	applet: 'Site',
+	skill: 'Site',
 };
 
 function stamp(iso: string | null | undefined): number {
@@ -116,12 +116,12 @@ export function recentRows({ sidebar = false }: { sidebar?: boolean } = {}): Rec
 	// Your sites. A skill's page and a task's options are tools,
 	// not places you go back to, and the filter that holds these is Sites.
 	for (const applet of appletsStore.sites) {
-		const ts = visits.lastVisit('applet', applet.id);
+		const ts = visits.lastVisit('skill', applet.id);
 		if (!ts) continue;
 		rows.push({
-			kind: 'applet',
+			kind: 'skill',
 			url: pageOf(applet),
-			...named(applet.name, 'applet'),
+			...named(applet.name, 'skill'),
 			ts,
 			applet,
 		});

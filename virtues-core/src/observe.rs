@@ -25,7 +25,7 @@
 //! | Field | Meaning |
 //! |---|---|
 //! | `kind` | what happened, dotted, noun first: `box.crashed`, `applet.run.failed` |
-//! | `source` | which process or device produced it: `box`, `applet:<id>`, `device:<id>` |
+//! | `source` | which process or device produced it: `box`, `skill:<id>`, `device:<id>` |
 //! | `request_id` | one HTTP request; also returned as the `x-request-id` header |
 //! | `run_id` | one applet run (`app_skill_runs.id`) |
 //! | `applet_id` | which applet the run belongs to |

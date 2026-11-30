@@ -290,7 +290,7 @@
 			case "entity":
 				return row.entity.kind === "person" ? "mynaui:user" : "mynaui:map-pin";
 			case "record":
-				return { chat: "atlas:chats", page: "atlas:pages", thread: "atlas:projects", applet: "atlas:applets" }[row.record.kind];
+				return { chat: "atlas:chats", page: "atlas:pages", thread: "atlas:projects", skill: "atlas:applets" }[row.record.kind];
 			case "content":
 				return contentGlyph(row.hit);
 			case "bookmark":

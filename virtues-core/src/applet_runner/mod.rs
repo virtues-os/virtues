@@ -1499,7 +1499,7 @@ async fn run_subprocess(
 /// real diagnostic and far short of a flood.
 fn emit_subprocess_stderr(applet_id: &str, stderr: &str) {
     const MAX_LINES: usize = 200;
-    let source = format!("applet:{applet_id}");
+    let source = format!("skill:{applet_id}");
     let mut lines = stderr.lines().filter(|l| !l.trim().is_empty());
     let mut shown = 0usize;
     for line in lines.by_ref().take(MAX_LINES) {
@@ -1550,7 +1550,7 @@ fn parse_applet_line(line: &str) -> Option<AppletRecord> {
     let kind = obj
         .get("kind")
         .and_then(|k| k.as_str())
-        .unwrap_or("applet.log")
+        .unwrap_or("skill.log")
         .to_string();
 
     // Everything the applet added beyond the standard envelope. `target` is
@@ -2142,7 +2142,7 @@ mod applet_stderr_tests {
     fn a_line_without_kind_still_parses() {
         let line = r#"{"level":"WARN","message":"slow","target":"x"}"#;
         let rec = parse_applet_line(line).expect("one of ours");
-        assert_eq!(rec.kind, "applet.log");
+        assert_eq!(rec.kind, "skill.log");
         assert_eq!(rec.detail, "", "nothing but the envelope means no detail");
     }
 

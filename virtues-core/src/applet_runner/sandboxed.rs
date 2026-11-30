@@ -7,7 +7,7 @@
 //!
 //! - its folder, read-only, at `/skill`, which is also its working
 //!   directory;
-//! - its own lake folder, `lake/applets/<name>/`, writable at `/lake`, with
+//! - its own lake folder, `lake/skills/<name>/`, writable at `/lake`, with
 //!   `STORAGE_PATH` pointing there. The runner indexes the folder into
 //!   `lake_objects` after each run, and refuses a run while the folder is
 //!   over [`LAKE_FOLDER_LIMIT_BYTES`];
@@ -103,11 +103,11 @@ pub(super) fn env(run_id: &str, declared: Vec<(String, String)>) -> Vec<(String,
     out
 }
 
-/// The applet's own lake folder on the host, `lake/applets/<name>/`, and the
+/// The skill's own lake folder on the host, `lake/skills/<name>/`, and the
 /// `storage_key` prefix its files are indexed under.
 fn lake_folder(applet_id: &str) -> (PathBuf, String) {
     let name = crate::scheduler::applets::applet_slug(applet_id).unwrap_or_else(|| applet_id.to_string());
-    let prefix = format!("applets/{name}/");
+    let prefix = format!("{}/{name}/", crate::storage::lake::SKILLS_FOLDER);
     (crate::storage::lake::lake_root().join(&prefix), prefix)
 }
 
@@ -264,7 +264,7 @@ pub(super) async fn index_lake_folder(db: &PgPool, applet_id: &str) -> Result<us
 
     let known: Vec<(String, i64, serde_json::Value)> = sqlx::query_as(
         "SELECT storage_key, size_bytes, metadata FROM lake_objects \
-         WHERE kind = 'applet' AND storage_key LIKE $1 || '%' ESCAPE '\\'",
+         WHERE kind = 'skill' AND storage_key LIKE $1 || '%' ESCAPE '\\'",
     )
     .bind(like_escaped(&prefix))
     .fetch_all(db)
@@ -297,10 +297,10 @@ pub(super) async fn index_lake_folder(db: &PgPool, applet_id: &str) -> Result<us
         };
         sqlx::query(
             "INSERT INTO lake_objects (id, kind, storage_key, provider, stream_name, size_bytes, sha256, metadata)
-             VALUES ($1, 'applet', $2, 'applet', $3, $4, $5, $6)
+             VALUES ($1, 'skill', $2, 'skill', $3, $4, $5, $6)
              ON CONFLICT (storage_key) DO UPDATE SET
                  size_bytes = EXCLUDED.size_bytes, sha256 = EXCLUDED.sha256, metadata = EXCLUDED.metadata
-             WHERE lake_objects.kind = 'applet'",
+             WHERE lake_objects.kind = 'skill'",
         )
         .bind(uuid::Uuid::new_v4().to_string())
         .bind(&key)
@@ -313,7 +313,7 @@ pub(super) async fn index_lake_folder(db: &PgPool, applet_id: &str) -> Result<us
         changed += 1;
     }
     sqlx::query(
-        "DELETE FROM lake_objects WHERE kind = 'applet' AND storage_key LIKE $1 || '%' ESCAPE '\\' \
+        "DELETE FROM lake_objects WHERE kind = 'skill' AND storage_key LIKE $1 || '%' ESCAPE '\\' \
          AND storage_key <> ALL($2)",
     )
     .bind(like_escaped(&prefix))
@@ -324,8 +324,8 @@ pub(super) async fn index_lake_folder(db: &PgPool, applet_id: &str) -> Result<us
 }
 
 /// `prefix` as a LIKE pattern that matches only itself: `_` and `%` are
-/// wildcards, and applet names are full of underscores, so `applets/daily_2/`
-/// would match another applet's `applets/daily22/`.
+/// wildcards, and skill names are full of underscores, so `skills/daily_2/`
+/// would match another skill's `skills/daily22/`.
 fn like_escaped(prefix: &str) -> String {
     prefix.replace('\\', "\\\\").replace('_', "\\_").replace('%', "\\%")
 }
@@ -446,7 +446,7 @@ mod tests {
         assert_eq!(index_lake_folder(&pool, &id).await.unwrap(), 1);
 
         let rows: Vec<(String, String, i64)> = sqlx::query_as(
-            "SELECT storage_key, stream_name, size_bytes FROM lake_objects WHERE kind = 'applet' ORDER BY storage_key",
+            "SELECT storage_key, stream_name, size_bytes FROM lake_objects WHERE kind = 'skill' ORDER BY storage_key",
         )
         .fetch_all(&pool)
         .await
@@ -458,7 +458,7 @@ mod tests {
         // a neighbor whose name differs in that one character alone.
         sqlx::query(
             "INSERT INTO lake_objects (id, kind, storage_key, provider, stream_name, size_bytes, sha256, metadata) \
-             VALUES ('obj_n', 'applet', $1, 'applet', 'n', 1, 'x', '{}')",
+             VALUES ('obj_n', 'skill', $1, 'skill', 'n', 1, 'x', '{}')",
         )
         .bind(prefix.replacen("lake_probe_", "lakeXprobe_", 1) + "keep.txt")
         .execute(&pool)

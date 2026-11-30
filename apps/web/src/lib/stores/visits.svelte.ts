@@ -40,7 +40,7 @@ function parseVisit(route: string): { kind: VisitKind; id: string } | null {
 		// An address that shows only a name can mean two ids. The list says which exists.
 		const other = address.otherId;
 		const id = other && appletsStore.list.some((a) => a.id === other) && !appletsStore.list.some((a) => a.id === address.id) ? other : address.id;
-		return { kind: 'applet', id };
+		return { kind: 'skill', id };
 	}
 	const ref = parseRef(route);
 	if (ref && (ref.kind === 'chat' || ref.kind === 'page' || ref.kind === 'thread')) {

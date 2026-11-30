@@ -370,7 +370,7 @@
 
 	// Sites are out of the sidebar for now, Recent included.
 	const recentsFiltered = $derived(
-		recentFilter === 'all' ? recents.filter((r) => r.kind !== 'applet') : recents.filter((r) => r.kind === recentFilter),
+		recentFilter === 'all' ? recents.filter((r) => r.kind !== 'skill') : recents.filter((r) => r.kind === recentFilter),
 	);
 	// The sidebar does not scroll. Recent shows as many whole rows as fit
 	// below the doors and threads, up to RECENTS_CAP, and "See all" takes a row

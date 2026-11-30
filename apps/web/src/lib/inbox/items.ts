@@ -66,7 +66,7 @@ export interface InboxItem {
  * that went wrong.
  */
 function attentionGlyph(a: AttentionItem): string {
-	if (a.kind === 'applet_new') return 'mynaui:file-text';
+	if (a.kind === 'skill_new') return 'mynaui:file-text';
 	if (a.kind === 'search') return 'mynaui:search';
 	return 'mynaui:danger-triangle';
 }

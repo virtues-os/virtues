@@ -54,18 +54,21 @@ pub(super) fn new_id_for(templates: &[Template], old: &str) -> Option<String> {
 const FOLLOWERS: &[&str] = &[
     // Pages a site published.
     "UPDATE app_publications p SET producer_id = a.id FROM app_skills a \
-     WHERE p.producer_kind = 'applet' AND p.producer_id = a.former_id",
+     WHERE p.producer_kind = 'skill' AND p.producer_id = a.former_id",
     // Visits to a site's page.
     "UPDATE app_visits v SET record_id = a.id FROM app_skills a \
-     WHERE v.kind = 'applet' AND v.record_id = a.former_id",
+     WHERE v.kind = 'skill' AND v.record_id = a.former_id",
+    // A file a skill keeps in the lake names the skill that wrote it.
+    "UPDATE lake_objects o SET stream_name = a.id FROM app_skills a \
+     WHERE o.kind = 'skill' AND o.stream_name = a.former_id",
     // A failed run's notice, and its dismissal (`api::attention`).
-    "UPDATE app_note_dismissals n SET key = 'applet:' || a.id FROM app_skills a \
-     WHERE n.key = 'applet:' || a.former_id \
-       AND NOT EXISTS (SELECT 1 FROM app_note_dismissals x WHERE x.key = 'applet:' || a.id)",
-    "UPDATE app_note_events n SET key = 'applet:' || a.id FROM app_skills a \
-     WHERE n.key = 'applet:' || a.former_id \
+    "UPDATE app_note_dismissals n SET key = 'skill:' || a.id FROM app_skills a \
+     WHERE n.key = 'skill:' || a.former_id \
+       AND NOT EXISTS (SELECT 1 FROM app_note_dismissals x WHERE x.key = 'skill:' || a.id)",
+    "UPDATE app_note_events n SET key = 'skill:' || a.id FROM app_skills a \
+     WHERE n.key = 'skill:' || a.former_id \
        AND NOT (n.kind = 'raised' AND EXISTS ( \
-           SELECT 1 FROM app_note_events x WHERE x.kind = 'raised' AND x.key = 'applet:' || a.id))",
+           SELECT 1 FROM app_note_events x WHERE x.kind = 'raised' AND x.key = 'skill:' || a.id))",
     // A pinned site page, with anything after its id kept.
     "UPDATE app_pins p SET url = '/applet/' || a.id || substr(p.url, length('/applet/' || a.former_id) + 1) \
      FROM app_skills a \
@@ -183,11 +186,11 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO app_note_dismissals (key) VALUES ('applet:applet_google_gmail_sync_cred_1a2b')")
+        sqlx::query("INSERT INTO app_note_dismissals (key) VALUES ('skill:applet_google_gmail_sync_cred_1a2b')")
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO app_visits (kind, record_id) VALUES ('applet', 'applet_user__water_log')")
+        sqlx::query("INSERT INTO app_visits (kind, record_id) VALUES ('skill', 'applet_user__water_log')")
             .execute(&pool)
             .await
             .unwrap();
@@ -218,7 +221,7 @@ mod tests {
         assert_eq!(one("SELECT applet_id FROM app_skill_runs WHERE id = 'run_1'").await, "water-log");
         assert_eq!(one("SELECT applet_id FROM app_skill_schema_migrations").await, "water-log");
         assert_eq!(one("SELECT url FROM app_pins").await, "/applet/water-log?panel=info");
-        assert_eq!(one("SELECT key FROM app_note_dismissals").await, "applet:google-gmail-sync.cred_1a2b");
+        assert_eq!(one("SELECT key FROM app_note_dismissals").await, "skill:google-gmail-sync.cred_1a2b");
         assert_eq!(one("SELECT record_id FROM app_visits").await, "water-log");
         assert_eq!(one("SELECT ui_preferences->>'background' FROM app_assistant_profile").await, "site:water-log");
         assert_eq!(one("SELECT ui_preferences->>'glass' FROM app_assistant_profile").await, "low");
