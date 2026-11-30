@@ -5,10 +5,9 @@
 //! experience; they are the integrand. Before anything reasons over them they must
 //! roll up into **sessions**: a conversation, a stay, a stretch of one context.
 //!
-//! This module is the family of those rollups. [`changepoint`] is the shared
-//! primitive — offline optimal-partitioning over a normalised feature series —
-//! and each submodule applies it to one modality: [`audio`] over loudness and
-//! speaker count. [`messages`] cuts message conversations into
+//! This module is the family of those rollups. [`audio`] cuts a day's
+//! recordings into conversations, each a run of speech ended by a pause, and
+//! the quiet stretches between them. [`messages`] cuts message conversations into
 //! conversation-days at each night, with exchanges inside, and reads the gap
 //! labels in [`labels`]. [`threads`] rolls up email threads and chats imported
 //! from other assistants, whose source already groups them. [`browsing`] cuts
@@ -25,7 +24,6 @@ pub mod arcs;
 pub mod audio;
 pub mod browsing;
 pub mod carry;
-pub mod changepoint;
 pub mod labels;
 pub mod messages;
 pub mod summaries;
@@ -59,6 +57,9 @@ impl Retry {
         (tries + 1 < MAX_TRIES).then(|| Retry { conversation, from, tries: tries + 1 })
     }
 }
+
+/// How many audio days written by an older cut one pass cuts again.
+const OLD_AUDIO_DAYS_A_PASS: usize = 10;
 
 /// The kinds of conversation a person reads on the conversation page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -184,6 +185,13 @@ pub fn spawn(pool: PgPool) {
                     }
                 }
                 Err(e) => tracing::warn!(error = %e, "browsing pass failed"),
+            }
+            // Audio days cut before the speech-pause rule are cut again, a
+            // few each pass, newest first.
+            match audio::recut_old_days(&pool, OLD_AUDIO_DAYS_A_PASS).await {
+                Ok(0) => {}
+                Ok(days) => tracing::info!(days, "audio days cut again by the speech-pause rule"),
+                Err(e) => tracing::warn!(error = %e, "old audio days not cut again"),
             }
             // Once a day, re-cut any run holding fewer pages than it says.
             if healed_at.is_none_or(|t| Utc::now() - t >= chrono::Duration::days(1)) {

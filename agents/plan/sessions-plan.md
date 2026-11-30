@@ -82,6 +82,12 @@ Quoted from the project owner, by date.
     loudness and the number of speakers: "I think this is just the wrong thing
     to 'look for' holistically for conversation changes: Let's ideate a better
     boundary system."
+16. **The audio rule** (2026-11-30), after the old cut and the proposed rule
+    were shown side by side on the project owner's own recordings: "Go". A
+    conversation ends when speech stops for 15 minutes, or at an arrival
+    somewhere new when speech has also paused for five minutes; calendar
+    events end nothing; a run with one voice throughout is not called a
+    conversation; a model never draws a boundary.
 
 ## Which records get a session
 
@@ -90,7 +96,7 @@ Quoted from the project owner, by date.
 | Messages (iMessage, SMS, Slack and Discord imports) | Message conversation, cut at each night, with exchanges | Built |
 | Email | Email conversation, one per thread | Built |
 | Chats imported from other assistants | AI chat conversation, with question-and-answer exchanges | Built |
-| Phone audio | Audio session, cut at changepoints; the ones with speech are searchable | Built, no titles and no page |
+| Phone audio | Conversations (runs of speech ended by a pause) and the quiet stretches between them; the ones with speech are searchable | Built, no titles and no page |
 | Meeting-tool transcripts (Fathom, Fireflies.ai, Granola) | One audio conversation per call | Owed: `sessionize_day` leaves them out |
 | Web browsing | Browsing run | Built |
 | App sessions, photos, listening | App stints, photo bursts, listening sets | Outside this plan |
@@ -213,10 +219,17 @@ stays one conversation however long it goes quiet (decision 13): on the
 project owner's server, threads revived after days were rare.
 An AI chat's exchanges are each question and the answers to it.
 
-**Audio** (`audio.rs`). Changepoints in loudness and speaker count, cut per day.
-Four more boundaries are measured and not on: a change of place, a meeting's
-start or end, call start and stop, and a silence of 30 minutes or more
-(`virtues audio-check`). Calls have no source on the server yet.
+**Audio** (`audio.rs`, decision 16). A day's recordings are cut into
+conversations and the quiet stretches between them. A conversation is a run of
+speech: it ends when speech stops for 15 minutes, or when you arrive somewhere
+new while speech has paused for five minutes, so talking as you walk in stays
+one conversation. A quiet stretch ends when speech starts or the recording
+stops. Calendar events, loudness and changes of subject end nothing.
+`speaker_mode` is the most voices heard at once; one voice throughout is
+"Solo audio", not a conversation. Each session's `closed_by` says why it
+ended. Days cut by the earlier loudness rule are cut again in the background,
+ten a pass, and keep their ids. Conversations that run for hours in one place
+stay whole until speakers can be told apart; headings inside them are owed.
 
 **Browsing** (`browsing.rs`). A run ends where no page came for the browsing gap
 (30 minutes, `VIRTUES_BROWSING_GAP_MINUTES`) or another app held focus for five
@@ -390,6 +403,7 @@ leave the server. Nothing on a page marks where work happens.
 | 8 | Browsing | `97f776437` |
 | Audit | Eight defects: deletion, search eviction, retries, scale, browsing kept from the model | `9ab6dbbb9` |
 | Audit | Seven smaller defects: the re-cut lock, retries after a failure, lost words, 4am, local-date zones, titling again, removed filings | "fix(sessions): seven smaller audit defects" |
+| Audio rule | The loudness cut replaced by the speech-pause rule; `changepoint.rs` and `virtues audio-check` removed | "feat(sessions): audio conversations end when speech stops" |
 | Audit | Eleven defects in those fixes: page waits on the lock, retry cap, sender names and the browsing cap in lost words, removed filings across exchanges and merges, and five smaller ones | "fix(sessions): eleven defects an audit found in the smaller fixes" |
 
 Each was tested with invented data; slices 2, 6 and 7 were tried on the real
@@ -399,8 +413,8 @@ Lite model through a local virtues-api, and slices 3, 6, 7 and 8 in the browser.
 
 **Measurements on a real server**, each feeding an open decision: the
 browsing gap histogram in `virtues session-check` (the project owner's server
-copy has no browsing yet), `virtues audio-check`, and a `questions.jsonl` for
-`virtues search-eval`, scored before and after.
+copy has no browsing yet), and a `questions.jsonl` for `virtues search-eval`,
+scored before and after.
 
 **Not built:**
 - Meeting-tool calls as audio conversations.
@@ -426,21 +440,12 @@ cleared title is asked for again at once; a filing you removed stays out.
 
 ## Open decisions
 
-1. **What ends an audio conversation** (decision 15). Read from a copy of the
-   project owner's server: the changepoint cut often keeps a long silence
-   inside one session and sometimes cuts between two back-to-back chunks of
-   speech, so loudness is a poor signal. The proposal under discussion is to
-   cut where speech stops for a set time or you arrive at a new place, to
-   leave subject changes to headings inside a conversation, and to mark a run
-   with one voice throughout as something other than a conversation. Whether
-   a model may draw a boundary is part of the question; today no boundary
-   needs one.
-2. **The browsing gap, and whether content matters.** On the same copy a
+1. **The browsing gap, and whether content matters.** On the same copy a
    longer gap makes runs span most of a day, and most changes of site inside a
    run go back to a site already visited in it, so cutting at each change
    would shred runs. Open: keep 30 minutes and group a run's pages by site
    inside it, or something else.
-3. **What counts as a conversation.** Many message conversation-days are one
+2. **What counts as a conversation.** Many message conversation-days are one
    message, or one side only (a code, an alert, something you did not answer).
    Each gets a row today, which keeps membership and linking simple. Open:
    whether "conversation" needs a reply from each side, and what the rest are

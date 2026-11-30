@@ -1106,7 +1106,7 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
             temporal_type: TemporalType::Discrete,
             // NOT a day source any more. A 5-minute transcription chunk is a
             // recorder artifact — 271 a day drowned the detective. The day pipeline
-            // reads `audio_session` instead (the changepoint rollup below); the
+            // reads `audio_session` instead (the rollup below); the
             // chunks stay here as the fine-grained citation + search layer.
             day_source: None,
             continuous_agg: None,
@@ -1124,7 +1124,7 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
         OntologyDescriptor {
             name: "audio_session",
             display_name: "Audio Sessions",
-            description: "Coherent audio context sessions (changepoint rollup of transcription chunks)",
+            description: "Recorded conversations (runs of speech ended by a pause) and the quiet stretches between them, rolled up from transcription chunks",
             domain: "communication",
             lane: Some("communication"),
             table_name: "data_audio_session",
@@ -1152,8 +1152,9 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
                 source_type: "audio",
                 source_type_sql: None,
                 // No title exists — the sessionizer is mechanical. Label from the
-                // one classification the acoustic signal supports; the detective
-                // reads `content` (the preview) for what was actually said.
+                // most voices heard at once: one voice throughout is not called
+                // a conversation. The detective reads `content` (the preview)
+                // for what was actually said.
                 label_sql: "CASE t.speaker_mode \
                             WHEN 0 THEN 'Ambient audio' WHEN 1 THEN 'Solo audio' \
                             WHEN 2 THEN 'Conversation' ELSE 'Group conversation' END",
