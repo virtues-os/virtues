@@ -9,8 +9,13 @@ all returned. Twenty real conversations were titled through a local gateway
 with no failure, and the project owner read the titles and summaries: "They
 read right". The conversation, email, browsing and person pages were opened
 in a browser against a server on that copy, which found two things to fix (a
-picture the server cannot send, and a page listed many times in a row). Search
-indexing has not been run on real data, and nothing has shipped. This plan now describes what is built, what
+picture the server cannot send, and a page listed many times in a row). The
+last month of messages and conversations on the copy was indexed with the
+shipped embedding model, and the assistant's search was scored on it: nearly
+every sampled message and titled conversation came back first for its own
+words, no result list held more than two hits from one conversation, every
+message hit carried its conversation, and no browsing came back. The whole
+history has not been indexed, and nothing has shipped. This plan now describes what is built, what
 is still owed, and the decisions waiting on measurements from a real server.
 When it ships it splits as "When this ships" says.
 
@@ -469,6 +474,15 @@ scored before and after.
   their conversation as message hits do.
 - `continues` links for email and AI chats.
 - Magnet offers, with the thread agent plan's magnets.
+
+**Seen while indexing real data, outside this plan's code:**
+- A search takes seconds while the indexer is embedding, and well under a
+  tenth of a second when it is idle: both use the one embedding process.
+- The indexer's "last 30 days first" has no upper bound, so every future
+  calendar event counts as recent and is embedded ahead of mail, messages and
+  conversations.
+- Long emails are slow to embed, and a month of them takes far longer than a
+  month of messages.
 
 **A smaller defect from the audit:** `day_article.rs` keeps a `Chunk.end` field
 nothing reads since slice 5. The other seven are fixed: re-cuts and the
