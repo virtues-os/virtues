@@ -1,55 +1,34 @@
-//! The morning pass: each morning your server reads each active thread that
-//! is due and may rewrite its status or make one suggestion
-//! (agents/plan/thread-agent-plan.md, slice 1).
+//! The thread pass's evidence and writes. The pass itself is a shipped
+//! skill, `applets/thread-pass/SKILL.md`: its gate picks the threads that are
+//! due, its prompt says what to do, and its limits cap what it spends. The
+//! runner runs its prompt once per due thread (`each: thread`,
+//! `applet_runner::run_each_thread`) and calls [`open`] and [`close`] around
+//! each pass.
 //!
-//! A thread is due once a day at most, from the morning on, when something in
-//! it changed since it was last looked at (a task, a chat, a page or anything
-//! filed into it), and at least twice a week when nothing did. A thread that
-//! is not due costs no model call.
-//!
-//! For a due thread, SQL first gathers a pack: the thread's description,
-//! target and status, its tasks, what is filed in it, records tied to the people and
+//! For a thread, SQL gathers a pack: the thread's description, target and
+//! status, its tasks, what is filed in it, records tied to the people and
 //! places in it since it was last looked at, and what was already suggested.
-//! Each record in the pack has a short handle (`e3`). The pack is the run's
-//! one message. The chat model then reads across the rest of the record with
-//! the chat's read tools, and may call `set_thread_status` and
-//! `make_suggestion` (`crate::tools::thread_pass`). Most mornings it calls
-//! neither.
-//!
-//! Every run is one headless pass of the agent loop with no chat
-//! (`agent::headless`), on the standard slot, with a spend ceiling per run and
-//! one across the day. A status the owner wrote is never rewritten.
+//! Each record in the pack has a short handle (`e3`). The pack is the pass's
+//! one message. The model reads across the rest of the record with the
+//! chat's read tools, and may call `set_thread_status` and `make_suggestion`
+//! (`crate::tools::thread_pass`), which turn a cited handle back into its
+//! record through the pack. A status the owner wrote is never rewritten.
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
-use std::time::Duration;
 
-use chrono::{DateTime, Timelike, Utc};
+use chrono::{DateTime, Utc};
 use serde_json::Value;
 use sqlx::PgPool;
-use virtues_registry::models::ModelSlot;
 
-use crate::agent::headless::{model_for_slot, run_headless_with, HeadlessJob};
 use crate::api::suggestions::{self, Evidence};
 use crate::error::Result;
 use crate::server::yjs::YjsState;
 
-/// `app_ai_calls.feature` for the pass's model calls.
-pub const FEATURE: &str = "thread_pass";
-/// How often the loop checks for due threads.
-const TICK: Duration = Duration::from_secs(15 * 60);
-/// The first local hour a pass may run.
-const MORNING_HOUR: u32 = 6;
-/// A thread with nothing new gets a pass after this many days.
-const QUIET_DAYS: i64 = 3;
+/// The shipped skill that is the pass.
+pub const SKILL_ID: &str = "applet_thread_pass";
 /// How far back a thread's first pass reads.
 const FIRST_LOOK_DAYS: i64 = 14;
-/// Spend ceiling for one thread's pass, in micros-USD ($0.05).
-const RUN_LIMIT_MICROS: i64 = 50_000;
-/// Spend ceiling across every pass in a rolling day, in micros-USD ($0.20).
-/// At ten active threads a pass costs one to three cents, so a day stays
-/// under this and a month stays near the plan's $2 to $5.
-const DAY_LIMIT_MICROS: i64 = 200_000;
 /// The most lines of each section a pack carries.
 const PACK_TASKS: i64 = 20;
 const PACK_ITEMS: usize = 20;
@@ -57,10 +36,6 @@ const PACK_RECORDS: i64 = 25;
 const PACK_CHATS: i64 = 10;
 /// Characters of a record quoted in a pack line or an evidence line.
 const QUOTE_CHARS: usize = 100;
-/// The most model steps one pass takes. Measured on the dev threads before
-/// this cap: 8 to 19 steps a thread, many of them spent guessing column
-/// names. The last step runs with tools off, so a pass still ends in a reply.
-const MAX_STEPS: u32 = 8;
 /// The tables a pass most often reads, whose columns the pack lists so the
 /// model does not spend steps finding them. Columns that hold no words or
 /// dates (embeddings, raw payloads, editor state) are left out.
@@ -84,9 +59,6 @@ const PACK_SKIPPED_COLUMNS: &[&str] = &[
     "source_provider", "deleted_at_source", "audio_url", "thumbnail_url",
 ];
 
-/// The tools a pass may use: the chat's reads and the pass's two writes.
-pub const PASS_TOOLS: &[&str] = &["think", "sql_query", "semantic_search", "set_thread_status", "make_suggestion"];
-
 /// The handles of the pack each running pass was given, by thread id, so the
 /// write tools can turn a cited handle back into the record it stands for.
 static PACKS: LazyLock<Mutex<HashMap<String, HashMap<String, Evidence>>>> =
@@ -97,82 +69,25 @@ pub(crate) fn is_running(thread_id: &str) -> bool {
     PACKS.lock().expect("pack map").contains_key(thread_id)
 }
 
-pub fn spawn(pool: PgPool, yjs_state: YjsState) {
-    tokio::spawn(async move {
-        loop {
-            if let Err(e) = tick(&pool, &yjs_state).await {
-                tracing::error!("thread pass: {e}");
-            }
-            tokio::time::sleep(TICK).await;
-        }
-    });
+/// Start a pass over an open thread: build its pack, keep its handles for the
+/// write tools, and return the thread's name and the pack's message. `None`
+/// when the thread is not open.
+pub(crate) async fn open(pool: &PgPool, thread_id: &str) -> Result<Option<(String, String)>> {
+    let name: Option<String> =
+        sqlx::query_scalar("SELECT name FROM app_threads WHERE id = $1 AND deleted_at IS NULL AND state = 'active'")
+            .bind(thread_id)
+            .fetch_optional(pool)
+            .await?;
+    let Some(name) = name else { return Ok(None) };
+    let Pack { message, handles } = build_pack(pool, thread_id).await?;
+    PACKS.lock().expect("pack map").insert(thread_id.to_string(), handles);
+    Ok(Some((name, message)))
 }
 
-/// Run every thread that is due, in the owner's order, until the day's
-/// spend ceiling is reached.
-async fn tick(pool: &PgPool, yjs_state: &YjsState) -> Result<()> {
-    if !suggestions::owner_is_suggesting(pool).await? {
-        return Ok(());
-    }
-    if local_hour(pool).await? < MORNING_HOUR {
-        return Ok(());
-    }
-    let day_start = suggestions::local_day_start(pool).await?;
-    for (id, name) in due_threads(pool, day_start).await? {
-        if spend_last_day(pool).await? >= DAY_LIMIT_MICROS {
-            tracing::debug!("thread pass: daily spend ceiling reached; the rest wait for tomorrow");
-            break;
-        }
-        if let Err(e) = run_thread(pool, yjs_state, &id, &name).await {
-            tracing::warn!(thread = %id, "thread pass failed: {e}");
-        }
-        // A failed pass is still a look: it is tried again the next day, not
-        // every fifteen minutes.
-        mark_looked(pool, &id).await?;
-    }
-    Ok(())
-}
-
-async fn local_hour(pool: &PgPool) -> Result<u32> {
-    let tz = crate::api::profile::get_timezone(pool)
-        .await?
-        .and_then(|z| z.parse::<chrono_tz::Tz>().ok())
-        .unwrap_or(chrono_tz::Tz::UTC);
-    Ok(Utc::now().with_timezone(&tz).hour())
-}
-
-/// The active threads with suggestions on that are due today, in the
-/// owner's order. A thread is due when it was not looked at today, and
-/// either something in it changed since it was last looked at or it has not
-/// been looked at for [`QUIET_DAYS`]. The thread row's own `updated_at` is not
-/// a change: the pass writes to that row, so it would make every thread look
-/// changed every day.
-pub(crate) async fn due_threads(pool: &PgPool, day_start: DateTime<Utc>) -> Result<Vec<(String, String)>> {
-    Ok(sqlx::query_as(
-        "SELECT t.id, t.name FROM app_threads t
-          WHERE t.deleted_at IS NULL
-            AND t.state = 'active'
-            AND t.is_suggesting
-            AND (t.last_looked_at IS NULL OR t.last_looked_at < $1)
-            AND (
-                 t.last_looked_at IS NULL
-              OR t.last_looked_at < now() - make_interval(days => $2::int)
-              OR EXISTS (SELECT 1 FROM app_tasks k WHERE k.thread_id = t.id AND k.updated_at > t.last_looked_at)
-              OR EXISTS (SELECT 1 FROM app_thread_items i WHERE i.thread_id = t.id AND i.added_at > t.last_looked_at)
-              OR EXISTS (SELECT 1 FROM app_chats c WHERE c.thread_id = t.id AND c.deleted_at IS NULL
-                                                     AND c.updated_at > t.last_looked_at)
-              OR EXISTS (SELECT 1 FROM app_thread_items i JOIN app_pages p ON i.url = '/page/' || p.id
-                          WHERE i.thread_id = t.id AND p.deleted_at IS NULL AND p.updated_at > t.last_looked_at)
-            )
-          ORDER BY t.sort_order, t.created_at",
-    )
-    .bind(day_start)
-    .bind(QUIET_DAYS as i32)
-    .fetch_all(pool)
-    .await?)
-}
-
-async fn mark_looked(pool: &PgPool, thread_id: &str) -> Result<()> {
+/// End a pass: forget its handles and mark the thread looked at, after a
+/// failed pass too, so the gate leaves it until the next day.
+pub(crate) async fn close(pool: &PgPool, thread_id: &str) -> Result<()> {
+    PACKS.lock().expect("pack map").remove(thread_id);
     sqlx::query("UPDATE app_threads SET last_looked_at = now() WHERE id = $1")
         .bind(thread_id)
         .execute(pool)
@@ -184,39 +99,46 @@ async fn mark_looked(pool: &PgPool, thread_id: &str) -> Result<()> {
 #[derive(Debug, serde::Serialize)]
 pub struct PassReport {
     pub thread_id: String,
-    pub steps: u32,
+    pub run_id: Option<String>,
     /// What the run spent with the model, in micros-USD.
     pub cost_micros: i64,
-    /// The pass's closing line ("Nothing to do.", or what it did).
-    pub reply: Option<String>,
-    /// Set when the model stream failed or the spend ceiling stopped it.
+    /// The run's summary: what the pass did, or nothing when it did nothing.
+    pub reply: String,
+    /// Set when the run failed.
     pub error: Option<String>,
-    pub budget_stopped: bool,
     /// The thread's status after the pass, and who wrote it.
     pub status: Option<String>,
     pub status_by: Option<String>,
     /// The suggestion the pass made, if it made one.
     pub suggestion: Option<String>,
-    /// The pack the model was given, so its input can be read beside its output.
-    pub pack: String,
 }
 
-/// Run one thread's pass now, whatever the hour and whether or not it is
-/// due, and say what it did. For trying the pass on a development server
-/// (`POST /api/threads/:id/pass`); the morning loop never calls it.
+/// Run the pass over one thread now, whatever the hour and whether or not it
+/// is due, and say what it did. For trying the pass on a development server
+/// (`POST /api/threads/:id/pass`). It runs the shipped skill with the thread
+/// in its payload, which skips the gate.
 pub async fn run_now(pool: &PgPool, yjs_state: &YjsState, thread_id: &str) -> Result<PassReport> {
-    let name: Option<String> = sqlx::query_scalar(
-        "SELECT name FROM app_threads WHERE id = $1 AND deleted_at IS NULL AND state IN ('active', 'background')",
-    )
-    .bind(thread_id)
-    .fetch_optional(pool)
-    .await?;
-    let Some(name) = name else {
+    let open: Option<String> =
+        sqlx::query_scalar("SELECT id FROM app_threads WHERE id = $1 AND deleted_at IS NULL AND state = 'active'")
+            .bind(thread_id)
+            .fetch_optional(pool)
+            .await?;
+    if open.is_none() {
         return Err(crate::error::Error::NotFound(format!("No open thread {thread_id}")));
-    };
+    }
     let started = Utc::now();
-    let (outcome, pack) = run_thread(pool, yjs_state, thread_id, &name).await?;
-    mark_looked(pool, thread_id).await?;
+    let deps = crate::applet_runner::RunnerDeps { db: pool.clone(), yjs: yjs_state.clone() };
+    let run = crate::applet_runner::run_applet(&deps, SKILL_ID, "manual", Some(&serde_json::json!({ "thread_id": thread_id })))
+        .await?;
+    let cost_micros: i64 = match &run.run_id {
+        Some(id) => {
+            sqlx::query_scalar("SELECT COALESCE(SUM(cost_micros), 0)::bigint FROM app_ai_calls WHERE applet_run_id = $1")
+                .bind(id)
+                .fetch_one(pool)
+                .await?
+        }
+        None => 0,
+    };
     let (status, status_by): (Option<String>, Option<String>) =
         sqlx::query_as("SELECT current_status, current_status_by FROM app_threads WHERE id = $1")
             .bind(thread_id)
@@ -231,97 +153,14 @@ pub async fn run_now(pool: &PgPool, yjs_state: &YjsState, thread_id: &str) -> Re
     .await?;
     Ok(PassReport {
         thread_id: thread_id.to_string(),
-        steps: outcome.steps,
-        cost_micros: outcome.cost_micros,
-        reply: outcome.message,
-        error: outcome.error,
-        budget_stopped: outcome.budget_stopped.is_some(),
+        run_id: run.run_id,
+        cost_micros,
+        reply: run.summary,
+        error: run.error,
         status,
         status_by,
         suggestion,
-        pack,
     })
-}
-
-async fn run_thread(
-    pool: &PgPool,
-    yjs_state: &YjsState,
-    thread_id: &str,
-    name: &str,
-) -> Result<(crate::agent::headless::HeadlessOutcome, String)> {
-    let pack = build_pack(pool, thread_id).await?;
-    let Pack { message, handles } = pack;
-    PACKS.lock().expect("pack map").insert(thread_id.to_string(), handles);
-
-    let tool_context = crate::tools::ToolContext {
-        user_id: Some("system".to_string()),
-        thread_id: Some(thread_id.to_string()),
-        turn: Some(crate::api::chat::generate_id()),
-        ..Default::default()
-    };
-    let outcome = run_headless_with(
-        pool,
-        yjs_state,
-        HeadlessJob {
-            label: thread_id,
-            model: model_for_slot(pool, ModelSlot::Standard).await,
-            system_prompt: system_prompt(pool, name).await,
-            chat_id: None,
-            message: Some(&message),
-            tools: crate::tools::get_tools_for_thread_pass(),
-            tool_context,
-            max_cost_micros: Some(RUN_LIMIT_MICROS),
-            feature: FEATURE,
-            applet_run_id: None,
-        },
-        crate::agent::AgentConfig { max_steps: MAX_STEPS, ..Default::default() },
-    )
-    .await;
-    PACKS.lock().expect("pack map").remove(thread_id);
-
-    let outcome = outcome?;
-    if let Some(error) = &outcome.error {
-        tracing::warn!(thread = %thread_id, "thread pass ended with an error: {error}");
-    }
-    tracing::info!(thread = %thread_id, steps = outcome.steps, cost_micros = outcome.cost_micros, "thread pass done");
-    Ok((outcome, message))
-}
-
-async fn system_prompt(pool: &PgPool, thread_name: &str) -> String {
-    let user_name = crate::api::profile::get_display_name(pool)
-        .await
-        .unwrap_or_else(|_| "the owner".to_string());
-    let datetime = crate::api::profile::local_datetime_line(pool).await;
-    format!(
-        "You look after one of {user_name}'s threads, \"{thread_name}\", while they are away. A thread is \
-         something in their life they are following. Each morning you read what is new in it and decide \
-         whether to do one of two things, or nothing.\n\n\
-         Current date/time: {datetime}\n\n\
-         The message holds the thread: its description, its target when {user_name} set one, its \
-         status, its tasks, what is filed in it, and records tied to it since it was last looked at. A \
-         target is the day, week, month or season they are aiming for; use it to judge what matters \
-         now. Each record has a handle such as e3. Use \
-         sql_query and semantic_search to look across the rest of {user_name}'s records for anything new \
-         that bears on this thread. Look at what is recent, not at the whole history. The message lists \
-         the columns of the tables you are most likely to need; use those names. You have at most five \
-         queries, so make each one count.\n\n\
-         Then you may:\n\
-         1. Call set_thread_status with one to three short sentences on where the thread stands: what has \
-         happened, what is next, and what it is waiting on. Write one when the thread has no status yet and \
-         there is enough in it to say where it stands, and otherwise only when something meaningful \
-         changed. Never list what is filed in the thread, and never describe the app's own chats or \
-         pages about it. Write plain facts in the second person, with dates and numbers where they \
-         matter, and no dashes. Cite the records you rely on.\n\
-         2. Call make_suggestion with one change {user_name} can accept in one tap: a task to add, a \
-         record to file into the thread, or archiving a thread that has gone quiet. Only suggest \
-         something they would otherwise miss and would be glad to see. Every suggestion cites at least one \
-         record. Never suggest what they already have as a task, and never repeat anything listed as \
-         already suggested.\n\n\
-         Most mornings the right answer is to do nothing. Never count days, never say a task is overdue or \
-         late, and never judge. When a date has passed, leave it; the task shows that itself. The same \
-         holds for the target: never count down to it and never say it was missed. When you are \
-         done, reply with one short line saying what you did, or \"Nothing to do.\""
-    )
 }
 
 /// What a pass is given: the message the model reads, and the records behind
@@ -678,18 +517,6 @@ pub(crate) async fn write_status(pool: &PgPool, thread_id: &str, text: &str, ref
     Ok(if written.rows_affected() == 0 { StatusWrite::OwnersWords } else { StatusWrite::Written })
 }
 
-/// Wallet spend on passes in the last 24 hours, in micros-USD. BYO calls
-/// report no cost, so they never count against the ceiling.
-async fn spend_last_day(pool: &PgPool) -> Result<i64> {
-    Ok(sqlx::query_scalar(
-        "SELECT COALESCE(SUM(cost_micros), 0)::bigint FROM app_ai_calls
-          WHERE feature = $1 AND route = 'wallet' AND created_at > now() - interval '24 hours'",
-    )
-    .bind(FEATURE)
-    .fetch_one(pool)
-    .await?)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -702,38 +529,22 @@ mod tests {
             .unwrap();
     }
 
+    /// Opening a pass keeps the pack's handles for the write tools; closing
+    /// it forgets them and marks the thread looked at. A thread that is not
+    /// open has no pass.
     #[sqlx::test(migrations = "./migrations")]
-    async fn a_thread_is_due_once_a_day_and_only_when_something_changed(pool: PgPool) {
+    async fn a_pass_opens_with_the_pack_and_closes_with_a_look(pool: PgPool) {
         thread(&pool, "nb_sp").await;
-        let day_start = suggestions::local_day_start(&pool).await.unwrap();
-        assert_eq!(due_threads(&pool, day_start).await.unwrap().len(), 1, "never looked at");
-
-        mark_looked(&pool, "nb_sp").await.unwrap();
-        assert!(due_threads(&pool, day_start).await.unwrap().is_empty(), "looked at today");
-
-        // Yesterday's look, with nothing new since: not due.
-        sqlx::query("UPDATE app_threads SET last_looked_at = now() - interval '1 day'").execute(&pool).await.unwrap();
-        let tomorrow = Utc::now() + chrono::Duration::hours(1);
-        assert!(due_threads(&pool, tomorrow).await.unwrap().is_empty(), "nothing changed");
-
-        // A task added since: due.
-        crate::api::tasks::create_tasks(
-            &pool,
-            vec![crate::api::tasks::NewTask { title: "Book the next block".into(), thread_id: Some("nb_sp".into()), ..Default::default() }],
-            crate::api::tasks::Origin::Owner,
-            &crate::api::tasks::Writer::owner(),
-        )
-        .await
-        .unwrap();
-        assert_eq!(due_threads(&pool, tomorrow).await.unwrap().len(), 1, "a task changed");
-
-        // Nothing new for four days still gets a look.
-        sqlx::query("UPDATE app_threads SET last_looked_at = now() - interval '4 days'").execute(&pool).await.unwrap();
-        sqlx::query("UPDATE app_tasks SET updated_at = now() - interval '5 days'").execute(&pool).await.unwrap();
-        assert_eq!(due_threads(&pool, tomorrow).await.unwrap().len(), 1, "quiet for four days");
-
-        sqlx::query("UPDATE app_threads SET is_suggesting = false").execute(&pool).await.unwrap();
-        assert!(due_threads(&pool, tomorrow).await.unwrap().is_empty(), "suggestions off");
+        let (name, message) = open(&pool, "nb_sp").await.unwrap().expect("an open thread");
+        assert_eq!(name, "Spanish lessons");
+        assert!(message.contains("Lessons with Maya on Thursdays"), "{message}");
+        assert!(is_running("nb_sp"));
+        close(&pool, "nb_sp").await.unwrap();
+        assert!(!is_running("nb_sp"));
+        let looked: Option<DateTime<Utc>> =
+            sqlx::query_scalar("SELECT last_looked_at FROM app_threads WHERE id = 'nb_sp'").fetch_one(&pool).await.unwrap();
+        assert!(looked.is_some());
+        assert!(open(&pool, "nb_missing").await.unwrap().is_none());
     }
 
     /// A page filed in the thread is named with its day and a few of its

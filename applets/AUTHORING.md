@@ -19,6 +19,8 @@ An applet's shape is **derived from which keys you set**, never declared. It tak
 
 A program that calls a model inside its own code lists the slots in `metadata.models` (`models: lite, omni`). A model call from a program whose skill lists none is refused, and so is one past the skill's `$ per run` limit. `model` stays the prompt's slot.
 
+`metadata.each: thread` runs the prompt once per thread its gate returns in a `thread_id` column. Each pass gets that thread's evidence as its message and may use the thread pass's two writes on that thread only; the thread is marked looked at after its pass. With `each`, `$ per run` caps each pass, and `$ per day` is checked before each one. `limit` also takes `N steps`, the most model steps in one pass. `applets/thread-pass` is the one skill that uses `each`.
+
 A gate's rows reach the code as `gate` in its input (`{"columns", "rows", "total"}`, the first rows only) and the prompt as a table. A skill saved before `gate` existed may still say `run: sql …`; the reader reads it as a gate, and a save through setup moves it to `gate`.
 
 `SKILL.md` follows the [Agent Skills](https://agentskills.io/specification) spec: `name` (the folder's name, lowercase words joined by `-`) and `description` are required, and the Virtues keys live under `metadata` as strings. The reader (`virtues-core/src/applet_templates/skill.rs`) refuses a file with a sentence for each problem. A `metadata` key or a tool name it does not know is left out and logged, so a skill written for another runner still loads.

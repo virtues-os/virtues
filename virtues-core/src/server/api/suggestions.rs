@@ -24,7 +24,7 @@ pub fn routes() -> Router<AppState> {
 }
 
 /// POST /api/threads/:id/pass: run one thread's morning pass now and answer
-/// with what it did and the pack it read (`thread_pass::run_now`). Only on a
+/// with what it did (`thread_pass::run_now`). Only on a
 /// development server (`ENVIRONMENT=dev`): on a real box the pass runs once a
 /// morning and its cost stays inside the day's ceiling.
 async fn run_pass_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {

@@ -1,6 +1,6 @@
 # Skills: one folder, three paths, and the end of "applet"
 
-Status: decided on 2026-11-29. Slices 1 to 3 are built on `wave`; the rest is not.
+Status: decided on 2026-11-29. Slices 1 to 4 are built on `wave`; the rest is not.
 
 People see three words: task, skill and site
 ([task-skill-site-plan.md](task-skill-site-plan.md)). The code and the
@@ -267,16 +267,21 @@ In order.
    there is nothing to record for deletions; a program's own writes are
    rules and are not recorded here. Widening `suggest` for a second skill
    waits until a skill needs it.
-4. **The thread pass becomes a skill.** This reverses the choice in
+4. **The thread pass becomes a skill.** Built on `wave`:
+   `applets/thread-pass/SKILL.md` holds the prompt, the due rule as its
+   `gate`, the morning start as its trigger (`cron 0 */15 6-23 * * *`, the
+   server's time), and `$0.05 per run, $0.20 per day, 8 steps`. Three runner
+   changes made it possible: `each: thread`, one pass per thread the gate
+   returns, which opens the thread's pack and handles before the pass and
+   marks the thread looked at after it (`applet_runner::run_each_thread`,
+   `thread_pass::open` and `close`); the thread id in the run's tool context;
+   and `N steps` in `limit:`. The reader login may now read
+   `app_assistant_profile.is_suggesting` for the gate. The loop in
+   `server/mod.rs` is gone, and `POST /api/threads/:id/pass` runs the skill
+   for one thread, skipping the gate. This reverses the choice in
    [thread-agent-plan.md](thread-agent-plan.md), slice 1, that the pass has
-   no skill file and no runner change. The runner needs three things it
-   does not have: one run per row the gate returns (today fan-out is one row
-   per account, made when the folder is read, and a data trigger is one run
-   per batch, `scheduler/watch.rs`), a thread id in the run's context with
-   the pass's evidence pack and its handles (`thread_pass.rs:90-97`), and a
-   step limit in `limit:` (the agent loop has a fixed `max_steps`,
-   `agent/mod.rs:87`; the pass stops at 8 and runs its last step with no
-   tools, `thread_pass.rs:63`).
+   no skill file. Its model calls are now tagged `applet` in `app_ai_calls`,
+   not `thread_pass`.
 5. **Agent tasks removed.** See [Removing agent tasks](#removing-agent-tasks).
    It comes before the ids, so the migration that rewrites ids has fewer
    columns to reach.

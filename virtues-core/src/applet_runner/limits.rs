@@ -42,6 +42,9 @@ pub struct Limits {
     pub max_runs_per_day: Option<i64>,
     /// Wall-clock ceiling on the subprocess phase.
     pub timeout: Option<std::time::Duration>,
+    /// Ceiling on model steps in one pass of the agent loop. The loop's last
+    /// step runs with tools off, so a pass still ends in a reply.
+    pub max_steps: Option<u32>,
 }
 
 impl Limits {
@@ -80,6 +83,7 @@ impl Limits {
                 .or_else(|| l.get("timeout"))
                 .and_then(|v| v.as_u64())
                 .map(std::time::Duration::from_secs),
+            max_steps: count("max_steps").and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0),
         }
     }
 
@@ -101,6 +105,9 @@ impl Limits {
         }
         if let Some(t) = self.timeout {
             out.push(format!("stops after {}s", t.as_secs()));
+        }
+        if let Some(n) = self.max_steps {
+            out.push(format!("at most {n} steps a pass"));
         }
         out
     }

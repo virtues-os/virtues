@@ -250,11 +250,6 @@ fn spawn_background(client: &Virtues, yjs_state: &yjs::YjsState) {
     // one at a time. See `crate::task_runner`.
     crate::task_runner::spawn(pool.clone(), yjs_state.clone());
 
-    // The morning pass: each active thread that is due gets one look a day,
-    // which may rewrite its status or make one suggestion. See
-    // `crate::thread_pass`.
-    crate::thread_pass::spawn(pool.clone(), yjs_state.clone());
-
     // Auth-table sweeper: deletes expired pair tokens every 10 minutes and
     // `app_auth_event` rows older than 90 days. See
     // `crate::maintenance::sweeper`.

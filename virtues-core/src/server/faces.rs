@@ -574,6 +574,12 @@ pub async fn ensure_applet_db_grants(pool: &sqlx::PgPool) -> crate::error::Resul
     .execute(&mut *tx)
     .await
     .map_err(|e| crate::error::Error::Database(format!("grant on app_applet_runs failed: {e}")))?;
+    // Whether the owner has suggestions turned on, which the thread pass's
+    // gate reads (`applets/thread-pass/SKILL.md`). Only that column.
+    sqlx::query("GRANT SELECT (is_suggesting) ON public.app_assistant_profile TO virtues_face_reader")
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| crate::error::Error::Database(format!("grant on app_assistant_profile failed: {e}")))?;
     // Chats with Virtues, readable as chats with other AI apps already are in
     // `data_content_conversation`, so an applet can read a day of both
     // (`clarity-review`). Only who wrote what, in which chat and thread and

@@ -41,8 +41,8 @@ const SPEC_KEYS: &[&str] = &[
 
 /// The Virtues keys under `metadata`.
 const METADATA_KEYS: &[&str] = &[
-    "invoke", "trigger", "gate", "run", "source", "limit", "model", "models", "enabled", "icon", "color", "writes",
-    "secrets", "forked-from", "id",
+    "invoke", "trigger", "gate", "each", "run", "source", "limit", "model", "models", "enabled", "icon", "color",
+    "writes", "secrets", "forked-from", "id",
 ];
 
 /// Shipped applets that re-encrypt stored secrets and so are given the
@@ -270,6 +270,19 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
             "standard"
         }
     };
+    // One pass of the prompt per thread the gate returns, in a `thread_id`
+    // column: the server gives each pass the thread's evidence and lets the
+    // thread's write tools act on that thread only (`crate::thread_pass`).
+    let each = meta("each").map(str::trim).map(str::to_string);
+    match each.as_deref() {
+        None => {}
+        Some("thread") => {
+            if !has_prompt || run_sql.is_none() {
+                errors.push("`each: thread` runs the prompt once per thread its `gate` returns, so it needs a `gate` and a prompt.".into());
+            }
+        }
+        Some(other) => errors.push(format!("`each` is \"{other}\". The one kind it takes is `thread`.")),
+    }
     // The slots a program calls inside its own code. `model` is the prompt's
     // slot; this is the program's, and a program that calls a model with no
     // `models` is refused at the call (`virtues_api::client`).
@@ -374,6 +387,9 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
     }
     if has_prompt {
         config.insert("model_slot".into(), toml::Value::String(model.into()));
+    }
+    if let Some(e) = &each {
+        config.insert("each".into(), toml::Value::String(e.clone()));
     }
     if !models.is_empty() {
         config.insert("models".into(), toml::Value::Array(models.into_iter().map(toml::Value::String).collect()));
@@ -587,6 +603,9 @@ pub(crate) fn limit_from_config(limits: &serde_json::Map<String, serde_json::Val
     }
     if let Some(n) = limits.get("timeout_s").and_then(|v| v.as_u64()) {
         parts.push(format!("{n} seconds"));
+    }
+    if let Some(n) = limits.get("max_steps").and_then(|v| v.as_u64()) {
+        parts.push(format!("{n} steps"));
     }
     (!parts.is_empty()).then(|| parts.join(", "))
 }
@@ -975,12 +994,13 @@ fn check_name(name: &str) -> Result<(), String> {
 /// or run as root (`sudo`).
 const NEVER_LISTED: &[&str] = &["browse", "send_imessage", "sudo"];
 
-/// Tools only a shipped applet may list: `sudo`, for `admin`, and
+/// Tools only a shipped applet may list: `sudo`, for `admin`,
 /// `dispatch_subagents`, the worker fan-out `deep-research` runs on, which no
-/// applet could reach before these were applets. The shipped root is written
+/// applet could reach before these were applets, and the thread pass's two
+/// writes (`crate::tools::thread_pass`). The shipped root is written
 /// only by the installer, and a folder elsewhere with the same name is read
 /// as unshipped, so it is refused.
-const SHIPPED_ONLY: &[&str] = &["sudo", "dispatch_subagents"];
+const SHIPPED_ONLY: &[&str] = &["sudo", "dispatch_subagents", "set_thread_status", "make_suggestion"];
 
 /// The tool ids an applet may list: what ordinary chat offers, for a turn
 /// `/name` starts, and what an unattended run can be given. An unattended
@@ -1389,8 +1409,8 @@ fn parse_run(value: &str, folder: &Path, shipped: bool, errors: &mut Vec<String>
 
 /// `limit`: `$N per run`, `$N per day` and a duration, comma-separated.
 fn parse_limit(value: &str, limits: &mut toml::value::Table, errors: &mut Vec<String>) {
-    let help = "Use `$N per run`, `$N per day`, `N runs per day`, `N runs per hour` or a duration such as \
-                `10 minutes`, separated by commas.";
+    let help = "Use `$N per run`, `$N per day`, `N runs per day`, `N runs per hour`, `N steps` or a duration \
+                such as `10 minutes`, separated by commas.";
     for part in value.split(',').map(str::trim).filter(|p| !p.is_empty()) {
         let words: Vec<&str> = part.split_whitespace().collect();
         let (key, number) = match words.as_slice() {
@@ -1398,6 +1418,7 @@ fn parse_limit(value: &str, limits: &mut toml::value::Table, errors: &mut Vec<St
             [amount, "per", "day"] if amount.starts_with('$') => ("max_llm_cost_per_day", dollars(amount)),
             [n, "runs" | "run", "per", "day"] => ("max_runs_per_day", n.parse::<f64>().ok().filter(|n| *n >= 1.0)),
             [n, "runs" | "run", "per", "hour"] => ("max_runs_per_hour", n.parse::<f64>().ok().filter(|n| *n >= 1.0)),
+            [n, "steps" | "step"] => ("max_steps", n.parse::<f64>().ok().filter(|n| *n >= 1.0)),
             [n, unit] => match seconds_per(unit) {
                 Some(per) => ("timeout_s", n.parse::<f64>().ok().filter(|n| *n > 0.0).map(|n| n * per)),
                 None => {
@@ -1422,7 +1443,7 @@ fn parse_limit(value: &str, limits: &mut toml::value::Table, errors: &mut Vec<St
             errors.push(format!("\"{part}\" repeats a limit `limit` already sets."));
             continue;
         }
-        let value = if matches!(key, "timeout_s" | "max_runs_per_day" | "max_runs_per_hour") {
+        let value = if matches!(key, "timeout_s" | "max_runs_per_day" | "max_runs_per_hour" | "max_steps") {
             toml::Value::Integer(number.ceil() as i64)
         } else {
             toml::Value::Float(number)

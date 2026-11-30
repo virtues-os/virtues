@@ -16,7 +16,7 @@ use sqlx::PgPool;
 
 use virtues_registry::models::ModelSlot;
 
-use super::headless::{model_for_slot, run_headless, HeadlessJob};
+use super::headless::{model_for_slot, run_headless_with, HeadlessJob};
 use crate::error::Result;
 use crate::scheduler::applets::Applet;
 use crate::server::yjs::YjsState;
@@ -54,6 +54,10 @@ pub struct AgentLoopResult {
 /// event becomes one `app_ai_calls` row tagged with it — which is what makes
 /// applet spend visible in the Usage tab at all, and what the per-run ceiling
 /// is checked against.
+///
+/// `thread_id` is the thread a pass of an `each: thread` skill is about, which
+/// the thread pass's write tools act on (`tools::thread_pass`).
+#[allow(clippy::too_many_arguments)]
 pub async fn run_agent_loop(
     pool: &PgPool,
     yjs_state: &YjsState,
@@ -62,6 +66,7 @@ pub async fn run_agent_loop(
     context: Option<&str>,
     run_id: &str,
     message: Option<&str>,
+    thread_id: Option<&str>,
 ) -> Result<AgentLoopResult> {
     let applet_id = &action.id;
     let limits = crate::applet_runner::limits::Limits::from_config(&action.config);
@@ -108,13 +113,18 @@ pub async fn run_agent_loop(
         own_applet: crate::applet_templates::dir_for_applet_id(applet_id)
             .and_then(|d| d.rsplit('/').next().map(str::to_string)),
         applet_run_id: Some(run_id.to_string()),
+        thread_id: thread_id.map(str::to_string),
         // A run is a turn: what it reads of a page serves it, not a later run
         // that sees this one's results only as clipped replays.
         turn: Some(crate::api::chat::generate_id()),
         ..Default::default()
     };
+    let config = crate::agent::AgentConfig {
+        max_steps: limits.max_steps.unwrap_or(crate::agent::AgentConfig::default().max_steps),
+        ..Default::default()
+    };
 
-    let outcome = run_headless(
+    let outcome = run_headless_with(
         pool,
         yjs_state,
         HeadlessJob {
@@ -136,6 +146,7 @@ pub async fn run_agent_loop(
             feature: "applet",
             applet_run_id: Some(run_id.to_string()),
         },
+        config,
     )
     .await?;
 

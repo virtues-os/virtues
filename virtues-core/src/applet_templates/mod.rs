@@ -1786,7 +1786,7 @@ async fn upsert_row(
             owner          = EXCLUDED.owner,
             agent          = EXCLUDED.agent,
             schedule       = EXCLUDED.schedule,
-            config         = (app_applets.config - 'limits' - 'model_slot' - 'models' - 'allowed_tools' - 'net_hosts')
+            config         = (app_applets.config - 'limits' - 'model_slot' - 'models' - 'each' - 'allowed_tools' - 'net_hosts')
                              || EXCLUDED.config,
             triggers       = EXCLUDED.triggers,
             credential_id  = EXCLUDED.credential_id,
