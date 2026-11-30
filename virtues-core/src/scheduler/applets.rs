@@ -1041,22 +1041,18 @@ pub fn origin_of(owner: &str, anchored: bool) -> &'static str {
     }
 }
 
-/// What an applet is to the person who meets it, from the parts it has. The
-/// app shows three words (site, task, skill), and a task is either the
-/// assistant's or the server's, so there are four kinds. The rule is read in
-/// order: a view makes it a site; a program makes it one of the server's
-/// tasks; anything else that starts on its own is a task the assistant does;
-/// and what is left is a skill, a prompt someone starts from a chat.
+/// What an applet is to the person who meets it, from the parts it has:
+/// three kinds. The rule is read in order: a view makes it a site; a program
+/// makes it one of the server's tasks; what is left is a skill, a prompt,
+/// whether someone starts it from a chat or it starts on its own.
 ///
 /// Nothing stores this. A stored kind can disagree with the fields it
 /// summarizes, so every caller asks here.
-pub fn kind_of(has_view: bool, runs_program: bool, starts_itself: bool) -> &'static str {
+pub fn kind_of(has_view: bool, runs_program: bool) -> &'static str {
     if has_view {
         "site"
     } else if runs_program {
         "server_task"
-    } else if starts_itself {
-        "assistant_task"
     } else {
         "skill"
     }
@@ -1071,11 +1067,7 @@ pub fn starts_itself(schedule: Option<&str>, watches: bool, triggers: &[String])
 /// [`kind_of`] for a built applet. Whether it has a view is a file on disk,
 /// which the caller reads.
 pub fn derived_kind(a: &Applet, has_view: bool) -> &'static str {
-    kind_of(
-        has_view,
-        a.command.as_ref().is_some_and(|c| !c.is_empty()),
-        starts_itself(a.schedule.as_deref(), a.watch.is_some(), &a.triggers),
-    )
+    kind_of(has_view, a.command.as_ref().is_some_and(|c| !c.is_empty()))
 }
 
 /// Clear the archived state — used when a user explicitly re-authors a
@@ -1139,20 +1131,19 @@ mod tests {
         let webhook = vec!["webhook".to_string()];
         let by_hand = vec!["manual".to_string(), "message".to_string()];
 
-        // A prompt nobody starts is a skill; one that starts itself is the assistant's task.
-        assert_eq!(kind_of(false, false, starts_itself(None, false, &by_hand)), "skill");
-        assert_eq!(kind_of(false, false, starts_itself(cron, false, &by_hand)), "assistant_task");
-        assert_eq!(kind_of(false, false, starts_itself(None, true, &by_hand)), "assistant_task");
-        assert_eq!(kind_of(false, false, starts_itself(None, false, &webhook)), "assistant_task");
+        // A prompt is a skill, whether someone starts it or it starts itself.
+        assert_eq!(kind_of(false, false), "skill");
+        assert!(starts_itself(cron, false, &by_hand) && starts_itself(None, true, &by_hand));
+        assert!(starts_itself(None, false, &webhook));
+        assert!(!starts_itself(None, false, &by_hand));
         assert!(!starts_itself(Some("  "), false, &by_hand), "an empty schedule starts nothing");
 
-        // A program is the server's task whether or not anything starts it.
-        assert_eq!(kind_of(false, true, true), "server_task");
-        assert_eq!(kind_of(false, true, false), "server_task");
+        // A program is the server's task.
+        assert_eq!(kind_of(false, true), "server_task");
 
         // A view wins over everything: a site that refreshes is still a site.
-        assert_eq!(kind_of(true, true, true), "site");
-        assert_eq!(kind_of(true, false, false), "site");
+        assert_eq!(kind_of(true, true), "site");
+        assert_eq!(kind_of(true, false), "site");
     }
 
     /// A run's requests show per host on the run and its log line.

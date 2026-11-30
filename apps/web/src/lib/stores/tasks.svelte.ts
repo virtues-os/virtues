@@ -7,18 +7,15 @@
  * back, with a toast, if the server refuses.
  */
 import {
-	addTaskNote,
 	addTaskReminder,
 	createTask,
 	listTasks,
-	markTaskSeen,
 	removeTaskReminder,
 	updateTask,
 	type NewTask,
 	type Task,
 	type TaskPatch,
 } from '$lib/api/client';
-import { appletsStore } from '$lib/stores/applets.svelte';
 
 class TasksStore {
 	open = $state<Task[]>([]);
@@ -34,7 +31,6 @@ class TasksStore {
 		try {
 			this.open = await listTasks('open');
 			this.loaded = true;
-			this.loadApplets();
 			if (this.closedLoaded) this.closed = await listTasks('closed');
 		} catch (e) {
 			this.error = e instanceof Error ? e.message : 'Could not load tasks';
@@ -43,57 +39,20 @@ class TasksStore {
 		}
 	}
 
-	/** A task that repeats says when it runs from its applet, so the applets load with it. */
-	private loadApplets() {
-		if (this.open.some((t) => t.applet_id) && !appletsStore.loaded) void appletsStore.load();
-	}
-
 	/**
 	 * Reload without the loading state, for the page's live refresh. The
-	 * server works requests in the background, so the list changes without
+	 * assistant can change a task from a chat, so the list changes without
 	 * anyone here touching it.
 	 */
 	async refresh() {
 		try {
 			this.open = await listTasks('open');
 			this.loaded = true;
-			this.loadApplets();
 			if (this.closedLoaded) this.closed = await listTasks('closed');
 			this.error = null;
 		} catch {
 			// The next refresh tries again; the list keeps what it showed.
 		}
-	}
-
-	/**
-	 * You opened a task that repeats and its newest result was waiting. It
-	 * stops waiting and keeps the result. Nothing has to be accepted.
-	 */
-	async seen(task: Pick<Task, 'id' | 'applet_id' | 'status'>): Promise<void> {
-		if (!task.applet_id || task.status !== 'ready') return;
-		const id = task.id;
-		this.open = this.open.map((t) => (t.id === id ? { ...t, status: 'open' } : t));
-		try {
-			await markTaskSeen(id);
-		} catch {
-			// The next refresh shows what the server has.
-		}
-	}
-
-	/** Whether the server has a request queued or running. */
-	get working(): boolean {
-		return this.open.some(
-			(t) => t.assignee === 'assistant' && (t.status === 'active' || (t.status === 'open' && !!t.next_run_at)),
-		);
-	}
-
-	/**
-	 * Answer a ready request: the reply goes into its history and the
-	 * request goes back in the queue, to run again in the same chat.
-	 */
-	async reply(id: string, text: string): Promise<Task> {
-		await addTaskNote(id, text);
-		return this.update(id, { status: 'open' });
 	}
 
 	async loadClosed() {

@@ -19,7 +19,7 @@ import { appletsStore } from '$lib/stores/applets.svelte';
 import { visits } from '$lib/stores/visits.svelte';
 import { isUntitled, untitled } from '$lib/refs/identity.svelte';
 import { type Applet, type PageSummary, type ProjectSummary } from '$lib/api/client';
-import { homeOf } from '$lib/applets/kind';
+import { pageOf } from '$lib/applets/kind';
 
 export type RecentKind = 'chat' | 'page' | 'thread' | 'applet';
 
@@ -113,14 +113,14 @@ export function recentRows({ sidebar = false }: { sidebar?: boolean } = {}): Rec
 		});
 	}
 
-	// Your sites. A skill's page and a repeating task's options are tools,
+	// Your sites. A skill's page and a task's options are tools,
 	// not places you go back to, and the filter that holds these is Sites.
 	for (const applet of appletsStore.sites) {
 		const ts = visits.lastVisit('applet', applet.id);
 		if (!ts) continue;
 		rows.push({
 			kind: 'applet',
-			url: homeOf(applet),
+			url: pageOf(applet),
 			...named(applet.name, 'applet'),
 			ts,
 			applet,

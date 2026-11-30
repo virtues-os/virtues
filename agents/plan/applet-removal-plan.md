@@ -1,6 +1,6 @@
 # Skills: one folder, three paths, and the end of "applet"
 
-Status: decided on 2026-11-29. Slices 1 to 4 are built on `wave`; the rest is not.
+Status: decided on 2026-11-29. Slices 1 to 5 are built on `wave`; the rest is not.
 
 People see three words: task, skill and site
 ([task-skill-site-plan.md](task-skill-site-plan.md)). The code and the
@@ -282,9 +282,12 @@ In order.
    [thread-agent-plan.md](thread-agent-plan.md), slice 1, that the pass has
    no skill file. Its model calls are now tagged `applet` in `app_ai_calls`,
    not `thread_pass`.
-5. **Agent tasks removed.** See [Removing agent tasks](#removing-agent-tasks).
-   It comes before the ids, so the migration that rewrites ids has fewer
-   columns to reach.
+5. **Agent tasks removed.** Built on `wave`, as
+   [Removing agent tasks](#removing-agent-tasks) lists, with migration 0123.
+   The spending limits for requests in Settings (`request_run_limit_micros`,
+   `request_day_limit_micros`) went with them, and the kind rule now gives
+   three kinds. It comes before the ids, so the migration that rewrites ids
+   has fewer columns to reach.
 6. **The ids.** See [The ids](#the-ids).
 7. **The rename, in two releases.** See [The rename](#the-rename).
 

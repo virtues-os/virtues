@@ -47,11 +47,10 @@ export function wallClock(at: Date, zone?: string | null): { day: string; hour: 
 	return { day: `${part.year}-${part.month}-${part.day}`, hour: (Number(part.hour) % 24) + Number(part.minute) / 60 };
 }
 
-/** The day a task falls on, YYYY-MM-DD: the day it is planned for, its due day, or for a request with neither, the day it runs, in `zone`. */
+/** The day a task falls on, YYYY-MM-DD: the day it is planned for in `zone`, else its due day. */
 export function itemDay(it: Pick<InboxItem, 'task'>, zone?: string | null): string | null {
 	if (it.task?.planned_at) return wallClock(new Date(it.task.planned_at), zone).day;
 	if (it.task?.due_on) return it.task.due_on;
-	if (it.task?.next_run_at) return wallClock(new Date(it.task.next_run_at), zone).day;
 	return null;
 }
 
@@ -137,8 +136,7 @@ export function placeTasks(items: InboxItem[], zone?: string | null): { timed: M
 	for (const it of items) {
 		const t = it.task;
 		if (!t) continue;
-		const at = t.planned_at ?? (t.due_on ? null : t.next_run_at);
-		const startAt = at ? new Date(at) : null;
+		const startAt = t.planned_at ? new Date(t.planned_at) : null;
 		if (startAt && !Number.isNaN(startAt.getTime())) {
 			const { day, hour: start } = wallClock(startAt, zone);
 			const minutes = t.duration_minutes && t.duration_minutes > 0 ? t.duration_minutes : DEFAULT_MINUTES;

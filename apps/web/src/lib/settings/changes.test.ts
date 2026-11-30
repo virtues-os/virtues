@@ -26,10 +26,6 @@ describe('describeChange', () => {
 		expect(describeChange(change('reach', true))).toBe('Turned on');
 	});
 
-	it('writes spending limits as dollars', () => {
-		expect(describeChange(change('limit-day', 5_000_000))).toBe('Changed to $5.00');
-	});
-
 	it('names the update channel in words', () => {
 		expect(describeChange(change('update-channel', 'prerelease'))).toBe('Changed to early updates');
 		expect(describeChange(change('update-channel', 'stable'))).toBe('Changed to released updates');
@@ -103,8 +99,7 @@ describe('whenLabel', () => {
 });
 
 describe('displayValue', () => {
-	it('shows limits as dollars and nothing as Not set', () => {
-		expect(displayValue('limit-day', 3_000_000)).toBe('$3.00');
+	it('shows nothing as Not set', () => {
 		expect(displayValue('employer', null)).toBe('Not set');
 		expect(displayValue('preferred-name', 'Nick')).toBe('Nick');
 	});

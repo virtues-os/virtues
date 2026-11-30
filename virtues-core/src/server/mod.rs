@@ -210,14 +210,6 @@ async fn preflight(client: &Virtues) {
         tracing::warn!("Failed to reconcile action templates: {}", e);
     }
 
-    // An applet that is a task of the assistant's has one row in the task
-    // list. Open the row of any that lacks one, and close the row of any
-    // that is no longer such a task: made before the rows existed, or
-    // changed by hand.
-    if let Err(e) = crate::api::repeating_tasks::ensure_all(pool).await {
-        tracing::warn!("Failed to open the task rows of repeating tasks: {}", e);
-    }
-
     // The pages every server makes for its owner once, such as the founder's
     // letter. A page that fails is made on a later start. See
     // `api::default_pages`.
@@ -245,10 +237,6 @@ fn spawn_background(client: &Virtues, yjs_state: &yjs::YjsState) {
     crate::api::model_catalog::spawn(pool.clone());
 
     spawn_scheduler(pool.clone(), yjs_state.clone());
-
-    // Requests: tasks assigned to the assistant, worked in the background
-    // one at a time. See `crate::task_runner`.
-    crate::task_runner::spawn(pool.clone(), yjs_state.clone());
 
     // Auth-table sweeper: deletes expired pair tokens every 10 minutes and
     // `app_auth_event` rows older than 90 days. See
@@ -289,6 +277,10 @@ fn spawn_background(client: &Virtues, yjs_state: &yjs::YjsState) {
     // merchant orgs, people) via `entity_resolution::resolve_entities`, so the
     // day page / timeline fill as the lake does. See `maintenance::entity_resolver`.
     crate::maintenance::entity_resolver::spawn(client.database.clone());
+
+    // Message sessions: every 15 minutes, cut new and changed messages into
+    // conversation-days and their exchanges. See `sessionize::messages`.
+    crate::sessionize::messages::spawn(pool.clone());
 
     // Messages the assistant sends as the owner: each waits out its undo
     // window or its scheduled time, then goes through the Mac app.

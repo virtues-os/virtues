@@ -62,7 +62,7 @@ export interface FieldPoint {
 	url: string | null;
 	/** The Inbox thing it draws. */
 	item?: string;
-	/** A result or a question waiting on you. */
+	/** A question waiting on you. */
 	ready?: boolean;
 }
 
@@ -202,9 +202,9 @@ export function skyThreads(weeks: Iterable<SkyWeek>): FieldThread[] {
 	return [...out.values()];
 }
 
-/** A result to accept, or a question for you. The view gives it the accent ripple. */
+/** A question for you. The view gives it the accent ripple. */
 export function isReady(it: InboxItem): boolean {
-	return it.kind === 'needs' && (it.task?.status === 'ready' || !!it.question);
+	return it.kind === 'needs' && !!it.question;
 }
 
 /** The Inbox as points: each thing's thread, and the first person and place it is about. */

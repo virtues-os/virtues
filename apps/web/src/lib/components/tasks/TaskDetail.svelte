@@ -10,13 +10,11 @@
 	 * The check finishes the task, and Status holds the other moves. Its
 	 * history from
 	 * `app_task_events` is last and closed until you open it, since a task
-	 * that is worked on gathers many lines. To answer the assistant, write in
-	 * the description and send it back: it reads the task again. A closed
-	 * task is read-only until it is reopened.
+	 * that is worked on gathers many lines. A closed task is read-only until
+	 * it is reopened.
 	 */
 	import type { Task, TaskEvent, TaskPatch } from '$lib/api/client';
 	import { addTaskReminder, ApiError, getTask, listTaskEvents, removeTaskReminder, updateTask } from '$lib/api/client';
-	import { stateWord } from '$lib/tasks/standing';
 	import { dueLabel, plannedDay } from '$lib/tasks/due';
 	import TextAction from '$lib/components/TextAction.svelte';
 	import Icon from '$lib/components/Icon.svelte';
@@ -31,7 +29,6 @@
 	import TaskHome from '$lib/components/tasks/TaskHome.svelte';
 	import TaskCheck from '$lib/components/tasks/TaskCheck.svelte';
 	import TaskAlsoAbout from '$lib/components/tasks/TaskAlsoAbout.svelte';
-	import TaskActions from '$lib/components/tasks/TaskActions.svelte';
 	import MenuItem from '$lib/components/MenuItem.svelte';
 	import { homeOf, subjectName } from '$lib/tasks/homes';
 	import TaskSource from '$lib/components/tasks/TaskSource.svelte';
@@ -42,7 +39,6 @@
 	import { identityOf } from '$lib/refs/identity.svelte';
 	import { isClosed, toggleTaskDone } from '$lib/tasks/actions';
 	import { RECUR_CHOICES, recurLabel, recurrenceOf, type Recurrence } from '$lib/tasks/recur';
-	import { isRepeating, isRequest } from '$lib/tasks/requests';
 	import { eventLine, eventTime } from '$lib/tasks/history';
 	import { toast } from 'svelte-sonner';
 	import { untrack } from 'svelte';
@@ -80,10 +76,6 @@
 		}
 	});
 
-	// Showing a task that repeats is opening it: its new result stops waiting.
-	$effect(() => {
-		if (task) void tasksStore.seen(task);
-	});
 	$effect(() => {
 		current = task;
 	});
@@ -205,24 +197,16 @@
 
 	async function toggle() {
 		if (!task) return;
-		if (isClosed(task) && task.assignee === 'assistant') {
-			await reopen();
-			return;
-		}
 		if (tasksStore.find(task.id)) {
 			await toggleTaskDone(task);
 			await reloadHistory();
 		} else await save({ status: isClosed(task) ? 'open' : 'done' });
 	}
 
-	/**
-	 * Open a closed task again. A request the assistant held comes back as
-	 * yours, so reopening it never starts a new run.
-	 */
+	/** Open a closed task again. */
 	function reopen() {
 		if (!task) return;
-		const patch: TaskPatch = task.assignee === 'assistant' ? { status: 'open', assignee: 'owner' } : { status: 'open' };
-		return save(patch, "Your server couldn't reopen that");
+		return save({ status: 'open' }, "Your server couldn't reopen that");
 	}
 
 	/** Rename the task. An emptied title is not saved, and the field shows the name again. */
@@ -280,7 +264,7 @@
 		const a = ask;
 		const t = untrack(() => task);
 		if (!a || a.at < untrack(() => shownAt) || !t || isClosed(t)) return;
-		if (a.prop === 'due' && !isRepeating(t)) dueOpen = true;
+		if (a.prop === 'due') dueOpen = true;
 		else if (a.prop === 'thread') threadOpen = true;
 	});
 	let recurOpen = $state(false);
@@ -314,26 +298,18 @@
 
 	/** Where the task stands, as its Status row says it. */
 	function standing(t: Task): string {
-		if (t.status === 'ready' && t.assignee === 'assistant' && !isRepeating(t)) return 'Ready for you';
-		const word = stateWord(t);
-		return word ? word.charAt(0).toUpperCase() + word.slice(1) : 'Open';
+		if (t.status === 'done') return 'Done';
+		if (t.status === 'dismissed') return 'Put away';
+		return 'Open';
 	}
 
 	type Move = { label: string; description?: string; icon?: string; run: () => void };
 
 	/** What the Status row offers, by where the task stands. */
 	function statusMoves(t: Task): Move[] {
-		if (isClosed(t)) {
-			const yours = t.assignee === 'assistant' ? 'It becomes yours to do.' : undefined;
-			return [{ label: 'Reopen', description: yours, run: () => void reopen() }];
-		}
-		if (isRepeating(t)) return [];
+		if (isClosed(t)) return [{ label: 'Reopen', run: () => void reopen() }];
 		const putAway: Move = { label: 'Put away', description: "You won't do it. It leaves your lists.", run: dismiss };
-		if (t.assignee !== 'assistant') return [{ label: 'Mark done', description: 'You finished it.', run: () => void toggle() }, putAway];
-		const takeBack: Move = { label: 'Take it back', description: 'It becomes yours to do.', run: () => void save({ assignee: 'owner' }, "Your server couldn't take that back") };
-		// The page shows no result while giving tasks to the assistant is not
-		// offered, so a ready request is not accepted or sent back from here.
-		return [takeBack, putAway];
+		return [{ label: 'Mark done', description: 'You finished it.', run: () => void toggle() }, putAway];
 	}
 
 	function dismiss() {
@@ -358,11 +334,9 @@
 
 {#snippet titleRow(task: Task)}
 	<div class="head">
-	{#if !isRepeating(task) && (task.assignee !== 'assistant' || isClosed(task))}
 		<span class="head-check">
 			<TaskCheck done={isClosed(task)} label={isClosed(task) ? `Reopen ${task.title}` : `Complete ${task.title}`} onclick={() => void toggle()} />
 		</span>
-	{/if}
 	{#key task.id}
 		<textarea
 			class="title"
@@ -370,7 +344,7 @@
 			value={task.title}
 			rows="1"
 			aria-label="Title"
-			readonly={isClosed(task) || isRepeating(task)}
+			readonly={isClosed(task)}
 			onblur={(e) => saveTitle(e.currentTarget)}
 			onkeydown={(e) => {
 				if (e.key === 'Enter') {
@@ -412,8 +386,6 @@
 
 {#snippet asPage(task: Task)}
 	{@const closed = isClosed(task)}
-	{@const asked = isRequest(task)}
-	{@const repeating = isRepeating(task)}
 	{@const home = homeOf(task)}
 	{@const moves = statusMoves(task)}
 	{@const upcoming = reminderState(task, new Date()).upcoming}
@@ -428,9 +400,7 @@
 				{#if moves.length > 0}
 					<Popover bind:open={statusOpen} placement="bottom-start" offset={4}>
 						{#snippet trigger({ toggle: toggleStatus })}
-							<button type="button" class="val" onclick={toggleStatus}>
-								{#if standing(task) === 'Ready for you'}<span class="ready" aria-hidden="true"></span>{/if}{standing(task)}
-							</button>
+							<button type="button" class="val" onclick={toggleStatus}>{standing(task)}</button>
 						{/snippet}
 						{#snippet children({ close })}
 							<div class="menu" role="menu" aria-label="Where this task stands">
@@ -445,73 +415,71 @@
 				{/if}
 			</dd>
 
-			{#if !repeating}
-				<!-- A day gone by shows as its date. A count of days since reads as
-				     an alarm. -->
-				<dt>Due</dt>
+			<!-- A day gone by shows as its date. A count of days since reads as
+			     an alarm. -->
+			<dt>Due</dt>
+			<dd>
+				{#if closed}
+					<span class="plain">{task.due_on ? dueLabel(task.due_on, null) : 'No date'}</span>
+				{:else}
+					<Popover bind:open={dueOpen} placement="bottom-start" offset={4}>
+						{#snippet trigger({ toggle: toggleDue })}
+							<button type="button" class="val" class:unset={!task.due_on} onclick={toggleDue}>{task.due_on ? dueLabel(task.due_on, null) : 'No date'}</button>
+						{/snippet}
+						{#snippet children({ close })}
+							<DuePicker
+								due_on={task.due_on}
+								planned_at={task.planned_at}
+								onPick={(patch) => {
+									void save(patch, "Your server couldn't change that date");
+									close();
+								}}
+							/>
+						{/snippet}
+					</Popover>
+				{/if}
+				{#if recurs || !closed}
+					<!-- How it repeats, beside its day: the next day is counted from this one. -->
+					<Popover bind:open={recurOpen} placement="bottom-start" offset={4}>
+						{#snippet trigger({ toggle: toggleRecur })}
+							<button type="button" class="val" class:unset={!recurs} disabled={closed} aria-label={recurs ? undefined : 'Repeat'} data-tip={recurs ? undefined : 'Repeat'} onclick={toggleRecur}>
+								{#if recurs}{recurLabel(recurs.every, recurs.unit)}{:else}<Icon icon="mynaui:refresh" width="14" />{/if}
+							</button>
+						{/snippet}
+						{#snippet children()}{@render recurMenu()}{/snippet}
+					</Popover>
+				{/if}
+			</dd>
+
+			<!-- When you mean to do it: a time on the calendar, apart from the due
+			     day. A plan after the due day is allowed and said in words. -->
+			{#if !closed || task.planned_at}
+				<dt>Planned</dt>
 				<dd>
 					{#if closed}
-						<span class="plain">{task.due_on ? dueLabel(task.due_on, null) : 'No date'}</span>
+						<span class="plain">{plannedText(task)}</span>
 					{:else}
-						<Popover bind:open={dueOpen} placement="bottom-start" offset={4}>
-							{#snippet trigger({ toggle: toggleDue })}
-								<button type="button" class="val" class:unset={!task.due_on} onclick={toggleDue}>{task.due_on ? dueLabel(task.due_on, null) : 'No date'}</button>
+						<Popover bind:open={plannedOpen} placement="bottom-start" offset={4}>
+							{#snippet trigger({ toggle: togglePlanned })}
+								<button type="button" class="val" class:unset={!task.planned_at} onclick={togglePlanned}>{plannedText(task)}</button>
 							{/snippet}
 							{#snippet children({ close })}
 								<DuePicker
+									kind="planned"
 									due_on={task.due_on}
 									planned_at={task.planned_at}
 									onPick={(patch) => {
-										void save(patch, "Your server couldn't change that date");
+										void save(patch, "Your server couldn't change the planned time");
 										close();
 									}}
 								/>
 							{/snippet}
 						</Popover>
 					{/if}
-					{#if !asked && (recurs || !closed)}
-						<!-- How it repeats, beside its day: the next day is counted from this one. -->
-						<Popover bind:open={recurOpen} placement="bottom-start" offset={4}>
-							{#snippet trigger({ toggle: toggleRecur })}
-								<button type="button" class="val" class:unset={!recurs} disabled={closed} aria-label={recurs ? undefined : 'Repeat'} data-tip={recurs ? undefined : 'Repeat'} onclick={toggleRecur}>
-									{#if recurs}{recurLabel(recurs.every, recurs.unit)}{:else}<Icon icon="mynaui:refresh" width="14" />{/if}
-								</button>
-							{/snippet}
-							{#snippet children()}{@render recurMenu()}{/snippet}
-						</Popover>
-					{/if}
 				</dd>
-
-				<!-- When you mean to do it: a time on the calendar, apart from the due
-				     day. A plan after the due day is allowed and said in words. -->
-				{#if !closed || task.planned_at}
-					<dt>Planned</dt>
-					<dd>
-						{#if closed}
-							<span class="plain">{plannedText(task)}</span>
-						{:else}
-							<Popover bind:open={plannedOpen} placement="bottom-start" offset={4}>
-								{#snippet trigger({ toggle: togglePlanned })}
-									<button type="button" class="val" class:unset={!task.planned_at} onclick={togglePlanned}>{plannedText(task)}</button>
-								{/snippet}
-								{#snippet children({ close })}
-									<DuePicker
-										kind="planned"
-										due_on={task.due_on}
-										planned_at={task.planned_at}
-										onPick={(patch) => {
-											void save(patch, "Your server couldn't change the planned time");
-											close();
-										}}
-									/>
-								{/snippet}
-							</Popover>
-						{/if}
-					</dd>
-				{/if}
 			{/if}
 
-			{#if !asked && !repeating && (!closed || task.duration_minutes)}
+			{#if !closed || task.duration_minutes}
 				<!-- How long it takes. A number your server filled in reads "about", and
 				     choosing one makes it yours. -->
 				<dt>Duration</dt>
@@ -544,7 +512,7 @@
 				</dd>
 			{/if}
 
-			{#if !closed && !repeating}
+			{#if !closed}
 				<!-- The reminders still to come, each with a menu that takes it off,
 				     then the way to set one. A reminder keeps the task out of the
 				     Inbox until its time. -->
@@ -594,10 +562,6 @@
 			<dt>Links</dt>
 			<dd><TaskAlsoAbout {task} onSave={(p) => save(p)} readonly={closed} plain /></dd>
 		</dl>
-
-		{#if repeating}
-			<div class="site"><TaskActions {task} /></div>
-		{/if}
 
 		<!-- The task's body: what you wrote. -->
 		<div class="page-body">
@@ -734,12 +698,6 @@
 	.val.unset {
 		color: var(--color-foreground-muted);
 	}
-	.ready {
-		width: 6px;
-		height: 6px;
-		border-radius: 50%;
-		background: var(--color-primary);
-	}
 	.aside {
 		color: var(--color-foreground-muted);
 	}
@@ -783,9 +741,6 @@
 	.chip :global(.popover-trigger),
 	.chip :global(.fact) {
 		max-width: none;
-	}
-	.site {
-		margin-top: 16px;
 	}
 	/* Under a rule: the description. */
 	.page-body {

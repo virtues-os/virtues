@@ -39,7 +39,7 @@ pub async fn run(pool: &PgPool, args: &Value, context: &ToolContext) -> ToolResu
     let Some(chat_id) = context.chat_id.as_deref() else {
         return ToolResult::error("Deleting data needs the owner in a chat to allow it. Nothing was proposed.");
     };
-    if context.applet_id.is_some() || context.task_id.is_some() {
+    if context.applet_id.is_some() {
         return ToolResult::error(
             "Deleting data needs the owner in a chat to allow it. This run has nobody watching, so nothing was proposed.",
         );
@@ -137,15 +137,13 @@ mod tests {
         crate::database::restricted::close_pools(&pool).await;
     }
 
-    /// Nobody is watching an applet's run or a background task, so neither
-    /// may propose a deletion.
+    /// Nobody is watching an applet's run, so it may not propose a deletion.
     #[sqlx::test]
     async fn a_run_with_nobody_watching_proposes_nothing(pool: PgPool) {
         seed(&pool).await;
         for ctx in [
             ToolContext::default(),
             ToolContext { chat_id: Some("chat_a".into()), applet_id: Some("applet_a".into()), ..Default::default() },
-            ToolContext { chat_id: Some("chat_a".into()), task_id: Some("task_a".into()), ..Default::default() },
         ] {
             let result = run(&pool, &args(), &ctx).await;
             assert!(!result.success);

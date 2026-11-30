@@ -9,9 +9,9 @@ const task = (over: Partial<Task>) => ({ due_on: null, planned_at: null, ...over
 const block = (key: string, start: number, end: number): Block => ({ key, day: '2026-11-24', start, end, title: key, threadId: null });
 
 describe('itemDay', () => {
-	it('puts a task on its due day, and a request with none on the day it runs', () => {
+	it('puts a task on the day it is planned for, else its due day', () => {
 		expect(itemDay(item({ task: task({ due_on: '2026-11-20' }) }))).toBe('2026-11-20');
-		expect(itemDay(item({ task: task({ next_run_at: new Date(2026, 10, 21, 9).toISOString() }) }))).toBe('2026-11-21');
+		expect(itemDay(item({ task: task({ due_on: '2026-11-20', planned_at: new Date(2026, 10, 21, 9).toISOString() }) }))).toBe('2026-11-21');
 		expect(itemDay(item({}))).toBeNull();
 	});
 });

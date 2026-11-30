@@ -102,8 +102,7 @@ thing. Projects can't contain other projects.
 **Task** - work that gets done. Most tasks are yours: one step, under a
 project, under a thing, or on its own. A task of yours can recur: when you
 finish it, the next one is due that long after the day you finished, so one
-is open at a time. A task you hand to your assistant is a request, which it
-works in the background. Your server has tasks of its own, such as keeping an
+is open at a time. Your server has tasks of its own, such as keeping an
 account in sync, building the search index and making a backup. Each one
 starts, does its work and stops, and every run is recorded. Server tasks,
 under Your server in Settings, lists them and says when each last ran, so you

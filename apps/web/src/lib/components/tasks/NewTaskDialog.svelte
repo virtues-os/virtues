@@ -108,7 +108,6 @@
 			const made = await tasksStore.create({
 				title,
 				notes: draft.notes.trim() || null,
-				assignee: 'owner',
 				due_on: due?.due_on ?? null,
 				planned_at: due?.planned_at ?? null,
 				duration_minutes: draft.minutes,

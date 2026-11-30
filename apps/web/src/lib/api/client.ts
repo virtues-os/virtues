@@ -385,8 +385,8 @@ export interface AppletLastRun {
  */
 export type AppletOrigin = 'source' | 'system' | 'user' | 'ai';
 
-/** A site, a skill, or a task that is the assistant's or the server's. */
-export type AppletKind = 'site' | 'server_task' | 'assistant_task' | 'skill';
+/** A site, a skill, or a task of the server's. */
+export type AppletKind = 'site' | 'server_task' | 'skill';
 
 export interface Applet {
 	id: string;
@@ -411,9 +411,6 @@ export interface Applet {
 	origin: AppletOrigin;
 	/** What it is to the person who meets it, as the server decides it. */
 	kind: AppletKind;
-	/** The row in the task list that stands for it, when it is a task of the
-	 *  assistant's that repeats. The Tasks page shows it, and Sites does not. */
-	task_id?: string | null;
 	/** Polyglot escape: explicit argv to spawn instead of resolving a Cargo
 	 *  binary by `function_name`. Null when the action uses the function_name
 	 *  shortcut. */
@@ -2532,12 +2529,11 @@ export interface PageListResponse {
 }
 
 // ============================================================================
-// Tasks — the to-do list the owner and the assistant share (/api/tasks)
+// Tasks — the owner's to-do list (/api/tasks)
 // ============================================================================
 
 export type TaskActor = 'owner' | 'assistant';
-/** `ready`: a request's run finished and its result waits for the owner. */
-export type TaskStatus = 'open' | 'active' | 'ready' | 'done' | 'dismissed';
+export type TaskStatus = 'open' | 'active' | 'done' | 'dismissed';
 export type RecurUnit = 'day' | 'week' | 'month' | 'year';
 
 /** Something a task is about: a thread or a subject. */
@@ -2557,7 +2553,6 @@ export interface Task {
 	id: string;
 	title: string;
 	notes: string | null;
-	assignee: TaskActor;
 	status: TaskStatus;
 	/** The deadline, a day, `YYYY-MM-DD`. */
 	due_on: string | null;
@@ -2604,26 +2599,6 @@ export interface Task {
 	closed_at: string | null;
 	created_at: string;
 	updated_at: string;
-	/** What a request's run produced, as markdown. */
-	result: string | null;
-	/** A page or other app URL the run made. */
-	result_url: string | null;
-	/** The request's own work chat. */
-	chat_id: string | null;
-	/** When the worker may run the request; null when it does not run on its own. */
-	next_run_at: string | null;
-	/** Failed runs in a row. */
-	attempts: number;
-	/** Set on the one row that stands for a task of the assistant's that
-	 *  repeats: the applet that runs it. Its result is replaced by each run,
-	 *  and opening it is all it asks. Absent from a server older than it. */
-	applet_id?: string | null;
-	/** The model the request's latest run used. Only reads carry it. */
-	run_model?: string | null;
-	/** Who paid for that run's calls: `wallet`, `byo` or `chatgpt_plan`. */
-	run_route?: 'wallet' | 'byo' | 'chatgpt_plan' | null;
-	/** Wallet spend across the request's runs, in micros-USD. */
-	spent_micros?: number | null;
 }
 
 export interface TaskEvent {
@@ -2639,7 +2614,6 @@ export interface TaskEvent {
 export interface NewTask {
 	title: string;
 	notes?: string | null;
-	assignee?: TaskActor;
 	due_on?: string | null;
 	planned_at?: string | null;
 	thread_id?: string | null;
@@ -2663,7 +2637,6 @@ export type TaskPatch = Partial<
 		Task,
 		| 'title'
 		| 'notes'
-		| 'assignee'
 		| 'status'
 		| 'due_on'
 		| 'planned_at'
@@ -2706,7 +2679,7 @@ async function taskOut<T extends { planned_at?: string | null }>(body: T): Promi
 
 export async function listTasks(
 	status: 'open' | 'closed' | 'all' = 'open',
-	filter: { assignee?: TaskActor; thread_id?: string; thing_id?: string } = {},
+	filter: { thread_id?: string; thing_id?: string } = {},
 ): Promise<Task[]> {
 	return (await apiGet<Task[]>('/tasks', { status, ...filter })).map(taskIn);
 }
@@ -2727,11 +2700,6 @@ export async function getTask(id: string): Promise<Task> {
 
 export async function createTask(task: NewTask): Promise<Task> {
 	return taskIn(await apiSend<Task>('POST', '/tasks', await taskOut(task)));
-}
-
-/** The owner opened the task. A task that repeats stops waiting and keeps its result. */
-export async function markTaskSeen(id: string): Promise<Task> {
-	return taskIn(await apiSend<Task>('POST', `/tasks/${encodeURIComponent(id)}/seen`, {}));
 }
 
 export async function updateTask(id: string, patch: TaskPatch): Promise<Task> {

@@ -238,9 +238,6 @@ pub async fn list_applets_handler(State(state): State<AppState>) -> Response {
             -- requests PER APPLET — around fifty on a page — for two small
             -- facts that the database can hand over in the same pass.
             p.pulse,
-            -- The row in the task list that stands for it, when it is a task
-            -- of the assistant's that repeats.
-            (SELECT st.id FROM app_tasks st WHERE st.applet_id = t.id) AS task_id,
             s.summary AS last_success_summary,
             w.cost_micros AS spend_week_micros
            FROM app_applets t
@@ -325,11 +322,8 @@ pub async fn list_applets_handler(State(state): State<AppState>) -> Response {
                         &owner,
                         credential_id.is_some() || device_id.is_some(),
                     );
-                    let kind = crate::scheduler::applets::kind_of(
-                        has_face,
-                        command.as_ref().is_some_and(|c| !c.is_empty()),
-                        crate::scheduler::applets::starts_itself(cron.as_deref(), watch.is_some(), &triggers),
-                    );
+                    let kind =
+                        crate::scheduler::applets::kind_of(has_face, command.as_ref().is_some_and(|c| !c.is_empty()));
                     // TIMESTAMPTZ columns decode to DateTime<Utc>; serde emits
                     // RFC3339 in the JSON. Reading them as String failed (empty).
                     let created: chrono::DateTime<chrono::Utc> =
@@ -343,12 +337,6 @@ pub async fn list_applets_handler(State(state): State<AppState>) -> Response {
                         .unwrap_or_default();
                     let last_success_summary: Option<String> =
                         r.try_get("last_success_summary").unwrap_or(None);
-                    // A row that cannot be read is logged. Without that, a
-                    // task of the assistant's would show as one with no row.
-                    let task_id: Option<String> = r.try_get("task_id").unwrap_or_else(|e| {
-                        tracing::error!(applet_id = %id, error = %e, "could not read the applet's task row id");
-                        None
-                    });
                     // The SQL COALESCEs to 0, so a real "spent nothing" arrives
                     // as 0 and NULL can only mean the decode failed. Those must
                     // not collapse into each other: this is a money figure, and
@@ -396,7 +384,6 @@ pub async fn list_applets_handler(State(state): State<AppState>) -> Response {
                         "device_id": device_id,
                         "origin": origin,
                         "kind": kind,
-                        "task_id": task_id,
                         "command": command,
                         "until": until,
                         "watch": watch,
@@ -556,7 +543,6 @@ async fn applet_detail(pool: &sqlx::PgPool, action: &crate::scheduler::applets::
         .await
         .map_err(|e| Error::Other(format!("{e:#}")))?;
     let has_view = crate::server::faces::face_for(&action.id).is_some();
-    let task_id = crate::api::tasks::standing_task_id(pool, &action.id).await?;
     Ok(serde_json::json!({
         "id": action.id,
         "owner": action.owner,
@@ -573,7 +559,6 @@ async fn applet_detail(pool: &sqlx::PgPool, action: &crate::scheduler::applets::
         "device_id": action.device_id,
         "origin": crate::scheduler::applets::derived_origin(action),
         "kind": crate::scheduler::applets::derived_kind(action, has_view),
-        "task_id": task_id,
         "until": action.until,
         "watch": action.watch,
         "archived_at": action.archived_at,
@@ -634,13 +619,6 @@ pub async fn patch_applet_handler(
     }
     let pool = state.db.pool();
     let applet = crate::scheduler::applets::update_applet(pool, &applet_id, &patch).await?;
-    // A change can make it a task of the assistant's (a schedule added to a
-    // prompt you made), which gives it its row in the task list. The change
-    // is saved by now, so a row that fails to open is logged and the reply
-    // still says what was saved; the next start of the server opens it.
-    if let Err(e) = crate::api::repeating_tasks::ensure(pool, &applet, None).await {
-        tracing::error!(applet_id = %applet.id, error = %e, "could not open or close the applet's task row");
-    }
     // The row as it serializes, with the detail's fields over it. The app
     // replaces the applet it holds with this reply, so a reply without
     // `has_face` or `kind` would turn a site's page into a list of runs.

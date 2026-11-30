@@ -51,7 +51,7 @@ pub async fn execute(
     match action.as_str() {
         "list" => list_applets(pool, arguments).await,
         "get" => get_applet(pool, arguments).await,
-        "setup" => super::applet_setup::execute(pool, arguments, context).await,
+        "setup" => super::applet_setup::execute(pool, arguments).await,
         "edit" => edit_applet(pool, arguments).await,
         "delete" => delete_applet(pool, arguments).await,
         "run" => {

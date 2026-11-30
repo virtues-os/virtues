@@ -1,6 +1,5 @@
 //! One headless pass of the agent loop: no person watching, no stream to a
-//! client. Applet runs (`agent::applet_runner`) and request runs
-//! (`crate::task_runner`) both go through [`run_headless`]. Each caller
+//! client. Skill runs (`agent::applet_runner`) go through [`run_headless`]. Each caller
 //! builds its own prompt and decides what the outcome means; this module
 //! loads the chat, runs the loop under a spend ceiling, records every model
 //! call in `app_ai_calls`, and posts the reply to the chat.

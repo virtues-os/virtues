@@ -89,9 +89,9 @@ describe('matchSettings', () => {
 		expect(ids('shorter')).toContain('style');
 	});
 
-	it('finds both spending limits for "spend", and the cost page', () => {
+	it('finds the cost page for "spend"', () => {
 		const found = ids('spend');
-		expect(found).toEqual(expect.arrayContaining(['limit-day', 'limit-run', 'ai-cost']));
+		expect(found).toContain('ai-cost');
 	});
 
 	it('finds moving your server for the words people use for a move', () => {

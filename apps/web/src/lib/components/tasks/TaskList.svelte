@@ -1,20 +1,18 @@
 <script lang="ts">
 	/**
-	 * The task list: the owner's to-dos and their requests to the assistant.
+	 * The task list: the owner's to-dos.
 	 *
-	 *   Ready     requests whose result waits for the owner.
-	 *   Working   requests queued or running on the server.
-	 *   To-dos    the owner's own, grouped Today, Tomorrow, Later this week,
-	 *             Later and No date. A task whose day has passed stays under
-	 *             Today and is never marked late.
-	 *   Done      folded: accepted requests, finished tasks and ones put away.
+	 *   To-dos    grouped Today, Tomorrow, Later this week, Later and No
+	 *             date. A task whose day has passed stays under Today and is
+	 *             never marked late.
+	 *   Done      folded: finished tasks and ones put away.
 	 *
 	 * A row is a ring, the title, the icons of what else the task is about,
 	 * its home, and its due day. The home's name opens the home. Pointing at
 	 * a row tells the page (`onHover`), a click picks it (`onPick`: the
 	 * Threads door's Tasks view shows it in its preview) or, where nothing
 	 * picks, opens the task's page; Enter and a double-click open the page.
-	 * Notes, history and a request's result are on the task's page.
+	 * Notes and history are on the task's page.
 	 *
 	 * One list, three places. The Threads door shows every task; a thread's
 	 * page shows the tasks whose home it is and the ones also about it
@@ -39,7 +37,6 @@
 	import { isClosed, toggleTaskDone } from "$lib/tasks/actions";
 	import { dueGroup, isoDay, taskDay, taskWhen, type DueGroup } from "$lib/tasks/due";
 	import { homeOf, subjectIcon, subjectName, subjectUrl } from "$lib/tasks/homes";
-	import { isRepeating, isRequest, requestState } from "$lib/tasks/requests";
 	import { toast } from "svelte-sonner";
 	import { onMount, tick } from "svelte";
 
@@ -113,8 +110,7 @@
 
 	/** Past this many to-dos, a scoped list groups them by day too. */
 	const GROUP_FROM = 10;
-	const POLL_WORKING_MS = 4_000;
-	const POLL_IDLE_MS = 30_000;
+	const POLL_MS = 30_000;
 
 	const GROUPS: { id: DueGroup; label: string }[] = [
 		{ id: "today", label: "Today" },
@@ -132,24 +128,9 @@
 	let today = $state(isoDay(new Date()));
 
 	const scoped = $derived(tasksStore.open.filter(inScope));
-	const requests = $derived(scoped.filter((t) => t.assignee === "assistant"));
-	const ready = $derived(
-		requests.filter((t) => t.status === "ready").sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
-	);
-	const working = $derived(
-		requests
-			.filter((t) => t.status !== "ready")
-			.sort(
-				(a, b) =>
-					Number(b.status === "active") - Number(a.status === "active") ||
-					cmp(a.next_run_at ?? "~", b.next_run_at ?? "~") ||
-					b.created_at.localeCompare(a.created_at),
-			),
-	);
 	const todos = $derived.by(() => {
 		void today;
-		return scoped
-			.filter((t) => t.assignee === "owner")
+		return [...scoped]
 			.sort(
 				(a, b) =>
 					cmp(taskDay(a) ?? "~", taskDay(b) ?? "~") ||
@@ -170,8 +151,8 @@
 			tasks: todos.filter((t) => dueGroup(taskDay(t), now) === g.id),
 		})).filter((g) => g.tasks.length > 0);
 	});
-	/** The first `limit` open tasks: what is ready, then what is next. */
-	const firstFew = $derived(limit ? [...ready, ...todos, ...working].slice(0, limit) : []);
+	/** The first `limit` open tasks: what is next. */
+	const firstFew = $derived(limit ? todos.slice(0, limit) : []);
 	const closed = $derived(tasksStore.closed.filter(inScope));
 	const isEmpty = $derived(scoped.length === 0);
 
@@ -179,8 +160,6 @@
 
 	/** Every row on the page in reading order, for j and k. */
 	const order = $derived(limit ? firstFew.map((t) => t.id) : [
-		...ready.map((t) => t.id),
-		...working.map((t) => t.id),
 		...todoGroups.flatMap((g) => g.tasks.map((t) => t.id)),
 		...(doneOpen || finished === "shown" ? closed.map((t) => t.id) : []),
 	]);
@@ -213,7 +192,6 @@
 	}
 
 	function dayText(t: Task): string {
-		if (isRequest(t)) return requestState(t);
 		if (t.status === "dismissed") return "Put away";
 		if (isClosed(t)) return "";
 		return taskWhen(t);
@@ -227,10 +205,9 @@
 
 	$effect(() => {
 		if (!active) return;
-		const every = tasksStore.working ? POLL_WORKING_MS : POLL_IDLE_MS;
 		const timer = setInterval(() => {
 			if (document.visibilityState === "visible") void tasksStore.refresh();
-		}, every);
+		}, POLL_MS);
 		const onVisible = () => {
 			if (document.visibilityState === "visible") void tasksStore.refresh();
 		};
@@ -290,8 +267,6 @@
 
 	function pick(t: Task) {
 		focused = t.id;
-		// Choosing a task that repeats is opening it: its new result stops waiting.
-		void tasksStore.seen(t);
 		// A page that answers false did not take the task, so it opens on its own page.
 		if (!onPick || onPick(t) === false) openPage(t);
 	}
@@ -363,7 +338,7 @@
 		} else if (e.key === "Enter") {
 			e.preventDefault();
 			openPage(t);
-		} else if (e.key === "x" && !mod && !isRepeating(t) && (t.assignee === "owner" || isClosed(t))) {
+		} else if (e.key === "x" && !mod) {
 			e.preventDefault();
 			void toggleTaskDone(t);
 		}
@@ -419,19 +394,6 @@
 			{#each firstFew as t (t.id)}{@render row(t)}{/each}
 		</ul>
 	{:else}
-	{#if ready.length > 0}
-		<h3 class="group-label">Ready for you</h3>
-		<ul class="rows" role="listbox" aria-label="Tasks">
-			{#each ready as t (t.id)}{@render row(t)}{/each}
-		</ul>
-	{/if}
-
-	{#if working.length > 0}
-		<ul class="rows" role="listbox" aria-label="Tasks">
-			{#each working as t (t.id)}{@render row(t)}{/each}
-		</ul>
-	{/if}
-
 	{#each todoGroups as group (group.id)}
 		{#if group.label}
 			<h3 class="group-label" class:home-label={!!group.thread}>
@@ -451,7 +413,7 @@
 		</button>
 		{#if doneOpen}
 			{#if closed.length === 0 && tasksStore.closedLoaded}
-				<p class="quiet">Accepted requests and finished to-dos show up here.</p>
+				<p class="quiet">Finished to-dos show up here.</p>
 			{/if}
 			<ul class="rows" role="listbox" aria-label="Tasks">
 				{#each closed as t (t.id)}{@render row(t)}{/each}
@@ -467,9 +429,6 @@
 
 {#snippet row(t: Task)}
 	{@const home = rowHome(t)}
-	<!-- A task that repeats is the assistant's for good, so it never gets a
-	     tick box, open or finished: its own runs end it. -->
-	{@const request = isRequest(t) || isRepeating(t)}
 	<!-- svelte-ignore a11y_click_events_have_key_events -->
 	<li
 		class="row"
@@ -489,20 +448,12 @@
 	>
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<span class="check" onclick={(e) => e.stopPropagation()} ondblclick={(e) => e.stopPropagation()}>
-			{#if request}
-				<span class="mark" class:working={t.status === "active"} aria-label="Your assistant is on it" role="img">
-					<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
-						><circle cx="8" cy="4" r="2" /><circle cx="4" cy="11" r="2" /><circle cx="12" cy="11" r="2" /></svg
-					>
-				</span>
-			{:else}
-				<TaskCheck
-					done={isClosed(t)}
-					glyph={serif}
-					label={isClosed(t) ? `Reopen ${t.title}` : `Complete ${t.title}`}
-					onclick={() => void toggleTaskDone(t)}
-				/>
-			{/if}
+			<TaskCheck
+				done={isClosed(t)}
+				glyph={serif}
+				label={isClosed(t) ? `Reopen ${t.title}` : `Complete ${t.title}`}
+				onclick={() => void toggleTaskDone(t)}
+			/>
 		</span>
 		<span class="title-wrap">
 			<span class="title">{t.title}</span>
@@ -600,16 +551,6 @@
 	.check {
 		display: inline-flex;
 		flex: none;
-	}
-	.mark {
-		display: inline-flex;
-		color: var(--color-foreground-muted);
-	}
-	.mark svg {
-		fill: currentColor;
-	}
-	.mark.working {
-		color: var(--color-primary);
 	}
 	.title-wrap {
 		display: inline-flex;

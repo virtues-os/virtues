@@ -1,10 +1,8 @@
 /**
  * What the Inbox shows: one list of the things whose next move is yours,
- * built from what the app already has (`nextMove` holds the rule). That is
- * your open tasks, a new result of a task the assistant repeats, what your
+ * built from what the app already has. That is your open tasks, what your
  * server noticed (notes) and what your server needs from you (attention).
- * A request you gave the assistant is left out, since giving one is not
- * offered for now. Your server's own tasks never come here. Each thing gets a ring, which says how soon it
+ * Your server's own tasks never come here. Each thing gets a ring, which says how soon it
  * matters, and a kind, which picks its mark. Every view of the Inbox reads
  * the one list.
  */
@@ -13,24 +11,14 @@ import { dueGroup, taskDay, taskWhen } from '$lib/tasks/due';
 import { remindLabel, reminderState } from '$lib/tasks/reminders';
 import type { Question } from './questions';
 
-/**
- * Whose move a task waits on. The assistant's task waits on the assistant
- * until it has a result for you: a finished answer, a question it needs
- * answered, a run that failed for good, or a new result of a task that
- * repeats. Each of those comes back as `ready`. Everything else is yours.
- */
-export function nextMove(t: Pick<Task, 'assignee' | 'status'>): 'you' | 'assistant' {
-	return t.assignee === 'assistant' && t.status !== 'ready' ? 'assistant' : 'you';
-}
-
 /** How soon a thing matters, nearest first. */
 export const RINGS = ['Now', 'Today', 'This week', 'Later'] as const;
 export type Ring = 0 | 1 | 2 | 3;
 
 /**
  * What kind of thing it is:
- *   needs     it waits on you: your server needs something, or a request
- *             has a result for you to accept
+ *   needs     it waits on you: your server needs something, or asks you
+ *             a question
  *   insight   your server noticed something
  *   task      a task of yours
  */
@@ -58,8 +46,8 @@ export interface InboxItem {
 	 */
 	reminded?: { until: Date; label: string };
 	/**
-	 * Set on a task that waits to be sorted: a result to accept, or a task
-	 * with no place yet (`needsTriage`). The List holds it under Triage.
+	 * Set on a task that waits to be sorted: one with no place yet
+	 * (`needsTriage`). The List holds it under Triage.
 	 */
 	triage?: boolean;
 	/** When a reminder brought the task back, which puts it first under Today. */
@@ -127,8 +115,8 @@ export const ARRANGE_LABEL: Record<Arrangement, string> = { time: 'Time', thread
 
 /**
  * The first section in every arrangement: what nobody has decided about
- * yet. It holds your server's questions, the threads it suggests, results
- * to accept, and tasks with no place. Each leaves once you decide.
+ * yet. It holds your server's questions, the threads it suggests, and
+ * tasks with no place. Each leaves once you decide.
  */
 export const TRIAGE_SECTION = 'Triage';
 
@@ -244,8 +232,7 @@ export function reorderValues(order: { id: string; sort_order: number }[], moved
  * The Inbox's List, section by section.
  *
  * "Triage" is first in every arrangement: your server's questions, then
- * the threads it suggests, then the results and tasks that wait to be
- * sorted. Your own things follow, grouped as `arrange` says: your sorted
+ * the threads it suggests, then the tasks that wait to be sorted. Your own things follow, grouped as `arrange` says: your sorted
  * tasks, and what your server noticed, which is read and asks nothing.
  * "Your server" is last in every arrangement: what your server needs to
  * keep running, one row until you open it.
@@ -317,9 +304,8 @@ export function listSections(src: {
 
 const KIND_ORDER: Record<ItemKind, number> = { needs: 0, insight: 1, task: 2 };
 
-/** A result to accept is for now. Otherwise a task sits on the ring of its day: the day it is planned for, else the day it is due. */
-export function taskRing(t: Pick<Task, 'status' | 'due_on'> & { planned_at?: string | null }, now: Date): Ring {
-	if (t.status === 'ready') return 0;
+/** A task sits on the ring of its day: the day it is planned for, else the day it is due. */
+export function taskRing(t: Pick<Task, 'due_on'> & { planned_at?: string | null }, now: Date): Ring {
 	const group = dueGroup(taskDay(t), now);
 	return group === 'today' ? 1 : group === 'tomorrow' || group === 'week' ? 2 : 3;
 }
@@ -368,27 +354,19 @@ export function buildItems(src: {
 		items.push({ key: `note:${n.key}`, kind: 'insight', ring: noteRing(n, now), title: n.title || n.text, meta: n.when, threadId: home(noteThread(n, src.tasks)), note: n });
 	}
 	for (const t of src.tasks) {
-		if (nextMove(t) !== 'you') continue;
-		// Giving a task to the assistant is not offered for now, so a request
-		// it already holds is left out, result or not. A task of its own that
-		// repeats still brings its new result here.
-		if (t.assignee === 'assistant' && !t.applet_id) continue;
 		const reminders = reminderState(t, now);
 		if (reminders.hiddenUntil && !src.showReminded) continue;
-		// A result is the assistant's. A task you took back is yours again,
-		// whatever status it kept.
-		const ready = t.status === 'ready' && t.assignee === 'assistant';
-		const ring = ready ? 0 : taskRing({ status: 'open', due_on: t.due_on, planned_at: t.planned_at }, now);
+		const ring = taskRing(t, now);
 		items.push({
 			key: `task:${t.id}`,
-			kind: ready ? 'needs' : 'task',
+			kind: 'task',
 			// A task a reminder brought back is for today.
 			ring: reminders.cameBackAt && ring > 1 ? 1 : ring,
 			reminded: reminders.hiddenUntil ? { until: reminders.hiddenUntil, label: remindLabel(reminders.hiddenUntil, now) } : undefined,
-			triage: ready || needsTriage(t) || undefined,
+			triage: needsTriage(t) || undefined,
 			cameBackAt: reminders.cameBackAt ?? undefined,
 			title: t.title,
-			meta: ready ? 'Result ready' : taskWhen(t, now) || 'No date',
+			meta: taskWhen(t, now) || 'No date',
 			threadId: home(t.thread_id),
 			task: t,
 		});

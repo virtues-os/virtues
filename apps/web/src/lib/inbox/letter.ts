@@ -9,8 +9,8 @@
  * server ends its paragraph, so the view can put its answers after it.
  *
  * The range picks how far the letter looks:
- *   day     what is for today or earlier, what is ready for you, what your
- *           server noticed for today, and its questions
+ *   day     what is for today or earlier, what your server noticed for
+ *           today, and its questions
  *   week    adds tomorrow and the rest of the week through Sunday
  *   month   adds everything later and everything with no date
  * When your server needs a look to keep running, "Your server" closes the
@@ -146,13 +146,6 @@ function todayTasks(tasks: InboxItem[], src: ComposeSource): LetterPara[] {
 /** A thread's name as the letter writes it. A thread with no name still reads as a thread. */
 function threadLabel(id: string, src: ComposeSource): string {
 	return src.threadName(id)?.trim() || 'Untitled thread';
-}
-
-/** A result of one of the assistant's repeating tasks, ready for you to read. */
-function readyPara(ready: InboxItem[], src: ComposeSource): LetterPara[] {
-	if (!ready.length) return [];
-	const lead = ready.length === 1 ? 'There is a new result for ' : 'There are new results for ';
-	return [{ pieces: [{ text: lead }, ...listOf(ready, (it) => inSentence(it.title, src.names(it))), { text: '.' }] }];
 }
 
 /** What your server noticed, each in its own sentence, as it wrote it. */
@@ -296,7 +289,6 @@ export function composeLetter(src: ComposeSource): Letter {
 	const suggestions = items.filter((it) => it.suggestion);
 	const needs = items.filter((it) => it.attention);
 	const rest = items.filter((it) => !it.question && !it.suggestion && !it.attention);
-	const ready = rest.filter((it) => it.kind === 'needs' && it.task);
 	const tasks = rest.filter((it) => it.kind === 'task');
 	const notes = rest.filter((it) => it.kind === 'insight');
 	const at = (ring: (r: number) => boolean) => ({ tasks: tasks.filter((it) => ring(it.ring)), notes: notes.filter((it) => ring(it.ring)) });
@@ -304,7 +296,6 @@ export function composeLetter(src: ComposeSource): Letter {
 	const today = at((r) => r <= 1);
 	const parts: LetterPart[] = [];
 	const todayParas = [
-		...readyPara(ready, src),
 		...todayTasks(today.tasks, src),
 		...noticedPara(today.notes, src),
 		...suggestionPara(suggestions),
@@ -325,7 +316,7 @@ export function composeLetter(src: ComposeSource): Letter {
 	const server = serverPara(needs);
 	if (server.length) parts.push({ key: 'server', name: 'Your server', paras: server });
 
-	const shown = [...ready, ...today.tasks, ...today.notes, ...suggestions, ...asks];
+	const shown = [...today.tasks, ...today.notes, ...suggestions, ...asks];
 	if (range !== 'day') shown.push(...week.tasks, ...week.notes);
 	if (range === 'month') shown.push(...later.tasks, ...later.notes);
 	return { stamp: letterStamp(range, now), lede: lede(range, shown, src), parts };

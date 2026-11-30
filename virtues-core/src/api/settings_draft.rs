@@ -33,8 +33,6 @@ pub enum Kind {
     TimeZone,
     /// A date in the past, `YYYY-MM-DD`.
     Date,
-    /// Dollars from the model, stored as micros-USD.
-    Dollars,
     /// One of these stored values, each with the words a person uses for it.
     Choice(&'static [(&'static str, &'static str)]),
     /// Days to keep the audio of recordings: one of `recordings::CHOICES`,
@@ -116,8 +114,6 @@ pub const FIELDS: &[Field] = &[
         Store::Assistant,
         "how the assistant talks to them, as short instructions in their voice",
     ),
-    f("request_run_limit_micros", "limit-run", Kind::Dollars, Store::Assistant, "the most one task the owner hands the assistant may spend"),
-    f("request_day_limit_micros", "limit-day", Kind::Dollars, Store::Assistant, "the most all such tasks may spend in a day; chat and applets have no limit"),
     f("capabilities.web_search", "capabilities", Kind::Switch, Store::Capability, "whether the assistant may search the web"),
     f("capabilities.browser", "capabilities", Kind::Switch, Store::Capability, "whether the assistant may use a web browser"),
     f("capabilities.applets", "capabilities", Kind::Switch, Store::Capability, "whether the assistant may make and change applets"),
@@ -152,10 +148,6 @@ pub const PAGES: &[(&str, &str)] = &[
     ("reach", "This changes how your devices reach your server, so you set it on Devices."),
     ("start-over", "Starting over unpairs everything, so you confirm it on its page."),
 ];
-
-/// The most a drafted spending limit may be, in dollars. A draft is checked
-/// before the owner sees it; anything larger is more likely a misreading.
-const DOLLARS_MAX: f64 = 1_000.0;
 
 /// How many recent changes the model reads, to answer "why did … change".
 const RECENT: i64 = 15;
@@ -244,18 +236,6 @@ pub fn stored_value(name: &str, value: &Value, from_model: bool) -> Option<Value
             let today = chrono::Utc::now().date_naive();
             let earliest = chrono::NaiveDate::from_ymd_opt(1900, 1, 1)?;
             (date <= today && date >= earliest).then(|| json!(date.format("%Y-%m-%d").to_string()))
-        }
-        Kind::Dollars => {
-            let micros = if from_model {
-                let dollars = value.as_f64()?;
-                if !(0.0..=DOLLARS_MAX).contains(&dollars) {
-                    return None;
-                }
-                (dollars * 1_000_000.0).round() as i64
-            } else {
-                value.as_i64()?
-            };
-            (0..=(DOLLARS_MAX as i64) * 1_000_000).contains(&micros).then(|| json!(micros))
         }
         Kind::Choice(choices) => {
             let given = value.as_str()?.trim();
@@ -425,7 +405,6 @@ async fn current_values(pool: &PgPool, app: &Value) -> Result<Value> {
 /// A value as the prompt shows it.
 fn shown(kind: Kind, value: &Value) -> String {
     match (kind, value) {
-        (Kind::Dollars, Value::Number(n)) => format!("{:.2} dollars", n.as_f64().unwrap_or(0.0) / 1_000_000.0),
         (Kind::RecordingDays, Value::Null) => "forever".to_string(),
         (_, Value::Null) => "(not set)".to_string(),
         (_, Value::String(s)) if s.chars().count() > 160 => format!("{:?}…", s.chars().take(160).collect::<String>()),
@@ -438,7 +417,6 @@ fn kind_words(kind: Kind) -> String {
         Kind::Text(max) => format!("text, up to {max} characters"),
         Kind::TimeZone => "an IANA time zone name, like Europe/Lisbon".into(),
         Kind::Date => "a date, YYYY-MM-DD".into(),
-        Kind::Dollars => "a number of dollars".into(),
         Kind::Choice(choices) => {
             let listed: Vec<String> = choices.iter().map(|(v, words)| format!("\"{v}\" ({words})")).collect();
             format!("one of {}", listed.join(", "))
@@ -631,20 +609,20 @@ mod tests {
 
     #[test]
     fn a_draft_keeps_only_listed_fields_and_valid_values() {
-        let current = json!({ "style_notes": "No lists.", "preferred_name": "Nick", "request_day_limit_micros": 2_000_000 });
+        let current = json!({ "style_notes": "No lists.", "preferred_name": "Nick", "assistant_name": "Ari" });
         let reply = r#"Here you go: {"changes": [
             {"field": "style_notes", "value": "No lists. Keep answers short."},
             {"field": "sidebar_doors", "value": "x"},
             {"field": "home_timezone", "value": "Mars/Olympus"},
-            {"field": "request_day_limit_micros", "value": 5},
+            {"field": "assistant_name", "value": "Juno"},
             {"field": "preferred_name", "value": "Nick"}
         ], "note": "Done."}"#;
         let d = validate_reply(reply, &current);
         assert_eq!(d.kind, "change");
         let fields: Vec<_> = d.changes.iter().map(|c| c.field).collect();
-        assert_eq!(fields, vec!["style_notes", "request_day_limit_micros"]);
-        assert_eq!(d.changes[1].new_value, json!(5_000_000));
-        assert_eq!(d.changes[1].old_value, json!(2_000_000));
+        assert_eq!(fields, vec!["style_notes", "assistant_name"]);
+        assert_eq!(d.changes[1].new_value, json!("Juno"));
+        assert_eq!(d.changes[1].old_value, json!("Ari"));
         assert_eq!(d.note.as_deref(), Some("Done."));
     }
 
@@ -659,10 +637,6 @@ mod tests {
 
     #[test]
     fn values_must_fit_their_field() {
-        assert_eq!(stored_value("request_run_limit_micros", &json!(1.5), true), Some(json!(1_500_000)));
-        assert_eq!(stored_value("request_run_limit_micros", &json!(-1), true), None);
-        assert_eq!(stored_value("request_run_limit_micros", &json!(5000), true), None);
-        assert_eq!(stored_value("request_run_limit_micros", &json!(1_500_000), false), Some(json!(1_500_000)));
         assert_eq!(stored_value("assistant_name", &json!("  "), true), None);
         assert_eq!(stored_value("assistant_name", &json!("x".repeat(101)), true), None);
         assert_eq!(stored_value("home_timezone", &json!("Europe/Lisbon"), true), Some(json!("Europe/Lisbon")));

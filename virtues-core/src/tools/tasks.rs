@@ -17,7 +17,6 @@ use crate::types::Timestamp;
 
 pub const CREATE_TOOL: &str = "create_task";
 pub const UPDATE_TOOL: &str = "update_task";
-pub const GIVE_BACK_TOOL: &str = "give_back_task";
 
 /// More than anyone asks for in one breath; a longer list is a loop.
 const MAX_PER_CALL: usize = 20;
@@ -26,7 +25,6 @@ fn writer(context: &ToolContext) -> Writer {
     Writer {
         author: Actor::Assistant,
         chat_id: context.chat_id.clone(),
-        from_request: context.task_id.is_some(),
     }
 }
 
@@ -54,10 +52,6 @@ pub async fn create(pool: &PgPool, args: &Value, context: &ToolContext) -> ToolR
             },
             None => (None, None),
         };
-        let assignee = match item.get("for").and_then(Value::as_str) {
-            Some("assistant") => Actor::Assistant,
-            _ => Actor::Owner,
-        };
         let (home, also_about) = match (home(item), links(item)) {
             (Ok(home), Ok(links)) => (home.flatten(), links),
             (Err(e), _) | (_, Err(e)) => return ToolResult::error(e),
@@ -68,7 +62,6 @@ pub async fn create(pool: &PgPool, args: &Value, context: &ToolContext) -> ToolR
         new.push(NewTask {
             title: title.to_string(),
             notes: item.get("notes").and_then(Value::as_str).map(str::to_string),
-            assignee: Some(assignee),
             due_on,
             planned_at,
             thread_id: at(Subject::Thread),
@@ -167,28 +160,18 @@ pub async fn update(pool: &PgPool, args: &Value, context: &ToolContext) -> ToolR
         }
         None => patch.recur_every = recur_every,
     }
-    if let Some(who) = args.get("for").and_then(Value::as_str) {
-        patch.assignee = Some(if who == "assistant" { Actor::Assistant } else { Actor::Owner });
-    }
     if let Some(status) = args.get("status").and_then(Value::as_str) {
         patch.status = Some(match status {
             "open" => Status::Open,
             "active" => Status::Active,
-            "ready" => Status::Ready,
             "done" => Status::Done,
             "dismissed" => Status::Dismissed,
             other => {
                 return ToolResult::error(format!(
-                    "unknown status '{other}' (open | active | ready | done | dismissed)"
+                    "unknown status '{other}' (open | active | done | dismissed)"
                 ))
             }
         });
-    }
-    if let Some(result) = args.get("result").and_then(Value::as_str) {
-        patch.result = Some(result.to_string());
-    }
-    if let Some(url) = args.get("result_url").and_then(Value::as_str) {
-        patch.result_url = Some(Some(url.to_string()).filter(|u| !u.trim().is_empty()));
     }
     let note = args.get("note").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty());
 
@@ -209,21 +192,6 @@ pub async fn update(pool: &PgPool, args: &Value, context: &ToolContext) -> ToolR
             }
             ToolResult::success(json!({ "task": task }))
         }
-        Err(e) => ToolResult::error(e.to_string()),
-    }
-}
-
-/// Hand the request this run is working on back to the owner, with one
-/// sentence on why. Only a request's own run has a task to give back.
-pub async fn give_back(pool: &PgPool, args: &Value, context: &ToolContext) -> ToolResult {
-    let Some(id) = context.task_id.as_deref() else {
-        return ToolResult::error("Only a request's own run can give it back.");
-    };
-    let Some(reason) = args.get("reason").and_then(Value::as_str) else {
-        return ToolResult::error("Pass `reason`: one sentence on why the owner has to do this.");
-    };
-    match tasks::give_back_request(pool, id, reason, &writer(context)).await {
-        Ok(task) => ToolResult::success(json!({ "task": task, "next": "Stop here. The owner sees your reason." })),
         Err(e) => ToolResult::error(e.to_string()),
     }
 }
@@ -268,8 +236,8 @@ mod tests {
     }
 
     /// The calls a chat makes: three tasks in one call, then the assistant
-    /// working one of them. Every step is signed by the assistant and tagged
-    /// with the chat, and the note reads before the status it explains.
+    /// finishing one of them. Every step is signed by the assistant and
+    /// tagged with the chat, and the note reads before the status it explains.
     #[sqlx::test(migrations = "./migrations")]
     async fn the_assistant_adds_and_works_tasks(pool: PgPool) {
         let ctx = ToolContext { chat_id: Some("chat_t".into()), ..Default::default() };
@@ -278,7 +246,7 @@ mod tests {
             &json!({ "tasks": [
                 { "title": "Renew passport" },
                 { "title": "Call Nick", "due": "2030-01-04" },
-                { "title": "Check whether the reply came in", "for": "assistant" }
+                { "title": "Check whether the reply came in" }
             ], "origin": "asked" }),
             &ctx,
         )
@@ -287,29 +255,14 @@ mod tests {
         let tasks = made.data["tasks"].as_array().unwrap();
         assert_eq!(tasks.len(), 3);
         assert_eq!(tasks[1]["due_on"], "2030-01-04");
-        assert_eq!(tasks[2]["assignee"], "assistant");
         assert_eq!(tasks[0]["source_url"], "/chat/chat_t");
         assert_eq!(tasks[0]["origin"], "chat");
 
         let id = tasks[2]["id"].as_str().unwrap();
-        assert!(tasks[2]["next_run_at"].is_string(), "a new request is queued");
-        assert!(tasks[0]["next_run_at"].is_null(), "the owner's to-do never runs");
-
-        // The assistant never closes its own request: it hands back a result.
-        let closed = update(&pool, &json!({ "id": id, "status": "done" }), &ctx).await;
-        assert!(!closed.success);
-        let bare = update(&pool, &json!({ "id": id, "status": "ready" }), &ctx).await;
-        assert!(!bare.success, "ready needs a result");
-        let ready = update(
-            &pool,
-            &json!({ "id": id, "status": "ready", "result": "No reply yet.", "note": "Asked again." }),
-            &ctx,
-        )
-        .await;
-        assert!(ready.success, "{:?}", ready.error);
-        assert_eq!(ready.data["task"]["status"], "ready");
-        assert_eq!(ready.data["task"]["result"], "No reply yet.");
-        assert!(ready.data["task"]["next_run_at"].is_null(), "a ready request is out of the queue");
+        let done = update(&pool, &json!({ "id": id, "status": "done", "note": "The reply came in." }), &ctx).await;
+        assert!(done.success, "{:?}", done.error);
+        assert_eq!(done.data["task"]["status"], "done");
+        assert!(!update(&pool, &json!({ "id": id, "status": "ready" }), &ctx).await.success, "there is no ready");
 
         let events = crate::api::tasks::list_events(&pool, id).await.unwrap();
         let kinds: Vec<_> = events.iter().map(|e| e.kind.as_str()).collect();
@@ -321,63 +274,6 @@ mod tests {
         assert!(!create(&pool, &json!({ "tasks": [] }), &ctx).await.success);
     }
 
-    /// A run that finds only the owner can do the request gives it back:
-    /// the task is theirs again, open and out of the queue, its history says
-    /// why in one entry, and the run's closing words add nothing after it.
-    /// Chat has no request to give back, and nothing else can be.
-    #[sqlx::test(migrations = "./migrations")]
-    async fn a_run_gives_back_what_only_the_owner_can_do(pool: PgPool) {
-        let chat = ToolContext { chat_id: Some("chat_g".into()), ..Default::default() };
-        let made = create(&pool, &json!({ "tasks": [{ "title": "Return the library books", "for": "assistant" }] }), &chat).await;
-        let id = made.data["tasks"][0]["id"].as_str().unwrap().to_string();
-        let mine = create(&pool, &json!({ "tasks": [{ "title": "Oil the hinges" }] }), &chat).await;
-        let mine_id = mine.data["tasks"][0]["id"].as_str().unwrap().to_string();
-
-        assert!(!give_back(&pool, &json!({ "reason": "Not from chat." }), &chat).await.success);
-
-        sqlx::query("UPDATE app_tasks SET next_run_at = now() - interval '1 minute' WHERE id = $1")
-            .bind(&id)
-            .execute(&pool)
-            .await
-            .unwrap();
-        let claimed = crate::api::tasks::claim_next_request(&pool).await.unwrap().expect("the request is due");
-        assert_eq!(claimed.id, id);
-
-        let run = ToolContext { chat_id: Some("chat_run".into()), task_id: Some(id.clone()), ..Default::default() };
-        assert!(!give_back(&pool, &json!({}), &run).await.success, "a reason is required");
-        let back = give_back(&pool, &json!({ "reason": "It needs you at the library in person." }), &run).await;
-        assert!(back.success, "{:?}", back.error);
-        assert_eq!(back.data["task"]["assignee"], "owner");
-        assert_eq!(back.data["task"]["status"], "open");
-        assert!(back.data["task"]["next_run_at"].is_null());
-
-        let writer = Writer { author: Actor::Assistant, chat_id: Some("chat_run".into()), from_request: true };
-        crate::api::tasks::finish_request_run(&pool, &id, "I gave this back because it is an errand.", &writer)
-            .await
-            .unwrap();
-        let events = crate::api::tasks::list_events(&pool, &id).await.unwrap();
-        let last = events.last().unwrap();
-        assert_eq!((last.kind.as_str(), last.author.as_str()), ("note", "assistant"));
-        assert_eq!(last.body["given_back"], true);
-        assert_eq!(last.body["text"], "It needs you at the library in person.");
-
-        assert!(!give_back(&pool, &json!({ "reason": "Again." }), &run).await.success, "once it is the owner's, it stays");
-        let other = ToolContext { task_id: Some(mine_id), ..run.clone() };
-        assert!(!give_back(&pool, &json!({ "reason": "Not a request." }), &other).await.success);
-    }
-
-    /// A request's own run can add to-dos for the owner but cannot start
-    /// another request, by creating one or by handing a to-do over.
-    #[sqlx::test(migrations = "./migrations")]
-    async fn a_request_run_cannot_start_another_request(pool: PgPool) {
-        let run = ToolContext { chat_id: Some("chat_r".into()), task_id: Some("task_r".into()), ..Default::default() };
-        let own = create(&pool, &json!({ "tasks": [{ "title": "Look into it", "for": "assistant" }] }), &run).await;
-        assert!(!own.success);
-        let todo = create(&pool, &json!({ "tasks": [{ "title": "Sign the form" }] }), &run).await;
-        assert!(todo.success, "{:?}", todo.error);
-        let id = todo.data["tasks"][0]["id"].as_str().unwrap();
-        assert!(!update(&pool, &json!({ "id": id, "for": "assistant" }), &run).await.success);
-    }
 }
 
 /// A subject's ref, `/thread/…`, `/person/…`, `/place/…`, `/org/…` or

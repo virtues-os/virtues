@@ -4,7 +4,7 @@
 Suggested tasks, the second half of slice 9, are left for their own plan.
 Written 2026-11-25 against the code on `wave`.
 
-**Removal planned 2026-11-29:** agent tasks are removed, and a prompt that starts itself becomes a skill with a trigger. The "With the assistant" section and shelf go with them; what goes is listed in [applet-removal-plan.md](applet-removal-plan.md#removing-agent-tasks).
+**Removed 2026-11-29:** agent tasks are gone, and a prompt that starts itself is a skill with a trigger. The "With the assistant" section and shelf went with them, as [applet-removal-plan.md](applet-removal-plan.md#removing-agent-tasks) lists.
 This plan started with the List view only. On 2026-11-25 the owner asked for
 Calendar, Map, Graph and Letter to be built in the app from the canvas boards;
 what was built is under "The other views" at the end. Delete this plan when the List ships;

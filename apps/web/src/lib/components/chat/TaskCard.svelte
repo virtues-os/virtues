@@ -71,17 +71,10 @@
 				{#if t.status === "dismissed"}
 					<span class="chip">Dismissed</span>
 				{:else if t.status === "active"}
-					<span class="chip">Working on it</span>
-				{:else if t.status === "ready"}
-					<span class="chip">Ready</span>
-				{:else if t.assignee === "assistant" && t.next_run_at}
-					<span class="chip">Queued</span>
+					<span class="chip">In progress</span>
 				{/if}
 				{#if taskWhen(t) && !closed}
 					<span class="chip">{taskWhen(t)}</span>
-				{/if}
-				{#if t.assignee === "assistant"}
-					<span class="chip">Assistant</span>
 				{/if}
 			</li>
 		{/each}

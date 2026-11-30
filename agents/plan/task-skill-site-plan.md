@@ -193,7 +193,7 @@ slice G run.
 
 ### Slice D: the assistant's tasks that repeat
 
-Agent tasks are removed (2026-11-29), so the standing row this slice added goes; see [applet-removal-plan.md](applet-removal-plan.md#removing-agent-tasks).
+Agent tasks were removed on 2026-11-29, with the standing row this slice added; see [applet-removal-plan.md](applet-removal-plan.md#removing-agent-tasks).
 
 The first cut is built on wave (2026-11-21). The server side is covered by
 tests that run the migration. It was also run once against a scratch database

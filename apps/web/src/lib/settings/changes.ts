@@ -18,7 +18,7 @@ function capitalize(text: string): string {
 function capabilityOf(tool: string): string | null {
 	if (tool === 'web_search') return 'Search the web';
 	if (tool === 'browse' || tool.startsWith('browser_')) return 'Use your browser';
-	if (tool === 'applet') return 'Make sites, skills and tasks that repeat';
+	if (tool === 'applet') return 'Make sites and skills';
 	if (tool === 'create_page' || tool === 'edit_page') return 'Write in your pages';
 	if (tool === 'email_archive' || tool === 'email_label' || tool === 'email_draft') return GOOGLE_WORDS.email.label;
 	if (tool === 'calendar_event') return GOOGLE_WORDS.calendar.label;
@@ -38,7 +38,7 @@ function describeCapabilities(before: unknown, after: unknown): string {
 	return [...lines].map(([name, on]) => `${name} turned ${on ? 'on' : 'off'}`).join(', ');
 }
 
-/** What happened, in a few words: "Turned off", "Changed to $5.00". */
+/** What happened, in a few words: "Turned off", "Changed to early updates". */
 export function describeChange(change: SettingsChange): string {
 	if (change.kind === 'paired') return 'Paired';
 
@@ -48,9 +48,6 @@ export function describeChange(change: SettingsChange): string {
 	switch (change.setting_id) {
 		case 'update-channel':
 			return value === 'prerelease' ? 'Changed to early updates' : 'Changed to released updates';
-		case 'limit-run':
-		case 'limit-day':
-			return typeof value === 'number' ? `Changed to $${(value / 1_000_000).toFixed(2)}` : 'Changed';
 		case 'models':
 			return value === null ? 'Back to the recommended model' : 'Changed';
 		case 'theme':
@@ -112,7 +109,7 @@ const VALUE_WORDS: Record<string, Record<string, string>> = {
 	units: { us: 'US units', metric: 'Metric units' },
 };
 
-/** A stored value as a person reads it: dollars for limits, words for a
+/** A stored value as a person reads it: words for a
  *  choice, On or Off for a switch, "Not set" for nothing, the text otherwise. */
 export function displayValue(settingId: string, value: unknown): string {
 	if (settingId === 'keep-recordings') {
@@ -121,9 +118,6 @@ export function displayValue(settingId: string, value: unknown): string {
 	}
 	if (value === null || value === undefined || value === '') return 'Not set';
 	if (typeof value === 'boolean') return value ? 'On' : 'Off';
-	if ((settingId === 'limit-run' || settingId === 'limit-day') && typeof value === 'number') {
-		return `$${(value / 1_000_000).toFixed(2)}`;
-	}
 	const words = VALUE_WORDS[settingId]?.[String(value)];
 	if (words) return words;
 	if (settingId === 'accent' && typeof value === 'string') return capitalize(value);

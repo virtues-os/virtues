@@ -26,16 +26,12 @@ describe('eventLine', () => {
 		expect(eventLine(event('edited', { due_at: null }))).toBe('You changed the planned time');
 	});
 
-	it('says who handed a task over', () => {
-		expect(eventLine(event('edited', { assignee: 'assistant' }))).toBe('You handed it to the assistant');
+	it('says who changed its status', () => {
 		expect(eventLine(event('status', { to: 'done' }, 'assistant'))).toBe('The assistant finished it');
+		expect(eventLine(event('status', { to: 'open' }))).toBe('You reopened it');
 	});
 
-	it('says the assistant gave a task back, in its own words', () => {
-		expect(eventLine(event('note', { text: 'It needs you at the library in person.', given_back: true }, 'assistant'))).toBe(
-			'The assistant gave this back to you. It needs you at the library in person.',
-		);
-		expect(eventLine(event('note', { given_back: true }, 'assistant'))).toBe('The assistant gave this back to you');
+	it('writes a note as its text', () => {
 		expect(eventLine(event('note', { text: 'Asked the shop again.' }, 'assistant'))).toBe('Asked the shop again.');
 	});
 });
