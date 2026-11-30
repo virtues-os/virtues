@@ -474,7 +474,7 @@ pub async fn execute(pool: &PgPool, arguments: serde_json::Value) -> Result<Tool
 
     Ok(ToolResult::success(serde_json::json!({
         "status": if plan.existed { "updated" } else { "created" },
-        "applet_id": skill_id,
+        "skill_id": skill_id,
         "name": draft.name,
         "folder": folder_label,
         "tables_schema": has_tables.then(|| format!("{}{}", crate::scheduler::skills::SKILL_SCHEMA_PREFIX, plan.slug)),

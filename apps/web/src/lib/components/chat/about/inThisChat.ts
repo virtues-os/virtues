@@ -317,7 +317,8 @@ export function inThisChat(messages: readonly unknown[]): InThisChat {
 				case 'applet':
 				case 'setup_applet': {
 					if ((name === 'skill' || name === 'applet') && input.action !== 'setup') break;
-					const appletId = str(out.applet_id);
+					// `applet_id` in a chat from before the rename to skills.
+					const appletId = str(out.skill_id) ?? str(out.applet_id);
 					if (appletId && out.status !== 'check_failed') {
 						made.add({ key: `applet:${appletId}`, label: str(out.name) ?? WORD[wordForMade(out)], icon: 'mynaui:sparkles', detail: out.status === 'updated' ? `${WORD[wordForMade(out)]} changed` : WORD[wordForMade(out)] }, id);
 					}

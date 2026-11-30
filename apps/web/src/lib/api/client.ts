@@ -731,7 +731,7 @@ export function getAppletData(id: string): Promise<AppletData> {
 
 export interface TriggerActionResponse {
 	run_id: string | null;
-	applet_id: string;
+	skill_id: string;
 	status: string;
 	summary: string;
 	error: string | null;

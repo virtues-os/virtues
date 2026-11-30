@@ -458,7 +458,7 @@ pub(crate) fn run_status_response(
         status_code,
         Json(serde_json::json!({
             "run_id": result.run_id,
-            "applet_id": skill_id,
+            "skill_id": skill_id,
             "status": status_label,
             "summary": result.summary,
             "error": result.error,

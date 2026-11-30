@@ -2367,13 +2367,15 @@
 														} : undefined}
 													/>
 												{/if}
-											{:else if (part.type === "tool-applet" && (part as any).input?.action === "setup" || part.type === "tool-setup_applet") && (part as any).state === "output-available"}
+											{:else if ((part.type === "tool-skill" || part.type === "tool-applet") && (part as any).input?.action === "setup" || part.type === "tool-setup_applet") && (part as any).state === "output-available"}
 											{@const out = (part as any).output}
-											{#if out?.applet_id && out?.status !== "check_failed"}
+											<!-- `applet_id` in a chat from before the rename to skills. -->
+											{@const madeId = out?.skill_id ?? out?.applet_id}
+											{#if madeId && out?.status !== "check_failed"}
 												<!-- The receipt for an applet the assistant made or
 												     changed, with a way to turn it off. -->
 												<AppletProposalCard
-													appletId={out.applet_id}
+													appletId={madeId}
 													name={out.name}
 													description={out.description}
 													schedule={out.schedule}

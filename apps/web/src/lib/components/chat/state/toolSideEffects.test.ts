@@ -114,6 +114,16 @@ describe('opening what the assistant made', () => {
 		expect(effects.collectNewSites(turns)).toEqual([]);
 	});
 
+	it('opens a site the skill tool made, with the id under skill_id', () => {
+		const effects = new ToolSideEffects();
+		effects.collectNewSites([]);
+		const made = {
+			role: 'assistant',
+			parts: [{ type: 'tool-skill', state: 'output-available', toolCallId: 's9', input: { action: 'setup' }, output: { status: 'created', skill_id: 'tea-log', name: 'Tea log', has_view: true } }],
+		};
+		expect(effects.collectNewSites([made])).toEqual([{ appletId: 'tea-log', name: 'Tea log' }]);
+	});
+
 	it('starts over on a new transcript', () => {
 		const effects = new ToolSideEffects();
 		const made = setupTurn('s1', { status: 'created', applet_id: 'applet_user__water_log', name: 'Water log', has_view: true });
