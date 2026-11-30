@@ -3,8 +3,10 @@
 **Status:** Proposed 2026-11-30, rewritten the same day as a skill. What
 counts as a capture and the thirty-one decisions under "Decisions" are the
 project owner's; the rest is proposed. Slices 1 and 5 are built on wave and have not
-run on a server. Slice 5 is the server's waits ("Step 1 in detail"). Slice 1
-is: the skill, the runner rule, `create_task`'s source, deletion, the
+run on a server, and so is the server half of slice 2 (`POST /api/said`,
+`virtues-core/src/api/said.rs`). The phone half of slice 2 is not built: it
+needs a build on a device, and the four checks under "The door you open" come
+first. Slice 5 is the server's waits ("Step 1 in detail"). Slice 1 is: the skill, the runner rule, `create_task`'s source, deletion, the
 task page line, the spelling rule and the privacy row. Left before it ships:
 the invented utterance set and its score, latency on a phone, the manual line,
 and the name you gave your assistant.
@@ -354,19 +356,44 @@ the vet." A question's answer is not read aloud: "The answer is in Virtues."
 When your server does not answer within a few seconds, or cannot be reached:
 "Saved. Virtues will get it."
 
-**How it is built** (proposed):
+**The server half, built.** `POST /api/said` takes `{text, id, said_at,
+wait_seconds}` from a paired device (`api/said.rs`).
 
-- *Phone.* One App Intent in the app itself, with one text field Siri asks
-  for, offered as an App Shortcut, on the Action Button and in Shortcuts. It
-  runs in the app's process, because that is where the connection to your
-  server lives. It hands the text to the app, which sends it and waits a few
-  seconds for a one-line result. With no result in time, the request goes
-  onto the outbox road the share sheet uses and is sent when the phone next
+- The request becomes your message in the day's chat, and the turn starts
+  through the same function a typed message uses (`chat_handler`), so it has
+  chat's tools, limits and approvals, and chat's own refusals come back as
+  they are (no model set up, a spending limit).
+- The day's chat is made on the day's first request, named "Said on
+  Thursday", and chat titling leaves the name. The day is the one the request
+  was said on, in your zone, so a request the phone held overnight lands in
+  yesterday's chat.
+- The reply waits for the turn, eight seconds unless the phone asks for
+  another time, twenty-five at most, and carries one line: "Added: Call the
+  vet.", "Added 2 tasks.", "Marked done: Call the vet.", "Changed: Call the
+  vet.", or "The answer is in Virtues." for anything else. The line is built
+  from the tasks the turn made or changed, never from the reply's words. The
+  wording of every line but the first and the last is open.
+- A request carries the phone's id for it. One sent twice starts one turn.
+- A second request while the first is still running waits for it, up to
+  twenty seconds.
+- Nobody watches this turn, so it may run five minutes, the cap for an
+  unwatched turn (`live_turn::UNATTENDED_CAP`).
+
+**The phone half, not built.** What the app's code allows, read 2026-11-30:
+
+- Every App Intent today lives in the Control Center extension
+  (`VirtuesControls`), a separate process that cannot reach your server. The
+  app target itself has no Swift file, only `Sources/virtues/main.mm`, so the
+  intent is the app's first, and adding it means adding the file to the
+  Xcode project by hand; the project is never regenerated.
+- Inside the app's process the web view reaches your server through a
+  loopback address the app serves (`virtues-reach-client`, `proxy.rs`). The
+  intent can post to `/api/said` there with no new bridge into Rust.
+- When that post fails, the request goes onto the outbox the share sheet and
+  audio use (`virtues_enqueue`), under a stream of its own, and the uploader
+  posts it to `/api/said` with its `id` and `said_at` when the phone next
   reaches your server.
-- *Server.* A request becomes your message in that day's chat, and the turn
-  runs on the server as any turn does. The first line of what it did goes
-  back for Siri to say. The same server-started turn is what a question asked
-  by name through the mic needs (slice 4).
+- Siri then says the reply's line, or "Saved. Virtues will get it."
 - *What leaves.* Siri's dictation is Apple's. The text then goes to the chat
   slot's provider as any chat message does.
 
@@ -652,12 +679,15 @@ will wake it sometimes.
    rule, the privacy row. Before it ships: an invented set of utterances,
    positive and negative, scored for missed and wrong tasks, and latency
    measured on a phone.
-2. **The door you open.** One App Intent, any phrase with the name, a chat
-   per day, the one-line reply, the outbox fallback. In a CarPlay car this is
-   the only way in, so it comes before the rest.
+2. **The door you open.** Server half built: `POST /api/said`, a chat per
+   day, the one-line reply, one turn for a request sent twice. Phone half
+   not built: one App Intent in the app, any phrase with the name, the
+   outbox fallback, after the four checks on a device. In a CarPlay car this
+   is the only way in, so it comes before the rest.
 3. **Notes**, into the named thread or the day's notes.
 4. **Questions addressed by name** through the mic, answered in that day's
-   chat with tools that only read.
+   chat with tools that only read. `api/said.rs` opens the day's chat and
+   starts the turn; it has no way yet to start one with fewer tools.
 5. **The server's waits.** `after <skill>`, the early take with its
    remembered ids, the remembered start, rows given back by a failed run, and
    recent recordings first. No phone work.
