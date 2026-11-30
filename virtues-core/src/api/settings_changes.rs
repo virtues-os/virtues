@@ -419,7 +419,7 @@ mod tests {
             change("a", THEME_FIELD, json!("oxford")),
             change("b", "enabled_tools", json!({ "web_search": false })),
             change("c", THEME_FIELD, json!("asgard")),
-            change("d", "enabled_tools", json!({ "applet": true })),
+            change("d", "enabled_tools", json!({ "skill": true })),
             change("e", "enabled_tools", json!({ "web_search": true })),
         ];
         newest_only_undoes(&mut changes);

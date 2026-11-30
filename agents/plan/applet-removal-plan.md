@@ -372,7 +372,23 @@ In order.
    5. **The code's names**: Rust modules and types, the repo folder, the
       crate, the web app's identifiers, the tool names (old names stay
       readable in stored chats and in a saved skill's `allowed-tools`), the
-      command `virtues skill`, the lints and the docs.
+      command `virtues skill`, the lints and the docs. In parts, because
+      other agents work in most of these files:
+      1. The tool names `applet`, `use_applet` and `update_applet_memory`,
+         the capability `applets`, and the tool names stored in
+         `enabled_tools`. Built on `wave`: the tools are `skill`,
+         `use_skill` and `update_skill_memory`, and what the model reads
+         about them says skill; the capability is `skills`; migration 0131
+         renames the keys in `enabled_tools` and in Settings' history; the
+         saved-file rewrite renames them in a saved skill's
+         `allowed-tools`; the web app draws the old names in old chats.
+      2. The column `applet_id`, with the JSON keys and Rust names it maps
+         to.
+      3. The page block's node name, through a contract version.
+      4. Rust modules and types, and the command `virtues skill`.
+      5. The web app's identifiers.
+      6. The repo folder and the crate, with piece 6's paths, and the lints
+         and docs.
    6. **What the upgrade moves**: the environment variables, the installed
       paths, the archive's folders, and the two roles, which only `postgres`
       can rename. This piece needs a run on each platform the release script

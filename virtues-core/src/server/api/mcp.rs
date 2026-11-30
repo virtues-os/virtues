@@ -182,13 +182,13 @@ async fn call(
 mod tests {
     use super::*;
 
-    /// The list is the allowlist: the CLI's verbs and `applet`, with the
+    /// The list is the allowlist: the CLI's verbs and `skill`, with the
     /// reads marked read-only, and nothing that sends, browses or spends.
     #[test]
     fn lists_the_cli_verbs_and_nothing_that_reaches_out() {
         let tools = listed_tools();
         let names: Vec<&str> = tools.iter().map(|t| t.name.as_ref()).collect();
-        for expected in ["sql_query", "semantic_search", "get_page_content", "create_page", "edit_page", "applet"] {
+        for expected in ["sql_query", "semantic_search", "get_page_content", "create_page", "edit_page", "skill"] {
             assert!(names.contains(&expected), "{expected} missing from {names:?}");
         }
         for never in ["send_imessage", "browse", "shell", "sudo", "generate_image", "web_search"] {
@@ -206,7 +206,7 @@ mod tests {
     /// the CLI. Editing and deleting one is not offered.
     #[test]
     fn applet_actions_follow_the_cli() {
-        let allows = |action: &str| mcp_allows("applet", &serde_json::json!({ "action": action }));
+        let allows = |action: &str| mcp_allows("skill", &serde_json::json!({ "action": action }));
         assert!(allows("list"));
         assert!(allows("get"));
         assert!(allows("setup"));

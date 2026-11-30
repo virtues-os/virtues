@@ -14,7 +14,7 @@ one-sentence description, and optionally when it starts, a SQL check that
 runs first, and a prompt. The design is
 [agents/plan/applet-shape.md](../agents/plan/applet-shape.md).
 
-The in-box assistant writes applets with the `applet` tool's `setup` action.
+The in-box assistant writes skills with the `skill` tool's `setup` action.
 Its description is the whole instruction the assistant gets (`APPLET_ACTIONS`
 in [crates/virtues-registry/src/tools.rs](../crates/virtues-registry/src/tools.rs)).
 Setup's parameters are the file's keys by the same names, so this page and
@@ -40,7 +40,7 @@ folder through the same setup.
 An applet the assistant makes starts on. Its tables are in schema
 `skill_<name with underscores>`. Its prompt, its `run` and its view name
 them without the schema, as `drinks`, and its prompt writes them with
-`sql_write`. A chat that loads its prompt with `use_applet` is told the
+`sql_write`. A chat that loads its prompt with `use_skill` is told the
 schema to add.
 
 ## Examples

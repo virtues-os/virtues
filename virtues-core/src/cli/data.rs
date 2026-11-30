@@ -421,7 +421,7 @@ impl Verbs {
     pub async fn applet(&self, cmd: AppletCmd) -> Result<(), String> {
         match cmd {
             AppletCmd::Ls { all, out } => {
-                let data = self.call("applet", json!({ "action": "list", "include_archived": all })).await?;
+                let data = self.call("skill", json!({ "action": "list", "include_archived": all })).await?;
                 if out.json {
                     return print_json(&data);
                 }
@@ -439,7 +439,7 @@ impl Verbs {
                 Ok(())
             }
             AppletCmd::Get { id, out } => {
-                let data = self.call("applet", json!({ "action": "get", "id": id })).await?;
+                let data = self.call("skill", json!({ "action": "get", "id": id })).await?;
                 if out.json {
                     return print_json(&data);
                 }
@@ -473,7 +473,7 @@ impl Verbs {
                 }
                 let console = &self.console;
                 args["action"] = json!("setup");
-                let data = console.tool("applet", args).await?;
+                let data = console.tool("skill", args).await?;
                 if data["status"] == "check_failed" {
                     let findings = array(&data, "findings");
                     table(&["field", "error", "suggestion"], findings);
@@ -505,7 +505,7 @@ impl Verbs {
                 if let Some(d) = date {
                     args["date"] = json!(d);
                 }
-                let data = self.console.tool_data("applet", args).await?;
+                let data = self.console.tool_data("skill", args).await?;
                 if out.json {
                     print_json(&data)?;
                 }
@@ -536,7 +536,7 @@ impl Verbs {
                 let (mut args, mut findings) = self.draft_args(&path).await?;
                 args["action"] = json!("setup");
                 args["check_only"] = json!(true);
-                let data = self.call("applet", args).await?;
+                let data = self.call("skill", args).await?;
                 findings.extend(array(&data, "findings").iter().cloned());
                 if out.json {
                     print_json(&json!({

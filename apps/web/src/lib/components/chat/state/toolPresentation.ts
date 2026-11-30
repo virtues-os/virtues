@@ -324,7 +324,7 @@ const TOOLS: Record<string, Presentation> = {
 		say: ["Writing the introductions", "Wrote the introductions"],
 	},
 	skip_step: { noun: "setup", depth: 4, say: ["Skipping a setup step", "Skipped a setup step"] },
-	applet: {
+	skill: {
 		noun: "what's set up",
 		depth: 4,
 		say: (input, live) => {
@@ -338,8 +338,8 @@ const TOOLS: Record<string, Presentation> = {
 			return live ? now : then;
 		},
 	},
-	// An applet's instructions loaded into the turn, or one of its files.
-	use_applet: {
+	// A skill's instructions loaded into the turn, or one of its files.
+	use_skill: {
 		noun: "a skill",
 		depth: 4,
 		say: (input, live) => {
@@ -350,7 +350,7 @@ const TOOLS: Record<string, Presentation> = {
 			return live ? `Using ${name}` : `Used ${name}`;
 		},
 	},
-	update_applet_memory: {
+	update_skill_memory: {
 		noun: "its notes",
 		depth: 4,
 		say: ["Noting something for next time", "Noted something for next time"],
@@ -371,8 +371,12 @@ export const PRESENTED_TOOLS = Object.keys(TOOLS);
 const RETIRED: Record<string, Presentation> = {
 	// Folded into `shell` on 2026-10-27.
 	code_interpreter: TOOLS.shell,
-	// Folded into the applet tool's `setup` on 2026-10-27.
+	// Folded into the skill tool's `setup` on 2026-10-27.
 	save_skill: { noun: "a skill", depth: 4, say: ["Saving your skill", "Saved your skill"] },
+	// The names before the rename to skills on 2026-11-30.
+	applet: TOOLS.skill,
+	use_applet: TOOLS.use_skill,
+	update_applet_memory: TOOLS.update_skill_memory,
 };
 
 function presentation(name: string): Presentation | undefined {

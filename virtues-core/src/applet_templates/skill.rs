@@ -75,7 +75,7 @@ const BRAND_SPELLINGS: &[(&str, &str)] = &[
 /// Tools every unattended run has whatever `allowed-tools` says: thinking and
 /// its own notes are not permissions. A turn `/name` starts has only what is
 /// listed, `think` included.
-pub(crate) const ALWAYS_ALLOWED_TOOLS: &[&str] = &["think", "update_applet_memory"];
+pub(crate) const ALWAYS_ALLOWED_TOOLS: &[&str] = &["think", "update_skill_memory"];
 
 /// The largest per-run spend `limit` may set.
 const MAX_DOLLARS_PER_RUN: f64 = 10.0;

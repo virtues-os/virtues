@@ -260,7 +260,7 @@ struct Template {
     #[serde(skip)]
     folder: Option<std::path::PathBuf>,
     /// The files under `references/` and `assets/`, relative to the folder:
-    /// what its prompt may read with `use_applet` (the spec's third stage).
+    /// what its prompt may read with `use_skill` (the spec's third stage).
     #[serde(skip)]
     files: Vec<String>,
     /// Manifest folder relative to the actions root. Populated by the loader
@@ -1113,7 +1113,7 @@ pub fn chat_applet_named(name: &str) -> Option<ChatApplet> {
     chat_applets().into_iter().find(|a| a.name == name)
 }
 
-/// An applet as `use_applet` reaches it: its prompt, loaded into the turn
+/// An applet as `use_skill` reaches it: its prompt, loaded into the turn
 /// that calls it, and the files that prompt may read.
 #[derive(Debug, Clone)]
 pub struct UsableApplet {
@@ -1166,7 +1166,7 @@ fn usable_applets() -> Vec<UsableApplet> {
     out.into_iter().map(|(_, a)| a).collect()
 }
 
-/// The applets the assistant may load by name, in the order `use_applet`
+/// The applets the assistant may load by name, in the order `use_skill`
 /// lists them.
 pub fn assistant_applets() -> Vec<UsableApplet> {
     // A name loads the first applet that has it, the shipped one, so a second

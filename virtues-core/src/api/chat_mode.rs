@@ -224,7 +224,7 @@ impl ChatMode {
         matches!(self, Self::Applet(a) if a.shipped && a.tools.iter().any(|t| t == "sudo"))
     }
 
-    /// The applet a `/name` turn follows, whose files alone `use_applet`
+    /// The applet a `/name` turn follows, whose files alone `use_skill`
     /// reads in it.
     pub fn applet_name(&self) -> Option<&str> {
         match self {
@@ -427,7 +427,7 @@ pub(crate) mod tests {
             .collect();
 
         let mut chat = every.clone();
-        chat.insert("use_applet".into());
+        chat.insert("use_skill".into());
         assert_eq!(tool_names(&ChatMode::Chat), chat);
         assert_eq!(tool_names(&ChatMode::Applet(applet("admin"))), set(&["sudo", "sql_query", "sql_write"]));
         assert_eq!(
@@ -462,11 +462,11 @@ pub(crate) mod tests {
             // for what a view is: a whole page beside the chat, with nothing
             // loaded from another host. Raised 300 on 2026-11-22 for a view
             // that is the background behind a new chat.
-            ("applets", &["applet"], 3_850),
+            ("skills", &["skill"], 3_850),
             // The applets chat may load, listed by name and description. The
             // shipped catalog has none; a box's grows to the cap in
             // `use_applet_tool`.
-            ("use_applet", &["use_applet"], 4_800),
+            ("use_skill", &["use_skill"], 4_800),
             ("analysis", &["shell", "think", "read_asset", "generate_image"], 2_400),
             // Raised 100 on 2026-11-21 to its size then.
             ("pages", &["edit_page", "get_page_content", "create_page", "get_project_item"], 2_500),
@@ -522,14 +522,14 @@ pub(crate) mod tests {
             ("getting_started", &["skip_step", "record_introductions"], 2_200),
         ];
         // (mode's wire name, total ceiling). Chat's was the sum of its group
-        // ceilings, and rose 1,300 on 2026-10-27 for `use_applet` listing the
+        // ceilings, and rose 1,300 on 2026-10-27 for `use_skill` listing the
         // four shipped chat applets; the applets a box adds grow it toward
         // that group's ceiling, which this test cannot see. Rose 750 on
         // 2026-11-18 for show's purposes and the charts skill's line in
-        // `use_applet`, and 700 more the same day for
+        // `use_skill`, and 700 more the same day for
         // delete_data and the delete-data skill's line. Rose 4,900 on
         // 2026-11-19 for the Gmail and Calendar tools and the next-step
-        // card. Rose 200 on 2026-11-20 for `use_applet` listing the
+        // card. Rose 200 on 2026-11-20 for `use_skill` listing the
         // insight-report applet. Rose 300 on 2026-11-21 with sql_query, and
         // 900 more the same day with sql_query, show and pages. Rose 300 on
         // 2026-11-22 with the applets group. The rest sit just above their

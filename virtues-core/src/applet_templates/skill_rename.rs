@@ -5,7 +5,9 @@
 //! A skill saved on a server names them in its text: a `gate`, a prompt, a
 //! view's queries, a table file. A skill may also name its own id from before
 //! ids were names, such as a cooldown that reads its runs for
-//! `'applet_user__workout_nudge'`. This pass rewrites those names once in the
+//! `'applet_user__workout_nudge'`, and its `allowed-tools` may list the tools
+//! by their names before the rename (`applet`, `use_applet`,
+//! `update_applet_memory`). This pass rewrites those names once in the
 //! state root, keeping a copy of each file it changes under
 //! [`COPIES_DIR`], so a person can see what changed and put a file back.
 //!
@@ -50,6 +52,11 @@ static SEARCH_PATH: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\b(search_path\s*(?:=|to)\s*)applet_([a-z0-9_]+)").expect("static regex")
 });
 
+static ALLOWED_TOOLS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)^(\s*allowed-tools:)(.*)$").expect("static regex"));
+static OLD_TOOL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(^|\s)(applet|use_applet|update_applet_memory)(\s|$)").expect("static regex"));
+
 static BACK_TABLES: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\bapp_skill(s|_runs|_run_outputs|_run_requests|_schema_migrations)\b").expect("static regex")
 });
@@ -71,7 +78,26 @@ pub fn rename_in_text(text: &str, ids: &[(String, String)]) -> String {
     let out = AFTER_SCHEMA.replace_all(&out, "${1}skill_$2");
     let out = COMPARED.replace_all(&out, "${1}skill_$2");
     let out = SEARCH_PATH.replace_all(&out, "${1}skill_$2");
+    let out = ALLOWED_TOOLS.replace_all(&out, |c: &regex::Captures| format!("{}{}", &c[1], renamed_tools(&c[2])));
     out.into_owned()
+}
+
+/// A tool list with the tools' names before the rename replaced.
+fn renamed_tools(list: &str) -> String {
+    // Twice, because a match takes the space after a name and so hides a
+    // second old name right behind it.
+    let once = OLD_TOOL.replace_all(list, |c: &regex::Captures| format!("{}{}{}", &c[1], new_tool(&c[2]), &c[3]));
+    OLD_TOOL
+        .replace_all(&once, |c: &regex::Captures| format!("{}{}{}", &c[1], new_tool(&c[2]), &c[3]))
+        .into_owned()
+}
+
+fn new_tool(old: &str) -> &'static str {
+    match old {
+        "applet" => "skill",
+        "use_applet" => "use_skill",
+        _ => "update_skill_memory",
+    }
 }
 
 /// `text` with the new table names and every `skill_` word turned back, for
@@ -212,6 +238,10 @@ mod tests {
         );
         assert_eq!(rename_in_text("SET search_path = applet_tea_log", &[]), "SET search_path = skill_tea_log");
         assert_eq!(rename_in_text("select * from app_applets, app_applet_schema_migrations", &[]), "select * from app_skills, app_skill_schema_migrations");
+        assert_eq!(
+            rename_in_text("allowed-tools: sql_query applet use_applet update_applet_memory\nThe applet tool is named in prose.", &[]),
+            "allowed-tools: sql_query skill use_skill update_skill_memory\nThe applet tool is named in prose."
+        );
         // An id in prose, a sentence ending on one, and a longer word stay.
         let prose = "This replaced applet_user__tea_log. See app_applets_old and applet_tea_log here.";
         assert_eq!(rename_in_text(prose, &[]), prose);

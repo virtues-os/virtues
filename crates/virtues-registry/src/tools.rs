@@ -1155,8 +1155,8 @@ fn sql_write_tool() -> ToolConfig {
     ToolConfig {
         id: "sql_write".to_string(),
         name: "SQL Write".to_string(),
-        description: "Write to applet-owned tables".to_string(),
-        llm_description: r#"One INSERT, UPDATE or DELETE on an applet's own tables (skill_* schemas; everything else is read-only). Create tables with the applet tool's setup action (tables) first. Add RETURNING to get rows back (max 500)."#.to_string(),
+        description: "Write to skill-owned tables".to_string(),
+        llm_description: r#"One INSERT, UPDATE or DELETE on a skill's own tables (skill_* schemas; everything else is read-only). Create tables with the skill tool's setup action (tables) first. Add RETURNING to get rows back (max 500)."#.to_string(),
         parameters: serde_json::json!({
             "type": "object",
             "required": ["sql"],
@@ -1258,11 +1258,11 @@ This server is running this conversation: restarting the virtues service, reboot
 /// offered only some actions (an applet's own run may only read) is told
 /// about exactly those.
 const APPLET_ACTIONS: [(&str, &str); 6] = [
-    ("list", "applets and their last run. Filter with owner (ai = made in a chat), enabled, trigger, include_archived."),
-    ("get", "one applet's full config and last 10 runs, by id. Read it before editing or debugging one."),
-    ("setup", "create or change one. An applet is a short file. Give it a `name` of a few words and a one-sentence `description` of what it does for the person and when to use it. Add a `prompt` if it should do something: what to read, what to write and how long, in under 300 words, naming only tables you have seen with sql_query. It runs later with no chat history and your tools (`tools` narrows them); it cannot fetch a URL or send a message, so never write one that needs to. Add a `trigger` if it should start on its own, in the box's time: `every day at 07:00`, `every monday at 09:00`, `every hour`, or `on 2026-11-02 at 09:00` for a one-off; or on rows in a data table: `new data_health_workout`, `30 minutes before data_calendar_event`, `15 minutes after data_calendar_event ends`. Add a `gate`, SQL that returns a row only when it should run; with a data trigger, it and the prompt get the rows as new_rows. Add `tables` with CREATE TABLE statements for its own records, and send all of them each time; its prompt, `gate` and view name them with no schema; its prompt writes them with sql_write. Add a `view` when they ask to see or keep track of something: one HTML document that links virtues.css and virtues.js and reads with `await virtues.query(sql)` in `<script type=module>`. They keep it, so write a whole page: a title, a sentence that says what the data shows, then the chart or table. No other host loads, so its styles, scripts and charts go in the document. It shows what was recorded, with dates and values. If they want it behind a new chat (Settings, Appearance, Background, Your sites), `virtues.surface` is 'background' there: leave out the title and sentence, fill the whole window, keep the middle clear for the greeting and message box, and hold still under prefers-reduced-motion. Tell the person it is a site if it has a view, otherwise a skill. `invoke` is `assistant` unless you add `chat`, which puts it in the owner's / menu. `limit` defaults to $1 per day. The same name changes only the keys you send, a built-in applet's prompt and trigger too. It starts on. If setup returns findings, fix each and call again."),
-    ("edit", "turn one on or off, or set its notes, by id: `patch` takes `enabled` and `memory`. Change what an applet is with setup."),
-    ("run", "run one by id now; its invoke must include assistant. `payload` is context for the run; `date` (YYYY-MM-DD) is for a date-scoped applet."),
+    ("list", "skills and their last run. Filter with owner (ai = made in a chat), enabled, trigger, include_archived."),
+    ("get", "one skill's full config and last 10 runs, by id. Read it before editing or debugging one."),
+    ("setup", "create or change one. A skill is a short file. Give it a `name` of a few words and a one-sentence `description` of what it does for the person and when to use it. Add a `prompt` if it should do something: what to read, what to write and how long, in under 300 words, naming only tables you have seen with sql_query. It runs later with no chat history and your tools (`tools` narrows them); it cannot fetch a URL or send a message, so never write one that needs to. Add a `trigger` if it should start on its own, in the box's time: `every day at 07:00`, `every monday at 09:00`, `every hour`, or `on 2026-11-02 at 09:00` for a one-off; or on rows in a data table: `new data_health_workout`, `30 minutes before data_calendar_event`, `15 minutes after data_calendar_event ends`. Add a `gate`, SQL that returns a row only when it should run; with a data trigger, it and the prompt get the rows as new_rows. Add `tables` with CREATE TABLE statements for its own records, and send all of them each time; its prompt, `gate` and view name them with no schema; its prompt writes them with sql_write. Add a `view` when they ask to see or keep track of something: one HTML document that links virtues.css and virtues.js and reads with `await virtues.query(sql)` in `<script type=module>`. They keep it, so write a whole page: a title, a sentence that says what the data shows, then the chart or table. No other host loads, so its styles, scripts and charts go in the document. It shows what was recorded, with dates and values. If they want it behind a new chat (Settings, Appearance, Background, Your sites), `virtues.surface` is 'background' there: leave out the title and sentence, fill the whole window, keep the middle clear for the greeting and message box, and hold still under prefers-reduced-motion. Tell the person it is a site if it has a view, otherwise a skill. `invoke` is `assistant` unless you add `chat`, which puts it in the owner's / menu. `limit` defaults to $1 per day. The same name changes only the keys you send, a built-in skill's prompt and trigger too. It starts on. If setup returns findings, fix each and call again."),
+    ("edit", "turn one on or off, or set its notes, by id: `patch` takes `enabled` and `memory`. Change what a skill is with setup."),
+    ("run", "run one by id now; its invoke must include assistant. `payload` is context for the run; `date` (YYYY-MM-DD) is for a date-scoped skill."),
     ("delete", "delete a user-owned one by id; system ones refuse, so offer to disable. Confirm unless the ask was explicit."),
 ];
 
@@ -1322,14 +1322,14 @@ pub fn applet_tool(actions: &[&str]) -> ToolConfig {
         add("date", serde_json::json!({ "type": "string" }));
     }
     ToolConfig {
-        id: "applet".to_string(),
-        name: "Applets".to_string(),
-        description: "List, read, set up, change, run or delete applets".to_string(),
+        id: "skill".to_string(),
+        name: "Skills".to_string(),
+        description: "List, read, set up, change, run or delete skills".to_string(),
         // Setup's line is the whole authoring instruction: an applet is a
         // short file a modest model writes in one call, so nothing is fetched
         // by a second one (agents/plan/applet-shape.md, slice 8).
         llm_description: format!(
-            "Applets are the owner's scheduled tasks, reminders, monitors, trackers and dashboards. Set `action`:\n{}",
+            "Skills are the owner's scheduled tasks, reminders, monitors, trackers and dashboards; one with a view is a site. Set `action`:\n{}",
             lines.join("\n")
         ),
         parameters: serde_json::json!({ "type": "object", "required": ["action"], "properties": properties }),
@@ -1341,7 +1341,7 @@ pub fn applet_tool(actions: &[&str]) -> ToolConfig {
     }
 }
 
-/// One applet `use_applet` offers.
+/// One applet `use_skill` offers.
 pub struct UsableEntry<'a> {
     pub name: &'a str,
     pub description: &'a str,
@@ -1349,7 +1349,7 @@ pub struct UsableEntry<'a> {
     pub files: &'a [String],
 }
 
-/// How many applets `use_applet` lists, and how much of each description.
+/// How many applets `use_skill` lists, and how much of each description.
 /// Chat re-sends the list every step, so a box with many applets must not
 /// grow it without end: 25 at 160 characters is about 4,500 at most.
 const USE_APPLET_MAX_ENTRIES: usize = 25;
@@ -1371,7 +1371,7 @@ fn usable_lines(entries: &[UsableEntry], files: bool) -> Vec<String> {
         .collect()
 }
 
-/// `use_applet` as chat offers it: the applets the assistant may load, by
+/// `use_skill` as chat offers it: the applets the assistant may load, by
 /// name and description (the spec's first stage). Loading one returns its
 /// prompt (the second), and `file` one of its files (the third). The list is
 /// sorted by the caller and changes only when the catalog does, so the
@@ -1384,7 +1384,7 @@ pub fn use_applet_tool(entries: &[UsableEntry]) -> ToolConfig {
     let names: Vec<&str> = entries.iter().take(USE_APPLET_MAX_ENTRIES).map(|e| e.name).collect();
     ToolConfig {
         llm_description: format!(
-            "Load an applet: instructions the owner keeps for one kind of request. When a request matches an applet below, call this with its name before you answer, then follow the instructions it returns, in this turn, with the tools you have. With `file`, it returns one of that applet's files, which its instructions name.\nApplets:\n{}",
+            "Load a skill: instructions the owner keeps for one kind of request. When a request matches a skill below, call this with its name before you answer, then follow the instructions it returns, in this turn, with the tools you have. With `file`, it returns one of that skill's files, which its instructions name.\nSkills:\n{}",
             usable_lines(entries, false).join("\n")
         ),
         parameters: serde_json::json!({
@@ -1399,12 +1399,12 @@ pub fn use_applet_tool(entries: &[UsableEntry]) -> ToolConfig {
     }
 }
 
-/// `use_applet` in an applet's own turn or run whose folder has files: its
+/// `use_skill` in an applet's own turn or run whose folder has files: its
 /// prompt is already loaded, so the tool only reads them.
 pub fn applet_files_tool(entry: &UsableEntry) -> ToolConfig {
     ToolConfig {
         llm_description: format!(
-            "Read one of this applet's own files when its instructions call for it.\n{}",
+            "Read one of this skill's own files when its instructions call for it.\n{}",
             usable_lines(std::slice::from_ref(entry), true).join("\n")
         ),
         parameters: serde_json::json!({
@@ -1421,9 +1421,9 @@ pub fn applet_files_tool(entry: &UsableEntry) -> ToolConfig {
 
 fn use_applet_base() -> ToolConfig {
     ToolConfig {
-        id: "use_applet".to_string(),
-        name: "Use an applet".to_string(),
-        description: "Load an applet's instructions or read one of its files".to_string(),
+        id: "use_skill".to_string(),
+        name: "Use a skill".to_string(),
+        description: "Load a skill's instructions or read one of its files".to_string(),
         llm_description: String::new(),
         parameters: serde_json::json!({ "type": "object", "properties": {} }),
         tool_type: ToolType::Builtin,
@@ -1437,19 +1437,19 @@ fn use_applet_base() -> ToolConfig {
 /// Update action memory — persistent markdown scratchpad for actions
 fn update_applet_memory_tool() -> ToolConfig {
     ToolConfig {
-        id: "update_applet_memory".to_string(),
-        name: "Update Applet Memory".to_string(),
-        description: "Update this action's persistent memory".to_string(),
+        id: "update_skill_memory".to_string(),
+        name: "Update skill memory".to_string(),
+        description: "Update this skill's persistent memory".to_string(),
         llm_description: r#"Save persistent memory that will be available on your next run.
 Use this to remember facts, preferences, or state across runs. The content is markdown.
-This tool is only available when running as an action."#.to_string(),
+This tool is only available when running as a skill."#.to_string(),
         parameters: serde_json::json!({
             "type": "object",
             "required": ["content"],
             "properties": {
                 "content": {
                     "type": "string",
-                    "description": "Markdown content to save as this action's memory. Replaces previous memory entirely."
+                    "description": "Markdown content to save as this skill's memory. Replaces previous memory entirely."
                 }
             }
         }),
@@ -1495,7 +1495,7 @@ pub fn default_enabled_tools() -> serde_json::Value {
         "create_page": true,
         "get_page_content": true,
         "edit_page": true,
-        "applet": true,
+        "skill": true,
         "get_project_item": true
     })
 }
@@ -1548,7 +1548,7 @@ mod tests {
         assert!(ids.contains(&"create_page"));
         assert!(ids.contains(&"get_page_content"));
         assert!(ids.contains(&"edit_page"));
-        assert!(ids.contains(&"applet"));
+        assert!(ids.contains(&"skill"));
     }
 
     /// An applet's own run may only read, so its applet tool offers and
