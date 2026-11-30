@@ -2,8 +2,8 @@
 
 **Status:** Proposed 2026-11-30, rewritten the same day as a skill. What
 counts as a capture and the thirty-two decisions under "Decisions" are the
-project owner's; the rest is proposed. Slices 1, 3, 4 and 5 are built on wave and
-have not run on a server, and so is the server half of slice 2 (`POST /api/said`,
+project owner's; the rest is proposed. Slices 1, 3, 4 and 5 and the first part of
+slice 6 are built on wave and have not run on a server, and so is the server half of slice 2 (`POST /api/said`,
 `virtues-core/src/api/said.rs`). The phone half of slice 2 is not built: it
 needs a build on a device, and the four checks under "The door you open" come
 first. Slice 5 is the server's waits ("Step 1 in detail"). Slice 1 is: the skill, the runner rule, `create_task`'s source, deletion, the
@@ -460,11 +460,12 @@ other suggestions, and on the day page beside the conversation it came from.
 Acting on it in one place clears it in both.
 
 This is conversation resolution's job, for every kind of conversation
-([sessions-plan.md](sessions-plan.md), decision 8), and it needs two things
-that do not exist: a suggestion that belongs to no thread
-(`app_suggestions.thread_id` is `NOT NULL`), and suggestion kinds beyond
-`task`, `file` and `archive`: mark done, a calendar change, and a prompt for
-the assistant.
+([sessions-plan.md](sessions-plan.md), decision 8). A conversation's summary
+already files it into an Automatic thread or suggests the filing
+(`sessionize/summaries.rs`). A suggestion may now belong to no thread. Still
+missing: the call that reads a conversation for these six kinds, and the
+kinds beyond `task`, `file` and `archive`: mark done, a calendar change, and
+a prompt for the assistant.
 
 ## How the work splits into skills
 
@@ -501,7 +502,8 @@ Until notifications exist, the day's page is the receipt (decision 15): a line
 for each thing added from what you said, each opening its recording, and a
 line for each request your server was not sure about ("heard something like a
 request at 5:40 pm") with one tap to add it. The unsure ones are thread-less
-suggestions, the same thing the section above needs.
+suggestions, which exist now and show in the Inbox. The day page does not
+draw them, or the things added from what you said, yet.
 
 ## Looking back
 
@@ -707,10 +709,15 @@ will wake it sometimes.
 5. **The server's waits.** `after <skill>`, the early take with its
    remembered ids, the remembered start, rows given back by a failed run, and
    recent recordings first. No phone work.
-6. **Suggestions with no thread**, in the Inbox and on the day page, the
-   kinds that mark a task done, change the calendar and start the assistant,
-   the day page's lines, looking back, and the offer of a rule after repeated
-   removals.
+6. **Suggestions with no thread.** Built: a task suggestion may be about no
+   thread (migration 0139, `api/suggestions.rs`), the Inbox lists it with the
+   others, and the listening skill offers a task it is unsure you asked for
+   (`suggest_task`, `tools/heard.rs`): "Heard something like a request at
+   5:40 pm: Bring the charger", resting on the recording, one tap to add,
+   five a day at most, gone after a week. Not built: the lines on the day
+   page, the kinds that mark a task done, change the calendar and start the
+   assistant, suggestions from speech with no request in it, looking back,
+   and the offer of a rule after repeated removals.
 7. **Skills that listen**, matched by the assistant.
 8. **Tasks filed into Automatic threads**, with Adding: Automatic.
 9. **Meeting-tool transcripts and call audio**, keeping only your lines.

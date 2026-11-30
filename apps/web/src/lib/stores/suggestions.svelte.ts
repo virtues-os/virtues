@@ -1,7 +1,7 @@
 /**
- * Suggestions from the morning pass, for the Inbox's Triage section. Each is
- * one change for one thread; accepting does it, and "Not now" sets it aside
- * for good. The server's gate decides what is suggested
+ * Suggestions from your server, for the Inbox's Triage section. Each is one
+ * change, most of them for one thread; accepting does it, and "Not now" sets
+ * it aside for good. The server's gate decides what is suggested
  * (`api::suggestions`).
  */
 import { toast } from 'svelte-sonner';
@@ -31,7 +31,7 @@ class SuggestionsStore {
 		try {
 			await acceptSuggestion(s.id);
 			if (s.kind !== 'task') void projectStore.load();
-			toast(DONE[s.kind], { description: s.thread_name });
+			toast(DONE[s.kind], { description: s.thread_name ?? undefined });
 		} catch (e) {
 			console.error('[suggestions] accept failed:', e);
 			this.putBack(s, before);

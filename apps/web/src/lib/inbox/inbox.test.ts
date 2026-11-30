@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AttentionItem, Note, Task, TaskLink } from '$lib/api/client';
 import type { TimelineDay } from '$lib/timeline/day';
-import { buildItems, listSections, noteRing, questionItem, reorderValues, SECTION_SHOWN, suggestionItem, taskRing, type Arrangement, type InboxItem } from './items';
+import { buildItems, changeItem, listSections, noteRing, questionItem, reorderValues, SECTION_SHOWN, suggestionItem, taskRing, type Arrangement, type InboxItem } from './items';
 import { placeQuestion, reasonLine, type PlaceQuestion } from './questions';
 import { fitLabels, labelWidth, markBox } from './labels';
 import { CLOCK_X0, MAP_H, MAP_W, buildRoute, clockScale, dayBars, dayBounds, entriesAhead, geoBox, itemTime, stack } from './route';
@@ -543,6 +543,28 @@ describe('placing names beside marks', () => {
 		const full = [{ x1: 0, y1: 0, x2: 400, y2: 300 }];
 		expect(fitLabels([stop('a', 100, 100, false)], full, bounds).a).toBeNull();
 		expect(fitLabels([stop('a', 100, 100, true)], full, bounds).a).not.toBeNull();
+	});
+});
+
+describe('a change your server suggests', () => {
+	const change = {
+		id: 'sug_1',
+		kind: 'task' as const,
+		sentence: 'Heard something like a request at 5:40 pm: Bring the charger',
+		evidence: [{ text: 'Recording, 5:40 pm', route: '/record/communication_transcription/tr_1' }],
+		payload: { title: 'Bring the charger' },
+		until: null,
+		created_at: '2030-01-03T17:50:00Z'
+	};
+
+	it('names its thread when it is about one', () => {
+		const item = changeItem({ ...change, thread_id: 't_house', thread_name: 'House' });
+		expect([item.meta, item.threadId]).toEqual(['House', 't_house']);
+	});
+
+	it('says nothing about a thread when it is about none', () => {
+		const item = changeItem({ ...change, thread_id: null, thread_name: null });
+		expect([item.title, item.meta, item.threadId]).toEqual([change.sentence, '', null]);
 	});
 });
 

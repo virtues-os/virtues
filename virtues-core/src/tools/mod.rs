@@ -33,6 +33,7 @@ pub(crate) mod google;
 pub(crate) mod sql_query;
 pub(crate) mod sql_write;
 pub(crate) mod answers;
+pub(crate) mod heard;
 pub(crate) mod notes;
 pub(crate) mod tasks;
 pub(crate) mod thread_pass;

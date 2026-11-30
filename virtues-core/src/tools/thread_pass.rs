@@ -109,7 +109,7 @@ pub async fn suggest(pool: &PgPool, args: &Value, context: &ToolContext) -> Tool
         .and_then(|d| d.and_hms_opt(23, 59, 59))
         .and_then(|t| chrono::Utc.from_local_datetime(&t).earliest());
 
-    let new = NewSuggestion { kind, thread_id: thread_id.to_string(), sentence, evidence, payload, until };
+    let new = NewSuggestion { kind, thread_id: Some(thread_id.to_string()), sentence, evidence, payload, until };
     match suggestions::propose(pool, new).await {
         Ok(Proposed::Made(id)) => ToolResult::success(json!({ "made": true, "id": id })),
         Ok(Proposed::Refused(why)) => ToolResult::error(why.reason()),

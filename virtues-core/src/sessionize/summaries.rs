@@ -280,7 +280,7 @@ async fn file_into_threads(
                 pool,
                 NewSuggestion {
                     kind: SuggestionKind::File,
-                    thread_id: t.id.clone(),
+                    thread_id: Some(t.id.clone()),
                     sentence: format!("File \u{201c}{label}\u{201d} here: {}", m.reason),
                     evidence: vec![Evidence { text: label.to_string(), route: url.clone() }],
                     payload: Payload { route: Some(url), ..Default::default() },

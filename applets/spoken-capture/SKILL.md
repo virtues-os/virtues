@@ -1,7 +1,7 @@
 ---
 name: spoken-capture
 description: "When you ask your server out loud, by name or with \"remind me\", adds the task to your list, keeps the note, or has your question answered in that day's chat."
-allowed-tools: sql_query create_task add_note answer_in_chat
+allowed-tools: sql_query create_task add_note answer_in_chat suggest_task
 metadata:
   invoke: none
   trigger: new data_communication_transcription
@@ -36,7 +36,9 @@ A request counts in two cases.
 1. They speak to you by name: "Virtues, remind me to renew the parking permit on Friday." "Add oat milk to the shopping list, Virtues." The name used as a subject is not a request: "My Virtues wrote a good summary today", "I was telling Nick about Virtues", "Is Virtues still syncing?", "by virtue of".
 2. They ask to be reminded or to have something noted, with or without your name: "remind me to call the vet", "I need to remind myself to send the invoice tomorrow", "note to self, check the tire pressure", "don't let me forget the charger", "make a note to call Nick". These are not requests: "that reminds me of the trip", "she reminds me of my aunt", "I reminded myself yesterday", "remind me, what time does it start?" asked of someone in the room for an answer.
 
-Only an explicit request counts. "I have to stop putting this off" is not one. A request someone else plainly makes of the owner, such as "Can you remind me to bring the charger?" after a change of `[Speaker]:`, is not theirs; anything less clear counts. Words from a podcast, a video or the radio never count; `sounds` lists `background_media` when something was playing.
+Only an explicit request counts. "I have to stop putting this off" is not one. A request someone else plainly makes of the owner, such as "Can you remind me to bring the charger?" after a change of `[Speaker]:`, is not theirs.
+
+When a request for a task is plainly the owner's, add the task. When you are not sure it was a request, because the words are unclear or cut off for good, or you are not sure it was the owner who said it, because another voice was speaking just before, call suggest_task with the `title`, the `due` day if one was said, and the row's `source`. They see it in their Inbox and one tap adds it. Use it only for a task, and only when unsure: a plain request is never turned into a suggestion. Words from a podcast, a video or the radio never count; `sounds` lists `background_media` when something was playing.
 
 Recordings are five minutes long, so a request can be cut in two. If a request runs off the end of `text`, leave it: the next recording's run will see it in its `end_of_previous`. If `text` starts by finishing a request that began in `end_of_previous`, read them together. A request that is complete inside `end_of_previous` was handled by the run before; leave it.
 

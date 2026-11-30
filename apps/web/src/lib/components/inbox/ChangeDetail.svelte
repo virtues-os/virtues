@@ -36,10 +36,12 @@
 
 <div class="change">
 	{#if !compact}<h2 class="sentence">{change.sentence}</h2>{/if}
-	<p class="fact">
-		Your server suggests this for
-		<TextAction inline onclick={() => open(`/thread/${change.thread_id}`)}>{change.thread_name}</TextAction>.
-	</p>
+	{#if change.thread_id}
+		<p class="fact">
+			Your server suggests this for
+			<TextAction inline onclick={() => open(`/thread/${change.thread_id}`)}>{change.thread_name}</TextAction>.
+		</p>
+	{/if}
 	{#if change.kind === 'task' && change.payload.title}
 		<p class="what">{change.payload.title}</p>
 	{/if}

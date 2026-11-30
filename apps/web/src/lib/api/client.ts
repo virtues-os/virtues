@@ -3882,8 +3882,9 @@ export function dismissThreadSuggestion(id: string): Promise<Record<string, neve
 export interface Suggestion {
 	id: string;
 	kind: 'task' | 'file' | 'archive';
-	thread_id: string;
-	thread_name: string;
+	/** The thread it is about. A task your server was unsure you asked for has none. */
+	thread_id: string | null;
+	thread_name: string | null;
 	sentence: string;
 	evidence: { text: string; route: string }[];
 	payload: { title?: string; due_on?: string; route?: string };

@@ -93,7 +93,7 @@ pub fn default_tools() -> Vec<ToolConfig> {
     .into_iter()
     .chain(browser_tools())
     .chain([connection_tool(), send_imessage_tool(), create_task_tool(), update_task_tool()])
-    .chain([set_thread_status_tool(), make_suggestion_tool(), add_note_tool(), answer_in_chat_tool()])
+    .chain([set_thread_status_tool(), make_suggestion_tool(), add_note_tool(), answer_in_chat_tool(), suggest_task_tool()])
     .chain(google_tools())
     .collect()
 }
@@ -218,6 +218,32 @@ fn answer_in_chat_tool() -> ToolConfig {
         category: ToolCategory::Edit,
         icon: "ri:question-answer-line".to_string(),
         display_order: 52,
+        is_system: true,
+    }
+}
+
+/// Offer a task the owner may have asked for, as a suggestion with no thread
+/// (virtues-core `tools/heard.rs`). System-only: a skill that listens for
+/// spoken requests is given it.
+fn suggest_task_tool() -> ToolConfig {
+    ToolConfig {
+        id: "suggest_task".to_string(),
+        name: "Suggest a task".to_string(),
+        description: "Offer a task you may have asked for".to_string(),
+        llm_description: r#"Offer a task when the owner may have asked for it and you are not sure: the words are unclear, or someone else may have said them. They see it in their Inbox and one tap adds it. When the request is plainly theirs, add the task with create_task instead. title: the task in their words. due: only if a day was said. source: the record it was said in."#.to_string(),
+        parameters: serde_json::json!({
+            "type": "object",
+            "required": ["title", "source"],
+            "properties": {
+                "title": { "type": "string" },
+                "due": { "type": "string", "description": "Only if said: 2026-10-23, owner's time" },
+                "source": { "type": "string", "description": "The record it was said in, /record/<ontology>/<id>, from the rows you were given" }
+            }
+        }),
+        tool_type: ToolType::Builtin,
+        category: ToolCategory::Edit,
+        icon: "ri:lightbulb-line".to_string(),
+        display_order: 53,
         is_system: true,
     }
 }

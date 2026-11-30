@@ -604,6 +604,7 @@ impl ToolExecutor {
             super::answers::ANSWER_TOOL => {
                 Ok(super::answers::answer(&self._pool, self.yjs_state.as_ref(), &arguments, context).await)
             }
+            super::heard::SUGGEST_TOOL => Ok(super::heard::suggest(&self._pool, &arguments, context).await),
             super::notes::ADD_TOOL => Ok(super::notes::add(&self._pool, &self.page_editor, &arguments, context).await),
             super::thread_pass::STATUS_TOOL => Ok(super::thread_pass::set_status(&self._pool, &arguments, context).await),
             super::thread_pass::SUGGEST_TOOL => Ok(super::thread_pass::suggest(&self._pool, &arguments, context).await),

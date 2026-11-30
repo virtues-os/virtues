@@ -37,6 +37,7 @@
   "sql_query",
   "sql_write",
   "sudo",
+  "suggest_task",
   "think",
   "update_skill_memory",
   "update_task",
