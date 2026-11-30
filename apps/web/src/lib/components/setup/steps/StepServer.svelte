@@ -450,6 +450,10 @@
 		else void look();
 	}
 
+	/** The way back to where Virtues runs. A phone opened on connecting, so
+	 *  there it is the way on for someone with no server. */
+	const backLabel = phone ? "I don't have a server yet" : "Back";
+
 	/** Back to where Virtues runs, for someone who has no server yet. */
 	function toWhere() {
 		gen++;
@@ -586,6 +590,10 @@
 			.then((t) => (takesChannel = t))
 			.catch((e) => console.info("[setup] could not tell whether this app can install an early build", e));
 		if (!phone) void resumeInstall();
+		// A phone is nearly always joining a server that exists, so it opens
+		// on connecting to it: the scan where it can, else the search. The
+		// choice of where Virtues runs is one press away.
+		else if (!paired) haveServer();
 		return () => {
 			gen++;
 			clearTimeout(copiedTimer);
@@ -867,23 +875,23 @@
 		{:else if phase === "where" && where === "here"}
 			<Button disabled={!canInstall} onclick={installHere}>Install on {thisComputer}</Button>
 		{:else if phase === "installing" && installError}
-			<TextAction quiet onclick={toWhere}>Back</TextAction>
+			<TextAction quiet onclick={toWhere}>{backLabel}</TextAction>
 			<Button onclick={installHere}>Try again</Button>
 		{:else if phase === "scan"}
-			<TextAction quiet onclick={toWhere}>Back</TextAction>
+			<TextAction quiet onclick={toWhere}>{backLabel}</TextAction>
 			<TextAction quiet onclick={() => toAddress()}>Type the address and code</TextAction>
 			<TextAction quiet onclick={look}>Find it on this network</TextAction>
 			<Button onclick={() => prePair.joinExisting()}>Open the camera</Button>
 		{:else if phase === "looking"}
-			<TextAction quiet onclick={toWhere}>Back</TextAction>
+			<TextAction quiet onclick={toWhere}>{backLabel}</TextAction>
 		{:else if phase === "choose" && nothing}
-			<TextAction quiet onclick={toWhere}>Back</TextAction>
+			<TextAction quiet onclick={toWhere}>{backLabel}</TextAction>
 			<Button onclick={() => toAddress()}>Enter address and code</Button>
 		{:else if phase === "choose"}
-			<TextAction quiet onclick={toWhere}>Back</TextAction>
+			<TextAction quiet onclick={toWhere}>{backLabel}</TextAction>
 			<TextAction quiet onclick={() => toAddress()}>Enter address and code</TextAction>
 		{:else if phase === "address" || phase === "pairing"}
-			<TextAction quiet onclick={toWhere} disabled={phase === "pairing"}>Back</TextAction>
+			<TextAction quiet onclick={toWhere} disabled={phase === "pairing"}>{backLabel}</TextAction>
 			<TextAction quiet onclick={look} disabled={phase === "pairing"}>Find it on this network</TextAction>
 			<!-- The form's own submit button, so Return in either field pairs. -->
 			<Button type="submit" form="setup-pair" loading={phase === "pairing"}>Connect</Button>

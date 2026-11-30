@@ -231,6 +231,13 @@
 			if (setup.requiredDone) void goto(`/onboarding/${OWN_STEP}`, { replaceState: true });
 			return;
 		}
+		// A phone with no server yet opens on connecting to one, not on
+		// Welcome's question: it is nearly always joining a server that
+		// exists. Welcome stays in the list to go back to.
+		if (prePair.active && (isIOS || isPhoneBrowser) && setup.resumeAt === "welcome") {
+			void goto("/onboarding/server", { replaceState: true });
+			return;
+		}
 		const start = startAt(setup.resumeAt);
 		if (start === "finish") void finish();
 		else void goto(start.to, { replaceState: true });
