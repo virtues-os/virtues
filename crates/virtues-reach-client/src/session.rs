@@ -4,7 +4,16 @@
 //! the same way the desktop connect screen does: an authenticated session, an
 //! explicit rejection (re-pair), or indeterminate (box unreachable / no body).
 
+use std::time::Duration;
+
 use virtues_iroh::VirtuesIrohClient;
+
+/// How long a connection the client already holds gets to answer the probe
+/// before it is taken for one left over from before a server restart, and the
+/// probe dials again. A live connection answers in one round trip. Callers
+/// bound the whole probe more widely (the phone's status check at 6 s), so a
+/// fresh dial on the home network still fits after it.
+const QUIET_AFTER: Duration = Duration::from_secs(3);
 
 /// Outcome of a `/auth/session` probe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,7 +29,7 @@ pub enum SessionState {
 /// Probe `/auth/session` over the iroh client.
 pub async fn probe_session(client: &VirtuesIrohClient) -> SessionState {
     let raw = b"GET /auth/session HTTP/1.1\r\nHost: box\r\nConnection: close\r\n\r\n";
-    match client.request(raw).await {
+    match client.request_idempotent(raw, QUIET_AFTER).await {
         Ok(bytes) => classify(&String::from_utf8_lossy(&bytes)),
         // The box closed the connection because this device isn't on its
         // allowlist. That is an answer, and the same one a 401 gives: before

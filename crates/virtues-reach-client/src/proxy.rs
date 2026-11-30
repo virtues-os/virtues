@@ -15,7 +15,8 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::net::TcpListener;
 use virtues_iroh::{
-    build_endpoint, iroh_port, EndpointAddr, EndpointId, RelayUrl, SecretKey, VirtuesIrohClient,
+    build_endpoint, EndpointAddr, EndpointId, RelayUrl, SecretKey, VirtuesIrohClient,
+    DEFAULT_IROH_PORT,
 };
 
 use crate::model::PairedBox;
@@ -41,7 +42,7 @@ pub async fn build_client(rec: &PairedBox) -> Result<Arc<VirtuesIrohClient>> {
 
     let mut direct: Vec<SocketAddr> =
         rec.box_direct_addrs.iter().filter_map(|s| s.parse().ok()).collect();
-    for a in resolve_box_lan(&rec.box_url).await {
+    for a in resolve_box_lan(&rec.box_url, box_iroh_port(&direct)).await {
         if !direct.contains(&a) {
             direct.push(a);
         }
@@ -152,23 +153,64 @@ where
     }
 }
 
-/// Resolve the box's LAN host (from the paired `box_url`) to `IP:iroh_port`
-/// socket addresses to dial by NodeId. Re-resolved on each build, so a DHCP
-/// lease change never strands us. Best-effort: empty when the host can't be
-/// resolved (off-LAN, or the OS can't resolve `.local`), in which case reach
-/// falls back to the relay if one is present.
-pub async fn resolve_box_lan(box_url: &str) -> Vec<SocketAddr> {
+/// The UDP port the box's iroh endpoint listens on, read from the direct
+/// addresses it reported at pairing (each carries the box's pinned port), or
+/// [`DEFAULT_IROH_PORT`] when it reported none.
+///
+/// Not this process's own [`virtues_iroh::iroh_port`]: that reads
+/// `VIRTUES_IROH_PORT`, which only a box sets, so on a device it is always the
+/// default, and a box on another port would also be dialed at the default
+/// port on its host. Whatever iroh endpoint listens there joins the dial: iroh
+/// sends a dial's first packets to every address it has, and when that other
+/// server answers first, the handshake fails on its key at once.
+pub fn box_iroh_port(direct: &[SocketAddr]) -> u16 {
+    direct.first().map_or(DEFAULT_IROH_PORT, SocketAddr::port)
+}
+
+/// Resolve the box's LAN host (from the paired `box_url`) to `IP:port` socket
+/// addresses to dial by NodeId, `port` being the box's iroh port
+/// ([`box_iroh_port`]). Re-resolved on each build, so a DHCP lease change
+/// never strands us. Best-effort: empty when the host can't be resolved
+/// (off-LAN, or the OS can't resolve `.local`), in which case reach falls back
+/// to the relay if one is present.
+pub async fn resolve_box_lan(box_url: &str, port: u16) -> Vec<SocketAddr> {
     let host = match url::Url::parse(box_url).ok().and_then(|u| u.host_str().map(str::to_owned)) {
         Some(h) => h,
         None => return Vec::new(),
     };
     // Bind the result before matching so the borrow of `host` ends at the await.
-    let resolved = tokio::net::lookup_host((host.as_str(), iroh_port())).await;
+    let resolved = tokio::net::lookup_host((host.as_str(), port)).await;
     match resolved {
         Ok(iter) => iter.collect(),
         Err(e) => {
             tracing::debug!(host, error = %e, "could not resolve box LAN host");
             Vec::new()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_box_port_comes_from_the_addresses_it_reported() {
+        let direct: Vec<SocketAddr> =
+            vec!["192.168.1.40:51834".parse().unwrap(), "[fd00::40]:51834".parse().unwrap()];
+        assert_eq!(box_iroh_port(&direct), 51834);
+    }
+
+    #[test]
+    fn a_box_that_reported_no_addresses_is_dialed_at_the_default_port() {
+        assert_eq!(box_iroh_port(&[]), DEFAULT_IROH_PORT);
+    }
+
+    /// A device process never sets `VIRTUES_IROH_PORT`, so the box's host is
+    /// resolved at the port the box reported. `localhost` resolves offline.
+    #[tokio::test]
+    async fn the_paired_host_is_resolved_at_the_box_port() {
+        let resolved = resolve_box_lan("http://localhost:8000", 51834).await;
+        assert!(!resolved.is_empty(), "localhost did not resolve");
+        assert!(resolved.iter().all(|a| a.port() == 51834), "{resolved:?}");
     }
 }

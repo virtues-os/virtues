@@ -83,6 +83,37 @@ after recovery and refuse it.
   hop in a pocket would bring back the keepalive traffic parking removed. On
   foreground it skips the poke and probe and builds immediately.
 
+## When the server restarts
+
+Found 2026-11-29, after a simulator that reached a scratch server could not
+get back in once that server was stopped and started again. Two causes, each
+reproduced in process with a server that is killed and started again with the
+same key and port (`crates/virtues-iroh/tests/server_restart.rs` keeps the
+first):
+
+- **A connection from before the restart swallows requests for about 30 s.**
+  The restarted server has none of the old QUIC state. The client's cached
+  connection still accepts a stream and the request bytes, and nothing answers
+  until QUIC's idle timeout closes it. The server cannot end it sooner: iroh
+  1.2 signs stateless resets with a key it draws at random for each endpoint
+  (`Blake3HmacKey::new` in its `socket.rs`), with no setting to keep one, so
+  the client discards the restarted server's resets. Every 6 s status probe in
+  that window timed out. `VirtuesIrohClient::request_idempotent` gives a held
+  connection 3 s to answer the `/auth/session` probe, then drops it and dials
+  again, so the first probe after a restart gets through.
+- **An address that belongs to another server makes most dials fail at
+  once.** iroh sends a dial's first packets to every address it has for the
+  server. When another iroh endpoint at one of them answers first, the
+  handshake fails on that endpoint's key (`invalid peer certificate:
+  UnknownIssuer`) within milliseconds, and the right server logs `Accepting
+  incoming connection ended with error: timed out` for its half-open
+  handshake. Six of ten dials failed this way. In the simulator the stray
+  address was the paired host, `localhost`, resolved at the default iroh port,
+  where the Mac's own server listened. `build_client` now resolves the paired
+  host at the port the box reported. A stray address can still get in when the
+  paired host name or address leads to another Virtues server, such as two
+  servers that answer to one `.local` name.
+
 ## Why not a Network Extension
 
 Tailscale is the reference, and its reliability comes from two things: a

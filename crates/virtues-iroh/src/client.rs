@@ -222,6 +222,43 @@ impl VirtuesIrohClient {
         Ok(resp)
     }
 
+    /// [`request`](Self::request), for a request the box may receive twice,
+    /// such as a GET. A connection this client already held gets `quiet_after`
+    /// to answer. If it doesn't, it is dropped and the request goes out again
+    /// on a fresh dial.
+    ///
+    /// This is for a box that restarted. It keeps its identity and port but
+    /// loses its QUIC state, so a connection cached before the restart still
+    /// takes the stream and the bytes, and then nothing answers until QUIC's
+    /// idle timeout closes it about 30 s later. The box can't end it sooner:
+    /// iroh signs stateless resets with a key it draws fresh in each process,
+    /// so this client discards the restarted box's resets.
+    pub async fn request_idempotent(
+        &self,
+        raw_http: &[u8],
+        quiet_after: std::time::Duration,
+    ) -> Result<Vec<u8>> {
+        let held = self.conn.lock().await.as_ref().map(Connection::stable_id);
+        let Some(held) = held else {
+            return self.request(raw_http).await;
+        };
+        match tokio::time::timeout(quiet_after, self.request(raw_http)).await {
+            Ok(result) => result,
+            Err(_) => {
+                tracing::debug!("held connection to the box gave no answer; dialing a fresh one");
+                // Only the connection that went quiet: another request may
+                // have replaced it with a fresh one in the meantime.
+                {
+                    let mut guard = self.conn.lock().await;
+                    if guard.as_ref().map(Connection::stable_id) == Some(held) {
+                        *guard = None;
+                    }
+                }
+                self.request(raw_http).await
+            }
+        }
+    }
+
     /// Splice a local byte stream (e.g. a browser TCP connection) to the box over
     /// a fresh iroh bi-stream, copying in both directions until either side ends.
     /// HTTP/1 keep-alive is preserved end-to-end because the box serves each
