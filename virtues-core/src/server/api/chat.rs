@@ -51,8 +51,6 @@ pub fn routes() -> Router<AppState> {
         // Chat API (streaming)
         .route("/api/chat", post(chat_handler))
         .route("/api/chat/cancel", post(cancel_chat_handler))
-        // A request spoken through Siri or the Action Button, as a chat turn
-        .route("/api/said", post(crate::api::said::said_handler))
         .route("/api/chat/:id/stream", get(live_turn_stream_handler))
         .route("/api/ai/complete", post(ai_complete_handler))
         // Chat Edit Permissions API

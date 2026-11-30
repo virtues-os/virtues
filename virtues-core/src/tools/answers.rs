@@ -64,13 +64,13 @@ pub async fn answer(pool: &PgPool, yjs: Option<&YjsState>, args: &Value, context
         None => crate::timezone::home_timezone_or_utc(pool, asked_at.date_naive()).await,
     };
 
-    let chat_id = match crate::api::said::day_chat(pool, asked_at, &zone).await {
+    let chat_id = match day_chat(pool, asked_at, &zone).await {
         Ok(id) => id,
         Err(e) => return ToolResult::error(e.to_string()),
     };
     // The same question from the same record is asked once.
     let id = crate::ids::generate_id(crate::ids::MESSAGE_PREFIX, &["asked", source.as_deref().unwrap_or(""), question]);
-    match crate::api::said::has_message(pool, &id).await {
+    match has_message(pool, &id).await {
         Ok(true) => return ToolResult::success(json!({ "chat": format!("/chat/{chat_id}"), "already_asked": true })),
         Ok(false) => {}
         Err(e) => return ToolResult::error(e.to_string()),
@@ -108,6 +108,37 @@ fn write_answer_later(deps: RunnerDeps, chat_id: String, question: String) {
         }
     });
     tokio::spawn(work);
+}
+
+/// The id of the chat for a day. One day has one.
+fn day_chat_id(day: chrono::NaiveDate) -> String {
+    crate::ids::generate_id(crate::ids::CHAT_PREFIX, &["said", &day.to_string()])
+}
+
+/// The chat for the day a question was asked, in the owner's zone, made on
+/// the day's first question. Its name is the day's, "Said on Tuesday", and
+/// chat titling leaves it.
+async fn day_chat(pool: &PgPool, at: chrono::DateTime<chrono::Utc>, timezone: &str) -> crate::error::Result<String> {
+    let zone: chrono_tz::Tz = timezone.parse().unwrap_or(chrono_tz::UTC);
+    let day = at.with_timezone(&zone).date_naive();
+    let id = day_chat_id(day);
+    sqlx::query(
+        "INSERT INTO app_chats (id, title, title_source, message_count) VALUES ($1, $2, 'settled', 0) \
+         ON CONFLICT (id) DO NOTHING",
+    )
+    .bind(&id)
+    .bind(format!("Said on {}", day.format("%A")))
+    .execute(pool)
+    .await?;
+    Ok(id)
+}
+
+/// Whether a message with this id is already stored.
+async fn has_message(pool: &PgPool, id: &str) -> crate::error::Result<bool> {
+    Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app_chat_messages WHERE id = $1)")
+        .bind(id)
+        .fetch_one(pool)
+        .await?)
 }
 
 fn message(role: &str, content: &str, id: Option<String>) -> ChatMessage {
@@ -177,6 +208,21 @@ mod tests {
         }
         let said = |role: &str, content: &str| ("Said on Thursday".to_string(), role.to_string(), content.to_string());
         assert_eq!(all, [said("user", "What time is the dentist on Monday?"), said("assistant", NO_ANSWER)]);
+    }
+
+    /// The day's chat is made once, named for the day, and chat titling
+    /// leaves the name alone.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_day_has_one_chat_named_for_it(pool: PgPool) {
+        let thursday: chrono::DateTime<chrono::Utc> = "2030-01-03T18:00:00Z".parse().unwrap();
+        let first = day_chat(&pool, thursday, "UTC").await.unwrap();
+        let again = day_chat(&pool, thursday + chrono::Duration::hours(2), "UTC").await.unwrap();
+        assert_eq!(first, again);
+        let (title, source): (String, String) =
+            sqlx::query_as("SELECT title, title_source FROM app_chats WHERE id = $1").bind(&first).fetch_one(&pool).await.unwrap();
+        assert_eq!((title.as_str(), source.as_str()), ("Said on Thursday", "settled"));
+        assert_ne!(day_chat(&pool, thursday + chrono::Duration::days(1), "UTC").await.unwrap(), first);
+        assert!(!has_message(&pool, "said_1").await.unwrap());
     }
 
     #[sqlx::test(migrations = "./migrations")]

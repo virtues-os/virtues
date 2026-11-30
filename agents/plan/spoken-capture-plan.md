@@ -1,12 +1,10 @@
 # Spoken capture: things you say for your server to keep
 
 **Status:** Proposed 2026-11-30, rewritten the same day as a skill. What
-counts as a capture and the thirty-two decisions under "Decisions" are the
+counts as a capture and the thirty-three decisions under "Decisions" are the
 project owner's; the rest is proposed. Slices 1, 3, 4, 5 and 7 and the first part of
-slice 6 are built on wave and have not run on a server, and so is the server half of slice 2 (`POST /api/said`,
-`virtues-core/src/api/said.rs`). The phone half of slice 2 is not built: it
-needs a build on a device, and the four checks under "The door you open" come
-first. Slice 5 is the server's waits ("Step 1 in detail"). Slice 1 is: the skill, the runner rule, `create_task`'s source, deletion, the
+slice 6 are built on wave and have not run on a server. Slice 2, a second
+way in through Siri, was withdrawn (decision 33). Slice 5 is the server's waits ("Step 1 in detail"). Slice 1 is: the skill, the runner rule, `create_task`'s source, deletion, the
 task page line, the spelling rule and the privacy row. Left before it ships:
 the invented utterance set and its score, latency on a phone, the manual line,
 and the name you gave your assistant.
@@ -29,14 +27,12 @@ The project owner chose to keep these in one plan (2026-11-30):
 
 1. **Requests through the always-on mic**: "Virtues, …" and "remind me",
    made into tasks, notes and answers.
-2. **The door you open**: Siri, the Action Button and Shortcuts, as a chat
-   message by voice.
-3. **Speed**: the server's waits, then the name heard on the phone.
-4. **Suggestions from what was said with no request**, in the Inbox and on
+2. **Speed**: the server's waits, then the name heard on the phone.
+3. **Suggestions from what was said with no request**, in the Inbox and on
    the day page. This part applies to every kind of conversation, messages
    and email included, and is built with conversation resolution in
    [sessions-plan.md](sessions-plan.md).
-5. **Skills that listen**, and your own rules.
+4. **Skills that listen**, and your own rules.
 
 ## Words
 
@@ -105,18 +101,7 @@ Read from the code on 2026-11-30.
 - **CarPlay pauses the mic.** The app releases its audio session while a
   car's audio is the route (`pausePorts = [.carAudio]` in `Audio.swift`), so
   the car keeps its sound. In a CarPlay car the always-on mic hears nothing,
-  and the door you open is the only way in.
-- **"Hey Siri" is off while the app records.** iOS stops listening for it
-  while another app has the mic, and the Device screen says so: "“Hey Siri”
-  is off while recording. Hold the side button instead."
-  (`MobileDeviceScreen.svelte`). Siri by the side button still works, and it
-  interrupts the recording, which starts again afterwards (`Audio.swift`).
-- **The app already has App Intents and an App Group.** The Control Center
-  recording switch is one (`gen/apple/VirtuesControls/RecordingControl.swift`).
-  The share sheet writes into the App Group and the app sends it on the same
-  outbox road as audio, because the connection to your server lives in the
-  app's own process and an extension cannot reach it
-  ([record/bookmarks.md](../record/bookmarks.md)).
+  so a request said there is not heard (open item 6).
 - **A chat turn runs on the server in its own task** (`spawn_turn_driver` in
   `api/chat.rs`) and finishes whether or not an app is watching.
 - **Nothing reaches the phone.** APNs is not enabled
@@ -183,7 +168,7 @@ request already made as a task in the last hour is skipped.
   also written to the day's notes.
 - **A chat with the answer**, for a question addressed by name. The question
   is written into that day's chat as your message (`answer_in_chat`,
-  `tools/answers.rs`), the same chat the door you open uses, and the
+  `tools/answers.rs`), and the
   `spoken-answer` skill answers it there on the Standard slot. Its file lists
   three tools, and all three only read: `think`, `sql_query` and
   `semantic_search`. A test holds it to those. The capture run does not wait
@@ -281,14 +266,14 @@ For the later parts:
   said that mattered, in your words, beside the conversation it came from.
 - **Quantified self:** saying "log two glasses of water" feeds a site they
   built, so their own numbers grow without typing.
-- **Tech prosumer:** the Action Button and Siri door, and the tone when the
-  name is heard.
+- **Tech prosumer:** the tone when the name is heard, and the request
+  landing seconds later.
 - **Recovery:** suggestions state what was said and never count, rank or
   repeat. "Something another person promised you" is one suggestion. It does
   not keep watch on that person. And "something you said you would do" never comes
   back after you set it aside. No suggestion names a slip or a streak.
-- **Data sovereign:** Siri's dictation is Apple's, and the manual says so
-  beside the door.
+- **Data sovereign:** the name is heard by a model on the phone, and the
+  manual says what each later step sends.
 
 ## Which name it listens for
 
@@ -298,123 +283,30 @@ gave it and for "Virtues" (decision 24). The gate reads the name from
 it, and the transcription prompt is given it so it is spelled
 the way you spell it. Slice 1 as built knows only "Virtues".
 
+A wake-word model is trained for one word, so slice 11 hears "Virtues" and
+not a name you chose. A name you chose still works through the ordinary
+five-minute path.
+
 ## On by default
 
 Listening is on for everyone who records audio, and the Device screen's Audio
 card says so in one line (decision 25). The skill can be turned off on its
 page, and it is capped at $0.50 a day. The line's words are open.
 
-## Two doors
+## One door
 
-The phone's mic cannot tell who is speaking, so what a spoken request may do
-depends on which door it came through (decisions 8 and 12).
+The always-on mic is the only way in by voice (decision 33). The phone's mic
+cannot tell who is speaking, so anyone near the phone may have said it, and
+what a spoken request may do is held to that (decisions 8 and 12).
 
-| Door | Who it could be | What it may do |
-|---|---|---|
-| **The always-on mic.** Anything the phone hears. | anyone near the phone | Add things one tap removes: a task, a note, an entry in a skill that listens, a chat that answers a question. It never edits, finishes, deletes or sends. |
-| **The door you open.** Siri, the Action Button or Shortcuts, in a car through CarPlay. | whoever holds the phone or speaks to Siri | A chat message by voice, locked or not (decision 20): anything you could type, with chat's tools and chat's own approvals. It is sent at once, with no five-minute wait. |
+A spoken request may add things one tap removes: a task, a note, a row in a
+skill that listens, a chat that answers a question. It never edits, finishes,
+deletes or sends, and nothing you say reaches another person.
 
-Through either door, nothing you say reaches another person without a tap. "Virtues,
-tell Nick I'm running ten minutes late" writes a draft that waits for you
-(decision 9).
+A question is answered with tools that only read. The run that answers it
+(`skills/spoken-answer`) may not add, change or finish anything.
 
-The second door works on a locked phone, so Siri's own voice match is what
-stands between a passenger and a chat turn. Chat's approvals cover sending
-and deleting: nothing is sent to anyone and nothing is deleted without a tap
-on the phone. They do not cover changes to your own lists. `create_task` and
-`update_task` ask nobody, so someone who reaches Siri on your locked phone can
-add, change or finish your tasks. That follows from decision 20, and a task's
-history shows each change.
-
-A question through the always-on mic is answered with tools that only read.
-The run that answers it (`skills/spoken-answer`) may not add, change or
-finish anything, which keeps the first door to its rule.
-
-Two limits follow from the names. Siri opens the door by the app's name, so
-the door is "Virtues" whatever you called your assistant. A wake-word model
-is trained for one word, so slice 11 hears "Virtues" and not a name you
-chose; a name you chose still works through the ordinary five-minute path.
-
-## The door you open
-
-You press the Action Button or call Siri, say "Virtues", and then say what
-you want. Siri hands the app text, so there is no recording, no transcription and
-no five-minute wait.
-
-**When each way works.** The two doors cover for each other:
-
-| Where you are | Hands-free | With a press |
-|---|---|---|
-| Recording, not in a CarPlay car | The always-on mic: say "Virtues, …" and it is heard with everything else, minutes later. "Hey Siri" is off. | The Action Button, or the side button for Siri, then say it. Instant. |
-| In a CarPlay car | The app has let go of the mic, so "Hey Siri" should work again, as does the wheel's voice button. The always-on mic hears nothing. | The same buttons. |
-| Recording off | "Hey Siri". | The same buttons. |
-
-Whether "Hey Siri" comes back the moment the app lets go of the mic in a
-car is not verified, and it is on the list of checks.
-
-**What you say.** Any phrase with the name opens the one door: "Virtues",
-"tell Virtues", "ask Virtues", "hey Virtues" (decision 23). Siri then asks for
-the rest and you say it. Your server works out whether it is a task, a note, a
-question or anything else you could type. The bare name may only open the
-app; the first thing the build checks is which phrases Siri accepts.
-
-**Where it lands.** Everything you say on one day is one chat, "Said on
-Tuesday", linked from that day's page (decision 21). A later request can
-refer to an earlier one. What your server did shows in the chat as it would
-for a typed message: the task it added, the draft that waits for your tap.
-
-**What Siri says back** (decision 22). What it did, in one line: "Added: Call
-the vet." A question's answer is not read aloud: "The answer is in Virtues."
-When your server does not answer within a few seconds, or cannot be reached:
-"Saved. Virtues will get it."
-
-**The server half, built.** `POST /api/said` takes `{text, id, said_at,
-wait_seconds}` from a paired device (`api/said.rs`).
-
-- The request becomes your message in the day's chat, and the turn starts
-  through the same function a typed message uses (`chat_handler`), so it has
-  chat's tools, limits and approvals, and chat's own refusals come back as
-  they are (no model set up, a spending limit).
-- The day's chat is made on the day's first request, named "Said on
-  Thursday", and chat titling leaves the name. The day is the one the request
-  was said on, in your zone, so a request the phone held overnight lands in
-  yesterday's chat.
-- The reply waits for the turn, eight seconds unless the phone asks for
-  another time, twenty-five at most, and carries one line: "Added: Call the
-  vet.", "Added 2 tasks.", "Marked done: Call the vet.", "Changed: Call the
-  vet.", or "The answer is in Virtues." for anything else. The line is built
-  from the tasks the turn made or changed, never from the reply's words. The
-  wording of every line but the first and the last is open.
-- A request carries the phone's id for it. One sent twice starts one turn.
-- A second request while the first is still running waits for it, up to
-  twenty seconds.
-- Nobody watches this turn, so it may run five minutes, the cap for an
-  unwatched turn (`live_turn::UNATTENDED_CAP`).
-
-**The phone half, not built.** What the app's code allows, read 2026-11-30:
-
-- Every App Intent today lives in the Control Center extension
-  (`VirtuesControls`), a separate process that cannot reach your server. The
-  app target itself has no Swift file, only `Sources/virtues/main.mm`, so the
-  intent is the app's first, and adding it means adding the file to the
-  Xcode project by hand; the project is never regenerated.
-- Inside the app's process the web view reaches your server through a
-  loopback address the app serves (`virtues-reach-client`, `proxy.rs`). The
-  intent can post to `/api/said` there with no new bridge into Rust.
-- When that post fails, the request goes onto the outbox the share sheet and
-  audio use (`virtues_enqueue`), under a stream of its own, and the uploader
-  posts it to `/api/said` with its `id` and `said_at` when the phone next
-  reaches your server.
-- Siri then says the reply's line, or "Saved. Virtues will get it."
-- *What leaves.* Siri's dictation is Apple's. The text then goes to the chat
-  slot's provider as any chat message does.
-
-**To check before building:** which phrases Siri accepts with the name alone;
-whether iOS starts the app's Rust side when the intent runs while the app is
-not running; how long an intent may wait for the server; the same through
-CarPlay with the phone locked; whether "Hey Siri" works in a CarPlay car
-while recording is paused; and that a Siri request while recording brings the
-recording back afterwards, as a side-button Siri does today.
+Anything more than adding is done in the app, by typing.
 
 ## Skills that listen
 
@@ -431,7 +323,7 @@ and starts the one that plainly fits with your words as its message. "Log
 water", "I drank two glasses" and "add water" all reach the same skill. When
 none fits, nothing runs.
 
-A run started this way may only add, which keeps to the first door's rule.
+A run started this way may only add, which keeps to the mic's rule.
 Whatever the skill's file lists, the run is offered the tools that read and
 the one that writes its own tables, and that tool takes an INSERT alone: no
 UPDATE, no DELETE, no `ON CONFLICT … DO UPDATE`. A skill that needs more to
@@ -700,11 +592,9 @@ will wake it sometimes.
    rule, the privacy row. Before it ships: an invented set of utterances,
    positive and negative, scored for missed and wrong tasks, and latency
    measured on a phone.
-2. **The door you open.** Server half built: `POST /api/said`, a chat per
-   day, the one-line reply, one turn for a request sent twice. Phone half
-   not built: one App Intent in the app, any phrase with the name, the
-   outbox fallback, after the four checks on a device. In a CarPlay car this
-   is the only way in, so it comes before the rest.
+2. **Withdrawn.** A second way in through Siri, the Action Button and
+   Shortcuts, as a chat message by voice (decision 33). Its server entry was
+   removed.
 3. **Notes.** Built: `add_note` writes into the day's notes, or onto the
    Notes page in the folder of a thread you name, and the skill keeps a note
    when you ask for one.
@@ -775,11 +665,11 @@ Found on 2026-11-30 by reading the plan and the build as a whole.
    keeps its words and a link that no longer opens. Deleting a record does
    not reach into pages, which the deletion's receipt already says. The day's
    notes do lose the link (`forget_note_sources`).
-6. **Notes through the door you open.** `add_note` is given to the listening
-   skill only. A request through Siri is a chat turn, and chat has no tool
-   for a note, so "Virtues, note that…" said that way is answered and not
-   kept as a note. Giving chat the tool also changes what a typed "note
-   that…" does.
+6. **A CarPlay car.** The app lets go of the mic while a car's audio is the
+   route, so nothing said there is heard. With one door, a request in a
+   CarPlay car needs the app to keep the mic in the car. It lets go today so
+   the car keeps its sound, and what keeping the mic does to that sound has
+   not been tried. Not decided.
 7. **The other plans.** [thread-agent-plan.md](thread-agent-plan.md) still
    says filing by a model's judgment was cut, and needs a line saying a
    model now files conversations. `skills/AUTHORING.md` has its lines.
@@ -818,9 +708,8 @@ A second round the same day, on what the plan leaves out.
 10. **What you say with no phrase.** A suggestion, one tap adds it.
 11. **Skills and sites you made.** They can listen: a skill says what it
     listens for.
-12. **How much speech may do.** Two doors: the always-on mic adds only what
-    one tap removes; a door you open on your unlocked phone is a chat message
-    by voice.
+12. **How much speech may do.** The always-on mic adds only what one tap
+    removes. The second door chosen with it was withdrawn (decision 33).
 13. **Speed.** "spike if seconds is possible, i know our payloads from ios to
     server are 5 min intervals, but if 'virtues' is heard maybe we can
     expediate that? thoughts?" A spike before any design.
@@ -835,15 +724,10 @@ A second round the same day, on what the plan leaves out.
 19. **Your own rules.** You tell the assistant, and it edits your copy of
     the skill's prompt.
 
-A third round the same day, on the door you open.
+A third round the same day, on a second way in through Siri.
 
-20. **A locked phone.** "Full chat, locked or not." The door is a chat
-    message by voice whether or not the phone is unlocked.
-21. **Where it lands.** One chat per day.
-22. **What Siri says back.** What it did; a question's answer waits in the
-    chat and is not read aloud.
-23. **What you say.** "just 'virtues' loosely?" Read here as: one door, opened
-    by any phrase with the name, and the bare name if Siri allows it.
+20 to 23. Withdrawn with it (decision 33). One of them still stands for the
+    mic: a day has one chat, where a question you asked aloud is answered.
 
 A fourth round the same day.
 
@@ -867,6 +751,13 @@ page has no Notes list in front of the owner.
 
 32. **A note for a thread.** One Notes page in the thread's folder, each
     spoken note a dated line on it with a link to its recording.
+
+After the audit of 2026-11-30.
+
+33. **One door.** "rm siri and shortcuts and app intent. no one uses siri.
+    we'll hijack it, one door right?" The always-on mic is the only way in by
+    voice. Read here as: the app already has the mic while it records, and
+    that is where a request is heard.
 
 ## Traps
 
