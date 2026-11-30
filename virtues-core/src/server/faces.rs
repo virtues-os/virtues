@@ -81,7 +81,9 @@ fn validate_token(token: &str) -> Option<String> {
 
 /// `GET /api/actions/:id/face-token` — minted by the authenticated app per
 /// iframe load. (Reaching this route at all required the proven transport.)
-pub async fn mint_face_token_handler(Path(applet_id): Path<String>) -> Response {
+pub async fn mint_face_token_handler(
+    crate::server::api::applets::AppletIdPath(applet_id): crate::server::api::applets::AppletIdPath,
+) -> Response {
     if face_for(&applet_id).is_none() {
         return (
             StatusCode::NOT_FOUND,
@@ -191,14 +193,19 @@ fn face_csp(req_headers: &HeaderMap) -> String {
 /// from the applet's `face/` directory. `virtues.js` / `virtues.css` resolve
 /// from the injected runtime, shadowing any local file of the same name.
 pub async fn face_file_handler(
+    axum::extract::State(state): axum::extract::State<crate::server::AppState>,
     Path((applet_id, path)): Path<(String, String)>,
     req_headers: HeaderMap,
 ) -> Response {
+    let applet_id = match crate::scheduler::applets::current_id(state.db.pool(), &applet_id).await {
+        Ok(id) => id,
+        Err(e) => return e.into_response(),
+    };
     serve_face_file(&applet_id, &path, &req_headers).await
 }
 
 pub async fn face_index_handler(
-    Path(applet_id): Path<String>,
+    crate::server::api::applets::AppletIdPath(applet_id): crate::server::api::applets::AppletIdPath,
     req_headers: HeaderMap,
 ) -> Response {
     serve_face_file(&applet_id, "index.html", &req_headers).await

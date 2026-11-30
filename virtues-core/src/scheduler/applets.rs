@@ -152,6 +152,19 @@ pub async fn get_all_applets(db: &PgPool) -> Result<Vec<Applet>> {
 }
 
 /// Get an action by ID.
+/// The id a request names, as the row has it now. An id from before ids
+/// became skill names (`app_applets.former_id`), which a paired device or a
+/// page may still hold, gives the current one. Any other id comes back as it
+/// was, so a lookup after this fails the way it always did.
+pub async fn current_id(db: &PgPool, id: &str) -> Result<String> {
+    let current: Option<String> = sqlx::query_scalar("SELECT id FROM app_applets WHERE former_id = $1")
+        .bind(id)
+        .fetch_optional(db)
+        .await?;
+    // absent-ok: no row has it as a former id, so it is current or unknown.
+    Ok(current.unwrap_or_else(|| id.to_string()))
+}
+
 pub async fn get_applet(db: &PgPool, applet_id: &str) -> Result<Applet> {
     let row = sqlx::query("SELECT * FROM app_applets WHERE id = $1")
         .bind(applet_id)
@@ -277,15 +290,18 @@ pub(crate) fn applet_slug(applet_id: &str) -> Option<String> {
     // schema. It is indistinguishable by string from a shipped folder called
     // `user_foo`, so `user_` is simply reserved — `applets/user/` is where
     // authored applets live, and no shipped folder may be named for it.
+    //
+    // An id that does not start with `applet_` is a skill's name (`water-log`)
+    // or one account's row of it (`google-gmail-sync.<account id>`). Its slug
+    // is the same string with `-` and `.` as `_`, which is the slug its
+    // `applet_…` id had, so a skill keeps its schema across the change.
     let slug = match applet_id.strip_prefix(USER_APPLET_PREFIX) {
-        Some(authored) => authored,
-        None => {
-            let shipped = applet_id.strip_prefix("applet_")?;
-            if shipped.starts_with("user_") {
-                return None;
-            }
-            shipped
-        }
+        Some(authored) => authored.to_string(),
+        None => match applet_id.strip_prefix("applet_") {
+            Some(shipped) if shipped.starts_with("user_") => return None,
+            Some(shipped) => shipped.to_string(),
+            None => applet_id.replace(['-', '.'], "_"),
+        },
     };
     if slug.is_empty()
         || !slug
@@ -294,7 +310,7 @@ pub(crate) fn applet_slug(applet_id: &str) -> Option<String> {
     {
         return None;
     }
-    Some(slug.to_string())
+    Some(slug)
 }
 
 /// List the base tables in a user applet's owned `applet_<slug>` schema. Empty
@@ -1387,6 +1403,28 @@ mod tests {
     /// An applet owns the schema named after it, however it got here. Both id
     /// shapes land on the same name, which is what lets a shipped folder carry
     /// tables without declaring an internal prefix to be allowed to.
+    /// A skill named by its name owns the schema its `applet_…` id gave it.
+    #[test]
+    fn a_name_and_its_old_id_own_the_same_schema() {
+        assert_eq!(applet_schema_name("water-log"), applet_schema_name("applet_user__water_log"));
+        assert_eq!(applet_schema_name("daily-readings"), applet_schema_name("applet_daily_readings"));
+        assert_eq!(applet_schema_name("google-mail.cred_1"), applet_schema_name("applet_google_mail_cred_1"));
+        assert_eq!(applet_schema_name("Water Log"), None);
+    }
+
+    /// An id from before ids became skill names gives the row's current id;
+    /// any other id comes back as it was.
+    #[sqlx::test]
+    async fn a_former_id_resolves_to_the_current_one(pool: PgPool) {
+        sqlx::query("INSERT INTO app_applets (id, name, owner, former_id) VALUES ('water-log', 'Water log', 'user', 'applet_user__water_log')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(current_id(&pool, "applet_user__water_log").await.unwrap(), "water-log");
+        assert_eq!(current_id(&pool, "water-log").await.unwrap(), "water-log");
+        assert_eq!(current_id(&pool, "applet_nothing").await.unwrap(), "applet_nothing");
+    }
+
     #[test]
     fn an_applet_owns_the_schema_named_after_it() {
         assert_eq!(

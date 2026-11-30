@@ -17,6 +17,29 @@ use crate::server::AppState;
 
 /// This area's authenticated routes. Merged into the protected router, whose
 /// `route_layer` requires a resolved `AuthUser`.
+/// A skill's id from the path, as its row has it now. An id from before ids
+/// became skill names, which a paired device or a page may still send,
+/// resolves to the current one (`scheduler::applets::current_id`).
+pub struct AppletIdPath(pub String);
+
+#[axum::async_trait]
+impl<S> axum::extract::FromRequestParts<S> for AppletIdPath
+where
+    sqlx::PgPool: axum::extract::FromRef<S>,
+    S: Send + Sync,
+{
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut axum::http::request::Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let Path(id) = Path::<String>::from_request_parts(parts, state).await.map_err(IntoResponse::into_response)?;
+        let pool = <sqlx::PgPool as axum::extract::FromRef<S>>::from_ref(state);
+        crate::scheduler::applets::current_id(&pool, &id)
+            .await
+            .map(AppletIdPath)
+            .map_err(IntoResponse::into_response)
+    }
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         // Face-token mint — AUTHENTICATED. The authed app mints a short-lived
@@ -110,7 +133,7 @@ pub struct TriggerAppletBody {
 /// Manually trigger an action run.
 pub async fn trigger_applet_handler(
     State(state): State<AppState>,
-    Path(applet_id): Path<String>,
+    AppletIdPath(applet_id): AppletIdPath,
     body: Option<Json<TriggerAppletBody>>,
 ) -> Response {
     let payload = body.and_then(|Json(b)| b.payload);
@@ -442,7 +465,7 @@ pub(crate) fn run_status_response(
 /// first, for its page to show what it made.
 pub async fn applet_pages_handler(
     State(state): State<AppState>,
-    Path(applet_id): Path<String>,
+    AppletIdPath(applet_id): AppletIdPath,
 ) -> Result<Json<Vec<crate::scheduler::applets::AppletPage>>, Error> {
     Ok(Json(crate::scheduler::applets::applet_pages(state.db.pool(), &applet_id, 30).await?))
 }
@@ -462,7 +485,7 @@ pub async fn applet_pages_handler(
 /// output varies — any agent, every message exchange — never collapses at all.
 pub async fn applet_log_handler(
     State(state): State<AppState>,
-    Path(applet_id): Path<String>,
+    AppletIdPath(applet_id): AppletIdPath,
     axum::extract::Query(q): axum::extract::Query<RunsQuery>,
 ) -> Result<Json<Vec<crate::scheduler::applets::LogEntry>>, Error> {
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
@@ -478,7 +501,7 @@ pub async fn applet_log_handler(
 /// applet on, off, or run it, but could not tell it anything.
 pub async fn message_applet_handler(
     State(state): State<AppState>,
-    Path(applet_id): Path<String>,
+    AppletIdPath(applet_id): AppletIdPath,
     Json(body): Json<serde_json::Value>,
 ) -> Response {
     let text = body
@@ -576,7 +599,7 @@ async fn applet_detail(pool: &sqlx::PgPool, action: &crate::scheduler::applets::
 /// GET /api/applets/:id — single applet with its last run inlined.
 pub async fn get_applet_handler(
     State(state): State<AppState>,
-    Path(applet_id): Path<String>,
+    AppletIdPath(applet_id): AppletIdPath,
 ) -> Response {
     let pool = state.db.pool();
     match crate::scheduler::applets::get_applet(pool, &applet_id).await {
@@ -597,7 +620,7 @@ pub async fn get_applet_handler(
 }
 
 /// POST /api/applets/:id/seen — the owner opened the applet's page.
-pub async fn applet_seen_handler(State(state): State<AppState>, Path(applet_id): Path<String>) -> Result<StatusCode, Error> {
+pub async fn applet_seen_handler(State(state): State<AppState>, AppletIdPath(applet_id): AppletIdPath) -> Result<StatusCode, Error> {
     crate::scheduler::applets::mark_seen(state.db.pool(), &applet_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -606,7 +629,7 @@ pub async fn applet_seen_handler(State(state): State<AppState>, Path(applet_id):
 pub async fn patch_applet_handler(
     State(state): State<AppState>,
     caller: Option<axum::Extension<crate::console_socket::ConsoleCaller>>,
-    Path(applet_id): Path<String>,
+    AppletIdPath(applet_id): AppletIdPath,
     Json(patch): Json<serde_json::Value>,
 ) -> Result<Json<serde_json::Value>, Error> {
     // An outside agent reaches this route for `virtues applet enable` and
@@ -661,7 +684,7 @@ pub struct DeleteAppletQuery {
 
 pub async fn delete_applet_handler(
     State(state): State<AppState>,
-    Path(applet_id): Path<String>,
+    AppletIdPath(applet_id): AppletIdPath,
     axum::extract::Query(q): axum::extract::Query<DeleteAppletQuery>,
 ) -> Result<StatusCode, Error> {
     crate::scheduler::applets::delete_applet(state.db.pool(), &applet_id, q.drop_data).await?;
@@ -673,7 +696,7 @@ pub async fn delete_applet_handler(
 /// would remove. Empty `tables` (and null `schema`) when it owns none.
 pub async fn get_applet_data_handler(
     State(state): State<AppState>,
-    Path(applet_id): Path<String>,
+    AppletIdPath(applet_id): AppletIdPath,
 ) -> Result<Json<serde_json::Value>, Error> {
     let tables = crate::scheduler::applets::applet_data_tables(state.db.pool(), &applet_id).await?;
     let schema = crate::scheduler::applets::applet_schema_name(&applet_id);
@@ -690,7 +713,7 @@ pub struct RunsQuery {
 
 pub async fn list_applet_runs_handler(
     State(state): State<AppState>,
-    Path(applet_id): Path<String>,
+    AppletIdPath(applet_id): AppletIdPath,
     axum::extract::Query(q): axum::extract::Query<RunsQuery>,
 ) -> Result<Json<Vec<crate::scheduler::applets::AppletRun>>, Error> {
     let limit = q.limit.unwrap_or(20).clamp(1, 200);

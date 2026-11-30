@@ -15,7 +15,7 @@
 use std::sync::Arc;
 
 use axum::{
-    extract::{rejection::JsonRejection, Json, Path, State},
+    extract::{rejection::JsonRejection, Json, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
@@ -91,7 +91,7 @@ impl axum::extract::FromRef<AppState> for crate::api::live_turn::LiveTurns {
 /// 4. Dispatch via `run_applet(.., "webhook", payload)`.
 pub async fn webhook(
     State(state): State<AppState>,
-    Path(applet_id): Path<String>,
+    crate::server::api::applets::AppletIdPath(applet_id): crate::server::api::applets::AppletIdPath,
     user: AuthUser,
     headers: HeaderMap,
     payload: std::result::Result<Json<Value>, JsonRejection>,

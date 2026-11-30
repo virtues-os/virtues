@@ -1353,7 +1353,8 @@ fn template_for_applet_id<'a>(templates: &'a [Template], applet_id: &str) -> Opt
         .filter(|t| t.per_credential)
         .filter_map(|t| {
             let p = t.id_prefix.as_deref()?;
-            applet_id.strip_prefix(p)?.starts_with('_').then_some((p.len(), t))
+            // `_<account>` after an `applet_…` id, `.<account>` after a name.
+            applet_id.strip_prefix(p)?.starts_with(['_', '.']).then_some((p.len(), t))
         })
         .max_by_key(|(len, _)| *len)
         .map(|(_, t)| t)
@@ -2309,6 +2310,11 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         assert_eq!(dir("applet_mail_cred_1").as_deref(), Some("mail"));
         assert_eq!(dir("applet_mail_work_cred_1").as_deref(), Some("mail_work"));
         assert_eq!(dir("applet_mailbox"), None);
+
+        // A skill named by its name fans out with a dot.
+        let named = [template("google-mail", "google-mail", true)];
+        assert_eq!(template_for_applet_id(&named, "google-mail.cred_1").map(|t| t.dir.as_str()), Some("google-mail"));
+        assert!(template_for_applet_id(&named, "google-mailbox.cred_1").is_none());
     }
 
     /// A key the manifest adds reaches a box that seeded before it existed,
