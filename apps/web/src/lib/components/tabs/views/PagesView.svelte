@@ -6,12 +6,13 @@
 	import { contextMenu } from "$lib/stores/contextMenu.svelte";
 	import type { ContextMenuItem } from "$lib/stores/contextMenu.svelte";
 	import { getProjectMenuItems } from "$lib/utils/contextMenuItems";
-	import { notifyTrashed, routeIfOpen } from "$lib/utils/toasts";
+	import { notifyTrashed, notifyTrashedAll, routeIfOpen, type TrashedOptions } from "$lib/utils/toasts";
+	import { toast } from "svelte-sonner";
 	import { Button, Page } from "$lib";
 	import { onMount } from "svelte";
 	import ListRow from "$lib/components/datagrid/ListRow.svelte";
 	import { formatRelativeTimestamp } from "$lib/utils/dateUtils";
-	import UniversalDataGrid, { type Column, type GroupInfo } from "$lib/components/datagrid/UniversalDataGrid.svelte";
+	import UniversalDataGrid, { type Column, type GroupInfo, type SortChoice } from "$lib/components/datagrid/UniversalDataGrid.svelte";
 
 	let { tab, active }: { tab: Tab; active: boolean } = $props();
 
@@ -50,10 +51,20 @@
 		return page.excerpt || "Untitled";
 	}
 
-	function displayExcerpt(page: PageSummary): string {
-		const title = page.title.trim();
-		return title && title !== "Untitled" ? (page.excerpt ?? "") : "";
-	}
+	const byTime = (key: "updated_at" | "created_at") => (a: PageSummary, b: PageSummary) =>
+		new Date(b[key]).getTime() - new Date(a[key]).getTime();
+
+	// Groups come in order of appearance, so the order chosen here also orders
+	// the threads and months.
+	const sortChoices: SortChoice<PageSummary>[] = [
+		{ id: "edited", label: "Last edited", compare: byTime("updated_at") },
+		{ id: "created", label: "Created", compare: byTime("created_at") },
+		{
+			id: "title",
+			label: "Title",
+			compare: (a, b) => displayTitle(a).localeCompare(displayTitle(b), undefined, { sensitivity: "base" }),
+		},
+	];
 
 	function startOfDay(d: Date): number {
 		return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
@@ -73,8 +84,8 @@
 		return date.toLocaleDateString("en-US", { month: "long", year: sameYear ? undefined : "numeric" });
 	}
 
-	// The list sorts newest first and groups in order of appearance, so the
-	// thread or month with the latest page comes first either way.
+	// Groups come in order of appearance, so the Sort menu orders them too:
+	// with Last edited, the thread or month with the latest page comes first.
 	const columns: Column<PageSummary>[] = [
 		{ key: "title", label: "Title", getValue: displayTitle },
 		{ key: "excerpt", label: "Text", hidden: true },
@@ -156,6 +167,30 @@
 		contextMenu.show({ x: e.clientX, y: e.clientY }, items);
 	}
 
+	let deleting = $state(false);
+
+	/** Delete the selected pages. They go to Recently deleted, and one toast's Undo brings them all back. */
+	async function deleteSelected(selected: PageSummary[], clear: () => void) {
+		if (deleting || !selected.length) return;
+		deleting = true;
+		const reopen = new Map(selected.map((p) => [p.id, routeIfOpen(`/page/${p.id}`)]));
+		const results = await Promise.allSettled(selected.map((p) => pagesStore.removePage(p.id)));
+		deleting = false;
+		clear();
+		const done: TrashedOptions[] = [];
+		results.forEach((r, i) => {
+			const p = selected[i];
+			if (r.status === "fulfilled") done.push({ kind: "page", id: p.id, name: displayTitle(p), reopen: reopen.get(p.id) });
+		});
+		notifyTrashedAll(done);
+		const failed = results.length - done.length;
+		if (failed) {
+			toast.error(failed === 1 ? "Your server couldn't delete one page" : `Your server couldn't delete ${failed} pages`, {
+				description: "They're still in the list. Try again",
+			});
+		}
+	}
+
 	async function createNewPage() {
 		if (creating) return;
 		creating = true;
@@ -193,6 +228,8 @@
 		defaultViewMode="list"
 		defaultGroupBy="threads"
 		showCounts={false}
+		{sortChoices}
+		selectable
 		pageSize={100000}
 		{loading}
 		{error}
@@ -213,11 +250,15 @@
 			{/if}
 		{/snippet}
 
+		{#snippet bulkActions(selected: PageSummary[], clear: () => void)}
+			<Button variant="secondary" icon="mynaui:trash" loading={deleting} onclick={() => deleteSelected(selected, clear)}>Delete</Button>
+		{/snippet}
+
+		<!-- One line a page: the title is what you scan for. -->
 		{#snippet listRow(page: PageSummary)}
 			<ListRow
 				icon={page.icon || "mynaui:file-text"}
 				title={displayTitle(page)}
-				line={displayExcerpt(page)}
 				note={formatRelativeTimestamp(page.updated_at)}
 			/>
 		{/snippet}

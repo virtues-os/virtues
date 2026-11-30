@@ -123,6 +123,46 @@ export function notifyTrashed(opts: TrashedOptions): void {
 	});
 }
 
+const PLURAL: Record<TrashedKind, string> = { chat: 'chats', page: 'pages', thread: 'threads', file: 'files' };
+
+/**
+ * Several things of one kind went to Recently deleted together, as a bulk
+ * delete does. One toast, and its Undo restores all of them.
+ */
+export function notifyTrashedAll(all: TrashedOptions[]): void {
+	if (all.length <= 1) {
+		if (all[0]) notifyTrashed(all[0]);
+		return;
+	}
+	const kind = all[0].kind;
+	toast(`Deleted ${all.length} ${PLURAL[kind]}`, {
+		description: 'In Recently deleted for 30 days',
+		duration: UNDO_DURATION,
+		cancel: { label: 'View', onClick: openTrash },
+		action: { label: 'Undo', onClick: () => void undoTrashAll(kind, all) },
+	});
+}
+
+async function undoTrashAll(kind: TrashedKind, all: TrashedOptions[]): Promise<void> {
+	const results = await Promise.allSettled(
+		all.map((opts) => (opts.kind === 'file' ? restoreDriveFile(opts.id) : restoreTrashed(opts.kind, opts.id))),
+	);
+	await refreshAfterRestore(kind);
+	all.forEach((opts, i) => {
+		if (results[i].status === 'fulfilled' && opts.reopen) {
+			windowShellStore.openTabFromRoute(opts.reopen, { focusExisting: true });
+		}
+	});
+	const failed = results.filter((r) => r.status === 'rejected');
+	if (failed.length) {
+		console.error('[toasts] restore failed:', failed);
+		toast.error(`Your server couldn't restore ${failed.length} of the ${PLURAL[kind]}`, {
+			description: "They're still in Recently deleted. Try again from there",
+			action: { label: 'View', onClick: openTrash },
+		});
+	}
+}
+
 /**
  * A thread ended, finished or archived. No View: ending leaves it open in
  * front of you, and the fold it went to is one click down the projects list.

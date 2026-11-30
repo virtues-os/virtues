@@ -1122,8 +1122,11 @@
 				{@const open = openThreadId === t.id}
 				{@const shift = partShift(index)}
 				<div class="row-slot" animate:rowFlip style:transform={shift ? `translateY(${shift}px)` : null}>
+					<!-- In the rail a thread is its tile: no hover controls, which
+					     would sit over the tile and take its hover and click. -->
 					<div
-						class="panel-row panel-row-has-actions thread-row"
+						class="panel-row thread-row"
+						class:panel-row-has-actions={!railed}
 						class:active={activeRoute === `/thread/${t.id}`}
 						class:drop-target={threadDropTarget === t.id || dndManager.projectTarget === t.id}
 						class:dragging={draggingThreadId === t.id}
@@ -1132,7 +1135,7 @@
 						role="link"
 						tabindex="0"
 						data-tip={t.name}
-						data-tip-clipped
+						data-tip-clipped={railed ? undefined : true}
 						data-tip-side="right"
 						aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
 						draggable="true"

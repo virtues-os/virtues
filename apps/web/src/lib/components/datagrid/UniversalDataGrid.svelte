@@ -46,6 +46,13 @@
 	}
 
 	export type SortDir = 'asc' | 'desc' | null;
+
+	/** One order in the Sort menu: "Last edited", "Title". */
+	export interface SortChoice<T> {
+		id: string;
+		label: string;
+		compare: (a: T, b: T) => number;
+	}
 </script>
 
 <script lang="ts" generics="T extends { id: string }">
@@ -106,6 +113,9 @@
 		animateMount?: boolean;
 		/** Enable built-in column sort. Default true. Set false to opt out per-grid. */
 		sortable?: boolean;
+		/** Orders offered in a Sort menu beside the group menu. The first is the
+		 *  default; a column header sort, where there is one, overrides it. */
+		sortChoices?: SortChoice<T>[];
 		/** Declarative filters. Renders a chip rail in the toolbar; results are
 		 *  filtered client-side via def.predicate (or equality on def.field). */
 		filters?: FilterDef<T>[];
@@ -195,6 +205,7 @@
 		expandDetail,
 		animateMount = false,
 		sortable = true,
+		sortChoices,
 		filters,
 		server,
 		serverExtra,
@@ -392,8 +403,24 @@
 		return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
 	}
 
+	// The Sort menu's choice: stored per grid, the first choice until one is.
+	let sortChoiceId = $state<string | null>(null);
+	let sortOpen = $state(false);
+	const activeSortChoice = $derived.by(() => {
+		const id = sortChoiceId ?? dataGridPrefs.getSortBy(entityType);
+		return sortChoices?.find((c) => c.id === id) ?? sortChoices?.[0];
+	});
+
+	function setSortChoice(id: string) {
+		sortChoiceId = id;
+		dataGridPrefs.setSortBy(entityType, id);
+	}
+
 	const sortedItems = $derived.by(() => {
-		if (!sortable || !sortKey || !sortDir) return searchedItems;
+		if (!sortable || !sortKey || !sortDir) {
+			if (!activeSortChoice) return searchedItems;
+			return [...searchedItems].sort(activeSortChoice.compare);
+		}
 		const col = columns.find((c) => c.key === sortKey);
 		if (!col) return searchedItems;
 		const dir = sortDir === 'asc' ? 1 : -1;
@@ -984,17 +1011,14 @@
 					<Popover bind:open={groupOpen} placement="bottom-end" offset={4}>
 						{#snippet trigger({ toggle: triggerToggle })}
 							<button
-								class="ctrl-btn group-btn"
-								class:has-active={!!activeGroupCol}
+								class="menu-btn"
 								onclick={triggerToggle}
 								aria-haspopup="menu"
 								aria-expanded={groupOpen}
-								title="Group by"
 							>
-								<Icon icon="mynaui:layers-three" width="16" />
-								{#if activeGroupCol}
-									<span class="group-btn-value">{activeGroupCol.label}</span>
-								{/if}
+								<span class="menu-btn-name">Group:</span>
+								<span class="menu-btn-value">{activeGroupCol?.label ?? 'None'}</span>
+								<Icon icon="mynaui:chevron-down" width="14" />
 							</button>
 						{/snippet}
 						{#snippet children({ close }: { close: () => void })}
@@ -1015,6 +1039,32 @@
 										checked={groupKey === String(col.key)}
 										onclick={() => {
 											setGroupKey(String(col.key));
+											close();
+										}}
+									/>
+								{/each}
+							</div>
+						{/snippet}
+					</Popover>
+				{/if}
+				{#if sortChoices && sortChoices.length > 1 && activeSortChoice}
+					<Popover bind:open={sortOpen} placement="bottom-end" offset={4}>
+						{#snippet trigger({ toggle: triggerToggle })}
+							<button class="menu-btn" onclick={triggerToggle} aria-haspopup="menu" aria-expanded={sortOpen}>
+								<span class="menu-btn-name">Sort:</span>
+								<span class="menu-btn-value">{activeSortChoice.label}</span>
+								<Icon icon="mynaui:chevron-down" width="14" />
+							</button>
+						{/snippet}
+						{#snippet children({ close }: { close: () => void })}
+							<div class="menu-popover" role="menu">
+								{#each sortChoices as choice (choice.id)}
+									<MenuItem
+										role="menuitemradio"
+										label={choice.label}
+										checked={activeSortChoice.id === choice.id}
+										onclick={() => {
+											setSortChoice(choice.id);
 											close();
 										}}
 									/>
@@ -1098,7 +1148,12 @@
 		{@const total = displayedItems.length}
 		<!-- The List: rows you read. No headers, because each row says what it
 		     is in its own words; a group's header is the only heading. -->
-		<div class="list-view" bind:this={gridEl} in:fly={{ y: 6, duration: motionMs, easing: cubicOut }}>
+		<div
+			class="list-view"
+			class:sel-on={selectedIds.size > 0}
+			bind:this={gridEl}
+			in:fly={{ y: 6, duration: motionMs, easing: cubicOut }}
+		>
 			{#each groupedItems as group (group.key)}
 				{@const closed = collapsedGroups.has(group.key)}
 				<!-- One group needs no heading: it would only repeat the page's title. -->
@@ -1127,13 +1182,30 @@
 						<ul class="list-rows">
 							{#each group.items as item, j (item.id)}
 								{@const i = (groupStart.get(group.key) ?? 0) + j}
-								<li class="list-item">
+								<li class="list-item" class:selectable class:selected={selectedIds.has(item.id)}>
+									{#if selectable}
+										<!-- Beside the row, over its glyph: the row is a button, and a
+										     button cannot hold a checkbox. The glyph shows at rest and
+										     the box on hover, as in the table. -->
+										<input
+											type="checkbox"
+											class="sel-box list-sel"
+											checked={selectedIds.has(item.id)}
+											onclick={(e) => toggleSelected(item, i, e.shiftKey)}
+											aria-label={`Select ${getItemLabel(item)}`}
+										/>
+									{/if}
 									<button
 										type="button"
 										class="list-row"
 										data-row-id={item.id}
 										data-row-index={i}
-										onclick={() => handleRowClick(item)}
+										onclick={(e) => {
+											if (selectable && (e.shiftKey || e.metaKey || e.ctrlKey)) {
+												e.preventDefault();
+												toggleSelected(item, i, e.shiftKey);
+											} else handleRowClick(item);
+										}}
 										oncontextmenu={rowContextMenu ? (e) => rowContextMenu(item, e) : undefined}
 										onkeydown={(e) => handleKeyDown(e, item, i)}
 										onfocus={() => (focusedIndex = i)}
@@ -1580,17 +1652,34 @@
 		color: var(--color-primary);
 	}
 
-	/* Group-by: an icon button that grows a label once a grouping is on, so the
-	   toolbar stays quiet when it has nothing to say and states the grouping
-	   plainly when it does. */
-	.group-btn { width: auto; min-width: 32px; gap: 6px; padding: 0 8px; }
-	.group-btn-value {
-		font-size: 0.75rem;
-		color: var(--color-foreground);
+	/* Group and Sort: a menu button that names what it sets and states its
+	   value, "Group: Thread". An icon alone read as a link to the thing it
+	   pictured. */
+	.menu-btn {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		height: 32px;
+		padding: 0 12px;
+		background: var(--color-surface);
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-lg);
+		font: inherit;
+		font-size: 0.8125rem;
+		color: var(--color-foreground-subtle);
 		white-space: nowrap;
+		cursor: pointer;
+		transition: background-color 0.15s ease;
+	}
+	.menu-btn:hover,
+	.menu-btn[aria-expanded='true'] {
+		background: var(--color-background-hover);
+	}
+	.menu-btn-value {
+		color: var(--color-foreground);
 	}
 
-	/* Menu shared by the group control. Same surface and shadow as the
+	/* Menu shared by the group and sort controls. Same surface and shadow as the
 	   context menu, so every menu in the app is one look. */
 	.menu-popover {
 		min-width: 170px;
@@ -2087,6 +2176,37 @@
 		text-align: left;
 		color: inherit;
 		cursor: pointer;
+	}
+	.list-item.selectable {
+		position: relative;
+	}
+	.list-item.selected {
+		background: color-mix(in srgb, var(--color-primary) 8%, transparent);
+	}
+	/* Over ListRow's 16px glyph: the row's padding plus the glyph's own top
+	   margin, centered in the glyph's box. */
+	.list-sel {
+		position: absolute;
+		z-index: 1;
+		left: calc(0.5rem + 1px);
+		top: calc(0.75rem + 0.25rem + 1px);
+		opacity: 0;
+		transition: opacity 0.1s ease;
+	}
+	.list-item.selectable:hover .list-sel,
+	.list-item.selectable:focus-within .list-sel,
+	.sel-on .list-sel {
+		opacity: 1;
+	}
+	.list-item.selectable:hover :global(.row-icon),
+	.list-item.selectable:focus-within :global(.row-icon),
+	.sel-on .list-item :global(.row-icon) {
+		opacity: 0;
+	}
+	@media (hover: none) {
+		.list-sel {
+			display: none;
+		}
 	}
 	.list-row-actions {
 		flex: none;

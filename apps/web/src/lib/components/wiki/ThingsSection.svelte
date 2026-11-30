@@ -1,11 +1,12 @@
 <script lang="ts">
 	/**
-	 * Things: what goes on in your life and you named yourself.
+	 * Things: the nouns in your life that are not people, places or
+	 * organizations, and that you named yourself.
 	 *
-	 * Every other room in this wiki lists what your record produced: days it
-	 * segmented, years it partitioned, people it resolved. This one lists what
-	 * nothing produced. "Sailing" is here because someone named it, and its
-	 * page keeps the projects and tasks they put under it.
+	 * Every other room in this wiki lists what your server found in your
+	 * records: days, years, people. This one lists what nothing found. "The
+	 * dog" is here because someone named it, and its page keeps the threads
+	 * and tasks they put under it.
 	 *
 	 * The empty state is an invitation with examples, because a thing is
 	 * easier to recognize than to explain.
@@ -20,7 +21,9 @@
 	let draft = $state('');
 	let failed = $state<string | null>(null);
 
-	const EXAMPLES = ['The garden', 'Sailing', 'The bike', 'Guitar'];
+	// Nouns, never activities: "Sailing" or "Guitar" read as something you are
+	// working through, which is a thread.
+	const EXAMPLES = ['The dog', 'The car', 'The piano', 'The house'];
 
 	onMount(() => void thingsStore.load());
 
@@ -54,8 +57,8 @@
 <div class="mast">
 	<h1>Things</h1>
 	<p class="standfirst">
-		The parts of your life that go on and can't be finished, like a garden, a bike or guitar.
-		Put projects and tasks under one, and its page keeps them together.
+		The parts of your life that aren't people or places, like your dog, your car or your piano.
+		Name one, and the threads and tasks about it gather on its page.
 	</p>
 </div>
 
