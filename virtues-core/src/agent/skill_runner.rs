@@ -4,12 +4,12 @@
 //! `crate::skill_runner::run_applet` after any subprocess phase has completed.
 //! Trigger validation, condition evaluation, concurrency gating, and run-row
 //! lifecycle are all handled upstream. The loop itself is
-//! `agent::headless`; this module adds what is particular to applets: the
+//! `agent::headless`; this module adds what is particular to skills: the
 //! model slot, the prompt and its memory.
 //!
 //! A run starts clean and writes into no chat (agents/plan/applet-shape.md,
 //! "Output and where results go"). It reads its memory and its tables, and
-//! what it says lands on its own run, in the applet's thread on its page.
+//! what it says lands on its own run, in the skill's thread on its page.
 
 use serde::Serialize;
 use sqlx::PgPool;
@@ -52,7 +52,7 @@ pub struct AgentLoopResult {
 ///
 /// `run_id` is the row this run's model spend is attributed to. Every `Usage`
 /// event becomes one `app_ai_calls` row tagged with it — which is what makes
-/// applet spend visible in the Usage tab at all, and what the per-run ceiling
+/// skill spend visible in the Usage tab at all, and what the per-run ceiling
 /// is checked against.
 ///
 /// `thread_id` is the thread a pass of an `each: thread` skill is about, which
@@ -72,20 +72,20 @@ pub async fn run_agent_loop(
     let limits = crate::skill_runner::limits::Limits::from_config(&action.config);
 
     let model_override = action.config.get("model").and_then(|v| v.as_str()).map(|s| s.to_string());
-    // An applet may ask for a SLOT instead of a model id. The slot is the
+    // A skill may ask for a SLOT instead of a model id. The slot is the
     // supported lever: a model id in a manifest is a literal that goes stale
     // the moment the catalog moves, which is why the registry owns selection.
     //
-    // Without this an agent applet gets the background (Lite) model, which is
+    // Without this an agent skill gets the background (Lite) model, which is
     // right for the summarizing and bookkeeping most of them do and wrong for
-    // any applet whose OUTPUT is prose a person reads. The wiki editor is the
+    // any skill whose OUTPUT is prose a person reads. The wiki editor is the
     // second kind: its articles are held to the same bar as the day's.
     let model_slot = action
         .config
         .get("model_slot")
         .and_then(|v| v.as_str())
         .and_then(|s| {
-            // `chat` is the Standard slot's old name, and authored applets on
+            // `chat` is the Standard slot's old name, and authored skills on
             // a box may still say it; `from_name` reads it.
             match ModelSlot::from_name(s) {
                 Some(slot @ (ModelSlot::Lite | ModelSlot::Standard | ModelSlot::Deep)) => Some(slot),
@@ -100,7 +100,7 @@ pub async fn run_agent_loop(
         None => model_for_slot(pool, model_slot.unwrap_or(ModelSlot::Lite)).await,
     };
 
-    // A `SKILL.md` applet's `allowed-tools`, which reconcile writes here.
+    // A `SKILL.md` skill's `allowed-tools`, which reconcile writes here.
     let allowed_tools: Option<Vec<String>> = action
         .config
         .get("allowed_tools")
@@ -150,7 +150,7 @@ pub async fn run_agent_loop(
     )
     .await?;
 
-    // What the run made, so the applet's page can show it. A record we
+    // What the run made, so the skill's page can show it. A record we
     // failed to write must not fail the run that wrote the page.
     for (page_id, change) in &outcome.pages_written {
         if let Err(e) = crate::scheduler::skills::record_page_output(pool, run_id, page_id, *change).await {
@@ -192,11 +192,11 @@ async fn build_skill_system_prompt(
 
     let datetime = crate::api::profile::local_datetime_line(pool).await;
 
-    // Only what the applet cannot know for itself. Its instruction says what
+    // Only what the skill cannot know for itself. Its instruction says what
     // it is and what to reply with; a role or a reply format stated here
-    // contradicted every applet that defines its own.
+    // contradicted every skill that defines its own.
     let mut prompt = format!(
-        "You are {assistant_name}, running on {user_name}'s server as one of their applets, with nobody watching.\n\n\
+        "You are {assistant_name}, running on {user_name}'s server as one of their skills, with nobody watching.\n\n\
          Current date/time: {datetime}\n\n\
          <action_instruction>\n{instruction}\n</action_instruction>\n\n\
          Follow the instruction above. If it does not say what to reply with, reply with a short account of what you did and found.",

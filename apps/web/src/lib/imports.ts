@@ -4,15 +4,15 @@
  * Discord messages and a Slack workspace export.
  *
  * The upload returns as soon as the import has started; the import runs as
- * that source's applet. `importFile` follows the run until it ends and
+ * that source's skill. `importFile` follows the run until it ends and
  * resolves with its one-line summary ("Brought in your ChatGPT chats from
- * March 2023 to November 2026."), or rejects with the applet's own reason.
+ * March 2023 to November 2026."), or rejects with the skill's own reason.
  * Setup's chats step and the import card in Sources both use it.
  */
 import { listRuns, uploadChatImport, uploadImport, type ImportResponse } from '$lib/api/client';
 
 const POLL_MS = 1500;
-/** Past the applets' own limits, the run has ended one way or another; stop
+/** Past the skills' own limits, the run has ended one way or another; stop
  *  asking. */
 const FOLLOW_MS = 21 * 60_000;
 /** Polls that may fail in a row before the server counts as unreachable. */
@@ -121,7 +121,7 @@ export function isImportSource(id: string): boolean {
  *  server reading the file. */
 export type ImportPhase = { step: 'uploading'; percent: number } | { step: 'reading' };
 
-/** The applet's own sentence from a failed run's stderr: anyhow prints it
+/** The skill's own sentence from a failed run's stderr: anyhow prints it
  *  after "Error: ", with the causes below it. */
 /** The sentence an import's error carries, from the run's raw error. */
 export function reasonOf(raw: string | null | undefined): string {

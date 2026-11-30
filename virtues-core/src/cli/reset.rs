@@ -5,7 +5,7 @@
 //! devices, subscription link), re-runs migrations to an empty schema, then
 //! clears the data lake and the per-box files that copy dropped rows
 //! (`crate::box_files`: the shared pages with the door's key, and leftover
-//! applet run files). The encryption key in the env file and the backup
+//! skill run files). The encryption key in the env file and the backup
 //! recipient are left untouched, since the same owner keeps the box.
 //! Because the box's own secrets are gone, the box must re-register with atlas and
 //! re-pair every device afterward.
@@ -40,7 +40,7 @@ pub async fn run(keep_data: bool, yes: bool, force: bool) -> Result<(), crate::E
     println!("     • the entire Postgres database: all data AND the box's");
     println!("       identity (iroh secret, paired devices, billing link)");
     println!("     • the data lake at {}", lake.display());
-    println!("     • shared pages, the door key and leftover applet run files");
+    println!("     • shared pages, the door key and leftover skill run files");
     println!("   The box will re-register with atlas and you must re-pair every");
     println!("   device afterward. The encryption key in the env file and the");
     println!("   backup recipient are kept.");
@@ -79,7 +79,7 @@ pub async fn run(keep_data: bool, yes: bool, force: bool) -> Result<(), crate::E
     // machine that was three schemas of the owner's own data.
     //
     // The consequence was not a tidiness problem: a reset that reports the
-    // database erased while the owner's applet data stays in it is a false
+    // database erased while the owner's skill data stays in it is a false
     // claim about where their data is.
     //
     // `LIKE 'skill\_%'` with the underscore escaped: unescaped, `_` is a
@@ -107,7 +107,7 @@ pub async fn run(keep_data: bool, yes: bool, force: bool) -> Result<(), crate::E
                  EXECUTE format('DROP TYPE IF EXISTS public.%I CASCADE', r.typname); \
                END LOOP; \
                FOR r IN SELECT nspname FROM pg_namespace \
-                 WHERE nspname LIKE 'skill\\_%' OR nspname LIKE 'applet\\_%' LOOP \
+                 WHERE nspname LIKE 'skill\\_%' OR nspname LIKE 'skill\\_%' LOOP \
                  EXECUTE format('DROP SCHEMA IF EXISTS %I CASCADE', r.nspname); \
                END LOOP; \
                /* Routines too — dropping a table takes its triggers but NOT \

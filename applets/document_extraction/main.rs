@@ -22,7 +22,7 @@ async fn main() -> Result<()> {
     let input = read_input()?;
     let pool = connect_from_env("virtues-action-document_extraction").await?;
 
-    // The server's resolver, called rather than re-implemented — this applet is a
+    // The server's resolver, called rather than re-implemented — this skill is a
     // separate process, and a second expression of the rule is how the two drift.
     let storage = Storage::file(
         virtues::storage::lake::lake_root()

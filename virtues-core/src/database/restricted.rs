@@ -1,7 +1,7 @@
 //! Separate Postgres logins for SQL the server did not write.
 //!
 //! Faces, the assistant's `sql_query` and `sql_write` run SQL that a model or
-//! an applet wrote. `SET LOCAL ROLE` to a low-privilege role is not a boundary
+//! a skill wrote. `SET LOCAL ROLE` to a low-privilege role is not a boundary
 //! for that SQL: Postgres lets a session return to any role its *login* is a
 //! member of, so `SELECT set_config('role', session_user, true)` inside the
 //! query undoes the drop and the rest of the query reads as the server.
@@ -40,7 +40,7 @@ use sqlx::{PgPool, Postgres, Transaction};
 /// Which low-privilege login a query runs as.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Login {
-    /// SELECT on `data_*`, `wiki_*` and applet schemas (faces, `sql_query`).
+    /// SELECT on `data_*`, `wiki_*` and skill schemas (faces, `sql_query`).
     Reader,
     /// DML inside `skill_*` schemas (`sql_write`).
     Writer,
@@ -81,13 +81,13 @@ fn secret() -> Option<String> {
 
 /// Where a sandboxed run finds the Postgres socket: the box's own socket
 /// directory (`database::cluster`), which the sandbox leaves reachable for
-/// applet code.
+/// skill code.
 pub fn socket_dir() -> std::path::PathBuf {
     super::cluster::get().socket_dir
 }
 
 /// A URL for `login` over the Postgres socket, for a process with no network
-/// (a sandboxed applet run). The box's `pg_hba.conf` takes a password for
+/// (a sandboxed skill run). The box's `pg_hba.conf` takes a password for
 /// these logins on the socket; the `db-logins` repair adds that line.
 pub fn socket_url(login: Login) -> Option<String> {
     let secret = secret()?;
@@ -284,7 +284,7 @@ fn fallback_allowed() -> bool {
 /// What a box says when `login` does not connect.
 fn refusal(login: Login, why: &str) -> String {
     format!(
-        "The Postgres login {} does not connect ({why}), so this box does not run SQL that chat or an applet wrote. To fix it, {FIX}.",
+        "The Postgres login {} does not connect ({why}), so this box does not run SQL that chat or a skill wrote. To fix it, {FIX}.",
         login.role()
     )
 }

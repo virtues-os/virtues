@@ -11,8 +11,8 @@
 	import { pageOf } from '$lib/skills/kind';
 
 	/**
-	 * The receipt for an applet the assistant made or changed: what it does,
-	 * when it runs, what it may spend, and a way to turn it off. An applet
+	 * The receipt for a skill the assistant made or changed: what it does,
+	 * when it runs, what it may spend, and a way to turn it off. A skill
 	 * the assistant makes starts on under its limit (decided 2026-10-06), so
 	 * the card asks nothing.
 	 */
@@ -38,7 +38,7 @@
 		lifecycle?: string;
 		updated?: boolean;
 		/** Whether setup said it has a view. Null on a result stored before
-		 *  setup reported it, where the applets list answers. */
+		 *  setup reported it, where the skills list answers. */
 		hasView?: boolean | null;
 	} = $props();
 
@@ -73,7 +73,7 @@
 		}
 	}
 
-	// The applets list says what setup's result does not: a data trigger. The
+	// The skills list says what setup's result does not: a data trigger. The
 	// list held before this setup does not have it, so it loads once more.
 	let looked = false;
 	$effect(() => {

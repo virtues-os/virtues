@@ -34,7 +34,7 @@ pub async fn run(pool: &PgPool, args: &Value, context: &ToolContext) -> ToolResu
         };
     }
 
-    // Only where the owner is present to see the card. An applet's run or a
+    // Only where the owner is present to see the card. A skill's run or a
     // background task has nobody to allow it.
     let Some(chat_id) = context.chat_id.as_deref() else {
         return ToolResult::error("Deleting data needs the owner in a chat to allow it. Nothing was proposed.");
@@ -137,7 +137,7 @@ mod tests {
         crate::database::restricted::close_pools(&pool).await;
     }
 
-    /// Nobody is watching an applet's run, so it may not propose a deletion.
+    /// Nobody is watching a skill's run, so it may not propose a deletion.
     #[sqlx::test]
     async fn a_run_with_nobody_watching_proposes_nothing(pool: PgPool) {
         seed(&pool).await;

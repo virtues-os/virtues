@@ -126,7 +126,7 @@ pub mod wiki_editor;
 pub mod wiki_notes;
 
 // Flat names still used outside this module (tools/executor.rs, extraction,
-// outbox, bookmarks, and the document_extraction and ios_ingest applets).
+// outbox, bookmarks, and the document_extraction and ios_ingest skills).
 // Everything else is addressed by its module path.
 pub use chats::get_chat;
 pub use drive::DriveConfig;

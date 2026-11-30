@@ -1,7 +1,7 @@
 //! What the egress proxy lets through: which host names, and which
 //! addresses those names may resolve to.
 //!
-//! Any public host by name may be reached (decided 2026-10-28: an applet can
+//! Any public host by name may be reached (decided 2026-10-28: a skill can
 //! do what chat can, and what it reached is shown on its run rather than
 //! approved first). An IP literal is refused, and a name that resolves to
 //! the box, the LAN, loopback, link-local or a cloud metadata address is

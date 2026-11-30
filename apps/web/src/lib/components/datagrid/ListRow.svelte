@@ -4,7 +4,7 @@
 	The one row anatomy for the data grid's List view: a 16px glyph, the name
 	in serif, one line under it, and a short note on the right (a date, "Off",
 	"You"). A view renders it from its `listRow` snippet and passes only its
-	content, so Pages, Applets and the wiki index stay alike.
+	content, so Pages, Skills and the wiki index stay alike.
 -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';

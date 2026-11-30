@@ -48,9 +48,9 @@
 	import { toast } from 'svelte-sonner';
 
 	/**
-	 * An applet's home opens on its results: its newest page with every page
+	 * A skill's home opens on its results: its newest page with every page
 	 * beside it, its dashboard live, or what its last runs did. The frame
-	 * around them is the same for every applet: name, schedule and where the
+	 * around them is the same for every skill: name, schedule and where the
 	 * work goes, the switch, Conversation, Info and More.
 	 *
 	 * Options (`/options`) holds Run history and Technical details, each
@@ -59,13 +59,13 @@
 	 */
 	let { tab }: { tab: Tab; active: boolean } = $props();
 
-	// On the desktop the applet's name is in the tab's action toolbar and its
+	// On the desktop the skill's name is in the tab's action toolbar and its
 	// controls sit at the toolbar's end; the phone keeps both in the header.
 	const toolbar = usePageActions(() => headActions);
 
-	// An applet with a prompt runs it on a model slot (skill_runner.rs),
-	// and the toolbar names which. A code applet gets no mark: some call a
-	// model themselves (transcription, the day summary), and the applet
+	// A skill with a prompt runs it on a model slot (skill_runner.rs),
+	// and the toolbar names which. A code skill gets no mark: some call a
+	// model themselves (transcription, the day summary), and the skill
 	// record does not say which.
 	usePageStatus(() => {
 		if (!action?.agent) return null;
@@ -81,15 +81,15 @@
 	let action = $state<Skill | null>(null);
 	const address = $derived(readAddress(tab.route));
 	// An address that shows only a name can mean one you made or one that
-	// came with the server. Once one of them has loaded, it is the applet.
+	// came with the server. Once one of them has loaded, it is the skill.
 	const loaded = $derived(action && (action.id === address?.id || action.id === address?.otherId) ? action : null);
 	const skillId = $derived(loaded?.id ?? address?.id ?? null);
-	// A tab can move to another applet's address without being rebuilt. The
+	// A tab can move to another skill's address without being rebuilt. The
 	// one it showed is dropped at once, so the page says it is loading, or
-	// that it failed, and never draws the earlier applet under the new address.
+	// that it failed, and never draws the earlier skill under the new address.
 	$effect(() => {
 		if (action && !loaded) {
-			// Everything the page held for the earlier applet goes with it, or
+			// Everything the page held for the earlier skill goes with it, or
 			// the new one would show the earlier one's runs, pages and failure
 			// until its own arrive.
 			action = null;
@@ -120,7 +120,7 @@
 	}
 
 	// A tab saved under an earlier address keeps working, and takes today's.
-	// Once the applet has loaded, the address also starts with the word for
+	// Once the skill has loaded, the address also starts with the word for
 	// what it is: a site that came with the server opens under /site.
 	$effect(() => {
 		if (!address) return;
@@ -201,7 +201,7 @@
 		void load(askedIds.split(' '));
 	});
 
-	/** The applet an address names. The list says which id exists; without it, each is asked for in turn. */
+	/** The skill an address names. The list says which id exists; without it, each is asked for in turn. */
 	async function firstFound(ids: string[]): Promise<Skill> {
 		const known = ids.find((id) => skillsStore.list.some((a) => a.id === id));
 		let last: unknown = new Error('Your server has nothing at this address.');
@@ -216,11 +216,11 @@
 	}
 
 	// Each load is numbered, and only the newest may change the page: an
-	// earlier one that answers late, or fails late, is for an applet the tab
+	// earlier one that answers late, or fails late, is for a skill the tab
 	// has moved away from, or is older news.
 	let loadSeq = 0;
 	async function load(ids: string[]) {
-		// The poll after a run can ask for an applet the tab no longer shows.
+		// The poll after a run can ask for a skill the tab no longer shows.
 		const here = readAddress(tab.route);
 		if (here && !ids.some((i) => i === here.id || i === here.otherId)) return;
 		const seq = ++loadSeq;
@@ -228,13 +228,13 @@
 		loading = true;
 		err = null;
 		try {
-			// The applet loads on its own. Its log and its pages are weaker
+			// The skill loads on its own. Its log and its pages are weaker
 			// requests: one of them failing must not blank the page.
 			const a = await firstFound(ids);
 			if (!current()) return;
 			const id = a.id;
 			// An old id is answered under the skill's name. The tab moves to
-			// that address first, so the page knows the applet as its own.
+			// that address first, so the page knows the skill as its own.
 			if (!ids.includes(id)) {
 				const route = here?.side === 'options' ? optionsOf(a, here.open ?? undefined) : pageOf(a);
 				windowShellStore.updateTab(tab.id, { route });
@@ -274,7 +274,7 @@
 	}
 
 	// "Run now" fires `trigger = "manual"`, which the runner refuses unless the
-	// applet lists it, so it's offered only where it can work.
+	// skill lists it, so it's offered only where it can work.
 	const canRunNow = $derived(
 		Boolean(action?.triggers?.includes('manual')) && Boolean(action?.enabled) && !action?.archived_at
 	);
@@ -317,14 +317,14 @@
 			const id = action?.id;
 			if (!id) return;
 			const fresh = await getSkillLog(id).catch(() => log);
-			// The tab moved to another applet while this was asked.
+			// The tab moved to another skill while this was asked.
 			if (action?.id !== id) return;
 			log = fresh;
 			if (log.some((e) => e.status === 'running')) {
 				pollSoon();
 			} else {
 				stopPolling();
-				// The run may have finished the applet, or spent something.
+				// The run may have finished the skill, or spent something.
 				await load([id]);
 			}
 		}, POLL_MS);
@@ -335,13 +335,13 @@
 		pollSoon();
 	}
 
-	// Leaving the page, or switching applets, must not leave a chain running.
+	// Leaving the page, or switching skills, must not leave a chain running.
 	$effect(() => {
 		void skillId;
 		return stopPolling;
 	});
 
-	// The switch is the one thing every applet's page offers, so it sits in
+	// The switch is the one thing every skill's page offers, so it sits in
 	// the header rather than in a card below the work.
 	let saving = $state(false);
 	async function setEnabled(enabled: boolean) {
@@ -349,7 +349,7 @@
 		saving = true;
 		err = null;
 		try {
-			// Turning a finished applet on clears `archived_at` on the server:
+			// Turning a finished skill on clears `archived_at` on the server:
 			// there is no "on and finished" state.
 			action = await patchSkill(action.id, { enabled });
 			void skillsStore.load();
@@ -376,12 +376,12 @@
 	}
 
 	// The message wake: a composer on the home, so "I had eggs" goes to the
-	// applet and "make it weekly" goes to its prompt, and the two can't be
+	// skill and "make it weekly" goes to its prompt, and the two can't be
 	// confused.
 	let draft = $state('');
 	let sending = $state(false);
 	const canMessage = $derived(Boolean(action?.triggers?.includes('message')) && !action?.archived_at);
-	// Messaging an applet that's off reaches `prepare_run`, which reports it
+	// Messaging a skill that's off reaches `prepare_run`, which reports it
 	// as not found, so the composer waits for the switch.
 	const canSend = $derived(canMessage && Boolean(action?.enabled));
 
@@ -402,7 +402,7 @@
 		}
 	}
 
-	// The newest run that said something, for the home's body when the applet
+	// The newest run that said something, for the home's body when the skill
 	// has no face. The log is newest first.
 	const lastEntry = $derived(log[0] ?? null);
 	const failedNow = $derived(lastEntry?.status === 'error' ? lastEntry : null);
@@ -437,7 +437,7 @@
 		return new Date(iso).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
 	}
 
-	// A list of what its runs produced: a conversation applet's results, or
+	// A list of what its runs produced: a conversation skill's results, or
 	// for one that makes nothing to show, what each run did. The failure the
 	// row above names isn't repeated.
 	const results = $derived(
@@ -452,7 +452,7 @@
 		if (!action.next_due_at) return describeTriggers(action);
 		return relativeTime(action.next_due_at);
 	});
-	// The week's cost comes with the applet list, not with one applet.
+	// The week's cost comes with the skill list, not with one skill.
 	const costText = $derived.by(() => {
 		if (!skillsStore.loaded) return '…';
 		const m = skillsStore.list.find((a) => a.id === action?.id)?.spend_week_micros;
@@ -899,7 +899,7 @@
 		color: var(--color-foreground-muted);
 	}
 
-	/* Info: one narrow column, like a sheet laid on the applet. */
+	/* Info: one narrow column, like a sheet laid on the skill. */
 	.narrow {
 		width: 100%;
 		max-width: 640px;

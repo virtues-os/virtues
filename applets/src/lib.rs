@@ -39,11 +39,11 @@ pub fn init_tracing() {
     }
 
     // Auto, like every other binary: JSON into the pipe the runner reads,
-    // text when a person runs an applet by hand at a terminal.
+    // text when a person runs a skill by hand at a terminal.
     //
     // This was briefly forced to Text, to stop the runner wrapping our JSON
     // inside more JSON. That fixed the reading and broke the filtering — an
-    // applet's `kind` became prose inside the runner's message, and applet
+    // skill's `kind` became prose inside the runner's message, and skill
     // events turned into the one class of event the box could not query. The
     // runner now UNWRAPS a structured line instead of quoting it (see
     // `emit_subprocess_stderr`), so structure here is what it wants.
@@ -63,7 +63,7 @@ pub fn http_client() -> reqwest::Client {
 /// `http_client` that returns a redirect instead of following it. A sync that
 /// replays a logged-in web session needs this: when the session ends, the site
 /// redirects to its login page, and a client that follows the redirect gets the
-/// login page's HTML with a 200 instead of a status the applet can recognize.
+/// login page's HTML with a 200 instead of a status the skill can recognize.
 pub fn http_client_no_redirects() -> reqwest::Client {
     ensure_crypto_provider();
     reqwest::Client::builder()
@@ -93,7 +93,7 @@ pub fn secret<'a>(input: &'a SkillInput, key: &str) -> Result<&'a str> {
         .with_context(|| format!("credentials missing secrets.{key}"))
 }
 
-/// Where a Google applet sends its calls.
+/// Where a Google skill sends its calls.
 pub struct GoogleHosts {
     /// Gmail's API for the signed-in user, up to and including `users/me`.
     pub gmail: String,
@@ -104,7 +104,7 @@ pub struct GoogleHosts {
 /// Google's own hosts, or the address the runner gave in `secrets.api_base`
 /// for a sign-in made through virtues-api. That address answers as Google
 /// does, and `secrets.access_token` is then this server's Virtues key, so
-/// an applet makes the same requests either way.
+/// a skill makes the same requests either way.
 pub fn google_hosts(input: &SkillInput) -> GoogleHosts {
     let base = input
         .credentials
@@ -123,7 +123,7 @@ pub fn google_hosts(input: &SkillInput) -> GoogleHosts {
     }
 }
 
-/// The Microsoft Graph root an Outlook applet calls: `{secrets.api_base}/v1.0`.
+/// The Microsoft Graph root an Outlook skill calls: `{secrets.api_base}/v1.0`.
 ///
 /// Outlook connects only through virtues-api, which answers at `api_base`
 /// exactly as Graph does, so there is no Microsoft host to fall back to. A
@@ -382,7 +382,7 @@ pub async fn fetch_json<T: DeserializeOwned>(req: reqwest::RequestBuilder) -> Re
 /// so callers archive and transform it exactly as they would a direct call.
 ///
 /// **Takes the service rather than naming one.** This was `plaid_proxy`, with
-/// the vendor and its route welded into a library shared by every applet — so
+/// the vendor and its route welded into a library shared by every skill — so
 /// the generic layer knew one integration by name, and the second vendor to use
 /// the same proxy would have arrived as a copy of it. `/v1/services/{service}/`
 /// is already a namespace on the virtues-api side; this now matches it.

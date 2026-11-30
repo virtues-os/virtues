@@ -97,7 +97,7 @@ function syncMessageInPlace(target: any, src: any): void {
 }
 // -----------------------------------------------------------------------------
 
-/** The shipped applet whose turns run root commands (`chat_applets::ADMIN_APPLET`). */
+/** The shipped skill whose turns run root commands (`chat_applets::ADMIN_APPLET`). */
 const ADMIN_SKILL = 'admin';
 
 interface ChatInstanceEntry {
@@ -155,7 +155,7 @@ interface CreateChatConfig {
     getModel: () => string | undefined;
     getProjectId: () => string | null; // Getter for space ID (null for system space)
     getActivePageContext?: () => ActivePageContext | null; // Getter for active page context (bound page)
-    getAgentMode?: () => string; // The applet `/name` picked for this turn, else 'chat'
+    getAgentMode?: () => string; // The skill `/name` picked for this turn, else 'chat'
     getChatMode?: () => string; // Getter for retrieval scope: 'open' | 'scoped' (project chats)
     getTemporary?: () => boolean; // Getter for temporary/ghost mode (don't persist server-side)
 }

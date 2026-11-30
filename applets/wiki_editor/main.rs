@@ -6,7 +6,7 @@
 //! This subprocess does not write prose. It answers one question — which
 //! article, if any, should be revised on this run — and hands that to the
 //! AGENT phase, which holds the live document layer and does the writing. The
-//! split is not stylistic: an applet subprocess has a bare pool and no
+//! split is not stylistic: a skill subprocess has a bare pool and no
 //! `YjsState`, so an article edit made here would be silently discarded by the
 //! next CRDT save. That is the reason this binary stops short.
 //!

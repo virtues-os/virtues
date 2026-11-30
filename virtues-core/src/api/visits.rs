@@ -1,7 +1,7 @@
 //! The visits log and its frecency read.
 //!
 //! `POST /api/visits` records that the owner opened a chat, page, project or
-//! applet by a gesture of their own (migration 0031). The client decides what counts
+//! skill by a gesture of their own (migration 0031). The client decides what counts
 //! — a tab activated by a click, a row chosen from a panel or ⌘K, held for a
 //! few seconds — and leaves out restores on reload and opens the assistant
 //! made for them. This side only refuses a repeat within a minute, so a

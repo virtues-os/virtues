@@ -108,24 +108,24 @@ pub fn get_all_tool_definitions_for_llm() -> Vec<serde_json::Value> {
     virtues_registry::tools::default_tools()
         .into_iter()
         .filter(|tool| !SUDO_ONLY_TOOLS.contains(&tool.id.as_str()))
-        // An applet runs with nobody watching; the browser is the owner's.
+        // A skill runs with nobody watching; the browser is the owner's.
         .filter(|tool| !is_browser_tool(&tool.id))
         .map(llm_definition)
         .collect()
 }
 
-/// Tools only the admin applet lists: the owner's admin shell. Every other
+/// Tools only the admin skill lists: the owner's admin shell. Every other
 /// tool list is built by filtering these out or by an allowlist that never
 /// names them, and the executor refuses them outside a sudo turn as well.
 pub(crate) const SUDO_ONLY_TOOLS: &[&str] = &["sudo"];
 
-/// The explicit allowlist for a headless applet run — the runtime capability
-/// table from agents/record/applets.md, enforced. What an applet's
+/// The explicit allowlist for a headless skill run — the runtime capability
+/// table from agents/record/applets.md, enforced. What a skill's
 /// agent may do: think, read (sql_query/semantic_search/web_search), write
 /// its own skill_* tables (sql_write), keep notes (update_applet_memory),
-/// write pages, run commands in the sandbox (`shell`), and introspect applets read-only. Its
+/// write pages, run commands in the sandbox (`shell`), and introspect skills read-only. Its
 /// run RESULT posts to the linked chat — that's the delivery verb, not a
-/// tool. Everything else — applet management (self-modification), memory/
+/// tool. Everything else — skill management (self-modification), memory/
 /// profile/name writes, fan-out, image spend — is absent by construction.
 const SKILL_RUN_ALLOWED_TOOLS: &[&str] = &[
     "think",
@@ -151,18 +151,18 @@ const SKILL_RUN_ALLOWED_TOOLS: &[&str] = &[
 /// pass over its own thread (`thread_pass::pass_thread`).
 const THREAD_PASS_TOOLS: &[&str] = &[thread_pass::STATUS_TOOL, thread_pass::SUGGEST_TOOL];
 
-/// The tools an applet's `allowed-tools` may name.
+/// The tools a skill's `allowed-tools` may name.
 pub(crate) fn skill_run_tool_ids() -> &'static [&'static str] {
     SKILL_RUN_ALLOWED_TOOLS
 }
 
-/// Tools for an autonomous **applet** run: the explicit allowlist above, and
-/// the applet tool with only its reads (`skill_management::execute` refuses
+/// Tools for an autonomous **skill** run: the explicit allowlist above, and
+/// the skill tool with only its reads (`skill_management::execute` refuses
 /// the rest from a run as well). `has_chat` is whether the run has a chat id;
 /// without one, sql_query is offered without `save_as`, which the tool
 /// refuses when there is no chat to keep the file in.
 ///
-/// `allowed` is the applet's own list (`allowed-tools` in a `SKILL.md`), which
+/// `allowed` is the skill's own list (`allowed-tools` in a `SKILL.md`), which
 /// narrows the allowlist; the tools in `ALWAYS_ALLOWED_TOOLS` stay. `None`
 /// gives the whole allowlist. This is the list the model is offered, and the
 /// agent loop refuses a call to a tool that was not offered.
@@ -202,7 +202,7 @@ const CLI_TOOLS: &[&str] = &["sql_query", "semantic_search", "get_page_content"]
 const CLI_WRITE_TOOLS: &[&str] = &["create_page", "edit_page", "sql_write"];
 
 /// Whether a CLI read verb may make this call. For `skill` that is
-/// `virtues applet ls` and `get`, and `check`, which always sends
+/// `virtues skill ls` and `get`, and `check`, which always sends
 /// `check_only` and so creates nothing.
 pub(crate) fn cli_reads(tool: &str, arguments: &serde_json::Value) -> bool {
     match tool {
@@ -215,7 +215,7 @@ pub(crate) fn cli_reads(tool: &str, arguments: &serde_json::Value) -> bool {
 }
 
 /// Whether a CLI write verb may make this call. For `skill` that is
-/// `virtues applet put` (setup) and `run`; edit and delete have no verb.
+/// `virtues skill put` (setup) and `run`; edit and delete have no verb.
 pub(crate) fn cli_writes(tool: &str, arguments: &serde_json::Value) -> bool {
     match tool {
         "skill" => matches!(skill_management::action(arguments), Some("setup" | "run")),
@@ -491,8 +491,8 @@ mod sudo_scope {
             .collect()
     }
 
-    /// `allowed-tools` narrows an applet run's tools and keeps the ones
-    /// every prompt applet has.
+    /// `allowed-tools` narrows a skill run's tools and keeps the ones
+    /// every prompt skill has.
     #[test]
     fn an_skills_allowed_tools_narrow_what_its_run_is_offered() {
         let allowed = vec!["sql_query".to_string(), "sudo".to_string()];

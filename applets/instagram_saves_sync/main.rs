@@ -10,7 +10,7 @@
 //! credential is the browser's cookie jar: the login `sessionid`, the
 //! `csrftoken` (which Instagram wants echoed in the `x-csrftoken` header), and
 //! the device cookies the server checks. One header is unresolved —
-//! `x-ig-www-claim`, an HMAC — so the applet sends it when the credential
+//! `x-ig-www-claim`, an HMAC — so the skill sends it when the credential
 //! carries one (the collector harvest can supply it) and, if a run 401/302s
 //! without it, fails loudly saying so rather than syncing nothing.
 //!

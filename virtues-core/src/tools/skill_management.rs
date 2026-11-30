@@ -25,7 +25,7 @@ pub fn is_read(arguments: &serde_json::Value) -> bool {
     action(arguments).is_some_and(|a| SKILL_READ_ACTIONS.contains(&a))
 }
 
-/// Run one `applet` call. A running applet may only read: it runs ungated,
+/// Run one `applet` call. A running skill may only read: it runs ungated,
 /// with nobody present to approve a change, so its own tool list offers list
 /// and get and this refuses anything else whatever the list says.
 pub async fn execute(
@@ -41,7 +41,7 @@ pub async fn execute(
     };
     if context.skill_id.is_some() && !SKILL_READ_ACTIONS.contains(&action.as_str()) {
         return Err(ToolError::InvalidParameters(format!(
-            "a running applet may list and get applets, not {action} them"
+            "a running skill may list and get skills, not {action} them"
         )));
     }
     let mut arguments = arguments;
@@ -56,7 +56,7 @@ pub async fn execute(
         "delete" => delete_skill(pool, arguments).await,
         "run" => {
             let yjs = yjs.ok_or_else(|| {
-                ToolError::ExecutionFailed("running an applet needs YjsState; this executor was built without it".into())
+                ToolError::ExecutionFailed("running a skill needs YjsState; this executor was built without it".into())
             })?;
             run_skill(pool, yjs, arguments, context).await
         }
@@ -98,7 +98,7 @@ pub async fn list_skills(
     let all = skills::get_all_skills(pool).await.map_err(map_err)?;
     let mut items = Vec::with_capacity(all.len());
     for a in all {
-        // Archived applets (lifecycle complete) are hidden by default —
+        // Archived skills (lifecycle complete) are hidden by default —
         // the list holds living things.
         if a.archived_at.is_some() && !include_archived {
             continue;
@@ -184,11 +184,11 @@ pub async fn edit_skill(
         .cloned()
         .ok_or_else(|| ToolError::InvalidParameters("patch is required".into()))?;
 
-    // What an applet is changes through setup, by its name, which writes its
+    // What a skill is changes through setup, by its name, which writes its
     // file. `edit` sets only what the box keeps beside the file.
     if let Some(key) = patch.as_object().and_then(|p| p.keys().find(|k| !matches!(k.as_str(), "enabled" | "memory"))) {
         return Err(ToolError::InvalidParameters(format!(
-            "`{key}` is part of what the applet is: change it with setup and the applet's name. `edit` takes `enabled` and `memory`."
+            "`{key}` is part of what the skill is: change it with setup and the skill's name. `edit` takes `enabled` and `memory`."
         )));
     }
     let updated = skills::update_skill(pool, id, &patch)
@@ -213,7 +213,7 @@ pub async fn delete_skill(
     let id = current.as_str();
 
     // Full teardown (row + on-disk folder) lives in `applets::delete_applet`.
-    // The tool keeps the applet's data by default — dropping owned tables is a
+    // The tool keeps the skill's data by default — dropping owned tables is a
     // user decision made on the delete confirm, not something the model does.
     skills::delete_skill(pool, id, false)
         .await
@@ -226,9 +226,9 @@ pub async fn delete_skill(
 }
 
 /// The trigger a run action runs under. The owner typing
-/// `virtues applet run` is a manual run, the same as the app's Run button;
-/// the model calling the tool from chat is `tool`, which an applet has to
-/// opt into (sync applets allow only `cron` and `manual`).
+/// `virtues skill run` is a manual run, the same as the app's Run button;
+/// the model calling the tool from chat is `tool`, which a skill has to
+/// opt into (sync skills allow only `cron` and `manual`).
 fn run_trigger(context: &ToolContext) -> &'static str {
     if context.console {
         "manual"

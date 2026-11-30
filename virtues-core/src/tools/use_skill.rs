@@ -2,14 +2,14 @@
 //!
 //! The Agent Skills spec loads a skill in three stages: its name and
 //! description up front, its body when it is used, and its other files when
-//! the body asks for them. Chat lists the applets whose `invoke` includes
+//! the body asks for them. Chat lists the skills whose `invoke` includes
 //! `assistant` in the tool's description ([`definition`]); a call with a name
-//! returns that applet's prompt, which the model follows with the turn's own
+//! returns that skill's prompt, which the model follows with the turn's own
 //! tools; a call with `file` returns one file from its `references/` or
-//! `assets/`. An applet's own turn or run, whose prompt is already loaded,
+//! `assets/`. A skill's own turn or run, whose prompt is already loaded,
 //! gets the tool for its files alone ([`own_files_definition`]).
 //!
-//! The prompt runs inside the calling turn's limits. An applet's `limit`,
+//! The prompt runs inside the calling turn's limits. A skill's `limit`,
 //! `model` and `allowed-tools` shape the turns and runs it starts itself,
 //! not a turn that loads it.
 
@@ -27,8 +27,8 @@ fn entry(a: &UsableSkill) -> UsableEntry<'_> {
     UsableEntry { name: &a.name, description: &a.description, files: &a.files }
 }
 
-/// The tool for chat, listing every applet the assistant may load, or none
-/// when there is no such applet.
+/// The tool for chat, listing every skill the assistant may load, or none
+/// when there is no such skill.
 pub(crate) fn definition() -> Option<serde_json::Value> {
     let skills = crate::skill_templates::assistant_skills();
     if skills.is_empty() {
@@ -38,14 +38,14 @@ pub(crate) fn definition() -> Option<serde_json::Value> {
     Some(super::llm_definition(virtues_registry::tools::use_skill_tool(&entries)))
 }
 
-/// The tool for an applet's own run, by its row id, when its folder has
+/// The tool for a skill's own run, by its row id, when its folder has
 /// files.
 pub(crate) fn own_files_definition_for_id(skill_id: &str) -> Option<serde_json::Value> {
     let dir = crate::skill_templates::dir_for_skill_id(skill_id)?;
     own_files_definition(dir.rsplit('/').next()?)
 }
 
-/// The tool for an applet's own turn or run, when its folder has files.
+/// The tool for a skill's own turn or run, when its folder has files.
 pub(crate) fn own_files_definition(name: &str) -> Option<serde_json::Value> {
     let skill = crate::skill_templates::usable_skill_named(name)?;
     if skill.files.is_empty() {
@@ -54,8 +54,8 @@ pub(crate) fn own_files_definition(name: &str) -> Option<serde_json::Value> {
     Some(super::llm_definition(virtues_registry::tools::skill_files_tool(&entry(&skill))))
 }
 
-/// `own` is the applet whose turn or run this is, which may read only its
-/// own files; elsewhere (chat) only an applet offered to the assistant loads
+/// `own` is the skill whose turn or run this is, which may read only its
+/// own files; elsewhere (chat) only a skill offered to the assistant loads
 /// or has its files read.
 pub(crate) fn execute(arguments: &serde_json::Value, own: Option<&str>) -> Result<ToolResult, ToolError> {
     let name = arguments
@@ -73,7 +73,7 @@ pub(crate) fn execute(arguments: &serde_json::Value, own: Option<&str>) -> Resul
         }
     }
     let skill = crate::skill_templates::usable_skill_named(name)
-        .ok_or_else(|| ToolError::InvalidParameters(format!("there is no applet named {name} with a prompt")))?;
+        .ok_or_else(|| ToolError::InvalidParameters(format!("there is no skill named {name} with a prompt")))?;
     if own.is_none() && !skill.for_assistant {
         return Err(not_for_assistant(&skill));
     }
@@ -90,7 +90,7 @@ fn not_for_assistant(skill: &UsableSkill) -> ToolError {
     ))
 }
 
-/// The second stage: the applet's prompt, for the model to follow now.
+/// The second stage: the skill's prompt, for the model to follow now.
 fn load(skill: &UsableSkill) -> Result<ToolResult, ToolError> {
     if !skill.for_assistant {
         return Err(not_for_assistant(skill));
@@ -107,7 +107,7 @@ fn load(skill: &UsableSkill) -> Result<ToolResult, ToolError> {
     })))
 }
 
-/// The third stage: one of the applet's listed files, as text. Only a path
+/// The third stage: one of the skill's listed files, as text. Only a path
 /// the reader listed is read, so nothing outside the folder can be named.
 fn read_file(skill: &UsableSkill, file: &str) -> Result<ToolResult, ToolError> {
     if !skill.files.iter().any(|f| f == file) {
@@ -202,8 +202,8 @@ mod tests {
         assert!(read_file(&a, "references/pic.png").unwrap_err().to_string().contains("not text"));
     }
 
-    /// Chat's tool names each applet with its description and files; an
-    /// applet's own turn gets a tool that only reads its files.
+    /// Chat's tool names each skill with its description and files; an
+    /// skill's own turn gets a tool that only reads its files.
     #[test]
     fn the_definitions_list_names_descriptions_and_files() {
         let dir = tempfile::tempdir().unwrap();
@@ -222,11 +222,11 @@ mod tests {
         assert_eq!(own["function"]["parameters"]["properties"]["file"]["enum"][0], "references/units.md");
     }
 
-    /// The four shipped chat applets are also the assistant's, so chat on
-    /// any box lists them; the two old modes and the code applets are not.
+    /// The four shipped chat skills are also the assistant's, so chat on
+    /// any box lists them; the two old modes and the code skills are not.
     #[test]
     fn chat_lists_the_shipped_skills_the_assistant_may_load() {
-        let def = definition().expect("shipped applets are loadable");
+        let def = definition().expect("shipped skills are loadable");
         let names = def["function"]["parameters"]["properties"]["name"]["enum"].as_array().unwrap().clone();
         for name in ["meeting-prep", "morning-brief", "trip-planner", "weekly-review"] {
             assert!(names.contains(&serde_json::json!(name)), "{name} is not listed: {names:?}");
@@ -237,7 +237,7 @@ mod tests {
             assert!(!names.contains(&serde_json::json!(name)), "{name} is listed");
         }
         assert!(execute(&serde_json::json!({ "name": "admin" }), None).is_err(), "admin is /admin only");
-        // An applet's own turn reads its own files and nothing of another's.
+        // A skill's own turn reads its own files and nothing of another's.
         let e = execute(&serde_json::json!({ "name": "meeting-prep" }), Some("weekly-review")).unwrap_err().to_string();
         assert!(e.contains("only weekly-review's own files"), "{e}");
     }

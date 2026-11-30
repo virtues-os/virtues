@@ -1,5 +1,5 @@
 /**
- * A widget's size handle (an image's width, an applet's height) as a slider
+ * A widget's size handle (an image's width, a skill's height) as a slider
  * the keyboard moves, as well as the pointer that drags it: the arrows by a
  * step, Page Up and Page Down by a page, Home and End to either end. The
  * value is written once per key, as a drag writes it once when it ends

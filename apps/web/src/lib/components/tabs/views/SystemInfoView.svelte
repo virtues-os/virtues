@@ -5,7 +5,7 @@
 	 *
 	 * It opens with one sentence for the first thing that needs you
 	 * (`serverLead` in lib/settings/serverStatus.ts). Below it: the disk and
-	 * the backup, a row each for Updates, Search and Applets with where each
+	 * the backup, a row each for Updates, Search and Skills with where each
 	 * stands, the last 24 hours from the server's stored samples
 	 * (`/system/history`), and the machine's name, system and uptime, with a
 	 * row for moving your server to another computer (coming soon). For
@@ -107,7 +107,7 @@
 	let backup = $state<BackupStatus | null>(null);
 	let update = $state<UpdateStatus | null>(null);
 	let search = $state<SearchStatus | null>(null);
-	/** Names of the applets that need you; null until the list loads. */
+	/** Names of the skills that need you; null until the list loads. */
 	let skillsNeedingYou = $state<string[] | null>(null);
 	/** Whether the troubleshooting fold is open, set by the fold's contents. */
 	let troubleOpen = $state(false);

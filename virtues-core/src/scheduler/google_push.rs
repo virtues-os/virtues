@@ -1,15 +1,15 @@
 //! Google Calendar change signals, pulled from virtues-api.
 //!
 //! The box never takes a call for this. It asks virtues-api for its push id,
-//! hands that id to the Google Calendar sync applets, and holds a
-//! `/v1/push/wait` request open. The applets give the id to Google as the
+//! hands that id to the Google Calendar sync skills, and holds a
+//! `/v1/push/wait` request open. The skills give the id to Google as the
 //! token of each calendar watch they start, so when a calendar changes,
 //! Google calls virtues-api, and the next `/wait` here returns that watch's
-//! channel id. This loop then runs the sync applets early, with the channel
+//! channel id. This loop then runs the sync skills early, with the channel
 //! ids as the payload. The server side is `services/virtues-api/src/routes/push.rs`.
 //!
 //! Without a linked key, or when virtues-api is unreachable, nothing changes
-//! for the applets: they keep syncing on their own schedule.
+//! for the skills: they keep syncing on their own schedule.
 
 use std::time::Duration;
 
@@ -20,19 +20,19 @@ use sqlx::PgPool;
 use crate::skill_runner::{run_skill, SkillRunStatus, RunnerDeps};
 use crate::virtues_api::client::{BearerClient, Purpose};
 
-/// Which applets take the signals. One row exists per Google credential,
+/// Which skills take the signals. One row exists per Google credential,
 /// named by its id from before ids became skill names, or by the skill's
 /// name and the credential.
 const FORMER_PREFIX: &str = "applet_google_calendar_sync_cred_";
 const SKILL_PREFIX: &str = "google-calendar-sync.cred_";
 const ROUTE: &str = "/v1/push/google/calendar";
-/// How often the loop re-reads the applet list and push id, so a calendar
+/// How often the loop re-reads the skill list and push id, so a calendar
 /// account connected while the box runs gets the id without a restart.
 const REFRESH: Duration = Duration::from_secs(3600);
 const NO_SKILLS_SLEEP: Duration = Duration::from_secs(600);
 const UNLINKED_SLEEP: Duration = Duration::from_secs(3600);
 const MAX_BACKOFF: Duration = Duration::from_secs(600);
-/// A signal that arrives during a scheduled run finds the applet busy. Try
+/// A signal that arrives during a scheduled run finds the skill busy. Try
 /// again after the run would normally have finished.
 const BUSY_RETRY: Duration = Duration::from_secs(30);
 const BUSY_TRIES: u32 = 4;
@@ -116,8 +116,8 @@ async fn calendar_skills(db: &PgPool) -> Result<Vec<String>> {
     .await?)
 }
 
-/// Put the push id and address where the applets read their saved state.
-/// The applet writes its whole state back after each run, keeping keys it
+/// Put the push id and address where the skills read their saved state.
+/// The skill writes its whole state back after each run, keeping keys it
 /// does not use, so this survives until the next refresh.
 async fn hand_out(db: &PgPool, skills: &[String], push_id: &str, address: &str) -> Result<()> {
     let push = json!({ "token": push_id, "address": address });

@@ -357,7 +357,7 @@ impl StorageBackend for FileStorage {
         // Actually WRITE. This said "exists and is writable" in a comment and
         // then only asked `is_dir()`, which is true of a directory owned by
         // root that this process cannot write a byte into — precisely the state
-        // a box seeded from a card boots in. The lie was free until an applet
+        // a box seeded from a card boots in. The lie was free until a skill
         // hit EACCES every five minutes for days with nothing else reporting a
         // problem.
         //

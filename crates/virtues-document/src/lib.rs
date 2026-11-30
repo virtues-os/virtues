@@ -120,7 +120,7 @@ pub fn parse_page_markdown(md: &str) -> Outcome {
     migrate::from_markdown_as(contract(), md, migrate::Dialect::Page)
 }
 
-/// Markdown a writer sends into a page (a model, an applet, a PDF's text, a
+/// Markdown a writer sends into a page (a model, a skill, a PDF's text, a
 /// paste) as blocks: [`parse_markdown`], with every suggestion in it written
 /// as accepted ([`accept_proposals`]) and a note saying so. Suggestions are
 /// the page owner's to make, in the page, whether they come as CriticMarkup

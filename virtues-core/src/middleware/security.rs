@@ -40,7 +40,7 @@ pub async fn headers_layer(req: Request, next: Next) -> Response {
         return refused;
     }
 
-    // Applet faces (and service-URL faces) are DESIGNED to be framed by the
+    // Skill faces (and service-URL faces) are DESIGNED to be framed by the
     // box UI — that's the sandbox model. They must be exempt from the global
     // `X-Frame-Options: DENY` / `frame-ancestors 'none'`, and they set their
     // own sandbox-appropriate CSP which this layer must not clobber.

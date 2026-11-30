@@ -2,7 +2,7 @@
 //! `data_communication_message`.
 //!
 //! Manual-trigger only (no cron). `POST /api/imports/slack/upload` stages the
-//! upload and starts this applet with
+//! upload and starts this skill with
 //! `payload = { "file_path": "...", "email": "..." }`, where `email` is the
 //! address the owner uses in Slack.
 //!

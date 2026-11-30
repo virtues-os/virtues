@@ -1,4 +1,4 @@
-// Where an applet stands, in words. Every applet, time and error here is invented.
+// Where a skill stands, in words. Every skill, time and error here is invented.
 import { describe, expect, it } from 'vitest';
 import type { Skill } from '$lib/api/client';
 import { whenInWords } from '$lib/utils/dateUtils';
@@ -50,7 +50,7 @@ describe('needsYou', () => {
 		expect(needsYou(bare({ next_due_at: '2026-10-06T11:30:00' }), NOW)).toBe(false);
 	});
 
-	it('leaves applets that are off or finished alone', () => {
+	it('leaves skills that are off or finished alone', () => {
 		expect(needsYou(bare({ last_run: failedRun, enabled: false }), NOW)).toBe(false);
 		expect(needsYou(bare({ last_run: failedRun, archived_at: '2026-10-01T00:00:00' }), NOW)).toBe(false);
 	});
@@ -95,7 +95,7 @@ describe('troubleOf', () => {
 		expect(problemOf(skill({ next_due_at: at('2026-10-06T10:00:00'), last_run: null }), NOW)).toBe("Hasn't run yet");
 	});
 
-	it('leaves an applet that is off, finished, or stopped at its limit alone', () => {
+	it('leaves a skill that is off, finished, or stopped at its limit alone', () => {
 		expect(troubleOf(failed('timed out', { enabled: false }), NOW)).toBeNull();
 		expect(troubleOf(failed('timed out', { archived_at: at('2026-10-01T09:00:00') }), NOW)).toBeNull();
 		expect(troubleOf(skill({ last_run: { status: 'budget_exceeded', started_at: at('2026-10-06T07:00:00'), records_processed: null, error: null } }), NOW)).toBeNull();
@@ -109,11 +109,11 @@ describe('actionOf', () => {
 		expect(actionOf(skill({ next_due_at: at('2026-10-06T10:00:00') }), NOW)).toEqual({ kind: 'run', label: 'Run now' });
 	});
 
-	it('offers nothing to run when the applet has no manual trigger', () => {
+	it('offers nothing to run when the skill has no manual trigger', () => {
 		expect(actionOf(failed('timed out', { triggers: ['cron'] }), NOW)).toBeNull();
 	});
 
-	it('offers nothing for an applet that is fine', () => {
+	it('offers nothing for a skill that is fine', () => {
 		expect(actionOf(skill(), NOW)).toBeNull();
 	});
 });
@@ -181,7 +181,7 @@ describe('appletsLead', () => {
 		});
 	});
 
-	it('names one or two applets that need you, and why', () => {
+	it('names one or two skills that need you, and why', () => {
 		const garden = skill({ id: 'g', name: 'Garden watering', ...failedRun('timed out') });
 		const invoices = skill({ id: 'i', name: 'Studio invoices', ...failedRun('Gmail is disconnected') });
 		expect(skillsLead([garden, fine], NOW)).toEqual({

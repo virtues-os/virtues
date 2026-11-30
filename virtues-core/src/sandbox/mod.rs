@@ -84,7 +84,7 @@ pub struct Unit {
     /// The host path of this run's egress proxy socket, when it has one.
     pub egress: Option<PathBuf>,
     /// Leave the Postgres socket reachable. Who the code logs in as is up to
-    /// the URL it is given; applet code gets the shared writer login.
+    /// the URL it is given; skill code gets the shared writer login.
     pub postgres: bool,
     /// More systemd properties, such as `EnvironmentFile=` or
     /// `LoadCredential=`. Seatbelt has no equivalent and ignores them.
@@ -294,7 +294,7 @@ impl Unit {
     /// `/usr/bin/env`.
     ///
     /// TODO(2026-11-23): migrate `skill_runner::sandboxed` onto
-    /// [`Unit::sandbox`], so imported applet code runs under Seatbelt on a
+    /// [`Unit::sandbox`], so imported skill code runs under Seatbelt on a
     /// Mac too. It still refuses there, and is the last caller of this.
     pub fn command(&self, argv: &[String], env: &[(&str, &str)]) -> Option<Command> {
         // Behind sudo, systemd-run's absence is a plain non-zero exit, so check
@@ -553,7 +553,7 @@ mod tests {
         assert!(hosts.contains(&("elsewhere.example.com".to_string(), true)), "{hosts:?}");
     }
 
-    /// Applet code reaches Postgres through its socket, and only through it:
+    /// Skill code reaches Postgres through its socket, and only through it:
     /// the network stays private.
     #[test]
     fn postgres_leaves_only_the_socket_reachable() {

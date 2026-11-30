@@ -1,5 +1,5 @@
 /**
- * A site is an applet with a view. This holds the two things a chat needs
+ * A site is a skill with a view. This holds the two things a chat needs
  * when the assistant makes or rebuilds one: opening it beside the chat, and
  * telling a frame that is already showing it to load the new view.
  */

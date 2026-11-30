@@ -18,7 +18,7 @@
 //! - **What the owner accepted.** A pending proposal leaves as the text it
 //!   would replace: what nobody accepted stays on the box.
 //!
-//! Applets, audio, video and files work only on the box. A block page leaves
+//! Skills, audio, video and files work only on the box. A block page leaves
 //! them out, a file or a recording as its name, and counts them for the
 //! modal.
 //!
@@ -53,7 +53,7 @@ pub struct FrozenPage {
     pub names: Vec<String>,
     /// Images that are not in Drive and so are not in the shared page.
     pub images_left_out: usize,
-    /// Applets, audio, video and files: they work only on the box, so the
+    /// Skills, audio, video and files: they work only on the box, so the
     /// shared page leaves them out.
     pub embeds_left_out: usize,
 }
@@ -176,7 +176,7 @@ struct Collected {
     /// Labels of the people, places and organizations the page names, sorted,
     /// each once.
     names: Vec<String>,
-    /// Applets, audio, video and files left out.
+    /// Skills, audio, video and files left out.
     embeds_left_out: usize,
     /// Every image's `src`, each once, for `tree_body` to fetch from Drive.
     images: BTreeSet<String>,
@@ -220,7 +220,7 @@ fn italic_paragraph(text: Option<&str>) -> Option<Node> {
 /// | a link to another site | kept |
 /// | text a proposal inserts | nothing |
 /// | text a proposal deletes | the text, unmarked |
-/// | an applet | nothing |
+/// | a skill | nothing |
 /// | audio, video, a file | its name in italics, or nothing |
 /// | an image | kept, for [`place_images`] |
 ///
@@ -784,7 +784,7 @@ mod tests {
              <img src=\"https://images.example.com/photo-1\">\
              <img src=\"/drive/df_4\" alt=\"Harbour again\">",
         );
-        assert_eq!(got.embeds_left_out, 4, "an applet, audio, video and a file");
+        assert_eq!(got.embeds_left_out, 4, "a skill, audio, video and a file");
         assert_eq!(
             got.images.iter().map(String::as_str).collect::<Vec<_>>(),
             ["/drive/df_4", "https://images.example.com/photo-1"],
@@ -1017,7 +1017,7 @@ mod tests {
         let frozen = freeze_page(&pool, &drive, &page_id).await.unwrap();
         assert_eq!(frozen.names, ["Nick", "Roscioli"]);
         assert_eq!(frozen.images_left_out, 1);
-        assert_eq!(frozen.embeds_left_out, 3, "audio, a file and an applet");
+        assert_eq!(frozen.embeds_left_out, 3, "audio, a file and a skill");
         let html = &frozen.html;
         assert!(
             html.contains(

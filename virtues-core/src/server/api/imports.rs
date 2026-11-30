@@ -1,15 +1,15 @@
 //! One-time imports: a file the owner downloaded from a service, uploaded
-//! here and read by that service's import applet.
+//! here and read by that service's import skill.
 //!
 //!   POST /api/imports/:source/upload — `spotify`, `amazon`, `discord` or `slack`
 //!
 //! The upload streams into a staging folder, so a large download never sits
-//! in memory, and the source's applet starts in the background with
+//! in memory, and the source's skill starts in the background with
 //! `payload = { "file_path": ... }`, plus the form's text fields the source
 //! asks for (Slack's `email`, which says who the owner is in a workspace
 //! export). The answer is the run's status, the same
 //! shape a manual run gets; the app follows the run for its summary or error.
-//! The applet reads only files in its staging folder and removes the file
+//! The skill reads only files in its staging folder and removes the file
 //! when it is done.
 //!
 //! Past chats has its own route (`/api/chat-import/upload` in `applets.rs`)
@@ -35,11 +35,11 @@ use crate::server::AppState;
 /// A download larger than this is not one of these services' exports.
 const MAX_BYTES: usize = 2 * 1024 * 1024 * 1024;
 
-/// The folder the three imports stage into. Their applets read only from a
+/// The folder the three imports stage into. Their skills read only from a
 /// folder of this name (or `virtues-imports` in a dev checkout).
 const IMPORTS_FOLDER: &str = "imports";
 
-/// The applet that reads each source's download.
+/// The skill that reads each source's download.
 fn skill_for(source: &str) -> Option<&'static str> {
     match source {
         "spotify" => Some("spotify-import"),
@@ -131,7 +131,7 @@ impl Drop for StagedUpload {
 
 /// Where uploads named `folder` wait: under the state root on a box, or
 /// `virtues-<folder>` in the temp folder in a dev checkout with no state root.
-/// Each import applet reads only from a folder of one of its two names.
+/// Each import skill reads only from a folder of one of its two names.
 pub(crate) fn staging_dir(folder: &str) -> PathBuf {
     let root = crate::paths::data_dir();
     if root.is_dir() {

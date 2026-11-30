@@ -39,7 +39,7 @@ const CATCH_UP_MIN_PERIOD: ChronoDuration = ChronoDuration::hours(23);
 /// How late a slot must be before it reads as missed rather than merely
 /// in-flight. Two periods, so a single skipped tick is not an alarm, clamped
 /// to a window that stays useful at both ends: a 2-minute poll should not be
-/// flagged for being 4 minutes late, and a daily applet should not need to be
+/// flagged for being 4 minutes late, and a daily skill should not need to be
 /// 48 hours late before anyone hears about it.
 const GRACE_MIN: ChronoDuration = ChronoDuration::minutes(5);
 const GRACE_MAX: ChronoDuration = ChronoDuration::hours(1);
@@ -113,7 +113,7 @@ pub fn grace(period: ChronoDuration) -> ChronoDuration {
 /// Record that `slot` was handled and `next` is now owed.
 ///
 /// "Handled" covers both firing it and consciously declining to catch it up —
-/// the decline has to advance the pointer too, or an applet that missed one
+/// the decline has to advance the pointer too, or a skill that missed one
 /// slot would be reported overdue forever.
 pub async fn mark_slot_handled(
     db: &PgPool,
@@ -158,8 +158,8 @@ pub async fn claim_slot(
 
 /// Set the owed slot without claiming any slot was handled. Used when a
 /// schedule is first seen or has just been edited: there is no history to
-/// honour, so the applet starts owing its next future occurrence and nothing
-/// before it. Notably this means **a newly scheduled applet never catches
+/// honour, so the skill starts owing its next future occurrence and nothing
+/// before it. Notably this means **a newly scheduled skill never catches
 /// up** — it has not missed anything, it simply did not exist yet.
 pub async fn seed_next_due(
     db: &PgPool,
@@ -174,7 +174,7 @@ pub async fn seed_next_due(
     Ok(())
 }
 
-/// What the scheduler should do about one applet's slot pointer, decided from
+/// What the scheduler should do about one skill's slot pointer, decided from
 /// the pointer and the clock alone so it can be unit-tested without a database
 /// or a running scheduler.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -191,7 +191,7 @@ pub enum SlotAction {
     Skip { slot: DateTime<Utc> },
 }
 
-/// Decide what to do with an applet's slot pointer.
+/// Decide what to do with a skill's slot pointer.
 ///
 /// `now` is a parameter rather than read here so the whole decision table is
 /// testable — the catch-up rules are exactly the kind of thing that is easy to
@@ -223,7 +223,7 @@ pub fn decide(
     }
 }
 
-/// An enabled cron applet whose owed slot is far enough in the past to say so.
+/// An enabled cron skill whose owed slot is far enough in the past to say so.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct OverdueSkill {
     pub id: String,
@@ -231,7 +231,7 @@ pub struct OverdueSkill {
     pub next_due_at: DateTime<Utc>,
 }
 
-/// Applets that should have run and did not.
+/// Skills that should have run and did not.
 ///
 /// The grace here is the flat maximum rather than the per-schedule figure: it
 /// is one query over the table, and being an hour late is the point at which a
@@ -324,7 +324,7 @@ mod tests {
     fn grace_stays_useful_at_both_ends() {
         // A 2-minute poll is not an alarm for being 4 minutes late.
         assert_eq!(grace(ChronoDuration::minutes(2)), GRACE_MIN);
-        // A daily applet does not get to be 48 hours late unnoticed.
+        // A daily skill does not get to be 48 hours late unnoticed.
         assert_eq!(grace(ChronoDuration::hours(24)), GRACE_MAX);
         assert_eq!(grace(ChronoDuration::minutes(15)), ChronoDuration::minutes(30));
     }
@@ -335,7 +335,7 @@ mod tests {
         assert_eq!(
             decide(None, ChronoDuration::hours(24), utc("2026-08-05T09:00:00Z"), next),
             SlotAction::Seed(next),
-            "a newly scheduled applet has missed nothing"
+            "a newly scheduled skill has missed nothing"
         );
     }
 

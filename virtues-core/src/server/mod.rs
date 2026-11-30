@@ -130,9 +130,9 @@ async fn preflight(client: &Virtues) {
     // would be worse than no log line at all.
     tracing::info!("Using storage path: {}", crate::storage::lake::lake_root().display());
 
-    // Prove the lake is writable before serving. Every applet that ingests
+    // Prove the lake is writable before serving. Every skill that ingests
     // anything writes here as the `virtues` user, and when the directory was
-    // root-owned the only symptom was each applet failing with EACCES on its
+    // root-owned the only symptom was each skill failing with EACCES on its
     // own schedule — a 500 every five minutes, forever, that no health surface
     // asked about and no human saw. One probe at boot turns days of silent
     // failure into a line in the log at the moment it becomes true.
@@ -171,7 +171,7 @@ async fn preflight(client: &Virtues) {
         tracing::warn!("Failed to seed home_timezone: {}", e);
     }
 
-    // Face-reader grants: idempotent default-deny SELECT surface for applet
+    // Face-reader grants: idempotent default-deny SELECT surface for skill
     // faces (data_*/wiki_* tables + applet_* schemas). Best-effort.
     if let Err(e) = faces::ensure_skill_db_grants(pool).await {
         tracing::warn!("face reader grants failed: {e}");
@@ -194,9 +194,9 @@ async fn preflight(client: &Virtues) {
         tracing::warn!("Failed to probe search_vectors table: {}", e);
     }
 
-    // Skills saved before skills were applets become applets, before the
+    // Skills saved before skills were skills become skills, before the
     // catalog reads the state root.
-    // And any applet still written as a manifest.toml becomes a SKILL.md,
+    // And any skill still written as a manifest.toml becomes a SKILL.md,
     // which is the only form the catalog loads.
     let converted = crate::skill_templates::convert_state_root(pool).await;
     if crate::api::chat_skills::move_saved_skills() + converted > 0 {
@@ -692,7 +692,7 @@ fn public_routes() -> Router<AppState> {
             post(crate::api::pair::consume_handler),
         )
         .route("/auth/session", get(api::chat::auth_session_handler))
-        // Applet faces — the CORS-permissive, token-gated leaves only. The
+        // Skill faces — the CORS-permissive, token-gated leaves only. The
         // mint route is AUTHENTICATED (in protected_routes): the token is the
         // sole gate on the data door, so obtaining one must require owner auth.
         // The query bridge validates the token; the file routes serve inert
@@ -1981,7 +1981,7 @@ mod owner_proof_route_tests {
         assert!(body.contains("AI is not connected"), "{body}");
         let (status, _) = text(app.call(chat("admin", Some(&proof))).await.unwrap()).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "a replayed admin proof");
-        // An app from before admin was an applet asks for `sudo` and is told
+        // An app from before admin was a skill asks for `sudo` and is told
         // to update. Ordinary chat needs no proof.
         let (status, body) = text(app.call(chat("sudo", None)).await.unwrap()).await;
         assert_eq!(status, StatusCode::FORBIDDEN);

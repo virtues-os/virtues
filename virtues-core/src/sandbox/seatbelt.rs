@@ -12,14 +12,14 @@
 //!   sandbox. The server runs as the same account, so without this a run
 //!   could stop it.
 //! - The server's data denied by name: the state root, the lake, the code
-//!   workspaces, the applet state, the server's own sockets, the Postgres
+//!   workspaces, the skill state, the server's own sockets, the Postgres
 //!   cluster, and every login's home. Then the run's binds are allowed by
 //!   their host paths (read-only or writable, and connecting to a Unix
 //!   socket inside one), and its private scratch folder. Seatbelt applies
 //!   the last rule that matches, so a bind inside the state root opens that
 //!   folder and nothing beside it.
 //! - The program the run starts, by its own path and its real one, and no
-//!   other file of its folder. The door and the applet binaries live outside
+//!   other file of its folder. The door and the skill binaries live outside
 //!   the system's folders (`/usr/local/libexec/virtues` on an install), and
 //!   they link only system libraries.
 //! - No network, except the Postgres socket folder when the unit is allowed

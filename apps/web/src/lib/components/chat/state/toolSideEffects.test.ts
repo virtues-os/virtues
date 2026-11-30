@@ -100,7 +100,7 @@ describe('opening what the assistant made', () => {
 		expect(effects.collectNewSites([old, rebuilt])).toEqual([]);
 	});
 
-	it('leaves alone a setup with no view, a refused one, and other applet actions', () => {
+	it('leaves alone a setup with no view, a refused one, and other skill actions', () => {
 		const effects = new ToolSideEffects();
 		expect(effects.collectNewSites([])).toEqual([]);
 		const turns = [

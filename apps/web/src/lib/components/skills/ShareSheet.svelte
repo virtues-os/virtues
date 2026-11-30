@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * Share an applet's face or a page as a link anyone can open.
+	 * Share a skill's face or a page as a link anyone can open.
 	 *
 	 * The sheet shows what leaves before anything does: the page exactly as a
 	 * visitor sees it, its images and outside links, and anything that looks

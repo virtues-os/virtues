@@ -16,7 +16,7 @@
 //! Spend is read two ways, because the two ceilings answer different
 //! questions. The per-run ceiling ("this one run must not run away") is
 //! tracked in memory as `Usage` events arrive, so it can stop a loop
-//! mid-flight. The per-day ceiling ("this applet must not cost more than X a
+//! mid-flight. The per-day ceiling ("this skill must not cost more than X a
 //! day") is a pre-run question answered from `app_ai_calls` history.
 
 use sqlx::PgPool;
@@ -29,12 +29,12 @@ use crate::error::Result;
 pub const DEFAULT_SUBPROCESS_TIMEOUT: std::time::Duration =
     std::time::Duration::from_secs(300);
 
-/// The caps an applet declares. Every field optional; `None` means no limit.
+/// The caps a skill declares. Every field optional; `None` means no limit.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Limits {
     /// Ceiling on LLM spend within a single run, in micros-USD.
     pub max_llm_cost_micros: Option<i64>,
-    /// Ceiling on LLM spend by this applet across a rolling 24 hours.
+    /// Ceiling on LLM spend by this skill across a rolling 24 hours.
     pub max_llm_cost_per_day_micros: Option<i64>,
     /// Ceiling on run attempts in a rolling hour.
     pub max_runs_per_hour: Option<i64>,
@@ -72,12 +72,12 @@ impl Limits {
             max_llm_cost_micros: dollars_to_micros("max_llm_cost"),
             max_llm_cost_per_day_micros: dollars_to_micros("max_llm_cost_per_day"),
             max_runs_per_hour: count("max_runs_per_hour"),
-            // A bare `max_runs` is the spelling older applets were written
+            // A bare `max_runs` is the spelling older skills were written
             // with and the one a person reaches for. Read it as a daily cap,
             // the window someone means when they write "at most 50 runs".
             max_runs_per_day: count("max_runs_per_day").or_else(|| count("max_runs")),
             // `timeout_s` is what files carry; `timeout` is a spelling older
-            // chat-made applets have. Both are accepted; `timeout_s` wins.
+            // chat-made skills have. Both are accepted; `timeout_s` wins.
             timeout: l
                 .get("timeout_s")
                 .or_else(|| l.get("timeout"))
@@ -88,7 +88,7 @@ impl Limits {
     }
 
     /// The declared caps, in the words the preview gate and the detail page
-    /// show them. Empty when the applet declares none.
+    /// show them. Empty when the skill declares none.
     pub fn describe(&self) -> Vec<String> {
         let mut out = Vec::new();
         if let Some(c) = self.max_llm_cost_micros {
@@ -117,7 +117,7 @@ impl Limits {
         self.timeout.unwrap_or(DEFAULT_SUBPROCESS_TIMEOUT)
     }
 
-    /// True when this applet declares any LLM spend ceiling at all. Lets the
+    /// True when this skill declares any LLM spend ceiling at all. Lets the
     /// agent phase skip the bookkeeping entirely for the common uncapped case.
     pub fn caps_llm_spend(&self) -> bool {
         self.max_llm_cost_micros.is_some() || self.max_llm_cost_per_day_micros.is_some()
@@ -129,9 +129,9 @@ pub fn format_usd(micros: i64) -> String {
     format!("${:.2}", micros as f64 / 1_000_000.0)
 }
 
-/// LLM spend by this applet over the last 24 hours, in micros-USD.
+/// LLM spend by this skill over the last 24 hours, in micros-USD.
 ///
-/// Joins `app_ai_calls` to the applet through the run that spent it. Runs are
+/// Joins `app_ai_calls` to the skill through the run that spent it. Runs are
 /// never pruned, so this window is always complete.
 ///
 /// The `::bigint` cast is load-bearing: `SUM(bigint)` is `NUMERIC` in
@@ -151,9 +151,9 @@ pub async fn spend_micros_last_day(db: &PgPool, skill_id: &str) -> Result<i64> {
     Ok(total.unwrap_or(0))
 }
 
-/// Run attempts by this applet inside a rolling window.
+/// Run attempts by this skill inside a rolling window.
 ///
-/// Counts every row that represents an *attempt the applet made* — success,
+/// Counts every row that represents an *attempt the skill made* — success,
 /// error, and budget_exceeded. `skipped` is excluded deliberately: a run the
 /// gate turned away never consumed anything, and counting it would let a
 /// falsy condition on a two-minute poll exhaust a daily cap by lunchtime.

@@ -48,8 +48,8 @@
 		 *  stopped or failed: nothing landed. */
 		land?: boolean;
 		/**
-		 * What the turn runs as: "chat", or the name of the applet `/name`
-		 * picked. An applet turn goes out to the record by design, so the mark
+		 * What the turn runs as: "chat", or the name of the skill `/name`
+		 * picked. A skill turn goes out to the record by design, so the mark
 		 * starts a dimension up rather than waiting for the first tool.
 		 */
 		agentMode?: string;

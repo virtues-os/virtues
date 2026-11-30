@@ -29,7 +29,7 @@ pub(super) struct SqlResult {
 
 /// Run `sql`, with `with` in front of it when given: a data trigger's
 /// `WITH new_rows AS (…) ` (`scheduler::watch::Batch::cte`). `schema` is
-/// the applet's, whose own tables the SQL names without it.
+/// the skill's, whose own tables the SQL names without it.
 pub(super) async fn run(pool: &sqlx::PgPool, sql: &str, with: Option<&str>, schema: Option<&str>) -> Result<SqlResult> {
     use sqlx::{Column, Row};
     let fail = |e: String| Error::Other(format!("its SQL failed: {e}"));

@@ -1,12 +1,12 @@
 <!--
 	AppletSource — read the code that ran.
 
-	Every applet gets this, whatever its provenance. For the reader who wants it
+	Every skill gets this, whatever its provenance. For the reader who wants it
 	this is the point of an open appliance; for the reader who never opens it,
 	knowing it is there is the reassurance. Both are served by the same pane, so
 	it is not gated behind a developer mode.
 
-	Read-only. Editing an applet is a fork into the state root, which is a
+	Read-only. Editing a skill is a fork into the state root, which is a
 	different surface with a different lifecycle.
 -->
 <script lang="ts">

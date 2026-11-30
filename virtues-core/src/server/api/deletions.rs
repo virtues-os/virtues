@@ -2,7 +2,7 @@
 //! deletion card, Query and Settings · Deleted records call.
 //!
 //! Allowing a deletion and deleting rows in Query both need the
-//! app's owner proof, as the admin applet's commands do: any process on a
+//! app's owner proof, as the admin skill's commands do: any process on a
 //! paired Mac reaches the server as that Mac, and only the app can sign.
 //! Reading a deletion, setting one aside and lifting its tombstones do not.
 //!

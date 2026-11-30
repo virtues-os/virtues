@@ -216,14 +216,14 @@ pub async fn run(
                     }
                     match &actions_bin_src {
                         Some(src) => {
-                            refresh_named("applet binaries", src, &canonical(&dirs.skills_bin))
+                            refresh_named("skill binaries", src, &canonical(&dirs.skills_bin))
                         }
                         None => ui::warn("tarball carries no applets-bin/ — skipped"),
                     }
                 }
                 other => {
                     return Err(crate::Error::Other(format!(
-                        "--only {other}: unknown component (web, applets)"
+                        "--only {other}: unknown component (web, skills)"
                     )))
                 }
             }
@@ -711,7 +711,7 @@ pub async fn prepare(force: bool) -> Result<Prepared, crate::Error> {
     // survives on its open inodes, which is what makes this look harmless on a
     // live box and is exactly why it isn't: for the duration of the copy,
     // `current` names a half-written release, and anything that starts in that
-    // window — a restart, an applet subprocess, the health probe — reads it.
+    // window — a restart, a skill subprocess, the health probe — reads it.
     //
     // `upgrade --force` accepts that risk because reinstalling in place is its
     // whole purpose and it restarts into the result. Preparation has no such
@@ -1106,10 +1106,10 @@ impl InstallDirs {
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from(default))
         };
-        // Applets dir: honor whichever env var the box was provisioned with,
+        // Skills dir: honor whichever env var the box was provisioned with,
         // in the SAME order the runtime resolves it (skill_templates.rs /
         // skill_runner.rs try APPLETS_ first, then legacy ACTIONS_). A box
-        // installed before the actions→applets rename only sets the ACTIONS_
+        // installed before the actions→skills rename only sets the ACTIONS_
         // vars; defaulting straight to /applets here would refresh into a dir
         // the runtime never reads (the bug that stranded document_extraction
         // on a box). Falls through to the new default only when neither

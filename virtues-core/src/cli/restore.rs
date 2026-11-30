@@ -155,7 +155,7 @@ pub async fn run(
     // unit, writes the env file, and drives pg_restore). Root extracted the
     // files that `move_tree` moved or copied into place, so the restored trees
     // land root-owned while the service runs as `virtues`. Left
-    // that way, the box comes back up unable to write its own state: applet
+    // that way, the box comes back up unable to write its own state: skill
     // authoring fails with `mkdir failed: Permission denied` and lake writes
     // fail the same way. Hand ownership back before declaring success.
     //
@@ -182,12 +182,12 @@ pub async fn run(
 /// Run the system repairs, so the box matches the env file restore just
 /// wrote.
 ///
-/// The restricted Postgres logins that chat and applet SQL use have passwords
+/// The restricted Postgres logins that chat and skill SQL use have passwords
 /// derived from `VIRTUES_ENCRYPTION_KEY` (`database::restricted`). Postgres
 /// keeps roles for the whole cluster, so loading a dump never changes them.
 /// Restoring onto a reinstalled or new box brings back the archive's key while
 /// the logins still match the key the installer made, and the server cannot
-/// reset them itself. Every model and applet query would then fail until the
+/// reset them itself. Every model and skill query would then fail until the
 /// next upgrade or `sudo virtues migrate`. The `db-logins` repair reads the
 /// key from `<data dir>/virtues.env` on disk, the file `apply` wrote, so it
 /// follows the restored key.
@@ -277,7 +277,7 @@ fn ensure_room_to_unpack(archives: &[PathBuf]) -> Result<(), crate::Error> {
 /// fit beside the unpacked archive.
 ///
 /// `pg_restore` loads the database while the stage is still on disk, and a
-/// load that runs out of room stops halfway, after the lake, applets and env
+/// load that runs out of room stops halfway, after the lake, skills and env
 /// file have been replaced. `--clean` drops the current database first, so
 /// the load has the free space plus what that database takes. The dump's own
 /// size stands in for the restored database, which is larger once indexes are
@@ -480,7 +480,7 @@ fn db_command(program: &str) -> Command {
 
 /// Prove the database is reachable before destroying anything.
 ///
-/// `apply` replaces the lake, the applet state and the env file, and only THEN
+/// `apply` replaces the lake, the skill state and the env file, and only THEN
 /// loads the database. A connection failure at that last step therefore leaves
 /// a box with restored files and an untouched database — a half-restored state
 /// that looks like a completed restore until someone looks closely. It happened
@@ -524,12 +524,12 @@ pub(crate) fn apply(staging: &Path, targets: &Targets) -> Result<(), crate::Erro
         move_tree(&staged_lake, &lake.within())?;
     }
 
-    // Authored applets. Replace wholesale like the lake: the tarball is the
-    // intended state, and a merge would resurrect applets the user deleted.
+    // Authored skills. Replace wholesale like the lake: the tarball is the
+    // intended state, and a merge would resurrect skills the user deleted.
     let staged_skills = staging.join("applets");
     if is_staged_dir(&staged_skills) {
         println!(
-            "→ restoring authored applets at {}…",
+            "→ restoring authored skills at {}…",
             targets.skills.display()
         );
         let skills = Target::recreate(&targets.skills, "applets")?;
@@ -576,7 +576,7 @@ pub(crate) fn apply(staging: &Path, targets: &Targets) -> Result<(), crate::Erro
     Ok(())
 }
 
-/// A folder restore empties and fills, the lake or the applet folder, reached
+/// A folder restore empties and fills, the lake or the skill folder, reached
 /// through the folder it opened rather than through its name.
 ///
 /// The folder above it belongs to the service user, so code running as that
@@ -1371,7 +1371,7 @@ mod drill {
         assert_eq!(
             fs::read_to_string(skills.join("user/drill/manifest.json")).unwrap(),
             "{\"name\":\"drill\"}",
-            "applet state differs after restore"
+            "skill state differs after restore"
         );
         assert!(
             fs::read_to_string(&env_file).unwrap().contains(&box_key),
@@ -1819,7 +1819,7 @@ fn read_dirs(path: &Path) -> Vec<PathBuf> {
 /// Restore from a backup volume: the newest full archive, then every increment.
 ///
 /// A volume backup is not one file. The newest `full-*` carries the database,
-/// applet state and env; the lake arrives as `lake-*` increments, each holding
+/// skill state and env; the lake arrives as `lake-*` increments, each holding
 /// the files that were new when it was written. Every increment is therefore
 /// required — each file exists in exactly one — and they must be applied in
 /// order so that a file is never shadowed by an older copy of itself.
@@ -1882,7 +1882,7 @@ pub(crate) fn apply_from_volume(
     ensure_room_for_database(targets, &manifest)?;
 
     // Past this line is destructive. The full archive goes first: it replaces
-    // the database and applet state wholesale, so increments moved in before
+    // the database and skill state wholesale, so increments moved in before
     // it would survive into a restore whose database does not describe them.
     super::backup::begin_changes()?;
     apply(&full_staging, targets)?;

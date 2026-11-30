@@ -23,7 +23,7 @@
 	 *              the filter chip needs a colored dot and a checkbox, neither
 	 *              of which is an iconify name.
 	 *   words      `label`, and `description` beneath it when the row is
-	 *              explaining a choice rather than naming one (the applet
+	 *              explaining a choice rather than naming one (the skill
 	 *              "New" menu is three of these).
 	 *   trailing   `shortcut`, the `checked` tick, the `submenu` chevron, or
 	 *              anything else (`trailing` snippet).

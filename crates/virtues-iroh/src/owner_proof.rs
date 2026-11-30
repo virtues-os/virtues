@@ -2,7 +2,7 @@
 //! one request.
 //!
 //! A few server routes (revealing a password or a key, adding a device,
-//! changing the AI key, importing an applet package) need a fresh signature
+//! changing the AI key, importing a skill package) need a fresh signature
 //! from the app itself, because any process on a paired Mac can reach the
 //! server as that Mac through the app's loopback port, while only the app
 //! holds the device's key. The server issues a one-time nonce, the app signs

@@ -8,7 +8,7 @@
 //! What's in here:
 //!   - Binary version + uptime
 //!   - Last applied schema migration ID
-//!   - Applet subprocess health (running / errored / stopped per action)
+//!   - Skill subprocess health (running / errored / stopped per action)
 //!   - Last 10 `app_auth_event` rows (paired / revoked / key events)
 //!   - Subscription link state (api_key present? account linked?)
 //!   - Wallet snapshot (read locally — full wallet balance lives in

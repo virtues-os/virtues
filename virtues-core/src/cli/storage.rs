@@ -1,6 +1,6 @@
 //! Where this server's state locations are, as root sees them.
 //!
-//! Each location in `paths::STATE_LOCATIONS` (the lake, authored applets,
+//! Each location in `paths::STATE_LOCATIONS` (the lake, authored skills,
 //! the models folder, …) can be moved by a key in the env file. The service
 //! user can write that file, so a root process takes the locations from the
 //! install manifest instead (`state_paths`), which only root can write

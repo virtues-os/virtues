@@ -11,7 +11,7 @@
 	 *
 	 * What needs you is not here: it is on the new-chat page and in the Mac
 	 * app's notifications (`api/attention.rs`), and it is fixed on the page
-	 * of the source or applet that failed.
+	 * of the source or skill that failed.
 	 */
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';

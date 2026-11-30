@@ -47,7 +47,7 @@
  * edge, so the drop cursor draws the line it would draw there, and a drop
  * there goes through the same `land` as a drop on the text.
  *
- * A widget dragged by itself (an image, a figure, an applet) is ProseMirror's
+ * A widget dragged by itself (an image, a figure, a skill) is ProseMirror's
  * own drag, and it goes as a drag from its grip goes: nothing under the
  * pointer, its place dimmed, the drop taken here. The selection stays as it
  * was, as ProseMirror leaves it, until the widget lands and is selected.

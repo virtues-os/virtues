@@ -30,7 +30,7 @@ use crate::tools::{cli_reads, ToolContext, ToolExecutor};
 const MAX_CELL: usize = 60;
 
 /// A tool's data says it failed even when the call itself succeeded:
-/// `sql_write` returns `status: "error"`, an applet edit `"refused"`, the
+/// `sql_write` returns `status: "error"`, a skill edit `"refused"`, the
 /// check `"check_failed"`.
 fn failed_status(data: &Value) -> Option<String> {
     let status = data.get("status").and_then(Value::as_str)?;
@@ -197,7 +197,7 @@ impl Console {
         Ok(body.get("data").cloned().unwrap_or(Value::Null))
     }
 
-    /// Turn an applet on or off: the app's own Enable switch.
+    /// Turn a skill on or off: the app's own Enable switch.
     async fn set_enabled(&self, id: &str, on: bool) -> Result<Value, String> {
         self.send(reqwest::Method::PATCH, &format!("/api/skills/{id}"), &json!({ "enabled": on })).await
     }
@@ -405,7 +405,7 @@ impl Verbs {
         Ok(())
     }
 
-    /// Applet setup arguments from a folder, or from JSON on stdin (`-`).
+    /// Skill setup arguments from a folder, or from JSON on stdin (`-`).
     async fn draft_args(&self, path: &str) -> Result<(Value, Vec<Value>), String> {
         if path == "-" {
             let text = std::io::read_to_string(std::io::stdin()).map_err(|e| format!("reading stdin: {e}"))?;
@@ -413,7 +413,7 @@ impl Verbs {
             return Ok((args, Vec::new()));
         }
         if self.local.is_none() {
-            return Err("an applet folder is read on this machine; send its JSON on stdin with `-`".into());
+            return Err("a skill folder is read on this machine; send its JSON on stdin with `-`".into());
         }
         folder_args(std::path::Path::new(path)).await
     }
@@ -510,12 +510,12 @@ impl Verbs {
                     print_json(&data)?;
                 }
                 // Anything but a run that happened is an error here: a refused
-                // trigger or a disabled applet comes back with no run id, and
+                // trigger or a disabled skill comes back with no run id, and
                 // printing that as success is a silent no-op.
                 let status = data["status"].as_str().unwrap_or("");
                 match status {
                     "success" | "skipped" | "running" => {}
-                    "not_found" => return Err(format!("no enabled applet {id}; `virtues applet on {id}` turns it on")),
+                    "not_found" => return Err(format!("no enabled skill {id}; `virtues skill on {id}` turns it on")),
                     _ => {
                         let error = cell(&data["error"]);
                         return Err(if error.is_empty() { format!("the run ended: {status}") } else { error });
@@ -815,7 +815,7 @@ fn array_of(v: &Value) -> &[Value] {
     v.as_array().map(Vec::as_slice).unwrap_or(&[])
 }
 
-/// An applet folder as applet setup arguments, plus the findings only the
+/// A skill folder as skill setup arguments, plus the findings only the
 /// folder can have (a `SKILL.md` that does not load, or says something
 /// `setup` cannot write).
 ///

@@ -8,7 +8,7 @@
  * serves the frecency read that ⌘K ranks by.
  *
  * What counts:
- *   - a chat, page, project or applet route;
+ *   - a chat, page, project or skill route;
  *   - reached by a gesture of theirs — the shell marks opens the assistant
  *     made on their behalf, and those are dropped;
  *   - held for a few seconds. Flicking through tabs is not visiting them.
@@ -33,7 +33,7 @@ const DEDUPE_MS = 60_000;
 /** The frecency read is cached this long; ⌘K opens refresh it past this. */
 const FRECENCY_TTL_MS = 60_000;
 
-/** Visits are kept for chats, pages and projects (⌘K ranks these) and applets (Recent shows them). */
+/** Visits are kept for chats, pages and projects (⌘K ranks these) and skills (Recent shows them). */
 function parseVisit(route: string): { kind: VisitKind; id: string } | null {
 	const address = readAddress(route);
 	if (address) {

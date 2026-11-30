@@ -3,8 +3,8 @@
 //!
 //! The CLI's read verbs run their tools in the CLI process. Its write verbs
 //! cannot: a page edit has to go through the live Yjs document this process
-//! holds, applet setup reloads this process's applet catalog, and an
-//! applet run dispatches through this process's runner. A write made from
+//! holds, skill setup reloads this process's skill catalog, and an
+//! skill run dispatches through this process's runner. A write made from
 //! another process would land in the database behind all three, and the next
 //! save of an open page would put it back.
 //!

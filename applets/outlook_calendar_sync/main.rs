@@ -2,9 +2,9 @@
 //!
 //! Cron-driven, per-credential. Lists the owner's calendars, then reads each
 //! one's `calendarView` over a fixed window, 90 days back (the Google
-//! applet's full-sync reach) to 180 days ahead, and upserts every event in it.
+//! skill's full-sync reach) to 180 days ahead, and upserts every event in it.
 //! `calendarView` expands recurring series into their instances, as the
-//! Google applet's `singleEvents=true` does.
+//! Google skill's `singleEvents=true` does.
 //!
 //! Every run reads the whole window, so absence carries information: an event
 //! stored from this calendar inside the window that Graph no longer returns
@@ -17,7 +17,7 @@
 //! still exits clean. Only when every calendar fails, or the sign-in ended,
 //! does the run fail.
 //!
-//! The applet only reads. Its scopes are read-only, and virtues-api forwards
+//! The skill only reads. Its scopes are read-only, and virtues-api forwards
 //! only the GET calls listed in `SKILL.md`.
 
 mod transform;
@@ -113,7 +113,7 @@ async fn main() -> Result<()> {
         calendars.len()
     );
     if unknown_zone > 0 {
-        summary.push_str(&format!("; {unknown_zone} skipped for a time zone the applet cannot read"));
+        summary.push_str(&format!("; {unknown_zone} skipped for a time zone the skill cannot read"));
     }
     output_with_records(&summary, &input.config, changed as i64 + tombstoned as i64)
 }

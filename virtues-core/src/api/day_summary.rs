@@ -687,7 +687,7 @@ const DAY_WRITE_LOCK_CLASS: i32 = 0x6461_7977;
 /// of the core pool's five connections inside a transaction; and a session
 /// lock on a connection that went back to the pool would stay with whoever
 /// got that connection next. Dropping this closes the connection, which
-/// releases the lock on every exit path, a panic or a killed applet included
+/// releases the lock on every exit path, a panic or a killed skill included
 /// (the indexer's single-flight guard does the same).
 pub struct DayWriteLock(sqlx::PgConnection);
 

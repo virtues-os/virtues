@@ -1,4 +1,4 @@
-//! Spotify plays in `data_activity_listening`, shared by the two applets
+//! Spotify plays in `data_activity_listening`, shared by the two skills
 //! that write them: `spotify_import` (a data download) and
 //! `spotify_recent_sync` (the recently-played API).
 //!
@@ -7,7 +7,7 @@
 //! it. A download knows more than the sync does: how long the play actually
 //! ran, skips, shuffle, and podcasts. So an import replaces a row the sync
 //! wrote, the sync passes over a play an import already wrote, and neither
-//! applet ever changes a row an import wrote.
+//! skill ever changes a row an import wrote.
 
 use std::collections::HashSet;
 
@@ -55,7 +55,7 @@ pub fn stream_id(ended_at: DateTime<Utc>, uri: Option<&str>, text: &[&str]) -> S
     }
 }
 
-/// Which applet is writing, which decides what happens when a play's key is
+/// Which skill is writing, which decides what happens when a play's key is
 /// already here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Writer {

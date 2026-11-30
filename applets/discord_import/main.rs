@@ -2,7 +2,7 @@
 //! into `data_communication_message`.
 //!
 //! Manual-trigger only (no cron). `POST /api/imports/discord/upload` stages
-//! the upload and starts this applet with `payload = { "file_path": "..." }`.
+//! the upload and starts this skill with `payload = { "file_path": "..." }`.
 //!
 //! The file is the `package.zip` Discord emails after "Request all of my
 //! data". It holds only the owner's own sent messages, so every row is from

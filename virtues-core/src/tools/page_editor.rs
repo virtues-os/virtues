@@ -739,7 +739,7 @@ impl PageEditorTool {
     /// Editing a page is reversible (versions keep it) and local, so it runs
     /// freely with no permission prompt. Write-permission gating lives in
     /// the executor and applies only to destructive or outbound tools
-    /// (applet run and delete, among others).
+    /// (skill run and delete, among others).
     pub async fn edit_page(
         &self,
         arguments: serde_json::Value,
@@ -6923,7 +6923,7 @@ mod page_edit_eval {
     //!
     //! Twelve fixed edit tasks, each on a fresh copy of one fixture page,
     //! run through get_page_content and edit_page against the Standard
-    //! slot's model and the applet runner's (the Lite slot, its default).
+    //! slot's model and the skill runner's (the Lite slot, its default).
     //! The model is sent what a chat with the page open sends: the chat's
     //! page guidance (`agent::prompt::PAGE_TOOL_PROMPT`) and the open page's
     //! section (`api::chat::open_page_section`), so a change to either is

@@ -99,7 +99,7 @@ fn is_ready(t: &Value, has_sentences: bool) -> bool {
 /// Fireflies sends action items as one block of text: one item per line,
 /// often under a `**Name**` line that names who the items below it are for.
 /// Each item keeps that name as a prefix, "Nick: send the deck", the way the
-/// Fathom applet writes an assignee.
+/// Fathom skill writes an assignee.
 pub fn action_items(block: &str) -> Vec<String> {
     let mut owner: Option<String> = None;
     let mut items = Vec::new();

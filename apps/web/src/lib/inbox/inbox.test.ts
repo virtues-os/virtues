@@ -311,7 +311,7 @@ describe('buildItems', () => {
 		expect(at(note)).toBe(note.text);
 	});
 
-	it('marks a problem on your server with a warning, and a page an applet wrote with a page', () => {
+	it('marks a problem on your server with a warning, and a page a skill wrote with a page', () => {
 		const wrote: AttentionItem = { key: 'skill_new:r1', kind: 'skill_new', title: 'Morning brief wrote Monday', body: 'Open it to read the page.', route: '/applet/a' };
 		const items = buildItems({ tasks: [], notes: [], attention: [alert, wrote], active: new Set(), now: NOW });
 		const glyph = (key: string) => items.find((i) => i.key === `attention:${key}`)?.glyph;

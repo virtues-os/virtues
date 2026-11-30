@@ -1,7 +1,7 @@
 //! What kind of turn a chat request is: resolved once, asked everywhere.
 //!
 //! The wire carries `agentMode` as a string ("chat", or the name of the
-//! applet `/name` picked), and some chats override it by id: the interview's chat is always
+//! skill `/name` picked), and some chats override it by id: the interview's chat is always
 //! the interviewer, the getting-started room is the setup guest or, once the
 //! interview has begun inside it, the interviewer. [`ChatMode::resolve`] makes
 //! that decision once, in the handler; every mode-dependent choice after it
@@ -20,7 +20,7 @@ use crate::api::getting_started;
 /// Per-turn tool budgets in plain chat. Four searches: Anthropic puts a
 /// simple factual question at one to three, and the chat prompt asks for one
 /// parallel batch plus at most one more — and says "four" in words, which
-/// `the_chat_search_cap_is_the_one_the_prompt_states` holds it to. Applets
+/// `the_chat_search_cap_is_the_one_the_prompt_states` holds it to. Skills
 /// are uncapped here; their ceilings are steps, cost and time.
 pub(crate) const CHAT_TOOL_CAPS: &[(&str, u32)] = &[
     ("web_search", 4),
@@ -51,7 +51,7 @@ fn connected_mac_tools() -> Vec<&'static str> {
 /// Chat's tools: every model-facing tool but `think`. The chat model reasons
 /// natively, so a `think` call buys nothing it would not have thought anyway
 /// and costs a whole extra step, with the prompt and history re-sent. An
-/// applet that wants it lists it, as `deep-research` does.
+/// skill that wants it lists it, as `deep-research` does.
 fn chat_tools() -> Vec<serde_json::Value> {
     crate::tools::get_tool_definitions_for_llm()
         .into_iter()
@@ -69,9 +69,9 @@ pub enum ChatMode {
     Interview,
     /// The getting-started room: its own prompt and tools, no data.
     GettingStarted,
-    /// An applet `/name` starts (`api::chat_skills`): its body, tools and
+    /// A skill `/name` starts (`api::chat_skills`): its body, tools and
     /// ceilings shape the turn. Deep research and the owner's admin shell are
-    /// the shipped applets `deep-research` and `admin`.
+    /// the shipped skills `deep-research` and `admin`.
     Skill(SkillTurn),
 }
 
@@ -84,11 +84,11 @@ pub struct Limits {
     pub tool_timeout: Duration,
 }
 
-/// What the wire's mode field names before any applet: the modes, and the old
-/// names a client from before admin and deep research were applets sends.
-/// [`ChatMode::from_wire`] reads these first, so an applet the box did not
+/// What the wire's mode field names before any skill: the modes, and the old
+/// names a client from before admin and deep research were skills sends.
+/// [`ChatMode::from_wire`] reads these first, so a skill the box did not
 /// ship may not take one as its `/name`: an imported `sudo` would start the
-/// real admin applet, and a skill of yours named `new-applet` would start the
+/// real admin skill, and a skill of yours named `new-applet` would start the
 /// skill that writes skills, which had that name until 2026-11-22.
 pub(crate) const RESERVED_CHAT_NAMES: &[&str] =
     &["chat", "interview", "local", getting_started::AGENT_MODE, "sudo", "deep_research", "new-applet"];
@@ -101,7 +101,7 @@ impl ChatMode {
             "chat" => return Self::Chat,
             "interview" => return Self::Interview,
             getting_started::AGENT_MODE => return Self::GettingStarted,
-            // What a client from before these were applets sends, and the
+            // What a client from before these were skills sends, and the
             // name the skill that writes skills had until 2026-11-22.
             "sudo" => ADMIN_SKILL,
             "new-applet" => CREATE_SKILL,
@@ -155,7 +155,7 @@ impl ChatMode {
     /// low effort and has a search budget. Effort governs how many tool calls
     /// a model makes as well as how long it thinks, and chat ran at the
     /// provider default — high, on most — which is how "what's on tonight"
-    /// became thirteen searches. Applets keep the model's default and no
+    /// became thirteen searches. Skills keep the model's default and no
     /// caps.
     pub fn limits(&self) -> Limits {
         let spend = |micros: i64, minutes: u64| TurnBudget {
@@ -164,7 +164,7 @@ impl ChatMode {
             tool_caps: &[],
         };
         let (max_steps, budget, thinking) = match self {
-            // An applet's ceilings come from its folder.
+            // A skill's ceilings come from its folder.
             Self::Skill(skill) => (
                 skill.max_steps,
                 spend((skill.max_cost_usd * 1_000_000.0).round() as i64, skill.max_minutes),
@@ -196,7 +196,7 @@ impl ChatMode {
             Self::Chat => {
                 let mut tools = chat_tools();
                 tools.extend(tools_named(&connected_mac_tools()));
-                // The applets it may load, when there are any.
+                // The skills it may load, when there are any.
                 tools.extend(crate::tools::use_skill::definition());
                 tools
             }
@@ -217,14 +217,14 @@ impl ChatMode {
         }
     }
 
-    /// The owner's bypass, `ToolContext.sudo`: a turn of a shipped applet
+    /// The owner's bypass, `ToolContext.sudo`: a turn of a shipped skill
     /// that lists `sudo`, which is `admin`. The reader refuses `sudo` from any
     /// other folder, and `shipped` is checked again here.
     pub fn is_sudo(&self) -> bool {
         matches!(self, Self::Skill(a) if a.shipped && a.tools.iter().any(|t| t == "sudo"))
     }
 
-    /// The applet a `/name` turn follows, whose files alone `use_skill`
+    /// The skill a `/name` turn follows, whose files alone `use_skill`
     /// reads in it.
     pub fn skill_name(&self) -> Option<&str> {
         match self {
@@ -248,7 +248,7 @@ impl ChatMode {
 
     /// Which model tier the turn runs on.
     ///
-    /// The mode decides, and nothing guesses per turn. An applet that
+    /// The mode decides, and nothing guesses per turn. A skill that
     /// declares `model: deep`, such as `deep-research`, is the rare, slow,
     /// high-stakes turn the strong tier exists for; everything else is
     /// Standard. Deciding per turn instead would mean switching models inside
@@ -274,7 +274,7 @@ pub(crate) mod tests {
             .collect()
     }
 
-    /// An applet turn as a folder would shape it, so the Applet arm is
+    /// A skill turn as a folder would shape it, so the Skill arm is
     /// exercised through this.
     pub(crate) fn fixture_skill() -> ChatMode {
         ChatMode::Skill(SkillTurn {
@@ -328,7 +328,7 @@ pub(crate) mod tests {
         for name in ["chat", "admin", "deep-research", "interview", "getting_started"] {
             assert_eq!(ChatMode::from_wire(name).wire_name(), name);
         }
-        // A client from before the two modes were applets.
+        // A client from before the two modes were skills.
         assert_eq!(ChatMode::from_wire("sudo").wire_name(), "admin");
         assert_eq!(ChatMode::from_wire("deep_research").wire_name(), "deep-research");
         assert!(matches!(ChatMode::from_wire("interview"), ChatMode::Interview));
@@ -345,7 +345,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// No applet may shadow a built-in mode's name, and each shipped one
+    /// No skill may shadow a built-in mode's name, and each shipped one
     /// `/name` starts resolves to itself.
     #[test]
     fn every_chat_skill_resolves_to_itself() {
@@ -372,7 +372,7 @@ pub(crate) mod tests {
         assert!(matches!(ChatMode::from_wire("new-applet"), ChatMode::Skill(ref a) if a.name == "new-skill"));
     }
 
-    /// A shipped applet `/weekly-review` starts runs as a turn shaped by its
+    /// A shipped skill `/weekly-review` starts runs as a turn shaped by its
     /// folder: its body, its tools, its `limit`.
     #[test]
     fn weekly_review_runs_from_its_skill_folder() {
@@ -444,18 +444,18 @@ pub(crate) mod tests {
     /// and the model visibly deliberated over them, so every tool belongs to
     /// a group with a ceiling, and every mode has a total, in characters of
     /// the JSON exactly as `ChatMode::tools()` serializes it. A definition
-    /// holds what a model needs to call the tool and no more; the applet
+    /// holds what a model needs to call the tool and no more; the skill
     /// tool's setup instruction is the one long description, and it replaced
     /// a 2,500-word guide fetched by a second call. A tool in any mode — chat,
-    /// interview, getting started, local or an applet —
-    /// must join a group here, and a new mode or shipped chat applet must join `MODES`:
+    /// interview, getting started, local or a skill —
+    /// must join a group here, and a new mode or shipped chat skill must join `MODES`:
     /// unbudgeted tools and modes fail the test.
     #[test]
     fn tool_definitions_stay_inside_their_budgets() {
         // (group, tools, ceiling). A group's size is measured per mode: the
         // tools of it that mode offers.
         const GROUPS: &[(&str, &[&str], usize)] = &[
-            // One tool for every applet action, chosen by `action`; setup's
+            // One tool for every skill action, chosen by `action`; setup's
             // line is the whole instruction for writing one. Raised 150 on
             // 2026-10-27 for setup's invoke, tools and model, and 200 on
             // 2026-10-28 for the three data triggers, and 400 on 2026-11-20
@@ -463,7 +463,7 @@ pub(crate) mod tests {
             // loaded from another host. Raised 300 on 2026-11-22 for a view
             // that is the background behind a new chat.
             ("skills", &["skill"], 3_850),
-            // The applets chat may load, listed by name and description. The
+            // The skills chat may load, listed by name and description. The
             // shipped catalog has none; a box's grows to the cap in
             // `use_applet_tool`.
             ("use_skill", &["use_skill"], 4_800),
@@ -523,26 +523,26 @@ pub(crate) mod tests {
         ];
         // (mode's wire name, total ceiling). Chat's was the sum of its group
         // ceilings, and rose 1,300 on 2026-10-27 for `use_skill` listing the
-        // four shipped chat applets; the applets a box adds grow it toward
+        // four shipped chat skills; the skills a box adds grow it toward
         // that group's ceiling, which this test cannot see. Rose 750 on
         // 2026-11-18 for show's purposes and the charts skill's line in
         // `use_skill`, and 700 more the same day for
         // delete_data and the delete-data skill's line. Rose 4,900 on
         // 2026-11-19 for the Gmail and Calendar tools and the next-step
         // card. Rose 200 on 2026-11-20 for `use_skill` listing the
-        // insight-report applet. Rose 300 on 2026-11-21 with sql_query, and
+        // insight-report skill. Rose 300 on 2026-11-21 with sql_query, and
         // 900 more the same day with sql_query, show and pages. Rose 300 on
-        // 2026-11-22 with the applets group. The rest sit just above their
+        // 2026-11-22 with the skills group. The rest sit just above their
         // 2026-09-29 size.
         const MODES: &[(&str, usize)] = &[
             ("chat", 31_750),
             ("interview", 1_500),
             ("getting_started", 2_200),
             ("local", 0),
-            // The shipped chat applets, each just above its 2026-10-22 size as a
+            // The shipped chat skills, each just above its 2026-10-22 size as a
             // skill; admin and deep research just above their size as modes,
             // less what admin no longer lists. Clarity review just above its
-            // size when it shipped on 2026-10-28. New skill is the applet
+            // size when it shipped on 2026-10-28. New skill is the skill
             // tool alone, so it follows that group's ceiling.
             // Each mode with sql_query rose 200 on 2026-11-30 with that group.
             ("admin", 10_000),
@@ -632,9 +632,9 @@ pub(crate) mod tests {
             let want = if name == "deep-research" { ModelSlot::Deep } else { ModelSlot::Standard };
             assert_eq!(mode.slot(), want, "{name}");
         }
-        assert_eq!(fixture_skill().slot(), ModelSlot::Deep, "an applet's `model: deep` is honoured");
+        assert_eq!(fixture_skill().slot(), ModelSlot::Deep, "a skill's `model: deep` is honoured");
 
-        // An applet that lists sudo but did not ship is not a sudo turn, even
+        // A skill that lists sudo but did not ship is not a sudo turn, even
         // if a folder got past the reader.
         let ChatMode::Skill(mut not_shipped) = fixture_skill() else { unreachable!() };
         not_shipped.tools.push("sudo".into());

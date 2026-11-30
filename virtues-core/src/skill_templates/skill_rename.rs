@@ -1,4 +1,4 @@
-//! Rewriting saved skill files for the rename from "applet" to "skill".
+//! Rewriting saved skill files for the rename from "skill" to "skill".
 //!
 //! Migration 0128 renamed the tables (`app_applets` to `app_skills` and the
 //! rest) and each skill's own schema (`applet_<name>` to `skill_<name>`), and

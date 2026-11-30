@@ -2,7 +2,7 @@
 //! `data_activity_listening`.
 //!
 //! Manual-trigger only (no cron). `POST /api/imports/spotify/upload` stages
-//! the upload and starts this applet with `payload = { "file_path": "..." }`.
+//! the upload and starts this skill with `payload = { "file_path": "..." }`.
 //!
 //! The file is the zip Spotify emails, or one JSON file from inside it. Both
 //! downloads are read: the extended streaming history and the account data
@@ -119,7 +119,7 @@ async fn write_plays(pool: &PgPool, plays: &[Play]) -> Result<u64> {
 }
 
 // The recently-played sync's shaping, so the tests below can show that the
-// two applets meet on one row.
+// two skills meet on one row.
 #[cfg(test)]
 #[path = "../spotify_recent_sync/transform.rs"]
 mod recent_transform;

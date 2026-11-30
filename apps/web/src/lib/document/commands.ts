@@ -46,7 +46,7 @@ export interface TreeCommand extends MenuCommand {
 export interface TreeCommandHost {
 	/** The file picker, for an image or any file; the files go at `pos`. */
 	pickFiles(kind: 'image' | 'file', pos: number): void;
-	/** The applets to insert, at `pos`. */
+	/** The skills to insert, at `pos`. */
 	pickSkill(pos: number): void;
 	/** The mention picker at `pos`. */
 	mention(pos: number): void;
@@ -286,8 +286,8 @@ export function insertEntity(editor: Editor, range: Range, entity: PickedEntity)
 }
 
 /**
- * The applets with a face, as commands that insert one where `at` is when
- * one is chosen: where the Applet command ran, wherever edits made while
+ * The skills with a face, as commands that insert one where `at` is when
+ * one is chosen: where the Skill command ran, wherever edits made while
  * the list was open have moved it. If the text it was in is gone, at the
  * caret.
  */
@@ -620,7 +620,7 @@ export const ListBackspace = Extension.create({
 
 /**
  * Backspace and Delete at a block's edge never take a widget or a code
- * block with them in one key. Beside a widget (an image, an applet, a file,
+ * block with them in one key. Beside a widget (an image, a skill, a file,
  * a rule) they select it, drawn as selected, and the next key deletes it,
  * as a table is selected before it goes. Beside a
  * code block they move the caret into it, and from a code block's edge

@@ -320,7 +320,7 @@ function isOwnerProofRefusal(e: unknown): boolean {
 
 export type SkillTrigger = 'cron' | 'manual' | 'tool' | 'api' | 'webhook' | 'message' | 'data' | 'after';
 
-/** A data trigger: the applet starts on rows in one of your data tables. */
+/** A data trigger: the skill starts on rows in one of your data tables. */
 export interface SkillWatch {
 	table: string;
 	/** `new` rows, a time `before` each row starts, or a time after it ends. */
@@ -356,7 +356,7 @@ export interface SkillRun {
 	created_at: string;
 }
 
-/** Requests to one host through an applet run's egress proxy. */
+/** Requests to one host through a skill run's egress proxy. */
 export interface HostRequests {
 	host: string;
 	requests: number;
@@ -376,7 +376,7 @@ export interface SkillLastRun {
 }
 
 /**
- * Which of the four things made this applet — the facet lists and filters use.
+ * Which of the four things made this skill — the facet lists and filters use.
  *
  * Derived server-side, not stored: `owner` is the write-authority field
  * (reconcile overwrites and GCs `system` rows, leaves `user`/`ai` alone), and
@@ -392,7 +392,7 @@ export interface Skill {
 	id: string;
 	owner: 'system' | 'user' | 'ai';
 	name: string;
-	/** The applet's one-sentence intent, from its SKILL.md — what it is for,
+	/** The skill's one-sentence intent, from its SKILL.md — what it is for,
 	 *  in the user's terms. The list row's plain-English line and the detail
 	 *  headline. */
 	description: string | null;
@@ -404,9 +404,9 @@ export interface Skill {
 	/** Its data trigger, when its file has one. */
 	watch?: SkillWatch | null;
 	memory: string | null;
-	/** Set when the applet is one source connection's fan-out (OAuth/API-key). */
+	/** Set when the skill is one source connection's fan-out (OAuth/API-key). */
 	credential_id: string | null;
-	/** Set when the applet is one paired device's ingest webhook (iOS/Mac). */
+	/** Set when the skill is one paired device's ingest webhook (iOS/Mac). */
 	device_id: string | null;
 	origin: SkillOrigin;
 	/** What it is to the person who meets it, as the server decides it. */
@@ -415,16 +415,16 @@ export interface Skill {
 	 *  binary by `function_name`. Null when the action uses the function_name
 	 *  shortcut. */
 	command: string[] | null;
-	/** A shipped applet you changed: its prompt or schedule is yours, kept
+	/** A shipped skill you changed: its prompt or schedule is yours, kept
 	 *  apart from the shipped file so a shipped fix still reaches the rest.
 	 *  `reset` in a patch returns it to what ships. */
 	has_override?: boolean;
 	/** Lifecycle: null = forever · "once" = archive after first success ·
 	 *  anything else = SQL boolean checked after each success. */
 	until: string | null;
-	/** Set when the lifecycle completed; archived applets are disabled. */
+	/** Set when the lifecycle completed; archived skills are disabled. */
 	archived_at: string | null;
-	/** The scheduled slot this applet currently owes. Null when it has no
+	/** The scheduled slot this skill currently owes. Null when it has no
 	 *  schedule, or the scheduler has not seen it yet. Far enough in the past
 	 *  means it was expected and didn't run. */
 	next_due_at: string | null;
@@ -432,18 +432,18 @@ export interface Skill {
 	 *  skipped. Not the same as the last run's `started_at`: a catch-up run at
 	 *  07:12 handles the 06:00 slot. */
 	last_slot_at: string | null;
-	/** True when the applet folder ships a face/ (sandboxed-iframe HTML UI). */
+	/** True when the skill folder ships a face/ (sandboxed-iframe HTML UI). */
 	has_face: boolean;
-	/** The named keys the applet declares (`secrets` in its manifest), each
+	/** The named keys the skill declares (`secrets` in its manifest), each
 	 *  with whether the owner has set it. Names only. On the single-applet
 	 *  response; absent from list rows and from boxes older than the field. */
 	secrets?: { name: string; is_set: boolean }[];
 	/** The last 10 run statuses, newest first — the card's pulse. Comes with
-	 *  the row so the list does not fetch it per applet. */
+	 *  the row so the list does not fetch it per skill. */
 	pulse: SkillRun['status'][];
-	/** The last successful run's summary — what the applet last produced. */
+	/** The last successful run's summary — what the skill last produced. */
 	last_success_summary: string | null;
-	/** LLM spend charged to this applet over the last 7 days, in micros-USD.
+	/** LLM spend charged to this skill over the last 7 days, in micros-USD.
 	 *  0 for everything deterministic, which is most of them. `null` means the
 	 *  box could not read it — NOT that it was free; render those differently
 	 *  from a real zero or the column quietly reassures. */
@@ -626,10 +626,10 @@ export function applyUpdate(): Promise<ApplyUpdateResponse> {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Applets
+// Skills
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** POST /api/admin/reconcile — re-reads manifests and upserts applet rows. */
+/** POST /api/admin/reconcile — re-reads manifests and upserts skill rows. */
 export function adminReconcile(): Promise<{ upserted: number }> {
 	return apiSend<{ upserted: number }>('POST', '/admin/reconcile');
 }
@@ -642,7 +642,7 @@ export interface PatchSkillBody {
 	config?: Record<string, unknown>;
 	triggers?: SkillTrigger[];
 	memory?: string | null;
-	/** Remove your changes to a shipped applet. */
+	/** Remove your changes to a shipped skill. */
 	reset?: boolean;
 }
 
@@ -650,7 +650,7 @@ export function patchSkill(id: string, patch: PatchSkillBody): Promise<Skill> {
 	return apiSend<Skill>('PATCH', `/skills/${encodeURIComponent(id)}`, patch);
 }
 
-/** The owner opened an applet's page, which clears its "new" Inbox item. */
+/** The owner opened a skill's page, which clears its "new" Inbox item. */
 export async function markSkillSeen(id: string): Promise<void> {
 	await request(`/skills/${encodeURIComponent(id)}/seen`, { method: 'POST' });
 }
@@ -662,8 +662,8 @@ export async function deleteSkill(id: string, dropData = false): Promise<void> {
 	});
 }
 
-/** One line of an applet's log: consecutive runs that shared an outcome,
- *  counted. `occurrences > 1` means the applet repeated itself — which on a
+/** One line of a skill's log: consecutive runs that shared an outcome,
+ *  counted. `occurrences > 1` means the skill repeated itself — which on a
  *  real box is most of history, since a poll that finds nothing still records
  *  a run. An agent's output varies, so its entries never group. */
 export interface SkillLogEntry {
@@ -695,7 +695,7 @@ export interface RunMade {
 	change: 'made' | 'changed';
 }
 
-/** A page an applet's runs wrote, with the last time one of them did. */
+/** A page a skill's runs wrote, with the last time one of them did. */
 export interface SkillPage {
 	page_id: string;
 	title: string;
@@ -703,7 +703,7 @@ export interface SkillPage {
 	run_id: string;
 }
 
-/** The pages an applet wrote, most recently written first. */
+/** The pages a skill wrote, most recently written first. */
 export function getSkillPages(id: string): Promise<SkillPage[]> {
 	return apiGet<SkillPage[]>(`/skills/${encodeURIComponent(id)}/pages`);
 }
@@ -712,13 +712,13 @@ export function getSkillLog(id: string, limit = 50): Promise<SkillLogEntry[]> {
 	return apiGet<SkillLogEntry[]>(`/skills/${encodeURIComponent(id)}/log`, { limit });
 }
 
-/** Say something to an applet — the `message` wake. Returns once the run row
+/** Say something to a skill — the `message` wake. Returns once the run row
  *  exists; the agent turn continues detached. */
 export function messageSkill(id: string, message: string): Promise<{ run_id: string | null; status: string }> {
 	return apiSend('POST', `/skills/${encodeURIComponent(id)}/message`, { message });
 }
 
-/** The private tables an applet owns — shown on the delete confirm so the user
+/** The private tables a skill owns — shown on the delete confirm so the user
  *  can choose whether to also drop its data. Empty when it owns none. */
 export interface SkillData {
 	schema: string | null;
@@ -753,8 +753,8 @@ export async function runSkill(
 	return res.json();
 }
 
-// ── Applet source ───────────────────────────────────────────────────────────
-// Reading the code that ran. Every applet, whatever its provenance.
+// ── Skill source ───────────────────────────────────────────────────────────
+// Reading the code that ran. Every skill, whatever its provenance.
 
 export interface SkillSourceFile {
 	path: string;
@@ -778,7 +778,7 @@ export async function getSkillSource(id: string): Promise<SkillSourceListing> {
 }
 
 /**
- * Copy a shipped applet onto this box so it can be changed. Reverting is
+ * Copy a shipped skill onto this box so it can be changed. Reverting is
  * deleting the copy; the shipped version is never touched.
  */
 export async function forkSkill(id: string): Promise<{ status: string; dir: string }> {
@@ -869,13 +869,13 @@ export async function revokeCredential(id: string): Promise<void> {
 
 // Keys (api/keys.rs)
 
-/** A named key an applet can be given (`OPENAI_API_KEY`). Names only. */
+/** A named key a skill can be given (`OPENAI_API_KEY`). Names only. */
 export interface KeyItem {
 	name: string;
 	is_set: boolean;
 	/** When the value last changed; null for a declared key not yet set. */
 	updated_at: string | null;
-	/** The applets that declare it, by name. */
+	/** The skills that declare it, by name. */
 	used_by: string[];
 }
 
@@ -1010,7 +1010,7 @@ export interface StreamHealth {
 	display_name: string;
 	/** never = source never connected · live = data in last 24h ·
 	 *  stalled = was flowing this week, silent for a day · idle = nothing in 7d ·
-	 *  blocked = the applet writing this stream is failing, so the emptiness has
+	 *  blocked = the skill writing this stream is failing, so the emptiness has
 	 *  a known cause and must not be drawn as quiet. */
 	status: 'never' | 'live' | 'stalled' | 'idle' | 'blocked';
 	total: number;
@@ -1023,7 +1023,7 @@ export interface StreamHealth {
 	/** At least one of those sources is connected. Distinguishes "nothing
 	 *  provides this" from "provided, but switched off or not yet delivering". */
 	connected: boolean;
-	/** Why the stream is `blocked`, from the failing applet's last run. */
+	/** Why the stream is `blocked`, from the failing skill's last run. */
 	blocked_reason?: string | null;
 	/** No source writes it, yet rows exist — the box computes it from other
 	 *  streams, so "connect something" is the wrong advice. */
@@ -2731,7 +2731,7 @@ export interface RefSearchResult {
 	created_at?: string;
 }
 
-/** An applet `/name` starts, as the composer's `/` menu lists it
+/** A skill `/name` starts, as the composer's `/` menu lists it
  *  (`GET /api/composer/skills`). */
 export interface SkillSummary {
 	name: string;
@@ -3590,7 +3590,7 @@ export function searchUnsplash<T = unknown>(body: Record<string, unknown>): Prom
 // Publications — pages the owner shared through the door (api::publications)
 // ============================================================================
 
-/** What a link shares: an applet's face or a page. */
+/** What a link shares: a skill's face or a page. */
 export type ShareProducer = { kind: 'skill' | 'page' | 'chat'; id: string };
 
 function producerParams(p: ShareProducer): Record<string, string> {
@@ -3623,7 +3623,7 @@ export interface SharedQuery {
 	sample: Record<string, unknown>[];
 }
 
-/** What sharing an applet's page would send, before anything leaves. */
+/** What sharing a skill's page would send, before anything leaves. */
 export interface SharePreview {
 	title: string;
 	/** The page as it will appear, or null when it cannot be shared as it is. */
@@ -3639,7 +3639,7 @@ export interface SharePreview {
 	/** Images not stored in Drive (from another site, or a file that never arrived), left out of the shared copy. */
 	images_left_out: number;
 	/**
-	 * A block page's applets, audio, video and files, which stay on the
+	 * A block page's skills, audio, video and files, which stay on the
 	 * server. Absent from a server older than block pages.
 	 */
 	embeds_left_out?: number;

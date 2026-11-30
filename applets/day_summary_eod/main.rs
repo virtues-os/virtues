@@ -89,7 +89,7 @@ async fn main() -> Result<()> {
             // history, a mail archive, a re-cut — puts months of Junes in front
             // of last night, and `yesterday` is simply never reached: not at the
             // maintenance hour, not at any hour, until the whole backlog is gone.
-            // It is not a stall anyone sees, either, because the applet reports
+            // It is not a stall anyone sees, either, because the skill reports
             // success every hour while writing 1997.
             //
             // Measured on a real box on 2026-09-22: the nine most recent days had
@@ -288,7 +288,7 @@ async fn main() -> Result<()> {
     );
 
     // Stash the last processed date so later cron runs can observe progress.
-    // The runner saves the returned config to the applet's `state`, which the
+    // The runner saves the returned config to the skill's `state`, which the
     // next run reads back, so a `date` left in it would pin every scheduled
     // run to that day. Strip it: a date override lasts one run.
     let mut config = input.config.clone();

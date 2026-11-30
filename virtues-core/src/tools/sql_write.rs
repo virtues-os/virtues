@@ -18,8 +18,8 @@ const SQL_MAX: usize = 16 * 1024;
 const RETURN_ROWS_MAX: usize = 500;
 
 /// `timezone` is the owner's; it only puts returned times on their clock.
-/// `run_id` is the applet run the write is part of, which records the rows it
-/// wrote so the run can show them. `schema` is the applet whose turn or run
+/// `run_id` is the skill run the write is part of, which records the rows it
+/// wrote so the run can show them. `schema` is the skill whose turn or run
 /// this is: its own tables need no schema in the statement.
 pub async fn execute(
     pool: &PgPool,
@@ -59,8 +59,8 @@ pub async fn execute(
     };
     // `public` is never on the search path, so an unqualified name cannot
     // fall through to it even on PG versions where PUBLIC holds
-    // create-in-public. With no applet to write for, every name is
-    // qualified; an applet's own schema alone lets its tables go without.
+    // create-in-public. With no skill to write for, every name is
+    // qualified; a skill's own schema alone lets its tables go without.
     for setup in ["SET LOCAL statement_timeout = '5s'", "SET LOCAL search_path = ''"] {
         if let Err(e) = sqlx::query(setup).execute(&mut *tx).await {
             return Ok(fail(&format!("setup failed: {e}")));
@@ -146,7 +146,7 @@ fn fail(msg: &str) -> ToolResult {
     ToolResult::success(serde_json::json!({
         "status": "error",
         "error": msg,
-        "hint": "sql_write can only touch tables in skill_* schemas (create them with the applet tool's setup action, tables)",
+        "hint": "sql_write can only touch tables in skill_* schemas (create them with the skill tool's setup action, tables)",
     }))
 }
 
@@ -163,7 +163,7 @@ mod tests {
         assert_eq!(target_table("WITH x AS (SELECT 1) INSERT INTO t VALUES (1)"), None);
     }
 
-    /// An applet's own write names its table without the schema, and
+    /// A skill's own write names its table without the schema, and
     /// `public` is still out of reach.
     #[sqlx::test]
     async fn an_skills_write_names_its_own_tables_without_the_schema(pool: PgPool) {

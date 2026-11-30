@@ -36,7 +36,7 @@ const PAGE_SIZE: u32 = 50;
 const MAX_PAGES: usize = 5;
 /// How many times one request waits out a "too many requests" answer.
 const RATE_LIMIT_TRIES: u32 = 4;
-/// Where the cursor is kept in the applet's config: Unix milliseconds.
+/// Where the cursor is kept in the skill's config: Unix milliseconds.
 const CURSOR_KEY: &str = "after_ms";
 
 const SIGN_IN_REFUSED: &str = "Spotify refused the sign-in; connect your Spotify app again.";

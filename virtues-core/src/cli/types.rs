@@ -109,7 +109,7 @@ pub enum AgentKeyCmd {
     /// Let an agent (Claude Code, Codex) reach this box with a key.
     ///
     /// The key goes to its own user, `virtues-agent`, and can run only the
-    /// data verbs: query, search, schema, write, applet, page. No shell, no
+    /// data verbs: query, search, schema, write, skill, page. No shell, no
     /// forwarding, nothing else. Run with sudo.
     Add {
         /// The public key file (`.pub`), or `-` for stdin.
@@ -507,7 +507,7 @@ pub enum Commands {
     },
 
     /// Show or change where this server keeps its state: the lake, authored
-    /// applets, models and the other state folders.
+    /// skills, models and the other state folders.
     ///
     /// A location set here is written to install.json and the env file
     /// together, so root commands and the server agree. Requires root.
@@ -743,9 +743,9 @@ pub enum Commands {
         out: OutputArgs,
     },
 
-    /// Insert, update or delete rows in an applet's own tables.
+    /// Insert, update or delete rows in a skill's own tables.
     ///
-    /// Runs as the applet writer role: `skill_*` schemas only, never your
+    /// Runs as the skill writer role: `skill_*` schemas only, never your
     /// record. Pass `-` to read the SQL from stdin. Needs the virtues server
     /// running on this machine.
     Write {

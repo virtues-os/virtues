@@ -1,12 +1,12 @@
 //! Meetings from a meeting tool (Fathom, Fireflies.ai, Granola) as rows of
 //! `data_communication_transcription`.
 //!
-//! Each vendor applet turns its API's answer into a [`Meeting`], and
+//! Each vendor skill turns its API's answer into a [`Meeting`], and
 //! [`write_meetings`] stores one row per meeting. The row is marked
 //! `source_table = 'meeting'` ([`virtues::transcript::MEETING_TABLE`]), so
 //! readers that measure this server's own recorded audio leave it out.
 //!
-//! The module also holds what the three applets share around the writer: the
+//! The module also holds what the three skills share around the writer: the
 //! watermark they read from, and an HTTP call that waits out "too many
 //! requests" and fails clearly when the vendor refuses the pasted key.
 
@@ -210,7 +210,7 @@ async fn flush(db: &PgPool, rows: &[&Row]) -> Result<(usize, usize)> {
     Ok((added, inserted.len() - added))
 }
 
-/// Where the watermark lives in the applet's config.
+/// Where the watermark lives in the skill's config.
 pub const WATERMARK_KEY: &str = "watermark";
 
 /// How far back the first run reads.

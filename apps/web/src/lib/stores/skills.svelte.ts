@@ -1,6 +1,6 @@
 /**
- * The applets list, held once for every surface that shows it: the Applets
- * table, the Home sidebar's list under Applets, and the problem badge on the
+ * The skills list, held once for every surface that shows it: the Skills
+ * table, the Home sidebar's list under Skills, and the problem badge on the
  * Home rail tile. Each used to fetch on its own, and three copies of one list
  * can disagree about whether something is broken.
  */
@@ -14,8 +14,8 @@ class SkillsStore {
 	error = $state<string | null>(null);
 	private inflight: Promise<void> | null = null;
 
-	/** Applets you made, newest problems first, then by name. The built-in and
-	 *  source applets stay in Settings > Applets. */
+	/** Skills you made, newest problems first, then by name. The built-in and
+	 *  source skills stay in Settings > Skills. */
 	mine = $derived(
 		this.list
 			.filter((a) => isYours(a) && !a.archived_at)

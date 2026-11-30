@@ -25,7 +25,7 @@
 //!   card and clears the breaker that stops a failing card being retried.
 //! - `GET /ws/terminal` and `POST /api/terminal/paste`, a shell on the box as
 //!   the service user, who has passwordless sudo.
-//! - `POST /api/chat` when the turn resolves to the admin applet
+//! - `POST /api/chat` when the turn resolves to the admin skill
 //!   (`ChatMode::is_sudo`), and the Allow on one of its commands
 //!   (`POST /api/chats/:id/permissions` with a `sudo:` grant). An admin turn
 //!   runs root commands. Those two check with [`proven`] and [`check`] in

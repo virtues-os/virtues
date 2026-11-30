@@ -16,7 +16,7 @@ use crate::types::Timestamp;
 
 /// Everything one headless run needs.
 pub struct HeadlessJob<'a> {
-    /// Names the run in logs: an applet id or a task id.
+    /// Names the run in logs: a skill id or a task id.
     pub label: &'a str,
     pub model: String,
     pub system_prompt: String,
@@ -32,7 +32,7 @@ pub struct HeadlessJob<'a> {
     pub max_cost_micros: Option<i64>,
     /// `app_ai_calls.feature` for the run's model calls.
     pub feature: &'static str,
-    /// `app_ai_calls.applet_run_id`, for an applet run.
+    /// `app_ai_calls.applet_run_id`, for a skill run.
     pub skill_run_id: Option<String>,
 }
 
@@ -276,8 +276,8 @@ pub const RUN_INSTRUCTION: &str = "Run your action instruction now.";
 
 /// Ends the conversation on this wake's own turn, after whatever the chat
 /// already holds: the person's message when they sent one, the instruction
-/// otherwise. Without a turn of its own a run on a chat-linked applet ended on
-/// the applet's last reply, which the model reads as text to continue, and a
+/// otherwise. Without a turn of its own a run on a chat-linked skill ended on
+/// the skill's last reply, which the model reads as text to continue, and a
 /// message sent to it was never read at all.
 ///
 /// Providers (Bedrock, zai) also require the first non-system message to be a

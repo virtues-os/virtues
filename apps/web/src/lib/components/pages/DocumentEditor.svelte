@@ -142,7 +142,7 @@
 	let slashPos = $state({ x: 0, y: 0 });
 	let slashQuery = $state("");
 	let slashFrom = 0;
-	/** The applets to insert, when the Applet command asked for them; otherwise the commands. */
+	/** The skills to insert, when the Skill command asked for them; otherwise the commands. */
 	let skillList = $state<TreeCommand[] | null>(null);
 	/** Where the menus over the page opened, held to the page as it scrolls (`placeMenus`). */
 	let slashPin: Pinned | null = null;
@@ -447,7 +447,7 @@
 	}
 
 	/**
-	 * The menus opened at a place in the page (the `/` menu, the applet
+	 * The menus opened at a place in the page (the `/` menu, the skill
 	 * list, the `@` picker, the inline writer's prompt) go where that place
 	 * is now: each is placed once, by screen coordinates, and the page
 	 * scrolls under it.

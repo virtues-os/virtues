@@ -1,4 +1,4 @@
-//! Bookmark enrichment cron applet (agents/record/bookmarks.md).
+//! Bookmark enrichment cron skill (agents/record/bookmarks.md).
 //!
 //! Drains `data_content_bookmark.enrichment_status = 'pending'`: fetch the
 //! page, compose an extraction record, write it back. The `content_bookmark`
@@ -7,7 +7,7 @@
 //!
 //! All real work lives in [`virtues::bookmark_enrichment::run_enrichment_job`];
 //! this binary is the subprocess wrapper for the runner's stdin/stdout
-//! contract. It has to live in core rather than here because the applet role
+//! contract. It has to live in core rather than here because the skill role
 //! (`virtues_applet_writer`) cannot write `data_*` tables.
 
 use anyhow::Result;

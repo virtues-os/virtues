@@ -40,7 +40,7 @@ use crate::fetch;
 use crate::image_reading::{self, parse_record, ExtractionRecord, Loaded};
 use virtues_registry::models::ModelSlot;
 
-/// Bookmarks enriched in one run. Small on purpose: the applet is on a cron, so
+/// Bookmarks enriched in one run. Small on purpose: the skill is on a cron, so
 /// a modest batch every few minutes drains a backlog without one run holding a
 /// subprocess open for an hour.
 const BATCH_SIZE: i64 = 20;
@@ -82,7 +82,7 @@ const STALE_CLAIM_SECS: f64 = 900.0;
 /// related-links.
 const MAX_PROMPT_CHARS: usize = 12_000;
 
-/// What one run did. Reported in the applet's run summary.
+/// What one run did. Reported in the skill's run summary.
 #[derive(Debug, Default, Clone, Serialize)]
 pub struct EnrichmentSummary {
     pub enriched: usize,

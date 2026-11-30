@@ -2,7 +2,7 @@
 //!
 //! Two artifact kinds land on the drive, and they have opposite lifetimes:
 //!
-//! - **`full-<ts>.tar.gz.age`** — database, applet state, env file. Written
+//! - **`full-<ts>.tar.gz.age`** — database, skill state, env file. Written
 //!   every run, complete every time, and pruned freely: the newest one
 //!   supersedes the rest.
 //! - **`lake-<ts>.tar.gz.age`** — the lake files added since the last run.
@@ -662,7 +662,7 @@ pub async fn run_cli(
                 // current truth; leaving a stale error in place pinned the UI to
                 // `failing` (which derive_state ranks above everything) for as
                 // long as the drive stayed unplugged, and made the nightly
-                // applet exit non-zero forever. Staleness is already carried
+                // skill exit non-zero forever. Staleness is already carried
                 // honestly by the backup's age.
                 mark_detached(&pool, &volume.id).await;
             }
@@ -799,7 +799,7 @@ async fn verify_volume_marker(
 
 /// Conservative size estimate for the full archive, for the space guard.
 ///
-/// `pg_database_size` plus the applet tree. Both are pre-compression figures and
+/// `pg_database_size` plus the skill tree. Both are pre-compression figures and
 /// the archive is gzipped, so this over-estimates — which is the correct
 /// direction for a guard. Falls back to a fixed allowance rather than zero when
 /// the database cannot be measured: a guard that silently becomes a no-op is

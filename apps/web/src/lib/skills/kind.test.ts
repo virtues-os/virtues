@@ -1,4 +1,4 @@
-// Where an applet opens and where it is listed, from the kind the server
+// Where a skill opens and where it is listed, from the kind the server
 // gives it. Every name is invented.
 import { describe, expect, it } from 'vitest';
 import { inSitesDoor, isPlainSite, optionsOf, pageOf } from './kind';
@@ -6,7 +6,7 @@ import { inSitesDoor, isPlainSite, optionsOf, pageOf } from './kind';
 const parts = (over: Record<string, unknown> = {}) =>
 	({ kind: 'skill', schedule: null, watch: null, triggers: ['manual', 'message'], command: null, agent: null, ...over }) as Parameters<typeof isPlainSite>[0];
 
-describe('the kind of an applet', () => {
+describe('the kind of a skill', () => {
 	it('opens each kind at an address that says the word', () => {
 		expect(pageOf({ ...parts({ kind: 'site' }), id: 'applet_user__water_log' })).toBe('/site/water_log');
 		expect(pageOf({ ...parts({ kind: 'site' }), id: 'applet_star_map' })).toBe('/site/star_map');

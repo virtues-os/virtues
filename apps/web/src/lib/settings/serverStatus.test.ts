@@ -31,21 +31,21 @@ describe('the opening sentence', () => {
 		expect(lead.guide?.href).toContain('/docs/operate/recovery');
 	});
 
-	it('puts an almost full disk before backups and applets', () => {
+	it('puts an almost full disk before backups and skills', () => {
 		const lead = serverLead({ ...well, disk: full, backup: backup('none'), skillsNeedingYou: ['Garden watering'] });
 		expect(lead.kind).toBe('disk');
 		expect(lead.sub).toBe('20 GB of 500 GB is left. A shorter time under Keep recordings deletes older audio once it is transcribed.');
 		expect(lead.action?.route).toBe('/virtues/data');
 	});
 
-	it('puts a failed backup before a missing one, and both before applets', () => {
+	it('puts a failed backup before a missing one, and both before skills', () => {
 		expect(serverLead({ ...well, backup: backup('failing'), skillsNeedingYou: ['Garden watering'] }).kind).toBe('backup-failing');
 		expect(serverLead({ ...well, backup: backup('none') }).kind).toBe('backup-none');
 		expect(serverLead({ ...well, backup: backup('never', null) }).kind).toBe('backup-never');
 		expect(serverLead({ ...well, backup: backup('stale', 9 * 86_400) }).sentence).toBe('Your last backup finished 9 days ago.');
 	});
 
-	it('names one applet that needs you, and does not count several', () => {
+	it('names one skill that needs you, and does not count several', () => {
 		expect(serverLead({ ...well, skillsNeedingYou: ['Garden watering'] }).sentence).toBe('Garden watering needs you.');
 		expect(serverLead({ ...well, skillsNeedingYou: ['Garden watering', 'Reading list'] }).sentence).toBe('Some of what your server runs needs you.');
 	});
@@ -85,7 +85,7 @@ describe('the row values', () => {
 		expect(searchValue(search(false, false))).toBe('Not answering');
 	});
 
-	it('names an applet that needs you', () => {
+	it('names a skill that needs you', () => {
 		expect(skillsValue(null)).toBeUndefined();
 		expect(skillsValue([])).toBe('Running on schedule');
 		expect(skillsValue(['Garden watering'])).toBe('Garden watering needs you');

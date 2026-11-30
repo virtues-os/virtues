@@ -70,7 +70,7 @@ pub enum ModelSlot {
     ///
     /// Spelled `chat` before 2026-10-05. That name is still read where it was
     /// persisted or sent by an older peer — a BYO credential's model map, an
-    /// applet manifest, the cloud slot map — via [`ModelSlot::legacy_name`].
+    /// skill manifest, the cloud slot map — via [`ModelSlot::legacy_name`].
     Standard,
     /// The strong tier: the rare, slow, high-stakes turns (deep research, a
     /// skill that declares `model: deep`). Picked by the mode, never guessed
@@ -234,7 +234,7 @@ pub fn default_model_for_slot(slot: ModelSlot) -> &'static str {
         // the gateway, so this slot is effectively Gemini-only.
         //
         // RE-VALIDATED 2026-08-27 on four real 5-minute recordings pulled from
-        // a box, using the applet's own prompt and `reasoning_effort: "low"`.
+        // a box, using the skill's own prompt and `reasoning_effort: "low"`.
         // It stays, and the freshness report will keep saying it is nine
         // versions behind, which is the wrong reading of these numbers:
         //
@@ -245,7 +245,7 @@ pub fn default_model_for_slot(slot: ModelSlot) -> &'static str {
         //
         // 3.6 is the one to keep out, and the gateway says why before you spend
         // a cent: its `reasoning_options` is null, so the `reasoning_effort`
-        // the applet sends is silently ignored and it thinks 1,869 tokens per
+        // the skill sends is silently ignored and it thinks 1,869 tokens per
         // clip at 2.4x the latency. That is the "only tier whose thinking
         // budget the gateway honors" line from the original bench, still true —
         // check `reasoning_options` before benching an Omni candidate.
@@ -342,7 +342,7 @@ mod tests {
     }
 
     /// `chat` was the Standard slot's name until 2026-10-05, and it is still
-    /// stored on boxes (BYO model maps, applet manifests). It must keep
+    /// stored on boxes (BYO model maps, skill manifests). It must keep
     /// parsing, and `coding` — a slot nothing ever called — must not.
     #[test]
     fn slot_names_parse_with_the_legacy_spelling() {

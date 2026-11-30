@@ -7,7 +7,7 @@
 //! such as a Mac, is found the same way as a Linux box with the default.
 //!
 //! Folders under the root that a dev checkout also needs (the lake, maps,
-//! authored applets) go through [`state_path`], which is the one place a dev
+//! authored skills) go through [`state_path`], which is the one place a dev
 //! fallback is decided.
 
 use std::ffi::OsString;
@@ -281,12 +281,12 @@ pub fn models_dir() -> PathBuf {
 ///    and odd layouts.
 /// 2. `name` under the state root, when the state root exists.
 /// 3. In a debug build only, `dev` resolved against virtues-core's source
-///    folder, so `make dev`, `cargo test` and an applet binary run from any
+///    folder, so `make dev`, `cargo test` and a skill binary run from any
 ///    folder all name the same place.
 /// 4. `name` under the state root, even though the root does not exist yet.
 ///
 /// Keying step 2 on the root rather than on `name` matters: the lake or the
-/// applets folder legitimately does not exist on a server that has never
+/// skills folder legitimately does not exist on a server that has never
 /// written one, and falling back to a source path there would put data
 /// somewhere the server never reads.
 ///

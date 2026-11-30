@@ -1,5 +1,5 @@
 //! Converting a `manifest.toml` folder into a `SKILL.md` folder, keeping what
-//! the applet does.
+//! the skill does.
 //!
 //! The skill keeps its rows, runs, memory, state and tables: its id becomes
 //! its name, and the id the old reader gave it is its former id, which
@@ -13,7 +13,7 @@
 //!   becomes `on <the next time it fires>`; a SQL `until` is dropped, as the
 //!   plan decided.
 //! - `tool` in `triggers` becomes `invoke: assistant`, and `invoke` is always
-//!   written, so a converted prompt applet does not appear in the `/` menu.
+//!   written, so a converted prompt skill does not appear in the `/` menu.
 //!   A folder with nothing to run (no prompt, `command` or `condition`) gets
 //!   `invoke: none`, a plain site, because the reader refuses
 //!   `invoke: assistant` there.
@@ -81,11 +81,11 @@ pub(crate) fn skill_md_for(
         (Some(cron), until) => {
             triggers.push(format!("cron {cron}"));
             if let Some(u) = until.filter(|u| !u.is_empty()) {
-                notes.push(format!("`until = \"{u}\"` was dropped: an applet no longer ends on a SQL check."));
+                notes.push(format!("`until = \"{u}\"` was dropped: a skill no longer ends on a SQL check."));
             }
         }
         (None, Some(u)) if !u.is_empty() && !u.eq_ignore_ascii_case("once") => {
-            notes.push(format!("`until = \"{u}\"` was dropped: an applet no longer ends on a SQL check."));
+            notes.push(format!("`until = \"{u}\"` was dropped: a skill no longer ends on a SQL check."));
         }
         _ => {}
     }
@@ -269,13 +269,13 @@ fn recover(root: &Path) {
         let text = match std::fs::read_to_string(&journal) {
             Ok(t) => t,
             Err(e) => {
-                tracing::error!(journal = %journal.display(), error = %e, "an applet conversion journal could not be read");
+                tracing::error!(journal = %journal.display(), error = %e, "a skill conversion journal could not be read");
                 continue;
             }
         };
         let mut lines = text.lines();
         let (Some(dir), Some(new_dir)) = (lines.next(), lines.next()) else {
-            tracing::error!(journal = %journal.display(), "an applet conversion journal is incomplete; it was written before the folder moved, so it is removed");
+            tracing::error!(journal = %journal.display(), "a skill conversion journal is incomplete; it was written before the folder moved, so it is removed");
             let _ = std::fs::remove_file(&journal);
             continue;
         };
@@ -292,9 +292,9 @@ fn recover(root: &Path) {
             Ok(()) => {
                 let _ = std::fs::remove_dir_all(&staging);
                 let _ = std::fs::remove_file(&journal);
-                tracing::info!(dir, "recovered an interrupted applet conversion");
+                tracing::info!(dir, "recovered an interrupted skill conversion");
             }
-            Err(e) => tracing::error!(dir, error = %e, "an interrupted applet conversion could not be recovered; its old folder is at {}", backup.display()),
+            Err(e) => tracing::error!(dir, error = %e, "an interrupted skill conversion could not be recovered; its old folder is at {}", backup.display()),
         }
     }
 }
@@ -351,7 +351,7 @@ pub(crate) fn next_once(cron: &str, tz: chrono_tz::Tz, now: chrono::DateTime<chr
 }
 
 /// Convert every `manifest.toml` folder in the state root: the person's own
-/// applets, imports, and anything an older box wrote. Run before the catalog
+/// skills, imports, and anything an older box wrote. Run before the catalog
 /// reads the root, at boot and on each reload, so a folder that arrives as a
 /// manifest (an import, a restored backup) is a `SKILL.md` by the time it
 /// loads. A folder that cannot convert is logged and left as it was, and
@@ -393,10 +393,10 @@ pub async fn convert_state_root(pool: &sqlx::PgPool) -> usize {
     for dir in dirs {
         match convert_folder(&root, &dir, false, &next) {
             Ok(c) => {
-                tracing::info!(from = %dir, to = %c.dir, notes = %c.notes.join(" "), "converted an applet to SKILL.md");
+                tracing::info!(from = %dir, to = %c.dir, notes = %c.notes.join(" "), "converted a skill to SKILL.md");
                 converted += 1;
             }
-            Err(why) => tracing::error!(dir = %dir, why = %why, "an applet's manifest.toml could not convert to SKILL.md; it is not loaded"),
+            Err(why) => tracing::error!(dir = %dir, why = %why, "a skill's manifest.toml could not convert to SKILL.md; it is not loaded"),
         }
     }
     converted
@@ -409,7 +409,7 @@ mod tests {
     /// The shipped tree was converted with `convert_folder` on 2026-10-27,
     /// and checked then to load with the same id, schedule, prompt, command,
     /// source, writes, owner, triggers, limits and model. No manifest is
-    /// left, every applet loads, and none landed in the `/` menu by mistake.
+    /// left, every skill loads, and none landed in the `/` menu by mistake.
     #[test]
     fn the_shipped_tree_is_all_skill_md() {
         let shipped = super::super::shipped_root();
@@ -430,7 +430,7 @@ mod tests {
             assert_eq!(models, calls_a_model.contains(&dir.as_str()), "{dir}: `models:` is for exactly these programs");
             loaded += 1;
         }
-        assert!(loaded >= 30, "only {loaded} applets loaded");
+        assert!(loaded >= 30, "only {loaded} skills loaded");
     }
 
     /// A one-off becomes `on <date>`, a condition becomes a `gate`, and a
@@ -538,7 +538,7 @@ mod tests {
     }
 
     /// An import's folder kept its hyphens in the old id, so the converted
-    /// file pins it as its former id; a chat-made applet's needs no pin.
+    /// file pins it as its former id; a chat-made skill's needs no pin.
     #[test]
     fn an_imported_skill_keeps_its_id() {
         let root = tempfile::tempdir().unwrap();

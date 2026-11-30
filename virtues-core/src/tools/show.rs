@@ -154,7 +154,7 @@ fn invalid(msg: impl Into<String>) -> ToolError {
 
 /// `timezone` is the owner's, as for sql_query: the SQL's dates and labels
 /// are read in it.
-/// `schema` is the applet whose run or turn this is, whose own tables the
+/// `schema` is the skill whose run or turn this is, whose own tables the
 /// SQL names without it.
 pub async fn execute(
     sql_query: &SqlQueryTool,

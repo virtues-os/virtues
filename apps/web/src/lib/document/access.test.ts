@@ -856,7 +856,7 @@ describe('keyboard paths', () => {
 			expect(source, file).toMatch(/aria-valuenow=/);
 			expect(source, file).toMatch(/onkeydown=\{resizeByKey\}/);
 		}
-		// An applet's height has a way that is no drag at all.
+		// A skill's height has a way that is no drag at all.
 		expect(read('../components/pages/nodes/SkillNode.svelte')).toMatch(/id: "height-short"/);
 	});
 
@@ -1587,7 +1587,7 @@ describe('printing', () => {
 		expect(css).toMatch(/\.doc-prose mark \{\s+-webkit-print-color-adjust: exact;\s+print-color-adjust: exact;/);
 	});
 
-	it('an applet that never mounted prints as a box naming it, not the height its frame reserves', () => {
+	it('a skill that never mounted prints as a box naming it, not the height its frame reserves', () => {
 		expect(printCss()).toMatch(/\.doc-applet-placeholder \{\s+height: auto !important;/);
 	});
 
@@ -1709,7 +1709,7 @@ describe('keys a markdown page has', () => {
 	// showed it first.
 	for (const [kind, html] of [
 		['an image', '<img src="/api/media/harbour.png" alt="Harbour">'],
-		['an applet', '<virtues-applet ref="sleep-week" height="200"></virtues-applet>'],
+		['a skill', '<virtues-applet ref="sleep-week" height="200"></virtues-applet>'],
 		['a file', '<virtues-file src="/api/media/plan.pdf" data-name="plan.pdf"></virtues-file>'],
 		['a rule', '<hr>'],
 	]) {

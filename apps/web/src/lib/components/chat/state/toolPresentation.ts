@@ -10,7 +10,7 @@
  *
  * DEPTH is how far a call goes, in ThinkingMark's dots: 3 reasons in place
  * with what is loaded, 4 goes out to something (the record, the web, a file,
- * an applet), 5 is the fan-out itself. The WORDS say what kind of work it is.
+ * a skill), 5 is the fan-out itself. The WORDS say what kind of work it is.
  * Keeping those orthogonal is what stops this needing twenty states.
  */
 
@@ -68,7 +68,7 @@ interface Presentation {
 	say: [string, string] | Describe;
 }
 
-/** The applet tool's line for each `action`, `[live, done]`. */
+/** The skill tool's line for each `action`, `[live, done]`. */
 const SKILL_SAY: Record<string, [string, string]> = {
 	list: ["Checking what's set up", "Checked what's set up"],
 	get: ["Checking what's set up", "Checked what's set up"],
@@ -161,7 +161,7 @@ const TOOLS: Record<string, Presentation> = {
 	sudo: {
 		noun: "your server",
 		depth: 4,
-		// The command itself, not a paraphrase: in the admin applet this line
+		// The command itself, not a paraphrase: in the admin skill this line
 		// is how the owner sees what ran on their server.
 		say: (input, live, short) => {
 			const command = ((input.command as string) || "").trim().split("\n")[0];

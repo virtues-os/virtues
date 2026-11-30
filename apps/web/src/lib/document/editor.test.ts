@@ -1517,7 +1517,7 @@ describe('node views', () => {
 		expect(source).toMatch(/<Ref displayName=\{label\} url=\{to\}/);
 	});
 
-	it('an applet is mounted only once it scrolls into view, and AppletNode draws FaceFrame', async () => {
+	it('a skill is mounted only once it scrolls into view, and AppletNode draws FaceFrame', async () => {
 		const observers: { cb: IntersectionObserverCallback; el?: Element }[] = [];
 		vi.stubGlobal(
 			'IntersectionObserver',
@@ -1540,7 +1540,7 @@ describe('node views', () => {
 			const skill = observers.find((o) => o.el?.classList.contains('doc-widget-site'));
 			const placeholder = skill?.el?.querySelector('.doc-applet-placeholder');
 			expect(placeholder?.textContent).toBe('sleep-week');
-			// Named once its name is read, as the mounted applet is named, and
+			// Named once its name is read, as the mounted skill is named, and
 			// as it prints if it never mounts.
 			await settle();
 			expect(placeholder?.textContent).toBe('Sleep this week');
@@ -3299,7 +3299,7 @@ describe('the page moving under a panel, a menu or a picker', () => {
 		expect(toast.error).toHaveBeenCalledOnce();
 	});
 
-	it('an applet picked from the list lands where the Applet command ran', async () => {
+	it('a skill picked from the list lands where the Skill command ran', async () => {
 		const { editor, phone } = twoDevices('<h2>Trip to Lisbon</h2><p>Lunch with Nick on Friday.</p>');
 		await settle();
 		const end = posIn(editor, 'Lunch with Nick on Friday.', 'Lunch with Nick on Friday.'.length);

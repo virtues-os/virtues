@@ -31,7 +31,7 @@ pub struct WikiPerson {
     pub id: String,
     pub name: String,
     pub content: Option<String>,
-    /// Machine-written wikipedia-style record (entity_article applet). Never
+    /// Machine-written wikipedia-style record (entity_article skill). Never
     /// user-edited — `content`/`notes` carry the user's own writing.
     pub article: Option<String>,
     pub article_updated_at: Option<DateTime<Utc>>,

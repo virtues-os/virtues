@@ -40,7 +40,7 @@ pub struct StreamHealth {
     pub display_name: String,
     /// `never` | `live` | `stalled` | `idle` | `blocked`.
     ///
-    /// `blocked` outranks every freshness verdict: it means the applet that
+    /// `blocked` outranks every freshness verdict: it means the skill that
     /// writes this stream is failing, so the emptiness has a known cause and
     /// must not be drawn as quiet.
     pub status: String,
@@ -64,7 +64,7 @@ pub struct StreamHealth {
     /// streams (a sessionizer). "Connect something" is the wrong advice here,
     /// so the UI must not offer it.
     pub derived: bool,
-    /// Why this stream is `blocked`, verbatim from the failing applet's last
+    /// Why this stream is `blocked`, verbatim from the failing skill's last
     /// run. `None` for every other status.
     pub blocked_reason: Option<String>,
     /// For the stays stream only: how much of the week's tracked time its
@@ -295,7 +295,7 @@ pub async fn stream_health(db: &Database) -> Result<Vec<StreamHealth>> {
     }
 
     // Streams whose writer is failing. Without this, freshness alone decides
-    // the verdict — and a stream whose applet has errored on every run for
+    // the verdict — and a stream whose skill has errored on every run for
     // three days has exactly the row counts of one with nothing to say, so it
     // was reported as `idle`. That is the surface on /home and /sources, which
     // means this is where "blocked" was being rendered as "quiet".
@@ -330,10 +330,10 @@ pub async fn stream_health(db: &Database) -> Result<Vec<StreamHealth>> {
     Ok(out)
 }
 
-/// Ontologies whose writing applet's most recent run failed, mapped to that
+/// Ontologies whose writing skill's most recent run failed, mapped to that
 /// run's error text.
 ///
-/// Keyed on the LATEST run per applet rather than a failure count: one error
+/// Keyed on the LATEST run per skill rather than a failure count: one error
 /// followed by a success is a transient the user need not see, while a failing
 /// latest run means the stream is not being written right now. The error text
 /// is passed through verbatim — "Permission denied (os error 13)" is exactly

@@ -1,25 +1,25 @@
-//! Applets `/name` starts in chat: `SKILL.md` folders whose `invoke`
+//! Skills `/name` starts in chat: `SKILL.md` folders whose `invoke`
 //! includes `chat` (`skill_templates::chat_skills`).
 //!
-//! `/name` runs the applet as a turn of the chat it was typed in, not as a
+//! `/name` runs the skill as a turn of the chat it was typed in, not as a
 //! headless run: its body rides in the turn's tail as the prompt, and its
 //! tools, ceilings and model shape the turn ([`AppletTurn`]). The composer
 //! sends the name as `agent_mode`; `ChatMode::from_wire` resolves it here.
 //!
 //! The person's own skills, which `save_skill` wrote to
-//! `<state root>/skills/<name>/SKILL.md` before skills were applets, move once
-//! into `<state root>/user/<name>/` as applets ([`move_saved_skills`]).
+//! `<state root>/skills/<name>/SKILL.md` before skills were skills, move once
+//! into `<state root>/user/<name>/` as skills ([`move_saved_skills`]).
 
 use serde::Serialize;
 use virtues_registry::models::ModelSlot;
 
-/// The shape of a turn an applet runs in: what the chat needs from it.
+/// The shape of a turn a skill runs in: what the chat needs from it.
 #[derive(Debug, Clone)]
 pub struct SkillTurn {
     /// What follows the `/`, and what the composer sends as `agent_mode`.
     pub name: String,
     pub description: String,
-    /// The prompt, appended to the turn's tail inside `<applet name="…">`.
+    /// The prompt, appended to the turn's tail inside `<skill name="…">`.
     pub body: String,
     /// The tools the turn may call.
     pub tools: Vec<String>,
@@ -30,12 +30,12 @@ pub struct SkillTurn {
     pub slot: ModelSlot,
     /// An icon id for the `/` menu.
     pub icon: Option<String>,
-    /// It ships with the box. Only a shipped applet can make a sudo turn
+    /// It ships with the box. Only a shipped skill can make a sudo turn
     /// (`ChatMode::is_sudo`).
     pub shipped: bool,
 }
 
-/// An applet as the composer's `/` menu lists it. The wire shape is the one
+/// A skill as the composer's `/` menu lists it. The wire shape is the one
 /// the menu read when these were skills, so an older client still reads it.
 #[derive(Debug, Clone, Serialize)]
 pub struct MenuEntry {
@@ -44,7 +44,7 @@ pub struct MenuEntry {
     pub icon: Option<String>,
     /// `shipped` or `authored`.
     pub source: &'static str,
-    /// The applet's id, so the Skills page can say which skills `/name`
+    /// The skill's id, so the Skills page can say which skills `/name`
     /// starts and under what name.
     pub skill_id: String,
 }
@@ -53,27 +53,27 @@ pub struct MenuEntry {
 pub struct Menu {
     /// Under the name the menu has always read.
     pub skills: Vec<MenuEntry>,
-    /// The applet that writes applets, which the menu pins below the list as
+    /// The skill that writes skills, which the menu pins below the list as
     /// its "create" row instead of listing.
     pub create: Option<MenuEntry>,
 }
 
-/// The shipped applet that helps the person write one of their own.
+/// The shipped skill that helps the person write one of their own.
 pub const CREATE_SKILL: &str = "new-skill";
 
-/// The shipped applet that runs commands on the server as its admin.
+/// The shipped skill that runs commands on the server as its admin.
 pub const ADMIN_SKILL: &str = "admin";
 
-/// The shipped applet that investigates and writes a cited report.
+/// The shipped skill that investigates and writes a cited report.
 pub const DEEP_RESEARCH_SKILL: &str = "deep-research";
 
-/// The step ceiling for a turn an applet starts. The format has no key for
-/// it (agents/plan/applet-shape.md keeps steps internal), so the applet's
+/// The step ceiling for a turn a skill starts. The format has no key for
+/// it (agents/plan/applet-shape.md keeps steps internal), so the skill's
 /// `limit` in dollars and minutes is what bounds a turn; sixty is what admin
 /// work needed as a mode.
 const MAX_STEPS: u32 = 60;
 
-/// Every applet `/name` starts, in the order the Skills page lists them:
+/// Every skill `/name` starts, in the order the Skills page lists them:
 /// yours first, then the ones that came with the server, each group by name.
 /// One in `off` (turned off on its page) is left out, as the Skills page
 /// shows it as off.
@@ -96,7 +96,7 @@ pub fn menu(off: &std::collections::HashSet<String>) -> Menu {
     }
 }
 
-/// The applets turned off, which the menu leaves out.
+/// The skills turned off, which the menu leaves out.
 pub async fn off_skills(pool: &sqlx::PgPool) -> crate::error::Result<std::collections::HashSet<String>> {
     let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM app_skills WHERE NOT enabled OR archived_at IS NOT NULL")
         .fetch_all(pool)
@@ -109,7 +109,7 @@ pub fn turn_named(name: &str) -> Option<SkillTurn> {
     crate::skill_templates::chat_skill_named(name).map(turn_from_skill)
 }
 
-/// A turn's shape from an applet: its body as the prompt, its tools, and its
+/// A turn's shape from a skill: its body as the prompt, its tools, and its
 /// `limit` and `model`. Without `allowed-tools` it gets what ordinary chat
 /// offers, less what leaves the box. Without a `limit` it gets $3 and ten
 /// minutes, the shipped skills' usual ceilings.
@@ -149,12 +149,12 @@ fn saved_skills_root() -> std::path::PathBuf {
     crate::skill_templates::state_root().join(SAVED_SKILLS_DIR)
 }
 
-/// The state root's folder of skills saved before skills were applets. The
-/// applet catalog skips it (`skill_templates::scan_root`) until it is gone.
+/// The state root's folder of skills saved before skills were skills. The
+/// skill catalog skips it (`skill_templates::scan_root`) until it is gone.
 pub(crate) const SAVED_SKILLS_DIR: &str = "skills";
 
 /// Move each skill the person saved into `<state root>/user/<name>/SKILL.md`
-/// as an applet `/name` starts, and remove the old folder once its applet is
+/// as a skill `/name` starts, and remove the old folder once its skill is
 /// written and loads. A skill that cannot move (its name is taken, its file
 /// does not read) stays where it is and is logged. Returns how many moved.
 ///
@@ -177,10 +177,10 @@ pub fn move_saved_skills() -> usize {
                 if let Err(e) = std::fs::remove_dir_all(&old) {
                     tracing::warn!(skill = %name, error = %e, "moved a saved skill but could not remove its old folder");
                 }
-                tracing::info!(skill = %name, "moved a saved skill into the applets");
+                tracing::info!(skill = %name, "moved a saved skill into the skills");
                 moved += 1;
             }
-            Err(why) => tracing::warn!(skill = %name, why = %why, "a saved skill was not moved into the applets"),
+            Err(why) => tracing::warn!(skill = %name, why = %why, "a saved skill was not moved into the skills"),
         }
     }
     let _ = std::fs::remove_dir(&root); // only succeeds when it is empty
@@ -274,8 +274,8 @@ fn parse_saved(src: &str) -> Result<SavedSkill, String> {
 mod tests {
     use super::*;
 
-    /// The menu lists the shipped applets `/name` starts and pins the one
-    /// that writes applets below them.
+    /// The menu lists the shipped skills `/name` starts and pins the one
+    /// that writes skills below them.
     #[test]
     fn the_menu_lists_chat_skills_and_pins_new_skill() {
         let menu = menu(&Default::default());
@@ -315,7 +315,7 @@ mod tests {
         assert!(parse_saved("no frontmatter").is_err());
     }
 
-    /// The moved applet is a `SKILL.md` `/name` starts, with the skill's
+    /// The moved skill is a `SKILL.md` `/name` starts, with the skill's
     /// prompt, tools and ceilings.
     #[test]
     fn a_saved_skill_becomes_an_skill_that_loads() {

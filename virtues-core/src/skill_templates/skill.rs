@@ -1,4 +1,4 @@
-//! Applet folders written as `SKILL.md`, in the Agent Skills format.
+//! Skill folders written as `SKILL.md`, in the Agent Skills format.
 //!
 //! The frontmatter holds the spec's keys (`name`, `description`, `license`,
 //! `compatibility`, `allowed-tools`, `metadata`); the Virtues wiring lives
@@ -17,7 +17,7 @@
 //! (the body is the prompt), or code then a model (both). Any of them may
 //! have a `gate`, read-only SQL that runs first; no rows means the run stops.
 //!
-//! An applet has no permissions of its own beyond its tools: code reaches
+//! A skill has no permissions of its own beyond its tools: code reaches
 //! any public host through the box's proxy and reads the whole lake, and a
 //! connection entry (`linear__*`) gives a run that connection's tools
 //! (`tools/connection.rs`). Decided 2026-10-28.
@@ -45,12 +45,12 @@ const METADATA_KEYS: &[&str] = &[
     "writes", "secrets", "forked-from", "id",
 ];
 
-/// Shipped applets that re-encrypt stored secrets and so are given the
+/// Shipped skills that re-encrypt stored secrets and so are given the
 /// vault key (`VIRTUES_ENCRYPTION_KEY`). A kernel list rather than a key in
 /// the file, so no folder can ask for it.
 const VAULT_KEY_SKILLS: &[&str] = &["credential-refresh"];
 
-/// What an override file may change in a shipped applet: when it runs, what
+/// What an override file may change in a shipped skill: when it runs, what
 /// it may spend, its model, who may start it by hand, its description and its
 /// prompt. What it runs and what it may use stay the shipped file's; changing
 /// those is a fork.
@@ -82,8 +82,8 @@ const MAX_DOLLARS_PER_RUN: f64 = 10.0;
 
 /// Read a `SKILL.md` into a template.
 ///
-/// `folder` is the applet's folder on disk and `dir` its path relative to
-/// the applet root, which the id comes from. `shipped` is whether the folder
+/// `folder` is the skill's folder on disk and `dir` its path relative to
+/// the skill root, which the id comes from. `shipped` is whether the folder
 /// is in the shipped root, which only the box can write.
 pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Result<Template, Vec<String>> {
     let mut errors = Vec::new();
@@ -139,7 +139,7 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
     let description = string("description", &mut errors);
     match description.as_deref().map(str::trim) {
         None if get("description").is_none() => errors.push("`description` is required.".into()),
-        Some("") => errors.push("`description` is empty. Say what the applet does and when to use it.".into()),
+        Some("") => errors.push("`description` is empty. Say what the skill does and when to use it.".into()),
         Some(d) if d.chars().count() > 1024 => {
             errors.push("`description` is longer than 1024 characters.".into())
         }
@@ -201,7 +201,7 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
     if let Some(n) = name.as_deref().filter(|_| !shipped && invoke.contains(&Invoke::Chat)) {
         if crate::api::chat_mode::RESERVED_CHAT_NAMES.contains(&n) {
             errors.push(format!(
-                "`/{n}` already starts a built-in chat mode, so an applet named \"{n}\" cannot use `invoke: chat`. Rename the folder and `name`."
+                "`/{n}` already starts a built-in chat mode, so a skill named \"{n}\" cannot use `invoke: chat`. Rename the folder and `name`."
             ));
         }
     }
@@ -260,8 +260,8 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
     if triggers.watch.is_some() && !limits.contains_key("max_runs_per_hour") {
         limits.insert("max_runs_per_hour".into(), toml::Value::Integer(crate::scheduler::watch::RUNS_PER_HOUR));
     }
-    // `lite` is the background model unattended applets ran on before this
-    // format, kept so a converted applet does not change what it costs.
+    // `lite` is the background model unattended skills ran on before this
+    // format, kept so a converted skill does not change what it costs.
     let model = match meta("model").map(str::trim) {
         None | Some("standard") => "standard",
         Some("deep") => "deep",
@@ -365,7 +365,7 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
     let name = name.expect("checked above");
 
     // The run's triggers. Run now, and the thread for a prompt, are always
-    // there; a webhook-only applet starts only from its posts.
+    // there; a webhook-only skill starts only from its posts.
     let mut trigger_list: Vec<String> = Vec::new();
     if (has_prompt || command.is_some() || run_sql.is_some()) && !(triggers.webhook && triggers.schedule.is_none()) {
         trigger_list.push("manual".into());
@@ -505,14 +505,14 @@ pub(crate) struct SkillMd {
     /// `limit`'s value, as it reads in the file: `$3 per run, 10 minutes`.
     pub limit: Option<String>,
     pub deep: bool,
-    /// `model: lite`, which converted unattended applets keep.
+    /// `model: lite`, which converted unattended skills keep.
     pub lite: bool,
     /// `enabled: false` when false.
     pub enabled: bool,
     pub writes: Vec<String>,
     pub secrets: Vec<String>,
     pub forked_from: Option<String>,
-    /// `metadata.id`, when the folder's own id is not the applet's.
+    /// `metadata.id`, when the folder's own id is not the skill's.
     pub id: Option<String>,
     pub icon: Option<String>,
     /// The prompt.
@@ -645,7 +645,7 @@ pub(crate) fn apply_patch(text: &str, patch: &serde_json::Map<String, serde_json
 
     for (field, value) in patch {
         match field.as_str() {
-            "name" => return Err("An applet written as SKILL.md is named by its folder, so its name cannot change here.".into()),
+            "name" => return Err("A skill written as SKILL.md is named by its folder, so its name cannot change here.".into()),
             "condition" if !value.is_null() => {
                 return Err("A condition is now SQL in `gate`: set `gate: select 1 where (…)` in its SKILL.md.".into())
             }
@@ -675,7 +675,7 @@ pub(crate) fn apply_patch(text: &str, patch: &serde_json::Map<String, serde_json
             }
             "config" => {
                 // What the file says about spending and the model. The rest of
-                // a row's config is the box's, and what an applet may use is
+                // a row's config is the box's, and what a skill may use is
                 // `allowed-tools`, changed in the file itself.
                 if let Some(other) = value.as_object().and_then(|c| c.keys().find(|k| !["limits", "model_slot"].contains(&k.as_str()))) {
                     return Err(format!("`config.{other}` cannot be edited; only `limits` and `model_slot` can."));
@@ -783,11 +783,11 @@ fn render_parts(mut top: Hash, meta: Hash, body: &str) -> Result<String, String>
     Ok(format!("{yaml}\n---\n{}\n", body.trim()))
 }
 
-/// A shipped applet's file with its override laid on top: the override's
+/// A shipped skill's file with its override laid on top: the override's
 /// `description`, its [`OVERRIDE_METADATA`] keys (an empty value removes the
 /// key) and its prompt, when it has one, replace the shipped ones. Any other
 /// key in an override is refused, so an override cannot change what a
-/// shipped applet runs or may use.
+/// shipped skill runs or may use.
 pub(crate) fn overlay(shipped: &str, over: &str) -> Result<String, String> {
     let (mut top, mut meta, mut body) = parts(shipped)?;
     let (o_top, o_meta, o_body) = parts(over)?;
@@ -802,7 +802,7 @@ pub(crate) fn overlay(shipped: &str, over: &str) -> Result<String, String> {
     for (k, v) in o_meta {
         let name = k.as_str().unwrap_or("?").to_string();
         if !OVERRIDE_METADATA.contains(&name.as_str()) {
-            return Err(format!("an override cannot change `metadata.{name}`; fork the applet to change it"));
+            return Err(format!("an override cannot change `metadata.{name}`; fork the skill to change it"));
         }
         if scalar(&v).is_some_and(|s| s.trim().is_empty()) {
             meta.remove(&k);
@@ -816,7 +816,7 @@ pub(crate) fn overlay(shipped: &str, over: &str) -> Result<String, String> {
     render_parts(top, meta, &body)
 }
 
-/// Whether two `trigger` values start an applet at the same times: an edit
+/// Whether two `trigger` values start a skill at the same times: an edit
 /// writes `cron …` where the file may say `every day at 07:00`.
 fn same_trigger(a: Option<&Yaml>, b: Option<&Yaml>) -> bool {
     let read = |v: Option<&Yaml>| parse_triggers(&v.and_then(scalar).unwrap_or_default(), &mut Vec::new());
@@ -834,7 +834,7 @@ pub(crate) fn override_between(shipped: &str, edited: &str) -> Result<Option<Str
     for (k, v) in &e_top {
         if top.get(k) != Some(v) {
             if *k != description {
-                return Err(format!("`{}` of a shipped applet cannot change; fork it to change that", k.as_str().unwrap_or("?")));
+                return Err(format!("`{}` of a shipped skill cannot change; fork it to change that", k.as_str().unwrap_or("?")));
             }
             o_top.insert(k.clone(), v.clone());
         }
@@ -847,7 +847,7 @@ pub(crate) fn override_between(shipped: &str, edited: &str) -> Result<Option<Str
         }
         let name = k.as_str().unwrap_or("?");
         if !OVERRIDE_METADATA.contains(&name) {
-            return Err(format!("`metadata.{name}` of a shipped applet cannot change; fork it to change that"));
+            return Err(format!("`metadata.{name}` of a shipped skill cannot change; fork it to change that"));
         }
         o_meta.insert(k.clone(), now.cloned().unwrap_or_else(|| Yaml::String(String::new())));
     }
@@ -1011,13 +1011,13 @@ fn check_name(name: &str) -> Result<(), String> {
     }
 }
 
-/// Tools no applet may list: they leave the box (`browse`, `send_imessage`)
+/// Tools no skill may list: they leave the box (`browse`, `send_imessage`)
 /// or run as root (`sudo`).
 const NEVER_LISTED: &[&str] = &["browse", "send_imessage", "sudo"];
 
-/// Tools only a shipped applet may list: `sudo`, for `admin`,
+/// Tools only a shipped skill may list: `sudo`, for `admin`,
 /// `dispatch_subagents`, the worker fan-out `deep-research` runs on, which no
-/// applet could reach before these were applets, the thread pass's two
+/// skill could reach before these were skills, the thread pass's two
 /// writes (`crate::tools::thread_pass`), `add_note`, which writes a note
 /// as the owner's (`crate::tools::notes`), and `answer_in_chat`, which writes
 /// a question into a chat as theirs (`crate::tools::answers`). The shipped root is written
@@ -1026,7 +1026,7 @@ const NEVER_LISTED: &[&str] = &["browse", "send_imessage", "sudo"];
 const SHIPPED_ONLY: &[&str] =
     &["sudo", "dispatch_subagents", "set_thread_status", "make_suggestion", "add_note", "answer_in_chat"];
 
-/// The tool ids an applet may list: what ordinary chat offers, for a turn
+/// The tool ids a skill may list: what ordinary chat offers, for a turn
 /// `/name` starts, and what an unattended run can be given. An unattended
 /// run is offered only the tools on both its list and the run allowlist
 /// (`tools::get_tools_for_applet`).
@@ -1039,7 +1039,7 @@ fn listable_tools() -> Vec<String> {
     out
 }
 
-/// The tool ids an applet asked for, checked against [`listable_tools`].
+/// The tool ids a skill asked for, checked against [`listable_tools`].
 fn check_allowed_tools(list: &str, shipped: bool, errors: &mut Vec<String>, notes: &mut Vec<String>) -> Vec<String> {
     let mut available = listable_tools();
     if shipped {
@@ -1052,7 +1052,7 @@ fn check_allowed_tools(list: &str, shipped: bool, errors: &mut Vec<String>, note
             // Kept from 2026-10-27 to 10-28, when hosts and the lake were
             // grants: say what replaced them rather than "not a tool".
             errors.push(format!(
-                "`{entry}` is gone: an applet's code reaches any public host and reads the whole lake. Remove it."
+                "`{entry}` is gone: a skill's code reaches any public host and reads the whole lake. Remove it."
             ));
         } else if crate::tools::connection::split(entry).is_some() {
             // A connection's tools, `linear__*` or `linear__save_comment`,
@@ -1076,11 +1076,11 @@ fn check_allowed_tools(list: &str, shipped: bool, errors: &mut Vec<String>, note
                 out.push(entry.to_string());
             }
         } else if known.iter().any(|k| k == entry) {
-            errors.push(format!("`{entry}` is not available to an applet."));
+            errors.push(format!("`{entry}` is not available to a skill."));
         } else {
             let names: Vec<&str> = available.iter().map(String::as_str).collect();
             match close_to(entry, &names) {
-                Some(near) => errors.push(format!("`{entry}` is not a tool an applet can use. Did you mean `{near}`?")),
+                Some(near) => errors.push(format!("`{entry}` is not a tool a skill can use. Did you mean `{near}`?")),
                 None => notes.push(format!("`{entry}` in `allowed-tools` is not a tool on this server, so it is left out.")),
             }
         }
@@ -1168,7 +1168,7 @@ fn parse_triggers(value: &str, errors: &mut Vec<String>) -> Triggers {
         }
         if is_watch_entry(part) {
             match parse_watch(part) {
-                Ok(_) if out.watch.is_some() => errors.push("`trigger` has more than one data trigger. An applet has one.".into()),
+                Ok(_) if out.watch.is_some() => errors.push("`trigger` has more than one data trigger. A skill has one.".into()),
                 Ok(w) => out.watch = Some(w),
                 Err(e) => errors.push(format!("\"{part}\": {e}")),
             }
@@ -1178,7 +1178,7 @@ fn parse_triggers(value: &str, errors: &mut Vec<String>) -> Triggers {
         match parse_time_trigger(&words) {
             Ok((cron, until)) => {
                 if out.schedule.is_some() {
-                    errors.push("`trigger` has more than one schedule. An applet has one.".into());
+                    errors.push("`trigger` has more than one schedule. A skill has one.".into());
                     continue;
                 }
                 out.schedule = Some(cron);
@@ -1445,7 +1445,7 @@ fn parse_run(value: &str, folder: &Path, shipped: bool, errors: &mut Vec<String>
     }
     if !shipped {
         errors.push(format!(
-            "`run` \"{value}\" names a binary. Only an applet that ships with the box can do that; put the code under `scripts/`."
+            "`run` \"{value}\" names a binary. Only a skill that ships with the box can do that; put the code under `scripts/`."
         ));
         return None;
     }
@@ -1655,7 +1655,7 @@ mod tests {
         let cmd = t.command.unwrap();
         assert_eq!(cmd[0], "python3");
         assert!(cmd[1].ends_with("scripts/fetch.py") && Path::new(&cmd[1]).is_absolute());
-        assert_eq!(t.triggers, ["webhook"], "a webhook-only applet has no Run now");
+        assert_eq!(t.triggers, ["webhook"], "a webhook-only skill has no Run now");
         assert!(t.per_credential);
         assert!(t.agent.is_none());
     }
@@ -1819,7 +1819,7 @@ mod tests {
             ("../escape.py", "must be a file under `scripts/`"),
             ("scripts/../../etc/passwd", "must be a file under `scripts/`"),
             ("scripts/missing.py", "which is not in the folder"),
-            ("plaid_transactions_sync", "Only an applet that ships with the box"),
+            ("plaid_transactions_sync", "Only a skill that ships with the box"),
             ("rm -rf", "must be a script under `scripts/`"),
         ] {
             let e = refused(&format!("{BASE}\nmetadata:\n  run: {run}"), "");
@@ -1837,10 +1837,10 @@ mod tests {
             assert!(e.contains(expect), "{entry}: {e}");
         }
         let e = refused(&format!("{BASE}\nallowed-tools: sudo"), "Do it.");
-        assert!(e.contains("`sudo` is not available to an applet"), "{e}");
+        assert!(e.contains("`sudo` is not available to a skill"), "{e}");
         let f = folder();
         let shipped = parse(&skill(&format!("{BASE}\nallowed-tools: sudo"), "Do it."), f.path(), "weekly-review", true)
-            .expect("a shipped applet may list sudo");
+            .expect("a shipped skill may list sudo");
         assert_eq!(shipped.config.unwrap()["allowed_tools"][0].as_str(), Some("sudo"));
         assert!(ok(&format!("{BASE}\nallowed-tools: get_project_item"), "Do it.").config.is_some(), "a chat tool is listable");
         assert!(ok(&format!("{BASE}\nallowed-tools: shell"), "Do it.").config.is_some(), "the sandboxed shell is");
@@ -1957,7 +1957,7 @@ mod tests {
         assert!(t.triggers.contains(&"cron".to_string()));
     }
 
-    /// An edit lands in the file: a retimed applet keeps its schedule
+    /// An edit lands in the file: a retimed skill keeps its schedule
     /// through a reconcile because reconcile reads it from here.
     #[test]
     fn an_edit_is_written_into_the_skill_md() {
@@ -2029,7 +2029,7 @@ mod tests {
         assert!(e.iter().any(|e| e.contains("not this folder's")), "a wrong pin loads: {e:?}");
     }
 
-    /// Any applet may name a source; there is no imported code, so what
+    /// Any skill may name a source; there is no imported code, so what
     /// names one was shipped or written by the owner (decided 2026-10-28).
     #[test]
     fn any_skill_names_a_source() {
@@ -2038,8 +2038,8 @@ mod tests {
         assert_eq!(parse(text, f.path(), "user/mine", false).unwrap().source.map(|s| s.id).as_deref(), Some("google"));
     }
 
-    /// The wire reads `sudo` and the other mode names before any applet, so
-    /// an unshipped applet may not take one as its `/name`.
+    /// The wire reads `sudo` and the other mode names before any skill, so
+    /// an unshipped skill may not take one as its `/name`.
     #[test]
     fn an_unshipped_skill_cannot_take_a_chat_modes_name() {
         let f = tempfile::tempdir().unwrap();

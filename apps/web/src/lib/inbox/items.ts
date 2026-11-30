@@ -63,7 +63,7 @@ export interface InboxItem {
 }
 
 /**
- * The icon a thing your server needs wears: a page for something an applet
+ * The icon a thing your server needs wears: a page for something a skill
  * wrote, a magnifier while search is rebuilt, and a warning for anything
  * that went wrong.
  */

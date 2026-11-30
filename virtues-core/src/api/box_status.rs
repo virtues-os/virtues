@@ -56,7 +56,7 @@ pub struct DeviceStatus {
 /// A paired collector that is reporting it cannot read something it collects.
 ///
 /// This exists because detection was never the problem. The Mac collector has
-/// written an honest health record since 2026-08-25, the ingest applet logs a
+/// written an honest health record since 2026-08-25, the ingest skill logs a
 /// warning on every batch, and the device row has carried
 /// `denied: ["full_disk_access"]` the whole time — and an iMessage outage still
 /// ran for three days, because none of those surfaces is one anybody watches.
@@ -435,9 +435,9 @@ pub async fn compute_setup_state(pool: &PgPool) -> Result<SetupState> {
     .fetch_one(pool)
     .await?;
 
-    // Chat history imported = the one-time chat_import applet has at least one
+    // Chat history imported = the one-time chat_import skill has at least one
     // successful run. Server-backed (not a client-local flag) so skipping it is
-    // recoverable from the dashboard backlog and survives a refresh. The applet
+    // recoverable from the dashboard backlog and survives a refresh. The skill
     // row's id is `chat-import` (see server::api::chat_import_upload).
     let chat_imported: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM app_skill_runs \
@@ -470,7 +470,7 @@ pub async fn compute_setup_state(pool: &PgPool) -> Result<SetupState> {
     // than `first_source` (which only means "connected"): this means data flows.
     // Same exclusion list and same phantom-`device_id` fix as `first_source`
     // above (the join on `app_skills.credential_id` already can't reach
-    // device-anchored applets — their `credential_id` is NULL).
+    // device-anchored skills — their `credential_id` is NULL).
     let living_source: bool = sqlx::query_scalar(
         "SELECT EXISTS( \
            SELECT 1 FROM credentials c \
@@ -493,7 +493,7 @@ pub async fn compute_setup_state(pool: &PgPool) -> Result<SetupState> {
 
     // A paired device has sent data: its first sync is stamped, or (read
     // here too, so a box whose stamps were never written counts at once) one
-    // of its applets has a successful run. A device's applet runs only when
+    // of its skills has a successful run. A device's skill runs only when
     // the device pushes, so the run is the proof that ties data to a device:
     // data rows carry a provider, not a device, and `last_seen_at` is
     // liveness, not data. Not `records_processed`: the ingest path completes

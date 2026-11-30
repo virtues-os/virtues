@@ -1,16 +1,16 @@
-//! The `applet` tool's `setup` action: write an applet's file from the
+//! The `applet` tool's `setup` action: write a skill's file from the
 //! file's own keys.
 //!
 //! The parameters are the `SKILL.md` keys with the same names (`prompt` is the
 //! body, `tools` is `allowed-tools`, `tables` and `view` are files beside it),
 //! so what the model sends is what the file says. A setup with a new name
-//! writes `<state root>/user/<name>/`; one with an applet's existing name
-//! changes only the keys it sends, in that applet's own file, or in a shipped
-//! applet's override. The check runs before anything is written, and
+//! writes `<state root>/user/<name>/`; one with a skill's existing name
+//! changes only the keys it sends, in that skill's own file, or in a shipped
+//! skill's override. The check runs before anything is written, and
 //! reconcile then rebuilds the row from the file (agents/plan/
 //! applet-shape.md, slice 8).
 //!
-//! An applet set up here starts on, with no step for the owner to approve
+//! A skill set up here starts on, with no step for the owner to approve
 //! (decided 2026-10-06). What keeps an unattended one from running up a bill
 //! is its limit: one with a prompt and no daily limit gets
 //! [`DEFAULT_DAILY_LIMIT`], shown on its card.
@@ -26,13 +26,13 @@ const TABLES_MAX: usize = 16 * 1024;
 const PROMPT_MAX: usize = 24 * 1024;
 
 /// `{"check_only": true}` runs the check and creates nothing: the dry run an
-/// author iterates against (`virtues applet check`), and the reason it needs no
+/// author iterates against (`virtues skill check`), and the reason it needs no
 /// "I allow" in chat.
 pub(crate) fn wants_check_only(arguments: &serde_json::Value) -> bool {
     arguments.get("check_only").and_then(|v| v.as_bool()) == Some(true)
 }
 
-/// The daily limit an applet with a prompt gets when its file sets none. It
+/// The daily limit a skill with a prompt gets when its file sets none. It
 /// starts on and may run with nobody watching; this is what stops it running
 /// up a bill overnight. The owner can raise or remove it like any limit.
 pub(crate) const DEFAULT_DAILY_LIMIT: &str = "$1 per day";
@@ -113,10 +113,10 @@ impl Draft {
 /// Everything a setup will write, worked out and checked before anything is.
 struct Plan {
     target: SetupTarget,
-    /// What the applet's file reads as after this setup (for a shipped one,
+    /// What the skill's file reads as after this setup (for a shipped one,
     /// with its override laid on top).
     text: String,
-    /// The shipped applet's override after this setup, `None` when it is
+    /// The shipped skill's override after this setup, `None` when it is
     /// back to what ships.
     override_text: Option<String>,
     existed: bool,
@@ -145,7 +145,7 @@ async fn plan(pool: &PgPool, draft: &Draft) -> Result<Plan, Vec<serde_json::Valu
             Ok(t) => (true, t, None),
             Err(_) => {
                 let Some(Some(description)) = draft.sent("description") else {
-                    return Err(vec![finding("description", "a new applet needs a description", Some("one sentence: what it does for the person, and when to use it"))]);
+                    return Err(vec![finding("description", "a new skill needs a description", Some("one sentence: what it does for the person, and when to use it"))]);
                 };
                 let md = crate::skill_templates::SkillMd { name: spec.clone(), description: description.clone(), ..Default::default() };
                 (false, crate::skill_templates::render_skill_md(&md).map_err(|e| vec![finding("name", &e, None)])?, None)
@@ -162,12 +162,12 @@ async fn plan(pool: &PgPool, draft: &Draft) -> Result<Plan, Vec<serde_json::Valu
                     findings.push(finding(
                         param,
                         &format!("`{spec}` is built in, so its `{param}` cannot change"),
-                        Some(&format!("leave `{param}` out to change its prompt or trigger, or give your applet another name")),
+                        Some(&format!("leave `{param}` out to change its prompt or trigger, or give your skill another name")),
                     ));
                 }
             }
             if draft.tables.is_some() || draft.view.is_some() {
-                findings.push(finding("tables", &format!("`{spec}` is built in, so its tables and view cannot change"), Some("give the applet a new name")));
+                findings.push(finding("tables", &format!("`{spec}` is built in, so its tables and view cannot change"), Some("give the skill a new name")));
             }
             (true, current, Some(shipped))
         }
@@ -178,7 +178,7 @@ async fn plan(pool: &PgPool, draft: &Draft) -> Result<Plan, Vec<serde_json::Valu
     let prompt = crate::skill_templates::key_value(&text, "prompt");
     let has_view = draft.view.is_some() || matches!(&target, SetupTarget::Own { folder, .. } if folder.join("view.html").is_file());
     if prompt.is_none() && !has_view && shipped_text.is_none() {
-        findings.push(finding("prompt", "an applet needs a `prompt` (something to do) or a `view` (something to show)", None));
+        findings.push(finding("prompt", "a skill needs a `prompt` (something to do) or a `view` (something to show)", None));
     }
     if prompt.as_deref().is_some_and(|p| p.len() > PROMPT_MAX) {
         findings.push(finding("prompt", "the prompt is over 24 KB", Some("say what to read, what to write and how long, in under 300 words")));
@@ -272,7 +272,7 @@ async fn plan(pool: &PgPool, draft: &Draft) -> Result<Plan, Vec<serde_json::Valu
     if let Err(problems) = crate::skill_templates::read_skill_md(&text, &folder, &dir, shipped) {
         findings.extend(problems.iter().map(|p| finding(key_named(p), p, None)));
     }
-    // The checks above name each key a built-in applet cannot take. The
+    // The checks above name each key a built-in skill cannot take. The
     // override's own refusal is for a key they miss, so it is the only
     // finding only when they found nothing.
     let override_text = match &shipped_text {
@@ -289,10 +289,10 @@ async fn plan(pool: &PgPool, draft: &Draft) -> Result<Plan, Vec<serde_json::Valu
     Ok(Plan { target, text, override_text, existed, name: spec, slug, migration })
 }
 
-/// The file after `draft`'s keys, with a new applet's defaults written into
+/// The file after `draft`'s keys, with a new skill's defaults written into
 /// it so they are visible: started by the assistant, the background model for
-/// an unattended prompt, and a daily limit on any applet with a prompt that
-/// has none (a shipped applet keeps its own).
+/// an unattended prompt, and a daily limit on any skill with a prompt that
+/// has none (a shipped skill keeps its own).
 fn write_keys(before: &str, draft: &Draft, existed: bool, shipped: bool) -> Result<String, String> {
     let mut keys = draft.keys.clone();
     // A skill saved before `gate` keeps its SQL in `run: sql …`. A save
@@ -350,7 +350,7 @@ fn key_named(problem: &str) -> &'static str {
     "prompt"
 }
 
-/// Execute the applet tool's setup action.
+/// Execute the skill tool's setup action.
 pub async fn execute(pool: &PgPool, arguments: serde_json::Value) -> Result<ToolResult, ToolError> {
     let draft = Draft::parse(&arguments)?;
     let checked = plan(pool, &draft).await;
@@ -406,7 +406,7 @@ pub async fn execute(pool: &PgPool, arguments: serde_json::Value) -> Result<Tool
         SetupTarget::Shipped { dir, .. } => {
             let _reconcile = crate::skill_templates::reconcile_lock().lock().await;
             crate::skill_templates::set_override(dir, plan.override_text.as_deref()).map_err(write)?;
-            (format!("{dir} (your changes to the built-in applet)"), true)
+            (format!("{dir} (your changes to the built-in skill)"), true)
         }
     };
     crate::skill_templates::reload_and_reconcile(pool)
@@ -432,24 +432,24 @@ pub async fn execute(pool: &PgPool, arguments: serde_json::Value) -> Result<Tool
         if !landed {
             return Ok(ToolResult::success(serde_json::json!({
                 "status": "error",
-                "error": format!("the applet was saved but its tables (version {version}) did not apply; the box's log has the error"),
+                "error": format!("the skill was saved but its tables (version {version}) did not apply; the box's log has the error"),
             })));
         }
         let _ = crate::server::faces::ensure_skill_db_grants(pool).await;
     }
 
-    // Setting an applet up again re-arms one that finished. Reconcile never
+    // Setting a skill up again re-arms one that finished. Reconcile never
     // un-archives (that would resurrect one-shots on every boot).
     if plan.existed {
         let _ = skills::unarchive_skill(pool, &skill_id).await;
     }
-    // The applet is saved by now, so a failed read back does not fail the
+    // The skill is saved by now, so a failed read back does not fail the
     // setup. It is logged, and the card says on, which is how setup leaves a
-    // new applet.
+    // new skill.
     let made = match skills::get_skill(pool, &skill_id).await {
         Ok(a) => Some(a),
         Err(e) => {
-            tracing::error!(skill_id, error = %e, "could not read the applet back after setup");
+            tracing::error!(skill_id, error = %e, "could not read the skill back after setup");
             None
         }
     };
@@ -466,7 +466,7 @@ pub async fn execute(pool: &PgPool, arguments: serde_json::Value) -> Result<Tool
     if has_view {
         capabilities.push("has a view".into());
     }
-    // Only an applet with a prompt spends anything. The per-run figure is a
+    // Only a skill with a prompt spends anything. The per-run figure is a
     // slot constant, not a measurement, which is why the card calls it an
     // estimate.
     let est_cost_per_day = schedule.as_deref().map(estimate_runs_per_day).filter(|_| has_prompt).map(|r| r * 0.01);
@@ -574,7 +574,7 @@ async fn check_prompt_tables(pool: &PgPool, prompt: &str) -> Vec<serde_json::Val
         .collect()
 }
 
-/// Plan a gate as the reader login, with the applet's schema on its path,
+/// Plan a gate as the reader login, with the skill's schema on its path,
 /// which is how it runs, so a table the reader cannot see fails here rather
 /// than on every run.
 async fn explain_run_sql(pool: &PgPool, sql: &str, with: Option<&str>, schema: &str) -> Result<(), String> {
@@ -674,7 +674,7 @@ mod tests {
         }
     }
 
-    /// The keys go into the file by the file's own names, and a new applet's
+    /// The keys go into the file by the file's own names, and a new skill's
     /// defaults are written where the owner can see them.
     #[test]
     fn a_new_skill_is_its_keys_and_visible_defaults() {
@@ -774,7 +774,7 @@ mod tests {
         assert_eq!(crate::skill_templates::key_value(&after, "run"), None);
     }
 
-    /// A built-in applet's name with `tools` is refused for `tools`, by the
+    /// A built-in skill's name with `tools` is refused for `tools`, by the
     /// parameter's name, with what to do instead, and nothing else.
     #[sqlx::test]
     async fn a_built_in_skills_tools_are_refused_by_their_parameter(pool: PgPool) {

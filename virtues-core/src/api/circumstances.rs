@@ -103,7 +103,7 @@ fn chapters_line(
 
 /// The task list in one line: theirs by when it is due, and yours, with
 /// whether any results are waiting for them. "Yours" leaves out the tasks
-/// that repeat: their applets run them, so they are not requests to work.
+/// that repeat: their skills run them, so they are not requests to work.
 fn tasks_line(overdue: i64, due_today: i64, open: i64) -> Option<String> {
     if open == 0 {
         return None;

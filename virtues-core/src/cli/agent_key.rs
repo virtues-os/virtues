@@ -315,7 +315,7 @@ fn parse_request(request: &str) -> Result<Request, String> {
     // agent's folder is.
     if let Commands::Skill { cmd: SkillCmd::Check { path, .. } | SkillCmd::Put { path, .. } } = &command {
         if path != "-" {
-            return Err("send the applet as JSON on stdin: `applet check -` or `applet put -`. A folder path would name a directory on the box, not on your machine".into());
+            return Err("send the skill as JSON on stdin: `applet check -` or `applet put -`. A folder path would name a directory on the box, not on your machine".into());
         }
     }
     Ok(Request::Run(command))
@@ -378,12 +378,12 @@ mod tests {
         };
         assert!(matches!(run("virtues query 'select 1'"), Some(Commands::Query { .. })));
         assert!(matches!(run("schema"), Some(Commands::Schema { .. })));
-        assert!(matches!(run("applet put -"), Some(Commands::Skill { .. })));
+        assert!(matches!(run("skill put -"), Some(Commands::Skill { .. })));
         assert!(matches!(run("virtues mcp"), Some(Commands::Mcp)));
         assert!(matches!(parse_request("query --help"), Ok(Request::Help(_))));
         for refused in ["upgrade", "reset --yes", "sh -c id", "virtues agent-key ls", "", "query 'unclosed"] {
             assert!(parse_request(refused).is_err(), "{refused}");
         }
-        assert!(parse_request("applet put /tmp/x").is_err(), "a box path");
+        assert!(parse_request("skill put /tmp/x").is_err(), "a box path");
     }
 }

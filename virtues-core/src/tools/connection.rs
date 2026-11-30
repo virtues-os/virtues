@@ -28,10 +28,10 @@
 //! `browse` does. The chat's own tool list stays the same whatever is
 //! connected, so its cached prompt does too.
 //!
-//! An applet run calls a connection's tools directly. Its file lists them in
+//! A skill run calls a connection's tools directly. Its file lists them in
 //! `allowed-tools` (`linear__*`, or `linear__save_comment`), and a run gets
 //! the ones it lists of the connections the box holds a sign-in for, with no
-//! approval per applet (decided 2026-10-28, agents/plan/applet-shape.md). A
+//! approval per skill (decided 2026-10-28, agents/plan/applet-shape.md). A
 //! tool the service labels destructive is never offered to a run, because no
 //! one is there to confirm it.
 
@@ -833,11 +833,11 @@ pub async fn call_tool(pool: &PgPool, name: &str, arguments: Value, context: &To
             Ok(true) => {}
             Ok(false) => {
                 return ToolResult::error(format!(
-                    "This applet may not use {tool} in {}. Its file has to list it in allowed-tools.",
+                    "This skill may not use {tool} in {}. Its file has to list it in allowed-tools.",
                     connection.name
                 ))
             }
-            Err(e) => return ToolResult::error(format!("Could not read this applet's connections: {e}")),
+            Err(e) => return ToolResult::error(format!("Could not read this skill's connections: {e}")),
         }
     }
     let client = match client(pool, connection).await {
@@ -899,9 +899,9 @@ pub async fn call_tool(pool: &PgPool, name: &str, arguments: Value, context: &To
     }
 }
 
-// ── Applets ─────────────────────────────────────────────────────────────────
+// ── Skills ─────────────────────────────────────────────────────────────────
 
-/// A connection entry in an applet's `allowed-tools`: `linear__*` for every
+/// A connection entry in a skill's `allowed-tools`: `linear__*` for every
 /// tool the connection has, or `linear__save_comment` for one.
 pub fn skill_entry(entry: &str) -> Option<(&str, &str)> {
     let (id, tool) = split(entry)?;
@@ -909,7 +909,7 @@ pub fn skill_entry(entry: &str) -> Option<(&str, &str)> {
     (tool == "*" || named).then_some((id, tool))
 }
 
-/// Whether an applet's `allowed-tools` names this tool of this connection.
+/// Whether a skill's `allowed-tools` names this tool of this connection.
 fn entries_name(entries: &[String], id: &str, tool: &str) -> bool {
     entries
         .iter()
@@ -917,7 +917,7 @@ fn entries_name(entries: &[String], id: &str, tool: &str) -> bool {
         .any(|(c, t)| c == id && (t == "*" || t == tool))
 }
 
-/// The applet's `allowed-tools`.
+/// The skill's `allowed-tools`.
 async fn skill_grant(pool: &PgPool, skill_id: &str) -> Result<Vec<String>, sqlx::Error> {
     let listed: Option<Value> = sqlx::query_scalar("SELECT config->'allowed_tools' FROM app_skills WHERE id = $1")
         .bind(skill_id)
@@ -927,7 +927,7 @@ async fn skill_grant(pool: &PgPool, skill_id: &str) -> Result<Vec<String>, sqlx:
         .as_ref()
         .and_then(Value::as_array)
         .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
-        // absent-ok: an applet with no `allowed-tools` names no connections.
+        // absent-ok: a skill with no `allowed-tools` names no connections.
         .unwrap_or_default())
 }
 
@@ -935,7 +935,7 @@ async fn skill_may_call(pool: &PgPool, skill_id: &str, id: &str, tool: &str) -> 
     Ok(entries_name(&skill_grant(pool, skill_id).await?, id, tool))
 }
 
-/// The tool definitions an applet run is offered from its connections: of
+/// The tool definitions a skill run is offered from its connections: of
 /// each connection its file asks for, only the tools its file names, without
 /// the destructive ones. A connection that needs a fresh sign-in or does not
 /// answer is left out, and the run goes on with the rest; the attention list
@@ -944,7 +944,7 @@ pub async fn skill_tool_definitions(pool: &PgPool, skill_id: &str) -> Vec<Value>
     let entries = match skill_grant(pool, skill_id).await {
         Ok(entries) => entries,
         Err(e) => {
-            tracing::warn!(skill_id, error = %e, "applet run: could not read its connections");
+            tracing::warn!(skill_id, error = %e, "skill run: could not read its connections");
             return Vec::new();
         }
     };
@@ -954,7 +954,7 @@ pub async fn skill_tool_definitions(pool: &PgPool, skill_id: &str) -> Vec<Value>
     let connections = match connected(pool).await {
         Ok(c) => c,
         Err(e) => {
-            tracing::warn!(skill_id, error = %e, "applet run: could not read the connections");
+            tracing::warn!(skill_id, error = %e, "skill run: could not read the connections");
             return Vec::new();
         }
     };
@@ -977,7 +977,7 @@ pub async fn skill_tool_definitions(pool: &PgPool, skill_id: &str) -> Vec<Value>
                 skill_id,
                 connection = %connection.id,
                 error = %format!("{e:#}"),
-                "applet run: connection left out"
+                "skill run: connection left out"
             ),
         }
     }
@@ -1334,7 +1334,7 @@ mod tests {
         // Even when the model names the tool.
         let run = ToolContext { skill_id: Some("applet_triage".into()), ..Default::default() };
         let refused = call_tool(&pool, "linear__delete_issue", json!({}), &run).await;
-        assert!(refused.error.unwrap().contains("This applet may not use delete_issue"));
+        assert!(refused.error.unwrap().contains("This skill may not use delete_issue"));
         let quiet = ToolContext { skill_id: Some("applet_quiet".into()), ..Default::default() };
         let refused = call_tool(&pool, "linear__save_comment", json!({}), &quiet).await;
         assert!(refused.error.unwrap().contains("may not use save_comment"));

@@ -1,4 +1,4 @@
-//! Running applet code that did not ship with the box, in the sandbox.
+//! Running skill code that did not ship with the box, in the sandbox.
 //!
 //! Code that did not ship, which is code a person put in the state root,
 //! runs in a transient unit from [`crate::sandbox`]: a throwaway user, no
@@ -12,7 +12,7 @@
 //!   `lake_objects` after each run, and refuses a run while the folder is
 //!   over [`LAKE_FOLDER_LIMIT_BYTES`];
 //! - the whole lake read-only at `/data/lake`;
-//! - the Postgres socket, with `DATABASE_URL` logged in as the shared applet
+//! - the Postgres socket, with `DATABASE_URL` logged in as the shared skill
 //!   writer (`virtues_applet_writer`), which writes skill schemas and
 //!   nothing else;
 //! - its credentials as a file, `$CREDENTIALS_DIRECTORY/credentials.json`
@@ -24,7 +24,7 @@
 //!   records every request on the run, where the owner sees it.
 //!
 //! Shipped code keeps running directly as the box user, outside all of this.
-//! The design is in agents/plan/applet-shape.md, under "What an applet may
+//! The design is in agents/plan/applet-shape.md, under "What a skill may
 //! do".
 
 use std::path::{Path, PathBuf};
@@ -36,27 +36,27 @@ use tokio::process::Command;
 use crate::error::{Error, Result};
 use crate::sandbox::{Bind, Unit};
 
-/// The applet's folder inside the unit.
+/// The skill's folder inside the unit.
 const FOLDER: &str = "/skill";
-/// The applet's own lake folder inside the unit.
+/// The skill's own lake folder inside the unit.
 const LAKE: &str = "/lake";
-/// The whole lake inside the unit, for an applet granted `lake`.
+/// The whole lake inside the unit, for a skill granted `lake`.
 const WHOLE_LAKE: &str = "/data/lake";
 /// The credential's name under `$CREDENTIALS_DIRECTORY`.
 const CREDENTIALS: &str = "credentials.json";
 
-/// Memory ceiling for a sandboxed applet. Generous, because a sync can be
+/// Memory ceiling for a sandboxed skill. Generous, because a sync can be
 /// memory-hungry, but bounded, so a runaway import cannot take the box out.
 const MEMORY_MAX: &str = "1G";
 
-/// The most an applet's lake folder may hold before its runs are refused.
+/// The most a skill's lake folder may hold before its runs are refused.
 const LAKE_FOLDER_LIMIT_BYTES: i64 = 2 * 1024 * 1024 * 1024;
 
 /// The most files one index pass reads, so a folder of millions of tiny
 /// files cannot hold the runner.
 const MAX_INDEXED_FILES: usize = 10_000;
 
-/// Where an applet's code runs.
+/// Where a skill's code runs.
 #[derive(Debug, PartialEq)]
 pub(super) enum Placement {
     /// Spawned directly as the box user: shipped code, or a developer
@@ -80,7 +80,7 @@ pub(super) fn placement(shipped: bool) -> Result<Placement> {
             return Ok(Placement::Direct);
         }
         return Err(Error::Other(
-            "applet sandbox (systemd-run) is unavailable; refusing to run imported code unsandboxed".to_string(),
+            "skill sandbox (systemd-run) is unavailable; refusing to run imported code unsandboxed".to_string(),
         ));
     }
     Ok(Placement::Sandbox)
@@ -95,7 +95,7 @@ pub(super) fn env(run_id: &str, declared: Vec<(String, String)>) -> Vec<(String,
         .collect();
     match crate::database::restricted::socket_url(crate::database::restricted::Login::Writer) {
         Some(url) => out.push(("DATABASE_URL".into(), url)),
-        None => tracing::warn!("no secret to derive the applet writer login from; the run gets no DATABASE_URL"),
+        None => tracing::warn!("no secret to derive the skill writer login from; the run gets no DATABASE_URL"),
     }
     out.push(("STORAGE_PATH".into(), LAKE.into()));
     out.push((crate::virtues_api::client::SKILL_RUN_ENV.into(), run_id.into()));
@@ -118,9 +118,9 @@ fn lake_folder(skill_id: &str) -> (PathBuf, String) {
 fn prepare_lake_folder(dir: &Path) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     std::fs::create_dir_all(dir)
-        .map_err(|e| Error::Other(format!("could not create the applet's lake folder {}: {e}", dir.display())))?;
+        .map_err(|e| Error::Other(format!("could not create the skill's lake folder {}: {e}", dir.display())))?;
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o777))
-        .map_err(|e| Error::Other(format!("could not open the applet's lake folder {}: {e}", dir.display())))
+        .map_err(|e| Error::Other(format!("could not open the skill's lake folder {}: {e}", dir.display())))
 }
 
 /// The egress proxy for one run, with its socket in a folder only the box
@@ -217,11 +217,11 @@ pub(super) fn command(
     argv.extend(args.iter().map(|a| inside(a)));
     let cmd = unit
         .command(&argv, &[("HOME", "/tmp")])
-        .ok_or_else(|| Error::Other("applet sandbox (systemd-run) is unavailable".to_string()))?;
+        .ok_or_else(|| Error::Other("skill sandbox (systemd-run) is unavailable".to_string()))?;
     Ok((cmd, files))
 }
 
-/// A path under the applet's folder on the host, as the unit sees it.
+/// A path under the skill's folder on the host, as the unit sees it.
 fn inside_path(arg: &str, folder: Option<&Path>) -> String {
     if let Some(folder) = folder {
         if let Ok(rest) = Path::new(arg).strip_prefix(folder) {
@@ -231,7 +231,7 @@ fn inside_path(arg: &str, folder: Option<&Path>) -> String {
     arg.to_string()
 }
 
-/// A sentence refusing the run while the applet's lake folder is over its
+/// A sentence refusing the run while the skill's lake folder is over its
 /// limit, or `None`.
 ///
 /// Measured on disk, every file and folder, not from the index: the index
@@ -244,14 +244,14 @@ pub(super) async fn over_lake_limit(skill_id: &str) -> Result<Option<String>> {
         .map_err(|e| Error::Other(format!("lake size task failed: {e}")))? as i64;
     Ok((used > LAKE_FOLDER_LIMIT_BYTES).then(|| {
         format!(
-            "This applet's lake folder holds {} MB, over its {} MB limit. Delete files from lake/{prefix} to run it again.",
+            "This skill's lake folder holds {} MB, over its {} MB limit. Delete files from lake/{prefix} to run it again.",
             used / (1024 * 1024),
             LAKE_FOLDER_LIMIT_BYTES / (1024 * 1024)
         )
     }))
 }
 
-/// Index the applet's lake folder into `lake_objects`: a row per file,
+/// Index the skill's lake folder into `lake_objects`: a row per file,
 /// updated when a file changed, removed when it is gone. Without this a file
 /// the code wrote is invisible to the lake's dedupe, retention and replay.
 ///
@@ -349,7 +349,7 @@ fn folder_bytes(dir: &Path) -> u64 {
 
 struct LakeFile {
     path: PathBuf,
-    /// Relative to the applet's lake folder, with `/` separators.
+    /// Relative to the skill's lake folder, with `/` separators.
     relative: String,
     size: u64,
     /// Seconds since the epoch.
@@ -369,7 +369,7 @@ fn list_files(dir: &Path) -> Vec<LakeFile> {
                 stack.push(entry.path());
             } else if meta.is_file() {
                 if out.len() >= MAX_INDEXED_FILES {
-                    tracing::warn!(dir = %dir.display(), "applet lake folder has more files than one index pass reads");
+                    tracing::warn!(dir = %dir.display(), "skill lake folder has more files than one index pass reads");
                     return out;
                 }
                 let Ok(relative) = entry.path().strip_prefix(dir).map(|p| p.to_string_lossy().replace('\\', "/")) else {
@@ -454,7 +454,7 @@ mod tests {
         assert_eq!(rows, vec![(format!("{prefix}notes.txt"), id.clone(), 14)]);
         assert!(over_lake_limit(&id).await.unwrap().is_none());
 
-        // `_` in the prefix matches only itself: indexing this applet leaves
+        // `_` in the prefix matches only itself: indexing this skill leaves
         // a neighbor whose name differs in that one character alone.
         sqlx::query(
             "INSERT INTO lake_objects (id, kind, storage_key, provider, stream_name, size_bytes, sha256, metadata) \
@@ -466,7 +466,7 @@ mod tests {
         .unwrap();
         index_lake_folder(&pool, &id).await.unwrap();
         let left: i64 = sqlx::query_scalar("SELECT count(*) FROM lake_objects WHERE id = 'obj_n'").fetch_one(&pool).await.unwrap();
-        assert_eq!(left, 1, "indexing one applet deleted another's row");
+        assert_eq!(left, 1, "indexing one skill deleted another's row");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -12,7 +12,7 @@
 //! `agent/stream.rs`, `api/compaction.rs`, `api/day_summary.rs`,
 //! `api/image_gen.rs`, `api/entity_article_gen.rs`,
 //! `api/narrative_draft.rs`, `api/chats.rs`, plus the
-//! `transcription_resolution` applet.
+//! `transcription_resolution` skill.
 //!
 //! Until 2026-08-05 only `stream()` honored the key and the other seven
 //! quietly billed the wallet while the UI said "BYO active" — a claim false by

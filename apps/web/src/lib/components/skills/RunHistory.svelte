@@ -9,7 +9,7 @@
 	import { isTauri } from '$lib/utils/platform';
 
 	/**
-	 * The last runs an applet made, newest first, as a list. Each row says
+	 * The last runs a skill made, newest first, as a list. Each row says
 	 * when it ran, what started it, what it said or made, and what went wrong
 	 * in a sentence, with the error's own text under it.
 	 *
@@ -42,7 +42,7 @@
 
 	// Newest first, failures among them where they happened. The log already
 	// folds identical runs into one entry. Retrying is the page header's job:
-	// it sits on the problem line under the applet's name.
+	// it sits on the problem line under the skill's name.
 	const SHOWN = 8;
 	const recent = $derived(log.slice(0, SHOWN));
 
@@ -93,7 +93,7 @@
 			<div class="run-top">
 				<span class="run-status">{STATUS_WORD[e.status]}</span>
 				{#if e.occurrences > 1}
-					<!-- The applet repeated itself: a poll that finds nothing
+					<!-- The skill repeated itself: a poll that finds nothing
 					     still records a run. One row stands for all of them,
 					     and the line under it says from when to when. -->
 					<span class="run-meta">More than once</span>
@@ -204,7 +204,7 @@
 		margin: 0;
 		font-size: 12px;
 	}
-	/* What the person said, set apart from what the applet answered. */
+	/* What the person said, set apart from what the skill answered. */
 	.run-said {
 		margin: 0;
 		padding-left: 8px;

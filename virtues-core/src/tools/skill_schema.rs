@@ -1,7 +1,7 @@
 //! Applet-owned tables: versioned, append-only, written from the whole schema.
 //!
-//! Setup takes every `CREATE TABLE` an applet wants, every time (`tables`).
-//! [`delta`] compares that with the tables the applet has and writes only
+//! Setup takes every `CREATE TABLE` a skill wants, every time (`tables`).
+//! [`delta`] compares that with the tables the skill has and writes only
 //! what is missing (new tables, and `ADD COLUMN` for new columns) as the next
 //! numbered migration, `tables/NNNN_schema.sql`. Nothing is ever dropped.
 //!
@@ -18,7 +18,7 @@ use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 
 /// The legacy single-file name. Present in folders authored before versioning;
-/// read as version 1 so those applets keep working and can be migrated on top.
+/// read as version 1 so those skills keep working and can be migrated on top.
 pub const LEGACY_SCHEMA_FILE: &str = "schema.sql";
 
 /// Subdirectory holding the numbered versions, in a `manifest.toml` folder.
@@ -29,7 +29,7 @@ pub const SCHEMA_DIR: &str = "schema";
 /// The same, in a `SKILL.md` folder.
 pub const TABLES_DIR: &str = "tables";
 
-/// The folder an applet's versions are in: `tables/` when it has one, else
+/// The folder a skill's versions are in: `tables/` when it has one, else
 /// `schema/`.
 pub fn versions_dir(dir: &std::path::Path) -> std::path::PathBuf {
     let tables = dir.join(TABLES_DIR);
@@ -53,7 +53,7 @@ pub struct AppliedMigration {
     pub checksum: String,
 }
 
-/// Versions this box has already run for an applet, oldest first.
+/// Versions this box has already run for a skill, oldest first.
 pub async fn applied(pool: &PgPool, skill_id: &str) -> Result<Vec<AppliedMigration>, String> {
     let rows: Vec<(i32, String)> = sqlx::query_as(
         "SELECT version, checksum FROM app_skill_schema_migrations \
@@ -134,11 +134,11 @@ pub fn classify(ddl: &str, applied: &[AppliedMigration]) -> Submission {
     }
 }
 
-/// Every version an applet folder carries, in order: the numbered files under
+/// Every version a skill folder carries, in order: the numbered files under
 /// `schema/`, or a bare legacy `schema.sql` read as version 1.
 ///
 /// The folder is the portable definition — this is what a box replays to reach
-/// the shape the applet expects, and the reason versions are files rather than
+/// the shape the skill expects, and the reason versions are files rather than
 /// only rows.
 pub fn versions_on_disk(dir: &std::path::Path) -> Vec<(i32, String, String)> {
     let schema_dir = versions_dir(dir);
@@ -178,7 +178,7 @@ pub fn versions_on_disk(dir: &std::path::Path) -> Vec<(i32, String, String)> {
 /// Idempotent and safe to call on every reconcile: a box that is current does
 /// nothing. This is what makes a folder restored from git — or one that
 /// travelled with a backup — actually produce its tables, rather than leaving
-/// an applet whose prompt references a table nobody ever created.
+/// a skill whose prompt references a table nobody ever created.
 pub async fn replay_pending(
     pool: &PgPool,
     skill_id: &str,
@@ -219,7 +219,7 @@ pub async fn replay_pending(
                 tracing::warn!(
                     skill_id,
                     version,
-                    "applet schema version on disk differs from the one applied here; skipping"
+                    "skill schema version on disk differs from the one applied here; skipping"
                 );
             }
             continue;
@@ -227,15 +227,15 @@ pub async fn replay_pending(
         // The same guards the authoring path uses — a folder can arrive from a
         // git import, so its DDL is no more trusted than a model's.
         if let Err(e) = validate_text(&sql, slug) {
-            tracing::warn!(skill_id, version, error = %e, "applet schema version rejected");
+            tracing::warn!(skill_id, version, error = %e, "skill schema version rejected");
             continue;
         }
         if let Err(e) = apply(pool, &sql, slug).await {
-            tracing::warn!(skill_id, version, error = %e, "applet schema version failed to apply");
+            tracing::warn!(skill_id, version, error = %e, "skill schema version failed to apply");
             break; // ordered migrations: do not run N+1 after N failed
         }
         if let Err(e) = record(pool, skill_id, version, &name, &checksum(&sql)).await {
-            tracing::warn!(skill_id, version, error = %e, "failed to record applet schema version");
+            tracing::warn!(skill_id, version, error = %e, "failed to record skill schema version");
         }
         ran += 1;
     }
@@ -246,12 +246,12 @@ pub async fn replay_pending(
 // From the whole schema to the next migration
 // ============================================================================
 
-/// The next migration that brings the applet's tables to `desired`: every
-/// table and column it declares that the applet's schema lacks, and the
+/// The next migration that brings the skill's tables to `desired`: every
+/// table and column it declares that the skill's schema lacks, and the
 /// indexes of tables it creates. `None` when nothing is missing.
 ///
 /// `desired` holds `CREATE TABLE`s, `CREATE [UNIQUE] INDEX`es, `COMMENT ON`s
-/// and `ALTER TABLE … ADD COLUMN`s, with names qualified by the applet's
+/// and `ALTER TABLE … ADD COLUMN`s, with names qualified by the skill's
 /// schema or not. A column whose definition changed is not altered, and
 /// nothing is dropped: a table or column left out of `desired` stays.
 pub async fn delta(pool: &PgPool, desired: &str, slug: &str) -> Result<Option<String>, String> {
@@ -263,7 +263,7 @@ pub async fn delta(pool: &PgPool, desired: &str, slug: &str) -> Result<Option<St
     .bind(&schema)
     .fetch_all(pool)
     .await
-    .map_err(|e| format!("could not read the applet's tables: {e}"))?;
+    .map_err(|e| format!("could not read the skill's tables: {e}"))?;
     let mut tables: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
     for (table, column) in live {
         tables.entry(table.to_lowercase()).or_default().push(column.to_lowercase());
@@ -389,7 +389,7 @@ fn create_table_parts(stmt: &str) -> Option<(String, Vec<(String, String)>)> {
 ///
 /// `ddl.split(';')` was wrong in a way that only bites real input: a semicolon
 /// inside a `-- comment` or a string literal cut the statement in half and fed
-/// the database a fragment. Applet DDL is written by a model and commented in
+/// the database a fragment. Skill DDL is written by a model and commented in
 /// prose, and prose has semicolons in it — this was going to happen to the
 /// first tracker anyone wrote, and did.
 fn split_statements(ddl: &str) -> Vec<String> {
@@ -497,7 +497,7 @@ pub async fn apply(pool: &PgPool, ddl: &str, slug: &str) -> Result<(), String> {
 }
 
 /// What a statement in `schema_sql` may start with: tables, their indexes
-/// and the applet's own schema, nothing that runs code.
+/// and the skill's own schema, nothing that runs code.
 const STATEMENTS: &[&str] = &[
     "create schema",
     "create table",
@@ -515,11 +515,11 @@ const STATEMENTS: &[&str] = &[
 const FORBIDDEN_WORDS: &[&str] = &["select", "set_config", "ts_stat"];
 
 /// Textual guards. The DDL runs as the server's role, so this is the
-/// boundary until the applet has its own login (slice 9 of
+/// boundary until the skill has its own login (slice 9 of
 /// agents/plan/applet-shape.md): every statement is one [`STATEMENTS`]
 /// allows, nothing is quoted (a quoted `"public"."x"` hides its schema) or
 /// dollar-quoted, nothing reads data, and every schema-qualified identifier
-/// is the applet's own schema.
+/// is the skill's own schema.
 pub fn validate_text(ddl: &str, slug: &str) -> Result<(), String> {
     validate_statements(ddl, slug)?;
     let expected = format!("{}{slug}", crate::scheduler::skills::SKILL_SCHEMA_PREFIX);
@@ -623,14 +623,14 @@ async fn run_schema_statements(pool: &PgPool, ddl: &str, slug: &str, commit: boo
         .execute(&mut *tx)
         .await
         .map_err(|e| e.to_string())?;
-    // The search path is the applet's own schema alone, so an unqualified
+    // The search path is the skill's own schema alone, so an unqualified
     // name (`CREATE TABLE drinks`) lands there and `public` is never on it:
     // an unqualified `data_location_points` resolves to nothing and errors.
     // Combined with validate_text rejecting any qualified name outside
     // skill_<slug>, this DDL cannot touch data_*/wiki_*/app_*/public. The
     // slug is lowercase letters, digits and underscores, from the folder.
     if !slug.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') {
-        return Err(format!("`{slug}` is not an applet slug"));
+        return Err(format!("`{slug}` is not a skill slug"));
     }
     sqlx::query(&format!("SET LOCAL search_path = {}{slug}", crate::scheduler::skills::SKILL_SCHEMA_PREFIX))
         .execute(&mut *tx)
@@ -717,7 +717,7 @@ mod tests {
         .bind(id)
         .execute(pool)
         .await
-        .expect("insert applet");
+        .expect("insert skill");
     }
 
     /// A `SKILL.md` folder keeps its versions in `tables/`.
@@ -819,7 +819,7 @@ mod tests {
 
     /// The whole schema, sent again with a column and a table added, becomes
     /// a migration that adds only those, and the same schema again adds
-    /// nothing. Unqualified names land in the applet's own schema.
+    /// nothing. Unqualified names land in the skill's own schema.
     #[sqlx::test]
     async fn the_whole_schema_becomes_only_what_is_missing(pool: PgPool) {
         let first = "CREATE TABLE drinks (id TEXT PRIMARY KEY, ml INTEGER NOT NULL);\n\

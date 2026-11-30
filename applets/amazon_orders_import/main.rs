@@ -2,7 +2,7 @@
 //! `data_financial_purchase`, one row per item ordered.
 //!
 //! Manual-trigger only (no cron). `POST /api/imports/amazon/upload` stages
-//! the upload and starts this applet with `payload = { "file_path": "..." }`.
+//! the upload and starts this skill with `payload = { "file_path": "..." }`.
 //!
 //! The file is the zip from Amazon's "Request your data" page, or the order
 //! history CSV from inside it. The zip may hold several numbered order

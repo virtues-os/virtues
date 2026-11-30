@@ -1,11 +1,11 @@
 /**
- * The sidebar's Recent: chats, pages, projects and applets, newest first,
+ * The sidebar's Recent: chats, pages, projects and skills, newest first,
  * as one list. Tasks are not in it: they have their own page, and a list of
  * to-dos would push the things you were reading out of Recent.
  *
  * A thing is as recent as the later of two moments: when it last changed
  * (a chat's last message, a page's or project's last edit) and
- * when you last opened it (the visits log). An applet has no edit time of
+ * when you last opened it (the visits log). A skill has no edit time of
  * its own that is yours, so only opening it counts.
  *
  * In the sidebar, chats filed in a thread and active threads are left out:

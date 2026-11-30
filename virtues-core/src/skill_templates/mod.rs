@@ -1,17 +1,17 @@
-//! Applet catalog, source catalog, and reconciler.
+//! Skill catalog, source catalog, and reconciler.
 //!
 //! Two on-disk inputs:
 //!
 //! 1. `applets/sources.toml`: the source catalog, `[[source]]` entries, one
 //!    tile per provider on the Sources UI. Baked into the binary as a
 //!    fallback for when the file is missing at runtime.
-//! 2. Applet folders, each with a `SKILL.md` ([`skill`]): the shipped tree
+//! 2. Skill folders, each with a `SKILL.md` ([`skill`]): the shipped tree
 //!    ([`shipped_root`]) and the state root ([`state_root`]: your own
-//!    applets under `user/`, imports under their slug). A `manifest.toml`
+//!    skills under `user/`, imports under their slug). A `manifest.toml`
 //!    folder in the state root converts to `SKILL.md` first ([`convert`]).
 //!
 //! `reconcile_templates` upserts one `app_skills` row per folder, or one
-//! per matching credential for an applet with a `source`. How much of the
+//! per matching credential for a skill with a `source`. How much of the
 //! row follows the file depends on who owns it; `upsert_row` says.
 
 use std::sync::{OnceLock, RwLock};
@@ -28,7 +28,7 @@ pub(crate) use skill::{
     ALWAYS_ALLOWED_TOOLS, SETUP_KEYS,
 };
 
-/// An applet folder written in the Agent Skills format. See [`skill`].
+/// A skill folder written in the Agent Skills format. See [`skill`].
 const SKILL_FILE: &str = "SKILL.md";
 
 use crate::error::{Error, Result};
@@ -131,7 +131,7 @@ impl SourceAuth {
     }
 }
 
-/// One applet as the catalog holds it, filled by the SKILL.md reader
+/// One skill as the catalog holds it, filled by the SKILL.md reader
 /// ([`skill::parse`]). It still derives `Deserialize` because the converter
 /// reads an old `manifest.toml` into it.
 #[derive(Debug, Deserialize, Clone)]
@@ -148,7 +148,7 @@ struct Template {
     #[serde(skip)]
     former_id: Option<String>,
     name: String,
-    /// The one-sentence intent: what this applet is for, in the user's terms.
+    /// The one-sentence intent: what this skill is for, in the user's terms.
     ///
     /// Every manifest in the tree has carried one since the beginning and this
     /// struct never had the field, so serde discarded it silently on every
@@ -200,11 +200,11 @@ struct Template {
     /// `skill_runner::limits`). The old `[config.view]` key is gone with the
     /// Svelte view registry it addressed — faces are sandboxed iframes now.
     ///
-    /// For shipped applets, reconcile overwrites the row's copy on every
+    /// For shipped skills, reconcile overwrites the row's copy on every
     /// start. For your own and imported ones it merges (`upsert_row`).
     #[serde(default)]
     config: Option<toml::Value>,
-    /// Ontologies this applet writes, by registry name (`health_sleep`, not
+    /// Ontologies this skill writes, by registry name (`health_sleep`, not
     /// `data_health_sleep`). Declared rather than inferred: the box cannot know
     /// what a subprocess will INSERT into, and an installed package's streams
     /// have to be discoverable the same way a shipped one's are.
@@ -214,7 +214,7 @@ struct Template {
     /// "provided but switched off", and "the box derives this itself".
     #[serde(default)]
     writes: Vec<String>,
-    /// This applet legitimately needs `VIRTUES_ENCRYPTION_KEY` — it re-encrypts
+    /// This skill legitimately needs `VIRTUES_ENCRYPTION_KEY` — it re-encrypts
     /// secrets rather than merely reading the decrypted ones handed to it on
     /// stdin. Only `credential_refresh` does today.
     ///
@@ -224,8 +224,8 @@ struct Template {
     /// `reauth_required`.
     #[serde(default)]
     needs_vault_key: bool,
-    /// Named keys this applet needs, such as `OPENAI_API_KEY`. The runner
-    /// sets each as an environment variable for the applet's runs, from the
+    /// Named keys this skill needs, such as `OPENAI_API_KEY`. The runner
+    /// sets each as an environment variable for the skill's runs, from the
     /// owner's `env` secrets (`crate::secrets`), and fails a run whose key is
     /// not set. An undeclared key is never passed. Names the box uses itself
     /// are refused when the manifest loads (`reserved_env_name`).
@@ -278,9 +278,9 @@ struct Template {
     /// sat in a shipped manifest the same way.
     ///
     /// Not `deny_unknown_fields`, deliberately. That would turn an author's
-    /// typo into a hard load failure for an applet that is otherwise fine, and
-    /// authored applets are written by people through chat, not reviewed. A
-    /// warning names the key, keeps the applet working, and is loud enough to
+    /// typo into a hard load failure for a skill that is otherwise fine, and
+    /// authored skills are written by people through chat, not reviewed. A
+    /// warning names the key, keeps the skill working, and is loud enough to
     /// find — which silence never was.
     #[serde(flatten)]
     unknown: std::collections::BTreeMap<String, toml::Value>,
@@ -309,7 +309,7 @@ struct ParsedTemplates {
     /// catalog, guarded on the catalog being non-empty so a load failure
     /// can't wipe the table. Once the catalog merges two roots that guard
     /// silently weakens: a shipped root that failed to load, plus one
-    /// authored applet in the state root, is a "non-empty" catalog — and
+    /// authored skill in the state root, is a "non-empty" catalog — and
     /// every system row would be deleted. The guard must key on THIS.
     #[serde(skip)]
     shipped_count: usize,
@@ -354,7 +354,7 @@ const SOURCES_TOML: &str = include_str!("../../../applets/sources.toml");
 /// Only the installer writes here. Everything else is in the state root
 /// ([`state_root`]), and a folder there with a shipped folder's name is read
 /// as unshipped, which is what keeps `sudo` and the other shipped-only grants
-/// to the applets that shipped.
+/// to the skills that shipped.
 pub fn shipped_root() -> std::path::PathBuf {
     for var in ["VIRTUES_APPLETS_DIR", "VIRTUES_ACTIONS_DIR"] {
         if let Ok(dir) = std::env::var(var) {
@@ -376,18 +376,18 @@ pub fn shipped_root() -> std::path::PathBuf {
     crate::paths::dev_checkout(ACTIONS_DIR_FROM_CORE).unwrap_or(installed)
 }
 
-/// The WRITABLE applet tree: per-box state that must survive upgrades.
+/// The WRITABLE skill tree: per-box state that must survive upgrades.
 ///
-/// Everything this process creates goes here — chat-authored applets under
+/// Everything this process creates goes here — chat-authored skills under
 /// `user/`, imported Git packs under their slug. Nothing the installer ships
 /// lives here, and the installer never rewrites it.
 ///
 /// This exists because the two trees have opposite lifecycles. [`shipped_root`]
 /// is package data: root-owned, read-only, replaced wholesale on every
-/// release. Authored applets are irreplaceable user data. Keeping both under
+/// release. Authored skills are irreplaceable user data. Keeping both under
 /// one path forced a single answer to "does upgrade delete this?", and the
 /// answer was wrong for one of them — the slot flip `remove_dir_all`'d the
-/// shipped tree with `user/` inside it, and applet authoring failed outright
+/// shipped tree with `user/` inside it, and skill authoring failed outright
 /// on a fresh box because nothing ever created a service-writable directory.
 ///
 /// The state root is where the service's other durable state already lives
@@ -401,9 +401,9 @@ pub fn shipped_root() -> std::path::PathBuf {
 /// has no box install at all.
 ///
 /// The box-vs-dev discriminator is the state root existing. Keying on the
-/// applets dir itself would be wrong: it legitimately doesn't exist yet on a
+/// skills dir itself would be wrong: it legitimately doesn't exist yet on a
 /// box that has never authored anything, and falling back to a source path
-/// there would write applets somewhere production never reads.
+/// there would write skills somewhere production never reads.
 pub fn state_root() -> std::path::PathBuf {
     crate::paths::state_path("VIRTUES_APPLET_STATE_DIR", "applets", DEV_SKILL_STATE_DIR_FROM_CORE)
 }
@@ -411,9 +411,9 @@ pub fn state_root() -> std::path::PathBuf {
 /// Resolve a `dir` (as recorded on an `app_skills` row) to its folder on
 /// disk. State wins over shipped.
 ///
-/// Precedence is a feature, not just conflict resolution: authoring an applet
+/// Precedence is a feature, not just conflict resolution: authoring a skill
 /// whose dir matches a shipped one shadows it, and deleting your copy reverts
-/// cleanly to the shipped version. Forking a system applet to tweak it becomes
+/// cleanly to the shipped version. Forking a system skill to tweak it becomes
 /// a first-class operation instead of an edit the next upgrade eats.
 ///
 /// Falls back to the shipped path when neither exists, so error messages name
@@ -427,11 +427,11 @@ pub fn resolve_skill_dir(dir: &str) -> std::path::PathBuf {
     shipped_root().join(dir)
 }
 
-/// The state root folder that holds changes to shipped applets, one file per
-/// applet (`override_path`). Not an applet namespace.
+/// The state root folder that holds changes to shipped skills, one file per
+/// skill (`override_path`). Not a skill namespace.
 const OVERRIDES_DIR: &str = "overrides";
 
-/// Where the owner's change to the shipped applet at `dir` is kept: a
+/// Where the owner's change to the shipped skill at `dir` is kept: a
 /// `SKILL.md` holding only what they changed, which the catalog lays over the
 /// shipped file (`skill::overlay`). The shipped tree is replaced on every
 /// upgrade, so the change lives in the state root, and a shipped fix still
@@ -444,7 +444,7 @@ fn override_in(overrides: &std::path::Path, dir: &str) -> std::path::PathBuf {
     overrides.join(format!("{}.md", dir.replace('/', "__")))
 }
 
-/// Whether the owner has changed this shipped applet.
+/// Whether the owner has changed this shipped skill.
 pub fn has_override(skill_id: &str) -> bool {
     dir_for_skill_id(skill_id).is_some_and(|d| override_path(&d).is_file())
 }
@@ -463,14 +463,14 @@ fn write_atomic(path: &std::path::Path, text: &str) -> Result<()> {
 /// convention (`InstallConfig::web_dir`). Kept in sync with the path the
 /// installer copies `actions/` to and sets `VIRTUES_ACTIONS_DIR` to.
 const WELL_KNOWN_SKILLS_DIR: &str = "/usr/local/share/virtues/applets";
-/// Dev-only applet state, relative to virtues-core. Deliberately NOT
+/// Dev-only skill state, relative to virtues-core. Deliberately NOT
 /// `applets/user/` — that lives inside the shipped tree, which is the mixing
 /// this split exists to undo. Gitignored.
 const DEV_SKILL_STATE_DIR_FROM_CORE: &str = "../.applet-state";
 /// Pre-rename deployments (transition fallback; removed once the fleet moves).
 const WELL_KNOWN_SKILLS_DIR_LEGACY: &str = "/usr/local/share/virtues/actions";
 
-/// The shipped applets directory, relative to virtues-core. Resolved by
+/// The shipped skills directory, relative to virtues-core. Resolved by
 /// `paths::dev_checkout` in a debug build so `cargo run` works regardless of
 /// the user's CWD.
 const ACTIONS_DIR_FROM_CORE: &str = "../applets";
@@ -519,7 +519,7 @@ pub fn reload_catalog() {
 /// Read and parse a single `manifest.toml`, for the converter. Returns None,
 /// logged, when the file cannot be read or parsed.
 ///
-/// `dir` is the folder relative to its root and is the applet's identity:
+/// `dir` is the folder relative to its root and is the skill's identity:
 /// the id is `applet_<dir>` with `/` as `__`, which is what the converter
 /// pins when the SKILL.md reader would derive another.
 fn parse_template(manifest_path: &std::path::Path, dir: &str) -> Option<Template> {
@@ -570,7 +570,7 @@ fn parse_template(manifest_path: &std::path::Path, dir: &str) -> Option<Template
         tracing::warn!(
             path = %manifest_path.display(),
             names = %refused.join(", "),
-            "manifest.toml declares secrets with names an applet cannot have: they \
+            "manifest.toml declares secrets with names a skill cannot have: they \
              are being ignored. A name is CAPITALS_AND_UNDERSCORES and not one the \
              box sets itself."
         );
@@ -614,7 +614,7 @@ fn read_sources_file(path: &std::path::Path, dir: &str) -> Vec<Source> {
 ///
 /// Same shape as `scan_root` does for manifests: a package is a folder, and it
 /// may declare sources in its own `sources.toml`. One level only — a pack's
-/// sources belong to the pack, not to each applet inside it.
+/// sources belong to the pack, not to each skill inside it.
 fn scan_sources(root: &std::path::Path) -> Vec<Source> {
     let Ok(entries) = std::fs::read_dir(root) else {
         return Vec::new();
@@ -705,7 +705,7 @@ fn load_catalog() -> ParsedTemplates {
     // id is the folder's own name, so folders in different namespaces can
     // collide; the check below keeps the first.
     // Both roots, shipped first: the state root's entries override shipped
-    // ones with the same `dir`, so an authored applet shadows a system applet
+    // ones with the same `dir`, so an authored skill shadows a system skill
     // of that name and deleting it reverts to shipped.
     let mut actions = scan_root(&skills_dir, true, Some(&state_root().join(OVERRIDES_DIR)));
     let shipped_count = actions.len();
@@ -752,9 +752,9 @@ fn load_catalog() -> ParsedTemplates {
     }
 }
 
-/// Walk one applet root and parse every applet folder under it. Same rule for
+/// Walk one skill root and parse every skill folder under it. Same rule for
 /// both roots — see the scanner notes in `load_catalog`. `shipped` is whether
-/// this is the shipped root, which decides a `SKILL.md` applet's owner, and
+/// this is the shipped root, which decides a `SKILL.md` skill's owner, and
 /// `overrides` is the folder of the owner's changes to read on top of it.
 fn scan_root(root: &std::path::Path, shipped: bool, overrides: Option<&std::path::Path>) -> Vec<Template> {
     let mut actions: Vec<Template> = Vec::new();
@@ -774,7 +774,7 @@ fn scan_root(root: &std::path::Path, shipped: bool, overrides: Option<&std::path
                 continue;
             }
 
-            // Skills saved before skills were applets, in the old format,
+            // Skills saved before skills were skills, in the old format,
             // until `chat_skills::move_saved_skills` has moved them.
             // TODO(2026-10-27): delete with that move.
             if !shipped && (folder_name == crate::api::chat_skills::SAVED_SKILLS_DIR || folder_name == OVERRIDES_DIR) {
@@ -826,7 +826,7 @@ fn read_skill_folder(
     let skill_md = path.join(SKILL_FILE);
     if !skill_md.is_file() {
         if path.join("manifest.toml").is_file() {
-            tracing::warn!(dir, "an applet folder still has only a manifest.toml; it is not loaded");
+            tracing::warn!(dir, "a skill folder still has only a manifest.toml; it is not loaded");
             return Some(None);
         }
         return None;
@@ -842,7 +842,7 @@ fn read_skill_folder(
         if let Ok(over) = std::fs::read_to_string(override_in(overrides, dir)) {
             match skill::overlay(&text, &over) {
                 Ok(merged) => text = merged,
-                Err(why) => tracing::error!(dir, why = %why, "an applet's override cannot apply; the shipped file is used"),
+                Err(why) => tracing::error!(dir, why = %why, "a skill's override cannot apply; the shipped file is used"),
             }
         }
     }
@@ -864,11 +864,11 @@ fn read_skill_folder(
     })
 }
 
-/// Write an edit to an applet into its file: the folder's own `SKILL.md` in
-/// the state root (yours, the assistant's, a fork), or, for a shipped applet,
-/// its override. The file is the applet, so this is the only way an edit to
+/// Write an edit to a skill into its file: the folder's own `SKILL.md` in
+/// the state root (yours, the assistant's, a fork), or, for a shipped skill,
+/// its override. The file is the skill, so this is the only way an edit to
 /// what it is lands; the caller reloads and reconciles to rebuild the row.
-/// Leaving a shipped applet exactly as it ships removes its override.
+/// Leaving a shipped skill exactly as it ships removes its override.
 pub fn write_edit(skill_id: &str, patch: &serde_json::Map<String, serde_json::Value>) -> Result<()> {
     let no_file = || Error::InvalidInput(format!("{skill_id} has no SKILL.md, so it cannot be edited. Set it up again."));
     let dir = dir_for_skill_id(skill_id).ok_or_else(no_file)?;
@@ -892,7 +892,7 @@ pub fn write_edit(skill_id: &str, patch: &serde_json::Map<String, serde_json::Va
     }
 }
 
-/// The override a shipped applet has after `patch`, given the shipped file
+/// The override a shipped skill has after `patch`, given the shipped file
 /// and its current override, or `None` when it is back to what ships.
 fn edit_shipped(
     shipped_text: &str,
@@ -910,18 +910,18 @@ fn edit_shipped(
     skill::override_between(shipped_text, &edited).map_err(Error::InvalidInput)
 }
 
-/// The file setup writes for the applet named `spec`.
+/// The file setup writes for the skill named `spec`.
 pub(crate) enum SetupTarget {
     /// A folder in the state root: the assistant's own (`user/<spec>`, which
-    /// may not exist yet) or a fork of a shipped applet (`<spec>`).
+    /// may not exist yet) or a fork of a shipped skill (`<spec>`).
     Own { rel: String, folder: std::path::PathBuf },
-    /// A shipped applet, changed through its override.
+    /// A shipped skill, changed through its override.
     Shipped { dir: String, folder: std::path::PathBuf },
 }
 
-/// Which file a setup for `spec` changes. The same name is the same applet:
-/// one the assistant made, then a fork, then a shipped applet; a name none of
-/// them has is a new applet under `user/`.
+/// Which file a setup for `spec` changes. The same name is the same skill:
+/// one the assistant made, then a fork, then a shipped skill; a name none of
+/// them has is a new skill under `user/`.
 pub(crate) fn setup_target(spec: &str) -> SetupTarget {
     let own = format!("user/{spec}");
     for rel in [own.clone(), spec.to_string()] {
@@ -937,14 +937,14 @@ pub(crate) fn setup_target(spec: &str) -> SetupTarget {
     SetupTarget::Own { folder: state_root().join(&own), rel: own }
 }
 
-/// A shipped applet's file and its override, if it has one.
+/// A shipped skill's file and its override, if it has one.
 pub(crate) fn shipped_and_override(dir: &str) -> Result<(String, Option<String>)> {
     let path = shipped_root().join(dir).join(SKILL_FILE);
     let shipped = std::fs::read_to_string(&path).map_err(|e| Error::Other(format!("could not read {}: {e}", path.display())))?;
     Ok((shipped, std::fs::read_to_string(override_path(dir)).ok()))
 }
 
-/// Write, or with `None` remove, a shipped applet's override.
+/// Write, or with `None` remove, a shipped skill's override.
 pub(crate) fn set_override(dir: &str, text: Option<&str>) -> Result<()> {
     match text {
         Some(t) => write_atomic(&override_path(dir), t),
@@ -952,12 +952,12 @@ pub(crate) fn set_override(dir: &str, text: Option<&str>) -> Result<()> {
     }
 }
 
-/// Write a state-root applet's `SKILL.md`, whole.
+/// Write a state-root skill's `SKILL.md`, whole.
 pub(crate) fn write_skill_md(folder: &std::path::Path, text: &str) -> Result<()> {
     write_atomic(&folder.join(SKILL_FILE), text)
 }
 
-/// Return a shipped applet to exactly what ships.
+/// Return a shipped skill to exactly what ships.
 pub fn reset_to_shipped(skill_id: &str) -> Result<()> {
     let dir = dir_for_skill_id(skill_id).ok_or_else(|| Error::NotFound(format!("nothing set up on this server has the id {skill_id}")))?;
     remove_override(&dir)
@@ -978,7 +978,7 @@ pub(crate) fn check_skill_md(text: &str, folder: &std::path::Path, dir: &str) ->
     skill::parse(text, folder, dir, false).map(|_| ())
 }
 
-/// What a `SKILL.md` text reads as, for setup's reply: the applet's id, its
+/// What a `SKILL.md` text reads as, for setup's reply: the skill's id, its
 /// schedule as cron, its `until`, whether `/name` starts it, and what the
 /// reader left out.
 pub(crate) fn read_skill_md(
@@ -992,7 +992,7 @@ pub(crate) fn read_skill_md(
 }
 
 /// A `SKILL.md` folder as the `setup` arguments that would write it, for
-/// `virtues applet put`: the same keys by the same names. A key setup does
+/// `virtues skill put`: the same keys by the same names. A key setup does
 /// not write (`source`, `secrets`, `icon`, …) or a `run` that is code is
 /// refused with what to change, since `put` would drop it. A `run: sql`
 /// saved before `gate` is sent as `gate`.
@@ -1009,7 +1009,7 @@ pub(crate) fn skill_md_as_setup_args(folder: &std::path::Path) -> std::result::R
         .filter(|k| !SETUP_KEYS.contains(&k.as_str()) && k != "run")
         .collect();
     if !unsupported.is_empty() {
-        return Err(format!("`put` cannot carry {}; remove them or set the applet up by hand", unsupported.iter().map(|k| format!("`{k}`")).collect::<Vec<_>>().join(", ")));
+        return Err(format!("`put` cannot carry {}; remove them or set the skill up by hand", unsupported.iter().map(|k| format!("`{k}`")).collect::<Vec<_>>().join(", ")));
     }
     let value = |k: &str| skill::key_value(&text, k);
     if value("run").is_some_and(|r| !r.starts_with("sql ")) {
@@ -1034,8 +1034,8 @@ pub(crate) fn skill_md_as_setup_args(folder: &std::path::Path) -> std::result::R
     Ok(args)
 }
 
-/// An applet `/name` in chat starts: a `SKILL.md` whose `invoke` includes
-/// `chat`. The chat runs it as a turn with the applet's body as the prompt
+/// A skill `/name` in chat starts: a `SKILL.md` whose `invoke` includes
+/// `chat`. The chat runs it as a turn with the skill's body as the prompt
 /// (`api::chat_skills`), not as a headless run.
 #[derive(Debug, Clone)]
 pub struct ChatSkill {
@@ -1059,7 +1059,7 @@ pub struct ChatSkill {
     pub files: Vec<String>,
 }
 
-/// Every applet `/name` in chat can start, shipped ones first, each group by
+/// Every skill `/name` in chat can start, shipped ones first, each group by
 /// name.
 pub fn chat_skills() -> Vec<ChatSkill> {
     let guard = catalog_lock().read().expect("catalog rwlock poisoned");
@@ -1093,7 +1093,7 @@ pub fn chat_skills() -> Vec<ChatSkill> {
         .collect();
     out.sort_by(|a, b| (!a.shipped, &a.name).cmp(&(!b.shipped, &b.name)));
     // `/name` and the wire carry only the name, which resolves to the shipped
-    // applet, so an unshipped one with a shipped one's name would show in the
+    // skill, so an unshipped one with a shipped one's name would show in the
     // menu as itself and start the shipped one (a pack's `admin` would open
     // the root shell). It is left out instead.
     let shipped: std::collections::HashSet<String> =
@@ -1101,19 +1101,19 @@ pub fn chat_skills() -> Vec<ChatSkill> {
     out.retain(|a| {
         let shadow = !a.shipped && shipped.contains(&a.name);
         if shadow {
-            tracing::warn!(name = %a.name, skill_id = %a.skill_id, "an applet has a built-in applet's name, so /name leaves it out; rename its folder");
+            tracing::warn!(name = %a.name, skill_id = %a.skill_id, "a skill has a built-in skill's name, so /name leaves it out; rename its folder");
         }
         !shadow
     });
     out
 }
 
-/// The applet `/name` starts, shipped first.
+/// The skill `/name` starts, shipped first.
 pub fn chat_skill_named(name: &str) -> Option<ChatSkill> {
     chat_skills().into_iter().find(|a| a.name == name)
 }
 
-/// An applet as `use_skill` reaches it: its prompt, loaded into the turn
+/// A skill as `use_skill` reaches it: its prompt, loaded into the turn
 /// that calls it, and the files that prompt may read.
 #[derive(Debug, Clone)]
 pub struct UsableSkill {
@@ -1125,15 +1125,15 @@ pub struct UsableSkill {
     pub files: Vec<String>,
     pub folder: std::path::PathBuf,
     /// Its `invoke` includes `assistant` and it is a prompt alone, so the
-    /// assistant may load it. An applet with a `run` stage starts through
-    /// the `applet` tool's `run` instead, which runs the whole applet.
+    /// assistant may load it. A skill with a `run` stage starts through
+    /// the `applet` tool's `run` instead, which runs the whole skill.
     pub for_assistant: bool,
     /// The schema its tables are in, when it has `tables/`. Its prompt names
     /// them without it, which a chat turn that loads the prompt has to add.
     pub schema: Option<String>,
 }
 
-/// Every applet with a prompt, shipped first, each group by name.
+/// Every skill with a prompt, shipped first, each group by name.
 fn usable_skills() -> Vec<UsableSkill> {
     let guard = catalog_lock().read().expect("catalog rwlock poisoned");
     let mut out: Vec<(bool, UsableSkill)> = guard
@@ -1148,7 +1148,7 @@ fn usable_skills() -> Vec<UsableSkill> {
                     body: t.agent.clone()?,
                     files: t.files.clone(),
                     folder: t.folder.clone()?,
-                    // A disabled applet is not offered.
+                    // A disabled skill is not offered.
                     for_assistant: t.triggers.iter().any(|x| x == "tool")
                         && t.command.is_none()
                         && t.run_sql.is_none()
@@ -1166,21 +1166,21 @@ fn usable_skills() -> Vec<UsableSkill> {
     out.into_iter().map(|(_, a)| a).collect()
 }
 
-/// The applets the assistant may load by name, in the order `use_skill`
+/// The skills the assistant may load by name, in the order `use_skill`
 /// lists them.
 pub fn assistant_skills() -> Vec<UsableSkill> {
-    // A name loads the first applet that has it, the shipped one, so a second
+    // A name loads the first skill that has it, the shipped one, so a second
     // with the same name is not listed as if it were its own.
     let mut seen = std::collections::HashSet::new();
     usable_skills().into_iter().filter(|a| seen.insert(a.name.clone())).filter(|a| a.for_assistant).collect()
 }
 
-/// The applet named `name` that has a prompt, shipped first.
+/// The skill named `name` that has a prompt, shipped first.
 pub fn usable_skill_named(name: &str) -> Option<UsableSkill> {
     usable_skills().into_iter().find(|a| a.name == name)
 }
 
-/// Copy a shipped applet into the state root so the owner can change it.
+/// Copy a shipped skill into the state root so the owner can change it.
 ///
 /// This is what "fork" means on a box. It needs no git remote and no network:
 /// the state root already shadows the shipped root by folder name, and deleting
@@ -1191,17 +1191,17 @@ pub fn usable_skill_named(name: &str) -> Option<UsableSkill> {
 /// Stamps `forked_from = "virtues@<version>"` into the copied manifest so the
 /// answer survives a database rebuild and travels with the folder.
 ///
-/// Returns the folder that was created. Errors if the applet is unknown, if it
+/// Returns the folder that was created. Errors if the skill is unknown, if it
 /// did not come from the shipped root (nothing to fork — it is already yours),
 /// or if a copy already exists.
 pub async fn fork_skill(db: &PgPool, skill_id: &str) -> Result<String> {
     let dir = dir_for_skill_id(skill_id)
-        .ok_or_else(|| Error::Other(format!("unknown applet: {skill_id}")))?;
+        .ok_or_else(|| Error::Other(format!("unknown skill: {skill_id}")))?;
 
     let shipped = shipped_root().join(&dir);
     if !shipped.is_dir() {
         return Err(Error::Other(format!(
-            "applet {skill_id} has no shipped folder to fork"
+            "skill {skill_id} has no shipped folder to fork"
         )));
     }
     if template_needs_vault_key(&dir) {
@@ -1219,7 +1219,7 @@ pub async fn fork_skill(db: &PgPool, skill_id: &str) -> Result<String> {
     }
 
     // The copy must load from the state root, where it no longer counts as
-    // shipped: an applet that runs a compiled binary by name does not, and has
+    // shipped: a skill that runs a compiled binary by name does not, and has
     // nothing in its folder to change.
     let text = std::fs::read_to_string(shipped.join(SKILL_FILE))
         .map_err(|e| Error::Other(format!("could not read {dir}'s SKILL.md: {e}")))?;
@@ -1237,7 +1237,7 @@ pub async fn fork_skill(db: &PgPool, skill_id: &str) -> Result<String> {
     Ok(dir)
 }
 
-/// Whether the applet behind this id declares it needs the vault key. Public
+/// Whether the skill behind this id declares it needs the vault key. Public
 /// twin of [`template_needs_vault_key`] for the runner, which holds an id
 /// rather than a folder — and must resolve fan-out ids too.
 pub fn declares_vault_key_need(skill_id: &str) -> bool {
@@ -1247,7 +1247,7 @@ pub fn declares_vault_key_need(skill_id: &str) -> bool {
     }
 }
 
-/// The named keys the applet behind this id declares (`secrets = [...]`),
+/// The named keys the skill behind this id declares (`secrets = [...]`),
 /// already checked by [`valid_secret_name`]. Resolves fan-out ids too.
 pub fn declared_secrets(skill_id: &str) -> Vec<String> {
     let Some(dir) = dir_for_skill_id(skill_id) else {
@@ -1262,7 +1262,7 @@ pub fn declared_secrets(skill_id: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Every declared key name, with the names of the applets that declare it,
+/// Every declared key name, with the names of the skills that declare it,
 /// sorted. What Settings shows as a key's "used by".
 pub fn secret_declarers() -> std::collections::BTreeMap<String, Vec<String>> {
     let guard = catalog_lock().read().expect("catalog rwlock poisoned");
@@ -1279,7 +1279,7 @@ pub fn secret_declarers() -> std::collections::BTreeMap<String, Vec<String>> {
     out
 }
 
-/// A name an applet may declare: an environment variable name in capitals
+/// A name a skill may declare: an environment variable name in capitals
 /// (`OPENAI_API_KEY`) that the box does not set itself. A declared
 /// `DATABASE_URL` or `PATH` would otherwise replace the box's own.
 pub fn valid_secret_name(name: &str) -> bool {
@@ -1344,7 +1344,7 @@ fn copy_tree(from: &std::path::Path, to: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
-/// The template that produced an applet id: the one whose `id_prefix` is the
+/// The template that produced a skill id: the one whose `id_prefix` is the
 /// id, or one that fans out per credential or device and whose
 /// `<id_prefix>.<anchor>` it is. An exact id wins, then the longest prefix.
 /// A former id (`applet_…`, and `<former id>_<anchor>` for a fan-out row)
@@ -1353,7 +1353,7 @@ fn copy_tree(from: &std::path::Path, to: &std::path::Path) -> Result<()> {
 ///
 /// Matching the first prefix in catalog order, which is unsorted, let
 /// `applet_daily_2` resolve to `applet_daily`'s folder, so deleting one
-/// applet could remove another's folder. A template that does not fan out
+/// skill could remove another's folder. A template that does not fan out
 /// never claims a suffixed id, so an id whose own folder is gone resolves to
 /// nothing instead of to a neighbor.
 fn template_for_skill_id<'a>(templates: &'a [Template], skill_id: &str) -> Option<&'a Template> {
@@ -1376,20 +1376,20 @@ fn template_for_skill_id<'a>(templates: &'a [Template], skill_id: &str) -> Optio
         .map(|(_, t)| t)
 }
 
-/// Resolve the manifest folder (relative to an applet root) that produced
+/// Resolve the manifest folder (relative to a skill root) that produced
 /// an action id, by [`template_for_applet_id`]. Used by the face server to
-/// root static serving at the applet's folder.
+/// root static serving at the skill's folder.
 pub fn dir_for_skill_id(skill_id: &str) -> Option<String> {
     let guard = catalog_lock().read().expect("catalog rwlock poisoned");
     template_for_skill_id(&guard.action, skill_id).map(|t| t.dir.clone())
 }
 
-/// Which ontologies a live applet instance writes, resolved from its id.
+/// Which ontologies a live skill instance writes, resolved from its id.
 ///
 /// The instance-id → template match is [`template_for_applet_id`].
 ///
 /// This is the join that lets a stream say *why* it is empty. Freshness alone
-/// cannot: a stream whose writing applet has failed on every run for three days
+/// cannot: a stream whose writing skill has failed on every run for three days
 /// has exactly the same row counts as one with nothing to report, and was
 /// therefore reported as `idle`.
 pub fn ontologies_written_by_skill_id(skill_id: &str) -> Vec<String> {
@@ -1533,11 +1533,11 @@ pub async fn reconcile_templates(db: &PgPool) -> Result<usize> {
             }
         };
 
-        // A face-only applet is never invoked server-side, so an empty
+        // A face-only skill is never invoked server-side, so an empty
         // `triggers` list is its canonical shape. For anything that DOES run,
         // empty triggers means it can never fire — fail reconcile so a
         // manifest typo surfaces immediately rather than silently dropping the
-        // applet from the catalog.
+        // skill from the catalog.
         //
         // Derived from which fields are set, not from a declared `runtime`.
         // The two could disagree, and when they did the declaration won: a
@@ -1639,13 +1639,13 @@ pub async fn reconcile_templates(db: &PgPool) -> Result<usize> {
         } else {
             upsert_row(db, template, id_prefix, None, None, None).await?;
 
-            // Bring the applet's own tables up to whatever its folder declares.
-            // Only concrete (non-fan-out) applets own a schema — a per-credential
+            // Bring the skill's own tables up to whatever its folder declares.
+            // Only concrete (non-fan-out) skills own a schema — a per-credential
             // template expands to many rows and none of them owns tables.
             //
             // After the upsert, because the migrations table references the
-            // applet row. A no-op when the box is already current, so this
-            // costs one query per reconcile per schema-owning applet.
+            // skill row. A no-op when the box is already current, so this
+            // costs one query per reconcile per schema-owning skill.
             if let Some(slug) = crate::scheduler::skills::skill_slug(id_prefix) {
                 let dir = resolve_skill_dir(&template.dir);
                 let ran = crate::tools::skill_schema::replay_pending(
@@ -1656,20 +1656,20 @@ pub async fn reconcile_templates(db: &PgPool) -> Result<usize> {
                     tracing::info!(
                         skill_id = id_prefix,
                         versions = ran,
-                        "applied applet schema versions from disk"
+                        "applied skill schema versions from disk"
                     );
                     // A table nobody may read is not a table. Boot grants run
                     // BEFORE this pass (server::mod), so on a fresh box the
-                    // grant sweep saw no applet schemas at all and everything
+                    // grant sweep saw no skill schemas at all and everything
                     // created here came out unreadable by the face role and
-                    // unwritable by the applet role — until the next restart,
+                    // unwritable by the skill role — until the next restart,
                     // and never at all for the Reconcile button. Re-grant
                     // whenever DDL actually ran.
                     if let Err(e) = crate::server::faces::ensure_skill_db_grants(db).await {
                         tracing::warn!(
                             skill_id = id_prefix,
                             error = %e,
-                            "applied applet schema but failed to re-grant access to it"
+                            "applied skill schema but failed to re-grant access to it"
                         );
                     }
                 }
@@ -1693,8 +1693,8 @@ pub async fn reconcile_templates(db: &PgPool) -> Result<usize> {
     // The guard keys on the shipped root specifically, NOT on `live_ids`.
     // System rows come only from the shipped tree, so a shipped root that
     // failed to load must never delete them — and `live_ids` can't tell you
-    // that, because one authored applet in the state root makes it non-empty.
-    // Keying on the wrong one deletes every system applet on a box whose
+    // that, because one authored skill in the state root makes it non-empty.
+    // Keying on the wrong one deletes every system skill on a box whose
     // shipped tree is briefly unreadable (mid-upgrade, bad mount, bad env).
     if templates.shipped_count > 0 {
         sqlx::query(
@@ -1781,13 +1781,13 @@ async fn upsert_row(
         None => "{}".to_string(),
     };
 
-    // One rule for every applet, because the file is the applet: what it is
+    // One rule for every skill, because the file is the skill: what it is
     // (name, owner, prompt, when it runs, what it runs, its limits and tools)
     // is rewritten from the file on every reconcile, and the owner's edits
     // reach it by changing the file (`write_edit`). What the box keeps beside
     // the file is never touched here: `enabled` (set from the file only when
     // the row is first made), `memory`, the code's `state`, run history, and
-    // config keys the file does not own, such as the chat an applet was made
+    // config keys the file does not own, such as the chat a skill was made
     // in.
     let watch_json = match &template.watch {
         Some(w) => Some(serde_json::to_string(w).map_err(|e| Error::Other(format!("failed to serialize watch: {e}")))?),
@@ -1882,7 +1882,7 @@ mod tests {
     }
 
     /// A declared key the box sets itself would replace the box's own value
-    /// in the applet's environment, so the loader drops it, and keeps the rest.
+    /// in the skill's environment, so the loader drops it, and keeps the rest.
     #[test]
     fn declared_secrets_keep_only_names_an_skill_may_have() {
         let dir = std::env::temp_dir().join(format!("tmpl-secrets-{}", std::process::id()));
@@ -1901,7 +1901,7 @@ mod tests {
 
     use super::*;
 
-    /// Both roots are scanned, and an authored applet in the state root
+    /// Both roots are scanned, and an authored skill in the state root
     /// Every `writes` entry must name a real ontology. A typo here fails
     /// silently and in the worst direction: the stream reports that *nothing*
     /// provides it, so the UI tells the user to connect something they already
@@ -2042,7 +2042,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         assert_eq!(found[0].id, "ok");
     }
 
-    /// A fork must not carry `.git` across. For an applet forked out of an
+    /// A fork must not carry `.git` across. For a skill forked out of an
     /// imported package that directory points at the upstream remote, and for
     /// an authenticated clone it holds the credential in the remote's URL.
     /// Symlinks are skipped for the same reason the source reader skips them:
@@ -2073,8 +2073,8 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// SHADOWS a shipped applet with the same dir rather than colliding with
-    /// it. This is what makes "fork a system applet" work, and what makes
+    /// SHADOWS a shipped skill with the same dir rather than colliding with
+    /// it. This is what makes "fork a system skill" work, and what makes
     /// deleting your copy revert cleanly to shipped.
     #[test]
     fn state_root_shadows_shipped_root() {
@@ -2107,7 +2107,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         let by_dir = |d: &str| merged.iter().find(|t| t.dir == d).unwrap().description.clone().unwrap();
         assert_eq!(by_dir("day-summary-eod"), "My Summary", "state wins");
         assert_eq!(by_dir("weather-sync"), "Weather", "unshadowed shipped survives");
-        assert_eq!(by_dir("user/garden-log"), "Garden Log", "authored applet is found");
+        assert_eq!(by_dir("user/garden-log"), "Garden Log", "authored skill is found");
     }
 
     /// The state root must never resolve to a path the process cannot create.
@@ -2260,13 +2260,13 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         .unwrap();
         assert!(
             missing.is_empty(),
-            "shipped applets with no description on the row: {missing:?}"
+            "shipped skills with no description on the row: {missing:?}"
         );
     }
 
-    /// A change to a shipped applet is an override: the catalog reads it on
+    /// A change to a shipped skill is an override: the catalog reads it on
     /// top of the shipped file, an edit back to what ships removes it, and
-    /// an override cannot change what the applet runs or may use.
+    /// an override cannot change what the skill runs or may use.
     #[test]
     fn a_shipped_skill_changes_through_its_override() {
         let shipped = tempfile::tempdir().unwrap();
@@ -2285,7 +2285,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         let t = &scan_root(shipped.path(), true, Some(overrides.path()))[0];
         assert_eq!(t.schedule.as_deref(), Some("0 0 9 * * *"));
         assert_eq!(t.agent.as_deref(), Some("Write a shorter note."));
-        assert_eq!(t.owner, "system", "it is still the shipped applet");
+        assert_eq!(t.owner, "system", "it is still the shipped skill");
         assert!(scan_root(shipped.path(), true, None)[0].agent.as_deref() == Some("Write the note."));
 
         // Edited back to what ships, it needs no override.
@@ -2308,7 +2308,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         t
     }
 
-    /// An applet's own folder wins over a neighbor whose id is a prefix of
+    /// A skill's own folder wins over a neighbor whose id is a prefix of
     /// its id, in either catalog order. Before, the first prefix in an
     /// unsorted catalog won, so deleting `daily-2` could remove `daily`.
     #[test]
@@ -2398,8 +2398,8 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
 
     /// The schema-replay path: a folder carrying `schema/NNNN_*.sql` must
     /// reach real tables, record each version exactly once, and re-grant the
-    /// applet roles. Exercised against a synthetic fixture dir rather than a
-    /// shipped applet — the last shipped applet with a schema/ was deleted
+    /// skill roles. Exercised against a synthetic fixture dir rather than a
+    /// shipped skill — the last shipped skill with a schema/ was deleted
     /// 2026-08-26, and pointing VIRTUES_APPLETS_DIR at a fixture would race
     /// every other reconcile test in the process. `replay_pending` is the
     /// exact call reconcile makes per template dir.
@@ -2419,7 +2419,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
              );\n",
         )
         .unwrap();
-        // The migrations table references the applet row, as on a real box.
+        // The migrations table references the skill row, as on a real box.
         sqlx::query("INSERT INTO app_skills (id, name) VALUES ($1, $2)")
             .bind("applet_replay_probe")
             .bind("Replay Probe")
@@ -2465,7 +2465,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
 
         // A table nobody may read is not a table: the grant sweep must reach
         // schemas created after boot, or the face sees permission denied on
-        // its own applet's table.
+        // its own skill's table.
         crate::server::faces::ensure_skill_db_grants(&pool)
             .await
             .expect("grant sweep");
@@ -2532,7 +2532,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
     /// Two accounts on one source must not produce two rows with one name.
     ///
     /// Connecting a second bank made every Plaid manifest render twice —
-    /// identical name, description and schedule — so the applets page showed
+    /// identical name, description and schedule — so the skills page showed
     /// four names for eight rows and the only thing separating them was a
     /// timestamp. A single account stays unqualified: a box with one Google
     /// account should read "Google Mail", not carry an email address around.
@@ -2680,7 +2680,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         assert_eq!((watch["minutes"].as_i64(), through), (Some(30), None), "a changed one starts again");
     }
 
-    /// A chat-made applet that is retimed keeps its new schedule through a
+    /// A chat-made skill that is retimed keeps its new schedule through a
     /// reconcile, and so does the rest of the edit.
     ///
     /// Reconcile's `ai` branch rewrites the prompt, schedule, triggers, limits

@@ -7,7 +7,7 @@
 //! Its route also needs the app's owner proof (`api::owner_proof`), so a
 //! direct request from another process on the owner's Mac, through the app's
 //! loopback port, cannot read a value.
-//! Named keys are the `env` secrets (`crate::secrets`) that applets declare.
+//! Named keys are the `env` secrets (`crate::secrets`) that skills declare.
 
 use std::collections::BTreeMap;
 
@@ -28,7 +28,7 @@ pub struct KeysOverview {
     /// Connected sources' sign-ins. Settings links each to Sources, where it
     /// is reconnected.
     pub sign_ins: Vec<CredentialListItem>,
-    /// Every key the owner has set or an applet declares, by name.
+    /// Every key the owner has set or a skill declares, by name.
     pub keys: Vec<KeyItem>,
 }
 
@@ -38,7 +38,7 @@ pub struct KeyItem {
     pub is_set: bool,
     /// When the value last changed. `None` for a declared key not yet set.
     pub updated_at: Option<DateTime<Utc>>,
-    /// The applets that declare it, by name.
+    /// The skills that declare it, by name.
     pub used_by: Vec<String>,
 }
 

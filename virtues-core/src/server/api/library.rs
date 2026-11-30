@@ -639,7 +639,7 @@ pub async fn empty_trash_handler(State(state): State<AppState>) -> Response {
 // Visits — the frecency log behind ⌘K (`api::visits`)
 // ============================================================================
 
-/// POST /api/visits — the owner opened a chat, page, thread or applet themselves.
+/// POST /api/visits — the owner opened a chat, page, thread or skill themselves.
 pub async fn record_visit_handler(
     State(state): State<AppState>,
     Json(req): Json<crate::api::visits::RecordVisitRequest>,
@@ -669,7 +669,7 @@ pub async fn list_publications_handler(State(state): State<AppState>) -> Respons
     api_response(crate::api::publications::list(state.db.pool()).await)
 }
 
-/// POST /api/publications — share an applet's face.
+/// POST /api/publications — share a skill's face.
 pub async fn create_publication_handler(
     State(state): State<AppState>,
     Json(req): Json<crate::api::publications::CreateRequest>,

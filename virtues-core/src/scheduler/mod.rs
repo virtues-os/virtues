@@ -57,7 +57,7 @@ pub struct Scheduler {
     /// `applet_id -> (cron_expr, utc offset seconds, job id)` for everything
     /// currently registered. The cron expression is kept so an *edited*
     /// schedule reads as a change rather than a no-op — otherwise a user
-    /// retiming an applet in the UI would keep firing on the old schedule
+    /// retiming a skill in the UI would keep firing on the old schedule
     /// until the next restart. The offset is kept for the same reason across
     /// a DST change (see the module docs).
     registered: HashMap<String, (String, i32, Uuid)>,
@@ -83,12 +83,12 @@ impl Scheduler {
     ///
     /// Called once at startup and then on a timer. It used to be a one-shot at
     /// boot, which meant a source connected while the box was running had its
-    /// applet rows created by reconcile and then *never scheduled* — the row
+    /// skill rows created by reconcile and then *never scheduled* — the row
     /// looked healthy in the DB and simply never fired, with no error anywhere.
     /// Deriving the set from the DB (rather than being notified of changes)
     /// keeps this self-healing: no write path has to remember to tell us.
     pub async fn sync_jobs(&mut self) -> Result<usize> {
-        // Face-only applets (no command, no agent) never run server-side —
+        // Face-only skills (no command, no agent) never run server-side —
         // exclude from cron scheduling so they don't tick into a no-op skip
         // every minute. Derived from field presence, not the legacy
         // `runtime` taxonomy.
@@ -161,7 +161,7 @@ impl Scheduler {
             }
             // The owed slot belonged to the old schedule. Clearing it makes
             // the pass below reseed from the new one — otherwise retiming an
-            // applet from hourly to daily leaves it reading as an hour overdue
+            // skill from hourly to daily leaves it reading as an hour overdue
             // forever, and could fire a catch-up for a slot that no longer
             // exists on its schedule.
             //
@@ -208,7 +208,7 @@ impl Scheduler {
                     // Advance the pointer BEFORE running. A long run (an
                     // embedding drain is hours) would otherwise leave the slot
                     // unadvanced for its whole duration, and every sync pass
-                    // in that window would read the applet as overdue.
+                    // in that window would read the skill as overdue.
                     if !claim_fired_slot(&deps.db, &skill_id, &cron_expr, tz).await {
                         tracing::info!(skill_id, "cron slot already ran; skipping the repeat");
                         return;
@@ -230,7 +230,7 @@ impl Scheduler {
             });
 
             // One malformed cron expression must not abort the whole sync and
-            // strand every other applet unscheduled — log it and keep going.
+            // strand every other skill unscheduled — log it and keep going.
             let job = match job {
                 Ok(j) => j,
                 Err(e) => {
@@ -254,7 +254,7 @@ impl Scheduler {
         Ok(added)
     }
 
-    /// Bring one applet's slot pointer up to date, and fire a catch-up run if
+    /// Bring one skill's slot pointer up to date, and fire a catch-up run if
     /// the schedule is the kind that owes one.
     ///
     /// This is the half `tokio-cron-scheduler` structurally cannot do: it only
@@ -277,7 +277,7 @@ impl Scheduler {
         };
         // Whatever we do with the missed slot, what we owe next is the first
         // occurrence after *now* — not after the missed slot. Advancing one
-        // slot per pass would leave a 15-minute applet that fell two hours
+        // slot per pass would leave a 15-minute skill that fell two hours
         // behind needing eight sync passes to become current again, reading as
         // overdue the whole way.
         let next_from_now = slots::next_after(&cron, tz, now);
@@ -304,7 +304,7 @@ impl Scheduler {
             slots::SlotAction::CatchUp { slot } => {
                 // Advance first, then run. If the catch-up run itself fails,
                 // the slot still counts as handled — anacron semantics are
-                // "at most once", and a failing applet must not retry on
+                // "at most once", and a failing skill must not retry on
                 // every sync pass for the rest of the period.
                 if let Err(e) =
                     slots::mark_slot_handled(&self.db, skill_id, slot, next_from_now).await
@@ -483,7 +483,7 @@ mod tests {
         .bind(cron)
         .execute(pool)
         .await
-        .expect("insert applet");
+        .expect("insert skill");
     }
 
     async fn scheduler(pool: &PgPool) -> Scheduler {
@@ -492,7 +492,7 @@ mod tests {
     }
 
     /// The regression this whole refresh loop exists for: a source connected
-    /// while the box is running has its applet rows written by reconcile, and
+    /// while the box is running has its skill rows written by reconcile, and
     /// the scheduler must pick them up without a restart. Before this, jobs
     /// were registered once at boot and a later row simply never fired.
     #[sqlx::test]
@@ -506,7 +506,7 @@ mod tests {
         assert_eq!(sched.sync_jobs().await.unwrap(), 0, "already registered");
     }
 
-    /// Retiming an applet in the UI has to take effect, so a changed cron must
+    /// Retiming a skill in the UI has to take effect, so a changed cron must
     /// read as a change and not as "already registered".
     #[sqlx::test]
     async fn reregisters_an_skill_whose_cron_changed(pool: PgPool) {
@@ -581,7 +581,7 @@ mod tests {
             .expect("set due");
     }
 
-    /// Before this, nothing anywhere recorded when an applet was *supposed* to
+    /// Before this, nothing anywhere recorded when a skill was *supposed* to
     /// run — which is why a box that was off could not know it had missed
     /// anything, and why "expected but didn't run" was uncomputable.
     #[sqlx::test]
@@ -596,8 +596,8 @@ mod tests {
         assert!(next > chrono::Utc::now(), "the owed slot is in the future");
     }
 
-    /// A newly scheduled applet has missed nothing — it did not exist yet.
-    /// Seeding must never look like a missed slot, or every applet would fire
+    /// A newly scheduled skill has missed nothing — it did not exist yet.
+    /// Seeding must never look like a missed slot, or every skill would fire
     /// once the moment it was created.
     #[sqlx::test]
     async fn a_freshly_seeded_skill_does_not_catch_up(pool: PgPool) {
@@ -669,7 +669,7 @@ mod tests {
         assert_ne!(before, after, "the old schedule's slot did not survive");
     }
 
-    /// A finished applet must not be scheduled. Archiving sets enabled = FALSE
+    /// A finished skill must not be scheduled. Archiving sets enabled = FALSE
     /// so this was covered in practice, but the query never said so — and
     /// `slots::overdue` DID filter archived rows, so the two disagreed about
     /// what counts as live.
@@ -697,7 +697,7 @@ mod tests {
         assert_eq!(sched.sync_jobs().await.unwrap(), 0, "still finished");
     }
 
-    /// Disabling or deleting an applet must unregister it, or a disconnected
+    /// Disabling or deleting a skill must unregister it, or a disconnected
     /// source would keep firing until the next restart.
     #[sqlx::test]
     async fn drops_disabled_and_deleted_skills(pool: PgPool) {

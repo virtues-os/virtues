@@ -1,6 +1,6 @@
-//! Read an applet's own source.
+//! Read a skill's own source.
 //!
-//! Every applet, whatever its provenance — shipped, source fan-out, chat
+//! Every skill, whatever its provenance — shipped, source fan-out, chat
 //! authored, git imported — can be read by its owner. On an appliance whose
 //! pitch is that you can verify what touches your data, "here is the code that
 //! ran" is the cheapest trust artifact available, and it is the half of
@@ -11,19 +11,19 @@
 //!
 //! ## Why this is more careful than the face server
 //!
-//! `faces.rs` serves from `<applet>/face/`, a directory that ships with the
-//! box. This serves from the applet folder itself, which for an authored or
+//! `faces.rs` serves from `<skill>/face/`, a directory that ships with the
+//! box. This serves from the skill folder itself, which for an authored or
 //! imported package lives in the **writable** state root — so the file tree is
 //! partly attacker-influenced and the guards have to hold against a hostile
 //! layout, not just a careless path:
 //!
 //! - **Symlinks.** A package can ship a symlink to `/etc/shadow` or to the box
 //!   env file. Rejecting `..` is not enough; every path is canonicalized and
-//!   must still resolve inside the applet folder.
+//!   must still resolve inside the skill folder.
 //! - **`.git`.** A repo cloned from an authenticated HTTPS remote keeps the
 //!   credential in `.git/config`'s URL. Dot-directories are skipped wholesale,
 //!   which also covers `.env` and editor droppings.
-//! - **Size and binary content.** Applet folders can contain committed
+//! - **Size and binary content.** Skill folders can contain committed
 //!   binaries; those are listed but never inlined.
 
 use axum::{
@@ -35,19 +35,19 @@ use axum::{
 use serde::Serialize;
 use serde_json::json;
 
-/// Per-file inline cap. Large enough for any hand-written applet, small enough
+/// Per-file inline cap. Large enough for any hand-written skill, small enough
 /// that a listing can't be used to haul data through the API.
 const MAX_FILE_BYTES: u64 = 256 * 1024;
 
 /// Total files listed. A runaway folder shouldn't produce an unbounded tree.
 const MAX_FILES: usize = 500;
 
-/// Directory depth walked below the applet folder.
+/// Directory depth walked below the skill folder.
 const MAX_DEPTH: usize = 6;
 
 #[derive(Debug, Serialize)]
 pub struct SourceFile {
-    /// Path relative to the applet folder, `/`-separated.
+    /// Path relative to the skill folder, `/`-separated.
     pub path: String,
     pub size: u64,
     /// False when the file is binary or over [`MAX_FILE_BYTES`]; the content
@@ -57,7 +57,7 @@ pub struct SourceFile {
 
 #[derive(Debug, Serialize)]
 pub struct SourceListing {
-    /// Manifest folder, relative to whichever applet root it resolved from.
+    /// Manifest folder, relative to whichever skill root it resolved from.
     pub dir: String,
     /// `shipped` (came with the box) or `state` (authored, imported, forked).
     /// Decided by which root the folder actually resolves in, not by anything
@@ -72,7 +72,7 @@ pub struct SourceListing {
     pub truncated: bool,
 }
 
-/// Resolve an applet id to its on-disk folder, plus which root it came from.
+/// Resolve a skill id to its on-disk folder, plus which root it came from.
 fn skill_dir(skill_id: &str) -> Option<(std::path::PathBuf, &'static str)> {
     let dir = crate::skill_templates::dir_for_skill_id(skill_id)?;
     let resolved = crate::skill_templates::resolve_skill_dir(&dir);
@@ -100,7 +100,7 @@ fn looks_binary(bytes: &[u8]) -> bool {
     bytes.iter().take(8192).any(|b| *b == 0)
 }
 
-/// Walk the applet folder, breadth-first, skipping hidden dirs.
+/// Walk the skill folder, breadth-first, skipping hidden dirs.
 fn collect(root: &std::path::Path) -> (Vec<SourceFile>, bool) {
     let mut out = Vec::new();
     let mut queue = std::collections::VecDeque::new();
@@ -155,14 +155,14 @@ fn collect(root: &std::path::Path) -> (Vec<SourceFile>, bool) {
     (out, false)
 }
 
-/// `GET /api/skills/:id/source` — the applet's file tree.
+/// `GET /api/skills/:id/source` — the skill's file tree.
 pub async fn list_handler(
     crate::server::api::skills::SkillIdPath(skill_id): crate::server::api::skills::SkillIdPath,
 ) -> Response {
     let Some((root, origin_root)) = skill_dir(&skill_id) else {
         return (
             StatusCode::NOT_FOUND,
-            Json(json!({ "error": "no source directory for this applet" })),
+            Json(json!({ "error": "no source directory for this skill" })),
         )
             .into_response();
     };
@@ -189,7 +189,7 @@ pub async fn list_handler(
         .into_response()
 }
 
-/// `POST /api/skills/:id/fork` — copy a shipped applet onto this box so it can
+/// `POST /api/skills/:id/fork` — copy a shipped skill onto this box so it can
 /// be changed. Reverting is deleting the copy; the shipped version is untouched
 /// throughout, which is what makes this safe to offer without ceremony.
 pub async fn fork_handler(
@@ -233,7 +233,7 @@ pub async fn file_handler(
     }
 
     // Second pass, and the one that actually holds: resolve the real path and
-    // require it to still be inside the applet folder. The segment check above
+    // require it to still be inside the skill folder. The segment check above
     // cannot see a symlink whose target escapes.
     let candidate = root.join(&rel);
     let (Ok(real), Ok(real_root)) = (candidate.canonicalize(), root.canonicalize()) else {
@@ -294,7 +294,7 @@ mod tests {
 
     /// The walk must not expose a cloned repo's `.git` (whose config holds the
     /// remote URL, and for an authenticated clone the token in it) and must not
-    /// follow a symlink out of the applet folder. Both are things a package
+    /// follow a symlink out of the skill folder. Both are things a package
     /// controls, since imported and authored packages live in a writable root.
     #[test]
     fn walk_skips_dotdirs_and_symlinks() {

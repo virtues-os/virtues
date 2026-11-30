@@ -1,7 +1,7 @@
 /**
- * An applet block before its face is mounted: the height it reserves, and
+ * A skill block before its face is mounted: the height it reserves, and
  * the box that holds its place (and prints, when the frame never mounted:
- * a box naming the applet, as the mounted one prints).
+ * a box naming the skill, as the mounted one prints).
  */
 
 import { getSkill } from '$lib/api/client';
@@ -21,7 +21,7 @@ export function skillBlockText(ref: string): string {
 
 const names = new Map<string, Promise<string | null>>();
 
-/** An applet's name, asked once per applet however many blocks show it; null when it cannot be read. */
+/** A skill's name, asked once per skill however many blocks show it; null when it cannot be read. */
 function skillName(ref: string): Promise<string | null> {
 	let name = names.get(ref);
 	if (!name) {
@@ -37,7 +37,7 @@ function skillName(ref: string): Promise<string | null> {
 	return name;
 }
 
-/** The placeholder: the applet's id until its name is read, then its name. */
+/** The placeholder: the skill's id until its name is read, then its name. */
 export function skillPlaceholder(
 	attrs: Record<string, unknown>,
 	nameOf: (ref: string) => Promise<string | null> = skillName,

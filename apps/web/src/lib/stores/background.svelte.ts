@@ -12,7 +12,7 @@
  * resumes the next day. What the arrows do is in lib/backgrounds/browse.ts,
  * which loads with the home control rather than at launch.
  *
- * A site of yours can be the background too (`site:<applet id>`). Home draws
+ * A site of yours can be the background too (`site:<skill id>`). Home draws
  * it behind a new chat and it takes clicks (ChatView); the window's painting
  * shows nothing under it.
  */
@@ -75,7 +75,7 @@ export function isStrip(s: Shown): boolean {
 	return s.kind === 'drawn' || (s.kind === 'picture' && s.strip);
 }
 
-/** A site that can be the background: its applet id and its name. */
+/** A site that can be the background: its skill id and its name. */
 export interface BackgroundSite {
 	id: string;
 	name: string;

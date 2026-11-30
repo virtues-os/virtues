@@ -7,7 +7,7 @@
 	import { skills } from '$lib/stores/skillMenu.svelte';
 
 	/**
-	 * Deleting an applet, from its page's More menu. Rare and the one thing
+	 * Deleting a skill, from its page's More menu. Rare and the one thing
 	 * here that can't be undone, so it asks, says what goes with it, and
 	 * offers to keep the data.
 	 */
@@ -26,8 +26,8 @@
 	let dropData = $state(false);
 	let deleting = $state(false);
 
-	// Loads the applet's owned tables so the user can decide whether to also
-	// drop its data (default: keep, since data outlives the applet).
+	// Loads the skill's owned tables so the user can decide whether to also
+	// drop its data (default: keep, since data outlives the skill).
 	$effect(() => {
 		if (!open) return;
 		dropData = false;

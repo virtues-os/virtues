@@ -1,4 +1,4 @@
-//! Applets, their runs, credentials and sources, plus the admin and
+//! Skills, their runs, credentials and sources, plus the admin and
 //! developer surfaces.
 
 use axum::{
@@ -282,10 +282,10 @@ pub async fn list_skills_handler(State(state): State<AppState>) -> Response {
                   AND result_summary IS NOT NULL AND btrim(result_summary) <> ''
                 ORDER BY started_at DESC LIMIT 1
            ) s ON TRUE
-           -- What this applet has actually spent on AI in the last week.
-           -- Deterministic applets (every sync, every indexer) sum to zero,
+           -- What this skill has actually spent on AI in the last week.
+           -- Deterministic skills (every sync, every indexer) sum to zero,
            -- which is the point: the number only appears where something is
-           -- burning money, so an AI-authored applet that runs hourly on a big
+           -- burning money, so an AI-authored skill that runs hourly on a big
            -- model is visible as such before the bill is.
            --
            -- Joined through the run, the same path `spend_micros_last_day`
@@ -377,7 +377,7 @@ pub async fn list_skills_handler(State(state): State<AppState>) -> Response {
                             Ok(v) => v,
                             Err(e) => {
                                 tracing::warn!(skill_id = %id, error = %e,
-                                    "could not decode applet weekly spend");
+                                    "could not decode skill weekly spend");
                                 None
                             }
                         };
@@ -467,7 +467,7 @@ pub(crate) fn run_status_response(
         .into_response()
 }
 
-/// GET /api/skills/:id/pages — the pages this applet's runs wrote, newest
+/// GET /api/skills/:id/pages — the pages this skill's runs wrote, newest
 /// first, for its page to show what it made.
 pub async fn skill_pages_handler(
     State(state): State<AppState>,
@@ -487,7 +487,7 @@ pub async fn skill_pages_handler(
 /// So consecutive runs sharing an outcome become one row with a count. The
 /// grouping is mechanical, not semantic: same status, same summary, same
 /// message. Nothing here decides what "did nothing" means, which is good,
-/// because `records_processed = 0` does not reliably mean it. An applet whose
+/// because `records_processed = 0` does not reliably mean it. A skill whose
 /// output varies — any agent, every message exchange — never collapses at all.
 pub async fn skill_log_handler(
     State(state): State<AppState>,
@@ -500,11 +500,11 @@ pub async fn skill_log_handler(
     ))
 }
 
-/// POST /api/skills/:id/message — say something to an applet.
+/// POST /api/skills/:id/message — say something to a skill.
 ///
 /// The sixth wake. Until this existed every trigger was the box acting on
 /// itself — a clock, a poll, a device, a tool call — and a person could turn an
-/// applet on, off, or run it, but could not tell it anything.
+/// skill on, off, or run it, but could not tell it anything.
 pub async fn message_skill_handler(
     State(state): State<AppState>,
     SkillIdPath(skill_id): SkillIdPath,
@@ -539,7 +539,7 @@ pub async fn message_skill_handler(
     }
 }
 
-/// The keys an applet declares (`secrets = [...]` in its manifest), each with
+/// The keys a skill declares (`secrets = [...]` in its manifest), each with
 /// whether the owner has set it. Names only: a value never leaves the box here.
 async fn declared_secrets_status(pool: &sqlx::PgPool, skill_id: &str) -> anyhow::Result<Vec<serde_json::Value>> {
     let declared = crate::skill_templates::declared_secrets(skill_id);
@@ -560,13 +560,13 @@ async fn declared_secrets_status(pool: &sqlx::PgPool, skill_id: &str) -> anyhow:
         .collect())
 }
 
-/// One applet as the app reads it: its row, with what the row cannot say on
+/// One skill as the app reads it: its row, with what the row cannot say on
 /// its own (whose it is, what kind of thing it is, whether it has a view, the
 /// keys it names and its last run). The GET and the PATCH both answer with
-/// this, so a page that takes the PATCH reply as the applet loses nothing.
+/// this, so a page that takes the PATCH reply as the skill loses nothing.
 async fn skill_detail(pool: &sqlx::PgPool, action: &crate::scheduler::skills::Skill) -> Result<serde_json::Value, Error> {
     // A failed read is an error here. Answering with no last run would say
-    // the applet never ran.
+    // the skill never ran.
     let last_run = crate::scheduler::skills::last_run(pool, &action.id).await?;
     let secrets = declared_secrets_status(pool, &action.id)
         .await
@@ -602,7 +602,7 @@ async fn skill_detail(pool: &sqlx::PgPool, action: &crate::scheduler::skills::Sk
     }))
 }
 
-/// GET /api/skills/:id — single applet with its last run inlined.
+/// GET /api/skills/:id — single skill with its last run inlined.
 pub async fn get_skill_handler(
     State(state): State<AppState>,
     SkillIdPath(skill_id): SkillIdPath,
@@ -625,7 +625,7 @@ pub async fn get_skill_handler(
     }
 }
 
-/// POST /api/skills/:id/seen — the owner opened the applet's page.
+/// POST /api/skills/:id/seen — the owner opened the skill's page.
 pub async fn skill_seen_handler(State(state): State<AppState>, SkillIdPath(skill_id): SkillIdPath) -> Result<StatusCode, Error> {
     crate::scheduler::skills::mark_seen(state.db.pool(), &skill_id).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -638,18 +638,18 @@ pub async fn patch_skill_handler(
     SkillIdPath(skill_id): SkillIdPath,
     Json(patch): Json<serde_json::Value>,
 ) -> Result<Json<serde_json::Value>, Error> {
-    // An outside agent reaches this route for `virtues applet enable` and
-    // nothing else (`console_socket::agent_may`): it may turn an applet on
+    // An outside agent reaches this route for `virtues skill enable` and
+    // nothing else (`console_socket::agent_may`): it may turn a skill on
     // or off, never rewrite its schedule, config or triggers.
     if matches!(caller, Some(axum::Extension(crate::console_socket::ConsoleCaller::Agent)))
         && !agent_patch_ok(&patch)
     {
-        return Err(Error::Unauthorized("an agent key may only turn an applet on or off".into()));
+        return Err(Error::Unauthorized("an agent key may only turn a skill on or off".into()));
     }
     let pool = state.db.pool();
     let skill = crate::scheduler::skills::update_skill(pool, &skill_id, &patch).await?;
     // The row as it serializes, with the detail's fields over it. The app
-    // replaces the applet it holds with this reply, so a reply without
+    // replaces the skill it holds with this reply, so a reply without
     // `has_face` or `kind` would turn a site's page into a list of runs.
     let mut reply = serde_json::to_value(&skill).map_err(|e| Error::Other(e.to_string()))?;
     if let (Some(row), serde_json::Value::Object(detail)) = (reply.as_object_mut(), skill_detail(pool, &skill).await?) {
@@ -679,8 +679,8 @@ mod agent_patch_tests {
     }
 }
 
-/// DELETE /api/skills/:id?drop_data= — delete a user-owned applet. System rows
-/// refused. `drop_data=true` also drops the applet's private `skill_<slug>`
+/// DELETE /api/skills/:id?drop_data= — delete a user-owned skill. System rows
+/// refused. `drop_data=true` also drops the skill's private `skill_<slug>`
 /// schema; the default keeps its data.
 #[derive(Debug, Deserialize)]
 pub struct DeleteSkillQuery {
@@ -697,7 +697,7 @@ pub async fn delete_skill_handler(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// GET /api/skills/:id/data — the tables an applet owns in its private
+/// GET /api/skills/:id/data — the tables a skill owns in its private
 /// `skill_<slug>` schema, so the delete confirm can show what `drop_data`
 /// would remove. Empty `tables` (and null `schema`) when it owns none.
 pub async fn get_skill_data_handler(

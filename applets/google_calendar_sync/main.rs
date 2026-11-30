@@ -10,12 +10,12 @@
 //! once a day, and a calendar with no changes for a week is checked hourly
 //! until it changes again. Everything else is checked every run. The
 //! schedule is `is_due`; the times it reads live in `checked_at` and
-//! `changed_at` in the applet's state.
+//! `changed_at` in the skill's state.
 //!
 //! When the box has handed over a push token (`push` in state, written by
 //! `virtues-core/src/scheduler/google_push.rs`), each of the owner's and
 //! shared calendars also gets a Google watch. Google then calls virtues-api
-//! when the calendar changes, the box pulls that signal, and runs this applet
+//! when the calendar changes, the box pulls that signal, and runs this skill
 //! early with the watch's channel id in `push_channels`. A watched calendar
 //! is still checked on the schedule above, in case a signal was lost. Watches
 //! last up to 30 days and are renewed a day before they end.
@@ -378,7 +378,7 @@ async fn start_watch(client: &reqwest::Client, token: &str, cal_id: &str, push: 
 }
 
 /// Stop a watch that was replaced. Best effort: an unstopped watch ends on
-/// its own, and its signals name a channel this applet no longer knows.
+/// its own, and its signals name a channel this skill no longer knows.
 async fn stop_watch(client: &reqwest::Client, token: &str, w: &Watch) {
     let res = client
         .post(format!("{}/channels/stop", calendar_api()))

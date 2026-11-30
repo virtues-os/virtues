@@ -149,7 +149,7 @@ pub async fn finalize_credential(
 /// OAuth or by pasting new fields: seal the new secrets, reset its expiry, and
 /// set it `active` again. `Some(metadata)` replaces the row's metadata, as a
 /// new OAuth grant does; `None` keeps it. The row keeps its id, name and
-/// applets, so its syncs carry on from their cursors.
+/// skills, so its syncs carry on from their cursors.
 ///
 /// Returns `false` when there is nothing to repair: the row is gone, belongs
 /// to another source, or was disconnected. A disconnected (`revoked`) row

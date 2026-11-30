@@ -102,7 +102,7 @@ describe('appletGlyph', () => {
 		expect(skillGlyph(a({}))).toBe('applets');
 	});
 
-	it('takes what the applet says it makes first', () => {
+	it('takes what the skill says it makes first', () => {
 		expect(skillGlyph(a({ config: { delivers: { kind: 'page' }, chat_id: 'chat_1' } }))).toBe('pages');
 		expect(skillGlyph(a({ config: { delivers: { kind: 'dashboard' } } }))).toBe('dashboard');
 		expect(skillGlyph(a({ config: { delivers: { kind: 'text' } } }))).toBe('applets');

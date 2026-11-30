@@ -994,7 +994,7 @@ GROUP BY p.name ORDER BY 2 DESC LIMIT 10"#
 
 /// Shell tool - bash in the sandbox (`virtues::sandbox`): no network, a
 /// throwaway user, the box's data hidden. Python with the pinned packages is
-/// `python3` on its PATH. An applet's run also sees its folder at /skill, and
+/// `python3` on its PATH. A skill's run also sees its folder at /skill, and
 /// reaches the hosts its `net(host)` entries ask for that the owner allowed.
 fn shell_tool() -> ToolConfig {
     ToolConfig {
@@ -1234,7 +1234,7 @@ fn delete_data_tool() -> ToolConfig {
         id: "delete_data".to_string(),
         name: "Delete data".to_string(),
         description: "Propose deleting records you no longer want on your server".to_string(),
-        llm_description: r#"Propose deleting records from the owner's data_* tables, only when they ask to delete, remove or forget something their server collected. The delete-data applet says how to scope it: load it first unless it is already in your instructions. This deletes nothing. The owner gets a card showing what it covers and allows it there; the server then removes the rows and keeps them from being collected again. `summary` finishes the card's question "Delete …?" in plain words ("your messages with David Okafor"). Each target is one table with `where` (a SQL condition, as after WHERE) or `ids`. Your turn ends at the call. `deletion_id` alone returns where an earlier one stands."#.to_string(),
+        llm_description: r#"Propose deleting records from the owner's data_* tables, only when they ask to delete, remove or forget something their server collected. The delete-data skill says how to scope it: load it first unless it is already in your instructions. This deletes nothing. The owner gets a card showing what it covers and allows it there; the server then removes the rows and keeps them from being collected again. `summary` finishes the card's question "Delete …?" in plain words ("your messages with David Okafor"). Each target is one table with `where` (a SQL condition, as after WHERE) or `ids`. Your turn ends at the call. `deletion_id` alone returns where an earlier one stands."#.to_string(),
         parameters: serde_json::json!({
             "type": "object",
             "properties": {
@@ -1263,9 +1263,9 @@ fn delete_data_tool() -> ToolConfig {
 }
 
 /// Sudo tool — a command on the server itself, as its admin account.
-/// The admin applet only: no other applet may list it, and the executor
+/// The admin skill only: no other skill may list it, and the executor
 /// refuses it outside a sudo turn. The sandboxed `shell` is the one chat and
-/// every other applet gets.
+/// every other skill gets.
 fn sudo_tool() -> ToolConfig {
     ToolConfig {
         id: "sudo".to_string(),
@@ -1306,9 +1306,9 @@ This server is running this conversation: restarting the virtues service, reboot
     }
 }
 
-/// What each of the applet tool's actions does, in the words the model reads.
+/// What each of the skill tool's actions does, in the words the model reads.
 /// The tool's description and schema are built from this table, so a caller
-/// offered only some actions (an applet's own run may only read) is told
+/// offered only some actions (a skill's own run may only read) is told
 /// about exactly those.
 const SKILL_ACTIONS: [(&str, &str); 6] = [
     ("list", "skills and their last run. Filter with owner (ai = made in a chat), enabled, trigger, include_archived."),
@@ -1319,16 +1319,16 @@ const SKILL_ACTIONS: [(&str, &str); 6] = [
     ("delete", "delete a user-owned one by id; system ones refuse, so offer to disable. Confirm unless the ask was explicit."),
 ];
 
-/// Every applet action, as chat offers them.
+/// Every skill action, as chat offers them.
 pub const SKILL_ALL_ACTIONS: [&str; 6] = ["list", "get", "setup", "edit", "run", "delete"];
 
-/// The applet actions that change nothing.
+/// The skill actions that change nothing.
 pub const SKILL_READ_ACTIONS: [&str; 2] = ["list", "get"];
 
 const SKILL_TRIGGERS: [&str; 5] = ["cron", "manual", "tool", "webhook", "message"];
 
-/// The applet tool, offering `actions`. One tool for everything chat does with
-/// applets, so their schema is sent once per step rather than six times.
+/// The skill tool, offering `actions`. One tool for everything chat does with
+/// skills, so their schema is sent once per step rather than six times.
 pub fn skill_tool(actions: &[&str]) -> ToolConfig {
     let offers = |a: &str| actions.contains(&a);
     let lines: Vec<String> = SKILL_ACTIONS
@@ -1378,7 +1378,7 @@ pub fn skill_tool(actions: &[&str]) -> ToolConfig {
         id: "skill".to_string(),
         name: "Skills".to_string(),
         description: "List, read, set up, change, run or delete skills".to_string(),
-        // Setup's line is the whole authoring instruction: an applet is a
+        // Setup's line is the whole authoring instruction: a skill is a
         // short file a modest model writes in one call, so nothing is fetched
         // by a second one (agents/plan/applet-shape.md, slice 8).
         llm_description: format!(
@@ -1394,7 +1394,7 @@ pub fn skill_tool(actions: &[&str]) -> ToolConfig {
     }
 }
 
-/// One applet `use_skill` offers.
+/// One skill `use_skill` offers.
 pub struct UsableEntry<'a> {
     pub name: &'a str,
     pub description: &'a str,
@@ -1402,14 +1402,14 @@ pub struct UsableEntry<'a> {
     pub files: &'a [String],
 }
 
-/// How many applets `use_skill` lists, and how much of each description.
-/// Chat re-sends the list every step, so a box with many applets must not
+/// How many skills `use_skill` lists, and how much of each description.
+/// Chat re-sends the list every step, so a box with many skills must not
 /// grow it without end: 25 at 160 characters is about 4,500 at most.
 const USE_SKILL_MAX_ENTRIES: usize = 25;
 const USE_SKILL_MAX_DESCRIPTION: usize = 160;
 
 /// `- name: description`, cut to the limits above. With `files`, the
-/// applet's files follow; chat leaves them out, since loading returns them.
+/// skill's files follow; chat leaves them out, since loading returns them.
 fn usable_lines(entries: &[UsableEntry], files: bool) -> Vec<String> {
     entries
         .iter()
@@ -1424,7 +1424,7 @@ fn usable_lines(entries: &[UsableEntry], files: bool) -> Vec<String> {
         .collect()
 }
 
-/// `use_skill` as chat offers it: the applets the assistant may load, by
+/// `use_skill` as chat offers it: the skills the assistant may load, by
 /// name and description (the spec's first stage). Loading one returns its
 /// prompt (the second), and `file` one of its files (the third). The list is
 /// sorted by the caller and changes only when the catalog does, so the
@@ -1452,7 +1452,7 @@ pub fn use_skill_tool(entries: &[UsableEntry]) -> ToolConfig {
     }
 }
 
-/// `use_skill` in an applet's own turn or run whose folder has files: its
+/// `use_skill` in a skill's own turn or run whose folder has files: its
 /// prompt is already loaded, so the tool only reads them.
 pub fn skill_files_tool(entry: &UsableEntry) -> ToolConfig {
     ToolConfig {
@@ -1604,7 +1604,7 @@ mod tests {
         assert!(ids.contains(&"skill"));
     }
 
-    /// An applet's own run may only read, so its applet tool offers and
+    /// A skill's own run may only read, so its skill tool offers and
     /// describes list and get and nothing else.
     #[test]
     fn a_read_only_skill_tool_mentions_only_reads() {

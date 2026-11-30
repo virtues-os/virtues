@@ -212,7 +212,7 @@ pub async fn live_chats_handler(State(state): State<AppState>) -> Response {
     Json(serde_json::json!({ "running": state.live_turns.running() })).into_response()
 }
 
-/// GET /api/skills — the applets `/name` starts, for the composer's `/` menu.
+/// GET /api/skills — the skills `/name` starts, for the composer's `/` menu.
 /// The path is the one the menu read when these were skills, which older
 /// clients still call. A skill turned off is left out.
 pub async fn list_skills_handler(State(state): State<AppState>) -> Response {
@@ -338,7 +338,7 @@ pub async fn list_chat_permissions_handler(
 }
 
 /// POST /api/chats/:id/permissions - Add an edit permission. Allowing one of
-/// the admin applet's commands (a `sudo:` grant, `tools::sudo_gate`) lets a
+/// the admin skill's commands (a `sudo:` grant, `tools::sudo_gate`) lets a
 /// root command run, so that grant needs the app's owner proof, as the admin
 /// turn itself does.
 pub async fn add_chat_permission_handler(

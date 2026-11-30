@@ -11,9 +11,9 @@
 	import { describeSchedule } from '$lib/skills/palette';
 
 	/**
-	 * An applet's technical details: its prompt, schedule, wake-ups and notes,
+	 * A skill's technical details: its prompt, schedule, wake-ups and notes,
 	 * editable where the server lets them be. Reached from Info, because you
-	 * change an applet by talking to it, and this is for when that isn't
+	 * change a skill by talking to it, and this is for when that isn't
 	 * enough.
 	 */
 	let {
@@ -27,7 +27,7 @@
 	let saving = $state(false);
 	let err = $state<string | null>(null);
 
-	/** A shipped applet whose prompt or schedule you changed. */
+	/** A shipped skill whose prompt or schedule you changed. */
 	const customized = $derived(Boolean(action.has_override));
 
 	function fields(a: Skill) {
@@ -36,7 +36,7 @@
 	let edit = $state(fields(action));
 	let isDirty = $state(false);
 
-	// A shipped applet's name and code are its file's. Its prompt and
+	// A shipped skill's name and code are its file's. Its prompt and
 	// schedule can change: your server keeps those changes beside the shipped
 	// file, so a shipped fix still reaches the rest.
 	const isSystem = $derived(action.owner === 'system');
@@ -70,7 +70,7 @@
 		isDirty = true;
 	}
 
-	/** Drop your changes and run the shipped applet as it ships. */
+	/** Drop your changes and run the shipped skill as it ships. */
 	async function useShipped() {
 		saving = true;
 		err = null;
@@ -130,15 +130,15 @@
 		{/if}
 	</label>
 
-	<!-- A face-only applet has no server-side run and no prompt —
+	<!-- A face-only skill has no server-side run and no prompt —
 	     don't show an empty agent editor for it. -->
 	{#if isAgent || !action.has_face}
 		<label class="field">
-			<!-- An applet's shape comes from which fields are set, and this
+			<!-- A skill's shape comes from which fields are set, and this
 			     label is where a reader first learns which one they are
 			     looking at. Calling a compiled sync's field "Agent prompt"
 			     said the opposite of the truth on 22 of the 24 shipped
-			     applets. -->
+			     skills. -->
 			<span class="label">{isAgent ? 'What it does each run' : 'What it runs'}</span>
 			{#if isAgent || !isSystem}
 				<textarea
@@ -199,7 +199,7 @@
 	{/if}
 
 	<!-- Three facts the page never showed, and the reason a person
-	     could not tell why an applet had or hadn't run: what wakes
+	     could not tell why a skill had or hadn't run: what wakes
 	     it, what it checks once awake, and when it is done. -->
 	<div class="field">
 		<span class="label">What wakes it</span>
@@ -219,7 +219,7 @@
 	</div>
 
 	<label class="field">
-		<!-- Not a settings field: this is the applet's own scratchpad,
+		<!-- Not a settings field: this is the skill's own scratchpad,
 		     written by it, for its next run. Editing it by hand is
 		     allowed and is closer to amending a diary than filling a
 		     form, so the label says whose it is. -->

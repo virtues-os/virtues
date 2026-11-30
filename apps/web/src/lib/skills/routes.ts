@@ -38,7 +38,7 @@ const nameIn = (id: string) => (isYoursId(id) ? id.slice(YOURS.length) : id.star
 /** Whether what an address shows is an old id's name, `water_log`, rather than an id. */
 const isOldName = (shown: string) => shown.includes('_') && !/[-.]/.test(shown);
 
-/** The word an address starts with, from what the applet is. */
+/** The word an address starts with, from what the skill is. */
 function wordFor(id: string, kind?: SkillKind | null): AddressWord {
 	if (kind === 'site') return 'site';
 	if (kind === 'skill') return 'skill';
@@ -48,7 +48,7 @@ function wordFor(id: string, kind?: SkillKind | null): AddressWord {
 	return isYoursId(id) ? 'site' : 'server-task';
 }
 
-/** An applet's page. Pass its kind when it is known; the page corrects its own address once it has loaded. */
+/** A skill's page. Pass its kind when it is known; the page corrects its own address once it has loaded. */
 export function homeRoute(id: string, kind?: SkillKind | null): string {
 	return `/${wordFor(id, kind)}/${nameIn(id)}`;
 }

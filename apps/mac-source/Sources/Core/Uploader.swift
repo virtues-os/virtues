@@ -7,7 +7,7 @@ class Uploader {
     private let config: Config
     private var timer: DispatchSourceTimer?
 
-    /// Resolved `mac_ingest` webhook applet id. Normally comes from
+    /// Resolved `mac_ingest` webhook skill id. Normally comes from
     /// `config.skillIds`; refetched into here when that one is dead.
     ///
     /// Takes precedence over `config.skillIds` once set. It has to: the
@@ -16,7 +16,7 @@ class Uploader {
     private var cachedAppletId: String?
 
     /// Set when the box answers 404 for the id we used, which means that id is
-    /// gone — the applet was deleted, re-created, or renamed. Distinct from the
+    /// gone — the skill was deleted, re-created, or renamed. Distinct from the
     /// transient failures the backoff is for: retrying a 404 with the same id
     /// never succeeds, however long you wait. Cleared once a refetch produces
     /// a new one.
@@ -200,7 +200,7 @@ class Uploader {
         var totalUploaded = 0
         var totalFailed = 0
 
-        // Combined batches → the single `mac_ingest` webhook applet, posted
+        // Combined batches → the single `mac_ingest` webhook skill, posted
         // back to back while any stream filled its batch. A post that fails
         // ends the run of posts and the next tick tries again, except while a
         // 5xx is being narrowed to one message: those posts go at once, up to
@@ -253,7 +253,7 @@ class Uploader {
     }
 
     /// Upload pending app events + iMessages as ONE batch to the
-    /// `mac_ingest` webhook applet, authenticated by this device's iroh key.
+    /// `mac_ingest` webhook skill, authenticated by this device's iroh key.
     /// The action expects a flat payload with top-level `app_events` /
     /// `browser_history` / `imessages` arrays (see `applets/mac_ingest`).
     /// `backlog` is true when the next post should go at once: this one
@@ -383,12 +383,12 @@ class Uploader {
                 handle401(data)
                 return (0, pending, false)
             } else if httpResponse.statusCode == 404 {
-                // The box does not know this applet id. That is terminal for
+                // The box does not know this skill id. That is terminal for
                 // the id, not for the upload: nothing is dropped, the records
                 // stay pending, and the next cycle resolves a fresh id rather
                 // than posting to the same dead one.
                 print(
-                    "⚠️ Webhook 404 for applet id \(appletId) — it no longer exists on the box. "
+                    "⚠️ Webhook 404 for skill id \(appletId) — it no longer exists on the box. "
                         + "Refetching on the next cycle; \(pending) records held.")
                 appletIdIsStale = true
                 cachedAppletId = nil
@@ -478,7 +478,7 @@ class Uploader {
 
     /// Send pending deletions, then pending attachment bytes, to `mac_ingest`.
     ///
-    /// Each post is its own applet run, so a failure holds only that post:
+    /// Each post is its own skill run, so a failure holds only that post:
     /// anything not acknowledged with a 200 stays queued and goes next cycle.
     /// A file that is not on disk yet (Messages in iCloud downloads lazily) is
     /// marked unavailable and looked at again later — never an error, and it
@@ -626,7 +626,7 @@ class Uploader {
         }
     }
 
-    /// The `mac_ingest` applet id: a refetched one if we have it, else the
+    /// The `mac_ingest` skill id: a refetched one if we have it, else the
     /// paired config, else a one-shot refetch.
     ///
     /// The refetch used to be unreachable whenever the config held any value —
@@ -650,12 +650,12 @@ class Uploader {
             return id
         }
         // The refetch failed (box unreachable, or it genuinely has no
-        // mac_ingest applet). Keep the stale flag set so the next cycle tries
+        // mac_ingest skill). Keep the stale flag set so the next cycle tries
         // again rather than falling back to the id we already know is dead.
         return nil
     }
 
-    /// Write a recovered applet id back to `config.json`.
+    /// Write a recovered skill id back to `config.json`.
     ///
     /// Without this the recovery is in-memory only, so the id on disk stays
     /// dead forever: every restart posts to it, takes a 404, holds the batch,
@@ -678,9 +678,9 @@ class Uploader {
                 createdAt: config.createdAt,
                 deviceSeed: config.deviceSeed
             ).save()
-            print("✓ recovered applet id written to config: \(id)")
+            print("✓ recovered skill id written to config: \(id)")
         } catch {
-            print("⚠️ could not persist recovered applet id: \(error.localizedDescription)")
+            print("⚠️ could not persist recovered skill id: \(error.localizedDescription)")
         }
     }
 
@@ -712,7 +712,7 @@ class Uploader {
         return nil
     }
 
-    /// Rename the iMessage record keys to the `mac_ingest` applet's contract
+    /// Rename the iMessage record keys to the `mac_ingest` skill's contract
     /// (`message_id`→`guid`, `handle_id`→`from_handle`). The action drops any
     /// message with an empty `guid`, so the rename is required.
     private func mapMessageForWebhook(_ dict: [String: Any]) -> [String: Any] {

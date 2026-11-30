@@ -22,7 +22,7 @@
 //! runner discards a failed run's state. Only when every folder fails, or the
 //! sign-in ended, does the run fail.
 //!
-//! The applet only reads. Its scopes are read-only, and virtues-api forwards
+//! The skill only reads. Its scopes are read-only, and virtues-api forwards
 //! only the GET calls listed in `SKILL.md`.
 
 mod transform;
@@ -38,7 +38,7 @@ use virtues_helpers::{connect_from_env, output_with_records, read_input};
 const ACTION: &str = "outlook_mail_sync";
 const FOLDERS: [&str; 3] = ["inbox", transform::SENT_FOLDER, "archive"];
 /// Pages per folder per run. At 50 messages a page this is 1,000 messages,
-/// which fits the applet's time limit with room for all three folders.
+/// which fits the skill's time limit with room for all three folders.
 const MAX_PAGES_PER_FOLDER: usize = 20;
 const FIRST_RUN_LOOKBACK_DAYS: i64 = 30;
 /// Text bodies and 50 messages a page. Graph may ignore either, so the

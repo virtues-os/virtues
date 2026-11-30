@@ -1,4 +1,4 @@
-//! Photo favorites cron applet: describe the pictures that arrived, and delete
+//! Photo favorites cron skill: describe the pictures that arrived, and delete
 //! the ones no photo shows any more.
 //!
 //! The work is [`virtues::photo_enrichment::run_photo_job`] and

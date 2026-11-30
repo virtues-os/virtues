@@ -5,7 +5,7 @@
 //! The enrichment pass writes page facts as it reads a page
 //! ([`write_page_facts`]). Pages read before that existed, and the pages
 //! posts link to, are filled by the two passes here, which the enrichment
-//! applet runs after its own work. Each is a fetch and no model call, so they
+//! skill runs after its own work. Each is a fetch and no model call, so they
 //! cost nothing but time, and each marks a row it has tried so it never
 //! fetches the same page twice.
 //!

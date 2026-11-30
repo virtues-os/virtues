@@ -1,4 +1,4 @@
-//! Applet + AppletRun models and CRUD operations
+//! Skill + AppletRun models and CRUD operations
 //!
 //! An `Applet` is a scheduled unit of work: pure configuration, no runtime
 //! state. An `AppletRun` is one execution of an action with full history.
@@ -7,9 +7,9 @@
 //! - `run_sql` set  → read-only SQL first; no rows skips the run
 //! - `command` set  → spawn it as a subprocess
 //! - `agent` set    → LLM agent loop (runs after the others if set)
-//! - none set       → nothing to run (a view-only applet)
+//! - none set       → nothing to run (a view-only skill)
 //!
-//! `triggers` is a JSON array of what may start the applet:
+//! `triggers` is a JSON array of what may start the skill:
 //! `cron | manual | tool | webhook | message | data`.
 
 use crate::error::{Error, Result};
@@ -57,7 +57,7 @@ pub struct Skill {
     pub id: String,
     pub owner: String,
     pub name: String,
-    /// The one-sentence intent the SKILL.md carries — what this applet is for,
+    /// The one-sentence intent the SKILL.md carries — what this skill is for,
     /// in the user's terms. Reconcile's to own, like `name`.
     pub description: Option<String>,
     pub agent: Option<String>,
@@ -79,7 +79,7 @@ pub struct Skill {
     /// Lifecycle: NULL = forever · `"once"` = archive after first success ·
     /// SQL boolean = archive when it evaluates true (checked post-success).
     pub until: Option<String>,
-    /// Set when the lifecycle completed; archived applets also get
+    /// Set when the lifecycle completed; archived skills also get
     /// `enabled = FALSE` so the scheduler skips them naturally.
     pub archived_at: Option<crate::types::Timestamp>,
     /// The scheduled slot most recently handled — fired, or consciously
@@ -96,7 +96,7 @@ pub struct Skill {
     pub watched_through: Option<crate::types::Timestamp>,
     pub created_at: crate::types::Timestamp,
     pub updated_at: crate::types::Timestamp,
-    /// A shipped applet the owner changed: its override file holds what they
+    /// A shipped skill the owner changed: its override file holds what they
     /// changed, and `reset` returns it to what ships.
     #[serde(default)]
     pub has_override: bool,
@@ -139,7 +139,7 @@ pub struct SkillRun {
 }
 
 // ============================================================================
-// Applet CRUD
+// Skill CRUD
 // ============================================================================
 
 /// Get all actions (for API listing).
@@ -192,13 +192,13 @@ pub async fn update_memory(db: &PgPool, skill_id: &str, memory: &str) -> Result<
 }
 
 /// Delete an action. Nullifies applet_id on existing runs first (FK safety).
-/// Delete a user-owned applet: its row, its run-history linkage, its on-disk
+/// Delete a user-owned skill: its row, its run-history linkage, its on-disk
 /// folder (so reconcile won't resurrect it), and — only when `drop_data` — the
 /// private `skill_<slug>` schema it owns. System rows are refused.
 ///
 /// Folder + schema teardown live here so BOTH the HTTP delete and the chat
-/// applet tool's delete tear down identically (one door). `drop_data` defaults
-/// to keeping data: an applet's tables outlive it unless the user opts in.
+/// skill tool's delete tear down identically (one door). `drop_data` defaults
+/// to keeping data: a skill's tables outlive it unless the user opts in.
 pub async fn delete_skill(db: &PgPool, skill_id: &str, drop_data: bool) -> Result<()> {
     let owner: Option<String> = sqlx::query_scalar("SELECT owner FROM app_skills WHERE id = $1")
         .bind(skill_id)
@@ -223,7 +223,7 @@ pub async fn delete_skill(db: &PgPool, skill_id: &str, drop_data: bool) -> Resul
         .execute(db)
         .await?;
 
-    // Drop the applet's owned data schema only when the caller opts in. The
+    // Drop the skill's owned data schema only when the caller opts in. The
     // schema name is derived from the id (slugs are `[a-z0-9_]`, so it is a
     // safe unquoted identifier).
     if drop_data {
@@ -238,7 +238,7 @@ pub async fn delete_skill(db: &PgPool, skill_id: &str, drop_data: bool) -> Resul
         let path = crate::skill_templates::resolve_skill_dir(&d);
         if let Err(e) = std::fs::remove_dir_all(&path) {
             return Err(crate::Error::Other(format!(
-                "applet row deleted but folder removal failed ({e}); it may reappear on \
+                "skill row deleted but folder removal failed ({e}); it may reappear on \
                  reconcile — remove {d} manually"
             )));
         }
@@ -248,19 +248,19 @@ pub async fn delete_skill(db: &PgPool, skill_id: &str, drop_data: bool) -> Resul
     Ok(())
 }
 
-/// Prefix on the id of every chat-authored applet.
+/// Prefix on the id of every chat-authored skill.
 ///
 /// One constant because this used to be three string literals, and they
 /// disagreed: `skill_setup` wrote `applet_user__` (two underscores),
 /// `create_user_applet` wrote `action_user_` (one), and `applet_schema_name`
-/// parsed for two. So an applet created through the API silently failed the
+/// parsed for two. So a skill created through the API silently failed the
 /// prefix check and never got its private schema, while an identical one
-/// created by the AI tool did. Same applet, different door, different
+/// created by the AI tool did. Same skill, different door, different
 /// behaviour. Write and parse both go through here now.
 ///
 /// Migration 0077 rewrote the stored ids from `applet_user__` to this, so the
 /// two must not drift: an id minted here is parsed back by
-/// `applet_schema_name`, and a mismatch silently costs an applet its private
+/// `applet_schema_name`, and a mismatch silently costs a skill its private
 /// schema — which is exactly the bug the single constant exists to prevent.
 pub const USER_SKILL_PREFIX: &str = "applet_user__";
 
@@ -275,7 +275,7 @@ pub(crate) fn skill_schema_name(skill_id: &str) -> Option<String> {
     skill_slug(skill_id).map(|slug| format!("{SKILL_SCHEMA_PREFIX}{slug}"))
 }
 
-/// The bare slug behind a user applet's id, or `None` for anything else.
+/// The bare slug behind a user skill's id, or `None` for anything else.
 ///
 /// Same parse and same identifier-safety check as [`applet_schema_name`] —
 /// callers that need to build a name other than the schema (the DDL guard
@@ -283,17 +283,17 @@ pub(crate) fn skill_schema_name(skill_id: &str) -> Option<String> {
 /// stripping the prefix back off, which is how the two spellings drifted
 /// apart the last time.
 pub(crate) fn skill_slug(skill_id: &str) -> Option<String> {
-    // An applet owns the schema named after it. That is the whole rule — not
-    // "authored applets own schemas and shipped ones do not", which forced a
+    // A skill owns the schema named after it. That is the whole rule — not
+    // "authored skills own schemas and shipped ones do not", which forced a
     // shipped folder wanting tables to declare
     // `id_prefix = "applet_user__<slug>"` and know an internal convention to
     // do an ordinary thing.
     //
     // The one shape that must NOT resolve is `applet_user_foo`: one underscore
-    // short, the malformed id that once silently cost an applet its private
+    // short, the malformed id that once silently cost a skill its private
     // schema. It is indistinguishable by string from a shipped folder called
     // `user_foo`, so `user_` is simply reserved — `applets/user/` is where
-    // authored applets live, and no shipped folder may be named for it.
+    // authored skills live, and no shipped folder may be named for it.
     //
     // An id that does not start with `applet_` is a skill's name (`water-log`)
     // or one account's row of it (`google-gmail-sync.<account id>`). Its slug
@@ -317,8 +317,8 @@ pub(crate) fn skill_slug(skill_id: &str) -> Option<String> {
     Some(slug)
 }
 
-/// List the base tables in a user applet's owned `skill_<slug>` schema. Empty
-/// when the applet owns no schema (never created one, or isn't a user applet) —
+/// List the base tables in a user skill's owned `skill_<slug>` schema. Empty
+/// when the skill owns no schema (never created one, or isn't a user skill) —
 /// used by the delete confirm to show exactly what `drop_data` would remove.
 pub async fn skill_data_tables(db: &PgPool, skill_id: &str) -> Result<Vec<String>> {
     let Some(schema) = skill_schema_name(skill_id) else {
@@ -335,19 +335,19 @@ pub async fn skill_data_tables(db: &PgPool, skill_id: &str) -> Result<Vec<String
     Ok(tables)
 }
 
-/// Fields that can change on a shipped applet. Its prompt and schedule go
+/// Fields that can change on a shipped skill. Its prompt and schedule go
 /// into its override file; `enabled` and `memory` are the box's own state.
 /// `reset` removes the override, returning it to exactly what ships.
 pub const SYSTEM_EDITABLE_FIELDS: &[&str] = &["enabled", "schedule", "agent", "memory", "reset"];
 
 /// What the box keeps beside the file, written to the row. Every other field
-/// is what the applet is, written to its file (`skill_templates::write_edit`).
+/// is what the skill is, written to its file (`skill_templates::write_edit`).
 const ROW_FIELDS: &[&str] = &["enabled", "memory"];
 
-/// Partial update for an applet. `enabled` and `memory` are written to the
-/// row. Everything else describes the applet, so it is written to its file,
+/// Partial update for a skill. `enabled` and `memory` are written to the
+/// row. Everything else describes the skill, so it is written to its file,
 /// and the row is rebuilt from the file by a reconcile: the file is the only
-/// source of truth for what an applet is. Shipped applets take only
+/// source of truth for what a skill is. Shipped skills take only
 /// [`SYSTEM_EDITABLE_FIELDS`].
 ///
 /// Unknown field names are rejected (400). `null` clears `agent`, `schedule`
@@ -383,7 +383,7 @@ pub async fn update_skill(
         }
         if is_system && !SYSTEM_EDITABLE_FIELDS.contains(&key.as_str()) {
             return Err(Error::InvalidInput(format!(
-                "field '{key}' is the shipped applet's; only {SYSTEM_EDITABLE_FIELDS:?} change on a shipped applet. Fork it to change the rest."
+                "field '{key}' is the shipped skill's; only {SYSTEM_EDITABLE_FIELDS:?} change on a shipped skill. Fork it to change the rest."
             )));
         }
     }
@@ -414,7 +414,7 @@ pub async fn update_skill(
         }
     }
 
-    // What the applet is: into its file, then the row is rebuilt from it.
+    // What the skill is: into its file, then the row is rebuilt from it.
     // The reconcile lock keeps a reconcile from reading the catalog between
     // the write and the reload.
     let reset = obj.get("reset").and_then(|v| v.as_bool()) == Some(true);
@@ -438,10 +438,10 @@ pub async fn update_skill(
 
     // What the box keeps beside the file.
     if let Some(enabled) = obj.get("enabled").and_then(|v| v.as_bool()) {
-        // Turning a finished applet back on un-finishes it. There is no
+        // Turning a finished skill back on un-finishes it. There is no
         // coherent "enabled AND archived" state — archiving sets enabled =
         // FALSE precisely so the scheduler skips it, and leaving archived_at
-        // behind would show a running applet as finished on its own page.
+        // behind would show a running skill as finished on its own page.
         let res = sqlx::query(
             "UPDATE app_skills SET enabled = $1, \
              archived_at = CASE WHEN $1 THEN NULL ELSE archived_at END, updated_at = now() WHERE id = $2",
@@ -511,8 +511,8 @@ pub async fn create_run(
     .fetch_one(db)
     .await?;
 
-    // Onboarding: stamp the first init-sync start on the device this applet
-    // collects for. A device's applets carry it as `app_skills.device_id`
+    // Onboarding: stamp the first init-sync start on the device this skill
+    // collects for. A device's skills carry it as `app_skills.device_id`
     // (the pairing fan-out); cloud sources and transforms have none, so the
     // subquery is NULL and nothing changes. Logged, not raised: the run itself
     // stands either way, but a failure here must not be silent. (It once read
@@ -528,7 +528,7 @@ pub async fn create_run(
         .execute(db)
         .await
         {
-            tracing::warn!(error = %e, skill_id = %aid, "applets: stamping a device's first sync start failed");
+            tracing::warn!(error = %e, skill_id = %aid, "skills: stamping a device's first sync start failed");
         }
     }
 
@@ -562,7 +562,7 @@ pub async fn complete_run(
     .await?;
 
     // Onboarding: a device's first successful run completes its init
-    // backfill. A device's applet runs only when the device pushes, so a
+    // backfill. A device's skill runs only when the device pushes, so a
     // successful run is data arriving; `records_processed` can't be the test,
     // because the ingest path completes with 0 even when it wrote rows (it
     // says so in the summary instead). Same anchor and logging as
@@ -578,7 +578,7 @@ pub async fn complete_run(
         .execute(db)
         .await
         {
-            tracing::warn!(error = %e, run_id = %run_id, "applets: stamping a device's first sync failed");
+            tracing::warn!(error = %e, run_id = %run_id, "skills: stamping a device's first sync failed");
         }
     }
 
@@ -695,7 +695,7 @@ pub async fn query_runs(
     Ok(runs)
 }
 
-/// One line of an applet's log: consecutive runs that shared an outcome.
+/// One line of a skill's log: consecutive runs that shared an outcome.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct LogEntry {
     pub run_id: Option<String>,
@@ -726,7 +726,7 @@ pub struct LogEntry {
 /// The grouping is mechanical rather than semantic — same status, same
 /// summary, same message. Nothing here decides what "did nothing" means, which
 /// matters because `records_processed = 0` does not reliably mean it. An
-/// applet whose output varies (any agent, every message exchange) never
+/// skill whose output varies (any agent, every message exchange) never
 /// collapses at all.
 pub async fn collapsed_log(db: &PgPool, skill_id: &str, limit: i64) -> Result<Vec<LogEntry>> {
     // Gaps-and-islands: a global row_number minus a per-outcome row_number is
@@ -917,7 +917,7 @@ pub async fn made_by_runs(db: &PgPool, run_ids: &[String]) -> Result<std::collec
     Ok(out)
 }
 
-/// Note that the owner opened an applet's page, which clears its "new"
+/// Note that the owner opened a skill's page, which clears its "new"
 /// Inbox item.
 pub async fn mark_seen(db: &PgPool, skill_id: &str) -> Result<()> {
     let res = sqlx::query("UPDATE app_skills SET seen_at = now() WHERE id = $1")
@@ -930,7 +930,7 @@ pub async fn mark_seen(db: &PgPool, skill_id: &str) -> Result<()> {
     Ok(())
 }
 
-/// A page an applet wrote, with the last time one of its runs wrote it.
+/// A page a skill wrote, with the last time one of its runs wrote it.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct SkillPage {
     pub page_id: String,
@@ -939,7 +939,7 @@ pub struct SkillPage {
     pub run_id: String,
 }
 
-/// The pages an applet's runs wrote, most recently written first. A page
+/// The pages a skill's runs wrote, most recently written first. A page
 /// deleted since is left out; the run that wrote it keeps its history.
 pub async fn skill_pages(db: &PgPool, skill_id: &str, limit: i64) -> Result<Vec<SkillPage>> {
     let rows = sqlx::query(
@@ -1033,7 +1033,7 @@ pub fn skill_from_row(row: &sqlx::postgres::PgRow) -> Result<Skill> {
         credential_id: row.try_get("credential_id")?,
         device_id: row.try_get("device_id")?,
         command,
-        // absent-ok: a query that does not select it is not running the applet.
+        // absent-ok: a query that does not select it is not running the skill.
         run_sql: row.try_get("run_sql").ok().flatten(),
         until: row.try_get("until").ok().flatten(),
         archived_at: row.try_get("archived_at").ok().flatten(),
@@ -1053,7 +1053,7 @@ pub fn skill_from_row(row: &sqlx::postgres::PgRow) -> Result<Skill> {
     })
 }
 
-/// Derived provenance for the UI: which of the four things made this applet.
+/// Derived provenance for the UI: which of the four things made this skill.
 /// `owner` cannot answer that on its own — it is the write-authority field
 /// (reconcile overwrites and GCs `system` rows and leaves `user`/`ai` alone),
 /// and every source fan-out row is `system` under it, so a list faceted on
@@ -1079,7 +1079,7 @@ pub fn origin_of(owner: &str, anchored: bool) -> &'static str {
     }
 }
 
-/// What an applet is to the person who meets it, from the parts it has:
+/// What a skill is to the person who meets it, from the parts it has:
 /// three kinds. The rule is read in order: a view makes it a site; a program
 /// makes it one of the server's tasks; what is left is a skill, a prompt,
 /// whether someone starts it from a chat or it starts on its own.
@@ -1102,14 +1102,14 @@ pub fn starts_itself(schedule: Option<&str>, watches: bool, triggers: &[String])
     schedule.is_some_and(|s| !s.trim().is_empty()) || watches || triggers.iter().any(|t| t == "webhook")
 }
 
-/// [`kind_of`] for a built applet. Whether it has a view is a file on disk,
+/// [`kind_of`] for a built skill. Whether it has a view is a file on disk,
 /// which the caller reads.
 pub fn derived_kind(a: &Skill, has_view: bool) -> &'static str {
     kind_of(has_view, a.command.as_ref().is_some_and(|c| !c.is_empty()))
 }
 
 /// Clear the archived state — used when a user explicitly re-authors a
-/// completed applet (re-arm). Distinct from reconcile, which must NOT
+/// completed skill (re-arm). Distinct from reconcile, which must NOT
 /// un-archive (that would resurrect completed one-shots on every boot).
 pub async fn unarchive_skill(db: &PgPool, skill_id: &str) -> Result<()> {
     sqlx::query("UPDATE app_skills SET archived_at = NULL WHERE id = $1")
@@ -1120,9 +1120,9 @@ pub async fn unarchive_skill(db: &PgPool, skill_id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Archive an applet whose lifecycle completed: stamp `archived_at` and
+/// Archive a skill whose lifecycle completed: stamp `archived_at` and
 /// disable it (the scheduler only loads `enabled = TRUE`, so an archived
-/// applet stops waking without any scheduler-side special case).
+/// skill stops waking without any scheduler-side special case).
 pub async fn archive_skill(db: &PgPool, skill_id: &str) -> Result<()> {
     sqlx::query(
         "UPDATE app_skills SET archived_at = now(), enabled = FALSE \
@@ -1231,7 +1231,7 @@ mod tests {
         .bind(id)
         .execute(pool)
         .await
-        .expect("insert applet");
+        .expect("insert skill");
     }
 
     /// The whole point: a poll that finds nothing still writes a run, so most
@@ -1273,7 +1273,7 @@ mod tests {
         assert_eq!(log[2].summary.as_deref(), Some("nothing to do"));
     }
 
-    /// An applet whose output differs every run never collapses — which is the
+    /// A skill whose output differs every run never collapses — which is the
     /// case for every agent, and for every message exchange.
     #[sqlx::test]
     async fn varied_output_never_collapses(pool: PgPool) {
@@ -1313,7 +1313,7 @@ mod tests {
             .expect("seed page");
     }
 
-    /// An applet's pages come back newest first, once each, and a deleted
+    /// A skill's pages come back newest first, once each, and a deleted
     /// page drops out while its run stays.
     #[sqlx::test]
     async fn skill_pages_lists_what_its_runs_wrote(pool: PgPool) {
@@ -1349,7 +1349,7 @@ mod tests {
         assert_eq!(change("run_new", "page_b"), "made");
     }
 
-    /// Turning a finished applet back on un-finishes it. Without this the row
+    /// Turning a finished skill back on un-finishes it. Without this the row
     /// lands in a state that cannot be drawn: its page says "Finished" while
     /// it is switched on and (before the scheduler learned to check) queued to
     /// run. "Run again" on the detail page is exactly this one PATCH.
@@ -1393,9 +1393,9 @@ mod tests {
     /// `skill_setup` mints user-applet ids, and
     /// `applet_schema_name` parses them back. They used to hold three separate
     /// string literals and two of them disagreed about how many underscores
-    /// `applet_user__` has — so an applet created through the API parsed as
-    /// "not a user applet" and never got its private schema, while the same
-    /// applet created by the AI tool did.
+    /// `applet_user__` has — so a skill created through the API parsed as
+    /// "not a user skill" and never got its private schema, while the same
+    /// skill created by the AI tool did.
     ///
     /// Nothing failed loudly. It just quietly did the wrong thing for one of
     /// the two doors. This asserts the round trip both writers depend on.
@@ -1414,7 +1414,7 @@ mod tests {
 
     /// The shape the bug produced: one underscore short. It must stay unowned
     /// now that a bare `applet_` resolves, or it would quietly get a schema
-    /// again — just the wrong one, named for the prefix instead of the applet.
+    /// again — just the wrong one, named for the prefix instead of the skill.
     /// `user_` is reserved for exactly this reason.
     #[test]
     fn a_single_underscore_id_owns_no_schema() {
@@ -1422,7 +1422,7 @@ mod tests {
         assert_eq!(skill_schema_name("applet_user_anything"), None);
     }
 
-    /// An applet owns the schema named after it, however it got here. Both id
+    /// A skill owns the schema named after it, however it got here. Both id
     /// shapes land on the same name, which is what lets a shipped folder carry
     /// tables without declaring an internal prefix to be allowed to.
     /// A skill named by its name owns the schema its `applet_…` id gave it.
@@ -1456,7 +1456,7 @@ mod tests {
         assert_eq!(
             skill_schema_name(&format!("{USER_SKILL_PREFIX}calorie_tracker")).as_deref(),
             Some("skill_calorie_tracker"),
-            "authored and shipped must agree, or the same applet would own two schemas",
+            "authored and shipped must agree, or the same skill would own two schemas",
         );
         assert_eq!(skill_schema_name(""), None);
         assert_eq!(skill_schema_name(USER_SKILL_PREFIX), None);
@@ -1472,7 +1472,7 @@ mod tests {
         assert_eq!(skill_schema_name("applet_user__drop\"table"), None);
     }
 
-    /// A device's first sync is stamped on the device its applet collects
+    /// A device's first sync is stamped on the device its skill collects
     /// for, once a run succeeds. It read the device through
     /// `credentials.device_id`, which never existed, so nothing was stamped.
     #[sqlx::test]

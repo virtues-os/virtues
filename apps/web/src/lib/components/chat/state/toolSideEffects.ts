@@ -1,7 +1,7 @@
 /**
  * toolSideEffects — the tool results that do something outside the transcript.
  *
- * `create_page` opens the new page beside the chat, an applet `setup` that has
+ * `create_page` opens the new page beside the chat, a skill `setup` that has
  * a view opens the site beside it, and `edit_page` runs the AI presence
  * animation over an open page. They share one hazard: the transcript is
  * re-read on load, so every historical call would fire again. Each therefore
@@ -88,7 +88,7 @@ export class ToolSideEffects {
 	}
 
 	/**
-	 * Sites the assistant made or rebuilt since the last call: an applet setup
+	 * Sites the assistant made or rebuilt since the last call: a skill setup
 	 * that succeeded and has a view. Seeded like pages, so an old chat opens
 	 * nothing.
 	 */

@@ -1,9 +1,9 @@
-//! What the one-time import applets share: Spotify, Amazon orders and
+//! What the one-time import skills share: Spotify, Amazon orders and
 //! Discord.
 //!
 //! The `/api/imports/:source/upload` route streams a download into a staging
-//! folder and starts the source's applet with `payload = { "file_path": ... }`.
-//! Each applet reads that file, a zip or a bare file, writes rows in batches
+//! folder and starts the source's skill with `payload = { "file_path": ... }`.
+//! Each skill reads that file, a zip or a bare file, writes rows in batches
 //! that dedup on `source_stream_id`, removes the file, and ends with one
 //! sentence naming what arrived and the months it spans. The sentence never
 //! carries a count; `records_processed` does.

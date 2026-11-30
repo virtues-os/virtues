@@ -36,7 +36,7 @@ const HISTORY_PAGE_SIZE: u32 = 500;
 const MAX_FETCHES: usize = 500;
 const SKIPPED_LABELS: [&str; 3] = ["DRAFT", "SPAM", "TRASH"];
 /// Full-message fetches in flight at once. One at a time, a first sync of a
-/// busy mailbox could not finish inside the applet's time limit when each
+/// busy mailbox could not finish inside the skill's time limit when each
 /// fetch takes about a second, as it does for a sign-in made through
 /// virtues-api, and it then started over on every run. Four stays under the
 /// 50 requests per 10 seconds such a sign-in is allowed, and under Gmail's

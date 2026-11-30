@@ -3,7 +3,7 @@
  *
  * The app draws Myna. These older names still arrive from places the web
  * source does not control: icons stored with a pin, page, chat, project or
- * applet before the switch, and names the server sends (tool and source
+ * skill before the switch, and names the server sends (tool and source
  * icons). `resolveIcon` in icons.ts maps them here, so they draw the Myna
  * icon instead of being fetched from iconify's public API.
  */
@@ -349,7 +349,7 @@ export const LEGACY_ICONS: Record<string, string> = {
 	'ri:zoom-out-line': 'mynaui:search-minus',
 	'ri:zzz-line': 'mynaui:moon-star',
 	'ri:unsplash-fill': 'simple-icons:unsplash',
-	// Sent by the server: tool, source and applet template icons.
+	// Sent by the server: tool, source and skill template icons.
 	'ri:bar-chart-2-line': 'mynaui:chart-bar',
 	'ri:draft-line': 'mynaui:file-text',
 	'ri:github-fill': 'mynaui:brand-github-solid',

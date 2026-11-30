@@ -23,7 +23,7 @@
 //! token's expiry sealed in `secrets_ciphertext`, and the registration
 //! (issued client id, email, plan, models, the slot map) in `metadata`. The
 //! row's own `expires_at` and `next_refresh_at` stay empty: Attention reads
-//! `expires_at` as a sign-in about to end, and the credential-refresh applet
+//! `expires_at` as a sign-in about to end, and the credential-refresh skill
 //! sweeps `next_refresh_at`, and an access token that lasts an hour and
 //! renews itself here is neither. Signing out revokes the row and empties its
 //! payload, and the revoked row keeps the client id, so the next sign-in
@@ -31,7 +31,7 @@
 //! id OpenAI asks for is a `box` secret made once.
 //!
 //! **One refresh at a time.** A refresh token works once and each refresh
-//! returns its replacement. Applets and the transcription job run as their
+//! returns its replacement. Skills and the transcription job run as their
 //! own processes with their own `BearerClient`, so [`access_token`] refreshes
 //! under a row lock: whichever process takes the lock first refreshes, and
 //! the rest wait and then read the new token.

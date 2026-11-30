@@ -1729,7 +1729,7 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
         // Left in the same ontology, a nightly maintenance pass over a few
         // dozen articles would fill the day view with "you wrote a page today"
         // for prose the user never touched. That is the same provenance failure
-        // that once read calendar RSVPs as attendance, and it lands at applet
+        // that once read calendar RSVPs as attendance, and it lands at skill
         // volume rather than one row at a time.
         //
         // So: `day_source: None`. An article is not something you did.

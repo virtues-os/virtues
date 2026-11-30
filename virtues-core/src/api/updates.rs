@@ -262,7 +262,7 @@ pub const PREPARE_INTERVAL: std::time::Duration = std::time::Duration::from_secs
 pub const PREPARE_FIRST_DELAY: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// Local hour the nightly pass starts, in the box's own timezone. Before the
-/// 04:00 backup applet, so the night's backup captures the release the box
+/// 04:00 backup skill, so the night's backup captures the release the box
 /// will actually run tomorrow — and the activation takes its own pre-migration
 /// dump regardless.
 const NIGHTLY_HOUR: u32 = 3;

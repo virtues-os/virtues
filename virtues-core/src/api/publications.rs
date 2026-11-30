@@ -1,6 +1,6 @@
 //! Publications: what the owner has shared (migration 0043).
 //!
-//! Publishing freezes an applet's face or a page (`api::publish_page`) into
+//! Publishing freezes a skill's face or a page (`api::publish_page`) into
 //! a bundle the door serves
 //! (`virtues-door`), records it in `app_publications`, and hands back a link.
 //! The door has no database access, so the bundle directory is what is live
@@ -412,7 +412,7 @@ pub fn freeze(html: &str, queries: &[FrozenQuery], live: bool) -> Result<String>
     Ok(out)
 }
 
-/// Run each query this applet's face ran recently, for a snapshot or for the
+/// Run each query this skill's face ran recently, for a snapshot or for the
 /// owner to see what a live page would show today.
 async fn run_seen_queries(pool: &PgPool, skill_id: &str) -> Result<Vec<FrozenQuery>> {
     let seen = crate::server::faces::seen_queries(skill_id);
@@ -435,12 +435,12 @@ async fn run_seen_queries(pool: &PgPool, skill_id: &str) -> Result<Vec<FrozenQue
     Ok(out)
 }
 
-/// An applet's name and its face, if the face stands alone.
+/// A skill's name and its face, if the face stands alone.
 pub async fn standalone_face(pool: &PgPool, skill_id: &str) -> Result<(String, String)> {
     let name = crate::scheduler::skills::get_skill(pool, skill_id)
         .await
         .map(|a| a.name)
-        .map_err(|_| Error::NotFound(format!("no applet {skill_id:?}")))?;
+        .map_err(|_| Error::NotFound(format!("no skill {skill_id:?}")))?;
     let face_dir = crate::server::faces::face_for(skill_id)
         .ok_or_else(|| Error::InvalidInput(format!("\"{name}\" has no face to publish")))?;
     let html = standalone_html(&face_dir)?;
@@ -467,7 +467,7 @@ pub struct SharePreview {
     pub names: Vec<String>,
     /// Images that are not in Drive and so are left out of the shared page.
     pub images_left_out: usize,
-    /// A page's applets, audio, video and files, which work only on the
+    /// A page's skills, audio, video and files, which work only on the
     /// box and so are left out.
     pub embeds_left_out: usize,
     /// A chat: how many messages go, and how many attachments stay behind.
@@ -512,7 +512,7 @@ impl SharePreview {
     }
 }
 
-/// What a link shares: an applet's face, a page, or a chat.
+/// What a link shares: a skill's face, a page, or a chat.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Producer {
     Skill(String),
@@ -687,17 +687,17 @@ pub async fn preview(pool: &PgPool, drive: &DriveConfig, producer: &Producer) ->
     }
 }
 
-/// What sharing this applet's face would send. For a page that reads data,
+/// What sharing this skill's face would send. For a page that reads data,
 /// `html` is the snapshot, which is also what a live page shows today.
 async fn preview_skill(pool: &PgPool, skill_id: &str) -> Result<SharePreview> {
     let name = crate::scheduler::skills::get_skill(pool, skill_id)
         .await
         .map(|a| a.name)
-        .map_err(|_| Error::NotFound(format!("no applet {skill_id:?}")))?;
+        .map_err(|_| Error::NotFound(format!("no skill {skill_id:?}")))?;
     let Some(face_dir) = crate::server::faces::face_for(skill_id) else {
         return Ok(SharePreview::cannot(
             name,
-            "This applet has nothing to show, so there is no page to share.".into(),
+            "This skill has nothing to show, so there is no page to share.".into(),
         ));
     };
     let built = async {
@@ -784,7 +784,7 @@ async fn build_skill(pool: &PgPool, skill_id: &str, live: bool) -> Result<(Strin
     let name = crate::scheduler::skills::get_skill(pool, skill_id)
         .await
         .map(|a| a.name)
-        .map_err(|_| Error::NotFound(format!("no applet {skill_id:?}")))?;
+        .map_err(|_| Error::NotFound(format!("no skill {skill_id:?}")))?;
     let face_dir = crate::server::faces::face_for(skill_id)
         .ok_or_else(|| Error::InvalidInput(format!("\"{name}\" has no face to publish")))?;
     let (html, reads) = shareable_html(&face_dir)?;
@@ -829,7 +829,7 @@ pub struct CreateRequest {
     pub live: bool,
 }
 
-/// Share an applet's face: freeze it, put the bundle where the door serves
+/// Share a skill's face: freeze it, put the bundle where the door serves
 /// it, record it.
 pub async fn create(pool: &PgPool, drive: &DriveConfig, req: CreateRequest) -> Result<Publication> {
     let producer = Producer::from_ids(req.skill_id, req.page_id, req.chat_id)?;
@@ -939,7 +939,7 @@ pub async fn list(pool: &PgPool) -> Result<Vec<Publication>> {
     Ok(rows.into_iter().map(Publication::with_link).collect())
 }
 
-/// Re-freeze the applet's face under the same link.
+/// Re-freeze the skill's face under the same link.
 /// A live link stays live and a snapshot takes a new snapshot.
 pub async fn update(pool: &PgPool, drive: &DriveConfig, id: &str) -> Result<Publication> {
     door_key(pool).await?;

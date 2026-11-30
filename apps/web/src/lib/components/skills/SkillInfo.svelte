@@ -6,7 +6,7 @@
 	import { lastRunLine } from '$lib/skills/standing';
 
 	/**
-	 * An applet's Info: how its last run went, then Technical details. Its
+	 * A skill's Info: how its last run went, then Technical details. Its
 	 * switch and schedule are in the page's header, Delete in its More menu. Run history
 	 * and Technical details open in place: each is one tap from the page, and
 	 * neither holds enough to need a page of its own.

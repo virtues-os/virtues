@@ -1,9 +1,9 @@
 /**
- * Where an applet stands, in words: whether it needs you and why, what fixes
+ * Where a skill stands, in words: whether it needs you and why, what fixes
  * it, and the line the Server tasks page writes under its name. A site's
  * Options and the Sites door use the same words, so the pages agree.
  *
- * An applet needs you when it's on and its last run failed, or a due run is
+ * A skill needs you when it's on and its last run failed, or a due run is
  * more than an hour late (`needsYou`). A late run is said as what happened
  * ("Hasn't run since yesterday at 6:00 AM"), never as being overdue.
  */
@@ -12,13 +12,13 @@ import { whenInWords } from '$lib/utils/dateUtils';
 import { inSitesDoor, startsItself } from './kind';
 import { describeTriggers, failureReason, runFix } from './palette';
 
-/** How far past its due time a run can be before the applet needs you. */
+/** How far past its due time a run can be before the skill needs you. */
 const LATE_GRACE_MS = 60 * 60 * 1000;
 
 /**
- * Whether an applet needs you now: it's on, and its last run failed or a due
+ * Whether a skill needs you now: it's on, and its last run failed or a due
  * run is more than an hour late. Stopping at a spending limit doesn't count:
- * the applet did what it was told.
+ * the skill did what it was told.
  */
 export function needsYou(skill: Skill, now = Date.now()): boolean {
 	if (!skill.enabled || skill.archived_at) return false;
@@ -38,7 +38,7 @@ export interface Trouble {
 	text: string;
 }
 
-/** Why an applet needs you, or null when it doesn't. */
+/** Why a skill needs you, or null when it doesn't. */
 export function troubleOf(a: Skill, now = Date.now()): Trouble | null {
 	if (!needsYou(a, now)) return null;
 	const run = a.last_run;
@@ -62,14 +62,14 @@ export function fixOf(a: Skill): { label: string; href: string } | null {
 	return a.last_run?.status === 'error' ? runFix(a.last_run.error ?? null) : null;
 }
 
-/** Whether "Run now" can work. The server refuses it unless the applet lists the manual trigger. */
+/** Whether "Run now" can work. The server refuses it unless the skill lists the manual trigger. */
 export function canRun(a: Skill): boolean {
 	return a.enabled && !a.archived_at && a.triggers.includes('manual');
 }
 
 export type SkillAction = { kind: 'fix'; label: string; href: string } | { kind: 'run'; label: 'Retry' | 'Run now' };
 
-/** The button beside an applet that needs you, or null when there is nothing to press. */
+/** The button beside a skill that needs you, or null when there is nothing to press. */
 export function actionOf(a: Skill, now = Date.now()): SkillAction | null {
 	const trouble = troubleOf(a, now);
 	if (!trouble) return null;
@@ -85,7 +85,7 @@ export function sentence(text: string): string {
 }
 
 /**
- * The line under an applet's name: when it runs, then how its last run went.
+ * The line under a skill's name: when it runs, then how its last run went.
  * "Daily at 7am. Ran today at 7:00 AM."
  */
 export function skillLine(a: Skill, now = Date.now()): string {
@@ -183,7 +183,7 @@ export function groupServerTasks(skills: Skill[], now = Date.now()): ServerTaskG
 	};
 }
 
-/** One applet's trouble as a clause with the applet as its subject. */
+/** One skill's trouble as a clause with the skill as its subject. */
 function clause(a: Skill, trouble: Trouble, now: number): string {
 	switch (trouble.kind) {
 		case 'signin': {

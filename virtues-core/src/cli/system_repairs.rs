@@ -448,7 +448,7 @@ fn retired_npu(_data_dir: &std::path::Path) -> Outcome {
 /// so when the login still fails after its password is set, the repair adds
 /// [`LOGINS_TCP_LINE`] and checks again.
 ///
-/// Sandboxed applet code has no network, so it logs in as the writer on the
+/// Sandboxed skill code has no network, so it logs in as the writer on the
 /// Postgres socket instead. A box's `pg_hba.conf` maps socket logins to OS
 /// users (`peer`), and the sandbox's throwaway user is no Postgres role, so
 /// the repair adds [`WRITER_SOCKET_LINE`] for that and checks the login works.
@@ -506,7 +506,7 @@ fn distro_db_logins(key: &str, cluster: &crate::database::cluster::Cluster) -> O
         let roles = missing.iter().map(|l| l.role()).collect::<Vec<_>>().join(", ");
         done.push(format!("set the login for {roles}"));
         if !missing.iter().all(|l| can_log_in(*l)) {
-            let hba = match add_hba_line(LOGINS_TCP_LINE, "chat and applet SQL logs in with a password on 127.0.0.1.") {
+            let hba = match add_hba_line(LOGINS_TCP_LINE, "chat and skill SQL logs in with a password on 127.0.0.1.") {
                 Ok((hba, added)) => {
                     if added {
                         done.push(format!("let them log in with a password on 127.0.0.1 ({})", hba.display()));
@@ -538,10 +538,10 @@ fn distro_db_logins(key: &str, cluster: &crate::database::cluster::Cluster) -> O
             .unwrap_or(false)
     };
     if !writer_on_socket() {
-        let hba = match add_hba_line(WRITER_SOCKET_LINE, "sandboxed applet code logs in as the writer with its password.") {
+        let hba = match add_hba_line(WRITER_SOCKET_LINE, "sandboxed skill code logs in as the writer with its password.") {
             Ok((hba, added)) => {
                 if added {
-                    done.push(format!("let the applet writer log in on the socket ({})", hba.display()));
+                    done.push(format!("let the skill writer log in on the socket ({})", hba.display()));
                 }
                 hba
             }
@@ -549,7 +549,7 @@ fn distro_db_logins(key: &str, cluster: &crate::database::cluster::Cluster) -> O
         };
         if !writer_on_socket() {
             return Outcome::Failed(format!(
-                "Postgres refuses the applet writer on the socket (check {})",
+                "Postgres refuses the skill writer on the socket (check {})",
                 hba.display()
             ));
         }
@@ -562,7 +562,7 @@ fn distro_db_logins(key: &str, cluster: &crate::database::cluster::Cluster) -> O
     }
 }
 
-/// The `pg_hba.conf` line that lets sandboxed applet code log in as the
+/// The `pg_hba.conf` line that lets sandboxed skill code log in as the
 /// writer on the socket with its password.
 #[cfg(any(target_os = "linux", test))]
 const WRITER_SOCKET_LINE: &str = "local virtues virtues_applet_writer scram-sha-256";
@@ -624,7 +624,7 @@ fn replace_keeping_owner(path: &std::path::Path, contents: &str) -> std::io::Res
 ///
 /// Not hypothetical: boxes flashed from the v0.1.3/v0.1.4 masters booted with
 /// a root-owned `lake` — firstboot seeded it root-side and never chowned it —
-/// and every ingest applet failed with `Permission denied (os error 13)` on
+/// and every ingest skill failed with `Permission denied (os error 13)` on
 /// every run, for days, while every surface reported the source as merely
 /// idle. Those boxes upgrade in place and never re-flash, so the fixed
 /// firstboot in newer images can't reach them; this can.

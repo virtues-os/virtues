@@ -9,7 +9,7 @@
 	import { tokenForgotten } from '$lib/skills/viewToken';
 
 	/**
-	 * The applet face runtime: face/index.html rendered in a sandboxed
+	 * The skill face runtime: face/index.html rendered in a sandboxed
 	 * iframe. sandbox="allow-scripts" (deliberately NO allow-same-origin)
 	 * gives the document an opaque origin — no cookies, no storage, no
 	 * parent access; its only data door is the token-scoped, read-only

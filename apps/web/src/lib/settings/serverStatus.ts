@@ -4,7 +4,7 @@
  *
  * The opening sentence names the first thing that needs you, in this order:
  * the database can't be reached, the disk is almost full, the last backup
- * failed, there is no recent backup, an applet needs you. With none of those
+ * failed, there is no recent backup, a skill needs you. With none of those
  * it says the server is running well. An update never takes it: your server
  * installs updates on its own, and the Updates row says when one is ready.
  */
@@ -37,7 +37,7 @@ export interface LeadInput {
 	disk: Disk | null;
 	/** Null when the backup status didn't answer. */
 	backup: BackupStatus | null;
-	/** Names of the applets that need you (`needsYou`). Null when the list didn't load. */
+	/** Names of the skills that need you (`needsYou`). Null when the list didn't load. */
 	skillsNeedingYou: string[] | null;
 }
 
@@ -176,7 +176,7 @@ export function searchValue(status: SearchStatus | null): string | undefined {
 	return status.reachable ? 'Answering' : 'Not answering';
 }
 
-/** The Applets row's value, from the names of the applets that need you. */
+/** The Skills row's value, from the names of the skills that need you. */
 export function skillsValue(needingYou: string[] | null): string | undefined {
 	if (!needingYou) return undefined;
 	if (needingYou.length === 0) return 'Running on schedule';

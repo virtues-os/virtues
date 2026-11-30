@@ -77,7 +77,7 @@ pub struct EventRow {
 #[derive(Debug, PartialEq)]
 pub enum Shaped {
     Row(Box<EventRow>),
-    /// Its start or end names a time zone this applet cannot read.
+    /// Its start or end names a time zone this skill cannot read.
     UnknownZone,
     /// No id, or no usable start and end.
     Invalid,
@@ -90,7 +90,7 @@ pub struct Written {
     pub seen: Vec<String>,
     /// Events inserted or changed.
     pub changed: usize,
-    /// Events skipped for a time zone this applet cannot read.
+    /// Events skipped for a time zone this skill cannot read.
     pub unknown_zone: usize,
 }
 
@@ -244,7 +244,7 @@ enum Time {
 }
 
 /// A Graph `dateTimeTimeZone`, `{"dateTime": "2026-11-21T15:00:00.0000000",
-/// "timeZone": "UTC"}`, as an instant. The applet asks for UTC; a zone Graph
+/// "timeZone": "UTC"}`, as an instant. The skill asks for UTC; a zone Graph
 /// sends anyway is read as an IANA name. An all-day event keeps its date at
 /// midnight UTC, as the Google transform stores one.
 fn event_time(t: Option<&Value>, all_day: bool) -> Time {

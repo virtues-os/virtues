@@ -12,7 +12,7 @@
 //! This module is the box's side of that. A credential made this way carries
 //! `api_connection_id` in its metadata. For Google, [`Route`] turns either
 //! kind of credential into where to send a Gmail or Calendar call and what to
-//! send as the bearer, so the sync applets and the assistant's Google tools
+//! send as the bearer, so the sync skills and the assistant's Google tools
 //! make the same requests either way.
 
 use anyhow::{anyhow, Result};
@@ -102,9 +102,9 @@ pub async fn route(pool: &PgPool, metadata: &Value, secrets: &Value) -> Result<R
         .ok_or_else(|| anyhow!("the Google sign-in has no access token"))
 }
 
-/// The secrets a sync applet is given for a credential virtues-api serves:
+/// The secrets a sync skill is given for a credential virtues-api serves:
 /// the bearer to send and the address that stands in for the vendor's hosts.
-/// `None` for a credential that holds Google's own tokens, which an applet
+/// `None` for a credential that holds Google's own tokens, which a skill
 /// is given as they are, and for a source virtues-api does not serve.
 pub async fn skill_secrets(pool: &PgPool, source_id: &str, metadata: &Value) -> Result<Option<Value>> {
     if !serves(source_id) {
@@ -173,10 +173,10 @@ pub async fn connections(pool: &PgPool, source_id: &str) -> Result<Vec<Connectio
     Ok(serde_json::from_value(body.get("connections").cloned().unwrap_or_else(|| json!([])))?)
 }
 
-/// After a sync applet fails: if the credential is one virtues-api serves and
+/// After a sync skill fails: if the credential is one virtues-api serves and
 /// its sign-in has ended there, mark it `reauth_required`. The box holds no
 /// token for such a credential, so nothing else on it can notice.
-/// `credentials` is what the applet was given (`id`, `source_id`, `metadata`).
+/// `credentials` is what the skill was given (`id`, `source_id`, `metadata`).
 pub async fn mark_if_ended(pool: &PgPool, credentials: &Value) {
     let Some(source_id) = credentials.get("source_id").and_then(|v| v.as_str()).filter(|s| serves(s)) else {
         return;

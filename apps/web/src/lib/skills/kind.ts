@@ -1,5 +1,5 @@
 /**
- * What an applet is to the person who meets it, and whose it is.
+ * What a skill is to the person who meets it, and whose it is.
  *
  * The app shows three words: a site, a task and a skill. A task is your
  * server's, and a prompt is a skill whether a chat or a schedule starts it.
@@ -54,7 +54,7 @@ export function inSitesDoor(a: Parts & Pick<Skill, 'origin' | 'archived_at'>): b
 
 type Addressed = Parts & Pick<Skill, 'id'>;
 
-/** An applet's own page, where it opens: its view or what it made, with its options on the other side. */
+/** A skill's own page, where it opens: its view or what it made, with its options on the other side. */
 export const pageOf = (a: Addressed) => homeRoute(a.id, a.kind);
 
 /** The options side of that page, with Run history or Technical details open when asked. */

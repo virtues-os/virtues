@@ -2,7 +2,7 @@
 	/**
 	 * The Home panel — the sidebar's ground, which is what it shows most of
 	 * the time, because talking to the box is what most sessions are. It was
-	 * the Chats panel until it held pages, projects and applets too; a user
+	 * the Chats panel until it held pages, projects and skills too; a user
 	 * reads the panel's title as the name of the place, and "Chats" over a
 	 * list of projects was the room named after one of its contents.
 	 *
@@ -16,7 +16,7 @@
 	 *             plus is the new one. Tasks and threads are in the Inbox.
 	 *   Threads   every active thread, in your order. A thread row takes a
 	 *             dropped row or tab, which files it there.
-	 *   Recent    chats, pages, projects and applets, blended by when
+	 *   Recent    chats, pages, projects and skills, blended by when
 	 *             they last changed or you last opened them, newest first,
 	 *             ten of them (sidebar/recents).
 	 *             When there are more, "See all" ends the list. One group:
@@ -294,7 +294,7 @@
 	// hence the guard on both the list and the in-flight flag.
 	if (!pagesStore.pages.length && !pagesStore.pagesLoading) pagesStore.loadPages();
 
-	// Recent: chats, pages, projects and applets, newest first
+	// Recent: chats, pages, projects and skills, newest first
 	// (sidebar/recents).
 	loadRecentSources();
 	const recentsLive = $derived(recentRows({ sidebar: true }));
@@ -829,7 +829,7 @@
 		windowShellStore.openTabFromRoute(row.url, { label: row.title, focusExisting: true });
 	}
 
-	/** A Recent row's menu is its thing's menu; a task or applet gets the shared verbs. */
+	/** A Recent row's menu is its thing's menu; a task or skill gets the shared verbs. */
 	function recentMenu(row: RecentRow): ContextMenuItem[] {
 		if (row.kind === 'chat') return chatMenu(row.session);
 		if (row.kind === 'page') return pageMenu(row.page);

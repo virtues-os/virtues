@@ -115,7 +115,7 @@ pub async fn record_ai_call(pool: &PgPool, call: &AiCall) -> Result<(), sqlx::Er
 
     // The same call, on the log side. The row is the ledger a person reads
     // back in the Usage tab; this line is what lets the *other* half of a
-    // question be answered — a chat turn that spent oddly, or an applet run
+    // question be answered — a chat turn that spent oddly, or a skill run
     // that burned its budget, is now one filter away from the lines that
     // produced it, because the enclosing span already carries `run_id` or
     // `chat_id`/`turn_id`.
@@ -294,7 +294,7 @@ pub struct AiCallPage {
 /// One page of calls, newest first by default.
 ///
 /// Paged rather than a fixed `LIMIT 100`: the log is the only window onto a
-/// runaway (an applet burning the wallet in a loop writes thousands of rows in
+/// runaway (a skill burning the wallet in a loop writes thousands of rows in
 /// an hour), and a page that silently stops at 100 hides exactly the case it
 /// exists to catch — while shipping every row to the browser would be worse.
 pub async fn list_calls(pool: &PgPool, q: AiCallsQuery) -> Result<AiCallPage, sqlx::Error> {

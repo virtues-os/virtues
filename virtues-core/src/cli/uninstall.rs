@@ -710,7 +710,7 @@ mod mac {
         "com.virtues.postgres",
     ];
     /// The links the installer makes into the release (`download.rs`): the
-    /// binaries, the PDF library and the applet binaries. Each is a link, so
+    /// binaries, the PDF library and the skill binaries. Each is a link, so
     /// it is found even when it already dangles.
     const BINARIES: &[&str] = &[
         "/usr/local/bin/virtues",

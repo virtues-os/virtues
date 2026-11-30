@@ -182,7 +182,7 @@ pub async fn webhook(
     // only from the owner's own devices) is likewise owner-level.
     if user.device_id != crate::middleware::auth::CONSOLE_DEVICE_ID {
         // FAIL CLOSED. `.unwrap_or(None)` here meant a database error produced
-        // `None`, which the `if let Some` below reads as "this applet has no
+        // `None`, which the `if let Some` below reads as "this skill has no
         // device anchor, so anyone may drive it" — the authorization check was
         // skipped by the very thing that should have denied it. An ownership
         // question we could not answer must never resolve to "allowed".

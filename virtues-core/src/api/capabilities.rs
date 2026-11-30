@@ -10,12 +10,12 @@
 //! Two places enforce a switch. The chat leaves an off tool out of the tools
 //! it offers the model ([`without_off`]), so the model does not try it. The
 //! tool executor refuses one a model names anyway ([`off_capability`]),
-//! which also covers applet runs and subagents. Calls from an agent the owner
+//! which also covers skill runs and subagents. Calls from an agent the owner
 //! runs in their own session (a CLI verb or `/api/mcp`, `ToolContext::console`)
 //! are the owner's own, so the switches do not apply to them.
 //!
-//! "Make and change applets" stops only the changes: creating, editing and
-//! deleting. Listing applets, checking one and running one stay available,
+//! "Make and change skills" stops only the changes: creating, editing and
+//! deleting. Listing skills, checking one and running one stay available,
 //! so the `skill` tool stays offered and the executor refuses the changes.
 
 use std::collections::HashSet;
@@ -202,7 +202,7 @@ pub async fn off_capability(pool: &PgPool, tool: &str, arguments: &Value) -> Res
 /// `tools` (LLM function definitions) without the ones the owner turned off.
 pub async fn without_off(pool: &PgPool, tools: Vec<Value>) -> Result<Vec<Value>> {
     let mut off = off_tools(&enabled_tools(pool).await?);
-    // Listing and running applets stay on; the executor refuses the changes.
+    // Listing and running skills stay on; the executor refuses the changes.
     off.remove("skill");
     if off.is_empty() {
         return Ok(tools);

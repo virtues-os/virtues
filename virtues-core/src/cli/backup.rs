@@ -5,7 +5,7 @@
 //!   db/virtues.dump          (pg_dump --format=custom output)
 //!   env/virtues.env          (holds VIRTUES_ENCRYPTION_KEY)
 //!   lake/<file...>           (the data lake)
-//!   applets/<file...>        (chat-authored applets + imported packs)
+//!   applets/<file...>        (chat-authored skills + imported packs)
 //!   manifest.json            (LAST — see `stream_archive`)
 //!
 //! The manifest records the binary version, the schema migration version,
@@ -209,12 +209,12 @@ pub(crate) async fn write_archive(
         collect_files(&sources.lake, "lake", &mut members)?;
     }
 
-    // Authored applets are user data with no other copy: the manifest, the
+    // Authored skills are user data with no other copy: the manifest, the
     // schema DDL, and the face HTML the model wrote. The DB row and the
-    // applet's Postgres schema survive on their own, but these files don't —
+    // skill's Postgres schema survive on their own, but these files don't —
     // losing them leaves exactly the half-state of a row with no folder.
     println!(
-        "→ scanning authored applets at {}…",
+        "→ scanning authored skills at {}…",
         sources.skills.display()
     );
     collect_files(&sources.skills, "applets", &mut members)?;
@@ -398,7 +398,7 @@ pub fn init_key() -> Result<(), crate::Error> {
 ///
 /// Minting prints a secret exactly once and can never reproduce it, so doing it
 /// anywhere the output is not being read produces archives nobody can ever open
-/// — and says nothing is wrong. That is not hypothetical: the nightly applet
+/// — and says nothing is wrong. That is not hypothetical: the nightly skill
 /// runs with its stdout captured as a JSON contract, and a first backup from
 /// cron would have minted a key straight into a void. It also happened to an
 /// operator, whose terminal pipeline truncated the banner and silently cost
@@ -1004,7 +1004,7 @@ impl Drop for Stage {
 /// Between making the folder and opening it, the owner of the folder above
 /// can swap another one in. A folder that passes these checks can only have
 /// been made by this process's user, and nobody else can add to it. A stage
-/// is made this way, and so are the lake and applet folders restore fills.
+/// is made this way, and so are the lake and skill folders restore fills.
 pub(crate) fn open_new_folder(path: &Path) -> Result<File, crate::Error> {
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     let refuse = |why: &str| {

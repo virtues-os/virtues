@@ -13,7 +13,7 @@
  *   - a day ("yesterday", "tuesday", "oct 5") gets that day, next;
  *   - a question gets Ask, next;
  *   - a query that starts a command's name ("new", "go") gets Commands;
- *   - chats, pages, threads and applets whose names match;
+ *   - chats, pages, threads and skills whose names match;
  *   - people and places whose names match;
  *   - bookmarks whose title, site or tags match, from the box;
  *   - settings whose names match (lib/settings), a few;

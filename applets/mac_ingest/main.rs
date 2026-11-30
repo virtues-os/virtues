@@ -204,18 +204,18 @@ async fn main() -> Result<()> {
 }
 
 /// The device id sessions and bookmarks are filed under when this run has no
-/// authenticated device: a run started on the server itself, or an applet with
+/// authenticated device: a run started on the server itself, or a skill with
 /// no device anchor.
 const UNANCHORED_DEVICE: &str = "mac";
 
 /// The device this run is for, as the server authenticated it.
 ///
-/// The webhook lets a proven device drive only the applets anchored to it
+/// The webhook lets a proven device drive only the skills anchored to it
 /// (`app_skills.device_id`), and every paired Mac gets its own `mac_ingest`
-/// anchored to its device. So the run's applet's anchor is the authenticated
+/// anchored to its device. So the run's skill's anchor is the authenticated
 /// device. The runner names the run in `VIRTUES_APPLET_RUN_ID`.
 ///
-/// `None` when there is no run id (the binary run by hand) or the applet has
+/// `None` when there is no run id (the binary run by hand) or the skill has
 /// no anchor.
 async fn authenticated_device_id(pool: &sqlx::PgPool) -> Result<Option<String>> {
     let Some(run_id) = std::env::var("VIRTUES_APPLET_RUN_ID")

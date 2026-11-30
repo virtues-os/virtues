@@ -10,7 +10,7 @@
 //!      `relay::reconcile` drops the key from the iroh allowlist, so its next
 //!      dial is refused at the QUIC handshake. The next
 //!      `skill_templates::reconcile_templates` pass deletes the device's
-//!      ingest applets.
+//!      ingest skills.
 //!   2. Append an `app_auth_event` row tagged `revoked`.
 //!
 //! The allowlist refresh + event log are best-effort and logged on failure but
@@ -296,7 +296,7 @@ pub async fn revoke_handler(
     // credential row. The auth extractor refuses the key from the next
     // request, the reconcile after commit drops it from the iroh allowlist,
     // and the next `skill_templates::reconcile_templates` pass deletes the
-    // device's ingest applets.
+    // device's ingest skills.
     if let Err(e) = tx.commit().await {
         tracing::warn!("devices revoke: tx commit failed: {e:#}");
         return (

@@ -3,7 +3,7 @@
 	 * What the assistant can do: one switch per capability
 	 * (`/api/settings/capabilities`). Your server enforces them
 	 * (`api/capabilities.rs`): an off capability's tools are not offered in a
-	 * chat, and the tool runner refuses them for applets too.
+	 * chat, and the tool runner refuses them for skills too.
 	 */
 	import SwitchList from './SwitchList.svelte';
 	import LinkRow from './LinkRow.svelte';

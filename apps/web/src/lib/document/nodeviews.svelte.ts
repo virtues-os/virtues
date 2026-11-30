@@ -1,6 +1,6 @@
 /**
  * Svelte components as ProseMirror node views, for the contract's widgets
- * (an applet, a mention, media) and for blocks with chrome around their
+ * (a skill, a mention, media) and for blocks with chrome around their
  * text (a callout's tone, a code block's language and Copy). The editor
  * never measures or steps around them: ProseMirror treats an atom node as
  * one position, and the component owns its own DOM and events.
@@ -38,7 +38,7 @@ export type ViewState = {
 export interface NodeViewOptions {
 	/**
 	 * Mount the component only once the node scrolls into view: for widgets
-	 * that cost a frame or a request each (an applet's face). Until then the
+	 * that cost a frame or a request each (a skill's face). Until then the
 	 * node's DOM holds `placeholder`.
 	 */
 	lazy?: boolean;

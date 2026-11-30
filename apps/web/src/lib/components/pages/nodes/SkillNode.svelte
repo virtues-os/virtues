@@ -1,13 +1,13 @@
 <!--
-	AppletNode: an applet's face in a block page.
+	AppletNode: a skill's face in a block page.
 
 	Mounted once the block scrolls near the screen (the node view is lazy), so
-	a page with a dozen applets loads one frame per applet the reader reaches,
+	a page with a dozen skills loads one frame per skill the reader reaches,
 	not all of them. The face is `FaceFrame`, the sandboxed frame every face
 	runs in. The handle under it sets the frame's height and writes `height`
 	once, when the drag ends; it is a slider too, which Tab reaches and the
 	arrows move (lib/document/resize.ts), and the menu sets a height without
-	either. Prints as a bordered box naming the applet: a frame does not
+	either. Prints as a bordered box naming the skill: a frame does not
 	print.
 -->
 <script lang="ts">
@@ -164,7 +164,7 @@
 		transition-duration: var(--motion-hover-in);
 	}
 
-	/* On touch the handle takes the pointer only on a selected applet: a
+	/* On touch the handle takes the pointer only on a selected skill: a
 	   thumb that begins a scroll over it scrolls, and writes no height. Its
 	   hit area is a thumb's 44pt, grown around the 8px bar. */
 	@media (pointer: coarse) {

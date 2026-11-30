@@ -161,7 +161,7 @@ fn is_empty_completion(resp: &ApiResponse) -> bool {
 /// Left alone, that is the only *quiet* BYO failure. Every other one we probed
 /// is loud: a wrong model id 400s, a missing model 400s, an unfunded account
 /// 402s. This one passes `is_success()`, so callers fall through to parsing
-/// and report something misleading — the transcription applet would raise
+/// and report something misleading — the transcription skill would raise
 /// "missing choices[0].message.content", blaming its own parse for the
 /// upstream's refusal, and then retry every cron tick, re-billing the user's
 /// key for audio that can never succeed in that shape.
@@ -314,8 +314,8 @@ fn byo_slot_unset(what: &str, row: &str) -> String {
     )
 }
 
-/// The applet run a subprocess's calls belong to. The runner sets it for
-/// each command applet (`skill_runner::run_subprocess`); the box's own
+/// The skill run a subprocess's calls belong to. The runner sets it for
+/// each command skill (`skill_runner::run_subprocess`); the box's own
 /// process never has it.
 pub const SKILL_RUN_ENV: &str = "VIRTUES_APPLET_RUN_ID";
 
@@ -1064,7 +1064,7 @@ impl BearerClient {
             cost_micros,
             route,
             chat_id: None,
-            // absent-ok: only an applet subprocess has a run; the server has none.
+            // absent-ok: only a skill subprocess has a run; the server has none.
             skill_run_id: std::env::var(SKILL_RUN_ENV).ok().filter(|v| !v.is_empty()),
         };
         if let Err(e) = crate::api::ai_calls::record_ai_call(&self.pool, &call).await {

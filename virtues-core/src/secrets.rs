@@ -4,7 +4,7 @@
 //! Two kinds are key/value:
 //! - [`Kind::Box`]: the box's own keys (the iroh secret, the door key, the
 //!   link code, the relay config). Core reads them; nothing else does.
-//! - [`Kind::Env`]: a named key an applet declares it needs, such as
+//! - [`Kind::Env`]: a named key a skill declares it needs, such as
 //!   `OPENAI_API_KEY`, set by the owner.
 //!
 //! `source` rows (a sync's session or tokens) and `login` rows (saved
@@ -20,7 +20,7 @@ use chrono::{DateTime, Utc};
 use sqlx::PgPool;
 use virtues_helpers::crypto::TokenEncryptor;
 
-/// Which named secrets: the box's own, or the owner's for applets.
+/// Which named secrets: the box's own, or the owner's for skills.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Box,
@@ -208,7 +208,7 @@ static KEY_AT_START: std::sync::OnceLock<KeyCheck> = std::sync::OnceLock::new();
 ///
 /// A key that opens none of the sealed rows is the state a restore with the
 /// wrong `virtues.env` leaves. Each feature then fails on its own (reach,
-/// Passwords, applets that need a key) with an error that never names the
+/// Passwords, skills that need a key) with an error that never names the
 /// key, and every secret saved afterwards is sealed with the wrong one. So
 /// this logs one error that names the cause, and attention shows it
 /// ([`key_at_start`]). It never stops the server: everything that needs no
@@ -329,11 +329,11 @@ mod tests {
     #[sqlx::test(migrations = "./migrations")]
     async fn env_and_box_keys_with_one_name_are_separate(pool: PgPool) {
         ensure_test_key();
-        put(&pool, Kind::Env, "SHARED_NAME", "for applets", &serde_json::json!({})).await.unwrap();
+        put(&pool, Kind::Env, "SHARED_NAME", "for skills", &serde_json::json!({})).await.unwrap();
         put(&pool, Kind::Box, "SHARED_NAME", "for core", &serde_json::json!({})).await.unwrap();
         put(&pool, Kind::Env, "OPENAI_API_KEY", "sk-test", &serde_json::json!({ "hint": "test" })).await.unwrap();
 
-        assert_eq!(get(&pool, Kind::Env, "SHARED_NAME").await.unwrap().unwrap().0, "for applets");
+        assert_eq!(get(&pool, Kind::Env, "SHARED_NAME").await.unwrap().unwrap().0, "for skills");
         assert_eq!(get(&pool, Kind::Box, "SHARED_NAME").await.unwrap().unwrap().0, "for core");
 
         let names: Vec<String> = list(&pool, Kind::Env).await.unwrap().into_iter().map(|n| n.key).collect();

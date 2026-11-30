@@ -9,7 +9,7 @@ import { buildCitationContextFromParts, getToolName, isToolCallPart, webKey } fr
 import { getEntityTypeFromRoute, isRecordRoute, linkTarget, refIcon } from '$lib/utils/refRoutes';
 import { wordForMade } from '$lib/skills/words';
 
-/** What the chat made with the applet tool, as the row's label says it. */
+/** What the chat made with the skill tool, as the row's label says it. */
 const WORD = { site: 'Site', skill: 'Skill' } as const;
 
 export interface AsideItem {

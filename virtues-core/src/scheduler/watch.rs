@@ -1,10 +1,10 @@
-//! Data triggers: an applet that starts on rows in a data table.
+//! Data triggers: a skill that starts on rows in a data table.
 //!
 //! `trigger: new data_x`, `30 minutes before data_x` and
 //! `15 minutes after data_x ends` (agents/plan/applet-shape.md, slice 11).
 //! Every row has a moment: when the box wrote it for `new`, its start minus
 //! the minutes for `before`, its end plus the minutes for `after`. Once a
-//! minute [`poll`] looks for rows whose moment came after the applet's
+//! minute [`poll`] looks for rows whose moment came after the skill's
 //! `watched_through` and starts a run. The run takes them by moving
 //! `watched_through` forward ([`claim`]), so each row goes to one run, and
 //! its SQL and prompt read them as `new_rows`.
@@ -17,9 +17,9 @@
 //! - A row's `created_at` is when its transaction began, which can be some
 //!   seconds before it commits. The cutoff trails the clock by [`SETTLE`] so
 //!   such a row is not passed over.
-//! - An applet does not wake on rows it writes itself: the reader refuses
-//!   `new` on a table in the applet's own `writes`.
-//! - While a run is going, or the applet is at its hourly limit, rows wait,
+//! - A skill does not wake on rows it writes itself: the reader refuses
+//!   `new` on a table in the skill's own `writes`.
+//! - While a run is going, or the skill is at its hourly limit, rows wait,
 //!   and the next run takes all of them. A data trigger gets
 //!   [`RUNS_PER_HOUR`] when its file sets no hourly limit.
 //! - When a run anywhere ends having written something, [`poll_early`] lets a
@@ -59,7 +59,7 @@ pub struct Watch {
     /// The offset for `before` and `after_end`; 0 for `new`.
     #[serde(default)]
     pub minutes: i64,
-    /// The table as a person says it, "calendar events", for the applet's
+    /// The table as a person says it, "calendar events", for the skill's
     /// page.
     #[serde(default)]
     pub label: String,
@@ -194,7 +194,7 @@ impl Batch {
     pub fn heading(&self) -> String {
         let Watch { table, minutes, .. } = &self.watch;
         match self.watch.kind {
-            WatchKind::New => format!("new_rows, the rows new in {table} since this applet's last run:"),
+            WatchKind::New => format!("new_rows, the rows new in {table} since this skill's last run:"),
             WatchKind::Before => format!("new_rows, the rows in {table} that start in {minutes} minutes:"),
             WatchKind::AfterEnd => format!("new_rows, the rows in {table} that ended {minutes} minutes ago:"),
         }
@@ -202,7 +202,7 @@ impl Batch {
 
     /// What a run with no rows to take says to its prompt.
     pub fn nothing(&self) -> String {
-        format!("new_rows is empty: no rows in {} have come up since this applet's last run.", self.watch.table)
+        format!("new_rows is empty: no rows in {} have come up since this skill's last run.", self.watch.table)
     }
 
     /// The payload code receives on stdin.
@@ -215,7 +215,7 @@ impl Batch {
     }
 }
 
-/// Take the rows that have come since the applet's last run, by moving its
+/// Take the rows that have come since the skill's last run, by moving its
 /// `watched_through` to the cutoff. Only one caller can move it from the
 /// value it read, so two runs never take the same rows. A trigger that has
 /// never been polled starts here with nothing to take.
@@ -340,7 +340,7 @@ async fn forget_passed(db: &PgPool, skill: &Skill) -> Result<()> {
     Ok(())
 }
 
-/// Start a run for every applet whose data trigger has rows waiting. Called
+/// Start a run for every skill whose data trigger has rows waiting. Called
 /// once a minute by the scheduler.
 pub async fn poll(deps: &RunnerDeps) -> Result<()> {
     start_due(deps, false).await
@@ -364,7 +364,7 @@ async fn start_due(deps: &RunnerDeps, early: bool) -> Result<()> {
         let skill = match skills::skill_from_row(&row) {
             Ok(a) => a,
             Err(e) => {
-                tracing::warn!(error = %e, "could not read an applet with a data trigger");
+                tracing::warn!(error = %e, "could not read a skill with a data trigger");
                 continue;
             }
         };

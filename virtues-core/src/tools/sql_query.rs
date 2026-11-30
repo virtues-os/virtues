@@ -91,10 +91,10 @@ impl SqlQueryTool {
 
     /// Execute SQL query tool
     /// `chat_id` is the saved chat a `save_as` result goes into, or None
-    /// where there is none to keep it (a ghost chat, an applet run).
+    /// where there is none to keep it (a ghost chat, a skill run).
     /// `timezone` is the owner's zone the query's dates are read in; None
     /// means `home_timezone` (see `crate::timezone::set_local_timezone`).
-    /// `schema` is the applet whose run or turn this is, whose own tables
+    /// `schema` is the skill whose run or turn this is, whose own tables
     /// the query may name without it.
     pub async fn execute(
         &self,

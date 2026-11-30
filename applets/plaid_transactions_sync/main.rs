@@ -112,7 +112,7 @@ async fn main() -> Result<()> {
         // on a FK violation and nothing landed until that cron happened to fire.
         // `/transactions/sync` returns the same `accounts` array that
         // `/accounts/get` does, so the dependency is satisfiable from this very
-        // response — no ordering between the two applets required. The write is
+        // response — no ordering between the two skills required. The write is
         // an idempotent upsert keyed on `plaid:account:{id}`, exactly what
         // `plaid_accounts_sync` writes, so the two agree rather than fight.
         let accounts = resp

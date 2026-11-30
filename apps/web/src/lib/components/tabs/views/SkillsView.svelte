@@ -7,7 +7,7 @@
 	 * the page that says how it runs. A site with a conversation carries a
 	 * chat button in the list, which opens it beside the door.
 	 *
-	 * Built-in applets, with their days and runs, are in Settings
+	 * Built-in skills, with their days and runs, are in Settings
 	 * (`settings/AppletsPage.svelte`).
 	 */
 	import type { Tab } from '$lib/tabs/types';
@@ -41,7 +41,7 @@
 
 	// Yours, the ones that need you first, then the ones that are on. A site
 	// that only shows something has nothing to turn off, so it counts as on.
-	// A built-in applet that needs you marks Settings instead.
+	// A built-in skill that needs you marks Settings instead.
 	const skills = $derived(
 		[...skillsStore.sites].sort(
 			(a, b) =>

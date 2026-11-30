@@ -20,7 +20,7 @@
 	  Billing      /virtues/billing        — subscription, balance, auto top-up
 	  Your data    /virtues/data           — backup, export, keep recordings, deleting
 	               /virtues/data/shared    — every link shared through the door
-	               /virtues/data/keys      — the named keys applets use
+	               /virtues/data/keys      — the named keys skills use
 	               /virtues/data/deleted   — every deletion of records, and one (/:id)
 	               /virtues/data/streams   — every stream your server keeps, and how full each is
 	               /virtues/data/query     — SQL against your own records

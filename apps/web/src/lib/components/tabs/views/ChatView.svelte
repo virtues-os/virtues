@@ -422,7 +422,7 @@
 	const tools = new ToolSideEffects();
 
 	// The tool results that act outside the transcript: auto-open a page
-	// create_page made or a site applet setup made, and run the presence
+	// create_page made or a site skill setup made, and run the presence
 	// animation for an edit_page. Only
 	// for calls made during this session, not when reopening old chats — so
 	// nothing runs during the initial load (see state/toolSideEffects).
@@ -660,7 +660,7 @@
 			// Release old instance if we had one
 			if (currentChatConversationId) {
 				chatInstances.release(currentChatConversationId);
-				// An applet belongs to the chat it was picked in. Admin above
+				// A skill belongs to the chat it was picked in. Admin above
 				// all must not follow the view into the next conversation.
 				composerSkill = null;
 				turnSkill = null;
@@ -1195,9 +1195,9 @@
 	let titleRetried = false;
 	let refreshDataTimeout: ReturnType<typeof setTimeout> | null = null;
 
-	// The applet chip in the composer, and the applet the last sent message
+	// The skill chip in the composer, and the skill the last sent message
 	// ran as. The chip stays until it is taken off, and each message it rides
-	// starts with its `/name`, which runs that turn as the applet. Approving a
+	// starts with its `/name`, which runs that turn as the skill. Approving a
 	// tool or regenerating answers the same turn, so they keep it.
 	let composerSkill = $state<SkillSummary | null>(null);
 	let turnSkill = $state<string | null>(null);
@@ -2288,7 +2288,7 @@
 											{:else if part.type === "file"}
 												<MessageFile part={part as any} onOpenImage={openLightbox} />
 											{:else if part.type.startsWith("tool-") && (part as any).state === "output-available" && (part as any).output?.permission_needed}
-												<!-- Any gated tool (an applet run or delete, sql_write, …) awaiting the user's "I allow" -->
+												<!-- Any gated tool (a skill run or delete, sql_write, …) awaiting the user's "I allow" -->
 												{@const output = (part as any).output}
 												<PageBindingInline
 													entityId={output.entity_id}
@@ -2372,7 +2372,7 @@
 											<!-- `applet_id` in a chat from before the rename to skills. -->
 											{@const madeId = out?.skill_id ?? out?.['applet_id']}
 											{#if madeId && out?.status !== "check_failed"}
-												<!-- The receipt for an applet the assistant made or
+												<!-- The receipt for a skill the assistant made or
 												     changed, with a way to turn it off. -->
 												<SkillProposalCard
 													skillId={madeId}

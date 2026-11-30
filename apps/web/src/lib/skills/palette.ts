@@ -1,8 +1,8 @@
 /**
- * Applet schedule and time formatting, and the glyph for an applet's kind.
+ * Skill schedule and time formatting, and the glyph for a skill's kind.
  *
  * This file used to also carry `paletteFor` and six hardcoded gradient
- * palettes that assigned every applet a "time of day" colour from its cron
+ * palettes that assigned every skill a "time of day" colour from its cron
  * hour. Nothing ever imported it: the card it was designed for reads a status
  * pulse instead, and the palettes were light-only hex stops that would have
  * broken every dark theme the moment anything did. Deleted rather than
@@ -24,7 +24,7 @@ export function describeWatch(w: SkillWatch): string {
 	}
 }
 
-/** When an applet starts on its own: its schedule, its data trigger, or both. */
+/** When a skill starts on its own: its schedule, its data trigger, or both. */
 export function describeTriggers(a: Pick<Skill, 'schedule' | 'watch'>): string {
 	const parts = [a.schedule ? describeSchedule(a.schedule) : null, a.watch ? describeWatch(a.watch) : null];
 	const said = parts.filter((p): p is string => p !== null);
@@ -141,7 +141,7 @@ export function relativeTime(ts: string | null | undefined): string {
 }
 
 /**
- * The ceilings an applet declares in `config.limits`, each with its unit, so
+ * The ceilings a skill declares in `config.limits`, each with its unit, so
  * "$0.50 a run" and "$2.00 a day" can't be confused.
  */
 export function limitsOf(config: Record<string, unknown> | null | undefined): string[] {
@@ -160,10 +160,10 @@ export function limitsOf(config: Record<string, unknown> | null | undefined): st
 }
 
 /**
- * The Atlas glyph for where an applet's work goes. What the applet declares
+ * The Atlas glyph for where a skill's work goes. What the skill declares
  * (`config.delivers.kind`) comes first; otherwise what the server can see: a
  * live view (its face), its conversation, or the server itself for built-in
- * and source applets. Anything else draws the applets star.
+ * and source skills. Anything else draws the skills star.
  */
 const DELIVERS_GLYPH: Record<string, string> = { page: 'pages', chat: 'chats', dashboard: 'dashboard' };
 
@@ -177,7 +177,7 @@ export function skillGlyph(a: Pick<Skill, 'origin' | 'has_face' | 'config'>): st
 }
 
 /**
- * Where an applet's work goes, in words, for the table's "Goes to" column.
+ * Where a skill's work goes, in words, for the table's "Goes to" column.
  * The same reading as `appletGlyph`, so the icon and the words agree.
  */
 export function skillDestination(a: Pick<Skill, 'origin' | 'has_face' | 'config'>): string {
