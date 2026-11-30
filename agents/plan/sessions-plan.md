@@ -453,7 +453,7 @@ phone number or an address, and is sent as "Them". Nothing on a page marks it.
    catalog, with no lane and no embedding yet. Fixed labels move to slice 3,
    where a page first shows them.
 2. **Titles, summaries, headings and `continues` links. Built 2026-11-30, not
-   yet run on a real server or against a real model.** `sessionize/summaries.rs`
+   yet run on a real server.** `sessionize/summaries.rs`
    asks the Lite slot once per closed conversation with three or more turns
    (reactions left out) and no title. The background pass takes the newest 25
    that ended in the last two weeks after each cut, and asks about them in the
@@ -468,9 +468,13 @@ phone number or an address, and is sent as "Them". Nothing on a page marks it.
    later. Migration 0126 adds `wiki_session_links` and that column. A re-cut
    removes the links of a session that is gone and clears the reasons on the
    links of one that lost members. The privacy row and the manual line are
-   written. Checked against a stub gateway on a scratch database of invented
-   chats; the prompt has not been tried on a real model, so the title and
-   summary wording is untested.
+   written. Tried on the Lite slot's model through a local virtues-api, on
+   invented chats: a plan carried over two evenings, a group, a hard
+   conversation, a sender with no contact name, and a long chat that gets
+   clipped. The first prompt guessed pronouns from names and wrote "tomorrow",
+   so the prompt now forbids both, and an answer that still uses a gendered
+   pronoun is asked for once more. Three runs after that had no slips; a
+   conversation cost about $0.0001 to $0.0006.
 3. **The conversation page.** The route, the anatomy above, "Part of" on record
    cards, and the person page's conversations.
 4. **Search.** Session ontologies, headers on raw rows, a hit returned with its

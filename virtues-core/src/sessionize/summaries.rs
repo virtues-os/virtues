@@ -64,11 +64,11 @@ const SYSTEM_PROMPT: &str = r#"You title one conversation from someone's message
 
 Write:
 - title: what the conversation was about, in two to six words, sentence case, with no names, dates, quotes or emoji. For example "Moving dinner to Friday".
-- summary: one to three plain sentences about what happened and who was there, written to "you". For example "You and David Okafor moved Thursday's dinner to Friday because his flight was late. He offered to book the table."
+- summary: one to three short, plain sentences, under 50 words in all, about what happened and who was there, written to "you". For example "You and David Okafor moved Thursday's dinner to Friday because David's flight was late. David offered to book the table."
 - headings: one for each exchange, in the order given, each two to six words in sentence case, naming what that exchange covered.
 - continues: when a previous conversation is shown and this one picks up its subject, one sentence saying how. Otherwise null.
 
-Describe what was said and done. Do not judge, score, diagnose, give advice, or guess at feelings nobody wrote. Write only from the turns shown. A long exchange may be cut short, marked […].
+Describe what was said and done. Do not judge, score, diagnose, give advice, or guess at feelings nobody wrote. Never write he, she, him, her, his or hers: use the person's name, or "they". Say when things happen by day name ("on Friday", "that evening"), never "today", "tonight" or "tomorrow", because the summary is read later. Write only from the turns shown. A long exchange may be cut short, marked […].
 
 Answer with one JSON object and nothing else:
 {"title": "...", "summary": "...", "headings": ["...", "..."], "continues": null}"#;
@@ -232,17 +232,29 @@ pub async fn summarize(pool: &PgPool, id: &str) -> Result<bool> {
     let tz = day_tz(pool, session.started_at.date_naive()).await?;
     let prompt = user_prompt(&session, &exchanges, &msgs, previous.as_ref(), tz);
 
-    let reply = crate::virtues_api::completion::system_completion(
-        pool,
-        ModelSlot::Lite,
-        FEATURE,
-        SYSTEM_PROMPT,
-        &prompt,
-        crate::virtues_api::request::Thinking::Off,
-        0.2,
-    )
-    .await?;
-    let answer = read_answer(&reply)?;
+    let ask = |prompt: String| async move {
+        crate::virtues_api::completion::system_completion(
+            pool,
+            ModelSlot::Lite,
+            FEATURE,
+            SYSTEM_PROMPT,
+            &prompt,
+            crate::virtues_api::request::Thinking::Off,
+            0.2,
+        )
+        .await
+    };
+    let mut answer = read_answer(&ask(prompt.clone()).await?)?;
+    // The turns rarely say anyone's pronouns, so a gendered one is a guess
+    // from a name. That answer is asked for once more, told the rule; a Lite
+    // call costs a fraction of a cent.
+    if guesses_pronouns(&answer) {
+        let again = format!(
+            "{prompt}\nYour last answer used he, she, him, her, his or hers. Write it again \
+             with each person's name, or \"they\"."
+        );
+        answer = read_answer(&ask(again).await?)?;
+    }
     let model = crate::virtues_api::completion::background_model_for_slot(pool, ModelSlot::Lite).await?;
 
     let mut tx = pool.begin().await?;
@@ -385,6 +397,14 @@ fn clip(text: &str, max: usize) -> String {
     format!("{} […]", cut[..at].trim_end())
 }
 
+/// Whether the summary or the link's reason uses a gendered pronoun.
+fn guesses_pronouns(a: &Answer) -> bool {
+    const GENDERED: &[&str] = &["he", "she", "him", "her", "his", "hers", "himself", "herself"];
+    std::iter::once(a.summary.as_str()).chain(a.continues.as_deref()).any(|text| {
+        text.split(|c: char| !c.is_alphabetic()).any(|w| GENDERED.contains(&w.to_lowercase().as_str()))
+    })
+}
+
 /// The model's answer, cleaned: the first JSON object in the reply, with a
 /// title and a summary, a title of at most [`TITLE_MAX`] characters without
 /// quotes or a closing period, and empty strings read as nothing.
@@ -486,6 +506,19 @@ mod tests {
         assert_eq!(name_to_send("+15125550100"), None);
         assert_eq!(name_to_send("nick@example.com"), None);
         assert_eq!(name_to_send("David Okafor 🌷").as_deref(), Some("David Okafor"));
+    }
+
+    #[test]
+    fn a_gendered_pronoun_is_found_in_the_summary_or_the_reason() {
+        let answer = |summary: &str, continues: Option<&str>| Answer {
+            title: "Planning a hike".into(),
+            summary: summary.into(),
+            headings: vec![],
+            continues: continues.map(Into::into),
+        };
+        assert!(guesses_pronouns(&answer("David Okafor said he could go.", None)));
+        assert!(guesses_pronouns(&answer("Nick drove.", Some("It picks up Priya Nair's plan, and her poles."))));
+        assert!(!guesses_pronouns(&answer("Nick and they planned the hike. The shelter was there.", None)));
     }
 
     #[test]
