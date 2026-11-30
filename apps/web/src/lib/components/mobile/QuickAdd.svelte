@@ -198,7 +198,8 @@
 	.fab {
 		position: absolute;
 		right: 16px;
-		bottom: calc(16px + max(env(safe-area-inset-bottom) - var(--keyboard-inset, 0px), 0px));
+		/* Level with the composer, which sits above the door bar while it shows. */
+		bottom: max(var(--shell-dock-inset, 0px), calc(16px + max(env(safe-area-inset-bottom) - var(--keyboard-inset, 0px), 0px)));
 		display: flex;
 		align-items: center;
 		justify-content: center;
@@ -224,7 +225,7 @@
 		position: absolute;
 		left: 16px;
 		right: 16px;
-		bottom: calc(72px + max(env(safe-area-inset-bottom) - var(--keyboard-inset, 0px), 0px));
+		bottom: calc(56px + max(var(--shell-dock-inset, 0px), calc(16px + max(env(safe-area-inset-bottom) - var(--keyboard-inset, 0px), 0px))));
 		display: flex;
 		flex-direction: column;
 		padding: 8px;

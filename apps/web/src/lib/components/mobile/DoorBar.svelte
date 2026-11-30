@@ -1,0 +1,120 @@
+<script lang="ts">
+	/**
+	 * The phone's door bar: the places every server has, along the bottom of
+	 * the screen where the thumb is.
+	 *
+	 * Chat comes first. After it come the doors the owner arranged on the
+	 * desktop that are places of their own: Inbox, Pages and Wiki, in that
+	 * owner's order, without the ones they hid. Create is a menu and has no
+	 * place to open, and Bookmarks is left off the phone's bar.
+	 *
+	 * The lit door is the place the open view belongs to, so a thread or a
+	 * task lights Inbox and a day lights Wiki. Tapping a door opens that
+	 * place's front, which is also the way back from anything inside it.
+	 *
+	 * MobileShell places the bar and hides it while the keyboard is up.
+	 */
+	import AtlasIcon from "$lib/components/sidebar/AtlasIcon.svelte";
+	import { windowShellStore } from "$lib/stores/window-shell.svelte";
+	import { sidebarDoors, type DoorId } from "$lib/stores/sidebarDoors.svelte";
+	import { tapHaptic } from "$lib/utils/haptics";
+
+	interface Place {
+		/** The route of the place's front. */
+		route: string;
+		/** Whether a view at this route belongs to the place. */
+		holds: (route: string) => boolean;
+	}
+
+	const CHAT: Place = { route: "/chat", holds: (r) => r === "/" || /^\/chat(-history)?([/?]|$)/.test(r) };
+
+	/** The desktop's doors that are places on the phone, by door id. */
+	const PLACES: Partial<Record<DoorId, Place>> = {
+		threads: { route: "/inbox", holds: (r) => /^\/(inbox|threads?|task|insight)([/?]|$)/.test(r) },
+		pages: { route: "/page", holds: (r) => /^\/page([/?]|$)/.test(r) },
+		wiki: { route: "/wiki", holds: (r) => /^\/(wiki|day)([/?]|$)/.test(r) },
+	};
+
+	const route = $derived(windowShellStore.activeTab?.route ?? "");
+
+	const doors = $derived([
+		{ key: "chat", label: "Chat", glyph: "chats", place: CHAT },
+		...sidebarDoors.visible.flatMap((d) => {
+			const place = PLACES[d.id];
+			return place ? [{ key: d.id, label: d.label, glyph: d.glyph, place }] : [];
+		}),
+	]);
+
+	function open(label: string, place: Place) {
+		tapHaptic();
+		windowShellStore.openTabFromRoute(place.route, { label });
+	}
+</script>
+
+<nav class="doors lq" aria-label="Places" style:--door-count={doors.length}>
+	{#each doors as door (door.key)}
+		{@const here = door.place.holds(route)}
+		<button class="door" class:here aria-current={here ? "page" : undefined} onclick={() => open(door.label, door.place)}>
+			<AtlasIcon name={door.glyph} size={20} bare />
+			{door.label}
+		</button>
+	{/each}
+</nav>
+
+<style>
+	.doors {
+		position: absolute;
+		left: 16px;
+		right: 16px;
+		/* Inside the home indicator's band on a phone that has one, 12px
+		   from the edge on one that does not. MobileShell's dock inset
+		   repeats this sum. */
+		bottom: max(12px, calc(env(safe-area-inset-bottom) - 12px));
+		z-index: 3;
+		display: grid;
+		grid-template-columns: repeat(var(--door-count), minmax(0, 1fr));
+		height: 52px;
+		padding: 4px;
+		border-radius: var(--radius-xl);
+	}
+
+	.door {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 2px;
+		min-width: 0;
+		border: 0;
+		border-radius: var(--radius-lg);
+		background: transparent;
+		color: var(--color-foreground-muted);
+		font: inherit;
+		font-size: var(--text-caption);
+		line-height: 16px;
+		cursor: pointer;
+		-webkit-tap-highlight-color: transparent;
+		transition:
+			transform 0.32s cubic-bezier(0.34, 1.56, 0.64, 1),
+			background-color 0.2s ease-out;
+	}
+	.door :global(svg) {
+		color: var(--color-foreground);
+	}
+	.door.here {
+		background: var(--hover-bg);
+		color: var(--color-foreground);
+	}
+	.door:active {
+		transform: scale(0.94);
+		transition-duration: 0.08s;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.door,
+		.door:active {
+			transition: none;
+			transform: none;
+		}
+	}
+</style>

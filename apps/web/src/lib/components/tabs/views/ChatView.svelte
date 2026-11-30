@@ -3259,15 +3259,15 @@
 	   purpose: it ties them on specificity, and cascade order is what lets it
 	   win — an earlier version lived above them and silently lost. */
 	/* The phone shell's bar floats over the view (MobileShell), so the
-	   transcript starts below it. Home's painting fills the bottom part and
-	   fades out at its top, as on the desktop, and the day's headline sits
-	   just above where it begins. */
+	   transcript starts below it. Home's day headline sits at the top left
+	   under that bar, where a saved chat has its title. */
 	@media (max-width: 768px), (pointer: coarse) {
 		.messages-container {
 			padding-top: calc(1.5rem + var(--shell-bar-inset, 0px));
 		}
 		.init-hero {
-			bottom: calc(46% + 24px);
+			top: calc(var(--shell-bar-inset, 0px) + 20px);
+			bottom: auto;
 			justify-content: flex-start;
 			padding: 0 24px;
 		}
@@ -3288,11 +3288,13 @@
 		.chat-input-wrapper.is-empty {
 			bottom: 0;
 			transform: translateY(0);
-			/* Snug above the keys: the home-indicator gap collapses as the
-			   keyboard inset grows, so the pill hugs the keyboard when it's up
-			   and clears the indicator when it's not. */
-			padding-bottom: calc(
-				1rem + max(env(safe-area-inset-bottom) - var(--keyboard-inset, 0px), 0px)
+			/* Above the door bar while it shows (--shell-dock-inset, from
+			   MobileShell). The bar leaves with the keyboard up, and then the
+			   pill is snug above the keys: the home-indicator gap collapses
+			   as the keyboard inset grows. */
+			padding-bottom: max(
+				var(--shell-dock-inset, 0px),
+				calc(1rem + max(env(safe-area-inset-bottom) - var(--keyboard-inset, 0px), 0px))
 			);
 		}
 	}

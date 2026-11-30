@@ -1,15 +1,18 @@
 <script lang="ts">
 	/**
-	 * The phone's drawer: the app's navigation, as a full-screen room.
+	 * The phone's menu: your threads and chats, with search and settings.
 	 *
-	 * It reads as a menu on the plain page. The mark and Virtues sit small at
-	 * the top with Settings and the way back. The list starts with a search
-	 * field, then every active thread in your order, as the sidebar lists them,
-	 * each folding open to its latest chats along a tree line; the thread you
-	 * are in opens by itself. Chats
-	 * outside any thread follow under day labels. The dock at the bottom, where
-	 * the thumb is, holds the doors the owner arranged on the desktop, New chat
-	 * (the one solid button) and the + for everything else (DrawerAdd).
+	 * It lies under the view and shows when the view slides aside
+	 * (MobileShell), so it is as wide as the window less the sliver of the
+	 * view that stays showing. The mark and Virtues sit small at the top with
+	 * Settings and New chat. The list is every active thread in your order,
+	 * as the sidebar lists them, then the chats outside any thread. The
+	 * thread you are in shows its latest chats along a tree line; any other
+	 * thread's chats are on its page. The foot, where the thumb is, holds
+	 * search and the + for making something new (DrawerAdd).
+	 *
+	 * The places (Inbox, Pages, Wiki) are on the door bar, so the menu has
+	 * none.
 	 *
 	 * Position, the slide and the gesture all belong to MobileShell; this
 	 * component only renders content (the shell moves it for parallax).
@@ -25,10 +28,8 @@
 	import { chatSessions } from "$lib/stores/chatSessions.svelte";
 	import { chatActivity } from "$lib/stores/chatActivity.svelte";
 	import { projectStore } from "$lib/stores/project.svelte";
-	import { sidebarDoors, type DoorId } from "$lib/stores/sidebarDoors.svelte";
 	import ProjectGlyph from "$lib/components/ProjectGlyph.svelte";
 	import { search } from "$lib/stores/search.svelte";
-	import { tapHaptic } from "$lib/utils/haptics";
 	import { tick } from "svelte";
 	import DrawerAdd from "./DrawerAdd.svelte";
 
@@ -39,7 +40,6 @@
 		if (mobileLayout.drawerOpen) {
 			void chatSessions.refresh();
 			void projectStore.load();
-			void sidebarDoors.load();
 		}
 	});
 
@@ -68,16 +68,6 @@
 	}
 
 
-	/** Each door, as on the desktop panel. The owner arranges them on the desktop. */
-	const doorActions: Record<DoorId, { open: () => void }> = {
-		"new-chat": { open: () => go("/chat", "Chat") },
-		pages: { open: () => go("/page", "Pages") },
-		threads: { open: () => go("/inbox", "Inbox") },
-		wiki: { open: () => go("/wiki", "Wiki") },
-		storage: { open: () => go("/bookmarks", "Bookmarks") },
-	};
-
-
 	/**
 	 * A server timestamp as a Date. The parse is Safari-proof: WebKit returns
 	 * NaN for the Postgres-style shapes Chromium accepts ("2026-08-27
@@ -104,7 +94,8 @@
 		const t = d.getTime();
 		if (t >= midnight.getTime()) return "Today";
 		if (t >= midnight.getTime() - day) return "Yesterday";
-		if (t >= midnight.getTime() - 6 * day) return d.toLocaleDateString(undefined, { weekday: "long" });
+		// The short weekday: the label shares the row with the chat's title.
+		if (t >= midnight.getTime() - 6 * day) return d.toLocaleDateString(undefined, { weekday: "short" });
 		return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 	}
 
@@ -120,41 +111,16 @@
 	// threads holds the rest (background and ended).
 	const threads = $derived(projectStore.projects.filter((p) => threadState(p) === "active"));
 	const otherChats = $derived(chatSessions.sessions.filter((s) => !s.thread_id).slice(0, OTHER_CAP));
-	// The chats outside threads, in runs that share a day label.
-	const chatDays = $derived.by(() => {
-		const days: { label: string; chats: typeof otherChats }[] = [];
-		for (const s of otherChats) {
-			const label = dayLabel(s.last_message_at || s.first_message_at);
-			const last = days[days.length - 1];
-			if (last?.label === label) last.chats.push(s);
-			else days.push({ label, chats: [s] });
-		}
-		return days;
-	});
 	function chatsIn(threadId: string) {
 		return chatSessions.sessions.filter((s) => s.thread_id === threadId).slice(0, THREAD_CHATS);
 	}
-
-	// Which threads are folded open. The one you are in opens by itself; a
-	// tap on a chevron opens or closes any other.
-	let opened = $state<Record<string, boolean>>({});
-	function isOpen(id: string): boolean {
-		return opened[id] ?? id === activeThreadId;
-	}
-	function toggle(id: string) {
-		tapHaptic();
-		opened = { ...opened, [id]: !isOpen(id) };
-	}
-
-	// The doors other than new chat, along the dock. New chat has its own button.
-	const placeDoors = $derived(sidebarDoors.visible.filter((d) => d.id !== "new-chat"));
 
 	function newChat() {
 		go("/chat", "Chat");
 	}
 </script>
 
-<nav class="drawer" aria-label="Navigation">
+<nav class="drawer" aria-label="Threads and chats">
 	<header class="mast">
 		<span class="mark-word">
 			<svg viewBox="0 0 12 10.5" width="13" height="11" fill="currentColor" aria-hidden="true">
@@ -165,23 +131,14 @@
 			Virtues
 		</span>
 		<button class="square" onclick={() => go("/virtues/devices/this", "Settings")} aria-label="Settings">
-			<AtlasIcon name="settings" size={19} bare />
+			<AtlasIcon name="settings" size={20} bare />
 		</button>
-		<!-- Back to the chat, parked off the right edge. The swipe closes the
-		     drawer too; this is the one you can see. -->
-		<button class="square" onclick={() => mobileLayout.closeDrawer()} aria-label="Back to chat">
-			<Icon icon="mynaui:x" width={19} />
+		<button class="square" onclick={newChat} aria-label="New chat">
+			<AtlasIcon name="new-chat" size={20} bare />
 		</button>
 	</header>
 
 	<div class="body" bind:this={body}>
-		<!-- Looks like a field; opens the app's search, which already searches
-		     chats, threads and pages. -->
-		<button class="find" onclick={openSearch}>
-			<AtlasIcon name="search" size={18} bare />
-			<span>Search chats, threads, pages</span>
-		</button>
-
 		<div class="section">
 			<span>Threads</span>
 			<button class="more" onclick={() => go("/threads", "Threads")}>
@@ -189,30 +146,18 @@
 			</button>
 		</div>
 		{#each threads as t (t.id)}
-			{@const open = isOpen(t.id)}
 			{@const route = `/thread/${t.id}`}
-			<div class="thread-row">
-				<button
-					class="row thread"
-					class:active={activeRoute === route}
-					aria-current={activeRoute === route ? "page" : undefined}
-					onclick={() => go(route, t.name)}
-				>
-					<span class="mark"><ProjectGlyph project={t} size={16} /></span>
-					<span class="text">{t.name}</span>
-				</button>
-				<button
-					class="fold"
-					class:open
-					onclick={() => toggle(t.id)}
-					aria-expanded={open}
-					aria-label={open ? `Hide chats in ${t.name}` : `Show chats in ${t.name}`}
-				>
-					<Icon icon="mynaui:chevron-right" width={15} />
-				</button>
-			</div>
-			{#if open}
-				<!-- Its chats hang off the thread along a tree line. -->
+			<button
+				class="row"
+				class:active={activeRoute === route}
+				aria-current={activeRoute === route ? "page" : undefined}
+				onclick={() => go(route, t.name)}
+			>
+				<span class="mark"><ProjectGlyph project={t} size={16} /></span>
+				<span class="text">{t.name}</span>
+			</button>
+			{#if t.id === activeThreadId}
+				<!-- The thread you are in shows its chats along a tree line. -->
 				<div class="branch">
 					{#each chatsIn(t.id) as s (s.conversation_id)}
 						{@const chatRoute = `/chat/${s.conversation_id}`}
@@ -223,11 +168,7 @@
 							onclick={() => go(chatRoute, s.title || "Chat")}
 						>
 							<span class="text">{s.title || untitled("chat")}</span>
-							{#if chatActivity.running(s.conversation_id)}
-								<Icon icon="mynaui:spinner" width="14" class="spin state-mark" />
-							{:else if chatActivity.unread(s.conversation_id)}
-								<span class="row-unread" role="img" aria-label="New reply"></span>
-							{/if}
+							{@render state(s.conversation_id)}
 						</button>
 					{:else}
 						<div class="empty">No chats in this thread yet.</div>
@@ -242,55 +183,57 @@
 				All chats<Icon icon="mynaui:chevron-right" width={12} />
 			</button>
 		</div>
-		{#each chatDays as group (group.label)}
-			<div class="day">{group.label}</div>
-			{#each group.chats as s (s.conversation_id)}
-				{@const route = `/chat/${s.conversation_id}`}
-				<button
-					class="row"
-					class:active={activeRoute === route}
-					aria-current={activeRoute === route ? "page" : undefined}
-					onclick={() => go(route, s.title || "Chat")}
-				>
-					<span class="text">{s.title || untitled("chat")}</span>
-					{#if chatActivity.running(s.conversation_id)}
-						<Icon icon="mynaui:spinner" width="14" class="spin state-mark" />
-					{:else if chatActivity.unread(s.conversation_id)}
-						<span class="row-unread" role="img" aria-label="New reply"></span>
-					{/if}
-				</button>
-			{/each}
+		{#each otherChats as s (s.conversation_id)}
+			{@const route = `/chat/${s.conversation_id}`}
+			<button
+				class="row"
+				class:active={activeRoute === route}
+				aria-current={activeRoute === route ? "page" : undefined}
+				onclick={() => go(route, s.title || "Chat")}
+			>
+				<!-- An empty mark, so a chat's title starts where a thread's name does. -->
+				<span class="mark"></span>
+				<span class="text">{s.title || untitled("chat")}</span>
+				<span class="when">{dayLabel(s.last_message_at || s.first_message_at)}</span>
+				{@render state(s.conversation_id)}
+			</button>
 		{:else}
 			<div class="empty">Chats you start outside a thread collect here.</div>
 		{/each}
 	</div>
 
 	<footer class="dock">
-		{#if placeDoors.length > 0}
-			<div class="places" style:--place-count={Math.min(placeDoors.length, 5)}>
-				{#each placeDoors as door (door.id)}
-					<button class="place" onclick={doorActions[door.id].open}>
-						<span class="place-face"><AtlasIcon name={door.glyph} size={20} bare /></span>
-						{door.label}
-					</button>
-				{/each}
-			</div>
-		{/if}
-		<div class="create">
-			<button class="compose" onclick={newChat}>
-				<AtlasIcon name="chats" size={18} bare />New chat
-			</button>
-			<DrawerAdd />
-		</div>
+		<!-- Looks like a field; opens the app's search, which searches chats,
+		     threads, pages and your records. One word, because the + beside
+		     it leaves no room for a list of what it searches. -->
+		<button class="find" onclick={openSearch} aria-label="Search chats, threads and pages">
+			<AtlasIcon name="search" size={18} bare />
+			<span>Search</span>
+		</button>
+		<DrawerAdd />
 	</footer>
 </nav>
+
+<!-- What a chat's row ends with: a spinner while a reply is being written, a
+     dot when one is waiting unread. The slot is kept either way, so the days
+     line up down the list. -->
+{#snippet state(id: string)}
+	<span class="state">
+		{#if chatActivity.running(id)}
+			<Icon icon="mynaui:spinner" width="14" class="spin state-mark" />
+		{:else if chatActivity.unread(id)}
+			<span class="row-unread" role="img" aria-label="New reply"></span>
+		{/if}
+	</span>
+{/snippet}
 
 <style>
 	.drawer {
 		display: flex;
 		flex-direction: column;
 		height: 100%;
-		background-color: var(--color-page);
+		/* The desk, like the plane the sheet lies on (MobileShell). */
+		background-color: var(--desk);
 		color: var(--color-foreground);
 	}
 
@@ -298,7 +241,7 @@
 		flex: none;
 		display: flex;
 		align-items: center;
-		height: 44px;
+		height: 48px;
 		margin: 8px 12px 0;
 	}
 	.mark-word {
@@ -311,17 +254,16 @@
 		font-size: 1.25rem;
 	}
 
-	/* 40px of button with a 44px reach: the margin is part of the target. */
 	.square {
 		flex: none;
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		width: 40px;
-		height: 40px;
+		width: 44px;
+		height: 44px;
 		margin: 2px;
 		border: 1px solid var(--color-border);
-		border-radius: var(--radius-lg);
+		border-radius: var(--radius-xl);
 		background: var(--color-surface);
 		color: var(--color-foreground);
 		cursor: pointer;
@@ -332,9 +274,9 @@
 		display: flex;
 		align-items: center;
 		gap: 12px;
-		width: 100%;
-		height: 44px;
-		margin-bottom: 4px;
+		flex: 1;
+		min-width: 0;
+		height: 48px;
 		padding: 0 12px;
 		border: 1px solid var(--color-border);
 		border-radius: var(--radius-xl);
@@ -351,8 +293,8 @@
 		flex: 1;
 		min-height: 0;
 		overflow-y: auto;
-		/* Clears the fade above the dock, so the last row can be reached. */
-		padding: 8px 12px 32px;
+		/* Clears the fade above the foot, so the last row can be reached. */
+		padding: 4px 12px 32px;
 	}
 
 	.section {
@@ -362,11 +304,6 @@
 		padding: 12px 8px 4px;
 		font-size: 0.75rem;
 		color: var(--color-foreground-muted);
-	}
-	.day {
-		padding: 8px 8px 0;
-		font-size: 0.75rem;
-		color: var(--color-foreground-subtle);
 	}
 	.more {
 		display: flex;
@@ -400,33 +337,6 @@
 	}
 	.row.active {
 		background: color-mix(in srgb, var(--wash-ink) 6%, transparent);
-	}
-
-	.thread-row {
-		display: flex;
-		align-items: center;
-	}
-	.thread-row .thread {
-		flex: 1;
-		min-width: 0;
-	}
-
-	.fold {
-		flex: none;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: 44px;
-		height: 44px;
-		border: 0;
-		background: transparent;
-		color: var(--color-foreground-subtle);
-		cursor: pointer;
-		-webkit-tap-highlight-color: transparent;
-		transition: transform 0.2s ease-out;
-	}
-	.fold.open {
-		transform: rotate(90deg);
 	}
 
 	/* The tree line starts under the thread's icon. */
@@ -463,12 +373,29 @@
 		font-size: 0.875rem;
 		color: var(--color-foreground-muted);
 	}
-	.row-unread {
+	/* The day a chat was last used, quiet at the end of its row. */
+	.when {
 		flex: none;
+		font-size: var(--text-caption);
+		color: var(--color-foreground-subtle);
+	}
+	/* The slot for a row's spinner or unread dot. */
+	.state {
+		flex: none;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 8px;
+		margin-left: -4px;
+	}
+	.nested .state {
+		margin-left: 0;
+	}
+	.row-unread {
 		width: 8px;
 		height: 8px;
 		border-radius: var(--radius-full);
-		background: var(--color-success);
+		background: var(--color-primary);
 	}
 	.row :global(.state-mark) {
 		flex: none;
@@ -480,11 +407,9 @@
 		position: relative;
 		flex: none;
 		display: flex;
-		flex-direction: column;
 		gap: 8px;
 		padding: 8px 16px calc(16px + env(safe-area-inset-bottom));
-		border-top: 1px solid var(--color-border);
-		background: var(--color-page);
+		background: var(--desk);
 	}
 	.dock::before {
 		content: "";
@@ -493,70 +418,18 @@
 		right: 0;
 		bottom: 100%;
 		height: 24px;
-		background: linear-gradient(transparent, var(--color-page));
+		background: linear-gradient(transparent, var(--desk));
 		pointer-events: none;
 	}
-	.places {
-		display: grid;
-		grid-template-columns: repeat(var(--place-count), minmax(0, 1fr));
-		gap: 4px;
-	}
-	.place {
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		gap: 2px;
-		border: 0;
-		background: transparent;
-		color: var(--color-foreground-muted);
-		font: inherit;
-		font-size: 0.75rem;
-		cursor: pointer;
-		-webkit-tap-highlight-color: transparent;
-	}
-	.place-face {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: 44px;
-		height: 40px;
-		color: var(--color-foreground);
-	}
-	.create {
-		display: flex;
-		gap: 8px;
-	}
-	.compose {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		gap: 8px;
-		flex: 1;
-		min-width: 0;
-		height: 48px;
-		border: 0;
-		border-radius: var(--radius-xl);
-		background: var(--color-foreground);
-		color: var(--color-surface);
-		font: inherit;
-		font-size: 1rem;
-		cursor: pointer;
-		-webkit-tap-highlight-color: transparent;
-	}
-
 	/* The press: a quick shrink under the finger and a spring back. */
 	.row,
 	.square,
-	.place,
-	.find,
-	.compose {
+	.find {
 		transition:
 			transform 0.32s cubic-bezier(0.34, 1.56, 0.64, 1),
 			background-color 0.2s ease-out;
 	}
-	.square:active,
-	.place:active,
-	.compose:active {
+	.square:active {
 		transform: scale(0.94);
 		transition-duration: 0.08s;
 	}
@@ -569,17 +442,12 @@
 	@media (prefers-reduced-motion: reduce) {
 		.row,
 		.square,
-		.place,
-	.find,
-		.compose,
-		.fold {
+		.find {
 			transition: none;
 		}
 		.row:active,
 		.find:active,
-		.square:active,
-		.place:active,
-		.compose:active {
+		.square:active {
 			transform: none;
 		}
 	}
