@@ -101,6 +101,11 @@ The project owner's words, 2026-11-29.
    per kind; one exchanges table for every conversation kind; message
    conversations cut by a core job every 15 minutes, with no shared crate; the
    `data_` prefix.
+8. **A Lite model files conversations into threads**, 2026-11-30. Asked
+   whether a Lite model should file conversations into threads on its own:
+   "Automatic threads only", then "and also suggest though". It files into
+   threads set to Adding: Automatic and suggests filing into every other
+   active thread. See "Threads".
 
 ## Which records get a session
 
@@ -340,7 +345,24 @@ conversation.
 ## Threads
 
 Thread items link conversations and exchanges, never single messages. A magnet
-on a conversation id files that conversation's sessions. Conversations sit
+on a conversation id files that conversation's sessions.
+
+The Lite call that writes a conversation's title and summary also names the
+active threads the conversation is about, each with a one-line reason and the
+exchange it is in. It is sent each active thread's name and description, and
+nothing else about the thread (decision 8):
+
+- **A thread set to Adding: Automatic.** Your server files the conversation
+  or the exchange. The item shows its reason ("Filed: about the lease
+  renewal") and is removed in one tap.
+- **Any other active thread.** The match becomes a `file` suggestion and
+  passes the gate in [thread-agent-plan.md](thread-agent-plan.md).
+- **Magnets.** After you accept a few filings from the same conversation or
+  person, your server offers the magnet behind them.
+
+Magnets stay exact rules beside this. The thread agent plan says filing by
+embedding similarity was cut; this files by the Lite call's reading of the
+conversation, and that plan's magnet section needs a line saying so. Conversations sit
 beside day events, not inside them: `wiki_events` is a gapless sequence, and a
 conversation can overlap several events. Overlap in time is how a conversation
 page finds its place and what else was happening.
@@ -435,7 +457,8 @@ Nothing on a page marks it.
    features, embedding, and the day article reading audio conversations.
 6. **Email conversations and AI chats.**
 7. **Threads.** Items that link conversations and exchanges, magnets filing
-   them, arcs as suggestions, links moved on a merge.
+   them, the Lite call filing into Automatic threads and suggesting the rest,
+   arcs as suggestions, links moved on a merge.
 8. **Browsing stints.**
 
 ## Open decisions
