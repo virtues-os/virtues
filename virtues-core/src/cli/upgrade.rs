@@ -1123,11 +1123,11 @@ impl InstallDirs {
         Self {
             web: env_dir("STATIC_DIR", "/usr/local/share/virtues/web"),
             actions: env_dir_multi(
-                &["VIRTUES_APPLETS_DIR", "VIRTUES_ACTIONS_DIR"],
+                &["VIRTUES_SKILLS_DIR", "VIRTUES_APPLETS_DIR", "VIRTUES_ACTIONS_DIR"],
                 "/usr/local/share/virtues/applets",
             ),
             skills_bin: env_dir_multi(
-                &["VIRTUES_APPLETS_BIN_DIR", "VIRTUES_ACTIONS_BIN_DIR"],
+                &["VIRTUES_SKILLS_BIN_DIR", "VIRTUES_APPLETS_BIN_DIR", "VIRTUES_ACTIONS_BIN_DIR"],
                 "/usr/local/libexec/virtues",
             ),
         }

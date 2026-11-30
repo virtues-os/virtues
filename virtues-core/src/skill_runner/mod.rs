@@ -1145,8 +1145,13 @@ const ENV_PASSTHROUGH: &[&str] = &[
     // divergence class — "one function is the fix" — and this allowlist had
     // reintroduced it at the process boundary.
     "STORAGE_PATH",
+    // Each under its name since the rename to skills and the one before,
+    // which an env file written before the upgrade still carries.
+    "VIRTUES_SKILLS_DIR",
     "VIRTUES_APPLETS_DIR",
+    "VIRTUES_SKILL_STATE_DIR",
     "VIRTUES_APPLET_STATE_DIR",
+    "VIRTUES_SKILLS_BIN_DIR",
     "VIRTUES_APPLETS_BIN_DIR",
     "VIRTUES_BIN",
     // Outbound service endpoints (no credentials in either).
@@ -1471,6 +1476,7 @@ async fn run_subprocess(
         // The run the subprocess's AI calls are recorded against, so this
         // skill's spend reaches its `max_llm_cost_per_day` (`limits.rs`).
         env.push((crate::virtues_api::client::SKILL_RUN_ENV.to_string(), run_id.to_string()));
+        env.push((crate::virtues_api::client::FORMER_SKILL_RUN_ENV.to_string(), run_id.to_string()));
         env.extend(declared);
         (direct_command(&program, &command[1..], &env), Vec::new())
     };
@@ -1759,7 +1765,7 @@ pub(crate) fn resolve_program(argv0: &str) -> PathBuf {
         return PathBuf::from(argv0);
     }
 
-    for var in ["VIRTUES_APPLETS_BIN_DIR", "VIRTUES_ACTIONS_BIN_DIR"] {
+    for var in ["VIRTUES_SKILLS_BIN_DIR", "VIRTUES_APPLETS_BIN_DIR", "VIRTUES_ACTIONS_BIN_DIR"] {
         if let Ok(bin_dir) = std::env::var(var) {
             let p = PathBuf::from(bin_dir).join(argv0);
             if p.exists() {
@@ -1889,7 +1895,7 @@ mod tests {
 
     #[test]
     fn the_box_names_are_reserved() {
-        for name in ["PATH", "DATABASE_URL", "VIRTUES_ENCRYPTION_KEY", "VIRTUES_API_KEY", "VIRTUES_APPLET_RUN_ID"] {
+        for name in ["PATH", "DATABASE_URL", "VIRTUES_ENCRYPTION_KEY", "VIRTUES_API_KEY", "VIRTUES_SKILL_RUN_ID", "VIRTUES_APPLET_RUN_ID"] {
             assert!(reserved_env_name(name), "{name} must be reserved");
         }
         assert!(!reserved_env_name("OPENAI_API_KEY"));

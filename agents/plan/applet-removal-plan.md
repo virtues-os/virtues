@@ -422,7 +422,22 @@ In order.
    6. **What the upgrade moves**: the environment variables, the installed
       paths, the archive's folders, and the two roles, which only `postgres`
       can rename. This piece needs a run on each platform the release script
-      targets.
+      targets. In steps, each safe to ship before the next:
+      1. Read either name. Built on `wave`: the server reads
+         `VIRTUES_SKILLS_DIR`, `VIRTUES_SKILLS_BIN_DIR` and
+         `VIRTUES_SKILL_STATE_DIR` before the old names, looks for
+         `/usr/local/share/virtues/skills` before `applets`, reads a state
+         root's `skills` folder once one sits beside `applets`, and in a dev
+         checkout `.skill-state/` before `.applet-state/`. The runner gives a
+         program its run id as `VIRTUES_SKILL_RUN_ID` and
+         `VIRTUES_APPLET_RUN_ID`. Nothing on a server moves yet.
+      2. The archive carries `skills/` and `skills-bin/` beside the old
+         folders, and the upgrader reads either.
+      3. The upgrade and the installer write the new names: they move the
+         installed folders and the state root, and rewrite the env file, the
+         install manifest's `state_paths` and the service units.
+      4. The roles: the upgrade, as `postgres`, renames them, resets both
+         passwords from the new names and rewrites `pg_hba.conf`.
    7. **The stop**: an upgrade from before release A installs A first.
 
 What stays in code, in the server's own loops (`server/mod.rs`,

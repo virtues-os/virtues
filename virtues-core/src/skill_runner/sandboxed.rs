@@ -99,6 +99,7 @@ pub(super) fn env(run_id: &str, declared: Vec<(String, String)>) -> Vec<(String,
     }
     out.push(("STORAGE_PATH".into(), LAKE.into()));
     out.push((crate::virtues_api::client::SKILL_RUN_ENV.into(), run_id.into()));
+    out.push((crate::virtues_api::client::FORMER_SKILL_RUN_ENV.into(), run_id.into()));
     out.extend(declared);
     out
 }

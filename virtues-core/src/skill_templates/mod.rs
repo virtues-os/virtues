@@ -356,20 +356,20 @@ const SOURCES_TOML: &str = include_str!("../../../skills/sources.toml");
 /// as unshipped, which is what keeps `sudo` and the other shipped-only grants
 /// to the skills that shipped.
 pub fn shipped_root() -> std::path::PathBuf {
-    for var in ["VIRTUES_APPLETS_DIR", "VIRTUES_ACTIONS_DIR"] {
+    for var in ["VIRTUES_SKILLS_DIR", "VIRTUES_APPLETS_DIR", "VIRTUES_ACTIONS_DIR"] {
         if let Ok(dir) = std::env::var(var) {
             if !dir.is_empty() {
                 return std::path::PathBuf::from(dir);
             }
         }
     }
-    let installed = std::path::PathBuf::from(WELL_KNOWN_SKILLS_DIR);
-    let installed = if installed.is_dir() {
-        installed
-    } else {
-        let legacy = std::path::PathBuf::from(WELL_KNOWN_SKILLS_DIR_LEGACY);
-        if legacy.is_dir() { legacy } else { installed }
-    };
+    // The installed folder under its name since the rename to skills, then
+    // the one before, then the one before that.
+    let installed = [WELL_KNOWN_SKILLS_DIR, WELL_KNOWN_SKILLS_DIR_FORMER, WELL_KNOWN_SKILLS_DIR_LEGACY]
+        .iter()
+        .map(std::path::PathBuf::from)
+        .find(|p| p.is_dir())
+        .unwrap_or_else(|| std::path::PathBuf::from(WELL_KNOWN_SKILLS_DIR_FORMER));
     if installed.is_dir() {
         return installed;
     }
@@ -405,7 +405,29 @@ pub fn shipped_root() -> std::path::PathBuf {
 /// box that has never authored anything, and falling back to a source path
 /// there would write skills somewhere production never reads.
 pub fn state_root() -> std::path::PathBuf {
-    crate::paths::state_path("VIRTUES_APPLET_STATE_DIR", "applets", DEV_SKILL_STATE_DIR_FROM_CORE)
+    // The setting under its name since the rename to skills wins over the one
+    // before, which an env file written before the upgrade carries.
+    if let Some(dir) = std::env::var_os("VIRTUES_SKILL_STATE_DIR").filter(|d| !d.is_empty()) {
+        return std::path::PathBuf::from(dir);
+    }
+    // A dev checkout's folder, under either name.
+    let dev = if crate::paths::dev_checkout(DEV_SKILL_STATE_DIR_FROM_CORE).is_some_and(|p| p.is_dir()) {
+        DEV_SKILL_STATE_DIR_FROM_CORE
+    } else {
+        DEV_SKILL_STATE_DIR_FORMER
+    };
+    moved_state_root(crate::paths::state_path("VIRTUES_APPLET_STATE_DIR", "applets", dev))
+}
+
+/// `root`, or `skills` beside it when `root` is the folder's name before the
+/// rename to skills and the upgrade has made `skills`.
+fn moved_state_root(root: std::path::PathBuf) -> std::path::PathBuf {
+    if root.file_name().is_some_and(|n| n == "applets") {
+        if let Some(moved) = root.parent().map(|p| p.join("skills")).filter(|p| p.is_dir()) {
+            return moved;
+        }
+    }
+    root
 }
 
 /// Resolve a `dir` (as recorded on an `app_skills` row) to its folder on
@@ -462,11 +484,19 @@ fn write_atomic(path: &std::path::Path, text: &str) -> Result<()> {
 /// Default deployed location, matching the installer's `share/virtues/web`
 /// convention (`InstallConfig::web_dir`). Kept in sync with the path the
 /// installer copies `actions/` to and sets `VIRTUES_ACTIONS_DIR` to.
-const WELL_KNOWN_SKILLS_DIR: &str = "/usr/local/share/virtues/applets";
+const WELL_KNOWN_SKILLS_DIR: &str = "/usr/local/share/virtues/skills";
+
+/// Where skills were installed before the rename to skills, which a server
+/// keeps until the upgrade moves the folder. TODO(2026-11-30): drop in release B.
+const WELL_KNOWN_SKILLS_DIR_FORMER: &str = "/usr/local/share/virtues/applets";
 /// Dev-only skill state, relative to virtues-core. Deliberately NOT
 /// `skills/user/` — that lives inside the shipped tree, which is the mixing
 /// this split exists to undo. Gitignored.
-const DEV_SKILL_STATE_DIR_FROM_CORE: &str = "../.applet-state";
+const DEV_SKILL_STATE_DIR_FROM_CORE: &str = "../.skill-state";
+
+/// The dev folder's name before the rename to skills, read while a checkout
+/// still has it. TODO(2026-11-30): drop in release B.
+const DEV_SKILL_STATE_DIR_FORMER: &str = "../.applet-state";
 /// Pre-rename deployments (transition fallback; removed once the fleet moves).
 const WELL_KNOWN_SKILLS_DIR_LEGACY: &str = "/usr/local/share/virtues/actions";
 
@@ -1849,6 +1879,20 @@ async fn upsert_row(
 
 #[cfg(test)]
 mod tests {
+    /// A state root under its old name reads `skills` beside it once that
+    /// exists, and stays itself otherwise.
+    #[test]
+    fn the_state_root_reads_skills_beside_applets() {
+        let d = tempfile::tempdir().unwrap();
+        let old = d.path().join("applets");
+        std::fs::create_dir_all(&old).unwrap();
+        assert_eq!(moved_state_root(old.clone()), old);
+        std::fs::create_dir_all(d.path().join("skills")).unwrap();
+        assert_eq!(moved_state_root(old), d.path().join("skills"));
+        let other = d.path().join("elsewhere");
+        assert_eq!(moved_state_root(other.clone()), other);
+    }
+
     /// An unknown manifest key is CAPTURED, not silently dropped — and the
     /// known ones still parse around it.
     ///
