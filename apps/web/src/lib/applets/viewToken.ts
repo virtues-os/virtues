@@ -22,7 +22,7 @@ const CHECK_DEADLINE_MS = 10_000;
 
 export async function tokenForgotten(token: string): Promise<boolean> {
 	try {
-		await request('/face/query', {
+		await request('/view/query', {
 			method: 'POST',
 			query: { vt: token },
 			headers: { 'Content-Type': 'application/json' },

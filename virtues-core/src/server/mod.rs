@@ -697,6 +697,17 @@ fn public_routes() -> Router<AppState> {
         // sole gate on the data door, so obtaining one must require owner auth.
         // The query bridge validates the token; the file routes serve inert
         // assets. These carry no data without a token minted by the authed app.
+        //
+        // `/view/` and `/api/view/query` are the paths; `/face/` and
+        // `/api/face/query` answer too, for a page or frame made before the
+        // rename to skills (agents/plan/applet-removal-plan.md, slice 7).
+        // TODO(2026-11-30): drop the `face` paths in release B.
+        .route(
+            "/api/view/query",
+            post(faces::face_query_handler).options(faces::face_query_preflight),
+        )
+        .route("/view/:applet_id/", get(faces::face_index_handler))
+        .route("/view/:applet_id/*path", get(faces::face_file_handler))
         .route(
             "/api/face/query",
             post(faces::face_query_handler).options(faces::face_query_preflight),
@@ -719,6 +730,12 @@ fn public_routes() -> Router<AppState> {
         // whose Keychain entry predates the webhook unification, or after
         // templates.toml adds a new stream. Authenticated like the webhook:
         // a hard `AuthUser` in the handler.
+        .route(
+            "/api/devices/skill-ids",
+            get(api::applets::device_applet_ids_handler),
+        )
+        // The path before the rename, which a collector built before release
+        // A asks. TODO(2026-11-30): drop in release B.
         .route(
             "/api/devices/applet-ids",
             get(api::applets::device_applet_ids_handler),
@@ -1262,10 +1279,16 @@ async fn health(axum::extract::State(state): axum::extract::State<AppState>) -> 
     )
 }
 
-/// The routes a sandboxed (opaque-origin) applet face is allowed to reach:
-/// its own static files and the query bridge. See the CORS predicate.
+/// The routes a sandboxed (opaque-origin) view is allowed to reach: its own
+/// static files and the query bridge. See the CORS predicate.
 fn is_face_path(path: &str) -> bool {
-    path.starts_with("/api/face/") || path.starts_with("/face/")
+    is_view_file_path(path) || path.starts_with("/api/view/") || path.starts_with("/api/face/")
+}
+
+/// A view's static files, under the path since the rename to skills and the
+/// one before it. The security layer lets the app frame these.
+pub(crate) fn is_view_file_path(path: &str) -> bool {
+    path.starts_with("/view/") || path.starts_with("/face/")
 }
 
 /// The CORS predicate, named so it can be tested: our own origins anywhere,
@@ -1611,6 +1634,9 @@ mod cors_tests {
     #[test]
     fn the_sandboxed_face_reaches_its_own_routes() {
         for p in [
+            "/view/water-log/",
+            "/view/water-log/virtues.js",
+            "/api/view/query",
             "/face/applet_user__water_log/",
             "/face/applet_user__water_log/virtues.js",
             "/api/face/query",
@@ -1630,6 +1656,9 @@ mod cors_tests {
             "/api/faces/x",
             "/faces/x",
             "/face",
+            "/view",
+            "/views/x",
+            "/api/skills/water-log/view-token",
         ] {
             assert!(!face_origin_allowed("null", p, None, &[]), "must refuse null on {p}");
         }

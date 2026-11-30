@@ -358,7 +358,17 @@ In order.
       it is renamed with piece 5 through a contract version, since an app on
       the older contract drops a node it cannot name.
    4. **Routes**: the `/` menu moves to its own path, then `/api/skills`,
-      with the old routes answering too.
+      with the old routes answering too. Built on `wave` for release A: the
+      menu is at `/api/composer/skills` and still at `GET /api/skills` for
+      apps built before the rename; each skill's routes are under
+      `/api/skills/:id` and `/api/applets/:id`, its view token is
+      `view-token`; views are served at `/view/<id>/` and query
+      `/api/view/query`, with `/face/` and `/api/face/query` answering too;
+      devices refetch at `/api/devices/skill-ids`, and the Mac collector
+      falls back to `applet-ids` on a 404. The list of skills stays at
+      `GET /api/applets` until release B, when `GET /api/skills` stops being
+      the menu and becomes the list. Views are not at `/site/`, which is the
+      app's own address for a site's page.
    5. **The code's names**: Rust modules and types, the repo folder, the
       crate, the web app's identifiers, the tool names (old names stay
       readable in stored chats and in a saved skill's `allowed-tools`), the

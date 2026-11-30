@@ -45,7 +45,7 @@ pub async fn headers_layer(req: Request, next: Next) -> Response {
     // `X-Frame-Options: DENY` / `frame-ancestors 'none'`, and they set their
     // own sandbox-appropriate CSP which this layer must not clobber.
     let path = req.uri().path();
-    let is_face = path.starts_with("/face/");
+    let is_face = crate::server::is_view_file_path(path);
     let no_store = never_stored(path);
 
     let mut resp = next.run(req).await;

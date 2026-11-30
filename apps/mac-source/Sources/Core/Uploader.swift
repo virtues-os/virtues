@@ -685,24 +685,31 @@ class Uploader {
     }
 
     private func refetchMacActivityAppletId() async -> String? {
-        guard let url = URL(string: "\(config.apiEndpoint)/api/devices/applet-ids") else {
-            return nil
-        }
-        // Over iroh (BoxTransport) — authenticated by this device's proven key.
-        var request = URLRequest(url: url)
-        request.httpMethod = "GET"
-        do {
-            let (data, http) = try await BoxTransport.shared.send(request)
-            guard http.statusCode == 200,
-                  let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  // `applet_ids` is all a server from before the rename to skills sends.
-                  let ids = (json["skill_ids"] as? [String: String]) ?? (json["applet_ids"] as? [String: String]) else {
+        // `skill-ids`, then `applet-ids`, which is all a server from before the
+        // rename to skills answers.
+        for path in ["/api/devices/skill-ids", "/api/devices/applet-ids"] {
+            guard let url = URL(string: "\(config.apiEndpoint)\(path)") else {
                 return nil
             }
-            return ids["mac_ingest"]
-        } catch {
-            return nil
+            // Over iroh (BoxTransport) — authenticated by this device's proven key.
+            var request = URLRequest(url: url)
+            request.httpMethod = "GET"
+            do {
+                let (data, http) = try await BoxTransport.shared.send(request)
+                if http.statusCode == 404 {
+                    continue
+                }
+                guard http.statusCode == 200,
+                      let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let ids = (json["skill_ids"] as? [String: String]) ?? (json["applet_ids"] as? [String: String]) else {
+                    return nil
+                }
+                return ids["mac_ingest"]
+            } catch {
+                return nil
+            }
         }
+        return nil
     }
 
     /// Rename the iMessage record keys to the `mac_ingest` applet's contract

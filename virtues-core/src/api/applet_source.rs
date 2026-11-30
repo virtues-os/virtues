@@ -155,7 +155,7 @@ fn collect(root: &std::path::Path) -> (Vec<SourceFile>, bool) {
     (out, false)
 }
 
-/// `GET /api/applets/:id/source` — the applet's file tree.
+/// `GET /api/skills/:id/source` — the applet's file tree.
 pub async fn list_handler(
     crate::server::api::applets::AppletIdPath(applet_id): crate::server::api::applets::AppletIdPath,
 ) -> Response {
@@ -189,7 +189,7 @@ pub async fn list_handler(
         .into_response()
 }
 
-/// `POST /api/applets/:id/fork` — copy a shipped applet onto this box so it can
+/// `POST /api/skills/:id/fork` — copy a shipped applet onto this box so it can
 /// be changed. Reverting is deleting the copy; the shipped version is untouched
 /// throughout, which is what makes this safe to offer without ceremony.
 pub async fn fork_handler(
@@ -210,7 +210,7 @@ pub async fn fork_handler(
     }
 }
 
-/// `GET /api/applets/:id/source/*path` — one file, as text.
+/// `GET /api/skills/:id/source/*path` — one file, as text.
 pub async fn file_handler(
     axum::extract::State(state): axum::extract::State<crate::server::webhook::AppState>,
     Path((applet_id, rel)): Path<(String, String)>,

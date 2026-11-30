@@ -153,7 +153,7 @@ fn cors_headers(headers: &mut HeaderMap) {
 /// Strict CSP for a face's files: same-URL-origin subresources only, no
 /// external hosts, and the document sandboxed as `FaceFrame`'s
 /// `<iframe sandbox="allow-scripts">` sandboxes it. The route is public, so
-/// a face can be loaded top-level too: a link to `/face/<id>/` in a page
+/// a face can be loaded top-level too: a link to `/view/<id>/` in a page
 /// (a file block's card, its Open), or a typed address. Unsandboxed there,
 /// its script would run on the box's own origin, where every `/api` route
 /// answers it as the owner. The CSP's sandbox gives it the frame's opaque
@@ -189,7 +189,7 @@ fn face_csp(req_headers: &HeaderMap) -> String {
     )
 }
 
-/// `GET /face/:applet_id/` and `GET /face/:applet_id/*path` — static files
+/// `GET /view/:applet_id/` and `GET /view/:applet_id/*path` (and the same under `/face/`) — static files
 /// from the applet's `face/` directory. `virtues.js` / `virtues.css` resolve
 /// from the injected runtime, shadowing any local file of the same name.
 pub async fn face_file_handler(
@@ -313,7 +313,7 @@ pub struct FaceQueryParams {
     pub vt: Option<String>,
 }
 
-/// `POST /api/face/query?vt=<token>` — the one data door for faces.
+/// `POST /api/view/query?vt=<token>` (and `/api/face/query`) — the one data door for views.
 ///
 /// Executes the SQL as `virtues_face_reader` (default-deny grants) inside a
 /// READ ONLY, rolled-back transaction with a statement timeout, the session
@@ -624,7 +624,7 @@ const VIRTUES_JS: &str = r#"// virtues.js — the face runtime bridge (read-only
   if (surface) document.documentElement.dataset.surface = surface;
 
   async function query(sql) {
-    const res = await fetch(`/api/face/query?vt=${encodeURIComponent(token)}`, {
+    const res = await fetch(`/api/view/query?vt=${encodeURIComponent(token)}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ sql }),

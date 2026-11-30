@@ -199,7 +199,7 @@ impl Console {
 
     /// Turn an applet on or off: the app's own Enable switch.
     async fn set_enabled(&self, id: &str, on: bool) -> Result<Value, String> {
-        self.send(reqwest::Method::PATCH, &format!("/api/applets/{id}"), &json!({ "enabled": on })).await
+        self.send(reqwest::Method::PATCH, &format!("/api/skills/{id}"), &json!({ "enabled": on })).await
     }
 
     /// Move every markdown page of a kind (`which`: user pages or articles)

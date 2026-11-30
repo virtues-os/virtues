@@ -460,15 +460,17 @@ export interface AppletDetail extends Applet {
 export async function mintFaceToken(
 	appletId: string
 ): Promise<{ token: string; expires_in_seconds: number }> {
-	return request(`/applets/${encodeURIComponent(appletId)}/face-token`);
+	return request(`/skills/${encodeURIComponent(appletId)}/view-token`);
 }
 
 export function listApplets(): Promise<Applet[]> {
+	// `GET /api/skills` is still the `/` menu for apps built before the rename.
+	// TODO(2026-11-30): ask `/skills` in release B (agents/plan/applet-removal-plan.md).
 	return apiGet<Applet[]>('/applets');
 }
 
 export function getApplet(id: string): Promise<Applet> {
-	return apiGet<Applet>(`/applets/${encodeURIComponent(id)}`);
+	return apiGet<Applet>(`/skills/${encodeURIComponent(id)}`);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -645,16 +647,16 @@ export interface PatchAppletBody {
 }
 
 export function patchApplet(id: string, patch: PatchAppletBody): Promise<Applet> {
-	return apiSend<Applet>('PATCH', `/applets/${encodeURIComponent(id)}`, patch);
+	return apiSend<Applet>('PATCH', `/skills/${encodeURIComponent(id)}`, patch);
 }
 
 /** The owner opened an applet's page, which clears its "new" Inbox item. */
 export async function markAppletSeen(id: string): Promise<void> {
-	await request(`/applets/${encodeURIComponent(id)}/seen`, { method: 'POST' });
+	await request(`/skills/${encodeURIComponent(id)}/seen`, { method: 'POST' });
 }
 
 export async function deleteApplet(id: string, dropData = false): Promise<void> {
-	await request(`/applets/${encodeURIComponent(id)}`, {
+	await request(`/skills/${encodeURIComponent(id)}`, {
 		method: 'DELETE',
 		query: { drop_data: dropData ? 'true' : undefined },
 	});
@@ -703,17 +705,17 @@ export interface AppletPage {
 
 /** The pages an applet wrote, most recently written first. */
 export function getAppletPages(id: string): Promise<AppletPage[]> {
-	return apiGet<AppletPage[]>(`/applets/${encodeURIComponent(id)}/pages`);
+	return apiGet<AppletPage[]>(`/skills/${encodeURIComponent(id)}/pages`);
 }
 
 export function getAppletLog(id: string, limit = 50): Promise<AppletLogEntry[]> {
-	return apiGet<AppletLogEntry[]>(`/applets/${encodeURIComponent(id)}/log`, { limit });
+	return apiGet<AppletLogEntry[]>(`/skills/${encodeURIComponent(id)}/log`, { limit });
 }
 
 /** Say something to an applet — the `message` wake. Returns once the run row
  *  exists; the agent turn continues detached. */
 export function messageApplet(id: string, message: string): Promise<{ run_id: string | null; status: string }> {
-	return apiSend('POST', `/applets/${encodeURIComponent(id)}/message`, { message });
+	return apiSend('POST', `/skills/${encodeURIComponent(id)}/message`, { message });
 }
 
 /** The private tables an applet owns — shown on the delete confirm so the user
@@ -724,7 +726,7 @@ export interface AppletData {
 }
 
 export function getAppletData(id: string): Promise<AppletData> {
-	return apiGet<AppletData>(`/applets/${encodeURIComponent(id)}/data`);
+	return apiGet<AppletData>(`/skills/${encodeURIComponent(id)}/data`);
 }
 
 export interface TriggerActionResponse {
@@ -739,7 +741,7 @@ export async function runApplet(
 	id: string,
 	payload?: Record<string, unknown>
 ): Promise<TriggerActionResponse> {
-	const res = await fetch(`${API_BASE}/applets/${encodeURIComponent(id)}/run`, {
+	const res = await fetch(`${API_BASE}/skills/${encodeURIComponent(id)}/run`, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify(payload ? { payload } : {})
@@ -772,7 +774,7 @@ export interface AppletSourceListing {
 }
 
 export async function getAppletSource(id: string): Promise<AppletSourceListing> {
-	return apiGet<AppletSourceListing>(`/applets/${encodeURIComponent(id)}/source`);
+	return apiGet<AppletSourceListing>(`/skills/${encodeURIComponent(id)}/source`);
 }
 
 /**
@@ -782,7 +784,7 @@ export async function getAppletSource(id: string): Promise<AppletSourceListing> 
 export async function forkApplet(id: string): Promise<{ status: string; dir: string }> {
 	return apiSend<{ status: string; dir: string }>(
 		'POST',
-		`/applets/${encodeURIComponent(id)}/fork`
+		`/skills/${encodeURIComponent(id)}/fork`
 	);
 }
 
@@ -792,7 +794,7 @@ export async function getAppletSourceFile(
 ): Promise<{ path: string; text: string }> {
 	const safe = path.split('/').map(encodeURIComponent).join('/');
 	return apiGet<{ path: string; text: string }>(
-		`/applets/${encodeURIComponent(id)}/source/${safe}`
+		`/skills/${encodeURIComponent(id)}/source/${safe}`
 	);
 }
 
@@ -2726,7 +2728,7 @@ export interface RefSearchResult {
 }
 
 /** An applet `/name` starts, as the composer's `/` menu lists it
- *  (`GET /api/skills`, the path from when these were skills). */
+ *  (`GET /api/composer/skills`). */
 export interface SkillSummary {
 	name: string;
 	description: string;
@@ -2744,7 +2746,7 @@ export interface SkillList {
 
 /** The skills the `/` menu offers: shipped first, then the person's own. */
 export function listSkills(): Promise<SkillList> {
-	return apiGet<SkillList>("/skills");
+	return apiGet<SkillList>("/composer/skills");
 }
 
 /** One part of a day in the chat sky (`api::sky::Moment`). Hours count from

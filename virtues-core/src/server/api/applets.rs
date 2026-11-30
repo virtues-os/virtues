@@ -40,12 +40,43 @@ where
     }
 }
 
-pub fn routes() -> Router<AppState> {
-    Router::new()
-        // Face-token mint — AUTHENTICATED. The authed app mints a short-lived
-        // per-applet token and passes it into the iframe `src` (?vt=). This is
-        // the gate on the whole face data door (faces.rs).
+/// One skill's routes, under `/api/skills/:id` and under `/api/applets/:id`,
+/// the path before the rename to skills, which a CLI, an outside agent or a
+/// saved link may still use.
+// TODO(2026-11-30): drop the `/api/applets` prefix in release B of
+// agents/plan/applet-removal-plan.md.
+fn one_skill_routes(mut router: Router<AppState>) -> Router<AppState> {
+    for prefix in ["/api/skills", "/api/applets"] {
+        router = router
+            .route(
+                &format!("{prefix}/:id"),
+                get(get_applet_handler).patch(patch_applet_handler).delete(delete_applet_handler),
+            )
+            .route(&format!("{prefix}/:id/run"), post(trigger_applet_handler))
+            // The owner opened the skill's page, which clears its "new" Inbox item.
+            .route(&format!("{prefix}/:id/seen"), post(applet_seen_handler))
+            .route(&format!("{prefix}/:id/message"), post(message_applet_handler))
+            .route(&format!("{prefix}/:id/data"), get(get_applet_data_handler))
+            // Read the skill's own code. Read-only, owner-authed like everything
+            // in this group; see api/applet_source.rs for why it guards harder
+            // than the view server does.
+            .route(&format!("{prefix}/:id/source"), get(crate::api::applet_source::list_handler))
+            .route(&format!("{prefix}/:id/source/*path"), get(crate::api::applet_source::file_handler))
+            .route(&format!("{prefix}/:id/fork"), post(crate::api::applet_source::fork_handler))
+            .route(&format!("{prefix}/:id/runs"), get(list_applet_runs_handler))
+            .route(&format!("{prefix}/:id/log"), get(applet_log_handler))
+            .route(&format!("{prefix}/:id/pages"), get(applet_pages_handler));
+    }
+    // The view token — AUTHENTICATED. The app mints a short-lived per-skill
+    // token and passes it into the frame's `src` (?vt=). It is the gate on the
+    // whole view data door (faces.rs).
+    router
+        .route("/api/skills/:id/view-token", get(crate::server::faces::mint_face_token_handler))
         .route("/api/applets/:id/face-token", get(crate::server::faces::mint_face_token_handler))
+}
+
+pub fn routes() -> Router<AppState> {
+    one_skill_routes(Router::new())
         // ─── Source OAuth + API-key connect flows ────────────────────
         // Device pairing (iOS / Mac / sensor) lives at /api/pair/* (server/mod.rs).
         .route(
@@ -60,36 +91,14 @@ pub fn routes() -> Router<AppState> {
             "/oauth/callback",
             get(crate::api::source_auth::oauth_callback_handler),
         )
-        // Actions API
+        // Every skill. `GET /api/skills` is still the composer's `/` menu,
+        // which an app built before the rename asks there, so the list keeps
+        // this path until release B moves it (agents/plan/applet-removal-plan.md,
+        // slice 7, piece 4).
+        // TODO(2026-11-30): serve the list at `GET /api/skills` in release B.
         .route(
             "/api/applets",
             get(list_applets_handler),
-        )
-        .route(
-            "/api/applets/:id",
-            get(get_applet_handler)
-                .patch(patch_applet_handler)
-                .delete(delete_applet_handler),
-        )
-        .route("/api/applets/:id/run", post(trigger_applet_handler))
-        // The owner opened the applet's page, which clears its "new" Inbox item.
-        .route("/api/applets/:id/seen", post(applet_seen_handler))
-        .route("/api/applets/:id/message", post(message_applet_handler))
-        .route("/api/applets/:id/data", get(get_applet_data_handler))
-        // Read the applet's own code. Read-only, owner-authed like everything
-        // in this group; see api/applet_source.rs for why it guards harder than
-        // the face server does.
-        .route(
-            "/api/applets/:id/source",
-            get(crate::api::applet_source::list_handler),
-        )
-        .route(
-            "/api/applets/:id/source/*path",
-            get(crate::api::applet_source::file_handler),
-        )
-        .route(
-            "/api/applets/:id/fork",
-            post(crate::api::applet_source::fork_handler),
         )
         // Chat-export upload (one-time import). Per-route body limit
         // overrides the router-wide 260MB cap: a ChatGPT zip carries every
@@ -99,9 +108,6 @@ pub fn routes() -> Router<AppState> {
             post(chat_import_upload_handler).layer(DefaultBodyLimit::max(CHAT_IMPORT_MAX_BYTES)),
         )
         .route("/api/chat-import/status", get(chat_import_status_handler))
-        .route("/api/applets/:id/runs", get(list_applet_runs_handler))
-        .route("/api/applets/:id/log", get(applet_log_handler))
-        .route("/api/applets/:id/pages", get(applet_pages_handler))
         .route("/api/runs", get(list_runs_handler))
         // Credentials API
         .route("/api/credentials", get(list_credentials_handler))
@@ -461,7 +467,7 @@ pub(crate) fn run_status_response(
         .into_response()
 }
 
-/// GET /api/applets/:id/pages — the pages this applet's runs wrote, newest
+/// GET /api/skills/:id/pages — the pages this applet's runs wrote, newest
 /// first, for its page to show what it made.
 pub async fn applet_pages_handler(
     State(state): State<AppState>,
@@ -470,7 +476,7 @@ pub async fn applet_pages_handler(
     Ok(Json(crate::scheduler::applets::applet_pages(state.db.pool(), &applet_id, 30).await?))
 }
 
-/// GET /api/applets/:id/log — the run log with identical outcomes collapsed.
+/// GET /api/skills/:id/log — the run log with identical outcomes collapsed.
 ///
 /// 99% of run history on a real box is "the machine ticked and there was
 /// nothing to do": transcription_resolution alone wrote 1,294 runs in a week,
@@ -494,7 +500,7 @@ pub async fn applet_log_handler(
     ))
 }
 
-/// POST /api/applets/:id/message — say something to an applet.
+/// POST /api/skills/:id/message — say something to an applet.
 ///
 /// The sixth wake. Until this existed every trigger was the box acting on
 /// itself — a clock, a poll, a device, a tool call — and a person could turn an
@@ -596,7 +602,7 @@ async fn applet_detail(pool: &sqlx::PgPool, action: &crate::scheduler::applets::
     }))
 }
 
-/// GET /api/applets/:id — single applet with its last run inlined.
+/// GET /api/skills/:id — single applet with its last run inlined.
 pub async fn get_applet_handler(
     State(state): State<AppState>,
     AppletIdPath(applet_id): AppletIdPath,
@@ -619,13 +625,13 @@ pub async fn get_applet_handler(
     }
 }
 
-/// POST /api/applets/:id/seen — the owner opened the applet's page.
+/// POST /api/skills/:id/seen — the owner opened the applet's page.
 pub async fn applet_seen_handler(State(state): State<AppState>, AppletIdPath(applet_id): AppletIdPath) -> Result<StatusCode, Error> {
     crate::scheduler::applets::mark_seen(state.db.pool(), &applet_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// PATCH /api/applets/:id — partial update. Enforces system-owner guard.
+/// PATCH /api/skills/:id — partial update. Enforces system-owner guard.
 pub async fn patch_applet_handler(
     State(state): State<AppState>,
     caller: Option<axum::Extension<crate::console_socket::ConsoleCaller>>,
@@ -673,7 +679,7 @@ mod agent_patch_tests {
     }
 }
 
-/// DELETE /api/applets/:id?drop_data= — delete a user-owned applet. System rows
+/// DELETE /api/skills/:id?drop_data= — delete a user-owned applet. System rows
 /// refused. `drop_data=true` also drops the applet's private `skill_<slug>`
 /// schema; the default keeps its data.
 #[derive(Debug, Deserialize)]
@@ -691,7 +697,7 @@ pub async fn delete_applet_handler(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// GET /api/applets/:id/data — the tables an applet owns in its private
+/// GET /api/skills/:id/data — the tables an applet owns in its private
 /// `skill_<slug>` schema, so the delete confirm can show what `drop_data`
 /// would remove. Empty `tables` (and null `schema`) when it owns none.
 pub async fn get_applet_data_handler(
@@ -703,7 +709,7 @@ pub async fn get_applet_data_handler(
     Ok(Json(serde_json::json!({ "schema": schema, "tables": tables })))
 }
 
-/// GET /api/applets/:id/runs?limit= — run history, newest first.
+/// GET /api/skills/:id/runs?limit= — run history, newest first.
 #[derive(Debug, Deserialize)]
 pub struct RunsQuery {
     pub limit: Option<i64>,
@@ -1120,5 +1126,54 @@ mod sql_console_tests {
         let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
         let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(v["code"], "owner_proof_required");
+    }
+
+    /// A skill answers under `/api/skills`, and under `/api/applets` with an
+    /// id from before ids were names; the `/` menu answers at its own path.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_skill_answers_under_both_paths_and_the_menu_at_its_own(pool: sqlx::PgPool) {
+        let mac = virtues_iroh::SecretKey::from_bytes(&[44; 32]);
+        sqlx::query(
+            "INSERT INTO app_device (id, user_id, kind, label, endpoint_id) \
+             VALUES ('dev_routes_mac', $1, 'desktop_app', 'Mac', $2)",
+        )
+        .bind(crate::middleware::http::OWNER_USER_ID)
+        .bind(mac.public().to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO app_skills (id, name, owner, former_id) VALUES ('tea-log', 'Tea log', 'ai', 'applet_user__tea_log')")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let dir = std::env::temp_dir().join(format!("virtues-skill-routes-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let storage = Arc::new(crate::storage::Storage::file(dir.to_string_lossy().into_owned()).unwrap());
+        let mut app = crate::server::build_app(AppState {
+            db: Arc::new(crate::database::Database::from_pool(pool.clone())),
+            storage: storage.clone(),
+            drive_config: crate::api::drive::DriveConfig::new(storage),
+            tool_executor: None,
+            yjs_state: crate::server::yjs::YjsState::new(pool.clone()),
+            chat_cancel_state: crate::api::chat::ChatCancellationState::new(),
+            ghost_permissions: crate::api::chat_permissions::GhostPermissions::new(),
+            live_turns: crate::api::live_turn::LiveTurns::new(),
+            day_rewrites: crate::api::day_rewrites::DayRewrites::new(),
+        });
+        for uri in ["/api/skills/tea-log", "/api/applets/applet_user__tea_log", "/api/skills/applet_user__tea_log"] {
+            let mut req = Request::builder().uri(uri).header("host", "127.0.0.1:7117").body(Body::empty()).unwrap();
+            req.extensions_mut().insert(virtues_iroh::ProvenPeer(mac.public()));
+            let res = app.call(req).await.unwrap();
+            assert_eq!(res.status(), StatusCode::OK, "{uri}");
+            let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+            let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(v["id"], "tea-log", "{uri}");
+        }
+        for uri in ["/api/composer/skills", "/api/skills"] {
+            let mut req = Request::builder().uri(uri).header("host", "127.0.0.1:7117").body(Body::empty()).unwrap();
+            req.extensions_mut().insert(virtues_iroh::ProvenPeer(mac.public()));
+            assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK, "{uri}");
+        }
     }
 }
