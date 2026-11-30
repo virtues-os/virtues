@@ -534,7 +534,8 @@ export function memberIcon(url: string): string {
 		day: 'atlas:day',
 		year: 'atlas:years',
 		chat: 'atlas:chats',
-		source: 'atlas:sources'
+		source: 'atlas:sources',
+		conversation: 'mynaui:chat-messages'
 	};
 	return map[parseRef(url)?.kind ?? ''] ?? 'mynaui:link';
 }

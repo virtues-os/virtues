@@ -44,7 +44,10 @@ yet. Your iPhone sends more than any account.
   in System Settings on that Mac. Your server groups your messages into
   conversations, one per chat per day. For each one with three or more
   messages, a model provider reads its messages and the names in it and
-  writes a title and a short summary, which your server keeps.
+  writes a title and a short summary, which your server keeps. It is also
+  sent the names and descriptions of your active threads, so it can file the
+  conversation into the ones it is about. Email threads and past chats below
+  are read the same way.
 - **Google:** your mail and calendar. Your server groups each email thread
   into a conversation. For a thread that isn't only from automated senders,
   a model provider reads its emails and the names in it and writes a title

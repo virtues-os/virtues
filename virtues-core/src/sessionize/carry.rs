@@ -82,6 +82,42 @@ pub fn mint(prefix: &str, parent: &str) -> String {
     crate::ids::generate_id(prefix, &[parent, &uuid::Uuid::new_v4().to_string()])
 }
 
+/// A thread item names a conversation by its page (`/conversation/<id>`, with
+/// `?exchange=<id>` for one exchange). When a re-cut merges the id away the
+/// item moves to the conversation that now holds it; when the id is gone
+/// with nothing holding it, the item goes, as a deleted record's item does.
+/// An item that would land where the thread already has one is dropped.
+async fn move_thread_items(tx: &mut PgConnection, old_id: &str, to: Option<&str>) -> Result<()> {
+    let old = format!("/conversation/{old_id}");
+    let matches = "(a.url = $1 OR a.url LIKE $1 || '?%')";
+    match to {
+        Some(to) => {
+            let new = format!("/conversation/{to}");
+            let moved = "($2 || substr(a.url, length($1) + 1))";
+            sqlx::query(&format!(
+                "DELETE FROM app_thread_items a WHERE {matches} \
+                 AND EXISTS (SELECT 1 FROM app_thread_items b WHERE b.thread_id = a.thread_id AND b.url = {moved})"
+            ))
+            .bind(&old)
+            .bind(&new)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(&format!("UPDATE app_thread_items a SET url = {moved} WHERE {matches}"))
+                .bind(&old)
+                .bind(&new)
+                .execute(&mut *tx)
+                .await?;
+        }
+        None => {
+            sqlx::query(&format!("DELETE FROM app_thread_items a WHERE {matches}"))
+                .bind(&old)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+    Ok(())
+}
+
 /// After a re-cut has written its new sessions, settle the old ids. Returns
 /// the old ids no new session kept.
 ///
@@ -93,6 +129,8 @@ pub fn mint(prefix: &str, parent: &str) -> String {
 ///   its words.
 /// - A session that is gone leaves the search index. One that changed is
 ///   embedded again by the indexer, because its text changed.
+/// - A thread item that named an old id moves with it, or goes with it
+///   ([`move_thread_items`]).
 ///
 /// `old_ids` and `shared` are indexed as [`overlaps`] indexed them; `new_ids`
 /// holds the new sessions' ids in cut order.
@@ -116,6 +154,7 @@ pub async fn settle(
             .filter_map(|(n, m)| m.get(&o).map(|k| (*k, n)))
             .max()
             .map(|(_, n)| new_ids[n].clone());
+        move_thread_items(tx, old_id, heir.as_deref()).await?;
         match heir {
             Some(to) => {
                 sqlx::query("UPDATE wiki_session_redirects SET to_id = $3 WHERE from_ontology = $1 AND to_id = $2")

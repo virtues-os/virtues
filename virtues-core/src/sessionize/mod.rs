@@ -20,6 +20,7 @@
 //! from the Lite slot in [`summaries`]. Audio sessions are still labeled by the day pipeline. See
 //! `agents/build/event-timeline.md`.
 
+pub mod arcs;
 pub mod audio;
 pub mod carry;
 pub mod changepoint;
@@ -152,6 +153,11 @@ pub fn spawn(pool: PgPool) {
                     Ok(_) => {}
                     Err(e) => tracing::warn!(kind = kind.ontology(), error = %e, "conversation titles failed"),
                 }
+            }
+            // A chain of linked conversations no thread holds is suggested
+            // as a thread, at most one a day.
+            if let Err(e) = arcs::suggest(&pool).await {
+                tracing::warn!(error = %e, "story arcs not checked");
             }
         }
     });

@@ -120,6 +120,36 @@ pub struct Conversation {
     pub earlier: Option<Neighbor>,
     pub later: Option<Neighbor>,
     pub links: Vec<Link>,
+    /// The threads it, or one of its exchanges, is filed in.
+    pub threads: Vec<InThread>,
+}
+
+/// A thread a conversation is filed in, for the page's "In" row.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct InThread {
+    pub id: String,
+    pub name: String,
+    /// Why the model filed it there; None when you did.
+    pub reason: Option<String>,
+}
+
+/// The threads holding a conversation or any of its exchanges.
+async fn in_threads(pool: &PgPool, id: &str) -> Result<Vec<InThread>> {
+    let rows = sqlx::query(
+        "SELECT DISTINCT ON (t.id) t.id, t.name, i.reason FROM app_thread_items i \
+         JOIN app_threads t ON t.id = i.thread_id AND t.deleted_at IS NULL \
+         WHERE i.url = $1 OR i.url LIKE $1 || '?%' \
+         ORDER BY t.id, i.added_by = 'model'",
+    )
+    .bind(format!("/conversation/{id}"))
+    .fetch_all(pool)
+    .await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for r in rows {
+        out.push(InThread { id: r.try_get("id")?, name: r.try_get("name")?, reason: r.try_get("reason")? });
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(out)
 }
 
 /// One row of a list of conversations.
@@ -354,6 +384,7 @@ async fn message_conversation(pool: &PgPool, id: String) -> Result<Conversation>
     let later = neighbor(pool, &mut zones, Kind::Messages, &conversation_id, started_at, false).await?;
     let links = links(pool, &mut zones, &id).await?;
 
+    let threads = in_threads(pool, &id).await?;
     Ok(Conversation {
         id,
         kind: "messages",
@@ -373,6 +404,7 @@ async fn message_conversation(pool: &PgPool, id: String) -> Result<Conversation>
         how: how.unwrap_or_else(|| "Messages".to_string()),
         with,
         exchanges,
+        threads,
         earlier,
         later,
         links,
@@ -458,6 +490,7 @@ async fn thread_conversation(pool: &PgPool, kind: Kind, id: String) -> Result<Co
     let earlier = neighbor(pool, &mut zones, kind, &conversation_id, started_at, true).await?;
     let later = neighbor(pool, &mut zones, kind, &conversation_id, started_at, false).await?;
 
+    let threads = in_threads(pool, &id).await?;
     Ok(Conversation {
         id,
         kind: if kind == Kind::Email { "email" } else { "ai_chat" },
@@ -477,6 +510,7 @@ async fn thread_conversation(pool: &PgPool, kind: Kind, id: String) -> Result<Co
         how,
         with,
         exchanges,
+        threads,
         earlier,
         later,
         links: Vec::new(),
@@ -1059,6 +1093,14 @@ mod db_tests {
         cut(&pool).await;
         let [night, morning] = <[String; 2]>::try_from(ids(&pool).await).unwrap();
 
+        // You filed the morning in a thread, and one of its exchanges too.
+        sqlx::query("INSERT INTO app_threads (id, name) VALUES ('t_1', 'Late nights')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO app_thread_items (thread_id, url, sort_order, role, added_by) VALUES ('t_1', $1, 0, 'library', 'user')")
+            .bind(format!("/conversation/{morning}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+
         // Sleep recorded from 6:30 moves that night's split from 4am to 6:30,
         // so the two are one conversation. The night has more messages and
         // keeps its id; the morning's id points at it.
@@ -1074,6 +1116,10 @@ mod db_tests {
             .unwrap();
         assert_eq!(ids(&pool).await, vec![night.clone()], "the two are one");
         assert_eq!(resolve(&pool, &morning).await.unwrap(), (Kind::Messages, night.clone()), "the merged id redirects");
-        assert_eq!(get_conversation(&pool, &morning).await.unwrap().id, night);
+        let merged = get_conversation(&pool, &morning).await.unwrap();
+        assert_eq!(merged.id, night);
+        let url: String = sqlx::query_scalar("SELECT url FROM app_thread_items").fetch_one(&pool).await.unwrap();
+        assert_eq!(url, format!("/conversation/{night}"), "the thread item moved with the merge");
+        assert_eq!(merged.threads, vec![InThread { id: "t_1".into(), name: "Late nights".into(), reason: None }]);
     }
 }

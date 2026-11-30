@@ -100,7 +100,11 @@ model runs, the answer is the same every time, and it can say why: "In this
 thread because it is from Maya."
 
 An earlier magnet filed by embedding similarity and was cut. This one is exact
-rules only.
+rules only. Conversations are also filed by a model, beside magnets: the Lite call
+that titles a conversation names the active threads it is about, files it
+into those set to Adding: Automatic and suggests the rest
+([sessions-plan.md](sessions-plan.md), decision 8). That is a reading of the
+conversation, not a rule, so it never becomes a magnet by itself.
 
 | Record | What a magnet can match |
 |---|---|

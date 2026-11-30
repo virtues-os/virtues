@@ -68,11 +68,12 @@ Write:
 - summary: one to three short, plain sentences, under 50 words in all, about what happened and who was there, written to "you". For example "You and David Okafor moved Thursday's dinner to Friday because David's flight was late. David offered to book the table."
 - headings: one for each part marked "Exchange", in the order given, each two to six words in sentence case, naming what that exchange covered. [] when there are none.
 - continues: when a previous conversation is shown and this one picks up its subject, one sentence saying how. Otherwise null.
+- threads: the threads listed under "Your threads" that this conversation is clearly about, as {"thread": "T1", "exchange": 2, "reason": "one short line saying why"}. "exchange" is the number of the one exchange it is about, or null for the whole conversation. [] when none fits, which is most of the time.
 
 Describe what was said and done. Do not judge, score, diagnose, give advice, or guess at feelings nobody wrote. Never write he, she, him, her, his or hers: use the person's name, or "they". Say when things happen by day name ("on Friday", "that evening"), never "today", "tonight" or "tomorrow", because the summary is read later. Write only from the turns shown. A long exchange may be cut short, marked […].
 
 Answer with one JSON object and nothing else:
-{"title": "...", "summary": "...", "headings": ["...", "..."], "continues": null}"#;
+{"title": "...", "summary": "...", "headings": ["...", "..."], "continues": null, "threads": []}"#;
 
 /// What a pass did.
 #[derive(Debug, Default)]
@@ -182,6 +183,117 @@ pub struct Answer {
     pub headings: Vec<String>,
     #[serde(default)]
     pub continues: Option<String>,
+    #[serde(default)]
+    pub threads: Vec<ThreadMatch>,
+}
+
+/// A thread the model says a conversation is about.
+#[derive(Debug, Deserialize, PartialEq)]
+pub struct ThreadMatch {
+    /// The handle the prompt gave it: "T1".
+    pub thread: String,
+    /// The exchange it is about, numbered from 1, or None for all of it.
+    #[serde(default)]
+    pub exchange: Option<usize>,
+    pub reason: String,
+}
+
+/// An active thread as the Lite call is shown it: its name and what belongs
+/// in it (`instructions`). Nothing else about the thread is sent.
+#[derive(Debug, Clone)]
+struct ThreadHint {
+    id: String,
+    name: String,
+    instructions: Option<String>,
+    is_automatic: bool,
+}
+
+/// The most threads one call is shown.
+const THREADS_SHOWN: i64 = 30;
+
+/// The longest reason kept, in characters.
+const REASON_MAX: usize = 140;
+
+/// Your active threads, in your order.
+async fn active_threads(pool: &PgPool) -> Result<Vec<ThreadHint>> {
+    let rows = sqlx::query(
+        "SELECT id, name, instructions, is_adding_automatic FROM app_threads \
+         WHERE state = 'active' AND deleted_at IS NULL AND archived_at IS NULL \
+         ORDER BY sort_order, created_at LIMIT $1",
+    )
+    .bind(THREADS_SHOWN)
+    .fetch_all(pool)
+    .await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for r in rows {
+        out.push(ThreadHint {
+            id: r.try_get("id")?,
+            name: r.try_get("name")?,
+            instructions: r.try_get("instructions")?,
+            is_automatic: r.try_get("is_adding_automatic")?,
+        });
+    }
+    Ok(out)
+}
+
+/// The prompt's "Your threads" part, each thread with its handle.
+fn threads_block(threads: &[ThreadHint]) -> String {
+    if threads.is_empty() {
+        return "\nYour threads: none. Answer threads as [].\n".into();
+    }
+    let mut out = String::from("\nYour threads (a name, then what belongs in it):\n");
+    for (n, t) in threads.iter().enumerate() {
+        let about = t.instructions.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        out.push_str(&format!("T{}. {}{}\n", n + 1, t.name.trim(), about.map(|a| format!(": {a}")).unwrap_or_default()));
+    }
+    out
+}
+
+/// File the conversation where the model said it belongs: into a thread set
+/// to Adding: Automatic directly, into any other as a `file` suggestion
+/// through the gate. A failure is logged; the title is already written.
+async fn file_into_threads(
+    pool: &PgPool,
+    session_id: &str,
+    label: &str,
+    matches: &[ThreadMatch],
+    threads: &[ThreadHint],
+    exchanges: &[Exchange],
+) {
+    use crate::api::suggestions::{propose, Evidence, Kind as SuggestionKind, NewSuggestion, Payload};
+    let mut seen = std::collections::HashSet::new();
+    for m in matches {
+        let Some(t) = m.thread.trim().strip_prefix('T').and_then(|n| n.parse::<usize>().ok()).and_then(|n| threads.get(n.wrapping_sub(1))) else {
+            continue;
+        };
+        if !seen.insert(t.id.clone()) {
+            continue;
+        }
+        let url = match m.exchange.and_then(|n| exchanges.get(n.wrapping_sub(1))) {
+            Some(ex) => format!("/conversation/{session_id}?exchange={}", ex.id),
+            None => format!("/conversation/{session_id}"),
+        };
+        let result = if t.is_automatic {
+            crate::api::threads::file_by_model(pool, &t.id, &url, &m.reason).await.map(|_| ())
+        } else {
+            propose(
+                pool,
+                NewSuggestion {
+                    kind: SuggestionKind::File,
+                    thread_id: t.id.clone(),
+                    sentence: format!("File \u{201c}{label}\u{201d} here: {}", m.reason),
+                    evidence: vec![Evidence { text: label.to_string(), route: url.clone() }],
+                    payload: Payload { route: Some(url), ..Default::default() },
+                    until: None,
+                },
+            )
+            .await
+            .map(|_| ())
+        };
+        if let Err(e) = result {
+            tracing::warn!(thread = %t.id, error = %e, "a conversation was not filed");
+        }
+    }
 }
 
 /// What one call needs: the conversation as the write checks it, the
@@ -203,6 +315,8 @@ pub async fn summarize(pool: &PgPool, kind: Kind, id: &str) -> Result<bool> {
     };
     // A re-cut between choosing it and reading it removed it.
     let Some(Brief { session, exchanges, previous, prompt }) = brief else { return Ok(false) };
+    let threads = active_threads(pool).await?;
+    let prompt = format!("{prompt}{}", threads_block(&threads));
 
     let ask = |prompt: String| async move {
         crate::virtues_api::completion::system_completion(
@@ -299,6 +413,7 @@ pub async fn summarize(pool: &PgPool, kind: Kind, id: &str) -> Result<bool> {
         .await?;
     }
     tx.commit().await?;
+    file_into_threads(pool, &session.id, &answer.title, &answer.threads, &threads, &exchanges).await;
     Ok(true)
 }
 
@@ -531,7 +646,7 @@ fn clip(text: &str, max: usize) -> String {
 /// Whether the summary or the link's reason uses a gendered pronoun.
 fn guesses_pronouns(a: &Answer) -> bool {
     const GENDERED: &[&str] = &["he", "she", "him", "her", "his", "hers", "himself", "herself"];
-    std::iter::once(a.summary.as_str()).chain(a.continues.as_deref()).any(|text| {
+    std::iter::once(a.summary.as_str()).chain(a.continues.as_deref()).chain(a.threads.iter().map(|t| t.reason.as_str())).any(|text| {
         text.split(|c: char| !c.is_alphabetic()).any(|w| GENDERED.contains(&w.to_lowercase().as_str()))
     })
 }
@@ -563,6 +678,10 @@ pub fn read_answer(reply: &str) -> Result<Answer> {
         *h = h.trim().trim_end_matches('.').to_string();
     }
     a.continues = a.continues.map(|c| c.trim().to_string()).filter(|c| !c.is_empty());
+    a.threads.retain_mut(|t| {
+        t.reason = t.reason.split_whitespace().collect::<Vec<_>>().join(" ").trim_end_matches('.').to_string();
+        !t.reason.is_empty() && t.reason.chars().count() <= REASON_MAX
+    });
     Ok(a)
 }
 
@@ -683,10 +802,28 @@ mod tests {
             summary: summary.into(),
             headings: vec![],
             continues: continues.map(Into::into),
+            threads: vec![],
         };
         assert!(guesses_pronouns(&answer("David Okafor said he could go.", None)));
         assert!(guesses_pronouns(&answer("Nick drove.", Some("It picks up Priya Nair's plan, and her poles."))));
         assert!(!guesses_pronouns(&answer("Nick and they planned the hike. The shelter was there.", None)));
+    }
+
+    #[test]
+    fn threads_come_with_handles_and_reasons_are_cleaned() {
+        let hints = vec![
+            ThreadHint { id: "t_a".into(), name: "The lease".into(), instructions: Some("Renting the Elm flat".into()), is_automatic: true },
+            ThreadHint { id: "t_b".into(), name: "Hiking".into(), instructions: None, is_automatic: false },
+        ];
+        let block = threads_block(&hints);
+        assert!(block.contains("T1. The lease: Renting the Elm flat\nT2. Hiking\n"), "{block}");
+        assert!(threads_block(&[]).contains("none"));
+
+        let reply = r#"{"title": "Lease", "summary": "You talked.", "threads": [
+            {"thread": "T1", "exchange": 2, "reason": "  about   the deposit. "},
+            {"thread": "T2", "exchange": null, "reason": ""}]}"#;
+        let a = read_answer(reply).unwrap();
+        assert_eq!(a.threads, vec![ThreadMatch { thread: "T1".into(), exchange: Some(2), reason: "about the deposit".into() }]);
     }
 
     #[test]
@@ -780,6 +917,35 @@ mod db_tests {
 
         write(&pool, &first, "Planning dinner", None).await;
         assert_eq!(due(&pool, Kind::Messages, all, 10, false).await.unwrap(), vec![second], "a titled conversation is done");
+    }
+
+    #[sqlx::test]
+    async fn a_match_files_into_an_automatic_thread_and_suggests_into_another(pool: PgPool) {
+        for sql in [
+            "INSERT INTO app_threads (id, name, is_adding_automatic) VALUES ('t_auto', 'The lease', true), ('t_ask', 'Dinners', false)",
+        ] {
+            sqlx::query(sql).execute(&pool).await.unwrap();
+        }
+        let threads = active_threads(&pool).await.unwrap();
+        assert_eq!(threads.len(), 2);
+        let auto = threads.iter().position(|t| t.id == "t_auto").unwrap() + 1;
+        let ask = threads.iter().position(|t| t.id == "t_ask").unwrap() + 1;
+        let exchanges = vec![Exchange { id: "exch_1".into(), started_at: at("2026-03-03T19:00:00Z"), ended_at: at("2026-03-03T19:05:00Z") }];
+        let matches = vec![
+            ThreadMatch { thread: format!("T{auto}"), exchange: Some(1), reason: "about the deposit".into() },
+            ThreadMatch { thread: format!("T{ask}"), exchange: None, reason: "a dinner plan".into() },
+            ThreadMatch { thread: "T99".into(), exchange: None, reason: "a thread that does not exist".into() },
+        ];
+        file_into_threads(&pool, "msess_1", "Planning dinner", &matches, &threads, &exchanges).await;
+
+        let filed: Vec<(String, String, Option<String>)> =
+            sqlx::query_as("SELECT url, added_by, reason FROM app_thread_items WHERE thread_id = 't_auto'").fetch_all(&pool).await.unwrap();
+        assert_eq!(filed, vec![("/conversation/msess_1?exchange=exch_1".into(), "model".into(), Some("about the deposit".into()))]);
+        let suggested: Vec<(String, String)> =
+            sqlx::query_as("SELECT kind, thread_id FROM app_suggestions").fetch_all(&pool).await.unwrap();
+        assert_eq!(suggested, vec![("file".into(), "t_ask".into())]);
+        let none: i64 = sqlx::query_scalar("SELECT count(*) FROM app_thread_items WHERE thread_id = 't_ask'").fetch_one(&pool).await.unwrap();
+        assert_eq!(none, 0, "a thread not set to Automatic only gets a suggestion");
     }
 
     #[sqlx::test]

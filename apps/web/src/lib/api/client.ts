@@ -2195,6 +2195,10 @@ export interface ProjectItem {
 	sort_order: number;
 	role: ProjectItemRole;
 	added_at: string;
+	/** `user` (you filed it), `magnet`, or `model` (filed into a thread set to Adding: Automatic). Absent from an older box. */
+	added_by?: 'user' | 'magnet' | 'model';
+	/** Why the model filed it, one line. */
+	reason?: string | null;
 	/** Resolved by the server with the project. Absent from a box older than the field. */
 	title?: string;
 	kind?: string;

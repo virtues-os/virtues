@@ -82,6 +82,8 @@ export interface Conversation {
 	earlier: ConversationNeighbor | null;
 	later: ConversationNeighbor | null;
 	links: ConversationLink[];
+	/** The threads it, or one of its exchanges, is filed in. */
+	threads: { id: string; name: string; reason: string | null }[];
 }
 
 export interface ConversationRow {

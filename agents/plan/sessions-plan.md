@@ -2,7 +2,7 @@
 
 **Status:** Proposed 2026-11-29, revised the same day after an audit. The word,
 the page's main choices and three of the plan's decisions are the project
-owner's. Slices 0 to 6 are built on wave and have not been run on a real
+owner's. Slices 0 to 7 are built on wave and have not been run on a real
 server.
 
 ## Why records need a session
@@ -576,9 +576,27 @@ phone number or an address, and is sent as "Them". Nothing on a page marks it.
    add. The semantic search domain "email" now means email; it pointed at
    messages before. Tried on the real Lite model with invented threads and
    chats; not run on a real server.
-7. **Threads.** Items that link conversations and exchanges, magnets filing
-   them, the Lite call filing into Automatic threads and suggesting the rest,
-   arcs as suggestions, links moved on a merge.
+7. **Threads. Built 2026-11-30, not yet run on a real server.** The project
+   owner's picks, 11-30: magnets "Leave to that plan", arcs "Simple rule now".
+   Thread items link a conversation (`/conversation/<id>`) or one exchange
+   (`/conversation/<id>?exchange=<id>`, which the page scrolls to). The Lite
+   call is shown up to 30 active threads by name and `instructions` and
+   answers which the conversation is about, with a reason and optionally the
+   exchange; a thread set to Adding: Automatic gets the item
+   (`added_by = 'model'`, with the reason), any other a `file` suggestion
+   through the gate. Migration 0136 adds `app_thread_items.reason`, lets
+   `added_by` be `model`, and lets a thread suggestion's `source` be `arc`. A
+   thread's list shows a filed conversation with "Filed: <reason>" and a
+   Remove; the conversation page has an In row and Add to thread. A re-cut
+   moves thread items with a merged id and removes them with a gone one
+   (`sessionize::carry`). `sessionize::arcs` suggests a thread, at most one a
+   day, for a chain of three or more conversations linked by `continues` that
+   no thread holds, named after the newest, with the conversations as
+   evidence; accepting files them. Magnets are not built here: they come with
+   the thread agent plan, which now says the model's filing stands beside
+   them. Tried on the real Lite model with invented threads and email; checked
+   in the browser. Removing a filed conversation does not stop a later
+   re-title (after a lost member) from filing it again.
 8. **Browsing stints.**
 
 ## Open decisions
