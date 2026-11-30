@@ -128,7 +128,6 @@
 	/** What asks for the password, and what pairs, once this computer can
 	 *  be the server. */
 	const asks = isMacOS ? "macOS" : "Your computer";
-	const app = isMacOS ? "this app" : "the Virtues app";
 
 	/** The choice on a computer: a mini computer, or this one for now. */
 	let where = $state<Where>("mini");
@@ -146,8 +145,8 @@
 					{
 						id: "here" as const,
 						title: `${ThisComputer}, for now`,
-						line: `Start on ${thisComputer} and move to a mini computer later.`,
-						warn: "Not recommended for lasting use",
+						line: "Fine to start. Move to a mini computer anytime.",
+						warn: "Not for lasting use",
 					},
 				]
 			: []),
@@ -623,7 +622,7 @@
 	/** The one sentence under the title. */
 	const subtitle = $derived(
 		phase === "where"
-			? "Virtues runs on a computer you own, called your server."
+			? ""
 			: phase === "installing"
 				? `${asks} asks for your password once, and the install takes a few minutes.`
 				: phase === "paired"
@@ -670,9 +669,8 @@
 		<div class="server-detail" aria-live="polite">
 			{#if where === "mini"}
 				<p>
-					No server yet?
-					<TextAction inline href={SERVER_GUIDE_URL} onclick={openGuide}>Choose a mini computer</TextAction>,
-					then install Virtues on it from its terminal.
+					Run this on your mini computer.
+					<TextAction inline href={SERVER_GUIDE_URL} onclick={openGuide}>Need one? See recommended servers</TextAction>
 				</p>
 				<div class="server-install-line">
 					<pre><code>{INSTALL_LINE}</code></pre>
@@ -685,17 +683,9 @@
 					</p>
 				{/if}
 			{:else}
-				<p>
-					Virtues will download its server to {thisComputer} and install it. {asks} will ask for your password once,
-					then {app} will pair with it.
-				</p>
 				<p class="server-why">
-					It works, but not for lasting use. Your server writes each day after it ends and answers your phone when you're
-					away, so it needs to stay on. A laptop sleeps, travels and runs low on battery: while {thisComputer} sleeps,
-					nothing new is written and your phone can't reach your server. Your phone keeps what it collects and sends it
-					when {thisComputer} wakes.
+					While {thisComputer} sleeps, your days aren't written and your phone can't reach your server.
 				</p>
-				<p>You can move to a mini computer later, from Settings › Server › Move your server.</p>
 				{#if canInstall && takesChannel}
 					<!-- The released server unless asked: Beta sits behind a quiet
 					     link, so nobody picks a build that can break by accident. -->
@@ -921,10 +911,12 @@
 	   (1px border, radius 12, no shadow). Hover darkens the edge; the picked
 	   card's edge turns to ink, drawn inside so nothing moves, and the filled
 	   radio carries the accent. */
+	/* Stacked, as every other choice in Setup. */
 	.server-cards {
 		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-		gap: 16px;
+		grid-template-columns: minmax(0, 1fr);
+		max-width: 560px;
+		gap: 12px;
 		margin-bottom: 28px;
 		outline: none;
 	}
@@ -1037,7 +1029,7 @@
 		color: var(--color-error);
 	}
 	.server-detail {
-		max-width: 640px;
+		max-width: 560px;
 	}
 	/* Which build an install on this Mac takes: two plain radios. */
 	.server-builds {

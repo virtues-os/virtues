@@ -95,19 +95,15 @@ function later<T>() {
   const promise = new Promise<T>((res) => (resolve = res));
   return { promise, resolve };
 }
-/** The choice the page acts on, read from what it says the choice means. */
-const picked = () => {
-  const who =
-    target.querySelector('[aria-label="What this choice means"] .ai-who')
-      ?.textContent ?? "";
-  return /Virtues AI/.test(who)
-    ? "sub"
-    : /ChatGPT/.test(who)
+/** The choice the page acts on, read from what it shows for it: your own
+ *  AI's form, the ChatGPT plan's panel, else the subscription. A test that
+ *  ticks a radio on a locked page changes the box, not the page. */
+const picked = () =>
+  target.querySelector("form#ai-byo")
+    ? "byo"
+    : target.querySelector(".ai-plan")
       ? "chatgpt"
-      : /your own AI/.test(who)
-        ? "byo"
-        : null;
-};
+      : "sub";
 /** Your own AI's form, filled in. */
 function fillByo() {
   choose("byo");
@@ -165,9 +161,8 @@ describe("Connect your AI", () => {
     open();
 
     expect(target.querySelector("h1")?.textContent).toBe("Connect your AI");
-    expect(text()).toContain(
-      "Your server uses AI to read what arrives, write up your days and answer you.",
-    );
+    // The page leads with the choice: no line under the title.
+    expect(target.querySelector(".setup-lead")).toBeNull();
     const radios = [
       ...target.querySelectorAll<HTMLInputElement>('input[type="radio"]'),
     ];
@@ -182,28 +177,13 @@ describe("Connect your AI", () => {
     expect(chatGptPlan).not.toHaveBeenCalled();
   });
 
-  it("says beside the choices who answers for the one picked, in plain words, and shows no sample answer", () => {
+  it("says each choice in one line, with no column beside it", () => {
     chatgptPlanOffer.shown = true;
     open();
-
-    const means = () =>
-      target.querySelector('[aria-label="What this choice means"]')
-        ?.textContent ?? "";
-    expect(means()).toContain("Sol answers with Virtues AI.");
-    // Retention is a per-model choice, and where data goes is the manual's
-    // to say, not this page's.
-    expect(means()).not.toMatch(/retention|training|providers that agree/);
-    expect(text()).not.toMatch(/librarian|\(ZDR\)|in your home|hardware/);
-
-    choose("chatgpt");
-    expect(means()).toContain(
-      "Sol answers with the models your ChatGPT plan includes.",
-    );
-    choose("byo");
-    expect(means()).toContain(
-      "Sol answers with your own AI, at the address you give.",
-    );
-    expect(text()).not.toMatch(/How was my day/);
+    expect(target.querySelector('[aria-label="What this choice means"]')).toBeNull();
+    expect(text()).toContain("$20 of AI a month on models we tune and test, or any you choose.");
+    expect(text()).toContain("Search and bank connections still need a subscription.");
+    expect(text()).not.toMatch(/retention|training|providers that agree|How was my day/);
   });
 });
 

@@ -106,16 +106,16 @@ describe('Where Virtues runs', () => {
 		flushSync();
 
 		expect(target.querySelector('h1')?.textContent).toBe('Where Virtues runs');
-		expect(text()).toContain('Virtues runs on a computer you own, called your server.');
+		expect(target.querySelector('.setup-lead')).toBeNull();
 		expect(text()).toContain('A separate server');
 		expect(text()).toContain('Recommended');
 		expect(text()).toContain('Already set one up?');
 		expect(text()).toContain('I already have a server');
 		expect(radio('have')).toBeNull();
-		expect(text()).toContain('Choose a mini computer');
+		expect(text()).toContain('Need one? See recommended servers');
 		expect(text()).toContain('curl -sSL https://virtues.com/sh | sudo sh');
 		expect(text()).toContain('This Mac, for now');
-		expect(text()).toContain('Not recommended for lasting use');
+		expect(text()).toContain('Not for lasting use');
 		expect(radio('here')).not.toBeNull();
 		expect(text()).not.toMatch(/Mac mini/i);
 		expect(picked('mini')).toBe(true);
@@ -140,11 +140,7 @@ describe('Where Virtues runs', () => {
 		radio('here')!.click();
 		flushSync();
 		expect(picked('here')).toBe(true);
-		expect(text()).toContain('Virtues will download its server to this Mac and install it.');
-		expect(text()).toContain('macOS will ask for your password once, then this app will pair with it.');
-		expect(text()).toContain('It works, but not for lasting use.');
-		expect(text()).toContain('nothing new is written and your phone can\'t reach your server.');
-		expect(text()).toContain('Settings › Server › Move your server');
+		expect(text()).toContain("While this Mac sleeps, your days aren't written and your phone can't reach your server.");
 		// Outside the Mac app the install cannot run, and nothing says it is coming.
 		expect(button('Install on this Mac')?.disabled).toBe(true);
 		expect(text()).not.toContain("isn't available yet");
@@ -520,7 +516,7 @@ describe('Finding the server', () => {
 	it('links to the guide for choosing a mini computer, and opens it in the browser', () => {
 		mounted = mount(StepServer, { target, props: { onpaired: vi.fn() } });
 		flushSync();
-		const link = [...target.querySelectorAll('a')].find((a) => a.textContent?.trim() === 'Choose a mini computer');
+		const link = [...target.querySelectorAll('a')].find((a) => a.textContent?.trim() === 'Need one? See recommended servers');
 		expect(link?.getAttribute('href')).toBe('https://virtues.com/server');
 		link!.click();
 		expect(bridge.openExternal).toHaveBeenCalledWith('https://virtues.com/server');

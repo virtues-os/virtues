@@ -387,35 +387,6 @@
 		return "Your server couldn't save your AI. Check your connection and try again.";
 	}
 
-	/** What each choice means, for the column beside the choices: who
-	 *  answers, then what it covers and can't do (docs/understand/byo-ai.md). */
-	const MEANS: Record<Pick, { who: string; lines: string[] }> = $derived({
-		sub: {
-			who: `${name} answers with Virtues AI.`,
-			// No line about where requests go or what providers keep: retention
-			// is a per-model choice (privacy-boundary.md), and the manual is
-			// where that is written down, not this page.
-			lines: [
-				"Virtues AI is the set of models your server uses to read each day, write it up and find what you ask for.",
-				"Your server picks a model for each kind of work. You can change any of them in Settings.",
-			],
-		},
-		chatgpt: {
-			who: `${name} answers with the models your ChatGPT plan includes.`,
-			lines: [
-				"Its use counts against your plan's limits. A ChatGPT plan can't make pictures or take audio.",
-				"Web search, place search and bank connections still need a subscription.",
-			],
-		},
-		byo: {
-			who: `${name} answers with your own AI, at the address you give.`,
-			lines: [
-				"Any service that answers OpenAI-style chat completions works: a gateway such as OpenRouter, a provider's own API, or Ollama.",
-				"Your server sends your assistant's requests to that provider, which keeps them under its own terms.",
-				"Web search, place search and bank connections still need a subscription.",
-			],
-		},
-	});
 
 	/** The page itself couldn't reach the server. */
 	const NO_SERVER = "This page couldn't reach your server. Check that it's on, then try again.";
@@ -438,7 +409,7 @@
 					? "Your server is using your ChatGPT plan"
 					: "Your AI is connected"
 		: "Connect your AI"}
-	subtitle={done ? `${name} can answer now.` : "Your server uses AI to read what arrives, write up your days and answer you."}
+	subtitle={done ? `${name} can answer now.` : undefined}
 >
 	{#if !loaded}
 		<p>Checking your server…</p>
@@ -452,8 +423,7 @@
 					<label>
 						<input type="radio" name="how" value="sub" checked={pick === "sub"} onchange={() => choose("sub")} />
 						<span class="ai-q">A Virtues subscription, $29 a month<span class="ai-tag">Recommended</span></span>
-						<span class="ai-sub">Virtues is tuned for the models it picks: their system prompts, evals and benchmarks, with official support. You can still use any model.</span>
-						<span class="ai-sub">Includes $20 of AI each month, plus bank data, places, maps and remote access. Need more? Top up anytime, with no markup on AI.</span>
+						<span class="ai-sub">$20 of AI a month on models we tune and test, or any you choose. Top-ups at no markup. Bank data, places and remote access included.</span>
 					</label>
 					{#if chatgptPlanOffer.shown}
 						<label>
@@ -464,8 +434,8 @@
 					{/if}
 					<label>
 						<input type="radio" name="how" value="byo" checked={pick === "byo"} onchange={() => choose("byo")} />
-						<span class="ai-q">Your own AI. You pay your provider.</span>
-						<span class="ai-sub">An API key from a provider, or a model you run yourself. It covers your assistant.</span>
+						<span class="ai-q">Your own AI</span>
+						<span class="ai-sub">An API key or a model you run. Search and bank connections still need a subscription.</span>
 					</label>
 				</fieldset>
 
@@ -482,13 +452,7 @@
 						confirm there.
 					</p>
 				{:else if pick === "sub" && mode === "choose"}
-					<p class="ai-follow ai-note">
-						{unchecked
-							? unchecked
-							: signedIn
-								? "You're signed in, and your account has no subscription yet. You'll confirm in your browser."
-								: "Virtues confirms your email first, then you confirm in your browser."}
-					</p>
+					{#if unchecked}<p class="ai-follow ai-note">{unchecked}</p>{/if}
 				{/if}
 
 				{#if !signedIn && pick === "sub" && mode === "choose"}
@@ -575,16 +539,6 @@
 				{/if}
 			</div>
 
-			<!-- What the chosen answer means. No sample answer: any the page
-			     showed would be a day nobody lived. -->
-			<section class="ai-means" aria-label="What this choice means" aria-live="polite">
-				{#key pick}
-					<p class="ai-who">{MEANS[pick].who}</p>
-					{#each MEANS[pick].lines as line (line)}
-						<p class="ai-line">{line}</p>
-					{/each}
-				{/key}
-			</section>
 		</div>
 	{/if}
 
@@ -630,10 +584,7 @@
 	   the 1280 x 800 design: 560 and 440 across the 1040px column. */
 	.ai {
 		container-type: inline-size;
-		display: grid;
-		grid-template-columns: minmax(0, 14fr) minmax(0, 11fr);
-		gap: 40px;
-		align-items: start;
+		max-width: 560px;
 	}
 	.ai-choose > :last-child {
 		margin-bottom: 0;
@@ -680,7 +631,7 @@
 		margin-bottom: 4px;
 	}
 	.ai-toggle {
-		margin-top: 0;
+		margin-top: 16px;
 		font-size: var(--text-small);
 	}
 	.ai-email {
@@ -723,34 +674,6 @@
 		font-weight: 500;
 	}
 
-	.ai-means {
-		padding-top: 4px;
-	}
-	.ai-who {
-		margin: 0 0 12px;
-		font-family: var(--font-serif);
-		font-size: var(--text-lead);
-		line-height: 24px;
-		color: var(--color-foreground);
-		text-wrap: pretty;
-		animation: ai-rise 0.4s var(--ease-premium) backwards;
-	}
-	.ai-line {
-		margin: 0 0 12px;
-		font-size: var(--text-small);
-		line-height: 20px;
-		color: var(--color-foreground-muted);
-		animation: ai-rise 0.4s var(--ease-premium) 0.06s backwards;
-	}
-
-	/* Narrow, each column spans the grid, so what the choice means comes
-	   under the choices. */
-	@container (max-width: 760px) {
-		.ai-choose,
-		.ai-means {
-			grid-column: 1 / -1;
-		}
-	}
 	@container (max-width: 480px) {
 		.ai-byo {
 			grid-template-columns: minmax(0, 1fr);
@@ -771,9 +694,7 @@
 		}
 	}
 	@media (prefers-reduced-motion: reduce) {
-		.ai-follow,
-		.ai-who,
-		.ai-line {
+		.ai-follow {
 			animation: none;
 		}
 	}
