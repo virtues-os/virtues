@@ -328,6 +328,26 @@
           return 'unreachable';
         },
 
+        /**
+         * How long a paired launch waits for the probe, and where it goes if
+         * the probe has not answered by then.
+         *
+         * An install that has seen its server answer before races the probe
+         * against half a second and opens the app when the clock wins. An
+         * install that has not waits for the probe itself. A reinstall is the
+         * case this is for: the pairing survives in the Keychain while this
+         * page's storage does not, so the server it names may be off or gone.
+         * Opening the app on that would leave a blank page for minutes,
+         * because every request the app makes rides a 20 s iroh dial and the
+         * dials wait for each other. The probe answers in about 12 s at most;
+         * the longer clock only covers a shell that never answers.
+         */
+        pairedWait({ installVerified }) {
+          return installVerified
+            ? { ms: 500, onClock: 'open' }
+            : { ms: 15000, onClock: 'unreachable' };
+        },
+
         /** `#pair?origin=…&name=…&claimed=…` from Setup: the server to ask a
          *  code for, or null when the hash names none. */
         pairTarget(hash) {
@@ -463,15 +483,30 @@
       //
       //   * `unreachable` — timing-dependent by design. Airplane mode fails
       //     instantly and gets this page's screen, which carries the "forget
-      //     this server" escape; a box that is merely off or far away takes
-      //     seconds to fail, so the app opens and its own "Can't reach your
-      //     server" banner says the same thing with a door into the diagnosis.
-      //     `(app)/+layout.ts` treats a transport failure as offline and keeps
-      //     the shell mounted, so nothing strands.
+      //     this server" escape. A box that is off or far away does not fail
+      //     quickly: the probe gives up after about 12 s, and each request the
+      //     app makes waits up to 20 s for its own dial. So the app opens, and
+      //     `(app)/+layout.ts` gives the phone's session request 8 s before it
+      //     sends the phone to `/reconnect`.
+      //
+      // ONLY AN INSTALL THAT HAS REACHED ITS SERVER RACES. The pairing lives
+      // in the Keychain and survives deleting the app, while this page's
+      // storage does not. A reinstalled phone is paired to a server this
+      // install has never reached, so it waits for the probe's answer
+      // (`Router.pairedWait`). The first `authed` marks the install.
       //
       // There is no minimum hold. A floor exists to stop something being shown
       // for three frames; with nothing shown, waiting is only ever cost.
-      const OPTIMISTIC_AFTER = 500; // past here, stop waiting and just open
+      const INSTALL_VERIFIED_KEY = 'virtues-install-verified';
+
+      function installVerified() {
+        try { return localStorage.getItem(INSTALL_VERIFIED_KEY) === 'true'; }
+        catch { return false; } // no storage: wait for the probe every launch
+      }
+
+      function markInstallVerified() {
+        try { localStorage.setItem(INSTALL_VERIFIED_KEY, 'true'); } catch { /* best effort */ }
+      }
 
       // Not `window.chrome` via the id-becomes-a-global rule: that name is a
       // real API surface in Chromium webviews, and a header element shadowing
@@ -520,16 +555,18 @@
 
       function bootPaired() {
         blankForDecision();
-        // `null` is the clock's answer, and is distinguishable from every real
-        // verdict — `catch` resolves to 'entry', which is a verdict.
+        const wait = Router.pairedWait({ installVerified: installVerified() });
         Promise.race([
           invoke('plugin:reach|reach_status')
-            .then((s) => Router.pairedProbe(s))
+            .then((s) => {
+              const verdict = Router.pairedProbe(s);
+              if (verdict === 'open') markInstallVerified();
+              return verdict;
+            })
             .catch(() => 'entry'),
-          new Promise((r) => setTimeout(() => r(null), OPTIMISTIC_AFTER)),
+          new Promise((r) => setTimeout(() => r(wait.onClock), wait.ms)),
         ]).then((verdict) => {
           switch (verdict) {
-            case null:   // the clock won: paired, box slow, open anyway
             case 'open': openBox(); break;
             case 'forgot-us':   showAirlock(renderBoxForgotUs); break;
             case 'unreachable': showAirlock(renderBoxUnreachable); break;
@@ -630,6 +667,9 @@
       // what differs is not a missing command but the destination itself (the
       // SPA under this same origin vs a navigation to the loopback).
       async function finishPairing(say) {
+        // The server took this install's code, so its next launch can race
+        // the probe like any install that has reached its server.
+        markInstallVerified();
         if (IS_MOBILE) {
           // `__VIRTUES_PAIRED__` was baked false when this window was built and
           // a reload does not re-bake it, so the SPA's first-run permission

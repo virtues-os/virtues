@@ -17,6 +17,38 @@ const OFFLINE_DATA = {
 	onboardingStatus: 'active'
 };
 
+/**
+ * How long the phone waits for its server to answer the session.
+ *
+ * Every request the phone makes rides an iroh dial that waits up to 20 s,
+ * and the dials wait for each other, so a server that is off would hold the
+ * launch on a blank page for minutes. Past this the phone opens
+ * `/reconnect`, which keeps looking and opens the app when the server
+ * answers. Other shells wait as before.
+ */
+const PHONE_SESSION_DEADLINE_MS = 8_000;
+
+function onPhone(): boolean {
+	if (typeof window === 'undefined') return false;
+	return (window as unknown as { __VIRTUES_MOBILE__?: boolean }).__VIRTUES_MOBILE__ === true;
+}
+
+/** The session's answer, or `null` when the phone stopped waiting for it. */
+async function sessionWithinDeadline(answer: Promise<Response>): Promise<Response | null> {
+	if (!onPhone()) return answer;
+	// A failure that arrives after the deadline has no one left to tell.
+	answer.catch(() => {});
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const late = new Promise<null>((resolve) => {
+		timer = setTimeout(() => resolve(null), PHONE_SESSION_DEADLINE_MS);
+	});
+	try {
+		return await Promise.race([answer, late]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
 /** The shell's data, timed for the startup report (lib/perf/startup.ts). */
 export const load: LayoutLoad = async (event) => {
 	markStartup('load-start');
@@ -67,15 +99,19 @@ const loadShell: LayoutLoad = async ({ fetch, url }) => {
 		// One retry after a beat: on the mobile shell this fetch rides the iroh
 		// loopback, and right after an app resume the parked endpoint may still
 		// be rebuilding (~1-3s) — the first attempt can die in that window.
-		let sessionResponse: Response;
+		// On the phone both tries share one deadline (see above).
 		let sessionRetried = false;
-		try {
-			sessionResponse = await fetch('/auth/session');
-		} catch {
-			sessionRetried = true;
-			await new Promise((r) => setTimeout(r, 1500));
-			sessionResponse = await fetch('/auth/session');
-		}
+		const askSession = async () => {
+			try {
+				return await fetch('/auth/session');
+			} catch {
+				sessionRetried = true;
+				await new Promise((r) => setTimeout(r, 1500));
+				return await fetch('/auth/session');
+			}
+		};
+		const sessionResponse = await sessionWithinDeadline(askSession());
+		if (!sessionResponse) throw redirect(303, '/reconnect');
 
 		// Only a real rejection means unpaired. A 5xx / gateway failure is the
 		// box or the transport being momentarily unavailable — keep the shell
