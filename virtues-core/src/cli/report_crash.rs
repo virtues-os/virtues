@@ -263,11 +263,11 @@ fn keep_line(line: &str) -> bool {
         // One of ours: keep only what we called an error, and only when it
         // came from the daemon itself.
         Ok(v) if v.get("level").is_some() => {
-            let from_applet = v
+            let from_skill = v
                 .get("source")
                 .and_then(|s| s.as_str())
                 .is_some_and(|s| s.starts_with("skill:") || s.starts_with("applet:"));
-            !from_applet && matches!(v.get("level").and_then(|l| l.as_str()), Some("ERROR"))
+            !from_skill && matches!(v.get("level").and_then(|l| l.as_str()), Some("ERROR"))
         }
         // JSON, but not one of our records (an applet echoing a payload, say).
         // Not ours to interpret, and not evidence of our crash.
@@ -336,11 +336,11 @@ mod tests {
 }
 
 #[cfg(test)]
-mod applet_source_tests {
+mod skill_source_tests {
     use super::*;
 
     #[test]
-    fn an_applet_error_stays_on_the_box() {
+    fn an_skill_error_stays_on_the_box() {
         // Applet lines now arrive at their true level, so ERROR ones would
         // have slipped back into the beacon that was just narrowed.
         let line = r#"{"level":"ERROR","message":"failed to read /var/lib/virtues/lake/notes/private.md","kind":"applet.log","source":"applet:applet_document_extraction"}"#;

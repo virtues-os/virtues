@@ -706,9 +706,9 @@ pub async fn set_onboarding_done(pool: &PgPool, done: bool) -> Result<()> {
 /// the billing credential. One list, so "connected" means the same thing
 /// everywhere.
 pub fn non_source_ids() -> Vec<String> {
-    let mut ids: Vec<String> = crate::applet_templates::list_sources_sorted()
+    let mut ids: Vec<String> = crate::skill_templates::list_sources_sorted()
         .into_iter()
-        .filter(|s| s.auth == crate::applet_templates::SourceAuth::SelfIssuedBearer)
+        .filter(|s| s.auth == crate::skill_templates::SourceAuth::SelfIssuedBearer)
         .map(|s| s.id)
         .collect();
     ids.push("__device__".to_string());

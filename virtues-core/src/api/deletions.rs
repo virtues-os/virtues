@@ -1227,7 +1227,7 @@ mod tests {
     /// What the server does at boot, which a fresh test database has not
     /// had: the reader login's SELECT on the data tables.
     async fn grant_reader(pool: &PgPool) {
-        crate::server::faces::ensure_applet_db_grants(pool).await.unwrap();
+        crate::server::faces::ensure_skill_db_grants(pool).await.unwrap();
     }
 
     /// A test that used the reader login ends with this: `#[sqlx::test]`

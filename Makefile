@@ -284,7 +284,7 @@ dev-core: ## Run virtues-core on the host (HTTP :8000, auto-migrates + prod-seed
 	fi
 # Applet binaries (package `virtues-applets`) are spawned as siblings of the
 # running virtues binary in the shared target dir (resolve_program in
-# virtues-core/src/applet_runner/mod.rs). Nothing else in the dev loop builds
+# virtues-core/src/skill_runner/mod.rs). Nothing else in the dev loop builds
 # them, so on a fresh checkout every applet run fails instantly with "failed
 # to spawn action command: No such file or directory". Building both packages
 # in ONE cargo invocation shares the dependency graph, so this is one parallel

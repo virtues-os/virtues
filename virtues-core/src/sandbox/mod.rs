@@ -234,7 +234,7 @@ impl Unit {
         }
         // Wherever this box keeps them, which the fixed list may not name.
         for path in [
-            crate::applet_templates::state_root(),
+            crate::skill_templates::state_root(),
             crate::storage::lake::lake_root(),
             crate::api::code_env::code_root(),
             crate::paths::data_dir(),
@@ -259,7 +259,7 @@ impl Unit {
     pub fn sandbox(&self) -> Option<Sandbox> {
         match Backend::for_this_server() {
             Backend::Systemd => {
-                crate::applet_runner::which_systemd_run()?;
+                crate::skill_runner::which_systemd_run()?;
                 Some(Sandbox { unit: self.clone(), backend: Backend::Systemd, scratch: None })
             }
             Backend::Seatbelt => {
@@ -293,13 +293,13 @@ impl Unit {
     /// exist, so a program inside a bind mount is reached through
     /// `/usr/bin/env`.
     ///
-    /// TODO(2026-11-23): migrate `applet_runner::sandboxed` onto
+    /// TODO(2026-11-23): migrate `skill_runner::sandboxed` onto
     /// [`Unit::sandbox`], so imported applet code runs under Seatbelt on a
     /// Mac too. It still refuses there, and is the last caller of this.
     pub fn command(&self, argv: &[String], env: &[(&str, &str)]) -> Option<Command> {
         // Behind sudo, systemd-run's absence is a plain non-zero exit, so check
         // for it first to keep the release-build refusal meaningful.
-        crate::applet_runner::which_systemd_run()?;
+        crate::skill_runner::which_systemd_run()?;
         self.systemd_command(argv, env)
     }
 

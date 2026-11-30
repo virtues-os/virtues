@@ -359,7 +359,7 @@ mod tests {
     use super::*;
 
     #[sqlx::test(migrations = "../virtues-core/migrations")]
-    async fn the_device_is_the_runs_applet_anchor(pool: sqlx::PgPool) {
+    async fn the_device_is_the_runs_skill_anchor(pool: sqlx::PgPool) {
         sqlx::query(
             "INSERT INTO app_device (id, user_id, kind, label)
              VALUES ('dev_mac_a', '00000000-0000-0000-0000-000000000001', 'sensor', 'Mac')",

@@ -178,9 +178,9 @@ pub(crate) fn subset(stored: &Value, switches: &Value) -> Value {
 
 /// Whether a `skill` call changes a skill (create, edit, delete) rather
 /// than reading or running one.
-fn changes_an_applet(arguments: &Value) -> bool {
-    !crate::tools::applet_management::is_read(arguments)
-        && crate::tools::applet_management::action(arguments) != Some("run")
+fn changes_an_skill(arguments: &Value) -> bool {
+    !crate::tools::skill_management::is_read(arguments)
+        && crate::tools::skill_management::action(arguments) != Some("run")
 }
 
 /// The capability that turns this call off, when the owner has turned it
@@ -192,7 +192,7 @@ pub async fn off_capability(pool: &PgPool, tool: &str, arguments: &Value) -> Res
     else {
         return Ok(None);
     };
-    if tool == "skill" && !changes_an_applet(arguments) {
+    if tool == "skill" && !changes_an_skill(arguments) {
         return Ok(None);
     }
     let off = off_tools(&enabled_tools(pool).await?);
@@ -324,7 +324,7 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "./migrations")]
-    async fn the_applets_switch_stops_changes_and_leaves_reads_and_runs(pool: PgPool) {
+    async fn the_skills_switch_stops_changes_and_leaves_reads_and_runs(pool: PgPool) {
         set(&pool, "skills", false).await.unwrap();
         for read in ["list", "get", "run"] {
             assert_eq!(off_capability(&pool, "skill", &json!({ "action": read })).await.unwrap(), None, "{read}");

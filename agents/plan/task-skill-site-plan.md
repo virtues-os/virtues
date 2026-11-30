@@ -157,7 +157,7 @@ server from before the field, so what ran there was the app's own copy of the
 rule. The server's side is covered by its test, and answered requests in the
 slice G run.
 
-- `kind_of` in `scheduler/applets.rs` applies the rule and returns `site`,
+- `kind_of` in `scheduler/skills.rs` applies the rule and returns `site`,
   `server_task`, `assistant_task` or `skill`. The applets list, the detail and
   the PATCH reply carry it as `kind`. The third step of the rule checks only
   that it starts itself, so a row with a check and no prompt still gets a kind.

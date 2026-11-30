@@ -32,7 +32,7 @@ the content lives, which turns a home server into a client of ours.
 | Page shares | `app_page_shares (id, page_id, token, created_at)`, `UNIQUE(page_id)`, UUIDv4 token (`0001_initial.sql`). `GET /api/s/:token` and `/api/s/:token/files/:file_id` are unauthenticated by design. `(public)/s/[token]/+page.svelte` renders through `PublicPageViewer`. |
 | The origin bug | `PageContent.svelte:562` and `:585` build the share URL from `window.location.origin`: `http://localhost:7117` on a Mac. Nobody else can load it. |
 | Listeners | `server/mod.rs`: plain HTTP on :8000 is the only listener; the box has no TLS surface. Off-LAN reach is iroh, allowlisted by EndpointId; a browser has no EndpointId, so **iroh cannot carry a browser.** |
-| Faces | `face/index.html` in a sandboxed iframe, read-only `virtues.query`, 48KB cap (`applet_setup.rs` `FACE_HTML_MAX`). |
+| Faces | `face/index.html` in a sandboxed iframe, read-only `virtues.query`, 48KB cap (`skill_setup.rs` `FACE_HTML_MAX`). |
 | Print, pagination, export | None. Zero `@media print` in `apps/web`; "Copy as Markdown" is the only export. |
 | Guests | None. `app_auth_user` plus pairing means *your devices*. |
 

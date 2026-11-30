@@ -197,7 +197,7 @@ struct Template {
     command: Option<Vec<String>>,
     /// Free-form config that flows from manifest into `app_skills.config`.
     /// Notable use: `[config.limits]`, the ceilings the runner enforces (see
-    /// `applet_runner::limits`). The old `[config.view]` key is gone with the
+    /// `skill_runner::limits`). The old `[config.view]` key is gone with the
     /// Svelte view registry it addressed — faces are sandboxed iframes now.
     ///
     /// For shipped applets, reconcile overwrites the row's copy on every
@@ -250,7 +250,7 @@ struct Template {
     icon: Option<String>,
     /// A `SKILL.md`'s `gate`, its older spelling `run: sql …`, or the text
     /// of a `.sql` file `run` names: read-only SQL run before the program or
-    /// the prompt (`applet_runner::run_sql`).
+    /// the prompt (`skill_runner::run_sql`).
     #[serde(skip)]
     run_sql: Option<String>,
     /// A `SKILL.md`'s data trigger (`crate::scheduler::watch`).
@@ -363,11 +363,11 @@ pub fn shipped_root() -> std::path::PathBuf {
             }
         }
     }
-    let installed = std::path::PathBuf::from(WELL_KNOWN_APPLETS_DIR);
+    let installed = std::path::PathBuf::from(WELL_KNOWN_SKILLS_DIR);
     let installed = if installed.is_dir() {
         installed
     } else {
-        let legacy = std::path::PathBuf::from(WELL_KNOWN_APPLETS_DIR_LEGACY);
+        let legacy = std::path::PathBuf::from(WELL_KNOWN_SKILLS_DIR_LEGACY);
         if legacy.is_dir() { legacy } else { installed }
     };
     if installed.is_dir() {
@@ -405,7 +405,7 @@ pub fn shipped_root() -> std::path::PathBuf {
 /// box that has never authored anything, and falling back to a source path
 /// there would write applets somewhere production never reads.
 pub fn state_root() -> std::path::PathBuf {
-    crate::paths::state_path("VIRTUES_APPLET_STATE_DIR", "applets", DEV_APPLET_STATE_DIR_FROM_CORE)
+    crate::paths::state_path("VIRTUES_APPLET_STATE_DIR", "applets", DEV_SKILL_STATE_DIR_FROM_CORE)
 }
 
 /// Resolve a `dir` (as recorded on an `app_skills` row) to its folder on
@@ -419,7 +419,7 @@ pub fn state_root() -> std::path::PathBuf {
 /// Falls back to the shipped path when neither exists, so error messages name
 /// the location a reader expects rather than a state dir they've never heard
 /// of.
-pub fn resolve_applet_dir(dir: &str) -> std::path::PathBuf {
+pub fn resolve_skill_dir(dir: &str) -> std::path::PathBuf {
     let stateful = state_root().join(dir);
     if stateful.is_dir() {
         return stateful;
@@ -445,8 +445,8 @@ fn override_in(overrides: &std::path::Path, dir: &str) -> std::path::PathBuf {
 }
 
 /// Whether the owner has changed this shipped applet.
-pub fn has_override(applet_id: &str) -> bool {
-    dir_for_applet_id(applet_id).is_some_and(|d| override_path(&d).is_file())
+pub fn has_override(skill_id: &str) -> bool {
+    dir_for_skill_id(skill_id).is_some_and(|d| override_path(&d).is_file())
 }
 
 /// Write `text` to `path` by renaming a finished copy into place, so a reader
@@ -462,13 +462,13 @@ fn write_atomic(path: &std::path::Path, text: &str) -> Result<()> {
 /// Default deployed location, matching the installer's `share/virtues/web`
 /// convention (`InstallConfig::web_dir`). Kept in sync with the path the
 /// installer copies `actions/` to and sets `VIRTUES_ACTIONS_DIR` to.
-const WELL_KNOWN_APPLETS_DIR: &str = "/usr/local/share/virtues/applets";
+const WELL_KNOWN_SKILLS_DIR: &str = "/usr/local/share/virtues/applets";
 /// Dev-only applet state, relative to virtues-core. Deliberately NOT
 /// `applets/user/` — that lives inside the shipped tree, which is the mixing
 /// this split exists to undo. Gitignored.
-const DEV_APPLET_STATE_DIR_FROM_CORE: &str = "../.applet-state";
+const DEV_SKILL_STATE_DIR_FROM_CORE: &str = "../.applet-state";
 /// Pre-rename deployments (transition fallback; removed once the fleet moves).
-const WELL_KNOWN_APPLETS_DIR_LEGACY: &str = "/usr/local/share/virtues/actions";
+const WELL_KNOWN_SKILLS_DIR_LEGACY: &str = "/usr/local/share/virtues/actions";
 
 /// The shipped applets directory, relative to virtues-core. Resolved by
 /// `paths::dev_checkout` in a debug build so `cargo run` works regardless of
@@ -641,14 +641,14 @@ fn scan_sources(root: &std::path::Path) -> Vec<Source> {
 }
 
 fn load_catalog() -> ParsedTemplates {
-    let applets_dir = shipped_root();
+    let skills_dir = shipped_root();
 
     // 1. Sources. Three layers, last-wins-by-id, mirroring how actions merge
     //    below: the box's own catalog, then packages that shipped with it, then
     //    packages installed on this box. That last layer is what lets a new
     //    provider arrive as a directory instead of a release — and it is why a
     //    source now carries the `dir` that contributed it.
-    let sources_path = applets_dir.join("sources.toml");
+    let sources_path = skills_dir.join("sources.toml");
     let base: Vec<Source> = match std::fs::read_to_string(&sources_path) {
         Ok(text) => toml::from_str::<ParsedTemplates>(&text)
             .unwrap_or_else(|e| panic!("failed to parse {}: {e}", sources_path.display()))
@@ -659,7 +659,7 @@ fn load_catalog() -> ParsedTemplates {
     };
 
     let mut sources: Vec<Source> = base;
-    for contributed in scan_sources(&applets_dir)
+    for contributed in scan_sources(&skills_dir)
         .into_iter()
         .chain(scan_sources(&state_root()))
     {
@@ -707,7 +707,7 @@ fn load_catalog() -> ParsedTemplates {
     // Both roots, shipped first: the state root's entries override shipped
     // ones with the same `dir`, so an authored applet shadows a system applet
     // of that name and deleting it reverts to shipped.
-    let mut actions = scan_root(&applets_dir, true, Some(&state_root().join(OVERRIDES_DIR)));
+    let mut actions = scan_root(&skills_dir, true, Some(&state_root().join(OVERRIDES_DIR)));
     let shipped_count = actions.len();
     for t in scan_root(&state_root(), false, None) {
         match actions.iter().position(|e| e.dir == t.dir) {
@@ -775,14 +775,14 @@ fn scan_root(root: &std::path::Path, shipped: bool, overrides: Option<&std::path
             }
 
             // Skills saved before skills were applets, in the old format,
-            // until `chat_applets::move_saved_skills` has moved them.
+            // until `chat_skills::move_saved_skills` has moved them.
             // TODO(2026-10-27): delete with that move.
-            if !shipped && (folder_name == crate::api::chat_applets::SAVED_SKILLS_DIR || folder_name == OVERRIDES_DIR) {
+            if !shipped && (folder_name == crate::api::chat_skills::SAVED_SKILLS_DIR || folder_name == OVERRIDES_DIR) {
                 continue;
             }
 
             // Single action at top level.
-            if let Some(parsed) = read_applet_folder(&path, &folder_name, shipped, overrides) {
+            if let Some(parsed) = read_skill_folder(&path, &folder_name, shipped, overrides) {
                 actions.extend(parsed);
                 continue;
             }
@@ -802,7 +802,7 @@ fn scan_root(root: &std::path::Path, shipped: bool, overrides: Option<&std::path
                     None => continue,
                 };
                 let dir = format!("{folder_name}/{inner_name}");
-                if let Some(parsed) = read_applet_folder(&inner_path, &dir, shipped, overrides) {
+                if let Some(parsed) = read_skill_folder(&inner_path, &dir, shipped, overrides) {
                     actions.extend(parsed);
                 }
             }
@@ -817,7 +817,7 @@ fn scan_root(root: &std::path::Path, shipped: bool, overrides: Option<&std::path
 /// sources); `Some(None)` when the file was refused, which is logged. A
 /// `manifest.toml` is not read here: `convert::convert_state_root` turns it
 /// into a `SKILL.md` first, and one that could not convert is not loaded.
-fn read_applet_folder(
+fn read_skill_folder(
     path: &std::path::Path,
     dir: &str,
     shipped: bool,
@@ -869,9 +869,9 @@ fn read_applet_folder(
 /// its override. The file is the applet, so this is the only way an edit to
 /// what it is lands; the caller reloads and reconciles to rebuild the row.
 /// Leaving a shipped applet exactly as it ships removes its override.
-pub fn write_edit(applet_id: &str, patch: &serde_json::Map<String, serde_json::Value>) -> Result<()> {
-    let no_file = || Error::InvalidInput(format!("{applet_id} has no SKILL.md, so it cannot be edited. Set it up again."));
-    let dir = dir_for_applet_id(applet_id).ok_or_else(no_file)?;
+pub fn write_edit(skill_id: &str, patch: &serde_json::Map<String, serde_json::Value>) -> Result<()> {
+    let no_file = || Error::InvalidInput(format!("{skill_id} has no SKILL.md, so it cannot be edited. Set it up again."));
+    let dir = dir_for_skill_id(skill_id).ok_or_else(no_file)?;
     let own = state_root().join(&dir);
     if own.join(SKILL_FILE).is_file() {
         let skill_md = own.join(SKILL_FILE);
@@ -958,8 +958,8 @@ pub(crate) fn write_skill_md(folder: &std::path::Path, text: &str) -> Result<()>
 }
 
 /// Return a shipped applet to exactly what ships.
-pub fn reset_to_shipped(applet_id: &str) -> Result<()> {
-    let dir = dir_for_applet_id(applet_id).ok_or_else(|| Error::NotFound(format!("nothing set up on this server has the id {applet_id}")))?;
+pub fn reset_to_shipped(skill_id: &str) -> Result<()> {
+    let dir = dir_for_skill_id(skill_id).ok_or_else(|| Error::NotFound(format!("nothing set up on this server has the id {skill_id}")))?;
     remove_override(&dir)
 }
 
@@ -1036,12 +1036,12 @@ pub(crate) fn skill_md_as_setup_args(folder: &std::path::Path) -> std::result::R
 
 /// An applet `/name` in chat starts: a `SKILL.md` whose `invoke` includes
 /// `chat`. The chat runs it as a turn with the applet's body as the prompt
-/// (`api::chat_applets`), not as a headless run.
+/// (`api::chat_skills`), not as a headless run.
 #[derive(Debug, Clone)]
-pub struct ChatApplet {
+pub struct ChatSkill {
     /// The spec's `name`, which is its folder's: what follows the `/`.
     pub name: String,
-    pub applet_id: String,
+    pub skill_id: String,
     pub description: String,
     pub body: String,
     /// Its `allowed-tools` tool ids, or `None` for the default set.
@@ -1061,9 +1061,9 @@ pub struct ChatApplet {
 
 /// Every applet `/name` in chat can start, shipped ones first, each group by
 /// name.
-pub fn chat_applets() -> Vec<ChatApplet> {
+pub fn chat_skills() -> Vec<ChatSkill> {
     let guard = catalog_lock().read().expect("catalog rwlock poisoned");
-    let mut out: Vec<ChatApplet> = guard
+    let mut out: Vec<ChatSkill> = guard
         .action
         .iter()
         .filter(|t| t.invoke_chat)
@@ -1071,9 +1071,9 @@ pub fn chat_applets() -> Vec<ChatApplet> {
             let config = t.config.as_ref();
             let get = |k: &str| config.and_then(|c| c.get(k));
             let limits = get("limits");
-            Some(ChatApplet {
+            Some(ChatSkill {
                 name: t.dir.rsplit('/').next()?.to_string(),
-                applet_id: t.id_prefix.clone()?,
+                skill_id: t.id_prefix.clone()?,
                 description: t.description.clone().unwrap_or_default(),
                 body: t.agent.clone()?,
                 tools: get("allowed_tools").and_then(|v| v.as_array()).map(|a| {
@@ -1101,7 +1101,7 @@ pub fn chat_applets() -> Vec<ChatApplet> {
     out.retain(|a| {
         let shadow = !a.shipped && shipped.contains(&a.name);
         if shadow {
-            tracing::warn!(name = %a.name, applet_id = %a.applet_id, "an applet has a built-in applet's name, so /name leaves it out; rename its folder");
+            tracing::warn!(name = %a.name, skill_id = %a.skill_id, "an applet has a built-in applet's name, so /name leaves it out; rename its folder");
         }
         !shadow
     });
@@ -1109,14 +1109,14 @@ pub fn chat_applets() -> Vec<ChatApplet> {
 }
 
 /// The applet `/name` starts, shipped first.
-pub fn chat_applet_named(name: &str) -> Option<ChatApplet> {
-    chat_applets().into_iter().find(|a| a.name == name)
+pub fn chat_skill_named(name: &str) -> Option<ChatSkill> {
+    chat_skills().into_iter().find(|a| a.name == name)
 }
 
 /// An applet as `use_skill` reaches it: its prompt, loaded into the turn
 /// that calls it, and the files that prompt may read.
 #[derive(Debug, Clone)]
-pub struct UsableApplet {
+pub struct UsableSkill {
     /// The spec's `name`, its folder's.
     pub name: String,
     pub description: String,
@@ -1134,15 +1134,15 @@ pub struct UsableApplet {
 }
 
 /// Every applet with a prompt, shipped first, each group by name.
-fn usable_applets() -> Vec<UsableApplet> {
+fn usable_skills() -> Vec<UsableSkill> {
     let guard = catalog_lock().read().expect("catalog rwlock poisoned");
-    let mut out: Vec<(bool, UsableApplet)> = guard
+    let mut out: Vec<(bool, UsableSkill)> = guard
         .action
         .iter()
         .filter_map(|t| {
             Some((
                 t.owner == "system",
-                UsableApplet {
+                UsableSkill {
                     name: t.dir.rsplit('/').next()?.to_string(),
                     description: t.description.clone().unwrap_or_default(),
                     body: t.agent.clone()?,
@@ -1156,8 +1156,8 @@ fn usable_applets() -> Vec<UsableApplet> {
                     schema: t
                         .id_prefix
                         .as_deref()
-                        .filter(|_| t.folder.as_ref().is_some_and(|f| f.join(crate::tools::applet_schema::TABLES_DIR).is_dir()))
-                        .and_then(crate::scheduler::applets::applet_schema_name),
+                        .filter(|_| t.folder.as_ref().is_some_and(|f| f.join(crate::tools::skill_schema::TABLES_DIR).is_dir()))
+                        .and_then(crate::scheduler::skills::skill_schema_name),
                 },
             ))
         })
@@ -1168,16 +1168,16 @@ fn usable_applets() -> Vec<UsableApplet> {
 
 /// The applets the assistant may load by name, in the order `use_skill`
 /// lists them.
-pub fn assistant_applets() -> Vec<UsableApplet> {
+pub fn assistant_skills() -> Vec<UsableSkill> {
     // A name loads the first applet that has it, the shipped one, so a second
     // with the same name is not listed as if it were its own.
     let mut seen = std::collections::HashSet::new();
-    usable_applets().into_iter().filter(|a| seen.insert(a.name.clone())).filter(|a| a.for_assistant).collect()
+    usable_skills().into_iter().filter(|a| seen.insert(a.name.clone())).filter(|a| a.for_assistant).collect()
 }
 
 /// The applet named `name` that has a prompt, shipped first.
-pub fn usable_applet_named(name: &str) -> Option<UsableApplet> {
-    usable_applets().into_iter().find(|a| a.name == name)
+pub fn usable_skill_named(name: &str) -> Option<UsableSkill> {
+    usable_skills().into_iter().find(|a| a.name == name)
 }
 
 /// Copy a shipped applet into the state root so the owner can change it.
@@ -1194,14 +1194,14 @@ pub fn usable_applet_named(name: &str) -> Option<UsableApplet> {
 /// Returns the folder that was created. Errors if the applet is unknown, if it
 /// did not come from the shipped root (nothing to fork — it is already yours),
 /// or if a copy already exists.
-pub async fn fork_applet(db: &PgPool, applet_id: &str) -> Result<String> {
-    let dir = dir_for_applet_id(applet_id)
-        .ok_or_else(|| Error::Other(format!("unknown applet: {applet_id}")))?;
+pub async fn fork_skill(db: &PgPool, skill_id: &str) -> Result<String> {
+    let dir = dir_for_skill_id(skill_id)
+        .ok_or_else(|| Error::Other(format!("unknown applet: {skill_id}")))?;
 
     let shipped = shipped_root().join(&dir);
     if !shipped.is_dir() {
         return Err(Error::Other(format!(
-            "applet {applet_id} has no shipped folder to fork"
+            "applet {skill_id} has no shipped folder to fork"
         )));
     }
     if template_needs_vault_key(&dir) {
@@ -1240,8 +1240,8 @@ pub async fn fork_applet(db: &PgPool, applet_id: &str) -> Result<String> {
 /// Whether the applet behind this id declares it needs the vault key. Public
 /// twin of [`template_needs_vault_key`] for the runner, which holds an id
 /// rather than a folder — and must resolve fan-out ids too.
-pub fn declares_vault_key_need(applet_id: &str) -> bool {
-    match dir_for_applet_id(applet_id) {
+pub fn declares_vault_key_need(skill_id: &str) -> bool {
+    match dir_for_skill_id(skill_id) {
         Some(dir) => template_needs_vault_key(&dir),
         None => false,
     }
@@ -1249,8 +1249,8 @@ pub fn declares_vault_key_need(applet_id: &str) -> bool {
 
 /// The named keys the applet behind this id declares (`secrets = [...]`),
 /// already checked by [`valid_secret_name`]. Resolves fan-out ids too.
-pub fn declared_secrets(applet_id: &str) -> Vec<String> {
-    let Some(dir) = dir_for_applet_id(applet_id) else {
+pub fn declared_secrets(skill_id: &str) -> Vec<String> {
+    let Some(dir) = dir_for_skill_id(skill_id) else {
         return Vec::new();
     };
     let guard = catalog_lock().read().expect("catalog rwlock poisoned");
@@ -1287,7 +1287,7 @@ pub fn valid_secret_name(name: &str) -> bool {
     let starts = chars.next().is_some_and(|c| c.is_ascii_uppercase());
     starts
         && chars.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
-        && !crate::applet_runner::reserved_env_name(name)
+        && !crate::skill_runner::reserved_env_name(name)
 }
 
 /// What the folder at `dir` was forked from, if its manifest records it —
@@ -1356,10 +1356,10 @@ fn copy_tree(from: &std::path::Path, to: &std::path::Path) -> Result<()> {
 /// applet could remove another's folder. A template that does not fan out
 /// never claims a suffixed id, so an id whose own folder is gone resolves to
 /// nothing instead of to a neighbor.
-fn template_for_applet_id<'a>(templates: &'a [Template], applet_id: &str) -> Option<&'a Template> {
+fn template_for_skill_id<'a>(templates: &'a [Template], skill_id: &str) -> Option<&'a Template> {
     if let Some(exact) = templates
         .iter()
-        .find(|t| t.id_prefix.as_deref() == Some(applet_id) || t.former_id.as_deref() == Some(applet_id))
+        .find(|t| t.id_prefix.as_deref() == Some(skill_id) || t.former_id.as_deref() == Some(skill_id))
     {
         return Some(exact);
     }
@@ -1368,8 +1368,8 @@ fn template_for_applet_id<'a>(templates: &'a [Template], applet_id: &str) -> Opt
         .filter(|t| t.per_credential)
         .filter_map(|t| {
             // `.<account>` after a name, `_<account>` after a former id.
-            let by_name = t.id_prefix.as_deref().filter(|p| applet_id.strip_prefix(p).is_some_and(|r| r.starts_with('.')));
-            let by_former = t.former_id.as_deref().filter(|p| applet_id.strip_prefix(p).is_some_and(|r| r.starts_with('_')));
+            let by_name = t.id_prefix.as_deref().filter(|p| skill_id.strip_prefix(p).is_some_and(|r| r.starts_with('.')));
+            let by_former = t.former_id.as_deref().filter(|p| skill_id.strip_prefix(p).is_some_and(|r| r.starts_with('_')));
             by_name.or(by_former).map(|p| (p.len(), t))
         })
         .max_by_key(|(len, _)| *len)
@@ -1379,9 +1379,9 @@ fn template_for_applet_id<'a>(templates: &'a [Template], applet_id: &str) -> Opt
 /// Resolve the manifest folder (relative to an applet root) that produced
 /// an action id, by [`template_for_applet_id`]. Used by the face server to
 /// root static serving at the applet's folder.
-pub fn dir_for_applet_id(applet_id: &str) -> Option<String> {
+pub fn dir_for_skill_id(skill_id: &str) -> Option<String> {
     let guard = catalog_lock().read().expect("catalog rwlock poisoned");
-    template_for_applet_id(&guard.action, applet_id).map(|t| t.dir.clone())
+    template_for_skill_id(&guard.action, skill_id).map(|t| t.dir.clone())
 }
 
 /// Which ontologies a live applet instance writes, resolved from its id.
@@ -1392,9 +1392,9 @@ pub fn dir_for_applet_id(applet_id: &str) -> Option<String> {
 /// cannot: a stream whose writing applet has failed on every run for three days
 /// has exactly the same row counts as one with nothing to report, and was
 /// therefore reported as `idle`.
-pub fn ontologies_written_by_applet_id(applet_id: &str) -> Vec<String> {
+pub fn ontologies_written_by_skill_id(skill_id: &str) -> Vec<String> {
     let guard = catalog_lock().read().expect("catalog rwlock poisoned");
-    template_for_applet_id(&guard.action, applet_id)
+    template_for_skill_id(&guard.action, skill_id)
         .map(|t| t.writes.clone())
         .unwrap_or_default()
 }
@@ -1610,10 +1610,10 @@ pub async fn reconcile_templates(db: &PgPool) -> Result<usize> {
                 .await?;
                 let qualify = devices.len() > 1;
                 for (device_id, label) in &devices {
-                    let applet_id = format!("{id_prefix}.{device_id}");
+                    let skill_id = format!("{id_prefix}.{device_id}");
                     let anchor = qualify.then(|| label.as_deref()).flatten();
-                    upsert_row(db, template, &applet_id, None, Some(device_id), anchor).await?;
-                    live_ids.push(applet_id);
+                    upsert_row(db, template, &skill_id, None, Some(device_id), anchor).await?;
+                    live_ids.push(skill_id);
                     upserted += 1;
                 }
             } else {
@@ -1629,10 +1629,10 @@ pub async fn reconcile_templates(db: &PgPool) -> Result<usize> {
                 .await?;
                 let qualify = credentials.len() > 1;
                 for (cred_id, name) in &credentials {
-                    let applet_id = format!("{id_prefix}.{cred_id}");
+                    let skill_id = format!("{id_prefix}.{cred_id}");
                     let anchor = qualify.then(|| name.as_deref()).flatten();
-                    upsert_row(db, template, &applet_id, Some(cred_id), None, anchor).await?;
-                    live_ids.push(applet_id);
+                    upsert_row(db, template, &skill_id, Some(cred_id), None, anchor).await?;
+                    live_ids.push(skill_id);
                     upserted += 1;
                 }
             }
@@ -1646,15 +1646,15 @@ pub async fn reconcile_templates(db: &PgPool) -> Result<usize> {
             // After the upsert, because the migrations table references the
             // applet row. A no-op when the box is already current, so this
             // costs one query per reconcile per schema-owning applet.
-            if let Some(slug) = crate::scheduler::applets::applet_slug(id_prefix) {
-                let dir = resolve_applet_dir(&template.dir);
-                let ran = crate::tools::applet_schema::replay_pending(
+            if let Some(slug) = crate::scheduler::skills::skill_slug(id_prefix) {
+                let dir = resolve_skill_dir(&template.dir);
+                let ran = crate::tools::skill_schema::replay_pending(
                     db, id_prefix, &slug, &dir,
                 )
                 .await;
                 if ran > 0 {
                     tracing::info!(
-                        applet_id = id_prefix,
+                        skill_id = id_prefix,
                         versions = ran,
                         "applied applet schema versions from disk"
                     );
@@ -1665,9 +1665,9 @@ pub async fn reconcile_templates(db: &PgPool) -> Result<usize> {
                     // unwritable by the applet role — until the next restart,
                     // and never at all for the Reconcile button. Re-grant
                     // whenever DDL actually ran.
-                    if let Err(e) = crate::server::faces::ensure_applet_db_grants(db).await {
+                    if let Err(e) = crate::server::faces::ensure_skill_db_grants(db).await {
                         tracing::warn!(
-                            applet_id = id_prefix,
+                            skill_id = id_prefix,
                             error = %e,
                             "applied applet schema but failed to re-grant access to it"
                         );
@@ -1756,7 +1756,7 @@ fn row_name(template: &Template, anchor_label: Option<&str>) -> String {
 async fn upsert_row(
     db: &PgPool,
     template: &Template,
-    applet_id: &str,
+    skill_id: &str,
     credential_id: Option<&str>,
     device_id: Option<&str>,
     anchor_label: Option<&str>,
@@ -1826,7 +1826,7 @@ async fn upsert_row(
     "#;
 
     sqlx::query(sql)
-        .bind(applet_id)
+        .bind(skill_id)
         .bind(&name)
         .bind(&template.owner)
         .bind(&template.agent)
@@ -1884,7 +1884,7 @@ mod tests {
     /// A declared key the box sets itself would replace the box's own value
     /// in the applet's environment, so the loader drops it, and keeps the rest.
     #[test]
-    fn declared_secrets_keep_only_names_an_applet_may_have() {
+    fn declared_secrets_keep_only_names_an_skill_may_have() {
         let dir = std::env::temp_dir().join(format!("tmpl-secrets-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("manifest.toml");
@@ -1929,7 +1929,7 @@ mod tests {
     /// The map has to actually resolve, or the feature it exists for is a very
     /// well-tested no-op.
     #[test]
-    fn ingest_applets_claim_their_streams() {
+    fn ingest_skills_claim_their_streams() {
         assert!(
             sources_writing("health_sleep").contains(&"ios".to_string()),
             "iPhone should provide sleep"
@@ -2208,7 +2208,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
     }
 
     #[test]
-    fn every_per_credential_applet_references_known_source() {
+    fn every_per_credential_skill_references_known_source() {
         let snapshot: ParsedTemplates = {
             let guard = catalog_lock().read().expect("catalog rwlock poisoned");
             guard.clone()
@@ -2268,7 +2268,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
     /// top of the shipped file, an edit back to what ships removes it, and
     /// an override cannot change what the applet runs or may use.
     #[test]
-    fn a_shipped_applet_changes_through_its_override() {
+    fn a_shipped_skill_changes_through_its_override() {
         let shipped = tempfile::tempdir().unwrap();
         let overrides = tempfile::tempdir().unwrap();
         let folder = shipped.path().join("morning-note");
@@ -2317,13 +2317,13 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         let daily_2 = template("user/daily-2", false);
         for catalog in [vec![daily.clone(), daily_2.clone()], vec![daily_2.clone(), daily.clone()]] {
             for id in ["daily-2", "applet_user__daily_2"] {
-                let found = template_for_applet_id(&catalog, id).map(|t| t.dir.as_str());
+                let found = template_for_skill_id(&catalog, id).map(|t| t.dir.as_str());
                 assert_eq!(found, Some("user/daily-2"), "{id}");
             }
         }
         // Its folder gone, the id resolves to nothing, not to `daily`.
-        assert!(template_for_applet_id(&[daily.clone()], "daily-2").is_none());
-        assert!(template_for_applet_id(&[daily], "applet_user__daily_2").is_none());
+        assert!(template_for_skill_id(&[daily.clone()], "daily-2").is_none());
+        assert!(template_for_skill_id(&[daily], "applet_user__daily_2").is_none());
     }
 
     /// A fan-out id finds its template by the name and a dot, or by the
@@ -2331,7 +2331,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
     #[test]
     fn a_fan_out_id_finds_the_longest_matching_template() {
         let catalog = [template("mail", true), template("mail-work", true)];
-        let dir = |id: &str| template_for_applet_id(&catalog, id).map(|t| t.dir.clone());
+        let dir = |id: &str| template_for_skill_id(&catalog, id).map(|t| t.dir.clone());
         assert_eq!(dir("mail.cred_1").as_deref(), Some("mail"));
         assert_eq!(dir("mail-work.cred_1").as_deref(), Some("mail-work"));
         assert_eq!(dir("applet_mail_cred_1").as_deref(), Some("mail"));
@@ -2427,7 +2427,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
             .await
             .unwrap();
 
-        let ran = crate::tools::applet_schema::replay_pending(
+        let ran = crate::tools::skill_schema::replay_pending(
             &pool,
             "applet_replay_probe",
             "replay_probe",
@@ -2446,7 +2446,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         assert_eq!(table.as_deref(), Some("entries"));
 
         // Recorded, so a second replay does not run it again.
-        let ran_again = crate::tools::applet_schema::replay_pending(
+        let ran_again = crate::tools::skill_schema::replay_pending(
             &pool,
             "applet_replay_probe",
             "replay_probe",
@@ -2466,7 +2466,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         // A table nobody may read is not a table: the grant sweep must reach
         // schemas created after boot, or the face sees permission denied on
         // its own applet's table.
-        crate::server::faces::ensure_applet_db_grants(&pool)
+        crate::server::faces::ensure_skill_db_grants(&pool)
             .await
             .expect("grant sweep");
         for (role, priv_) in [
@@ -2537,7 +2537,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
     /// timestamp. A single account stays unqualified: a box with one Google
     /// account should read "Google Mail", not carry an email address around.
     #[sqlx::test]
-    async fn a_second_account_makes_its_applets_tell_themselves_apart(pool: sqlx::PgPool) {
+    async fn a_second_account_makes_its_skills_tell_themselves_apart(pool: sqlx::PgPool) {
         let seed = |id: &'static str, name: &'static str| {
             let pool = pool.clone();
             async move {
@@ -2691,7 +2691,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
     /// `skill::apply_patch` on a temp copy, because the catalog that resolves
     /// an id to its folder is global to the test process.
     #[sqlx::test]
-    async fn a_retimed_applet_survives_a_reconcile(pool: sqlx::PgPool) {
+    async fn a_retimed_skill_survives_a_reconcile(pool: sqlx::PgPool) {
         let root = tempfile::tempdir().unwrap();
         let folder = root.path().join("retime-probe");
         std::fs::create_dir_all(&folder).unwrap();

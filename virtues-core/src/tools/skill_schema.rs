@@ -54,12 +54,12 @@ pub struct AppliedMigration {
 }
 
 /// Versions this box has already run for an applet, oldest first.
-pub async fn applied(pool: &PgPool, applet_id: &str) -> Result<Vec<AppliedMigration>, String> {
+pub async fn applied(pool: &PgPool, skill_id: &str) -> Result<Vec<AppliedMigration>, String> {
     let rows: Vec<(i32, String)> = sqlx::query_as(
         "SELECT version, checksum FROM app_skill_schema_migrations \
          WHERE skill_id = $1 ORDER BY version",
     )
-    .bind(applet_id)
+    .bind(skill_id)
     .fetch_all(pool)
     .await
     .map_err(|e| e.to_string())?;
@@ -72,7 +72,7 @@ pub async fn applied(pool: &PgPool, applet_id: &str) -> Result<Vec<AppliedMigrat
 /// Record a version as applied.
 pub async fn record(
     pool: &PgPool,
-    applet_id: &str,
+    skill_id: &str,
     version: i32,
     name: &str,
     checksum: &str,
@@ -81,7 +81,7 @@ pub async fn record(
         "INSERT INTO app_skill_schema_migrations (skill_id, version, name, checksum) \
          VALUES ($1, $2, $3, $4) ON CONFLICT (skill_id, version) DO NOTHING",
     )
-    .bind(applet_id)
+    .bind(skill_id)
     .bind(version)
     .bind(name)
     .bind(checksum)
@@ -93,10 +93,10 @@ pub async fn record(
 
 /// Record a new checksum for a version that ran, for a file whose only change
 /// is the rename to skills ([`replay_pending`]).
-async fn record_checksum(pool: &PgPool, applet_id: &str, version: i32, checksum: &str) -> Result<(), String> {
+async fn record_checksum(pool: &PgPool, skill_id: &str, version: i32, checksum: &str) -> Result<(), String> {
     sqlx::query("UPDATE app_skill_schema_migrations SET checksum = $1 WHERE skill_id = $2 AND version = $3")
         .bind(checksum)
-        .bind(applet_id)
+        .bind(skill_id)
         .bind(version)
         .execute(pool)
         .await
@@ -181,7 +181,7 @@ pub fn versions_on_disk(dir: &std::path::Path) -> Vec<(i32, String, String)> {
 /// an applet whose prompt references a table nobody ever created.
 pub async fn replay_pending(
     pool: &PgPool,
-    applet_id: &str,
+    skill_id: &str,
     slug: &str,
     dir: &std::path::Path,
 ) -> usize {
@@ -189,11 +189,11 @@ pub async fn replay_pending(
     if on_disk.is_empty() {
         return 0;
     }
-    let already = match applied(pool, applet_id).await {
+    let already = match applied(pool, skill_id).await {
         Ok(a) => a,
         Err(e) => {
             // Without what ran here, every version would look new.
-            tracing::warn!(applet_id, error = %e, "could not read which table versions ran; skipping");
+            tracing::warn!(skill_id, error = %e, "could not read which table versions ran; skipping");
             return 0;
         }
     };
@@ -211,13 +211,13 @@ pub async fn replay_pending(
             if prior.checksum == now {
                 continue;
             }
-            if prior.checksum == checksum(&crate::applet_templates::skill_rename::before_rename(&sql)) {
-                if let Err(e) = record_checksum(pool, applet_id, version, &now).await {
-                    tracing::warn!(applet_id, version, error = %e, "could not record a renamed table file's checksum");
+            if prior.checksum == checksum(&crate::skill_templates::skill_rename::before_rename(&sql)) {
+                if let Err(e) = record_checksum(pool, skill_id, version, &now).await {
+                    tracing::warn!(skill_id, version, error = %e, "could not record a renamed table file's checksum");
                 }
             } else {
                 tracing::warn!(
-                    applet_id,
+                    skill_id,
                     version,
                     "applet schema version on disk differs from the one applied here; skipping"
                 );
@@ -227,15 +227,15 @@ pub async fn replay_pending(
         // The same guards the authoring path uses — a folder can arrive from a
         // git import, so its DDL is no more trusted than a model's.
         if let Err(e) = validate_text(&sql, slug) {
-            tracing::warn!(applet_id, version, error = %e, "applet schema version rejected");
+            tracing::warn!(skill_id, version, error = %e, "applet schema version rejected");
             continue;
         }
         if let Err(e) = apply(pool, &sql, slug).await {
-            tracing::warn!(applet_id, version, error = %e, "applet schema version failed to apply");
+            tracing::warn!(skill_id, version, error = %e, "applet schema version failed to apply");
             break; // ordered migrations: do not run N+1 after N failed
         }
-        if let Err(e) = record(pool, applet_id, version, &name, &checksum(&sql)).await {
-            tracing::warn!(applet_id, version, error = %e, "failed to record applet schema version");
+        if let Err(e) = record(pool, skill_id, version, &name, &checksum(&sql)).await {
+            tracing::warn!(skill_id, version, error = %e, "failed to record applet schema version");
         }
         ran += 1;
     }
@@ -256,7 +256,7 @@ pub async fn replay_pending(
 /// nothing is dropped: a table or column left out of `desired` stays.
 pub async fn delta(pool: &PgPool, desired: &str, slug: &str) -> Result<Option<String>, String> {
     validate_statements(desired, slug)?;
-    let schema = format!("{}{slug}", crate::scheduler::applets::SKILL_SCHEMA_PREFIX);
+    let schema = format!("{}{slug}", crate::scheduler::skills::SKILL_SCHEMA_PREFIX);
     let live: Vec<(String, String)> = sqlx::query_as(
         "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = $1",
     )
@@ -522,7 +522,7 @@ const FORBIDDEN_WORDS: &[&str] = &["select", "set_config", "ts_stat"];
 /// is the applet's own schema.
 pub fn validate_text(ddl: &str, slug: &str) -> Result<(), String> {
     validate_statements(ddl, slug)?;
-    let expected = format!("{}{slug}", crate::scheduler::applets::SKILL_SCHEMA_PREFIX);
+    let expected = format!("{}{slug}", crate::scheduler::skills::SKILL_SCHEMA_PREFIX);
     if !ddl.to_lowercase().contains(&expected) {
         return Err(format!(
             "schema_sql must create tables in schema {expected} (start with CREATE SCHEMA IF NOT EXISTS {expected};)"
@@ -568,12 +568,12 @@ fn validate_statements(ddl: &str, slug: &str) -> Result<(), String> {
             ));
         }
     }
-    let expected = format!("{}{slug}", crate::scheduler::applets::SKILL_SCHEMA_PREFIX);
+    let expected = format!("{}{slug}", crate::scheduler::skills::SKILL_SCHEMA_PREFIX);
     for token in lowered.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.')) {
         if let Some((schema, _)) = token.split_once('.') {
             // Another skill's schema, under either name: one the rename left
             // as `applet_…` belongs to some other skill all the same.
-            if ((schema.starts_with(crate::scheduler::applets::SKILL_SCHEMA_PREFIX) || schema.starts_with("applet_")) && schema != expected)
+            if ((schema.starts_with(crate::scheduler::skills::SKILL_SCHEMA_PREFIX) || schema.starts_with("applet_")) && schema != expected)
                 || schema == "public"
                 || schema.starts_with("data_")
                 || schema.starts_with("app_")
@@ -632,7 +632,7 @@ async fn run_schema_statements(pool: &PgPool, ddl: &str, slug: &str, commit: boo
     if !slug.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') {
         return Err(format!("`{slug}` is not an applet slug"));
     }
-    sqlx::query(&format!("SET LOCAL search_path = {}{slug}", crate::scheduler::applets::SKILL_SCHEMA_PREFIX))
+    sqlx::query(&format!("SET LOCAL search_path = {}{slug}", crate::scheduler::skills::SKILL_SCHEMA_PREFIX))
         .execute(&mut *tx)
         .await
         .map_err(|e| e.to_string())?;
@@ -710,7 +710,7 @@ mod tests {
         );
     }
 
-    async fn insert_applet(pool: &PgPool, id: &str) {
+    async fn insert_skill(pool: &PgPool, id: &str) {
         sqlx::query(
             "INSERT INTO app_skills (id, name, owner, agent) VALUES ($1, $1, 'ai', 'x')",
         )
@@ -743,7 +743,7 @@ mod tests {
     #[sqlx::test]
     async fn replay_applies_each_version_exactly_once(pool: PgPool) {
         let id = "applet_user__t1";
-        insert_applet(&pool, id).await;
+        insert_skill(&pool, id).await;
         let tmp = tempfile::tempdir().unwrap();
         write_version(
             tmp.path(),
@@ -765,7 +765,7 @@ mod tests {
     #[sqlx::test]
     async fn replay_runs_only_the_new_version(pool: PgPool) {
         let id = "applet_user__t2";
-        insert_applet(&pool, id).await;
+        insert_skill(&pool, id).await;
         let tmp = tempfile::tempdir().unwrap();
         write_version(
             tmp.path(),

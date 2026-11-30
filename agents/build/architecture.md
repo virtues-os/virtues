@@ -9,9 +9,9 @@ This page does not repeat either.
 
 ## An applet's shape is derived from its fields
 
-An applet is a folder with a `SKILL.md` (`applet_templates/skill.rs` reads
+An applet is a folder with a `SKILL.md` (`skill_templates/skill.rs` reads
 it; a `manifest.toml` in the state root is converted first by
-`applet_templates/convert.rs`). There is no `runtime` field. `gate` is a
+`skill_templates/convert.rs`). There is no `runtime` field. `gate` is a
 read-only query whose empty result skips the run, `run` naming code makes a
 subprocess, the body an agent loop (after `run`, if both are set), and a
 `view.html` with none of these is a view core never invokes. Code that needs
@@ -35,7 +35,7 @@ toggle writes SQL only. A new field is assigned to exactly one side.
 | **state** | `/var/lib/virtues/applets` | `VIRTUES_APPLET_STATE_DIR` | per-box state: service-owned, never touched by the installer |
 
 In a dev checkout they are `applets/` and the gitignored `.applet-state/`
-(`shipped_root()` / `state_root()` in `applet_templates/mod.rs`).
+(`shipped_root()` / `state_root()` in `skill_templates/mod.rs`).
 
 - Everything core writes at runtime goes to the state root: chat-authored
   applets under `user/<name>/`, forks of shipped applets under their own
@@ -65,7 +65,7 @@ It must be idempotent: back-to-back runs produce no diff
 
 ## Dispatch
 
-`applet_runner::run_applet` runs these gates in order, and an early exit never
+`skill_runner::run_applet` runs these gates in order, and an early exit never
 reaches the heavy phase:
 
 1. Fetch the row; reject a trigger the applet does not declare.
@@ -75,7 +75,7 @@ reaches the heavy phase:
 4. `condition` (SQL): a falsy result skips **without** a run row. The
    `message` wake is exempt; `manual` is not.
 5. Singleton: a wake during a live run records a `skipped` run.
-6. Limits (`applet_runner/limits.rs`), then the run row, then credentials →
+6. Limits (`skill_runner/limits.rs`), then the run row, then credentials →
    the `gate` (no rows records a `skipped` run and starts no code or model) →
    subprocess → agent.
 
@@ -88,7 +88,7 @@ endpoints and paths, never secrets. That is for shipped code, which runs
 directly as the box user.
 
 An applet whose folder does not resolve under the shipped root runs in the
-sandbox (`sandbox`, `applet_runner/sandboxed.rs`): a transient `systemd-run`
+sandbox (`sandbox`, `skill_runner/sandboxed.rs`): a transient `systemd-run`
 unit with a throwaway user, no network and the box's data hidden. It sees
 its folder read-only at `/skill` (its working directory), its own lake
 folder at `/lake` (indexed into `lake_objects` after each run, and refused
@@ -121,8 +121,8 @@ dies with core.
 
 | What | Where |
 |---|---|
-| The format, and converting to it | [`virtues-core/src/applet_templates/skill.rs`](../../virtues-core/src/applet_templates/skill.rs), [`convert.rs`](../../virtues-core/src/applet_templates/convert.rs) |
-| Catalog, roots, reconcile | [`virtues-core/src/applet_templates/mod.rs`](../../virtues-core/src/applet_templates/mod.rs) |
-| Runner, sandbox, env | [`virtues-core/src/applet_runner/mod.rs`](../../virtues-core/src/applet_runner/mod.rs) |
+| The format, and converting to it | [`virtues-core/src/skill_templates/skill.rs`](../../virtues-core/src/skill_templates/skill.rs), [`convert.rs`](../../virtues-core/src/skill_templates/convert.rs) |
+| Catalog, roots, reconcile | [`virtues-core/src/skill_templates/mod.rs`](../../virtues-core/src/skill_templates/mod.rs) |
+| Runner, sandbox, env | [`virtues-core/src/skill_runner/mod.rs`](../../virtues-core/src/skill_runner/mod.rs) |
 | Faces | [`virtues-core/src/server/faces.rs`](../../virtues-core/src/server/faces.rs) |
 | Applets UI | [`apps/web/src/lib/components/applets/`](../../apps/web/src/lib/components/applets/) |

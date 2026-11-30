@@ -43,7 +43,7 @@ const TOKEN_TTL: Duration = Duration::from_secs(60 * 60); // one iframe session
 const MAX_ROWS: usize = 5000;
 
 struct FaceToken {
-    applet_id: String,
+    skill_id: String,
     expires: Instant,
 }
 
@@ -52,7 +52,7 @@ fn token_store() -> &'static Mutex<HashMap<String, FaceToken>> {
     STORE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn mint_token(applet_id: &str) -> String {
+fn mint_token(skill_id: &str) -> String {
     let token = format!(
         "{}{}",
         uuid::Uuid::new_v4().simple(),
@@ -64,7 +64,7 @@ fn mint_token(applet_id: &str) -> String {
     store.insert(
         token.clone(),
         FaceToken {
-            applet_id: applet_id.to_string(),
+            skill_id: skill_id.to_string(),
             expires: Instant::now() + TOKEN_TTL,
         },
     );
@@ -76,22 +76,22 @@ fn validate_token(token: &str) -> Option<String> {
     store
         .get(token)
         .filter(|t| t.expires > Instant::now())
-        .map(|t| t.applet_id.clone())
+        .map(|t| t.skill_id.clone())
 }
 
 /// `GET /api/actions/:id/face-token` — minted by the authenticated app per
 /// iframe load. (Reaching this route at all required the proven transport.)
 pub async fn mint_face_token_handler(
-    crate::server::api::applets::AppletIdPath(applet_id): crate::server::api::applets::AppletIdPath,
+    crate::server::api::skills::SkillIdPath(skill_id): crate::server::api::skills::SkillIdPath,
 ) -> Response {
-    if face_for(&applet_id).is_none() {
+    if face_for(&skill_id).is_none() {
         return (
             StatusCode::NOT_FOUND,
             Json(serde_json::json!({ "error": "applet has no face" })),
         )
             .into_response();
     }
-    let token = mint_token(&applet_id);
+    let token = mint_token(&skill_id);
     Json(serde_json::json!({
         "token": token,
         "expires_in_seconds": TOKEN_TTL.as_secs(),
@@ -128,9 +128,9 @@ impl Face {
 /// has both, which only happens mid-conversion.
 // TODO(2026-10-27): drop `face/` once every manifest is a SKILL.md (slice 4
 // of agents/plan/applet-shape.md).
-pub fn face_for(applet_id: &str) -> Option<Face> {
-    let dir = crate::applet_templates::dir_for_applet_id(applet_id)?;
-    let folder = crate::applet_templates::resolve_applet_dir(&dir);
+pub fn face_for(skill_id: &str) -> Option<Face> {
+    let dir = crate::skill_templates::dir_for_skill_id(skill_id)?;
+    let folder = crate::skill_templates::resolve_skill_dir(&dir);
     let view = folder.join("view.html");
     if view.is_file() {
         return Some(Face::View(view));
@@ -194,24 +194,24 @@ fn face_csp(req_headers: &HeaderMap) -> String {
 /// from the injected runtime, shadowing any local file of the same name.
 pub async fn face_file_handler(
     axum::extract::State(state): axum::extract::State<crate::server::AppState>,
-    Path((applet_id, path)): Path<(String, String)>,
+    Path((skill_id, path)): Path<(String, String)>,
     req_headers: HeaderMap,
 ) -> Response {
-    let applet_id = match crate::scheduler::applets::current_id(state.db.pool(), &applet_id).await {
+    let skill_id = match crate::scheduler::skills::current_id(state.db.pool(), &skill_id).await {
         Ok(id) => id,
         Err(e) => return e.into_response(),
     };
-    serve_face_file(&applet_id, &path, &req_headers).await
+    serve_face_file(&skill_id, &path, &req_headers).await
 }
 
 pub async fn face_index_handler(
-    crate::server::api::applets::AppletIdPath(applet_id): crate::server::api::applets::AppletIdPath,
+    crate::server::api::skills::SkillIdPath(skill_id): crate::server::api::skills::SkillIdPath,
     req_headers: HeaderMap,
 ) -> Response {
-    serve_face_file(&applet_id, "index.html", &req_headers).await
+    serve_face_file(&skill_id, "index.html", &req_headers).await
 }
 
-async fn serve_face_file(applet_id: &str, raw_path: &str, req_headers: &HeaderMap) -> Response {
+async fn serve_face_file(skill_id: &str, raw_path: &str, req_headers: &HeaderMap) -> Response {
     let rel = if raw_path.is_empty() { "index.html" } else { raw_path };
 
     // Injected runtime files shadow local ones.
@@ -222,7 +222,7 @@ async fn serve_face_file(applet_id: &str, raw_path: &str, req_headers: &HeaderMa
         return static_lib(VIRTUES_CSS, "text/css; charset=utf-8");
     }
 
-    let face_dir = match face_for(applet_id) {
+    let face_dir = match face_for(skill_id) {
         Some(Face::Folder(dir)) => dir,
         // A view is one file: its page, and nothing beside it.
         Some(Face::View(file)) => {
@@ -249,7 +249,7 @@ async fn serve_face_file(applet_id: &str, raw_path: &str, req_headers: &HeaderMa
     // it to still be inside the face folder. The segment check cannot see a
     // symlink whose target escapes — a package could ship
     // `face/env -> /var/lib/virtues/virtues.env`, and this route is public on
-    // the LAN. Same guard as `api/applet_source.rs`.
+    // the LAN. Same guard as `api/skill_source.rs`.
     let candidate = face_dir.join(rel);
     let (Ok(full), Ok(real_dir)) = (candidate.canonicalize(), face_dir.canonicalize()) else {
         return StatusCode::NOT_FOUND.into_response();
@@ -334,7 +334,7 @@ pub async fn face_query_handler(
             .and_then(|v| v.strip_prefix("Bearer "))
             .map(|s| s.to_string())
     });
-    let Some(applet_id) = token.as_deref().and_then(validate_token) else {
+    let Some(skill_id) = token.as_deref().and_then(validate_token) else {
         return with_cors((
             StatusCode::UNAUTHORIZED,
             Json(serde_json::json!({ "error": "invalid or expired face token" })),
@@ -342,14 +342,14 @@ pub async fn face_query_handler(
     };
 
     let pool = state.db.pool();
-    let schema = crate::scheduler::applets::applet_schema_name(&applet_id);
+    let schema = crate::scheduler::skills::skill_schema_name(&skill_id);
     match run_face_query(pool, &body.sql, schema.as_deref()).await {
         Ok(rows) => {
-            note_query(&applet_id, &body.sql);
+            note_query(&skill_id, &body.sql);
             with_cors((StatusCode::OK, Json(rows)))
         }
         Err(e) => {
-            tracing::debug!(applet_id = %applet_id, error = %e, "face query failed");
+            tracing::debug!(skill_id = %skill_id, error = %e, "face query failed");
             with_cors((
                 StatusCode::BAD_REQUEST,
                 Json(serde_json::json!({ "error": e })),
@@ -383,9 +383,9 @@ fn seen_store() -> &'static Mutex<HashMap<String, Vec<String>>> {
     S.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn note_query(applet_id: &str, sql: &str) {
+fn note_query(skill_id: &str, sql: &str) {
     let mut store = seen_store().lock().expect("face query store poisoned");
-    let seen = store.entry(applet_id.to_string()).or_default();
+    let seen = store.entry(skill_id.to_string()).or_default();
     seen.retain(|q| q != sql);
     seen.push(sql.to_string());
     if seen.len() > QUERIES_KEPT {
@@ -396,8 +396,8 @@ fn note_query(applet_id: &str, sql: &str) {
 /// The queries this applet's face ran successfully since the server started,
 /// oldest first. Sharing a face that reads data publishes exactly these
 /// (`api::publications`): what the owner last saw is what the page shows.
-pub(crate) fn seen_queries(applet_id: &str) -> Vec<String> {
-    seen_store().lock().expect("face query store poisoned").get(applet_id).cloned().unwrap_or_default()
+pub(crate) fn seen_queries(skill_id: &str) -> Vec<String> {
+    seen_store().lock().expect("face query store poisoned").get(skill_id).cloned().unwrap_or_default()
 }
 
 /// A read-only transaction on the reader login, with a statement timeout and
@@ -430,22 +430,22 @@ pub(crate) async fn reader_transaction(
     crate::timezone::apply_timezone(&mut tx, &zone)
         .await
         .map_err(|e| e.to_string())?;
-    set_applet_search_path(&mut tx, schema, true).await?;
+    set_skill_search_path(&mut tx, schema, true).await?;
     Ok((tx, zone))
 }
 
 /// Put an applet's own schema on a transaction's search path, with `public`
 /// after it when `public` is true. The name comes from
-/// `scheduler::applets::applet_schema_name`, which only makes `skill_`
+/// `scheduler::skills::applet_schema_name`, which only makes `skill_`
 /// and lowercase letters, digits and underscores; anything else is refused
 /// rather than written into SQL.
-pub(crate) async fn set_applet_search_path(
+pub(crate) async fn set_skill_search_path(
     tx: &mut sqlx::Transaction<'static, sqlx::Postgres>,
     schema: Option<&str>,
     public: bool,
 ) -> std::result::Result<(), String> {
     let Some(schema) = schema else { return Ok(()) };
-    let safe = schema.starts_with(crate::scheduler::applets::SKILL_SCHEMA_PREFIX)
+    let safe = schema.starts_with(crate::scheduler::skills::SKILL_SCHEMA_PREFIX)
         && schema.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
     if !safe {
         return Err(format!("`{schema}` is not an applet's schema"));
@@ -490,7 +490,7 @@ pub(crate) async fn run_face_query(pool: &sqlx::PgPool, sql: &str, schema: Optio
 ///   chat and thread and when.
 /// - `virtues_applet_writer`: DML strictly inside `skill_*` schemas (the
 ///   `sql_write` tool) — the write scope is PG grants, not SQL parsing.
-pub async fn ensure_applet_db_grants(pool: &sqlx::PgPool) -> crate::error::Result<()> {
+pub async fn ensure_skill_db_grants(pool: &sqlx::PgPool) -> crate::error::Result<()> {
     // Role MEMBERSHIP must hold for the *connected* login role, or SET LOCAL
     // ROLE fails ("permission denied to set role") and every face query and
     // applet write breaks. Migrations 0052/0054 grant membership to whoever
@@ -716,7 +716,7 @@ mod tests {
     #[sqlx::test]
     async fn every_record_table_is_readable_after_the_grant_sweep(pool: sqlx::PgPool) {
         for _ in 0..2 {
-            ensure_applet_db_grants(&pool).await.expect("grant sweep");
+            ensure_skill_db_grants(&pool).await.expect("grant sweep");
         }
         let unreadable: Vec<String> = sqlx::query_scalar(
             "SELECT c.relname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
@@ -769,7 +769,7 @@ mod tests {
     /// switched back, and the rest of the query read `app_*` tables.
     #[sqlx::test]
     async fn view_sql_cannot_return_to_the_server_role(pool: sqlx::PgPool) {
-        ensure_applet_db_grants(&pool).await.expect("grant sweep");
+        ensure_skill_db_grants(&pool).await.expect("grant sweep");
         crate::database::restricted::ensure_logins(&pool).await;
         let escape = "SELECT set_config('role', session_user, true) AS r, \
                       query_to_xml('select count(*) as n from app_skills', true, false, '') AS x";
@@ -784,7 +784,7 @@ mod tests {
         sqlx::query("CREATE SCHEMA skill_water_log").execute(&pool).await.unwrap();
         sqlx::query("CREATE TABLE skill_water_log.drinks (ml integer)").execute(&pool).await.unwrap();
         sqlx::query("INSERT INTO skill_water_log.drinks VALUES (250), (500)").execute(&pool).await.unwrap();
-        ensure_applet_db_grants(&pool).await.expect("grant sweep");
+        ensure_skill_db_grants(&pool).await.expect("grant sweep");
         crate::database::restricted::ensure_logins(&pool).await;
         let sql = "SELECT sum(ml)::int AS ml, (SELECT count(*) FROM data_calendar_event)::int AS events FROM drinks";
         let rows = run_face_query(&pool, sql, Some("skill_water_log")).await.unwrap();

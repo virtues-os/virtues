@@ -28,7 +28,7 @@ use virtues_applets::import::{self, base_name, Batches, Tally, Upload};
 use virtues_applets::listening::{self, Play, Writer};
 use virtues_helpers::{connect_from_env, output_with_records, read_input};
 
-const APPLET: &str = "spotify_import";
+const SKILL: &str = "spotify_import";
 
 const NOT_A_DOWNLOAD: &str = "This file has no Spotify listening history in it. Use the zip Spotify emails you \
      after you request your data, or a StreamingHistory JSON file from inside it.";
@@ -37,9 +37,9 @@ const NOT_A_DOWNLOAD: &str = "This file has no Spotify listening history in it. 
 async fn main() -> Result<()> {
     virtues_applets::init_tracing();
     let input = read_input()?;
-    let path = import::staged_file(&input, APPLET)?;
+    let path = import::staged_file(&input, SKILL)?;
     let result = run(&path).await;
-    import::remove_upload(&path, APPLET);
+    import::remove_upload(&path, SKILL);
     let tally = result?;
     if tally.parsed == 0 {
         bail!("{NOT_A_DOWNLOAD}");
@@ -90,7 +90,7 @@ fn read_download(path: &Path, sink: &mut dyn FnMut(Vec<Play>) -> Result<()>) -> 
             .with_entry(name, |entry| {
                 let mut reader = BufReader::new(entry);
                 if !import::starts_with_array(&mut reader)? {
-                    tracing::info!("{APPLET}: {name} is not a list of plays; skipping it");
+                    tracing::info!("{SKILL}: {name} is not a list of plays; skipping it");
                     return Ok(());
                 }
                 read_plays(reader, &mut batches)

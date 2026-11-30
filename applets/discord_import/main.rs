@@ -28,7 +28,7 @@ use virtues_applets::import::{self, Batches, Csv, Tally, Upload};
 use virtues_helpers::dedup::build_batch_insert_query;
 use virtues_helpers::{connect_from_env, output_with_records, read_input};
 
-const APPLET: &str = "discord_import";
+const SKILL: &str = "discord_import";
 
 const NOT_A_PACKAGE: &str = "This file has no Discord messages in it. Use the package.zip Discord emails you \
      after you request all of your data.";
@@ -37,9 +37,9 @@ const NOT_A_PACKAGE: &str = "This file has no Discord messages in it. Use the pa
 async fn main() -> Result<()> {
     virtues_applets::init_tracing();
     let input = read_input()?;
-    let path = import::staged_file(&input, APPLET)?;
+    let path = import::staged_file(&input, SKILL)?;
     let result = run(&path).await;
-    import::remove_upload(&path, APPLET);
+    import::remove_upload(&path, SKILL);
     let tally = result?;
     if tally.parsed == 0 {
         bail!("{NOT_A_PACKAGE}");

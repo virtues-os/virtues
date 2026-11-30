@@ -393,9 +393,9 @@ async fn missing_or_revoked(db: &PgPool, credential_id: &str) -> AuthError {
 /// Return the per-device fan-out map: `command-name → app_skills.id` for every
 /// ingest action row anchored to this device. The key is `command[0]` (the
 /// action's program name, e.g. `ios_ingest`), which the device uses to route a
-/// flush to `POST /webhook/{applet_id}`. All iOS streams share the single
+/// flush to `POST /webhook/{skill_id}`. All iOS streams share the single
 /// `ios_ingest` action and disambiguate via the `stream` field in the body.
-pub async fn fanout_applet_ids(
+pub async fn fanout_skill_ids(
     db: &PgPool,
     device_id: &str,
 ) -> Result<HashMap<String, String>> {

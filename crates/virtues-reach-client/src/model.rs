@@ -77,7 +77,7 @@ mod tests {
     }
 
     #[test]
-    fn applet_ids_from_before_the_rename_to_skills_load() {
+    fn skill_ids_from_before_the_rename_to_skills_load() {
         let before = r#"{
             "box_url": "http://10.0.0.5:8000",
             "applet_ids": {"ios_ingest": "applet_x"}

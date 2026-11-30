@@ -3,7 +3,7 @@
  *
  * The app shows three words: a site, a task and a skill. A task is your
  * server's, and a prompt is a skill whether a chat or a schedule starts it.
- * The server says which, as `kind` (`derived_kind` in virtues-core/src/scheduler/applets.rs),
+ * The server says which, as `kind` (`derived_kind` in virtues-core/src/scheduler/skills.rs),
  * and the app reads it: the rule is not repeated here. The server ships this
  * app, so there is no older server that leaves the field out.
  *

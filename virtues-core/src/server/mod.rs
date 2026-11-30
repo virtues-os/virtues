@@ -154,7 +154,7 @@ async fn preflight(client: &Virtues) {
     // Reap runs left in `running` by a crash/restart mid-execution, so a stale
     // lock doesn't survive a reboot. (The concurrency gate also age-bounds stale
     // runs at request time; this just keeps the runs table honest on boot.)
-    match crate::scheduler::applets::cleanup_stale_runs(pool).await {
+    match crate::scheduler::skills::cleanup_stale_runs(pool).await {
         Ok(n) if n > 0 => tracing::info!("Reaped {} stale 'running' action run(s) on startup", n),
         Ok(_) => {}
         Err(e) => tracing::warn!("Failed to reap stale action runs: {}", e),
@@ -173,7 +173,7 @@ async fn preflight(client: &Virtues) {
 
     // Face-reader grants: idempotent default-deny SELECT surface for applet
     // faces (data_*/wiki_* tables + applet_* schemas). Best-effort.
-    if let Err(e) = faces::ensure_applet_db_grants(pool).await {
+    if let Err(e) = faces::ensure_skill_db_grants(pool).await {
         tracing::warn!("face reader grants failed: {e}");
     }
     // Their logins, where this process may set them (dev, CI). On a box the
@@ -198,15 +198,15 @@ async fn preflight(client: &Virtues) {
     // catalog reads the state root.
     // And any applet still written as a manifest.toml becomes a SKILL.md,
     // which is the only form the catalog loads.
-    let converted = crate::applet_templates::convert_state_root(pool).await;
-    if crate::api::chat_applets::move_saved_skills() + converted > 0 {
-        crate::applet_templates::reload_catalog();
+    let converted = crate::skill_templates::convert_state_root(pool).await;
+    if crate::api::chat_skills::move_saved_skills() + converted > 0 {
+        crate::skill_templates::reload_catalog();
     }
 
     // Reconcile action templates from per-folder manifests — creates/updates
     // system action rows. Safe to call on every startup (user-managed runtime
     // state preserved).
-    if let Err(e) = crate::applet_templates::reconcile_templates(pool).await {
+    if let Err(e) = crate::skill_templates::reconcile_templates(pool).await {
         tracing::warn!("Failed to reconcile action templates: {}", e);
     }
 
@@ -732,13 +732,13 @@ fn public_routes() -> Router<AppState> {
         // a hard `AuthUser` in the handler.
         .route(
             "/api/devices/skill-ids",
-            get(api::applets::device_applet_ids_handler),
+            get(api::skills::device_skill_ids_handler),
         )
         // The path before the rename, which a collector built before release
         // A asks. TODO(2026-11-30): drop in release B.
         .route(
             "/api/devices/applet-ids",
-            get(api::applets::device_applet_ids_handler),
+            get(api::skills::device_skill_ids_handler),
         )
 }
 
@@ -748,7 +748,7 @@ fn public_routes() -> Router<AppState> {
 /// to no area.
 fn protected_routes(state: &AppState) -> Router<AppState> {
     Router::new()
-        .merge(api::applets::routes())
+        .merge(api::skills::routes())
         .merge(api::imports::routes())
         .merge(api::connections::routes())
         .merge(api::console::routes())

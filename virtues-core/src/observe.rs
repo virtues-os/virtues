@@ -143,8 +143,8 @@ pub fn request_span(request_id: &str, method: &str, path: &str) -> Span {
 
 /// One applet run. `run_id` is `app_skill_runs.id`, so a row in the run log
 /// and the lines that produced it share a key.
-pub fn run_span(run_id: &str, applet_id: &str) -> Span {
-    tracing::info_span!("applet_run", run_id, applet_id)
+pub fn run_span(run_id: &str, skill_id: &str) -> Span {
+    tracing::info_span!("skill_run", run_id, skill_id)
 }
 
 /// One chat turn. `turn_id` is minted per request because nothing persists it
@@ -244,7 +244,7 @@ mod tests {
             serde_json::from_str(out.lines().next().expect("a line")).expect("valid JSON");
 
         assert_eq!(line["span"]["run_id"], "run_123");
-        assert_eq!(line["span"]["applet_id"], "day_summary");
+        assert_eq!(line["span"]["skill_id"], "day_summary");
         // Event fields flattened to the top level, not nested under "fields".
         assert_eq!(line["kind"], "applet.stderr");
         assert_eq!(line["level"], "WARN");

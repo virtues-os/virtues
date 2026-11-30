@@ -25,7 +25,7 @@ mod transform;
 use anyhow::{bail, Context, Result};
 use serde_json::Value;
 use virtues::storage::lake;
-use virtues_helpers::{connect_from_env, output, read_input, AppletInput};
+use virtues_helpers::{connect_from_env, output, read_input, SkillInput};
 
 const ACTION: &str = "x_bookmarks_sync";
 const API: &str = "https://api.x.com/2";
@@ -190,7 +190,7 @@ async fn get(
     url: &str,
     query: &[(&str, String)],
     pool: &sqlx::PgPool,
-    input: &AppletInput,
+    input: &SkillInput,
 ) -> Result<Value> {
     let resp = client
         .get(url)

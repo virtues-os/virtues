@@ -63,7 +63,7 @@
 	// controls sit at the toolbar's end; the phone keeps both in the header.
 	const toolbar = usePageActions(() => headActions);
 
-	// An applet with a prompt runs it on a model slot (applet_runner.rs),
+	// An applet with a prompt runs it on a model slot (skill_runner.rs),
 	// and the toolbar names which. A code applet gets no mark: some call a
 	// model themselves (transcription, the day summary), and the applet
 	// record does not say which.

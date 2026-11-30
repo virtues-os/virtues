@@ -64,7 +64,7 @@
 	// refresh of a site that keeps itself current.
 	const alsoGoes = $derived.by(() => {
 		const parts: string[] = [];
-		const slash = skills.items.find((s) => s.applet_id === action.id)?.name;
+		const slash = skills.items.find((s) => s.skill_id === action.id)?.name;
 		if (slash) parts.push(`/${slash} leaves the / menu`);
 		if (action.kind === 'site' && startsItself(action)) parts.push('its refresh stops');
 		if (parts.length === 0) return null;

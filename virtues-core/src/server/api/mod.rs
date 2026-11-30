@@ -11,7 +11,7 @@ use crate::error::Error;
 
 // One file per area of the app, each with the handlers and the
 // authenticated `routes()` for that area.
-pub mod applets;
+pub mod skills;
 pub mod chat;
 pub mod connections;
 pub mod conversations;

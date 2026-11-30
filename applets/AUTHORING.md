@@ -25,7 +25,7 @@ A program that calls a model inside its own code lists the slots in `metadata.mo
 
 A gate's rows reach the code as `gate` in its input (`{"columns", "rows", "total"}`, the first rows only) and the prompt as a table. A skill saved before `gate` existed may still say `run: sql …`; the reader reads it as a gate, and a save through setup moves it to `gate`.
 
-`SKILL.md` follows the [Agent Skills](https://agentskills.io/specification) spec: `name` (the folder's name, lowercase words joined by `-`) and `description` are required, and the Virtues keys live under `metadata` as strings. The reader (`virtues-core/src/applet_templates/skill.rs`) refuses a file with a sentence for each problem. A `metadata` key or a tool name it does not know is left out and logged, so a skill written for another runner still loads.
+`SKILL.md` follows the [Agent Skills](https://agentskills.io/specification) spec: `name` (the folder's name, lowercase words joined by `-`) and `description` are required, and the Virtues keys live under `metadata` as strings. The reader (`virtues-core/src/skill_templates/skill.rs`) refuses a file with a sentence for each problem. A `metadata` key or a tool name it does not know is left out and logged, so a skill written for another runner still loads.
 
 ---
 
@@ -188,7 +188,7 @@ sudo curl -X POST --unix-socket /run/virtues/console.sock http://localhost/api/a
 
 Code changes (editing `main.rs`, etc.) require a `cargo build` first if Rust.
 
-A `manifest.toml` folder in the state root (an import, a restore from an older box) is converted to `SKILL.md` before the catalog reads it (`applet_templates::convert`); one that cannot convert is logged and not loaded.
+A `manifest.toml` folder in the state root (an import, a restore from an older box) is converted to `SKILL.md` before the catalog reads it (`skill_templates::convert`); one that cannot convert is logged and not loaded.
 
 ---
 

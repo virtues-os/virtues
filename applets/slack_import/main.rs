@@ -30,7 +30,7 @@ use virtues_applets::import::{self, base_name, Batches, Tally, Upload};
 use virtues_helpers::dedup::build_batch_insert_query;
 use virtues_helpers::{connect_from_env, output_with_records, read_input};
 
-const APPLET: &str = "slack_import";
+const SKILL: &str = "slack_import";
 
 const NOT_AN_EXPORT: &str = "This file isn't a Slack export. Use the zip a workspace admin downloads from \
      Slack's export page.";
@@ -41,7 +41,7 @@ const NOTHING_OF_YOURS: &str = "This export has no messages in conversations you
 async fn main() -> Result<()> {
     virtues_applets::init_tracing();
     let input = read_input()?;
-    let path = import::staged_file(&input, APPLET)?;
+    let path = import::staged_file(&input, SKILL)?;
     // Absent and empty both mean the owner is unknown, which the reader
     // refuses with the sentence the app shows.
     let email = input
@@ -52,7 +52,7 @@ async fn main() -> Result<()> {
         .unwrap_or("")
         .to_string();
     let result = run(&path, email).await;
-    import::remove_upload(&path, APPLET);
+    import::remove_upload(&path, SKILL);
     let tally = result?;
     if tally.parsed == 0 {
         bail!("{NOTHING_OF_YOURS}");

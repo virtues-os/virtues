@@ -117,14 +117,14 @@ pub fn grace(period: ChronoDuration) -> ChronoDuration {
 /// slot would be reported overdue forever.
 pub async fn mark_slot_handled(
     db: &PgPool,
-    applet_id: &str,
+    skill_id: &str,
     slot: DateTime<Utc>,
     next: Option<DateTime<Utc>>,
 ) -> Result<()> {
     sqlx::query(
         "UPDATE app_skills SET last_slot_at = $2, next_due_at = $3 WHERE id = $1",
     )
-    .bind(applet_id)
+    .bind(skill_id)
     .bind(slot)
     .bind(next)
     .execute(db)
@@ -139,7 +139,7 @@ pub async fn mark_slot_handled(
 /// repeated hour's times again, which `croner` maps to slots already handled.
 pub async fn claim_slot(
     db: &PgPool,
-    applet_id: &str,
+    skill_id: &str,
     slot: DateTime<Utc>,
     next: Option<DateTime<Utc>>,
 ) -> Result<bool> {
@@ -147,7 +147,7 @@ pub async fn claim_slot(
         "UPDATE app_skills SET last_slot_at = $2, next_due_at = $3 \
          WHERE id = $1 AND (last_slot_at IS NULL OR last_slot_at < $2)",
     )
-    .bind(applet_id)
+    .bind(skill_id)
     .bind(slot)
     .bind(next)
     .execute(db)
@@ -163,11 +163,11 @@ pub async fn claim_slot(
 /// up** — it has not missed anything, it simply did not exist yet.
 pub async fn seed_next_due(
     db: &PgPool,
-    applet_id: &str,
+    skill_id: &str,
     next: Option<DateTime<Utc>>,
 ) -> Result<()> {
     sqlx::query("UPDATE app_skills SET next_due_at = $2 WHERE id = $1")
-        .bind(applet_id)
+        .bind(skill_id)
         .bind(next)
         .execute(db)
         .await?;
@@ -225,7 +225,7 @@ pub fn decide(
 
 /// An enabled cron applet whose owed slot is far enough in the past to say so.
 #[derive(Debug, Clone, serde::Serialize)]
-pub struct OverdueApplet {
+pub struct OverdueSkill {
     pub id: String,
     pub name: String,
     pub next_due_at: DateTime<Utc>,
@@ -238,7 +238,7 @@ pub struct OverdueApplet {
 /// person wants to know regardless of how often the thing normally runs. The
 /// scheduler's own pass, which knows each period, is what actually advances
 /// pointers; this is the read side.
-pub async fn overdue(db: &PgPool) -> Result<Vec<OverdueApplet>> {
+pub async fn overdue(db: &PgPool) -> Result<Vec<OverdueSkill>> {
     let rows: Vec<(String, String, DateTime<Utc>)> = sqlx::query_as(
         r#"SELECT id, name, next_due_at
              FROM app_skills
@@ -254,7 +254,7 @@ pub async fn overdue(db: &PgPool) -> Result<Vec<OverdueApplet>> {
 
     Ok(rows
         .into_iter()
-        .map(|(id, name, next_due_at)| OverdueApplet {
+        .map(|(id, name, next_due_at)| OverdueSkill {
             id,
             name,
             next_due_at,

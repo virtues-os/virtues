@@ -106,7 +106,7 @@ pub async fn route(pool: &PgPool, metadata: &Value, secrets: &Value) -> Result<R
 /// the bearer to send and the address that stands in for the vendor's hosts.
 /// `None` for a credential that holds Google's own tokens, which an applet
 /// is given as they are, and for a source virtues-api does not serve.
-pub async fn applet_secrets(pool: &PgPool, source_id: &str, metadata: &Value) -> Result<Option<Value>> {
+pub async fn skill_secrets(pool: &PgPool, source_id: &str, metadata: &Value) -> Result<Option<Value>> {
     if !serves(source_id) {
         return Ok(None);
     }
@@ -250,7 +250,7 @@ mod tests {
     }
 
     #[test]
-    fn an_outlook_applet_is_sent_to_its_own_route() {
+    fn an_outlook_skill_is_sent_to_its_own_route() {
         assert_eq!(api_base("https://api.example.com/", "outlook", "c 1"), "https://api.example.com/v1/outlook/c/c%201");
         assert!(serves("outlook") && serves("google") && !serves("notion"));
         assert!(only_through_api("outlook") && !only_through_api("google"));

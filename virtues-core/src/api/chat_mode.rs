@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use sqlx::PgPool;
 use virtues_registry::models::ModelSlot;
-use crate::api::chat_applets::AppletTurn;
+use crate::api::chat_skills::SkillTurn;
 
 use crate::agent::{Thinking, TurnBudget};
 use crate::api::getting_started;
@@ -69,10 +69,10 @@ pub enum ChatMode {
     Interview,
     /// The getting-started room: its own prompt and tools, no data.
     GettingStarted,
-    /// An applet `/name` starts (`api::chat_applets`): its body, tools and
+    /// An applet `/name` starts (`api::chat_skills`): its body, tools and
     /// ceilings shape the turn. Deep research and the owner's admin shell are
     /// the shipped applets `deep-research` and `admin`.
-    Applet(AppletTurn),
+    Skill(SkillTurn),
 }
 
 /// A turn's ceilings. See [`ChatMode::limits`].
@@ -96,19 +96,19 @@ pub(crate) const RESERVED_CHAT_NAMES: &[&str] =
 impl ChatMode {
     /// The mode the client asked for. Unknown strings are ordinary chat.
     pub fn from_wire(requested: &str) -> Self {
-        use crate::api::chat_applets::{turn_named, ADMIN_APPLET, CREATE_APPLET, DEEP_RESEARCH_APPLET};
-        let applet = match requested {
+        use crate::api::chat_skills::{turn_named, ADMIN_SKILL, CREATE_SKILL, DEEP_RESEARCH_SKILL};
+        let skill = match requested {
             "chat" => return Self::Chat,
             "interview" => return Self::Interview,
             getting_started::AGENT_MODE => return Self::GettingStarted,
             // What a client from before these were applets sends, and the
             // name the skill that writes skills had until 2026-11-22.
-            "sudo" => ADMIN_APPLET,
-            "new-applet" => CREATE_APPLET,
-            "deep_research" => DEEP_RESEARCH_APPLET,
+            "sudo" => ADMIN_SKILL,
+            "new-applet" => CREATE_SKILL,
+            "deep_research" => DEEP_RESEARCH_SKILL,
             other => other,
         };
-        turn_named(applet).map_or(Self::Chat, Self::Applet)
+        turn_named(skill).map_or(Self::Chat, Self::Skill)
     }
 
     /// The mode this turn runs in. Some chats are a mode by id — never by
@@ -140,7 +140,7 @@ impl ChatMode {
             Self::Chat => "chat",
             Self::Interview => "interview",
             Self::GettingStarted => getting_started::AGENT_MODE,
-            Self::Applet(applet) => &applet.name,
+            Self::Skill(skill) => &skill.name,
         }
     }
 
@@ -165,9 +165,9 @@ impl ChatMode {
         };
         let (max_steps, budget, thinking) = match self {
             // An applet's ceilings come from its folder.
-            Self::Applet(applet) => (
-                applet.max_steps,
-                spend((applet.max_cost_usd * 1_000_000.0).round() as i64, applet.max_minutes),
+            Self::Skill(skill) => (
+                skill.max_steps,
+                spend((skill.max_cost_usd * 1_000_000.0).round() as i64, skill.max_minutes),
                 Thinking::Default,
             ),
             Self::Chat | Self::Interview | Self::GettingStarted => (
@@ -197,7 +197,7 @@ impl ChatMode {
                 let mut tools = chat_tools();
                 tools.extend(tools_named(&connected_mac_tools()));
                 // The applets it may load, when there are any.
-                tools.extend(crate::tools::use_applet::definition());
+                tools.extend(crate::tools::use_skill::definition());
                 tools
             }
             // A listener, not an agent. Exactly one tool — the finisher that
@@ -209,9 +209,9 @@ impl ChatMode {
             // introductions back. No search, no data.
             Self::GettingStarted => tools_named(getting_started::TOOLS),
             // The tools its file declares, and its own files when it has any.
-            Self::Applet(applet) => {
-                let mut tools = tools_named(&applet.tools.iter().map(String::as_str).collect::<Vec<_>>());
-                tools.extend(crate::tools::use_applet::own_files_definition(&applet.name));
+            Self::Skill(skill) => {
+                let mut tools = tools_named(&skill.tools.iter().map(String::as_str).collect::<Vec<_>>());
+                tools.extend(crate::tools::use_skill::own_files_definition(&skill.name));
                 tools
             }
         }
@@ -221,14 +221,14 @@ impl ChatMode {
     /// that lists `sudo`, which is `admin`. The reader refuses `sudo` from any
     /// other folder, and `shipped` is checked again here.
     pub fn is_sudo(&self) -> bool {
-        matches!(self, Self::Applet(a) if a.shipped && a.tools.iter().any(|t| t == "sudo"))
+        matches!(self, Self::Skill(a) if a.shipped && a.tools.iter().any(|t| t == "sudo"))
     }
 
     /// The applet a `/name` turn follows, whose files alone `use_skill`
     /// reads in it.
-    pub fn applet_name(&self) -> Option<&str> {
+    pub fn skill_name(&self) -> Option<&str> {
         match self {
-            Self::Applet(a) => Some(&a.name),
+            Self::Skill(a) => Some(&a.name),
             _ => None,
         }
     }
@@ -256,7 +256,7 @@ impl ChatMode {
     /// input tokens are served from that cache.
     pub fn slot(&self) -> ModelSlot {
         match self {
-            Self::Applet(applet) => applet.slot,
+            Self::Skill(skill) => skill.slot,
             _ => ModelSlot::Standard,
         }
     }
@@ -276,8 +276,8 @@ pub(crate) mod tests {
 
     /// An applet turn as a folder would shape it, so the Applet arm is
     /// exercised through this.
-    pub(crate) fn fixture_applet() -> ChatMode {
-        ChatMode::Applet(AppletTurn {
+    pub(crate) fn fixture_skill() -> ChatMode {
+        ChatMode::Skill(SkillTurn {
             name: "fixture".into(),
             description: "d".into(),
             body: "<fixture>body</fixture>".into(),
@@ -291,9 +291,9 @@ pub(crate) mod tests {
         })
     }
 
-    fn applet(name: &str) -> AppletTurn {
+    fn skill(name: &str) -> SkillTurn {
         match ChatMode::from_wire(name) {
-            ChatMode::Applet(a) => a,
+            ChatMode::Skill(a) => a,
             other => panic!("{name} resolved to {other:?}"),
         }
     }
@@ -348,9 +348,9 @@ pub(crate) mod tests {
     /// No applet may shadow a built-in mode's name, and each shipped one
     /// `/name` starts resolves to itself.
     #[test]
-    fn every_chat_applet_resolves_to_itself() {
+    fn every_chat_skill_resolves_to_itself() {
         let names: Vec<String> =
-            crate::applet_templates::chat_applets().into_iter().filter(|a| a.shipped).map(|a| a.name).collect();
+            crate::skill_templates::chat_skills().into_iter().filter(|a| a.shipped).map(|a| a.name).collect();
         for name in [
             "admin",
             "clarity-review",
@@ -365,18 +365,18 @@ pub(crate) mod tests {
             assert!(names.iter().any(|n| n == name), "{name} is not offered");
         }
         for name in names {
-            assert!(matches!(ChatMode::from_wire(&name), ChatMode::Applet(ref a) if a.name == name), "{name}");
+            assert!(matches!(ChatMode::from_wire(&name), ChatMode::Skill(ref a) if a.name == name), "{name}");
         }
         // An app from before the skill that writes skills was renamed still
         // reaches it by its old name.
-        assert!(matches!(ChatMode::from_wire("new-applet"), ChatMode::Applet(ref a) if a.name == "new-skill"));
+        assert!(matches!(ChatMode::from_wire("new-applet"), ChatMode::Skill(ref a) if a.name == "new-skill"));
     }
 
     /// A shipped applet `/weekly-review` starts runs as a turn shaped by its
     /// folder: its body, its tools, its `limit`.
     #[test]
-    fn weekly_review_runs_from_its_applet_folder() {
-        let ChatMode::Applet(s) = ChatMode::from_wire("weekly-review") else { panic!("not resolved") };
+    fn weekly_review_runs_from_its_skill_folder() {
+        let ChatMode::Skill(s) = ChatMode::from_wire("weekly-review") else { panic!("not resolved") };
         assert!(s.body.starts_with("<weekly_review>"), "{}", &s.body[..40.min(s.body.len())]);
         assert_eq!(s.tools, ["sql_query", "semantic_search", "get_project_item", "create_page"]);
         assert_eq!((s.max_cost_usd, s.max_minutes), (3.0, 10));
@@ -397,20 +397,20 @@ pub(crate) mod tests {
             assert_eq!(l.tool_timeout, Duration::from_secs(30));
         }
 
-        let l = ChatMode::Applet(applet("deep-research")).limits();
+        let l = ChatMode::Skill(skill("deep-research")).limits();
         assert_eq!((l.max_steps, l.budget.max_cost_micros, l.budget.max_wall_clock), (60, Some(10_000_000), secs(25)));
         assert!(l.budget.tool_caps.is_empty());
         assert_eq!(l.thinking, Thinking::Default);
         assert_eq!(l.tool_timeout, Duration::from_secs(30));
 
-        let l = ChatMode::Applet(applet("admin")).limits();
+        let l = ChatMode::Skill(skill("admin")).limits();
         assert_eq!((l.max_steps, l.budget.max_cost_micros, l.budget.max_wall_clock), (60, Some(5_000_000), secs(30)));
         assert!(l.budget.tool_caps.is_empty());
         assert_eq!(l.thinking, Thinking::Default);
         assert_eq!(l.tool_timeout, Duration::from_secs(crate::tools::sudo_shell::MAX_TIMEOUT_SECS));
 
         // The fixture's: 40 steps, $5, 15 minutes, and no sudo: it did not ship.
-        let l = fixture_applet().limits();
+        let l = fixture_skill().limits();
         assert_eq!((l.max_steps, l.budget.max_cost_micros, l.budget.max_wall_clock), (40, Some(5_000_000), secs(15)));
         assert!(l.budget.tool_caps.is_empty());
         assert_eq!(l.thinking, Thinking::Default);
@@ -429,14 +429,14 @@ pub(crate) mod tests {
         let mut chat = every.clone();
         chat.insert("use_skill".into());
         assert_eq!(tool_names(&ChatMode::Chat), chat);
-        assert_eq!(tool_names(&ChatMode::Applet(applet("admin"))), set(&["sudo", "sql_query", "sql_write"]));
+        assert_eq!(tool_names(&ChatMode::Skill(skill("admin"))), set(&["sudo", "sql_query", "sql_write"]));
         assert_eq!(
-            tool_names(&ChatMode::Applet(applet("deep-research"))),
+            tool_names(&ChatMode::Skill(skill("deep-research"))),
             set(&["think", "web_search", "semantic_search", "sql_query", "shell", "dispatch_subagents", "create_page"])
         );
         assert_eq!(tool_names(&ChatMode::Interview), set(&["write_it_up"]));
         assert_eq!(tool_names(&ChatMode::GettingStarted), set(&["skip_step", "record_introductions"]));
-        assert_eq!(tool_names(&fixture_applet()), set(&["think", "semantic_search", "sql_query"]));
+        assert_eq!(tool_names(&fixture_skill()), set(&["think", "semantic_search", "sql_query"]));
     }
 
     /// Every model step re-sends the mode's tool definitions ahead of the
@@ -578,11 +578,11 @@ pub(crate) mod tests {
             ChatMode::GettingStarted,
         ];
         modes.extend(
-            crate::applet_templates::chat_applets()
+            crate::skill_templates::chat_skills()
                 .into_iter()
                 .filter(|a| a.shipped)
-                .filter_map(|a| crate::api::chat_applets::turn_named(&a.name))
-                .map(ChatMode::Applet),
+                .filter_map(|a| crate::api::chat_skills::turn_named(&a.name))
+                .map(ChatMode::Skill),
         );
 
         let mut report = String::new();
@@ -632,26 +632,26 @@ pub(crate) mod tests {
             let want = if name == "deep-research" { ModelSlot::Deep } else { ModelSlot::Standard };
             assert_eq!(mode.slot(), want, "{name}");
         }
-        assert_eq!(fixture_applet().slot(), ModelSlot::Deep, "an applet's `model: deep` is honoured");
+        assert_eq!(fixture_skill().slot(), ModelSlot::Deep, "an applet's `model: deep` is honoured");
 
         // An applet that lists sudo but did not ship is not a sudo turn, even
         // if a folder got past the reader.
-        let ChatMode::Applet(mut not_shipped) = fixture_applet() else { unreachable!() };
+        let ChatMode::Skill(mut not_shipped) = fixture_skill() else { unreachable!() };
         not_shipped.tools.push("sudo".into());
-        assert!(!ChatMode::Applet(not_shipped.clone()).is_sudo());
+        assert!(!ChatMode::Skill(not_shipped.clone()).is_sudo());
         not_shipped.shipped = true;
-        assert!(ChatMode::Applet(not_shipped).is_sudo());
+        assert!(ChatMode::Skill(not_shipped).is_sudo());
     }
 
     /// The admin prompt moved from the chat prompt into `applets/admin`.
     /// The sudo shell starts from a clean environment (`tools::sudo_shell`),
     /// and the gate asks before the recovery key (`tools::sudo_gate`).
     #[test]
-    fn the_two_old_modes_run_from_their_applet_folders() {
-        let admin = applet("admin");
+    fn the_two_old_modes_run_from_their_skill_folders() {
+        let admin = skill("admin");
         assert!(admin.body.contains("virtues backup --init-key"));
         assert!(!admin.body.contains("$DATABASE_URL"));
-        let research = applet("deep-research");
+        let research = skill("deep-research");
         assert!(research.body.contains("Start with the think tool to plan your research approach"));
         for a in [admin, research] {
             if let Some(line) = a.body.lines().find(|l| l.contains('—')) {

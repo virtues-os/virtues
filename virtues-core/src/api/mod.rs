@@ -1,6 +1,6 @@
 //! Library-level API functions.
 
-pub mod applet_source;
+pub mod skill_source;
 pub mod annotations;
 pub mod ai_calls;
 pub mod ai_complete;
@@ -84,7 +84,7 @@ pub mod publications;
 pub mod publish_page;
 pub mod publish_chat;
 pub mod search_local;
-pub mod chat_applets;
+pub mod chat_skills;
 pub mod sky;
 pub mod calendar;
 pub mod place_review;

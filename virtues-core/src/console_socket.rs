@@ -82,7 +82,7 @@ pub fn classify(uid: u32, known: &Known) -> Option<ConsoleCaller> {
 /// The routes an agent caller may use: the console door the data verbs
 /// call (`/api/console/...`), the applet switch `virtues applet enable`
 /// flips (`PATCH /api/applets/<id>`, which takes only `enabled` from an
-/// agent: `server/api/applets.rs`), both from `cli/data.rs`'s `Console`, and
+/// agent: `server/api/skills.rs`), both from `cli/data.rs`'s `Console`, and
 /// the MCP endpoint `virtues mcp` relays to (`cli/mcp.rs`).
 pub fn agent_may(method: &axum::http::Method, path: &str) -> bool {
     path.starts_with("/api/console/")

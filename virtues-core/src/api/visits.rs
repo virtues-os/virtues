@@ -139,7 +139,7 @@ mod tests {
     /// An app built before the rename still sends `applet`, which is kept
     /// as `skill`.
     #[sqlx::test]
-    async fn a_visit_sent_as_applet_is_kept_as_skill(pool: PgPool) {
+    async fn a_visit_sent_as_skill_is_kept_as_skill(pool: PgPool) {
         record_visit(&pool, RecordVisitRequest { kind: "applet".into(), record_id: "tea-log".into() }).await.unwrap();
         let kind: String = sqlx::query_scalar("SELECT kind FROM app_visits").fetch_one(&pool).await.unwrap();
         assert_eq!(kind, "skill");

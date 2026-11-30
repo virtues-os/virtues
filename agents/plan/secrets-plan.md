@@ -37,7 +37,7 @@ which needed somewhere to keep site sessions.
 - **Developer overrides in the environment.** `VIRTUES_API_KEY` is a dev
   override of the box's linked key, read at five call sites in four files:
   `virtues_api/client.rs`, `api/subscription.rs` (twice), `maps/sync.rs`, and
-  `applet_runner/mod.rs`, which passes it to shipped applets only. A box keeps
+  `skill_runner/mod.rs`, which passes it to shipped applets only. A box keeps
   the real key as the `virtues_api` source row. `AI_GATEWAY_API_KEY` is read
   in core only by tests that spend real money. These stay environment
   variables. They are not owner secrets.
@@ -99,7 +99,7 @@ change for it, because `kind` already says which rows it would cover.
 - **Shipped code acts as the owner; other code runs in the sandbox.** Shipped
   applet code runs directly as the box user and can do what the owner can do.
   Code from an import or written by the assistant runs in a transient unit
-  (`applet_runner/sandboxed.rs`): a throwaway user, the box's data hidden, no
+  (`skill_runner/sandboxed.rs`): a throwaway user, the box's data hidden, no
   network unless the owner allowed hosts on its page, the restricted writer
   login for SQL, and only the keys it declares. A release build without
   systemd refuses to run it.
@@ -107,7 +107,7 @@ change for it, because `kind` already says which rows it would cover.
   applet's `SKILL.md` lists `secrets: OPENAI_API_KEY` under `metadata`; the
   runner reads those `env` rows and sets them for that run alone. The box key
   goes only to the shipped applets in `VAULT_KEY_APPLETS`
-  (`applet_templates/skill.rs`), a list in the code that no folder can join.
+  (`skill_templates/skill.rs`), a list in the code that no folder can join.
   An undeclared value is never passed. A declared one that is missing fails
   the run with "Add OPENAI_API_KEY in Settings, under Keys." Any applet gets
   the keys it declares, with no allow per applet: on 2026-10-28 the owner

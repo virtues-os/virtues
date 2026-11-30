@@ -4,7 +4,7 @@
 //! same PATH and the same passwordless sudo the web terminal (`/ws/terminal`)
 //! gives a person. The boundaries are elsewhere:
 //!
-//! - only a shipped applet may list the tool (`applet_templates::skill`), and
+//! - only a shipped applet may list the tool (`skill_templates::skill`), and
 //!   only `admin` does; a chat turn it starts is the only sudo turn
 //!   (`ChatMode::is_sudo`)
 //! - the executor refuses it unless the turn's context says sudo, so a model

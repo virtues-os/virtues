@@ -1,7 +1,7 @@
 //! The `applet` tool: list, get, setup, edit, run and delete, chosen by its
-//! `action`. Setup lives in `applet_setup`; the rest wrap the same core
-//! helpers the HTTP layer uses in `crate::scheduler::applets` +
-//! `crate::applet_runner`.
+//! `action`. Setup lives in `skill_setup`; the rest wrap the same core
+//! helpers the HTTP layer uses in `crate::scheduler::skills` +
+//! `crate::skill_runner`.
 //!
 //! System-row edit/delete protection is enforced inside the core helpers, so
 //! these can just forward user input. The tool layer's job is parameter
@@ -10,10 +10,10 @@
 use sqlx::PgPool;
 
 use super::executor::{ToolContext, ToolError, ToolResult};
-use crate::applet_runner::{AppletRunStatus, RunnerDeps};
-use crate::scheduler::applets;
+use crate::skill_runner::{SkillRunStatus, RunnerDeps};
+use crate::scheduler::skills;
 use crate::server::yjs::YjsState;
-use virtues_registry::tools::APPLET_READ_ACTIONS;
+use virtues_registry::tools::SKILL_READ_ACTIONS;
 
 /// The `applet` tool's `action`.
 pub fn action(arguments: &serde_json::Value) -> Option<&str> {
@@ -22,7 +22,7 @@ pub fn action(arguments: &serde_json::Value) -> Option<&str> {
 
 /// Whether the call only reads (list or get).
 pub fn is_read(arguments: &serde_json::Value) -> bool {
-    action(arguments).is_some_and(|a| APPLET_READ_ACTIONS.contains(&a))
+    action(arguments).is_some_and(|a| SKILL_READ_ACTIONS.contains(&a))
 }
 
 /// Run one `applet` call. A running applet may only read: it runs ungated,
@@ -39,7 +39,7 @@ pub async fn execute(
             "action is required: list, get, setup, edit, run or delete".into(),
         ));
     };
-    if context.applet_id.is_some() && !APPLET_READ_ACTIONS.contains(&action.as_str()) {
+    if context.skill_id.is_some() && !SKILL_READ_ACTIONS.contains(&action.as_str()) {
         return Err(ToolError::InvalidParameters(format!(
             "a running applet may list and get applets, not {action} them"
         )));
@@ -49,16 +49,16 @@ pub async fn execute(
         args.remove("action");
     }
     match action.as_str() {
-        "list" => list_applets(pool, arguments).await,
-        "get" => get_applet(pool, arguments).await,
-        "setup" => super::applet_setup::execute(pool, arguments).await,
-        "edit" => edit_applet(pool, arguments).await,
-        "delete" => delete_applet(pool, arguments).await,
+        "list" => list_skills(pool, arguments).await,
+        "get" => get_skill(pool, arguments).await,
+        "setup" => super::skill_setup::execute(pool, arguments).await,
+        "edit" => edit_skill(pool, arguments).await,
+        "delete" => delete_skill(pool, arguments).await,
         "run" => {
             let yjs = yjs.ok_or_else(|| {
                 ToolError::ExecutionFailed("running an applet needs YjsState; this executor was built without it".into())
             })?;
-            run_applet(pool, yjs, arguments, context).await
+            run_skill(pool, yjs, arguments, context).await
         }
         other => Err(ToolError::InvalidParameters(format!(
             "unknown action {other:?}: use list, get, setup, edit, run or delete"
@@ -82,7 +82,7 @@ fn map_err(e: crate::error::Error) -> ToolError {
 /// - `owner`: `"system"` or `"user"`
 /// - `enabled`: bool
 /// - `trigger`: one of `cron|manual|tool|webhook|message`
-pub async fn list_applets(
+pub async fn list_skills(
     pool: &PgPool,
     arguments: serde_json::Value,
 ) -> Result<ToolResult, ToolError> {
@@ -95,7 +95,7 @@ pub async fn list_applets(
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
 
-    let all = applets::get_all_applets(pool).await.map_err(map_err)?;
+    let all = skills::get_all_skills(pool).await.map_err(map_err)?;
     let mut items = Vec::with_capacity(all.len());
     for a in all {
         // Archived applets (lifecycle complete) are hidden by default —
@@ -118,7 +118,7 @@ pub async fn list_applets(
                 continue;
             }
         }
-        let last = applets::last_run(pool, &a.id).await.ok().flatten();
+        let last = skills::last_run(pool, &a.id).await.ok().flatten();
         items.push(serde_json::json!({
             "id": a.id,
             "name": a.name,
@@ -143,7 +143,7 @@ pub async fn list_applets(
 }
 
 /// get: a single action with its last 10 runs inlined.
-pub async fn get_applet(
+pub async fn get_skill(
     pool: &PgPool,
     arguments: serde_json::Value,
 ) -> Result<ToolResult, ToolError> {
@@ -152,11 +152,11 @@ pub async fn get_applet(
         .and_then(|v| v.as_str())
         .ok_or_else(|| ToolError::InvalidParameters("id is required".into()))?;
     // An id from before ids became skill names resolves to the current one.
-    let current = applets::current_id(pool, id).await.map_err(map_err)?;
+    let current = skills::current_id(pool, id).await.map_err(map_err)?;
     let id = current.as_str();
 
-    let action = applets::get_applet(pool, id).await.map_err(map_err)?;
-    let runs = applets::query_runs(pool, Some(id), None, 10)
+    let action = skills::get_skill(pool, id).await.map_err(map_err)?;
+    let runs = skills::query_runs(pool, Some(id), None, 10)
         .await
         .map_err(map_err)?;
 
@@ -168,7 +168,7 @@ pub async fn get_applet(
 
 /// edit: a partial update. System rows accept only `enabled`,
 /// `schedule`, `config`, `memory`; user rows accept all fields.
-pub async fn edit_applet(
+pub async fn edit_skill(
     pool: &PgPool,
     arguments: serde_json::Value,
 ) -> Result<ToolResult, ToolError> {
@@ -177,7 +177,7 @@ pub async fn edit_applet(
         .and_then(|v| v.as_str())
         .ok_or_else(|| ToolError::InvalidParameters("id is required".into()))?;
     // An id from before ids became skill names resolves to the current one.
-    let current = applets::current_id(pool, id).await.map_err(map_err)?;
+    let current = skills::current_id(pool, id).await.map_err(map_err)?;
     let id = current.as_str();
     let patch = arguments
         .get("patch")
@@ -191,7 +191,7 @@ pub async fn edit_applet(
             "`{key}` is part of what the applet is: change it with setup and the applet's name. `edit` takes `enabled` and `memory`."
         )));
     }
-    let updated = applets::update_applet(pool, id, &patch)
+    let updated = skills::update_skill(pool, id, &patch)
         .await
         .map_err(map_err)?;
     Ok(ToolResult::success(serde_json::json!({
@@ -200,7 +200,7 @@ pub async fn edit_applet(
 }
 
 /// delete: remove a user-owned action. System rows are refused.
-pub async fn delete_applet(
+pub async fn delete_skill(
     pool: &PgPool,
     arguments: serde_json::Value,
 ) -> Result<ToolResult, ToolError> {
@@ -209,13 +209,13 @@ pub async fn delete_applet(
         .and_then(|v| v.as_str())
         .ok_or_else(|| ToolError::InvalidParameters("id is required".into()))?;
     // An id from before ids became skill names resolves to the current one.
-    let current = applets::current_id(pool, id).await.map_err(map_err)?;
+    let current = skills::current_id(pool, id).await.map_err(map_err)?;
     let id = current.as_str();
 
     // Full teardown (row + on-disk folder) lives in `applets::delete_applet`.
     // The tool keeps the applet's data by default — dropping owned tables is a
     // user decision made on the delete confirm, not something the model does.
-    applets::delete_applet(pool, id, false)
+    skills::delete_skill(pool, id, false)
         .await
         .map_err(map_err)?;
 
@@ -241,7 +241,7 @@ fn run_trigger(context: &ToolContext) -> &'static str {
 /// Optional `payload` is forwarded to the runner; optional `date` goes into
 /// the payload as `date` for actions that accept a date override (e.g.
 /// `day_summary_eod`). It is never written to the row, so it lasts one run.
-pub async fn run_applet(
+pub async fn run_skill(
     pool: &PgPool,
     yjs: &YjsState,
     arguments: serde_json::Value,
@@ -252,7 +252,7 @@ pub async fn run_applet(
         .and_then(|v| v.as_str())
         .ok_or_else(|| ToolError::InvalidParameters("id is required".into()))?;
     // An id from before ids became skill names resolves to the current one.
-    let current = applets::current_id(pool, id).await.map_err(map_err)?;
+    let current = skills::current_id(pool, id).await.map_err(map_err)?;
     let id = current.as_str();
 
     let payload = with_date(arguments.get("payload").cloned(), arguments.get("date").and_then(|v| v.as_str()));
@@ -262,20 +262,20 @@ pub async fn run_applet(
         yjs: yjs.clone(),
     };
 
-    let result = crate::applet_runner::run_applet(&deps, id, run_trigger(context), payload.as_ref())
+    let result = crate::skill_runner::run_skill(&deps, id, run_trigger(context), payload.as_ref())
         .await
         .map_err(|e| ToolError::ExecutionFailed(e.to_string()))?;
 
     let status_label = match result.status {
-        AppletRunStatus::Success => "success",
-        AppletRunStatus::Skipped => "skipped",
-        AppletRunStatus::Failed => "error",
-        AppletRunStatus::BudgetExceeded => "budget_exceeded",
-        AppletRunStatus::NotFound => "not_found",
-        AppletRunStatus::Forbidden => "forbidden",
+        SkillRunStatus::Success => "success",
+        SkillRunStatus::Skipped => "skipped",
+        SkillRunStatus::Failed => "error",
+        SkillRunStatus::BudgetExceeded => "budget_exceeded",
+        SkillRunStatus::NotFound => "not_found",
+        SkillRunStatus::Forbidden => "forbidden",
         // Tool-call dispatch awaits the full run via `run_applet`, never
         // `run_applet_detached`, so this arm is unreachable in practice.
-        AppletRunStatus::Running => "running",
+        SkillRunStatus::Running => "running",
     };
 
     Ok(ToolResult::success(serde_json::json!({
@@ -314,13 +314,13 @@ mod tests {
     }
 
     #[test]
-    fn the_console_runs_an_applet_manually() {
+    fn the_console_runs_an_skill_manually() {
         let console = ToolContext { console: true, ..Default::default() };
         assert_eq!(run_trigger(&console), "manual");
     }
 
     #[test]
-    fn chat_runs_an_applet_as_a_tool() {
+    fn chat_runs_an_skill_as_a_tool() {
         assert_eq!(run_trigger(&ToolContext::default()), "tool");
     }
 }

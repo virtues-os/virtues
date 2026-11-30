@@ -1,5 +1,5 @@
 //! One headless pass of the agent loop: no person watching, no stream to a
-//! client. Skill runs (`agent::applet_runner`) go through [`run_headless`]. Each caller
+//! client. Skill runs (`agent::skill_runner`) go through [`run_headless`]. Each caller
 //! builds its own prompt and decides what the outcome means; this module
 //! loads the chat, runs the loop under a spend ceiling, records every model
 //! call in `app_ai_calls`, and posts the reply to the chat.
@@ -33,7 +33,7 @@ pub struct HeadlessJob<'a> {
     /// `app_ai_calls.feature` for the run's model calls.
     pub feature: &'static str,
     /// `app_ai_calls.applet_run_id`, for an applet run.
-    pub applet_run_id: Option<String>,
+    pub skill_run_id: Option<String>,
 }
 
 /// What a headless run did.
@@ -56,7 +56,7 @@ pub struct HeadlessOutcome {
     pub error: Option<String>,
     /// Pages the run wrote, in the order it wrote them, each with whether
     /// the run made it or changed one that was there.
-    pub pages_written: Vec<(String, crate::scheduler::applets::RunChange)>,
+    pub pages_written: Vec<(String, crate::scheduler::skills::RunChange)>,
 }
 
 /// The model for a slot: the owner's pin when they have one, else the
@@ -174,7 +174,7 @@ pub async fn run_headless_with(
                     cost_micros: cost,
                     route: answered.route,
                     chat_id: chat_id.clone(),
-                    applet_run_id: job.applet_run_id.clone(),
+                    skill_run_id: job.skill_run_id.clone(),
                 };
                 if let Err(e) = crate::api::ai_calls::record_ai_call(pool, &call).await {
                     // A cost row we failed to write must not fail the run
@@ -190,8 +190,8 @@ pub async fn run_headless_with(
                 tracing::info!(label, cost_micros = out.cost_micros, cap, "headless run hit its spend ceiling");
                 out.budget_stopped = Some(format!(
                     "stopped at the spend ceiling: {} of {} used after {} step{}",
-                    crate::applet_runner::limits::format_usd(out.cost_micros),
-                    crate::applet_runner::limits::format_usd(cap),
+                    crate::skill_runner::limits::format_usd(out.cost_micros),
+                    crate::skill_runner::limits::format_usd(cap),
                     total_steps.max(1),
                     if total_steps == 1 { "" } else { "s" }
                 ));
@@ -263,11 +263,11 @@ fn page_written<'a>(tool: &str, success: bool, result: &'a serde_json::Value) ->
 
 /// Whether a page tool made its page or changed one that was there:
 /// `create_page` makes one, and the others edit a page that exists.
-fn page_change(tool: &str) -> crate::scheduler::applets::RunChange {
+fn page_change(tool: &str) -> crate::scheduler::skills::RunChange {
     if tool == "create_page" {
-        crate::scheduler::applets::RunChange::Made
+        crate::scheduler::skills::RunChange::Made
     } else {
-        crate::scheduler::applets::RunChange::Changed
+        crate::scheduler::skills::RunChange::Changed
     }
 }
 
@@ -367,7 +367,7 @@ mod tests {
     /// `create_page` makes a page; the other page tools change one.
     #[test]
     fn a_new_page_is_made_and_an_edit_is_a_change() {
-        use crate::scheduler::applets::RunChange;
+        use crate::scheduler::skills::RunChange;
         assert_eq!(page_change("create_page"), RunChange::Made);
         assert_eq!(page_change("edit_page"), RunChange::Changed);
         assert_eq!(page_change("revise_article"), RunChange::Changed);

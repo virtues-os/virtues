@@ -18,8 +18,8 @@
 use sqlx::PgPool;
 
 use super::executor::{ToolError, ToolResult};
-use crate::applet_templates::SetupTarget;
-use crate::scheduler::applets;
+use crate::skill_templates::SetupTarget;
+use crate::scheduler::skills;
 
 const VIEW_MAX: usize = 48 * 1024;
 const TABLES_MAX: usize = 16 * 1024;
@@ -137,7 +137,7 @@ async fn plan(pool: &PgPool, draft: &Draft) -> Result<Plan, Vec<serde_json::Valu
         return Err(vec![finding("name", "the name has no letters or digits", Some("a few words, such as `Water log`"))]);
     }
     let slug = spec.replace('-', "_");
-    let target = crate::applet_templates::setup_target(&spec);
+    let target = crate::skill_templates::setup_target(&spec);
 
     // The file before and after.
     let (existed, before, shipped_text) = match &target {
@@ -147,14 +147,14 @@ async fn plan(pool: &PgPool, draft: &Draft) -> Result<Plan, Vec<serde_json::Valu
                 let Some(Some(description)) = draft.sent("description") else {
                     return Err(vec![finding("description", "a new applet needs a description", Some("one sentence: what it does for the person, and when to use it"))]);
                 };
-                let md = crate::applet_templates::SkillMd { name: spec.clone(), description: description.clone(), ..Default::default() };
-                (false, crate::applet_templates::render_skill_md(&md).map_err(|e| vec![finding("name", &e, None)])?, None)
+                let md = crate::skill_templates::SkillMd { name: spec.clone(), description: description.clone(), ..Default::default() };
+                (false, crate::skill_templates::render_skill_md(&md).map_err(|e| vec![finding("name", &e, None)])?, None)
             }
         },
         SetupTarget::Shipped { dir, .. } => {
-            let (shipped, over) = crate::applet_templates::shipped_and_override(dir).map_err(|e| vec![finding("name", &e.to_string(), None)])?;
+            let (shipped, over) = crate::skill_templates::shipped_and_override(dir).map_err(|e| vec![finding("name", &e.to_string(), None)])?;
             let current = match &over {
-                Some(o) => crate::applet_templates::overlay(&shipped, o).map_err(|e| vec![finding("name", &e, None)])?,
+                Some(o) => crate::skill_templates::overlay(&shipped, o).map_err(|e| vec![finding("name", &e, None)])?,
                 None => shipped.clone(),
             };
             for (key, param) in [("gate", "gate"), ("allowed-tools", "tools")] {
@@ -175,7 +175,7 @@ async fn plan(pool: &PgPool, draft: &Draft) -> Result<Plan, Vec<serde_json::Valu
     let text = write_keys(&before, draft, existed, shipped_text.is_some()).map_err(|e| vec![finding("name", &e, None)])?;
 
     // Each key's own checks.
-    let prompt = crate::applet_templates::key_value(&text, "prompt");
+    let prompt = crate::skill_templates::key_value(&text, "prompt");
     let has_view = draft.view.is_some() || matches!(&target, SetupTarget::Own { folder, .. } if folder.join("view.html").is_file());
     if prompt.is_none() && !has_view && shipped_text.is_none() {
         findings.push(finding("prompt", "an applet needs a `prompt` (something to do) or a `view` (something to show)", None));
@@ -226,10 +226,10 @@ async fn plan(pool: &PgPool, draft: &Draft) -> Result<Plan, Vec<serde_json::Valu
             findings.push(finding("gate", "`gate` is the SQL alone", Some("leave out `sql`: `select 1 where (…)`")));
         } else {
             // A data trigger's rows are `new_rows`, empty here.
-            let new_rows = crate::applet_templates::key_value(&text, "trigger")
-                .and_then(|t| crate::applet_templates::watch_in(&t))
+            let new_rows = crate::skill_templates::key_value(&text, "trigger")
+                .and_then(|t| crate::skill_templates::watch_in(&t))
                 .and_then(|watch| crate::scheduler::watch::Batch::empty(watch).cte().ok());
-            if let Err(e) = explain_run_sql(pool, gate, new_rows.as_deref(), &format!("{}{slug}", crate::scheduler::applets::SKILL_SCHEMA_PREFIX)).await {
+            if let Err(e) = explain_run_sql(pool, gate, new_rows.as_deref(), &format!("{}{slug}", crate::scheduler::skills::SKILL_SCHEMA_PREFIX)).await {
                 let suggestion = did_you_mean(pool, &e).await;
                 findings.push(finding("gate", &e, suggestion.as_deref()));
             }
@@ -238,8 +238,8 @@ async fn plan(pool: &PgPool, draft: &Draft) -> Result<Plan, Vec<serde_json::Valu
     // A data trigger's rows are `new_rows`. A gate that reads the watched
     // table itself sees all of it, so once one row matches it is true on
     // every batch after.
-    let watch = crate::applet_templates::key_value(&text, "trigger").and_then(|t| crate::applet_templates::watch_in(&t));
-    if let (Some(watch), Some(gate)) = (watch, crate::applet_templates::key_value(&text, "gate")) {
+    let watch = crate::skill_templates::key_value(&text, "trigger").and_then(|t| crate::skill_templates::watch_in(&t));
+    if let (Some(watch), Some(gate)) = (watch, crate::skill_templates::key_value(&text, "gate")) {
         if reads_table_not_new_rows(&gate, &watch.table) {
             findings.push(finding(
                 "gate",
@@ -253,10 +253,10 @@ async fn plan(pool: &PgPool, draft: &Draft) -> Result<Plan, Vec<serde_json::Valu
         if tables.len() > TABLES_MAX {
             findings.push(finding("tables", "the tables are over 16 KB", None));
         } else {
-            match crate::tools::applet_schema::delta(pool, tables, &slug).await {
+            match crate::tools::skill_schema::delta(pool, tables, &slug).await {
                 Err(e) => findings.push(finding("tables", &e, None)),
                 Ok(None) => {}
-                Ok(Some(ddl)) => match crate::tools::applet_schema::check(pool, &ddl, &slug).await {
+                Ok(Some(ddl)) => match crate::tools::skill_schema::check(pool, &ddl, &slug).await {
                     Err(e) => findings.push(finding("tables", &e, None)),
                     Ok(()) => migration = Some(ddl),
                 },
@@ -269,14 +269,14 @@ async fn plan(pool: &PgPool, draft: &Draft) -> Result<Plan, Vec<serde_json::Valu
         SetupTarget::Own { folder, rel } => (folder.clone(), rel.clone(), false),
         SetupTarget::Shipped { folder, dir } => (folder.clone(), dir.clone(), true),
     };
-    if let Err(problems) = crate::applet_templates::read_skill_md(&text, &folder, &dir, shipped) {
+    if let Err(problems) = crate::skill_templates::read_skill_md(&text, &folder, &dir, shipped) {
         findings.extend(problems.iter().map(|p| finding(key_named(p), p, None)));
     }
     // The checks above name each key a built-in applet cannot take. The
     // override's own refusal is for a key they miss, so it is the only
     // finding only when they found nothing.
     let override_text = match &shipped_text {
-        Some(s) => match crate::applet_templates::override_between(s, &text) {
+        Some(s) => match crate::skill_templates::override_between(s, &text) {
             Ok(o) => o,
             Err(_) if !findings.is_empty() => None,
             Err(e) => return Err(vec![finding(key_named(&e), &e, None)]),
@@ -299,7 +299,7 @@ fn write_keys(before: &str, draft: &Draft, existed: bool, shipped: bool) -> Resu
     // through setup moves it to `gate`, unless this save sets one.
     // TODO(2026-11-29): remove with the reader's `run: sql` (skill.rs).
     if !shipped {
-        if let Some(sql) = crate::applet_templates::key_value(before, "run").and_then(|r| r.strip_prefix("sql ").map(str::to_string)) {
+        if let Some(sql) = crate::skill_templates::key_value(before, "run").and_then(|r| r.strip_prefix("sql ").map(str::to_string)) {
             keys.push(("run", None));
             if draft.sent("gate").is_none() {
                 keys.push(("gate", Some(sql.trim().to_string())));
@@ -316,11 +316,11 @@ fn write_keys(before: &str, draft: &Draft, existed: bool, shipped: bool) -> Resu
             keys.push(("model", Some("lite".into())));
         }
     }
-    let text = crate::applet_templates::with_keys(before, &keys)?;
-    if shipped || crate::applet_templates::key_value(&text, "prompt").is_none() {
+    let text = crate::skill_templates::with_keys(before, &keys)?;
+    if shipped || crate::skill_templates::key_value(&text, "prompt").is_none() {
         return Ok(text);
     }
-    let limit = crate::applet_templates::key_value(&text, "limit");
+    let limit = crate::skill_templates::key_value(&text, "limit");
     if limit.as_deref().is_some_and(|l| l.split(',').any(|p| p.trim().starts_with('$') && p.contains("per day"))) {
         return Ok(text);
     }
@@ -328,7 +328,7 @@ fn write_keys(before: &str, draft: &Draft, existed: bool, shipped: bool) -> Resu
         Some(l) => format!("{l}, {DEFAULT_DAILY_LIMIT}"),
         None => DEFAULT_DAILY_LIMIT.to_string(),
     };
-    crate::applet_templates::with_keys(&text, &[("limit", Some(with_daily))])
+    crate::skill_templates::with_keys(&text, &[("limit", Some(with_daily))])
 }
 
 /// Whether a gate names `table` and not `new_rows`, by whole identifiers.
@@ -387,7 +387,7 @@ pub async fn execute(pool: &PgPool, arguments: serde_json::Value) -> Result<Tool
                     .map_err(|e| ToolError::ExecutionFailed(format!("could not write the view: {e}")))?;
             }
             if let Some(ddl) = &plan.migration {
-                use crate::tools::applet_schema as schema;
+                use crate::tools::skill_schema as schema;
                 let already = schema::applied(pool, &plan.name).await.map_err(ToolError::ExecutionFailed)?;
                 let on_disk = schema::versions_on_disk(folder).iter().map(|(v, _, _)| *v).max().unwrap_or(0);
                 let version = match schema::classify(ddl, &already) {
@@ -400,16 +400,16 @@ pub async fn execute(pool: &PgPool, arguments: serde_json::Value) -> Result<Tool
                     .map_err(|e| ToolError::ExecutionFailed(format!("could not write the tables: {e}")))?;
                 schema_version = Some(version);
             }
-            crate::applet_templates::write_skill_md(folder, &plan.text).map_err(write)?;
+            crate::skill_templates::write_skill_md(folder, &plan.text).map_err(write)?;
             (rel.clone(), false)
         }
         SetupTarget::Shipped { dir, .. } => {
-            let _reconcile = crate::applet_templates::reconcile_lock().lock().await;
-            crate::applet_templates::set_override(dir, plan.override_text.as_deref()).map_err(write)?;
+            let _reconcile = crate::skill_templates::reconcile_lock().lock().await;
+            crate::skill_templates::set_override(dir, plan.override_text.as_deref()).map_err(write)?;
             (format!("{dir} (your changes to the built-in applet)"), true)
         }
     };
-    crate::applet_templates::reload_and_reconcile(pool)
+    crate::skill_templates::reload_and_reconcile(pool)
         .await
         .map_err(|e| ToolError::ExecutionFailed(format!("reconcile failed: {e}")))?;
 
@@ -417,14 +417,14 @@ pub async fn execute(pool: &PgPool, arguments: serde_json::Value) -> Result<Tool
         SetupTarget::Own { folder, rel } => (folder.clone(), rel.clone()),
         SetupTarget::Shipped { folder, dir } => (folder.clone(), dir.clone()),
     };
-    let (applet_id, schedule, until, chat_started, left_out) = crate::applet_templates::read_skill_md(&plan.text, &folder, &dir, shipped)
+    let (skill_id, schedule, until, chat_started, left_out) = crate::skill_templates::read_skill_md(&plan.text, &folder, &dir, shipped)
         .map_err(|p| ToolError::ExecutionFailed(p.join(" ")))?;
 
     // Reconcile ran the new migration in its replay pass. Confirm it landed
     // rather than trusting that it did: an apply that quietly did nothing
     // must never be reported as success.
     if let Some(version) = schema_version {
-        let landed = crate::tools::applet_schema::applied(pool, &applet_id)
+        let landed = crate::tools::skill_schema::applied(pool, &skill_id)
             .await
             .unwrap_or_default()
             .iter()
@@ -435,32 +435,32 @@ pub async fn execute(pool: &PgPool, arguments: serde_json::Value) -> Result<Tool
                 "error": format!("the applet was saved but its tables (version {version}) did not apply; the box's log has the error"),
             })));
         }
-        let _ = crate::server::faces::ensure_applet_db_grants(pool).await;
+        let _ = crate::server::faces::ensure_skill_db_grants(pool).await;
     }
 
     // Setting an applet up again re-arms one that finished. Reconcile never
     // un-archives (that would resurrect one-shots on every boot).
     if plan.existed {
-        let _ = applets::unarchive_applet(pool, &applet_id).await;
+        let _ = skills::unarchive_skill(pool, &skill_id).await;
     }
     // The applet is saved by now, so a failed read back does not fail the
     // setup. It is logged, and the card says on, which is how setup leaves a
     // new applet.
-    let made = match applets::get_applet(pool, &applet_id).await {
+    let made = match skills::get_skill(pool, &skill_id).await {
         Ok(a) => Some(a),
         Err(e) => {
-            tracing::error!(applet_id, error = %e, "could not read the applet back after setup");
+            tracing::error!(skill_id, error = %e, "could not read the applet back after setup");
             None
         }
     };
     let enabled = made.as_ref().map(|a| a.enabled).unwrap_or(true);
 
     // ---- What the card shows -----------------------------------------------
-    let has_prompt = crate::applet_templates::key_value(&plan.text, "prompt").is_some();
-    let has_tables = plan.migration.is_some() || folder.join(crate::tools::applet_schema::TABLES_DIR).is_dir();
+    let has_prompt = crate::skill_templates::key_value(&plan.text, "prompt").is_some();
+    let has_tables = plan.migration.is_some() || folder.join(crate::tools::skill_schema::TABLES_DIR).is_dir();
     let mut capabilities = vec!["reads your records".to_string()];
     if has_tables {
-        capabilities.push(format!("keeps its own tables in {}{}", crate::scheduler::applets::SKILL_SCHEMA_PREFIX, plan.slug));
+        capabilities.push(format!("keeps its own tables in {}{}", crate::scheduler::skills::SKILL_SCHEMA_PREFIX, plan.slug));
     }
     let has_view = draft.view.is_some() || folder.join("view.html").is_file();
     if has_view {
@@ -474,12 +474,12 @@ pub async fn execute(pool: &PgPool, arguments: serde_json::Value) -> Result<Tool
 
     Ok(ToolResult::success(serde_json::json!({
         "status": if plan.existed { "updated" } else { "created" },
-        "applet_id": applet_id,
+        "applet_id": skill_id,
         "name": draft.name,
         "folder": folder_label,
-        "tables_schema": has_tables.then(|| format!("{}{}", crate::scheduler::applets::SKILL_SCHEMA_PREFIX, plan.slug)),
+        "tables_schema": has_tables.then(|| format!("{}{}", crate::scheduler::skills::SKILL_SCHEMA_PREFIX, plan.slug)),
         "enabled": enabled,
-        "description": crate::applet_templates::key_value(&plan.text, "description"),
+        "description": crate::skill_templates::key_value(&plan.text, "description"),
         "schedule": schedule,
         "lifecycle": until.as_deref().map(|u| if u.eq_ignore_ascii_case("once") { "once" } else { "until" }).unwrap_or("forever"),
         "capabilities": capabilities,
@@ -677,7 +677,7 @@ mod tests {
     /// The keys go into the file by the file's own names, and a new applet's
     /// defaults are written where the owner can see them.
     #[test]
-    fn a_new_applet_is_its_keys_and_visible_defaults() {
+    fn a_new_skill_is_its_keys_and_visible_defaults() {
         let d = draft(serde_json::json!({
             "name": "Water log",
             "description": "Counts the glasses of water you drink. Use when someone says they drank water.",
@@ -685,14 +685,14 @@ mod tests {
             "trigger": "every day at 21:00",
             "tools": ["sql_query", "sql_write"],
         }));
-        let before = crate::applet_templates::render_skill_md(&crate::applet_templates::SkillMd {
+        let before = crate::skill_templates::render_skill_md(&crate::skill_templates::SkillMd {
             name: "water-log".into(),
             description: "Counts the glasses of water you drink. Use when someone says they drank water.".into(),
             ..Default::default()
         })
         .unwrap();
         let text = write_keys(&before, &d, false, false).unwrap();
-        let read = |k: &str| crate::applet_templates::key_value(&text, k);
+        let read = |k: &str| crate::skill_templates::key_value(&text, k);
         assert_eq!(read("trigger").as_deref(), Some("every day at 21:00"));
         assert_eq!(read("allowed-tools").as_deref(), Some("sql_query sql_write"));
         assert_eq!(read("invoke").as_deref(), Some("assistant"));
@@ -704,11 +704,11 @@ mod tests {
         // keeps it.
         let d = draft(serde_json::json!({ "name": "Water log", "limit": "$0.25 per run, $2 per day" }));
         let again = write_keys(&text, &d, true, false).unwrap();
-        assert_eq!(crate::applet_templates::key_value(&again, "limit").as_deref(), Some("$0.25 per run, $2 per day"));
-        assert_eq!(crate::applet_templates::key_value(&again, "trigger").as_deref(), Some("every day at 21:00"));
+        assert_eq!(crate::skill_templates::key_value(&again, "limit").as_deref(), Some("$0.25 per run, $2 per day"));
+        assert_eq!(crate::skill_templates::key_value(&again, "trigger").as_deref(), Some("every day at 21:00"));
         let d = draft(serde_json::json!({ "name": "Water log", "limit": "$0.25 per run" }));
         let capped = write_keys(&text, &d, true, false).unwrap();
-        assert_eq!(crate::applet_templates::key_value(&capped, "limit").as_deref(), Some("$0.25 per run, $1 per day"));
+        assert_eq!(crate::skill_templates::key_value(&capped, "limit").as_deref(), Some("$0.25 per run, $1 per day"));
     }
 
     #[test]
@@ -722,9 +722,9 @@ mod tests {
     /// trigger to fill it, and is a finding when it has none.
     #[sqlx::test]
     async fn run_sql_reads_new_rows_only_with_a_data_trigger(pool: PgPool) {
-        crate::server::faces::ensure_applet_db_grants(&pool).await.unwrap();
+        crate::server::faces::ensure_skill_db_grants(&pool).await.unwrap();
         let sql = "select title from new_rows where title ilike '%review%'";
-        let watch = crate::applet_templates::watch_in("every day at 07:00, new data_calendar_event").expect("a data trigger");
+        let watch = crate::skill_templates::watch_in("every day at 07:00, new data_calendar_event").expect("a data trigger");
         let cte = crate::scheduler::watch::Batch::empty(watch).cte().unwrap();
         assert_eq!(explain_run_sql(&pool, sql, Some(&cte), "skill_reviews").await, Ok(()));
         let e = explain_run_sql(&pool, sql, None, "skill_reviews").await.unwrap_err();
@@ -748,7 +748,7 @@ mod tests {
     /// Setup says so when a data-triggered gate reads the watched table.
     #[sqlx::test]
     async fn setup_finds_a_gate_that_skips_new_rows(pool: PgPool) {
-        crate::server::faces::ensure_applet_db_grants(&pool).await.unwrap();
+        crate::server::faces::ensure_skill_db_grants(&pool).await.unwrap();
         let draft = |gate: &str| {
             Draft::parse(&serde_json::json!({
                 "name": "Heart alert", "description": "Tells you when your heart rate runs high.",
@@ -770,14 +770,14 @@ mod tests {
         let before = "---\nname: water\ndescription: Reminds you to drink water.\nmetadata:\n  trigger: every day at 12:00\n  run: sql select 1\n---\nRemind me.\n";
         let draft = Draft::parse(&serde_json::json!({ "name": "water", "limit": "$1 per day" })).unwrap();
         let after = write_keys(before, &draft, true, false).unwrap();
-        assert_eq!(crate::applet_templates::key_value(&after, "gate").as_deref(), Some("select 1"));
-        assert_eq!(crate::applet_templates::key_value(&after, "run"), None);
+        assert_eq!(crate::skill_templates::key_value(&after, "gate").as_deref(), Some("select 1"));
+        assert_eq!(crate::skill_templates::key_value(&after, "run"), None);
     }
 
     /// A built-in applet's name with `tools` is refused for `tools`, by the
     /// parameter's name, with what to do instead, and nothing else.
     #[sqlx::test]
-    async fn a_built_in_applets_tools_are_refused_by_their_parameter(pool: PgPool) {
+    async fn a_built_in_skills_tools_are_refused_by_their_parameter(pool: PgPool) {
         let draft = Draft::parse(&serde_json::json!({
             "name": "Weekly review", "prompt": "Review my week.", "trigger": "every sunday at 19:00", "tools": ["sql_query"],
         }))

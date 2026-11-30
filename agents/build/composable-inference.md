@@ -112,7 +112,7 @@ instead of re-embedding.
   each component to `(x * 10000).round() as i32` LE bytes before SHA-256, for
   float-formatting stability. Change one, change both.
 - **The applet runner's default subprocess timeout is 300s**
-  (`applet_runner/limits.rs`); a long-running applet declares its own
+  (`skill_runner/limits.rs`); a long-running applet declares its own
   `[config.limits] timeout_s`. The concurrency gate (`has_active_run`) treats a
   `running` row older than 600s as dead, so for anything longer the applet's
   own advisory lock is what prevents a second concurrent run.

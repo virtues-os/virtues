@@ -356,7 +356,7 @@ pub async fn compute(pool: &PgPool) -> Result<GettingStartedState> {
     .await
     .map_err(|e| Error::Database(format!("list sending devices: {e}")))?;
     let name_of = |id: &str| {
-        crate::applet_templates::lookup_source(id)
+        crate::skill_templates::lookup_source(id)
             .map(|s| s.display_name)
             // absent-ok: a source no longer in the catalog is still named, by its id
             .unwrap_or_else(|| id.to_string())
@@ -893,11 +893,11 @@ mod tests {
         )
         .execute(&pool)
         .await?;
-        let run = crate::scheduler::applets::create_run(&pool, Some("applet_phone"), "webhook")
+        let run = crate::scheduler::skills::create_run(&pool, Some("applet_phone"), "webhook")
             .await
             .unwrap();
         // As ingest completes: success, the count only in the summary.
-        crate::scheduler::applets::complete_run(&pool, &run.id, "success", 0, None, Some("locations: 12/12"))
+        crate::scheduler::skills::complete_run(&pool, &run.id, "success", 0, None, Some("locations: 12/12"))
             .await
             .unwrap();
 

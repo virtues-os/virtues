@@ -315,9 +315,9 @@ fn byo_slot_unset(what: &str, row: &str) -> String {
 }
 
 /// The applet run a subprocess's calls belong to. The runner sets it for
-/// each command applet (`applet_runner::run_subprocess`); the box's own
+/// each command applet (`skill_runner::run_subprocess`); the box's own
 /// process never has it.
-pub const APPLET_RUN_ENV: &str = "VIRTUES_APPLET_RUN_ID";
+pub const SKILL_RUN_ENV: &str = "VIRTUES_APPLET_RUN_ID";
 
 /// The error code of a model call refused because the program's skill lists
 /// no `models:`.
@@ -360,7 +360,7 @@ async fn refusal_for(pool: &PgPool, run_id: &str, body: &Value) -> Result<Option
             tracing::warn!(skill, model = requested, slot = slot.as_str(), "a program called a model in a slot its `models:` does not list");
         }
     }
-    if let Some(cap) = crate::applet_runner::limits::Limits::from_config(&config).max_llm_cost_micros {
+    if let Some(cap) = crate::skill_runner::limits::Limits::from_config(&config).max_llm_cost_micros {
         let spent: i64 =
             sqlx::query_scalar("SELECT COALESCE(SUM(cost_micros), 0)::bigint FROM app_ai_calls WHERE skill_run_id = $1")
                 .bind(run_id)
@@ -823,7 +823,7 @@ impl BearerClient {
             return Ok(None);
         }
         // absent-ok: only a skill's program has a run.
-        let Some(run_id) = std::env::var(APPLET_RUN_ENV).ok().filter(|v| !v.is_empty()) else {
+        let Some(run_id) = std::env::var(SKILL_RUN_ENV).ok().filter(|v| !v.is_empty()) else {
             return Ok(None);
         };
         refusal_for(&self.pool, &run_id, body).await
@@ -1065,7 +1065,7 @@ impl BearerClient {
             route,
             chat_id: None,
             // absent-ok: only an applet subprocess has a run; the server has none.
-            applet_run_id: std::env::var(APPLET_RUN_ENV).ok().filter(|v| !v.is_empty()),
+            skill_run_id: std::env::var(SKILL_RUN_ENV).ok().filter(|v| !v.is_empty()),
         };
         if let Err(e) = crate::api::ai_calls::record_ai_call(&self.pool, &call).await {
             tracing::warn!(error = %e, "failed to record ai_call (post_json)");

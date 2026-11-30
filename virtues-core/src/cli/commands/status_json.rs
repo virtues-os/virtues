@@ -38,7 +38,7 @@ struct StatusJson {
     auth: AuthSection,
     pair: PairSection,
     billing: BillingSection,
-    actions: AppletsSection,
+    actions: SkillsSection,
     network: NetworkSection,
     recent_events: Vec<EventRow>,
 }
@@ -65,7 +65,7 @@ struct BillingSection {
 }
 
 #[derive(Debug, Serialize)]
-struct AppletsSection {
+struct SkillsSection {
     total: i64,
     enabled: i64,
     last_run_status_counts: serde_json::Value,
@@ -107,7 +107,7 @@ async fn collect(pool: &PgPool) -> Result<StatusJson> {
         auth: collect_auth(pool).await,
         pair: collect_pair(pool).await,
         billing: collect_billing(pool).await,
-        actions: collect_applets(pool).await,
+        actions: collect_skills(pool).await,
         network: collect_network(),
         recent_events: collect_recent_events(pool).await,
     })
@@ -214,7 +214,7 @@ async fn collect_billing(pool: &PgPool) -> BillingSection {
     }
 }
 
-async fn collect_applets(pool: &PgPool) -> AppletsSection {
+async fn collect_skills(pool: &PgPool) -> SkillsSection {
     let total: Option<(i64,)> =
         sqlx::query_as("SELECT COUNT(*) FROM app_skills")
             .fetch_optional(pool)
@@ -242,7 +242,7 @@ async fn collect_applets(pool: &PgPool) -> AppletsSection {
     for (status, n) in counts {
         by.insert(status, serde_json::Value::Number(n.into()));
     }
-    AppletsSection {
+    SkillsSection {
         total: total.map(|(n,)| n).unwrap_or(0),
         enabled: enabled.map(|(n,)| n).unwrap_or(0),
         last_run_status_counts: serde_json::Value::Object(by),

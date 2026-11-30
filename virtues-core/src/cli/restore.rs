@@ -71,7 +71,7 @@ fn assert_replaceable_lake(lake: &Path) -> Result<(), crate::Error> {
 pub(crate) struct Targets {
     pub database_url: String,
     pub lake: PathBuf,
-    pub applets: PathBuf,
+    pub skills: PathBuf,
     pub env_file: PathBuf,
 }
 
@@ -81,7 +81,7 @@ impl Targets {
             database_url: crate::database::normalize_database_url()
                 .map_err(|e| crate::Error::Other(format!("DATABASE_URL: {e}")))?,
             lake: crate::storage::lake::lake_root(),
-            applets: crate::applet_templates::state_root(),
+            skills: crate::skill_templates::state_root(),
             // The file the server unit loads. A key restored anywhere else
             // leaves a box that boots fine (`EnvironmentFile=-` makes a
             // missing file non-fatal) and cannot decrypt anything.
@@ -162,7 +162,7 @@ pub async fn run(
     // Runs last, and never fatally: aborting here would leave a fully restored
     // box refusing to finish over a fixable permission, so a failure prints the
     // exact command instead.
-    for dir in [targets.lake.as_path(), targets.applets.as_path()] {
+    for dir in [targets.lake.as_path(), targets.skills.as_path()] {
         if dir.is_dir() {
             give_to_service_user(dir);
         }
@@ -526,14 +526,14 @@ pub(crate) fn apply(staging: &Path, targets: &Targets) -> Result<(), crate::Erro
 
     // Authored applets. Replace wholesale like the lake: the tarball is the
     // intended state, and a merge would resurrect applets the user deleted.
-    let staged_applets = staging.join("applets");
-    if is_staged_dir(&staged_applets) {
+    let staged_skills = staging.join("applets");
+    if is_staged_dir(&staged_skills) {
         println!(
             "→ restoring authored applets at {}…",
-            targets.applets.display()
+            targets.skills.display()
         );
-        let applets = Target::recreate(&targets.applets, "applets")?;
-        move_tree(&staged_applets, &applets.within())?;
+        let skills = Target::recreate(&targets.skills, "applets")?;
+        move_tree(&staged_skills, &skills.within())?;
     }
 
     let staged_env = read_staged_env(&staging.join("env/virtues.env"))?;
@@ -1202,14 +1202,14 @@ mod drill {
     }
 
     #[sqlx::test]
-    async fn round_trip_restores_database_lake_applets_and_env(pool: sqlx::PgPool) {
+    async fn round_trip_restores_database_lake_skills_and_env(pool: sqlx::PgPool) {
         require_pg_tools();
         let url = scratch_url(&pool);
         let root = scratch_dir("state");
 
         // ── A box with something worth losing ────────────────────────────────
         let lake = root.join("lake");
-        let applets = root.join("applets");
+        let skills = root.join("applets");
         let env_file = root.join("virtues.env");
         // `streams/` is also what `assert_replaceable_lake` looks for, so this
         // doubles as coverage that a real lake passes the guard.
@@ -1225,7 +1225,7 @@ mod drill {
         let blob: Vec<u8> = (0u8..=255).collect();
         fs::create_dir_all(lake.join("media/ios")).unwrap();
         fs::write(lake.join("media/ios/clip.bin"), &blob).unwrap();
-        write(&applets.join("user/drill/manifest.json"), "{\"name\":\"drill\"}");
+        write(&skills.join("user/drill/manifest.json"), "{\"name\":\"drill\"}");
         let box_key = key(7);
         write(&env_file, &format!("VIRTUES_ENCRYPTION_KEY={box_key}\n"));
         sqlx::query(
@@ -1242,7 +1242,7 @@ mod drill {
         let sources = crate::cli::backup::Sources {
             database_url: url.clone(),
             lake: lake.clone(),
-            applets: applets.clone(),
+            skills: skills.clone(),
             env_file: Some(env_file.clone()),
         };
         // A throwaway keypair standing in for the box's. The test holds the
@@ -1292,7 +1292,7 @@ mod drill {
             .await
             .unwrap();
         fs::remove_dir_all(&lake).unwrap();
-        fs::remove_dir_all(&applets).unwrap();
+        fs::remove_dir_all(&skills).unwrap();
         fs::remove_file(&env_file).unwrap();
 
         // ── Restore, through the real gates ──────────────────────────────────
@@ -1319,7 +1319,7 @@ mod drill {
         let targets = Targets {
             database_url: url,
             lake: lake.clone(),
-            applets: applets.clone(),
+            skills: skills.clone(),
             env_file: env_file.clone(),
         };
         apply(staging, &targets).expect("restore");
@@ -1369,7 +1369,7 @@ mod drill {
             "binary lake content differs after restore"
         );
         assert_eq!(
-            fs::read_to_string(applets.join("user/drill/manifest.json")).unwrap(),
+            fs::read_to_string(skills.join("user/drill/manifest.json")).unwrap(),
             "{\"name\":\"drill\"}",
             "applet state differs after restore"
         );
@@ -1406,7 +1406,7 @@ mod drill {
             &crate::cli::backup::Sources {
                 database_url: url,
                 lake,
-                applets: root.join("applets"),
+                skills: root.join("applets"),
                 env_file: Some(env_file),
             },
             &identity.to_public(),
@@ -1596,7 +1596,7 @@ mod drill {
         let targets = Targets {
             database_url: "postgres://invalid.invalid/none".into(),
             lake: dir.path().join("data/lake"),
-            applets: dir.path().join("data/applets"),
+            skills: dir.path().join("data/applets"),
             env_file: env_file.clone(),
         };
         assert!(apply(&stage, &targets).is_err(), "apply read a linked env file");
@@ -1751,7 +1751,7 @@ async fn run_from_volume(
     std::thread::sleep(std::time::Duration::from_secs(5));
 
     apply_from_volume(&root, &targets, identity)?;
-    for dir in [targets.lake.as_path(), targets.applets.as_path()] {
+    for dir in [targets.lake.as_path(), targets.skills.as_path()] {
         if dir.is_dir() {
             give_to_service_user(dir);
         }

@@ -349,7 +349,7 @@ mod tests {
         let sources = Sources {
             database_url: db,
             lake: lake.clone(),
-            applets: state.join("applets"),
+            skills: state.join("applets"),
             env_file: Some(env_file),
         };
         let identity = age::x25519::Identity::generate();
@@ -430,7 +430,7 @@ mod tests {
             &crate::cli::restore::Targets {
                 database_url: sources.database_url.clone(),
                 lake: lake.clone(),
-                applets: state.join("applets"),
+                skills: state.join("applets"),
                 env_file: state.join("virtues.env"),
             },
             Some(&identity),
@@ -473,7 +473,7 @@ mod tests {
         let sources = Sources {
             database_url: db.clone(),
             lake: lake.clone(),
-            applets: state.join("applets"),
+            skills: state.join("applets"),
             env_file: Some(env_file.clone()),
         };
         let identity = age::x25519::Identity::generate();
@@ -493,7 +493,7 @@ mod tests {
             &crate::cli::restore::Targets {
                 database_url: db,
                 lake: lake.clone(),
-                applets: state.join("applets"),
+                skills: state.join("applets"),
                 env_file,
             },
             Some(&identity),
@@ -536,7 +536,7 @@ mod tests {
         let sources = Sources {
             database_url: db,
             lake: lake.clone(),
-            applets: state.join("applets"),
+            skills: state.join("applets"),
             env_file: Some(env_file),
         };
         let identity = age::x25519::Identity::generate();
@@ -613,7 +613,7 @@ mod tests {
             &crate::cli::restore::Targets {
                 database_url: "postgres:///nope".into(),
                 lake: drive.join("lake"),
-                applets: drive.join("applets"),
+                skills: drive.join("applets"),
                 env_file: drive.join("env"),
             },
             None,
@@ -812,12 +812,12 @@ async fn estimate_full_bytes(pool: &PgPool, sources: &Sources) -> u64 {
         .and_then(|v| u64::try_from(v).ok())
         .unwrap_or(MIN_FREE_BYTES);
 
-    let mut applets = Vec::new();
-    let _ = backup::collect_files_pub(&sources.applets, "applets", &mut applets);
-    let applet_bytes: u64 = applets
+    let mut skills = Vec::new();
+    let _ = backup::collect_files_pub(&sources.skills, "applets", &mut skills);
+    let skill_bytes: u64 = skills
         .iter()
         .filter_map(|(abs, _)| std::fs::metadata(abs).ok().map(|m| m.len()))
         .sum();
 
-    db.saturating_add(applet_bytes)
+    db.saturating_add(skill_bytes)
 }

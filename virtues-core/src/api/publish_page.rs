@@ -773,7 +773,7 @@ mod tests {
     }
 
     #[test]
-    fn applets_and_media_stay_on_the_box_and_are_counted() {
+    fn skills_and_media_stay_on_the_box_and_are_counted() {
         let (html, got) = shared(
             "<p>Before</p>\
              <virtues-applet ref=\"applet_user__rome\" height=\"300\"></virtues-applet>\

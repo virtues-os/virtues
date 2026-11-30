@@ -17,19 +17,19 @@ use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
-use crate::applet_runner::{run_applet, AppletRunStatus, RunnerDeps};
+use crate::skill_runner::{run_skill, SkillRunStatus, RunnerDeps};
 use crate::virtues_api::client::{BearerClient, Purpose};
 
 /// Which applets take the signals. One row exists per Google credential,
 /// named by its id from before ids became skill names, or by the skill's
 /// name and the credential.
-const APPLET_PREFIX: &str = "applet_google_calendar_sync_cred_";
+const FORMER_PREFIX: &str = "applet_google_calendar_sync_cred_";
 const SKILL_PREFIX: &str = "google-calendar-sync.cred_";
 const ROUTE: &str = "/v1/push/google/calendar";
 /// How often the loop re-reads the applet list and push id, so a calendar
 /// account connected while the box runs gets the id without a restart.
 const REFRESH: Duration = Duration::from_secs(3600);
-const NO_APPLETS_SLEEP: Duration = Duration::from_secs(600);
+const NO_SKILLS_SLEEP: Duration = Duration::from_secs(600);
 const UNLINKED_SLEEP: Duration = Duration::from_secs(3600);
 const MAX_BACKOFF: Duration = Duration::from_secs(600);
 /// A signal that arrives during a scheduled run finds the applet busy. Try
@@ -63,9 +63,9 @@ enum Round {
 }
 
 async fn round(deps: &RunnerDeps, client: &BearerClient) -> Result<Round> {
-    let applets = calendar_applets(&deps.db).await?;
-    if applets.is_empty() {
-        return Ok(Round::Idle(NO_APPLETS_SLEEP));
+    let skills = calendar_skills(&deps.db).await?;
+    if skills.is_empty() {
+        return Ok(Round::Idle(NO_SKILLS_SLEEP));
     }
 
     let resp = client.post_json("/v1/push/id", &json!({})).await;
@@ -84,7 +84,7 @@ async fn round(deps: &RunnerDeps, client: &BearerClient) -> Result<Round> {
         Err(e) => return Err(e),
     };
     let address = format!("{}{ROUTE}", crate::virtues_api::api_url().trim_end_matches('/'));
-    hand_out(&deps.db, &applets, &push_id, &address).await?;
+    hand_out(&deps.db, &skills, &push_id, &address).await?;
 
     let started = tokio::time::Instant::now();
     while started.elapsed() < REFRESH {
@@ -98,19 +98,19 @@ async fn round(deps: &RunnerDeps, client: &BearerClient) -> Result<Round> {
         }
         tracing::info!(count = channels.len(), "calendar changed; syncing early");
         let payload = json!({ "push_channels": channels });
-        for id in &applets {
+        for id in &skills {
             tokio::spawn(run_when_free(deps.clone(), id.clone(), payload.clone()));
         }
     }
     Ok(Round::Refreshed)
 }
 
-async fn calendar_applets(db: &PgPool) -> Result<Vec<String>> {
+async fn calendar_skills(db: &PgPool) -> Result<Vec<String>> {
     Ok(sqlx::query_scalar(
         "SELECT id FROM app_skills
           WHERE (starts_with(id, $1) OR starts_with(id, $2)) AND enabled AND triggers ? 'webhook'",
     )
-    .bind(APPLET_PREFIX)
+    .bind(FORMER_PREFIX)
     .bind(SKILL_PREFIX)
     .fetch_all(db)
     .await?)
@@ -119,26 +119,26 @@ async fn calendar_applets(db: &PgPool) -> Result<Vec<String>> {
 /// Put the push id and address where the applets read their saved state.
 /// The applet writes its whole state back after each run, keeping keys it
 /// does not use, so this survives until the next refresh.
-async fn hand_out(db: &PgPool, applets: &[String], push_id: &str, address: &str) -> Result<()> {
+async fn hand_out(db: &PgPool, skills: &[String], push_id: &str, address: &str) -> Result<()> {
     let push = json!({ "token": push_id, "address": address });
     sqlx::query(
         "UPDATE app_skills SET state = jsonb_set(state, '{push}', $2) \
          WHERE id = ANY($1) AND state->'push' IS DISTINCT FROM $2",
     )
-    .bind(applets)
+    .bind(skills)
     .bind(&push)
     .execute(db)
     .await?;
     Ok(())
 }
 
-async fn run_when_free(deps: RunnerDeps, applet_id: String, payload: Value) {
+async fn run_when_free(deps: RunnerDeps, skill_id: String, payload: Value) {
     for _ in 0..BUSY_TRIES {
-        match run_applet(&deps, &applet_id, "webhook", Some(&payload)).await {
-            Ok(r) if r.status == AppletRunStatus::Skipped => tokio::time::sleep(BUSY_RETRY).await,
+        match run_skill(&deps, &skill_id, "webhook", Some(&payload)).await {
+            Ok(r) if r.status == SkillRunStatus::Skipped => tokio::time::sleep(BUSY_RETRY).await,
             Ok(_) => return,
             Err(e) => {
-                tracing::warn!(applet_id, error = %e, "calendar sync after a change signal failed");
+                tracing::warn!(skill_id, error = %e, "calendar sync after a change signal failed");
                 return;
             }
         }

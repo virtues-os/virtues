@@ -18,7 +18,7 @@
 //! (`ON UPDATE CASCADE`). The stores below keep an id by value and are
 //! updated here. What SQL cannot reach (a paired device's ids, the `ref` of a
 //! site placed in a page, a browser's saved tabs) is answered through
-//! `app_skills.former_id` (`scheduler::applets::current_id`).
+//! `app_skills.former_id` (`scheduler::skills::current_id`).
 
 use sqlx::PgPool;
 
@@ -133,7 +133,7 @@ pub(super) async fn move_to_names(db: &PgPool, templates: &[Template]) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::applet_templates::tests::template;
+    use crate::skill_templates::tests::template;
 
     #[test]
     fn an_old_id_maps_to_the_name_and_an_account_row_to_name_dot_account() {
@@ -225,7 +225,7 @@ mod tests {
         assert_eq!(one("SELECT record_id FROM app_visits").await, "water-log");
         assert_eq!(one("SELECT ui_preferences->>'background' FROM app_assistant_profile").await, "site:water-log");
         assert_eq!(one("SELECT ui_preferences->>'glass' FROM app_assistant_profile").await, "low");
-        assert_eq!(crate::scheduler::applets::current_id(&pool, "applet_user__water_log").await.unwrap(), "water-log");
+        assert_eq!(crate::scheduler::skills::current_id(&pool, "applet_user__water_log").await.unwrap(), "water-log");
 
         assert_eq!(move_to_names(&pool, &catalog).await.unwrap(), 0, "a second pass moves nothing");
     }

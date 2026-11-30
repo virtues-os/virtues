@@ -7,7 +7,7 @@
 use anyhow::{Context, Result};
 use serde::de::DeserializeOwned;
 use std::time::Duration;
-use virtues_helpers::AppletInput;
+use virtues_helpers::SkillInput;
 
 /// Meetings from Fathom, Fireflies.ai and Granola, and the row writer they share.
 pub mod meeting;
@@ -83,7 +83,7 @@ fn ensure_crypto_provider() {
 }
 
 /// Read `credentials.secrets.<key>` as a string, erroring if absent.
-pub fn secret<'a>(input: &'a AppletInput, key: &str) -> Result<&'a str> {
+pub fn secret<'a>(input: &'a SkillInput, key: &str) -> Result<&'a str> {
     input
         .credentials
         .as_ref()
@@ -105,7 +105,7 @@ pub struct GoogleHosts {
 /// for a sign-in made through virtues-api. That address answers as Google
 /// does, and `secrets.access_token` is then this server's Virtues key, so
 /// an applet makes the same requests either way.
-pub fn google_hosts(input: &AppletInput) -> GoogleHosts {
+pub fn google_hosts(input: &SkillInput) -> GoogleHosts {
     let base = input
         .credentials
         .as_ref()
@@ -128,7 +128,7 @@ pub fn google_hosts(input: &AppletInput) -> GoogleHosts {
 /// Outlook connects only through virtues-api, which answers at `api_base`
 /// exactly as Graph does, so there is no Microsoft host to fall back to. A
 /// credential without `api_base` is an error.
-pub fn outlook_graph(input: &AppletInput) -> Result<String> {
+pub fn outlook_graph(input: &SkillInput) -> Result<String> {
     let base = secret(input, "api_base")?.trim().trim_end_matches('/');
     if base.is_empty() {
         anyhow::bail!("credentials have an empty secrets.api_base; reconnect Outlook");
@@ -284,13 +284,13 @@ pub fn rate_limit_wait(retry_after: Option<&reqwest::header::HeaderValue>) -> Du
 
 /// The credential's browser session (`secrets.jar`), if a sign-in through the
 /// app stored one. Each entry has at least `name` and `value`.
-fn jar(input: &AppletInput) -> Option<&Vec<serde_json::Value>> {
+fn jar(input: &SkillInput) -> Option<&Vec<serde_json::Value>> {
     input.credentials.as_ref()?.get("secrets")?.get("jar")?.as_array()
 }
 
 /// One session cookie's value: from `secrets.jar`, else from the named field
 /// a sign-in older than the jar stored (`secrets.<name>`).
-pub fn cookie<'a>(input: &'a AppletInput, name: &str) -> Result<&'a str> {
+pub fn cookie<'a>(input: &'a SkillInput, name: &str) -> Result<&'a str> {
     let from_jar = jar(input).and_then(|j| {
         j.iter()
             .find(|c| c.get("name").and_then(|v| v.as_str()) == Some(name))
@@ -306,7 +306,7 @@ pub fn cookie<'a>(input: &'a AppletInput, name: &str) -> Result<&'a str> {
 
 /// The whole session as a `Cookie:` header: built from `secrets.jar`, else
 /// the header string a sign-in older than the jar stored in `secrets.<field>`.
-pub fn cookie_header(input: &AppletInput, field: &str) -> Result<String> {
+pub fn cookie_header(input: &SkillInput, field: &str) -> Result<String> {
     if let Some(j) = jar(input).filter(|j| !j.is_empty()) {
         let pairs: Vec<String> = j
             .iter()
@@ -327,7 +327,7 @@ const PASTED_SESSION_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 
 /// made in (`secrets.user_agent`, sent by the app's sign-in), so the site sees
 /// one browser. A site can end a session that turns up from a second browser.
 /// A value that is empty or could not be a header is ignored.
-pub fn session_user_agent(input: &AppletInput) -> &str {
+pub fn session_user_agent(input: &SkillInput) -> &str {
     input
         .credentials
         .as_ref()
@@ -342,7 +342,7 @@ pub fn session_user_agent(input: &AppletInput) -> &str {
 /// sentence the Sources page shows beside its Reconnect button. For a session
 /// the site ended: retrying cannot fix it, and a run that just fails looks the
 /// same as an outage. Best effort; the caller still fails the run.
-pub async fn needs_reconnect(pool: &sqlx::PgPool, input: &AppletInput, why: &str) {
+pub async fn needs_reconnect(pool: &sqlx::PgPool, input: &SkillInput, why: &str) {
     let Some(id) = input.credentials.as_ref().and_then(|c| c.get("id")).and_then(|v| v.as_str()) else {
         return;
     };
@@ -359,7 +359,7 @@ pub async fn needs_reconnect(pool: &sqlx::PgPool, input: &AppletInput, why: &str
 }
 
 /// Read `config.<key>` as a string, if present.
-pub fn config_str<'a>(input: &'a AppletInput, key: &str) -> Option<&'a str> {
+pub fn config_str<'a>(input: &'a SkillInput, key: &str) -> Option<&'a str> {
     input.config.get(key).and_then(|v| v.as_str())
 }
 
@@ -424,7 +424,7 @@ pub(crate) mod tests {
     use super::*;
     use serde_json::json;
 
-    fn input(secrets: serde_json::Value) -> AppletInput {
+    fn input(secrets: serde_json::Value) -> SkillInput {
         serde_json::from_value(json!({ "config": {}, "credentials": { "id": "cred_t", "secrets": secrets } })).unwrap()
     }
 

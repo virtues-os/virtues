@@ -968,7 +968,7 @@ mod tests {
     }
 
     /// One recorded model call, the way the gateway client records it.
-    async fn ai_call(pool: &PgPool, feature: &str, route: Route, cost_micros: i64, applet_run_id: Option<&str>) {
+    async fn ai_call(pool: &PgPool, feature: &str, route: Route, cost_micros: i64, skill_run_id: Option<&str>) {
         crate::api::ai_calls::record_ai_call(
             pool,
             &AiCall {
@@ -976,7 +976,7 @@ mod tests {
                 model: "m1".into(),
                 cost_micros,
                 route,
-                applet_run_id: applet_run_id.map(str::to_string),
+                skill_run_id: skill_run_id.map(str::to_string),
                 ..Default::default()
             },
         )

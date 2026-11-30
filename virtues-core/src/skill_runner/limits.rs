@@ -137,7 +137,7 @@ pub fn format_usd(micros: i64) -> String {
 /// The `::bigint` cast is load-bearing: `SUM(bigint)` is `NUMERIC` in
 /// Postgres and sqlx will not decode that as `i64`, so the gate would have
 /// errored on its first spend check instead of enforcing anything.
-pub async fn spend_micros_last_day(db: &PgPool, applet_id: &str) -> Result<i64> {
+pub async fn spend_micros_last_day(db: &PgPool, skill_id: &str) -> Result<i64> {
     let total: Option<i64> = sqlx::query_scalar(
         r#"SELECT COALESCE(SUM(c.cost_micros), 0)::bigint
              FROM app_ai_calls c
@@ -145,7 +145,7 @@ pub async fn spend_micros_last_day(db: &PgPool, applet_id: &str) -> Result<i64> 
             WHERE r.skill_id = $1
               AND c.created_at > now() - interval '24 hours'"#,
     )
-    .bind(applet_id)
+    .bind(skill_id)
     .fetch_one(db)
     .await?;
     Ok(total.unwrap_or(0))
@@ -157,7 +157,7 @@ pub async fn spend_micros_last_day(db: &PgPool, applet_id: &str) -> Result<i64> 
 /// error, and budget_exceeded. `skipped` is excluded deliberately: a run the
 /// gate turned away never consumed anything, and counting it would let a
 /// falsy condition on a two-minute poll exhaust a daily cap by lunchtime.
-pub async fn run_count_within(db: &PgPool, applet_id: &str, hours: i32) -> Result<i64> {
+pub async fn run_count_within(db: &PgPool, skill_id: &str, hours: i32) -> Result<i64> {
     let n: Option<i64> = sqlx::query_scalar(
         r#"SELECT COUNT(*)
              FROM app_skill_runs
@@ -165,7 +165,7 @@ pub async fn run_count_within(db: &PgPool, applet_id: &str, hours: i32) -> Resul
               AND status <> 'skipped'
               AND started_at > now() - make_interval(hours => $2)"#,
     )
-    .bind(applet_id)
+    .bind(skill_id)
     .bind(hours)
     .fetch_one(db)
     .await?;
@@ -208,13 +208,13 @@ impl Refusal {
 /// care who pressed the button.
 pub async fn check_pre_run(
     db: &PgPool,
-    applet_id: &str,
+    skill_id: &str,
     limits: &Limits,
     trigger: &str,
 ) -> Result<Option<Refusal>> {
     if trigger != "manual" {
         if let Some(cap) = limits.max_runs_per_hour {
-            let used = run_count_within(db, applet_id, 1).await?;
+            let used = run_count_within(db, skill_id, 1).await?;
             if used >= cap {
                 return Ok(Some(Refusal::RateLimited(format!(
                     "rate limit reached — {used} of {cap} runs allowed per hour"
@@ -222,7 +222,7 @@ pub async fn check_pre_run(
             }
         }
         if let Some(cap) = limits.max_runs_per_day {
-            let used = run_count_within(db, applet_id, 24).await?;
+            let used = run_count_within(db, skill_id, 24).await?;
             if used >= cap {
                 return Ok(Some(Refusal::RateLimited(format!(
                     "rate limit reached — {used} of {cap} runs allowed per day"
@@ -232,7 +232,7 @@ pub async fn check_pre_run(
     }
 
     if let Some(cap) = limits.max_llm_cost_per_day_micros {
-        let spent = spend_micros_last_day(db, applet_id).await?;
+        let spent = spend_micros_last_day(db, skill_id).await?;
         if spent >= cap {
             return Ok(Some(Refusal::OverDailyBudget(format!(
                 "daily budget reached — {} of {} spent in the last 24 hours",

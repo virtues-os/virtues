@@ -21,23 +21,23 @@ existing one.
    whose triggers include `cron`, whose agent is non-empty, and whose cron has
    six fields ([scheduler/mod.rs:87](../../virtues-core/src/scheduler/mod.rs#L87)).
    Creation checks none of that: explicit triggers without `cron` pass
-   ([applet_setup.rs:97](../../virtues-core/src/tools/applet_setup.rs#L97)), and
+   ([skill_setup.rs:97](../../virtues-core/src/tools/skill_setup.rs#L97)), and
    any 5 or 6 field string passes
-   ([applet_setup.rs:150](../../virtues-core/src/tools/applet_setup.rs#L150)).
+   ([skill_setup.rs:150](../../virtues-core/src/tools/skill_setup.rs#L150)).
    Every screen still shows the schedule.
 2. **Changes do not stick.** A time changed on the page or by the applet tool's
    `edit` writes only the row; the next reconcile (boot, any new applet, a source
    connect) puts the manifest's value back
-   ([applet_templates/mod.rs:1359](../../virtues-core/src/applet_templates/mod.rs#L1359)).
+   ([skill_templates/mod.rs:1359](../../virtues-core/src/skill_templates/mod.rs#L1359)).
    Changing the time through `edit` also switches the applet off, and
    nothing says so
-   ([applet_management.rs:138](../../virtues-core/src/tools/applet_management.rs#L138)).
+   ([skill_management.rs:138](../../virtues-core/src/tools/skill_management.rs#L138)).
 3. **When it runs, you will not see it.** Output is appended to the chat it was
    made in, with no notice
-   ([agent/applet_runner.rs:284](../../virtues-core/src/agent/applet_runner.rs#L284)).
+   ([agent/skill_runner.rs:284](../../virtues-core/src/agent/skill_runner.rs#L284)).
    An empty reply posts nothing and still records success. Each run replays
    that whole chat as context, so it grows with every run
-   ([agent/applet_runner.rs:95](../../virtues-core/src/agent/applet_runner.rs#L95)).
+   ([agent/skill_runner.rs:95](../../virtues-core/src/agent/skill_runner.rs#L95)).
 4. **When it does not run, nothing tells you.** A skipped, missed or never
    scheduled time leaves no record. Times show no zone, and every future time
    reads "now" ([palette.ts:59](../../apps/web/src/lib/applets/palette.ts#L59)).
@@ -61,13 +61,13 @@ existing one.
    ([AppletProposalCard.svelte:115](../../apps/web/src/lib/components/chat/AppletProposalCard.svelte#L115)).
 7. **Some of it damages data whether or not anyone uses applets.**
    - Reconcile overwrites every shipped applet's `config`
-     ([applet_templates/mod.rs:1380](../../virtues-core/src/applet_templates/mod.rs#L1380)),
+     ([skill_templates/mod.rs:1380](../../virtues-core/src/skill_templates/mod.rs#L1380)),
      which is where sync cursors live
-     ([applet_runner/mod.rs:1169](../../virtues-core/src/applet_runner/mod.rs#L1169)),
+     ([skill_runner/mod.rs:1169](../../virtues-core/src/skill_runner/mod.rs#L1169)),
      so Plaid, Gmail, calendar and X lose their place on every boot.
    - The id to folder lookup matches by prefix, so deleting `daily_2` can act
      on `daily`'s folder
-     ([applet_templates/mod.rs:864](../../virtues-core/src/applet_templates/mod.rs#L864)).
+     ([skill_templates/mod.rs:864](../../virtues-core/src/skill_templates/mod.rs#L864)).
    - Jobs keep the UTC offset from when they were registered
      ([scheduler/mod.rs:167](../../virtues-core/src/scheduler/mod.rs#L167)),
      so after the clocks change every daily applet runs an hour off, and twice

@@ -19,7 +19,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 use virtues::transcript::MEETING_TABLE;
 use virtues_helpers::dedup::{build_batch_upsert_changed_query, dedup_refs_keep_last, BATCH_SIZE};
-use virtues_helpers::AppletInput;
+use virtues_helpers::SkillInput;
 
 /// One line of a meeting transcript.
 #[derive(Debug, Clone, PartialEq)]
@@ -219,21 +219,21 @@ pub const FIRST_RUN_LOOKBACK_DAYS: i64 = 90;
 /// The time to read meetings from: the saved watermark less `overlap`, so a
 /// meeting whose processing finished after the last run is read again, or
 /// [`FIRST_RUN_LOOKBACK_DAYS`] back on a first run.
-pub fn read_from(input: &AppletInput, overlap: chrono::Duration, now: DateTime<Utc>) -> DateTime<Utc> {
+pub fn read_from(input: &SkillInput, overlap: chrono::Duration, now: DateTime<Utc>) -> DateTime<Utc> {
     match watermark(input) {
         Some(w) => w - overlap,
         None => now - chrono::Duration::days(FIRST_RUN_LOOKBACK_DAYS),
     }
 }
 
-fn watermark(input: &AppletInput) -> Option<DateTime<Utc>> {
+fn watermark(input: &SkillInput) -> Option<DateTime<Utc>> {
     input.config.get(WATERMARK_KEY).and_then(Value::as_str).and_then(parse_time)
 }
 
 /// Move the saved watermark forward to `newest`, the latest time this run
 /// read. It never moves back, and never past `now`, so a vendor clock that
 /// runs ahead cannot make later runs skip meetings.
-pub fn advance(input: &mut AppletInput, newest: Option<DateTime<Utc>>, now: DateTime<Utc>) {
+pub fn advance(input: &mut SkillInput, newest: Option<DateTime<Utc>>, now: DateTime<Utc>) {
     let Some(newest) = newest.map(|n| n.min(now)) else { return };
     if watermark(input).is_none_or(|w| newest > w) {
         input.config[WATERMARK_KEY] = Value::String(newest.to_rfc3339());
@@ -393,7 +393,7 @@ mod tests {
         assert_eq!(shape(&m).unwrap().duration_seconds, None);
     }
 
-    fn input(config: Value) -> AppletInput {
+    fn input(config: Value) -> SkillInput {
         serde_json::from_value(json!({ "config": config })).unwrap()
     }
 

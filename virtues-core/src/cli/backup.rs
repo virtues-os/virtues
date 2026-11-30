@@ -82,7 +82,7 @@ pub struct Artifact {
 pub(crate) struct Sources {
     pub database_url: String,
     pub lake: PathBuf,
-    pub applets: PathBuf,
+    pub skills: PathBuf,
     /// `None` only when `--allow-missing-key` was passed.
     pub env_file: Option<PathBuf>,
 }
@@ -93,7 +93,7 @@ impl Sources {
             database_url: crate::database::normalize_database_url()
                 .map_err(|e| crate::Error::Other(format!("DATABASE_URL: {e}")))?,
             lake: crate::storage::lake::lake_root(),
-            applets: crate::applet_templates::state_root(),
+            skills: crate::skill_templates::state_root(),
             env_file: env_file_to_archive(&crate::box_env::path(), allow_missing_key)?,
         })
     }
@@ -215,9 +215,9 @@ pub(crate) async fn write_archive(
     // losing them leaves exactly the half-state of a row with no folder.
     println!(
         "→ scanning authored applets at {}…",
-        sources.applets.display()
+        sources.skills.display()
     );
-    collect_files(&sources.applets, "applets", &mut members)?;
+    collect_files(&sources.skills, "applets", &mut members)?;
 
     let schema_version = current_schema_version(pool).await?;
     println!(

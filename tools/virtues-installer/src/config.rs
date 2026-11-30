@@ -213,7 +213,7 @@ impl InstallConfig {
     ///
     /// Shipped in the release tarball; not baked into the binary, so a box with
     /// no copy here has no applets at all.
-    pub fn applets_dir(&self) -> PathBuf {
+    pub fn skills_dir(&self) -> PathBuf {
         self.install_prefix.join("share/virtues/applets")
     }
 
@@ -226,17 +226,17 @@ impl InstallConfig {
     /// authored applets and a fresh box couldn't create them at all (nothing
     /// made a service-writable directory). virtues-core reads this via
     /// `VIRTUES_APPLET_STATE_DIR`; the default must match `applets` under the
-    /// state root in virtues-core (`applet_templates::state_root`).
-    pub fn applet_state_dir(&self) -> PathBuf {
+    /// state root in virtues-core (`skill_templates::state_root`).
+    pub fn skill_state_dir(&self) -> PathBuf {
         self.data_dir.join("applets")
     }
 
     /// Where the compiled function-action executables land (libexec = helper
     /// binaries not meant for direct user invocation). virtues-core resolves
     /// action `command[0]` here via `VIRTUES_ACTIONS_BIN_DIR` (see
-    /// `applet_runner::resolve_program`); the default must match
+    /// `skill_runner::resolve_program`); the default must match
     /// `WELL_KNOWN_APPLETS_BIN_DIR` in virtues-core. Shipped as `actions-bin/`.
-    pub fn applets_bin_dir(&self) -> PathBuf {
+    pub fn skills_bin_dir(&self) -> PathBuf {
         self.install_prefix.join("libexec/virtues")
     }
 

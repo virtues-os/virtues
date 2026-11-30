@@ -14,7 +14,7 @@
 //! not a turn that loads it.
 
 use super::executor::{ToolError, ToolResult};
-use crate::applet_templates::UsableApplet;
+use crate::skill_templates::UsableSkill;
 use virtues_registry::tools::UsableEntry;
 
 pub(crate) const TOOL: &str = "use_skill";
@@ -23,35 +23,35 @@ pub(crate) const TOOL: &str = "use_skill";
 /// more than a turn should carry; split it into files the prompt names.
 const MAX_FILE_BYTES: u64 = 64 * 1024;
 
-fn entry(a: &UsableApplet) -> UsableEntry<'_> {
+fn entry(a: &UsableSkill) -> UsableEntry<'_> {
     UsableEntry { name: &a.name, description: &a.description, files: &a.files }
 }
 
 /// The tool for chat, listing every applet the assistant may load, or none
 /// when there is no such applet.
 pub(crate) fn definition() -> Option<serde_json::Value> {
-    let applets = crate::applet_templates::assistant_applets();
-    if applets.is_empty() {
+    let skills = crate::skill_templates::assistant_skills();
+    if skills.is_empty() {
         return None;
     }
-    let entries: Vec<UsableEntry> = applets.iter().map(entry).collect();
-    Some(super::llm_definition(virtues_registry::tools::use_applet_tool(&entries)))
+    let entries: Vec<UsableEntry> = skills.iter().map(entry).collect();
+    Some(super::llm_definition(virtues_registry::tools::use_skill_tool(&entries)))
 }
 
 /// The tool for an applet's own run, by its row id, when its folder has
 /// files.
-pub(crate) fn own_files_definition_for_id(applet_id: &str) -> Option<serde_json::Value> {
-    let dir = crate::applet_templates::dir_for_applet_id(applet_id)?;
+pub(crate) fn own_files_definition_for_id(skill_id: &str) -> Option<serde_json::Value> {
+    let dir = crate::skill_templates::dir_for_skill_id(skill_id)?;
     own_files_definition(dir.rsplit('/').next()?)
 }
 
 /// The tool for an applet's own turn or run, when its folder has files.
 pub(crate) fn own_files_definition(name: &str) -> Option<serde_json::Value> {
-    let applet = crate::applet_templates::usable_applet_named(name)?;
-    if applet.files.is_empty() {
+    let skill = crate::skill_templates::usable_skill_named(name)?;
+    if skill.files.is_empty() {
         return None;
     }
-    Some(super::llm_definition(virtues_registry::tools::applet_files_tool(&entry(&applet))))
+    Some(super::llm_definition(virtues_registry::tools::skill_files_tool(&entry(&skill))))
 }
 
 /// `own` is the applet whose turn or run this is, which may read only its
@@ -72,60 +72,60 @@ pub(crate) fn execute(arguments: &serde_json::Value, own: Option<&str>) -> Resul
             )));
         }
     }
-    let applet = crate::applet_templates::usable_applet_named(name)
+    let skill = crate::skill_templates::usable_skill_named(name)
         .ok_or_else(|| ToolError::InvalidParameters(format!("there is no applet named {name} with a prompt")))?;
-    if own.is_none() && !applet.for_assistant {
-        return Err(not_for_assistant(&applet));
+    if own.is_none() && !skill.for_assistant {
+        return Err(not_for_assistant(&skill));
     }
     match file {
-        Some(file) => read_file(&applet, file),
-        None => load(&applet),
+        Some(file) => read_file(&skill, file),
+        None => load(&skill),
     }
 }
 
-fn not_for_assistant(applet: &UsableApplet) -> ToolError {
+fn not_for_assistant(skill: &UsableSkill) -> ToolError {
     ToolError::InvalidParameters(format!(
         "{} is not one the assistant loads. The owner starts it with /{} in the composer, or it runs on its own.",
-        applet.name, applet.name
+        skill.name, skill.name
     ))
 }
 
 /// The second stage: the applet's prompt, for the model to follow now.
-fn load(applet: &UsableApplet) -> Result<ToolResult, ToolError> {
-    if !applet.for_assistant {
-        return Err(not_for_assistant(applet));
+fn load(skill: &UsableSkill) -> Result<ToolResult, ToolError> {
+    if !skill.for_assistant {
+        return Err(not_for_assistant(skill));
     }
     let mut next = "Follow these instructions now, in this turn, with the tools you have. Read a listed file with use_applet and its path only when the instructions need it.".to_string();
-    if let Some(schema) = &applet.schema {
+    if let Some(schema) = &skill.schema {
         next.push_str(&format!(" Its own tables are in schema {schema}: name them {schema}.<table> in this turn."));
     }
     Ok(ToolResult::success(serde_json::json!({
-        "skill": applet.name,
-        "instructions": applet.body,
-        "files": applet.files,
+        "skill": skill.name,
+        "instructions": skill.body,
+        "files": skill.files,
         "next": next,
     })))
 }
 
 /// The third stage: one of the applet's listed files, as text. Only a path
 /// the reader listed is read, so nothing outside the folder can be named.
-fn read_file(applet: &UsableApplet, file: &str) -> Result<ToolResult, ToolError> {
-    if !applet.files.iter().any(|f| f == file) {
-        let listed = if applet.files.is_empty() { "none".to_string() } else { applet.files.join(", ") };
+fn read_file(skill: &UsableSkill, file: &str) -> Result<ToolResult, ToolError> {
+    if !skill.files.iter().any(|f| f == file) {
+        let listed = if skill.files.is_empty() { "none".to_string() } else { skill.files.join(", ") };
         return Err(ToolError::InvalidParameters(format!(
             "{} has no file {file}. Its files: {listed}.",
-            applet.name
+            skill.name
         )));
     }
-    let path = applet.folder.join(file);
+    let path = skill.folder.join(file);
     // The listing skipped links, but a file can be swapped for one after the
     // catalog loaded: what is read must still be a file inside the folder.
-    let inside = match (std::fs::canonicalize(&path), std::fs::canonicalize(&applet.folder)) {
+    let inside = match (std::fs::canonicalize(&path), std::fs::canonicalize(&skill.folder)) {
         (Ok(p), Ok(root)) => p.starts_with(root) && std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()),
         _ => false,
     };
     if !inside {
-        return Err(ToolError::ExecutionFailed(format!("{file} is not a file inside {}'s folder", applet.name)));
+        return Err(ToolError::ExecutionFailed(format!("{file} is not a file inside {}'s folder", skill.name)));
     }
     let size = std::fs::metadata(&path)
         .map_err(|e| ToolError::ExecutionFailed(format!("{file} could not be read: {e}")))?
@@ -139,7 +139,7 @@ fn read_file(applet: &UsableApplet, file: &str) -> Result<ToolResult, ToolError>
     let text = String::from_utf8(bytes)
         .map_err(|_| ToolError::ExecutionFailed(format!("{file} is not text, so it cannot be read into the turn")))?;
     Ok(ToolResult::success(serde_json::json!({
-        "skill": applet.name,
+        "skill": skill.name,
         "file": file,
         "text": text,
     })))
@@ -149,11 +149,11 @@ fn read_file(applet: &UsableApplet, file: &str) -> Result<ToolResult, ToolError>
 mod tests {
     use super::*;
 
-    fn water(folder: &std::path::Path, for_assistant: bool) -> UsableApplet {
+    fn water(folder: &std::path::Path, for_assistant: bool) -> UsableSkill {
         std::fs::create_dir_all(folder.join("references")).unwrap();
         std::fs::write(folder.join("references/units.md"), "One glass is 250 ml.").unwrap();
         std::fs::write(folder.join("SKILL.md"), "---\nname: water\n---\nsecret").unwrap();
-        UsableApplet {
+        UsableSkill {
             name: "water".into(),
             description: "Tracks glasses of water. Use when someone says they drank water.".into(),
             body: "Log what they drank in the drinks table.".into(),
@@ -208,14 +208,14 @@ mod tests {
     fn the_definitions_list_names_descriptions_and_files() {
         let dir = tempfile::tempdir().unwrap();
         let a = water(dir.path(), true);
-        let chat = super::super::llm_definition(virtues_registry::tools::use_applet_tool(&[entry(&a)]));
+        let chat = super::super::llm_definition(virtues_registry::tools::use_skill_tool(&[entry(&a)]));
         let text = chat["function"]["description"].as_str().unwrap();
         assert!(text.contains("- water: Tracks glasses of water."), "{text}");
         assert!(!text.contains("references/units.md"), "loading lists the files: {text}");
         assert_eq!(chat["function"]["parameters"]["properties"]["name"]["enum"][0], "water");
         assert_eq!(chat["function"]["name"], TOOL);
 
-        let own = super::super::llm_definition(virtues_registry::tools::applet_files_tool(&entry(&a)));
+        let own = super::super::llm_definition(virtues_registry::tools::skill_files_tool(&entry(&a)));
         let text = own["function"]["description"].as_str().unwrap();
         assert!(text.contains("Files: references/units.md."), "{text}");
         assert_eq!(own["function"]["parameters"]["required"], serde_json::json!(["name", "file"]));
@@ -225,7 +225,7 @@ mod tests {
     /// The four shipped chat applets are also the assistant's, so chat on
     /// any box lists them; the two old modes and the code applets are not.
     #[test]
-    fn chat_lists_the_shipped_applets_the_assistant_may_load() {
+    fn chat_lists_the_shipped_skills_the_assistant_may_load() {
         let def = definition().expect("shipped applets are loadable");
         let names = def["function"]["parameters"]["properties"]["name"]["enum"].as_array().unwrap().clone();
         for name in ["meeting-prep", "morning-brief", "trip-planner", "weekly-review"] {

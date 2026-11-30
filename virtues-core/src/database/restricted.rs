@@ -386,7 +386,7 @@ mod tests {
     #[sqlx::test]
     async fn neither_login_has_a_privilege_on_secret_tables(pool: PgPool) {
         for _ in 0..2 {
-            crate::server::faces::ensure_applet_db_grants(&pool).await.expect("grant sweep");
+            crate::server::faces::ensure_skill_db_grants(&pool).await.expect("grant sweep");
         }
         for login in Login::ALL {
             let roles: Vec<String> =
@@ -430,7 +430,7 @@ mod tests {
     /// it, with no fallback.
     #[sqlx::test]
     async fn neither_login_reaches_credentials_by_resetting_its_role(pool: PgPool) {
-        crate::server::faces::ensure_applet_db_grants(&pool).await.expect("grant sweep");
+        crate::server::faces::ensure_skill_db_grants(&pool).await.expect("grant sweep");
         ensure_logins(&pool).await;
         let secret = secret();
         let read = "SELECT set_config('role', session_user, true) AS r, \

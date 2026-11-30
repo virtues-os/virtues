@@ -46,7 +46,7 @@ mod sandboxed;
 
 
 use crate::error::{Error, Result};
-use crate::scheduler::applets::{self, Applet};
+use crate::scheduler::skills::{self, Skill};
 use crate::scheduler::watch::Batch;
 use crate::server::yjs::YjsState;
 use limits::Limits;
@@ -59,20 +59,20 @@ pub struct RunnerDeps {
 }
 
 // Subprocess contract types live in `virtues_helpers::contract`. Re-export so
-// existing call sites (`applet_runner::AppletInput`) keep working.
-pub use virtues_helpers::contract::{AppletInput, AppletOutput};
+// existing call sites (`skill_runner::AppletInput`) keep working.
+pub use virtues_helpers::contract::{SkillInput, SkillOutput};
 
 /// Outcome of a single action run.
 #[derive(Debug)]
-pub struct AppletRunResult {
+pub struct SkillRunResult {
     pub run_id: Option<String>,
-    pub status: AppletRunStatus,
+    pub status: SkillRunStatus,
     pub summary: String,
     pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AppletRunStatus {
+pub enum SkillRunStatus {
     Success,
     Failed,
     Skipped,
@@ -89,11 +89,11 @@ pub enum AppletRunStatus {
     Running,
 }
 
-impl AppletRunResult {
+impl SkillRunResult {
     fn not_found() -> Self {
         Self {
             run_id: None,
-            status: AppletRunStatus::NotFound,
+            status: SkillRunStatus::NotFound,
             summary: String::new(),
             error: None,
         }
@@ -102,7 +102,7 @@ impl AppletRunResult {
     fn forbidden(msg: impl Into<String>) -> Self {
         Self {
             run_id: None,
-            status: AppletRunStatus::Forbidden,
+            status: SkillRunStatus::Forbidden,
             summary: String::new(),
             error: Some(msg.into()),
         }
@@ -112,8 +112,8 @@ impl AppletRunResult {
 /// Outcome of `prepare_run`: either an early-exit result (no/short execution
 /// needed) or a created run row that the caller should drive to completion.
 enum PrepareOutcome {
-    Early(AppletRunResult),
-    Ready { action: Applet, run_id: String, batch: Option<Batch> },
+    Early(SkillRunResult),
+    Ready { action: Skill, run_id: String, batch: Option<Batch> },
 }
 
 /// Run an action end-to-end. The single inline-await dispatch entry point.
@@ -121,13 +121,13 @@ enum PrepareOutcome {
 /// Used by cron, webhooks, and tool-call paths that want to await the full
 /// result. The HTTP handler uses `run_applet_detached` instead so a client
 /// disconnect can't drop the future mid-subprocess.
-pub async fn run_applet(
+pub async fn run_skill(
     deps: &RunnerDeps,
-    applet_id: &str,
+    skill_id: &str,
     trigger: &str,
     payload: Option<&serde_json::Value>,
-) -> Result<AppletRunResult> {
-    match prepare_run(deps, applet_id, trigger, false).await? {
+) -> Result<SkillRunResult> {
+    match prepare_run(deps, skill_id, trigger, false).await? {
         PrepareOutcome::Early(result) => Ok(result),
         PrepareOutcome::Ready { action, run_id, batch } => {
             let payload = payload.cloned();
@@ -143,13 +143,13 @@ pub async fn run_applet(
 /// Returns `Running` status with the new `run_id` for the happy path; early
 /// exits (not_found / forbidden / condition-skipped / concurrency-skipped /
 /// view-runtime) are unchanged from `run_applet`.
-pub async fn run_applet_detached(
+pub async fn run_skill_detached(
     deps: &RunnerDeps,
-    applet_id: &str,
+    skill_id: &str,
     trigger: &str,
     payload: Option<&serde_json::Value>,
-) -> Result<AppletRunResult> {
-    match prepare_run(deps, applet_id, trigger, false).await? {
+) -> Result<SkillRunResult> {
+    match prepare_run(deps, skill_id, trigger, false).await? {
         PrepareOutcome::Early(result) => Ok(result),
         PrepareOutcome::Ready { action, run_id, batch } => {
             let payload = payload.cloned();
@@ -160,9 +160,9 @@ pub async fn run_applet_detached(
                 let _ = execute_prepared(deps_owned, action, run_id_for_task, trigger_owned, payload, batch)
                     .await;
             });
-            Ok(AppletRunResult {
+            Ok(SkillRunResult {
                 run_id: Some(run_id),
-                status: AppletRunStatus::Running,
+                status: SkillRunStatus::Running,
                 summary: String::new(),
                 error: None,
             })
@@ -176,34 +176,34 @@ pub async fn run_applet_detached(
 /// caller can decide whether to await execution inline or detach it.
 async fn prepare_run(
     deps: &RunnerDeps,
-    applet_id: &str,
+    skill_id: &str,
     trigger: &str,
     early: bool,
 ) -> Result<PrepareOutcome> {
     RunFile::sweep_once();
 
     // 1. Fetch action
-    let action = match applets::get_applet(&deps.db, applet_id).await {
+    let action = match skills::get_skill(&deps.db, skill_id).await {
         Ok(a) if a.enabled => a,
         Ok(_) => {
-            tracing::warn!(applet_id, "action is disabled, ignoring run request");
-            return Ok(PrepareOutcome::Early(AppletRunResult::not_found()));
+            tracing::warn!(skill_id, "action is disabled, ignoring run request");
+            return Ok(PrepareOutcome::Early(SkillRunResult::not_found()));
         }
         Err(e) => {
-            tracing::warn!(applet_id, error = %e, "action not found");
-            return Ok(PrepareOutcome::Early(AppletRunResult::not_found()));
+            tracing::warn!(skill_id, error = %e, "action not found");
+            return Ok(PrepareOutcome::Early(SkillRunResult::not_found()));
         }
     };
 
     // 2. Triggers validation
     if !action.triggers.iter().any(|t| t == trigger) {
         tracing::warn!(
-            applet_id,
+            skill_id,
             trigger,
             allowed = ?action.triggers,
             "trigger not allowed for this action"
         );
-        return Ok(PrepareOutcome::Early(AppletRunResult::forbidden(format!(
+        return Ok(PrepareOutcome::Early(SkillRunResult::forbidden(format!(
             "trigger '{}' not in allowed list {:?}",
             trigger, action.triggers
         ))));
@@ -218,10 +218,10 @@ async fn prepare_run(
         || action.command.as_ref().is_some_and(|c| !c.is_empty())
         || action.run_sql.as_deref().is_some_and(|s| !s.trim().is_empty());
     if !has_exec {
-        tracing::debug!(applet_id, "face-only applet — never invoked server-side");
-        return Ok(PrepareOutcome::Early(AppletRunResult {
+        tracing::debug!(skill_id, "face-only applet — never invoked server-side");
+        return Ok(PrepareOutcome::Early(SkillRunResult {
             run_id: None,
-            status: AppletRunStatus::Skipped,
+            status: SkillRunStatus::Skipped,
             summary: "face-only applet — not server-invoked".to_string(),
             error: None,
         }));
@@ -232,10 +232,10 @@ async fn prepare_run(
     // key) or a credential_id (OAuth/api). One or the other must be set.
     if trigger == "webhook" && action.credential_id.is_none() && action.device_id.is_none() {
         tracing::error!(
-            applet_id,
+            skill_id,
             "webhook trigger on action with no device_id or credential_id — rejected"
         );
-        return Ok(PrepareOutcome::Early(AppletRunResult::forbidden(
+        return Ok(PrepareOutcome::Early(SkillRunResult::forbidden(
             "webhook trigger requires a device_id or credential_id".to_string(),
         )));
     }
@@ -244,18 +244,18 @@ async fn prepare_run(
     // condition (silent by design: frequent polls would flood run history),
     // an overlap skip is rare and diagnostically important, so it records a
     // real `skipped` run row per the singleton doctrine.
-    if applets::has_active_run(&deps.db, &action.id)
+    if skills::has_active_run(&deps.db, &action.id)
         .await
         .unwrap_or(false)
     {
-        tracing::info!(applet_id, "previous run still active; skipping");
+        tracing::info!(skill_id, "previous run still active; skipping");
         // A start that names another skill's run is not repeated by a clock,
         // so it is kept and made again when the run going now ends.
         if trigger == "after" {
             START_AGAIN.lock().expect("start-again set").insert(action.id.clone());
         }
-        let run = applets::create_run(&deps.db, Some(&action.id), trigger).await?;
-        applets::complete_run(
+        let run = skills::create_run(&deps.db, Some(&action.id), trigger).await?;
+        skills::complete_run(
             &deps.db,
             &run.id,
             "skipped",
@@ -264,9 +264,9 @@ async fn prepare_run(
             Some("skipped — previous run still active"),
         )
         .await?;
-        return Ok(PrepareOutcome::Early(AppletRunResult {
+        return Ok(PrepareOutcome::Early(SkillRunResult {
             run_id: Some(run.id),
-            status: AppletRunStatus::Skipped,
+            status: SkillRunStatus::Skipped,
             summary: "previous run still active".to_string(),
             error: None,
         }));
@@ -277,12 +277,12 @@ async fn prepare_run(
     // gate — an overlap skip is not an attempt, and must not eat a rate
     // budget. The refusal records a real run row, because "your applet did
     // not run, and here is exactly why" is the whole point of having a cap.
-    let applet_limits = Limits::from_config(&action.config);
-    match limits::check_pre_run(&deps.db, &action.id, &applet_limits, trigger).await {
+    let skill_limits = Limits::from_config(&action.config);
+    match limits::check_pre_run(&deps.db, &action.id, &skill_limits, trigger).await {
         Ok(Some(refusal)) => {
-            tracing::info!(applet_id, reason = refusal.message(), "run refused by limits");
-            let run = applets::create_run(&deps.db, Some(&action.id), trigger).await?;
-            applets::complete_run(
+            tracing::info!(skill_id, reason = refusal.message(), "run refused by limits");
+            let run = skills::create_run(&deps.db, Some(&action.id), trigger).await?;
+            skills::complete_run(
                 &deps.db,
                 &run.id,
                 refusal.status(),
@@ -292,10 +292,10 @@ async fn prepare_run(
             )
             .await?;
             let status = match refusal {
-                limits::Refusal::RateLimited(_) => AppletRunStatus::Skipped,
-                limits::Refusal::OverDailyBudget(_) => AppletRunStatus::BudgetExceeded,
+                limits::Refusal::RateLimited(_) => SkillRunStatus::Skipped,
+                limits::Refusal::OverDailyBudget(_) => SkillRunStatus::BudgetExceeded,
             };
-            return Ok(PrepareOutcome::Early(AppletRunResult {
+            return Ok(PrepareOutcome::Early(SkillRunResult {
                 run_id: Some(run.id),
                 status,
                 summary: refusal.message().to_string(),
@@ -308,7 +308,7 @@ async fn prepare_run(
         // we let the run through and say so, rather than silently freezing an
         // applet on a transient database error.
         Err(e) => {
-            tracing::warn!(applet_id, error = %e, "limits check failed — allowing the run");
+            tracing::warn!(skill_id, error = %e, "limits check failed — allowing the run");
         }
     }
 
@@ -325,16 +325,16 @@ async fn prepare_run(
         _ => trigger == "data",
     };
     if nothing_new {
-        return Ok(PrepareOutcome::Early(AppletRunResult {
+        return Ok(PrepareOutcome::Early(SkillRunResult {
             run_id: None,
-            status: AppletRunStatus::Skipped,
+            status: SkillRunStatus::Skipped,
             summary: "nothing new".to_string(),
             error: None,
         }));
     }
 
     // 5. Create run row.
-    let run = applets::create_run(&deps.db, Some(&action.id), trigger).await?;
+    let run = skills::create_run(&deps.db, Some(&action.id), trigger).await?;
     Ok(PrepareOutcome::Ready {
         action,
         run_id: run.id,
@@ -364,12 +364,12 @@ async fn new_rows_for_prompt(db: &PgPool, batch: &Batch, schema: Option<&str>) -
 /// an `AppletRunResult` and is safe to detach.
 async fn execute_prepared(
     deps: RunnerDeps,
-    action: Applet,
+    action: Skill,
     run_id: String,
     trigger: String,
     payload: Option<serde_json::Value>,
     batch: Option<Batch>,
-) -> AppletRunResult {
+) -> SkillRunResult {
     // Everything below — the subprocess's own stderr, the agent phase, the AI
     // calls it bills, the failure that lands on the run row — happens inside
     // this span, so `run_id` is on every line of it.
@@ -404,44 +404,44 @@ static START_AGAIN: std::sync::LazyLock<std::sync::Mutex<std::collections::HashS
 ///   wrote at once (`watch::poll_early`).
 /// - A skill whose `after` start was skipped while this run was going starts
 ///   now.
-async fn run_ended(deps: &RunnerDeps, skill_id: &str, batch: Option<&Batch>, result: &AppletRunResult) {
-    let failed = matches!(result.status, AppletRunStatus::Failed | AppletRunStatus::BudgetExceeded);
+async fn run_ended(deps: &RunnerDeps, skill_id: &str, batch: Option<&Batch>, result: &SkillRunResult) {
+    let failed = matches!(result.status, SkillRunStatus::Failed | SkillRunStatus::BudgetExceeded);
     if let (true, Some(batch)) = (failed, batch) {
         match crate::scheduler::watch::give_back(&deps.db, skill_id, batch).await {
             Ok(0) => {}
             Ok(left) => {
-                tracing::warn!(applet_id = skill_id, left, "rows left after the most attempts a data trigger makes");
+                tracing::warn!(skill_id = skill_id, left, "rows left after the most attempts a data trigger makes");
                 if let Some(run_id) = &result.run_id {
                     let note = format!(
                         " It gave up on {left} row{} after {} tries.",
                         if left == 1 { "" } else { "s" },
                         crate::scheduler::watch::MAX_ATTEMPTS
                     );
-                    if let Err(e) = applets::append_run_error(&deps.db, run_id, &note).await {
-                        tracing::warn!(applet_id = skill_id, error = %e, "could not note the rows a run gave up on");
+                    if let Err(e) = skills::append_run_error(&deps.db, run_id, &note).await {
+                        tracing::warn!(skill_id = skill_id, error = %e, "could not note the rows a run gave up on");
                     }
                 }
             }
-            Err(e) => tracing::error!(applet_id = skill_id, error = %e, "could not give a failed run's rows back"),
+            Err(e) => tracing::error!(skill_id = skill_id, error = %e, "could not give a failed run's rows back"),
         }
     }
 
-    if result.status == AppletRunStatus::Success {
+    if result.status == SkillRunStatus::Success {
         let records = match &result.run_id {
-            Some(run_id) => applets::run_records(&deps.db, run_id).await,
+            Some(run_id) => skills::run_records(&deps.db, run_id).await,
             None => Ok(0),
         };
         match records {
             Ok(n) if n > 0 => {
                 if let Err(e) = start_after(deps, skill_id).await {
-                    tracing::warn!(applet_id = skill_id, error = %e, "could not start the skills that follow this one");
+                    tracing::warn!(skill_id = skill_id, error = %e, "could not start the skills that follow this one");
                 }
                 if let Err(e) = crate::scheduler::watch::poll_early(deps).await {
-                    tracing::warn!(applet_id = skill_id, error = %e, "early data trigger poll failed");
+                    tracing::warn!(skill_id = skill_id, error = %e, "early data trigger poll failed");
                 }
             }
             Ok(_) => {}
-            Err(e) => tracing::warn!(applet_id = skill_id, error = %e, "could not read a finished run's records"),
+            Err(e) => tracing::warn!(skill_id = skill_id, error = %e, "could not read a finished run's records"),
         }
     }
 
@@ -489,7 +489,7 @@ fn start_run(deps: RunnerDeps, skill_id: String, trigger: &'static str, early: b
             Err(e) => Err(e),
         };
         if let Err(e) = outcome {
-            tracing::error!(applet_id = %skill_id, trigger, error = %e, "a started run failed before it began");
+            tracing::error!(skill_id = %skill_id, trigger, error = %e, "a started run failed before it began");
         }
     });
     tokio::spawn(run);
@@ -497,13 +497,13 @@ fn start_run(deps: RunnerDeps, skill_id: String, trigger: &'static str, early: b
 
 async fn execute_prepared_inner(
     deps: RunnerDeps,
-    action: Applet,
+    action: Skill,
     run_id: String,
     trigger: String,
     payload: Option<serde_json::Value>,
     batch: Option<Batch>,
-) -> AppletRunResult {
-    let applet_id = action.id.clone();
+) -> SkillRunResult {
+    let skill_id = action.id.clone();
 
     // What the person said, when this wake was a person saying something. The
     // exchange lives on the run — this plus `result_summary` IS the
@@ -518,8 +518,8 @@ async fn execute_prepared_inner(
         })
         .flatten();
     if let Some(text) = &message {
-        if let Err(e) = applets::set_run_message(&deps.db, &run_id, text).await {
-            tracing::warn!(applet_id, error = %e, "failed to record run message");
+        if let Err(e) = skills::set_run_message(&deps.db, &run_id, text).await {
+            tracing::warn!(skill_id, error = %e, "failed to record run message");
         }
     }
 
@@ -529,17 +529,17 @@ async fn execute_prepared_inner(
     async fn fail(
         deps: &RunnerDeps,
         run_id: &str,
-        applet_id: &str,
+        skill_id: &str,
         msg: String,
-    ) -> AppletRunResult {
+    ) -> SkillRunResult {
         if let Err(e) =
-            applets::complete_run(&deps.db, run_id, "error", 0, Some(&msg), None).await
+            skills::complete_run(&deps.db, run_id, "error", 0, Some(&msg), None).await
         {
-            tracing::error!(applet_id, error = %e, "complete_run failed while recording error");
+            tracing::error!(skill_id, error = %e, "complete_run failed while recording error");
         }
-        AppletRunResult {
+        SkillRunResult {
             run_id: Some(run_id.to_string()),
-            status: AppletRunStatus::Failed,
+            status: SkillRunStatus::Failed,
             summary: String::new(),
             error: Some(msg),
         }
@@ -551,8 +551,8 @@ async fn execute_prepared_inner(
             Ok(c) => Some(c),
             Err(e) => {
                 let msg = format!("failed to load credential {cred_id}: {e}");
-                tracing::error!(applet_id, error = %msg, "credential load failed");
-                return fail(&deps, &run_id, &applet_id, msg).await;
+                tracing::error!(skill_id, error = %msg, "credential load failed");
+                return fail(&deps, &run_id, &skill_id, msg).await;
             }
         }
     } else {
@@ -563,7 +563,7 @@ async fn execute_prepared_inner(
     // prompt, and as the payload code reads when nothing else sent one.
     let new_rows = match batch.as_ref().map(Batch::cte).transpose() {
         Ok(cte) => cte,
-        Err(e) => return fail(&deps, &run_id, &applet_id, e.to_string()).await,
+        Err(e) => return fail(&deps, &run_id, &skill_id, e.to_string()).await,
     };
     let payload = payload.or_else(|| batch.as_ref().map(Batch::payload));
 
@@ -573,7 +573,7 @@ async fn execute_prepared_inner(
     // one: what someone typed is the input, whatever the SQL found.
     let has_prompt = action.agent.as_ref().is_some_and(|s| !s.trim().is_empty());
     let has_command = action.command.as_ref().is_some_and(|c| !c.is_empty());
-    let schema = applets::applet_schema_name(&action.id);
+    let schema = skills::skill_schema_name(&action.id);
     let mut sql_context: Option<String> = None;
     let mut gate_rows: Option<serde_json::Value> = None;
     // `each: thread`: one pass of the prompt per thread the gate returns. A
@@ -590,19 +590,19 @@ async fn execute_prepared_inner(
         match run_sql::run(&deps.db, sql, new_rows.as_deref(), schema.as_deref()).await {
             Err(e) => {
                 let msg = e.to_string();
-                tracing::error!(applet_id, error = %msg, "gate failed");
-                return fail(&deps, &run_id, &applet_id, msg).await;
+                tracing::error!(skill_id, error = %msg, "gate failed");
+                return fail(&deps, &run_id, &skill_id, msg).await;
             }
             Ok(result) if result.total == 0 && trigger != "message" => {
                 let (status, summary, run_status) = if has_prompt || has_command {
-                    ("skipped", "Its SQL returned no rows, so there was nothing to do.", AppletRunStatus::Skipped)
+                    ("skipped", "Its SQL returned no rows, so there was nothing to do.", SkillRunStatus::Skipped)
                 } else {
-                    ("success", "No rows.", AppletRunStatus::Success)
+                    ("success", "No rows.", SkillRunStatus::Success)
                 };
-                if let Err(e) = applets::complete_run(&deps.db, &run_id, status, 0, None, Some(summary)).await {
-                    tracing::error!(applet_id, error = %e, "complete_run failed after an empty gate");
+                if let Err(e) = skills::complete_run(&deps.db, &run_id, status, 0, None, Some(summary)).await {
+                    tracing::error!(skill_id, error = %e, "complete_run failed after an empty gate");
                 }
-                return AppletRunResult {
+                return SkillRunResult {
                     run_id: Some(run_id),
                     status: run_status,
                     summary: summary.to_string(),
@@ -611,11 +611,11 @@ async fn execute_prepared_inner(
             }
             Ok(result) if !has_prompt && !has_command => {
                 let summary = format!("{} {}.", result.total, if result.total == 1 { "row" } else { "rows" });
-                if let Err(e) = applets::complete_run(&deps.db, &run_id, "success", result.total, None, Some(&summary)).await {
-                    tracing::error!(applet_id, error = %e, "complete_run failed after a gate");
+                if let Err(e) = skills::complete_run(&deps.db, &run_id, "success", result.total, None, Some(&summary)).await {
+                    tracing::error!(skill_id, error = %e, "complete_run failed after a gate");
                 }
                 maybe_archive_on_until(&deps.db, &action).await;
-                return AppletRunResult { run_id: Some(run_id), status: AppletRunStatus::Success, summary, error: None };
+                return SkillRunResult { run_id: Some(run_id), status: SkillRunStatus::Success, summary, error: None };
             }
             Ok(result) if each_thread => {
                 threads = result
@@ -640,7 +640,7 @@ async fn execute_prepared_inner(
     if let (Some(b), true) = (&batch, has_prompt && !gate_reads_new_rows(action.run_sql.as_deref())) {
         let rows = match new_rows_for_prompt(&deps.db, b, schema.as_deref()).await {
             Ok(rows) => rows,
-            Err(e) => return fail(&deps, &run_id, &applet_id, e.to_string()).await,
+            Err(e) => return fail(&deps, &run_id, &skill_id, e.to_string()).await,
         };
         sql_context = Some(match sql_context.take() {
             Some(from_run) => format!("{rows}\n\n{from_run}"),
@@ -671,14 +671,14 @@ async fn execute_prepared_inner(
             }
             Err(e) => {
                 let msg = e.to_string();
-                tracing::error!(applet_id, error = %msg, "subprocess phase failed");
+                tracing::error!(skill_id, error = %msg, "subprocess phase failed");
                 // A sign-in made through virtues-api can end where this
                 // box cannot see it. Ask once, on a failure, so the
                 // credential says so and the owner is asked to reconnect.
                 if let Some(creds) = &credentials {
                     crate::api::vendor_api::mark_if_ended(&deps.db, creds).await;
                 }
-                return fail(&deps, &run_id, &applet_id, msg).await;
+                return fail(&deps, &run_id, &skill_id, msg).await;
             }
         }
     }
@@ -693,33 +693,33 @@ async fn execute_prepared_inner(
         let passes = if each_thread {
             run_each_thread(&deps, &action, prompt, ctx, &run_id, &threads).await
         } else {
-            crate::agent::applet_runner::run_agent_loop(&deps.db, &deps.yjs, &action, prompt, ctx, &run_id, message.as_deref(), None)
+            crate::agent::skill_runner::run_agent_loop(&deps.db, &deps.yjs, &action, prompt, ctx, &run_id, message.as_deref(), None)
                 .await
         };
         match passes {
             Ok(agent_result) => {
                 let steps = agent_result.steps as i64;
-                let made_rows = match applets::run_made_rows(&deps.db, &run_id).await {
+                let made_rows = match skills::run_made_rows(&deps.db, &run_id).await {
                     Ok(made) => made,
                     Err(e) => {
-                        tracing::warn!(applet_id, error = %e, "could not read what the run wrote; it counts as having written something");
+                        tracing::warn!(skill_id, error = %e, "could not read what the run wrote; it counts as having written something");
                         true
                     }
                 };
                 match agent_outcome(agent_result, subprocess_summary.clone(), made_rows) {
                     AgentOutcome::Quiet => {
-                        if let Err(e) = applets::complete_run(&deps.db, &run_id, "skipped", steps, None, Some("Nothing to say.")).await {
-                            tracing::error!(applet_id, error = %e, "complete_run failed after a quiet run");
+                        if let Err(e) = skills::complete_run(&deps.db, &run_id, "skipped", steps, None, Some("Nothing to say.")).await {
+                            tracing::error!(skill_id, error = %e, "complete_run failed after a quiet run");
                         }
-                        return AppletRunResult {
+                        return SkillRunResult {
                             run_id: Some(run_id),
-                            status: AppletRunStatus::Skipped,
+                            status: SkillRunStatus::Skipped,
                             summary: "Nothing to say.".to_string(),
                             error: None,
                         };
                     }
                     AgentOutcome::Failed(msg) => {
-                        if let Err(e) = applets::complete_run(
+                        if let Err(e) = skills::complete_run(
                             &deps.db,
                             &run_id,
                             "error",
@@ -729,17 +729,17 @@ async fn execute_prepared_inner(
                         )
                         .await
                         {
-                            tracing::error!(applet_id, error = %e, "complete_run failed while recording agent error");
+                            tracing::error!(skill_id, error = %e, "complete_run failed while recording agent error");
                         }
-                        return AppletRunResult {
+                        return SkillRunResult {
                             run_id: Some(run_id),
-                            status: AppletRunStatus::Failed,
+                            status: SkillRunStatus::Failed,
                             summary: String::new(),
                             error: Some(msg),
                         };
                     }
                     AgentOutcome::BudgetExceeded(reason) => {
-                        if let Err(e) = applets::complete_run(
+                        if let Err(e) = skills::complete_run(
                             &deps.db,
                             &run_id,
                             "budget_exceeded",
@@ -749,17 +749,17 @@ async fn execute_prepared_inner(
                         )
                         .await
                         {
-                            tracing::error!(applet_id, error = %e, "complete_run failed after budget stop");
+                            tracing::error!(skill_id, error = %e, "complete_run failed after budget stop");
                         }
-                        return AppletRunResult {
+                        return SkillRunResult {
                             run_id: Some(run_id),
-                            status: AppletRunStatus::BudgetExceeded,
+                            status: SkillRunStatus::BudgetExceeded,
                             summary: reason,
                             error: None,
                         };
                     }
                     AgentOutcome::Success(summary) => {
-                        if let Err(e) = applets::complete_run(
+                        if let Err(e) = skills::complete_run(
                             &deps.db,
                             &run_id,
                             "success",
@@ -769,12 +769,12 @@ async fn execute_prepared_inner(
                         )
                         .await
                         {
-                            tracing::error!(applet_id, error = %e, "complete_run failed after agent success");
+                            tracing::error!(skill_id, error = %e, "complete_run failed after agent success");
                         }
                         maybe_archive_on_until(&deps.db, &action).await;
-                        return AppletRunResult {
+                        return SkillRunResult {
                             run_id: Some(run_id),
-                            status: AppletRunStatus::Success,
+                            status: SkillRunStatus::Success,
                             summary,
                             error: None,
                         };
@@ -783,8 +783,8 @@ async fn execute_prepared_inner(
             }
             Err(e) => {
                 let msg = e.to_string();
-                tracing::error!(applet_id, error = %msg, "agent phase failed");
-                return fail(&deps, &run_id, &applet_id, msg).await;
+                tracing::error!(skill_id, error = %msg, "agent phase failed");
+                return fail(&deps, &run_id, &skill_id, msg).await;
             }
         }
     }
@@ -792,14 +792,14 @@ async fn execute_prepared_inner(
     // 9. Complete run.
     let summary = subprocess_summary.unwrap_or_default();
     if let Err(e) =
-        applets::complete_run(&deps.db, &run_id, "success", subprocess_records, None, Some(&summary)).await
+        skills::complete_run(&deps.db, &run_id, "success", subprocess_records, None, Some(&summary)).await
     {
-        tracing::error!(applet_id, error = %e, "complete_run failed at end of run");
+        tracing::error!(skill_id, error = %e, "complete_run failed at end of run");
     }
     maybe_archive_on_until(&deps.db, &action).await;
-    AppletRunResult {
+    SkillRunResult {
         run_id: Some(run_id),
-        status: AppletRunStatus::Success,
+        status: SkillRunStatus::Success,
         summary,
         error: None,
     }
@@ -816,15 +816,15 @@ async fn execute_prepared_inner(
 /// line, so a morning where nothing needed doing is a quiet run.
 async fn run_each_thread(
     deps: &RunnerDeps,
-    action: &Applet,
+    action: &Skill,
     prompt: &str,
     ctx: Option<&str>,
     run_id: &str,
     threads: &[String],
-) -> Result<crate::agent::applet_runner::AgentLoopResult> {
+) -> Result<crate::agent::skill_runner::AgentLoopResult> {
     let limits = limits::Limits::from_config(&action.config);
-    let mut total = crate::agent::applet_runner::AgentLoopResult {
-        applet_id: action.id.clone(),
+    let mut total = crate::agent::skill_runner::AgentLoopResult {
+        skill_id: action.id.clone(),
         steps: 0,
         message: None,
         cost_micros: 0,
@@ -844,7 +844,7 @@ async fn run_each_thread(
         let Some((name, message)) = crate::thread_pass::open(&deps.db, thread_id).await? else {
             continue;
         };
-        let pass = crate::agent::applet_runner::run_agent_loop(
+        let pass = crate::agent::skill_runner::run_agent_loop(
             &deps.db,
             &deps.yjs,
             action,
@@ -909,7 +909,7 @@ enum AgentOutcome {
 /// A ceiling stop is partial by definition, so it is neither success nor
 /// failure.
 fn agent_outcome(
-    result: crate::agent::applet_runner::AgentLoopResult,
+    result: crate::agent::skill_runner::AgentLoopResult,
     subprocess_summary: Option<String>,
     made_rows: bool,
 ) -> AgentOutcome {
@@ -937,7 +937,7 @@ fn agent_outcome(
 /// hardened `eval_until` path (read-only tx, timeout, local timezone).
 /// Failures are logged, never fatal — a broken `until` must not fail a run
 /// that already succeeded.
-async fn maybe_archive_on_until(db: &PgPool, action: &Applet) {
+async fn maybe_archive_on_until(db: &PgPool, action: &Skill) {
     let Some(until) = action.until.as_deref().map(str::trim) else {
         return;
     };
@@ -950,15 +950,15 @@ async fn maybe_archive_on_until(db: &PgPool, action: &Applet) {
         match eval_until(db, until).await {
             Ok(v) => v,
             Err(e) => {
-                tracing::warn!(applet_id = %action.id, error = %e, "until evaluation failed; not archiving");
+                tracing::warn!(skill_id = %action.id, error = %e, "until evaluation failed; not archiving");
                 false
             }
         }
     };
     if done {
-        tracing::info!(applet_id = %action.id, "lifecycle complete (until met); archiving");
-        if let Err(e) = applets::archive_applet(db, &action.id).await {
-            tracing::error!(applet_id = %action.id, error = %e, "archive_applet failed");
+        tracing::info!(skill_id = %action.id, "lifecycle complete (until met); archiving");
+        if let Err(e) = skills::archive_skill(db, &action.id).await {
+            tracing::error!(skill_id = %action.id, error = %e, "archive_applet failed");
         }
     }
 }
@@ -1072,7 +1072,7 @@ async fn load_credentials(db: &PgPool, credential_id: &str) -> Result<serde_json
     // A sign-in made through virtues-api holds no vendor token. Its applets
     // get this box's Virtues key and the address that stands in for the
     // vendor's hosts instead (`api::vendor_api`).
-    let secrets = match crate::api::vendor_api::applet_secrets(db, &source_id, &metadata).await {
+    let secrets = match crate::api::vendor_api::skill_secrets(db, &source_id, &metadata).await {
         Ok(Some(routed)) => routed,
         Ok(None) => secrets,
         Err(e) => return Err(Error::Other(format!("could not route credential {credential_id}: {e}"))),
@@ -1098,7 +1098,7 @@ async fn load_credentials(db: &PgPool, credential_id: &str) -> Result<serde_json
 ///
 /// Parsing lives in [`limits::Limits`] with every other cap; this stays as the
 /// call-site shorthand.
-fn subprocess_timeout(action: &Applet) -> std::time::Duration {
+fn subprocess_timeout(action: &Skill) -> std::time::Duration {
     Limits::from_config(&action.config).subprocess_timeout()
 }
 
@@ -1291,13 +1291,13 @@ pub(crate) fn which_systemd_run() -> Option<std::path::PathBuf> {
 /// folder actually is** rather than by what its manifest claims. A manifest's
 /// `owner` is attacker-controlled — a package can declare `owner = "system"` —
 /// so it must not gate anything security-relevant. The filesystem cannot lie.
-fn is_shipped_applet(applet_id: &str) -> bool {
-    let Some(dir) = crate::applet_templates::dir_for_applet_id(applet_id) else {
+fn is_shipped_skill(skill_id: &str) -> bool {
+    let Some(dir) = crate::skill_templates::dir_for_skill_id(skill_id) else {
         // Unknown to the catalog: treat as untrusted.
         return false;
     };
-    let resolved = crate::applet_templates::resolve_applet_dir(&dir);
-    let shipped = crate::applet_templates::shipped_root();
+    let resolved = crate::skill_templates::resolve_skill_dir(&dir);
+    let shipped = crate::skill_templates::shipped_root();
     match (resolved.canonicalize(), shipped.canonicalize()) {
         (Ok(r), Ok(s)) => r.starts_with(s),
         // If either path can't be resolved we cannot prove provenance, so we
@@ -1318,7 +1318,7 @@ fn is_shipped_applet(applet_id: &str) -> bool {
 /// `credential_refresh` genuinely needs the key: it re-encrypts rotated tokens
 /// through `ensure_fresh`. So the key is granted, but only to code that shipped
 /// with the box — never to an imported or authored package.
-fn env_pairs(applet_id: &str, shipped: bool) -> Vec<(String, String)> {
+fn env_pairs(skill_id: &str, shipped: bool) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = ENV_PASSTHROUGH
         .iter()
         .filter_map(|k| std::env::var(k).ok().map(|v| ((*k).to_string(), v)))
@@ -1327,7 +1327,7 @@ fn env_pairs(applet_id: &str, shipped: bool) -> Vec<(String, String)> {
     // and its code must have shipped with the box. The declaration keeps the
     // grant auditable from the manifest instead of implicit in provenance; the
     // provenance check keeps a package from simply declaring its way in.
-    if shipped && crate::applet_templates::declares_vault_key_need(applet_id) {
+    if shipped && crate::skill_templates::declares_vault_key_need(skill_id) {
         if let Ok(val) = std::env::var("VIRTUES_ENCRYPTION_KEY") {
             out.push(("VIRTUES_ENCRYPTION_KEY".to_string(), val));
         }
@@ -1352,10 +1352,10 @@ fn env_pairs(applet_id: &str, shipped: bool) -> Vec<(String, String)> {
 /// A declared key that is not set fails the run before it starts, with the
 /// sentence the run's status shows: the applet would otherwise start and fail
 /// somewhere less clear.
-async fn declared_env_secrets(db: &PgPool, applet_id: &str) -> Result<Vec<(String, String)>> {
+async fn declared_env_secrets(db: &PgPool, skill_id: &str) -> Result<Vec<(String, String)>> {
     let mut out = Vec::new();
     let mut missing = Vec::new();
-    for name in crate::applet_templates::declared_secrets(applet_id) {
+    for name in crate::skill_templates::declared_secrets(skill_id) {
         match crate::secrets::get(db, crate::secrets::Kind::Env, &name)
             .await
             .map_err(|e| Error::Other(format!("reading {name}: {e:#}")))?
@@ -1384,7 +1384,7 @@ fn missing_secrets_sentence(missing: &[String]) -> String {
 /// The `config` a subprocess receives: its saved state with the row's config
 /// laid over it, so a sync gets its cursor back and a manifest change (a new
 /// limit) still wins over a stale copy the code returned.
-async fn input_config(db: &PgPool, action: &Applet) -> Result<serde_json::Value> {
+async fn input_config(db: &PgPool, action: &Skill) -> Result<serde_json::Value> {
     let state: serde_json::Value = sqlx::query_scalar("SELECT state FROM app_skills WHERE id = $1")
         .bind(&action.id)
         .fetch_one(db)
@@ -1408,7 +1408,7 @@ fn merge_config(state: serde_json::Value, config: &serde_json::Value) -> serde_j
 
 async fn run_subprocess(
     db: &PgPool,
-    action: &Applet,
+    action: &Skill,
     command: &[String],
     credentials: Option<serde_json::Value>,
     payload: Option<&serde_json::Value>,
@@ -1429,7 +1429,7 @@ async fn run_subprocess(
         )));
     }
 
-    let shipped = is_shipped_applet(&action.id);
+    let shipped = is_shipped_skill(&action.id);
     let sandbox = sandboxed::placement(shipped)? == sandboxed::Placement::Sandbox;
     if sandbox {
         if let Some(why) = sandboxed::over_lake_limit(&action.id).await? {
@@ -1439,7 +1439,7 @@ async fn run_subprocess(
 
     // A sandboxed run reads its credentials from a file only it can open,
     // so stdin carries none.
-    let input = AppletInput {
+    let input = SkillInput {
         config: input_config(db, action).await?,
         credentials: if sandbox { None } else { credentials.clone() },
         payload: payload.cloned(),
@@ -1470,7 +1470,7 @@ async fn run_subprocess(
         let mut env = env_pairs(&action.id, shipped);
         // The run the subprocess's AI calls are recorded against, so this
         // applet's spend reaches its `max_llm_cost_per_day` (`limits.rs`).
-        env.push((crate::virtues_api::client::APPLET_RUN_ENV.to_string(), run_id.to_string()));
+        env.push((crate::virtues_api::client::SKILL_RUN_ENV.to_string(), run_id.to_string()));
         env.extend(declared);
         (direct_command(&program, &command[1..], &env), Vec::new())
     };
@@ -1524,13 +1524,13 @@ async fn run_subprocess(
     // not. An index that fails is logged and does not fail the run.
     if sandbox {
         if let Err(e) = sandboxed::index_lake_folder(db, &action.id).await {
-            tracing::error!(applet_id = %action.id, error = %e, "could not index the applet's lake folder");
+            tracing::error!(skill_id = %action.id, error = %e, "could not index the applet's lake folder");
         }
     }
     if let Some(proxy) = proxy {
         let requests = proxy.finish(std::time::Duration::from_secs(2)).await;
         if let Err(e) = sandboxed::record_requests(db, run_id, &requests).await {
-            tracing::error!(applet_id = %action.id, error = %e, "could not record the run's network requests");
+            tracing::error!(skill_id = %action.id, error = %e, "could not record the run's network requests");
         }
     }
 
@@ -1549,7 +1549,7 @@ async fn run_subprocess(
         }));
     }
 
-    let applet_output: AppletOutput = serde_json::from_str(&stdout).map_err(|e| {
+    let skill_output: SkillOutput = serde_json::from_str(&stdout).map_err(|e| {
         Error::Other(format!(
             "failed to parse subprocess stdout JSON: {e}. raw: {}",
             &stdout[..stdout.len().min(500)]
@@ -1560,16 +1560,16 @@ async fn run_subprocess(
     // `state`, never `config`: reconcile replaces a shipped applet's config
     // with the manifest's, and a cursor kept there was wiped on every boot.
     sqlx::query("UPDATE app_skills SET state = $1, updated_at = now() WHERE id = $2")
-        .bind(&applet_output.config)
+        .bind(&skill_output.config)
         .bind(&action.id)
         .execute(db)
         .await
         .map_err(|e| Error::Database(format!("failed to save applet state: {e}")))?;
 
     // What it says it wrote, shown on the run as what it made.
-    for (table, rows) in &applet_output.wrote {
-        if let Err(e) = applets::record_rows_output(db, run_id, table, *rows).await {
-            tracing::warn!(applet_id = %action.id, table, error = %e, "could not record what the run says it wrote");
+    for (table, rows) in &skill_output.wrote {
+        if let Err(e) = skills::record_rows_output(db, run_id, table, *rows).await {
+            tracing::warn!(skill_id = %action.id, table, error = %e, "could not record what the run says it wrote");
         }
     }
 
@@ -1577,7 +1577,7 @@ async fn run_subprocess(
     // JSON) while warning on stderr — that channel used to be swallowed, which
     // is exactly how the transcription runaway stayed invisible. Log it, and
     // fold a short tail into the run summary so it shows in the Telemetry tab.
-    let mut summary = applet_output.result;
+    let mut summary = skill_output.result;
     if !stderr.trim().is_empty() {
         emit_subprocess_stderr(&action.id, &stderr);
         let tail: String = stderr.trim().chars().rev().take(500).collect::<Vec<_>>()
@@ -1587,7 +1587,7 @@ async fn run_subprocess(
 
     Ok(SubprocessOutcome {
         summary,
-        records: applet_output.records,
+        records: skill_output.records,
     })
 }
 
@@ -1624,18 +1624,18 @@ async fn run_subprocess(
 /// Bounded: a runaway applet can print megabytes, and journald will rate-limit
 /// the unit and drop *other* lines to make room. 200 lines is well past any
 /// real diagnostic and far short of a flood.
-fn emit_subprocess_stderr(applet_id: &str, stderr: &str) {
+fn emit_subprocess_stderr(skill_id: &str, stderr: &str) {
     const MAX_LINES: usize = 200;
-    let source = format!("skill:{applet_id}");
+    let source = format!("skill:{skill_id}");
     let mut lines = stderr.lines().filter(|l| !l.trim().is_empty());
     let mut shown = 0usize;
     for line in lines.by_ref().take(MAX_LINES) {
-        match parse_applet_line(line) {
-            Some(rec) => emit_applet_record(applet_id, &source, rec),
+        match parse_skill_line(line) {
+            Some(rec) => emit_skill_record(skill_id, &source, rec),
             // Not ours to interpret: a panic, a backtrace, a C library. Keep it
             // exactly as written.
             None => tracing::warn!(
-                applet_id = %applet_id,
+                skill_id = %skill_id,
                 source = %source,
                 "applet stderr: {line}"
             ),
@@ -1645,7 +1645,7 @@ fn emit_subprocess_stderr(applet_id: &str, stderr: &str) {
     let dropped = lines.count();
     if dropped > 0 {
         tracing::warn!(
-            applet_id = %applet_id,
+            skill_id = %skill_id,
             source = %source,
             shown,
             dropped,
@@ -1655,7 +1655,7 @@ fn emit_subprocess_stderr(applet_id: &str, stderr: &str) {
 }
 
 /// One of our structured records, taken apart.
-struct AppletRecord {
+struct SkillRecord {
     level: String,
     message: String,
     kind: String,
@@ -1666,7 +1666,7 @@ struct AppletRecord {
 
 /// Recognize a line as one of our own log records. Returns `None` for anything
 /// else, which is the common and important case (panics).
-fn parse_applet_line(line: &str) -> Option<AppletRecord> {
+fn parse_skill_line(line: &str) -> Option<SkillRecord> {
     let v: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
     let obj = v.as_object()?;
     // `level` + `message` is the shape our JSON formatter writes. Requiring
@@ -1699,7 +1699,7 @@ fn parse_applet_line(line: &str) -> Option<AppletRecord> {
         serde_json::Value::Object(rest).to_string()
     };
 
-    Some(AppletRecord {
+    Some(SkillRecord {
         level,
         message,
         kind,
@@ -1719,22 +1719,22 @@ fn parse_applet_line(line: &str) -> Option<AppletRecord> {
 /// journal at ERROR — but it is also the likeliest place for a filename or a
 /// fragment of the user's own content to appear, and it is rarely why the
 /// daemon died.
-fn emit_applet_record(applet_id: &str, source: &str, rec: AppletRecord) {
+fn emit_skill_record(skill_id: &str, source: &str, rec: SkillRecord) {
     match rec.level.as_str() {
         "ERROR" => tracing::error!(
-            applet_id = %applet_id, source = %source, kind = %rec.kind,
+            skill_id = %skill_id, source = %source, kind = %rec.kind,
             detail = %rec.detail, "{}", rec.message
         ),
         "WARN" => tracing::warn!(
-            applet_id = %applet_id, source = %source, kind = %rec.kind,
+            skill_id = %skill_id, source = %source, kind = %rec.kind,
             detail = %rec.detail, "{}", rec.message
         ),
         "DEBUG" | "TRACE" => tracing::debug!(
-            applet_id = %applet_id, source = %source, kind = %rec.kind,
+            skill_id = %skill_id, source = %source, kind = %rec.kind,
             detail = %rec.detail, "{}", rec.message
         ),
         _ => tracing::info!(
-            applet_id = %applet_id, source = %source, kind = %rec.kind,
+            skill_id = %skill_id, source = %source, kind = %rec.kind,
             detail = %rec.detail, "{}", rec.message
         ),
     }
@@ -1744,7 +1744,7 @@ fn emit_applet_record(applet_id: &str, source: &str, rec: AppletRecord) {
 /// `InstallConfig::applets_bin_dir` (`$INSTALL_PREFIX/libexec/virtues`). Kept
 /// in sync with where the installer copies `actions-bin/` and points
 /// `VIRTUES_ACTIONS_BIN_DIR`.
-const WELL_KNOWN_APPLETS_BIN_DIR: &str = "/usr/local/libexec/virtues";
+const WELL_KNOWN_SKILLS_BIN_DIR: &str = "/usr/local/libexec/virtues";
 
 /// Resolve a command's program (argv[0]) to something spawnable.
 ///
@@ -1772,7 +1772,7 @@ pub(crate) fn resolve_program(argv0: &str) -> PathBuf {
     // `InstallConfig::applets_bin_dir`), so a deployed box still resolves
     // applet binaries even if VIRTUES_APPLETS_BIN_DIR didn't reach the process
     // environment. Dev builds fall through to the target/ walk below.
-    let installed = PathBuf::from(WELL_KNOWN_APPLETS_BIN_DIR).join(argv0);
+    let installed = PathBuf::from(WELL_KNOWN_SKILLS_BIN_DIR).join(argv0);
     if installed.exists() {
         return installed;
     }
@@ -1898,7 +1898,7 @@ mod tests {
 
     /// An applet whose `run` SQL never finds a row, so every run but a
     /// message is skipped.
-    async fn applet_that_finds_nothing(pool: &sqlx::PgPool, id: &str, triggers: &str) {
+    async fn skill_that_finds_nothing(pool: &sqlx::PgPool, id: &str, triggers: &str) {
         sqlx::query(
             "INSERT INTO app_skills (id, name, owner, agent, run_sql, triggers, enabled) \
              VALUES ($1, $1, 'user', 'Say hello.', 'select 1 where false', $2::jsonb, TRUE)",
@@ -1932,8 +1932,8 @@ mod tests {
         .await
         .unwrap();
 
-        let quiet = run_applet(&deps, "applet_quiet", "cron", None).await.unwrap();
-        assert_eq!(quiet.status, AppletRunStatus::Skipped);
+        let quiet = run_skill(&deps, "applet_quiet", "cron", None).await.unwrap();
+        assert_eq!(quiet.status, SkillRunStatus::Skipped);
         let (status, summary): (String, Option<String>) =
             sqlx::query_as("SELECT status, result_summary FROM app_skill_runs WHERE skill_id = 'applet_quiet'")
                 .fetch_one(&pool)
@@ -1949,14 +1949,14 @@ mod tests {
         .unwrap();
         assert_eq!(calls, 0, "no model call");
 
-        let count = run_applet(&deps, "applet_count", "manual", None).await.unwrap();
-        assert_eq!(count.status, AppletRunStatus::Success);
+        let count = run_skill(&deps, "applet_count", "manual", None).await.unwrap();
+        assert_eq!(count.status, SkillRunStatus::Success);
         assert_eq!(count.summary, "3 rows.");
     }
 
     /// An applet with a data trigger, two of its rows waiting: `id` has
     /// `run_sql` and `agent` as given.
-    async fn watching_applet(pool: &sqlx::PgPool, id: &str, agent: Option<&str>, run_sql: Option<&str>) {
+    async fn watching_skill(pool: &sqlx::PgPool, id: &str, agent: Option<&str>, run_sql: Option<&str>) {
         sqlx::query(
             "INSERT INTO app_skills (id, name, owner, agent, run_sql, triggers, watch, watched_through) \
              VALUES ($1, $1, 'user', $2, $3, '[\"manual\",\"data\"]', \
@@ -1982,7 +1982,7 @@ mod tests {
             .await
             .unwrap();
         }
-        crate::server::faces::ensure_applet_db_grants(pool).await.unwrap();
+        crate::server::faces::ensure_skill_db_grants(pool).await.unwrap();
     }
 
     /// A data trigger's run reads the rows waiting for it as `new_rows`, and
@@ -1990,12 +1990,12 @@ mod tests {
     #[sqlx::test]
     async fn a_data_run_takes_the_rows_waiting_for_it_once(pool: sqlx::PgPool) {
         let deps = RunnerDeps { db: pool.clone(), yjs: YjsState::new(pool.clone()) };
-        watching_applet(&pool, "applet_watch", None, Some("select title from new_rows where title <> 'Review'")).await;
+        watching_skill(&pool, "applet_watch", None, Some("select title from new_rows where title <> 'Review'")).await;
 
-        let first = run_applet(&deps, "applet_watch", "data", None).await.unwrap();
-        assert_eq!((first.status, first.summary.as_str()), (AppletRunStatus::Success, "1 row."), "{:?}", first.error);
-        let again = run_applet(&deps, "applet_watch", "data", None).await.unwrap();
-        assert_eq!((again.status, again.run_id), (AppletRunStatus::Skipped, None));
+        let first = run_skill(&deps, "applet_watch", "data", None).await.unwrap();
+        assert_eq!((first.status, first.summary.as_str()), (SkillRunStatus::Success, "1 row."), "{:?}", first.error);
+        let again = run_skill(&deps, "applet_watch", "data", None).await.unwrap();
+        assert_eq!((again.status, again.run_id), (SkillRunStatus::Skipped, None));
         assert_eq!(run_count(&pool, "applet_watch").await, 1);
     }
 
@@ -2018,7 +2018,7 @@ mod tests {
     /// Wait for the runs a finished run started in their own tasks.
     async fn runs_with(pool: &sqlx::PgPool, id: &str, trigger: &str, status: &str, at_least: i64) -> i64 {
         let count = || async {
-            let runs = applets::query_runs(pool, Some(id), Some(status), 50).await.unwrap();
+            let runs = skills::query_runs(pool, Some(id), Some(status), 50).await.unwrap();
             runs.iter().filter(|r| r.trigger == trigger).count() as i64
         };
         for _ in 0..100 {
@@ -2034,7 +2034,7 @@ mod tests {
     /// names it, and a run that ends with none starts nothing.
     #[sqlx::test]
     async fn a_run_that_did_something_starts_the_skill_after_it(pool: sqlx::PgPool) {
-        crate::server::faces::ensure_applet_db_grants(&pool).await.unwrap();
+        crate::server::faces::ensure_skill_db_grants(&pool).await.unwrap();
         let deps = RunnerDeps { db: pool.clone(), yjs: YjsState::new(pool.clone()) };
         gate_skill(&pool, "chain-first", "select 1", r#"["manual"]"#, "{}").await;
         gate_skill(&pool, "chain-idle", "select 1 where false", r#"["manual"]"#, "{}").await;
@@ -2044,14 +2044,14 @@ mod tests {
         // An account's own row counts as its skill.
         gate_skill(&pool, "chain-first.acct_1", "select 1", r#"["manual"]"#, "{}").await;
 
-        let first = run_applet(&deps, "chain-first", "manual", None).await.unwrap();
-        assert_eq!(first.status, AppletRunStatus::Success, "{:?}", first.error);
+        let first = run_skill(&deps, "chain-first", "manual", None).await.unwrap();
+        assert_eq!(first.status, SkillRunStatus::Success, "{:?}", first.error);
         assert_eq!(runs_with(&pool, "chain-second", "after", "success", 1).await, 1);
 
-        run_applet(&deps, "chain-first.acct_1", "manual", None).await.unwrap();
+        run_skill(&deps, "chain-first.acct_1", "manual", None).await.unwrap();
         assert_eq!(runs_with(&pool, "chain-second", "after", "success", 2).await, 2);
 
-        run_applet(&deps, "chain-idle", "manual", None).await.unwrap();
+        run_skill(&deps, "chain-idle", "manual", None).await.unwrap();
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         assert_eq!(run_count(&pool, "chain-never").await, 0);
     }
@@ -2060,17 +2060,17 @@ mod tests {
     /// run ends.
     #[sqlx::test]
     async fn a_start_skipped_for_a_running_skill_is_made_when_the_run_ends(pool: sqlx::PgPool) {
-        crate::server::faces::ensure_applet_db_grants(&pool).await.unwrap();
+        crate::server::faces::ensure_skill_db_grants(&pool).await.unwrap();
         let deps = RunnerDeps { db: pool.clone(), yjs: YjsState::new(pool.clone()) };
         gate_skill(&pool, "again-skill", "select 1", r#"["manual","after"]"#, r#"{"after":["again-source"]}"#).await;
 
-        let going = applets::create_run(&pool, Some("again-skill"), "manual").await.unwrap();
+        let going = skills::create_run(&pool, Some("again-skill"), "manual").await.unwrap();
         let skipped = prepare_run(&deps, "again-skill", "after", false).await.unwrap();
-        assert!(matches!(skipped, PrepareOutcome::Early(AppletRunResult { status: AppletRunStatus::Skipped, .. })));
+        assert!(matches!(skipped, PrepareOutcome::Early(SkillRunResult { status: SkillRunStatus::Skipped, .. })));
         assert_eq!(runs_with(&pool, "again-skill", "after", "success", 1).await, 0, "nothing starts while it runs");
 
-        applets::complete_run(&pool, &going.id, "success", 0, None, Some("done")).await.unwrap();
-        let ended = AppletRunResult { run_id: Some(going.id), status: AppletRunStatus::Success, summary: String::new(), error: None };
+        skills::complete_run(&pool, &going.id, "success", 0, None, Some("done")).await.unwrap();
+        let ended = SkillRunResult { run_id: Some(going.id), status: SkillRunStatus::Success, summary: String::new(), error: None };
         run_ended(&deps, "again-skill", None, &ended).await;
         assert_eq!(runs_with(&pool, "again-skill", "after", "success", 1).await, 1);
     }
@@ -2080,7 +2080,7 @@ mod tests {
     #[sqlx::test]
     async fn rows_are_taken_early_and_given_back_by_a_failed_run(pool: sqlx::PgPool) {
         let deps = RunnerDeps { db: pool.clone(), yjs: YjsState::new(pool.clone()) };
-        watching_applet(&pool, "early-watch", None, Some("select title from new_rows")).await;
+        watching_skill(&pool, "early-watch", None, Some("select title from new_rows")).await;
         sqlx::query(
             "INSERT INTO data_calendar_event (id, title, started_at, ended_at, source_stream_id, source_table, source_provider) \
              VALUES ('ev_fresh', 'Standup', now() + interval '1 day', now() + interval '1 day 1 hour', 'ev_fresh', 'stream_calendar', 'google')",
@@ -2091,22 +2091,22 @@ mod tests {
 
         crate::scheduler::watch::poll_early(&deps).await.unwrap();
         assert_eq!(runs_with(&pool, "early-watch", "data", "success", 1).await, 1);
-        let summary = applets::last_run(&pool, "early-watch").await.unwrap().and_then(|r| r.result_summary);
+        let summary = skills::last_run(&pool, "early-watch").await.unwrap().and_then(|r| r.result_summary);
         assert_eq!(summary.as_deref(), Some("3 rows."), "the two settled rows and the one written just now");
         let taken: i64 = sqlx::query_scalar("SELECT count(*) FROM app_skill_taken WHERE NOT is_waiting").fetch_one(&pool).await.unwrap();
         assert_eq!(taken, 3);
 
         // The ordinary poll finds nothing left to take.
-        let again = run_applet(&deps, "early-watch", "data", None).await.unwrap();
-        assert_eq!((again.status, again.run_id), (AppletRunStatus::Skipped, None));
+        let again = run_skill(&deps, "early-watch", "data", None).await.unwrap();
+        assert_eq!((again.status, again.run_id), (SkillRunStatus::Skipped, None));
 
         // A run that fails gives its rows back.
-        let applet = applets::get_applet(&pool, "early-watch").await.unwrap();
+        let skill = skills::get_skill(&pool, "early-watch").await.unwrap();
         let batch = crate::scheduler::watch::Batch {
             with: vec!["ev_fresh".into()],
-            ..crate::scheduler::watch::Batch::empty(applet.watch.clone().unwrap())
+            ..crate::scheduler::watch::Batch::empty(skill.watch.clone().unwrap())
         };
-        let failed = AppletRunResult { run_id: None, status: AppletRunStatus::Failed, summary: String::new(), error: None };
+        let failed = SkillRunResult { run_id: None, status: SkillRunStatus::Failed, summary: String::new(), error: None };
         run_ended(&deps, "early-watch", Some(&batch), &failed).await;
         let waiting: Vec<String> =
             sqlx::query_scalar("SELECT row_id FROM app_skill_taken WHERE is_waiting").fetch_all(&pool).await.unwrap();
@@ -2117,9 +2117,9 @@ mod tests {
     /// not `run` returned them.
     #[sqlx::test]
     async fn the_prompt_reads_the_rows_that_woke_it(pool: sqlx::PgPool) {
-        watching_applet(&pool, "applet_said", Some("Say what is new."), Some("select 1")).await;
-        let applet = applets::get_applet(&pool, "applet_said").await.unwrap();
-        let batch = crate::scheduler::watch::claim(&pool, &applet).await.unwrap().unwrap();
+        watching_skill(&pool, "applet_said", Some("Say what is new."), Some("select 1")).await;
+        let skill = skills::get_skill(&pool, "applet_said").await.unwrap();
+        let batch = crate::scheduler::watch::claim(&pool, &skill).await.unwrap().unwrap();
         let text = new_rows_for_prompt(&pool, &batch, None).await.unwrap();
         assert!(text.starts_with("new_rows, the rows new in data_calendar_event"), "{text}");
         assert!(text.contains("Planning") && text.contains("Review") && text.contains("2 rows."), "{text}");
@@ -2132,11 +2132,11 @@ mod tests {
     #[sqlx::test]
     async fn a_data_run_whose_rows_are_gone_starts_nothing(pool: sqlx::PgPool) {
         let deps = RunnerDeps { db: pool.clone(), yjs: YjsState::new(pool.clone()) };
-        watching_applet(&pool, "applet_gone", Some("Say what is new."), None).await;
+        watching_skill(&pool, "applet_gone", Some("Say what is new."), None).await;
         sqlx::query("DELETE FROM data_calendar_event").execute(&pool).await.unwrap();
 
-        let r = run_applet(&deps, "applet_gone", "data", None).await.unwrap();
-        assert_eq!((r.status, r.run_id), (AppletRunStatus::Skipped, None));
+        let r = run_skill(&deps, "applet_gone", "data", None).await.unwrap();
+        assert_eq!((r.status, r.run_id), (SkillRunStatus::Skipped, None));
         assert_eq!(run_count(&pool, "applet_gone").await, 0);
         let calls: i64 = sqlx::query_scalar("SELECT count(*) FROM app_ai_calls").fetch_one(&pool).await.unwrap();
         assert_eq!(calls, 0);
@@ -2152,26 +2152,26 @@ mod tests {
             db: pool.clone(),
             yjs: YjsState::new(pool.clone()),
         };
-        applet_that_finds_nothing(&pool, "applet_m", r#"["cron","manual","message"]"#).await;
+        skill_that_finds_nothing(&pool, "applet_m", r#"["cron","manual","message"]"#).await;
 
         // The cron wake is skipped.
-        let cron = run_applet(&deps, "applet_m", "cron", None).await.unwrap();
-        assert_eq!(cron.status, AppletRunStatus::Skipped);
+        let cron = run_skill(&deps, "applet_m", "cron", None).await.unwrap();
+        assert_eq!(cron.status, SkillRunStatus::Skipped);
 
         // And so is "Run now". The SQL guards whether the scheduled work
         // should happen — AGENTS.md's own cooldown idiom is
         // `NOT EXISTS (a successful run today)` — so a button press that
         // bypassed it would double-write the day's entry.
-        let manual = run_applet(&deps, "applet_m", "manual", None).await.unwrap();
-        assert_eq!(manual.status, AppletRunStatus::Skipped, "manual is not exempt");
+        let manual = run_skill(&deps, "applet_m", "manual", None).await.unwrap();
+        assert_eq!(manual.status, SkillRunStatus::Skipped, "manual is not exempt");
         let before = run_count(&pool, "applet_m").await;
 
         // The message is not.
         let payload = serde_json::json!({ "message": "I had eggs" });
-        let msg = run_applet(&deps, "applet_m", "message", Some(&payload))
+        let msg = run_skill(&deps, "applet_m", "message", Some(&payload))
             .await
             .unwrap();
-        assert_ne!(msg.status, AppletRunStatus::Skipped, "the person was heard");
+        assert_ne!(msg.status, SkillRunStatus::Skipped, "the person was heard");
         assert_eq!(run_count(&pool, "applet_m").await, before + 1);
 
         let said: Option<String> =
@@ -2186,8 +2186,8 @@ mod tests {
     /// shipped applet's config with the manifest's, and while syncs kept
     /// their cursors in config, every boot reset every cursor.
     #[sqlx::test]
-    async fn a_shipped_applets_state_survives_a_reconcile(pool: sqlx::PgPool) {
-        crate::applet_templates::reconcile_templates(&pool).await.expect("reconcile");
+    async fn a_shipped_skills_state_survives_a_reconcile(pool: sqlx::PgPool) {
+        crate::skill_templates::reconcile_templates(&pool).await.expect("reconcile");
         let set = sqlx::query(
             "UPDATE app_skills SET state = '{\"cursor\": \"c-41\"}'::jsonb \
              WHERE id = 'embedding-index' AND owner = 'system'",
@@ -2197,7 +2197,7 @@ mod tests {
         .unwrap();
         assert_eq!(set.rows_affected(), 1, "the test needs a shipped code applet");
 
-        crate::applet_templates::reconcile_templates(&pool).await.expect("reconcile");
+        crate::skill_templates::reconcile_templates(&pool).await.expect("reconcile");
         let (state, config): (serde_json::Value, serde_json::Value) =
             sqlx::query_as("SELECT state, config FROM app_skills WHERE id = 'embedding-index'")
                 .fetch_one(&pool)
@@ -2219,7 +2219,7 @@ mod tests {
                       c['cursor']=c.get('cursor',0)+1; print(json.dumps({'result':'ok','config':c}))";
         // A shipped row, so the command runs directly on every platform
         // rather than in the Linux sandbox, which needs systemd.
-        crate::applet_templates::reconcile_templates(&pool).await.expect("reconcile");
+        crate::skill_templates::reconcile_templates(&pool).await.expect("reconcile");
         let id = "embedding-index";
         let set = sqlx::query(
             "UPDATE app_skills SET command = $1::jsonb, triggers = '[\"manual\"]', enabled = TRUE WHERE id = $2",
@@ -2232,8 +2232,8 @@ mod tests {
         assert_eq!(set.rows_affected(), 1);
 
         for _ in 0..2 {
-            let run = run_applet(&deps, id, "manual", None).await.unwrap();
-            assert_eq!(run.status, AppletRunStatus::Success, "{run:?}");
+            let run = run_skill(&deps, id, "manual", None).await.unwrap();
+            assert_eq!(run.status, SkillRunStatus::Success, "{run:?}");
             sqlx::query("UPDATE app_skills SET config = '{\"limits\": {}}' WHERE id = $1")
                 .bind(id)
                 .execute(&pool)
@@ -2279,26 +2279,26 @@ mod tests {
 
     /// `message` still has to be granted like any other trigger.
     #[sqlx::test]
-    async fn an_applet_that_does_not_take_messages_refuses_one(pool: sqlx::PgPool) {
+    async fn an_skill_that_does_not_take_messages_refuses_one(pool: sqlx::PgPool) {
         let deps = RunnerDeps {
             db: pool.clone(),
             yjs: YjsState::new(pool.clone()),
         };
-        applet_that_finds_nothing(&pool, "applet_n", r#"["cron"]"#).await;
+        skill_that_finds_nothing(&pool, "applet_n", r#"["cron"]"#).await;
         let payload = serde_json::json!({ "message": "hello" });
-        let r = run_applet(&deps, "applet_n", "message", Some(&payload))
+        let r = run_skill(&deps, "applet_n", "message", Some(&payload))
             .await
             .unwrap();
-        assert_eq!(r.status, AppletRunStatus::Forbidden);
+        assert_eq!(r.status, SkillRunStatus::Forbidden);
     }
 
     fn loop_result(
         message: Option<&str>,
         budget_stopped: Option<&str>,
         error: Option<&str>,
-    ) -> crate::agent::applet_runner::AgentLoopResult {
-        crate::agent::applet_runner::AgentLoopResult {
-            applet_id: "applet_x".into(),
+    ) -> crate::agent::skill_runner::AgentLoopResult {
+        crate::agent::skill_runner::AgentLoopResult {
+            skill_id: "applet_x".into(),
             steps: 0,
             message: message.map(str::to_string),
             cost_micros: 0,
@@ -2361,7 +2361,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod applet_stderr_tests {
+mod skill_stderr_tests {
     use super::*;
 
     #[test]
@@ -2369,7 +2369,7 @@ mod applet_stderr_tests {
         // The shape of a line that was correct and unfindable: `kind` was
         // prose inside the runner's message.
         let line = r#"{"timestamp":"2026-01-01T12:00:00.000000Z","level":"INFO","message":"the Mac collector regained a permission","kind":"collector.permission.granted","source":"device:dev_example","grant":"full_disk_access","target":"mac_ingest"}"#;
-        let rec = parse_applet_line(line).expect("one of ours");
+        let rec = parse_skill_line(line).expect("one of ours");
         assert_eq!(rec.kind, "collector.permission.granted");
         assert_eq!(rec.level, "INFO");
         assert_eq!(rec.message, "the Mac collector regained a permission");
@@ -2382,7 +2382,7 @@ mod applet_stderr_tests {
     #[test]
     fn a_line_without_kind_still_parses() {
         let line = r#"{"level":"WARN","message":"slow","target":"x"}"#;
-        let rec = parse_applet_line(line).expect("one of ours");
+        let rec = parse_skill_line(line).expect("one of ours");
         assert_eq!(rec.kind, "skill.log");
         assert_eq!(rec.detail, "", "nothing but the envelope means no detail");
     }
@@ -2390,17 +2390,17 @@ mod applet_stderr_tests {
     #[test]
     fn a_panic_is_never_mangled() {
         // The most important thing an applet prints, and not JSON.
-        assert!(parse_applet_line("thread 'main' panicked at src/main.rs:4:1:").is_none());
-        assert!(parse_applet_line("   3: core::panicking::panic_fmt").is_none());
+        assert!(parse_skill_line("thread 'main' panicked at src/main.rs:4:1:").is_none());
+        assert!(parse_skill_line("   3: core::panicking::panic_fmt").is_none());
     }
 
     #[test]
-    fn an_applets_own_json_payload_is_not_mistaken_for_a_log_record() {
+    fn an_skills_own_json_payload_is_not_mistaken_for_a_log_record() {
         // An applet echoing data must not have it re-emitted as if we wrote
         // it. Requiring BOTH level and message is what prevents that.
-        assert!(parse_applet_line(r#"{"records":[{"name":"someone"}]}"#).is_none());
-        assert!(parse_applet_line(r#"{"level":"INFO"}"#).is_none());
-        assert!(parse_applet_line(r#"[1,2,3]"#).is_none());
+        assert!(parse_skill_line(r#"{"records":[{"name":"someone"}]}"#).is_none());
+        assert!(parse_skill_line(r#"{"level":"INFO"}"#).is_none());
+        assert!(parse_skill_line(r#"[1,2,3]"#).is_none());
     }
 
     /// The thread pass's gate, as it ships, picks a thread once a day, only
@@ -2409,9 +2409,9 @@ mod applet_stderr_tests {
     /// also proves the login may read what it names.
     #[sqlx::test]
     async fn the_thread_pass_gate_picks_due_threads(pool: PgPool) {
-        crate::server::faces::ensure_applet_db_grants(&pool).await.unwrap();
-        let text = std::fs::read_to_string(crate::applet_templates::shipped_root().join("thread-pass/SKILL.md")).unwrap();
-        let gate = crate::applet_templates::key_value(&text, "gate").expect("a gate");
+        crate::server::faces::ensure_skill_db_grants(&pool).await.unwrap();
+        let text = std::fs::read_to_string(crate::skill_templates::shipped_root().join("thread-pass/SKILL.md")).unwrap();
+        let gate = crate::skill_templates::key_value(&text, "gate").expect("a gate");
         let due = |pool: PgPool, gate: String| async move {
             let r = run_sql::run(&pool, &gate, None, None).await.unwrap();
             r.rows.iter().filter_map(|row| row.get("thread_id").and_then(|v| v.as_str()).map(str::to_string)).collect::<Vec<_>>()
@@ -2450,9 +2450,9 @@ mod applet_stderr_tests {
     /// transcripts. Every line is invented.
     #[sqlx::test]
     async fn the_spoken_capture_gate_keeps_only_requests(pool: PgPool) {
-        crate::server::faces::ensure_applet_db_grants(&pool).await.unwrap();
-        let text = std::fs::read_to_string(crate::applet_templates::shipped_root().join("spoken-capture/SKILL.md")).unwrap();
-        let gate = crate::applet_templates::key_value(&text, "gate").expect("a gate");
+        crate::server::faces::ensure_skill_db_grants(&pool).await.unwrap();
+        let text = std::fs::read_to_string(crate::skill_templates::shipped_root().join("spoken-capture/SKILL.md")).unwrap();
+        let gate = crate::skill_templates::key_value(&text, "gate").expect("a gate");
         assert!(gate_reads_new_rows(Some(&gate)), "the prompt must see only the gate's rows");
 
         let said = [
@@ -2497,10 +2497,10 @@ mod applet_stderr_tests {
     /// the reader login, so this also proves the login may read recordings.
     #[sqlx::test]
     async fn the_transcription_gate_passes_only_with_a_recording_to_read(pool: PgPool) {
-        crate::server::faces::ensure_applet_db_grants(&pool).await.unwrap();
+        crate::server::faces::ensure_skill_db_grants(&pool).await.unwrap();
         let text =
-            std::fs::read_to_string(crate::applet_templates::shipped_root().join("transcription-resolution/SKILL.md")).unwrap();
-        let gate = crate::applet_templates::key_value(&text, "gate").expect("a gate");
+            std::fs::read_to_string(crate::skill_templates::shipped_root().join("transcription-resolution/SKILL.md")).unwrap();
+        let gate = crate::skill_templates::key_value(&text, "gate").expect("a gate");
         let passes = |pool: PgPool, gate: String| async move { run_sql::run(&pool, &gate, None, None).await.unwrap().total > 0 };
         assert!(!passes(pool.clone(), gate.clone()).await, "nothing recorded");
 

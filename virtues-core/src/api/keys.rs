@@ -48,7 +48,7 @@ pub async fn overview(pool: &PgPool) -> Result<KeysOverview> {
         .await
         .map_err(|e| Error::Database(format!("list keys: {e:#}")))?;
     let set: BTreeMap<String, DateTime<Utc>> = set.into_iter().map(|n| (n.key, n.updated_at)).collect();
-    Ok(KeysOverview { sign_ins, keys: merge_keys(&set, crate::applet_templates::secret_declarers()) })
+    Ok(KeysOverview { sign_ins, keys: merge_keys(&set, crate::skill_templates::secret_declarers()) })
 }
 
 /// The set keys and the declared ones as one list, sorted by name.
@@ -106,7 +106,7 @@ pub async fn reveal_key(pool: &PgPool, name: &str) -> Result<String> {
 }
 
 fn check_name(name: &str) -> Result<()> {
-    if crate::applet_templates::valid_secret_name(name) {
+    if crate::skill_templates::valid_secret_name(name) {
         Ok(())
     } else {
         Err(Error::InvalidInput(format!(

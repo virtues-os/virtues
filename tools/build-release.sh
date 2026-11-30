@@ -351,7 +351,7 @@ cmd_stage() {
     cp "$rel/$b" "$server/applets-bin/$b"
   done
   # The door (shared links) lives beside the applet binaries, where core
-  # resolves helper programs (applet_runner::resolve_program).
+  # resolves helper programs (skill_runner::resolve_program).
   [ -x "$rel/virtues-door" ] || die "virtues-door not built at $rel/virtues-door"
   cp "$rel/virtues-door" "$server/applets-bin/virtues-door"
 

@@ -728,7 +728,7 @@ pub async fn create_user(cfg: &InstallConfig) -> Result<()> {
         fs::create_dir_all(cfg.data_dir.join(sub))
             .with_context(|| format!("creating {}/{sub}", cfg.data_dir.display()))?;
     }
-    migrate_applets_out_of_shipped_tree(cfg)?;
+    migrate_skills_out_of_shipped_tree(cfg)?;
     // chown -R virtues:virtues, EXCEPT the Postgres cluster.
     //
     // Appliance boxes from earlier installers keep their cluster at
@@ -1101,9 +1101,9 @@ pub async fn write_env_file(
          VIRTUES_API_URL={api}\n\
          VIRTUES_MODELS_DIR={models_dir}\n\
          VIRTUES_PDFIUM_PATH={pdfium_path}\n\
-         VIRTUES_APPLETS_DIR={applets_dir}\n\
-         VIRTUES_APPLET_STATE_DIR={applet_state_dir}\n\
-         VIRTUES_APPLETS_BIN_DIR={applets_bin_dir}\n\
+         VIRTUES_APPLETS_DIR={skills_dir}\n\
+         VIRTUES_APPLET_STATE_DIR={skill_state_dir}\n\
+         VIRTUES_APPLETS_BIN_DIR={skills_bin_dir}\n\
          INSTALL_PREFIX={install_prefix}\n",
         install_prefix = cfg.install_prefix.display(),
         database_url = cfg.database_url(),
@@ -1113,9 +1113,9 @@ pub async fn write_env_file(
         atlas = cfg.atlas_url,
         api = cfg.virtues_api_url,
         models_dir = cfg.models_dir().display(),
-        applets_dir = cfg.applets_dir().display(),
-        applet_state_dir = cfg.applet_state_dir().display(),
-        applets_bin_dir = cfg.applets_bin_dir().display(),
+        skills_dir = cfg.skills_dir().display(),
+        skill_state_dir = cfg.skill_state_dir().display(),
+        skills_bin_dir = cfg.skills_bin_dir().display(),
     );
     for (k, v) in inference_env_keys(mode, validation) {
         body.push_str(&format!("{k}={v}\n"));
@@ -1163,9 +1163,9 @@ async fn merge_env_file(
         ("VIRTUES_ATLAS_URL", cfg.atlas_url.clone()),
         ("VIRTUES_API_URL", cfg.virtues_api_url.clone()),
         ("VIRTUES_MODELS_DIR", cfg.models_dir().display().to_string()),
-        ("VIRTUES_APPLETS_DIR", cfg.applets_dir().display().to_string()),
-        ("VIRTUES_APPLET_STATE_DIR", cfg.applet_state_dir().display().to_string()),
-        ("VIRTUES_APPLETS_BIN_DIR", cfg.applets_bin_dir().display().to_string()),
+        ("VIRTUES_APPLETS_DIR", cfg.skills_dir().display().to_string()),
+        ("VIRTUES_APPLET_STATE_DIR", cfg.skill_state_dir().display().to_string()),
+        ("VIRTUES_APPLETS_BIN_DIR", cfg.skills_bin_dir().display().to_string()),
     ];
     want.extend(inference_env_keys(mode, validation));
 
@@ -1764,8 +1764,8 @@ pub fn systemd_units(cfg: &InstallConfig, mode: &InferenceMode) -> Services {
 /// REMOVE AFTER: every box installed before 2026-07-21 (when the state root
 /// arrived) has run an installer that includes this. Then delete this function
 /// and its call.
-fn migrate_applets_out_of_shipped_tree(cfg: &InstallConfig) -> Result<()> {
-    let dest_root = cfg.applet_state_dir().join("user");
+fn migrate_skills_out_of_shipped_tree(cfg: &InstallConfig) -> Result<()> {
+    let dest_root = cfg.skill_state_dir().join("user");
     let mut moved = 0usize;
 
     for legacy_parent in ["applets", "actions"] {

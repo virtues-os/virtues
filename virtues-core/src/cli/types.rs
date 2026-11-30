@@ -48,6 +48,7 @@ pub const RUNS_AS_SERVICE_USER: &[&str] = &[
     "search",
     "schema",
     "write",
+    "skill",
     "applet",
     "page",
     // The move to blocks: `--dry-run` reads every page through
@@ -64,6 +65,7 @@ pub const DATA_VERBS: &[&str] = &[
     "search",
     "schema",
     "write",
+    "skill",
     "applet",
     "page",
     "pages",
@@ -128,35 +130,35 @@ pub enum AgentKeyCmd {
     },
 }
 
-/// `virtues applet <action>` — read and change the box's applets.
+/// `virtues skill <action>` — read and change the box's skills.
 #[derive(Subcommand)]
-pub enum AppletCmd {
-    /// List applets, with each one's last run.
+pub enum SkillCmd {
+    /// List skills, with each one's last run.
     #[command(alias = "list")]
     Ls {
-        /// Include archived applets (their `until` has been met).
+        /// Include archived skills (their `until` has been met).
         #[arg(long)]
         all: bool,
         #[command(flatten)]
         out: OutputArgs,
     },
 
-    /// Show one applet and its last ten runs.
+    /// Show one skill and its last ten runs.
     Get {
-        /// The applet id, as `virtues applet ls` shows it.
+        /// The skill id, as `virtues skill ls` shows it.
         id: String,
         #[command(flatten)]
         out: OutputArgs,
     },
 
-    /// Create or update an applet from a folder, and turn it on.
+    /// Create or update a skill from a folder, and turn it on.
     ///
     /// Runs the check first and creates nothing when it finds anything. A
-    /// scheduled applet is turned on unless `--off`; one with a prompt and no
+    /// scheduled skill is turned on unless `--off`; one with a prompt and no
     /// daily spend limit gets `max_llm_cost_per_day = 1.00`. Needs the virtues
     /// server running on this machine.
     Put {
-        /// The applet folder, or `-` for applet setup's JSON on stdin.
+        /// The skill folder, or `-` for skill setup's JSON on stdin.
         path: String,
         /// Leave it turned off.
         #[arg(long)]
@@ -165,35 +167,35 @@ pub enum AppletCmd {
         out: OutputArgs,
     },
 
-    /// Turn an applet on.
+    /// Turn a skill on.
     On {
         id: String,
     },
 
-    /// Turn an applet off.
+    /// Turn a skill off.
     Off {
         id: String,
     },
 
-    /// Run an applet now. Count limits do not apply; spend limits do.
+    /// Run a skill now. Count limits do not apply; spend limits do.
     Run {
         id: String,
-        /// For an applet that works on one day: YYYY-MM-DD.
+        /// For a skill that works on one day: YYYY-MM-DD.
         #[arg(long)]
         date: Option<String>,
         #[command(flatten)]
         out: OutputArgs,
     },
 
-    /// Check an applet against this box without creating anything.
+    /// Check a skill against this box without creating anything.
     ///
-    /// The same check chat runs before it creates an applet: cron shape, SQL
+    /// The same check chat runs before it creates a skill: cron shape, SQL
     /// conditions EXPLAINed, schema DDL dry-run and drift, table names in the
-    /// prompt, limit keys. Takes an applet folder (`manifest.toml`,
-    /// `face/index.html`, `schema/NNNN_*.sql`) or `-` for applet setup's
+    /// prompt, limit keys. Takes a skill folder (`manifest.toml`,
+    /// `face/index.html`, `schema/NNNN_*.sql`) or `-` for skill setup's
     /// JSON arguments on stdin. Exits 1 when there are findings.
     Check {
-        /// The applet folder, or `-` for JSON on stdin.
+        /// The skill folder, or `-` for JSON on stdin.
         path: String,
         #[command(flatten)]
         out: OutputArgs,
@@ -775,10 +777,12 @@ pub enum Commands {
         key: String,
     },
 
-    /// Read and change the box's applets.
-    Applet {
+    /// Read and change the box's skills. `virtues applet` is its name
+    /// before the rename to skills.
+    #[command(alias = "applet")]
+    Skill {
         #[command(subcommand)]
-        cmd: AppletCmd,
+        cmd: SkillCmd,
     },
 
     /// Read and write pages.
@@ -1105,6 +1109,18 @@ pub enum VolumesCmd {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// `virtues skill` is the command, and `virtues applet`, its name before
+    /// the rename to skills, still runs it.
+    #[test]
+    fn skill_and_its_former_name_both_parse() {
+        for name in ["skill", "applet"] {
+            let cli = <Cli as clap::Parser>::try_parse_from(["virtues", name, "ls"]);
+            assert!(cli.is_ok(), "{name}: {:?}", cli.err());
+        }
+    }
+
     use super::*;
     use clap::CommandFactory;
 

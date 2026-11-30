@@ -73,13 +73,13 @@ pub struct SourceListing {
 }
 
 /// Resolve an applet id to its on-disk folder, plus which root it came from.
-fn applet_dir(applet_id: &str) -> Option<(std::path::PathBuf, &'static str)> {
-    let dir = crate::applet_templates::dir_for_applet_id(applet_id)?;
-    let resolved = crate::applet_templates::resolve_applet_dir(&dir);
+fn skill_dir(skill_id: &str) -> Option<(std::path::PathBuf, &'static str)> {
+    let dir = crate::skill_templates::dir_for_skill_id(skill_id)?;
+    let resolved = crate::skill_templates::resolve_skill_dir(&dir);
     if !resolved.is_dir() {
         return None;
     }
-    let shipped = crate::applet_templates::shipped_root();
+    let shipped = crate::skill_templates::shipped_root();
     let origin_root = match (resolved.canonicalize(), shipped.canonicalize()) {
         (Ok(r), Ok(s)) if r.starts_with(&s) => "shipped",
         _ => "state",
@@ -157,17 +157,17 @@ fn collect(root: &std::path::Path) -> (Vec<SourceFile>, bool) {
 
 /// `GET /api/skills/:id/source` — the applet's file tree.
 pub async fn list_handler(
-    crate::server::api::applets::AppletIdPath(applet_id): crate::server::api::applets::AppletIdPath,
+    crate::server::api::skills::SkillIdPath(skill_id): crate::server::api::skills::SkillIdPath,
 ) -> Response {
-    let Some((root, origin_root)) = applet_dir(&applet_id) else {
+    let Some((root, origin_root)) = skill_dir(&skill_id) else {
         return (
             StatusCode::NOT_FOUND,
             Json(json!({ "error": "no source directory for this applet" })),
         )
             .into_response();
     };
-    let dir = crate::applet_templates::dir_for_applet_id(&applet_id).unwrap_or_default();
-    let forked_from = crate::applet_templates::forked_from_for_dir(&dir);
+    let dir = crate::skill_templates::dir_for_skill_id(&skill_id).unwrap_or_default();
+    let forked_from = crate::skill_templates::forked_from_for_dir(&dir);
     let (mut files, truncated) = collect(&root);
     // Manifest first — it is what the reader is usually looking for.
     files.sort_by(|a, b| {
@@ -194,9 +194,9 @@ pub async fn list_handler(
 /// throughout, which is what makes this safe to offer without ceremony.
 pub async fn fork_handler(
     axum::extract::State(state): axum::extract::State<crate::server::webhook::AppState>,
-    crate::server::api::applets::AppletIdPath(applet_id): crate::server::api::applets::AppletIdPath,
+    crate::server::api::skills::SkillIdPath(skill_id): crate::server::api::skills::SkillIdPath,
 ) -> Response {
-    match crate::applet_templates::fork_applet(state.db.pool(), &applet_id).await {
+    match crate::skill_templates::fork_skill(state.db.pool(), &skill_id).await {
         Ok(dir) => (
             StatusCode::OK,
             Json(json!({ "status": "forked", "dir": dir })),
@@ -213,13 +213,13 @@ pub async fn fork_handler(
 /// `GET /api/skills/:id/source/*path` — one file, as text.
 pub async fn file_handler(
     axum::extract::State(state): axum::extract::State<crate::server::webhook::AppState>,
-    Path((applet_id, rel)): Path<(String, String)>,
+    Path((skill_id, rel)): Path<(String, String)>,
 ) -> Response {
-    let applet_id = match crate::scheduler::applets::current_id(state.db.pool(), &applet_id).await {
+    let skill_id = match crate::scheduler::skills::current_id(state.db.pool(), &skill_id).await {
         Ok(id) => id,
         Err(e) => return e.into_response(),
     };
-    let Some((root, _)) = applet_dir(&applet_id) else {
+    let Some((root, _)) = skill_dir(&skill_id) else {
         return StatusCode::NOT_FOUND.into_response();
     };
 
@@ -299,20 +299,20 @@ mod tests {
     #[test]
     fn walk_skips_dotdirs_and_symlinks() {
         let base = std::env::temp_dir().join(format!("vsrc-{}", std::process::id()));
-        let applet = base.join("applet");
+        let skill = base.join("applet");
         let outside = base.join("outside");
         let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(applet.join(".git")).unwrap();
+        std::fs::create_dir_all(skill.join(".git")).unwrap();
         std::fs::create_dir_all(&outside).unwrap();
 
-        std::fs::write(applet.join("manifest.toml"), "name = \"x\"\n").unwrap();
-        std::fs::write(applet.join(".git").join("config"), "url = https://tok@h/r\n").unwrap();
+        std::fs::write(skill.join("manifest.toml"), "name = \"x\"\n").unwrap();
+        std::fs::write(skill.join(".git").join("config"), "url = https://tok@h/r\n").unwrap();
         std::fs::write(outside.join("secret.txt"), "vault key\n").unwrap();
 
         #[cfg(unix)]
-        std::os::unix::fs::symlink(outside.join("secret.txt"), applet.join("escape.txt")).unwrap();
+        std::os::unix::fs::symlink(outside.join("secret.txt"), skill.join("escape.txt")).unwrap();
 
-        let (files, _) = collect(&applet);
+        let (files, _) = collect(&skill);
         let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
 
         assert!(paths.contains(&"manifest.toml"), "real files are listed");

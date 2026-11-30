@@ -406,14 +406,14 @@ pub fn build_personalized_prompt(
     // body is NOT here — it is appended to the turn's tail by chat.rs, so the
     // cached prefix is the same whatever the chat is doing.
     let has_page_tools = match mode {
-        ChatMode::Applet(a) => a.tools.iter().any(|t| t == "edit_page"),
+        ChatMode::Skill(a) => a.tools.iter().any(|t| t == "edit_page"),
         _ => true,
     };
     if has_page_tools {
         prompt.push_str(PAGE_TOOL_PROMPT);
     }
     match mode {
-        ChatMode::Applet(_) => {}
+        ChatMode::Skill(_) => {}
         // The interview and getting started have prompts of their own and
         // never reach here (chat.rs `build_system_prompt`).
         ChatMode::Chat | ChatMode::Interview | ChatMode::GettingStarted => {
@@ -463,7 +463,7 @@ mod tests {
     /// An applet without page tools must not be told to reach for them.
     #[test]
     fn page_guidance_rides_with_the_modes_that_have_page_tools() {
-        let skill = build_personalized_prompt("Ari", "Adam", None, &crate::api::chat_mode::tests::fixture_applet(), "");
+        let skill = build_personalized_prompt("Ari", "Adam", None, &crate::api::chat_mode::tests::fixture_skill(), "");
         assert!(!skill.contains("get_page_content"));
         assert!(!skill.contains("edit_page"));
 

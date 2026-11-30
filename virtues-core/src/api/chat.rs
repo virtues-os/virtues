@@ -1362,7 +1362,7 @@ async fn build_system_prompt_blocks(
             meta: BlockMeta { tag: "applet", author: Author::System, mood: Mood::Imperative, rung: 60, cadence: Cadence::PerTurn },
             body: Box::pin(async move {
                 match mode {
-                    ChatMode::Applet(a) => Some(format!("\n\n<applet name=\"{}\">\n{}\n</applet>", a.name, a.body)),
+                    ChatMode::Skill(a) => Some(format!("\n\n<applet name=\"{}\">\n{}\n</applet>", a.name, a.body)),
                     _ => None,
                 }
             }),
@@ -2390,15 +2390,15 @@ fn create_agent_stream(
                 crate::search::ScopeMode::Weighted
             },
             chat_id: Some(request.chat_id.clone()),
-            applet_id: None,
+            skill_id: None,
             subagent_tx: Some(subagent_tx),
             cancel_token: Some(cancel_token.clone()),
             worker_budget: Some(worker_budget),
             temporary,
             ghost_permissions: Some(ghost_permissions.clone()),
             sudo: mode.is_sudo(),
-            own_applet: mode.applet_name().map(str::to_string),
-            applet_run_id: None,
+            own_skill: mode.skill_name().map(str::to_string),
+            skill_run_id: None,
             timezone: request.timezone.clone(),
             turn: Some(turn_key),
             console: false,
@@ -2686,7 +2686,7 @@ impl Spend<'_> {
                 // instead of "$0.00".
                 route: answered.route,
                 chat_id: (!self.temporary).then(|| chat_id.to_string()),
-                applet_run_id: None,
+                skill_run_id: None,
             },
         )
         .await
@@ -2919,9 +2919,9 @@ mod tests {
     /// must be the same whatever the chat is doing, or switching applets
     /// rewrites the cache. And ordinary chat carries no applet block at all.
     #[sqlx::test]
-    async fn an_applet_rides_in_the_tail_and_chat_carries_none(pool: PgPool) {
+    async fn an_skill_rides_in_the_tail_and_chat_carries_none(pool: PgPool) {
         let (stable, volatile, rendered) = build_system_prompt_blocks(
-            &pool, None, None, Some("America/Chicago"), &crate::api::chat_mode::tests::fixture_applet(), None, "Ari", "Adam",
+            &pool, None, None, Some("America/Chicago"), &crate::api::chat_mode::tests::fixture_skill(), None, "Ari", "Adam",
         )
         .await;
         assert!(rendered.iter().any(|r| r.tag == "applet"), "an applet renders its applet block");

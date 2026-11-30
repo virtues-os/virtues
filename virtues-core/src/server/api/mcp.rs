@@ -205,7 +205,7 @@ mod tests {
     /// An applet can be listed, read, checked, put and run over MCP, as from
     /// the CLI. Editing and deleting one is not offered.
     #[test]
-    fn applet_actions_follow_the_cli() {
+    fn skill_actions_follow_the_cli() {
         let allows = |action: &str| mcp_allows("skill", &serde_json::json!({ "action": action }));
         assert!(allows("list"));
         assert!(allows("get"));

@@ -24,7 +24,7 @@ use virtues_applets::import::{self, base_name, Batches, Csv, Tally};
 use virtues_helpers::dedup::build_batch_insert_query;
 use virtues_helpers::{connect_from_env, output_with_records, read_input};
 
-const APPLET: &str = "amazon_orders_import";
+const SKILL: &str = "amazon_orders_import";
 
 const NOT_A_DOWNLOAD: &str = "This file has no Amazon orders in it. Use the zip from Amazon's Request your data \
      page, or the Retail.OrderHistory CSV inside it.";
@@ -33,9 +33,9 @@ const NOT_A_DOWNLOAD: &str = "This file has no Amazon orders in it. Use the zip 
 async fn main() -> Result<()> {
     virtues_applets::init_tracing();
     let input = read_input()?;
-    let path = import::staged_file(&input, APPLET)?;
+    let path = import::staged_file(&input, SKILL)?;
     let result = run(&path).await;
-    import::remove_upload(&path, APPLET);
+    import::remove_upload(&path, SKILL);
     let tally = result?;
     if tally.parsed == 0 {
         bail!("{NOT_A_DOWNLOAD}");
@@ -70,7 +70,7 @@ fn read_download(path: &Path, sink: &mut dyn FnMut(Vec<Purchase>) -> Result<()>)
             return Ok(());
         };
         let Some(layout) = Layout::from_header(&header) else {
-            tracing::info!("{APPLET}: {name} has no Order ID column; skipping it");
+            tracing::info!("{SKILL}: {name} has no Order ID column; skipping it");
             return Ok(());
         };
         histories += 1;

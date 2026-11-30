@@ -17,7 +17,7 @@ use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, Utc};
 use serde::de::{Deserializer as _, SeqAccess, Visitor};
 use serde_json::Value;
 use uuid::Uuid;
-use virtues_helpers::AppletInput;
+use virtues_helpers::SkillInput;
 
 /// Rows per write. Large enough that inserts stay efficient, small enough
 /// that a reader never holds much in memory and a batch stays well under
@@ -47,25 +47,25 @@ pub fn is_staged_upload(path: &Path) -> bool {
 }
 
 /// `payload.file_path`, checked to be a staged upload.
-pub fn staged_file(input: &AppletInput, applet: &str) -> Result<PathBuf> {
+pub fn staged_file(input: &SkillInput, skill: &str) -> Result<PathBuf> {
     let path = input
         .payload
         .as_ref()
         .and_then(|p| p.get("file_path"))
         .and_then(|v| v.as_str())
-        .with_context(|| format!("{applet}: payload.file_path is required"))?;
+        .with_context(|| format!("{skill}: payload.file_path is required"))?;
     let path = PathBuf::from(path);
     if !is_staged_upload(&path) {
-        bail!("{applet} reads only files the upload route staged, not {}", path.display());
+        bail!("{skill} reads only files the upload route staged, not {}", path.display());
     }
     Ok(path)
 }
 
 /// Remove the upload. It is input, not a kept file, so this runs however the
 /// import ends.
-pub fn remove_upload(path: &Path, applet: &str) {
+pub fn remove_upload(path: &Path, skill: &str) {
     if let Err(e) = std::fs::remove_file(path) {
-        tracing::warn!("{applet}: could not remove the upload {}: {e}", path.display());
+        tracing::warn!("{skill}: could not remove the upload {}: {e}", path.display());
     }
 }
 

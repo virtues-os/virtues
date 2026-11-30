@@ -211,7 +211,7 @@ export function errorHeadline(error: string, max = 160): string {
 /**
  * The kinds of failure a run's error text names, each with the sentence a
  * person reads. The patterns are the runner's own strings
- * (`applet_runner/mod.rs`), the codes of a model call the server refused
+ * (`skill_runner/mod.rs`), the codes of a model call the server refused
  * (`virtues_api/client.rs`), and the usual shapes of an HTTP or OS error. The
  * first match wins, so a narrow kind sits above a broad one: an expired
  * sign-in is also a failed request.

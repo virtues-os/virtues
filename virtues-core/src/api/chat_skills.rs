@@ -1,5 +1,5 @@
 //! Applets `/name` starts in chat: `SKILL.md` folders whose `invoke`
-//! includes `chat` (`applet_templates::chat_applets`).
+//! includes `chat` (`skill_templates::chat_skills`).
 //!
 //! `/name` runs the applet as a turn of the chat it was typed in, not as a
 //! headless run: its body rides in the turn's tail as the prompt, and its
@@ -15,7 +15,7 @@ use virtues_registry::models::ModelSlot;
 
 /// The shape of a turn an applet runs in: what the chat needs from it.
 #[derive(Debug, Clone)]
-pub struct AppletTurn {
+pub struct SkillTurn {
     /// What follows the `/`, and what the composer sends as `agent_mode`.
     pub name: String,
     pub description: String,
@@ -46,7 +46,7 @@ pub struct MenuEntry {
     pub source: &'static str,
     /// The applet's id, so the Skills page can say which skills `/name`
     /// starts and under what name.
-    pub applet_id: String,
+    pub skill_id: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -59,13 +59,13 @@ pub struct Menu {
 }
 
 /// The shipped applet that helps the person write one of their own.
-pub const CREATE_APPLET: &str = "new-skill";
+pub const CREATE_SKILL: &str = "new-skill";
 
 /// The shipped applet that runs commands on the server as its admin.
-pub const ADMIN_APPLET: &str = "admin";
+pub const ADMIN_SKILL: &str = "admin";
 
 /// The shipped applet that investigates and writes a cited report.
-pub const DEEP_RESEARCH_APPLET: &str = "deep-research";
+pub const DEEP_RESEARCH_SKILL: &str = "deep-research";
 
 /// The step ceiling for a turn an applet starts. The format has no key for
 /// it (agents/plan/applet-shape.md keeps steps internal), so the applet's
@@ -78,17 +78,17 @@ const MAX_STEPS: u32 = 60;
 /// One in `off` (turned off on its page) is left out, as the Skills page
 /// shows it as off.
 pub fn menu(off: &std::collections::HashSet<String>) -> Menu {
-    let entry = |a: crate::applet_templates::ChatApplet| MenuEntry {
+    let entry = |a: crate::skill_templates::ChatSkill| MenuEntry {
         source: if a.shipped { "shipped" } else { "authored" },
         name: a.name,
         description: a.description,
         icon: a.icon,
-        applet_id: a.applet_id,
+        skill_id: a.skill_id,
     };
-    let (create, mut rest): (Vec<_>, Vec<_>) = crate::applet_templates::chat_applets()
+    let (create, mut rest): (Vec<_>, Vec<_>) = crate::skill_templates::chat_skills()
         .into_iter()
-        .partition(|a| a.shipped && a.name == CREATE_APPLET);
-    rest.retain(|a| !off.contains(&a.applet_id));
+        .partition(|a| a.shipped && a.name == CREATE_SKILL);
+    rest.retain(|a| !off.contains(&a.skill_id));
     rest.sort_by(|a, b| (a.shipped, &a.name).cmp(&(b.shipped, &b.name)));
     Menu {
         skills: rest.into_iter().map(entry).collect(),
@@ -97,7 +97,7 @@ pub fn menu(off: &std::collections::HashSet<String>) -> Menu {
 }
 
 /// The applets turned off, which the menu leaves out.
-pub async fn off_applets(pool: &sqlx::PgPool) -> crate::error::Result<std::collections::HashSet<String>> {
+pub async fn off_skills(pool: &sqlx::PgPool) -> crate::error::Result<std::collections::HashSet<String>> {
     let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM app_skills WHERE NOT enabled OR archived_at IS NOT NULL")
         .fetch_all(pool)
         .await?;
@@ -105,22 +105,22 @@ pub async fn off_applets(pool: &sqlx::PgPool) -> crate::error::Result<std::colle
 }
 
 /// The turn `/name` runs, or none.
-pub fn turn_named(name: &str) -> Option<AppletTurn> {
-    crate::applet_templates::chat_applet_named(name).map(turn_from_applet)
+pub fn turn_named(name: &str) -> Option<SkillTurn> {
+    crate::skill_templates::chat_skill_named(name).map(turn_from_skill)
 }
 
 /// A turn's shape from an applet: its body as the prompt, its tools, and its
 /// `limit` and `model`. Without `allowed-tools` it gets what ordinary chat
 /// offers, less what leaves the box. Without a `limit` it gets $3 and ten
 /// minutes, the shipped skills' usual ceilings.
-fn turn_from_applet(a: crate::applet_templates::ChatApplet) -> AppletTurn {
+fn turn_from_skill(a: crate::skill_templates::ChatSkill) -> SkillTurn {
     let tools = a.tools.unwrap_or_else(|| {
         chat_tool_ids()
             .into_iter()
             .filter(|t| t != crate::browse::TOOL && t != crate::tools::send_imessage::TOOL)
             .collect()
     });
-    AppletTurn {
+    SkillTurn {
         name: a.name,
         description: a.description,
         body: a.body,
@@ -146,11 +146,11 @@ pub(crate) fn chat_tool_ids() -> Vec<String> {
 
 /// Where `save_skill` kept the person's skills.
 fn saved_skills_root() -> std::path::PathBuf {
-    crate::applet_templates::state_root().join(SAVED_SKILLS_DIR)
+    crate::skill_templates::state_root().join(SAVED_SKILLS_DIR)
 }
 
 /// The state root's folder of skills saved before skills were applets. The
-/// applet catalog skips it (`applet_templates::scan_root`) until it is gone.
+/// applet catalog skips it (`skill_templates::scan_root`) until it is gone.
 pub(crate) const SAVED_SKILLS_DIR: &str = "skills";
 
 /// Move each skill the person saved into `<state root>/user/<name>/SKILL.md`
@@ -191,11 +191,11 @@ fn move_one(old: &std::path::Path, name: &str) -> Result<(), String> {
     let text = std::fs::read_to_string(old.join("SKILL.md")).map_err(|e| format!("could not read it: {e}"))?;
     let saved = parse_saved(&text)?;
     let rel = format!("user/{name}");
-    let dir = crate::applet_templates::state_root().join(&rel);
+    let dir = crate::skill_templates::state_root().join(&rel);
     if dir.exists() {
         return Err(format!("{} already exists", dir.display()));
     }
-    let md = crate::applet_templates::SkillMd {
+    let md = crate::skill_templates::SkillMd {
         name: name.to_string(),
         description: saved.description,
         allowed_tools: Some(saved.tools),
@@ -206,8 +206,8 @@ fn move_one(old: &std::path::Path, name: &str) -> Result<(), String> {
         body: saved.body,
         ..Default::default()
     };
-    let text = crate::applet_templates::render_skill_md(&md)?;
-    crate::applet_templates::check_skill_md(&text, &dir, &rel).map_err(|problems| problems.join(" "))?;
+    let text = crate::skill_templates::render_skill_md(&md)?;
+    crate::skill_templates::check_skill_md(&text, &dir, &rel).map_err(|problems| problems.join(" "))?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
     std::fs::write(dir.join("SKILL.md"), text).map_err(|e| format!("could not write {}: {e}", dir.display()))
 }
@@ -277,15 +277,15 @@ mod tests {
     /// The menu lists the shipped applets `/name` starts and pins the one
     /// that writes applets below them.
     #[test]
-    fn the_menu_lists_chat_applets_and_pins_new_skill() {
+    fn the_menu_lists_chat_skills_and_pins_new_skill() {
         let menu = menu(&Default::default());
         let names: Vec<&str> = menu.skills.iter().map(|s| s.name.as_str()).collect();
         for name in ["meeting-prep", "morning-brief", "trip-planner", "weekly-review"] {
             assert!(names.contains(&name), "{name} missing from {names:?}");
         }
-        assert_eq!(menu.create.as_ref().map(|c| c.name.as_str()), Some(CREATE_APPLET));
-        assert!(!names.contains(&CREATE_APPLET));
-        let create = turn_named(CREATE_APPLET).expect("new-skill resolves");
+        assert_eq!(menu.create.as_ref().map(|c| c.name.as_str()), Some(CREATE_SKILL));
+        assert!(!names.contains(&CREATE_SKILL));
+        let create = turn_named(CREATE_SKILL).expect("new-skill resolves");
         assert_eq!(create.tools, ["skill"]);
     }
 
@@ -294,7 +294,7 @@ mod tests {
     fn the_menu_leaves_out_a_skill_that_is_off() {
         let all = menu(&Default::default());
         let review = all.skills.iter().find(|s| s.name == "weekly-review").expect("weekly-review is offered");
-        let off = std::collections::HashSet::from([review.applet_id.clone()]);
+        let off = std::collections::HashSet::from([review.skill_id.clone()]);
         let menu = menu(&off);
         assert!(!menu.skills.iter().any(|s| s.name == "weekly-review"));
         assert_eq!(menu.skills.len(), all.skills.len() - 1);
@@ -318,11 +318,11 @@ mod tests {
     /// The moved applet is a `SKILL.md` `/name` starts, with the skill's
     /// prompt, tools and ceilings.
     #[test]
-    fn a_saved_skill_becomes_an_applet_that_loads() {
+    fn a_saved_skill_becomes_an_skill_that_loads() {
         let src = "---\nname: garden-log\ndescription: What grew: this week\ntools: sql_query\n\
                    max_steps: 20\nmax_cost_usd: 2.5\nmax_minutes: 8\n---\nSay what grew.\n";
         let saved = parse_saved(src).unwrap();
-        let md = crate::applet_templates::SkillMd {
+        let md = crate::skill_templates::SkillMd {
             name: "garden-log".into(),
             description: saved.description,
             allowed_tools: Some(saved.tools),
@@ -333,9 +333,9 @@ mod tests {
             body: saved.body,
             ..Default::default()
         };
-        let text = crate::applet_templates::render_skill_md(&md).unwrap();
+        let text = crate::skill_templates::render_skill_md(&md).unwrap();
         let dir = tempfile::tempdir().unwrap();
-        crate::applet_templates::check_skill_md(&text, dir.path(), "user/garden-log")
+        crate::skill_templates::check_skill_md(&text, dir.path(), "user/garden-log")
             .unwrap_or_else(|e| panic!("{e:?}\n{text}"));
     }
 }

@@ -40,10 +40,10 @@ pub(crate) mod sudo_gate;
 mod page_editor;
 mod semantic_search;
 mod show;
-pub mod applet_schema;
-pub mod applet_setup;
-pub mod applet_management;
-pub(crate) mod use_applet;
+pub mod skill_schema;
+pub mod skill_setup;
+pub mod skill_management;
+pub(crate) mod use_skill;
 pub(crate) mod view_check;
 
 pub use executor::{
@@ -125,7 +125,7 @@ pub(crate) const SUDO_ONLY_TOOLS: &[&str] = &["sudo"];
 /// run RESULT posts to the linked chat — that's the delivery verb, not a
 /// tool. Everything else — applet management (self-modification), memory/
 /// profile/name writes, fan-out, image spend — is absent by construction.
-const APPLET_RUN_ALLOWED_TOOLS: &[&str] = &[
+const SKILL_RUN_ALLOWED_TOOLS: &[&str] = &[
     "think",
     "sql_query",
     "sql_write",
@@ -150,12 +150,12 @@ const APPLET_RUN_ALLOWED_TOOLS: &[&str] = &[
 const THREAD_PASS_TOOLS: &[&str] = &[thread_pass::STATUS_TOOL, thread_pass::SUGGEST_TOOL];
 
 /// The tools an applet's `allowed-tools` may name.
-pub(crate) fn applet_run_tool_ids() -> &'static [&'static str] {
-    APPLET_RUN_ALLOWED_TOOLS
+pub(crate) fn skill_run_tool_ids() -> &'static [&'static str] {
+    SKILL_RUN_ALLOWED_TOOLS
 }
 
 /// Tools for an autonomous **applet** run: the explicit allowlist above, and
-/// the applet tool with only its reads (`applet_management::execute` refuses
+/// the applet tool with only its reads (`skill_management::execute` refuses
 /// the rest from a run as well). `has_chat` is whether the run has a chat id;
 /// without one, sql_query is offered without `save_as`, which the tool
 /// refuses when there is no chat to keep the file in.
@@ -164,17 +164,17 @@ pub(crate) fn applet_run_tool_ids() -> &'static [&'static str] {
 /// narrows the allowlist; the tools in `ALWAYS_ALLOWED_TOOLS` stay. `None`
 /// gives the whole allowlist. This is the list the model is offered, and the
 /// agent loop refuses a call to a tool that was not offered.
-pub fn get_tools_for_applet(has_chat: bool, allowed: Option<&[String]>) -> Vec<serde_json::Value> {
+pub fn get_tools_for_skill(has_chat: bool, allowed: Option<&[String]>) -> Vec<serde_json::Value> {
     let ids: Vec<&str> = match allowed {
-        Some(list) => APPLET_RUN_ALLOWED_TOOLS
+        Some(list) => SKILL_RUN_ALLOWED_TOOLS
             .iter()
             .chain(THREAD_PASS_TOOLS)
             .copied()
             .filter(|id| {
-                crate::applet_templates::ALWAYS_ALLOWED_TOOLS.contains(id) || list.iter().any(|t| t == id)
+                crate::skill_templates::ALWAYS_ALLOWED_TOOLS.contains(id) || list.iter().any(|t| t == id)
             })
             .collect(),
-        None => APPLET_RUN_ALLOWED_TOOLS.to_vec(),
+        None => SKILL_RUN_ALLOWED_TOOLS.to_vec(),
     };
     let mut tools = tools_named(&ids);
     if !has_chat {
@@ -182,8 +182,8 @@ pub fn get_tools_for_applet(has_chat: bool, allowed: Option<&[String]>) -> Vec<s
             *sql = llm_definition(virtues_registry::tools::sql_query_tool(false));
         }
     }
-    tools.push(llm_definition(virtues_registry::tools::applet_tool(
-        &virtues_registry::tools::APPLET_READ_ACTIONS,
+    tools.push(llm_definition(virtues_registry::tools::skill_tool(
+        &virtues_registry::tools::SKILL_READ_ACTIONS,
     )));
     tools
 }
@@ -205,8 +205,8 @@ const CLI_WRITE_TOOLS: &[&str] = &["create_page", "edit_page", "sql_write"];
 pub(crate) fn cli_reads(tool: &str, arguments: &serde_json::Value) -> bool {
     match tool {
         "skill" => {
-            applet_management::is_read(arguments)
-                || (applet_management::action(arguments) == Some("setup") && applet_setup::wants_check_only(arguments))
+            skill_management::is_read(arguments)
+                || (skill_management::action(arguments) == Some("setup") && skill_setup::wants_check_only(arguments))
         }
         _ => CLI_TOOLS.contains(&tool),
     }
@@ -216,7 +216,7 @@ pub(crate) fn cli_reads(tool: &str, arguments: &serde_json::Value) -> bool {
 /// `virtues applet put` (setup) and `run`; edit and delete have no verb.
 pub(crate) fn cli_writes(tool: &str, arguments: &serde_json::Value) -> bool {
     match tool {
-        "skill" => matches!(applet_management::action(arguments), Some("setup" | "run")),
+        "skill" => matches!(skill_management::action(arguments), Some("setup" | "run")),
         _ => CLI_WRITE_TOOLS.contains(&tool),
     }
 }
@@ -492,19 +492,19 @@ mod sudo_scope {
     /// `allowed-tools` narrows an applet run's tools and keeps the ones
     /// every prompt applet has.
     #[test]
-    fn an_applets_allowed_tools_narrow_what_its_run_is_offered() {
+    fn an_skills_allowed_tools_narrow_what_its_run_is_offered() {
         let allowed = vec!["sql_query".to_string(), "sudo".to_string()];
-        let listed = names(&get_tools_for_applet(true, Some(&allowed)));
+        let listed = names(&get_tools_for_skill(true, Some(&allowed)));
         assert!(listed.contains(&"sql_query".to_string()));
         assert!(listed.contains(&"think".to_string()));
         assert!(listed.contains(&"update_skill_memory".to_string()));
         assert!(!listed.contains(&"create_page".to_string()), "not listed, not offered");
         assert!(!listed.contains(&"sudo".to_string()), "never beyond the allowlist");
-        assert!(names(&get_tools_for_applet(true, None)).contains(&"create_page".to_string()));
+        assert!(names(&get_tools_for_skill(true, None)).contains(&"create_page".to_string()));
     }
 
     #[test]
-    fn only_the_admin_applet_lists_the_shell() {
+    fn only_the_admin_skill_lists_the_shell() {
         let mode = |name| ChatMode::from_wire(name).tools();
         assert!(names(&mode("admin")).contains(&"sudo".to_string()));
         for listing in [
@@ -515,8 +515,8 @@ mod sudo_scope {
             mode("anything-else"),
             get_tool_definitions_for_llm(),
             get_all_tool_definitions_for_llm(),
-            get_tools_for_applet(true, None),
-            get_tools_for_applet(false, None),
+            get_tools_for_skill(true, None),
+            get_tools_for_skill(false, None),
             get_tools_for_subagent(),
         ] {
             assert!(!names(&listing).contains(&"sudo".to_string()));

@@ -304,7 +304,7 @@ name.
    and `mcp_allows` in `tools/mod.rs` allow the CLI's reads and writes and
    `applet` list, get, check, setup and run. Calls run with `console: true`,
    so an applet run is a manual run, and a setup gets the default daily spend
-   cap, now one function (`applet_setup::with_default_spend_cap`) shared with
+   cap, now one function (`skill_setup::with_default_spend_cap`) shared with
    `virtues applet put`. A request carrying any `Origin` is refused, which
    keeps browser pages off the route; the Host check is off, since the iroh
    key authenticates. Checked against a scratch core with MCP Inspector

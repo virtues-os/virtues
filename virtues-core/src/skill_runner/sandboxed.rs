@@ -98,15 +98,15 @@ pub(super) fn env(run_id: &str, declared: Vec<(String, String)>) -> Vec<(String,
         None => tracing::warn!("no secret to derive the applet writer login from; the run gets no DATABASE_URL"),
     }
     out.push(("STORAGE_PATH".into(), LAKE.into()));
-    out.push((crate::virtues_api::client::APPLET_RUN_ENV.into(), run_id.into()));
+    out.push((crate::virtues_api::client::SKILL_RUN_ENV.into(), run_id.into()));
     out.extend(declared);
     out
 }
 
 /// The skill's own lake folder on the host, `lake/skills/<name>/`, and the
 /// `storage_key` prefix its files are indexed under.
-fn lake_folder(applet_id: &str) -> (PathBuf, String) {
-    let name = crate::scheduler::applets::applet_slug(applet_id).unwrap_or_else(|| applet_id.to_string());
+fn lake_folder(skill_id: &str) -> (PathBuf, String) {
+    let name = crate::scheduler::skills::skill_slug(skill_id).unwrap_or_else(|| skill_id.to_string());
     let prefix = format!("{}/{name}/", crate::storage::lake::SKILLS_FOLDER);
     (crate::storage::lake::lake_root().join(&prefix), prefix)
 }
@@ -163,7 +163,7 @@ pub(crate) async fn record_requests(db: &PgPool, run_id: &str, requests: &[crate
 /// The run's command, and the files it needs until it ends.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn command(
-    applet_id: &str,
+    skill_id: &str,
     program: &Path,
     args: &[String],
     timeout: std::time::Duration,
@@ -171,10 +171,10 @@ pub(super) fn command(
     credentials: Option<&serde_json::Value>,
     egress: Option<&Path>,
 ) -> Result<(Command, Vec<super::RunFile>)> {
-    let folder = crate::applet_templates::dir_for_applet_id(applet_id)
-        .map(|d| crate::applet_templates::resolve_applet_dir(&d))
+    let folder = crate::skill_templates::dir_for_skill_id(skill_id)
+        .map(|d| crate::skill_templates::resolve_skill_dir(&d))
         .filter(|p| p.is_dir());
-    let (lake, _) = lake_folder(applet_id);
+    let (lake, _) = lake_folder(skill_id);
     prepare_lake_folder(&lake)?;
 
     let mut binds = vec![Bind { host: lake, inside: LAKE.into(), writable: true }];
@@ -237,8 +237,8 @@ fn inside_path(arg: &str, folder: Option<&Path>) -> String {
 /// Measured on disk, every file and folder, not from the index: the index
 /// reads at most [`MAX_INDEXED_FILES`] and is only as current as its last
 /// pass.
-pub(super) async fn over_lake_limit(applet_id: &str) -> Result<Option<String>> {
-    let (dir, prefix) = lake_folder(applet_id);
+pub(super) async fn over_lake_limit(skill_id: &str) -> Result<Option<String>> {
+    let (dir, prefix) = lake_folder(skill_id);
     let used = tokio::task::spawn_blocking(move || folder_bytes(&dir))
         .await
         .map_err(|e| Error::Other(format!("lake size task failed: {e}")))? as i64;
@@ -256,8 +256,8 @@ pub(super) async fn over_lake_limit(applet_id: &str) -> Result<Option<String>> {
 /// the code wrote is invisible to the lake's dedupe, retention and replay.
 ///
 /// A file whose size and modified time match its row is not read again.
-pub(super) async fn index_lake_folder(db: &PgPool, applet_id: &str) -> Result<usize> {
-    let (dir, prefix) = lake_folder(applet_id);
+pub(super) async fn index_lake_folder(db: &PgPool, skill_id: &str) -> Result<usize> {
+    let (dir, prefix) = lake_folder(skill_id);
     let files = tokio::task::spawn_blocking(move || list_files(&dir))
         .await
         .map_err(|e| Error::Other(format!("lake index task failed: {e}")))?;
@@ -291,7 +291,7 @@ pub(super) async fn index_lake_folder(db: &PgPool, applet_id: &str) -> Result<us
             // One file the server cannot read (the run left it 0000) must not
             // stop the rest being indexed. Its old row, if any, stays.
             Err(e) => {
-                tracing::warn!(applet_id, file = %f.path.display(), error = %e, "could not read a lake file to index it");
+                tracing::warn!(skill_id, file = %f.path.display(), error = %e, "could not read a lake file to index it");
                 continue;
             }
         };
@@ -304,7 +304,7 @@ pub(super) async fn index_lake_folder(db: &PgPool, applet_id: &str) -> Result<us
         )
         .bind(uuid::Uuid::new_v4().to_string())
         .bind(&key)
-        .bind(applet_id)
+        .bind(skill_id)
         .bind(f.size as i64)
         .bind(&sha256)
         .bind(serde_json::json!({ "mtime": f.mtime }))
@@ -407,7 +407,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_path_in_the_applet_folder_is_rewritten_to_where_the_unit_sees_it() {
+    fn a_path_in_the_skill_folder_is_rewritten_to_where_the_unit_sees_it() {
         let folder = Path::new("/var/lib/virtues/applets/user/tides");
         assert_eq!(inside_path("/var/lib/virtues/applets/user/tides/scripts/fetch.py", Some(folder)), "/skill/scripts/fetch.py");
         assert_eq!(inside_path("python3", Some(folder)), "python3");

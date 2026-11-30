@@ -105,7 +105,7 @@ impl Places {
         let cluster = crate::database::cluster::get();
         let mut hidden = vec![
             crate::paths::data_dir(),
-            crate::applet_templates::state_root(),
+            crate::skill_templates::state_root(),
             crate::storage::lake::lake_root(),
             crate::api::code_env::code_root(),
             crate::paths::run_dir(),

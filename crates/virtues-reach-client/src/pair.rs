@@ -69,15 +69,15 @@ struct ConsumeResponse {
     /// The same map under its name before the rename to skills, which is all
     /// a server from before release A sends. Two fields, not an alias: a
     /// server that sends both would make an alias a duplicate field.
-    #[serde(default)]
-    applet_ids: std::collections::HashMap<String, String>,
+    #[serde(default, rename = "applet_ids")]
+    former_ids: std::collections::HashMap<String, String>,
 }
 
 impl ConsumeResponse {
     /// The device's skill ids, from whichever key the server sent.
     fn ids(&mut self) -> std::collections::HashMap<String, String> {
         if self.skill_ids.is_empty() {
-            std::mem::take(&mut self.applet_ids)
+            std::mem::take(&mut self.former_ids)
         } else {
             std::mem::take(&mut self.skill_ids)
         }
@@ -623,7 +623,7 @@ mod skill_ids_tests {
     /// A server from release A on sends both keys; one from before sends only
     /// `applet_ids`. Either way the device keeps the map.
     #[test]
-    fn the_reply_gives_skill_ids_or_falls_back_to_applet_ids() {
+    fn the_reply_gives_skill_ids_or_falls_back_to_skill_ids() {
         let both = r#"{"device_id": "dev_1", "skill_ids": {"ios_ingest": "ios-ingest.dev_1"}, "applet_ids": {"ios_ingest": "ios-ingest.dev_1"}}"#;
         let mut r: ConsumeResponse = serde_json::from_str(both).unwrap();
         assert_eq!(r.ids().get("ios_ingest").map(String::as_str), Some("ios-ingest.dev_1"));

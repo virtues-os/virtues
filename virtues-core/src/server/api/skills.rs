@@ -19,11 +19,11 @@ use crate::server::AppState;
 /// `route_layer` requires a resolved `AuthUser`.
 /// A skill's id from the path, as its row has it now. An id from before ids
 /// became skill names, which a paired device or a page may still send,
-/// resolves to the current one (`scheduler::applets::current_id`).
-pub struct AppletIdPath(pub String);
+/// resolves to the current one (`scheduler::skills::current_id`).
+pub struct SkillIdPath(pub String);
 
 #[axum::async_trait]
-impl<S> axum::extract::FromRequestParts<S> for AppletIdPath
+impl<S> axum::extract::FromRequestParts<S> for SkillIdPath
 where
     sqlx::PgPool: axum::extract::FromRef<S>,
     S: Send + Sync,
@@ -33,9 +33,9 @@ where
     async fn from_request_parts(parts: &mut axum::http::request::Parts, state: &S) -> Result<Self, Self::Rejection> {
         let Path(id) = Path::<String>::from_request_parts(parts, state).await.map_err(IntoResponse::into_response)?;
         let pool = <sqlx::PgPool as axum::extract::FromRef<S>>::from_ref(state);
-        crate::scheduler::applets::current_id(&pool, &id)
+        crate::scheduler::skills::current_id(&pool, &id)
             .await
-            .map(AppletIdPath)
+            .map(SkillIdPath)
             .map_err(IntoResponse::into_response)
     }
 }
@@ -50,22 +50,22 @@ fn one_skill_routes(mut router: Router<AppState>) -> Router<AppState> {
         router = router
             .route(
                 &format!("{prefix}/:id"),
-                get(get_applet_handler).patch(patch_applet_handler).delete(delete_applet_handler),
+                get(get_skill_handler).patch(patch_skill_handler).delete(delete_skill_handler),
             )
-            .route(&format!("{prefix}/:id/run"), post(trigger_applet_handler))
+            .route(&format!("{prefix}/:id/run"), post(trigger_skill_handler))
             // The owner opened the skill's page, which clears its "new" Inbox item.
-            .route(&format!("{prefix}/:id/seen"), post(applet_seen_handler))
-            .route(&format!("{prefix}/:id/message"), post(message_applet_handler))
-            .route(&format!("{prefix}/:id/data"), get(get_applet_data_handler))
+            .route(&format!("{prefix}/:id/seen"), post(skill_seen_handler))
+            .route(&format!("{prefix}/:id/message"), post(message_skill_handler))
+            .route(&format!("{prefix}/:id/data"), get(get_skill_data_handler))
             // Read the skill's own code. Read-only, owner-authed like everything
-            // in this group; see api/applet_source.rs for why it guards harder
+            // in this group; see api/skill_source.rs for why it guards harder
             // than the view server does.
-            .route(&format!("{prefix}/:id/source"), get(crate::api::applet_source::list_handler))
-            .route(&format!("{prefix}/:id/source/*path"), get(crate::api::applet_source::file_handler))
-            .route(&format!("{prefix}/:id/fork"), post(crate::api::applet_source::fork_handler))
-            .route(&format!("{prefix}/:id/runs"), get(list_applet_runs_handler))
-            .route(&format!("{prefix}/:id/log"), get(applet_log_handler))
-            .route(&format!("{prefix}/:id/pages"), get(applet_pages_handler));
+            .route(&format!("{prefix}/:id/source"), get(crate::api::skill_source::list_handler))
+            .route(&format!("{prefix}/:id/source/*path"), get(crate::api::skill_source::file_handler))
+            .route(&format!("{prefix}/:id/fork"), post(crate::api::skill_source::fork_handler))
+            .route(&format!("{prefix}/:id/runs"), get(list_skill_runs_handler))
+            .route(&format!("{prefix}/:id/log"), get(skill_log_handler))
+            .route(&format!("{prefix}/:id/pages"), get(skill_pages_handler));
     }
     // The view token — AUTHENTICATED. The app mints a short-lived per-skill
     // token and passes it into the frame's `src` (?vt=). It is the gate on the
@@ -98,7 +98,7 @@ pub fn routes() -> Router<AppState> {
         // TODO(2026-11-30): serve the list at `GET /api/skills` in release B.
         .route(
             "/api/applets",
-            get(list_applets_handler),
+            get(list_skills_handler),
         )
         // Chat-export upload (one-time import). Per-route body limit
         // overrides the router-wide 260MB cap: a ChatGPT zip carries every
@@ -131,20 +131,20 @@ pub fn routes() -> Router<AppState> {
 
 /// Optional body for manual trigger — forwarded as the action payload.
 #[derive(Debug, Deserialize, Default)]
-pub struct TriggerAppletBody {
+pub struct TriggerSkillBody {
     #[serde(default)]
     pub payload: Option<serde_json::Value>,
 }
 
 /// Manually trigger an action run.
-pub async fn trigger_applet_handler(
+pub async fn trigger_skill_handler(
     State(state): State<AppState>,
-    AppletIdPath(applet_id): AppletIdPath,
-    body: Option<Json<TriggerAppletBody>>,
+    SkillIdPath(skill_id): SkillIdPath,
+    body: Option<Json<TriggerSkillBody>>,
 ) -> Response {
     let payload = body.and_then(|Json(b)| b.payload);
 
-    let deps = crate::applet_runner::RunnerDeps {
+    let deps = crate::skill_runner::RunnerDeps {
         db: state.db.pool().clone(),
         yjs: state.yjs_state.clone(),
     };
@@ -154,9 +154,9 @@ pub async fn trigger_applet_handler(
     // stuck in `running`. The handler returns 202 with the run_id as soon
     // as the row is created; the UI polls `app_skill_runs` for the final
     // status.
-    let result = match crate::applet_runner::run_applet_detached(
+    let result = match crate::skill_runner::run_skill_detached(
         &deps,
-        &applet_id,
+        &skill_id,
         "manual",
         payload.as_ref(),
     )
@@ -166,7 +166,7 @@ pub async fn trigger_applet_handler(
         Err(e) => return error_response(e),
     };
 
-    run_status_response(result, &applet_id)
+    run_status_response(result, &skill_id)
 }
 
 /// The largest chat export the upload takes.
@@ -245,7 +245,7 @@ pub async fn chat_import_status_handler(
 
 
 /// List all actions with their latest run status.
-pub async fn list_applets_handler(State(state): State<AppState>) -> Response {
+pub async fn list_skills_handler(State(state): State<AppState>) -> Response {
     let pool = state.db.pool();
 
     let rows = sqlx::query(
@@ -347,12 +347,12 @@ pub async fn list_applets_handler(State(state): State<AppState>) -> Response {
                     let last_slot_at: Option<chrono::DateTime<chrono::Utc>> =
                         r.try_get("last_slot_at").unwrap_or(None);
                     let has_face = crate::server::faces::face_for(&id).is_some();
-                    let origin = crate::scheduler::applets::origin_of(
+                    let origin = crate::scheduler::skills::origin_of(
                         &owner,
                         credential_id.is_some() || device_id.is_some(),
                     );
                     let kind =
-                        crate::scheduler::applets::kind_of(has_face, command.as_ref().is_some_and(|c| !c.is_empty()));
+                        crate::scheduler::skills::kind_of(has_face, command.as_ref().is_some_and(|c| !c.is_empty()));
                     // TIMESTAMPTZ columns decode to DateTime<Utc>; serde emits
                     // RFC3339 in the JSON. Reading them as String failed (empty).
                     let created: chrono::DateTime<chrono::Utc> =
@@ -376,7 +376,7 @@ pub async fn list_applets_handler(State(state): State<AppState>) -> Response {
                         match r.try_get::<Option<i64>, _>("spend_week_micros") {
                             Ok(v) => v,
                             Err(e) => {
-                                tracing::warn!(applet_id = %id, error = %e,
+                                tracing::warn!(skill_id = %id, error = %e,
                                     "could not decode applet weekly spend");
                                 None
                             }
@@ -439,26 +439,26 @@ pub async fn list_applets_handler(State(state): State<AppState>) -> Response {
 /// One shape for "a run was requested" — shared by the manual-run and the
 /// message handlers so the two can never disagree about what a status means.
 pub(crate) fn run_status_response(
-    result: crate::applet_runner::AppletRunResult,
-    applet_id: &str,
+    result: crate::skill_runner::SkillRunResult,
+    skill_id: &str,
 ) -> Response {
-    use crate::applet_runner::AppletRunStatus;
+    use crate::skill_runner::SkillRunStatus;
     let (status_code, status_label) = match result.status {
-        AppletRunStatus::Running => (StatusCode::ACCEPTED, "running"),
-        AppletRunStatus::Success => (StatusCode::OK, "success"),
-        AppletRunStatus::Skipped => (StatusCode::OK, "skipped"),
-        AppletRunStatus::Failed => (StatusCode::INTERNAL_SERVER_ERROR, "error"),
+        SkillRunStatus::Running => (StatusCode::ACCEPTED, "running"),
+        SkillRunStatus::Success => (StatusCode::OK, "success"),
+        SkillRunStatus::Skipped => (StatusCode::OK, "skipped"),
+        SkillRunStatus::Failed => (StatusCode::INTERNAL_SERVER_ERROR, "error"),
         // Not an error: a ceiling the owner set was reached. 200 so the UI
         // renders the run and its explanation rather than a failure toast.
-        AppletRunStatus::BudgetExceeded => (StatusCode::OK, "budget_exceeded"),
-        AppletRunStatus::NotFound => (StatusCode::NOT_FOUND, "not_found"),
-        AppletRunStatus::Forbidden => (StatusCode::FORBIDDEN, "forbidden"),
+        SkillRunStatus::BudgetExceeded => (StatusCode::OK, "budget_exceeded"),
+        SkillRunStatus::NotFound => (StatusCode::NOT_FOUND, "not_found"),
+        SkillRunStatus::Forbidden => (StatusCode::FORBIDDEN, "forbidden"),
     };
     (
         status_code,
         Json(serde_json::json!({
             "run_id": result.run_id,
-            "applet_id": applet_id,
+            "applet_id": skill_id,
             "status": status_label,
             "summary": result.summary,
             "error": result.error,
@@ -469,11 +469,11 @@ pub(crate) fn run_status_response(
 
 /// GET /api/skills/:id/pages — the pages this applet's runs wrote, newest
 /// first, for its page to show what it made.
-pub async fn applet_pages_handler(
+pub async fn skill_pages_handler(
     State(state): State<AppState>,
-    AppletIdPath(applet_id): AppletIdPath,
-) -> Result<Json<Vec<crate::scheduler::applets::AppletPage>>, Error> {
-    Ok(Json(crate::scheduler::applets::applet_pages(state.db.pool(), &applet_id, 30).await?))
+    SkillIdPath(skill_id): SkillIdPath,
+) -> Result<Json<Vec<crate::scheduler::skills::SkillPage>>, Error> {
+    Ok(Json(crate::scheduler::skills::skill_pages(state.db.pool(), &skill_id, 30).await?))
 }
 
 /// GET /api/skills/:id/log — the run log with identical outcomes collapsed.
@@ -489,14 +489,14 @@ pub async fn applet_pages_handler(
 /// message. Nothing here decides what "did nothing" means, which is good,
 /// because `records_processed = 0` does not reliably mean it. An applet whose
 /// output varies — any agent, every message exchange — never collapses at all.
-pub async fn applet_log_handler(
+pub async fn skill_log_handler(
     State(state): State<AppState>,
-    AppletIdPath(applet_id): AppletIdPath,
+    SkillIdPath(skill_id): SkillIdPath,
     axum::extract::Query(q): axum::extract::Query<RunsQuery>,
-) -> Result<Json<Vec<crate::scheduler::applets::LogEntry>>, Error> {
+) -> Result<Json<Vec<crate::scheduler::skills::LogEntry>>, Error> {
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
     Ok(Json(
-        crate::scheduler::applets::collapsed_log(state.db.pool(), &applet_id, limit).await?,
+        crate::scheduler::skills::collapsed_log(state.db.pool(), &skill_id, limit).await?,
     ))
 }
 
@@ -505,9 +505,9 @@ pub async fn applet_log_handler(
 /// The sixth wake. Until this existed every trigger was the box acting on
 /// itself — a clock, a poll, a device, a tool call — and a person could turn an
 /// applet on, off, or run it, but could not tell it anything.
-pub async fn message_applet_handler(
+pub async fn message_skill_handler(
     State(state): State<AppState>,
-    AppletIdPath(applet_id): AppletIdPath,
+    SkillIdPath(skill_id): SkillIdPath,
     Json(body): Json<serde_json::Value>,
 ) -> Response {
     let text = body
@@ -523,7 +523,7 @@ pub async fn message_applet_handler(
             .into_response();
     };
 
-    let deps = crate::applet_runner::RunnerDeps {
+    let deps = crate::skill_runner::RunnerDeps {
         db: state.db.pool().clone(),
         yjs: state.yjs_state.clone(),
     };
@@ -531,18 +531,18 @@ pub async fn message_applet_handler(
     // the client staying connected. The run row exists before this returns, so
     // the UI can show the exchange immediately.
     let payload = serde_json::json!({ "message": text });
-    match crate::applet_runner::run_applet_detached(&deps, &applet_id, "message", Some(&payload))
+    match crate::skill_runner::run_skill_detached(&deps, &skill_id, "message", Some(&payload))
         .await
     {
-        Ok(result) => run_status_response(result, &applet_id),
+        Ok(result) => run_status_response(result, &skill_id),
         Err(e) => error_response(e),
     }
 }
 
 /// The keys an applet declares (`secrets = [...]` in its manifest), each with
 /// whether the owner has set it. Names only: a value never leaves the box here.
-async fn declared_secrets_status(pool: &sqlx::PgPool, applet_id: &str) -> anyhow::Result<Vec<serde_json::Value>> {
-    let declared = crate::applet_templates::declared_secrets(applet_id);
+async fn declared_secrets_status(pool: &sqlx::PgPool, skill_id: &str) -> anyhow::Result<Vec<serde_json::Value>> {
+    let declared = crate::skill_templates::declared_secrets(skill_id);
     if declared.is_empty() {
         return Ok(Vec::new());
     }
@@ -564,10 +564,10 @@ async fn declared_secrets_status(pool: &sqlx::PgPool, applet_id: &str) -> anyhow
 /// its own (whose it is, what kind of thing it is, whether it has a view, the
 /// keys it names and its last run). The GET and the PATCH both answer with
 /// this, so a page that takes the PATCH reply as the applet loses nothing.
-async fn applet_detail(pool: &sqlx::PgPool, action: &crate::scheduler::applets::Applet) -> Result<serde_json::Value, Error> {
+async fn skill_detail(pool: &sqlx::PgPool, action: &crate::scheduler::skills::Skill) -> Result<serde_json::Value, Error> {
     // A failed read is an error here. Answering with no last run would say
     // the applet never ran.
-    let last_run = crate::scheduler::applets::last_run(pool, &action.id).await?;
+    let last_run = crate::scheduler::skills::last_run(pool, &action.id).await?;
     let secrets = declared_secrets_status(pool, &action.id)
         .await
         .map_err(|e| Error::Other(format!("{e:#}")))?;
@@ -586,8 +586,8 @@ async fn applet_detail(pool: &sqlx::PgPool, action: &crate::scheduler::applets::
         "command": action.command,
         "credential_id": action.credential_id,
         "device_id": action.device_id,
-        "origin": crate::scheduler::applets::derived_origin(action),
-        "kind": crate::scheduler::applets::derived_kind(action, has_view),
+        "origin": crate::scheduler::skills::derived_origin(action),
+        "kind": crate::scheduler::skills::derived_kind(action, has_view),
         "until": action.until,
         "watch": action.watch,
         "archived_at": action.archived_at,
@@ -603,13 +603,13 @@ async fn applet_detail(pool: &sqlx::PgPool, action: &crate::scheduler::applets::
 }
 
 /// GET /api/skills/:id — single applet with its last run inlined.
-pub async fn get_applet_handler(
+pub async fn get_skill_handler(
     State(state): State<AppState>,
-    AppletIdPath(applet_id): AppletIdPath,
+    SkillIdPath(skill_id): SkillIdPath,
 ) -> Response {
     let pool = state.db.pool();
-    match crate::scheduler::applets::get_applet(pool, &applet_id).await {
-        Ok(action) => match applet_detail(pool, &action).await {
+    match crate::scheduler::skills::get_skill(pool, &skill_id).await {
+        Ok(action) => match skill_detail(pool, &action).await {
             Ok(detail) => (StatusCode::OK, Json(detail)).into_response(),
             Err(e) => (
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -626,16 +626,16 @@ pub async fn get_applet_handler(
 }
 
 /// POST /api/skills/:id/seen — the owner opened the applet's page.
-pub async fn applet_seen_handler(State(state): State<AppState>, AppletIdPath(applet_id): AppletIdPath) -> Result<StatusCode, Error> {
-    crate::scheduler::applets::mark_seen(state.db.pool(), &applet_id).await?;
+pub async fn skill_seen_handler(State(state): State<AppState>, SkillIdPath(skill_id): SkillIdPath) -> Result<StatusCode, Error> {
+    crate::scheduler::skills::mark_seen(state.db.pool(), &skill_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// PATCH /api/skills/:id — partial update. Enforces system-owner guard.
-pub async fn patch_applet_handler(
+pub async fn patch_skill_handler(
     State(state): State<AppState>,
     caller: Option<axum::Extension<crate::console_socket::ConsoleCaller>>,
-    AppletIdPath(applet_id): AppletIdPath,
+    SkillIdPath(skill_id): SkillIdPath,
     Json(patch): Json<serde_json::Value>,
 ) -> Result<Json<serde_json::Value>, Error> {
     // An outside agent reaches this route for `virtues applet enable` and
@@ -647,12 +647,12 @@ pub async fn patch_applet_handler(
         return Err(Error::Unauthorized("an agent key may only turn an applet on or off".into()));
     }
     let pool = state.db.pool();
-    let applet = crate::scheduler::applets::update_applet(pool, &applet_id, &patch).await?;
+    let skill = crate::scheduler::skills::update_skill(pool, &skill_id, &patch).await?;
     // The row as it serializes, with the detail's fields over it. The app
     // replaces the applet it holds with this reply, so a reply without
     // `has_face` or `kind` would turn a site's page into a list of runs.
-    let mut reply = serde_json::to_value(&applet).map_err(|e| Error::Other(e.to_string()))?;
-    if let (Some(row), serde_json::Value::Object(detail)) = (reply.as_object_mut(), applet_detail(pool, &applet).await?) {
+    let mut reply = serde_json::to_value(&skill).map_err(|e| Error::Other(e.to_string()))?;
+    if let (Some(row), serde_json::Value::Object(detail)) = (reply.as_object_mut(), skill_detail(pool, &skill).await?) {
         row.extend(detail);
     }
     Ok(Json(reply))
@@ -683,29 +683,29 @@ mod agent_patch_tests {
 /// refused. `drop_data=true` also drops the applet's private `skill_<slug>`
 /// schema; the default keeps its data.
 #[derive(Debug, Deserialize)]
-pub struct DeleteAppletQuery {
+pub struct DeleteSkillQuery {
     #[serde(default)]
     pub drop_data: bool,
 }
 
-pub async fn delete_applet_handler(
+pub async fn delete_skill_handler(
     State(state): State<AppState>,
-    AppletIdPath(applet_id): AppletIdPath,
-    axum::extract::Query(q): axum::extract::Query<DeleteAppletQuery>,
+    SkillIdPath(skill_id): SkillIdPath,
+    axum::extract::Query(q): axum::extract::Query<DeleteSkillQuery>,
 ) -> Result<StatusCode, Error> {
-    crate::scheduler::applets::delete_applet(state.db.pool(), &applet_id, q.drop_data).await?;
+    crate::scheduler::skills::delete_skill(state.db.pool(), &skill_id, q.drop_data).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// GET /api/skills/:id/data — the tables an applet owns in its private
 /// `skill_<slug>` schema, so the delete confirm can show what `drop_data`
 /// would remove. Empty `tables` (and null `schema`) when it owns none.
-pub async fn get_applet_data_handler(
+pub async fn get_skill_data_handler(
     State(state): State<AppState>,
-    AppletIdPath(applet_id): AppletIdPath,
+    SkillIdPath(skill_id): SkillIdPath,
 ) -> Result<Json<serde_json::Value>, Error> {
-    let tables = crate::scheduler::applets::applet_data_tables(state.db.pool(), &applet_id).await?;
-    let schema = crate::scheduler::applets::applet_schema_name(&applet_id);
+    let tables = crate::scheduler::skills::skill_data_tables(state.db.pool(), &skill_id).await?;
+    let schema = crate::scheduler::skills::skill_schema_name(&skill_id);
     Ok(Json(serde_json::json!({ "schema": schema, "tables": tables })))
 }
 
@@ -720,15 +720,15 @@ pub struct RunsQuery {
     pub skill_id: Option<String>,
 }
 
-pub async fn list_applet_runs_handler(
+pub async fn list_skill_runs_handler(
     State(state): State<AppState>,
-    AppletIdPath(applet_id): AppletIdPath,
+    SkillIdPath(skill_id): SkillIdPath,
     axum::extract::Query(q): axum::extract::Query<RunsQuery>,
-) -> Result<Json<Vec<crate::scheduler::applets::AppletRun>>, Error> {
+) -> Result<Json<Vec<crate::scheduler::skills::SkillRun>>, Error> {
     let limit = q.limit.unwrap_or(20).clamp(1, 200);
-    let runs = crate::scheduler::applets::query_runs(
+    let runs = crate::scheduler::skills::query_runs(
         state.db.pool(),
-        Some(&applet_id),
+        Some(&skill_id),
         q.status.as_deref(),
         limit,
     )
@@ -740,9 +740,9 @@ pub async fn list_applet_runs_handler(
 pub async fn list_runs_handler(
     State(state): State<AppState>,
     axum::extract::Query(q): axum::extract::Query<RunsQuery>,
-) -> Result<Json<Vec<crate::scheduler::applets::AppletRun>>, Error> {
+) -> Result<Json<Vec<crate::scheduler::skills::SkillRun>>, Error> {
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
-    let runs = crate::scheduler::applets::query_runs(
+    let runs = crate::scheduler::skills::query_runs(
         state.db.pool(),
         q.skill_id.as_deref(),
         q.status.as_deref(),
@@ -798,7 +798,7 @@ pub struct SourceCatalogItem {
     /// How to connect by logging in instead of pasting (see `SourceLogin`).
     /// The app offers it where it can open a browser window; everywhere else
     /// the form falls back to the fields.
-    pub login: Option<crate::applet_templates::SourceLogin>,
+    pub login: Option<crate::skill_templates::SourceLogin>,
 }
 
 /// GET /api/sources — catalog tiles for the Sources UI.
@@ -813,7 +813,7 @@ pub struct SourceCatalogItem {
 pub async fn list_sources_handler(State(state): State<AppState>) -> Response {
     let pool = state.db.pool();
 
-    let sources = crate::applet_templates::list_sources_sorted();
+    let sources = crate::skill_templates::list_sources_sorted();
     let mut items = Vec::with_capacity(sources.len());
 
     // One COUNT query per source — cheap; the catalog has at most a handful
@@ -840,7 +840,7 @@ pub async fn list_sources_handler(State(state): State<AppState>) -> Response {
             continue;
         }
 
-        let written = crate::applet_templates::ontologies_written_by(&s.id);
+        let written = crate::skill_templates::ontologies_written_by(&s.id);
         items.push(SourceCatalogItem {
             id: s.id.clone(),
             name: s.display_name.clone(),
@@ -849,7 +849,7 @@ pub async fn list_sources_handler(State(state): State<AppState>) -> Response {
             auth_kind: s.auth.kind_str(),
             credential_count,
             fields: match &s.auth {
-                crate::applet_templates::SourceAuth::ApiKey { fields } => fields.clone(),
+                crate::skill_templates::SourceAuth::ApiKey { fields } => fields.clone(),
                 _ => Vec::new(),
             },
             repo: s.repo.clone(),
@@ -986,13 +986,13 @@ pub async fn admin_reconcile_handler(State(state): State<AppState>) -> Response 
     // 1. Force a re-read of the on-disk catalog (sources.toml + per-action
     //    manifests). Subsequent lookup_source / list_sources_sorted /
     //    reconcile calls see the new data.
-    crate::applet_templates::reload_catalog();
+    crate::skill_templates::reload_catalog();
 
     // 2. Reconcile `app_skills` SQL rows against the fresh catalog. Manifest
     //    fields overwrite for system actions; user-managed runtime state
     //    (enabled, schedule, config) is preserved per the field-ownership
-    //    rule documented in applet_templates/mod.rs.
-    let upserted = match crate::applet_templates::reconcile_templates(state.db.pool()).await {
+    //    rule documented in skill_templates/mod.rs.
+    let upserted = match crate::skill_templates::reconcile_templates(state.db.pool()).await {
         Ok(n) => n,
         Err(e) => {
             return (
@@ -1053,19 +1053,19 @@ pub async fn list_tables_handler(
 /// templates.toml adds a new stream, or the device reinstalls). Authenticated by
 /// the proven iroh key (`AuthUser`, a hard extractor) — the map is the device's
 /// own ingest actions, keyed on its `device_id`.
-pub async fn device_applet_ids_handler(
+pub async fn device_skill_ids_handler(
     State(state): State<AppState>,
     user: crate::middleware::auth::AuthUser,
 ) -> Response {
-    match virtues_helpers::auth::fanout_applet_ids(state.db.pool(), &user.device_id).await {
-        Ok(applet_ids) => (
+    match virtues_helpers::auth::fanout_skill_ids(state.db.pool(), &user.device_id).await {
+        Ok(skill_ids) => (
             StatusCode::OK,
             Json(serde_json::json!({
                 "device_id": user.device_id,
-                "skill_ids": applet_ids,
+                "skill_ids": skill_ids,
                 // For an app built before the rename to skills.
                 // TODO(2026-11-30): drop once no app older than release A is in use.
-                "applet_ids": applet_ids,
+                "applet_ids": skill_ids,
             })),
         )
             .into_response(),

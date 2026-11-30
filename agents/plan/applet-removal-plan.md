@@ -35,7 +35,7 @@ inventory of everything that depends on the old word is in
 
 A skill is one folder with one `SKILL.md`. The server makes one row from it,
 or one row per connected account for a source sync (`per_credential`,
-`applet_templates/mod.rs`).
+`skill_templates/mod.rs`).
 
 ```
 skills/<name>/
@@ -53,14 +53,14 @@ A skill takes one of three paths.
 |---|---|---|
 | Code | The program `metadata.run` names runs on its trigger. No prompt. | the Gmail sync, document extraction, backups |
 | Model | The body of `SKILL.md` is the prompt, run as an agent loop with the tools in `allowed-tools`. | weekly-review, morning-examen |
-| Code, then model | The program runs first, and what it returns is given to the prompt (`applet_runner/mod.rs:536-541`). | wiki-editor |
+| Code, then model | The program runs first, and what it returns is given to the prompt (`skill_runner/mod.rs:536-541`). | wiki-editor |
 
 Any path may have a gate: read-only SQL that runs first, on the reader
-login (`applet_runner/run_sql.rs`, `server/faces.rs:415`). When it returns no
+login (`skill_runner/run_sql.rs`, `server/faces.rs:415`). When it returns no
 rows, the run stops before anything else starts and costs nothing. The model
 sees what the gate returned. The gate applies only to runs that start
 themselves; a skill started from chat skips it
-(`applet_runner/mod.rs:446-458`).
+(`skill_runner/mod.rs:446-458`).
 
 "Code" means no prompt. A program can still call a model inside its own
 code: transcription, bookmark reading, photo reading and the nightly day
@@ -106,8 +106,8 @@ For each photo, say whether a plant in it looks dry...
 ### Rule 1: `gate` is its own key
 
 Today `run` holds one value, a program or SQL, never both
-(`applet_templates/skill.rs:202-206`). With SQL and no prompt, the runner
-records the row count and returns (`applet_runner/mod.rs:474-481`). So a
+(`skill_templates/skill.rs:202-206`). With SQL and no prompt, the runner
+records the row count and returns (`skill_runner/mod.rs:474-481`). So a
 program cannot have a gate today, and nothing reads `run: sql` as anything
 but a gate in front of a prompt.
 
@@ -120,7 +120,7 @@ but a gate in front of a prompt.
 - Skills already saved on servers say `run: sql`. The reader accepts it as a
   gate for one release with a dated `TODO`, and the setup tool writes `gate:`
   from the same slice: its guidance (`crates/virtues-registry/src/tools.rs:1291`),
-  its `run` parameter and `explain_run_sql` (`api/applet_setup.rs:88, 222-229,
+  its `run` parameter and `explain_run_sql` (`api/skill_setup.rs:88, 222-229,
   332`), the reader's error at `skill.rs:578`, and the comments in
   `server/faces.rs:481, 567`.
 - This reverses slice 7 of [applet-shape.md](applet-shape.md), which put the
@@ -145,10 +145,10 @@ Standard, wiki-editor and charts among them. So `model:` cannot also mean
   through, and which already reads the run id
   (`VIRTUES_APPLET_RUN_ID`, `client.rs:987`). It is per route, because the
   same client also carries calls that are not model calls, such as Plaid's
-  (`applet_runner/mod.rs:1115-1118`).
+  (`skill_runner/mod.rs:1115-1118`).
 - A `$ per run` limit does not reach a program today: `max_cost_micros`
-  reaches only the agent loop (`agent/applet_runner.rs:135`), and the
-  pre-run check covers only the daily cap (`applet_runner/limits.rs:227`).
+  reaches only the agent loop (`agent/skill_runner.rs:135`), and the
+  pre-run check covers only the daily cap (`skill_runner/limits.rs:227`).
   The same check in `post_json` sums the run's spend and refuses past the
   per-run limit.
 - A refused call gets a plain sentence in
@@ -156,7 +156,7 @@ Standard, wiki-editor and charts among them. So `model:` cannot also mean
   error. Limits for the four programs are set above what they spend on an
   ordinary day: a refused transcription is a voice memo nobody can read.
 - Code people add runs in the sandbox, with no route to the server's API
-  (`applet_runner/sandboxed.rs`). It cannot spend the server's model money.
+  (`skill_runner/sandboxed.rs`). It cannot spend the server's model money.
   An author who declares `secrets:` can pay a provider with their own key
   through the egress proxy.
 - An override file may set `model` today (`skill.rs:54`). It may not set
@@ -202,7 +202,7 @@ author column, a daily cap per author, and new copy for the Triage row
 - **The same as the spec:** `name` and `description` (required), `license`,
   `compatibility`, `allowed-tools`, a `metadata` map of strings, and the
   folders `scripts/`, `references/` and `assets/`. The runner offers
-  `references/` to the model (`agent/applet_runner.rs:128`).
+  `references/` to the model (`agent/skill_runner.rs:128`).
 - **Ours, under `metadata`:** `invoke`, `trigger`, `gate`, `run`, `model`,
   `models`, `limit`, `source`, `writes`, `secrets`, `enabled`, `icon`,
   `color`, `forked-from`, `id`. The spec allows extra keys there.
@@ -222,7 +222,7 @@ author column, a daily cap per author, and new copy for the Triage row
 
 ## What a row is, said once
 
-`kind_of` in `scheduler/applets.rs:1029` is the one rule that says what a
+`kind_of` in `scheduler/skills.rs:1029` is the one rule that says what a
 row is; `derived_kind` wraps it. Today it gives four kinds: a site (it has a
 view), the server's task (a program), the assistant's task (a prompt that
 starts itself), and a skill (a prompt nothing starts). With agent tasks
@@ -232,7 +232,7 @@ runs. Whether a row has a view is a file on disk, so the kind is worked out
 when it is asked for.
 
 Who made a row is worked out the same way, from where its folder lives:
-`origin_of` (`scheduler/applets.rs:1008`) gives system, user, ai or source.
+`origin_of` (`scheduler/skills.rs:1008`) gives system, user, ai or source.
 The server's own work has `invoke: none` and is listed only on Server
 tasks.
 
@@ -275,7 +275,7 @@ In order.
    server's time), and `$0.05 per run, $0.20 per day, 8 steps`. Three runner
    changes made it possible: `each: thread`, one pass per thread the gate
    returns, which opens the thread's pack and handles before the pass and
-   marks the thread looked at after it (`applet_runner::run_each_thread`,
+   marks the thread looked at after it (`skill_runner::run_each_thread`,
    `thread_pass::open` and `close`); the thread id in the run's tool context;
    and `N steps` in `limit:`. The reader login may now read
    `app_assistant_profile.is_suggesting` for the gate. The loop in
@@ -293,12 +293,12 @@ In order.
 6. **The ids.** Built on `wave`, in two commits. The first made the server
    ready: migration 0125 adds `app_applets.former_id`, every route that
    takes an id from outside resolves a former id to the current one
-   (`scheduler::applets::current_id`, the `AppletIdPath` extractor), and
+   (`scheduler::skills::current_id`, the `AppletIdPath` extractor), and
    the code that reads meaning from an id reads both forms. The second
    switched: the reader gives a skill its name as its id and keeps the old
    one as its former id (`skill::id_for_dir`, `former_id_for_dir`); one
    account's row is `<name>.<account id>`; and every reconcile first moves
-   rows still under a former id (`applet_templates/former_ids.rs`). See
+   rows still under a former id (`skill_templates/former_ids.rs`). See
    [The ids](#the-ids).
 
    **The rehearsal, 2026-11-30.** A copy of a real server's database from
@@ -327,10 +327,10 @@ In order.
       its schema and the tables: it rewrites them once, keeping a copy of
       each file it changes, and also rewrites a skill's own former id.
       Built on `wave` with migration 0128 and
-      `applet_templates/skill_rename.rs`: the rewrite runs before every
+      `skill_templates/skill_rename.rs`: the rewrite runs before every
       reconcile, keeps copies under `.before-skill-rename/` in the state
       root, and a table file changed only by the rename keeps its applied
-      version (`tools::applet_schema::replay_pending` turns the text back to
+      version (`tools::skill_schema::replay_pending` turns the text back to
       compare checksums). The migration also rewrites a skill's memory and
       the queries published pages run. A schema the server's login does not
       own keeps its name, with a warning. The column `applet_id` in the runs
@@ -486,9 +486,9 @@ What has to change with it:
    `app_ai_calls` keeps run ids, not skill ids, and the schema and lake
    folder names are the same for both forms, so neither moves.
 2. **Code that reads meaning out of an id**: `applet_slug`
-   (`scheduler/applets.rs:268`), `template_for_applet_id`
-   (`applet_templates/mod.rs:1329`), the id built from the folder path
-   (`applet_templates/skill.rs`), the prefix match in `google_push.rs:24`,
+   (`scheduler/skills.rs:268`), `template_for_applet_id`
+   (`skill_templates/mod.rs:1329`), the id built from the folder path
+   (`skill_templates/skill.rs`), the prefix match in `google_push.rs:24`,
    and the web's address reader.
 3. **A `former_id` column** for what SQL cannot reach:
    - A paired phone keeps the ids from pairing until it is paired again,
@@ -503,7 +503,7 @@ What has to change with it:
    device picks them up when it next pairs or asks.
 
 The schema a skill's tables live in, `applet_<name>`
-(`scheduler/applets.rs:257`), is a separate name from the id. It is renamed
+(`scheduler/skills.rs:257`), is a separate name from the id. It is renamed
 with the other stored names below.
 
 ## The rename
@@ -545,7 +545,7 @@ the old ones, except where noted.
 | Stored name | Where it is saved | Release A | Release B |
 |---|---|---|---|
 | Tables `app_applets`, `app_applet_runs`, `app_applet_run_outputs`, `app_applet_run_requests`, `app_applet_schema_migrations` | the database | a claimed migration renames them to `app_skills`, `app_skill_runs` and so on | nothing left |
-| Text that names those tables or an `applet_` schema | gates and prompts in skills saved in the state root, table files (checksummed, `tools/applet_schema.rs`), one shipped prompt and one shipped program (`applet_daily_readings`) | the reader rewrites the names in saved skill files once, keeps a copy of each file it changed, and records new checksums; shipped files are changed in the repo | nothing left |
+| Text that names those tables or an `applet_` schema | gates and prompts in skills saved in the state root, table files (checksummed, `tools/skill_schema.rs`), one shipped prompt and one shipped program (`applet_daily_readings`) | the reader rewrites the names in saved skill files once, keeps a copy of each file it changed, and records new checksums; shipped files are changed in the repo | nothing left |
 | Schemas `applet_<name>` | the database | `ALTER SCHEMA … RENAME TO skill_<name>` in the same migration | nothing left |
 | Values `applet` in `app_ai_calls.feature`, `app_publications.producer_kind`, `app_visits.kind`, attention keys, the lake's kind and its `applets/<name>/` prefix, the crash reporter's `applet:` tag | the database, the lake | a migration rewrites the values; the lake folder is moved | nothing left |
 | Roles `virtues_applet_writer`, `virtues_face_reader` | the Postgres cluster, `pg_hba.conf`, and each login's password, which is an HMAC over the role name (`database/restricted.rs:61-66`) | the upgrade, as `postgres`, renames each role (`ALTER ROLE … RENAME TO virtues_skill_writer`, `virtues_view_reader`), resets both passwords from the new names, rewrites the `pg_hba.conf` lines and reloads; the installer's `SEPARATION_ROLES` and `platform/postgres.rs` change with it | nothing left |

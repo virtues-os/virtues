@@ -31,7 +31,7 @@
 	}
 
 	// What `/` types to start each one, from the menu.
-	const slashName = $derived(new Map(menu.items.flatMap((s) => (s.applet_id ? [[s.applet_id, s.name] as const] : []))));
+	const slashName = $derived(new Map(menu.items.flatMap((s) => (s.skill_id ? [[s.skill_id, s.name] as const] : []))));
 
 	/** A row's value: off, the name `/` starts it by, or when it runs. */
 	function valueOf(a: Applet): string | undefined {

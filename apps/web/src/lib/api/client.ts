@@ -849,7 +849,7 @@ export interface Credential {
 	device_info: DeviceInfo | null;
 	last_seen_at: string | null;
 	created_at: string;
-	applet_count: number;
+	skill_count: number;
 	/** Tier-2 init-sync lifecycle for active credentials:
 	 *  'connected' → 'backfilling' → 'live'. Absent for pending/revoked. */
 	sync_state?: 'connected' | 'backfilling' | 'live';
@@ -2738,8 +2738,8 @@ export interface SkillSummary {
 	description: string;
 	icon?: string | null;
 	source: "shipped" | "authored";
-	/** The applet behind it. A server from before the field leaves it out. */
-	applet_id?: string;
+	/** The skill behind it. A server from before the field leaves it out. */
+	skill_id?: string;
 }
 
 export interface SkillList {

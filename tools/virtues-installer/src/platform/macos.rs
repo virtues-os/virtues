@@ -117,7 +117,7 @@ fn state_dirs(cfg: &InstallConfig) -> Vec<(PathBuf, u32)> {
         (console_dir(cfg), 0o750),
         (cfg.data_dir.join("lake"), 0o700),
         (cfg.models_dir(), 0o755),
-        (cfg.applet_state_dir(), 0o700),
+        (cfg.skill_state_dir(), 0o700),
         (log_dir(cfg), 0o750),
         (update_queue_dir(cfg), 0o700),
     ]
@@ -1025,7 +1025,7 @@ mod tests {
         assert_eq!(cfg.data_dir, Path::new("/usr/local/var/virtues"));
         assert_eq!(cfg.env_file_path(), Path::new("/usr/local/var/virtues/virtues.env"));
         assert_eq!(cfg.models_dir(), Path::new("/usr/local/var/virtues/models"));
-        assert_eq!(cfg.applet_state_dir(), Path::new("/usr/local/var/virtues/applets"));
+        assert_eq!(cfg.skill_state_dir(), Path::new("/usr/local/var/virtues/applets"));
         assert_eq!(log_dir(&cfg), Path::new("/usr/local/var/virtues/logs"));
         assert_eq!(update_queue_dir(&cfg), Path::new("/usr/local/var/virtues/requests"));
         assert_eq!(update_results_dir(&cfg), Path::new("/usr/local/var/virtues/update-results"));

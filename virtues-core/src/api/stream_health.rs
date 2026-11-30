@@ -248,7 +248,7 @@ pub async fn stream_health(db: &Database) -> Result<Vec<StreamHealth>> {
                 "idle"
             };
             let name: String = r.get("name");
-            let writers = crate::applet_templates::sources_writing(&name);
+            let writers = crate::skill_templates::sources_writing(&name);
             StreamHealth {
                 display_name: r.get("display_name"),
                 status: status.to_string(),
@@ -260,7 +260,7 @@ pub async fn stream_health(db: &Database) -> Result<Vec<StreamHealth>> {
                 provided_by: writers
                     .iter()
                     .map(|id| {
-                        crate::applet_templates::lookup_source(id)
+                        crate::skill_templates::lookup_source(id)
                             .map(|s| s.display_name)
                             .unwrap_or_else(|| id.clone())
                     })
@@ -290,7 +290,7 @@ pub async fn stream_health(db: &Database) -> Result<Vec<StreamHealth>> {
     .collect();
 
     for s in &mut out {
-        let ids = crate::applet_templates::sources_writing(&s.name);
+        let ids = crate::skill_templates::sources_writing(&s.name);
         s.connected = ids.iter().any(|id| live_sources.contains(id));
     }
 
@@ -357,10 +357,10 @@ async fn blocked_streams(db: &Database) -> Result<Vec<(String, String)>> {
 
     let mut out = Vec::new();
     for row in rows {
-        let applet_id: String = row.get("skill_id");
+        let skill_id: String = row.get("skill_id");
         let error: Option<String> = row.get("error");
         let reason = error.unwrap_or_else(|| "last run failed".to_string());
-        for ontology in crate::applet_templates::ontologies_written_by_applet_id(&applet_id) {
+        for ontology in crate::skill_templates::ontologies_written_by_skill_id(&skill_id) {
             out.push((ontology, reason.clone()));
         }
     }

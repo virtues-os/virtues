@@ -1,6 +1,6 @@
 //! Just-in-time credential refresh.
 //!
-//! `ensure_fresh` is called from `applet_runner::load_credentials` immediately
+//! `ensure_fresh` is called from `skill_runner::load_credentials` immediately
 //! before dispatching a subprocess, and by the `credential_refresh` applet's
 //! sweep. If the credential's access token has expired (or is within the 60s
 //! safety margin), it refreshes inline via the OAuth proxy and writes the new

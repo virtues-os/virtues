@@ -216,7 +216,7 @@ pub async fn run(
                     }
                     match &actions_bin_src {
                         Some(src) => {
-                            refresh_named("applet binaries", src, &canonical(&dirs.applets_bin))
+                            refresh_named("applet binaries", src, &canonical(&dirs.skills_bin))
                         }
                         None => ui::warn("tarball carries no applets-bin/ — skipped"),
                     }
@@ -316,7 +316,7 @@ fn stage_and_preflight(
     llama: &Option<PathBuf>,
     web: &Option<PathBuf>,
     actions: &Option<PathBuf>,
-    applets_bin: &Option<PathBuf>,
+    skills_bin: &Option<PathBuf>,
     build_json: &Option<PathBuf>,
     pdfium: &Option<PathBuf>,
     force: bool,
@@ -332,7 +332,7 @@ fn stage_and_preflight(
     }
 
     ui::step(&format!("staging release into {}…", slot.display()));
-    stage_slot(slot, binary, llama, web, actions, applets_bin, build_json, pdfium)?;
+    stage_slot(slot, binary, llama, web, actions, skills_bin, build_json, pdfium)?;
     preflight(slot, force)
 }
 
@@ -1028,7 +1028,7 @@ fn stage_slot(
     llama: &Option<PathBuf>,
     web: &Option<PathBuf>,
     actions: &Option<PathBuf>,
-    applets_bin: &Option<PathBuf>,
+    skills_bin: &Option<PathBuf>,
     build_manifest: &Option<PathBuf>,
     pdfium: &Option<PathBuf>,
 ) -> Result<(), crate::Error> {
@@ -1049,7 +1049,7 @@ fn stage_slot(
     if let Some(p) = llama {
         copy_bin(p, "llama-server")?;
     }
-    for (src, name) in [(web, "web"), (actions, "applets"), (applets_bin, "applets-bin")] {
+    for (src, name) in [(web, "web"), (actions, "applets"), (skills_bin, "applets-bin")] {
         if let Some(s) = src {
             copy_dir_all(s, &slot.join(name))?;
         }
@@ -1094,7 +1094,7 @@ fn canonical(p: &Path) -> PathBuf {
 struct InstallDirs {
     web: PathBuf,
     actions: PathBuf,
-    applets_bin: PathBuf,
+    skills_bin: PathBuf,
 }
 
 impl InstallDirs {
@@ -1107,8 +1107,8 @@ impl InstallDirs {
                 .unwrap_or_else(|| PathBuf::from(default))
         };
         // Applets dir: honor whichever env var the box was provisioned with,
-        // in the SAME order the runtime resolves it (applet_templates.rs /
-        // applet_runner.rs try APPLETS_ first, then legacy ACTIONS_). A box
+        // in the SAME order the runtime resolves it (skill_templates.rs /
+        // skill_runner.rs try APPLETS_ first, then legacy ACTIONS_). A box
         // installed before the actions→applets rename only sets the ACTIONS_
         // vars; defaulting straight to /applets here would refresh into a dir
         // the runtime never reads (the bug that stranded document_extraction
@@ -1126,7 +1126,7 @@ impl InstallDirs {
                 &["VIRTUES_APPLETS_DIR", "VIRTUES_ACTIONS_DIR"],
                 "/usr/local/share/virtues/applets",
             ),
-            applets_bin: env_dir_multi(
+            skills_bin: env_dir_multi(
                 &["VIRTUES_APPLETS_BIN_DIR", "VIRTUES_ACTIONS_BIN_DIR"],
                 "/usr/local/libexec/virtues",
             ),

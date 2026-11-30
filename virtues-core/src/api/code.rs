@@ -420,7 +420,7 @@ mod tests {
 
     /// An applet's run sees its folder at /skill, and has no way out.
     #[test]
-    fn an_applets_shell_sees_its_folder_and_no_network() {
+    fn an_skills_shell_sees_its_folder_and_no_network() {
         let req = ShellRequest { command: "true".into(), timeout: 30, folder: Some("/applets/user/tides".into()) };
         let props = sandbox_unit(30, Path::new("/ws"), None, &req).properties();
         assert!(props.iter().any(|p| p == "BindReadOnlyPaths=/applets/user/tides:/skill"));

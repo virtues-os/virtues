@@ -66,7 +66,7 @@ pub async fn execute(
             return Ok(fail(&format!("setup failed: {e}")));
         }
     }
-    if let Err(e) = crate::server::faces::set_applet_search_path(&mut tx, schema, false).await {
+    if let Err(e) = crate::server::faces::set_skill_search_path(&mut tx, schema, false).await {
         return Ok(fail(&format!("setup failed: {e}")));
     }
 
@@ -123,7 +123,7 @@ async fn record(pool: &PgPool, run_id: Option<&str>, schema: Option<&str>, sql: 
         Some(s) if !table.contains('.') => format!("{s}.{table}"),
         _ => table,
     };
-    if let Err(e) = crate::scheduler::applets::record_rows_output(pool, run_id, &table, rows).await {
+    if let Err(e) = crate::scheduler::skills::record_rows_output(pool, run_id, &table, rows).await {
         tracing::warn!(run_id, table, error = %e, "could not record the rows a run wrote");
     }
 }
@@ -166,10 +166,10 @@ mod tests {
     /// An applet's own write names its table without the schema, and
     /// `public` is still out of reach.
     #[sqlx::test]
-    async fn an_applets_write_names_its_own_tables_without_the_schema(pool: PgPool) {
+    async fn an_skills_write_names_its_own_tables_without_the_schema(pool: PgPool) {
         sqlx::query("CREATE SCHEMA skill_water").execute(&pool).await.unwrap();
         sqlx::query("CREATE TABLE skill_water.drinks (ml integer)").execute(&pool).await.unwrap();
-        crate::server::faces::ensure_applet_db_grants(&pool).await.unwrap();
+        crate::server::faces::ensure_skill_db_grants(&pool).await.unwrap();
         crate::database::restricted::ensure_logins(&pool).await;
         let write = |sql: &str, schema: Option<&'static str>| {
             let pool = pool.clone();

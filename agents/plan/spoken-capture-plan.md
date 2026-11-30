@@ -88,7 +88,7 @@ Read from the code on 2026-11-30.
   row goes to one run, and the gate and the prompt read the batch as
   `new_rows`. No shipped skill used a data trigger before this one.
 - **A gate is read-only SQL in the skill file.** No rows means no model call
-  (`applet_runner/run_sql.rs`). Its rows reach the prompt as a table, with
+  (`skill_runner/run_sql.rs`). Its rows reach the prompt as a table, with
   times in your zone.
 - **`create_task` exists.** It takes a title, a day or a day and time the
   model writes (`2026-12-04T17:00`), a home such as a thread, and notes, and
@@ -505,7 +505,7 @@ treat 'jot this down' as a note", "never make tasks from calls with my
 lawyer". The assistant edits your copy of the skill's prompt, shows the
 change, and you can undo it; the shipped prompt stays underneath
 (decision 19). A shipped skill's override file may already change its prompt
-(`applet_templates/skill.rs`).
+(`skill_templates/skill.rs`).
 
 ## Speed: what the spike found
 
@@ -621,7 +621,7 @@ new messages.
 triggers a run row may name), one trigger form in the skill reader with its
 lines in `applets/AUTHORING.md` and `agents/plan/applet-shape.md`, and the
 runner calling the scheduler when a run ends (`run_ended` in
-`applet_runner/mod.rs`). A skipped `after` start is remembered in memory, so
+`skill_runner/mod.rs`). A skipped `after` start is remembered in memory, so
 a restart forgets it and the skill's own schedule picks the work up. A run
 started this way shows in run history as "After another skill"; those words
 are open. `ios-ingest` runs many times an hour, so the transcription gate

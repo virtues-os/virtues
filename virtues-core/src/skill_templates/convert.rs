@@ -370,7 +370,7 @@ pub async fn convert_state_root(pool: &sqlx::PgPool) -> usize {
     let Ok(entries) = std::fs::read_dir(&root) else { return 0 };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') || name == crate::api::chat_applets::SAVED_SKILLS_DIR || !entry.path().is_dir() {
+        if name.starts_with('.') || name == crate::api::chat_skills::SAVED_SKILLS_DIR || !entry.path().is_dir() {
             continue;
         }
         if entry.path().join("manifest.toml").is_file() {
@@ -533,14 +533,14 @@ mod tests {
         assert_eq!(t.id_prefix.as_deref(), Some("tea-log"));
         assert_eq!(t.former_id.as_deref(), Some("applet_user__tea_log"));
         assert_eq!(t.owner, "ai");
-        let versions = crate::tools::applet_schema::versions_on_disk(&new);
+        let versions = crate::tools::skill_schema::versions_on_disk(&new);
         assert_eq!(versions.iter().map(|(v, _, _)| *v).collect::<Vec<_>>(), [1]);
     }
 
     /// An import's folder kept its hyphens in the old id, so the converted
     /// file pins it as its former id; a chat-made applet's needs no pin.
     #[test]
-    fn an_imported_applet_keeps_its_id() {
+    fn an_imported_skill_keeps_its_id() {
         let root = tempfile::tempdir().unwrap();
         let manifest = "name = \"Odd\"\nowner = \"user\"\ntriggers = [\"manual\"]\nagent = \"Say hello.\"\n";
         for (dir, id) in [

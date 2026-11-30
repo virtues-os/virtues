@@ -87,10 +87,10 @@ pub async fn create(pool: &PgPool, args: &Value, context: &ToolContext) -> ToolR
     match tasks::create_tasks(pool, new, origin, &writer(context)).await {
         Ok(created) => {
             tasks::estimate_durations_later(pool, &created);
-            if let Some(run_id) = context.applet_run_id.as_deref() {
+            if let Some(run_id) = context.skill_run_id.as_deref() {
                 for task in &created {
                     if let Err(e) =
-                        crate::scheduler::applets::record_task_output(pool, run_id, &task.id, crate::scheduler::applets::RunChange::Made).await
+                        crate::scheduler::skills::record_task_output(pool, run_id, &task.id, crate::scheduler::skills::RunChange::Made).await
                     {
                         tracing::warn!(run_id, error = %e, "could not record the task a run added");
                     }
@@ -191,9 +191,9 @@ pub async fn update(pool: &PgPool, args: &Value, context: &ToolContext) -> ToolR
     }
     match tasks::update_task(pool, id, patch, &writer).await {
         Ok(task) => {
-            if let Some(run_id) = context.applet_run_id.as_deref() {
-                let changed = crate::scheduler::applets::RunChange::Changed;
-                if let Err(e) = crate::scheduler::applets::record_task_output(pool, run_id, id, changed).await {
+            if let Some(run_id) = context.skill_run_id.as_deref() {
+                let changed = crate::scheduler::skills::RunChange::Changed;
+                if let Err(e) = crate::scheduler::skills::record_task_output(pool, run_id, id, changed).await {
                     tracing::warn!(run_id, error = %e, "could not record the task a run changed");
                 }
             }
@@ -319,7 +319,7 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
-        let ctx = ToolContext { applet_run_id: None, ..Default::default() };
+        let ctx = ToolContext { skill_run_id: None, ..Default::default() };
         let source = "/record/communication_transcription/tr_1";
         let made = create(
             &pool,

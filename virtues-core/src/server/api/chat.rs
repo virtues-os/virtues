@@ -217,9 +217,9 @@ pub async fn live_chats_handler(State(state): State<AppState>) -> Response {
 /// clients still call. A skill turned off is left out.
 pub async fn list_skills_handler(State(state): State<AppState>) -> Response {
     api_response(
-        crate::api::chat_applets::off_applets(state.db.pool())
+        crate::api::chat_skills::off_skills(state.db.pool())
             .await
-            .map(|off| crate::api::chat_applets::menu(&off)),
+            .map(|off| crate::api::chat_skills::menu(&off)),
     )
 }
 

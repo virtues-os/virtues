@@ -1,7 +1,7 @@
 //! Agent loop runner for actions with an `agent` field set.
 //!
 //! This runs the LLM agent loop for an action. It is invoked by the unified
-//! `crate::applet_runner::run_applet` after any subprocess phase has completed.
+//! `crate::skill_runner::run_applet` after any subprocess phase has completed.
 //! Trigger validation, condition evaluation, concurrency gating, and run-row
 //! lifecycle are all handled upstream. The loop itself is
 //! `agent::headless`; this module adds what is particular to applets: the
@@ -18,13 +18,13 @@ use virtues_registry::models::ModelSlot;
 
 use super::headless::{model_for_slot, run_headless_with, HeadlessJob};
 use crate::error::Result;
-use crate::scheduler::applets::Applet;
+use crate::scheduler::skills::Skill;
 use crate::server::yjs::YjsState;
 
 /// Result of a single agent loop run.
 #[derive(Debug, Serialize)]
 pub struct AgentLoopResult {
-    pub applet_id: String,
+    pub skill_id: String,
     pub steps: u32,
     pub message: Option<String>,
     /// What this run spent with the model, in micros-USD — the sum of the
@@ -48,7 +48,7 @@ pub struct AgentLoopResult {
 /// `prompt` is the action's `agent` field (the instruction). `context` is an
 /// optional dynamic context block — typically the result summary from a
 /// subprocess phase that ran immediately before. Concurrency/condition gating
-/// is handled upstream by `crate::applet_runner::run_applet`.
+/// is handled upstream by `crate::skill_runner::run_applet`.
 ///
 /// `run_id` is the row this run's model spend is attributed to. Every `Usage`
 /// event becomes one `app_ai_calls` row tagged with it — which is what makes
@@ -61,15 +61,15 @@ pub struct AgentLoopResult {
 pub async fn run_agent_loop(
     pool: &PgPool,
     yjs_state: &YjsState,
-    action: &Applet,
+    action: &Skill,
     prompt: &str,
     context: Option<&str>,
     run_id: &str,
     message: Option<&str>,
     thread_id: Option<&str>,
 ) -> Result<AgentLoopResult> {
-    let applet_id = &action.id;
-    let limits = crate::applet_runner::limits::Limits::from_config(&action.config);
+    let skill_id = &action.id;
+    let limits = crate::skill_runner::limits::Limits::from_config(&action.config);
 
     let model_override = action.config.get("model").and_then(|v| v.as_str()).map(|s| s.to_string());
     // An applet may ask for a SLOT instead of a model id. The slot is the
@@ -90,7 +90,7 @@ pub async fn run_agent_loop(
             match ModelSlot::from_name(s) {
                 Some(slot @ (ModelSlot::Lite | ModelSlot::Standard | ModelSlot::Deep)) => Some(slot),
                 _ => {
-                    tracing::warn!(applet_id = %action.id, slot = s, "unknown model_slot; using the background model");
+                    tracing::warn!(skill_id = %action.id, slot = s, "unknown model_slot; using the background model");
                     None
                 }
             }
@@ -109,10 +109,10 @@ pub async fn run_agent_loop(
 
     let tool_context = crate::tools::ToolContext {
         user_id: Some("system".to_string()),
-        applet_id: Some(applet_id.to_string()),
-        own_applet: crate::applet_templates::dir_for_applet_id(applet_id)
+        skill_id: Some(skill_id.to_string()),
+        own_skill: crate::skill_templates::dir_for_skill_id(skill_id)
             .and_then(|d| d.rsplit('/').next().map(str::to_string)),
-        applet_run_id: Some(run_id.to_string()),
+        skill_run_id: Some(run_id.to_string()),
         thread_id: thread_id.map(str::to_string),
         // A run is a turn: what it reads of a page serves it, not a later run
         // that sees this one's results only as clipped replays.
@@ -128,23 +128,23 @@ pub async fn run_agent_loop(
         pool,
         yjs_state,
         HeadlessJob {
-            label: applet_id,
+            label: skill_id,
             model,
-            system_prompt: build_applet_system_prompt(pool, prompt, context, action.memory.as_deref()).await,
+            system_prompt: build_skill_system_prompt(pool, prompt, context, action.memory.as_deref()).await,
             chat_id: None,
             message,
             tools: {
-                let mut tools = crate::tools::get_tools_for_applet(false, allowed_tools.as_deref());
+                let mut tools = crate::tools::get_tools_for_skill(false, allowed_tools.as_deref());
                 // Its `references/` and `assets/`, when it has any.
-                tools.extend(crate::tools::use_applet::own_files_definition_for_id(applet_id));
+                tools.extend(crate::tools::use_skill::own_files_definition_for_id(skill_id));
                 // The connection tools its file lists and the owner allowed.
-                tools.extend(crate::tools::connection::applet_tool_definitions(pool, applet_id).await);
+                tools.extend(crate::tools::connection::skill_tool_definitions(pool, skill_id).await);
                 tools
             },
             tool_context,
             max_cost_micros: limits.max_llm_cost_micros,
             feature: "skill",
-            applet_run_id: Some(run_id.to_string()),
+            skill_run_id: Some(run_id.to_string()),
         },
         config,
     )
@@ -153,13 +153,13 @@ pub async fn run_agent_loop(
     // What the run made, so the applet's page can show it. A record we
     // failed to write must not fail the run that wrote the page.
     for (page_id, change) in &outcome.pages_written {
-        if let Err(e) = crate::scheduler::applets::record_page_output(pool, run_id, page_id, *change).await {
-            tracing::warn!(applet_id, page_id, error = %e, "failed to record the page a run wrote");
+        if let Err(e) = crate::scheduler::skills::record_page_output(pool, run_id, page_id, *change).await {
+            tracing::warn!(skill_id, page_id, error = %e, "failed to record the page a run wrote");
         }
     }
 
     Ok(AgentLoopResult {
-        applet_id: applet_id.to_string(),
+        skill_id: skill_id.to_string(),
         steps: outcome.steps,
         message: outcome.message,
         cost_micros: outcome.cost_micros,
@@ -177,7 +177,7 @@ pub async fn run_agent_loop(
 ///
 /// `context` is optional dynamic data supplied by the unified runner — typically
 /// the stdout summary from a subprocess phase that ran immediately before.
-async fn build_applet_system_prompt(
+async fn build_skill_system_prompt(
     pool: &PgPool,
     instruction: &str,
     context: Option<&str>,

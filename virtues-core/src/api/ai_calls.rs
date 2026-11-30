@@ -40,7 +40,7 @@ pub struct AiCall {
     /// The chat the call was made for. A request's cost is the sum over its
     /// work chat. `None` for a temporary chat, which leaves no trace.
     pub chat_id: Option<String>,
-    pub applet_run_id: Option<String>,
+    pub skill_run_id: Option<String>,
 }
 
 /// Which purse paid for a call.
@@ -109,7 +109,7 @@ pub async fn record_ai_call(pool: &PgPool, call: &AiCall) -> Result<(), sqlx::Er
     .bind(call.cost_micros)
     .bind(call.route.as_str())
     .bind(&call.chat_id)
-    .bind(&call.applet_run_id)
+    .bind(&call.skill_run_id)
     .execute(pool)
     .await?;
 
@@ -381,7 +381,7 @@ mod tests {
                 cost_micros: 5_000,
                 route: Route::Wallet,
                 chat_id: None,
-                applet_run_id: None,
+                skill_run_id: None,
             },
         )
         .await
@@ -398,7 +398,7 @@ mod tests {
                 cost_micros: 0,
                 route: Route::Byo,
                 chat_id: None,
-                applet_run_id: None,
+                skill_run_id: None,
             },
         )
         .await

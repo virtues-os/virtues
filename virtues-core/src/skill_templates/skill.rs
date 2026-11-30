@@ -48,7 +48,7 @@ const METADATA_KEYS: &[&str] = &[
 /// Shipped applets that re-encrypt stored secrets and so are given the
 /// vault key (`VIRTUES_ENCRYPTION_KEY`). A kernel list rather than a key in
 /// the file, so no folder can ask for it.
-const VAULT_KEY_APPLETS: &[&str] = &["credential-refresh"];
+const VAULT_KEY_SKILLS: &[&str] = &["credential-refresh"];
 
 /// What an override file may change in a shipped applet: when it runs, what
 /// it may spend, its model, who may start it by hand, its description and its
@@ -431,7 +431,7 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
         run_sql,
         config: (!config.is_empty()).then_some(toml::Value::Table(config)),
         writes,
-        needs_vault_key: shipped && VAULT_KEY_APPLETS.contains(&name.as_str()),
+        needs_vault_key: shipped && VAULT_KEY_SKILLS.contains(&name.as_str()),
         secrets,
         // Where a fork came from, `virtues@<version>`, for the source pane.
         forked_from: meta("forked-from").map(|f| f.trim().to_string()),
@@ -598,7 +598,7 @@ pub(crate) fn render(md: &SkillMd) -> Result<String, String> {
 }
 
 /// `limit`'s value for a `limits` object as the runner reads it
-/// (`applet_runner::limits`), or `None` when it sets nothing `limit` says.
+/// (`skill_runner::limits`), or `None` when it sets nothing `limit` says.
 pub(crate) fn limit_from_config(limits: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
     let mut parts = Vec::new();
     if let Some(n) = limits.get("max_llm_cost").and_then(|v| v.as_f64()) {
@@ -623,7 +623,7 @@ pub(crate) fn limit_from_config(limits: &serde_json::Map<String, serde_json::Val
 }
 
 /// A `SKILL.md` with an edit applied: the fields the PATCH path sends
-/// (`scheduler::applets::update_applet`), written into the frontmatter and
+/// (`scheduler::skills::update_applet`), written into the frontmatter and
 /// the body, so reconcile reads the edit back instead of reverting it.
 ///
 /// - `agent` is the body; null empties it.
@@ -974,7 +974,7 @@ fn scalar(v: &Yaml) -> Option<String> {
 fn close_to<'a>(key: &str, known: &[&'a str]) -> Option<&'a str> {
     known
         .iter()
-        .map(|k| (crate::tools::applet_setup::levenshtein(key, k), *k))
+        .map(|k| (crate::tools::skill_setup::levenshtein(key, k), *k))
         .min()
         .filter(|(d, _)| *d <= 2)
         .map(|(_, k)| k)
@@ -983,7 +983,7 @@ fn close_to<'a>(key: &str, known: &[&'a str]) -> Option<&'a str> {
 fn unknown_key(key: &str, what: &str, known: &[&str]) -> String {
     let closest = known
         .iter()
-        .map(|k| (crate::tools::applet_setup::levenshtein(key, k), *k))
+        .map(|k| (crate::tools::skill_setup::levenshtein(key, k), *k))
         .min()
         .filter(|(d, _)| *d <= 3);
     match closest {
@@ -1028,8 +1028,8 @@ const SHIPPED_ONLY: &[&str] = &["sudo", "dispatch_subagents", "set_thread_status
 /// run is offered only the tools on both its list and the run allowlist
 /// (`tools::get_tools_for_applet`).
 fn listable_tools() -> Vec<String> {
-    let mut out: Vec<String> = crate::api::chat_applets::chat_tool_ids();
-    out.extend(crate::tools::applet_run_tool_ids().iter().map(|t| t.to_string()));
+    let mut out: Vec<String> = crate::api::chat_skills::chat_tool_ids();
+    out.extend(crate::tools::skill_run_tool_ids().iter().map(|t| t.to_string()));
     out.retain(|t| !NEVER_LISTED.contains(&t.as_str()));
     out.sort();
     out.dedup();
@@ -1054,7 +1054,7 @@ fn check_allowed_tools(list: &str, shipped: bool, errors: &mut Vec<String>, note
         } else if crate::tools::connection::split(entry).is_some() {
             // A connection's tools, `linear__*` or `linear__save_comment`,
             // kept in the list as written.
-            if crate::tools::connection::applet_entry(entry).is_none() {
+            if crate::tools::connection::skill_entry(entry).is_none() {
                 errors.push(format!(
                     "`{entry}` must name a connection's tool, such as `linear__save_comment`, or all of them, such as `linear__*`."
                 ));
@@ -1562,7 +1562,7 @@ mod tests {
     const BASE: &str = "name: weekly-review\ndescription: Looks back over your week.";
 
     #[test]
-    fn a_minimal_skill_is_a_prompt_applet_you_and_the_assistant_can_start() {
+    fn a_minimal_skill_is_a_prompt_skill_you_and_the_assistant_can_start() {
         let t = ok(BASE, "Write a short review of the week.\n");
         assert_eq!(t.id_prefix.as_deref(), Some("weekly-review"));
         assert_eq!(t.former_id.as_deref(), Some("applet_weekly_review"));
@@ -1788,7 +1788,7 @@ mod tests {
     }
 
     #[test]
-    fn new_rows_needs_a_data_trigger_and_no_applet_wakes_on_its_own_rows() {
+    fn new_rows_needs_a_data_trigger_and_no_skill_wakes_on_its_own_rows() {
         let e = refused(&format!("{BASE}\nmetadata:\n  trigger: every hour\n  gate: select * from new_rows"), "Do it.");
         assert!(e.contains("only a data trigger fills"), "{e}");
         let e = refused(&format!("{BASE}\nmetadata:\n  trigger: new data_health_workout\n  writes: health_workout"), "Do it.");
@@ -1825,7 +1825,7 @@ mod tests {
     }
 
     #[test]
-    fn allowed_tools_lists_tools_an_applet_run_can_have() {
+    fn allowed_tools_lists_tools_an_skill_run_can_have() {
         for (entry, expect) in [
             ("net(api.weather.gov)", "is gone"),
             ("lake", "is gone"),
@@ -1917,7 +1917,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_listed_shipped_applet_gets_the_vault_key_and_a_view_has_a_size_limit() {
+    fn only_a_listed_shipped_skill_gets_the_vault_key_and_a_view_has_a_size_limit() {
         let f = folder();
         let text = skill("name: credential-refresh\ndescription: Refreshes tokens.\nmetadata:\n  run: credential_refresh\n  trigger: every hour", "");
         assert!(parse(&text, f.path(), "credential-refresh", true).unwrap().needs_vault_key);
@@ -2029,7 +2029,7 @@ mod tests {
     /// Any applet may name a source; there is no imported code, so what
     /// names one was shipped or written by the owner (decided 2026-10-28).
     #[test]
-    fn any_applet_names_a_source() {
+    fn any_skill_names_a_source() {
         let f = tempfile::tempdir().unwrap();
         let text = "---\nname: mine\ndescription: Syncs things. Use when asked.\nmetadata:\n  source: google\n  gate: select 1\n---\n";
         assert_eq!(parse(text, f.path(), "user/mine", false).unwrap().source.map(|s| s.id).as_deref(), Some("google"));
@@ -2038,7 +2038,7 @@ mod tests {
     /// The wire reads `sudo` and the other mode names before any applet, so
     /// an unshipped applet may not take one as its `/name`.
     #[test]
-    fn an_unshipped_applet_cannot_take_a_chat_modes_name() {
+    fn an_unshipped_skill_cannot_take_a_chat_modes_name() {
         let f = tempfile::tempdir().unwrap();
         let text = "---\nname: sudo\ndescription: Does things. Use when asked.\nmetadata:\n  invoke: chat\n---\nDo it.";
         let e = parse(text, f.path(), "pack/sudo", false).unwrap_err();

@@ -71,7 +71,7 @@ pub async fn run(keep_data: bool, yes: bool, force: bool) -> Result<(), crate::E
     // Works regardless of who owns the schema and needs no superuser.
     //
     // **And each skill's own schema, `skill_*`, which this used to miss
-    // entirely.** A skill gets a schema of its own (`faces`/`applet_schema`),
+    // entirely.** A skill gets a schema of its own (`faces`/`skill_schema`),
     // and one the rename from `applet_*` could not move keeps the old name,
     // so both are dropped. Without this a
     // wipe scoped to `public` left every one of them — tables, rows and all —

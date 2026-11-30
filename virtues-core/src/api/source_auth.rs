@@ -32,7 +32,7 @@ use virtues_helpers::auth::{
 };
 use virtues_helpers::crypto::TokenEncryptor;
 
-use crate::applet_templates::{lookup_source, reconcile_templates, SourceAuth};
+use crate::skill_templates::{lookup_source, reconcile_templates, SourceAuth};
 use crate::server::webhook::AppState;
 
 // ─────────────────────────────────────────────────────────────────────────────

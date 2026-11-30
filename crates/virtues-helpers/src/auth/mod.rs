@@ -16,7 +16,7 @@ pub use proxy::{proxy_error_code, proxy_exchange, proxy_refresh, proxy_revoke, p
 pub use refresh::{ensure_fresh, RefreshOutcome};
 pub use state::{sign_oauth_state, verify_oauth_state};
 pub use vault::{
-    fanout_applet_ids, finalize_apikey_credential, finalize_credential, mark_credential_status,
+    fanout_skill_ids, finalize_apikey_credential, finalize_credential, mark_credential_status,
     mint_pending_credential, read_box_api_key, read_credential_secrets,
     update_credential_secrets,
     CredentialStatus,

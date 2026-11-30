@@ -20,7 +20,7 @@ use console::style;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
-use super::types::{AppletCmd, OutputArgs, PageCmd};
+use super::types::{SkillCmd, OutputArgs, PageCmd};
 use super::ui;
 use super::types::Commands;
 use crate::server::api::console::AGENT_KEY_HEADER;
@@ -418,9 +418,9 @@ impl Verbs {
         folder_args(std::path::Path::new(path)).await
     }
 
-    pub async fn applet(&self, cmd: AppletCmd) -> Result<(), String> {
+    pub async fn skill(&self, cmd: SkillCmd) -> Result<(), String> {
         match cmd {
-            AppletCmd::Ls { all, out } => {
+            SkillCmd::Ls { all, out } => {
                 let data = self.call("skill", json!({ "action": "list", "include_archived": all })).await?;
                 if out.json {
                     return print_json(&data);
@@ -438,7 +438,7 @@ impl Verbs {
                 table(&["id", "name", "owner", "enabled", "schedule", "last_run", "last_run_at"], &rows);
                 Ok(())
             }
-            AppletCmd::Get { id, out } => {
+            SkillCmd::Get { id, out } => {
                 let data = self.call("skill", json!({ "action": "get", "id": id })).await?;
                 if out.json {
                     return print_json(&data);
@@ -464,7 +464,7 @@ impl Verbs {
                 }
                 Ok(())
             }
-            AppletCmd::Put { path, off, out } => {
+            SkillCmd::Put { path, off, out } => {
                 let (mut args, findings) = self.draft_args(&path).await?;
                 if !findings.is_empty() {
                     // The write would drop these silently; say so instead.
@@ -498,9 +498,9 @@ impl Verbs {
                 }
                 Ok(())
             }
-            AppletCmd::On { id } => self.switch(&id, true).await,
-            AppletCmd::Off { id } => self.switch(&id, false).await,
-            AppletCmd::Run { id, date, out } => {
+            SkillCmd::On { id } => self.switch(&id, true).await,
+            SkillCmd::Off { id } => self.switch(&id, false).await,
+            SkillCmd::Run { id, date, out } => {
                 let mut args = json!({ "action": "run", "id": &id });
                 if let Some(d) = date {
                     args["date"] = json!(d);
@@ -532,7 +532,7 @@ impl Verbs {
                 }
                 Ok(())
             }
-            AppletCmd::Check { path, out } => {
+            SkillCmd::Check { path, out } => {
                 let (mut args, mut findings) = self.draft_args(&path).await?;
                 args["action"] = json!("setup");
                 args["check_only"] = json!(true);
@@ -824,7 +824,7 @@ fn array_of(v: &Value) -> &[Value] {
 /// None pending means none submitted, which is what a re-put would send.
 async fn folder_args(dir: &std::path::Path) -> Result<(Value, Vec<Value>), String> {
     let mut findings = Vec::new();
-    let mut args = match crate::applet_templates::skill_md_as_setup_args(dir) {
+    let mut args = match crate::skill_templates::skill_md_as_setup_args(dir) {
         Ok(args) => args,
         Err(why) => {
             findings.push(json!({ "field": "SKILL.md", "error": why }));
@@ -840,7 +840,7 @@ async fn folder_args(dir: &std::path::Path) -> Result<(Value, Vec<Value>), Strin
 
     // Every version together is the whole schema; setup adds what the box
     // lacks.
-    let versions = crate::tools::applet_schema::versions_on_disk(dir);
+    let versions = crate::tools::skill_schema::versions_on_disk(dir);
     if !versions.is_empty() {
         let all: Vec<&str> = versions.iter().map(|(_, _, sql)| sql.as_str()).collect();
         args["tables"] = json!(all.join("\n\n"));
@@ -952,7 +952,7 @@ pub async fn run(verbs: &Verbs, command: Commands) -> Result<(), String> {
         }
         Commands::Schema { tables, out } => verbs.schema(tables, out).await,
         Commands::Write { sql, out } => verbs.write(sql, out).await,
-        Commands::Applet { cmd } => verbs.applet(cmd).await,
+        Commands::Skill { cmd } => verbs.skill(cmd).await,
         Commands::Page { cmd } => verbs.page(cmd).await,
         _ => Err("not a data verb".into()),
     }

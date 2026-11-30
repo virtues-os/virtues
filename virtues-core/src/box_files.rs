@@ -51,7 +51,7 @@ pub fn all() -> Vec<BoxFile> {
         BoxFile {
             what: "applet run files",
             why: "decrypted keys and source tokens from an applet run the server did not finish",
-            path: crate::applet_runner::RunFile::dir(),
+            path: crate::skill_runner::RunFile::dir(),
             on_reset: OnReset::Remove,
         },
         // Kept by reset: a restore's stage belongs to root, and a failed

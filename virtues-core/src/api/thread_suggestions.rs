@@ -396,7 +396,7 @@ async fn calendar_section(pool: &PgPool, b: &mut DigestBuilder, since: DateTime<
 }
 
 /// The owner's turns in AI chats imported from other sites: the export
-/// import and the live syncs (`api::applets`' import status reads the same
+/// import and the live syncs (`api::skills`' import status reads the same
 /// two). Those chats carry no title, so each is shown by its turns.
 async fn ai_chat_section(pool: &PgPool, b: &mut DigestBuilder, since: DateTime<Utc>, now: DateTime<Utc>) -> Result<String> {
     let rows: Vec<(String, String, String, DateTime<Utc>)> = sqlx::query_as(

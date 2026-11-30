@@ -166,7 +166,7 @@ pub async fn download_binary(cfg: &mut InstallConfig, arch: &str, os: &str) -> R
             ("applets", &["applets", "actions"], false),
             ("applets-bin", &["applets-bin", "actions-bin"], true),
         ];
-        let mut applets_bin_staged = false;
+        let mut skills_bin_staged = false;
         for (canonical, candidates, is_exec) in dirs {
             let src = candidates
                 .iter()
@@ -183,13 +183,13 @@ pub async fn download_binary(cfg: &mut InstallConfig, arch: &str, os: &str) -> R
                             install_executable(&entry.path(), &dst.join(entry.file_name()))?;
                         }
                     }
-                    applets_bin_staged = true;
+                    skills_bin_staged = true;
                 }
                 Some(src) => copy_dir_all(&src, &slot.join(canonical))?,
                 None => ui::warn(&format!("{canonical}/ not in tarball — skipped")),
             }
         }
-        staged_bins = applets_bin_staged;
+        staged_bins = skills_bin_staged;
     }
     ui::ok(&format!("Staged release slot {slot_id}"));
 
@@ -219,7 +219,7 @@ pub async fn download_binary(cfg: &mut InstallConfig, arch: &str, os: &str) -> R
     if staged_bins {
         // The bin dir is a single filesystem path (libexec/virtues) regardless
         // of the env var name, so one symlink serves both schemes.
-        force_symlink(&current.join("applets-bin"), &cfg.applets_bin_dir())?;
+        force_symlink(&current.join("applets-bin"), &cfg.skills_bin_dir())?;
     }
     ui::ok(&format!("Activated {slot_id} (current → releases/{slot_id})"));
 

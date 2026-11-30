@@ -20,7 +20,7 @@
 //! the rename is rewritten the next time the server reconciles.
 //!
 //! A table file changed only by the rename keeps its applied version:
-//! [`before_rename`] turns the text back, and `tools::applet_schema` accepts
+//! [`before_rename`] turns the text back, and `tools::skill_schema` accepts
 //! the file when that gives the checksum it recorded.
 
 use std::path::{Path, PathBuf};

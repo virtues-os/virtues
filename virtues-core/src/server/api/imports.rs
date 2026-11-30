@@ -40,7 +40,7 @@ const MAX_BYTES: usize = 2 * 1024 * 1024 * 1024;
 const IMPORTS_FOLDER: &str = "imports";
 
 /// The applet that reads each source's download.
-fn applet_for(source: &str) -> Option<&'static str> {
+fn skill_for(source: &str) -> Option<&'static str> {
     match source {
         "spotify" => Some("spotify-import"),
         "amazon" => Some("amazon-orders-import"),
@@ -71,7 +71,7 @@ pub async fn import_upload_handler(
     Path(source): Path<String>,
     mut multipart: Multipart,
 ) -> Response {
-    let Some(applet_id) = applet_for(&source) else {
+    let Some(skill_id) = skill_for(&source) else {
         return error_response(Error::NotFound(format!("no import for {source}")));
     };
     let staged =
@@ -79,12 +79,12 @@ pub async fn import_upload_handler(
             Ok(s) => s,
             Err(e) => return error_response(e),
         };
-    start_import(&state, applet_id, staged).await
+    start_import(&state, skill_id, staged).await
 }
 
 /// Start `applet_id` on a staged file and answer with the run's status.
-pub(crate) async fn start_import(state: &AppState, applet_id: &str, staged: StagedUpload) -> Response {
-    let deps = crate::applet_runner::RunnerDeps {
+pub(crate) async fn start_import(state: &AppState, skill_id: &str, staged: StagedUpload) -> Response {
+    let deps = crate::skill_runner::RunnerDeps {
         db: state.db.pool().clone(),
         yjs: state.yjs_state.clone(),
     };
@@ -92,14 +92,14 @@ pub(crate) async fn start_import(state: &AppState, applet_id: &str, staged: Stag
     for (k, v) in &staged.fields {
         payload[k] = serde_json::Value::from(v.clone());
     }
-    match crate::applet_runner::run_applet_detached(&deps, applet_id, "manual", Some(&payload)).await {
+    match crate::skill_runner::run_skill_detached(&deps, skill_id, "manual", Some(&payload)).await {
         Ok(result) => {
             // A run that started reads the file and removes it; any other
             // outcome leaves it to `staged`'s drop.
-            if matches!(result.status, crate::applet_runner::AppletRunStatus::Running) {
+            if matches!(result.status, crate::skill_runner::SkillRunStatus::Running) {
                 staged.keep();
             }
-            super::applets::run_status_response(result, applet_id)
+            super::skills::run_status_response(result, skill_id)
         }
         Err(e) => error_response(e),
     }
@@ -220,14 +220,14 @@ mod tests {
 
     #[test]
     fn only_the_three_sources_have_an_import() {
-        assert_eq!(applet_for("spotify"), Some("spotify-import"));
-        assert_eq!(applet_for("amazon"), Some("amazon-orders-import"));
-        assert_eq!(applet_for("discord"), Some("discord-import"));
-        assert_eq!(applet_for("slack"), Some("slack-import"));
+        assert_eq!(skill_for("spotify"), Some("spotify-import"));
+        assert_eq!(skill_for("amazon"), Some("amazon-orders-import"));
+        assert_eq!(skill_for("discord"), Some("discord-import"));
+        assert_eq!(skill_for("slack"), Some("slack-import"));
         assert_eq!(fields_for("slack"), ["email"]);
         assert!(fields_for("spotify").is_empty());
-        assert_eq!(applet_for("chat_import"), None);
-        assert_eq!(applet_for("../etc"), None);
+        assert_eq!(skill_for("chat_import"), None);
+        assert_eq!(skill_for("../etc"), None);
     }
 
     #[test]

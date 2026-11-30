@@ -23,7 +23,7 @@ use chrono::{DateTime, Utc};
 use serde_json::Value;
 use virtues::storage::lake;
 use virtues_applets::listening::{self, Writer};
-use virtues_helpers::{connect_from_env, output_with_records, read_input, AppletInput};
+use virtues_helpers::{connect_from_env, output_with_records, read_input, SkillInput};
 
 const ACTION: &str = "spotify_recent_sync";
 const RECENT_URL: &str = "https://api.spotify.com/v1/me/player/recently-played";
@@ -91,7 +91,7 @@ async fn get_page(
     token: &str,
     url: &str,
     pool: &sqlx::PgPool,
-    input: &AppletInput,
+    input: &SkillInput,
 ) -> Result<Value> {
     let mut tries = 0;
     loop {

@@ -103,7 +103,7 @@ function fromCredential(c: Credential, sourceName: string | undefined): Connecti
 		statusLabel: credentialStatusLabel(c),
 		statusReason: credentialReason(c, sourceName),
 		lastSeenAt: c.last_seen_at,
-		appletCount: c.applet_count,
+		appletCount: c.skill_count,
 		broken: isBrokenStatus(c.status),
 		denied: [],
 		isCurrent: false

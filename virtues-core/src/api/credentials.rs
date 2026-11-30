@@ -70,7 +70,7 @@ pub struct CredentialListItem {
     pub last_seen_at: Option<String>,
     pub created_at: String,
     /// Number of `app_skills` rows linked to this credential.
-    pub applet_count: i64,
+    pub skill_count: i64,
     /// Derived initial-sync lifecycle for active credentials (Tier 2 UX):
     /// `connected` (paired, no run yet) → `backfilling` (runs in flight, no
     /// success) → `live` (≥1 successful run). `None` for pending/revoked rows.
@@ -139,7 +139,7 @@ pub async fn list_credentials(db: &PgPool) -> Result<Vec<CredentialListItem>> {
     Ok(rows
         .into_iter()
         .map(
-            |(id, source_id, name, status, status_reason, metadata_raw, last_seen_at, created_at, applet_count, total_runs, success_runs)| {
+            |(id, source_id, name, status, status_reason, metadata_raw, last_seen_at, created_at, skill_count, total_runs, success_runs)| {
                 let device_info = device_info_from_metadata(Some(&metadata_raw));
                 let auth_type = auth_type_for_source(&source_id).to_string();
                 let is_active = status == "active";
@@ -155,7 +155,7 @@ pub async fn list_credentials(db: &PgPool) -> Result<Vec<CredentialListItem>> {
                     device_info,
                     last_seen_at,
                     created_at,
-                    applet_count,
+                    skill_count,
                     sync_state,
                 }
             },
@@ -179,7 +179,7 @@ fn sync_state_for(total_runs: i64, success_runs: i64) -> &'static str {
 /// Map a source id to the legacy `auth_type` string the frontend expects.
 /// Catalog-driven via `lookup_source` — no per-provider matching here.
 fn auth_type_for_source(source_id: &str) -> &'static str {
-    use crate::applet_templates::{lookup_source, SourceAuth};
+    use crate::skill_templates::{lookup_source, SourceAuth};
     match lookup_source(source_id).map(|s| s.auth) {
         Some(SourceAuth::SelfIssuedBearer) => "device",
         Some(SourceAuth::ViaProxy { .. }) => "oauth",
@@ -336,7 +336,7 @@ pub async fn revoke_credential_because(db: &PgPool, credential_id: &str, reason:
 /// disconnect itself must still go through, and only the proxy's release is
 /// skipped. A database error is returned.
 async fn proxied_grant(db: &PgPool, credential_id: &str) -> Result<Option<(String, serde_json::Value)>> {
-    use crate::applet_templates::{lookup_source, SourceAuth};
+    use crate::skill_templates::{lookup_source, SourceAuth};
     let row: Option<(String, String)> = sqlx::query_as(
         "SELECT key, secrets_ciphertext FROM credentials WHERE id = $1 AND kind = 'source' AND status = 'active'",
     )
