@@ -21,7 +21,7 @@ export function browserLabel(url: string | null): string {
 }
 import { getLocalDateSlug } from '$lib/utils/dateUtils';
 import { THREAD_ICON } from '$lib/utils/iconHelpers';
-import { SERVER_TASKS_ROUTE, SITES_ROUTE, homeRoute, readAddress, type AddressWord } from '$lib/applets/routes';
+import { SERVER_TASKS_ROUTE, SITES_ROUTE, homeRoute, readAddress, type AddressWord } from '$lib/skills/routes';
 
 // Views are loaders (see ./lazy.ts): each chunk arrives the first time a
 // tab of that kind opens. Chat and home stay eager — a session opens on them.
@@ -35,8 +35,8 @@ const SourcesView: ViewLoader = () => import('$lib/components/sources/SourcesVie
 /** A tab's label before its page has loaded and given it a name. */
 const ADDRESS_LABEL: Record<AddressWord, string> = { site: 'Site', skill: 'Skill', 'server-task': 'Server task' };
 
-const AppletsView: ViewLoader = () => import('$lib/components/tabs/views/AppletsView.svelte');
-const AppletDetailView: ViewLoader = () => import('$lib/components/tabs/views/AppletDetailView.svelte');
+const SkillsView: ViewLoader = () => import('$lib/components/tabs/views/SkillsView.svelte');
+const SkillDetailView: ViewLoader = () => import('$lib/components/tabs/views/SkillDetailView.svelte');
 const SettingsView: ViewLoader = () => import('$lib/components/tabs/views/SettingsView.svelte');
 const StorageView: ViewLoader = () => import('$lib/components/tabs/views/StorageView.svelte');
 const DesignView: ViewLoader = () => import('$lib/components/tabs/views/DesignView.svelte');
@@ -767,37 +767,22 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	// SITES: /sites, the door for what you set up. The addresses it had
 	// before (/applets, /actions/*) still resolve.
 	// ========================================================================
-	applets: {
+	skills: {
 		match: (path) =>
 			path === SITES_ROUTE ||
 			path === '/applets' ||
 			path === '/actions' || /^\/actions\/(actions|templates|history)$/.test(path),
 		parse: () => ({
-			type: 'applets',
+			type: 'skills',
 			label: 'Sites',
 			icon: 'atlas:applets',
 			normalizedRoute: SITES_ROUTE,
 		}),
-		serialize: () => 'applets',
+		serialize: () => 'skills',
 		deserialize: () => SITES_ROUTE,
 		icon: 'atlas:applets',
 		defaultLabel: 'Sites',
-		component: AppletsView,
-	},
-
-	// ========================================================================
-	// A tab saved while a site's view had a tab type of its own. No route
-	// resolves to it now; the entry keeps such a tab opening, on the page
-	// that draws the view.
-	// ========================================================================
-	'applet-view': {
-		match: () => false,
-		parse: () => ({ type: 'applet-view', label: 'Site', icon: 'atlas:applets' }),
-		serialize: () => 'applet-view',
-		deserialize: () => SITES_ROUTE,
-		icon: 'atlas:applets',
-		defaultLabel: 'Site',
-		component: AppletDetailView,
+		component: SkillsView,
 	},
 
 	// ========================================================================
@@ -807,30 +792,32 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	// /applet/applet_{id} with /view or ?panel=, and /job/{name}) resolve to
 	// these.
 	// ========================================================================
-	applet: {
+	skill: {
 		match: (path) => readAddress(path) !== null,
 		parse: (path, params) => {
 			const query = params?.toString();
 			const address = readAddress(query ? `${path}?${query}` : path);
 			return {
-				type: 'applet',
+				type: 'skill',
 				label: address ? ADDRESS_LABEL[address.word] : 'Site',
 				icon: 'atlas:applets',
 				entityId: address?.id,
 				normalizedRoute: address?.route,
 			};
 		},
-		serialize: (id) => (id ? `applet_${id}` : 'applet'),
-		// `applet_` and the id. A tab saved before ids were names holds an
-		// old id there, which `homeRoute` writes as an old address.
+		serialize: (id) => (id ? `skill_${id}` : 'skill'),
+		// `skill_` and the id, or `applet_` in one saved before the rename to
+		// skills. A tab saved before ids were names holds an old id there,
+		// which `homeRoute` writes as an old address.
 		deserialize: (serialized) => {
-			const id = serialized.startsWith('applet_') ? serialized.slice('applet_'.length) : '';
+			const prefix = ['skill_', 'applet_'].find((p) => serialized.startsWith(p));
+			const id = prefix ? serialized.slice(prefix.length) : '';
 			return id ? homeRoute(id) : SITES_ROUTE;
 		},
 		icon: 'atlas:applets',
 		defaultLabel: 'Site',
-		component: AppletDetailView,
-		detailComponent: AppletDetailView,
+		component: SkillDetailView,
+		detailComponent: SkillDetailView,
 	},
 
 	record: {
@@ -1122,8 +1109,8 @@ export function parseRoute(route: string): ParsedRoute {
 		// Specific patterns first
 		'browser', // /browser?url=…
 		'source', // Source list and detail views
-		'applets', // The Sites door
-		'applet', // A site's, a skill's or a server task's page
+		'skills', // The Sites door
+		'skill', // A site's, a skill's or a server task's page
 		'record', // /record/<ontology>/<id> — single raw record
 		'query', // /chat/<chat>/tool/<call> — must precede 'chat'
 		'virtues', // Has /virtues/* pattern

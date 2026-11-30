@@ -33,7 +33,7 @@ export function isFullReplace(edit: { find?: string | null; replace?: string | n
 }
 
 /** A site the assistant just made or rebuilt, for the caller to open. */
-export type BuiltSite = { appletId: string; name: string };
+export type BuiltSite = { skillId: string; name: string };
 
 /**
  * The finished tool calls of one kind that a transcript has already been
@@ -100,13 +100,13 @@ export class ToolSideEffects {
 					(part as { input?: { action?: string } }).input?.action === "setup");
 			if (!setup) return null;
 			const output = part.output as
-				| { skill_id?: string; applet_id?: string; name?: string; has_view?: boolean; status?: string }
+				| { skill_id?: string; 'applet_id'?: string; name?: string; has_view?: boolean; status?: string }
 				| undefined;
 			// `applet_id` in a chat from before the rename to skills.
-			const id = output?.skill_id ?? output?.applet_id;
+			const id = output?.skill_id ?? output?.['applet_id'];
 			if (!id || !output?.has_view) return null;
 			if (output.status !== "created" && output.status !== "updated") return null;
-			return { appletId: id, name: output.name ?? "" };
+			return { skillId: id, name: output.name ?? "" };
 		});
 	}
 

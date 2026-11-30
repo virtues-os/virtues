@@ -318,10 +318,10 @@ function isOwnerProofRefusal(e: unknown): boolean {
 // Actions — new schema (post cutover + PR 2 endpoints)
 // ============================================================================
 
-export type AppletTrigger = 'cron' | 'manual' | 'tool' | 'api' | 'webhook' | 'message' | 'data' | 'after';
+export type SkillTrigger = 'cron' | 'manual' | 'tool' | 'api' | 'webhook' | 'message' | 'data' | 'after';
 
 /** A data trigger: the applet starts on rows in one of your data tables. */
-export interface AppletWatch {
+export interface SkillWatch {
 	table: string;
 	/** `new` rows, a time `before` each row starts, or a time after it ends. */
 	kind: 'new' | 'before' | 'after_end';
@@ -330,7 +330,7 @@ export interface AppletWatch {
 	label: string;
 }
 
-export interface AppletRun {
+export interface SkillRun {
 	id: string;
 	skill_id: string | null;
 	/** `budget_exceeded` is not a failure: a spend ceiling the owner set in
@@ -341,7 +341,7 @@ export interface AppletRun {
 	completed_at: string | null;
 	records_processed: number;
 	error: string | null;
-	trigger: AppletTrigger;
+	trigger: SkillTrigger;
 	result_summary: string | null;
 	/** What the user said, for `message` runs. This plus `result_summary` is
 	 *  the exchange — the conversation lives on the run, not in a chat. */
@@ -366,7 +366,7 @@ export interface HostRequests {
 	received_bytes: number;
 }
 
-export interface AppletLastRun {
+export interface SkillLastRun {
 	status: string;
 	started_at: string | null;
 	completed_at?: string | null;
@@ -383,12 +383,12 @@ export interface AppletLastRun {
  * every source fan-out row is `system` under it. Faceting on `owner` therefore
  * files a Gmail sync with the embedding indexer; `origin` splits them.
  */
-export type AppletOrigin = 'source' | 'system' | 'user' | 'ai';
+export type SkillOrigin = 'source' | 'system' | 'user' | 'ai';
 
 /** A site, a skill, or a task of the server's. */
-export type AppletKind = 'site' | 'server_task' | 'skill';
+export type SkillKind = 'site' | 'server_task' | 'skill';
 
-export interface Applet {
+export interface Skill {
 	id: string;
 	owner: 'system' | 'user' | 'ai';
 	name: string;
@@ -400,17 +400,17 @@ export interface Applet {
 	schedule: string | null;
 	enabled: boolean;
 	config: Record<string, unknown>;
-	triggers: AppletTrigger[];
+	triggers: SkillTrigger[];
 	/** Its data trigger, when its file has one. */
-	watch?: AppletWatch | null;
+	watch?: SkillWatch | null;
 	memory: string | null;
 	/** Set when the applet is one source connection's fan-out (OAuth/API-key). */
 	credential_id: string | null;
 	/** Set when the applet is one paired device's ingest webhook (iOS/Mac). */
 	device_id: string | null;
-	origin: AppletOrigin;
+	origin: SkillOrigin;
 	/** What it is to the person who meets it, as the server decides it. */
-	kind: AppletKind;
+	kind: SkillKind;
 	/** Polyglot escape: explicit argv to spawn instead of resolving a Cargo
 	 *  binary by `function_name`. Null when the action uses the function_name
 	 *  shortcut. */
@@ -440,7 +440,7 @@ export interface Applet {
 	secrets?: { name: string; is_set: boolean }[];
 	/** The last 10 run statuses, newest first — the card's pulse. Comes with
 	 *  the row so the list does not fetch it per applet. */
-	pulse: AppletRun['status'][];
+	pulse: SkillRun['status'][];
 	/** The last successful run's summary — what the applet last produced. */
 	last_success_summary: string | null;
 	/** LLM spend charged to this applet over the last 7 days, in micros-USD.
@@ -450,27 +450,27 @@ export interface Applet {
 	spend_week_micros: number | null;
 	created_at: string;
 	updated_at: string;
-	last_run: AppletLastRun | null;
+	last_run: SkillLastRun | null;
 }
 
-export interface AppletDetail extends Applet {
-	recent_runs?: AppletRun[];
+export interface SkillDetail extends Skill {
+	recent_runs?: SkillRun[];
 }
 
 export async function mintFaceToken(
-	appletId: string
+	skillId: string
 ): Promise<{ token: string; expires_in_seconds: number }> {
-	return request(`/skills/${encodeURIComponent(appletId)}/view-token`);
+	return request(`/skills/${encodeURIComponent(skillId)}/view-token`);
 }
 
-export function listApplets(): Promise<Applet[]> {
+export function listSkills(): Promise<Skill[]> {
 	// `GET /api/skills` is still the `/` menu for apps built before the rename.
 	// TODO(2026-11-30): ask `/skills` in release B (agents/plan/applet-removal-plan.md).
-	return apiGet<Applet[]>('/applets');
+	return apiGet<Skill[]>('/applets');
 }
 
-export function getApplet(id: string): Promise<Applet> {
-	return apiGet<Applet>(`/skills/${encodeURIComponent(id)}`);
+export function getSkill(id: string): Promise<Skill> {
+	return apiGet<Skill>(`/skills/${encodeURIComponent(id)}`);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -634,28 +634,28 @@ export function adminReconcile(): Promise<{ upserted: number }> {
 	return apiSend<{ upserted: number }>('POST', '/admin/reconcile');
 }
 
-export interface PatchAppletBody {
+export interface PatchSkillBody {
 	name?: string;
 	agent?: string | null;
 	schedule?: string | null;
 	enabled?: boolean;
 	config?: Record<string, unknown>;
-	triggers?: AppletTrigger[];
+	triggers?: SkillTrigger[];
 	memory?: string | null;
 	/** Remove your changes to a shipped applet. */
 	reset?: boolean;
 }
 
-export function patchApplet(id: string, patch: PatchAppletBody): Promise<Applet> {
-	return apiSend<Applet>('PATCH', `/skills/${encodeURIComponent(id)}`, patch);
+export function patchSkill(id: string, patch: PatchSkillBody): Promise<Skill> {
+	return apiSend<Skill>('PATCH', `/skills/${encodeURIComponent(id)}`, patch);
 }
 
 /** The owner opened an applet's page, which clears its "new" Inbox item. */
-export async function markAppletSeen(id: string): Promise<void> {
+export async function markSkillSeen(id: string): Promise<void> {
 	await request(`/skills/${encodeURIComponent(id)}/seen`, { method: 'POST' });
 }
 
-export async function deleteApplet(id: string, dropData = false): Promise<void> {
+export async function deleteSkill(id: string, dropData = false): Promise<void> {
 	await request(`/skills/${encodeURIComponent(id)}`, {
 		method: 'DELETE',
 		query: { drop_data: dropData ? 'true' : undefined },
@@ -666,10 +666,10 @@ export async function deleteApplet(id: string, dropData = false): Promise<void> 
  *  counted. `occurrences > 1` means the applet repeated itself — which on a
  *  real box is most of history, since a poll that finds nothing still records
  *  a run. An agent's output varies, so its entries never group. */
-export interface AppletLogEntry {
+export interface SkillLogEntry {
 	run_id: string | null;
-	status: AppletRun['status'];
-	trigger: AppletTrigger | null;
+	status: SkillRun['status'];
+	trigger: SkillTrigger | null;
 	summary: string | null;
 	/** What the user said, for `message` runs. */
 	message: string | null;
@@ -696,7 +696,7 @@ export interface RunMade {
 }
 
 /** A page an applet's runs wrote, with the last time one of them did. */
-export interface AppletPage {
+export interface SkillPage {
 	page_id: string;
 	title: string;
 	written_at: string;
@@ -704,29 +704,29 @@ export interface AppletPage {
 }
 
 /** The pages an applet wrote, most recently written first. */
-export function getAppletPages(id: string): Promise<AppletPage[]> {
-	return apiGet<AppletPage[]>(`/skills/${encodeURIComponent(id)}/pages`);
+export function getSkillPages(id: string): Promise<SkillPage[]> {
+	return apiGet<SkillPage[]>(`/skills/${encodeURIComponent(id)}/pages`);
 }
 
-export function getAppletLog(id: string, limit = 50): Promise<AppletLogEntry[]> {
-	return apiGet<AppletLogEntry[]>(`/skills/${encodeURIComponent(id)}/log`, { limit });
+export function getSkillLog(id: string, limit = 50): Promise<SkillLogEntry[]> {
+	return apiGet<SkillLogEntry[]>(`/skills/${encodeURIComponent(id)}/log`, { limit });
 }
 
 /** Say something to an applet — the `message` wake. Returns once the run row
  *  exists; the agent turn continues detached. */
-export function messageApplet(id: string, message: string): Promise<{ run_id: string | null; status: string }> {
+export function messageSkill(id: string, message: string): Promise<{ run_id: string | null; status: string }> {
 	return apiSend('POST', `/skills/${encodeURIComponent(id)}/message`, { message });
 }
 
 /** The private tables an applet owns — shown on the delete confirm so the user
  *  can choose whether to also drop its data. Empty when it owns none. */
-export interface AppletData {
+export interface SkillData {
 	schema: string | null;
 	tables: string[];
 }
 
-export function getAppletData(id: string): Promise<AppletData> {
-	return apiGet<AppletData>(`/skills/${encodeURIComponent(id)}/data`);
+export function getSkillData(id: string): Promise<SkillData> {
+	return apiGet<SkillData>(`/skills/${encodeURIComponent(id)}/data`);
 }
 
 export interface TriggerActionResponse {
@@ -737,7 +737,7 @@ export interface TriggerActionResponse {
 	error: string | null;
 }
 
-export async function runApplet(
+export async function runSkill(
 	id: string,
 	payload?: Record<string, unknown>
 ): Promise<TriggerActionResponse> {
@@ -756,39 +756,39 @@ export async function runApplet(
 // ── Applet source ───────────────────────────────────────────────────────────
 // Reading the code that ran. Every applet, whatever its provenance.
 
-export interface AppletSourceFile {
+export interface SkillSourceFile {
 	path: string;
 	size: number;
 	/** False for binary or oversized files — don't offer to open them. */
 	readable: boolean;
 }
 
-export interface AppletSourceListing {
+export interface SkillSourceListing {
 	dir: string;
 	/** Which root the folder resolved in — `shipped` came with the box. */
 	origin_root: 'shipped' | 'state';
 	/** `<origin>@<version>` the folder was copied from, when its manifest records it. */
 	forked_from: string | null;
-	files: AppletSourceFile[];
+	files: SkillSourceFile[];
 	truncated: boolean;
 }
 
-export async function getAppletSource(id: string): Promise<AppletSourceListing> {
-	return apiGet<AppletSourceListing>(`/skills/${encodeURIComponent(id)}/source`);
+export async function getSkillSource(id: string): Promise<SkillSourceListing> {
+	return apiGet<SkillSourceListing>(`/skills/${encodeURIComponent(id)}/source`);
 }
 
 /**
  * Copy a shipped applet onto this box so it can be changed. Reverting is
  * deleting the copy; the shipped version is never touched.
  */
-export async function forkApplet(id: string): Promise<{ status: string; dir: string }> {
+export async function forkSkill(id: string): Promise<{ status: string; dir: string }> {
 	return apiSend<{ status: string; dir: string }>(
 		'POST',
 		`/skills/${encodeURIComponent(id)}/fork`
 	);
 }
 
-export async function getAppletSourceFile(
+export async function getSkillSourceFile(
 	id: string,
 	path: string
 ): Promise<{ path: string; text: string }> {
@@ -802,9 +802,9 @@ export function listRuns(opts?: {
 	limit?: number;
 	status?: string;
 	skill_id?: string;
-}): Promise<AppletRun[]> {
+}): Promise<SkillRun[]> {
 	// `||` keeps the old rule: an empty status/skill_id is left off the query.
-	return apiGet<AppletRun[]>('/runs', {
+	return apiGet<SkillRun[]>('/runs', {
 		limit: opts?.limit,
 		status: opts?.status || undefined,
 		skill_id: opts?.skill_id || undefined,
@@ -2749,7 +2749,7 @@ export interface SkillList {
 }
 
 /** The skills the `/` menu offers: shipped first, then the person's own. */
-export function listSkills(): Promise<SkillList> {
+export function listSkillMenu(): Promise<SkillList> {
 	return apiGet<SkillList>("/composer/skills");
 }
 

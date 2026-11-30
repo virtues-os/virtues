@@ -7,7 +7,7 @@
  * more than an hour late (`needsYou`). A late run is said as what happened
  * ("Hasn't run since yesterday at 6:00 AM"), never as being overdue.
  */
-import type { Applet } from '$lib/api/client';
+import type { Skill } from '$lib/api/client';
 import { whenInWords } from '$lib/utils/dateUtils';
 import { inSitesDoor, startsItself } from './kind';
 import { describeTriggers, failureReason, runFix } from './palette';
@@ -20,15 +20,15 @@ const LATE_GRACE_MS = 60 * 60 * 1000;
  * run is more than an hour late. Stopping at a spending limit doesn't count:
  * the applet did what it was told.
  */
-export function needsYou(applet: Applet, now = Date.now()): boolean {
-	if (!applet.enabled || applet.archived_at) return false;
-	return applet.last_run?.status === 'error' || isLate(applet, now);
+export function needsYou(skill: Skill, now = Date.now()): boolean {
+	if (!skill.enabled || skill.archived_at) return false;
+	return skill.last_run?.status === 'error' || isLate(skill, now);
 }
 
 /** Whether a run it was due to make is more than an hour late. */
-export function isLate(applet: Applet, now = Date.now()): boolean {
-	if (!applet.enabled || applet.archived_at) return false;
-	return Boolean(applet.next_due_at && now - new Date(applet.next_due_at).getTime() > LATE_GRACE_MS);
+export function isLate(skill: Skill, now = Date.now()): boolean {
+	if (!skill.enabled || skill.archived_at) return false;
+	return Boolean(skill.next_due_at && now - new Date(skill.next_due_at).getTime() > LATE_GRACE_MS);
 }
 
 export interface Trouble {
@@ -39,7 +39,7 @@ export interface Trouble {
 }
 
 /** Why an applet needs you, or null when it doesn't. */
-export function troubleOf(a: Applet, now = Date.now()): Trouble | null {
+export function troubleOf(a: Skill, now = Date.now()): Trouble | null {
 	if (!needsYou(a, now)) return null;
 	const run = a.last_run;
 	if (run?.status === 'error') {
@@ -53,24 +53,24 @@ export function troubleOf(a: Applet, now = Date.now()): Trouble | null {
 }
 
 /** What went wrong, in a sentence, or null when nothing did. */
-export function problemOf(a: Applet, now = Date.now()): string | null {
+export function problemOf(a: Skill, now = Date.now()): string | null {
 	return troubleOf(a, now)?.text ?? null;
 }
 
 /** The fix when running again can't help: reconnecting an account whose sign-in lapsed. */
-export function fixOf(a: Applet): { label: string; href: string } | null {
+export function fixOf(a: Skill): { label: string; href: string } | null {
 	return a.last_run?.status === 'error' ? runFix(a.last_run.error ?? null) : null;
 }
 
 /** Whether "Run now" can work. The server refuses it unless the applet lists the manual trigger. */
-export function canRun(a: Applet): boolean {
+export function canRun(a: Skill): boolean {
 	return a.enabled && !a.archived_at && a.triggers.includes('manual');
 }
 
-export type AppletAction = { kind: 'fix'; label: string; href: string } | { kind: 'run'; label: 'Retry' | 'Run now' };
+export type SkillAction = { kind: 'fix'; label: string; href: string } | { kind: 'run'; label: 'Retry' | 'Run now' };
 
 /** The button beside an applet that needs you, or null when there is nothing to press. */
-export function actionOf(a: Applet, now = Date.now()): AppletAction | null {
+export function actionOf(a: Skill, now = Date.now()): SkillAction | null {
 	const trouble = troubleOf(a, now);
 	if (!trouble) return null;
 	const fix = fixOf(a);
@@ -88,7 +88,7 @@ export function sentence(text: string): string {
  * The line under an applet's name: when it runs, then how its last run went.
  * "Daily at 7am. Ran today at 7:00 AM."
  */
-export function appletLine(a: Applet, now = Date.now()): string {
+export function skillLine(a: Skill, now = Date.now()): string {
 	if (a.archived_at) return `Finished ${whenInWords(a.archived_at, now)}.`;
 	if (!a.enabled) return 'Off.';
 	return `${describeTriggers(a)}. ${lastRunLine(a, now)}`;
@@ -99,7 +99,7 @@ export function appletLine(a: Applet, now = Date.now()): string {
  * did, or when the next one is. Its Options and its line on Server tasks say
  * the same. "Ran today at 7:00 AM."
  */
-export function lastRunLine(a: Applet, now = Date.now()): string {
+export function lastRunLine(a: Skill, now = Date.now()): string {
 	const trouble = troubleOf(a, now);
 	if (trouble) return sentence(trouble.text);
 	const run = a.last_run;
@@ -130,28 +130,28 @@ export interface AccountTasks {
 	kind: 'credential' | 'device';
 	/** The credential's or the device's id. */
 	id: string;
-	tasks: Applet[];
+	tasks: Skill[];
 }
 
 export interface ServerTaskGroups {
 	/** One entry per connected account or device, in the order first met. */
 	accounts: AccountTasks[];
 	/** The server's own tasks that start themselves. */
-	server: Applet[];
+	server: Skill[];
 	/** The server's own tasks that nothing starts: they run when asked. */
-	whenAsked: Applet[];
+	whenAsked: Skill[];
 	/** One-time ones that already ran, yours included. */
-	finished: Applet[];
+	finished: Skill[];
 	/** Sites of yours that need you. */
-	yoursNeedingYou: Applet[];
+	yoursNeedingYou: Skill[];
 }
 
 /**
  * The server's tasks that still run: what the Server tasks page lists. A
  * skill that starts on a schedule is under Skills in Settings.
  */
-export function serverTasks(applets: Applet[]): Applet[] {
-	return applets.filter((a) => !a.archived_at && a.kind === 'server_task');
+export function serverTasks(skills: Skill[]): Skill[] {
+	return skills.filter((a) => !a.archived_at && a.kind === 'server_task');
 }
 
 /**
@@ -159,11 +159,11 @@ export function serverTasks(applets: Applet[]): Applet[] {
  * needs you stays in its group, so the list keeps its order when something
  * breaks.
  */
-export function groupServerTasks(applets: Applet[], now = Date.now()): ServerTaskGroups {
-	const byName = (list: Applet[]) => [...list].sort((a, b) => a.name.localeCompare(b.name));
+export function groupServerTasks(skills: Skill[], now = Date.now()): ServerTaskGroups {
+	const byName = (list: Skill[]) => [...list].sort((a, b) => a.name.localeCompare(b.name));
 	const accounts: AccountTasks[] = [];
-	const own: Applet[] = [];
-	for (const a of byName(serverTasks(applets))) {
+	const own: Skill[] = [];
+	for (const a of byName(serverTasks(skills))) {
 		const id = a.credential_id ?? a.device_id;
 		if (!id) {
 			own.push(a);
@@ -178,13 +178,13 @@ export function groupServerTasks(applets: Applet[], now = Date.now()): ServerTas
 		accounts,
 		server: own.filter(startsItself),
 		whenAsked: own.filter((a) => !startsItself(a)),
-		finished: byName(applets.filter((a) => a.archived_at)),
-		yoursNeedingYou: byName(applets.filter((a) => inSitesDoor(a) && needsYou(a, now))),
+		finished: byName(skills.filter((a) => a.archived_at)),
+		yoursNeedingYou: byName(skills.filter((a) => inSitesDoor(a) && needsYou(a, now))),
 	};
 }
 
 /** One applet's trouble as a clause with the applet as its subject. */
-function clause(a: Applet, trouble: Trouble, now: number): string {
+function clause(a: Skill, trouble: Trouble, now: number): string {
 	switch (trouble.kind) {
 		case 'signin': {
 			const account = fixOf(a)?.label.replace(/^Reconnect\s*/, '') || 'its account';
@@ -200,18 +200,18 @@ function clause(a: Applet, trouble: Trouble, now: number): string {
 }
 
 /** The sentence the Server tasks page opens with, and the one under it. */
-export function appletsLead(applets: Applet[], now = Date.now()): { sentence: string; sub: string } {
-	const living = applets.filter((a) => !a.archived_at);
+export function skillsLead(skills: Skill[], now = Date.now()): { sentence: string; sub: string } {
+	const living = skills.filter((a) => !a.archived_at);
 	const needing = living
 		.map((a) => ({ a, trouble: troubleOf(a, now) }))
-		.filter((n): n is { a: Applet; trouble: Trouble } => n.trouble !== null)
+		.filter((n): n is { a: Skill; trouble: Trouble } => n.trouble !== null)
 		.sort((x, y) => x.a.name.localeCompare(y.a.name));
 	const others = living.length > needing.length ? ' Everything else is running on schedule.' : '';
 
 	if (needing.length === 0) {
 		const last = living
 			.filter((a) => a.last_run?.started_at)
-			.reduce<Applet | null>((newest, a) => (!newest || a.last_run!.started_at! > newest.last_run!.started_at! ? a : newest), null);
+			.reduce<Skill | null>((newest, a) => (!newest || a.last_run!.started_at! > newest.last_run!.started_at! ? a : newest), null);
 		if (!last) {
 			return living.length
 				? { sentence: 'Everything is running on schedule.', sub: 'Nothing has run yet.' }

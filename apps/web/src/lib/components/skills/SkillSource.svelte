@@ -13,17 +13,17 @@
 	import Icon from '$lib/components/Icon.svelte';
 	import TextAction from '$lib/components/TextAction.svelte';
 	import {
-		getAppletSource,
-		getAppletSourceFile,
-		forkApplet,
-		type AppletSourceListing
+		getSkillSource,
+		getSkillSourceFile,
+		forkSkill,
+		type SkillSourceListing
 	} from '$lib/api/client';
 
-	let { appletId }: { appletId: string } = $props();
+	let { skillId }: { skillId: string } = $props();
 
 	let forking = $state(false);
 
-	let listing = $state<AppletSourceListing | null>(null);
+	let listing = $state<SkillSourceListing | null>(null);
 	let selected = $state<string | null>(null);
 	let text = $state<string | null>(null);
 	let loading = $state(true);
@@ -31,10 +31,10 @@
 	let err = $state<string | null>(null);
 
 	$effect(() => {
-		const id = appletId;
+		const id = skillId;
 		loading = true;
 		err = null;
-		getAppletSource(id)
+		getSkillSource(id)
 			.then((l) => {
 				listing = l;
 				// Open the manifest by default — the listing sorts it first, and
@@ -51,7 +51,7 @@
 		fileLoading = true;
 		text = null;
 		try {
-			const res = await getAppletSourceFile(appletId, path);
+			const res = await getSkillSourceFile(skillId, path);
 			text = res.text;
 		} catch (e) {
 			text = null;
@@ -65,8 +65,8 @@
 		forking = true;
 		err = null;
 		try {
-			await forkApplet(appletId);
-			listing = await getAppletSource(appletId);
+			await forkSkill(skillId);
+			listing = await getSkillSource(skillId);
 		} catch (e) {
 			err = e instanceof Error ? e.message : String(e);
 		} finally {

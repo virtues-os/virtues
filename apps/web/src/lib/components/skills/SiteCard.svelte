@@ -9,13 +9,13 @@
 	 * view's queries. A site with no view shows its description in the
 	 * reading face.
 	 */
-	import type { Applet } from '$lib/api/client';
-	import FaceFrame from '$lib/components/applets/FaceFrame.svelte';
-	import { problemOf } from '$lib/applets/standing';
-	import { isPlainSite } from '$lib/applets/kind';
+	import type { Skill } from '$lib/api/client';
+	import FaceFrame from '$lib/components/skills/FaceFrame.svelte';
+	import { problemOf } from '$lib/skills/standing';
+	import { isPlainSite } from '$lib/skills/kind';
 	import { whenInWords } from '$lib/utils/dateUtils';
 
-	let { site }: { site: Applet } = $props();
+	let { site }: { site: Skill } = $props();
 
 	// The size the view is drawn at before it is scaled to the card.
 	const DRAWN_WIDTH = 1120;
@@ -56,7 +56,7 @@
 					style:height="{DRAWN_HEIGHT}px"
 					style:transform="scale({width / DRAWN_WIDTH})"
 				>
-					<FaceFrame appletId={site.id} height="{DRAWN_HEIGHT}px" keepAlive={false} />
+					<FaceFrame skillId={site.id} height="{DRAWN_HEIGHT}px" keepAlive={false} />
 				</div>
 			{/if}
 		{:else if site.description}

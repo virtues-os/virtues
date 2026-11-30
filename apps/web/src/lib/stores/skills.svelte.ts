@@ -1,39 +1,46 @@
 /**
- * The skills the composer's `/` menu offers, loaded once and refreshed each
- * time the menu opens, so a skill saved in a chat shows up the next time.
- *
- * ChatView reads `names` to tell a message that starts with `/weekly-review`
- * from one that starts with a slash for any other reason.
+ * The applets list, held once for every surface that shows it: the Applets
+ * table, the Home sidebar's list under Applets, and the problem badge on the
+ * Home rail tile. Each used to fetch on its own, and three copies of one list
+ * can disagree about whether something is broken.
  */
-
-import { listSkills, type SkillSummary } from '$lib/api/client';
+import { listSkills, type Skill } from '$lib/api/client';
+import { needsYou } from '$lib/skills/standing';
+import { inSitesDoor, isYours } from '$lib/skills/kind';
 
 class SkillsStore {
-	items = $state<SkillSummary[]>([]);
-	create = $state<SkillSummary | null>(null);
+	list = $state<Skill[]>([]);
 	loaded = $state(false);
-	failed = $state(false);
+	error = $state<string | null>(null);
+	private inflight: Promise<void> | null = null;
 
-	/** Every skill name a turn may run as, the create skill included. */
-	readonly names = $derived(
-		new Set([...this.items.map((s) => s.name), ...(this.create ? [this.create.name] : [])]),
+	/** Applets you made, newest problems first, then by name. The built-in and
+	 *  source applets stay in Settings > Applets. */
+	mine = $derived(
+		this.list
+			.filter((a) => isYours(a) && !a.archived_at)
+			.sort((a, b) => Number(needsYou(b)) - Number(needsYou(a)) || a.name.localeCompare(b.name))
 	);
 
-	async load(): Promise<void> {
-		try {
-			const list = await listSkills();
-			this.items = list.skills;
-			this.create = list.create ?? null;
-			this.failed = false;
-		} catch (e) {
-			// A box older than the skills API answers 404; the menu then says
-			// it could not load skills, and a leading `/word` sends as text.
-			console.error('Loading skills failed:', e);
-			this.failed = true;
-		} finally {
-			this.loaded = true;
-		}
+	/** What the Sites door lists: the sites you set up (`inSitesDoor`). */
+	sites = $derived(this.mine.filter(inSitesDoor));
+
+	/** Load, or join the load already in flight. */
+	load(): Promise<void> {
+		this.inflight ??= listSkills()
+			.then((list) => {
+				this.list = list;
+				this.loaded = true;
+				this.error = null;
+			})
+			.catch((e) => {
+				this.error = e instanceof Error ? e.message : String(e);
+			})
+			.finally(() => {
+				this.inflight = null;
+			});
+		return this.inflight;
 	}
 }
 
-export const skills = new SkillsStore();
+export const skillsStore = new SkillsStore();

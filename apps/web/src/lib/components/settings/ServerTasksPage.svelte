@@ -17,27 +17,27 @@
 	import Fold from './Fold.svelte';
 	import LoadError from './LoadError.svelte';
 	import Button from '$lib/components/Button.svelte';
-	import ServerTaskOpen from '$lib/components/applets/ServerTaskOpen.svelte';
+	import ServerTaskOpen from '$lib/components/skills/ServerTaskOpen.svelte';
 	import { sourcesStore } from '$lib/stores/sources.svelte';
 	import { whenInWords } from '$lib/utils/dateUtils';
-	import { adminReconcile, runApplet, type Applet } from '$lib/api/client';
-	import { appletsStore } from '$lib/stores/applets.svelte';
+	import { adminReconcile, runSkill, type Skill } from '$lib/api/client';
+	import { skillsStore } from '$lib/stores/skills.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { contextMenu, type ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 	import { DEFAULT_ASSISTANT_NAME } from '$lib/settings';
 	import { openSettingsPage } from '$lib/settings/focus';
 	import {
 		actionOf,
-		appletLine,
-		appletsLead,
+		skillLine,
+		skillsLead,
 		canRun,
 		groupServerTasks,
 		problemOf,
 		serverTasks,
 		type AccountTasks,
-		type AppletAction,
-	} from '$lib/applets/standing';
-	import { optionsOf, pageOf } from '$lib/applets/kind';
+		type SkillAction,
+	} from '$lib/skills/standing';
+	import { optionsOf, pageOf } from '$lib/skills/kind';
 
 	let loaded = $state(false);
 	let now = $state(Date.now());
@@ -48,7 +48,7 @@
 
 	async function load() {
 		// The accounts' names come with the sources. The list still reads without them.
-		await Promise.all([appletsStore.load(), sourcesStore.load().catch(() => {})]);
+		await Promise.all([skillsStore.load(), sourcesStore.load().catch(() => {})]);
 		loaded = true;
 		now = Date.now();
 	}
@@ -60,11 +60,11 @@
 		return () => clearInterval(timer);
 	});
 
-	const applets = $derived(appletsStore.list);
-	const failed = $derived(loaded && !!appletsStore.error && applets.length === 0);
-	const groups = $derived(groupServerTasks(applets, now));
-	const tasks = $derived(serverTasks(applets));
-	const lead = $derived(appletsLead(tasks, now));
+	const skills = $derived(skillsStore.list);
+	const failed = $derived(loaded && !!skillsStore.error && skills.length === 0);
+	const groups = $derived(groupServerTasks(skills, now));
+	const tasks = $derived(serverTasks(skills));
+	const lead = $derived(skillsLead(tasks, now));
 	/** The tasks that need you and have a button that fixes them, for under the lead. */
 	const fixes = $derived(
 		tasks.flatMap((a) => {
@@ -102,25 +102,25 @@
 		return { text: last ? `Ran ${whenInWords(last, now)}.` : "Hasn't run yet.", warn: false };
 	}
 
-	function openApplet(a: Applet, panel?: 'history') {
+	function openSkill(a: Skill, panel?: 'history') {
 		windowShellStore.openAside({
-			type: 'applet',
+			type: 'skill',
 			label: a.name,
 			route: panel ? optionsOf(a, panel) : pageOf(a),
 			icon: 'atlas:applets',
 		});
 	}
 
-	function chatOf(a: Applet): string | null {
+	function chatOf(a: Skill): string | null {
 		const id = a.config?.chat_id;
 		return typeof id === 'string' && id ? id : null;
 	}
 
-	async function run(a: Applet) {
+	async function run(a: Skill) {
 		running = a.id;
 		runError = null;
 		try {
-			await runApplet(a.id);
+			await runSkill(a.id);
 			await load();
 		} catch (e) {
 			runError = `${a.name} couldn’t start: ${e instanceof Error ? e.message : String(e)}`;
@@ -129,12 +129,12 @@
 		}
 	}
 
-	function act(a: Applet, action: AppletAction) {
+	function act(a: Skill, action: SkillAction) {
 		if (action.kind === 'fix') void windowShellStore.openTabFromRoute(action.href, { focusExisting: true });
 		else void run(a);
 	}
 
-	function rowMenu(a: Applet, e: MouseEvent) {
+	function rowMenu(a: Skill, e: MouseEvent) {
 		e.preventDefault();
 		const items: ContextMenuItem[] = [];
 		const chat = chatOf(a);
@@ -146,8 +146,8 @@
 				action: () => void windowShellStore.openAside({ type: 'chat', label: a.name, route: `/chat/${chat}`, icon: 'atlas:applets' }),
 			});
 		}
-		items.push({ id: 'open', label: 'Open', icon: 'atlas:applets', action: () => openApplet(a) });
-		items.push({ id: 'history', label: 'Run history', icon: 'mynaui:clock-circle', action: () => openApplet(a, 'history') });
+		items.push({ id: 'open', label: 'Open', icon: 'atlas:applets', action: () => openSkill(a) });
+		items.push({ id: 'history', label: 'Run history', icon: 'mynaui:clock-circle', action: () => openSkill(a, 'history') });
 		if (canRun(a)) items.push({ id: 'run', label: 'Run now', icon: 'mynaui:play', action: () => void run(a) });
 		contextMenu.show({ x: e.clientX, y: e.clientY }, items);
 	}
@@ -173,14 +173,14 @@
 	</svg>
 {/snippet}
 
-{#snippet taskRow(a: Applet, isOpen: boolean, onopen: () => void)}
+{#snippet taskRow(a: Skill, isOpen: boolean, onopen: () => void)}
 	<div class="task" role="listitem">
 		<button type="button" class="open" aria-expanded={isOpen} onclick={onopen} oncontextmenu={(e) => rowMenu(a, e)}>
 			<span class="words">
 				<span class="name" class:off={!a.enabled || a.archived_at}>{a.name}</span>
 				{#if a.description && !isOpen}<span class="what">{a.description}</span>{/if}
 			</span>
-			<span class="line" class:warn={!!problemOf(a, now)}>{appletLine(a, now)}</span>
+			<span class="line" class:warn={!!problemOf(a, now)}>{skillLine(a, now)}</span>
 			{@render chevron(isOpen)}
 		</button>
 		{#if isOpen}
@@ -189,7 +189,7 @@
 	</div>
 {/snippet}
 
-{#snippet list(items: Applet[])}
+{#snippet list(items: Skill[])}
 	<div role="list">
 		{#each items as a (a.id)}{@render taskRow(a, open === a.id, () => toggle(a.id))}{/each}
 	</div>

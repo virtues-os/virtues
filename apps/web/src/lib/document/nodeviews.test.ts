@@ -29,7 +29,7 @@ function standIn(name: string) {
 
 vi.mock('$lib/components/pages/nodes/MentionNode.svelte', () => ({ default: standIn('MentionNode') }));
 vi.mock('$lib/components/pages/nodes/MediaNode.svelte', () => ({ default: standIn('MediaNode') }));
-vi.mock('$lib/components/pages/nodes/AppletNode.svelte', () => ({ default: standIn('AppletNode') }));
+vi.mock('$lib/components/pages/nodes/SkillNode.svelte', () => ({ default: standIn('AppletNode') }));
 vi.mock('$lib/components/pages/nodes/CalloutNode.svelte', () => ({ default: standIn('CalloutNode') }));
 vi.mock('$lib/components/pages/nodes/CodeBlockNode.svelte', () => ({ default: standIn('CodeBlockNode') }));
 vi.mock('$lib/components/pages/nodes/FootnoteNode.svelte', () => ({ default: standIn('FootnoteNode') }));

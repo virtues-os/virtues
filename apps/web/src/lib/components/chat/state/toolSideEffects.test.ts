@@ -92,11 +92,11 @@ describe('opening what the assistant made', () => {
 
 	it('opens a site when setup made or rebuilt one with a view', () => {
 		const effects = new ToolSideEffects();
-		const old = setupTurn('s1', { status: 'created', applet_id: 'applet_user__water_log', name: 'Water log', has_view: true });
+		const old = setupTurn('s1', { status: 'created', 'applet_id': 'applet_user__water_log', name: 'Water log', has_view: true });
 		expect(effects.collectNewSites([old])).toEqual([]);
 
-		const rebuilt = setupTurn('s2', { status: 'updated', applet_id: 'applet_user__water_log', name: 'Water log', has_view: true });
-		expect(effects.collectNewSites([old, rebuilt])).toEqual([{ appletId: 'applet_user__water_log', name: 'Water log' }]);
+		const rebuilt = setupTurn('s2', { status: 'updated', 'applet_id': 'applet_user__water_log', name: 'Water log', has_view: true });
+		expect(effects.collectNewSites([old, rebuilt])).toEqual([{ skillId: 'applet_user__water_log', name: 'Water log' }]);
 		expect(effects.collectNewSites([old, rebuilt])).toEqual([]);
 	});
 
@@ -104,11 +104,11 @@ describe('opening what the assistant made', () => {
 		const effects = new ToolSideEffects();
 		expect(effects.collectNewSites([])).toEqual([]);
 		const turns = [
-			setupTurn('s1', { status: 'created', applet_id: 'applet_user__week_in_review', name: 'Week in review', has_view: false }),
-			setupTurn('s2', { status: 'check_failed', applet_id: 'applet_user__water_log', has_view: true }),
+			setupTurn('s1', { status: 'created', 'applet_id': 'applet_user__week_in_review', name: 'Week in review', has_view: false }),
+			setupTurn('s2', { status: 'check_failed', 'applet_id': 'applet_user__water_log', has_view: true }),
 			{
 				role: 'assistant',
-				parts: [{ type: 'tool-applet', state: 'output-available', toolCallId: 's3', input: { action: 'run' }, output: { status: 'created', applet_id: 'applet_user__water_log', has_view: true } }],
+				parts: [{ type: 'tool-applet', state: 'output-available', toolCallId: 's3', input: { action: 'run' }, output: { status: 'created', 'applet_id': 'applet_user__water_log', has_view: true } }],
 			},
 		];
 		expect(effects.collectNewSites(turns)).toEqual([]);
@@ -121,12 +121,12 @@ describe('opening what the assistant made', () => {
 			role: 'assistant',
 			parts: [{ type: 'tool-skill', state: 'output-available', toolCallId: 's9', input: { action: 'setup' }, output: { status: 'created', skill_id: 'tea-log', name: 'Tea log', has_view: true } }],
 		};
-		expect(effects.collectNewSites([made])).toEqual([{ appletId: 'tea-log', name: 'Tea log' }]);
+		expect(effects.collectNewSites([made])).toEqual([{ skillId: 'tea-log', name: 'Tea log' }]);
 	});
 
 	it('starts over on a new transcript', () => {
 		const effects = new ToolSideEffects();
-		const made = setupTurn('s1', { status: 'created', applet_id: 'applet_user__water_log', name: 'Water log', has_view: true });
+		const made = setupTurn('s1', { status: 'created', 'applet_id': 'applet_user__water_log', name: 'Water log', has_view: true });
 		effects.collectNewSites([]);
 		expect(effects.collectNewSites([made])).toHaveLength(1);
 		effects.reset();

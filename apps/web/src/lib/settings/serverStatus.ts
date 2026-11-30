@@ -38,7 +38,7 @@ export interface LeadInput {
 	/** Null when the backup status didn't answer. */
 	backup: BackupStatus | null;
 	/** Names of the applets that need you (`needsYou`). Null when the list didn't load. */
-	appletsNeedingYou: string[] | null;
+	skillsNeedingYou: string[] | null;
 }
 
 export interface Lead {
@@ -74,7 +74,7 @@ export function dataDisk<T extends Disk & { mount: string }>(disks: T[]): T | nu
 }
 
 export function serverLead(input: LeadInput): Lead {
-	const { health, disk, backup, appletsNeedingYou } = input;
+	const { health, disk, backup, skillsNeedingYou } = input;
 
 	if (health && (health.status !== 'healthy' || health.database !== 'connected')) {
 		return {
@@ -128,11 +128,11 @@ export function serverLead(input: LeadInput): Lead {
 		}
 	}
 
-	if (appletsNeedingYou && appletsNeedingYou.length > 0) {
-		const one = appletsNeedingYou.length === 1;
+	if (skillsNeedingYou && skillsNeedingYou.length > 0) {
+		const one = skillsNeedingYou.length === 1;
 		return {
 			kind: 'applets',
-			sentence: one ? `${appletsNeedingYou[0]} needs you.` : 'Some of what your server runs needs you.',
+			sentence: one ? `${skillsNeedingYou[0]} needs you.` : 'Some of what your server runs needs you.',
 			sub: one
 				? 'Server tasks says what happened and what fixes it.'
 				: 'Server tasks says what happened to each and what fixes it.',
@@ -177,7 +177,7 @@ export function searchValue(status: SearchStatus | null): string | undefined {
 }
 
 /** The Applets row's value, from the names of the applets that need you. */
-export function appletsValue(needingYou: string[] | null): string | undefined {
+export function skillsValue(needingYou: string[] | null): string | undefined {
 	if (!needingYou) return undefined;
 	if (needingYou.length === 0) return 'Running on schedule';
 	return needingYou.length === 1 ? `${needingYou[0]} needs you` : 'Some need you';

@@ -5,8 +5,8 @@
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import type { TabType } from '$lib/tabs/types';
 	import { getTheme, isThemeDark } from '$lib/utils/theme';
-	import { siteBuilds } from '$lib/applets/sites.svelte';
-	import { tokenForgotten } from '$lib/applets/viewToken';
+	import { siteBuilds } from '$lib/skills/sites.svelte';
+	import { tokenForgotten } from '$lib/skills/viewToken';
 
 	/**
 	 * The applet face runtime: face/index.html rendered in a sandboxed
@@ -16,12 +16,12 @@
 	 * /api/view/query bridge injected via virtues.js.
 	 */
 	let {
-		appletId,
+		skillId,
 		height = '420px',
 		keepAlive = true,
 		fill = false
 	}: {
-		appletId: string;
+		skillId: string;
 		height?: string;
 		/** Whether to keep checking the view's token. A card's small preview doesn't. */
 		keepAlive?: boolean;
@@ -49,8 +49,8 @@
 		'thread',
 		'bookmark',
 		'bookmarks',
-		'applets',
-		'applet'
+		'skills',
+		'skill'
 	]);
 
 	function onMessage(e: MessageEvent) {
@@ -80,7 +80,7 @@
 	let held: string | null = null;
 
 	$effect(() => {
-		const id = appletId;
+		const id = skillId;
 		// Read so that a rebuild of this site, or a renewal, loads it again.
 		void siteBuilds.counts[id];
 		void renewals;

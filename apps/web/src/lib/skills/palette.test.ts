@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import {
-	appletDestination,
-	appletGlyph,
+	skillDestination,
+	skillGlyph,
 	describeSchedule,
 	describeTriggers,
 	errorHeadline,
@@ -92,36 +92,36 @@ describe('limitsOf', () => {
 
 describe('appletGlyph', () => {
 	const a = (over: Record<string, unknown>) =>
-		({ origin: 'user', has_face: false, config: {}, ...over }) as Parameters<typeof appletGlyph>[0];
+		({ origin: 'user', has_face: false, config: {}, ...over }) as Parameters<typeof skillGlyph>[0];
 
 	it('names where the work goes, as far as the server knows', () => {
-		expect(appletGlyph(a({ origin: 'system' }))).toBe('settings');
-		expect(appletGlyph(a({ origin: 'source', has_face: true }))).toBe('settings');
-		expect(appletGlyph(a({ has_face: true, config: { chat_id: 'chat_1' } }))).toBe('dashboard');
-		expect(appletGlyph(a({ config: { chat_id: 'chat_1' } }))).toBe('chats');
-		expect(appletGlyph(a({}))).toBe('applets');
+		expect(skillGlyph(a({ origin: 'system' }))).toBe('settings');
+		expect(skillGlyph(a({ origin: 'source', has_face: true }))).toBe('settings');
+		expect(skillGlyph(a({ has_face: true, config: { chat_id: 'chat_1' } }))).toBe('dashboard');
+		expect(skillGlyph(a({ config: { chat_id: 'chat_1' } }))).toBe('chats');
+		expect(skillGlyph(a({}))).toBe('applets');
 	});
 
 	it('takes what the applet says it makes first', () => {
-		expect(appletGlyph(a({ config: { delivers: { kind: 'page' }, chat_id: 'chat_1' } }))).toBe('pages');
-		expect(appletGlyph(a({ config: { delivers: { kind: 'dashboard' } } }))).toBe('dashboard');
-		expect(appletGlyph(a({ config: { delivers: { kind: 'text' } } }))).toBe('applets');
+		expect(skillGlyph(a({ config: { delivers: { kind: 'page' }, chat_id: 'chat_1' } }))).toBe('pages');
+		expect(skillGlyph(a({ config: { delivers: { kind: 'dashboard' } } }))).toBe('dashboard');
+		expect(skillGlyph(a({ config: { delivers: { kind: 'text' } } }))).toBe('applets');
 	});
 });
 
 describe('appletDestination', () => {
 	const a = (over: Record<string, unknown>) =>
-		({ origin: 'user', has_face: false, config: {}, ...over }) as Parameters<typeof appletDestination>[0];
+		({ origin: 'user', has_face: false, config: {}, ...over }) as Parameters<typeof skillDestination>[0];
 
 	it('says where the work goes in the words the icon means', () => {
-		expect(appletDestination(a({ config: { delivers: { kind: 'page', title: 'Morning Examen pages' } } }))).toBe(
+		expect(skillDestination(a({ config: { delivers: { kind: 'page', title: 'Morning Examen pages' } } }))).toBe(
 			'Morning Examen pages'
 		);
-		expect(appletDestination(a({ config: { delivers: { kind: 'page' } } }))).toBe('Pages');
-		expect(appletDestination(a({ origin: 'system' }))).toBe('-');
-		expect(appletDestination(a({ has_face: true }))).toBe('Its dashboard');
-		expect(appletDestination(a({ config: { chat_id: 'c' } }))).toBe('Its conversation');
-		expect(appletDestination(a({}))).toBe('-');
+		expect(skillDestination(a({ config: { delivers: { kind: 'page' } } }))).toBe('Pages');
+		expect(skillDestination(a({ origin: 'system' }))).toBe('-');
+		expect(skillDestination(a({ has_face: true }))).toBe('Its dashboard');
+		expect(skillDestination(a({ config: { chat_id: 'c' } }))).toBe('Its conversation');
+		expect(skillDestination(a({}))).toBe('-');
 	});
 });
 

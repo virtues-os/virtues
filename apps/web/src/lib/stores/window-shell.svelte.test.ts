@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 // The real registry loads every view (the chat among them); the shell only
 // needs a route's type and label from it.
 vi.mock('$lib/tabs/registry', () => ({
-	tabRegistry: { chat: {}, page: {} },
+	tabRegistry: { chat: {}, page: {}, skill: {}, skills: {} },
 	parseRoute: (route: string) => ({
 		type: route.startsWith('/page') ? 'page' : 'chat',
 		label: route,
@@ -131,5 +131,32 @@ describe("the browser's Back and Forward", () => {
 		expect(strip('left')).toEqual(['/chat/chat_a']);
 		expect(strip('right')).toEqual(['/page/page_1']);
 		expect(active()).toBe('/page/page_1');
+	});
+});
+
+describe('restoring saved tabs', () => {
+	it('opens a tab saved under a type from before the rename to skills', () => {
+		const key = (shell as unknown as { getTabStorageKey(): string }).getTabStorageKey();
+		localStorage.setItem(
+			key,
+			JSON.stringify({
+				version: 10,
+				activePaneId: 'left',
+				panes: [
+					{
+						id: 'left',
+						width: 100,
+						activeTabId: 't1',
+						tabs: [
+							{ id: 't1', type: 'applet', label: 'Tea log', route: '/site/tea-log' },
+							{ id: 't2', type: 'applet-view', label: 'Tea log', route: '/applet/tea-log/view' },
+							{ id: 't3', type: 'applets', label: 'Sites', route: '/sites' },
+						],
+					},
+				],
+			}),
+		);
+		(shell as unknown as { restoreTabState(): void }).restoreTabState();
+		expect(shell.panes[0].tabs.map((t) => t.type)).toEqual(['skill', 'skill', 'skills']);
 	});
 });

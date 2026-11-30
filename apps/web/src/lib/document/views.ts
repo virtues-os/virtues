@@ -8,13 +8,13 @@
 
 import MentionNode from '$lib/components/pages/nodes/MentionNode.svelte';
 import MediaNode from '$lib/components/pages/nodes/MediaNode.svelte';
-import AppletNode from '$lib/components/pages/nodes/AppletNode.svelte';
+import SkillNode from '$lib/components/pages/nodes/SkillNode.svelte';
 import CalloutNode from '$lib/components/pages/nodes/CalloutNode.svelte';
 import CodeBlockNode from '$lib/components/pages/nodes/CodeBlockNode.svelte';
 import FootnoteNode from '$lib/components/pages/nodes/FootnoteNode.svelte';
 import FigureNode from '$lib/components/pages/nodes/FigureNode.svelte';
 import type { Extras } from './schema';
-import { appletPlaceholder } from './applet';
+import { skillPlaceholder } from './skill';
 import { svelteContentNodeView, svelteNodeView } from './nodeviews.svelte';
 
 export function pageNodeViews(): Extras {
@@ -33,7 +33,7 @@ export function pageNodeViews(): Extras {
 			site: {
 				selectable: true,
 				draggable: true,
-				addNodeView: () => svelteNodeView(AppletNode, 'div', { lazy: true, placeholder: appletPlaceholder }),
+				addNodeView: () => svelteNodeView(SkillNode, 'div', { lazy: true, placeholder: skillPlaceholder }),
 			},
 			callout: { defining: true, addNodeView: () => svelteContentNodeView(CalloutNode, 'aside') },
 			codeBlock: { addNodeView: () => svelteContentNodeView(CodeBlockNode, 'pre') },

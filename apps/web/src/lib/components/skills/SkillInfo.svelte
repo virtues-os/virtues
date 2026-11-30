@@ -2,8 +2,8 @@
 	import type { Snippet } from 'svelte';
 	import Icon from '$lib/components/Icon.svelte';
 	import Card from '$lib/components/Card.svelte';
-	import type { Applet } from '$lib/api/client';
-	import { lastRunLine } from '$lib/applets/standing';
+	import type { Skill } from '$lib/api/client';
+	import { lastRunLine } from '$lib/skills/standing';
 
 	/**
 	 * An applet's Info: how its last run went, then Technical details. Its
@@ -19,7 +19,7 @@
 		technical,
 		label
 	}: {
-		action: Applet;
+		action: Skill;
 		historyOpen?: boolean;
 		technicalOpen?: boolean;
 		history: Snippet;

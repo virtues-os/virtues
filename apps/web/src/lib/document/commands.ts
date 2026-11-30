@@ -24,7 +24,7 @@ import type { Node as PmNode, ResolvedPos } from '@tiptap/pm/model';
 import { NodeSelection, Plugin, PluginKey, Selection, TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 import type { MenuCommand } from '$lib/components/menuCommand';
-import type { Applet } from '$lib/api/client';
+import type { Skill } from '$lib/api/client';
 import type { Anchor } from './anchor';
 import { glowLanded } from './drop-line';
 import { kindOfMime, mediaNode } from './media';
@@ -47,7 +47,7 @@ export interface TreeCommandHost {
 	/** The file picker, for an image or any file; the files go at `pos`. */
 	pickFiles(kind: 'image' | 'file', pos: number): void;
 	/** The applets to insert, at `pos`. */
-	pickApplet(pos: number): void;
+	pickSkill(pos: number): void;
 	/** The mention picker at `pos`. */
 	mention(pos: number): void;
 	/** The inline writer's prompt at `pos`. */
@@ -230,7 +230,7 @@ export function treeCommands(host: TreeCommandHost): TreeCommand[] {
 			icon: 'mynaui:grid',
 			run: (editor, range) => {
 				chain(editor, range).run();
-				host.pickApplet(range.from);
+				host.pickSkill(range.from);
 			},
 		},
 		{
@@ -291,8 +291,8 @@ export function insertEntity(editor: Editor, range: Range, entity: PickedEntity)
  * the list was open have moved it. If the text it was in is gone, at the
  * caret.
  */
-export function appletCommands(applets: Applet[], at: Anchor): TreeCommand[] {
-	return applets
+export function skillCommands(skills: Skill[], at: Anchor): TreeCommand[] {
+	return skills
 		.filter((a) => a.has_face)
 		.map((a) => ({
 			label: a.name,

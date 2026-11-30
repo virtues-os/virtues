@@ -9,10 +9,10 @@
  * repaired — the plan's card is the pulse, not a colour scheme.
  */
 
-import type { Applet, AppletLogEntry, AppletWatch } from '$lib/api/client';
+import type { Skill, SkillLogEntry, SkillWatch } from '$lib/api/client';
 
 /** A data trigger in words: "On new workouts", "30 min before calendar events". */
-export function describeWatch(w: AppletWatch): string {
+export function describeWatch(w: SkillWatch): string {
 	const offset = w.minutes % 60 === 0 ? `${w.minutes / 60}h` : `${w.minutes} min`;
 	switch (w.kind) {
 		case 'new':
@@ -25,7 +25,7 @@ export function describeWatch(w: AppletWatch): string {
 }
 
 /** When an applet starts on its own: its schedule, its data trigger, or both. */
-export function describeTriggers(a: Pick<Applet, 'schedule' | 'watch'>): string {
+export function describeTriggers(a: Pick<Skill, 'schedule' | 'watch'>): string {
 	const parts = [a.schedule ? describeSchedule(a.schedule) : null, a.watch ? describeWatch(a.watch) : null];
 	const said = parts.filter((p): p is string => p !== null);
 	return said.length ? said.join(' · ') : 'On demand';
@@ -167,7 +167,7 @@ export function limitsOf(config: Record<string, unknown> | null | undefined): st
  */
 const DELIVERS_GLYPH: Record<string, string> = { page: 'pages', chat: 'chats', dashboard: 'dashboard' };
 
-export function appletGlyph(a: Pick<Applet, 'origin' | 'has_face' | 'config'>): string {
+export function skillGlyph(a: Pick<Skill, 'origin' | 'has_face' | 'config'>): string {
 	if (a.origin === 'system' || a.origin === 'source') return 'settings';
 	const delivers = (a.config?.delivers as { kind?: unknown } | undefined)?.kind;
 	if (typeof delivers === 'string' && DELIVERS_GLYPH[delivers]) return DELIVERS_GLYPH[delivers];
@@ -180,8 +180,8 @@ export function appletGlyph(a: Pick<Applet, 'origin' | 'has_face' | 'config'>): 
  * Where an applet's work goes, in words, for the table's "Goes to" column.
  * The same reading as `appletGlyph`, so the icon and the words agree.
  */
-export function appletDestination(a: Pick<Applet, 'origin' | 'has_face' | 'config'>): string {
-	const glyph = appletGlyph(a);
+export function skillDestination(a: Pick<Skill, 'origin' | 'has_face' | 'config'>): string {
+	const glyph = skillGlyph(a);
 	const title = (a.config?.delivers as { title?: unknown } | undefined)?.title;
 	if (glyph === 'pages') return typeof title === 'string' && title ? title : 'Pages';
 	return (
@@ -269,7 +269,7 @@ export function failureReason(error: string, max = 160): string {
 }
 
 /** A run's outcome in a word or two. */
-export const STATUS_WORD: Record<AppletLogEntry['status'], string> = {
+export const STATUS_WORD: Record<SkillLogEntry['status'], string> = {
 	success: 'Ran',
 	error: 'Failed',
 	running: 'Running',
@@ -282,13 +282,13 @@ export const STATUS_WORD: Record<AppletLogEntry['status'], string> = {
  * One line of a run log in words: what the run said, or why it failed in a
  * sentence. Runs the server folded together say so without a count.
  */
-export function runLine(e: AppletLogEntry): string {
+export function runLine(e: SkillLogEntry): string {
 	const what = e.status === 'error' ? (e.error ? failureReason(e.error, 120) : 'It failed') : (e.summary ?? STATUS_WORD[e.status]);
 	return e.occurrences > 1 ? `${what} (more than once)` : what;
 }
 
 /** The hosts a job's logged runs reached, each once, in the order first seen. */
-export function hostsReached(log: AppletLogEntry[]): string[] {
+export function hostsReached(log: SkillLogEntry[]): string[] {
 	const hosts: string[] = [];
 	for (const e of log) {
 		for (const h of e.requests ?? []) {

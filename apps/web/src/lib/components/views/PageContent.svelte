@@ -45,7 +45,7 @@
 		type PagePaper,
 	} from "$lib/api/client";
 	import { toast } from "svelte-sonner";
-	import ShareSheet from "$lib/components/applets/ShareSheet.svelte";
+	import ShareSheet from "$lib/components/skills/ShareSheet.svelte";
 	import { pagesStore } from "$lib/stores/pages.svelte";
 	import { isUntitled, untitled } from "$lib/refs/identity.svelte";
 	import { pageDisplay } from "$lib/stores/pageDisplay.svelte";

@@ -19,7 +19,7 @@
  * The addresses before those (`/applet/<id>`, `/applet/<id>/view`,
  * `?panel=info`, `/job/<name>`, and `/action/…`) are read the same way.
  */
-import type { AppletKind } from '$lib/api/client';
+import type { SkillKind } from '$lib/api/client';
 
 /** The Sites door. */
 export const SITES_ROUTE = '/sites';
@@ -39,7 +39,7 @@ const nameIn = (id: string) => (isYoursId(id) ? id.slice(YOURS.length) : id.star
 const isOldName = (shown: string) => shown.includes('_') && !/[-.]/.test(shown);
 
 /** The word an address starts with, from what the applet is. */
-function wordFor(id: string, kind?: AppletKind | null): AddressWord {
+function wordFor(id: string, kind?: SkillKind | null): AddressWord {
 	if (kind === 'site') return 'site';
 	if (kind === 'skill') return 'skill';
 	if (kind === 'server_task') return 'server-task';
@@ -49,12 +49,12 @@ function wordFor(id: string, kind?: AppletKind | null): AddressWord {
 }
 
 /** An applet's page. Pass its kind when it is known; the page corrects its own address once it has loaded. */
-export function homeRoute(id: string, kind?: AppletKind | null): string {
+export function homeRoute(id: string, kind?: SkillKind | null): string {
 	return `/${wordFor(id, kind)}/${nameIn(id)}`;
 }
 
 /** The options side of that page, with Run history or Technical details open when asked. */
-export function optionsRoute(id: string, open?: 'history' | 'details' | null, kind?: AppletKind | null): string {
+export function optionsRoute(id: string, open?: 'history' | 'details' | null, kind?: SkillKind | null): string {
 	return `${homeRoute(id, kind)}/options${open ? `?panel=${open}` : ''}`;
 }
 

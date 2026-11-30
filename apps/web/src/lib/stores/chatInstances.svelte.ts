@@ -98,7 +98,7 @@ function syncMessageInPlace(target: any, src: any): void {
 // -----------------------------------------------------------------------------
 
 /** The shipped applet whose turns run root commands (`chat_applets::ADMIN_APPLET`). */
-const ADMIN_APPLET = 'admin';
+const ADMIN_SKILL = 'admin';
 
 interface ChatInstanceEntry {
     chat: Chat;
@@ -259,7 +259,7 @@ class ChatInstanceStore {
                 // An admin turn runs root commands on the box, so the box
                 // asks for the app's owner proof (`ChatMode::is_sudo`).
                 const headers =
-                    inputs.agentMode === ADMIN_APPLET ? await ownerProofHeaders('POST', '/chat') : undefined;
+                    inputs.agentMode === ADMIN_SKILL ? await ownerProofHeaders('POST', '/chat') : undefined;
 
                 // The box owns the history and rebuilds it from its own
                 // store, reading only the last user turn off the wire; it

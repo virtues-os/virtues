@@ -17,7 +17,7 @@ vi.hoisted(() => {
 
 vi.mock('$lib/components/pages/nodes/MentionNode.svelte', () => ({ default: () => {} }));
 vi.mock('$lib/components/pages/nodes/MediaNode.svelte', () => ({ default: () => {} }));
-vi.mock('$lib/components/pages/nodes/AppletNode.svelte', () => ({ default: () => {} }));
+vi.mock('$lib/components/pages/nodes/SkillNode.svelte', () => ({ default: () => {} }));
 vi.mock('$lib/components/pages/nodes/CalloutNode.svelte', () => ({ default: () => {} }));
 vi.mock('$lib/components/pages/nodes/CodeBlockNode.svelte', () => ({ default: () => {} }));
 vi.mock('$lib/components/pages/nodes/FootnoteNode.svelte', () => ({ default: () => {} }));

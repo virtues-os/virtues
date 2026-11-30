@@ -6,45 +6,45 @@
 	import Card from '$lib/components/Card.svelte';
 	import IconButton from '$lib/components/IconButton.svelte';
 	import TextAction from '$lib/components/TextAction.svelte';
-	import ShareSheet from '$lib/components/applets/ShareSheet.svelte';
-	import AppletInfo from '$lib/components/applets/AppletInfo.svelte';
-	import DeleteAppletModal from '$lib/components/applets/DeleteAppletModal.svelte';
-	import AppletSettings from '$lib/components/applets/AppletSettings.svelte';
-	import RunHistory from '$lib/components/applets/RunHistory.svelte';
+	import ShareSheet from '$lib/components/skills/ShareSheet.svelte';
+	import SkillInfo from '$lib/components/skills/SkillInfo.svelte';
+	import DeleteSkillModal from '$lib/components/skills/DeleteSkillModal.svelte';
+	import SkillSettings from '$lib/components/skills/SkillSettings.svelte';
+	import RunHistory from '$lib/components/skills/RunHistory.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { contextMenu, type ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 	import type { Tab } from '$lib/tabs/types';
 	import {
-		getApplet,
-		getAppletLog,
-		getAppletPages,
+		getSkill,
+		getSkillLog,
+		getSkillPages,
 		getPage,
-		type AppletPage,
-		runApplet,
-		messageApplet,
-		markAppletSeen,
-		patchApplet,
-		type Applet,
-		type AppletLogEntry
+		type SkillPage,
+		runSkill,
+		messageSkill,
+		markSkillSeen,
+		patchSkill,
+		type Skill,
+		type SkillLogEntry
 	} from '$lib/api/client';
-	import { appletGlyph, describeTriggers, failureReason, relativeTime, runFix, runLine } from '$lib/applets/palette';
+	import { skillGlyph, describeTriggers, failureReason, relativeTime, runFix, runLine } from '$lib/skills/palette';
 	import { formatMicrosPrecise } from '$lib/utils/currency';
-	import SiteSwitch from '$lib/components/applets/SiteSwitch.svelte';
-	import FaceFrame from '$lib/components/applets/FaceFrame.svelte';
-	import { readAddress } from '$lib/applets/routes';
-	import { isPlainSite, optionsOf, pageOf } from '$lib/applets/kind';
-	import { isLate, problemOf, sentence } from '$lib/applets/standing';
+	import SiteSwitch from '$lib/components/skills/SiteSwitch.svelte';
+	import FaceFrame from '$lib/components/skills/FaceFrame.svelte';
+	import { readAddress } from '$lib/skills/routes';
+	import { isPlainSite, optionsOf, pageOf } from '$lib/skills/kind';
+	import { isLate, problemOf, sentence } from '$lib/skills/standing';
 	import AtlasIcon from '$lib/components/sidebar/AtlasIcon.svelte';
 	import Icon from '$lib/components/Icon.svelte';
 	import { sourcesStore } from '$lib/stores/sources.svelte';
-	import { appletsStore } from '$lib/stores/applets.svelte';
+	import { skillsStore } from '$lib/stores/skills.svelte';
 	import { attention } from '$lib/stores/attention.svelte';
 	import { explainRunError } from '$lib/sources/run-errors';
 	import { usePageActions, usePageStatus } from '$lib/stores/paneActions.svelte';
 	import { SLOTS } from '$lib/stores/modelSlots.svelte';
 	import { pagesStore } from '$lib/stores/pages.svelte';
 	import { inNewTab } from '$lib/utils/newActions';
-	import { appletBlockText } from '$lib/document/applet';
+	import { skillBlockText } from '$lib/document/skill';
 	import { toast } from 'svelte-sonner';
 
 	/**
@@ -78,12 +78,12 @@
 		};
 	});
 
-	let action = $state<Applet | null>(null);
+	let action = $state<Skill | null>(null);
 	const address = $derived(readAddress(tab.route));
 	// An address that shows only a name can mean one you made or one that
 	// came with the server. Once one of them has loaded, it is the applet.
 	const loaded = $derived(action && (action.id === address?.id || action.id === address?.otherId) ? action : null);
-	const appletId = $derived(loaded?.id ?? address?.id ?? null);
+	const skillId = $derived(loaded?.id ?? address?.id ?? null);
 	// A tab can move to another applet's address without being rebuilt. The
 	// one it showed is dropped at once, so the page says it is loading, or
 	// that it failed, and never draws the earlier applet under the new address.
@@ -135,7 +135,7 @@
 		if (asked === 'details') technicalOpen = true;
 	});
 
-	let log = $state<AppletLogEntry[]>([]);
+	let log = $state<SkillLogEntry[]>([]);
 	let loading = $state(false);
 	let busy = $state(false);
 	let err = $state<string | null>(null);
@@ -144,7 +144,7 @@
 
 
 	// The pages its runs wrote, newest first, and the one open.
-	let pages = $state<AppletPage[]>([]);
+	let pages = $state<SkillPage[]>([]);
 	let selectedId = $state<string | null>(null);
 	let pageContent = $state<string | null>(null);
 	const selectedPage = $derived(pages.find((p) => p.page_id === selectedId) ?? pages[0] ?? null);
@@ -164,7 +164,7 @@
 	// Where its work goes, by the same rule as the icon and the table's Goes
 	// to, so the three can't disagree.
 	const made = $derived.by((): 'pages' | 'dashboard' | 'chat' | null => {
-		const glyph = action ? appletGlyph(action) : null;
+		const glyph = action ? skillGlyph(action) : null;
 		if (glyph === 'pages') return 'pages';
 		if (glyph === 'dashboard') return 'dashboard';
 		if (glyph === 'chats') return 'chat';
@@ -202,12 +202,12 @@
 	});
 
 	/** The applet an address names. The list says which id exists; without it, each is asked for in turn. */
-	async function firstFound(ids: string[]): Promise<Applet> {
-		const known = ids.find((id) => appletsStore.list.some((a) => a.id === id));
+	async function firstFound(ids: string[]): Promise<Skill> {
+		const known = ids.find((id) => skillsStore.list.some((a) => a.id === id));
 		let last: unknown = new Error('Your server has nothing at this address.');
 		for (const id of known ? [known] : ids) {
 			try {
-				return await getApplet(id);
+				return await getSkill(id);
 			} catch (e) {
 				last = e;
 			}
@@ -243,10 +243,10 @@
 			windowShellStore.updateTab(tab.id, { label: a.name });
 			// Opening the page is reading what it made, so its "new" Inbox
 			// item goes. A failed write only leaves the item up.
-			void markAppletSeen(id)
+			void markSkillSeen(id)
 				.then(() => attention.refresh())
 				.catch(() => {});
-			const [l, p] = await Promise.allSettled([getAppletLog(id), getAppletPages(id)]);
+			const [l, p] = await Promise.allSettled([getSkillLog(id), getSkillPages(id)]);
 			if (!current()) return;
 			log = l.status === 'fulfilled' ? l.value : [];
 			pages = p.status === 'fulfilled' ? p.value : [];
@@ -316,7 +316,7 @@
 			pollsLeft -= 1;
 			const id = action?.id;
 			if (!id) return;
-			const fresh = await getAppletLog(id).catch(() => log);
+			const fresh = await getSkillLog(id).catch(() => log);
 			// The tab moved to another applet while this was asked.
 			if (action?.id !== id) return;
 			log = fresh;
@@ -337,7 +337,7 @@
 
 	// Leaving the page, or switching applets, must not leave a chain running.
 	$effect(() => {
-		void appletId;
+		void skillId;
 		return stopPolling;
 	});
 
@@ -351,8 +351,8 @@
 		try {
 			// Turning a finished applet on clears `archived_at` on the server:
 			// there is no "on and finished" state.
-			action = await patchApplet(action.id, { enabled });
-			void appletsStore.load();
+			action = await patchSkill(action.id, { enabled });
+			void skillsStore.load();
 		} catch (e) {
 			err = e instanceof Error ? e.message : String(e);
 		} finally {
@@ -365,8 +365,8 @@
 		busy = true;
 		err = null;
 		try {
-			await runApplet(action.id);
-			log = await getAppletLog(action.id).catch(() => log);
+			await runSkill(action.id);
+			log = await getSkillLog(action.id).catch(() => log);
 			watchForResult();
 		} catch (e) {
 			err = e instanceof Error ? e.message : String(e);
@@ -391,9 +391,9 @@
 		sending = true;
 		err = null;
 		try {
-			await messageApplet(action.id, text);
+			await messageSkill(action.id, text);
 			draft = '';
-			log = await getAppletLog(action.id).catch(() => log);
+			log = await getSkillLog(action.id).catch(() => log);
 			watchForResult();
 		} catch (e) {
 			err = e instanceof Error ? e.message : String(e);
@@ -454,8 +454,8 @@
 	});
 	// The week's cost comes with the applet list, not with one applet.
 	const costText = $derived.by(() => {
-		if (!appletsStore.loaded) return '…';
-		const m = appletsStore.list.find((a) => a.id === action?.id)?.spend_week_micros;
+		if (!skillsStore.loaded) return '…';
+		const m = skillsStore.list.find((a) => a.id === action?.id)?.spend_week_micros;
 		// null means the server couldn't read it, which is not the same as free.
 		if (m === null || m === undefined) return "Couldn't read it";
 		if (m === 0) return 'Nothing this week';
@@ -478,7 +478,7 @@
 		if (!action || addingToPage) return;
 		addingToPage = true;
 		try {
-			const page = await pagesStore.createNewPage(action.name, undefined, appletBlockText(action.id));
+			const page = await pagesStore.createNewPage(action.name, undefined, skillBlockText(action.id));
 			inNewTab()(`/page/${page.id}`, page.title);
 		} catch {
 			toast.error("Your server couldn't make the page", { description: 'Nothing changed. Try again' });
@@ -540,7 +540,7 @@
 			<Button variant="ghost" icon="mynaui:message" onclick={openConversation}>Chat</Button>
 		{/if}
 		{#if !onePage && !plain}
-			<SiteSwitch tabId={tab.id} applet={action} showing={inInfo ? 'options' : 'site'} />
+			<SiteSwitch tabId={tab.id} skill={action} showing={inInfo ? 'options' : 'site'} />
 		{/if}
 		{#if hasMore}
 			<IconButton icon="mynaui:dots" label="More" haspopup="menu" onclick={openMore} />
@@ -603,7 +603,7 @@
 		{#if err}
 			<p class="needs"><span class="error-msg">{err}</span></p>
 		{/if}
-		<FaceFrame appletId={action.id} height="100%" />
+		<FaceFrame skillId={action.id} height="100%" />
 	{:else if action}
 		<div style:max-width={width.css} class="measure">
 			{#if inInfo}
@@ -644,7 +644,7 @@
 						<div class="fact"><span>Next run</span><span class="fact-value">{nextRunText}</span></div>
 						<div class="fact"><span>Cost</span><span class="fact-value">{costText}</span></div>
 					</Card>
-					<AppletInfo
+					<SkillInfo
 						bind:action
 						bind:historyOpen
 						bind:technicalOpen
@@ -655,17 +655,17 @@
 						{/snippet}
 						{#snippet technical()}
 							{#if action}
-								<AppletSettings
+								<SkillSettings
 									bind:action
 									onRenamed={(name) => windowShellStore.updateTab(tab.id, { label: name })}
 								/>
 							{/if}
 						{/snippet}
-					</AppletInfo>
+					</SkillInfo>
 				</div>
 			{:else}
 				<header class="head">
-					<span class="glyph" aria-hidden="true"><AtlasIcon name={appletGlyph(action)} size={20} bare /></span>
+					<span class="glyph" aria-hidden="true"><AtlasIcon name={skillGlyph(action)} size={20} bare /></span>
 					<div class="title-block">
 						{#if !toolbar.inToolbar}<h1 class="title">{action.name}</h1>{/if}
 						<p class="status">{status}</p>
@@ -781,7 +781,7 @@
 	<!-- Outside the branches above: the More menu opens these from a site's
 	     view as well as from its options. -->
 	{#if action}
-		<DeleteAppletModal {action} bind:open={deleting} onDeleted={() => windowShellStore.closeTab(tab.id)} />
+		<DeleteSkillModal {action} bind:open={deleting} onDeleted={() => windowShellStore.closeTab(tab.id)} />
 		{#if action.has_face}
 			<ShareSheet open={sharing} producer={{ kind: 'skill', id: action.id }} onClose={() => (sharing = false)} />
 		{/if}

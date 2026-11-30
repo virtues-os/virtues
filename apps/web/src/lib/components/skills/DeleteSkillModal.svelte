@@ -1,10 +1,10 @@
 <script lang="ts">
 	import Button from '$lib/components/Button.svelte';
 	import Modal from '$lib/components/Modal.svelte';
-	import { appletsStore } from '$lib/stores/applets.svelte';
-	import { deleteApplet, getAppletData, type Applet, type AppletData } from '$lib/api/client';
-	import { KIND_WORD, startsItself } from '$lib/applets/kind';
-	import { skills } from '$lib/stores/skills.svelte';
+	import { skillsStore } from '$lib/stores/skills.svelte';
+	import { deleteSkill, getSkillData, type Skill, type SkillData } from '$lib/api/client';
+	import { KIND_WORD, startsItself } from '$lib/skills/kind';
+	import { skills } from '$lib/stores/skillMenu.svelte';
 
 	/**
 	 * Deleting an applet, from its page's More menu. Rare and the one thing
@@ -16,13 +16,13 @@
 		open = $bindable(false),
 		onDeleted
 	}: {
-		action: Applet;
+		action: Skill;
 		open?: boolean;
 		onDeleted: () => void;
 	} = $props();
 
 	let err = $state<string | null>(null);
-	let deleteData = $state<AppletData | null>(null);
+	let deleteData = $state<SkillData | null>(null);
 	let dropData = $state(false);
 	let deleting = $state(false);
 
@@ -35,7 +35,7 @@
 		err = null;
 		// A failed read leaves out the offer to delete its data, and the
 		// data is kept, which is the default anyway.
-		void getAppletData(action.id)
+		void getSkillData(action.id)
 			.then((d) => (deleteData = d))
 			.catch((e) => console.error('Reading what data it keeps failed:', e));
 		// Whether `/` starts it, for the sentence below.
@@ -46,9 +46,9 @@
 		deleting = true;
 		err = null;
 		try {
-			await deleteApplet(action.id, dropData);
+			await deleteSkill(action.id, dropData);
 			open = false;
-			void appletsStore.load();
+			void skillsStore.load();
 			onDeleted();
 		} catch (e) {
 			err = e instanceof Error ? e.message : String(e);

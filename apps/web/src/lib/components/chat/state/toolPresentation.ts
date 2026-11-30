@@ -14,7 +14,7 @@
  * Keeping those orthogonal is what stops this needing twenty states.
  */
 
-import { wordForSetup } from "$lib/applets/words";
+import { wordForSetup } from "$lib/skills/words";
 
 export interface ToolPart {
 	type: string;
@@ -69,7 +69,7 @@ interface Presentation {
 }
 
 /** The applet tool's line for each `action`, `[live, done]`. */
-const APPLET_SAY: Record<string, [string, string]> = {
+const SKILL_SAY: Record<string, [string, string]> = {
 	list: ["Checking what's set up", "Checked what's set up"],
 	get: ["Checking what's set up", "Checked what's set up"],
 	guide: ["Reading how to set things up", "Read how to set things up"],
@@ -335,7 +335,7 @@ const TOOLS: Record<string, Presentation> = {
 			// A setup names what it makes when its own keys say: a site or a skill.
 			const word = key === "setup" ? wordForSetup(input) : null;
 			if (word) return live ? `Setting up a ${word}` : `Set up a ${word}`;
-			const [now, then] = APPLET_SAY[key] ?? ["Working on what's set up", "Worked on what's set up"];
+			const [now, then] = SKILL_SAY[key] ?? ["Working on what's set up", "Worked on what's set up"];
 			return live ? now : then;
 		},
 	},
@@ -375,9 +375,9 @@ const RETIRED: Record<string, Presentation> = {
 	// Folded into the skill tool's `setup` on 2026-10-27.
 	save_skill: { noun: "a skill", depth: 4, say: ["Saving your skill", "Saved your skill"] },
 	// The names before the rename to skills on 2026-11-30.
-	applet: TOOLS.skill,
-	use_applet: TOOLS.use_skill,
-	update_applet_memory: TOOLS.update_skill_memory,
+	'applet': TOOLS.skill,
+	'use_applet': TOOLS.use_skill,
+	'update_applet_memory': TOOLS.update_skill_memory,
 };
 
 function presentation(name: string): Presentation | undefined {

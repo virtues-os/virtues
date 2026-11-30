@@ -102,7 +102,7 @@ const SCOPES: Record<string, Scope> = {
 	page: 'page', pages: 'page',
 	project: 'thread', projects: 'thread',
 	thread: 'thread', threads: 'thread',
-	applet: 'skill', applets: 'skill',
+	'applet': 'skill', 'applets': 'skill',
 	site: 'skill', sites: 'skill',
 	skill: 'skill', skills: 'skill',
 	command: 'command', commands: 'command',

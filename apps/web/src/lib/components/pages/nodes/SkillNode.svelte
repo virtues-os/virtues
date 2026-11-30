@@ -13,11 +13,11 @@
 <script lang="ts">
 	import { onMount } from "svelte";
 	import Icon from "$lib/components/Icon.svelte";
-	import FaceFrame from "$lib/components/applets/FaceFrame.svelte";
+	import FaceFrame from "$lib/components/skills/FaceFrame.svelte";
 	import { onContextGesture } from "$lib/components/contextMenu/gesture";
 	import { contextMenu } from "$lib/stores/contextMenu.svelte";
-	import { getApplet } from "$lib/api/client";
-	import { DEFAULT_APPLET_HEIGHT } from "$lib/document/applet";
+	import { getSkill } from "$lib/api/client";
+	import { DEFAULT_SKILL_HEIGHT } from "$lib/document/skill";
 	import { dragToResize, sizeByKey } from "$lib/document/resize";
 	import type { ViewState } from "$lib/document/nodeviews.svelte";
 
@@ -29,7 +29,7 @@
 	const MAX_HEIGHT = 1200;
 
 	const ref = $derived(String(view.attrs.ref ?? ""));
-	const height = $derived(typeof view.attrs.height === "number" ? view.attrs.height : DEFAULT_APPLET_HEIGHT);
+	const height = $derived(typeof view.attrs.height === "number" ? view.attrs.height : DEFAULT_SKILL_HEIGHT);
 
 	let name = $state<string | null>(null);
 	let dragHeight = $state<number | null>(null);
@@ -38,7 +38,7 @@
 	$effect(() => {
 		const id = ref;
 		name = null;
-		getApplet(id)
+		getSkill(id)
 			.then((a) => {
 				if (id === ref) name = a.name;
 			})
@@ -104,7 +104,7 @@
 		<span>{name ?? ref}</span>
 	</figcaption>
 	<div class="doc-applet-face">
-		<FaceFrame appletId={ref} height={`${dragHeight ?? height}px`} />
+		<FaceFrame skillId={ref} height={`${dragHeight ?? height}px`} />
 	</div>
 	{#if view.editable}
 		<div

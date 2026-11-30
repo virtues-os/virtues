@@ -2,13 +2,13 @@
 	import Icon from '$lib/components/Icon.svelte';
 	import Button from '$lib/components/Button.svelte';
 	import TextAction from '$lib/components/TextAction.svelte';
-	import { patchApplet } from '$lib/api/client';
+	import { patchSkill } from '$lib/api/client';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
-	import { describeTriggers } from '$lib/applets/palette';
-	import { appletsStore } from '$lib/stores/applets.svelte';
-	import { openSiteBeside } from '$lib/applets/sites.svelte';
-	import { homeRoute } from '$lib/applets/routes';
-	import { pageOf } from '$lib/applets/kind';
+	import { describeTriggers } from '$lib/skills/palette';
+	import { skillsStore } from '$lib/stores/skills.svelte';
+	import { openSiteBeside } from '$lib/skills/sites.svelte';
+	import { homeRoute } from '$lib/skills/routes';
+	import { pageOf } from '$lib/skills/kind';
 
 	/**
 	 * The receipt for an applet the assistant made or changed: what it does,
@@ -17,7 +17,7 @@
 	 * the card asks nothing.
 	 */
 	let {
-		appletId,
+		skillId,
 		name,
 		description,
 		schedule = null,
@@ -28,7 +28,7 @@
 		updated = false,
 		hasView = null
 	}: {
-		appletId: string;
+		skillId: string;
 		name: string;
 		description?: string;
 		schedule?: string | null;
@@ -52,7 +52,7 @@
 		working = true;
 		err = null;
 		try {
-			await patchApplet(appletId, { enabled: on });
+			await patchSkill(skillId, { enabled: on });
 			toggled = on;
 		} catch (e) {
 			err = `Your server didn't save that: ${e instanceof Error ? e.message : String(e)}. Try again.`;
@@ -62,14 +62,14 @@
 	}
 
 	// A site opens as its view. Anything else opens the page that says how it runs.
-	const site = $derived(hasView ?? appletsStore.list.find((a) => a.id === appletId)?.has_face ?? false);
+	const site = $derived(hasView ?? skillsStore.list.find((a) => a.id === skillId)?.has_face ?? false);
 
 	function open() {
-		if (site) openSiteBeside(appletId, name);
+		if (site) openSiteBeside(skillId, name);
 		else {
 			// The list says what kind it is. Without it, the page corrects its own address.
-			const known = appletsStore.list.find((a) => a.id === appletId);
-			windowShellStore.openRouteBeside(known ? pageOf(known) : homeRoute(appletId));
+			const known = skillsStore.list.find((a) => a.id === skillId);
+			windowShellStore.openRouteBeside(known ? pageOf(known) : homeRoute(skillId));
 		}
 	}
 
@@ -79,9 +79,9 @@
 	$effect(() => {
 		if (looked) return;
 		looked = true;
-		void appletsStore.load();
+		void skillsStore.load();
 	});
-	const watch = $derived(appletsStore.list.find((a) => a.id === appletId)?.watch ?? null);
+	const watch = $derived(skillsStore.list.find((a) => a.id === skillId)?.watch ?? null);
 	const when = $derived(
 		schedule || watch ? describeTriggers({ schedule: schedule ?? null, watch }) : 'When you ask it to'
 	);

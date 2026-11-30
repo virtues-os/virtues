@@ -10,17 +10,17 @@
  * Whose it is (`origin`) is a separate fact. A site can come with the
  * server, and you can set up a task.
  */
-import type { Applet, AppletKind } from '$lib/api/client';
+import type { Skill, SkillKind } from '$lib/api/client';
 import { homeRoute, optionsRoute } from './routes';
 
-type Parts = Pick<Applet, 'kind'>;
+type Parts = Pick<Skill, 'kind'>;
 
 /**
  * Whether something other than a person starts it: a time, new data, or a
  * post from outside. Server tasks are grouped by it, and a site that starts
  * itself has a refresh to turn on and off.
  */
-export function startsItself(a: Pick<Applet, 'schedule' | 'triggers'> & { watch?: Applet['watch'] }): boolean {
+export function startsItself(a: Pick<Skill, 'schedule' | 'triggers'> & { watch?: Skill['watch'] }): boolean {
 	return !!a.schedule?.trim() || !!a.watch || !!a.triggers?.includes('webhook');
 }
 
@@ -30,29 +30,29 @@ export function startsItself(a: Pick<Applet, 'schedule' | 'triggers'> & { watch?
  * side of its page. A chart of your sleep is one; a water log you add a
  * glass to from a chat is not, since it has a prompt.
  */
-export function isPlainSite(a: Pick<Applet, 'kind' | 'schedule' | 'triggers' | 'agent' | 'command'> & { watch?: Applet['watch'] }): boolean {
+export function isPlainSite(a: Pick<Skill, 'kind' | 'schedule' | 'triggers' | 'agent' | 'command'> & { watch?: Skill['watch'] }): boolean {
 	return a.kind === 'site' && !startsItself(a) && !a.agent?.trim() && !a.command?.length;
 }
 
 /** The word a person sees for each kind. */
-export const KIND_WORD: Record<AppletKind, 'Site' | 'Task' | 'Skill'> = {
+export const KIND_WORD: Record<SkillKind, 'Site' | 'Task' | 'Skill'> = {
 	site: 'Site',
 	server_task: 'Task',
 	skill: 'Skill',
 };
 
 /** Whether you set it up, or the assistant did for you, and it did not come with the server or an account. */
-export const isYours = (a: Pick<Applet, 'origin'>) => a.origin === 'user' || a.origin === 'ai';
+export const isYours = (a: Pick<Skill, 'origin'>) => a.origin === 'user' || a.origin === 'ai';
 
 /**
  * Whether the Sites door lists it: a site you set up. A skill you made is
  * under Skills in Settings.
  */
-export function inSitesDoor(a: Parts & Pick<Applet, 'origin' | 'archived_at'>): boolean {
+export function inSitesDoor(a: Parts & Pick<Skill, 'origin' | 'archived_at'>): boolean {
 	return isYours(a) && !a.archived_at && a.kind === 'site';
 }
 
-type Addressed = Parts & Pick<Applet, 'id'>;
+type Addressed = Parts & Pick<Skill, 'id'>;
 
 /** An applet's own page, where it opens: its view or what it made, with its options on the other side. */
 export const pageOf = (a: Addressed) => homeRoute(a.id, a.kind);

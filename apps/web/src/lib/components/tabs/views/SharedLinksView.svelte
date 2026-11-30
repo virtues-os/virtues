@@ -24,7 +24,7 @@
 	import LoadError from '$lib/components/settings/LoadError.svelte';
 	import { listPublications, revokePublication, type Publication } from '$lib/api/client';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
-	import { homeRoute } from '$lib/applets/routes';
+	import { homeRoute } from '$lib/skills/routes';
 
 	let all = $state<Publication[]>([]);
 	let loading = $state(true);

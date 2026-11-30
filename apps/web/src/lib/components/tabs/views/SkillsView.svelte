@@ -18,15 +18,15 @@
 	import AtlasIcon from '$lib/components/sidebar/AtlasIcon.svelte';
 	import ListRow from '$lib/components/datagrid/ListRow.svelte';
 	import UniversalDataGrid, { type Column } from '$lib/components/datagrid/UniversalDataGrid.svelte';
-	import NewAppletSheet from '$lib/components/applets/NewAppletSheet.svelte';
-	import SiteCard from '$lib/components/applets/SiteCard.svelte';
-	import { isPlainSite, pageOf } from '$lib/applets/kind';
-	import { runApplet, type Applet } from '$lib/api/client';
+	import NewSkillSheet from '$lib/components/skills/NewSkillSheet.svelte';
+	import SiteCard from '$lib/components/skills/SiteCard.svelte';
+	import { isPlainSite, pageOf } from '$lib/skills/kind';
+	import { runSkill, type Skill } from '$lib/api/client';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
-	import { appletsStore } from '$lib/stores/applets.svelte';
+	import { skillsStore } from '$lib/stores/skills.svelte';
 	import { contextMenu, type ContextMenuItem } from '$lib/stores/contextMenu.svelte';
-	import { appletGlyph, describeTriggers } from '$lib/applets/palette';
-	import { actionOf, canRun, needsYou, problemOf, type AppletAction } from '$lib/applets/standing';
+	import { skillGlyph, describeTriggers } from '$lib/skills/palette';
+	import { actionOf, canRun, needsYou, problemOf, type SkillAction } from '$lib/skills/standing';
 	import { formatRelativeTimestamp } from '$lib/utils/dateUtils';
 
 	let { tab, active }: { tab: Tab; active: boolean } = $props();
@@ -36,14 +36,14 @@
 	let err = $state<string | null>(null);
 
 	$effect(() => {
-		void appletsStore.load();
+		void skillsStore.load();
 	});
 
 	// Yours, the ones that need you first, then the ones that are on. A site
 	// that only shows something has nothing to turn off, so it counts as on.
 	// A built-in applet that needs you marks Settings instead.
-	const applets = $derived(
-		[...appletsStore.sites].sort(
+	const skills = $derived(
+		[...skillsStore.sites].sort(
 			(a, b) =>
 				Number(needsYou(b)) - Number(needsYou(a)) ||
 				Number(isOff(a)) - Number(isOff(b)) ||
@@ -55,19 +55,19 @@
 	// a chat, so this opens the sheet that starts that chat. It sits with the
 	// sites, where the next one will appear, and not in the tab's toolbar.
 	const NEW = 'new';
-	const newSite = { id: NEW, name: 'New site', description: 'Ask for one in a chat', enabled: true, config: {}, triggers: [] } as unknown as Applet;
-	const items = $derived(appletsStore.loaded ? [newSite, ...applets] : applets);
+	const newSite = { id: NEW, name: 'New site', description: 'Ask for one in a chat', enabled: true, config: {}, triggers: [] } as unknown as Skill;
+	const items = $derived(skillsStore.loaded ? [newSite, ...skills] : skills);
 
-	function chatOf(a: Applet): string | null {
+	function chatOf(a: Skill): string | null {
 		const id = a.config?.chat_id;
 		return typeof id === 'string' && id ? id : null;
 	}
 
 	/** Turned off, for one that has something to run. */
-	const isOff = (a: Applet) => !a.enabled && !isPlainSite(a);
+	const isOff = (a: Skill) => !a.enabled && !isPlainSite(a);
 
 	/** The row's one date: when it last ran, or that it is off. A site with nothing to run says when it was made. */
-	function when(a: Applet): string {
+	function when(a: Skill): string {
 		if (isOff(a)) return 'Off';
 		if (isPlainSite(a)) return `Made ${formatRelativeTimestamp(a.created_at)}`;
 		const last = a.last_run?.started_at;
@@ -76,12 +76,12 @@
 
 
 	// The columns are what search reads. Cards and rows draw themselves.
-	const columns: Column<Applet>[] = [
+	const columns: Column<Skill>[] = [
 		{ key: 'name', label: 'Name' },
 		{ key: 'description', label: 'What it does', hidden: true },
 	];
 
-	function openHome(a: Applet) {
+	function openHome(a: Skill) {
 		if (a.id === NEW) {
 			newSheetOpen = true;
 			return;
@@ -89,23 +89,23 @@
 		windowShellStore.openTabFromRoute(pageOf(a), { label: a.name, focusExisting: true });
 	}
 
-	function openConversation(a: Applet) {
+	function openConversation(a: Skill) {
 		const chat = chatOf(a);
 		if (!chat) return;
 		windowShellStore.openAside({ type: 'chat', label: a.name, route: `/chat/${chat}`, icon: 'atlas:applets' });
 	}
 
-	function act(a: Applet, action: AppletAction) {
+	function act(a: Skill, action: SkillAction) {
 		if (action.kind === 'fix') windowShellStore.openTabFromRoute(action.href, { focusExisting: true });
 		else void retry(a);
 	}
 
-	async function retry(a: Applet) {
+	async function retry(a: Skill) {
 		retrying = a.id;
 		err = null;
 		try {
-			await runApplet(a.id);
-			await appletsStore.load();
+			await runSkill(a.id);
+			await skillsStore.load();
 		} catch (e) {
 			err = e instanceof Error ? e.message : String(e);
 		} finally {
@@ -113,7 +113,7 @@
 		}
 	}
 
-	function rowMenu(a: Applet, e: MouseEvent) {
+	function rowMenu(a: Skill, e: MouseEvent) {
 		e.preventDefault();
 		if (a.id === NEW) return;
 		const items: ContextMenuItem[] = [
@@ -143,17 +143,17 @@
 		gridMinWidth="264px"
 		showCounts={false}
 		pageSize={100000}
-		loading={!appletsStore.loaded && !appletsStore.error}
-		error={appletsStore.error && applets.length === 0 ? "Your server couldn't send your sites." : null}
+		loading={!skillsStore.loaded && !skillsStore.error}
+		error={skillsStore.error && skills.length === 0 ? "Your server couldn't send your sites." : null}
 		emptyIcon="atlas:applets"
 		emptyMessage={'No sites yet. Ask in chat for something to look at or keep track of, and it appears here.'}
 		loadingMessage="Loading sites…"
 		searchPlaceholder="Search sites"
 		onItemClick={openHome}
 		onItemContextMenu={rowMenu}
-		onRetry={() => void appletsStore.load()}
+		onRetry={() => void skillsStore.load()}
 	>
-		{#snippet card(a: Applet)}
+		{#snippet card(a: Skill)}
 			{#if a.id === NEW}
 				<div class="new-site">
 					<div class="plus" aria-hidden="true"><Icon icon="mynaui:plus" width="20" /></div>
@@ -165,7 +165,7 @@
 			{/if}
 		{/snippet}
 
-		{#snippet listRow(a: Applet)}
+		{#snippet listRow(a: Skill)}
 			{@const trouble = problemOf(a)}
 			<ListRow
 				title={a.name}
@@ -174,12 +174,12 @@
 				note={a.id === NEW ? '' : when(a)}
 			>
 				{#snippet lead()}
-					{#if a.id === NEW}<Icon icon="mynaui:plus" width="16" />{:else}<AtlasIcon name={appletGlyph(a)} size={16} bare />{/if}
+					{#if a.id === NEW}<Icon icon="mynaui:plus" width="16" />{:else}<AtlasIcon name={skillGlyph(a)} size={16} bare />{/if}
 				{/snippet}
 			</ListRow>
 		{/snippet}
 
-		{#snippet rowActions(a: Applet)}
+		{#snippet rowActions(a: Skill)}
 			<!-- The fix as a word: Reconnect when the sign-in lapsed, Retry when
 			     another try can work, Run now when a run didn't start. -->
 			{@const action = actionOf(a)}
@@ -200,7 +200,7 @@
 
 </Page>
 
-<NewAppletSheet open={newSheetOpen} onClose={() => (newSheetOpen = false)} />
+<NewSkillSheet open={newSheetOpen} onClose={() => (newSheetOpen = false)} />
 
 <style>
 	/* The same shape as a site's card, so it reads as the next place in the grid. */

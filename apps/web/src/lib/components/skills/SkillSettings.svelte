@@ -1,14 +1,14 @@
 <script lang="ts">
 	import Icon from '$lib/components/Icon.svelte';
-	import AppletSource from '$lib/components/applets/AppletSource.svelte';
+	import SkillSource from '$lib/components/skills/SkillSource.svelte';
 	import Button from '$lib/components/Button.svelte';
 	import TextAction from '$lib/components/TextAction.svelte';
 	import {
-		patchApplet,
-		type Applet,
-		type PatchAppletBody
+		patchSkill,
+		type Skill,
+		type PatchSkillBody
 	} from '$lib/api/client';
-	import { describeSchedule } from '$lib/applets/palette';
+	import { describeSchedule } from '$lib/skills/palette';
 
 	/**
 	 * An applet's technical details: its prompt, schedule, wake-ups and notes,
@@ -20,7 +20,7 @@
 		action = $bindable(),
 		onRenamed
 	}: {
-		action: Applet;
+		action: Skill;
 		onRenamed: (name: string) => void;
 	} = $props();
 
@@ -30,7 +30,7 @@
 	/** A shipped applet whose prompt or schedule you changed. */
 	const customized = $derived(Boolean(action.has_override));
 
-	function fields(a: Applet) {
+	function fields(a: Skill) {
 		return { name: a.name, agent: a.agent ?? '', schedule: a.schedule ?? '', memory: a.memory ?? '' };
 	}
 	let edit = $state(fields(action));
@@ -75,7 +75,7 @@
 		saving = true;
 		err = null;
 		try {
-			const updated = await patchApplet(action.id, { reset: true });
+			const updated = await patchSkill(action.id, { reset: true });
 			action = updated;
 			edit = fields(updated);
 			isDirty = false;
@@ -90,7 +90,7 @@
 		saving = true;
 		err = null;
 		try {
-			const patch: PatchAppletBody = {};
+			const patch: PatchSkillBody = {};
 			if (!isSystem && edit.name !== action.name) patch.name = edit.name;
 			if ((isAgent || !isSystem) && edit.agent !== (action.agent ?? '')) {
 				patch.agent = edit.agent.trim() ? edit.agent : null;
@@ -105,7 +105,7 @@
 				isDirty = false;
 				return;
 			}
-			const updated = await patchApplet(action.id, patch);
+			const updated = await patchSkill(action.id, patch);
 			action = updated;
 			edit = fields(updated);
 			isDirty = false;
@@ -250,7 +250,7 @@
 		<p class="source-note">
 			The code it runs. Read-only - editing forks it onto this server.
 		</p>
-		<AppletSource appletId={action.id} />
+		<SkillSource skillId={action.id} />
 	</section>
 </div>
 

@@ -7,27 +7,27 @@
 	 */
 	import Switch from '$lib/components/settings/Switch.svelte';
 	import TextAction from '$lib/components/TextAction.svelte';
-	import { getAppletLog, patchApplet, runApplet, type Applet, type AppletLogEntry } from '$lib/api/client';
+	import { getSkillLog, patchSkill, runSkill, type Skill, type SkillLogEntry } from '$lib/api/client';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
-	import { describeTriggers, hostsReached, runLine } from '$lib/applets/palette';
-	import { canRun } from '$lib/applets/standing';
-	import { optionsOf } from '$lib/applets/kind';
+	import { describeTriggers, hostsReached, runLine } from '$lib/skills/palette';
+	import { canRun } from '$lib/skills/standing';
+	import { optionsOf } from '$lib/skills/kind';
 	import { formatMicrosPrecise } from '$lib/utils/currency';
 	import { whenInWords } from '$lib/utils/dateUtils';
 
-	let { task, onchanged }: { task: Applet; onchanged: () => void } = $props();
+	let { task, onchanged }: { task: Skill; onchanged: () => void } = $props();
 
 	/** How many log lines to show. A line stands for one run, or a run of the same result. */
 	const LINES = 5;
 
-	let log = $state<AppletLogEntry[] | null>(null);
+	let log = $state<SkillLogEntry[] | null>(null);
 	let logErr = $state(false);
 	let busy = $state(false);
 	let err = $state<string | null>(null);
 
 	async function read(id: string) {
 		try {
-			log = await getAppletLog(id, LINES);
+			log = await getSkillLog(id, LINES);
 			logErr = false;
 		} catch {
 			logErr = true;
@@ -45,7 +45,7 @@
 		busy = true;
 		err = null;
 		try {
-			await runApplet(task.id);
+			await runSkill(task.id);
 			onchanged();
 			await read(task.id);
 		} catch (e) {
@@ -59,7 +59,7 @@
 		busy = true;
 		err = null;
 		try {
-			await patchApplet(task.id, { enabled: on });
+			await patchSkill(task.id, { enabled: on });
 			onchanged();
 		} catch (e) {
 			err = `Your server didn't save that: ${e instanceof Error ? e.message : String(e)}. Try again.`;

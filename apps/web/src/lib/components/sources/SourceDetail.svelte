@@ -33,13 +33,13 @@
 		type Capability,
 		getLakeStreams,
 		getStreamDays,
-		listApplets,
+		listSkills,
 		renameCredential,
 		revokeCredential,
-		type Applet,
+		type Skill,
 		type StreamDays
 	} from '$lib/api/client';
-	import { relativeTime } from '$lib/applets/palette';
+	import { relativeTime } from '$lib/skills/palette';
 	import { explainRunError } from '$lib/sources/run-errors';
 	import { sourceMark } from '$lib/sources/brands';
 	import { IMPORT_SOURCES, isImportSource, reasonOf } from '$lib/imports';
@@ -62,7 +62,7 @@
 
 	const store = sourcesStore;
 
-	let applets = $state<Applet[]>([]);
+	let skills = $state<Skill[]>([]);
 	let days = $state<StreamDays[]>([]);
 	let lake = $state<LakeStream[]>([]);
 	let deviceRows = $state<Device[]>([]);
@@ -78,13 +78,13 @@
 	async function loadExtras() {
 		// Each part fails alone: a server without one endpoint still shows the rest.
 		const [a, d, l, dv, m] = await Promise.allSettled([
-			listApplets(),
+			listSkills(),
 			getStreamDays(84),
 			getLakeStreams<LakeStream[]>(),
 			listDevices<DevicesResponse>(),
 			sourceId === 'ios' ? fetchMutedPlaces() : Promise.resolve(null)
 		]);
-		applets = a.status === 'fulfilled' ? a.value : [];
+		skills = a.status === 'fulfilled' ? a.value : [];
 		days = d.status === 'fulfilled' ? d.value.streams : [];
 		lake = l.status === 'fulfilled' && Array.isArray(l.value) ? l.value : [];
 		deviceRows = dv.status === 'fulfilled' ? dv.value.devices : [];
@@ -148,7 +148,7 @@
 		if (importing && !broken) {
 			// The last import says what is already here, so the page does not
 			// read as if nothing had been brought in.
-			const last = applets.find((a) => a.id === importing.appletId)?.last_run;
+			const last = skills.find((a) => a.id === importing.skillId)?.last_run;
 			const on = last?.started_at
 				? new Date(last.started_at).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })
 				: null;
@@ -218,14 +218,14 @@
 	const runs = $derived.by(() => {
 		const creds = new Set(accounts.map((c) => c.id));
 		const devs = new Set(devices.map((c) => c.id));
-		return applets
+		return skills
 			.filter((a) => (a.credential_id && creds.has(a.credential_id)) || (a.device_id && devs.has(a.device_id)))
 			.filter((a) => a.last_run?.started_at)
 			.sort((a, b) => (b.last_run!.started_at! > a.last_run!.started_at! ? 1 : -1))
 			.slice(0, 3);
 	});
 
-	function runLine(a: Applet): string {
+	function runLine(a: Skill): string {
 		const r = a.last_run!;
 		const when = relativeTime(r.started_at!);
 		if (r.status === 'success') return `Ran ${when}`;
@@ -233,7 +233,7 @@
 		return `Started ${when}`;
 	}
 
-	function runWhy(a: Applet): string | null {
+	function runWhy(a: Skill): string | null {
 		const r = a.last_run!;
 		if (r.status !== 'error') return null;
 		const denied = devices.flatMap((c) => c.denied);

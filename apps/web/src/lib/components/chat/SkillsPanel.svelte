@@ -13,7 +13,7 @@
 	import Icon from "$lib/components/Icon.svelte";
 	import { onMount } from "svelte";
 	import type { SkillSummary } from "$lib/api/client";
-	import { skills } from "$lib/stores/skills.svelte";
+	import { skills } from "$lib/stores/skillMenu.svelte";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import { inComposition } from "$lib/utils/ime";
 

@@ -14,7 +14,7 @@
 		// A thread is more than a container, so it is not a folder.
 		projects: 'mynaui:layers-three',
 		tasks: 'mynaui:check-square',
-		applets: 'mynaui:grid',
+		'applets': 'mynaui:grid',
 		wiki: 'mynaui:globe',
 		bookmarks: 'mynaui:bookmark',
 		calendar: 'mynaui:calendar',
@@ -82,7 +82,7 @@
 		pages: 'mynaui:file-text-solid',
 		projects: 'mynaui:layers-three-solid',
 		tasks: 'mynaui:check-square-solid',
-		applets: 'mynaui:grid-solid',
+		'applets': 'mynaui:grid-solid',
 		wiki: 'mynaui:globe-solid',
 		bookmarks: 'mynaui:bookmark-solid',
 		calendar: 'mynaui:calendar-solid',

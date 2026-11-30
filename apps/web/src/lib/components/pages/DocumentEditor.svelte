@@ -30,7 +30,7 @@
 	import { toast } from "svelte-sonner";
 	import "$lib/document/document.css";
 	import { codeAt, createPageEditor, setPageEditorState, type EditorBinding, type TreeAiDriver } from "$lib/document/editor";
-	import { appletCommands, insertEntity, treeCommands, type TreeCommand } from "$lib/document/commands";
+	import { skillCommands, insertEntity, treeCommands, type TreeCommand } from "$lib/document/commands";
 	import { closeTrigger, pickedRange, putBackQuery, triggerState, triggers } from "$lib/document/triggers";
 	import { find } from "$lib/document/find";
 	import { focusMode, setFocusMode } from "$lib/document/focus";
@@ -61,7 +61,7 @@
 	import type { DocStats } from "$lib/components/pages/stats";
 	import type { OutlineNav, PageHeading } from "$lib/components/pages/outline";
 	import type { AiIntent } from "$lib/ai/inlineComplete";
-	import { listApplets } from "$lib/api/client";
+	import { listSkills } from "$lib/api/client";
 	import { contextMenu } from "$lib/stores/contextMenu.svelte";
 	import { pageDisplay } from "$lib/stores/pageDisplay.svelte";
 	import { veil } from "$lib/stores/veil.svelte";
@@ -143,7 +143,7 @@
 	let slashQuery = $state("");
 	let slashFrom = 0;
 	/** The applets to insert, when the Applet command asked for them; otherwise the commands. */
-	let appletList = $state<TreeCommand[] | null>(null);
+	let skillList = $state<TreeCommand[] | null>(null);
 	/** Where the menus over the page opened, held to the page as it scrolls (`placeMenus`). */
 	let slashPin: Pinned | null = null;
 	let pickerPin: Pinned | null = null;
@@ -242,17 +242,17 @@
 			// The accept change must reach the input before it opens.
 			queueMicrotask(() => fileInput?.click());
 		},
-		async pickApplet(pos: number) {
+		async pickSkill(pos: number) {
 			if (!editor) return;
 			const at = coordsAt(editor.view, pos);
 			const pin = pinAt(editor.view, pos, at);
 			try {
-				const list = appletCommands(await listApplets(), pin.at);
+				const list = skillCommands(await listSkills(), pin.at);
 				if (!list.length) {
 					toast("You have no site to show in a page yet. Ask for one in chat.");
 					return;
 				}
-				appletList = list;
+				skillList = list;
 				slashPin = pin;
 				slashPos = placeOf(editor.view, pin) ?? at;
 				slashOpen = true;
@@ -278,16 +278,16 @@
 
 	const allCommands = treeCommands(commandHost);
 	const commands = $derived.by(() => {
-		if (appletList) return appletList;
+		if (skillList) return skillList;
 		const list = ai ? allCommands : allCommands.filter((c) => c.label !== "Ask AI");
 		return filterCommands(list, slashQuery);
 	});
 
 	function handleSlashSelect(cmd: TreeCommand) {
 		if (!editor) return;
-		const listing = appletList !== null;
+		const listing = skillList !== null;
 		slashOpen = false;
-		appletList = null;
+		skillList = null;
 		if (listing) {
 			cmd.run(editor, { from: 0, to: 0 });
 			return;
@@ -301,7 +301,7 @@
 
 	function handleSlashClose() {
 		slashOpen = false;
-		appletList = null;
+		skillList = null;
 		if (editor) {
 			closeTrigger(editor.view, "/");
 			editor.commands.focus();
@@ -630,13 +630,13 @@
 							slashFrom = from;
 							slashPos = coords;
 							slashPin = editor ? pinAt(editor.view, from, coords) : null;
-							appletList = null;
+							skillList = null;
 							slashOpen = true;
 						},
 						onQuery: (q) => (slashQuery = q),
 						onClose: () => {
 							slashQuery = "";
-							if (!appletList) slashOpen = false;
+							if (!skillList) slashOpen = false;
 						},
 					},
 					{

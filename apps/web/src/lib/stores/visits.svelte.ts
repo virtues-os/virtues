@@ -23,8 +23,8 @@
  */
 import { getFrecency, getRecentVisits, recordVisit, type VisitKind } from '$lib/api/client';
 import { parseRef } from '$lib/utils/refRoutes';
-import { readAddress } from '$lib/applets/routes';
-import { appletsStore } from '$lib/stores/applets.svelte';
+import { readAddress } from '$lib/skills/routes';
+import { skillsStore } from '$lib/stores/skills.svelte';
 
 /** How long a route has to stay active before it is a visit. */
 const DWELL_MS = 3000;
@@ -39,7 +39,7 @@ function parseVisit(route: string): { kind: VisitKind; id: string } | null {
 	if (address) {
 		// An address that shows only a name can mean two ids. The list says which exists.
 		const other = address.otherId;
-		const id = other && appletsStore.list.some((a) => a.id === other) && !appletsStore.list.some((a) => a.id === address.id) ? other : address.id;
+		const id = other && skillsStore.list.some((a) => a.id === other) && !skillsStore.list.some((a) => a.id === address.id) ? other : address.id;
 		return { kind: 'skill', id };
 	}
 	const ref = parseRef(route);

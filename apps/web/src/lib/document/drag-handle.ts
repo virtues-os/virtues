@@ -139,7 +139,7 @@ const WIDGET_WORDS: Record<string, string> = {
 	video: 'Video',
 	file: 'File',
 	table: 'Table',
-	applet: 'Site',
+	site: 'Site',
 	figure: 'Figure',
 	horizontalRule: 'Divider',
 };

@@ -12,8 +12,8 @@ class SiteBuilds {
 	 *  reads its site's count, so a rebuild reloads it. */
 	counts = $state<Record<string, number>>({});
 
-	rebuilt(appletId: string) {
-		this.counts[appletId] = (this.counts[appletId] ?? 0) + 1;
+	rebuilt(skillId: string) {
+		this.counts[skillId] = (this.counts[skillId] ?? 0) + 1;
 	}
 }
 
@@ -23,9 +23,9 @@ export const siteBuilds = new SiteBuilds();
  * Open a site in the pane beside the active one and leave the active pane
  * where it was, so a chat that is building the site keeps the keyboard.
  */
-export function openSiteBeside(appletId: string, name?: string) {
+export function openSiteBeside(skillId: string, name?: string) {
 	const from = windowShellStore.activePaneId;
-	windowShellStore.openRouteBeside(homeRoute(appletId, 'site'), name);
+	windowShellStore.openRouteBeside(homeRoute(skillId, 'site'), name);
 	if (windowShellStore.isSplit) windowShellStore.activePaneId = from;
 }
 
@@ -38,8 +38,8 @@ export function openSiteBeside(appletId: string, name?: string) {
  * time, and leaving the chat in the middle of a reply would lose the person's
  * place, so there the chat's own row is the way in.
  */
-export function showBuiltSite(appletId: string, name?: string) {
-	siteBuilds.rebuilt(appletId);
+export function showBuiltSite(skillId: string, name?: string) {
+	siteBuilds.rebuilt(skillId);
 	if (mobileLayout.isMobile) return;
 	const from = windowShellStore.activePaneId;
 	// A tab that already shows the site, under any of its addresses or on
@@ -47,9 +47,9 @@ export function showBuiltSite(appletId: string, name?: string) {
 	// its pane, as a new tab would, and no second tab is opened.
 	const open = windowShellStore.findTab((t) => {
 		const at = readAddress(t.route);
-		return !!at && (at.id === appletId || at.otherId === appletId);
+		return !!at && (at.id === skillId || at.otherId === skillId);
 	});
 	if (open) windowShellStore.setActiveTabInPane(open.tab.id, open.paneId as 'left' | 'right');
-	else windowShellStore.openRouteInSplitOrActive(homeRoute(appletId, 'site'), name);
+	else windowShellStore.openRouteInSplitOrActive(homeRoute(skillId, 'site'), name);
 	if (windowShellStore.isSplit) windowShellStore.activePaneId = from;
 }

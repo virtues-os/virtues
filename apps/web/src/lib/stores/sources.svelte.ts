@@ -46,7 +46,7 @@ export interface Connection {
 	statusReason: string | null;
 	lastSeenAt: string | null;
 	/** Fan-out size. Devices don't report one (the list endpoint has no count). */
-	appletCount: number | null;
+	skillCount: number | null;
 	/** True when the provider has locked us out and only the user can fix it. */
 	broken: boolean;
 	/**
@@ -103,7 +103,7 @@ function fromCredential(c: Credential, sourceName: string | undefined): Connecti
 		statusLabel: credentialStatusLabel(c),
 		statusReason: credentialReason(c, sourceName),
 		lastSeenAt: c.last_seen_at,
-		appletCount: c.skill_count,
+		skillCount: c.skill_count,
 		broken: isBrokenStatus(c.status),
 		denied: [],
 		isCurrent: false
@@ -176,7 +176,7 @@ function fromDevice(d: DeviceRow): Connection {
 				? `Last reported ${agoLabel(checkedAt)}; what it can read now is unknown.`
 				: 'This device has never reported what it can read.',
 			lastSeenAt: d.last_seen_at,
-			appletCount: null,
+			skillCount: null,
 			broken: false,
 			denied,
 			isCurrent: d.is_current
@@ -198,7 +198,7 @@ function fromDevice(d: DeviceRow): Connection {
 				? `${deniedLabels.join(' and ')} ${denied.length === 1 ? 'is' : 'are'} off — grant it in System Settings → Privacy & Security on that machine.`
 				: null,
 		lastSeenAt: d.last_seen_at,
-		appletCount: null,
+		skillCount: null,
 		broken: denied.length > 0,
 		denied,
 		isCurrent: d.is_current

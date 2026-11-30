@@ -56,7 +56,7 @@ function standIn(name: string) {
 
 vi.mock('$lib/components/pages/nodes/MentionNode.svelte', () => ({ default: standIn('MentionNode') }));
 vi.mock('$lib/components/pages/nodes/MediaNode.svelte', () => ({ default: standIn('MediaNode') }));
-vi.mock('$lib/components/pages/nodes/AppletNode.svelte', () => ({ default: standIn('AppletNode') }));
+vi.mock('$lib/components/pages/nodes/SkillNode.svelte', () => ({ default: standIn('AppletNode') }));
 vi.mock('$lib/components/pages/nodes/CalloutNode.svelte', () => ({ default: standIn('CalloutNode') }));
 vi.mock('$lib/components/pages/nodes/CodeBlockNode.svelte', () => ({ default: standIn('CodeBlockNode') }));
 vi.mock('$lib/components/pages/nodes/FootnoteNode.svelte', () => ({ default: standIn('FootnoteNode') }));
@@ -69,7 +69,7 @@ vi.mock('$lib/stores/window-shell.svelte', () => ({
 vi.mock('svelte-sonner', () => ({ toast: Object.assign(vi.fn(), { error: vi.fn() }) }));
 vi.mock('$lib/api/client', async (orig) => ({
 	...(await orig<typeof import('$lib/api/client')>()),
-	getApplet: vi.fn(async (id: string) => ({ id, name: 'Sleep this week' })),
+	getSkill: vi.fn(async (id: string) => ({ id, name: 'Sleep this week' })),
 	sendPageFile: vi.fn(
 		(id: string, file: File, progress?: (sent: number, total: number) => void) =>
 			new Promise((resolve, reject) =>
@@ -97,7 +97,7 @@ import { filterCommands, menuKey } from '$lib/components/menuCommand';
 import { createPageEditor } from './editor';
 import { contract, ITEM_NUMBER, itemNumbers } from './schema';
 import { pageExtensions } from './page-bases';
-import { appletCommands, insertEntity, moveBlock, moveUnitTo, treeCommands, unitAround, type TreeCommandHost } from './commands';
+import { skillCommands, insertEntity, moveBlock, moveUnitTo, treeCommands, unitAround, type TreeCommandHost } from './commands';
 import { pickedRange, putBackQuery, triggers, triggerState } from './triggers';
 import { fileIcon, parseRef } from '$lib/utils/refRoutes';
 import {
@@ -125,7 +125,7 @@ import { editLinkAtSelection, isRef, linkAt, linkMenu, links, openLink, openLink
 import { anchorAt, anchorRange, pinAt, placeOf, resolveRange } from './anchor';
 import { linkEditor } from '$lib/stores/linkEditor.svelte';
 import { toast } from 'svelte-sonner';
-import { sendPageFile, UploadError, type Applet } from '$lib/api/client';
+import { sendPageFile, UploadError, type Skill } from '$lib/api/client';
 import { aiPresence, clearAi, flashBlocks, flashedBlocks, setAiCaret, setAiTrail } from './presence';
 import { contextGesture } from './gesture';
 import { acceptAllProposals, acceptProposal, proposalAt, proposalIds, rejectProposal } from './suggestions';
@@ -811,7 +811,7 @@ describe('block ids across two devices', () => {
 });
 
 describe('the insert menu', () => {
-	const host: TreeCommandHost = { pickFiles: vi.fn(), pickApplet: vi.fn(), mention: vi.fn(), askAi: vi.fn() };
+	const host: TreeCommandHost = { pickFiles: vi.fn(), pickSkill: vi.fn(), mention: vi.fn(), askAi: vi.fn() };
 	const commands = treeCommands(host);
 
 	/** Type `/query` in an empty paragraph and run the first command it matches. */
@@ -1537,21 +1537,21 @@ describe('node views', () => {
 			const { doc } = pageDoc(FIXTURE);
 			bind(doc);
 			expect(mounted.some((m) => m.name === 'AppletNode')).toBe(false);
-			const applet = observers.find((o) => o.el?.classList.contains('doc-widget-site'));
-			const placeholder = applet?.el?.querySelector('.doc-applet-placeholder');
+			const skill = observers.find((o) => o.el?.classList.contains('doc-widget-site'));
+			const placeholder = skill?.el?.querySelector('.doc-applet-placeholder');
 			expect(placeholder?.textContent).toBe('sleep-week');
 			// Named once its name is read, as the mounted applet is named, and
 			// as it prints if it never mounts.
 			await settle();
 			expect(placeholder?.textContent).toBe('Sleep this week');
-			applet!.cb([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
+			skill!.cb([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
 			const view = mounted.find((m) => m.name === 'AppletNode')?.props.view;
 			expect(view?.attrs).toMatchObject({ ref: 'sleep-week', height: 200 });
 		} finally {
 			vi.unstubAllGlobals();
 		}
-		const source = fs.readFileSync(path.join(COMPONENTS, 'AppletNode.svelte'), 'utf8');
-		expect(source).toMatch(/<FaceFrame appletId=\{ref\}/);
+		const source = fs.readFileSync(path.join(COMPONENTS, 'SkillNode.svelte'), 'utf8');
+		expect(source).toMatch(/<FaceFrame skillId=\{ref\}/);
 	});
 
 	it('media blocks go to MediaNode by type', () => {
@@ -3303,8 +3303,8 @@ describe('the page moving under a panel, a menu or a picker', () => {
 		const { editor, phone } = twoDevices('<h2>Trip to Lisbon</h2><p>Lunch with Nick on Friday.</p>');
 		await settle();
 		const end = posIn(editor, 'Lunch with Nick on Friday.', 'Lunch with Nick on Friday.'.length);
-		const [sleep] = appletCommands(
-			[{ id: 'sleep-week', name: 'Sleep', description: null, has_face: true } as unknown as Applet],
+		const [sleep] = skillCommands(
+			[{ id: 'sleep-week', name: 'Sleep', description: null, has_face: true } as unknown as Skill],
 			anchorAt(editor.state, end),
 		);
 		await phoneEditsAbove(phone, 'Trip to Lisbon');

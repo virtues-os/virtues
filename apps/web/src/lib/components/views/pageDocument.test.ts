@@ -223,7 +223,7 @@ describe('PageContent, in its source', () => {
 	});
 
 	it('the share sheet says what stays on the server', () => {
-		const sheet = source('../applets/ShareSheet.svelte');
+		const sheet = source('../skills/ShareSheet.svelte');
 		expect(sheet).toContain("'1 site or file stays on your server.'");
 		expect(sheet).toContain('sites and files stay on your server.');
 	});

@@ -6,30 +6,30 @@
 	 * history, so Back leaves the page instead of flipping the switch.
 	 */
 	import Segmented from '$lib/components/Segmented.svelte';
-	import type { Applet } from '$lib/api/client';
+	import type { Skill } from '$lib/api/client';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
-	import { KIND_WORD, optionsOf, pageOf } from '$lib/applets/kind';
+	import { KIND_WORD, optionsOf, pageOf } from '$lib/skills/kind';
 
 	let {
 		tabId,
-		applet,
+		skill,
 		showing
 	}: {
 		tabId: string;
-		applet: Applet;
+		skill: Skill;
 		showing: 'site' | 'options';
 	} = $props();
 
 	// The first side is named for what the thing is: Site, Task or Skill.
 	const options = $derived([
-		{ value: 'site' as const, label: KIND_WORD[applet.kind] },
+		{ value: 'site' as const, label: KIND_WORD[skill.kind] },
 		{ value: 'options' as const, label: 'Options' }
 	]);
 
 	function show(next: 'site' | 'options') {
 		if (next === showing) return;
-		windowShellStore.retarget(tabId, next === 'options' ? optionsOf(applet) : pageOf(applet), applet.name);
+		windowShellStore.retarget(tabId, next === 'options' ? optionsOf(skill) : pageOf(skill), skill.name);
 	}
 </script>
 
-<Segmented value={showing} {options} label={`${applet.name}, or its options`} onchange={show} />
+<Segmented value={showing} {options} label={`${skill.name}, or its options`} onchange={show} />

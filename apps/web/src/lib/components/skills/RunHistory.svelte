@@ -1,9 +1,9 @@
 <script lang="ts">
 	import Icon from '$lib/components/Icon.svelte';
 	import Button from '$lib/components/Button.svelte';
-	import type { AppletLogEntry, AppletTrigger, RunMade } from '$lib/api/client';
-	import { failureReason, relativeTime, STATUS_WORD } from '$lib/applets/palette';
-	import { sentence } from '$lib/applets/standing';
+	import type { SkillLogEntry, SkillTrigger, RunMade } from '$lib/api/client';
+	import { failureReason, relativeTime, STATUS_WORD } from '$lib/skills/palette';
+	import { sentence } from '$lib/skills/standing';
 	import { formatMicrosPrecise } from '$lib/utils/currency';
 	import { explainRunError } from '$lib/sources/run-errors';
 	import { isTauri } from '$lib/utils/platform';
@@ -24,11 +24,11 @@
 		log,
 		collectorDenied
 	}: {
-		log: AppletLogEntry[];
+		log: SkillLogEntry[];
 		collectorDenied: string[];
 	} = $props();
 
-	const STARTED_BY: Record<AppletTrigger, string> = {
+	const STARTED_BY: Record<SkillTrigger, string> = {
 		cron: 'On schedule',
 		manual: 'Run by you',
 		tool: 'From a chat',
@@ -47,7 +47,7 @@
 	const recent = $derived(log.slice(0, SHOWN));
 
 	/** "Reached api.weather.gov (3 requests). Refused 1 to elsewhere.example.com." */
-	function reachedLine(e: AppletLogEntry): string {
+	function reachedLine(e: SkillLogEntry): string {
 		const plural = (n: number) => (n === 1 ? '1 request' : `${n} requests`);
 		const reached = e.requests
 			.filter((h) => h.requests > h.refused)
@@ -60,7 +60,7 @@
 	}
 
 	/** "Made Tuesday, 3 March and 3 rows in drinks. Changed a task." */
-	function madeLine(e: AppletLogEntry): string {
+	function madeLine(e: SkillLogEntry): string {
 		const name = (m: RunMade) => {
 			if (m.kind === 'page') return m.title ?? 'a page';
 			if (m.kind === 'task') return 'a task';
@@ -87,7 +87,7 @@
 	const canFix = isTauri;
 </script>
 
-{#snippet runItem(e: AppletLogEntry)}
+{#snippet runItem(e: SkillLogEntry)}
 		{@const why = e.error ? explainRunError(e.error, collectorDenied) : null}
 		<li class="run">
 			<div class="run-top">
