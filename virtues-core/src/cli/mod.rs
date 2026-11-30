@@ -21,6 +21,8 @@ pub mod reindex;
 pub mod report_crash;
 pub mod reset;
 pub mod restore;
+pub mod search_eval;
+pub mod session_check;
 pub mod slots;
 pub mod storage;
 pub mod postgres_move;
@@ -443,6 +445,21 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
             }
             println!("Sessionized {} audio sessions across {} day(s).", total, dates.len());
             return Ok(());
+        }
+
+        Commands::SessionCheck { days } => {
+            virtues.database.connect().await?;
+            session_check::check(virtues.database.pool(), days).await?;
+        }
+
+        Commands::LabelGaps { count } => {
+            virtues.database.connect().await?;
+            session_check::label_gaps(virtues.database.pool(), count).await?;
+        }
+
+        Commands::SearchEval { set, k } => {
+            virtues.database.connect().await?;
+            search_eval::run(virtues.database.pool(), set, k).await?;
         }
 
         Commands::DaySummary { date, narrate_only, segment_only, from, to } => {

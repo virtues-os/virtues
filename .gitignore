@@ -196,6 +196,9 @@ tmp/*
 /.applet-state/
 /.publication-state/
 /.page-conversion-state/
+# Evaluation labels and question sets (cli/session_check.rs); they name real
+# records, so they stay on the machine that made them.
+/.eval-state/
 # Installed home background styles (api/backgrounds.rs); often a symlink to
 # the build tool's output folder, so no trailing slash.
 /.background-state

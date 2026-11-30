@@ -2,7 +2,8 @@
 
 **Status:** Proposed 2026-11-29, revised the same day after an audit. The word,
 the page's main choices and three of the plan's decisions are the project
-owner's.
+owner's. Slice 0's tools are built on wave and have not been run on a real
+server.
 Nothing built.
 
 ## Why records need a session
@@ -380,13 +381,30 @@ Nothing on a page marks it.
 
 ## Slices
 
-0. **Groundwork.** The labeled question set. A check of the timing
-   hypotheses and a count of NULL conversation ids per source, both on a real
-   server and kept there. The transcription comment in `ontologies.rs` corrected.
-   The shared sessionizer crate, with `mac_ingest/sessionize.rs` moved onto it.
-   The labeling tool, which runs on any server and keeps its labels there.
-1. **Message conversations.** Tables for message conversations, exchanges and
-   links. The night split and the exchange gap, reactions left out, ids carried
+0. **Groundwork. Tools built 2026-11-29, not yet run on a real server.** Three
+   hidden commands in `virtues-core/src/cli/`, each keeping what it writes in
+   the state root's `evals/` (`.eval-state/` in a dev checkout, gitignored):
+   - `virtues session-check [--days N]` (`session_check.rs`) prints, as
+     aggregate counts only, rows and missing conversation ids per message,
+     email and AI chat source, histograms of the gaps between messages, and a
+     line per timing hypothesis: replies peak at seconds, no valley between a
+     minute and six hours, a break before overnight gaps, where busy
+     conversations' own valleys fall, and how much of the nights recorded sleep
+     marks.
+   - `virtues label-gaps [--count N]` (`session_check.rs`) samples gaps evenly
+     from a minute to a day, shows three messages either side, and appends
+     same or new to `message-gaps.jsonl`.
+   - `virtues search-eval [--set FILE] [--k N]` (`search_eval.rs`) scores
+     `search_multi` against `questions.jsonl` (each line a question and the
+     record links a good answer needs), prints hit rate, mean recall and mean
+     reciprocal rank, saves the run, and prints the change since the last run.
+   The transcription comment in `ontologies.rs` is corrected. Left for a real
+   server: run the check, label gaps, and write the question set. The shared
+   sessionizer crate moves to slice 1, where the message sessionizer gives it a
+   second user.
+1. **Message conversations.** The shared sessionizer crate, with
+   `mac_ingest/sessionize.rs` moved onto it. Tables for message conversations,
+   exchanges and links. The night split and the exchange gap, reactions left out, ids carried
    by overlap, closing on sync, deletion as described above, registry and
    catalog entries, fixed labels, the exchange gap fit per server.
 2. **Titles, summaries, headings and `continues` links** on Lite. The privacy

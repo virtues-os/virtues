@@ -1047,11 +1047,12 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
             source_streams: vec!["stream_ios_microphone"],
             timestamp_column: "started_at",
             end_timestamp_column: Some("ended_at"),
-            // What you actually SAID — and until now, the one thing search could
-            // not find. A row here is not an audio chunk: `transcription_resolution`
-            // has already assembled the whole conversation (durations run to 6300s)
-            // and given it a title, a summary and speaker-labelled text. It was a
-            // finished document sitting outside the corpus.
+            // What you actually SAID. Rows are two kinds. The phone's are one row
+            // per recording: `transcription_resolution` transcribes each
+            // five-minute recording alone and gives it a title, a summary and
+            // speaker-labelled text. Meeting tools (Fathom, Fireflies, Granola)
+            // write a whole call as one row. `audio_session` below is the
+            // rollup of the phone's rows.
             //
             // Title and summary lead, because they are the part a retriever can
             // match against a question; the verbatim follows as the evidence.
