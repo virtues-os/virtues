@@ -400,7 +400,7 @@
 		rightDropItems = [];
 	}
 
-	// The assistant's browser_open, and "Log in to X", open the Browser beside
+	// The assistant's browser_open, and "Log in to Instagram", open the Browser beside
 	// the current view (Mac).
 	onMount(() => {
 		let off: (() => void) | undefined;

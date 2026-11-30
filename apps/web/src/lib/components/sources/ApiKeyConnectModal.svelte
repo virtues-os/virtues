@@ -9,7 +9,7 @@
 	 * A reconnect also sends `credential_id`, and the box replaces that row's
 	 * secrets, so the form does not ask for a name.
 	 *
-	 * A source that declares a `login` (X, Instagram) is connected by logging in
+	 * A source that declares a `login` (Instagram) is connected by logging in
 	 * instead, where the app can open a window of its own: the shell returns the
 	 * site's cookie jar and the fields are filled from it, then posted the same
 	 * way. The paste fields stay one click away, and are all a browser tab gets.

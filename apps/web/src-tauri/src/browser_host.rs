@@ -5,7 +5,7 @@
 //! where that pane sits, and the shell places this native view over it (a native
 //! view draws above the page, so it hides whenever the tab is not on screen). It
 //! has a persistent cookie jar apart from the app's UI and from Safari: logins
-//! the owner makes in it, including "Log in to X", stay in it. While the app runs it
+//! the owner makes in it, including "Log in to Instagram", stay in it. While the app runs it
 //! keeps a websocket open to the box's `/ws/browser`; each message is one
 //! `browser_*` tool call from the assistant, performed here and answered.
 //!

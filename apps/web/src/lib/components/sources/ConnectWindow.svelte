@@ -11,7 +11,7 @@
 	  done     the account arrived
 	  error    the page could not be opened, with Try again
 
-	Pairing a device and signing in to a site (X) keep their own windows,
+	Pairing a device and signing in to a site (Instagram) keep their own windows,
 	DevicePairModal and ApiKeyConnectModal, which onboarding opens too. All
 	of them use the same Modal.
 -->

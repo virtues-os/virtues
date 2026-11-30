@@ -58,7 +58,7 @@ pub struct Source {
     #[serde(default)]
     pub repo_ref: Option<String>,
     /// A login page whose session is the credential, for sources with no API a
-    /// personal box can use (X, Instagram). The app opens `url` in a browser
+    /// personal box can use (Instagram). The app opens `url` in a browser
     /// window, the owner logs in, and once every cookie in `cookies` is set the
     /// app fills the `api_key` fields from the cookie jar. Only meaningful for
     /// `api_key` sources; the paste form stays the fallback.
