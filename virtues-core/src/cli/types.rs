@@ -934,6 +934,22 @@ pub enum Commands {
     #[command(hide = true)]
     SessionizeMessages,
 
+    /// Write titles, summaries and exchange headings for closed message
+    /// conversations that have none, on the Lite slot, the newest of them in
+    /// the order they happened. The
+    /// server does the last two weeks by itself; this reaches further back.
+    /// Each conversation is one call, which sends its turns to the Lite
+    /// slot's provider.
+    #[command(hide = true)]
+    SummarizeConversations {
+        /// Conversations that ended in the last this many days.
+        #[arg(long, default_value_t = 14)]
+        days: i64,
+        /// At most this many conversations.
+        #[arg(long, default_value_t = 100)]
+        limit: i64,
+    },
+
     /// Check this server's messages against the hypotheses message
     /// conversations rest on: grouping keys per source, the shape of the gaps
     /// between messages, and how much of it recorded sleep covers. Prints

@@ -2,7 +2,7 @@
 
 **Status:** Proposed 2026-11-29, revised the same day after an audit. The word,
 the page's main choices and three of the plan's decisions are the project
-owner's. Slices 0 and 1 are built on wave and have not been run on a real
+owner's. Slices 0, 1 and 2 are built on wave and have not been run on a real
 server.
 
 ## Why records need a session
@@ -153,8 +153,11 @@ are already addressable rows, so those kinds need no exchange rows.
 
 **Links between sessions** live in one table across kinds: from, to, the kind
 of link (`continues` for now), the reason, and who made it (you, a rule, or the
-model). Chains of `continues` links are the story arcs. The table arrives in
-slice 2, with the first thing that writes a link.
+model). Chains of `continues` links are the story arcs. The table is
+`wiki_session_links` (slice 2): a link is derived from records, as `wiki_refs`
+is, so it takes the `wiki_` prefix and needs no ontology descriptor. It is not
+in the SQL catalog yet; the catalog is near its byte budget, and slice 3 decides
+whether the model needs it.
 
 **Membership is a rule.** A message conversation is its `conversation_id` and
 its span; an exchange is its parent and its span; an email conversation is its
@@ -272,7 +275,8 @@ split, so it adds work for few cases. The labels can bring it back.
   propose a `continues` link with its reason. It never merges sessions, so no id
   is lost to a model's judgment.
 - A title is written once. A session that grows keeps its title unless you have
-  not opened it yet.
+  not opened it yet. Slice 2 keeps it in every case except a lost member;
+  "not opened yet" needs the page, so it arrives in slice 3.
 - The summary describes what happened and who was there in plain sentences about
   "you". It does not judge, score or diagnose.
 - A chain of `continues` links about one subject that no thread holds is a
@@ -383,7 +387,7 @@ search vectors are all made from message text. Deleting any member, through
    at one is removed as other deleted records' items are.
 
 What a model provider saw before the deletion is governed by the retention terms
-of that call, which slice 2 states in privacy-boundary.md (`enforce_zdr`).
+of that call: on the hosted path, `enforce_zdr` in privacy-boundary.md.
 
 ## What leaves the server
 
@@ -391,9 +395,10 @@ Boundaries, ids, labels and links made by rules are computed on the box.
 Titles, summaries, exchange headings and proposed links send the members' text
 and the participants' names, both sides of the conversation, to the Lite slot's
 provider. The nightly day write-up already sends message text, but this is a new
-use and a stored result, so slice 2 adds a row to
-[privacy-boundary.md](../build/privacy-boundary.md) and a line to the manual.
-Nothing on a page marks it.
+use and a stored result, so slice 2 added a row to
+[privacy-boundary.md](../build/privacy-boundary.md) and a line to the manual
+(`docs/setup/sources.md`, the Mac source). A sender with no contact name is a
+phone number or an address, and is sent as "Them". Nothing on a page marks it.
 
 ## What each persona gets
 
@@ -447,8 +452,25 @@ Nothing on a page marks it.
    cannot be deleted directly. Both tables are in the registry and the SQL
    catalog, with no lane and no embedding yet. Fixed labels move to slice 3,
    where a page first shows them.
-2. **Titles, summaries, headings and `continues` links** on Lite. The privacy
-   row and the manual line.
+2. **Titles, summaries, headings and `continues` links. Built 2026-11-30, not
+   yet run on a real server or against a real model.** `sessionize/summaries.rs`
+   asks the Lite slot once per closed conversation with three or more turns
+   (reactions left out) and no title. The background pass takes the newest 25
+   that ended in the last two weeks after each cut, and asks about them in the
+   order they happened, so a conversation is titled before the one that may
+   continue it. `virtues summarize-conversations [--days N] [--limit N]` reaches
+   further back. The call sends each exchange's turns, each held to its share of
+   about 16,000 characters, and the previous titled conversation in the same
+   chat. It writes the title, summary, model, the exchange headings, and a
+   `continues` link with its reason when the model gives one. A write checks
+   the conversation still has the span and members the model read. A failed or
+   unreadable answer sets `summary_tried_at`, and the pass asks again a day
+   later. Migration 0126 adds `wiki_session_links` and that column. A re-cut
+   removes the links of a session that is gone and clears the reasons on the
+   links of one that lost members. The privacy row and the manual line are
+   written. Checked against a stub gateway on a scratch database of invented
+   chats; the prompt has not been tried on a real model, so the title and
+   summary wording is untested.
 3. **The conversation page.** The route, the anatomy above, "Part of" on record
    cards, and the person page's conversations.
 4. **Search.** Session ontologies, headers on raw rows, a hit returned with its

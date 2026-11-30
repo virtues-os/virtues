@@ -179,15 +179,6 @@ fn quote(s: &str, n: usize) -> String {
     }
 }
 
-/// A sender's name that is a name: an address or a phone number is not sent.
-fn usable_name(raw: &str) -> Option<String> {
-    if raw.contains('@') || !raw.chars().any(char::is_alphabetic) {
-        return None;
-    }
-    let name = crate::api::day_article::clean_name(raw);
-    (!name.is_empty()).then_some(name)
-}
-
 /// The person's zone, for which day a record fell on: the same home zone the
 /// setup pass writes its days in (`timezone::home_timezone_or_utc`), so an
 /// evidence line's day matches the day page it points to. UTC when none is
@@ -304,11 +295,11 @@ async fn messages_section(
     .await?;
     let mut with: HashMap<String, Vec<String>> = HashMap::new();
     for (c, n) in matched {
-        with.entry(c).or_default().extend(usable_name(&n));
+        with.entry(c).or_default().extend(crate::api::day_article::name_to_send(&n));
     }
     let mut named_by_sender: HashMap<String, Vec<String>> = HashMap::new();
     for (c, n) in senders {
-        named_by_sender.entry(c).or_default().extend(usable_name(&n));
+        named_by_sender.entry(c).or_default().extend(crate::api::day_article::name_to_send(&n));
     }
     for (c, names) in named_by_sender {
         let entry = with.entry(c).or_default();
@@ -474,7 +465,7 @@ async fn mail_section(pool: &PgPool, b: &mut DigestBuilder, since: DateTime<Utc>
     for (id, subject, body, to_names, at) in &rows {
         let to: Vec<String> = to_names
             .as_array()
-            .map(|a| a.iter().filter_map(|v| v.as_str()).filter_map(usable_name).collect())
+            .map(|a| a.iter().filter_map(|v| v.as_str()).filter_map(crate::api::day_article::name_to_send).collect())
             .unwrap_or_default();
         let to = if to.is_empty() { "someone".to_string() } else { to.join(", ") };
         let subject = subject.as_deref().map(|s| quote(s, 160)).filter(|s| !s.is_empty());

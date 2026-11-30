@@ -35,10 +35,12 @@
 //!
 //! **What changes when members are lost.** A carried session or exchange that
 //! lost a member keeps its id but drops its title, summary and heading, which
-//! were written from words that are gone. Text written by a model never
-//! outlives the messages it was written from.
+//! were written from words that are gone, and the reasons on its links. A
+//! session that is gone takes its links with it. Text written by a model
+//! never outlives the messages it was written from.
 //!
-//! This is mechanical, like every sessionizer here: no model call.
+//! The cut is mechanical, like every sessionizer here: no model call. Titles,
+//! summaries, headings and links are written afterwards by [`super::summaries`].
 
 use std::collections::HashMap;
 
@@ -174,7 +176,7 @@ impl Nights {
 }
 
 /// The zone a day is windowed in, as every reader of a day uses it.
-async fn day_tz(pool: &PgPool, date: NaiveDate) -> Result<chrono_tz::Tz> {
+pub(super) async fn day_tz(pool: &PgPool, date: NaiveDate) -> Result<chrono_tz::Tz> {
     let name = crate::timezone::day_timezone(pool, date).await?;
     // An unknown zone name is read as UTC: the day still gets a boundary.
     Ok(name.parse().unwrap_or(chrono_tz::UTC))
@@ -371,35 +373,7 @@ pub async fn resessionize(pool: &PgPool, conversation_id: &str, from: Option<Dat
         }
     };
 
-    let rows = sqlx::query(
-        "SELECT id, occurred_at, \
-                COALESCE(metadata->>'reaction_type', '0') NOT IN ('0', '') AS is_reaction, \
-                COALESCE(is_group_message, false) AS is_group, \
-                (metadata->>'is_from_me') = 'true' AS from_me, \
-                from_name, body, source_provider \
-         FROM data_communication_message \
-         WHERE conversation_id = $1 AND ($2::timestamptz IS NULL OR occurred_at >= $2) \
-         ORDER BY occurred_at, id",
-    )
-    .bind(conversation_id)
-    .bind(range_start)
-    .fetch_all(pool)
-    .await?;
-    let mut msgs = Vec::with_capacity(rows.len());
-    for r in &rows {
-        msgs.push(Msg {
-            id: r.try_get("id")?,
-            at: r.try_get("occurred_at")?,
-            is_reaction: r.try_get("is_reaction")?,
-            is_group: r.try_get("is_group")?,
-            // Absent outside iMessage: a sync that does not say treats every
-            // message as someone else's, and the name says who.
-            from_me: r.try_get::<Option<bool>, _>("from_me")?.unwrap_or(false),
-            from_name: r.try_get("from_name")?,
-            body: r.try_get("body")?,
-            provider: r.try_get("source_provider")?,
-        });
-    }
+    let msgs = load_messages(pool, conversation_id, range_start, None).await?;
 
     let old_rows = sqlx::query(
         "SELECT id, started_at, ended_at, member_count, title, summary, summary_model, summarized_at, created_at \
@@ -481,6 +455,9 @@ pub async fn resessionize(pool: &PgPool, conversation_id: &str, from: Option<Dat
         .await?;
 
     let mut outcome = Outcome::default();
+    // Old ids that a new session kept, and those of them that lost members.
+    let mut kept_ids: Vec<String> = Vec::new();
+    let mut lost_ids: Vec<String> = Vec::new();
     for (n, c) in cuts.iter().enumerate() {
         let members = &msgs[c.members.clone()];
         let first = &members[0];
@@ -489,6 +466,12 @@ pub async fn resessionize(pool: &PgPool, conversation_id: &str, from: Option<Dat
         // A carried session that lost a member drops what was written from it.
         let lost = lost_members(&shared[n], carried[n], |o| old[o].member_count);
         let id = kept.map_or_else(|| mint("msess", conversation_id), |o| o.id.clone());
+        if kept.is_some() {
+            kept_ids.push(id.clone());
+            if lost {
+                lost_ids.push(id.clone());
+            }
+        }
 
         let is_last = n + 1 == cuts.len();
         let boundary = ctx.nights.next_after(last.at);
@@ -567,9 +550,72 @@ pub async fn resessionize(pool: &PgPool, conversation_id: &str, from: Option<Dat
             outcome.exchanges += 1;
         }
     }
+    // Links follow their sessions: a session that is gone takes its links with
+    // it, and one that lost members keeps them without the reason, which was
+    // written from its words.
+    let gone: Vec<String> = old_ids.iter().filter(|o| !kept_ids.contains(o)).cloned().collect();
+    sqlx::query(
+        "DELETE FROM wiki_session_links \
+         WHERE (from_ontology = $1 AND from_id = ANY($2)) OR (to_ontology = $1 AND to_id = ANY($2))",
+    )
+    .bind(ONTOLOGY)
+    .bind(&gone)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "UPDATE wiki_session_links SET reason = NULL, updated_at = now() \
+         WHERE reason IS NOT NULL \
+           AND ((from_ontology = $1 AND from_id = ANY($2)) OR (to_ontology = $1 AND to_id = ANY($2)))",
+    )
+    .bind(ONTOLOGY)
+    .bind(&lost_ids)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
-    outcome.removed = old.len().saturating_sub(carried.iter().flatten().count());
+    outcome.removed = gone.len();
     Ok(outcome)
+}
+
+/// One conversation's messages in order, from `from` and up to `to` (each
+/// open when `None`).
+pub(super) async fn load_messages(
+    pool: &PgPool,
+    conversation_id: &str,
+    from: Option<DateTime<Utc>>,
+    to: Option<DateTime<Utc>>,
+) -> Result<Vec<Msg>> {
+    let rows = sqlx::query(
+        "SELECT id, occurred_at, \
+                COALESCE(metadata->>'reaction_type', '0') NOT IN ('0', '') AS is_reaction, \
+                COALESCE(is_group_message, false) AS is_group, \
+                (metadata->>'is_from_me') = 'true' AS from_me, \
+                from_name, body, source_provider \
+         FROM data_communication_message \
+         WHERE conversation_id = $1 AND ($2::timestamptz IS NULL OR occurred_at >= $2) \
+           AND ($3::timestamptz IS NULL OR occurred_at <= $3) \
+         ORDER BY occurred_at, id",
+    )
+    .bind(conversation_id)
+    .bind(from)
+    .bind(to)
+    .fetch_all(pool)
+    .await?;
+    let mut msgs = Vec::with_capacity(rows.len());
+    for r in &rows {
+        msgs.push(Msg {
+            id: r.try_get("id")?,
+            at: r.try_get("occurred_at")?,
+            is_reaction: r.try_get("is_reaction")?,
+            is_group: r.try_get("is_group")?,
+            // Absent outside iMessage: a sync that does not say treats every
+            // message as someone else's, and the name says who.
+            from_me: r.try_get::<Option<bool>, _>("from_me")?.unwrap_or(false),
+            from_name: r.try_get("from_name")?,
+            body: r.try_get("body")?,
+            provider: r.try_get("source_provider")?,
+        });
+    }
+    Ok(msgs)
 }
 
 /// Whether a piece that kept old piece `carried`'s id has fewer of its members
@@ -587,7 +633,7 @@ fn mint(prefix: &str, parent: &str) -> String {
 
 /// The session's words in order, for search: one line per turn, reactions
 /// left out.
-fn content(members: &[Msg]) -> String {
+pub(super) fn content(members: &[Msg]) -> String {
     members
         .iter()
         .filter(|m| !m.is_reaction)
@@ -758,8 +804,9 @@ pub async fn rebuild_span(pool: &PgPool, from: DateTime<Utc>, to: DateTime<Utc>)
     Ok(outcome)
 }
 
-/// Run the pass every [`TICK`] in the background. The first pass runs at once;
-/// on a server with no sessions it cuts every conversation from its start.
+/// Run the pass every [`TICK`] in the background, then title what closed
+/// ([`super::summaries`]). The first pass runs at once; on a server with no
+/// sessions it cuts every conversation from its start.
 pub fn spawn(pool: PgPool) {
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(TICK);
@@ -784,6 +831,20 @@ pub fn spawn(pool: PgPool) {
                 }
                 // `since` stays where it was, so the next pass covers this one.
                 Err(e) => tracing::warn!(error = %e, "message session pass failed"),
+            }
+            // Then title what closed, on the Lite slot. A failure leaves the
+            // conversations untitled and is tried again later.
+            let since = Utc::now() - super::summaries::RECENT;
+            match super::summaries::run_pass(&pool, since, super::summaries::PER_PASS, true).await {
+                Ok(o) if o.asked > 0 => tracing::info!(
+                    asked = o.asked,
+                    written = o.written,
+                    moved = o.moved,
+                    failed = o.failed,
+                    "message conversations titled"
+                ),
+                Ok(_) => {}
+                Err(e) => tracing::warn!(error = %e, "message conversation titles failed"),
             }
         }
     });

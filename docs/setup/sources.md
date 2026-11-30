@@ -1,7 +1,7 @@
 ---
 title: How sources work
 description: Connect the accounts and devices your Virtues server reads from - iPhone, Mac, Google, Notion, Strava, banks, meeting notes from Fathom, Fireflies.ai and Granola, GitHub stars, X bookmarks, Instagram saves, past chats, and downloads from Spotify, Amazon, Discord and Slack - and the tools your assistant can use, from the Sources page.
-updated: 2026-11-29
+updated: 2026-11-30
 ---
 
 A source is something your server reads from: a device, an account, or an
@@ -41,7 +41,10 @@ yet. Your iPhone sends more than any account.
   stays.
 - **Mac:** messages, the apps you use and your browsing, collected by the
   Virtues desktop app. What it may read depends on the permissions you grant
-  in System Settings on that Mac.
+  in System Settings on that Mac. Your server groups your messages into
+  conversations, one per chat per day. For each one with three or more
+  messages, a model provider reads its messages and the names in it and
+  writes a title and a short summary, which your server keeps.
 - **Google:** your mail and calendar.
 - **Notion:** your pages and databases.
 - **Strava:** your runs, rides and swims.

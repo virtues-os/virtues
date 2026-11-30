@@ -463,6 +463,19 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
             }
         }
 
+        Commands::SummarizeConversations { days, limit } => {
+            virtues.database.connect().await?;
+            let since = chrono::Utc::now() - chrono::Duration::days(days);
+            let o = crate::sessionize::summaries::run_pass(virtues.database.pool(), since, limit, false).await?;
+            println!(
+                "Asked about {} conversations: {} titled, {} changed while asked and left for later, {} failed.",
+                o.asked, o.written, o.moved, o.failed
+            );
+            if o.failed > 0 {
+                std::process::exit(1);
+            }
+        }
+
         Commands::SessionCheck { days } => {
             virtues.database.connect().await?;
             session_check::check(virtues.database.pool(), days).await?;
