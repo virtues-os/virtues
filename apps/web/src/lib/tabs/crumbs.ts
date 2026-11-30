@@ -26,7 +26,7 @@ export interface Crumb {
 export type CrumbMenu =
 	| { kind: 'thread'; id: string }
 	| { kind: 'pages' }
-	| { kind: 'applets' }
+	| { kind: 'sites' }
 	/** A sidebar mode's rows: all of them by heading, or one heading's. */
 	| { kind: 'mode'; mode: 'settings' | 'wiki' | 'storage'; group?: string }
 	/** Choices a view gives its own page segment, such as the Inbox's views.
@@ -57,7 +57,7 @@ export interface CrumbPath {
 const DOORS: { prefixes: string[]; root: Crumb; glyph: string }[] = [
 	{ prefixes: ['/page'], root: { label: 'Pages', route: '/page', menu: { kind: 'pages' } }, glyph: 'pages' },
 	{ prefixes: ['/threads', '/thread', '/task', '/insight'], root: threadsCrumb(), glyph: 'projects' },
-	{ prefixes: ['/sites', '/site', '/applets', '/applet'], root: { label: 'Sites', route: '/sites', menu: { kind: 'applets' } }, glyph: 'applets' },
+	{ prefixes: ['/sites', '/site'], root: { label: 'Sites', route: '/sites', menu: { kind: 'sites' } }, glyph: 'skills' },
 ];
 
 /** Wiki entity routes that are not under their row's href. */
