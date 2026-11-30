@@ -506,6 +506,7 @@
 			class="row"
 			class:row-heading={block.kind === "heading"}
 			class:row-table={block.kind === "table"}
+			class:row-drawn={block.kind === "figure"}
 			class:row-figure={block.markdown.startsWith("![")}
 			data-block={block.kind === "paragraph" ? i : null}
 		>
@@ -611,10 +612,16 @@
 		align-items: start;
 	}
 
-	/* The article's own spacing lives in Markdown's article register; a block
-	   here is one paragraph, so its first/last margins are the rhythm. */
 	.text :global(.markdown > :first-child) {
 		margin-top: 0;
+	}
+
+	/* Each block is a row of its own, so prose.css's gap between sibling
+	   blocks never applies here and the rows carry it: one line of the
+	   article's text. A heading, a drawn figure, a photo's caption and the
+	   lead bring their own space. */
+	.row:not(.row-heading, .row-drawn, .row-figure, .row-lead) + .row:not(.row-heading, .row-drawn) {
+		margin-top: var(--md-article-size);
 	}
 
 	.row-heading .text :global(h2) {
@@ -880,9 +887,10 @@
 			display: none;
 		}
 
+		/* Under its passage. The gap to the next block is that row's. */
 		.margin {
 			padding-top: 0;
-			margin: -0.5rem 0 1rem;
+			margin: 0.25rem 0 0;
 		}
 
 		.row-heading .margin {

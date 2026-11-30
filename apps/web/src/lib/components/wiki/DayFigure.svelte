@@ -167,7 +167,7 @@
 				<MovementMap track={route.long.track} stops={route.long.stops} height={220} interactive={false} />
 			{/if}
 		</div>
-		<figcaption>Where your phone was.{#if route.quiet} Dashed where it went quiet.{/if}</figcaption>
+		<figcaption>Where your phone was.{#if route.quiet}{" "}Dashed where it went quiet.{/if}</figcaption>
 	</figure>
 {:else if kind === "thread" && lines.length}
 	<figure class="day-figure fig-thread">

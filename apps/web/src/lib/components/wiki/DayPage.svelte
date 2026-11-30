@@ -1805,6 +1805,13 @@
 		color: var(--color-foreground-subtle);
 	}
 
+	/* The weather arrives as one item holding its dot, so the dot is spaced
+	   from the weather as the items are from each other. */
+	.dateline > span {
+		display: inline-flex;
+		gap: 0.45rem;
+	}
+
 	.dateline .dot {
 		color: var(--color-foreground-disabled);
 	}
