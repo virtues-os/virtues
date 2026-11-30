@@ -69,6 +69,7 @@ pub fn routes() -> Router<AppState> {
         // (safe to call again) and read what it has made (api/setup_pass.rs).
         .route("/api/setup/pass",              post(crate::api::setup_pass::start_handler))
         .route("/api/setup/meet",              get(crate::api::setup_pass::meet_handler))
+        .route("/api/setup/readiness",         get(crate::api::setup_ready::readiness_handler))
         // Profile API
         .route(
             "/api/profile",

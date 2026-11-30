@@ -6,13 +6,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, unmount } from 'svelte';
 
-const api = vi.hoisted(() => ({ getSetupMeet: vi.fn() }));
+const api = vi.hoisted(() => ({ getSetupMeet: vi.fn(), getSetupReadiness: vi.fn(), startSetupPass: vi.fn() }));
 vi.mock('$lib/api/client', () => api);
 const sonner = vi.hoisted(() => ({ toast: vi.fn() }));
 vi.mock('svelte-sonner', () => sonner);
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 
-const { default: MeetReadyNotice, markMeetSeen } = await import('./MeetReadyNotice.svelte');
+const { default: MeetReadyNotice, markMeetSeen, markMeetSkipped } = await import('./MeetReadyNotice.svelte');
 
 const START = '2030-03-04T10:00:00Z';
 const meet = (pass: string, compose: string | null) => ({
@@ -29,6 +29,8 @@ beforeEach(() => {
 	vi.useFakeTimers();
 	localStorage.clear();
 	api.getSetupMeet.mockReset();
+	api.getSetupReadiness.mockReset();
+	api.startSetupPass.mockReset().mockResolvedValue({ started_at: START });
 	sonner.toast.mockReset();
 });
 afterEach(() => {
@@ -63,12 +65,26 @@ describe('MeetReadyNotice', () => {
 		expect(sonner.toast).not.toHaveBeenCalled();
 	});
 
+	it('after a skip, starts the pass once there is enough to read', async () => {
+		markMeetSkipped();
+		api.getSetupMeet.mockResolvedValue(meet('not_started', null));
+		api.getSetupReadiness
+			.mockResolvedValueOnce({ enough_days: true, sources: ['messages'] })
+			.mockResolvedValue({ enough_days: true, sources: ['messages', 'health'] });
+		open();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(api.startSetupPass).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(5 * 60_000);
+		expect(api.startSetupPass).toHaveBeenCalledOnce();
+	});
+
 	it('stops checking when there is no pass', async () => {
 		api.getSetupMeet.mockResolvedValue(meet('not_started', null));
 		open();
 		await vi.advanceTimersByTimeAsync(0);
 		await vi.advanceTimersByTimeAsync(120_000);
 		expect(api.getSetupMeet).toHaveBeenCalledOnce();
+		expect(api.startSetupPass).not.toHaveBeenCalled();
 		expect(sonner.toast).not.toHaveBeenCalled();
 	});
 });

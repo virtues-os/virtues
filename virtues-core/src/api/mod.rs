@@ -26,6 +26,8 @@ pub mod style_preview;
 pub mod setup;
 pub mod setup_meet;
 pub mod setup_pass;
+pub mod setup_ready;
+pub mod setup_wall;
 pub mod owner_proof;
 pub mod web_bundle;
 pub mod chat;

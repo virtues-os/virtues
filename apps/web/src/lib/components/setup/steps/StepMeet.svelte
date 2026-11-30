@@ -28,11 +28,13 @@
 -->
 <script lang="ts">
 	import { onDestroy, onMount } from "svelte";
-	import { ApiError, getSetupMeet, startSetupPass, type SetupMeet, type ThreadSuggestion } from "$lib/api/client";
+	import { goto } from "$app/navigation";
+	import { ApiError, getSetupMeet, getSetupReadiness, startSetupPass, type SetupMeet, type ThreadSuggestion } from "$lib/api/client";
 	import { setup } from "../setup.svelte";
 	import MeetWait from "../meet/MeetWait.svelte";
 	import MeetWall from "../meet/MeetWall.svelte";
-	import { markMeetSeen } from "../meet/MeetReadyNotice.svelte";
+	import { markMeetSeen, markMeetSkipped } from "../meet/MeetReadyNotice.svelte";
+	import MeetGate, { type GateSource } from "../meet/MeetGate.svelte";
 	import MeetThreads from "../meet/MeetThreads.svelte";
 
 	interface Props {
@@ -74,7 +76,12 @@
 		if (compose) return compose.state !== "done" && compose.state !== "skipped";
 		return !meet.days.some((d) => d.state === "written");
 	});
-	const phase = $derived(unavailable && !meet ? "unavailable" : waiting ? "wait" : onThreads ? "threads" : "wall");
+	/** Little to read yet: the gate stands before the pass starts. */
+	let gate = $state<{ has: string[]; missing: GateSource[] } | null>(null);
+	let gateBusy = $state(false);
+	const phase = $derived(
+		gate ? "gate" : unavailable && !meet ? "unavailable" : waiting ? "wait" : onThreads ? "threads" : "wall",
+	);
 
 	// ── suggestions ───────────────────────────────────────────────────────
 	/** The suggestions as shown: one keeps its place once read, until the
@@ -125,21 +132,77 @@
 		return e instanceof ApiError && e.status === 404;
 	}
 
+	/** The wall's sources only an iPhone sends. */
+	const PHONE_SOURCES = ["health", "places", "photos"];
+	/** What your server already has, in words, by source id. */
+	const HAS_WORDS: Record<string, string> = {
+		messages: "your messages",
+		calendar: "your calendar",
+		browser: "your Safari history",
+		mail: "your mail",
+		health: "your health data",
+		places: "the places you went",
+		photos: "your photos",
+		bank: "your bank",
+	};
+
+	/** Before a pass that has not started: whether there is enough to read.
+	 *  A server without the question, or a pass already under way, goes
+	 *  straight on. */
+	async function needsGate(): Promise<boolean> {
+		try {
+			if ((await getSetupMeet()).pass.state !== "not_started") return false;
+			const ready = await getSetupReadiness();
+			const phone = ready.sources.some((s) => PHONE_SOURCES.includes(s)) || !!setup.iphone;
+			if (ready.enough_days && phone) return false;
+			const missing: GateSource[] = [];
+			if (!phone) missing.push("phone");
+			if (!ready.sources.includes("mail")) missing.push("mail");
+			if (!ready.sources.includes("bank")) missing.push("bank");
+			gate = { has: ready.sources.map((s) => HAS_WORDS[s]).filter(Boolean), missing };
+			return true;
+		} catch {
+			return false;
+		}
+	}
+
+	/** Start the pass, then read what it makes. */
+	async function begin() {
+		try {
+			await startSetupPass();
+			started = true;
+		} catch (e) {
+			// A server older than the pass has nothing to read either.
+			if (isMissing(e)) {
+				unavailable = true;
+				return;
+			}
+			// A pass that could not start reads as not started: the read
+			// below shows it.
+		}
+		if (live) await read();
+	}
+
+	async function continueAnyway() {
+		gateBusy = true;
+		gate = null;
+		await begin();
+		gateBusy = false;
+	}
+
+	function skipForNow() {
+		markMeetSkipped();
+		onenter("/chat");
+	}
+
+	function connect(source: GateSource) {
+		void goto(source === "phone" ? "/onboarding/phone" : "/onboarding/more");
+	}
+
 	onMount(() => {
 		void (async () => {
-			try {
-				await startSetupPass();
-				started = true;
-			} catch (e) {
-				// A server older than the pass has nothing to read either.
-				if (isMissing(e)) {
-					unavailable = true;
-					return;
-				}
-				// A pass that could not start reads as not started: the read
-				// below shows it.
-			}
-			if (live) await read();
+			if (await needsGate()) return;
+			await begin();
 		})();
 	});
 
@@ -157,7 +220,9 @@
 </script>
 
 <div class="meet-ground">
-	{#if phase === "wait"}
+	{#if phase === "gate" && gate}
+		<MeetGate has={gate.has} missing={gate.missing} onconnect={connect} oncontinue={continueAnyway} onskip={skipForNow} busy={gateBusy || entering} />
+	{:else if phase === "wait"}
 		<MeetWait {meet} onleave={() => onenter("/chat")} leaving={entering} />
 	{:else if phase === "threads"}
 		<MeetThreads {ordinary} tasks={meet?.compose?.tasks ?? {}} {onenter} {entering} />

@@ -76,8 +76,7 @@ anywhere.
    Agent or OpenClaw, the same step brings in the chats they keep on this
    Mac.
 10. At **Add other connections**, connect any other account you use, or
-    choose **Skip for now**. You can add more later in Sources. When you move
-    on, your server starts writing your last week.
+    choose **Skip for now**. You can add more later in Sources.
 11. At **Meet yourself**, read what your server has found so far.
     [Meet yourself](/docs/setup/meet-yourself) explains the page. Choose
     **Open Virtues**.

@@ -478,25 +478,40 @@ sheet.
   400 a server sends while AI is not connected, is logged and does not stop
   the step.
 - **Meet yourself** (`steps/StepMeet.svelte`, the parts in `setup/meet/`)
-  calls `POST /api/setup/pass` again (the call is idempotent) and reads
-  `GET /api/setup/meet` every five seconds while the pass runs. It has three
-  phases over the plaster ground, with no SetupBar:
+  is the one place that starts the pass (`POST /api/setup/pass`, which is
+  idempotent; Connections no longer does), and reads `GET /api/setup/meet`
+  every five seconds while the pass runs. It has four phases over the
+  plaster ground, with no SetupBar:
+  - **Gate** (`MeetGate`), before a pass that has not started, when
+    `GET /api/setup/readiness` (`api::setup_ready`) says fewer than three of
+    the last seven days have enough for a page, or nothing has come from an
+    iPhone. It names the sources the server has and a row for each that
+    would add the most (iPhone, mail, bank), never a count. **Continue with
+    what's here** starts the pass. **Skip for now** enters the app and
+    records the skip on the device; the app shell's `MeetReadyNotice` then
+    asks readiness every five minutes, starts the pass once there is
+    enough, and says when Meet yourself is ready.
   - **Wait** (`MeetWait`) while the pass composes: on a server with the
     compose step, until `compose.state` is `done` or `skipped`; on an older
     one, until a day is written. It lists the pass's steps in order with the
     newest written day and the next, and a ring per source (`MeetRings`)
     that says reading or read, with no number. "Open Virtues now" leaves.
   - **Wall** (`MeetWall`): glass cards on one draggable plane, one column
-    below 900px. "Meet yourself" stands in the middle with the compose
-    step's two sentences (`now_line`, `always_line`), the week as day
-    tiles above it and the first read below. The left side is "Over the
-    years": favorites from any year, `compose.years` (calendar places you
-    go back to, people who have written for years, with the year), and the
-    findings. The right side is "This week": `wall.sleep` (each night
-    beside your usual range), named places, the skill's discoveries,
-    threads, the quote, coming up and the days' people. Welcome's answer
-    orders each side (`YEARS_ORDER`, `WEEKS_ORDER`). **Get started** goes
-    to the threads, or reads **Open Virtues** when there are none.
+    below 900px. Every line a model wrote stands beside its record.
+    "Meet yourself" is in the middle with `now_line` and its records as
+    chips (`now_receipts`, resolved in code from the sentence's citations:
+    a day page, or a thread's evidence), `always_line`, and the first read
+    below. There is no day strip. The left side is the week as pictures
+    read in code (`api::setup_wall`): the calendar as blocks a day
+    (`wall.week`), who you talked with and their latest message
+    (`wall.talked`), `wall.sleep`, the hours you write as shade
+    (`wall.hours`), named places, coming up, and a card for what the server
+    can't see until an iPhone sends. The right side is the threads with
+    their evidence, the skill's discoveries that name a record, the quote,
+    favorites, `compose.years` and the findings. Welcome's answer orders
+    each side (`WEEK_ORDER`, `REST_ORDER`), and one empty side gives its
+    room to the other. **Get started** goes to the threads, or reads
+    **Open Virtues** when there are none.
   - **Threads** (`MeetThreads`): a checkbox per suggestion. A checked one
     shows its first tasks, each kept until unchecked. **Start and open
     Virtues** accepts each checked suggestion with its kept `task_ids` and

@@ -111,6 +111,14 @@ pub struct Wall {
     pub sources: Vec<Source>,
     /// Each night of the week, beside your usual range.
     pub sleep: Option<SleepWeeks>,
+    /// The week on your calendar, its timed events by day.
+    pub week: Option<Vec<crate::api::setup_wall::WeekDay>>,
+    /// The hours of the day you sent messages, each as a share of the
+    /// busiest hour.
+    pub hours: Option<Vec<f32>>,
+    /// The people who wrote to you in the week, by name, each with their
+    /// latest message.
+    pub talked: Vec<crate::api::setup_wall::Person>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -211,6 +219,8 @@ pub struct Compose {
     pub state: String,
     /// Your life right now, in one sentence.
     pub now_line: Option<String>,
+    /// The records that sentence rests on.
+    pub now_receipts: Vec<crate::api::setup_wall::Receipt>,
     /// What has run through it for years, in one sentence.
     pub always_line: Option<String>,
     pub first_read: Option<FirstRead>,
@@ -253,6 +263,12 @@ pub struct Discovery {
 
 /// The wall's cards from existing tables, for the pass whose week
 /// begin at `since`. `tz` is the home zone days are read in.
+/// The most records shown under the sentence about now.
+const MAX_RECEIPTS: usize = 3;
+
+/// The pass's window, in days (`setup_pass::DAYS`).
+const WEEK_DAYS: i64 = 7;
+
 pub async fn wall(pool: &PgPool, since: DateTime<Utc>, tz: Tz) -> Result<Wall> {
     let now = Utc::now();
     Ok(Wall {
@@ -262,6 +278,9 @@ pub async fn wall(pool: &PgPool, since: DateTime<Utc>, tz: Tz) -> Result<Wall> {
         photos: photos(pool, now, tz).await?,
         sources: sources(pool).await?,
         sleep: sleep_weeks(pool, since, now, tz).await?,
+        week: crate::api::setup_wall::week(pool, since, WEEK_DAYS, tz).await?,
+        hours: crate::api::setup_wall::hours(pool, since, tz).await?,
+        talked: crate::api::setup_wall::talked(pool, since, tz).await?,
     })
 }
 
@@ -573,19 +592,21 @@ pub async fn composed(pool: &PgPool) -> Result<Compose> {
         Option<String>,
         Option<String>,
         sqlx::types::Json<Years>,
+        sqlx::types::Json<Vec<crate::api::setup_wall::Receipt>>,
     );
     let row: Option<Row> = sqlx::query_as(
-        "SELECT state, first_read_page_id, quote_text, quote_day, now_line, always_line, years \
+        "SELECT state, first_read_page_id, quote_text, quote_day, now_line, always_line, years, now_receipts \
          FROM app_setup_meet WHERE id = 'meet'",
     )
     .fetch_optional(pool)
     .await?;
-    let Some((state, page_id, quote_text, quote_day, now_line, always_line, years)) = row else {
+    let Some((state, page_id, quote_text, quote_day, now_line, always_line, years, now_receipts)) = row else {
         // A pass begun before this step has no row. Its own state is done,
         // so the page shows the wall without waiting on this one.
         return Ok(Compose {
             state: "waiting".into(),
             now_line: None,
+            now_receipts: Vec::new(),
             always_line: None,
             first_read: None,
             quote: None,
@@ -631,7 +652,7 @@ pub async fn composed(pool: &PgPool) -> Result<Compose> {
     .into_iter()
     .map(|(id, title, line, routes)| Discovery { id, title, line, routes })
     .collect();
-    Ok(Compose { state, now_line, always_line, first_read, quote, tasks, discoveries, years: years.0 })
+    Ok(Compose { state, now_line, now_receipts: now_receipts.0, always_line, first_read, quote, tasks, discoveries, years: years.0 })
 }
 
 /// A page's first paragraph as plain text, for the card under the title,
@@ -673,7 +694,7 @@ pub async fn reset(tx: &mut sqlx::PgConnection) -> Result<()> {
     sqlx::query(
         "INSERT INTO app_setup_meet (id, state) VALUES ('meet', 'waiting') \
          ON CONFLICT (id) DO UPDATE SET state = 'waiting', outcome = NULL, first_read_page_id = NULL, \
-           quote_text = NULL, quote_day = NULL, now_line = NULL, always_line = NULL, years = '{}', \
+           quote_text = NULL, quote_day = NULL, now_line = NULL, always_line = NULL, years = '{}', now_receipts = '[]', \
            started_at = now(), ended_at = NULL, discoveries_started_at = NULL, discoveries_ended_at = NULL",
     )
     .execute(&mut *tx)
@@ -849,7 +870,7 @@ const SYSTEM_PROMPT: &str = r#"You read what one person's server made in its fir
 
 Each line in the digest starts with a handle in brackets: days [d1], findings [f1], suggested threads [s1], each thread's evidence [s1.e1], and the longer history [y1]. Cite by handle only, and only handles that are in the digest. Never describe anything the cited lines do not show.
 
-1. now: one sentence that starts "Right now you're" and says what this person's life is about this week, with the specific things in it: what they are in the middle of, where their days went. 30 words at most. Cite the days, findings or threads it rests on.
+1. now: one sentence that starts "Right now you're" and says what this person's life is about this week, with the specific things in it: what they are in the middle of, where their days went. 30 words at most. Cite what it rests on, preferring a thread's evidence lines ([s1.e2]) over whole days, since the page shows each cited record beside the sentence.
 2. always: one sentence that starts "For years:" and names the people, places or habits that run through the [y] lines. 25 words at most. Cite the [y] lines it rests on. Return null if there are no [y] lines or nothing clear runs through them.
 3. first_read: what this week was like, written to the person as "you". A title of four to ten words, sentence case, with no period. Then two or three short paragraphs, 220 words at most in all. Each paragraph cites the days or findings it rests on. Be plain, warm and specific, and do not flatter. If the digest has fewer than three days, return null for first_read.
 4. quote: one sentence copied exactly, character for character, from one day's text: a vivid, ordinary moment, never a judgment of the person. Give the day's handle and the sentence. Return null if none fits.
@@ -928,6 +949,8 @@ fn parse_reply(raw: &str) -> Option<Reply> {
 struct Checked {
     /// The sentence about now, and the one about the years.
     now_line: Option<String>,
+    /// The records the sentence about now cites, in order.
+    now_receipts: Vec<crate::api::setup_wall::Receipt>,
     always_line: Option<String>,
     /// Title, and paragraphs with the day indexes each cites.
     read: Option<(String, Vec<(String, Vec<usize>)>)>,
@@ -975,9 +998,20 @@ fn check(reply: Reply, input: &Input) -> Checked {
     let thread_ok = |h: &str| h.strip_prefix('s').and_then(|n| n.parse::<usize>().ok()).is_some_and(|n| (1..=input.threads.len()).contains(&n));
     let year_count = input.year_lines().len();
     let year_ok = |h: &str| h.strip_prefix('y').and_then(|n| n.parse::<usize>().ok()).is_some_and(|n| (1..=year_count).contains(&n));
-    out.now_line = reply
-        .now
-        .and_then(|l| checked_line(l, "Right now", 30, &|h| day_of(h).is_some() || finding_ok(h) || thread_ok(h)));
+    let evidence_of = |h: &str| -> Option<(usize, usize)> {
+        let (t, e) = h.strip_prefix('s')?.split_once(".e")?;
+        let (t, e) = (t.parse::<usize>().ok()?.checked_sub(1)?, e.parse::<usize>().ok()?.checked_sub(1)?);
+        (t < input.threads.len() && e < input.threads[t].evidence.len()).then_some((t, e))
+    };
+    if let Some(line) = reply.now {
+        let cited: Vec<String> = line.cite.iter().filter_map(handle).collect();
+        out.now_line = checked_line(line, "Right now", 30, &|h| {
+            day_of(h).is_some() || finding_ok(h) || thread_ok(h) || evidence_of(h).is_some()
+        });
+        if out.now_line.is_some() {
+            out.now_receipts = now_receipts(&cited, input, &day_of, &evidence_of);
+        }
+    }
     out.always_line = reply.always.and_then(|l| checked_line(l, "For years", 25, &year_ok));
 
     if input.days.len() >= MIN_DAYS_FOR_READ {
@@ -1094,6 +1128,48 @@ fn page_content(paragraphs: &[(String, Vec<usize>)], days: &[DayPage]) -> String
         .join("\n\n")
 }
 
+/// The records a sentence's citations name, at most [`MAX_RECEIPTS`], each
+/// once: a day page for a day, a thread's evidence for a thread (its first
+/// line) or for one of its lines. A finding has no record of its own and
+/// shows as its own card.
+fn now_receipts(
+    cited: &[String],
+    input: &Input,
+    day_of: &dyn Fn(&str) -> Option<usize>,
+    evidence_of: &dyn Fn(&str) -> Option<(usize, usize)>,
+) -> Vec<crate::api::setup_wall::Receipt> {
+    let mut out: Vec<crate::api::setup_wall::Receipt> = Vec::new();
+    for h in cited {
+        let receipt = if let Some(d) = day_of(h) {
+            let day = &input.days[d];
+            Some(crate::api::setup_wall::Receipt {
+                label: format!("Day page · {}", day.date.weekday_name()),
+                text: String::new(),
+                route: format!("/day/day_{}", day.date.format("%Y-%m-%d")),
+            })
+        } else {
+            evidence_of(h)
+                .or_else(|| {
+                    let t = h.strip_prefix('s')?.parse::<usize>().ok()?.checked_sub(1)?;
+                    (t < input.threads.len() && !input.threads[t].evidence.is_empty()).then_some((t, 0))
+                })
+                .map(|(t, e)| {
+                    let (text, route) = &input.threads[t].evidence[e];
+                    crate::api::setup_wall::receipt_for(route, text)
+                })
+        };
+        if let Some(r) = receipt {
+            if !out.iter().any(|o| o.route == r.route) {
+                out.push(r);
+            }
+        }
+        if out.len() == MAX_RECEIPTS {
+            break;
+        }
+    }
+    out
+}
+
 /// An evidence line as a task's "from" label, cut at a word near 60
 /// characters.
 fn from_label(text: &str) -> String {
@@ -1150,13 +1226,14 @@ async fn store(pool: &PgPool, input: &Input, checked: Checked) -> Result<()> {
     }
     sqlx::query(
         "UPDATE app_setup_meet SET state = 'done', outcome = NULL, first_read_page_id = $1, quote_text = $2, \
-           quote_day = $3, now_line = $4, always_line = $5, ended_at = now() WHERE id = 'meet'",
+           quote_day = $3, now_line = $4, always_line = $5, now_receipts = $6, ended_at = now() WHERE id = 'meet'",
     )
     .bind(page_id)
     .bind(quote_text)
     .bind(quote_day)
     .bind(&checked.now_line)
     .bind(&checked.always_line)
+    .bind(sqlx::types::Json(&checked.now_receipts))
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -1609,6 +1686,27 @@ mod tests {
 
         let unasked = reply(r#"{"now":{"text":"You are packing boxes and walking the river path.","cite":["d1"]}}"#);
         assert_eq!(check(unasked, &input()).now_line, None, "it starts as asked");
+    }
+
+    #[test]
+    fn the_sentence_about_now_carries_the_records_it_cites() {
+        let r = reply(
+            r#"{"now":{"text":"Right now you're packing boxes and walking the river path before work.","cite":["s1.e2","d1","s1.e2","s1"]}}"#,
+        );
+        let c = check(r, &input());
+        let routes: Vec<&str> = c.now_receipts.iter().map(|r| r.route.as_str()).collect();
+        assert_eq!(
+            routes,
+            ["/record/communication_email/e1", "/day/day_2030-03-01", "/record/communication_message/m1"],
+            "evidence, then the day, each once, then the thread's first line"
+        );
+        assert_eq!(c.now_receipts[0].label, "Mail");
+        assert_eq!(c.now_receipts[1].label, "Day page · Friday");
+
+        let unknown = reply(r#"{"now":{"text":"Right now you're packing boxes and walking the river path before work.","cite":["s1.e9"]}}"#);
+        let c = check(unknown, &input());
+        assert_eq!(c.now_line, None, "an evidence line the digest did not show is not a citation");
+        assert!(c.now_receipts.is_empty());
     }
 
     #[test]

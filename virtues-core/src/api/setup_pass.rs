@@ -1160,9 +1160,9 @@ mod tests {
                 "days": [],
                 "findings": [],
                 "suggestions": { "ordinary": [], "sensitive": [] },
-                "wall": { "coming_up": [], "places": [], "people": [], "photos": [], "sleep": null },
+                "wall": { "coming_up": [], "places": [], "people": [], "photos": [], "sleep": null, "week": null, "hours": null, "talked": [] },
                 "compose": {
-                    "state": "waiting", "now_line": null, "always_line": null, "first_read": null, "quote": null,
+                    "state": "waiting", "now_line": null, "now_receipts": [], "always_line": null, "first_read": null, "quote": null,
                     "tasks": {}, "discoveries": [], "years": { "people": [], "places": [] },
                 },
             })
@@ -1194,9 +1194,9 @@ mod tests {
             k
         };
         assert_eq!(keys(&v), ["compose", "days", "findings", "pass", "suggestions", "wall"]);
-        assert_eq!(keys(&v["compose"]), ["always_line", "discoveries", "first_read", "now_line", "quote", "state", "tasks", "years"]);
+        assert_eq!(keys(&v["compose"]), ["always_line", "discoveries", "first_read", "now_line", "now_receipts", "quote", "state", "tasks", "years"]);
         assert_eq!(v["compose"]["state"], "waiting", "begin opens the compose step");
-        assert_eq!(keys(&v["wall"]), ["coming_up", "people", "photos", "places", "sleep", "sources"]);
+        assert_eq!(keys(&v["wall"]), ["coming_up", "hours", "people", "photos", "places", "sleep", "sources", "talked", "week"]);
         assert_eq!(v["pass"]["state"], "running");
         assert!(v["pass"]["started_at"].is_string());
 
