@@ -50,3 +50,14 @@ The relay stays on its own server. The two items still open are in
   channel and logs when it has nowhere to post. Failure class: an alert path
   that returns quietly when unconfigured looks, from the code, exactly like
   one that works; send one and read it back.
+- **2026-11-29, the intranet moved onto the dedicated server.** Its VPS was
+  needed for other use and no new VPS could be ordered that day. The app and
+  its Postgres now run in Docker beside the API, behind the server's own
+  Caddy; the app's own Caddy was dropped because the server's already holds
+  ports 80 and 443. Every table matched its row count after the copy, the site
+  was down for about two and a half minutes, and its GitHub deploy, health
+  poll, metrics, Slack connection and an off-site backup all worked from the
+  new host. The server's `virtues-health` now checks the intranet, which
+  cannot report on itself from there. The old VPS was then reinstalled. This
+  works against [moving off the dedicated server](../plan/cloud-vps-move-plan.md),
+  which now has to move the intranet as well.

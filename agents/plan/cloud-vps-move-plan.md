@@ -1,10 +1,14 @@
 # Moving the cloud services off the dedicated server
 
-**Written 2026-11-19. Slices 1 and 2 are done; no server is ordered.**
+**Written 2026-11-19, updated 2026-11-30. Slices 1 and 2 are done; no server
+is ordered. The intranet moved onto the dedicated server on 2026-11-29, so it
+now has to move off again before the server is cancelled.**
 atlas, virtues-api and
 their Postgres run on one dedicated server since 2026-09-28
 ([record](../record/cloud-consolidation.md),
 [how it runs](../build/deployment.md#cloud-sidecar-atlas--virtues-api-on-one-server)).
+The operator's intranet runs there too since 2026-11-29: its own VPS was
+freed for other use, and no new VPS could be ordered that day.
 This plan moves them to a small VPS, puts the map files in object storage, and
 cancels the dedicated server. Delete this plan when the server is cancelled;
 what survives is a dated entry in the record and the updated runbook.
@@ -21,6 +25,10 @@ The numbers below were read off the server on 2026-11-19.
 | Map files | 331 GB: two builds of about 165 GB each |
 | Monthly map cut | about 140 GB of scratch, 51 minutes on 8 cores, memory capped at 8 GB |
 
+The intranet, added on 2026-11-29, is a Node app and its own Postgres in
+Docker. Its database was about 120 MB when it moved, and the server's memory
+in use went from about 1.7 GB to 1.9 GB.
+
 The server has 8 cores, 64 GB of memory and 878 GB of disk. The services use
 almost none of it. The map files are the only reason it needs a large disk,
 and files that are written once a month and read by range are what object
@@ -36,7 +44,8 @@ files anywhere but on it.
 | Map files | `/srv/maps` on the server | a private object storage bucket in the VPS's region |
 | Monthly map cut | a timer on the server | a temporary instance that exists only for the run |
 | Database backups | object storage in another region | unchanged |
-| Relay, intranet, review demo | one VPS each | unchanged |
+| Intranet (app and its Postgres) | dedicated server, since 2026-11-29 | open (decision 6) |
+| Relay, review demo | one VPS each | unchanged |
 
 The VPS size is set by the image build. `tools/deploy-service.sh` compiles the
 Rust services on the server, which needs about 4 cores and 8 GB. Running them
@@ -113,6 +122,12 @@ ends a run after five hours, which leaves room for that.
 
 ### 3. The new VPS and a rehearsal
 
+- Check stock before ordering. On 2026-11-29 none of the provider's VPS plans
+  could be ordered for Linux in either US region, and its cheapest dedicated
+  servers were refused at checkout. Its stock API can report a plan as
+  available that checkout then refuses, so a cart preview is the real test.
+- If the intranet comes along (decision 6), size the VPS for it as well. Its
+  image is built on the server too, by its own deploy action.
 - Base setup as in the runbook: SSH by key only, firewall open on 22, 80 and
   443, unattended upgrades, Docker with capped logs, Postgres at the same
   version, Caddy, pgBackRest, `virtues-health` with its alert mail, the
@@ -148,6 +163,14 @@ containers. Anything written after the cutover has to be dumped back first,
 because the ledger is on the VPS by then. The dedicated server stays whole
 until it is cancelled (decision 3).
 
+The intranet moves on its own, before or after, the way it moved onto the
+server: stop its app, dump its database into the new host's copy and compare
+row counts, start the app, add its site to the new host's Caddy, point
+`intranet.virtues.com` at the new host, and change the intranet repo's
+`DEPLOY_HOST` secret. Its two root cron lines (the nightly backup and the
+hourly Stripe sync) and its check in `/etc/virtues/health.d/intranet.sh` move
+with it. The 2026-11-29 move was down for about two and a half minutes.
+
 ### 5. After the cutover
 
 - Remove the directory source from the maps routes, `VIRTUES_MAPS_DIR`, and
@@ -157,8 +180,8 @@ until it is cancelled (decision 3).
 - Update `deployment.md`, `deploy/maps/README.md`, the serving paragraph of
   [record/map-tiles.md](../record/map-tiles.md), and the intranet's Servers
   page (health URL and link size for the new server).
-- Cancel the dedicated server before its next renewal. It renews on the first
-  of each month.
+- Cancel the dedicated server before its next renewal, and only after the
+  intranet is off it. It renews on the first of each month.
 - Add a dated entry to [record/cloud-consolidation.md](../record/cloud-consolidation.md)
   and delete this plan.
 
@@ -171,6 +194,9 @@ until it is cancelled (decision 3).
   upload.
 - The VPS has one virtual disk and no mirror. The provider's daily backup and
   the tested restore cover that; a mirror covered it before.
+- Until the intranet moves off, it shares a server with the billing services,
+  so an outage or a bad deploy of either reaches both. The intranet also
+  cannot report that server down; the relay's health check still does.
 
 ## Decisions for the owner
 
@@ -190,6 +216,10 @@ until it is cancelled (decision 3).
    is not part of these services. Move it, archive it, or delete it.
 5. **Where the copy of the env files lives.** In the backup bucket, encrypted
    with a passphrase only the owner has, or in the owner's password manager.
+6. **Where the intranet goes when the dedicated server is cancelled.** With
+   the services on the new VPS, which keeps one server to pay for, or on a VPS
+   of its own again, which keeps its data and deploy access apart from
+   billing.
 
 ## Not part of this
 
