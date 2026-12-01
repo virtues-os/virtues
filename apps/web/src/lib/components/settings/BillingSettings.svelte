@@ -325,7 +325,7 @@
 	const planHelp = $derived(
 		[
 			subscriptionStore.renewsAt ? `Renews ${day(subscriptionStore.renewsAt)}.` : '',
-			'Includes $20 of AI and web search each month, plus bank data, places, maps and remote access. Need more? Top up anytime, with no markup on AI.',
+			'Includes AI and web search each month, plus bank data, places, maps and remote access. Need more? Top up anytime, with no markup on AI.',
 		]
 			.filter(Boolean)
 			.join(' '),
@@ -389,7 +389,7 @@
 		<SettingRow
 			id="subscription"
 			label="Plan"
-			help="None yet. $29 a month. Includes $20 of AI and web search each month, plus bank data, places, maps and remote access. Need more? Top up anytime, with no markup on AI."
+			help="None yet. $29 a month. Includes AI and web search each month, plus bank data, places, maps and remote access. Need more? Top up anytime, with no markup on AI."
 		>
 			{#if subscribeWaiting}
 				<span class="waiting">Waiting for checkout…</span>
