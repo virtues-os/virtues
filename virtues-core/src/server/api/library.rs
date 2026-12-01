@@ -374,11 +374,11 @@ pub struct EndThreadRequest {
     pub outcome: Option<crate::api::threads::Outcome>,
 }
 
-/// POST /api/threads/:id/archive — end a thread as finished or dropped
-/// (kept, out of the working view). Called again on an ended thread, it
-/// changes only how it ended.
+/// POST /api/threads/:id/archive — end a thread (kept, out of the working
+/// view). The app archives; `finished` is still accepted from older apps.
+/// Called again on an ended thread, it changes only how it ended.
 ///
-/// With no body the thread ends as finished.
+/// With no body the thread is archived.
 pub async fn archive_thread_handler(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -386,7 +386,7 @@ pub async fn archive_thread_handler(
 ) -> Response {
     let outcome = body
         .and_then(|Json(request)| request.outcome)
-        .unwrap_or(crate::api::threads::Outcome::Finished);
+        .unwrap_or(crate::api::threads::Outcome::Archived);
     match crate::api::threads::archive_thread(state.db.pool(), &id, outcome).await {
         Ok(()) => success_message("Thread ended"),
         Err(e) => error_response(e),

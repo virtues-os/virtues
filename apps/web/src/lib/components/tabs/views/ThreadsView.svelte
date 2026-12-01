@@ -3,7 +3,7 @@
 	 * The Threads page: every thread you have, under two tabs.
 	 *
 	 *   Active    open threads
-	 *   Archived  threads you finished or archived
+	 *   Archived  threads you archived, and ones an older app marked finished
 	 *
 	 * Graph, beside the tabs, shows the same threads as a field of points.
 	 * Tasks live in Tasks. The sidebar's Threads heading opens this page. A click opens a thread, J and K

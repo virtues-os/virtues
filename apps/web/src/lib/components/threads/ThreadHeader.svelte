@@ -186,7 +186,7 @@
 	});
 
 	// ── the line ─────────────────────────────────────────────────────────
-	const STATE_WORD: Record<string, string> = { active: 'Active', background: 'Active', finished: 'Finished', archived: 'Archived' };
+	const STATE_WORD: Record<string, string> = { active: 'Active', background: 'Active', finished: 'Archived', archived: 'Archived' };
 
 	// The target date: a date you set, shown as written. The picker starts on
 	// the target's day, or today, and offers the four spans that day sits in.
@@ -525,10 +525,8 @@
 		{#snippet children({ close }: { close: () => void })}
 			<div class="menu" role="menu" aria-label="Where it stands">
 				<MenuItem role="menuitemradio" checked={!ended} label="Active" onclick={() => choose(close, () => (ended ? reopenProject(thread) : undefined))} />
-				<MenuItem role="menuitemradio" checked={current === 'finished'} label="Finished"
-					onclick={() => choose(close, () => (current === 'finished' ? undefined : endProject(thread, 'finished')))} />
-				<MenuItem role="menuitemradio" checked={current === 'archived'} label="Archived"
-					onclick={() => choose(close, () => (current === 'archived' ? undefined : endProject(thread, 'archived')))} />
+				<MenuItem role="menuitemradio" checked={ended} label="Archived"
+					onclick={() => choose(close, () => (ended ? undefined : endProject(thread)))} />
 			</div>
 		{/snippet}
 	</Popover>
@@ -595,9 +593,9 @@
 
 {#if ended}
 	<div class="ended">
-		<Icon icon={current === 'archived' ? 'mynaui:archive' : 'mynaui:check-circle'} width="16" />
+		<Icon icon="mynaui:archive" width="16" />
 		<span>
-			You {current === 'archived' ? 'archived' : 'finished'} this thread on {day(thread.archived_at!)}. Reopen it to add more.
+			You archived this thread on {day(thread.archived_at!)}. Reopen it to add more.
 		</span>
 		<Button variant="secondary" onclick={() => reopenProject(thread)}>Reopen</Button>
 	</div>

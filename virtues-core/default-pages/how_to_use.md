@@ -36,7 +36,7 @@ A thread is something you're in the middle of, like planning a trip or looking f
 
 A thread's page shows its brief, which says what the thread is for. Your assistant follows the brief in every chat in that thread. The page also lists its open tasks and draws a line from the day you started it, through what you added and finished, to what is planned. Drop a chat, a page or a file on a thread's page to add it.
 
-To see every thread, choose Threads in the bar at the top of any thread's page. Active lists the threads you're following now, Passive lists the ones you keep out of the way, and Archived lists the ones you finished or dropped.
+To see every thread, choose Threads in the bar at the top of any thread's page. Active lists the threads you're following now, Passive lists the ones you keep out of the way, and Archived lists the ones you put away.
 
 ## Your Inbox
 

@@ -2,7 +2,7 @@
  * Project Store
  *
  * A project is the "room" a chat lives in: something unresolved the person is
- * working toward, which ends finished or archived. It gathers entities, chats,
+ * working toward, which ends archived. It gathers entities, chats,
  * and pages as URL-native members and carries an accent tint and a brief.
  *
  * This store owns Project CRUD, the membership list, and the chat↔Project binding.
@@ -82,7 +82,7 @@ export class ProjectStore {
 		return this.all.filter((p) => !p.archived_at);
 	}
 
-	/** The ended ones, finished or archived, for the projects page's fold. */
+	/** The archived ones, for the projects page's fold. */
 	get archived(): ProjectSummary[] {
 		return this.all.filter((p) => !!p.archived_at);
 	}
