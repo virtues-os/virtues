@@ -20,6 +20,7 @@
 	import { openMenuItems } from "$lib/utils/openMenuItems";
 	import { isRoute } from "$lib/document/schema";
 	import { shareableHref } from "$lib/document/share";
+	import { takeLanding } from "$lib/document/landing";
 	import type { ViewState } from "$lib/document/nodeviews.svelte";
 
 	let { view }: { view: ViewState } = $props();
@@ -28,6 +29,9 @@
 	const to = $derived(String(view.attrs.to ?? ""));
 
 	let el: HTMLSpanElement;
+
+	/** Just picked from the `@` menu: it lands with a short motion (lib/document/landing.ts). */
+	let landing = $state(takeLanding(String(view.attrs.to ?? "")));
 
 	function edit(x: number, y: number) {
 		linkEditor.show(
@@ -46,6 +50,7 @@
 	}
 
 	onMount(() => {
+		if (landing) setTimeout(() => (landing = false), 600);
 		onContextGesture(el, (x, y) => {
 			contextMenu.show({ x, y }, [
 				...openMenuItems(to, label),
@@ -78,7 +83,7 @@
 	});
 </script>
 
-<span bind:this={el} class="doc-mention" class:selected={view.selected}
+<span bind:this={el} class="doc-mention" class:selected={view.selected} class:landing
 	><Ref displayName={label} url={to} variant="quiet" /></span
 >
 
@@ -95,5 +100,26 @@
 		outline: 2px solid var(--color-primary);
 		outline-offset: 1px;
 		border-radius: var(--radius-md);
+	}
+
+	/* The typed token's tint fades into the mention it became. */
+	.doc-mention.landing {
+		border-radius: var(--radius-sm);
+		animation: land 480ms var(--ease-premium, ease-out) both;
+	}
+
+	@keyframes land {
+		from {
+			background-color: color-mix(in srgb, var(--color-primary) 14%, transparent);
+		}
+		to {
+			background-color: transparent;
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.doc-mention.landing {
+			animation: none;
+		}
 	}
 </style>

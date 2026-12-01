@@ -448,8 +448,18 @@ pub struct RefSearchResult {
     pub icon: String,
     pub url: String,
     pub mime_type: Option<String>,
+    /// The line a menu shows under the name, by kind: how you know a person
+    /// (your bond, their relationship, else their first email), a place's
+    /// address or category, an organization's relationship or type, and the
+    /// thread a page or chat is in. None when the kind has nothing to say.
+    pub detail: Option<String>,
+    /// A person's picture as stored, usually a box path into the media store.
+    pub picture: Option<String>,
     /// When the row was written; the composer's `@` panel shows and filters by it.
     pub created_at: Timestamp,
+    /// When the row last changed; the page's `@` menu shows it for a thread
+    /// or chat, which have no other line to show.
+    pub updated_at: Timestamp,
 }
 
 /// What narrows an entity search beyond its text.
@@ -1067,7 +1077,10 @@ struct RawRefSearchResult {
     entity_type: String,
     icon: String,
     mime_type: Option<String>,
+    detail: Option<String>,
+    picture: Option<String>,
     created_at: Timestamp,
+    updated_at: Timestamp,
 }
 
 /// Compute the canonical URL for an entity based on its type and ID
@@ -1129,7 +1142,7 @@ pub async fn search_refs(
     // Relevance: 0 = prefix match (highest), 1 = contains match
     let raw_results = sqlx::query_as::<_, RawRefSearchResult>(
         r#"
-        SELECT id, name, entity_type, icon, mime_type, created_at, relevance
+        SELECT id, name, entity_type, icon, mime_type, detail, picture, created_at, updated_at, relevance
         FROM (
         -- Aliases are the whole point of 0037: "a mention resolves iff its
         -- normalized surface matches EXACTLY ONE entity, by canonical name,
@@ -1138,51 +1151,69 @@ pub async fn search_refs(
         -- the decision had a home and no door. An exact alias hit ranks with a
         -- prefix hit: it is not a fuzzy match, it is a name you declared.
         SELECT id, name, 'person' as entity_type, 'ri:user-line' as icon,
-               NULL as mime_type, created_at, updated_at,
+               NULL as mime_type,
+               COALESCE(NULLIF(bond, ''), NULLIF(relationship_category, ''), emails->>0) as detail,
+               picture, created_at, updated_at,
                CASE WHEN name ILIKE $2 OR jsonb_exists(aliases, $4)
                     THEN 0 ELSE 1 END as relevance
         FROM wiki_people
         WHERE name ILIKE $1 OR nickname ILIKE $1 OR jsonb_exists(aliases, $4)
         UNION ALL
         SELECT id, name, 'place' as entity_type, 'ri:map-pin-line' as icon,
-               NULL as mime_type, created_at, updated_at,
+               NULL as mime_type,
+               COALESCE(NULLIF(address, ''), NULLIF(category, '')) as detail,
+               NULL as picture, created_at, updated_at,
                CASE WHEN name ILIKE $2 OR jsonb_exists(aliases, $4)
                     THEN 0 ELSE 1 END as relevance
         FROM wiki_places
         WHERE name ILIKE $1 OR jsonb_exists(aliases, $4)
         UNION ALL
         SELECT id, name, 'org' as entity_type, 'ri:building-line' as icon,
-               NULL as mime_type, created_at, updated_at,
+               NULL as mime_type,
+               COALESCE(NULLIF(relationship_type, ''), NULLIF(organization_type, '')) as detail,
+               NULL as picture, created_at, updated_at,
                CASE WHEN name ILIKE $2 OR jsonb_exists(aliases, $4)
                     THEN 0 ELSE 1 END as relevance
         FROM wiki_orgs
         WHERE name ILIKE $1 OR jsonb_exists(aliases, $4)
         UNION ALL
         SELECT id, filename as name, 'file' as entity_type, 'ri:file-line' as icon,
-               mime_type, created_at, updated_at,
+               mime_type, NULL as detail, NULL as picture, created_at, updated_at,
                CASE WHEN filename ILIKE $2 THEN 0 ELSE 1 END as relevance
         FROM app_drive_files
         WHERE filename ILIKE $1 AND deleted_at IS NULL
         UNION ALL
-        SELECT id, title as name, 'page' as entity_type, 'ri:file-text-line' as icon,
-               NULL as mime_type, created_at, updated_at,
-               CASE WHEN title ILIKE $2 THEN 0 ELSE 1 END as relevance
-        FROM app_pages
+        SELECT p.id, p.title as name, 'page' as entity_type, 'ri:file-text-line' as icon,
+               NULL as mime_type,
+               (SELECT s.name FROM app_thread_items i
+                JOIN app_threads s ON s.id = i.thread_id
+                WHERE i.url = '/page/' || p.id
+                  AND s.deleted_at IS NULL AND s.archived_at IS NULL
+                ORDER BY i.added_at LIMIT 1) as detail,
+               NULL as picture, p.created_at, p.updated_at,
+               CASE WHEN p.title ILIKE $2 THEN 0 ELSE 1 END as relevance
+        FROM app_pages p
         -- Articles are excluded here and surfaced under their SUBJECT instead:
         -- typing "Sarah" should land on Sarah, not on a page that happens to be
         -- about her (migration 0081).
-        WHERE title ILIKE $1 AND kind = 'page' AND deleted_at IS NULL
+        WHERE p.title ILIKE $1 AND p.kind = 'page' AND p.deleted_at IS NULL
         UNION ALL
-        SELECT id, title as name, 'chat' as entity_type,
-               CASE WHEN icon LIKE 'ri:%' THEN icon ELSE 'ri:chat-3-line' END as icon,
-               NULL as mime_type, created_at, updated_at,
-               CASE WHEN title ILIKE $2 THEN 0 ELSE 1 END as relevance
-        FROM app_chats
-        WHERE title ILIKE $1 AND title <> '' AND deleted_at IS NULL
+        SELECT c.id, c.title as name, 'chat' as entity_type,
+               CASE WHEN c.icon LIKE 'ri:%' THEN c.icon ELSE 'ri:chat-3-line' END as icon,
+               NULL as mime_type,
+               (SELECT s.name FROM app_thread_items i
+                JOIN app_threads s ON s.id = i.thread_id
+                WHERE i.url = '/chat/' || c.id
+                  AND s.deleted_at IS NULL AND s.archived_at IS NULL
+                ORDER BY i.added_at LIMIT 1) as detail,
+               NULL as picture, c.created_at, c.updated_at,
+               CASE WHEN c.title ILIKE $2 THEN 0 ELSE 1 END as relevance
+        FROM app_chats c
+        WHERE c.title ILIKE $1 AND c.title <> '' AND c.deleted_at IS NULL
         UNION ALL
         SELECT id, name, 'thread' as entity_type,
                CASE WHEN icon LIKE 'ri:%' THEN icon ELSE 'ri:folder-line' END as icon,
-               NULL as mime_type, created_at, updated_at,
+               NULL as mime_type, NULL as detail, NULL as picture, created_at, updated_at,
                CASE WHEN name ILIKE $2 THEN 0 ELSE 1 END as relevance
         FROM app_threads
         WHERE name ILIKE $1 AND deleted_at IS NULL
@@ -1213,7 +1244,10 @@ pub async fn search_refs(
             entity_type: r.entity_type,
             icon: r.icon,
             mime_type: r.mime_type,
+            detail: r.detail,
+            picture: r.picture,
             created_at: r.created_at,
+            updated_at: r.updated_at,
         })
         .collect();
 
