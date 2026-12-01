@@ -30,6 +30,7 @@
 mod transform;
 
 use anyhow::{Context, Result};
+use virtues_skills::CheckStatus;
 use serde_json::Value;
 use virtues::storage::lake;
 use virtues_helpers::{connect_from_env, output, read_input};
@@ -130,8 +131,8 @@ async fn main() -> Result<()> {
             );
         }
         let resp = resp
-            .error_for_status()
-            .context("instagram returned an error status")?;
+            .check_status("Instagram saves")
+            .await?;
         let body: Value = resp.json().await.context("instagram response was not JSON")?;
         lake::archive_cloud(&pool, &storage, "instagram", ACTION, "saves", &[body.clone()]).await?;
 

@@ -13,6 +13,7 @@
 mod transform;
 
 use anyhow::{Context, Result};
+use virtues_skills::CheckStatus;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 use virtues::storage::lake;
@@ -63,8 +64,8 @@ async fn main() -> Result<()> {
             .send()
             .await
             .context("github request failed")?
-            .error_for_status()
-            .context("github returned non-2xx")?;
+            .check_status("GitHub stars")
+            .await?;
 
         let stars: Vec<Value> = resp.json().await.context("github response was not JSON")?;
         if stars.is_empty() {

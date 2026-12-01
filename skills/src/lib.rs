@@ -2,7 +2,7 @@
 //!
 //! Every action is a `[[bin]]` in this crate; this lib holds the boilerplate
 //! they all repeated: tracing init, an HTTP client, `SkillInput`
-//! credential/config accessors, and the send→error_for_status→json fetch dance.
+//! credential/config accessors, and the send→check_status→json fetch dance.
 
 use anyhow::{Context, Result};
 use serde::de::DeserializeOwned;
@@ -186,20 +186,28 @@ pub struct GraphError {
     pub message: String,
 }
 
+/// The `(code, message)` in an API's error body. Graph and Google send
+/// `{"error":{"code","message"}}`; virtues-api sends its own refusals as
+/// `{"code","message"}`. A body that is neither is quoted, cut to 300
+/// characters.
+fn error_body_fields(body: &str) -> (Option<String>, String) {
+    let json: serde_json::Value = serde_json::from_str(body).unwrap_or(serde_json::Value::Null);
+    let field = |k: &str| {
+        json.get("error")
+            .and_then(|e| e.get(k))
+            .or_else(|| json.get(k))
+            .and_then(|v| v.as_str())
+            .map(String::from)
+    };
+    let message = field("message").unwrap_or_else(|| body.trim().chars().take(300).collect());
+    (field("code"), message)
+}
+
 impl GraphError {
-    /// Parse an error body. Graph sends `{"error":{"code","message"}}`;
-    /// virtues-api sends its own refusals as `{"code","message"}`.
+    /// Parse an error body from Graph or from virtues-api standing in for it.
     pub fn from_body(status: u16, body: &str) -> GraphError {
-        let json: serde_json::Value = serde_json::from_str(body).unwrap_or(serde_json::Value::Null);
-        let field = |k: &str| {
-            json.get("error")
-                .and_then(|e| e.get(k))
-                .or_else(|| json.get(k))
-                .and_then(|v| v.as_str())
-                .map(String::from)
-        };
-        let message = field("message").unwrap_or_else(|| body.chars().take(300).collect());
-        GraphError { status, code: field("code"), message }
+        let (code, message) = error_body_fields(body);
+        GraphError { status, code, message }
     }
 
     /// The Outlook sign-in ended. Retrying cannot fix it; the owner has to
@@ -223,6 +231,62 @@ impl std::error::Error for GraphError {}
 /// The [`GraphError`] in an error's chain, if one is there.
 pub fn graph_error(err: &anyhow::Error) -> Option<&GraphError> {
     err.chain().find_map(|c| c.downcast_ref::<GraphError>())
+}
+
+/// A non-2xx answer from a service's HTTP API, with what the service said.
+///
+/// Its message names the status, so a run's error reads "Google Calendar
+/// events returned 401 Unauthorized: ..." and the server can tell an expired
+/// sign-in from an outage. The URL is left out: it can carry sync and page
+/// tokens.
+#[derive(Debug)]
+pub struct HttpStatusError {
+    /// What was asked for, such as "Google Calendar events".
+    pub what: String,
+    pub status: reqwest::StatusCode,
+    pub message: String,
+}
+
+impl std::fmt::Display for HttpStatusError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} returned {}", self.what, self.status)?;
+        if !self.message.is_empty() {
+            write!(f, ": {}", self.message)?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for HttpStatusError {}
+
+/// `check_status` on a response, in place of reqwest's `error_for_status`.
+pub trait CheckStatus: Sized {
+    /// Pass a 2xx response through. Any other status becomes an
+    /// [`HttpStatusError`] naming `what`, the status, and the service's
+    /// message.
+    ///
+    /// Return the error as it is, without `.context()` on top: a run's error
+    /// is printed with `{}`, which shows only the outermost message.
+    fn check_status(self, what: &str) -> impl std::future::Future<Output = Result<Self>> + Send;
+}
+
+impl CheckStatus for reqwest::Response {
+    async fn check_status(self, what: &str) -> Result<Self> {
+        let status = self.status();
+        if status.is_success() {
+            return Ok(self);
+        }
+        // The body only explains the failure; one that cannot be read leaves
+        // the status to say what happened.
+        let body = self.text().await.unwrap_or_default();
+        let (_, message) = error_body_fields(&body);
+        Err(HttpStatusError { what: what.to_string(), status, message }.into())
+    }
+}
+
+/// The HTTP status in an error's chain, if `check_status` put one there.
+pub fn http_status(err: &anyhow::Error) -> Option<reqwest::StatusCode> {
+    err.chain().find_map(|c| c.downcast_ref::<HttpStatusError>()).map(|e| e.status)
 }
 
 /// How many times one Graph request waits out a "too many requests" answer.
@@ -366,7 +430,7 @@ pub fn config_str<'a>(input: &'a SkillInput, key: &str) -> Option<&'a str> {
 /// Send a request and deserialize a 2xx JSON body, with context on each failure.
 pub async fn fetch_json<T: DeserializeOwned>(req: reqwest::RequestBuilder) -> Result<T> {
     let resp = req.send().await.context("request failed")?;
-    let resp = resp.error_for_status().context("non-2xx response")?;
+    let resp = resp.check_status("the request").await?;
     resp.json::<T>().await.context("failed to parse JSON response")
 }
 
@@ -421,6 +485,35 @@ pub async fn service_proxy_raw(
 
 #[cfg(test)]
 pub(crate) mod tests {
+    #[test]
+    fn http_status_error_names_the_status_and_what_the_service_said() {
+        let body = r#"{"error":{"code":401,"message":"Request had invalid authentication credentials.","status":"UNAUTHENTICATED"}}"#;
+        let (_, message) = error_body_fields(body);
+        let err: anyhow::Error = HttpStatusError {
+            what: "Google Calendar events".into(),
+            status: reqwest::StatusCode::UNAUTHORIZED,
+            message,
+        }
+        .into();
+        assert_eq!(
+            err.to_string(),
+            "Google Calendar events returned 401 Unauthorized: Request had invalid authentication credentials."
+        );
+        assert_eq!(http_status(&err), Some(reqwest::StatusCode::UNAUTHORIZED));
+        // Found under context added further up, as the 410 check needs.
+        let wrapped = err.context("sync failed");
+        assert_eq!(http_status(&wrapped), Some(reqwest::StatusCode::UNAUTHORIZED));
+    }
+
+    #[test]
+    fn error_body_fields_quotes_a_body_that_is_not_json() {
+        assert_eq!(error_body_fields("  Bad Gateway\n").1, "Bad Gateway");
+        assert_eq!(error_body_fields("").1, "");
+        let long = "x".repeat(500);
+        assert_eq!(error_body_fields(&long).1.len(), 300);
+        assert_eq!(http_status(&anyhow::anyhow!("no status here")), None);
+    }
+
     use super::*;
     use serde_json::json;
 

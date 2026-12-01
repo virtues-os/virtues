@@ -23,6 +23,7 @@ mod transform;
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, Result};
+use virtues_skills::CheckStatus;
 use serde_json::Value;
 use virtues::storage::lake;
 use virtues_helpers::{connect_from_env, output, read_input};
@@ -80,7 +81,7 @@ async fn main() -> Result<()> {
                 }
                 // Gmail keeps history for about a week. Past that, or after a
                 // reset, it answers 404 and the only way back is a baseline.
-                Err(e) if status_is(&e, reqwest::StatusCode::NOT_FOUND) => {
+                Err(e) if virtues_skills::http_status(&e) == Some(reqwest::StatusCode::NOT_FOUND) => {
                     tracing::warn!("history_id is no longer known to Gmail; listing since the last sync");
                     sync.baseline(&mut input.config).await?
                 }
@@ -132,8 +133,8 @@ impl Sync<'_> {
                 .send()
                 .await
                 .context("gmail history failed")?
-                .error_for_status()
-                .context("gmail history non-2xx")?
+                .check_status("Gmail history")
+                .await?
                 .json()
                 .await
                 .context("gmail history non-JSON")?;
@@ -227,8 +228,8 @@ impl Sync<'_> {
                 .send()
                 .await
                 .context("gmail list failed")?
-                .error_for_status()
-                .context("gmail list non-2xx")?
+                .check_status("Gmail message list")
+                .await?
                 .json()
                 .await
                 .context("gmail list non-JSON")?;
@@ -285,8 +286,8 @@ impl Sync<'_> {
             .send()
             .await
             .context("gmail profile failed")?
-            .error_for_status()
-            .context("gmail profile non-2xx")?
+            .check_status("Gmail profile")
+            .await?
             .json()
             .await
             .context("gmail profile non-JSON")
@@ -341,8 +342,8 @@ async fn fetch_message(client: reqwest::Client, token: String, url: String, at: 
             continue;
         }
         let m = resp
-            .error_for_status()
-            .context("gmail get non-2xx")?
+            .check_status("Gmail message")
+            .await?
             .json()
             .await
             .context("gmail get non-JSON")?;
@@ -429,14 +430,6 @@ fn internal_secs(m: &Value) -> Option<i64> {
         .and_then(|v| v.as_str())
         .and_then(|s| s.parse::<i64>().ok())
         .map(|ms| ms / 1000)
-}
-
-fn status_is(err: &anyhow::Error, status: reqwest::StatusCode) -> bool {
-    err.chain().any(|c| {
-        c.downcast_ref::<reqwest::Error>()
-            .and_then(|e| e.status())
-            .is_some_and(|s| s == status)
-    })
 }
 
 #[cfg(test)]
