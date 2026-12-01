@@ -4,7 +4,7 @@ vi.mock('$lib/api/client', () => ({ getSkill: vi.fn() }));
 
 import { skillBlockText } from './skill';
 
-describe('appletBlockText', () => {
+describe('skillBlockText', () => {
 	it("writes the contract's skill tag with the skill's id", () => {
 		expect(skillBlockText('water-log')).toBe('<virtues-site ref="water-log"></virtues-site>');
 	});

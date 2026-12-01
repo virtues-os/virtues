@@ -80,9 +80,7 @@
 
 	let action = $state<Skill | null>(null);
 	const address = $derived(readAddress(tab.route));
-	// An address that shows only a name can mean one you made or one that
-	// came with the server. Once one of them has loaded, it is the skill.
-	const loaded = $derived(action && (action.id === address?.id || action.id === address?.otherId) ? action : null);
+	const loaded = $derived(action && action.id === address?.id ? action : null);
 	const skillId = $derived(loaded?.id ?? address?.id ?? null);
 	// A tab can move to another skill's address without being rebuilt. The
 	// one it showed is dropped at once, so the page says it is loading, or
@@ -193,19 +191,16 @@
 	}
 
 
-	// The ids the address can mean, as one string, so that an address which
-	// only changes its spelling does not start a second load.
-	const askedIds = $derived(address ? [address.id, address.otherId].filter(Boolean).join(' ') : '');
+	const askedId = $derived(address?.id ?? '');
 	$effect(() => {
-		if (!askedIds || loaded) return;
-		void load(askedIds.split(' '));
+		if (!askedId || loaded) return;
+		void load([askedId]);
 	});
 
-	/** The skill an address names. The list says which id exists; without it, each is asked for in turn. */
+	/** The skill an address names. */
 	async function firstFound(ids: string[]): Promise<Skill> {
-		const known = ids.find((id) => skillsStore.list.some((a) => a.id === id));
 		let last: unknown = new Error('Your server has nothing at this address.');
-		for (const id of known ? [known] : ids) {
+		for (const id of ids) {
 			try {
 				return await getSkill(id);
 			} catch (e) {
@@ -222,7 +217,7 @@
 	async function load(ids: string[]) {
 		// The poll after a run can ask for a skill the tab no longer shows.
 		const here = readAddress(tab.route);
-		if (here && !ids.some((i) => i === here.id || i === here.otherId)) return;
+		if (here && !ids.includes(here.id)) return;
 		const seq = ++loadSeq;
 		const current = () => seq === loadSeq;
 		loading = true;
@@ -269,7 +264,7 @@
 			type: 'chat',
 			label: action.name,
 			route: `/chat/${chatId}`,
-			icon: 'atlas:applets'
+			icon: 'atlas:skills'
 		});
 	}
 
@@ -579,7 +574,7 @@
 	</li>
 {/snippet}
 
-<div class="applet-home" class:bleed={!!action?.has_face && !inInfo}>
+<div class="skill-home" class:bleed={!!action?.has_face && !inInfo}>
 	{#if loading && !action}
 		<p class="state">Loading…</p>
 	{:else if err && !action}
@@ -789,24 +784,24 @@
 </div>
 
 <style>
-	.applet-home {
+	.skill-home {
 		height: 100%;
 		overflow-y: auto;
 		padding: 40px 48px 64px;
 	}
 	@container (max-width: 640px) {
-		.applet-home {
+		.skill-home {
 			padding: 24px 16px 48px;
 		}
 	}
 	/* A site's view fills the pane, so the frame drops its own border. */
-	.applet-home.bleed {
+	.skill-home.bleed {
 		display: flex;
 		flex-direction: column;
 		padding: 0;
 		overflow: hidden;
 	}
-	.applet-home.bleed :global(iframe.face-frame) {
+	.skill-home.bleed :global(iframe.face-frame) {
 		flex: 1;
 		min-height: 0;
 		border: none;
@@ -1005,7 +1000,7 @@
 		margin: 0;
 		font-family: var(--font-serif);
 		font-weight: 400;
-		font-size: 36px;
+		font-size: var(--text-title);
 		line-height: 1.15;
 	}
 	.page-by {

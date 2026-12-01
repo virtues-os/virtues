@@ -2,11 +2,12 @@
 //! band above the page's title.
 //!
 //! Only what an image model can draw truthfully, the first of these the page
-//! gives: a well-known public place the page names (a church, an airport, a
-//! stadium, a museum), a setting of travel the page describes (an airport
-//! gate, a plane window), a thing the day turned on painted as a still life
-//! (a chess board, a puzzle box), the city the day was in, another setting
-//! the page describes (a beach, a rainy street), and last the sky that day.
+//! gives: a thing the day turned on, painted as a still life (the dish they
+//! cooked, the game they played), a well-known public place the page names (a
+//! church, an airport, a stadium, a museum), a setting of travel the page
+//! describes (an airport gate, a plane window), the city the day was in,
+//! another setting the page describes (a beach, a rainy street), and last the
+//! sky that day.
 //! Never a particular person; people only as a few small figures seen from
 //! behind or far away. The style is the owner's, `day_pictures` in the
 //! assistant profile's `ui_preferences`: oil when unset, or watercolor,
@@ -44,7 +45,7 @@ use std::sync::LazyLock;
 
 use chrono::{Duration, NaiveDate, NaiveTime};
 use regex::Regex;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use virtues_registry::models::ModelSlot;
 
@@ -67,8 +68,8 @@ const IMAGE_FEATURE: &str = "day_picture";
 const LOOKBACK_DAYS: i64 = 3;
 /// Days one tick may paint.
 const MAX_DAYS_ASKED: usize = 3;
-/// The director is asked for 12; past this it is no caption for a band.
-const CAPTION_MAX_WORDS: usize = 16;
+/// A label is two lines of two to four words; past this it is no label.
+const CAPTION_MAX_WORDS: usize = 12;
 /// How far back the director is shown earlier covers, so one subject is not
 /// painted day after day.
 const RECENT_DAYS: i64 = 14;
@@ -120,16 +121,18 @@ impl Style {
     /// slot's model on the same scene before it was kept.
     fn recipe(self) -> &'static str {
         match self {
-            Self::Oil => "Traditional oil painting, golden-age, slightly impressionist, in the manner of Joaquin Sorolla's sunlit scenes. Thick impasto, paint laid on with a loaded brush and palette knife, ridges of pigment catching the light, visible canvas weave. Warm but muted, tonal, low-chroma, no acid color.",
-            Self::Watercolor => "Loose wet-on-wet watercolor on cold-press paper, granulating pigment, soft blooms, bare white paper at the edges, a limited palette of sepia, Payne's grey, ochre and a little cerulean, editorial and restrained.",
-            Self::Pencil => "A graphite pencil drawing in a sketchbook: confident loose lines, soft hatched shading, smudged tones, the paper left bare in the sunlit areas, monochrome grey, like an architect's travel sketch.",
-            Self::Gouache => "A modern editorial illustration in flat gouache: simplified shapes, a limited palette of warm ivory, deep navy, muted claret red and soft gold, subtle paper grain, calm and graphic, like a magazine spot illustration.",
+            Self::Oil => "Traditional oil painting, golden-age, slightly impressionist, in the manner of Joaquin Sorolla's still lifes. Thick impasto, paint laid on with a loaded brush, ridges of pigment catching the light. Warm but muted, tonal, low-chroma, no acid color.",
+            Self::Watercolor => "An ink and watercolor travel sketch from an artist's field notebook: a fine, confident sepia pen line that gives the subject its shape, with clear, luminous watercolor washes in the subject's true colors, fresh and saturated where the light falls, deeper transparent shadows for contrast, a little granulation. The washes stop loosely short of the outline in places and fade into the white page at the edges. Lively and airy, details suggested rather than rendered, never photographic, never muddy or grey.",
+            Self::Pencil => "A graphite pencil drawing: confident loose lines, soft hatched shading, smudged tones, monochrome grey, like an architect's travel sketch.",
+            Self::Gouache => "A modern editorial illustration in flat gouache: simplified shapes, a limited palette of warm ivory, deep navy, muted claret red and soft gold, calm and graphic, like a magazine spot illustration.",
         }
     }
 }
 
-/// What every picture is told, whatever its style.
-const GUARDRAILS: &str = "No text, no lettering, no logos, no signature, no frame. Any people are a few small figures seen from behind or far away, with no faces. Landscape format, 3:2.";
+/// What every picture is told, whatever its style. The app lays the subject
+/// on its own card, paper and shadow, so the painter paints the subject alone
+/// on white and nothing else: anything around it would have to be cut away.
+const GUARDRAILS: &str = "Paint only the subject, alone in the middle of a plain, flat, pure white background (#FFFFFF) with nothing else: no scenery, no ground, no table, no sky behind it, no shadow, no wash, no speckle, no paper texture, no vignette. The subject fills about two thirds of the frame. A building or a place is painted as the one building or landmark alone, cut off cleanly at its base. A sky is painted as a single loose cloud. No people. No text, no lettering, no logos, no signature, no border, no frame.";
 
 /// The style, then the subject named on its own before the scene, so the
 /// painter never has to infer what it is painting from the scene's words.
@@ -137,13 +140,17 @@ fn paint_prompt(style: Style, subject: &str, scene: &str) -> String {
     format!("{} Subject: {subject}. {scene} {GUARDRAILS}", style.recipe())
 }
 
+/// The style a day is painted in until the owner chooses one.
+pub const DEFAULT_STYLE: Style = Style::Watercolor;
+
 /// The owner's choice, from `ui_preferences.day_pictures`: `None` is no
-/// pictures. Unset is oil, and so is a value this server does not know.
+/// pictures. Unset is [`DEFAULT_STYLE`], and so is a value this server does
+/// not know.
 pub fn chosen_from(value: Option<&str>) -> Option<Style> {
     match value {
         Some(v) if v.trim().eq_ignore_ascii_case("off") => None,
-        Some(v) => Some(Style::parse(v).unwrap_or(Style::Oil)),
-        None => Some(Style::Oil),
+        Some(v) => Some(Style::parse(v).unwrap_or(DEFAULT_STYLE)),
+        None => Some(DEFAULT_STYLE),
     }
 }
 
@@ -169,6 +176,16 @@ static LINK: LazyLock<Regex> =
 static PERSON_LINK: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\[([^\]]+)\]\(/person/([^)\s]+)\)").expect("static regex"));
 static VEILED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"⟦([^⟧]+)⟧").expect("static regex"));
+/// A veiled name the page uses as a person: "you and ⟦Nick⟧", "with ⟦Nick⟧",
+/// "⟦Nick⟧ and you", "⟦Nick⟧ said", "⟦Nick⟧'s". The page's own words say who
+/// is a person where it links no one and the record knows them by another
+/// spelling.
+static PERSON_USE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)(?:\b(?:you and|with|and you and|met|told|asked|called|texted|messaged|hugged|thanked)\s+⟦([^⟧]+)⟧)|(?:⟦([^⟧]+)⟧(?:'s|’s|\s+and you\b|\s+(?:said|says|told|asked|wanted|thought|felt|laughed|cried|called|texted|wrote|joined|came|arrived|left)\b))",
+    )
+    .expect("static regex")
+});
 /// A saint's name, as public places carry them ("St. Oriel's"): never a
 /// person in the record, whoever else shares the name.
 static SAINT: LazyLock<Regex> =
@@ -495,6 +512,11 @@ impl PageFacts {
             let text = c.get(1)?.as_str().replace(['⟦', '⟧'], "");
             Some(veiled_words(&text))
         }));
+        names.extend(PERSON_USE.captures_iter(md).filter_map(|c| {
+            let name = c.get(1).or_else(|| c.get(2))?.as_str();
+            // "with ⟦the museum's director⟧" is not a name; a person reads as one.
+            reads_as_name(name).then(|| veiled_words(name))
+        }));
         let mut seen = std::collections::HashSet::new();
         names.retain(|n| n.chars().filter(|c| c.is_alphabetic()).count() >= 2 && seen.insert(n.clone()));
         let mut seen = std::collections::HashSet::new();
@@ -745,25 +767,25 @@ pub(crate) fn candidates(md: &str, facts: &PageFacts, firsts: &[String]) -> Vec<
 
 // ── The director ─────────────────────────────────────────────────────────────
 
-const DIRECTOR_PROMPT: &str = r#"You choose the picture that covers one day's page, a wide band above its title. A painter who knows nothing about this person paints it from your words alone, so choose only what a painter can paint truthfully.
+const DIRECTOR_PROMPT: &str = r#"You choose the picture on one day's card: a small painting of one subject on a card beside the page's title, with a short label under it. A painter who knows nothing about this person paints it from your words alone, so choose only what a painter can paint truthfully.
 
 After the page comes a numbered list of candidates: the places the page names and the settings it describes, each with its section, the section's time, and the sentence it comes from. The last is always the sky that day.
 
-Choose one, the first of these the page gives you:
-1. A well-known public place the person was at that day (a church, a museum, a stadium, a landmark, a bridge, a station), by its number. Not a place someone mentioned, suggested or planned, in a message or in talk, and not one they only passed on the way. The sentence and its section tell you which. A first visit comes before a place they have been before.
-2. A setting of travel (an airport gate, the view from a plane window, a train platform), by its number.
-3. A thing the day turned on, painted as a still life with nobody in it: a chess board, a puzzle box, a roast on the counter, a record player. Answer with "thing": two to five words copied exactly from the page. Only from a light moment, and never a phone, a screen or a document, never medicine, alcohol, tobacco or drugs, and never a weapon.
+Choose one, the first of these the page gives you. Most pages name a thing, and a thing says the day best:
+1. The thing the day turned on, painted as a still life with nobody in it, whenever the page has one: the dish they cooked, the game they played, the gift, the instrument, the book, the boat. For example a chess board, a puzzle box, a roast on the counter, a record player. Answer with "thing": two to five words copied exactly from the page. Only from a light moment, and never a phone, a screen or a document, never medicine, alcohol, tobacco or drugs, and never a weapon.
+2. A well-known public place the person was at that day (a church, a museum, a stadium, a landmark, a bridge, a station), by its number. Not a place someone mentioned, suggested or planned, in a message or in talk, and not one they only passed on the way. The sentence and its section tell you which. A first visit comes before a place they have been before.
+3. A setting of travel (an airport gate, the view from a plane window, a train platform), by its number.
 4. The city or town the day was in, when the page names it and they were there, by its number.
 5. Any other setting on the list (a park, a beach, a rainy street), by its number.
-6. The sky that day, by its number, when nothing above fits.
+6. The sky that day, by its number, only when the page names no thing, no place and no setting above. A sky says almost nothing about a day, so it is the last resort.
 
 Never a person, someone's home, a medical place, a workplace, or anything from a hard or private conversation.
 
 <recent>, when it is there, lists the captions of the last two weeks' covers, newest first. Do not paint the subject of one of them again when the page gives you anything else. The sky may repeat.
 
-The scene is for the painter: the subject, named exactly as the candidate names it or as your "thing" says it, then the light, the weather, the season and the time of day, in at most 60 words. Use the day's date, the section's time and the weather below, and invent nothing else about the day. Name no person, and no place but the subject. People appear only as a few small figures seen from behind or far away, with no faces; a still life has none.
+The scene is for the painter: the subject, named exactly as the candidate names it or as your "thing" says it, then how it looks as the page tells it (what kind, its colors, its state) and the light falling on it, in at most 50 words. The subject is painted alone, so describe nothing around it: no room, no street, no ground, no weather behind it. Invent nothing the page does not say. Name no person, and no place but the subject.
 
-The caption sits on the picture: one plain sentence of at most 12 words, naming the subject and saying only what the page says. Not the section's heading. Name no person. For the sky, the caption says the day's weather in plain words with no numbers, from the line under <day> ("A clear, cool sky over a day at the desk").
+The caption is the card's label: two short lowercase lines joined by " / ". The first names the subject in two to four words; the second says when or how, in two to four words, from the page. For example "plum cake / a sunday bake", "ashgrove museum / a first visit", "the sky / a cool, clear day". Name no person.
 
 Answer with JSON only, one of:
 {"pick": {"candidate": <number>, "scene": "<the scene>", "caption": "<the caption>"}}
@@ -820,8 +842,8 @@ fn director_prompt(
 
 /// What the director chose: a candidate by its number as it was shown, from
 /// 1, and the words for it. Everything else comes from the candidate.
-#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
-pub(crate) struct Pick {
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+pub struct Pick {
     /// The candidate's number, or 0 with a `thing`.
     #[serde(default)]
     pub candidate: usize,
@@ -918,7 +940,8 @@ fn generic_setting(subject: &str) -> Option<&'static Setting> {
 fn names_subject(text: &str, subject: &str, setting: Option<&Setting>) -> bool {
     match setting {
         Some(s) => has_phrase(text, s.name, false) || has_phrase(text, s.key, false),
-        None => has_phrase(text, subject, false),
+        // A label names a place without its article ("ashgrove museum").
+        None => has_phrase(text, unarticled(subject), false),
     }
 }
 
@@ -971,13 +994,22 @@ fn thing_subject(pick: &Pick, facts: &PageFacts) -> std::result::Result<String, 
     if facts.veiled.iter().any(|v| has_phrase(v, &subject, false) || has_phrase(&subject, v, false)) {
         return Err("the thing is something the page veils");
     }
+    // Every sentence that names the thing must be light. The opening is
+    // judged only on a page with no sections: it sums up the whole day, so a
+    // thing it names beside a hard matter is not in that matter.
     let hard: Vec<&String> = facts.veiled.iter().filter(|v| !reads_as_name(v)).collect();
-    let light = facts
-        .plain
-        .lines()
+    let body: Vec<&str> = if facts.sections.is_empty() {
+        vec![facts.opening.words.as_str()]
+    } else {
+        facts.sections.iter().map(|s| s.words.as_str()).collect()
+    };
+    let naming: Vec<&str> = body
+        .iter()
+        .flat_map(|w| w.lines())
         .flat_map(sentences)
         .filter(|s| has_phrase(s, &subject, false))
-        .all(|s| !hard.iter().any(|v| has_phrase(s, v, false)));
+        .collect();
+    let light = !naming.is_empty() && naming.iter().all(|s| !hard.iter().any(|v| has_phrase(s, v, false)));
     if !light {
         return Err("the thing comes from a sentence about something the page veils");
     }
@@ -1049,7 +1081,7 @@ pub(crate) fn check_pick(
 
     let subject_folded = fold(&subject);
     for text in [&scene, &caption] {
-        let rest = without(text, &subject);
+        let rest = without(text, unarticled(&subject));
         // A name inside the place's own name, or a saint's, is not a person.
         let unsainted = SAINT.replace_all(&rest, " ");
         if facts.names.iter().any(|n| has_phrase(&unsainted, n, true)) {
@@ -1086,10 +1118,22 @@ pub(crate) fn check_pick(
         return Err("the caption does not name the subject");
     }
     let sky = generic.is_some_and(|s| s.cues.is_empty());
-    // The caption sits on the page, so it carries no veiled phrase but its
-    // subject, a place's name included: only the subject is veiled there.
-    let caption_rest = without(&caption, &subject);
-    if facts.veiled.iter().filter(|v| !subject_folded.contains(&fold(v))).any(|v| has_phrase(&caption_rest, v, false)) {
+    // The caption sits on the page. A veiled phrase in it besides the subject
+    // must be a place the page names (the city the day was in), and it is
+    // veiled there as the page veils it; anything else the page veils (a
+    // hard matter, a medical place) keeps the caption off the page.
+    let caption_rest = without(&caption, unarticled(&subject));
+    let places: Vec<&String> = facts
+        .veiled
+        .iter()
+        .filter(|v| !subject_folded.contains(&fold(v)) && paintable_place(v, facts))
+        .collect();
+    if facts
+        .veiled
+        .iter()
+        .filter(|v| !subject_folded.contains(&fold(v)) && !places.contains(v))
+        .any(|v| has_phrase(&caption_rest, v, false))
+    {
         return Err("the caption names something the page veils");
     }
     if !sky && yesterday.is_some_and(named) {
@@ -1098,10 +1142,17 @@ pub(crate) fn check_pick(
 
     // A named place is veiled in the caption as the page veils it, so the
     // page's "Hide names" hides it on the picture too.
-    let caption = match (generic, phrase_regex(&subject)) {
+    // The subject as the label writes it, with its article or without.
+    let written = if has_phrase(&caption, &subject, false) { subject.as_str() } else { unarticled(&subject) };
+    let mut caption = match (generic, phrase_regex(written)) {
         (None, Some(re)) if !thing => re.replace_all(&caption, "⟦$0⟧").into_owned(),
         _ => caption,
     };
+    for place in places.iter().filter(|p| has_phrase(&caption_rest, p, false)) {
+        if let Some(re) = phrase_regex(place) {
+            caption = re.replace_all(&caption, "⟦$0⟧").into_owned();
+        }
+    }
 
     Ok(Checked {
         subject: generic.map_or(subject, |s| s.name.to_string()),
@@ -1130,14 +1181,115 @@ pub(crate) fn to_jpeg(raw: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// The figure block a cover is set into the page as.
-fn figure_block(src: &str, caption: &str, style: Style) -> String {
-    crate::api::day_article::figure_block([
-        ("kind", "picture"),
-        ("src", src),
-        ("caption", caption),
-        ("style", style.as_str()),
-    ])
+/// The subject cut out of the white it was painted on: a PNG with an alpha
+/// channel, cropped to the subject with a little room, its longest side at
+/// most [`MAX_SIDE`]. `None` when the picture's edge is not white (the painter
+/// did not keep to a plain background), and the picture is kept whole.
+///
+/// Each pixel's opacity is how far it is from the background's own white,
+/// so the soft edges of paint fade out instead of keeping a pale fringe, and
+/// the white mixed into a half-clear pixel is taken back out of its color.
+/// Faint specks away from the subject fall outside its box and go. CPU
+/// work; run it off the async threads.
+pub(crate) fn cut_out(raw: &[u8]) -> Result<Option<Vec<u8>>> {
+    let img = image::load_from_memory(raw)
+        .map_err(|e| Error::ExternalApi(format!("the painted image could not be read: {e}")))?;
+    let img = if img.width().max(img.height()) > MAX_SIDE {
+        img.resize(MAX_SIDE, MAX_SIDE, image::imageops::FilterType::Lanczos3)
+    } else {
+        img
+    };
+    let rgb = img.to_rgb8();
+    let (w, h) = rgb.dimensions();
+    if w < 32 || h < 32 {
+        return Ok(None);
+    }
+    // The background: each channel's median along a band at the edge.
+    let edge = 6u32.min(w / 8).min(h / 8).max(1);
+    let mut chans: [Vec<u8>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+    for (x, y, p) in rgb.enumerate_pixels() {
+        if x < edge || y < edge || x >= w - edge || y >= h - edge {
+            for c in 0..3 {
+                chans[c].push(p[c]);
+            }
+        }
+    }
+    let mut bg = [0f32; 3];
+    for c in 0..3 {
+        chans[c].sort_unstable();
+        bg[c] = chans[c][chans[c].len() / 2] as f32;
+    }
+    if bg.iter().any(|&v| v < 225.0) {
+        return Ok(None);
+    }
+    let smooth = |a: f32, b: f32, x: f32| {
+        let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let n = (w * h) as usize;
+    let mut flat = vec![[0f32; 3]; n];
+    let mut alpha = vec![0f32; n];
+    let (mut xs, mut ys) = (Vec::new(), Vec::new());
+    for (x, y, p) in rgb.enumerate_pixels() {
+        let i = (y * w + x) as usize;
+        let f = [0, 1, 2].map(|c| (p[c] as f32 * 255.0 / bg[c]).min(255.0));
+        let far = 255.0 - f[0].min(f[1]).min(f[2]);
+        let a = smooth(10.0, 40.0, far);
+        flat[i] = f;
+        alpha[i] = a;
+        if a > 0.5 {
+            xs.push(x);
+            ys.push(y);
+        }
+    }
+    if xs.len() < 64 {
+        return Ok(None);
+    }
+    xs.sort_unstable();
+    ys.sort_unstable();
+    let at = |v: &Vec<u32>, q: f32| v[((v.len() - 1) as f32 * q) as usize];
+    let pad = ((at(&xs, 0.99) - at(&xs, 0.01)).max(at(&ys, 0.99) - at(&ys, 0.01)) as f32 * 0.04) as u32 + 2;
+    let x0 = at(&xs, 0.01).saturating_sub(pad);
+    let y0 = at(&ys, 0.01).saturating_sub(pad);
+    let x1 = (at(&xs, 0.99) + pad).min(w - 1);
+    let y1 = (at(&ys, 0.99) + pad).min(h - 1);
+    let mut out = image::RgbaImage::new(x1 - x0 + 1, y1 - y0 + 1);
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let i = (y * w + x) as usize;
+            let a = alpha[i];
+            let px = if a <= 0.0 {
+                [0, 0, 0, 0]
+            } else {
+                // Taking the white back out divides by the opacity, which
+                // turns a nearly clear pixel's rounding into a dark speck, so
+                // the faintest pixels keep their own color.
+                let k = smooth(0.1, 0.4, a);
+                let c = flat[i].map(|v| {
+                    let unmixed = ((v - 255.0 * (1.0 - a)) / a).clamp(0.0, 255.0);
+                    (v * (1.0 - k) + unmixed * k) as u8
+                });
+                [c[0], c[1], c[2], (a * 255.0).round() as u8]
+            };
+            out.put_pixel(x - x0, y - y0, image::Rgba(px));
+        }
+    }
+    let mut png = Vec::new();
+    image::DynamicImage::ImageRgba8(out)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .map_err(|e| Error::Other(format!("could not encode the cut-out: {e}")))?;
+    Ok(Some(png))
+}
+
+/// The figure block a cover is set into the page as. `clear` says the
+/// picture is the subject cut out of its white, so the card's paper shows
+/// through it (`ground: clear`); without it the app multiplies the white away.
+fn figure_block(src: &str, caption: &str, style: Style, clear: bool) -> String {
+    let mut fields = vec![("kind", "picture"), ("src", src), ("caption", caption), ("style", style.as_str())];
+    if clear {
+        fields.push(("ground", "clear"));
+    }
+    crate::api::day_article::figure_block(fields)
 }
 
 /// The page with `block` as its cover: after the Abstract, the page's first
@@ -1351,6 +1503,8 @@ pub enum PaintOutcome {
     /// cover and was not asked to paint over it, the director chose nothing,
     /// or the check refused its pick.
     NothingToPaint,
+    /// The subject you typed is one your server does not paint (a person).
+    NotPaintable,
     /// Another writer holds the day.
     Busy,
     /// Billing refused a model call.
@@ -1364,11 +1518,25 @@ impl PaintOutcome {
         match self {
             Self::Painted { .. } => None,
             Self::NothingToPaint => Some("nothing_to_paint"),
+            Self::NotPaintable => Some("not_paintable"),
             Self::Busy => Some("busy"),
             Self::Billing => Some("billing"),
             Self::Failed(_) => Some("failed"),
         }
     }
+}
+
+/// What a painting paints.
+#[derive(Debug, Clone)]
+pub enum Choice {
+    /// The director chooses from the page.
+    Director,
+    /// One of the other subjects the card offered ([`other_subjects`]),
+    /// checked again exactly as the director's pick is.
+    Offered(Pick),
+    /// A subject you typed, in your own words. The director writes its scene
+    /// and label; your server still paints no person.
+    Asked(String),
 }
 
 /// Paint one past day's cover, in `style`, holding the day's lock so it never
@@ -1382,13 +1550,14 @@ pub async fn paint_day(
     date: NaiveDate,
     style: Style,
     replace: bool,
+    choice: Choice,
 ) -> PaintOutcome {
     let lock = match day_summary::try_lock_day(pool, date).await {
         Ok(Some(lock)) => lock,
         Ok(None) => return PaintOutcome::Busy,
         Err(e) => return PaintOutcome::Failed(e.to_string()),
     };
-    let outcome = paint_locked(pool, yjs, drive, date, style, replace).await;
+    let outcome = paint_locked(pool, yjs, drive, date, style, replace, choice).await;
     lock.release().await;
     let outcome = outcome.unwrap_or_else(|e| {
         if crate::virtues_api::client::is_payment_refusal(&e) {
@@ -1412,6 +1581,7 @@ async fn paint_locked(
     date: NaiveDate,
     style: Style,
     replace: bool,
+    choice: Choice,
 ) -> Result<PaintOutcome> {
     if !day_summary::day_is_over(pool, date).await? {
         return Ok(PaintOutcome::NothingToPaint);
@@ -1460,8 +1630,50 @@ async fn paint_locked(
         )
         .await
     };
-    let Some(checked) = choose(date, &facts, &found, yesterday.as_deref(), first, ask).await? else {
-        return Ok(PaintOutcome::NothingToPaint);
+    let checked = match choice {
+        Choice::Director => match choose(date, &facts, &found, yesterday.as_deref(), first, ask).await? {
+            Some(checked) => checked,
+            None => return Ok(PaintOutcome::NothingToPaint),
+        },
+        // You chose it, so yesterday's subject may come again.
+        Choice::Offered(pick) => match check_pick(&pick, &found, &facts, None) {
+            Ok(checked) => checked,
+            Err(why) => {
+                tracing::info!(date = %date, why, "the offered pick did not pass");
+                return Ok(PaintOutcome::NothingToPaint);
+            }
+        },
+        Choice::Asked(words) => {
+            let subject = match asked_subject(&words, &facts) {
+                Ok(subject) => subject,
+                Err(why) => {
+                    tracing::info!(date = %date, why, "the asked subject is not painted");
+                    return Ok(PaintOutcome::NotPaintable);
+                }
+            };
+            let prompt = format!("<page>\n{}\n</page>\n\n<asked>\n{subject}\n</asked>\n", director_page(&text));
+            let raw = crate::virtues_api::completion::system_completion(
+                pool,
+                ModelSlot::Lite,
+                "day_picture_director",
+                ASKED_PROMPT,
+                &prompt,
+                Thinking::Low,
+                0.3,
+            )
+            .await?;
+            match parse_asked(&raw).map(|a| check_asked(&subject, &a, &facts)) {
+                Some(Ok(checked)) => checked,
+                Some(Err(why)) => {
+                    tracing::info!(date = %date, why, "the asked subject's words did not pass");
+                    return Ok(PaintOutcome::NothingToPaint);
+                }
+                None => {
+                    tracing::warn!(date = %date, "the director's answer did not read - nothing to paint");
+                    return Ok(PaintOutcome::NothingToPaint);
+                }
+            }
+        }
     };
 
     let image = crate::api::image_gen::generate_image_via_gateway(
@@ -1471,18 +1683,25 @@ async fn paint_locked(
         Purpose::System,
     )
     .await?;
-    let jpeg = tokio::task::spawn_blocking(move || to_jpeg(&image))
-        .await
-        .map_err(|e| Error::Other(format!("the picture's encoder stopped: {e}")))??;
+    // The subject cut out for the card, or the whole picture when the
+    // painter did not keep to white.
+    let (bytes, name, mime, clear) = tokio::task::spawn_blocking(move || -> Result<(Vec<u8>, &'static str, &'static str, bool)> {
+        Ok(match cut_out(&image)? {
+            Some(png) => (png, "day-card.png", "image/png", true),
+            None => (to_jpeg(&image)?, "day-picture.jpg", "image/jpeg", false),
+        })
+    })
+    .await
+    .map_err(|e| Error::Other(format!("the picture's encoder stopped: {e}")))??;
     let stored = crate::api::media::upload_media(
         pool,
         drive,
-        "day-picture.jpg",
-        Some("image/jpeg".to_string()),
-        axum::body::Bytes::from(jpeg),
+        name,
+        Some(mime.to_string()),
+        axum::body::Bytes::from(bytes),
     )
     .await?;
-    let block = figure_block(&stored.url, &checked.caption, style);
+    let block = figure_block(&stored.url, &checked.caption, style, clear);
     set_into_page(pool, yjs, &page, &block, replace).await
 }
 
@@ -1563,6 +1782,195 @@ where
         );
     }
     Ok(None)
+}
+
+// ── Another subject ──────────────────────────────────────────────────────────
+
+/// The most other subjects the card offers.
+const MAX_OFFERS: usize = 3;
+/// How many picks the director is asked for, so that [`MAX_OFFERS`] still
+/// pass when some fail the check.
+const ASKED_PICKS: usize = 5;
+/// The most words a subject you type may have.
+const ASKED_MAX_WORDS: usize = 8;
+
+/// The director's rules, asked for other subjects than the card's.
+static OFFERS_PROMPT: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "{DIRECTOR_PROMPT}\n\nThis time the card already has a picture, named in <current>, and the person wants to see what else it could be. Instead of choosing one, give {ASKED_PICKS} other picks when the page has that many, and at least three whenever it can: a page that names a dish, a game, a gift, an object, a place and a setting has six to choose from. Each is a different subject from the others and from the current one: the things the day turned on first, then the places, then the settings, of different kinds where the page allows. Every pick keeps the rules above. Give the sky only when the page offers nothing else. Answer with JSON only: {{\"picks\": [{{\"candidate\": <number>, \"scene\": \"...\", \"caption\": \"...\"}}, {{\"thing\": \"<words from the page>\", \"scene\": \"...\", \"caption\": \"...\"}}]}}, or {{\"picks\": []}}."
+    )
+});
+
+const ASKED_PROMPT: &str = r#"You write the picture on one day's card: a small painting of one subject on a card beside the page's title, with a short label under it. The person whose day it is chose the subject themselves, in <asked>. A painter who knows nothing about this person paints it from your words alone.
+
+The scene is for the painter: the subject, named in the person's words, then how it looks as the page tells it, or plainly when the page does not say, and the light falling on it, in at most 50 words. The subject is painted alone, so describe nothing around it. Name no person.
+
+The caption is the card's label: two short lowercase lines joined by " / ". The first names the subject in two to four words; the second says when or how, in two to four words, from the page when it can. Name no person.
+
+Answer with JSON only: {"scene": "<the scene>", "caption": "<the caption>"}"#;
+
+/// One other subject the card offers: its label's first line, as the page
+/// veils it, and the pick to send back to paint it.
+#[derive(Debug, Clone, Serialize)]
+pub struct Offer {
+    pub label: String,
+    pub pick: Pick,
+}
+
+#[derive(Deserialize)]
+struct Offers {
+    #[serde(default)]
+    picks: Vec<serde_json::Value>,
+}
+
+/// The director's list of picks. A pick may come bare or wrapped as
+/// `{"pick": {...}}`, as the single-pick answer is; one that does not read
+/// is left out.
+fn parse_offers(raw: &str) -> Vec<Pick> {
+    let Some(json) = raw.find('{').zip(raw.rfind('}')).and_then(|(s, e)| raw.get(s..=e)) else {
+        return Vec::new();
+    };
+    let Ok(offers) = serde_json::from_str::<Offers>(json) else {
+        return Vec::new();
+    };
+    offers
+        .picks
+        .into_iter()
+        .filter_map(|v| {
+            let v = match v.get("pick") {
+                Some(inner) => inner.clone(),
+                None => v,
+            };
+            serde_json::from_value::<Pick>(v).ok()
+        })
+        .collect()
+}
+
+/// The scene and caption the director wrote for a subject you typed.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub(crate) struct AskedWords {
+    #[serde(default)]
+    pub scene: String,
+    #[serde(default)]
+    pub caption: String,
+}
+
+fn parse_asked(raw: &str) -> Option<AskedWords> {
+    let s = raw.find('{')?;
+    let e = raw.rfind('}')?;
+    serde_json::from_str(raw.get(s..=e)?).ok()
+}
+
+/// The checked offers in the director's order: each passes [`check_pick`],
+/// none paints the card's current subject, and no two paint the same one.
+pub(crate) fn checked_offers(picks: &[Pick], candidates: &[Candidate], facts: &PageFacts, current: Option<&str>) -> Vec<Offer> {
+    let mut seen: Vec<String> = Vec::new();
+    let mut out = Vec::new();
+    for pick in picks {
+        let checked = match check_pick(pick, candidates, facts, None) {
+            Ok(checked) => checked,
+            Err(why) => {
+                tracing::info!(why, candidate = pick.candidate, has_thing = !pick.thing.is_empty(), of = candidates.len(), "an offered pick did not pass");
+                continue;
+            }
+        };
+        let key = fold(&checked.subject);
+        let first = checked.caption.split(" / ").next().unwrap_or("").trim().to_string();
+        let current_names = current.is_some_and(|c| has_phrase(c, unarticled(&checked.subject), false));
+        if seen.contains(&key) || current_names || first.is_empty() {
+            continue;
+        }
+        seen.push(key);
+        out.push(Offer { label: first, pick: pick.clone() });
+        if out.len() == MAX_OFFERS {
+            break;
+        }
+    }
+    out
+}
+
+/// Up to [`MAX_OFFERS`] other subjects for a day's card, from one director
+/// call; none when the day has no page or is not over.
+pub async fn other_subjects(pool: &PgPool, yjs: &YjsState, date: NaiveDate) -> Result<Vec<Offer>> {
+    if !day_summary::day_is_over(pool, date).await? {
+        return Ok(Vec::new());
+    }
+    let Some(page) = day_summary::day_page(pool, date).await? else {
+        return Ok(Vec::new());
+    };
+    let text = yjs.read_text(&page.page_id).await.map_err(Error::Other)?;
+    let facts = PageFacts::read(&text, day_names(pool, date, &text).await?);
+    let firsts: Vec<String> = crate::api::wiki::day_firsts(pool, date)
+        .await?
+        .places
+        .into_iter()
+        .filter_map(|p| p.name)
+        .collect();
+    let found = candidates(&text, &facts, &firsts);
+    if found.is_empty() {
+        return Ok(Vec::new());
+    }
+    let current = cover_caption(&text);
+    let weather = crate::api::day_article::day_facts(pool, date).await?;
+    let mut prompt = director_prompt(date, weather.temperature_high_c, weather.temperature_low_c, &text, &found, &[]);
+    if let Some(c) = &current {
+        prompt.push_str(&format!("\n<current>\n{c}\n</current>\n"));
+    }
+    let raw = crate::virtues_api::completion::system_completion(
+        pool,
+        ModelSlot::Lite,
+        "day_picture_director",
+        &OFFERS_PROMPT,
+        &prompt,
+        Thinking::Low,
+        0.5,
+    )
+    .await?;
+    Ok(checked_offers(&parse_offers(&raw), &found, &facts, current.as_deref()))
+}
+
+/// A subject you typed, as the painter is told it: one line, one to
+/// [`ASKED_MAX_WORDS`] words, naming no person from the day, since your
+/// server paints no person and sends no one's name to the painter.
+pub(crate) fn asked_subject(words: &str, facts: &PageFacts) -> std::result::Result<String, &'static str> {
+    let subject = one_line(words).replace(['⟦', '⟧'], "");
+    let subject = subject.trim().trim_end_matches('.').trim().to_string();
+    if subject.is_empty() || word_count(&subject) > ASKED_MAX_WORDS || subject.chars().count() > SUBJECT_MAX_CHARS {
+        return Err("the subject is not one to eight words");
+    }
+    if subject_names_person(&subject, &facts.names) {
+        return Err("the subject names a person");
+    }
+    Ok(subject)
+}
+
+/// The director's words for a subject you typed, held to the same limits as
+/// a pick's: a scene and a label of the right length that name no person,
+/// with every phrase the page veils veiled in the label too.
+pub(crate) fn check_asked(subject: &str, words: &AskedWords, facts: &PageFacts) -> std::result::Result<Checked, &'static str> {
+    let scene = one_line(&words.scene).replace(['⟦', '⟧'], "");
+    if scene.is_empty() || word_count(&scene) > SCENE_MAX_WORDS {
+        return Err("the scene is empty or too long");
+    }
+    let caption = one_line(&words.caption).replace(['⟦', '⟧'], "");
+    if caption.is_empty() || word_count(&caption) > CAPTION_MAX_WORDS {
+        return Err("the caption is empty or too long");
+    }
+    for text in [&scene, &caption] {
+        let unsainted = SAINT.replace_all(text, " ");
+        if facts.names.iter().any(|n| has_phrase(&unsainted, n, true)) {
+            return Err("the scene or caption names a person");
+        }
+    }
+    let mut caption = caption;
+    for phrase in &facts.veiled {
+        if has_phrase(&caption, phrase, false) {
+            if let Some(re) = phrase_regex(phrase) {
+                caption = re.replace_all(&caption, "⟦$0⟧").into_owned();
+            }
+        }
+    }
+    Ok(Checked { subject: subject.to_string(), scene, caption })
 }
 
 /// Set a figure block into the page as its cover, through the editor's
@@ -1702,7 +2110,7 @@ pub async fn daily(pool: &PgPool, yjs: &YjsState, drive: &DriveConfig) -> Result
     let mut painted = Vec::new();
     for date in days.into_iter().take(room) {
         asked += 1;
-        match paint_day(pool, yjs, drive, date, style, false).await {
+        match paint_day(pool, yjs, drive, date, style, false, Choice::Director).await {
             PaintOutcome::Painted { .. } => painted.push(date),
             PaintOutcome::NothingToPaint | PaintOutcome::Busy => continue,
             outcome => return Ok(Daily::Stopped { date, outcome }),
@@ -1777,6 +2185,63 @@ mod tests {
     }
 
     const SCENE: &str = "The great domed front of St. Oriel's Cathedral on a rainy late morning in autumn, wet stone steps, grey light, a few small figures with umbrellas far off.";
+
+    #[test]
+    fn the_card_offers_other_subjects_that_pass_and_differ() {
+        let p = pick("Morning at the cathedral", "St. Oriel's Cathedral", SCENE, "st. oriel's cathedral / a wet morning");
+        let again = Pick { caption: "st. oriel's cathedral / in the rain".into(), ..p.pick.clone() };
+        let named = Pick { caption: "st. oriel's cathedral / with David".into(), ..p.pick.clone() };
+        let offers = checked_offers(&[named, p.pick.clone(), again], &p.candidates, &facts(), None);
+        assert_eq!(offers.len(), 1, "one that names a person is dropped, and the same subject is offered once");
+        assert_eq!(offers[0].label, "⟦st. oriel's cathedral⟧", "the label's first line, veiled as the page veils it");
+        assert_eq!(offers[0].pick, p.pick, "the pick goes back as it came");
+        let current = Some("⟦st. oriel's cathedral⟧ / a first visit");
+        assert!(checked_offers(&[p.pick.clone()], &p.candidates, &facts(), current).is_empty(), "the card's own subject is not offered");
+    }
+
+    #[test]
+    fn the_picks_read_bare_or_wrapped() {
+        let raw = r#"Here: {"picks": [{"candidate": 2, "scene": "s", "caption": "c"}, {"pick": {"thing": "a chess board", "scene": "s", "caption": "c"}}, "junk"]}"#;
+        let picks = parse_offers(raw);
+        assert_eq!(picks.len(), 2);
+        assert_eq!(picks[0].candidate, 2);
+        assert_eq!(picks[1].thing, "a chess board");
+        assert!(parse_offers("no json").is_empty());
+    }
+
+    #[test]
+    fn a_name_the_page_uses_as_a_person_is_a_person() {
+        let page = "You and ⟦Mara⟧ walked to ⟦Ashgrove Museum⟧.\n\nLater ⟦Theo⟧'s bike broke, and ⟦Ivo⟧ said it was fine. You ate with ⟦Pell⟧ near ⟦Lindell Park⟧.";
+        let f = PageFacts::read(page, Vec::new());
+        for name in ["Mara", "Theo", "Ivo", "Pell"] {
+            assert!(f.names.iter().any(|n| n == name), "{name} is a person");
+        }
+        assert!(!f.names.iter().any(|n| n == "Ashgrove Museum" || n == "Lindell Park"), "places stay places");
+        let found = candidates(page, &f, &[]);
+        assert!(!found.iter().any(|c| c.subject == "Mara"), "a person is never a place to paint");
+        assert!(found.iter().any(|c| c.subject == "Ashgrove Museum"));
+        assert!(asked_subject("Mara's scarf", &f).is_err(), "nor a subject you type");
+    }
+
+    #[test]
+    fn a_subject_you_type_is_painted_unless_it_names_a_person() {
+        assert_eq!(asked_subject("  a red kite. ", &facts()), Ok("a red kite".to_string()));
+        assert!(asked_subject("David's old guitar", &facts()).is_err(), "your server paints no person");
+        assert!(asked_subject("one two three four five six seven eight nine", &facts()).is_err());
+        assert!(asked_subject("", &facts()).is_err());
+    }
+
+    #[test]
+    fn the_words_for_a_typed_subject_name_no_person_and_veil_what_the_page_veils() {
+        let ok = AskedWords { scene: "A red kite high in a pale sky, its tail loose.".into(), caption: "a red kite / after his lost wallet".into() };
+        let c = check_asked("a red kite", &ok, &facts()).expect("passes");
+        assert_eq!(c.caption, "a red kite / after ⟦his lost wallet⟧");
+        assert_eq!(c.subject, "a red kite");
+        let named = AskedWords { scene: "David's red kite in a pale sky.".into(), caption: "a red kite / a windy day".into() };
+        assert!(check_asked("a red kite", &named, &facts()).is_err());
+        let empty = AskedWords { scene: String::new(), caption: "a red kite / a windy day".into() };
+        assert!(check_asked("a red kite", &empty, &facts()).is_err());
+    }
 
     #[test]
     fn a_public_place_the_page_names_passes() {
@@ -1945,7 +2410,7 @@ mod tests {
 
     #[test]
     fn the_cover_sits_after_the_abstract() {
-        let block = figure_block("/api/drive/files/f_1/download", "A wet morning at ⟦St. Oriel's Cathedral⟧.", Style::Watercolor);
+        let block = figure_block("/api/drive/files/f_1/download", "A wet morning at ⟦St. Oriel's Cathedral⟧.", Style::Watercolor, false);
         assert_eq!(
             block,
             "```figure\nkind: picture\nsrc: /api/drive/files/f_1/download\ncaption: A wet morning at ⟦St. Oriel's Cathedral⟧.\nstyle: watercolor\n```"
@@ -1958,7 +2423,7 @@ mod tests {
 
         // Once is enough, unless the owner asked for another.
         assert_eq!(insert_cover(&md, &block, false), None);
-        let again = figure_block("/api/drive/files/f_2/download", "Rain on the steps.", Style::Oil);
+        let again = figure_block("/api/drive/files/f_2/download", "Rain on the steps.", Style::Oil, false);
         let replaced = insert_cover(&md, &again, true).expect("replaced");
         assert_eq!(replaced, md.replace(&block, &again), "the new cover takes the old one's place");
 
@@ -2000,6 +2465,12 @@ mod tests {
         assert_eq!(refused("Nick"), Err("the subject names a person"));
         assert_eq!(refused("his lost wallet"), Err("the thing is something the page veils"));
         assert_eq!(refused("the teapot"), Err("the thing comes from a sentence about something the page veils"));
+
+        // The opening sums up the day, so a thing it names beside a hard
+        // matter is still light when its own section is.
+        let summed = "Chess, then a hard talk about ⟦his lost wallet⟧ and the chess board.[^ev-1]\n\n## Chess on the porch[^cx-1]\n\nYou and Nick played three games on the chess board.[^ev-2]\n\n[^cx-1]: 2:00 PM\n[^ev-1]: Recording · 2:00 PM\n[^ev-2]: Recording · 2:10 PM\n";
+        let g = PageFacts::read(summed, vec!["Nick".into()]);
+        assert!(check_pick(&thing("the chess board", scene, "Three games on the chess board."), &[], &g, None).is_ok());
         // Never a screen, medicine, drink or a weapon, though the page names it.
         let dinner = "A late dinner.[^ev-1]\n\n## Dinner on the porch[^cx-1]\n\nYou opened a bottle of wine and left your phone inside.[^ev-2]\n\n[^cx-1]: 7:00 PM\n[^ev-1]: Recording · 7:00 PM\n[^ev-2]: Recording · 7:10 PM\n";
         let d = PageFacts::read(dinner, Vec::new());
@@ -2061,10 +2532,67 @@ mod tests {
 
     #[test]
     fn the_owners_choice() {
-        assert_eq!(chosen_from(None), Some(Style::Oil), "unset is oil");
+        assert_eq!(chosen_from(None), Some(Style::Watercolor), "unset is watercolor");
         assert_eq!(chosen_from(Some("off")), None);
         assert_eq!(chosen_from(Some("watercolor")), Some(Style::Watercolor));
-        assert_eq!(chosen_from(Some("sepia")), Some(Style::Oil));
+        // A style's name is what a page and the preference store hold, and
+        // reads back as the same style.
+        for style in [Style::Oil, Style::Watercolor, Style::Pencil, Style::Gouache] {
+            assert_eq!(Style::parse(style.as_str()), Some(style), "{}", style.as_str());
+            assert!(style.as_str().len() < 16 && style.recipe().len() > 100);
+        }
+        assert_eq!(chosen_from(Some("sepia")), Some(Style::Watercolor));
+    }
+
+    #[test]
+    fn a_cut_out_says_its_ground_is_clear() {
+        let cut = figure_block("/api/drive/files/f_1/download", "a plum cake / a sunday bake", Style::Oil, true);
+        assert!(cut.contains("\nground: clear\n"), "{cut}");
+        let whole = figure_block("/api/drive/files/f_1/download", "a plum cake / a sunday bake", Style::Oil, false);
+        assert!(!whole.contains("ground:"), "{whole}");
+    }
+
+    #[test]
+    fn the_subject_is_cut_out_of_its_white() {
+        // A red block on white, a faint speck in a corner, and a soft edge.
+        let mut img = image::RgbImage::from_pixel(400, 300, image::Rgb([252, 252, 250]));
+        for y in 100..200 {
+            for x in 140..260 {
+                img.put_pixel(x, y, image::Rgb([180, 40, 40]));
+            }
+        }
+        // A soft edge: red fading to white over twenty pixels on the left.
+        for y in 100..200 {
+            for k in 1..=20u32 {
+                let t = 1.0 - k as f32 / 21.0;
+                let mix = |red: f32| (252.0 * (1.0 - t) + red * t) as u8;
+                img.put_pixel(140 - k, y, image::Rgb([mix(180.0), mix(40.0), mix(40.0)]));
+            }
+        }
+        img.put_pixel(10, 10, image::Rgb([238, 238, 236]));
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgb8(img).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+
+        let cut = cut_out(&png).unwrap().expect("a white background is cut");
+        let out = image::load_from_memory(&cut).unwrap().to_rgba8();
+        assert!(out.width() < 180 && out.height() < 130, "cropped to the subject: {:?}", out.dimensions());
+        let (cx, cy) = (out.width() / 2, out.height() / 2);
+        let mid = out.get_pixel(cx, cy);
+        assert_eq!(mid[3], 255);
+        assert!((mid[0] as i32 - 181).abs() <= 3 && (mid[1] as i32 - 40).abs() <= 3, "{mid:?}");
+        assert_eq!(out.get_pixel(0, 0)[3], 0, "the white around it is clear");
+        // The half-clear edge keeps its red, not a pale fringe.
+        let edge = (0..out.width()).map(|x| *out.get_pixel(x, cy)).find(|p| p[3] > 64 && p[3] < 200).expect("a soft edge");
+        // And no clear-ish pixel turns dark.
+        assert!((0..out.width()).map(|x| *out.get_pixel(x, cy)).filter(|p| p[3] > 0 && p[3] < 64).all(|p| p[0] > 200), "a dark fringe");
+        assert!(edge[0] as i32 - edge[1] as i32 > 20, "{edge:?}");
+
+        // A picture that is not on white is kept whole.
+        let mut grey = Vec::new();
+        image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(200, 200, image::Rgb([120, 130, 140])))
+            .write_to(&mut std::io::Cursor::new(&mut grey), image::ImageFormat::Png)
+            .unwrap();
+        assert!(cut_out(&grey).unwrap().is_none());
     }
 
     #[test]
@@ -2111,7 +2639,7 @@ mod tests {
     async fn a_picture_on_the_servers_page_moves_its_edition(pool: PgPool) {
         let page = day_with_page(&pool, NaiveDate::from_ymd_opt(2026, 9, 10).unwrap(), PAGE).await;
         let yjs = YjsState::new(pool.clone());
-        let block = figure_block("/api/drive/files/f_1/download", "Rain.", Style::Oil);
+        let block = figure_block("/api/drive/files/f_1/download", "Rain.", Style::Oil, false);
 
         let out = set_into_page(&pool, &yjs, &page, &block, false).await.unwrap();
         assert!(matches!(out, PaintOutcome::Painted { version: Some(_) }), "{out:?}");
@@ -2136,7 +2664,7 @@ mod tests {
         assert_eq!(content(&pool, &page.page_id).await, now, "and the page is as it was");
 
         // Asked to paint again, the new cover takes its place.
-        let again = figure_block("/api/drive/files/f_2/download", "Sun.", Style::Oil);
+        let again = figure_block("/api/drive/files/f_2/download", "Sun.", Style::Oil, false);
         let out = set_into_page(&pool, &yjs, &page, &again, true).await.unwrap();
         assert!(matches!(out, PaintOutcome::Painted { .. }), "{out:?}");
         let now = content(&pool, &page.page_id).await;
@@ -2154,7 +2682,7 @@ mod tests {
             .await
             .unwrap();
         let yjs = YjsState::new(pool.clone());
-        let block = figure_block("/api/drive/files/f_1/download", "Rain.", Style::Oil);
+        let block = figure_block("/api/drive/files/f_1/download", "Rain.", Style::Oil, false);
 
         let out = set_into_page(&pool, &yjs, &page, &block, false).await.unwrap();
         assert!(matches!(out, PaintOutcome::Painted { .. }), "{out:?}");
@@ -2172,7 +2700,7 @@ mod tests {
         day_with_page(&pool, today, PAGE).await; // not over
 
         let yjs = YjsState::new(pool.clone());
-        let block = figure_block("/api/drive/files/f_1/download", "A grey sky over a quiet day.", Style::Oil);
+        let block = figure_block("/api/drive/files/f_1/download", "A grey sky over a quiet day.", Style::Oil, false);
         set_into_page(&pool, &yjs, &covered, &block, false).await.unwrap();
         assert_eq!(uncovered(&pool, today).await.unwrap(), vec![yesterday.date, before.date]);
 
@@ -2202,7 +2730,7 @@ mod tests {
 
     #[test]
     fn a_rewrite_keeps_the_cover_after_the_new_abstract() {
-        let block = figure_block("/api/drive/files/f_9/download", "A wet morning at ⟦St. Oriel's Cathedral⟧.", Style::Oil);
+        let block = figure_block("/api/drive/files/f_9/download", "A wet morning at ⟦St. Oriel's Cathedral⟧.", Style::Oil, false);
         let before = insert_cover(PAGE, &block, false).unwrap();
         let out = carry_pictures(&before, DRAFT);
         assert!(out.contains(&format!("A slower day than it looked.[^ev-1]\n\n{block}\n\n## The cathedral[^cx-1]")), "{out}");
@@ -2412,12 +2940,14 @@ mod tests {
 
 
     #[test]
-    fn a_veiled_city_may_set_the_scene() {
+    fn a_veiled_city_may_set_the_scene_and_is_veiled_in_the_caption() {
         let mut f = facts();
         f.veiled.push("Tallinn".into());
         let scene = "A clear morning in Tallinn, sun on the front of St. Oriel's Cathedral, a few small figures far off.";
         let p = pick("Morning at the cathedral", "St. Oriel's Cathedral", scene, "St. Oriel's Cathedral on a clear morning.");
         assert!(check(&p, &f).is_ok());
+        let p = pick("Morning at the cathedral", "St. Oriel's Cathedral", scene, "St. Oriel's Cathedral in Tallinn.");
+        assert_eq!(check(&p, &f).expect("passes").caption, "⟦St. Oriel's Cathedral⟧ in ⟦Tallinn⟧.");
     }
 
     /// A cover set into a day page that holds blocks is one new block: every
@@ -2428,7 +2958,7 @@ mod tests {
         let page = day_with_page(&pool, NaiveDate::from_ymd_opt(2026, 9, 12).unwrap(), PAGE).await;
         let yjs = YjsState::with_tree_articles(pool.clone(), true);
         let before = yjs.read_tree(&page.page_id).await.unwrap();
-        let block = figure_block("/api/drive/files/f_1/download", "Rain.", Style::Oil);
+        let block = figure_block("/api/drive/files/f_1/download", "Rain.", Style::Oil, false);
 
         let out = set_into_page(&pool, &yjs, &page, &block, false).await.unwrap();
         assert!(matches!(out, PaintOutcome::Painted { version: Some(_) }), "{out:?}");
@@ -2472,7 +3002,7 @@ mod tests {
         };
         assert!(suggested(&yjs.read_tree(&page.page_id).await.unwrap()), "the move keeps it a suggestion");
 
-        let block = figure_block("/api/drive/files/f_1/download", "Rain.", Style::Oil);
+        let block = figure_block("/api/drive/files/f_1/download", "Rain.", Style::Oil, false);
         let out = set_into_page(&pool, &yjs, &page, &block, false).await.unwrap();
         assert!(matches!(out, PaintOutcome::Painted { .. }), "{out:?}");
         let after = yjs.read_tree(&page.page_id).await.unwrap();
@@ -2500,7 +3030,7 @@ mod tests {
             .unwrap();
         assert!(!day_summary::day_page(&pool, page.date).await.unwrap().unwrap().has_your_edits);
 
-        let block = figure_block("/api/drive/files/f_1/download", "Rain.", Style::Oil);
+        let block = figure_block("/api/drive/files/f_1/download", "Rain.", Style::Oil, false);
         let out = set_into_page(&pool, &yjs, &page, &block, false).await.unwrap();
         assert!(matches!(out, PaintOutcome::Painted { .. }), "{out:?}");
         let now = content(&pool, &page.page_id).await;

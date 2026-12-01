@@ -8,6 +8,7 @@
 mod transform;
 
 use anyhow::{Context, Result};
+use virtues_skills::CheckStatus;
 use serde_json::{json, Value};
 use virtues::storage::lake;
 use virtues_helpers::{connect_from_env, output, read_input};
@@ -54,8 +55,8 @@ async fn main() -> Result<()> {
             .send()
             .await
             .context("notion request failed")?
-            .error_for_status()
-            .context("notion returned non-2xx")?
+            .check_status("Notion search")
+            .await?
             .json()
             .await
             .context("notion response was not JSON")?;

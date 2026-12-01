@@ -9,8 +9,8 @@ so. The step is the owner's: enable Push Notifications on the App ID in the
 developer portal first, *then* add the entitlement — the other order breaks
 signing. Phases 2 (signer) and 3 (reminders) are not built.
 
-An applet can be woken, can check a condition, and can write data.
-It cannot *reach the owner*. `applets-next-plan.md` (Persona) states this
+A skill can be woken, can check a condition, and can write data.
+It cannot *reach the owner*. [archive/applets-next-plan.md](../archive/applets-next-plan.md) (Persona) states this
 when it marks Persona "v2 — not yet authorable": *no inbound wake, no channel,
 no send capability — a model following the recipe today authors dead
 manifests.* This plan builds the channel.
@@ -30,12 +30,12 @@ A reminder is the first thing that needs the box to go the other way.
 **Revised 2026-10-05 by [archive/notifications-plan.md](../archive/notifications-plan.md).** A
 reminder is still the owner's object and the owner's word: they say a sentence
 in chat and it comes back later. What it *sends* is now a notification — one
-object shared with broken streams, applets and the box's own warnings — and
+object shared with broken streams, skills and the box's own warnings — and
 the delivery invariants and APNs signer below are that plan's router and first
 push destination. "No notifications room" no longer holds; "no category
 matrix, no per-source toggles" still does, and is enforced there.
 
-A reminder is an applet row: it can be listed, opened, edited and deleted like
+A reminder is a skill row: it can be listed, opened, edited and deleted like
 any other. It is inspectable because the owner wrote it.
 
 ## Decisions already made elsewhere
@@ -230,9 +230,9 @@ a name is how `credentials` ended up storing two opposite trust directions.
 2. **Signer.** Relay through `virtues-api`, `VIRTUES_PUSH_SIGNER_URL`, the
    local-p8 path, full response classification. **Plaintext payload** — the
    push carries the text and iOS displays it, no extension involved.
-3. **Reminders.** The applet archetype, the evaluator invariants, the authoring
-   loop, the Devices/applet surfaces. **Gated on data triggers** (see
-   `applets-next-plan.md`) for anything ingest-shaped; cron + condition
+3. **Reminders.** The skill archetype, the evaluator invariants, the authoring
+   loop, the Devices and skill surfaces. **Gated on data triggers** (see
+   [archive/applets-next-plan.md](../archive/applets-next-plan.md), now built) for anything ingest-shaped; cron + condition
    covers the rest at a latency cost, exactly as that plan says.
 
 **v2, deferred: the encrypted payload + notification-service

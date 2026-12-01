@@ -1,6 +1,6 @@
 //! Webhook ingestion endpoint for device / service pushes.
 //!
-//! Single route: `POST /webhook/:applet_id`.
+//! Single route: `POST /webhook/:skill_id`.
 //!
 //! Auth: the caller's **proven, allowlisted iroh key**. Devices (iOS, the Mac
 //! collector) reach the box over iroh, so the transport proved their key and
@@ -9,7 +9,7 @@
 //! actions anchored to IT (`app_skills.device_id`); the on-box console
 //! (loopback) may drive any action.
 //!
-//! The unified `skill_runner::run_applet` enforces trigger validation,
+//! The unified `skill_runner::run_skill` enforces trigger validation,
 //! condition evaluation, and dispatch. This handler only does auth + routing.
 
 use std::sync::Arc;
@@ -80,7 +80,7 @@ impl axum::extract::FromRef<AppState> for crate::api::live_turn::LiveTurns {
     }
 }
 
-/// Handler for `POST /webhook/:applet_id`.
+/// Handler for `POST /webhook/:skill_id`.
 ///
 /// Flow:
 /// 1. `AuthUser` (proven iroh key / console socket) — a hard extractor, so an
@@ -88,7 +88,7 @@ impl axum::extract::FromRef<AppState> for crate::api::live_turn::LiveTurns {
 /// 2. Fetch action → 404 if missing.
 /// 3. Ownership: the proven device must own the action (`app_skills.device_id`);
 ///    the on-box console may drive any action → 403 otherwise.
-/// 4. Dispatch via `run_applet(.., "webhook", payload)`.
+/// 4. Dispatch via `run_skill(.., "webhook", payload)`.
 pub async fn webhook(
     State(state): State<AppState>,
     crate::server::api::skills::SkillIdPath(skill_id): crate::server::api::skills::SkillIdPath,
@@ -305,7 +305,7 @@ pub async fn webhook(
                 })),
             )
                 .into_response(),
-            // Webhook dispatch awaits via `run_applet`, never `_detached`,
+            // Webhook dispatch awaits via `run_skill`, never `_detached`,
             // so this arm is unreachable in practice.
             SkillRunStatus::Running => (
                 StatusCode::ACCEPTED,

@@ -54,6 +54,21 @@ export function pairError(
 		.replace(/^https?:\/\//, '')
 		.replace(/\/+$/, '');
 	const Device = device[0].toUpperCase() + device.slice(1);
+	// A scanned code that failed directly was tried through the relay too
+	// (virtues-reach-client `pair.rs`). Its error carries the direct one after
+	// it, so these come before the direct checks below.
+	if (/the server doesn't take pairing through the relay/.test(s)) {
+		return {
+			paired: false,
+			text: `${Device} couldn't reach ${at} directly. Make sure both are on the same network, or update your server to pair from any network.`,
+		};
+	}
+	if (/couldn't reach the server through the relay/.test(s)) {
+		return {
+			paired: false,
+			text: `${Device} couldn't reach your server. Check that it's on and connected to the internet, then scan the code again.`,
+		};
+	}
 	if (/bind 127\.0\.0\.1:\d+/.test(s) && /in use|os error (48|98)\b/i.test(s)) {
 		return {
 			paired: true,

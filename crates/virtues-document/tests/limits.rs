@@ -354,14 +354,14 @@ fn html_that_costs_more_than_its_size_is_refused_before_it_is_parsed() {
                 );
             }
             // Trap 8: a self-closed widget swallows what follows it.
-            let widget = format!("{prefix}<p>Chart:</p><virtues-applet ref=\"sleep-week\"/>");
+            let widget = format!("{prefix}<p>Chart:</p><virtues-site ref=\"sleep-week\"/>");
             let o = parse_html(&widget, "doc");
             assert!(!o.errors.is_empty(), "{prefix:?}: a self-closed widget was taken");
         }
         // A comment is not read for tags: a self-closed widget inside one
         // is not refused.
         let o = parse_html(
-            "<!-- <virtues-applet ref=\"x\"/> --><p>x</p><!--><p>y</p>",
+            "<!-- <virtues-site ref=\"x\"/> --><p>x</p><!--><p>y</p>",
             "doc",
         );
         assert!(o.errors.is_empty(), "{:?}", o.errors);

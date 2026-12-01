@@ -2,7 +2,7 @@
 //!
 //! Reads every enabled action with a cron schedule from `app_skills` and
 //! registers a job with `tokio-cron-scheduler`. Each firing calls
-//! [`crate::skill_runner::run_applet`] with `trigger = "cron"`; the unified
+//! [`crate::skill_runner::run_skill`] with `trigger = "cron"`; the unified
 //! runner handles triggers validation, condition evaluation, concurrency, and
 //! dispatch to subprocess / LLM agent.
 //!
@@ -54,7 +54,7 @@ pub struct Scheduler {
     db: PgPool,
     yjs_state: YjsState,
     scheduler: JobScheduler,
-    /// `applet_id -> (cron_expr, utc offset seconds, job id)` for everything
+    /// `skill_id -> (cron_expr, utc offset seconds, job id)` for everything
     /// currently registered. The cron expression is kept so an *edited*
     /// schedule reads as a change rather than a no-op — otherwise a user
     /// retiming a skill in the UI would keep firing on the old schedule
@@ -362,6 +362,13 @@ impl Scheduler {
         // Calendar syncs also start early when Google says a calendar changed.
         google_push::spawn(RunnerDeps { db: self.db.clone(), yjs: self.yjs_state.clone() });
 
+        // Answers to questions heard aloud that a restart cut off.
+        match crate::tools::answers::resume_cut_off(RunnerDeps { db: self.db.clone(), yjs: self.yjs_state.clone() }).await {
+            Ok(0) => {}
+            Ok(n) => tracing::info!("Started again {n} answer(s) a restart cut off"),
+            Err(e) => tracing::warn!(error = %e, "could not start again the answers a restart cut off"),
+        }
+
         tracing::info!("Scheduler started");
         Ok(())
     }
@@ -439,16 +446,16 @@ mod tests {
     /// twice; the next new slot still runs.
     #[sqlx::test]
     async fn a_slot_is_claimed_once(pool: PgPool) {
-        sqlx::query("INSERT INTO app_skills (id, name, owner, schedule, command) VALUES ('applet_tick', 'Tick', 'user', '0 30 1 * * *', '[\"true\"]')")
+        sqlx::query("INSERT INTO app_skills (id, name, owner, schedule, command) VALUES ('tick', 'Tick', 'user', '0 30 1 * * *', '[\"true\"]')")
             .execute(&pool)
             .await
             .unwrap();
         let at = |s: &str| chrono::DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&chrono::Utc);
         let first = at("2031-11-02T06:30:00Z");
-        assert!(slots::claim_slot(&pool, "applet_tick", first, None).await.unwrap());
-        assert!(!slots::claim_slot(&pool, "applet_tick", first, None).await.unwrap(), "the same slot ran twice");
-        assert!(!slots::claim_slot(&pool, "applet_tick", at("2031-11-01T06:30:00Z"), None).await.unwrap());
-        assert!(slots::claim_slot(&pool, "applet_tick", at("2031-11-03T07:30:00Z"), None).await.unwrap());
+        assert!(slots::claim_slot(&pool, "tick", first, None).await.unwrap());
+        assert!(!slots::claim_slot(&pool, "tick", first, None).await.unwrap(), "the same slot ran twice");
+        assert!(!slots::claim_slot(&pool, "tick", at("2031-11-01T06:30:00Z"), None).await.unwrap());
+        assert!(slots::claim_slot(&pool, "tick", at("2031-11-03T07:30:00Z"), None).await.unwrap());
     }
 
     // Requires a live Postgres: `#[sqlx::test]` provisions a scratch DB and
@@ -500,7 +507,7 @@ mod tests {
         let mut sched = scheduler(&pool).await;
         assert_eq!(sched.sync_jobs().await.unwrap(), 0, "empty catalog");
 
-        insert_skill(&pool, "applet_plaid_transactions_sync_cred_x", "0 */30 * * * *").await;
+        insert_skill(&pool, "plaid-transactions-sync.cred_x", "0 */30 * * * *").await;
 
         assert_eq!(sched.sync_jobs().await.unwrap(), 1, "new row scheduled");
         assert_eq!(sched.sync_jobs().await.unwrap(), 0, "already registered");
@@ -511,17 +518,17 @@ mod tests {
     #[sqlx::test]
     async fn reregisters_an_skill_whose_cron_changed(pool: PgPool) {
         let mut sched = scheduler(&pool).await;
-        insert_skill(&pool, "applet_a", "0 0 * * * *").await;
+        insert_skill(&pool, "a", "0 0 * * * *").await;
         assert_eq!(sched.sync_jobs().await.unwrap(), 1);
 
-        sqlx::query("UPDATE app_skills SET schedule = '0 */5 * * * *' WHERE id = 'applet_a'")
+        sqlx::query("UPDATE app_skills SET schedule = '0 */5 * * * *' WHERE id = 'a'")
             .execute(&pool)
             .await
             .unwrap();
 
         assert_eq!(sched.sync_jobs().await.unwrap(), 1, "retimed → re-registered");
         assert_eq!(
-            sched.registered.get("applet_a").map(|(c, _, _)| c.as_str()),
+            sched.registered.get("a").map(|(c, _, _)| c.as_str()),
             Some("0 */5 * * * *")
         );
     }
@@ -533,21 +540,21 @@ mod tests {
     #[sqlx::test]
     async fn reregisters_a_job_whose_utc_offset_changed(pool: PgPool) {
         let mut sched = scheduler(&pool).await;
-        insert_skill(&pool, "applet_a", "0 0 9 * * *").await;
+        insert_skill(&pool, "a", "0 0 9 * * *").await;
         assert_eq!(sched.sync_jobs().await.unwrap(), 1);
-        let (_, due_before) = pointer(&pool, "applet_a").await;
+        let (_, due_before) = pointer(&pool, "a").await;
         assert!(due_before.is_some(), "the first sync seeds the pointer");
 
         // The offset the job was registered under, an hour away from now's.
-        sched.registered.get_mut("applet_a").unwrap().1 += 3600;
+        sched.registered.get_mut("a").unwrap().1 += 3600;
 
         assert_eq!(sched.sync_jobs().await.unwrap(), 1, "new offset → re-registered");
         let tz = resolve_schedule_tz(&pool).await;
         assert_eq!(
-            sched.registered.get("applet_a").map(|(_, o, _)| *o),
+            sched.registered.get("a").map(|(_, o, _)| *o),
             Some(utc_offset_seconds(tz, chrono::Utc::now()))
         );
-        assert_eq!(pointer(&pool, "applet_a").await.1, due_before, "the slot pointer is kept");
+        assert_eq!(pointer(&pool, "a").await.1, due_before, "the slot pointer is kept");
         assert_eq!(sched.sync_jobs().await.unwrap(), 0, "and then left alone");
     }
 
@@ -587,10 +594,10 @@ mod tests {
     #[sqlx::test]
     async fn sync_seeds_the_slot_pointer(pool: PgPool) {
         let mut sched = scheduler(&pool).await;
-        insert_skill(&pool, "applet_a", "0 0 7 * * *").await;
+        insert_skill(&pool, "a", "0 0 7 * * *").await;
         sched.sync_jobs().await.unwrap();
 
-        let (last, next) = pointer(&pool, "applet_a").await;
+        let (last, next) = pointer(&pool, "a").await;
         assert!(last.is_none(), "nothing has been handled yet");
         let next = next.expect("next_due_at seeded");
         assert!(next > chrono::Utc::now(), "the owed slot is in the future");
@@ -602,11 +609,11 @@ mod tests {
     #[sqlx::test]
     async fn a_freshly_seeded_skill_does_not_catch_up(pool: PgPool) {
         let mut sched = scheduler(&pool).await;
-        insert_skill(&pool, "applet_a", "0 0 7 * * *").await;
+        insert_skill(&pool, "a", "0 0 7 * * *").await;
         sched.sync_jobs().await.unwrap();
         sched.sync_jobs().await.unwrap();
 
-        let (last, _) = pointer(&pool, "applet_a").await;
+        let (last, _) = pointer(&pool, "a").await;
         assert!(last.is_none(), "no slot was handled, so none was missed");
     }
 
@@ -615,14 +622,14 @@ mod tests {
     #[sqlx::test]
     async fn a_missed_daily_slot_is_caught_up_once(pool: PgPool) {
         let mut sched = scheduler(&pool).await;
-        insert_skill(&pool, "applet_a", "0 0 7 * * *").await;
+        insert_skill(&pool, "a", "0 0 7 * * *").await;
         sched.sync_jobs().await.unwrap();
 
         let missed = now_pg() - chrono::Duration::hours(3);
-        set_due(&pool, "applet_a", missed).await;
+        set_due(&pool, "a", missed).await;
         sched.sync_jobs().await.unwrap();
 
-        let (last, next) = pointer(&pool, "applet_a").await;
+        let (last, next) = pointer(&pool, "a").await;
         assert_eq!(last, Some(missed), "the missed slot is the one handled");
         assert!(
             next.expect("advanced") > chrono::Utc::now(),
@@ -636,14 +643,14 @@ mod tests {
     #[sqlx::test]
     async fn a_missed_frequent_slot_advances_without_catching_up(pool: PgPool) {
         let mut sched = scheduler(&pool).await;
-        insert_skill(&pool, "applet_a", "0 */15 * * * *").await;
+        insert_skill(&pool, "a", "0 */15 * * * *").await;
         sched.sync_jobs().await.unwrap();
 
         let missed = now_pg() - chrono::Duration::hours(2);
-        set_due(&pool, "applet_a", missed).await;
+        set_due(&pool, "a", missed).await;
         sched.sync_jobs().await.unwrap();
 
-        let (last, next) = pointer(&pool, "applet_a").await;
+        let (last, next) = pointer(&pool, "a").await;
         assert_eq!(last, Some(missed));
         assert!(next.expect("advanced") > chrono::Utc::now());
     }
@@ -654,17 +661,17 @@ mod tests {
     #[sqlx::test]
     async fn retiming_reseeds_the_pointer(pool: PgPool) {
         let mut sched = scheduler(&pool).await;
-        insert_skill(&pool, "applet_a", "0 0 7 * * *").await;
+        insert_skill(&pool, "a", "0 0 7 * * *").await;
         sched.sync_jobs().await.unwrap();
-        let (_, before) = pointer(&pool, "applet_a").await;
+        let (_, before) = pointer(&pool, "a").await;
 
-        sqlx::query("UPDATE app_skills SET schedule = '0 0 22 * * *' WHERE id = 'applet_a'")
+        sqlx::query("UPDATE app_skills SET schedule = '0 0 22 * * *' WHERE id = 'a'")
             .execute(&pool)
             .await
             .unwrap();
         sched.sync_jobs().await.unwrap();
 
-        let (_, after) = pointer(&pool, "applet_a").await;
+        let (_, after) = pointer(&pool, "a").await;
         assert!(after.is_some(), "reseeded from the new schedule");
         assert_ne!(before, after, "the old schedule's slot did not survive");
     }
@@ -676,11 +683,11 @@ mod tests {
     #[sqlx::test]
     async fn a_finished_skill_is_never_scheduled(pool: PgPool) {
         let mut sched = scheduler(&pool).await;
-        insert_skill(&pool, "applet_a", "0 0 7 * * *").await;
+        insert_skill(&pool, "a", "0 0 7 * * *").await;
         assert_eq!(sched.sync_jobs().await.unwrap(), 1);
 
         sqlx::query(
-            "UPDATE app_skills SET archived_at = now(), enabled = FALSE WHERE id = 'applet_a'",
+            "UPDATE app_skills SET archived_at = now(), enabled = FALSE WHERE id = 'a'",
         )
         .execute(&pool)
         .await
@@ -690,7 +697,7 @@ mod tests {
 
         // Enabled again but still archived — the belt-and-braces case, and the
         // one the enabled-only query would have re-scheduled.
-        sqlx::query("UPDATE app_skills SET enabled = TRUE WHERE id = 'applet_a'")
+        sqlx::query("UPDATE app_skills SET enabled = TRUE WHERE id = 'a'")
             .execute(&pool)
             .await
             .unwrap();
@@ -702,15 +709,15 @@ mod tests {
     #[sqlx::test]
     async fn drops_disabled_and_deleted_skills(pool: PgPool) {
         let mut sched = scheduler(&pool).await;
-        insert_skill(&pool, "applet_a", "0 0 * * * *").await;
-        insert_skill(&pool, "applet_b", "0 0 * * * *").await;
+        insert_skill(&pool, "a", "0 0 * * * *").await;
+        insert_skill(&pool, "b", "0 0 * * * *").await;
         assert_eq!(sched.sync_jobs().await.unwrap(), 2);
 
-        sqlx::query("UPDATE app_skills SET enabled = FALSE WHERE id = 'applet_a'")
+        sqlx::query("UPDATE app_skills SET enabled = FALSE WHERE id = 'a'")
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query("DELETE FROM app_skills WHERE id = 'applet_b'")
+        sqlx::query("DELETE FROM app_skills WHERE id = 'b'")
             .execute(&pool)
             .await
             .unwrap();

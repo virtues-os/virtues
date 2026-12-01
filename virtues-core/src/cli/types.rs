@@ -49,7 +49,6 @@ pub const RUNS_AS_SERVICE_USER: &[&str] = &[
     "schema",
     "write",
     "skill",
-    "applet",
     "page",
     // The move to blocks: `--dry-run` reads every page through
     // `DATABASE_URL`, and `--apply` names that database to the server.
@@ -66,7 +65,6 @@ pub const DATA_VERBS: &[&str] = &[
     "schema",
     "write",
     "skill",
-    "applet",
     "page",
     "pages",
     "agent-key",
@@ -777,9 +775,7 @@ pub enum Commands {
         key: String,
     },
 
-    /// Read and change the box's skills. `virtues applet` is its name
-    /// before the rename to skills.
-    #[command(alias = "applet")]
+    /// Read and change the box's skills.
     Skill {
         #[command(subcommand)]
         cmd: SkillCmd,
@@ -1102,14 +1098,11 @@ pub enum VolumesCmd {
 mod tests {
     use super::*;
 
-    /// `virtues skill` is the command, and `virtues applet`, its name before
-    /// the rename to skills, still runs it.
+    /// `virtues skill` is the command.
     #[test]
-    fn skill_and_its_former_name_both_parse() {
-        for name in ["skill", "applet"] {
-            let cli = <Cli as clap::Parser>::try_parse_from(["virtues", name, "ls"]);
-            assert!(cli.is_ok(), "{name}: {:?}", cli.err());
-        }
+    fn the_skill_command_parses() {
+        let cli = <Cli as clap::Parser>::try_parse_from(["virtues", "skill", "ls"]);
+        assert!(cli.is_ok(), "{:?}", cli.err());
     }
 
     use super::*;

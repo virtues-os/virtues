@@ -526,13 +526,14 @@ pub(crate) fn apply(staging: &Path, targets: &Targets) -> Result<(), crate::Erro
 
     // Authored skills. Replace wholesale like the lake: the tarball is the
     // intended state, and a merge would resurrect skills the user deleted.
-    let staged_skills = staging.join("applets");
+    // An archive from before the rename to skills keeps them under `applets`.
+    let staged_skills = ["skills", "applets"].iter().map(|n| staging.join(n)).find(|p| is_staged_dir(p)).unwrap_or_else(|| staging.join("skills"));
     if is_staged_dir(&staged_skills) {
         println!(
             "→ restoring authored skills at {}…",
             targets.skills.display()
         );
-        let skills = Target::recreate(&targets.skills, "applets")?;
+        let skills = Target::recreate(&targets.skills, "skills")?;
         move_tree(&staged_skills, &skills.within())?;
     }
 
@@ -1209,7 +1210,7 @@ mod drill {
 
         // ── A box with something worth losing ────────────────────────────────
         let lake = root.join("lake");
-        let skills = root.join("applets");
+        let skills = root.join("skills");
         let env_file = root.join("virtues.env");
         // `streams/` is also what `assert_replaceable_lake` looks for, so this
         // doubles as coverage that a real lake passes the guard.
@@ -1406,7 +1407,7 @@ mod drill {
             &crate::cli::backup::Sources {
                 database_url: url,
                 lake,
-                skills: root.join("applets"),
+                skills: root.join("skills"),
                 env_file: Some(env_file),
             },
             &identity.to_public(),
@@ -1596,7 +1597,7 @@ mod drill {
         let targets = Targets {
             database_url: "postgres://invalid.invalid/none".into(),
             lake: dir.path().join("data/lake"),
-            skills: dir.path().join("data/applets"),
+            skills: dir.path().join("data/skills"),
             env_file: env_file.clone(),
         };
         assert!(apply(&stage, &targets).is_err(), "apply read a linked env file");

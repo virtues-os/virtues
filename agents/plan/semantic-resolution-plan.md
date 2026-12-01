@@ -585,7 +585,7 @@ new messages.
 
 **What it cost.** One migration (`app_skill_taken`, and `after` among the
 triggers a run row may name), one trigger form in the skill reader with its
-lines in `skills/AUTHORING.md` and `agents/plan/applet-shape.md`, and the
+lines in `skills/AUTHORING.md` and `agents/build/skill-shape.md`, and the
 runner calling the scheduler when a run ends (`run_ended` in
 `skill_runner/mod.rs`). A skipped `after` start is remembered in memory, so
 a restart forgets it and the skill's own schedule picks the work up. A run
@@ -736,29 +736,47 @@ Fixed next, each with a test except the first:
   the note with the same record and words, and `tell_skill` does not start a
   skill again for the same record and request (`app_skill_runs.said_source`).
 
+Fixed on 2026-12-01, each with a test:
+
+- **A run that ran out of steps dropped requests.** A run over a data
+  trigger's rows that reaches its step limit now stops as on its spending
+  limit and gives its rows back, and the next run reads the requests it did
+  not reach (`agent_outcome`). Any other run that uses its last step still
+  ends with the answer it gave.
+- **The prompt described `create_task` wrongly.** It now passes `tasks`, a
+  list, with an invented example.
+- **Answers went missing.** A day's chat you deleted gets no more questions:
+  the next question that day makes a new chat. An answer a restart cut off is
+  started again when the scheduler starts (`answers::resume_cut_off`), and
+  each answer has a fixed id, so it is written once. An answer stopped by its
+  spending limit after it was written keeps its words. A request for a skill
+  that is busy waits for the running run to end, up to ten minutes, and is
+  not dropped.
+- **A deleted recording left its words behind.** A repeating task's next one
+  carries the first one's source, so deleting the recording reaches it, read
+  along the chain of tasks each one repeats. The runs a spoken request
+  started lose the request and their reply (`forget_said_runs`); the
+  answering run now names its recording too.
+- **A source could be any record.** A tool told what something came from now
+  takes only a record the run's gate handed it, by the gate's `source`
+  column (`ToolContext::from_this_run`).
+- **A question was stored as your message.** It is still in your turn, so the
+  chat alternates, but it reads "Heard at 5:40 pm: “…”", so neither you nor a
+  later turn takes it for something you typed.
+- **A valid INSERT was refused** when a value held "update", "delete" or
+  "truncate". The statement is read with its quoted values, quoted names and
+  comments taken out (`code_only`).
+
 Not fixed:
 
-1. **A run that reaches its step limit** ends as a success, with requests
-   unhandled.
-2. **The prompt and `create_task` disagree.** The prompt lists the
-   arguments flat and the tool takes a list of tasks, which costs a step.
-3. **Answers that go missing.** After you delete the day's chat, that day's
-   later questions and answers go into the deleted chat. A restart during an
-   answer leaves the question unanswered, and it cannot be asked again. An
-   answer that runs past its limit is replaced by the could-not-answer line.
-   `tell_skill` reports a start when the skill was busy and the request was
-   dropped.
-4. **A request your server was unsure of is offered once, ever, per title.**
-5. **A deleted recording.** The words stay in the next occurrence of a task
-   that repeats, and in the skill's run history (`app_skill_runs.message`
-   and `result_summary`).
-6. **A source can be any record.** `source` must name a record that exists,
-   and is not held to the recordings the run was given.
-7. **A question is stored as your message.** The model writes the question
-   it heard into the day's chat under your name. If you type in that chat,
-   the turn reads it as something you said.
-8. **A valid INSERT is refused** when its text holds the word "update",
-    "delete" or "truncate", as in "log that I need to update my passport".
+1. **A request your server was unsure of is offered once, ever, per title.**
+   Left while suggestions that settle themselves are being built in the same
+   file ([inbox-tasks-threads-plan.md](inbox-tasks-threads-plan.md), slice
+   5). Once a suggestion whose moment passed is marked withdrawn, a repeat
+   check that skips those rows lets it be offered again.
+2. **The listening run's own summary** ("Added: Water the ferns") stays in
+   its run history after the recording is deleted. Its batch names the rows
+   it read, not which words its summary came from.
 
 ## Open items
 

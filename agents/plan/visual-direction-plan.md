@@ -64,7 +64,7 @@ Checked against the code on 2026-11-13.
 | Sidebar lists | `HomePanel.svelte` has the doors, Pinned and Recent, with drag and keyboard order. |
 | Theme and serif | Oxford is the default theme; `--font-serif` is EB Garamond. |
 | Citations | Citations are refs (see the refs work in `lib/refs/`). |
-| A home producer | The hourly `suggested_questions` applet writes one question for the empty composer. |
+| A home producer | The hourly `suggested_questions` skill writes one question for the empty composer. |
 | Notifications | No notification object exists. A design for one was archived on 2026-11-13 ([archive/notifications-plan.md](../archive/notifications-plan.md)). |
 
 Most of the shell files this plan touches are being edited by other agents as
@@ -104,9 +104,9 @@ Each has a recommended pick. None is decided until the owner says so.
 
 ### Home
 
-5. **What feeds the notes line.** Replies, broken syncs, insights, new applets.
+5. **What feeds the notes line.** Replies, broken syncs, insights, new skills.
    There is no notification object to read from. Pick: one small table of
-   home notes that a few producers write (the suggestions applet, sync health,
+   home notes that a few producers write (the suggestions skill, sync health,
    new replies), with dismiss and act. One item shows at a time. Suggested
    prompts in the composer are removed.
 6. **Home tiles.** Pick: three fixed tiles for v1: the first pin, Continue,

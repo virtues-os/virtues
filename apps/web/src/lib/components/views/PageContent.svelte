@@ -65,7 +65,7 @@
 	import { onDestroy, onMount, tick, untrack } from "svelte";
 	import { motionMs } from "$lib/utils/motion";
 	import { reducedMotion } from "$lib/stores/motion.svelte";
-	import { usePageActions, usePageStatus, type StatusMark } from "$lib/stores/paneActions.svelte";
+	import { usePageActions, usePageStatus, usePhoneTitle, type StatusMark } from "$lib/stores/paneActions.svelte";
 	import { aiSession } from "$lib/ai/aiSession.svelte";
 
 	interface Props {
@@ -90,9 +90,11 @@
 	}: Props = $props();
 
 	// On the desktop the top bar (the projects, the page's actions, and find
-	// when it docks there) is the end of the tab's action toolbar. The phone
-	// has no toolbar, so there it stays above the page.
-	const toolbar = usePageActions(() => (pageData ? topbar : null));
+	// when it docks there) is the end of the tab's action toolbar. On the
+	// phone the page's actions go to the shell's top bar, and the threads it
+	// is in take the bar's title slot beside the menu button.
+	const toolbar = usePageActions(() => (pageData ? topbar : null), { phone: true });
+	const phoneTitle = usePhoneTitle(() => (pageData && pageId ? pageThreads : null));
 
 	// A page opens in the reading column chat's messages use, so a page and a
 	// chat start their text at one edge when you switch tabs. The page bar
@@ -880,13 +882,19 @@
 	/>
 {/snippet}
 
+{#snippet pageThreads()}
+	{#if pageId}
+		<PageProjects url={`/page/${pageId}`} bar />
+	{/if}
+{/snippet}
+
 {#snippet topbar()}
 	{#if pageData}
 	<!-- Top bar: the projects (left) and the page's actions (right), one row -->
 	<div class="page-topbar" class:scrolled={scrolled && !toolbar.inToolbar} class:in-toolbar={toolbar.inToolbar} data-print="hide" bind:this={topbarEl}>
 	<!-- The projects this page is in: the page's "where it lives", in
 	     the corner a chat says it. -->
-	{#if pageId}
+	{#if pageId && !phoneTitle.inBar}
 		<PageProjects url={`/page/${pageId}`} />
 	{/if}
 	<PageToolbar
@@ -930,7 +938,7 @@
 			</div>
 		</div>
 	{:else if pageData}
-		<div class="page-layout">
+		<div class="page-layout" class:under-phone-bar={phoneTitle.inBar}>
 			{#if !toolbar.inToolbar}
 				{@render topbar()}
 			{/if}
@@ -1189,6 +1197,11 @@
 		height: 100%;
 		min-height: 0;
 	}
+	/* On the phone the page's bar is the shell's, which floats over the top
+	   of the view, so the page starts a little lower to clear it. */
+	.page-layout.under-phone-bar {
+		padding-top: 20px;
+	}
 
 	/* Three columns: the projects, an empty middle, the page's actions (or
 	   find, docked in their place). Its bottom edge shows once the page
@@ -1418,7 +1431,7 @@
 	.page-title-input {
 		flex: 1;
 		font-family: var(--font-serif, Georgia, serif);
-		font-size: 2.25rem;
+		font-size: var(--text-title);
 		font-weight: 400;
 		line-height: 1.2;
 		color: var(--color-foreground);

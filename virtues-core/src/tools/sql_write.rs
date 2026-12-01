@@ -1,6 +1,6 @@
-//! `sql_write` — the scoped write path into applet-owned tables.
+//! `sql_write` — the scoped write path into skill-owned tables.
 //!
-//! Runs one statement logged in as the `virtues_applet_writer` PG role
+//! Runs one statement logged in as the `virtues_skill_writer` PG role
 //! (`database::restricted`), whose grants cover DML **inside `skill_*`
 //! schemas only** (migration 0054 + the boot grants in `server::faces`).
 //! Scope is enforced by Postgres, not by parsing
@@ -149,11 +149,86 @@ async fn record(pool: &PgPool, run_id: Option<&str>, schema: Option<&str>, sql: 
 
 /// Whether a statement only adds rows: an INSERT that changes nothing that
 /// is there. A statement that opens with `WITH` is refused, since what
-/// follows it may be an UPDATE or a DELETE.
+/// follows it may be an UPDATE or a DELETE. Its words are read with quoted
+/// values and comments taken out ([`code_only`]), so a value such as "update
+/// my passport" is not taken for a command.
 fn only_adds(sql: &str) -> bool {
-    let lower = sql.to_lowercase();
+    let Some(code) = code_only(sql) else { return false };
+    let lower = code.to_lowercase();
     let mut words = lower.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').filter(|w| !w.is_empty());
     words.next() == Some("insert") && !words.any(|w| matches!(w, "update" | "delete" | "truncate"))
+}
+
+/// The statement with each quoted value, quoted name and comment replaced
+/// by a space: `'…'` with `''` inside it, `E'…'` with backslashes, `"…"`,
+/// `$tag$…$tag$`, `-- …` and `/* … */`. `None` when one of them is never
+/// closed, which a statement that only adds has no reason to do.
+fn code_only(sql: &str) -> Option<String> {
+    let chars: Vec<char> = sql.chars().collect();
+    let mut out = String::with_capacity(sql.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let next = chars.get(i + 1).copied();
+        match c {
+            '\'' => {
+                let escapes = i > 0 && matches!(chars[i - 1], 'e' | 'E');
+                i += 1;
+                loop {
+                    match chars.get(i)? {
+                        '\\' if escapes => i += 2,
+                        '\'' if chars.get(i + 1) == Some(&'\'') => i += 2,
+                        '\'' => break,
+                        _ => i += 1,
+                    }
+                }
+                out.push(' ');
+            }
+            '"' => {
+                i += 1;
+                loop {
+                    match chars.get(i)? {
+                        '"' if chars.get(i + 1) == Some(&'"') => i += 2,
+                        '"' => break,
+                        _ => i += 1,
+                    }
+                }
+                out.push(' ');
+            }
+            '-' if next == Some('-') => {
+                while i < chars.len() && chars[i] != '\n' {
+                    i += 1;
+                }
+                out.push(' ');
+                continue;
+            }
+            '/' if next == Some('*') => {
+                i += 2;
+                while !(chars.get(i)? == &'*' && chars.get(i + 1) == Some(&'/')) {
+                    i += 1;
+                }
+                i += 1;
+                out.push(' ');
+            }
+            '$' => {
+                // `$tag$` or `$$`; a `$1` parameter is left as it is.
+                let tag_end = chars[i + 1..].iter().position(|&t| !(t.is_ascii_alphanumeric() || t == '_')).map(|p| i + 1 + p);
+                match tag_end {
+                    Some(end) if chars[end] == '$' && !chars.get(i + 1).is_some_and(|d| d.is_ascii_digit()) => {
+                        let tag: String = chars[i..=end].iter().collect();
+                        let body: String = chars[end + 1..].iter().collect();
+                        let close = body.find(&tag)?;
+                        i = end + 1 + body[..close].chars().count() + tag.chars().count() - 1;
+                        out.push(' ');
+                    }
+                    _ => out.push(c),
+                }
+            }
+            _ => out.push(c),
+        }
+        i += 1;
+    }
+    Some(out)
 }
 
 /// Whether an INSERT writes a table of the run's own skill: the name after
@@ -228,6 +303,21 @@ mod tests {
         assert!(!only_adds("UPDATE drinks SET ml = 0"));
         assert!(!only_adds("DELETE FROM drinks"));
         assert!(!only_adds("WITH gone AS (DELETE FROM drinks RETURNING *) INSERT INTO drinks SELECT * FROM gone"));
+    }
+
+    /// The words inside a value are what was said, and say nothing about
+    /// what the statement does.
+    #[test]
+    fn a_value_that_says_update_is_still_an_insert() {
+        assert!(only_adds("INSERT INTO errands (what) VALUES ('update my passport')"));
+        assert!(only_adds("INSERT INTO errands (what) VALUES ('don''t delete the photos')"));
+        assert!(only_adds("INSERT INTO errands (what) VALUES (E'truncate \\' the list')"));
+        assert!(only_adds("INSERT INTO errands (what) VALUES ($$update the plan$$)"));
+        assert!(only_adds("INSERT INTO errands (\"update\") VALUES ($1)"));
+        assert!(only_adds("INSERT INTO errands (what) VALUES ('a') -- then update it"));
+        assert!(!only_adds("INSERT INTO errands (what) VALUES ('a') ON CONFLICT (what) DO UPDATE SET what = 'b'"));
+        assert!(!only_adds("INSERT INTO errands (what) VALUES ('never closed"), "a value that never closes is refused");
+        assert!(!only_adds("INSERT INTO errands (what) VALUES ($x$open"));
     }
 
     /// The writer login may write every skill's tables, so a run that anyone

@@ -67,7 +67,8 @@
 	import { dataGridPrefs, type ViewMode, type Density } from '$lib/stores/dataGridPrefs.svelte';
 	import { mobileLayout } from '$lib/stores/mobileLayout.svelte';
 	import DataGridFilterRail from './DataGridFilterRail.svelte';
-	import { contextMenu } from '$lib/stores/contextMenu.svelte';
+	import { contextMenu, type ContextMenuItem } from '$lib/stores/contextMenu.svelte';
+	import IconButton from '$lib/components/IconButton.svelte';
 	import { openMenuItems } from '$lib/utils/openMenuItems';
 	import { getProjectMenuItems } from '$lib/utils/contextMenuItems';
 	import Popover from '$lib/floating/primitives/Popover.svelte';
@@ -186,6 +187,10 @@
 		/** The search field's text, for a consumer that also searches
 		 *  somewhere else with what the reader typed. */
 		searchQuery?: string;
+		/** On the phone, Group and Sort become one Arrange button in the
+		 *  shell's top bar and the grid draws no toolbar of its own. For a
+		 *  list the menu's search already covers, so it needs no search field. */
+		arrangeInBar?: boolean;
 	}
 
 	let {
@@ -227,10 +232,43 @@
 		rowActions,
 		rowIcon,
 		rowHref,
-		searchQuery = $bindable('')
+		searchQuery = $bindable(''),
+		arrangeInBar = false
 	}: Props = $props();
 
 	const pageToolbar = usePageActions(() => toolbarActions);
+
+	const phoneArrange = $derived(arrangeInBar && mobileLayout.isMobile);
+	usePageActions(() => (phoneArrange ? arrangeButton : null), { phone: true });
+
+	/** Group and Sort in one menu, for the phone's top bar. */
+	function showArrange(e: MouseEvent) {
+		const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+		const items: ContextMenuItem[] = [];
+		if (groupableCols.length > 0) {
+			items.push({ id: 'group-none', label: 'No grouping', role: 'menuitemradio', checked: !activeGroupCol, action: () => setGroupKey('') });
+			for (const col of groupableCols) {
+				const key = String(col.key);
+				items.push({ id: `group-${key}`, label: `Group by ${col.label.toLowerCase()}`, role: 'menuitemradio', checked: groupKey === key, action: () => setGroupKey(key) });
+			}
+		}
+		if (sortChoices && sortChoices.length > 1 && activeSortChoice) {
+			sortChoices.forEach((choice, i) =>
+				items.push({
+					id: `sort-${choice.id}`,
+					label: `Sort by ${choice.label.toLowerCase()}`,
+					role: 'menuitemradio',
+					checked: activeSortChoice?.id === choice.id,
+					dividerBefore: i === 0 && items.length > 0,
+					action: () => setSortChoice(choice.id),
+				}),
+			);
+		}
+		contextMenu.show({ x: rect.left, y: rect.bottom }, items, {
+			anchor: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
+			placement: 'bottom-end',
+		});
+	}
 
 	/**
 	 * The row menu: the consumer's if it has one, otherwise open and file
@@ -940,8 +978,13 @@
 	const motionMs = prefersReducedMotion ? 0 : 180;
 </script>
 
+{#snippet arrangeButton()}
+	<IconButton icon="mynaui:sort" label="Arrange" haspopup="menu" onclick={showArrange} />
+{/snippet}
+
 <div class="datagrid-wrapper" data-density={density}>
 	<div class="datagrid-header">
+		{#if !phoneArrange || (selectable && selectedItems.length > 0)}
 		<div class="datagrid-toolbar">
 			{#if selectable && selectedItems.length > 0}
 				<!-- Selection takes over the toolbar rather than inserting a bar above
@@ -1089,6 +1132,7 @@
 			</div>
 			{/if}
 		</div>
+		{/if}
 
 
 		{#if filters && filters.length > 0}

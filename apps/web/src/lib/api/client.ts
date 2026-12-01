@@ -435,7 +435,7 @@ export interface Skill {
 	/** True when the skill folder ships a face/ (sandboxed-iframe HTML UI). */
 	has_face: boolean;
 	/** The named keys the skill declares (`secrets` in its manifest), each
-	 *  with whether the owner has set it. Names only. On the single-applet
+	 *  with whether the owner has set it. Names only. On the one-skill
 	 *  response; absent from list rows and from boxes older than the field. */
 	secrets?: { name: string; is_set: boolean }[];
 	/** The last 10 run statuses, newest first — the card's pulse. Comes with
@@ -464,9 +464,7 @@ export async function mintFaceToken(
 }
 
 export function listSkills(): Promise<Skill[]> {
-	// `GET /api/skills` is still the `/` menu for apps built before the rename.
-	// TODO(2026-11-30): ask `/skills` in release B (agents/plan/applet-removal-plan.md).
-	return apiGet<Skill[]>('/applets');
+	return apiGet<Skill[]>('/skills');
 }
 
 export function getSkill(id: string): Promise<Skill> {
@@ -1165,6 +1163,91 @@ export function restoreNote(key: string): Promise<void> {
 /** Fewer like this: stop raising this kind of note for its threads, or start again. */
 export function setNoteMuted(key: string, muted: boolean): Promise<void> {
 	return apiSend<void>(muted ? 'POST' : 'DELETE', `/notes/${encodeURIComponent(key)}/mute`);
+}
+
+/** One turn of a message conversation, oldest first. */
+export interface WaitingTurn {
+	from_me: boolean;
+	body: string;
+	occurred_at: string;
+}
+
+/**
+ * Something that waits on you and has no row of its own: a message or an
+ * email that asks something of you, or an invite you have not answered
+ * (`GET /api/inbox/waiting`). It leaves once you answer it anywhere your
+ * server can see.
+ */
+export interface Waiting {
+	/** `message:…`, `email:…` or `invite:…`; a new message is a new key. */
+	key: string;
+	kind: 'message' | 'email' | 'invite';
+	who: string;
+	person_id: string | null;
+	/** The sender as the message carries it: a number, a handle or an address. */
+	sender: string;
+	/** Their last message, an email's subject, or an invite's title. */
+	title: string;
+	/** When the last message arrived, or when the event starts. */
+	occurred_at: string;
+	/** The active thread the person is linked to. */
+	thread_id: string | null;
+	/** Why it is here, in one sentence. */
+	why: string;
+	/** Where to answer it: Messages, Gmail or the calendar. */
+	open_url: string | null;
+	turns: WaitingTurn[];
+	preview: string | null;
+	ended_at: string | null;
+	location: string | null;
+}
+
+export function getWaiting(): Promise<Waiting[]> {
+	return apiGet<Waiting[]>('/inbox/waiting');
+}
+
+/** Done: you answered it somewhere your server cannot see. */
+export function markWaitingDone(key: string): Promise<void> {
+	return apiSend<void>('POST', `/inbox/waiting/${encodeURIComponent(key)}/done`);
+}
+
+/** Later: out of the Inbox until `when`. */
+export function setWaitingLater(key: string, when: Date): Promise<void> {
+	return apiSend<void>('POST', `/inbox/waiting/${encodeURIComponent(key)}/later`, { remind_at: when.toISOString() });
+}
+
+/** Undo Done or Later. */
+export function unmarkWaiting(key: string): Promise<void> {
+	return apiSend<void>('DELETE', `/inbox/waiting/${encodeURIComponent(key)}/mark`);
+}
+
+/**
+ * What you told your Inbox: don't bring this kind of item, from this person
+ * or sender, or for this thread. With none of the three it covers the kind.
+ */
+export interface InboxRule {
+	id: string;
+	kind: Waiting['kind'];
+	person_id: string | null;
+	sender: string | null;
+	thread_id: string | null;
+	/** "Don't bring messages from Maya". */
+	sentence: string;
+	created_at: string;
+}
+
+export type NewInboxRule = Pick<InboxRule, 'kind'> & Partial<Pick<InboxRule, 'person_id' | 'sender' | 'thread_id'>>;
+
+export function getInboxRules(): Promise<InboxRule[]> {
+	return apiGet<InboxRule[]>('/inbox/rules');
+}
+
+export function addInboxRule(rule: NewInboxRule): Promise<InboxRule> {
+	return apiSend<InboxRule>('POST', '/inbox/rules', rule);
+}
+
+export function removeInboxRule(id: string): Promise<void> {
+	return apiSend<void>('DELETE', `/inbox/rules/${encodeURIComponent(id)}`);
 }
 
 export async function getAttention(): Promise<AttentionItem[]> {

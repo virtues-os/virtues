@@ -84,7 +84,7 @@ const SETTINGS_ICONS: Record<string, { icon: string; glyph?: string }> = {
 	'/virtues/devices/this': { icon: 'mynaui:desktop' },
 	'/virtues/backup': { icon: 'mynaui:archive' },
 	'/virtues/search': { icon: 'mynaui:search', glyph: 'search' },
-	'/virtues/server-tasks': { icon: 'atlas:applets', glyph: 'applets' },
+	'/virtues/server-tasks': { icon: 'atlas:skills', glyph: 'skills' },
 	'/virtues/move': { icon: 'mynaui:arrow-left-right' },
 	'/virtues/developer/terminal': { icon: 'mynaui:terminal' },
 };

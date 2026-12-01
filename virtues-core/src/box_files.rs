@@ -148,7 +148,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let file = root.path().join("backup-recipient");
         std::fs::write(&file, "age1example\n").unwrap();
-        let dir = root.path().join("applet-env");
+        let dir = root.path().join("skill-env");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("a.env"), "EXAMPLE_KEY=\"x\"\n").unwrap();
 

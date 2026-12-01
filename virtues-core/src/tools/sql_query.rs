@@ -437,7 +437,7 @@ impl SqlQueryTool {
     /// new_table FROM ...` writes, starts with `select`, and contains none of
     /// the forbidden tokens. This matters more here than in the human-facing
     /// Developer console (`api::developer::execute_sql`, which uses the same
-    /// transaction guard) because `sql_query` is in APPLET_RUN_ALLOWED_TOOLS
+    /// transaction guard) because `sql_query` is in SKILL_RUN_ALLOWED_TOOLS
     /// and SUBAGENT_TOOLS — it runs unattended, over content nobody reviewed,
     /// so the query text can be steered by ingested data.
     async fn execute_query(
@@ -514,7 +514,7 @@ impl SqlQueryTool {
         // page, and the model can hand the result to `web_search`, which is
         // also allowlisted.
         //
-        // `virtues_face_reader` is default-deny, SELECT on `data_*`/`wiki_*`
+        // `virtues_view_reader` is default-deny, SELECT on `data_*`/`wiki_*`
         // only, and both reads fail closed with "permission denied". It is a
         // login of its own because a `SET ROLE` drop is undone by
         // `set_config('role', session_user, true)` inside the query

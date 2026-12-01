@@ -1,5 +1,5 @@
 <!--
-	AppletSource — read the code that ran.
+	SkillSource: read the code that ran.
 
 	Every skill gets this, whatever its provenance. For the reader who wants it
 	this is the point of an open appliance; for the reader who never opens it,

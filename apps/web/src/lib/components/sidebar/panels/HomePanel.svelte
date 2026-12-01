@@ -55,6 +55,7 @@
 	import ProjectGlyph from '$lib/components/ProjectGlyph.svelte';
 	import { projectColor } from '$lib/sidebar/pin-colors';
 	import { newThreadDialog } from '$lib/stores/newThread.svelte';
+	import { newTaskDialog } from '$lib/stores/newTask.svelte';
 	import { memberIcon, memberName, openProject } from '$lib/utils/projectActions';
 	import { renameRef, ownedRef, untitled, isUntitled } from '$lib/refs/identity.svelte';
 	import {
@@ -82,7 +83,7 @@
 	import { dndManager, PROJECT_DROP_ATTR } from '$lib/stores/dndManager.svelte';
 	import AtlasIcon from '../AtlasIcon.svelte';
 	import Icon from '$lib/components/Icon.svelte';
-	import { ROW_GLYPH_PX } from '$lib/components/sidebar/AtlasIcon.svelte';
+	import { ROW_GLYPH_PX, ROW_GLYPH_STROKE } from '$lib/components/sidebar/AtlasIcon.svelte';
 	import { openMenuItems } from '$lib/utils/openMenuItems';
 
 	const RECENTS_CAP = 10;
@@ -576,6 +577,10 @@
 		windowShellStore.openTabFromRoute('/inbox', { label: 'Inbox', focusExisting: true });
 	}
 
+	function openTasks() {
+		windowShellStore.openTabFromRoute('/tasks', { label: 'Tasks', focusExisting: true });
+	}
+
 	function openWiki() {
 		windowShellStore.openTabFromRoute('/wiki', { label: 'Wiki', focusExisting: true });
 	}
@@ -585,15 +590,27 @@
 	}
 
 	/**
-	 * What each door does. Pages carries a + on hover: the word
-	 * is the list, the plus is a new one. The Inbox never shows a count: the
-	 * tasks on its page do not nag from the sidebar. The Wiki opens its front
-	 * page, whose links reach its sections.
+	 * What each door does. Pages and Tasks carry a + on hover: the word
+	 * is the list, the plus is a new one. Neither the Inbox nor Tasks shows a
+	 * count: what is on their pages does not nag from the sidebar. The Wiki
+	 * opens its front page, whose links reach its sections.
 	 */
 	const doorActions: Record<DoorId, { open: () => void; add?: { label: string; key?: string; run: (e: MouseEvent) => void } }> = {
 		'new-chat': { open: openCreateMenu },
 		pages: { open: openPages, add: { label: 'New page', key: 'mod+shift+n', run: newPage } },
 		threads: { open: openInbox },
+		tasks: {
+			open: openTasks,
+			add: {
+				label: 'New task',
+				key: 'mod+shift+e',
+				run: (e) => {
+					e.preventDefault();
+					e.stopPropagation();
+					newTaskDialog.open();
+				},
+			},
+		},
 		wiki: { open: openWiki },
 		storage: { open: openBookmarks },
 	};
@@ -877,7 +894,7 @@
 		{@const act = doorActions[door.id]}
 		<!-- The slot moves as one when doors are reordered, so the Projects
 		     door carries its tree with it. -->
-		<div class="door-slot" animate:rowFlip>
+		<div class="door-slot" class:create-slot={door.id === 'new-chat'} animate:rowFlip>
 		<!-- A div, not a button, so a door's + can be a real button inside it. -->
 		<!-- The role is a link or, for Create, a button; svelte-check cannot read it. -->
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -944,7 +961,7 @@
 				return () => (createRow = null);
 			}}
 		>
-			<AtlasIcon name={door.glyph} size={ROW_GLYPH_PX} bare fillable />
+			<AtlasIcon name={door.glyph} size={ROW_GLYPH_PX} stroke={ROW_GLYPH_STROKE} bare fillable />
 			<span class="panel-row-text">{door.label}</span>
 			{#if act.add}
 				{@const add = act.add}
@@ -961,24 +978,40 @@
 
 <!-- A group's head: the label folds the group; the chevron says so on
      approach and stays while the group is shut, because a folded group has
-     to be able to say so — absence reads as missing data, not a decision.
-     Every label folds. Projects' label used to be a door to the full list
-     with the fold moved onto its chevron, which made it the one head that
-     went somewhere when the others folded; the doors now sit behind the
-     head's ⋯, and one click means one thing across the column. -->
-{#snippet groupHead(id: string, label: string, rows: number, action?: import('svelte').Snippet, actionShown = false)}
+     to be able to say so. Absence reads as missing data, not a decision.
+     A head given `open` is a place of its own: its label opens that page
+     and its chevron, a button of its own, folds the group. Threads is the
+     one such head, since the threads listed under it have no door. -->
+{#snippet groupHead(id: string, label: string, rows: number, action?: import('svelte').Snippet, actionShown = false, open?: () => void)}
 	<div class="group-head" class:folded={folded(id)} style={foldStyle(rows)}>
-		<button
-			type="button"
-			class="group-label group-toggle"
-			aria-expanded={!folded(id)}
-			onclick={(e) => toggleGroup(id, e.currentTarget.parentElement as HTMLElement)}
-		>
-			<span>{label}</span>
-			<svg class="chev" width="9" height="6" viewBox="0 0 10 6" fill="none" aria-hidden="true">
-				<path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
-			</svg>
-		</button>
+		{#if open}
+			<button type="button" class="group-label" onclick={open}>
+				<span>{label}</span>
+			</button>
+			<button
+				type="button"
+				class="group-label group-toggle group-fold"
+				aria-expanded={!folded(id)}
+				aria-label={folded(id) ? `Show ${label.toLowerCase()}` : `Hide ${label.toLowerCase()}`}
+				onclick={(e) => toggleGroup(id, e.currentTarget.parentElement as HTMLElement)}
+			>
+				<svg class="chev" width="9" height="6" viewBox="0 0 10 6" fill="none" aria-hidden="true">
+					<path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+				</svg>
+			</button>
+		{:else}
+			<button
+				type="button"
+				class="group-label group-toggle"
+				aria-expanded={!folded(id)}
+				onclick={(e) => toggleGroup(id, e.currentTarget.parentElement as HTMLElement)}
+			>
+				<span>{label}</span>
+				<svg class="chev" width="9" height="6" viewBox="0 0 10 6" fill="none" aria-hidden="true">
+					<path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+				</svg>
+			</button>
+		{/if}
 		{#if action}
 			<span class="group-actions" class:shown={actionShown}>{@render action()}</span>
 		{/if}
@@ -1103,7 +1136,7 @@
 <!-- Threads: every active thread, in your order. A row takes a dropped row
      or tab; one thread opens at a time to show what is in it. -->
 <div class="threads-zone" role="group" aria-label="Threads">
-	{@render groupHead('threads', 'Threads', Math.max(1, activeThreads.length), threadHeadActions, false)}
+	{@render groupHead('threads', 'Threads', Math.max(1, activeThreads.length), threadHeadActions, false, openProjects)}
 	<div class="sidebar-expandable fold threads-scroll" class:expanded={!folded('threads')}>
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div
@@ -1339,14 +1372,14 @@
 		display: grid;
 		place-items: center;
 		flex: none;
-		width: 18px;
-		height: 18px;
+		width: 16px;
+		height: 16px;
 	}
 	.thread-tile {
 		display: grid;
 		place-items: center;
-		width: 18px;
-		height: 18px;
+		width: 16px;
+		height: 16px;
 		border-radius: var(--radius-sm);
 		background: color-mix(in srgb, var(--tile) 16%, transparent);
 		color: var(--tile);
@@ -1372,6 +1405,17 @@
 	}
 	.thread-chev svg.turned {
 		transform: none;
+	}
+	/* In the rail a thread is its glyph alone, in the rail's grey and as
+	   large as a door's: no colored tile. The color comes back as the
+	   sidebar opens. */
+	:global(.sidebar-column.railed) .thread-tile {
+		background: transparent;
+		color: inherit;
+	}
+	:global(.sidebar-column.railed) .thread-tile :global(svg) {
+		width: 16px;
+		height: 16px;
 	}
 	/* The swap, in the open sidebar only: the rail has no room to open a thread. */
 	:global(.sidebar-column:not(.railed)) .thread-row:not(.stale-hover):hover .thread-tile,
@@ -1419,7 +1463,7 @@
 		}
 	}
 	.thread-kids {
-		padding-left: calc(18px + var(--sidebar-interactive-gap));
+		padding-left: calc(16px + var(--sidebar-interactive-gap));
 	}
 	.thread-kid {
 		color: var(--color-foreground-muted);
@@ -1466,6 +1510,13 @@
 
 	.group-label:hover {
 		color: var(--color-foreground-muted);
+	}
+
+	/* A head whose label opens a page folds from its chevron alone, which
+	   sits right after the label. */
+	.group-fold {
+		padding: 0 4px;
+		margin-left: 2px;
 	}
 
 	/* ONE MOTION for the fold: chevron and body share a duration (--fold-ms,
@@ -1593,19 +1644,37 @@
 		color: var(--color-foreground);
 	}
 
-	/* A door's glyph is muted and its word is ink, like the header's controls
-	   above it; pointing at the door brings the glyph up to ink. It is 18px,
-	   a pixel past the row's 16px slot on each side, so its center stays on
-	   the icons' column and the label does not move. */
+	/* A door's glyph wears the row's ink, so every glyph in the rail is the
+	   same grey (--sidebar-ink, UnifiedSidebar); pointing at the door brings
+	   it up to the stronger ink with the word. */
 	.panel-door > :global(.atlas-icon) {
-		margin: 0 -1px;
-		color: var(--color-foreground-muted);
-		transition: color var(--motion-hover-out) var(--ease-premium);
+		flex: none;
 	}
 
-	.panel-door:not(.stale-hover):hover > :global(.atlas-icon) {
-		color: var(--color-foreground);
-		transition-duration: var(--motion-hover-in);
+	/* Create is an action, the doors after it are places: 12px more air
+	   below it. In the rail a short rule stands in that air, and another
+	   in the 16px the threads' folded label leaves above them. */
+	.create-slot {
+		margin-bottom: 12px;
+	}
+
+	.create-slot,
+	.threads-zone {
+		position: relative;
+	}
+
+	:global(.sidebar-column.railed) :is(.create-slot, .threads-zone)::before {
+		content: "";
+		position: absolute;
+		top: -10px;
+		left: 8px;
+		width: 16px;
+		height: 1px;
+		background: var(--sidebar-rule);
+	}
+
+	:global(.sidebar-column.railed) .create-slot::before {
+		top: calc(100% + 7px);
 	}
 
 	.panel-row {
@@ -1615,17 +1684,17 @@
 		gap: var(--sidebar-interactive-gap);
 		width: 100%;
 		height: var(--sidebar-interactive-height);
-		/* 10px, as in the rail, so a glyph keeps its place when the sidebar
+		/* 8px, as in the rail, so a glyph keeps its place when the sidebar
 		   opens or closes (UnifiedSidebar). */
-		padding: 0 10px;
+		padding: 0 8px;
 		border: none;
 		border-radius: var(--sidebar-interactive-radius);
 		background: none;
 		cursor: pointer;
 		text-align: left;
 		font-size: var(--chrome-label-font-size);
-		/* A shade under full ink at rest, so the pointer can bring it up. */
-		color: color-mix(in srgb, var(--color-foreground) 84%, transparent);
+		/* The sidebar's grey at rest, so the pointer can bring it up. */
+		color: var(--sidebar-ink);
 		/* A drag starts from a row, so a press-and-move must not select its
 		   text instead, which WebKit tries first. */
 		user-select: none;
@@ -1643,7 +1712,7 @@
 	   no fill on the row itself: a box appearing on each row looked boxy,
 	   most of all in the narrow rail, where the icon is all there is. */
 	.panel-row:not(.stale-hover):hover {
-		color: var(--color-foreground);
+		color: var(--sidebar-ink-strong);
 		transition-duration: var(--motion-hover-in);
 	}
 
@@ -1660,7 +1729,7 @@
 	.panel-row.active,
 	.panel-row.active:hover {
 		background: var(--lq-row-selected);
-		color: var(--color-foreground);
+		color: var(--sidebar-ink-strong);
 	}
 
 	/* Pressed, a row takes the tint it will have once you are there, at once
@@ -1668,7 +1737,7 @@
 	   another row and it fades off like a hover. */
 	.panel-row:active:not(.active) {
 		background: var(--lq-row-selected);
-		color: var(--color-foreground);
+		color: var(--sidebar-ink-strong);
 		transition-duration: var(--motion-press);
 	}
 

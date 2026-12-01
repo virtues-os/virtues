@@ -107,6 +107,11 @@ pub struct ToolContext {
     /// anyone there may have said. It may only add: `sql_write` takes an
     /// INSERT and nothing else (`tools::heard`).
     pub add_only: bool,
+    /// The records a run's gate handed it, by their `source` column, when the
+    /// gate gives one. A tool that names the record it made something from
+    /// must name one of these (`ToolContext::from_this_run`), so a run cannot
+    /// cite a record it was not given. `None` outside such a run.
+    pub run_sources: Option<Vec<String>>,
     /// The chat turn the call is part of, made afresh for each turn by the
     /// chat handler. A page's read base made in a turn serves only that
     /// turn (`page_reads::serves_turn`). `None` outside a chat turn.
@@ -124,6 +129,17 @@ pub struct ToolContext {
 }
 
 impl ToolContext {
+    /// Whether `route`, a record a tool was told something came from, is
+    /// one the run's gate handed it. Any record passes outside such a run.
+    pub(crate) fn from_this_run(&self, route: &str) -> Result<(), String> {
+        match &self.run_sources {
+            Some(given) if !given.iter().any(|g| g == route) => Err(format!(
+                "`{route}` is not one of the records this run was given. Pass the `source` of the row it came from."
+            )),
+            _ => Ok(()),
+        }
+    }
+
     /// The schema of the skill whose run or `/name` turn this is. Its SQL
     /// names the skill's own tables without it.
     pub fn skill_schema(&self) -> Option<String> {
@@ -155,6 +171,7 @@ impl Default for ToolContext {
             skill_run_id: None,
             timezone: None,
             add_only: false,
+            run_sources: None,
             turn: None,
             console: false,
             owner_confirmed: false,
@@ -375,7 +392,7 @@ impl ToolExecutor {
         {
             return Ok(None);
         }
-        // Only interactive chat is gated. Autonomous action runs set `applet_id` (and may carry a
+        // Only interactive chat is gated. Autonomous skill runs set `skill_id` (and may carry a
         // linked `chat_id`) but have no user present to approve, so they must run ungated.
         if context.skill_id.is_some() {
             return Ok(None);
@@ -612,7 +629,7 @@ impl ToolExecutor {
             }
             super::heard::SUGGEST_TOOL => Ok(super::heard::suggest(&self._pool, &arguments, context).await),
             super::heard::TELL_TOOL => {
-                Ok(super::heard::tell(&self._pool, self.yjs_state.as_ref(), &arguments).await)
+                Ok(super::heard::tell(&self._pool, self.yjs_state.as_ref(), &arguments, context).await)
             }
             super::notes::ADD_TOOL => Ok(super::notes::add(&self._pool, &self.page_editor, &arguments, context).await),
             super::thread_pass::STATUS_TOOL => Ok(super::thread_pass::set_status(&self._pool, &arguments, context).await),

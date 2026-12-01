@@ -31,7 +31,7 @@
 //! A skill run calls a connection's tools directly. Its file lists them in
 //! `allowed-tools` (`linear__*`, or `linear__save_comment`), and a run gets
 //! the ones it lists of the connections the box holds a sign-in for, with no
-//! approval per skill (decided 2026-10-28, agents/plan/applet-shape.md). A
+//! approval per skill (decided 2026-10-28, agents/archive/applet-shape.md). A
 //! tool the service labels destructive is never offered to a run, because no
 //! one is there to confirm it.
 
@@ -1320,25 +1320,25 @@ mod tests {
         .unwrap();
         sqlx::query(
             "INSERT INTO app_skills (id, name, owner, config) \
-             VALUES ('applet_triage', 'Triage', 'ai', '{\"allowed_tools\": [\"sql_query\", \"linear__save_comment\"]}'), \
-                    ('applet_quiet', 'Quiet', 'ai', '{\"allowed_tools\": [\"sql_query\"]}')",
+             VALUES ('triage', 'Triage', 'ai', '{\"allowed_tools\": [\"sql_query\", \"linear__save_comment\"]}'), \
+                    ('quiet', 'Quiet', 'ai', '{\"allowed_tools\": [\"sql_query\"]}')",
         )
         .execute(&pool)
         .await
         .unwrap();
 
-        assert!(skill_may_call(&pool, "applet_triage", "linear", "save_comment").await.unwrap());
-        assert!(!skill_may_call(&pool, "applet_triage", "linear", "delete_issue").await.unwrap(), "only the tools it lists");
-        assert!(!skill_may_call(&pool, "applet_quiet", "linear", "save_comment").await.unwrap(), "a file that lists none gets none");
+        assert!(skill_may_call(&pool, "triage", "linear", "save_comment").await.unwrap());
+        assert!(!skill_may_call(&pool, "triage", "linear", "delete_issue").await.unwrap(), "only the tools it lists");
+        assert!(!skill_may_call(&pool, "quiet", "linear", "save_comment").await.unwrap(), "a file that lists none gets none");
 
         // Even when the model names the tool.
-        let run = ToolContext { skill_id: Some("applet_triage".into()), ..Default::default() };
+        let run = ToolContext { skill_id: Some("triage".into()), ..Default::default() };
         let refused = call_tool(&pool, "linear__delete_issue", json!({}), &run).await;
         assert!(refused.error.unwrap().contains("This skill may not use delete_issue"));
-        let quiet = ToolContext { skill_id: Some("applet_quiet".into()), ..Default::default() };
+        let quiet = ToolContext { skill_id: Some("quiet".into()), ..Default::default() };
         let refused = call_tool(&pool, "linear__save_comment", json!({}), &quiet).await;
         assert!(refused.error.unwrap().contains("may not use save_comment"));
-        assert!(skill_tool_definitions(&pool, "applet_quiet").await.is_empty());
+        assert!(skill_tool_definitions(&pool, "quiet").await.is_empty());
     }
 
     #[test]

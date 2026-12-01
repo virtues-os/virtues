@@ -749,15 +749,6 @@ mod tests {
         assert_eq!(put_back_in_contract(&mut doc.transact_mut()).unwrap(), None, "a second pass changes nothing");
     }
 
-    /// A page saved before the rename to skills holds `<virtues-applet>`,
-    /// which still reads; a page is written with `<virtues-site>`.
-    #[test]
-    fn a_site_block_reads_the_old_tag_and_writes_the_new_one() {
-        let o = parse_html("<virtues-applet ref=\"tea-log\" height=\"240\"></virtues-applet>", "doc");
-        assert!(o.errors.is_empty(), "{:?}", o.errors);
-        assert_eq!(to_html(&o.nodes, false), "<virtues-site ref=\"tea-log\" height=\"240\"></virtues-site>");
-    }
-
     #[test]
     fn the_tag_guide_names_what_a_writer_may_use() {
         assert_eq!(

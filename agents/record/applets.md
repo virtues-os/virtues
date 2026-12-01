@@ -4,7 +4,7 @@
 behalf, and a chat flow in which a model can write one but can never
 turn it on. Supersedes `agents/plan/applets-overhaul-plan.md`
 and `agents/plan/applet-authoring-plan.md` (both deleted); what is still
-unbuilt is in [applets-next-plan.md](../plan/applets-next-plan.md). The
+unbuilt is in [applets-next-plan.md](../archive/applets-next-plan.md). The
 contract a model reads is `applets/AGENTS.md`; the builtin guide is
 `applets/AUTHORING.md`.
 

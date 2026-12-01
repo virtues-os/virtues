@@ -158,7 +158,7 @@ fn search_rebuild_items(items: &mut Vec<AttentionItem>, model: Option<String>) {
 /// asks the owner to sign in again: one cause is one item.
 ///
 /// The latest run is the newest by `created_at`, which the runs index
-/// `(applet_id, created_at DESC)` answers without sorting a skill's whole
+/// `(skill_id, created_at DESC)` answers without sorting a skill's whole
 /// history. A run is inserted when it starts, so the two times agree.
 async fn failed_skills(db: &Database) -> Result<Vec<(String, String, Option<String>)>> {
     Ok(sqlx::query_as(
@@ -180,7 +180,9 @@ async fn failed_skills(db: &Database) -> Result<Vec<(String, String, Option<Stri
 /// recur across skills. Anything else is quoted as the run reported it.
 fn plain_failure(error: &str) -> Option<&'static str> {
     let e = error.to_ascii_lowercase();
-    if e.contains("embedding endpoint unreachable") {
+    if e.contains("no virtues_api key") {
+        Some("AI isn't connected. Connect it in Settings")
+    } else if e.contains("embedding endpoint unreachable") {
         Some("Your server's embedding service isn't answering")
     } else if e.contains("failed to spawn") {
         Some("Its program is missing from your server")
@@ -218,7 +220,7 @@ fn failed_skill_items(items: &mut Vec<AttentionItem>, rows: Vec<(String, String,
                 Some(why) => format!("{why}. Open it to see what happened."),
                 None => "Open it to see what happened.".into(),
             },
-            route: format!("/applet/{id}"),
+            route: format!("/site/{id}"),
         });
     }
 }
@@ -266,7 +268,7 @@ fn new_skill_items(items: &mut Vec<AttentionItem>, rows: Vec<(String, String, St
             kind: "skill_new",
             title,
             body,
-            route: format!("/applet/{id}"),
+            route: format!("/site/{id}"),
         });
     }
 }
@@ -835,14 +837,14 @@ mod tests {
     #[test]
     fn an_skill_item_opens_its_skill_and_says_what_happened() {
         let mut items = vec![];
-        failed_skill_items(&mut items, vec![("applet_user__tides".into(), "Tides".into(), Some("its SQL failed: relation does not exist\nmore".into()))]);
+        failed_skill_items(&mut items, vec![("tides".into(), "Tides".into(), Some("its SQL failed: relation does not exist\nmore".into()))]);
         new_skill_items(&mut items, vec![
-            ("applet_morning_examen".into(), "Morning examen".into(), "run_2".into(), Some("Tuesday, 3 March".into()), None),
-            ("applet_user__garden".into(), "Garden".into(), "run_3".into(), None, Some("The tomatoes are ready.\nAnd more.".into())),
+            ("evening-notes".into(), "Evening notes".into(), "run_2".into(), Some("Tuesday, 3 March".into()), None),
+            ("garden".into(), "Garden".into(), "run_3".into(), None, Some("The tomatoes are ready.\nAnd more.".into())),
         ]);
-        assert_eq!(items[0].route, "/applet/applet_user__tides");
+        assert_eq!(items[0].route, "/site/tides");
         assert_eq!(items[0].body, "its SQL failed: relation does not exist. Open it to see what happened.");
-        assert_eq!(items[1].title, "Morning examen wrote Tuesday, 3 March");
+        assert_eq!(items[1].title, "Evening notes wrote Tuesday, 3 March");
         assert_eq!((items[2].title.as_str(), items[2].body.as_str()), ("Garden has something for you", "The tomatoes are ready."));
         assert_ne!(items[1].key, items[2].key);
 
@@ -856,6 +858,11 @@ mod tests {
         let mut items = vec![];
         failed_skill_items(&mut items, vec![("e".into(), "Embedding index".into(), Some("Error: embedding endpoint unreachable at http://127.0.0.1:18181 — nothing accepted a connection; check: systemctl status virtues-embed".into()))]);
         assert_eq!(items[0].body, "Your server's embedding service isn't answering. Open it to see what happened.");
+
+        // A run started by hand before AI is connected says how to fix it.
+        let mut items = vec![];
+        failed_skill_items(&mut items, vec![("m".into(), "Evening notes".into(), Some("Connection failed: no virtues_api key — link a subscription first".into()))]);
+        assert_eq!(items[0].body, "AI isn't connected. Connect it in Settings. Open it to see what happened.");
     }
 
     /// A scheduled run with something to read is in the Inbox until the
@@ -866,9 +873,9 @@ mod tests {
         let db = Database::from_pool(pool.clone());
         sqlx::query(
             "INSERT INTO app_skills (id, name, owner, agent, enabled) VALUES \
-             ('applet_user__review', 'Week in review', 'ai', 'Write the review.', TRUE), \
-             ('applet_sync', 'Calendar sync', 'system', NULL, TRUE), \
-             ('applet_quiet', 'Quiet', 'system', 'Think.', TRUE)",
+             ('review', 'Week in review', 'ai', 'Write the review.', TRUE), \
+             ('sync', 'Calendar sync', 'system', NULL, TRUE), \
+             ('quiet', 'Quiet', 'system', 'Think.', TRUE)",
         )
         .execute(&pool)
         .await
@@ -884,21 +891,21 @@ mod tests {
                 .execute(&pool).await.unwrap();
             }
         };
-        run("run_r1", "applet_user__review", "success", "cron", Some("Your week was mostly meetings."), 60.0).await;
-        run("run_r2", "applet_user__review", "success", "manual", Some("Started by hand."), 30.0).await;
-        run("run_q1", "applet_quiet", "success", "cron", Some("A shipped skill's own report."), 30.0).await;
-        run("run_s1", "applet_sync", "error", "cron", None, 30.0).await;
+        run("run_r1", "review", "success", "cron", Some("Your week was mostly meetings."), 60.0).await;
+        run("run_r2", "review", "success", "manual", Some("Started by hand."), 30.0).await;
+        run("run_q1", "quiet", "success", "cron", Some("A shipped skill's own report."), 30.0).await;
+        run("run_s1", "sync", "error", "cron", None, 30.0).await;
 
         let new = new_from_skills(&db).await.unwrap();
         assert_eq!(new.len(), 1, "one item, for the unattended run: {new:?}");
         assert_eq!(new[0].2, "run_r1");
         let failed = failed_skills(&db).await.unwrap();
         assert_eq!(failed.len(), 1);
-        assert_eq!(failed[0].0, "applet_sync");
+        assert_eq!(failed[0].0, "sync");
 
-        crate::scheduler::skills::mark_seen(&pool, "applet_user__review").await.unwrap();
+        crate::scheduler::skills::mark_seen(&pool, "review").await.unwrap();
         assert!(new_from_skills(&db).await.unwrap().is_empty(), "opening the skill clears it");
-        run("run_s2", "applet_sync", "success", "cron", Some("Synced 4."), 10.0).await;
+        run("run_s2", "sync", "success", "cron", Some("Synced 4."), 10.0).await;
         assert!(failed_skills(&db).await.unwrap().is_empty(), "a later success clears it");
 
         // A sync that fails because its sign-in ended is the sign-in's item.
@@ -909,11 +916,11 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
-        sqlx::query("UPDATE app_skills SET credential_id = 'cred_gone' WHERE id = 'applet_sync'")
+        sqlx::query("UPDATE app_skills SET credential_id = 'cred_gone' WHERE id = 'sync'")
             .execute(&pool)
             .await
             .unwrap();
-        run("run_s3", "applet_sync", "error", "cron", None, 5.0).await;
+        run("run_s3", "sync", "error", "cron", None, 5.0).await;
         assert_eq!(failed_skills(&db).await.unwrap().len(), 1, "a failure with a working sign-in is the skill's");
         sqlx::query("UPDATE credentials SET status = 'reauth_required' WHERE id = 'cred_gone'")
             .execute(&pool)
@@ -922,8 +929,8 @@ mod tests {
         assert!(failed_skills(&db).await.unwrap().is_empty(), "the sign-in's own item covers it");
         assert_eq!(broken_sources(&db).await.unwrap().len(), 1);
 
-        crate::scheduler::skills::record_rows_output(&pool, "run_r1", "applet_water.drinks", 2).await.unwrap();
-        crate::scheduler::skills::record_rows_output(&pool, "run_r1", "applet_water.drinks", 3).await.unwrap();
+        crate::scheduler::skills::record_rows_output(&pool, "run_r1", "water.drinks", 2).await.unwrap();
+        crate::scheduler::skills::record_rows_output(&pool, "run_r1", "water.drinks", 3).await.unwrap();
         let made = crate::scheduler::skills::made_by_runs(&pool, &["run_r1".to_string()]).await.unwrap();
         assert_eq!(made["run_r1"][0].count, 5);
         assert!(crate::scheduler::skills::run_made_rows(&pool, "run_r1").await.unwrap());

@@ -60,7 +60,7 @@ not change with where the cookies came from.
 Built already: a session sync that meets a login redirect marks its sign-in
 for reconnect (`virtues_skills::http_client_no_redirects()`, used by the
 Instagram sync), and a sync whose sign-in needs the owner is left out of the
-failed-applet items, so the sign-in's own item is the only one. The app's
+failed-skill items, so the sign-in's own item is the only one. The app's
 sign-in also sends the user agent of its browser (`browser_login_user_agent`,
 shell surface 17), and the X, Instagram and Grok syncs replay the session with
 it (`virtues_skills::session_user_agent`). A sign-in made before that, or
@@ -68,8 +68,8 @@ pasted by the owner, keeps the syncs' default until the owner signs in again.
 
 Left:
 
-- **The sync keeps cookies the site reissues.** A sync applet is not given the
-  server's encryption key, so it cannot write the stored sign-in. The applet
+- **The sync keeps cookies the site reissues.** A sync skill is not given the
+  server's encryption key, so it cannot write the stored sign-in. The skill
   would return the reissued cookies in its output and the runner would merge
   them, guarding against the owner signing in again during the run. Which
   cookies each site reissues is not measured; measure that on a live session

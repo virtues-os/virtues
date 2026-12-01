@@ -6,7 +6,7 @@
 //!
 //! Every kind that shows data takes `sql`, never values. The box runs the
 //! query through `sql_query`'s own executor (read-only, as
-//! `virtues_face_reader`, under its timeout and byte budget), so a bar is
+//! `virtues_view_reader`, under its timeout and byte budget), so a bar is
 //! exactly as tall as the record says. The rows go back to the model too, so
 //! the sentence beside the chart describes the same numbers the chart draws.
 //!

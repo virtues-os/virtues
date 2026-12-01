@@ -1,7 +1,7 @@
-//! Skill + AppletRun models and CRUD operations
+//! Skill + SkillRun models and CRUD operations
 //!
-//! An `Applet` is a scheduled unit of work: pure configuration, no runtime
-//! state. An `AppletRun` is one execution of an action with full history.
+//! An `Skill` is a scheduled unit of work: pure configuration, no runtime
+//! state. An `SkillRun` is one execution of an action with full history.
 //!
 //! Behavior is inferred from which fields are populated on the row:
 //! - `run_sql` set  → read-only SQL first; no rows skips the run
@@ -151,11 +151,11 @@ pub async fn get_all_skills(db: &PgPool) -> Result<Vec<Skill>> {
     rows.iter().map(skill_from_row).collect()
 }
 
-/// Get an action by ID.
 /// The id a request names, as the row has it now. An id from before ids
-/// became skill names (`app_skills.former_id`), which a paired device or a
-/// page may still hold, gives the current one. Any other id comes back as it
-/// was, so a lookup after this fails the way it always did.
+/// became skill names (`app_skills.former_id`) is saved where no migration
+/// can reach it: a paired phone's keychain, a site block in a page, a pin.
+/// It gives the current one. Any other id comes back as it was, so a lookup
+/// after this fails the way it always did.
 pub async fn current_id(db: &PgPool, id: &str) -> Result<String> {
     let current: Option<String> = sqlx::query_scalar("SELECT id FROM app_skills WHERE former_id = $1")
         .bind(id)
@@ -191,7 +191,7 @@ pub async fn update_memory(db: &PgPool, skill_id: &str, memory: &str) -> Result<
     Ok(())
 }
 
-/// Delete an action. Nullifies applet_id on existing runs first (FK safety).
+/// Delete an action. Nullifies skill_id on existing runs first (FK safety).
 /// Delete a user-owned skill: its row, its run-history linkage, its on-disk
 /// folder (so reconcile won't resurrect it), and — only when `drop_data` — the
 /// private `skill_<slug>` schema it owns. System rows are refused.
@@ -248,22 +248,6 @@ pub async fn delete_skill(db: &PgPool, skill_id: &str, drop_data: bool) -> Resul
     Ok(())
 }
 
-/// Prefix on the id of every chat-authored skill.
-///
-/// One constant because this used to be three string literals, and they
-/// disagreed: `skill_setup` wrote `applet_user__` (two underscores),
-/// `create_user_applet` wrote `action_user_` (one), and `applet_schema_name`
-/// parsed for two. So a skill created through the API silently failed the
-/// prefix check and never got its private schema, while an identical one
-/// created by the AI tool did. Same skill, different door, different
-/// behaviour. Write and parse both go through here now.
-///
-/// Migration 0077 rewrote the stored ids from `applet_user__` to this, so the
-/// two must not drift: an id minted here is parsed back by
-/// `applet_schema_name`, and a mismatch silently costs a skill its private
-/// schema — which is exactly the bug the single constant exists to prevent.
-pub const USER_SKILL_PREFIX: &str = "applet_user__";
-
 /// What a skill's own schema is called: this and its slug, `skill_water_log`.
 /// Every place that builds, checks or lists one reads it from here.
 pub const SKILL_SCHEMA_PREFIX: &str = "skill_";
@@ -275,38 +259,25 @@ pub(crate) fn skill_schema_name(skill_id: &str) -> Option<String> {
     skill_slug(skill_id).map(|slug| format!("{SKILL_SCHEMA_PREFIX}{slug}"))
 }
 
-/// The bare slug behind a user skill's id, or `None` for anything else.
+/// The slug a skill's schema is named for: its id, which is its name
+/// (`water-log`) or one account's row of it (`google-gmail-sync.<account
+/// id>`), with `-` and `.` as `_`. `None` for an id that gives no safe slug.
 ///
-/// Same parse and same identifier-safety check as [`applet_schema_name`] —
-/// callers that need to build a name other than the schema (the DDL guard
-/// wants `<slug>`, not `skill_<slug>`) take it from here rather than
-/// stripping the prefix back off, which is how the two spellings drifted
-/// apart the last time.
+/// Callers that need a name other than the schema (the DDL guard wants
+/// `<slug>`, not `skill_<slug>`) take it from here rather than stripping the
+/// prefix back off, which is how two spellings drifted apart once.
 pub(crate) fn skill_slug(skill_id: &str) -> Option<String> {
-    // A skill owns the schema named after it. That is the whole rule — not
-    // "authored skills own schemas and shipped ones do not", which forced a
-    // shipped folder wanting tables to declare
-    // `id_prefix = "applet_user__<slug>"` and know an internal convention to
-    // do an ordinary thing.
-    //
-    // The one shape that must NOT resolve is `applet_user_foo`: one underscore
-    // short, the malformed id that once silently cost a skill its private
-    // schema. It is indistinguishable by string from a shipped folder called
-    // `user_foo`, so `user_` is simply reserved — `skills/user/` is where
-    // authored skills live, and no shipped folder may be named for it.
-    //
-    // An id that does not start with `applet_` is a skill's name (`water-log`)
-    // or one account's row of it (`google-gmail-sync.<account id>`). Its slug
-    // is the same string with `-` and `.` as `_`, which is the slug its
-    // `applet_…` id had, so a skill keeps its schema across the change.
-    let slug = match skill_id.strip_prefix(USER_SKILL_PREFIX) {
-        Some(authored) => authored.to_string(),
-        None => match skill_id.strip_prefix("applet_") {
-            Some(shipped) if shipped.starts_with("user_") => return None,
-            Some(shipped) => shipped.to_string(),
-            None => skill_id.replace(['-', '.'], "_"),
-        },
+    // A row the id move could not rename (its name was taken, or its old id
+    // spells no name) still holds its old id, and migration 0128 put its
+    // tables in the schema its slug named then: the id without its prefix.
+    // `applet_user_x`, one underscore short, was never a valid id.
+    let named = match (skill_id.strip_prefix("applet_user__"), skill_id.strip_prefix("applet_")) {
+        (Some(yours), _) => yours,
+        (None, Some(rest)) if rest.starts_with("user_") => return None,
+        (None, Some(shipped)) => shipped,
+        (None, None) => skill_id,
     };
+    let slug = named.replace(['-', '.'], "_");
     if slug.is_empty()
         || !slug
             .bytes()
@@ -482,7 +453,7 @@ fn validate_cron(cron: &str) -> Result<()> {
 }
 
 // ============================================================================
-// AppletRun CRUD
+// SkillRun CRUD
 // ============================================================================
 
 /// Create a new run for an action.
@@ -1065,7 +1036,7 @@ pub fn derived_origin(a: &Skill) -> &'static str {
 }
 
 /// Field-wise twin of [`derived_origin`], for the list handler — which reads
-/// raw rows and never builds an `Applet`. One rule, two callers: the list and
+/// raw rows and never builds an `Skill`. One rule, two callers: the list and
 /// the detail disagreeing about provenance is the drift this avoids.
 pub fn origin_of(owner: &str, anchored: bool) -> &'static str {
     if anchored {
@@ -1116,7 +1087,7 @@ pub async fn unarchive_skill(db: &PgPool, skill_id: &str) -> Result<()> {
         .bind(skill_id)
         .execute(db)
         .await
-        .map_err(|e| Error::Database(format!("unarchive_applet failed: {e}")))?;
+        .map_err(|e| Error::Database(format!("unarchive_skill failed: {e}")))?;
     Ok(())
 }
 
@@ -1131,7 +1102,7 @@ pub async fn archive_skill(db: &PgPool, skill_id: &str) -> Result<()> {
     .bind(skill_id)
     .execute(db)
     .await
-    .map_err(|e| Error::Database(format!("archive_applet failed: {e}")))?;
+    .map_err(|e| Error::Database(format!("archive_skill failed: {e}")))?;
     Ok(())
 }
 
@@ -1187,18 +1158,18 @@ mod tests {
     /// A run's requests show per host on the run and its log line.
     #[sqlx::test]
     async fn a_runs_requests_are_summed_per_host(pool: PgPool) {
-        sqlx::query("INSERT INTO app_skills (id, name, owner) VALUES ('applet_tides', 'Tides', 'user')")
+        sqlx::query("INSERT INTO app_skills (id, name, owner) VALUES ('tides', 'Tides', 'user')")
             .execute(&pool)
             .await
             .unwrap();
-        seed_run(&pool, "applet_tides", "success", "ok", 10).await;
+        seed_run(&pool, "tides", "success", "ok", 10).await;
         let run_id: String = sqlx::query_scalar("SELECT id FROM app_skill_runs LIMIT 1").fetch_one(&pool).await.unwrap();
         for (host, refused, sent) in [("api.weather.gov", None, 100i64), ("api.weather.gov", None, 50), ("inside.example.com", Some("resolves to a private network address"), 0)] {
             sqlx::query("INSERT INTO app_skill_run_requests (run_id, host, method, sent_bytes, refused_reason) VALUES ($1, $2, 'CONNECT', $3, $4)")
                 .bind(&run_id).bind(host).bind(sent).bind(refused).execute(&pool).await.unwrap();
         }
-        let runs = query_runs(&pool, Some("applet_tides"), None, 5).await.unwrap();
-        let log = collapsed_log(&pool, "applet_tides", 5).await.unwrap();
+        let runs = query_runs(&pool, Some("tides"), None, 5).await.unwrap();
+        let log = collapsed_log(&pool, "tides", 5).await.unwrap();
         assert_eq!(log[0].requests, runs[0].requests, "the log line carries the same summary");
         assert_eq!(
             runs[0].requests,
@@ -1241,7 +1212,7 @@ mod tests {
     /// successes.
     #[sqlx::test]
     async fn the_log_collapses_repeats_but_not_distinct_outcomes(pool: PgPool) {
-        skill_row(&pool, "applet_log").await;
+        skill_row(&pool, "log").await;
         // Oldest → newest: 3 identical successes, 2 errors, then 2 more of the
         // same success text as the first group.
         for (i, (status, summary)) in [
@@ -1256,10 +1227,10 @@ mod tests {
         .iter()
         .enumerate()
         {
-            seed_run(&pool, "applet_log", status, summary, (700 - i as i64 * 100)).await;
+            seed_run(&pool, "log", status, summary, (700 - i as i64 * 100)).await;
         }
 
-        let log = collapsed_log(&pool, "applet_log", 50).await.unwrap();
+        let log = collapsed_log(&pool, "log", 50).await.unwrap();
         assert_eq!(log.len(), 3, "seven runs, three distinct stretches");
 
         // Newest first.
@@ -1277,11 +1248,11 @@ mod tests {
     /// case for every agent, and for every message exchange.
     #[sqlx::test]
     async fn varied_output_never_collapses(pool: PgPool) {
-        skill_row(&pool, "applet_varied").await;
+        skill_row(&pool, "varied").await;
         for (i, text) in ["first", "second", "third"].iter().enumerate() {
-            seed_run(&pool, "applet_varied", "success", text, 300 - i as i64 * 100).await;
+            seed_run(&pool, "varied", "success", text, 300 - i as i64 * 100).await;
         }
-        let log = collapsed_log(&pool, "applet_varied", 50).await.unwrap();
+        let log = collapsed_log(&pool, "varied", 50).await.unwrap();
         assert_eq!(log.len(), 3, "three different things said, three lines");
         assert!(log.iter().all(|e| e.occurrences == 1));
     }
@@ -1317,9 +1288,9 @@ mod tests {
     /// page drops out while its run stays.
     #[sqlx::test]
     async fn skill_pages_lists_what_its_runs_wrote(pool: PgPool) {
-        skill_row(&pool, "applet_journal").await;
-        seed_run_on_day(&pool, "run_old", "applet_journal", "success", 2).await;
-        seed_run_on_day(&pool, "run_new", "applet_journal", "success", 0).await;
+        skill_row(&pool, "journal").await;
+        seed_run_on_day(&pool, "run_old", "journal", "success", 2).await;
+        seed_run_on_day(&pool, "run_new", "journal", "success", 0).await;
         page_row(&pool, "page_a", "Monday").await;
         page_row(&pool, "page_b", "Wednesday").await;
         page_row(&pool, "page_gone", "Deleted").await;
@@ -1333,11 +1304,11 @@ mod tests {
             .await
             .unwrap();
 
-        let pages = skill_pages(&pool, "applet_journal", 10).await.unwrap();
+        let pages = skill_pages(&pool, "journal", 10).await.unwrap();
         let ids: Vec<&str> = pages.iter().map(|p| p.page_id.as_str()).collect();
         assert_eq!(ids.len(), 2, "each page once, the deleted one gone: {ids:?}");
         assert!(pages.iter().all(|p| p.run_id == "run_new"), "credited to the latest run that wrote it");
-        assert!(skill_pages(&pool, "applet_other", 10).await.unwrap().is_empty());
+        assert!(skill_pages(&pool, "other", 10).await.unwrap().is_empty());
 
         // Each run's history says whether it made the page or changed it.
         let made = made_by_runs(&pool, &["run_old".into(), "run_new".into()]).await.unwrap();
@@ -1357,13 +1328,13 @@ mod tests {
     async fn enabling_a_finished_skill_clears_the_finish(pool: PgPool) {
         sqlx::query(
             "INSERT INTO app_skills (id, name, owner, agent, enabled, archived_at) \
-             VALUES ('applet_x', 'X', 'user', 'do a thing', FALSE, now())",
+             VALUES ('x', 'X', 'user', 'do a thing', FALSE, now())",
         )
         .execute(&pool)
         .await
         .unwrap();
 
-        let updated = update_skill(&pool, "applet_x", &serde_json::json!({ "enabled": true }))
+        let updated = update_skill(&pool, "x", &serde_json::json!({ "enabled": true }))
             .await
             .expect("patch");
         assert!(updated.enabled);
@@ -1375,63 +1346,30 @@ mod tests {
     async fn disabling_does_not_finish_an_skill(pool: PgPool) {
         sqlx::query(
             "INSERT INTO app_skills (id, name, owner, agent, enabled) \
-             VALUES ('applet_y', 'Y', 'user', 'do a thing', TRUE)",
+             VALUES ('y', 'Y', 'user', 'do a thing', TRUE)",
         )
         .execute(&pool)
         .await
         .unwrap();
 
-        let updated = update_skill(&pool, "applet_y", &serde_json::json!({ "enabled": false }))
+        let updated = update_skill(&pool, "y", &serde_json::json!({ "enabled": false }))
             .await
             .expect("patch");
         assert!(!updated.enabled);
         assert!(updated.archived_at.is_none());
     }
 
-    /// The regression this file earned the hard way.
-    ///
-    /// `skill_setup` mints user-applet ids, and
-    /// `applet_schema_name` parses them back. They used to hold three separate
-    /// string literals and two of them disagreed about how many underscores
-    /// `applet_user__` has — so a skill created through the API parsed as
-    /// "not a user skill" and never got its private schema, while the same
-    /// skill created by the AI tool did.
-    ///
-    /// Nothing failed loudly. It just quietly did the wrong thing for one of
-    /// the two doors. This asserts the round trip both writers depend on.
+    /// A skill owns the schema named for its id, and an account's row of a
+    /// sync owns its own.
     #[test]
-    fn minted_user_skill_ids_parse_back_to_a_schema() {
-        // Exactly what skill_setup builds for "Heart rate explorer".
-        let minted = format!("{USER_SKILL_PREFIX}{}", "heart-rate-explorer".replace('-', "_"));
-        assert_eq!(minted, "applet_user__heart_rate_explorer");
-        assert_eq!(
-            skill_schema_name(&minted).as_deref(),
-            Some("skill_heart_rate_explorer"),
-            "an id this codebase mints must parse back — if this fails the \
-             writer and the parser have drifted apart again"
-        );
-    }
-
-    /// The shape the bug produced: one underscore short. It must stay unowned
-    /// now that a bare `applet_` resolves, or it would quietly get a schema
-    /// again — just the wrong one, named for the prefix instead of the skill.
-    /// `user_` is reserved for exactly this reason.
-    #[test]
-    fn a_single_underscore_id_owns_no_schema() {
-        assert_eq!(skill_schema_name("applet_user_heart_rate_explorer"), None);
-        assert_eq!(skill_schema_name("applet_user_anything"), None);
-    }
-
-    /// A skill owns the schema named after it, however it got here. Both id
-    /// shapes land on the same name, which is what lets a shipped folder carry
-    /// tables without declaring an internal prefix to be allowed to.
-    /// A skill named by its name owns the schema its `applet_…` id gave it.
-    #[test]
-    fn a_name_and_its_old_id_own_the_same_schema() {
-        assert_eq!(skill_schema_name("water-log"), skill_schema_name("applet_user__water_log"));
-        assert_eq!(skill_schema_name("meeting-prep"), skill_schema_name("applet_meeting_prep"));
-        assert_eq!(skill_schema_name("google-mail.cred_1"), skill_schema_name("applet_google_mail_cred_1"));
-        assert_eq!(skill_schema_name("Water Log"), None);
+    fn a_skill_owns_the_schema_named_for_its_id() {
+        assert_eq!(skill_schema_name("water-log").as_deref(), Some("skill_water_log"));
+        assert_eq!(skill_schema_name("calorie-tracker").as_deref(), Some("skill_calorie_tracker"));
+        assert_eq!(skill_schema_name("google-mail.cred_1").as_deref(), Some("skill_google_mail_cred_1"));
+        assert_eq!(skill_schema_name(""), None);
+        // A row the id move could not rename keeps the schema it had.
+        assert_eq!(skill_schema_name("applet_user__charts").as_deref(), Some("skill_charts"));
+        assert_eq!(skill_schema_name("applet_user_charts"), None);
     }
 
     /// An id from before ids became skill names gives the row's current id;
@@ -1447,29 +1385,13 @@ mod tests {
         assert_eq!(current_id(&pool, "applet_nothing").await.unwrap(), "applet_nothing");
     }
 
-    #[test]
-    fn an_skill_owns_the_schema_named_after_it() {
-        assert_eq!(
-            skill_schema_name("applet_calorie_tracker").as_deref(),
-            Some("skill_calorie_tracker"),
-        );
-        assert_eq!(
-            skill_schema_name(&format!("{USER_SKILL_PREFIX}calorie_tracker")).as_deref(),
-            Some("skill_calorie_tracker"),
-            "authored and shipped must agree, or the same skill would own two schemas",
-        );
-        assert_eq!(skill_schema_name(""), None);
-        assert_eq!(skill_schema_name(USER_SKILL_PREFIX), None);
-        assert_eq!(skill_schema_name("applet_"), None);
-    }
-
     /// Slugs are interpolated unquoted into SQL, so anything outside
     /// `[a-z0-9_]` has to be refused rather than escaped.
     #[test]
     fn unsafe_slugs_are_refused() {
-        assert_eq!(skill_schema_name("applet_user__has-a-dash"), None);
-        assert_eq!(skill_schema_name("applet_user__Caps"), None);
-        assert_eq!(skill_schema_name("applet_user__drop\"table"), None);
+        assert_eq!(skill_schema_name("Water Log"), None);
+        assert_eq!(skill_schema_name("Caps"), None);
+        assert_eq!(skill_schema_name("drop\"table"), None);
     }
 
     /// A device's first sync is stamped on the device its skill collects
@@ -1487,7 +1409,7 @@ mod tests {
         .unwrap();
         sqlx::query(
             "INSERT INTO app_skills (id, name, owner, agent, device_id) \
-             VALUES ('applet_mac', 'applet_mac', 'user', 'x', 'dev_mac')",
+             VALUES ('mac', 'mac', 'user', 'x', 'dev_mac')",
         )
         .execute(&pool)
         .await
@@ -1501,14 +1423,14 @@ mod tests {
             .unwrap()
         };
 
-        let failed = create_run(&pool, Some("applet_mac"), "webhook").await.unwrap();
+        let failed = create_run(&pool, Some("mac"), "webhook").await.unwrap();
         assert!(stamps().await.0.is_some(), "the start is stamped on the device");
         complete_run(&pool, &failed.id, "error", 0, Some("x"), None).await.unwrap();
         assert!(stamps().await.1.is_none(), "a failed run proves nothing arrived");
 
         // As the ingest path completes: success, with 0 in records_processed
         // and the count only in the summary.
-        let ok = create_run(&pool, Some("applet_mac"), "webhook").await.unwrap();
+        let ok = create_run(&pool, Some("mac"), "webhook").await.unwrap();
         complete_run(&pool, &ok.id, "success", 0, None, Some("messages: 12 written")).await.unwrap();
         assert!(stamps().await.1.is_some());
     }

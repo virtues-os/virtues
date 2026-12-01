@@ -96,9 +96,10 @@ export const SETTINGS: readonly Setting[] = [
 	{ id: 'style', title: 'How {name} talks to you', section: 'assistant', kind: 'control', words: ['style', 'tone', 'shorter', 'longer', 'answers', 'voice', 'instructions'], route: '/virtues/assistant' },
 	{ id: 'subjects', title: 'Subjects {name} never raises', section: 'assistant', kind: 'control', words: ['rules', 'avoid', 'never bring up', 'topics'], route: '/virtues/assistant' },
 	{ id: 'task-time', title: 'Estimating how long tasks take', section: 'assistant', kind: 'control', words: ['task time', 'estimate', 'how long', 'minutes', 'duration', 'tasks'], route: '/virtues/assistant' },
+	{ id: 'inbox-rules', title: 'What you told your Inbox', section: 'assistant', kind: 'control', words: ['inbox', "don't bring", 'messages', 'mail', 'invites', 'rules', 'hide', 'mute'], route: '/virtues/assistant' },
 
 	// What the assistant can do
-	{ id: 'capabilities', title: 'Tools {name} can use', section: 'tools', kind: 'control', words: ['tools', 'web search', 'browser', 'applets', 'pages', 'mail', 'email', 'calendar', 'google', 'permissions', 'allow', 'turn off', 'what it can do'], route: '/virtues/assistant/tools' },
+	{ id: 'capabilities', title: 'Tools {name} can use', section: 'tools', kind: 'control', words: ['tools', 'web search', 'browser', 'pages', 'mail', 'email', 'calendar', 'google', 'permissions', 'allow', 'turn off', 'what it can do'], route: '/virtues/assistant/tools' },
 
 	// Models and spending
 	{ id: 'models', title: 'Models {name} runs on', section: 'spending', kind: 'control', words: ['model', 'ai', 'chat model', 'background', 'faster', 'cheaper', 'smarter'], route: '/virtues/assistant/spending' },
@@ -135,7 +136,7 @@ export const SETTINGS: readonly Setting[] = [
 	// Your server
 	{ id: 'server-health', title: 'Your server', section: 'server', kind: 'page', words: ['status', 'system', 'storage', 'disk', 'memory', 'cpu', 'health', 'temperature'], route: '/virtues/system' },
 	{ id: 'search-runs-on', title: 'Where search runs', section: 'server', kind: 'page', words: ['search', 'accelerator', 'npu', 'cpu', 'index'], route: '/virtues/search' },
-	{ id: 'server-tasks', title: 'Server tasks', section: 'server', kind: 'page', words: ['scheduled', 'background', 'jobs', 'applets', 'syncs', 'runs', 'failed'], route: '/virtues/server-tasks' },
+	{ id: 'server-tasks', title: 'Server tasks', section: 'server', kind: 'page', words: ['scheduled', 'background', 'jobs', 'syncs', 'runs', 'failed'], route: '/virtues/server-tasks' },
 	{ id: 'move-server', title: 'Move your server', section: 'server', kind: 'page', words: ['move', 'migrate', 'migration', 'transfer', 'new computer', 'another computer', 'mini computer', 'laptop', 'new machine', 'switch computers'], route: '/virtues/move' },
 
 	// Updates

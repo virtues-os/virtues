@@ -56,7 +56,7 @@ SRC="apps/web/src"
 # dressing a label in it, exactly as `themes.css` declaring `--font-mono` is
 # not. Plus the five surfaces where the mono is the
 # rendered artifact rather than a costume on a label — a terminal emulator
-# (`DeveloperTerminalView`), a source viewer (`AppletSource`), a code view
+# (`DeveloperTerminalView`), a source viewer (`SkillSource`), a code view
 # (`CodeInterpreterCard`), a diff view (`EditDiffCard`) and the raw text/CSV
 # pane (`asset/TextPane`). The thing inside the box is code, so a fixed
 # advance is information, not decoration.
@@ -65,7 +65,7 @@ SRC="apps/web/src"
 # names, and it stays in the baseline where it can be paid down.
 COLOR_EXEMPT='apps/web/src/themes.css apps/web/src/app.css'
 MONO_EXEMPT='apps/web/src/themes.css'
-MONO_LITERAL_EXEMPT="$MONO_EXEMPT apps/web/src/app.css apps/web/src/lib/components/tabs/views/DeveloperTerminalView.svelte apps/web/src/lib/components/applets/AppletSource.svelte apps/web/src/lib/components/chat/CodeInterpreterCard.svelte apps/web/src/lib/components/chat/EditDiffCard.svelte apps/web/src/lib/components/asset/TextPane.svelte"
+MONO_LITERAL_EXEMPT="$MONO_EXEMPT apps/web/src/app.css apps/web/src/lib/components/tabs/views/DeveloperTerminalView.svelte apps/web/src/lib/components/skills/SkillSource.svelte apps/web/src/lib/components/chat/CodeInterpreterCard.svelte apps/web/src/lib/components/chat/EditDiffCard.svelte apps/web/src/lib/components/asset/TextPane.svelte"
 
 RULES='shadow tiny-type half-px-type mono mono-literal hex-literal rgb-literal radius off-grid no-reduced-motion serif-impossible'
 

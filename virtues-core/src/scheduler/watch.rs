@@ -1,7 +1,7 @@
 //! Data triggers: a skill that starts on rows in a data table.
 //!
 //! `trigger: new data_x`, `30 minutes before data_x` and
-//! `15 minutes after data_x ends` (agents/plan/applet-shape.md, slice 11).
+//! `15 minutes after data_x ends` (agents/archive/applet-shape.md, slice 11).
 //! Every row has a moment: when the box wrote it for `new`, its start minus
 //! the minutes for `before`, its end plus the minutes for `after`. Once a
 //! minute [`poll`] looks for rows whose moment came after the skill's
@@ -592,7 +592,7 @@ mod tests {
     async fn skill(pool: &PgPool, kind: &str) {
         sqlx::query(
             "INSERT INTO app_skills (id, name, owner, run_sql, triggers, watch) \
-             VALUES ('applet_w', 'Watcher', 'user', 'select * from new_rows', '[\"manual\",\"data\"]', $1::jsonb)",
+             VALUES ('w', 'Watcher', 'user', 'select * from new_rows', '[\"manual\",\"data\"]', $1::jsonb)",
         )
         .bind(format!(r#"{{"table":"data_calendar_event","kind":"{kind}","minutes":30,"label":"calendar events"}}"#))
         .execute(pool)
@@ -615,7 +615,7 @@ mod tests {
     }
 
     async fn set_watched_through(pool: &PgPool, minutes_ago: i64) {
-        sqlx::query("UPDATE app_skills SET watched_through = now() - make_interval(mins => $1::int) WHERE id = 'applet_w'")
+        sqlx::query("UPDATE app_skills SET watched_through = now() - make_interval(mins => $1::int) WHERE id = 'w'")
             .bind(minutes_ago)
             .execute(pool)
             .await
@@ -626,7 +626,7 @@ mod tests {
     async fn new_rows_wait_until_a_run_takes_them_once(pool: PgPool) {
         skill(&pool, "new").await;
         event(&pool, "ev_old", 600, 60).await;
-        let get = || skills::get_skill(&pool, "applet_w");
+        let get = || skills::get_skill(&pool, "w");
 
         // The first poll only starts watching: the row already there counts
         // for nothing.
@@ -670,7 +670,7 @@ mod tests {
         skill(&pool, "new").await;
         set_watched_through(&pool, 10).await;
         event(&pool, "ev_fresh", 600, 0).await;
-        let get = || skills::get_skill(&pool, "applet_w");
+        let get = || skills::get_skill(&pool, "w");
 
         assert!(!due(&pool, &get().await.unwrap()).await.unwrap(), "not settled yet");
         assert!(early_due(&pool, &get().await.unwrap()).await.unwrap());
@@ -699,20 +699,20 @@ mod tests {
         skill(&pool, "new").await;
         set_watched_through(&pool, 10).await;
         event(&pool, "ev_new", 600, 5).await;
-        let get = || skills::get_skill(&pool, "applet_w");
+        let get = || skills::get_skill(&pool, "w");
 
         let first = claim(&pool, &get().await.unwrap()).await.unwrap().unwrap();
         assert_eq!(ids(&pool, &first).await, ["ev_new"]);
-        assert_eq!(give_back(&pool, "applet_w", &first).await.unwrap(), 0);
+        assert_eq!(give_back(&pool, "w", &first).await.unwrap(), 0);
         assert!(due(&pool, &get().await.unwrap()).await.unwrap(), "a row is waiting again");
 
         let second = claim(&pool, &get().await.unwrap()).await.unwrap().unwrap();
         assert_eq!(ids(&pool, &second).await, ["ev_new"]);
-        assert_eq!(give_back(&pool, "applet_w", &second).await.unwrap(), 0);
+        assert_eq!(give_back(&pool, "w", &second).await.unwrap(), 0);
 
         let third = claim(&pool, &get().await.unwrap()).await.unwrap().unwrap();
         assert_eq!(ids(&pool, &third).await, ["ev_new"]);
-        assert_eq!(give_back(&pool, "applet_w", &third).await.unwrap(), 1, "left after the third try");
+        assert_eq!(give_back(&pool, "w", &third).await.unwrap(), 1, "left after the third try");
         assert!(!due(&pool, &get().await.unwrap()).await.unwrap());
         assert!(claim(&pool, &get().await.unwrap()).await.unwrap().unwrap().is_empty(&pool).await.unwrap());
     }
@@ -723,9 +723,9 @@ mod tests {
         skill(&pool, "before").await;
         set_watched_through(&pool, 10).await;
         event(&pool, "ev_soon", 25, 600).await;
-        let read = skills::get_skill(&pool, "applet_w").await.unwrap();
+        let read = skills::get_skill(&pool, "w").await.unwrap();
         let batch = claim(&pool, &read).await.unwrap().unwrap();
-        assert_eq!(give_back(&pool, "applet_w", &batch).await.unwrap(), 0);
+        assert_eq!(give_back(&pool, "w", &batch).await.unwrap(), 0);
         let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM app_skill_taken").fetch_one(&pool).await.unwrap();
         assert_eq!(kept, 0);
         assert!(!early_due(&pool, &read).await.unwrap(), "and it never takes rows early");
@@ -743,7 +743,7 @@ mod tests {
         set_watched_through(&pool, 10).await;
         // Written just now, about a meeting a month ago.
         event(&pool, "ev_backfill", -30 * 24 * 60, 5).await;
-        assert!(!due(&pool, &skills::get_skill(&pool, "applet_w").await.unwrap()).await.unwrap());
+        assert!(!due(&pool, &skills::get_skill(&pool, "w").await.unwrap()).await.unwrap());
     }
 
     #[sqlx::test]
@@ -754,7 +754,7 @@ mod tests {
         event(&pool, "ev_soon", 25, 600).await;
         // Starts in two hours: not yet.
         event(&pool, "ev_later", 120, 600).await;
-        let read = skills::get_skill(&pool, "applet_w").await.unwrap();
+        let read = skills::get_skill(&pool, "w").await.unwrap();
         assert!(due(&pool, &read).await.unwrap());
         let batch = claim(&pool, &read).await.unwrap().unwrap();
         let ids: Vec<String> = sqlx::query_scalar(&format!("{}SELECT id FROM new_rows", batch.cte().unwrap()))
@@ -769,12 +769,12 @@ mod tests {
         skill(&pool, "new").await;
         set_watched_through(&pool, 10).await;
         event(&pool, "ev_new", 600, 5).await;
-        sqlx::query("UPDATE app_skills SET config = '{\"limits\": {\"max_runs_per_hour\": 1}}' WHERE id = 'applet_w'")
+        sqlx::query("UPDATE app_skills SET config = '{\"limits\": {\"max_runs_per_hour\": 1}}' WHERE id = 'w'")
             .execute(&pool)
             .await
             .unwrap();
-        let run = skills::create_run(&pool, Some("applet_w"), "data").await.unwrap();
-        let read = skills::get_skill(&pool, "applet_w").await.unwrap();
+        let run = skills::create_run(&pool, Some("w"), "data").await.unwrap();
+        let read = skills::get_skill(&pool, "w").await.unwrap();
         assert!(!due(&pool, &read).await.unwrap(), "a run is going");
         skills::complete_run(&pool, &run.id, "success", 1, None, Some("1 row.")).await.unwrap();
         assert!(!due(&pool, &read).await.unwrap(), "one run this hour is its limit");

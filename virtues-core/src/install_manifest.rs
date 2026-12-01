@@ -282,6 +282,18 @@ fn record_state_paths_at(path: &Path, entries: &[(String, PathBuf)]) -> std::io:
     })
 }
 
+/// Remove `keys` from the manifest's `state_paths`, keeping everything else.
+/// Root only, as [`record_state_paths`].
+pub fn forget_state_paths(keys: &[&str]) -> std::io::Result<()> {
+    edit_at(&manifest_path(), |obj| {
+        if let Some(paths) = obj.get_mut("state_paths").and_then(|p| p.as_object_mut()) {
+            for key in keys {
+                paths.remove(*key);
+            }
+        }
+    })
+}
+
 /// Set the manifest's `postgres` object to `value`, or remove it with
 /// `None`, which reads as the distro's Postgres (`database::cluster`). Root
 /// only, as [`record_state_paths`].

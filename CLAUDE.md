@@ -261,8 +261,8 @@ replaced:
 ## Conventions
 
 - Authored skills (chat/AI-created) are per-box runtime state and live in the
-  **state root**, never in `skills/`: `/var/lib/virtues/applets` on a box,
-  `.applet-state/` in a dev checkout. `skills/` is shipped, read-only package
+  **state root**, never in `skills/`: `/var/lib/virtues/skills` on a box,
+  `.skill-state/` in a dev checkout. `skills/` is shipped, read-only package
   data that the installer replaces wholesale. Both state paths are gitignored
   and must not be committed.
 - Model selection goes through the slot system and registry — no model-id

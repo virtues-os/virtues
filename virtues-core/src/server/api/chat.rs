@@ -34,12 +34,8 @@ pub fn routes() -> Router<AppState> {
             post(decline_thread_suggestion_handler),
         )
         .route("/api/chats/live", get(live_chats_handler))
-        // The composer's `/` menu. `/api/skills` too, where an app built
-        // before the rename to skills asks for it.
-        // TODO(2026-11-30): in release B `GET /api/skills` becomes the list of
-        // skills (agents/plan/applet-removal-plan.md, slice 7, piece 4).
+        // The composer's `/` menu.
         .route("/api/composer/skills", get(list_skills_handler))
-        .route("/api/skills", get(list_skills_handler))
         .route("/api/chats/:id/seen", post(mark_chat_seen_handler))
         // Chat Usage & Compaction API
         .route("/api/chats/:id/usage", get(get_chat_usage_handler))

@@ -661,7 +661,7 @@ fn show_tool() -> ToolConfig {
         id: "show".to_string(),
         name: "Show".to_string(),
         description: "Show a chart, numbers, a table, a map or a timeline in a reply".to_string(),
-        llm_description: r#"Put something in front of the owner inside your reply: a chart, a few numbers, a table, a map, a timeline, or a next step. Before your first show call in a chat, load the charts skill (use_applet): which chart fits, and the columns each reads. Give `chart` and `sql`, one read-only SELECT; data is never typed in. It draws the rows where you call it and returns them to you; say what they show, and quote no figure that is not in them. Use it when seeing beats reading or the owner asks to see something, once or twice a reply at most. Make one call per figure: if show refuses it, call once more with the fix the refusal names; never draw a figure again once it has drawn. If show is closed for the turn, say in words what it would have shown; don't draw it another way, such as with shell. One number belongs in a sentence.
+        llm_description: r#"Put something in front of the owner inside your reply: a chart, a few numbers, a table, a map, a timeline, or a next step. Before your first show call in a chat, load the charts skill (use_skill): which chart fits, and the columns each reads. Give `chart` and `sql`, one read-only SELECT; data is never typed in. It draws the rows where you call it and returns them to you; say what they show, and quote no figure that is not in them. Use it when seeing beats reading or the owner asks to see something, once or twice a reply at most. Make one call per figure: if show refuses it, call once more with the fix the refusal names; never draw a figure again once it has drawn. If show is closed for the turn, say in words what it would have shown; don't draw it another way, such as with shell. One number belongs in a sentence.
 
 A next step is `chart: "choices"`: a card at the end of your reply with a question (`title`), a sentence on why it comes up now (`context`), and 1-3 buttons (`options`, main one first). Each button is 1-3 words that answer the question, such as "Add the task", "Note it" or "Not now"; the question and context carry the detail, so a label never restates them. Offer one only when the reply leaves the owner something worth doing next, such as keeping the answer as a page or the next question about the same numbers. Don't repeat its question in words. Never use it to count, remind, or say what the owner hasn't done."#.to_string(),
         parameters: serde_json::json!({
@@ -1254,7 +1254,7 @@ Other pages: `find` (short, unique, as the markdown reads; empty replaces all) a
     }
 }
 
-/// SQL Write tool — DML scoped to applet-owned schemas
+/// SQL Write tool: DML scoped to the schemas skills own
 fn sql_write_tool() -> ToolConfig {
     ToolConfig {
         id: "sql_write".to_string(),
@@ -1431,7 +1431,7 @@ pub fn skill_tool(actions: &[&str]) -> ToolConfig {
         description: "List, read, set up, change, run or delete skills".to_string(),
         // Setup's line is the whole authoring instruction: a skill is a
         // short file a modest model writes in one call, so nothing is fetched
-        // by a second one (agents/plan/applet-shape.md, slice 8).
+        // by a second one (agents/archive/applet-shape.md, slice 8).
         llm_description: format!(
             "Skills are the owner's scheduled tasks, reminders, monitors, trackers and dashboards; one with a view is a site. Set `action`:\n{}",
             lines.join("\n")

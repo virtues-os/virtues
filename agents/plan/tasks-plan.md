@@ -6,7 +6,7 @@ running in the background, `5d9e3a1e8`) and slice 2 (the page rebuilt around
 what they produce, and the spending limits in Settings) are built on `wave`
 and not yet on `staging`. What is left is under Later and Open.
 
-**Removed 2026-11-29:** agent tasks are gone, and a prompt that starts itself is a skill with a trigger. Requests to the assistant and Hand to assistant went with them, as [applet-removal-plan.md](applet-removal-plan.md#removing-agent-tasks) lists.
+**Removed 2026-11-29:** agent tasks are gone, and a prompt that starts itself is a skill with a trigger. Requests to the assistant and Hand to assistant went with them, as [record/skill-rename.md](../record/skill-rename.md) records.
 
 ## Why the first version fell short
 
@@ -91,7 +91,7 @@ status, due, project, origin, source, and the signed, append-only history in
 |---|---|---|
 | **Status** | adds `ready` | only on requests |
 | **Result** | markdown, optional | set when a run finishes. Rendered with the chat's prose and chart blocks |
-| **Result URL** | optional app URL | a page or applet the run made, using the ref URL convention |
+| **Result URL** | optional app URL | a page or site the run made, using the ref URL convention |
 | **Chat** | optional chat id | the request's own work chat, created by its first run and reused by every later run |
 | **Next run at** | timestamp, optional | when the worker may pick the request up. Null means it never runs on its own |
 | **Attempts** | integer | failed runs in a row. Reset by a successful run |
@@ -143,12 +143,12 @@ Register the new columns in `sql_catalog.rs` with the rest of `app_tasks`.
 `agent::headless::run_headless` runs one pass of the loop from a
 `HeadlessJob`: chat, model, prompt, tools, a spend ceiling and the AI-call
 attribution. It loads the chat, posts the person's message and the reply,
-and records every call. `agent::skill_runner` builds a job from an applet
+and records every call. `agent::skill_runner` builds a job from a skill
 row; `crate::task_runner` builds one from a request.
 
 ### The worker
 
-`crate::task_runner`, started next to the applet cron scheduler, checks
+`crate::task_runner`, started next to the skill cron scheduler, checks
 once a minute, and straight after each run, for requests where `status = 'open'`, `assignee = 'assistant'`
 and `next_run_at <= now()`. It runs one request at a time.
 
@@ -164,7 +164,7 @@ For each request:
    compute, pages and the two task tools, without `sql_write`). The tool
    context carries the chat id and the task id, so every tool call lands in
    the history signed `assistant`, and the permission gate lets it through
-   as it does an applet run.
+   as it does a skill run.
 4. On success: store the final assistant message as `result`, set `ready`,
    reset `attempts` and clear `next_run_at`. The assistant can set
    `result_url` through `update_task` when it made a page.
@@ -173,7 +173,7 @@ For each request:
    result that says what failed and what the owner can do.
 6. When the per-run ceiling stops the run: set `ready` with what it had,
    plus a line naming the limit and asking the owner to reply to continue.
-   A ceiling is not a failure, the same distinction `AppletRunStatus` draws.
+   A ceiling is not a failure, the same distinction `SkillRunStatus` draws.
 7. When the daily ceiling is reached, nothing starts. Requests stay queued
    until the day's spend falls under it.
 
@@ -301,10 +301,10 @@ None of these changes the object; each adds columns or a producer.
 - **Capture from the record.** To-dos heard in transcripts or read in
   messages arrive as tentative rows and lapse if nothing confirms them. This
   adds a `confidence` column and a `lapses_on` date.
-- **Recurring requests.** "Every Sunday, summarize my week" is an applet
+- **Recurring requests.** "Every Sunday, summarize my week" is a skill
   today. The two were compared on 2026-11-21, and
-  [task-skill-site-plan.md](task-skill-site-plan.md) (slice D) has the
-  result: it shows as one task here, and the applet keeps running it.
+  [archive/task-skill-site-plan.md](../archive/task-skill-site-plan.md) (slice D) has the
+  result: it shows as one task here, and the skill keeps running it.
 
 ## Open
 

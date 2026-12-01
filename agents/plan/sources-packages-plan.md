@@ -13,7 +13,7 @@ package declare a provider the box talks to directly.
 The proxy attaches at exactly two seams — `proxy_exchange` and `proxy_refresh`,
 each `(source_id, token) → one normalized token set`. Everything else (the
 AES-256-GCM vault, state HMAC, `expires_at`/`next_refresh_at`, the JIT-refresh
-mutex, the `credential_refresh` cron, the applet secret contract) is already
+mutex, the `credential_refresh` cron, the skill secret contract) is already
 provider- and proxy-agnostic. `secrets` is `serde_json::Value` end to end, so a
 `{client_id, client_secret, access_token, refresh_token}` blob stores with
 **zero migration**, and `settings_byo.rs` is the precedent for "the user's own
@@ -80,7 +80,7 @@ engineering one.
 
 ## Update policy
 
-Shipped applets follow the box, so an auto-update toggle only ever applies to
+Shipped skills follow the box, so an auto-update toggle only ever applies to
 third-party packages:
 
 - **Built-ins:** no toggle. They move when the box moves.
@@ -91,6 +91,6 @@ third-party packages:
   packages.** Silently pulling and running unjailed native code against all
   of the owner's data must not be the default anywhere.
 
-**Not yet:** treating the applet format (`SKILL.md`, agents/plan/applet-shape.md)
+**Not yet:** treating the skill format (`SKILL.md`, [build/skill-shape.md](../build/skill-shape.md))
 as a stable public API. It is public and tracked; breaking it starts costing
 other people once third parties build on it.

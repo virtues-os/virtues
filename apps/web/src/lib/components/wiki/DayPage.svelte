@@ -50,7 +50,10 @@
 		writeDayAgain,
 		getDayWriteAgain,
 		paintDay,
+		dayPictureSubjects,
 		type DayPictureStyle,
+		type DayPicturePick,
+		type DayPictureSubject,
 		revertArticle,
 		type DayRewriteStatus,
 		type RevertOutcome,
@@ -70,6 +73,8 @@
 	import DayDatePicker from "./DayDatePicker.svelte";
 	import UniversalDataGrid, { type Column } from "$lib/components/datagrid/UniversalDataGrid.svelte";
 	import DayArticleBody from "./DayArticleBody.svelte";
+	import DaySources from "./DaySources.svelte";
+	import DayPictureCard, { CARD_STOCKS, cardStock, type CardStock } from "./DayPictureCard.svelte";
 	import DayHours from "./DayHours.svelte";
 	import { ApiError, getRecord, getAssistantProfile, updateUiPreferences, restoreTrashed } from "$lib/api/client";
 	import { confirmAction } from "$lib/stores/dialog.svelte";
@@ -750,9 +755,36 @@
 	 */
 	/** The cover's caption, and the place in it the veil hides. */
 	const coverCaption = $derived(veilMarks(parsed.cover?.caption ?? "", "text"));
-	const coverMade = $derived(parsed.cover?.style === "pencil" ? "Drawn from this page" : "Painted from this page");
 	/** The cover whose file would not load: the page is drawn without it. */
 	let coverFailed = $state<string | null>(null);
+	/** The page has its card: it sits beside the title and the Abstract, inside the story's lead. */
+	/** The card's menu: open, the other subjects it offers for the day it was opened on, and what you typed. */
+	let cardMenuOpen = $state(false);
+	let offered = $state<{ day: string; subjects: DayPictureSubject[] | null; failed: boolean } | null>(null);
+	let asked = $state("");
+
+	/** Ask your server for other subjects once per day; the menu shows them when they come. */
+	function loadSubjects() {
+		const day = currentDateSlug;
+		if (offered?.day === day && (offered.subjects || !offered.failed)) return;
+		offered = { day, subjects: null, failed: false };
+		dayPictureSubjects(day)
+			.then((subjects) => {
+				if (offered?.day === day) offered = { day, subjects, failed: false };
+			})
+			.catch(() => {
+				if (offered?.day === day) offered = { day, subjects: [], failed: true };
+			});
+	}
+
+	function paintAs(choice: { pick?: DayPicturePick; ask?: string }, close: () => void) {
+		close();
+		asked = "";
+		offered = null;
+		void paintThisDay(choice);
+	}
+
+	const carded = $derived(view === "article" && showAutobiography && !!parsed.cover?.src && coverFailed !== parsed.cover.src);
 
 	const abstractLead = $derived.by(() => {
 		const m = /^([\p{L}\p{N}][\p{L}\p{N}'’-]*)(.*)$/su.exec(parsed.abstract);
@@ -795,7 +827,8 @@
 		const words = missing.length
 			? `${here.length} of the ${total} kinds of record your server collects have something from this day. Nothing from: ${missing.join(", ")}.`
 			: `All ${total} kinds of record your server collects have something from this day.`;
-		return { share, percent: Math.round(share * 100), words };
+		const lede = `${here.length} of the ${total} kinds of record your server collects have something from this day.`;
+		return { share, percent: Math.round(share * 100), words, lede, missing };
 	});
 
 	function shiftSlug(slug: string, days: number): string {
@@ -804,14 +837,14 @@
 		return getLocalDateSlug(d);
 	}
 
-	type Neighbor = { slug: string; date: Date; abstract: string; cover: string | null };
+	type Neighbor = { slug: string; date: Date; abstract: string; cover: string | null; clear: boolean };
 	let prevDay = $state<Neighbor | null>(null);
 	let nextDay = $state<Neighbor | null>(null);
 
 	async function neighbor(slug: string): Promise<Neighbor> {
 		const d = await getDayByDate(slug).catch(() => null);
 		const cover = d?.article ? parseDayArticle(d.article).cover : null;
-		return { slug, date: parseDateSlug(slug), abstract: abstractOf(d?.article), cover: cover?.src ? backendUrl(cover.src) : null };
+		return { slug, date: parseDateSlug(slug), abstract: abstractOf(d?.article), cover: cover?.src ? backendUrl(cover.src) : null, clear: cover?.ground === "clear" };
 	}
 
 	const loadNeighbors = makeLoader(
@@ -835,16 +868,19 @@
 		if (browser && page?.date) loadSimilar(currentDateSlug);
 	});
 
-	/** How your days' pictures are made, the same on every day: oil until you choose. */
-	let pictures = $state<DayPictureStyle | "off">("oil");
+	/** How your days' pictures are made, the same on every day: watercolor until you choose. */
+	let pictures = $state<DayPictureStyle | "off">("watercolor");
+	/** The paper your days' cards are drawn on, the same on every day: neutral until you choose. */
+	let stock = $state<CardStock>("neutral");
 	$effect(() => {
 		if (!browser) return;
 		getAssistantProfile<{ ui_preferences?: Record<string, unknown> }>()
 			.then((p) => {
 				const style = p?.ui_preferences?.day_pictures;
-				pictures = PICTURE_CHOICES.some((c) => c.value === style) ? (style as DayPictureStyle | "off") : "oil";
+				pictures = PICTURE_CHOICES.some((c) => c.value === style) ? (style as DayPictureStyle | "off") : "watercolor";
+				stock = cardStock(p?.ui_preferences?.day_card);
 			})
-			// Unreadable: oil stays, and a later choice saves over it.
+			// Unreadable: watercolor stays, and a later choice saves over it.
 			.catch(() => {});
 	});
 
@@ -1196,14 +1232,15 @@
 	// Paint this day, and how your days' pictures are made (api/day_picture.rs).
 	/** The choices, in the menu's order; "off" is no pictures. */
 	const PICTURE_CHOICES: { value: DayPictureStyle | "off"; label: string }[] = [
-		{ value: "oil", label: "Oil" },
 		{ value: "watercolor", label: "Watercolor" },
+		{ value: "oil", label: "Oil" },
 		{ value: "pencil", label: "Pencil" },
 		{ value: "gouache", label: "Gouache" },
 		{ value: "off", label: "Off" },
 	];
 	const PAINT_COPY: Record<string, string> = {
 		nothing_to_paint: "Your server found nothing on this page to paint, so the page hasn't changed.",
+		not_paintable: "Your server doesn't paint people, so the picture hasn't changed. Try a thing or a place from the day.",
 		busy: "Your server is writing this day's page right now. Try painting it in a few minutes.",
 		billing: "Billing stopped your server before it could paint this day, so the page hasn't changed. Check Billing, then try again.",
 		failed: "Your server couldn't paint this day, so the page hasn't changed. Try again later.",
@@ -1218,15 +1255,22 @@
 	/** A server older than the picture route answers 404; the item stays gone until the page reloads. */
 	let paintMissing = $state(false);
 	const canPaint = $derived(canRewrite && pictures !== "off" && !paintMissing);
+	/** The card's own menu paints again whatever the Pictures choice: you asked from the picture itself. */
+	const canRepaint = $derived(canRewrite && !paintMissing);
 
 	/** Paint this day in your style; a picture that lands brings the page as your server has it now. */
-	async function paintThisDay() {
-		if (paintingDay || pictures === "off") return;
+	/**
+	 * Paint this day. Without a choice the director picks the subject; from
+	 * the card's menu, `choice` is another subject it offered or one you typed,
+	 * painted in your style (your server's default when pictures are off).
+	 */
+	async function paintThisDay(choice?: { pick?: DayPicturePick; ask?: string }) {
+		if (paintingDay || (pictures === "off" && !choice)) return;
 		const slug = currentDateSlug;
 		paintingDay = slug;
 		paintLine = null;
 		try {
-			const r = await paintDay(slug, pictures);
+			const r = await paintDay(slug, pictures === "off" ? undefined : pictures, choice);
 			if (r.painted) {
 				const a = await fetchArticle(slug);
 				if (a.slug === currentDateSlug && a.article) summaryText = a.article;
@@ -1255,6 +1299,17 @@
 			.then(() => updateUiPreferences({ day_pictures: next }))
 			.catch(() => {
 				pictures = prev;
+			});
+	}
+
+	function chooseStock(next: CardStock) {
+		const prev = stock;
+		if (next === prev) return;
+		stock = next;
+		pictureSave = pictureSave
+			.then(() => updateUiPreferences({ day_card: next }))
+			.catch(() => {
+				stock = prev;
 			});
 	}
 
@@ -1304,6 +1359,13 @@
 			onclick={openDayArticle}
 		>Edit</button>
 	{/if}
+	<IconButton
+		icon={veil.on ? "mynaui:eye-off" : "mynaui:eye"}
+		label={veil.on ? "Show names and sensitive passages" : "Hide names and sensitive passages"}
+		pressed={veil.on}
+		shortcut={veil.on && !touchOnly ? "Hold V to peek" : undefined}
+		onclick={() => veil.toggle()}
+	/>
 	<div class="day-more">
 		<Popover bind:open={menuOpen} placement="bottom-end" offset={4}>
 			{#snippet trigger({ toggle })}
@@ -1355,15 +1417,6 @@
 						/>
 					{/if}
 					<div class="menu-rule" role="separator"></div>
-					<MenuItem
-						label={veil.on ? "Show names" : "Hide names"}
-						shortcut={veil.on && !touchOnly ? "Hold V" : undefined}
-						onclick={() => {
-							close();
-							veil.toggle();
-						}}
-					/>
-					<div class="menu-rule" role="separator"></div>
 					<div class="menu-pictures" role="group" aria-label="Pictures">
 						<span class="menu-label" aria-hidden="true">Pictures</span>
 						<div class="picture-choices">
@@ -1378,12 +1431,131 @@
 								>
 							{/each}
 						</div>
-						<span class="menu-hint">A cover for each day, painted from its page</span>
+						<span class="menu-hint">A card for each day, painted from its page</span>
+					</div>
+					<div class="menu-pictures" role="group" aria-label="Card">
+						<span class="menu-label" aria-hidden="true">Card</span>
+						<div class="picture-choices">
+							{#each CARD_STOCKS as choice (choice.value)}
+								<button
+									type="button"
+									role="menuitemradio"
+									aria-checked={stock === choice.value}
+									class="picture-choice"
+									class:on={stock === choice.value}
+									onclick={() => chooseStock(choice.value)}>{choice.label}</button
+								>
+							{/each}
+						</div>
 					</div>
 				</div>
 			{/snippet}
 		</Popover>
 	</div>
+{/snippet}
+
+{#snippet heading()}
+	<header class="day-header">
+		<h1 class="day-title">
+			<DayDatePicker
+				pageDate={date}
+				{currentDateSlug}
+				{todaySlug}
+				onNavigateDay={navigateToDay}
+				title={relativeDateLabel() ?? "Go to another day"}
+			>
+				{#snippet label()}{titleLabel}{/snippet}
+			</DayDatePicker>
+		</h1>
+		<p class="dateline">
+			<span>{date.getFullYear()}</span>
+			{#if weather}<span in:fade><span class="dot" aria-hidden="true">·</span><span title="High and low, from a weather model">{weather}</span></span>{/if}
+			{#if completeness && currentDateSlug < todaySlug}
+				<span in:fade
+					><span class="dot" aria-hidden="true">·</span><DaySources
+						percent={completeness.percent}
+						words={completeness.words}
+						lede={completeness.lede}
+						here={sourceTypeChips.map((c) => ({ name: c.name, count: c.count }))}
+						missing={completeness.missing}
+					/></span
+				>
+			{/if}
+			{#if mobileLayout.isMobile}
+				<button type="button" class="browse" aria-label="Browse your wiki" onclick={browseWiki}>Browse</button>
+			{/if}
+		</p>
+	</header>
+{/snippet}
+
+{#snippet cardMenu({ close }: { close: () => void })}
+	<div class="day-menu card-menu" role="menu" aria-label="Picture options" use:menuKeys>
+		<span class="menu-label paint-as">Paint it as</span>
+		{#if !offered?.subjects}
+			<span class="menu-hint paint-as" role="status">Finding other subjects from this day…</span>
+		{:else}
+			{#each offered.subjects as subject (subject.label)}
+				{@const label = veilMarks(subject.label, "text")}
+				<button
+					type="button"
+					role="menuitem"
+					class="subject"
+					disabled={paintingDay !== null || rewriteRunning}
+					onclick={() => paintAs({ pick: subject.pick }, close)}
+					><span use:veiled={{ hiding: veil.hiding, phrases: label.phrases }}>{label.markdown}</span></button
+				>
+			{:else}
+				<span class="menu-hint paint-as">{offered.failed ? "Your server couldn't suggest other subjects. Try again later." : "Your server found no other subject on this page."}</span>
+			{/each}
+		{/if}
+		<form
+			class="ask"
+			onsubmit={(e) => {
+				e.preventDefault();
+				if (asked.trim()) paintAs({ ask: asked.trim() }, close);
+			}}
+		>
+			<input
+				class="ask-field"
+				type="text"
+				bind:value={asked}
+				maxlength="80"
+				placeholder="Something else from the day"
+				aria-label="Paint it as something else"
+				onkeydown={(e) => e.stopPropagation()}
+			/>
+			<button type="submit" class="picture-choice" disabled={!asked.trim() || paintingDay !== null || rewriteRunning}>Paint</button>
+		</form>
+		<div class="menu-rule" role="separator"></div>
+		<MenuItem
+			label="Paint it again"
+			disabled={paintingDay !== null || rewriteRunning}
+			onclick={() => paintAs({}, close)}
+		/>
+		<span class="menu-hint paint-as">Each painting takes about twenty seconds.</span>
+	</div>
+{/snippet}
+
+{#snippet dayCard()}
+	{#if parsed.cover?.src}
+		{@const src = parsed.cover.src}
+		<div class="day-card-place" class:flat={stock === "none"}>
+			<DayPictureCard
+				src={backendUrl(src)}
+				caption={coverCaption}
+				date={currentDateSlug}
+				{stock}
+				clear={parsed.cover.ground === "clear"}
+				soft={parsed.cover.style === "watercolor" || parsed.cover.style === "pencil"}
+				veiling={veil.hiding}
+				hidden={veil.hiding && coverCaption.phrases.length > 0}
+				onerror={() => (coverFailed = src)}
+				menu={canRepaint ? cardMenu : undefined}
+				onmenu={loadSubjects}
+				bind:menuOpen={cardMenuOpen}
+			/>
+		</div>
+	{/if}
 {/snippet}
 
 {#snippet toolbarControls()}
@@ -1409,7 +1581,7 @@
 
 {#snippet personGloss({ name, url }: { name: string; url: string })}<DayGloss {name} {url} date={currentDateSlug} onday={(slug) => navigateToDay(parseDateSlug(slug))} />{/snippet}
 
-<div class="day-page-outer" style:--page-width={width.css} style:--day-col={width.width === "full" ? "46rem" : "38.75rem"}>
+<div class="day-page-outer" class:day-full-col={width.width === "full"} style:--page-width={width.css} style:--day-col={width.width === "full" ? "46rem" : "38.75rem"}>
 	<div class="day-page-layout">
 		<article class="day-article wiki-article" bind:this={scrollContainerEl}>
 			{#if underPageBar}
@@ -1426,53 +1598,13 @@
 				</div>
 			{/if}
 
-			{#if view === "article" && parsed.cover?.src && coverFailed !== parsed.cover.src}
-				<!-- The caption says what the picture is, so the picture's own text is
-				     empty beside it. With names hidden, a picture of a place the page
-				     veils is blurred: it would say where you were. -->
-				{@const src = parsed.cover.src}
-				<figure class="day-cover" class:under-bar={!underPageBar} class:hidden-place={veil.hiding && coverCaption.phrases.length > 0}>
-					<img src={backendUrl(src)} alt={coverCaption.markdown ? "" : coverMade} onerror={() => (coverFailed = src)} />
-					{#if coverCaption.markdown}
-						<figcaption title={coverMade} use:veiled={{ hiding: veil.hiding, phrases: coverCaption.phrases }}>{coverCaption.markdown}</figcaption>
-					{/if}
-				</figure>
-			{/if}
-
 			<div class="day-content" class:reading={view === "article"}>
-				<header class="day-header">
-					<h1 class="day-title">
-						<DayDatePicker
-							pageDate={date}
-							{currentDateSlug}
-							{todaySlug}
-							onNavigateDay={navigateToDay}
-							title={relativeDateLabel() ?? "Go to another day"}
-						>
-							{#snippet label()}{titleLabel}{/snippet}
-						</DayDatePicker>
-					</h1>
-					<p class="dateline">
-						<span>{date.getFullYear()}</span>
-						{#if weather}<span in:fade><span class="dot" aria-hidden="true">·</span><span title="High and low, from a weather model">{weather}</span></span>{/if}
-						{#if completeness && currentDateSlug < todaySlug}
-							<span in:fade
-								><span class="dot" aria-hidden="true">·</span><span class="complete" title={completeness.words}
-									><svg class="source-ring" viewBox="0 0 16 16" aria-hidden="true"
-										><circle cx="8" cy="8" r="6" /><circle class="arc" cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="{completeness.percent} 100" /></svg
-									>{completeness.percent}% of your sources<span class="sr-only">. {completeness.words}</span></span
-								></span
-							>
-						{/if}
-						{#if mobileLayout.isMobile}
-							<button type="button" class="browse" aria-label="Browse your wiki" onclick={browseWiki}>Browse</button>
-						{/if}
-					</p>
-				</header>
+				{#if !carded}{@render heading()}{/if}
 
 				{#if view === "article"}
 					{#if showAutobiography}
 						{#snippet lead()}
+							{#if carded}{@render dayCard()}{@render heading()}{/if}
 							<div role="status">
 								{#if rewriteLine.kind === "running"}
 									<p class="rewrite-line">Your server is writing this day's page again. You can keep reading, or leave and come back.</p>
@@ -1508,6 +1640,7 @@
 							bind:this={body}
 							blocks={parsed.blocks}
 							{lead}
+							keepLead={carded}
 							abstract={parsed.abstract ? abstractLead : null}
 							date={currentDateSlug}
 							timezone={page.start_timezone}
@@ -1576,7 +1709,7 @@
 						<nav class="adjacent" aria-label="Adjacent days" in:fade>
 							{#if prevDay}
 								<button type="button" class="adjacent-day" class:pictured={!!prevDay.cover} onclick={() => navigateToDay(prevDay!.date)}>
-									{#if prevDay.cover}<img class="adjacent-cover" class:hidden-place={veil.hiding} src={prevDay.cover} alt="" loading="lazy" onerror={(e) => ((e.currentTarget as HTMLImageElement).hidden = true)} />{/if}
+									{#if prevDay.cover}<span class="adjacent-cover" class:flat={stock === "none"}><DayPictureCard small src={prevDay.cover} caption={{ markdown: "", phrases: [] }} date={prevDay.slug} {stock} clear={prevDay.clear} hidden={veil.hiding} /></span>{/if}
 									<span class="adjacent-when">← {neighborLabel(prevDay)}</span>
 									{#if prevDay.abstract}<span class="adjacent-abstract" use:veiled={{ hiding: veil.hiding, whole: true }}>{prevDay.abstract}</span>{:else}<span class="adjacent-none">No page yet</span>{/if}
 								</button>
@@ -1585,7 +1718,7 @@
 							{/if}
 							{#if nextDay}
 								<button type="button" class="adjacent-day adjacent-next" class:pictured={!!nextDay.cover} onclick={() => navigateToDay(nextDay!.date)}>
-									{#if nextDay.cover}<img class="adjacent-cover" class:hidden-place={veil.hiding} src={nextDay.cover} alt="" loading="lazy" onerror={(e) => ((e.currentTarget as HTMLImageElement).hidden = true)} />{/if}
+									{#if nextDay.cover}<span class="adjacent-cover" class:flat={stock === "none"}><DayPictureCard small src={nextDay.cover} caption={{ markdown: "", phrases: [] }} date={nextDay.slug} {stock} clear={nextDay.clear} hidden={veil.hiding} /></span>{/if}
 									<span class="adjacent-when">{neighborLabel(nextDay)} →</span>
 									{#if nextDay.abstract}<span class="adjacent-abstract" use:veiled={{ hiding: veil.hiding, whole: true }}>{nextDay.abstract}</span>{:else}<span class="adjacent-none">No page yet</span>{/if}
 								</button>
@@ -1839,41 +1972,6 @@
 		color: var(--color-foreground-disabled);
 	}
 
-	/* How much of what your server collects reached the day: a small ring,
-	   filled by that share from the top, and the share in words. */
-	.complete {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.3rem;
-		font-variant-numeric: tabular-nums;
-	}
-
-	.source-ring {
-		width: 0.875rem;
-		height: 0.875rem;
-		transform: rotate(-90deg);
-	}
-
-	.source-ring circle {
-		fill: none;
-		stroke: var(--color-border-strong);
-		stroke-width: 2;
-	}
-
-	.source-ring .arc {
-		stroke: var(--color-foreground-muted);
-		stroke-linecap: round;
-	}
-
-	.sr-only {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		overflow: hidden;
-		clip-path: inset(50%);
-		white-space: nowrap;
-	}
-
 	/* The phone's way to the Wiki's front, at the end of the dateline. The
 	   padding makes the target about 42px tall, and the negative margins
 	   give that height back to the line. */
@@ -1923,38 +2021,40 @@
 		text-align: right;
 	}
 
-	/* A neighbor that has its cover shows it small beside its words: on the
+	/* A neighbor that has its card shows it small beside its words: on the
 	   outer side, so the two days' words meet in the middle. */
 	.adjacent-day.pictured {
 		display: grid;
-		grid-template-columns: 5.25rem minmax(0, 1fr);
+		grid-template-columns: 3.5rem minmax(0, 1fr);
 		column-gap: 0.875rem;
 		row-gap: 0.3rem;
 		align-content: start;
 	}
 
 	.adjacent-next.pictured {
-		grid-template-columns: minmax(0, 1fr) 5.25rem;
+		grid-template-columns: minmax(0, 1fr) 3.5rem;
 	}
 
 	.adjacent-cover {
-		grid-row: 1 / span 2;
-		width: 5.25rem;
-		height: 3.5rem;
-		border-radius: var(--radius-md);
-		object-fit: cover;
-		background: var(--color-surface-elevated);
+		grid-column: 1;
+		grid-row: 1 / span 3;
+		transform: rotate(-1.5deg);
 	}
 
 	.adjacent-next .adjacent-cover {
 		grid-column: 2;
+		transform: rotate(1.5deg);
 	}
 
-	.adjacent-day.pictured > span {
+	.adjacent-cover.flat {
+		transform: none;
+	}
+
+	.adjacent-day.pictured > span:not(.adjacent-cover) {
 		grid-column: 2;
 	}
 
-	.adjacent-next.pictured > span {
+	.adjacent-next.pictured > span:not(.adjacent-cover) {
 		grid-column: 1;
 	}
 
@@ -2096,7 +2196,10 @@
 		overflow: hidden;
 	}
 
+	/* The container the story's layout asks about (DayArticleBody): the pane,
+	   not the window, since a pane can be half the window. */
 	.day-article {
+		container: day / inline-size;
 		flex: 1;
 		min-width: 0;
 		overflow-y: auto;
@@ -2110,55 +2213,73 @@
 	}
 
 
-	/* ── the cover: the day's painting as a band across the page, from edge to
-	   edge of the pane and up to the toolbar, with its caption on it ── */
-	.day-cover {
-		position: relative;
-		margin: -0.5rem -2rem 2.5rem;
-		/* A blurred picture stays inside its band. */
-		overflow: hidden;
+	/* ── the day's card: floated beside the title and the Abstract, tilted a
+	   little, and set above the title, centered, where the pane is narrow ── */
+	.day-card-place {
+		float: right;
+		margin: 0.25rem -0.375rem 1.25rem 2.5rem;
+		transform: rotate(1.2deg);
 	}
 
-	.day-cover.hidden-place img {
-		filter: blur(24px);
+	.card-menu {
+		width: 17rem;
 	}
 
-	/* A neighbor's picture may show a place too, and its caption is not at
-	   hand to say, so with names hidden every small cover is blurred. */
-	.adjacent-cover.hidden-place {
-		filter: blur(6px);
+	.paint-as {
+		padding: 4px 8px;
 	}
 
-	/* Without the app's toolbar the page draws its own bar above the cover. */
-	.day-cover.under-bar {
-		margin-top: 0;
-	}
-
-	.day-cover img {
-		display: block;
-		width: 100%;
-		height: clamp(9rem, 22vw, 15.75rem);
-		object-fit: cover;
-		background: var(--color-surface-elevated);
-	}
-
-	/* Small, on a frosted ground, at the foot of the picture and in line
-	   with the reading column's right edge where the column is centered. */
-	.day-cover figcaption {
-		position: absolute;
-		right: max(1rem, calc((100% - var(--day-col)) / 2));
-		bottom: 0.875rem;
-		max-width: calc(100% - 2rem);
-		padding: 0.25rem 0.75rem;
-		border: 1px solid color-mix(in srgb, var(--color-surface) 60%, transparent);
-		border-radius: var(--radius-full);
-		background: color-mix(in srgb, var(--color-surface) 50%, transparent);
-		-webkit-backdrop-filter: blur(14px) saturate(170%);
-		backdrop-filter: blur(14px) saturate(170%);
-		font-family: var(--font-sans);
-		font-size: 0.75rem;
-		line-height: 1.35;
+	.subject {
+		padding: 4px 8px;
+		border: none;
+		border-radius: var(--radius-md);
+		background: transparent;
 		color: var(--color-foreground);
+		font: inherit;
+		font-size: 14px;
+		text-align: left;
+		cursor: pointer;
+	}
+
+	.subject:hover:not(:disabled) {
+		background: var(--hover-bg);
+	}
+
+	.subject:disabled {
+		opacity: 0.5;
+		cursor: not-allowed;
+	}
+
+	.ask {
+		display: flex;
+		gap: 4px;
+		padding: 4px 8px;
+	}
+
+	.ask-field {
+		flex: 1;
+		min-width: 0;
+		padding: 4px 8px;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-md);
+		background: transparent;
+		color: var(--color-foreground);
+		font: inherit;
+		font-family: var(--font-sans);
+		font-size: 13px;
+	}
+
+	.day-card-place.flat {
+		transform: none;
+	}
+
+	@container day (max-width: 40rem) {
+		.day-card-place {
+			float: none;
+			display: flex;
+			justify-content: center;
+			margin: 0 0 1.5rem;
+		}
 	}
 
 	.day-content {
@@ -2169,14 +2290,12 @@
 		padding-bottom: 4rem;
 	}
 
-	/* The story: a reading column (`--day-col`) centered in the page, with
-	   the margin (2.25rem and 11rem, DayArticleBody's row) to its right. The
-	   column starts halfway across the room left over. Where that would push
-	   the margin off the page, the column starts where the margin still fits;
-	   narrower than that, it starts at the edge. */
+	/* The story: a reading column (`--day-col`) centered in the page, at any
+	   width. The margin hangs to its right where there is room for it, and
+	   drops under each block where there is not (DayArticleBody). */
 	.day-content.reading {
 		max-width: none;
-		padding-left: max(0px, min((100% - var(--day-col)) / 2, 100% - var(--day-col) - 13.25rem));
+		padding-left: max(0px, (100% - var(--day-col)) / 2);
 	}
 
 	.day-content.reading > :global(.day-hours),
@@ -2191,7 +2310,7 @@
 
 	.day-title {
 		font-family: var(--font-serif);
-		font-size: 2.75rem;
+		font-size: var(--text-title);
 		font-weight: 400;
 		color: var(--color-foreground);
 		margin: 0 0 0.4rem;
@@ -2322,24 +2441,9 @@
 			padding: 1rem;
 		}
 
-		.day-cover {
-			margin: -1rem -1rem 1.5rem;
-		}
-
-		/* A caption that wraps is a small plate at the picture's foot, not a pill. */
-		.day-cover figcaption {
-			right: 0.75rem;
-			bottom: 0.75rem;
-			max-width: calc(100% - 1.5rem);
-			border-radius: var(--radius-lg);
-		}
 	}
 
-	@media (max-width: 560px) {
-		.day-title {
-			font-size: 2.25rem;
-		}
-	}
+
 	@media (prefers-reduced-motion: reduce) {
 		.source-chip {
 			transition: none;

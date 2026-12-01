@@ -15,12 +15,13 @@ const ids = (doors: { id: string }[]) => doors.map((d) => d.id);
 
 describe('arranging the doors', () => {
 	it('keeps the saved order, skips ids this build does not know, and puts a missing door at its shipped place', () => {
-		// 'tasks' was a door until Tasks joined Projects; a profile saved then still says it.
-		// Storage is missing from that save, so it lands after Wiki, the door
-		// before it in the shipped order.
-		expect(ids(arrange(['wiki', 'tasks', 'new-chat', 'pages', 'wiki']))).toEqual([
+		// 'projects' is an id no build knows now, so it is skipped. Threads and
+		// Storage are missing from that save, so each lands after the door
+		// before it in the shipped order: Threads after New chat, Storage after Wiki.
+		expect(ids(arrange(['wiki', 'tasks', 'projects', 'new-chat', 'pages', 'wiki']))).toEqual([
 			'wiki',
 			'storage',
+			'tasks',
 			'new-chat',
 			'threads',
 			'pages',
@@ -34,14 +35,14 @@ describe('arranging the doors', () => {
 	it('moves among the shown doors and leaves a hidden door where it was', async () => {
 		await sidebarDoors.reset();
 		await sidebarDoors.setHidden('threads', true);
-		// Shown: new-chat, pages, wiki, storage. Wiki to the top.
-		await sidebarDoors.move(2, 0);
-		expect(ids(sidebarDoors.visible)).toEqual(['wiki', 'new-chat', 'pages', 'storage']);
-		expect(ids(sidebarDoors.all)).toEqual(['wiki', 'threads', 'new-chat', 'pages', 'storage']);
+		// Shown: new-chat, tasks, pages, wiki, storage. Wiki to the top.
+		await sidebarDoors.move(3, 0);
+		expect(ids(sidebarDoors.visible)).toEqual(['wiki', 'new-chat', 'tasks', 'pages', 'storage']);
+		expect(ids(sidebarDoors.all)).toEqual(['wiki', 'threads', 'new-chat', 'tasks', 'pages', 'storage']);
 		await sidebarDoors.setHidden('threads', false);
-		expect(ids(sidebarDoors.visible)).toEqual(['wiki', 'threads', 'new-chat', 'pages', 'storage']);
+		expect(ids(sidebarDoors.visible)).toEqual(['wiki', 'threads', 'new-chat', 'tasks', 'pages', 'storage']);
 		expect(saved.at(-1)).toEqual({
-			sidebar_doors: { order: ['wiki', 'threads', 'new-chat', 'pages', 'storage'], hidden: [] },
+			sidebar_doors: { order: ['wiki', 'threads', 'new-chat', 'tasks', 'pages', 'storage'], hidden: [] },
 		});
 	});
 });

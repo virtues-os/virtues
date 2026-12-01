@@ -18,7 +18,8 @@
 //! (`ON UPDATE CASCADE`). The stores below keep an id by value and are
 //! updated here. What SQL cannot reach (a paired device's ids, the `ref` of a
 //! site placed in a page, a browser's saved tabs) is answered through
-//! `app_skills.former_id` (`scheduler::skills::current_id`).
+//! `app_skills.former_id` (`scheduler::skills::current_id`, which the skill
+//! routes and the webhook call).
 
 use sqlx::PgPool;
 
@@ -47,6 +48,22 @@ pub(super) fn new_id_for(templates: &[Template], old: &str) -> Option<String> {
         .map(|(_, id)| id)
 }
 
+/// The name a row you or the assistant made has when no template made it
+/// (its folder is gone, or it never had one): the old id without
+/// `applet_user__` or `applet_`, with `_` as `-`. `None` when that is not a
+/// name a skill can have (lowercase letters, digits and single hyphens),
+/// which leaves the row as it is.
+fn name_from_old_id(old: &str) -> Option<String> {
+    let rest = old.strip_prefix("applet_user__").or_else(|| old.strip_prefix("applet_"))?;
+    let name = rest.replace('_', "-");
+    let ok = !name.is_empty()
+        && !name.starts_with('-')
+        && !name.ends_with('-')
+        && !name.contains("--")
+        && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    ok.then_some(name)
+}
+
 /// Statements that move ids kept by value from each row's former id to its
 /// id. Each matches only values that are still a former id. A store with a
 /// unique key skips a value whose new form is already there, which leaves
@@ -69,14 +86,27 @@ const FOLLOWERS: &[&str] = &[
      WHERE n.key = 'skill:' || a.former_id \
        AND NOT (n.kind = 'raised' AND EXISTS ( \
            SELECT 1 FROM app_note_events x WHERE x.kind = 'raised' AND x.key = 'skill:' || a.id))",
-    // A pinned site page, with anything after its id kept.
-    "UPDATE app_pins p SET url = '/applet/' || a.id || substr(p.url, length('/applet/' || a.former_id) + 1) \
-     FROM app_skills a \
-     WHERE (p.url = '/applet/' || a.former_id \
-            OR starts_with(p.url, '/applet/' || a.former_id || '/') \
-            OR starts_with(p.url, '/applet/' || a.former_id || '?')) \
-       AND NOT EXISTS (SELECT 1 FROM app_pins x \
-           WHERE x.url = '/applet/' || a.id || substr(p.url, length('/applet/' || a.former_id) + 1))",
+    // A pinned site at an address from before the rename to skills,
+    // `/applet/<id>` with anything after the id, opens at `/site/<id>`; the
+    // page moves itself to the word for its kind. A former id gives the
+    // current one, and a pin already at that address is kept instead.
+    // Two old pins can name one site; only the earliest moves, so the
+    // update never breaks the pins' unique url.
+    "WITH m AS ( \
+         SELECT p.id, '/site/' || coalesce(s.id, o.old) AS target, \
+                row_number() OVER (PARTITION BY coalesce(s.id, o.old) ORDER BY p.pinned_at, p.id) AS n \
+           FROM app_pins p \
+           CROSS JOIN LATERAL (SELECT split_part(split_part(substr(p.url, 9), '/', 1), '?', 1) AS old) o \
+           LEFT JOIN app_skills s ON s.former_id = o.old \
+          WHERE starts_with(p.url, '/applet/')) \
+     UPDATE app_pins p SET url = m.target FROM m \
+      WHERE p.id = m.id AND m.n = 1 \
+        AND NOT EXISTS (SELECT 1 FROM app_pins x WHERE x.url = m.target)",
+    // The Sites icon under its name before the rename, which the icon picker
+    // saved on a page, a pin or a chat.
+    "UPDATE app_pages SET icon = 'atlas:skills' WHERE icon = 'atlas:applets'",
+    "UPDATE app_pins SET icon = 'atlas:skills' WHERE icon = 'atlas:applets'",
+    "UPDATE app_chats SET icon = 'atlas:skills' WHERE icon = 'atlas:applets'",
     // A site chosen as the background, for always and for today.
     "UPDATE app_assistant_profile p \
      SET ui_preferences = jsonb_set(p.ui_preferences, '{background}', to_jsonb('site:' || a.id)) \
@@ -91,22 +121,36 @@ const FOLLOWERS: &[&str] = &[
 /// leaves every id as it was. Returns how many rows moved.
 pub(super) async fn move_to_names(db: &PgPool, templates: &[Template]) -> Result<usize> {
     // `_` is a LIKE wildcard, so the prefix is matched with `starts_with`.
-    let old: Vec<String> = sqlx::query_scalar("SELECT id FROM app_skills WHERE starts_with(id, 'applet_')")
-        .fetch_all(db)
-        .await?;
+    let old: Vec<(String, String, bool)> = sqlx::query_as(
+        "SELECT id, owner, credential_id IS NULL AND device_id IS NULL FROM app_skills WHERE starts_with(id, 'applet_')",
+    )
+    .fetch_all(db)
+    .await?;
+    // Rows a template made move first, so a shipped skill always gets its
+    // own name. Then a row you or the assistant made with no template left
+    // takes the name its old id spells, unless a template has that name (it
+    // would take the row over on the next upsert), or the row is one
+    // account's or device's (its name comes from its template, which may
+    // only be missing for now). A row the server made with no template left
+    // is reconcile's to remove.
+    let template_names: Vec<&str> = templates.iter().filter_map(|t| t.id_prefix.as_deref()).collect();
+    let mut plan: Vec<(&str, String)> = old.iter().filter_map(|(id, _, _)| Some((id.as_str(), new_id_for(templates, id)?))).collect();
+    plan.extend(old.iter().filter_map(|(id, owner, anchorless)| {
+        if new_id_for(templates, id).is_some() || owner == "system" || !anchorless {
+            return None;
+        }
+        let name = name_from_old_id(id)?;
+        (!template_names.contains(&name.as_str())).then_some((id.as_str(), name))
+    }));
     let mut tx = db.begin().await?;
     let mut moved = 0usize;
-    for id in &old {
-        let Some(new) = new_id_for(templates, id) else {
-            // No template made it: a folder that is gone. Reconcile's own
-            // passes decide what happens to the row.
-            continue;
-        };
-        if &new == id {
+    for (id, new) in &plan {
+        let (id, new) = (*id, new.as_str());
+        if new == id {
             continue;
         }
         let taken: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app_skills WHERE id = $1)")
-            .bind(&new)
+            .bind(new)
             .fetch_one(&mut *tx)
             .await?;
         if taken {
@@ -114,7 +158,7 @@ pub(super) async fn move_to_names(db: &PgPool, templates: &[Template]) -> Result
             continue;
         }
         sqlx::query("UPDATE app_skills SET id = $1, former_id = $2, updated_at = now() WHERE id = $2")
-            .bind(&new)
+            .bind(new)
             .bind(id)
             .execute(&mut *tx)
             .await?;
@@ -153,6 +197,46 @@ mod tests {
         assert_eq!(new_id_for(&catalog, "applet_mail_"), None);
     }
 
+    /// A row you or the assistant made with no template left takes the name
+    /// its old id spells; one that spells no name keeps its id.
+    #[test]
+    fn a_row_with_no_template_takes_the_name_its_old_id_spells() {
+        assert_eq!(name_from_old_id("applet_user__tide_notes").as_deref(), Some("tide-notes"));
+        assert_eq!(name_from_old_id("applet_harbor_log").as_deref(), Some("harbor-log"));
+        assert_eq!(name_from_old_id("applet_user__a__b"), None);
+        assert_eq!(name_from_old_id("applet_user__Caps"), None);
+        assert_eq!(name_from_old_id("applet_user__"), None);
+        assert_eq!(name_from_old_id("tide-notes"), None);
+    }
+
+    /// A shipped skill keeps its name when a row of yours with no template
+    /// would spell the same one, whichever row the database lists first; and
+    /// one account's row with no template left keeps its old id.
+    #[sqlx::test]
+    async fn a_shipped_skill_keeps_its_name_from_a_row_of_yours(pool: PgPool) {
+        let catalog = [template("charts", false)];
+        sqlx::query("INSERT INTO credentials (id, key, name, status, secrets_ciphertext) VALUES ('cred_abc', 'mysync', 'Mine', 'active', 'x')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        for (id, owner, credential) in [
+            ("applet_user__charts", "ai", None),
+            ("applet_charts", "system", None),
+            ("applet_mysync_cred_abc", "user", Some("cred_abc")),
+        ] {
+            sqlx::query("INSERT INTO app_skills (id, name, owner, credential_id) VALUES ($1, $1, $2, $3)")
+                .bind(id)
+                .bind(owner)
+                .bind(credential)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        assert_eq!(move_to_names(&pool, &catalog).await.unwrap(), 1);
+        let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM app_skills ORDER BY id").fetch_all(&pool).await.unwrap();
+        assert_eq!(ids, ["applet_mysync_cred_abc", "applet_user__charts", "charts"]);
+    }
+
     /// Rows move with their runs and table versions, the stores that keep an
     /// id by value follow, and a second pass changes nothing.
     #[sqlx::test]
@@ -162,6 +246,7 @@ mod tests {
             ("applet_google_gmail_sync_cred_1a2b", "Gmail", "system"),
             ("applet_user__water_log", "Water log", "ai"),
             ("applet_gone", "Gone", "system"),
+            ("applet_user__tide_notes", "Tide notes", "ai"),
         ] {
             sqlx::query("INSERT INTO app_skills (id, name, owner) VALUES ($1, $2, $3)")
                 .bind(id)
@@ -202,7 +287,7 @@ mod tests {
         .await
         .unwrap();
 
-        assert_eq!(move_to_names(&pool, &catalog).await.unwrap(), 2);
+        assert_eq!(move_to_names(&pool, &catalog).await.unwrap(), 3);
 
         let rows: Vec<(String, Option<String>)> =
             sqlx::query_as("SELECT id, former_id FROM app_skills ORDER BY id").fetch_all(&pool).await.unwrap();
@@ -211,6 +296,7 @@ mod tests {
             [
                 ("applet_gone".to_string(), None),
                 ("google-gmail-sync.cred_1a2b".to_string(), Some("applet_google_gmail_sync_cred_1a2b".to_string())),
+                ("tide-notes".to_string(), Some("applet_user__tide_notes".to_string())),
                 ("water-log".to_string(), Some("applet_user__water_log".to_string())),
             ]
         );
@@ -220,12 +306,11 @@ mod tests {
         };
         assert_eq!(one("SELECT skill_id FROM app_skill_runs WHERE id = 'run_1'").await, "water-log");
         assert_eq!(one("SELECT skill_id FROM app_skill_schema_migrations").await, "water-log");
-        assert_eq!(one("SELECT url FROM app_pins").await, "/applet/water-log?panel=info");
+        assert_eq!(one("SELECT url FROM app_pins").await, "/site/water-log");
         assert_eq!(one("SELECT key FROM app_note_dismissals").await, "skill:google-gmail-sync.cred_1a2b");
         assert_eq!(one("SELECT record_id FROM app_visits").await, "water-log");
         assert_eq!(one("SELECT ui_preferences->>'background' FROM app_assistant_profile").await, "site:water-log");
         assert_eq!(one("SELECT ui_preferences->>'glass' FROM app_assistant_profile").await, "low");
-        assert_eq!(crate::scheduler::skills::current_id(&pool, "applet_user__water_log").await.unwrap(), "water-log");
 
         assert_eq!(move_to_names(&pool, &catalog).await.unwrap(), 0, "a second pass moves nothing");
     }

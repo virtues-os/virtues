@@ -4,7 +4,7 @@
 Suggested tasks, the second half of slice 9, are left for their own plan.
 Written 2026-11-25 against the code on `wave`.
 
-**Removed 2026-11-29:** agent tasks are gone, and a prompt that starts itself is a skill with a trigger. The "With the assistant" section and shelf went with them, as [applet-removal-plan.md](applet-removal-plan.md#removing-agent-tasks) lists.
+**Removed 2026-11-29:** agent tasks are gone, and a prompt that starts itself is a skill with a trigger. The "With the assistant" section and shelf went with them, as [record/skill-rename.md](../record/skill-rename.md) records.
 This plan started with the List view only. On 2026-11-25 the owner asked for
 Calendar, Map, Graph and Letter to be built in the app from the canvas boards;
 what was built is under "The other views" at the end. Delete this plan when the List ships;
@@ -414,7 +414,7 @@ Each slice can ship on its own. Migration numbers are claimed with
       still stores markdown in `app_tasks.notes`, which the assistant reads,
       so the editor opens on that markdown and saves markdown back: on
       leaving the field, two seconds after the last key, and on close. Ask
-      AI is not offered there, and files and applets in a description are
+      AI is not offered there, and files and sites in a description are
       not tested.
     - History is last and closed until opened. A run of description saves by
       one writer inside ten minutes extends one `edited` event

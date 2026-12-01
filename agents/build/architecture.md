@@ -1,7 +1,8 @@
 # Skill architecture
 
 The implementation contract for the skill system: how core loads, reconciles
-and runs skills. What a skill *is* and why it has this shape is in the design record,
+and runs skills. What a skill *is* and its keys are in
+[skill-shape.md](skill-shape.md), and the first design record is
 [`applets.md`](../record/applets.md). How to write one is
 [`skills/AUTHORING.md`](../../skills/AUTHORING.md) (builtin, compiled) and
 [`skills/AGENTS.md`](../../skills/AGENTS.md) (chat-authored, declarative).
@@ -31,16 +32,16 @@ toggle writes SQL only. A new field is assigned to exactly one side.
 
 | root | path on a box | env override | lifecycle |
 |---|---|---|---|
-| **shipped** | `/usr/local/share/virtues/applets` | `VIRTUES_APPLETS_DIR` | package data: root-owned, replaced wholesale each release |
-| **state** | `/var/lib/virtues/applets` | `VIRTUES_APPLET_STATE_DIR` | per-box state: service-owned, never touched by the installer |
+| **shipped** | `/usr/local/share/virtues/skills` | `VIRTUES_SKILLS_DIR` | package data: root-owned, replaced wholesale each release |
+| **state** | `/var/lib/virtues/skills` | `VIRTUES_SKILL_STATE_DIR` | per-box state: service-owned, never touched by the installer |
 
-In a dev checkout they are `skills/` and the gitignored `.applet-state/`
+In a dev checkout they are `skills/` and the gitignored `.skill-state/`
 (`shipped_root()` / `state_root()` in `skill_templates/mod.rs`).
 
 - Everything core writes at runtime goes to the state root: chat-authored
   skills under `user/<name>/`, forks of shipped skills under their own
   name, and the owner's changes to shipped skills under `overrides/`.
-- `resolve_applet_dir()` checks state first, so a skill in the state root
+- `resolve_skill_dir()` checks state first, so a skill in the state root
   **shadows** a shipped one with the same dir, and deleting it reverts to the
   shipped version.
 - Reconcile's system-row GC is guarded on the **shipped** root's template
@@ -65,7 +66,7 @@ It must be idempotent: back-to-back runs produce no diff
 
 ## Dispatch
 
-`skill_runner::run_applet` runs these gates in order, and an early exit never
+`skill_runner::run_skill` runs these gates in order, and an early exit never
 reaches the heavy phase:
 
 1. Fetch the row; reject a trigger the skill does not declare.
@@ -80,7 +81,7 @@ reaches the heavy phase:
    subprocess → agent.
 
 **Subprocess.** `command[0]` without a `/` resolves to a Cargo-built binary
-(`VIRTUES_APPLETS_BIN_DIR`, then `/usr/local/libexec/virtues`, then beside the
+(`VIRTUES_SKILLS_BIN_DIR`, then `/usr/local/libexec/virtues`, then beside the
 running core binary in dev), else it is left for `PATH`. Input
 (`config`, decrypted `credentials`, `payload`) goes on stdin; the environment
 is cleared and rebuilt from `ENV_PASSTHROUGH`, which carries service
@@ -93,7 +94,7 @@ unit with a throwaway user, no network and the box's data hidden. It sees
 its folder read-only at `/skill` (its working directory), its own lake
 folder at `/lake` (indexed into `lake_objects` after each run, and refused
 while over 2 GB), the whole lake read-only at `/data/lake`, and the Postgres
-socket with `DATABASE_URL` logged in as `virtues_applet_writer`. Its
+socket with `DATABASE_URL` logged in as `virtues_skill_writer`. Its
 credentials are a file, `$CREDENTIALS_DIRECTORY/credentials.json`, and stdin
 carries `"credentials": null`. It reaches the internet only through an egress
 proxy for the run (`egress`), which allows any public host, refuses the box
@@ -125,4 +126,4 @@ dies with core.
 | Catalog, roots, reconcile | [`virtues-core/src/skill_templates/mod.rs`](../../virtues-core/src/skill_templates/mod.rs) |
 | Runner, sandbox, env | [`virtues-core/src/skill_runner/mod.rs`](../../virtues-core/src/skill_runner/mod.rs) |
 | Faces | [`virtues-core/src/server/faces.rs`](../../virtues-core/src/server/faces.rs) |
-| Skills UI | [`apps/web/src/lib/components/applets/`](../../apps/web/src/lib/components/skills/) |
+| Skills UI | [`apps/web/src/lib/components/skills/`](../../apps/web/src/lib/components/skills/) |

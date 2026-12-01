@@ -59,7 +59,7 @@ pub struct RunnerDeps {
 }
 
 // Subprocess contract types live in `virtues_helpers::contract`. Re-export so
-// existing call sites (`skill_runner::AppletInput`) keep working.
+// existing call sites (`skill_runner::SkillInput`) keep working.
 pub use virtues_helpers::contract::{SkillInput, SkillOutput};
 
 /// Outcome of a single action run.
@@ -84,7 +84,7 @@ pub enum SkillRunStatus {
     /// genuine breakage.
     BudgetExceeded,
     /// Run row was created and execution was spawned on a detached task.
-    /// Used only by `run_applet_detached` so the HTTP handler can return
+    /// Used only by `run_skill_detached` so the HTTP handler can return
     /// immediately with the run_id while the subprocess/agent finishes.
     Running,
 }
@@ -119,7 +119,7 @@ enum PrepareOutcome {
 /// Run an action end-to-end. The single inline-await dispatch entry point.
 ///
 /// Used by cron, webhooks, and tool-call paths that want to await the full
-/// result. The HTTP handler uses `run_applet_detached` instead so a client
+/// result. The HTTP handler uses `run_skill_detached` instead so a client
 /// disconnect can't drop the future mid-subprocess.
 pub async fn run_skill(
     deps: &RunnerDeps,
@@ -142,7 +142,7 @@ pub async fn run_skill(
 ///
 /// Returns `Running` status with the new `run_id` for the happy path; early
 /// exits (not_found / forbidden / condition-skipped / concurrency-skipped /
-/// view-runtime) are unchanged from `run_applet`.
+/// view-runtime) are unchanged from `run_skill`.
 pub async fn run_skill_detached(
     deps: &RunnerDeps,
     skill_id: &str,
@@ -227,6 +227,25 @@ async fn prepare_run(
         }));
     }
 
+    // 2a'. A prompt needs a model. Until the owner connects AI (a
+    // subscription, their own key or a ChatGPT plan), a run the owner did not
+    // start waits silently: no run row, so a new server's Inbox does not open
+    // on failures it cannot have avoided. A data trigger's rows stay
+    // unclaimed and reach the first run after AI is connected. "Run now" and
+    // a message still run and fail with the reason, because the owner asked.
+    if has_agent
+        && !matches!(trigger, "manual" | "message")
+        && !crate::api::getting_started::ai_connected(&deps.db).await
+    {
+        tracing::debug!(skill_id, trigger, "AI is not connected; unattended prompt run waits");
+        return Ok(PrepareOutcome::Early(SkillRunResult {
+            run_id: None,
+            status: SkillRunStatus::Skipped,
+            summary: "AI is not connected yet".to_string(),
+            error: None,
+        }));
+    }
+
     // 2b. Webhook invariant: a webhook action must resolve to an identity that
     // authorizes the post — a device_id (device ingest, keyed on the proven iroh
     // key) or a credential_id (OAuth/api). One or the other must be set.
@@ -267,7 +286,7 @@ async fn prepare_run(
         return Ok(PrepareOutcome::Early(SkillRunResult {
             run_id: Some(run.id),
             status: SkillRunStatus::Skipped,
-            summary: "previous run still active".to_string(),
+            summary: STILL_RUNNING.to_string(),
             error: None,
         }));
     }
@@ -383,7 +402,7 @@ async fn new_rows_for_prompt(db: &PgPool, batch: &Batch, schema: Option<&str>) -
 /// Steps 6–9 of the dispatch flow. Loads credentials, runs the subprocess
 /// and/or agent phase, and persists the final run state. Errors are recorded
 /// against the run row rather than propagated, so this function always returns
-/// an `AppletRunResult` and is safe to detach.
+/// an `SkillRunResult` and is safe to detach.
 async fn execute_prepared(
     deps: RunnerDeps,
     action: Skill,
@@ -399,7 +418,7 @@ async fn execute_prepared(
     // `.instrument()` on the future, NOT `.entered()` in the body: the guard
     // `entered()` returns is not `Send`, and holding one across an `await`
     // makes the whole future non-`Send` — which this one may not be, because
-    // `run_applet_detached` hands it to `tokio::spawn`. Instrumenting the
+    // `run_skill_detached` hands it to `tokio::spawn`. Instrumenting the
     // future instead attaches the span to it, so it follows the work into the
     // spawned task, which is the behavior we actually want here.
     let span = crate::observe::run_span(&run_id, &action.id);
@@ -411,6 +430,11 @@ async fn execute_prepared(
     run_ended(&deps, &skill_id, taken.as_ref(), &result, said).await;
     result
 }
+
+/// The summary of a start skipped because the skill's last run is still
+/// going. A caller that must not drop its start waits and tries again
+/// (`tools::heard::tell`).
+pub const STILL_RUNNING: &str = "previous run still active";
 
 /// Whether a run was started by something said near the owner's phone and
 /// passed on by `tools::heard::tell` or `tools::answers::answer`. Anyone
@@ -620,6 +644,9 @@ async fn execute_prepared_inner(
     let schema = skills::skill_schema_name(&action.id);
     let mut sql_context: Option<String> = None;
     let mut gate_rows: Option<serde_json::Value> = None;
+    // The records the gate handed the run, when its rows name them in a
+    // `source` column. The run's tools may only cite these.
+    let mut run_sources: Option<Vec<String>> = None;
     // `each: thread`: one pass of the prompt per thread the gate returns. A
     // run started for one thread names it in its payload and skips the gate.
     let each_thread = action.config.get("each").and_then(|v| v.as_str()) == Some("thread");
@@ -679,6 +706,11 @@ async fn execute_prepared_inner(
                 if result.total > 0 {
                     sql_context = Some(result.for_prompt());
                     gate_rows = Some(result.for_program());
+                    let named: Vec<String> =
+                        result.rows.iter().filter_map(|r| r.get("source").and_then(|v| v.as_str()).map(str::to_string)).collect();
+                    if !named.is_empty() {
+                        run_sources = Some(named);
+                    }
                 }
             }
         }
@@ -754,6 +786,7 @@ async fn execute_prepared_inner(
                 message.as_deref(),
                 None,
                 said,
+                run_sources.clone(),
             )
             .await
         };
@@ -767,7 +800,7 @@ async fn execute_prepared_inner(
                         true
                     }
                 };
-                match agent_outcome(agent_result, subprocess_summary.clone(), made_rows) {
+                match agent_outcome(agent_result, subprocess_summary.clone(), made_rows, batch.is_some()) {
                     AgentOutcome::Quiet => {
                         if let Err(e) = skills::complete_run(&deps.db, &run_id, "skipped", steps, None, Some("Nothing to say.")).await {
                             tracing::error!(skill_id, error = %e, "complete_run failed after a quiet run");
@@ -799,14 +832,22 @@ async fn execute_prepared_inner(
                             error: Some(msg),
                         };
                     }
-                    AgentOutcome::BudgetExceeded(reason) => {
+                    AgentOutcome::BudgetExceeded { reason, reply } => {
+                        // The model answers on the step a ceiling makes its last.
+                        // That answer is the run's summary, with the reason beside
+                        // it as the error, so a caller that needs the words
+                        // (`tools::answers`) still has them.
+                        let (summary, error) = match reply {
+                            Some(reply) => (reply, Some(reason)),
+                            None => (reason, None),
+                        };
                         if let Err(e) = skills::complete_run(
                             &deps.db,
                             &run_id,
                             "budget_exceeded",
                             steps,
-                            None,
-                            Some(&reason),
+                            error.as_deref(),
+                            Some(&summary),
                         )
                         .await
                         {
@@ -815,8 +856,8 @@ async fn execute_prepared_inner(
                         return SkillRunResult {
                             run_id: Some(run_id),
                             status: SkillRunStatus::BudgetExceeded,
-                            summary: reason,
-                            error: None,
+                            summary,
+                            error,
                         };
                     }
                     AgentOutcome::Success(summary) => {
@@ -890,6 +931,7 @@ async fn run_each_thread(
         message: None,
         cost_micros: 0,
         budget_stopped: None,
+        step_stopped: None,
         error: None,
         pages_written: 0,
     };
@@ -915,6 +957,7 @@ async fn run_each_thread(
             Some(&message),
             Some(thread_id),
             false,
+            None,
         )
         .await;
         crate::thread_pass::close(&deps.db, thread_id).await?;
@@ -957,7 +1000,9 @@ fn is_nothing_to_do(reply: &str) -> bool {
 #[derive(Debug, PartialEq)]
 enum AgentOutcome {
     Failed(String),
-    BudgetExceeded(String),
+    /// A ceiling stopped it: why, and what the model answered on its last
+    /// step, when it answered.
+    BudgetExceeded { reason: String, reply: Option<String> },
     Success(String),
     /// It ended with nothing to say and made nothing, so it is recorded as
     /// skipped and adds no Inbox item.
@@ -970,16 +1015,26 @@ enum AgentOutcome {
 /// An error wins over a ceiling stop: it is the reason the work is missing.
 /// A ceiling stop is partial by definition, so it is neither success nor
 /// failure.
+///
+/// The step ceiling counts as a ceiling stop only for a run that was handed
+/// a data trigger's rows (`rows_handed`): its stop gives the rows back, and
+/// the next run reads the ones it did not reach. Any other run that used its
+/// last step answered with what it had, which is its result.
 fn agent_outcome(
     result: crate::agent::skill_runner::AgentLoopResult,
     subprocess_summary: Option<String>,
     made_rows: bool,
+    rows_handed: bool,
 ) -> AgentOutcome {
     if let Some(msg) = result.error {
         return AgentOutcome::Failed(msg);
     }
+    let reply = result.message.clone().filter(|m| !m.trim().is_empty());
     if let Some(reason) = result.budget_stopped {
-        return AgentOutcome::BudgetExceeded(reason);
+        return AgentOutcome::BudgetExceeded { reason, reply };
+    }
+    if let (Some(reason), true) = (result.step_stopped.clone(), rows_handed) {
+        return AgentOutcome::BudgetExceeded { reason, reply };
     }
     let said = result.message.filter(|m| !m.trim().is_empty()).or(subprocess_summary.filter(|s| !s.trim().is_empty()));
     match said {
@@ -1020,7 +1075,7 @@ async fn maybe_archive_on_until(db: &PgPool, action: &Skill) {
     if done {
         tracing::info!(skill_id = %action.id, "lifecycle complete (until met); archiving");
         if let Err(e) = skills::archive_skill(db, &action.id).await {
-            tracing::error!(skill_id = %action.id, error = %e, "archive_applet failed");
+            tracing::error!(skill_id = %action.id, error = %e, "archive_skill failed");
         }
     }
 }
@@ -1152,7 +1207,7 @@ async fn load_credentials(db: &PgPool, credential_id: &str) -> Result<serde_json
 // Subprocess phase
 // ============================================================================
 
-/// Per-applet subprocess ceiling: `config.limits.timeout_s`, falling back to
+/// Per-skill subprocess ceiling: `config.limits.timeout_s`, falling back to
 /// the global default. Skills with long legitimate runs declare their own —
 /// e.g. embedding_index's initial-onboarding drain is hours of real work, so
 /// its manifest carries `[config.limits] timeout_s = 7500` and its internal
@@ -1207,14 +1262,9 @@ const ENV_PASSTHROUGH: &[&str] = &[
     // divergence class — "one function is the fix" — and this allowlist had
     // reintroduced it at the process boundary.
     "STORAGE_PATH",
-    // Each under its name since the rename to skills and the one before,
-    // which an env file written before the upgrade still carries.
     "VIRTUES_SKILLS_DIR",
-    "VIRTUES_APPLETS_DIR",
     "VIRTUES_SKILL_STATE_DIR",
-    "VIRTUES_APPLET_STATE_DIR",
     "VIRTUES_SKILLS_BIN_DIR",
-    "VIRTUES_APPLETS_BIN_DIR",
     "VIRTUES_BIN",
     // Outbound service endpoints (no credentials in either).
     "VIRTUES_OAUTH_PROXY_URL",
@@ -1250,7 +1300,7 @@ impl RunFile {
     /// The folder every run file lives in. `crate::box_files` lists it, so
     /// `reset` removes it.
     pub(crate) fn dir() -> std::path::PathBuf {
-        crate::paths::data_dir().join("applet-env")
+        crate::paths::data_dir().join("skill-env")
     }
 
     /// Remove the run files an earlier server process left behind, once per
@@ -1538,7 +1588,6 @@ async fn run_subprocess(
         // The run the subprocess's AI calls are recorded against, so this
         // skill's spend reaches its `max_llm_cost_per_day` (`limits.rs`).
         env.push((crate::virtues_api::client::SKILL_RUN_ENV.to_string(), run_id.to_string()));
-        env.push((crate::virtues_api::client::FORMER_SKILL_RUN_ENV.to_string(), run_id.to_string()));
         env.extend(declared);
         (direct_command(&program, &command[1..], &env), Vec::new())
     };
@@ -1567,7 +1616,7 @@ async fn run_subprocess(
     // systemd-run has finished setting the unit up) always wins, and dropping
     // the future SIGKILLs the systemd-run *client*, not the unit, which PID 1
     // owns. The skill would keep running with its pipes closed while the
-    // per-applet lock was already released. Same grace `code.rs` uses.
+    // per-skill lock was already released. Same grace `code.rs` uses.
     let ceiling = if !sandbox {
         subprocess_timeout(action)
     } else {
@@ -1808,16 +1857,15 @@ fn emit_skill_record(skill_id: &str, source: &str, rec: SkillRecord) {
     }
 }
 
-/// Default deployed location for action binaries, matching the installer's
-/// `InstallConfig::applets_bin_dir` (`$INSTALL_PREFIX/libexec/virtues`). Kept
-/// in sync with where the installer copies `actions-bin/` and points
-/// `VIRTUES_ACTIONS_BIN_DIR`.
+/// Default deployed location for skill programs, matching the installer's
+/// `InstallConfig::skills_bin_dir` (`$INSTALL_PREFIX/libexec/virtues`), which
+/// it also writes as `VIRTUES_SKILLS_BIN_DIR`.
 const WELL_KNOWN_SKILLS_BIN_DIR: &str = "/usr/local/libexec/virtues";
 
 /// Resolve a command's program (argv[0]) to something spawnable.
 ///
 /// A bare name (no path separator) is first looked up as a Cargo-built action
-/// binary — `$VIRTUES_ACTIONS_BIN_DIR/<name>` in production, then the
+/// binary — `$VIRTUES_SKILLS_BIN_DIR/<name>` in production, then the
 /// well-known install dir, else `target/{release,debug}/<name>` walking up from
 /// cwd. If no workspace binary matches (e.g. `python3`, `node`) the name is
 /// returned verbatim so the OS resolves it on `PATH`. Explicit paths
@@ -1827,18 +1875,16 @@ pub(crate) fn resolve_program(argv0: &str) -> PathBuf {
         return PathBuf::from(argv0);
     }
 
-    for var in ["VIRTUES_SKILLS_BIN_DIR", "VIRTUES_APPLETS_BIN_DIR", "VIRTUES_ACTIONS_BIN_DIR"] {
-        if let Ok(bin_dir) = std::env::var(var) {
-            let p = PathBuf::from(bin_dir).join(argv0);
-            if p.exists() {
-                return p;
-            }
+    if let Ok(bin_dir) = std::env::var("VIRTUES_SKILLS_BIN_DIR") {
+        let p = PathBuf::from(bin_dir).join(argv0);
+        if p.exists() {
+            return p;
         }
     }
 
     // Well-known install location (matches the installer's
-    // `InstallConfig::applets_bin_dir`), so a deployed box still resolves
-    // skill binaries even if VIRTUES_APPLETS_BIN_DIR didn't reach the process
+    // `InstallConfig::skills_bin_dir`), so a deployed box still resolves
+    // skill binaries even if VIRTUES_SKILLS_BIN_DIR didn't reach the process
     // environment. Dev builds fall through to the target/ walk below.
     let installed = PathBuf::from(WELL_KNOWN_SKILLS_BIN_DIR).join(argv0);
     if installed.exists() {
@@ -1917,7 +1963,7 @@ mod tests {
     #[test]
     fn the_sweep_removes_every_leftover_run_file() {
         let root = tempfile::tempdir().unwrap();
-        let dir = root.path().join("applet-env");
+        let dir = root.path().join("skill-env");
         assert_eq!(remove_run_files_in(&dir), 0);
 
         std::fs::create_dir(&dir).unwrap();
@@ -1957,7 +2003,7 @@ mod tests {
 
     #[test]
     fn the_box_names_are_reserved() {
-        for name in ["PATH", "DATABASE_URL", "VIRTUES_ENCRYPTION_KEY", "VIRTUES_API_KEY", "VIRTUES_SKILL_RUN_ID", "VIRTUES_APPLET_RUN_ID"] {
+        for name in ["PATH", "DATABASE_URL", "VIRTUES_ENCRYPTION_KEY", "VIRTUES_API_KEY", "VIRTUES_SKILL_RUN_ID"] {
             assert!(reserved_env_name(name), "{name} must be reserved");
         }
         assert!(!reserved_env_name("OPENAI_API_KEY"));
@@ -1993,31 +2039,33 @@ mod tests {
         let deps = RunnerDeps { db: pool.clone(), yjs: YjsState::new(pool.clone()) };
         sqlx::query(
             "INSERT INTO app_skills (id, name, owner, agent, run_sql, triggers, enabled) VALUES \
-             ('applet_quiet', 'Quiet', 'user', 'Say what happened.', 'select 1 where false', '[\"cron\",\"manual\"]', TRUE), \
-             ('applet_count', 'Count', 'user', NULL, 'select g from generate_series(1, 3) g', '[\"cron\",\"manual\"]', TRUE)",
+             ('quiet', 'Quiet', 'user', 'Say what happened.', 'select 1 where false', '[\"cron\",\"manual\"]', TRUE), \
+             ('count', 'Count', 'user', NULL, 'select g from generate_series(1, 3) g', '[\"cron\",\"manual\"]', TRUE)",
         )
         .execute(&pool)
         .await
         .unwrap();
 
-        let quiet = run_skill(&deps, "applet_quiet", "cron", None).await.unwrap();
+        // "manual": an unattended trigger would wait for AI to be connected,
+        // which a test database never is, before the gate is reached.
+        let quiet = run_skill(&deps, "quiet", "manual", None).await.unwrap();
         assert_eq!(quiet.status, SkillRunStatus::Skipped);
         let (status, summary): (String, Option<String>) =
-            sqlx::query_as("SELECT status, result_summary FROM app_skill_runs WHERE skill_id = 'applet_quiet'")
+            sqlx::query_as("SELECT status, result_summary FROM app_skill_runs WHERE skill_id = 'quiet'")
                 .fetch_one(&pool)
                 .await
                 .unwrap();
         assert_eq!(status, "skipped", "the skip is recorded, unlike a falsy condition");
         assert!(summary.unwrap().contains("no rows"));
         let calls: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM app_ai_calls c JOIN app_skill_runs r ON r.id = c.skill_run_id WHERE r.skill_id = 'applet_quiet'",
+            "SELECT count(*) FROM app_ai_calls c JOIN app_skill_runs r ON r.id = c.skill_run_id WHERE r.skill_id = 'quiet'",
         )
         .fetch_one(&pool)
         .await
         .unwrap();
         assert_eq!(calls, 0, "no model call");
 
-        let count = run_skill(&deps, "applet_count", "manual", None).await.unwrap();
+        let count = run_skill(&deps, "count", "manual", None).await.unwrap();
         assert_eq!(count.status, SkillRunStatus::Success);
         assert_eq!(count.summary, "3 rows.");
     }
@@ -2058,13 +2106,13 @@ mod tests {
     #[sqlx::test]
     async fn a_data_run_takes_the_rows_waiting_for_it_once(pool: sqlx::PgPool) {
         let deps = RunnerDeps { db: pool.clone(), yjs: YjsState::new(pool.clone()) };
-        watching_skill(&pool, "applet_watch", None, Some("select title from new_rows where title <> 'Review'")).await;
+        watching_skill(&pool, "watch", None, Some("select title from new_rows where title <> 'Review'")).await;
 
-        let first = run_skill(&deps, "applet_watch", "data", None).await.unwrap();
+        let first = run_skill(&deps, "watch", "data", None).await.unwrap();
         assert_eq!((first.status, first.summary.as_str()), (SkillRunStatus::Success, "1 row."), "{:?}", first.error);
-        let again = run_skill(&deps, "applet_watch", "data", None).await.unwrap();
+        let again = run_skill(&deps, "watch", "data", None).await.unwrap();
         assert_eq!((again.status, again.run_id), (SkillRunStatus::Skipped, None));
-        assert_eq!(run_count(&pool, "applet_watch").await, 1);
+        assert_eq!(run_count(&pool, "watch").await, 1);
     }
 
     /// A skill with only a gate: its run ends with as many records as the
@@ -2215,8 +2263,8 @@ mod tests {
     /// not `run` returned them.
     #[sqlx::test]
     async fn the_prompt_reads_the_rows_that_woke_it(pool: sqlx::PgPool) {
-        watching_skill(&pool, "applet_said", Some("Say what is new."), Some("select 1")).await;
-        let skill = skills::get_skill(&pool, "applet_said").await.unwrap();
+        watching_skill(&pool, "said", Some("Say what is new."), Some("select 1")).await;
+        let skill = skills::get_skill(&pool, "said").await.unwrap();
         let batch = crate::scheduler::watch::claim(&pool, &skill).await.unwrap().unwrap();
         let text = new_rows_for_prompt(&pool, &batch, None).await.unwrap();
         assert!(text.starts_with("new_rows, the rows new in data_calendar_event"), "{text}");
@@ -2230,12 +2278,12 @@ mod tests {
     #[sqlx::test]
     async fn a_data_run_whose_rows_are_gone_starts_nothing(pool: sqlx::PgPool) {
         let deps = RunnerDeps { db: pool.clone(), yjs: YjsState::new(pool.clone()) };
-        watching_skill(&pool, "applet_gone", Some("Say what is new."), None).await;
+        watching_skill(&pool, "gone", Some("Say what is new."), None).await;
         sqlx::query("DELETE FROM data_calendar_event").execute(&pool).await.unwrap();
 
-        let r = run_skill(&deps, "applet_gone", "data", None).await.unwrap();
+        let r = run_skill(&deps, "gone", "data", None).await.unwrap();
         assert_eq!((r.status, r.run_id), (SkillRunStatus::Skipped, None));
-        assert_eq!(run_count(&pool, "applet_gone").await, 0);
+        assert_eq!(run_count(&pool, "gone").await, 0);
         let calls: i64 = sqlx::query_scalar("SELECT count(*) FROM app_ai_calls").fetch_one(&pool).await.unwrap();
         assert_eq!(calls, 0);
     }
@@ -2250,30 +2298,30 @@ mod tests {
             db: pool.clone(),
             yjs: YjsState::new(pool.clone()),
         };
-        skill_that_finds_nothing(&pool, "applet_m", r#"["cron","manual","message"]"#).await;
+        skill_that_finds_nothing(&pool, "m", r#"["cron","manual","message"]"#).await;
 
         // The cron wake is skipped.
-        let cron = run_skill(&deps, "applet_m", "cron", None).await.unwrap();
+        let cron = run_skill(&deps, "m", "cron", None).await.unwrap();
         assert_eq!(cron.status, SkillRunStatus::Skipped);
 
         // And so is "Run now". The SQL guards whether the scheduled work
         // should happen — AGENTS.md's own cooldown idiom is
         // `NOT EXISTS (a successful run today)` — so a button press that
         // bypassed it would double-write the day's entry.
-        let manual = run_skill(&deps, "applet_m", "manual", None).await.unwrap();
+        let manual = run_skill(&deps, "m", "manual", None).await.unwrap();
         assert_eq!(manual.status, SkillRunStatus::Skipped, "manual is not exempt");
-        let before = run_count(&pool, "applet_m").await;
+        let before = run_count(&pool, "m").await;
 
         // The message is not.
         let payload = serde_json::json!({ "message": "I had eggs" });
-        let msg = run_skill(&deps, "applet_m", "message", Some(&payload))
+        let msg = run_skill(&deps, "m", "message", Some(&payload))
             .await
             .unwrap();
         assert_ne!(msg.status, SkillRunStatus::Skipped, "the person was heard");
-        assert_eq!(run_count(&pool, "applet_m").await, before + 1);
+        assert_eq!(run_count(&pool, "m").await, before + 1);
 
         let said: Option<String> =
-            sqlx::query_scalar("SELECT message FROM app_skill_runs WHERE skill_id = 'applet_m' AND trigger = 'message'")
+            sqlx::query_scalar("SELECT message FROM app_skill_runs WHERE skill_id = 'm' AND trigger = 'message'")
                 .fetch_one(&pool)
                 .await
                 .unwrap();
@@ -2430,7 +2478,7 @@ mod tests {
     async fn migration_0092_moves_a_stale_cursor_out_of_config(pool: sqlx::PgPool) {
         sqlx::query(
             "INSERT INTO app_skills (id, name, owner, command, config, state) VALUES \
-             ('applet_sync_cred_x', 'Sync', 'system', '[\"x\"]', \
+             ('sync-cred-x', 'Sync', 'system', '[\"x\"]', \
               '{\"limits\": {\"timeout_s\": 60}, \"last_sync_unix\": 1, \"newest_id\": \"a\"}', \
               '{\"last_sync_unix\": 2}')",
         )
@@ -2444,7 +2492,7 @@ mod tests {
             .await
             .unwrap();
         let (config, state): (serde_json::Value, serde_json::Value) =
-            sqlx::query_as("SELECT config, state FROM app_skills WHERE id = 'applet_sync_cred_x'")
+            sqlx::query_as("SELECT config, state FROM app_skills WHERE id = 'sync-cred-x'")
                 .fetch_one(&pool)
                 .await
                 .unwrap();
@@ -2459,9 +2507,9 @@ mod tests {
             db: pool.clone(),
             yjs: YjsState::new(pool.clone()),
         };
-        skill_that_finds_nothing(&pool, "applet_n", r#"["cron"]"#).await;
+        skill_that_finds_nothing(&pool, "n", r#"["cron"]"#).await;
         let payload = serde_json::json!({ "message": "hello" });
-        let r = run_skill(&deps, "applet_n", "message", Some(&payload))
+        let r = run_skill(&deps, "n", "message", Some(&payload))
             .await
             .unwrap();
         assert_eq!(r.status, SkillRunStatus::Forbidden);
@@ -2473,14 +2521,34 @@ mod tests {
         error: Option<&str>,
     ) -> crate::agent::skill_runner::AgentLoopResult {
         crate::agent::skill_runner::AgentLoopResult {
-            skill_id: "applet_x".into(),
+            skill_id: "x".into(),
             steps: 0,
             message: message.map(str::to_string),
             cost_micros: 0,
             budget_stopped: budget_stopped.map(str::to_string),
+            step_stopped: None,
             error: error.map(str::to_string),
             pages_written: 0,
         }
+    }
+
+    /// A run handed a data trigger's rows that runs out of steps gives them
+    /// back, because it may not have reached them all. Any other run that
+    /// used its last step answered with what it had.
+    #[test]
+    fn the_step_limit_stops_a_run_over_rows_and_no_other() {
+        let at_limit = || crate::agent::skill_runner::AgentLoopResult {
+            step_stopped: Some("stopped at the step limit after 6 steps".into()),
+            ..loop_result(Some("Added: Water the ferns."), None, None)
+        };
+        assert_eq!(
+            agent_outcome(at_limit(), None, true, true),
+            AgentOutcome::BudgetExceeded {
+                reason: "stopped at the step limit after 6 steps".into(),
+                reply: Some("Added: Water the ferns.".into())
+            }
+        );
+        assert_eq!(agent_outcome(at_limit(), None, true, false), AgentOutcome::Success("Added: Water the ferns.".into()));
     }
 
     /// A model stream that errors ends the loop quietly with zero steps. That
@@ -2490,36 +2558,36 @@ mod tests {
     fn a_model_error_is_a_failed_run() {
         let r = loop_result(None, None, Some("no virtues_api key"));
         assert_eq!(
-            agent_outcome(r, Some("subprocess said hi".into()), false),
+            agent_outcome(r, Some("subprocess said hi".into()), false, false),
             AgentOutcome::Failed("no virtues_api key".into())
         );
 
         // Partial text before the error does not rescue it.
         let r = loop_result(Some("half a"), None, Some("stream reset"));
-        assert_eq!(agent_outcome(r, None, false), AgentOutcome::Failed("stream reset".into()));
+        assert_eq!(agent_outcome(r, None, false, false), AgentOutcome::Failed("stream reset".into()));
 
         // Nor does a ceiling stop: the error is why the work is missing.
         let r = loop_result(None, Some("ceiling"), Some("upstream 500"));
-        assert_eq!(agent_outcome(r, None, false), AgentOutcome::Failed("upstream 500".into()));
+        assert_eq!(agent_outcome(r, None, false, false), AgentOutcome::Failed("upstream 500".into()));
     }
 
     #[test]
     fn a_clean_finish_is_success_and_a_ceiling_is_neither() {
         assert_eq!(
-            agent_outcome(loop_result(Some("done"), None, None), Some("sub".into()), false),
+            agent_outcome(loop_result(Some("done"), None, None), Some("sub".into()), false, false),
             AgentOutcome::Success("done".into())
         );
         assert_eq!(
-            agent_outcome(loop_result(None, None, None), Some("sub".into()), false),
+            agent_outcome(loop_result(None, None, None), Some("sub".into()), false, false),
             AgentOutcome::Success("sub".into())
         );
         assert_eq!(
-            agent_outcome(loop_result(Some("x"), Some("ceiling"), None), None, false),
-            AgentOutcome::BudgetExceeded("ceiling".into())
+            agent_outcome(loop_result(Some("x"), Some("ceiling"), None), None, false, false),
+            AgentOutcome::BudgetExceeded { reason: "ceiling".into(), reply: Some("x".into()) }
         );
         // Nothing said and nothing made is quiet; rows written are something.
-        assert_eq!(agent_outcome(loop_result(Some("  "), None, None), None, false), AgentOutcome::Quiet);
-        assert_eq!(agent_outcome(loop_result(None, None, None), None, true), AgentOutcome::Success(String::new()));
+        assert_eq!(agent_outcome(loop_result(Some("  "), None, None), None, false, false), AgentOutcome::Quiet);
+        assert_eq!(agent_outcome(loop_result(None, None, None), None, true, false), AgentOutcome::Success(String::new()));
     }
 
     /// The vault master key must never be granted by the blanket passthrough.

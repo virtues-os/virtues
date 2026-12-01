@@ -24,7 +24,6 @@
 import { getFrecency, getRecentVisits, recordVisit, type VisitKind } from '$lib/api/client';
 import { parseRef } from '$lib/utils/refRoutes';
 import { readAddress } from '$lib/skills/routes';
-import { skillsStore } from '$lib/stores/skills.svelte';
 
 /** How long a route has to stay active before it is a visit. */
 const DWELL_MS = 3000;
@@ -37,10 +36,7 @@ const FRECENCY_TTL_MS = 60_000;
 function parseVisit(route: string): { kind: VisitKind; id: string } | null {
 	const address = readAddress(route);
 	if (address) {
-		// An address that shows only a name can mean two ids. The list says which exists.
-		const other = address.otherId;
-		const id = other && skillsStore.list.some((a) => a.id === other) && !skillsStore.list.some((a) => a.id === address.id) ? other : address.id;
-		return { kind: 'skill', id };
+		return { kind: 'skill', id: address.id };
 	}
 	const ref = parseRef(route);
 	if (ref && (ref.kind === 'chat' || ref.kind === 'page' || ref.kind === 'thread')) {

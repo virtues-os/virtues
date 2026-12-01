@@ -908,8 +908,8 @@ async fn open_next_occurrence(
         "INSERT INTO app_tasks (id, title, notes, due_on, thread_id, thing_id,
                                 recur_every, recur_unit, recurred_from_id, origin, sort_order,
                                 person_id, place_id, org_id,
-                                duration_minutes, is_duration_estimated)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)",
+                                duration_minutes, is_duration_estimated, source_url)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
     )
     .bind(&id)
     .bind(&done.title)
@@ -927,6 +927,9 @@ async fn open_next_occurrence(
     .bind(&done.org_id)
     .bind(done.duration_minutes)
     .bind(done.is_duration_estimated)
+    // It came from where the first one did, and carries the same quoted
+    // words, so deleting that record reaches it too (`api::deletions`).
+    .bind(&done.source_url)
     .execute(&mut **tx)
     .await?;
     sqlx::query(

@@ -210,8 +210,7 @@
 	// The query (`?role=` on the model list) is not part of the path.
 	const routePath = $derived(tab.route.split('?')[0]);
 	const routeQuery = $derived(tab.route.split('?')[1] ?? '');
-	// The Server tasks page was at /virtues/applets and /virtues/jobs, and a saved tab may still say so.
-	const raw = $derived(routePath.replace(/^\/virtues\/?/, '').replace(/^(applets|jobs)(?=\/|$)/, 'server-tasks'));
+	const raw = $derived(routePath.replace(/^\/virtues\/?/, ''));
 	const section = $derived<Section>(
 		SECTIONS.includes(raw.split('/')[0]) ? (raw.split('/')[0] as Section) : 'page'
 	);

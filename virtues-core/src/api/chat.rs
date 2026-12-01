@@ -1362,7 +1362,7 @@ async fn build_system_prompt_blocks(
             meta: BlockMeta { tag: "skill", author: Author::System, mood: Mood::Imperative, rung: 60, cadence: Cadence::PerTurn },
             body: Box::pin(async move {
                 match mode {
-                    ChatMode::Skill(a) => Some(format!("\n\n<skill name=\"{}\">\n{}\n</applet>", a.name, a.body)),
+                    ChatMode::Skill(a) => Some(format!("\n\n<skill name=\"{}\">\n{}\n</skill>", a.name, a.body)),
                     _ => None,
                 }
             }),
@@ -2402,6 +2402,7 @@ fn create_agent_stream(
             timezone: request.timezone.clone(),
             // A chat turn is the owner typing, or speaking through a door they opened.
             add_only: false,
+            run_sources: None,
             turn: Some(turn_key),
             console: false,
             owner_confirmed: false,

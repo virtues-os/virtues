@@ -1,4 +1,4 @@
-//! Applet-owned tables: versioned, append-only, written from the whole schema.
+//! Skill-owned tables: versioned, append-only, written from the whole schema.
 //!
 //! Setup takes every `CREATE TABLE` a skill wants, every time (`tables`).
 //! [`delta`] compares that with the tables the skill has and writes only
@@ -23,7 +23,7 @@ pub const LEGACY_SCHEMA_FILE: &str = "schema.sql";
 
 /// Subdirectory holding the numbered versions, in a `manifest.toml` folder.
 // TODO(2026-10-27): drop with the manifest.toml reader (slice 4 of
-// agents/plan/applet-shape.md).
+// agents/archive/applet-shape.md).
 pub const SCHEMA_DIR: &str = "schema";
 
 /// The same, in a `SKILL.md` folder.
@@ -516,7 +516,7 @@ const FORBIDDEN_WORDS: &[&str] = &["select", "set_config", "ts_stat"];
 
 /// Textual guards. The DDL runs as the server's role, so this is the
 /// boundary until the skill has its own login (slice 9 of
-/// agents/plan/applet-shape.md): every statement is one [`STATEMENTS`]
+/// agents/archive/applet-shape.md): every statement is one [`STATEMENTS`]
 /// allows, nothing is quoted (a quoted `"public"."x"` hides its schema) or
 /// dollar-quoted, nothing reads data, and every schema-qualified identifier
 /// is the skill's own schema.
@@ -571,8 +571,8 @@ fn validate_statements(ddl: &str, slug: &str) -> Result<(), String> {
     let expected = format!("{}{slug}", crate::scheduler::skills::SKILL_SCHEMA_PREFIX);
     for token in lowered.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.')) {
         if let Some((schema, _)) = token.split_once('.') {
-            // Another skill's schema, under either name: one the rename left
-            // as `applet_…` belongs to some other skill all the same.
+            // Another skill's schema, or one migration 0128 left under its
+            // old name because the server's login did not own it.
             if ((schema.starts_with(crate::scheduler::skills::SKILL_SCHEMA_PREFIX) || schema.starts_with("applet_")) && schema != expected)
                 || schema == "public"
                 || schema.starts_with("data_")
@@ -742,7 +742,7 @@ mod tests {
     /// DDL against tables that already exist.
     #[sqlx::test]
     async fn replay_applies_each_version_exactly_once(pool: PgPool) {
-        let id = "applet_user__t1";
+        let id = "t1";
         insert_skill(&pool, id).await;
         let tmp = tempfile::tempdir().unwrap();
         write_version(
@@ -764,7 +764,7 @@ mod tests {
     /// An edit adds a version, and only the new one runs.
     #[sqlx::test]
     async fn replay_runs_only_the_new_version(pool: PgPool) {
-        let id = "applet_user__t2";
+        let id = "t2";
         insert_skill(&pool, id).await;
         let tmp = tempfile::tempdir().unwrap();
         write_version(

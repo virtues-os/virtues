@@ -1,5 +1,9 @@
 # Applets — what is next
 
+> Archived 2026-11-30. Data triggers were built as slice 11 of
+> [applet-shape.md](applet-shape.md). Persona was never authorable and is
+> not planned. Kept for the reasoning.
+
 The applet primitive, its authoring loop and the gate are built and documented
 in [applets.md](../record/applets.md). Two things that design describes are not
 built yet.

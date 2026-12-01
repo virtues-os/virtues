@@ -72,7 +72,7 @@ The ones that shape the design:
 
 - **One state root, read from the manifest (slice 1).** `paths::data_dir`
   reads the state root from the install manifest. The folders under it (the
-  lake, maps, code, authored applets, publications, backgrounds, the backup
+  lake, maps, code, authored skills, publications, backgrounds, the backup
   recipient) go through `paths::state_path`, which falls back to a folder in
   the checkout only in a debug build. `relay.rs` turns the default relay on
   when the env file exists at `box_env::installed_path`, and the CLI's switch
@@ -87,7 +87,7 @@ The ones that shape the design:
   passwordless sudo (`/etc/sudoers.d/virtues`, `create_user`), and the server
   uses it for updates (`sudo -n systemd-run … virtues prepare` in
   `api/updates.rs`), for the sandbox, and for the owner's admin shell (the web
-  terminal and the admin applet's `sudo_shell`).
+  terminal and the admin skill's `sudo_shell`).
   [build/deployment.md](../build/deployment.md) ("Privilege") says why.
 - **The sandbox is systemd.** `sandbox::Unit` builds a transient unit's
   properties and runs it with `sudo -n systemd-run`; `api/code.rs` and
@@ -113,8 +113,8 @@ The ones that shape the design:
   being the guided move as is: restore writes the archive's env file over the
   new machine's (`apply` in `cli/restore.rs`), and that file carries absolute
   paths (`STORAGE_PATH`, `STATIC_DIR`, `VIRTUES_MODELS_DIR`,
-  `VIRTUES_PDFIUM_PATH`, `VIRTUES_APPLETS_DIR`, `VIRTUES_APPLET_STATE_DIR`,
-  `VIRTUES_APPLETS_BIN_DIR`, `INSTALL_PREFIX`) that are wrong on a machine
+  `VIRTUES_PDFIUM_PATH`, `VIRTUES_SKILLS_DIR`, `VIRTUES_SKILL_STATE_DIR`,
+  `VIRTUES_SKILLS_BIN_DIR`, `INSTALL_PREFIX`) that are wrong on a machine
   laid out differently. And `backup::reach` uses `/proc/self/fd` on Linux and
   falls back to the folder's name elsewhere, which drops the protection
   restore relies on once a Mac has a service user.
@@ -179,7 +179,7 @@ LaunchAgent `com.virtues.collector` in the login's own session. The manifest's
 
 ### Privilege
 
-`_virtues` gets no sudo on a Mac. The web terminal and the admin applet's
+`_virtues` gets no sudo on a Mac. The web terminal and the admin skill's
 shell run as `_virtues`, so they can manage Virtues' own files and database
 and nothing else on the machine. Work that needs root goes through the
 updater's verbs. This is narrower than Linux on purpose: a Mac server is
@@ -366,7 +366,7 @@ Built:
 - One resolver for the state root, `paths::data_dir`, read from
   `install.json` with the `VIRTUES_DATA_DIR` override tests use, and
   `paths::state_path` for the folders under it, with the dev paths only in a
-  debug build. The lake, maps, code, authored applets, publications,
+  debug build. The lake, maps, code, authored skills, publications,
   backgrounds, page conversion reports, the backup recipient, `box_env`,
   `relay.rs`, the auto-update and channel files, backups, upgrade staging,
   exports and the models folder fallback use them.
@@ -433,7 +433,7 @@ to do.
   (none on a Mac). The rest of the flow (`flow.rs`) stays one flow.
 - The box release gains a darwin leg that uploads into the same draft
   release before `publish` runs, as the two Linux legs do: `virtues`, the
-  installer, the applet binaries, `llama-server` with Metal,
+  installer, the skill binaries, `llama-server` with Metal,
   `libpdfium.dylib`, and Postgres 18 with pgvector. They are signed with the
   Developer ID `release-mac.yml` uses and notarized, so the leg runs in the
   `release` environment where the Apple secrets are kept.

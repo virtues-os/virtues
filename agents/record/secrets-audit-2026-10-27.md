@@ -55,7 +55,7 @@ box or a device. The findings below are left as they were found.
 | Revoked Google and Strava grants become `reauth_required` | `a96faee9d`, `955df8b38` | The proxy answers 502 with a `code`, so it can deploy in any order. Not run against a live provider. |
 | Reconnect repairs the row it was pressed on | `55bbefa72`, `955df8b38` | |
 | Linking reports Ready only when the box holds the key | `78aba6abc` | Not run against real atlas. |
-| Model SQL fails closed on a box | `5b5c5f4b6` | Open beside it: applet `schema_sql` runs as the server's role on the main pool. `2d24fd854` narrows it; the fix is its own login (slice 9 of `plan/applet-shape.md`). |
+| Model SQL fails closed on a box | `5b5c5f4b6` | Open beside it: applet `schema_sql` runs as the server's role on the main pool. `2d24fd854` narrows it; the fix is its own login (slice 9 of `archive/applet-shape.md`). |
 | Installs set up the restricted logins | `5b5c5f4b6`, `10fe384cf`, `f6e541881` | The installer, first boot, a custom data dir and restore all run the db-logins repair. Not run on a box. |
 | A test pins the grants on `credentials` | `5b5c5f4b6` | |
 | Rewrite the secrets plan | 2026-10-28, with this section | |
@@ -404,7 +404,7 @@ The rules that follow from these answers are in
    network hosts work. Shipped applets keep getting their declared keys
    automatically. Reversed on 2026-10-28, unbuilt: the owner dropped every
    per-applet permission, host approvals included, so an applet gets the keys
-   it declares ([plan/applet-shape.md](../plan/applet-shape.md)).
+   it declares ([archive/applet-shape.md](../archive/applet-shape.md)).
 4. **`virtues sudo` is removed.** The two gated actions (changing the AI key,
    importing a package) require the owner proof from decision 2 instead. That
    keeps a check that a rebinding page or another local process cannot pass,

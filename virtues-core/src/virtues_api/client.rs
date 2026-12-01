@@ -319,16 +319,9 @@ fn byo_slot_unset(what: &str, row: &str) -> String {
 /// process never has it.
 pub const SKILL_RUN_ENV: &str = "VIRTUES_SKILL_RUN_ID";
 
-/// The run id's name before the rename to skills. The runner sets both, for a
-/// program or script that still reads this one.
-// TODO(2026-11-30): drop in release B of agents/plan/applet-removal-plan.md.
-pub const FORMER_SKILL_RUN_ENV: &str = "VIRTUES_APPLET_RUN_ID";
-
-/// The run this process is part of, under either name. `None` outside a run.
+/// The run this process is part of. `None` outside a run.
 pub fn skill_run_id() -> Option<String> {
-    [SKILL_RUN_ENV, FORMER_SKILL_RUN_ENV]
-        .iter()
-        .find_map(|name| std::env::var(name).ok().filter(|v| !v.is_empty()))
+    std::env::var(SKILL_RUN_ENV).ok().filter(|v| !v.is_empty())
 }
 
 /// The error code of a model call refused because the program's skill lists
@@ -822,9 +815,9 @@ impl BearerClient {
     }
 
     /// Whether a model call from a skill's program may go out. A program gets
-    /// its run's id as [`APPLET_RUN_ENV`]; the server's own calls have none
+    /// its run's id as [`SKILL_RUN_ENV`]; the server's own calls have none
     /// and are never refused here. The program's skill must list the slots it
-    /// calls in `models:` (agents/plan/applet-removal-plan.md, rule 2), and
+    /// calls in `models:` (agents/build/skill-shape.md, rule 2), and
     /// the run must be under its per-run spending limit, which nothing else
     /// checks for a program.
     ///
@@ -2029,19 +2022,19 @@ mod skill_model_tests {
     #[sqlx::test]
     async fn a_programs_model_call_needs_models_and_room_under_its_limit(pool: PgPool) {
         let body = json!({ "model": "example/model" });
-        skill(&pool, "applet_quiet", json!({})).await;
-        assert_eq!(code(&refusal_for(&pool, "run_applet_quiet", &body).await.unwrap()), Some(SKILL_MODEL_UNDECLARED));
+        skill(&pool, "quiet", json!({})).await;
+        assert_eq!(code(&refusal_for(&pool, "run_quiet", &body).await.unwrap()), Some(SKILL_MODEL_UNDECLARED));
 
-        skill(&pool, "applet_reader", json!({ "models": ["lite"], "limits": { "max_llm_cost": 0.05 } })).await;
-        assert!(refusal_for(&pool, "run_applet_reader", &body).await.unwrap().is_none());
+        skill(&pool, "reader", json!({ "models": ["lite"], "limits": { "max_llm_cost": 0.05 } })).await;
+        assert!(refusal_for(&pool, "run_reader", &body).await.unwrap().is_none());
         sqlx::query(
             "INSERT INTO app_ai_calls (id, feature, model, prompt_tokens, completion_tokens, reasoning_tokens, cost_micros, route, skill_run_id) \
-             VALUES ('call_1', 'test', 'example/model', 1, 1, 0, 50000, 'wallet', 'run_applet_reader')",
+             VALUES ('call_1', 'test', 'example/model', 1, 1, 0, 50000, 'wallet', 'run_reader')",
         )
         .execute(&pool)
         .await
         .unwrap();
-        assert_eq!(code(&refusal_for(&pool, "run_applet_reader", &body).await.unwrap()), Some(SKILL_RUN_LIMIT));
+        assert_eq!(code(&refusal_for(&pool, "run_reader", &body).await.unwrap()), Some(SKILL_RUN_LIMIT));
 
         assert_eq!(code(&refusal_for(&pool, "run_nobody", &body).await.unwrap()), Some(SKILL_MODEL_UNDECLARED));
     }

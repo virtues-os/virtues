@@ -43,6 +43,8 @@
 		figureRefs,
 		placeMarks,
 		runInBlock,
+		sensitiveSentence,
+		abstractSentences,
 		veilMarks,
 		type ArticleBlock,
 		type FirstMark,
@@ -71,6 +73,8 @@
 		abstract?: { word: string; markdown: string; phrases: string[] } | null;
 		/** News about the page (a rewrite, a painting), above the Abstract. */
 		lead?: Snippet;
+		/** Keep the Abstract in the lead even on a short page: the day's card wraps the two. */
+		keepLead?: boolean;
 		/** Your open notes on this day. */
 		notes?: WikiNote[];
 		/** Open the day's records on a cited item (`table:id`), from the sentence at `at`. */
@@ -93,6 +97,7 @@
 		timezone,
 		abstract = null,
 		lead,
+		keepLead = false,
 		notes = [],
 		oncite,
 		person,
@@ -106,7 +111,7 @@
 	const context = (b: ArticleBlock) => b.notes.filter((n) => n.kind === "cx");
 
 	/** The paragraph the Abstract runs into on a short page, or -1. */
-	const runIn = $derived(abstract ? runInBlock(blocks) : -1);
+	const runIn = $derived(abstract && !keepLead ? runInBlock(blocks) : -1);
 	const blockEvidence = (b: ArticleBlock) => b.notes.filter((n) => n.kind === "ev" && n.ref);
 
 	// ── Evidence ────────────────────────────────────────────────────────────
@@ -479,13 +484,14 @@
 	</div>
 {/snippet}
 
-{#snippet abstractWords(a: { word: string; markdown: string })}{#if a.word}<strong class="lead-word">{a.word}</strong>{/if}<DayInline markdown={a.markdown} {person} />{/snippet}
+{#snippet abstractWords(a: { word: string; markdown: string })}{#each abstractSentences(a.markdown) as m, k (k)}{#if k > 0}{" "}{/if}<span data-sensitive={sensitiveSentence(m) ? "" : undefined}>{#if k === 0 && a.word}<strong class="lead-word">{a.word}</strong>{/if}<DayInline markdown={m} {person} /></span>{/each}{/snippet}
 
 {#snippet whole(block: ArticleBlock, markdown: string)}
 	{#if block.kind === "table"}
 		<DayCard><Markdown content={markdown} refVariant="quiet" variant="article" /></DayCard>
 	{:else}
-		<Markdown content={markdown} refVariant="quiet" variant="article" />
+		<!-- A heading, list or quote about a sensitive matter is hidden whole under the veil, as a sentence is. -->
+		<div class="contents" data-sensitive={sensitiveSentence(markdown) ? "" : undefined}><Markdown content={markdown} refVariant="quiet" variant="article" /></div>
 	{/if}
 {/snippet}
 
@@ -547,9 +553,10 @@
 											data-s={j}
 											data-stop="{i}.{j}"
 											data-refs={refsOf(s.evidence)}
+											data-sensitive={sensitiveSentence(s.markdown) ? "" : undefined}
 											onclick={(e) => onClick(e, `${i}.${j}`)}
 										><DayInline markdown={veilMarks(s.markdown).markdown} {person} /></span
-									><button type="button" class="ev-trigger" data-for="evidence" aria-haspopup="dialog" aria-expanded="false" onclick={(e) => onTrigger(e, `${i}.${j}`)}>Source</button>{:else}<span data-s={j}><DayInline markdown={veilMarks(s.markdown).markdown} {person} /></span>{/if}{/each}
+									><button type="button" class="ev-trigger" data-for="evidence" aria-haspopup="dialog" aria-expanded="false" onclick={(e) => onTrigger(e, `${i}.${j}`)}>Source</button>{:else}<span data-s={j} data-sensitive={sensitiveSentence(s.markdown) ? "" : undefined}><DayInline markdown={veilMarks(s.markdown).markdown} {person} /></span>{/if}{/each}
 							</p>
 						</div>
 						{#each here as p (p.note.id)}<span class="bracket" data-at={p.at?.sentence} class:drawing={drawn === p.note.id} aria-hidden="true"></span>{/each}
@@ -633,6 +640,10 @@
 
 	/* ── the Abstract: body size, its first letter a two-line drop cap and the
 	   rest of its first word the one semibold on the page ── */
+	.contents {
+		display: contents;
+	}
+
 	.day-abstract {
 		margin-bottom: 1.4rem;
 	}
@@ -946,9 +957,15 @@
 		user-select: none;
 	}
 
-	@media (max-width: 56rem) {
+	/* The story stays centered in the page (DayPage's `day` container). Its
+	   margin hangs to the right of the column only where the room either side
+	   of the column holds it (2.25rem gap and 11rem margin): a 38.75rem
+	   column needs 65.25rem, a 46rem one 72.5rem. Narrower, the margin drops
+	   under its block, as on a phone, and the card opens as a popover. */
+	@container day (max-width: 65.25rem) {
 		.row {
-			grid-template-columns: minmax(0, 1fr);
+			/* The column alone, still no wider than it reads. */
+			grid-template-columns: minmax(0, var(--day-col, 40rem));
 		}
 
 		/* Under the passage, in reading order, with no bracket to point. */
@@ -963,6 +980,29 @@
 
 		/* Under its passage. The gap to the next block is that row's. */
 		.margin {
+			padding-top: 0;
+			margin: 0.25rem 0 0;
+		}
+	}
+
+	@container day (max-width: 72.5rem) {
+		:global(.day-full-col) .row {
+			/* The column alone, still no wider than it reads. */
+			grid-template-columns: minmax(0, var(--day-col, 40rem));
+		}
+
+		/* Under the passage, in reading order, with no bracket to point. */
+		:global(.day-full-col) .row[data-block] .placed {
+			position: static;
+			margin: 0 0 0.75rem 1rem;
+		}
+
+		:global(.day-full-col) .bracket {
+			display: none;
+		}
+
+		/* Under its passage. The gap to the next block is that row's. */
+		:global(.day-full-col) .margin {
 			padding-top: 0;
 			margin: 0.25rem 0 0;
 		}

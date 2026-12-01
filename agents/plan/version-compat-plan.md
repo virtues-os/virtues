@@ -55,7 +55,7 @@ That fix came from the `0.1.0-staging.N` series, which every stable server
 correctly refused as a downgrade.
 
 **The forward-compatibility rules are already written down** — in
-`crates/virtues-helpers/src/contract.rs`, for the applet subprocess envelope:
+`crates/virtues-helpers/src/contract.rs`, for the skill subprocess envelope:
 optional fields use `#[serde(default)]`, adding one is backward-compatible, and
 **"don't add `deny_unknown_fields`"**. Nothing in the tree uses it. That rule is
 correct, but it was never applied beyond the subprocess wire to the

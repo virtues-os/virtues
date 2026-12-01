@@ -3,7 +3,7 @@
 //!
 //! `/name` runs the skill as a turn of the chat it was typed in, not as a
 //! headless run: its body rides in the turn's tail as the prompt, and its
-//! tools, ceilings and model shape the turn ([`AppletTurn`]). The composer
+//! tools, ceilings and model shape the turn ([`SkillTurn`]). The composer
 //! sends the name as `agent_mode`; `ChatMode::from_wire` resolves it here.
 //!
 //! The person's own skills, which `save_skill` wrote to
@@ -68,7 +68,7 @@ pub const ADMIN_SKILL: &str = "admin";
 pub const DEEP_RESEARCH_SKILL: &str = "deep-research";
 
 /// The step ceiling for a turn a skill starts. The format has no key for
-/// it (agents/plan/applet-shape.md keeps steps internal), so the skill's
+/// it (agents/build/skill-shape.md keeps steps internal), so the skill's
 /// `limit` in dollars and minutes is what bounds a turn; sixty is what admin
 /// work needed as a mode.
 const MAX_STEPS: u32 = 60;
@@ -247,6 +247,8 @@ fn parse_saved(src: &str) -> Result<SavedSkill, String> {
             "tools" => {
                 for t in value.split(',').map(str::trim).filter(|t| !t.is_empty()) {
                     let t = match t {
+                        // Names a saved file can hold from before the rename
+                        // to skills and the move to `shell`.
                         "setup_applet" | "list_applets" | "get_applet" | "edit_applet" | "delete_applet"
                         | "run_applet" => "skill",
                         "code_interpreter" => "shell",

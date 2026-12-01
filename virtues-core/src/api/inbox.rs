@@ -1,0 +1,677 @@
+//! What waits on you that has no row of its own: a message or an email that
+//! asks something of you and that you have not answered, and an invite you
+//! have not answered. The Inbox lists these beside your tasks and what your
+//! server noticed (agents/plan/inbox-tasks-threads-plan.md, "Which messages
+//! count").
+//!
+//! An item is worked out each time it is read, so it leaves on its own once
+//! you answer it anywhere your server can see. Its key names the last
+//! message, so a new message from the same person is a new item. Done and
+//! Later (`app_inbox_marks`) are kept by that key.
+//!
+//! What you told your Inbox from an item's ⋯ menu ("Don't bring messages
+//! from Maya") is a rule (`app_inbox_rules`): a kind, narrowed by the
+//! person, the sender or the thread. An item a rule covers does not come in.
+//!
+//! The rules, none of which needs a model:
+//!
+//! - A message conversation is one-to-one, its last message is theirs and
+//!   arrived in the last seven days, you have written in it before, and one
+//!   of their messages since your last reply has a question mark or starts
+//!   as a request ([`ASKS`]).
+//! - A mail conversation's last message was received in the last seven
+//!   days, and you have sent a message in that conversation before. Every
+//!   newsletter would come in without the second part.
+//! - An invite you have not answered (`response_status = 'needsAction'`)
+//!   for an event still ahead.
+
+use std::collections::HashMap;
+
+use chrono::{DateTime, Duration, Utc};
+use serde::Serialize;
+use sqlx::{PgPool, Row};
+
+use crate::error::{Error, Result};
+use crate::ids::generate_id;
+
+/// How far back a message or an email can be and still wait on you.
+const WINDOW_DAYS: i64 = 7;
+/// How many of a conversation's last messages its page shows.
+const TURNS: i64 = 4;
+/// How one of their messages reads as a request when it has no question
+/// mark: it starts with one of these, in lower case. A POSIX regex for SQL.
+const ASKS: &str = r"^\s*(can you|could you|would you|will you|please|pls|let me know|lmk|are you|do you|did you|when |what |where |should )";
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Waiting {
+    /// `message:<conversation>:<last message>`, `email:…`, `invite:<event>`.
+    pub key: String,
+    /// `message` | `email` | `invite`.
+    pub kind: &'static str,
+    /// Who it is from: a known person's name, else the name or address the
+    /// message carries.
+    pub who: String,
+    pub person_id: Option<String>,
+    /// The sender as the message carries it: a phone number or handle, an
+    /// address, or an invite's organizer. A rule names it when your server
+    /// does not know the person.
+    pub sender: String,
+    /// The words that ask: their last message, an email's subject, an
+    /// invite's title.
+    pub title: String,
+    /// When the last message arrived, or when the event starts.
+    pub occurred_at: DateTime<Utc>,
+    /// The active thread the person is linked to, which is the item's home.
+    pub thread_id: Option<String>,
+    /// Why it is here, in one sentence.
+    pub why: String,
+    /// Where to answer it: Messages, Gmail or the calendar.
+    pub open_url: Option<String>,
+    /// A message's last few turns, oldest first.
+    pub turns: Vec<Turn>,
+    /// An email's first lines.
+    pub preview: Option<String>,
+    /// An invite's end and place.
+    pub ended_at: Option<DateTime<Utc>>,
+    pub location: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Turn {
+    pub from_me: bool,
+    pub body: String,
+    pub occurred_at: DateTime<Utc>,
+}
+
+pub async fn waiting(pool: &PgPool) -> Result<Vec<Waiting>> {
+    waiting_at(pool, Utc::now()).await
+}
+
+pub async fn waiting_at(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting>> {
+    let mut out = messages(pool, now).await?;
+    out.extend(emails(pool, now).await?);
+    out.extend(invites(pool, now).await?);
+    let rules = rules(pool).await?;
+    out.retain(|w| !rules.iter().any(|r| r.covers(w)));
+
+    let keys: Vec<&str> = out.iter().map(|w| w.key.as_str()).collect();
+    let marks = sqlx::query("SELECT key, is_done, remind_at FROM app_inbox_marks WHERE key = ANY($1)")
+        .bind(&keys)
+        .fetch_all(pool)
+        .await?;
+    let mut set_aside: HashMap<String, bool> = HashMap::new();
+    for r in marks {
+        let done: bool = r.try_get("is_done")?;
+        let until: Option<DateTime<Utc>> = r.try_get("remind_at")?;
+        set_aside.insert(r.try_get("key")?, done || until.is_some_and(|u| u > now));
+    }
+    out.retain(|w| !set_aside.get(&w.key).copied().unwrap_or(false));
+    out.sort_by_key(|w| std::cmp::Reverse(w.occurred_at));
+    Ok(out)
+}
+
+/// The message conversations that wait on you, by rule B.
+async fn messages(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting>> {
+    let rows = sqlx::query(
+        // Each step reads one conversation by its index. A shared CTE over
+        // every message was materialized and rescanned for each conversation,
+        // which took minutes on a real record.
+        "WITH last AS (
+            SELECT DISTINCT ON (conversation_id) id, conversation_id, body, occurred_at, from_name,
+                   from_identifier, from_handle, is_group_message,
+                   COALESCE((metadata->>'is_from_me')::boolean, false) AS from_me
+            FROM data_communication_message
+            WHERE conversation_id IS NOT NULL AND deleted_at_source IS NULL
+              AND occurred_at <= $1 AND occurred_at > $1 - make_interval(days => $2::int)
+              AND COALESCE(NULLIF(metadata->>'reaction_type', '')::int, 0) < 2000
+            ORDER BY conversation_id, occurred_at DESC, id DESC
+         ), theirs AS (
+            SELECT * FROM last WHERE NOT from_me AND NOT is_group_message
+         )
+         SELECT l.id, l.conversation_id, l.body, l.occurred_at, l.from_name, l.from_identifier,
+                p.id AS person_id, p.name AS person_name
+         FROM theirs l
+         CROSS JOIN LATERAL (
+            SELECT max(s.occurred_at) AS at FROM data_communication_message s
+            WHERE s.conversation_id = l.conversation_id AND s.metadata->>'is_from_me' = 'true'
+              AND s.occurred_at <= $1 AND s.deleted_at_source IS NULL
+         ) mine
+         LEFT JOIN LATERAL (
+            SELECT id, COALESCE(NULLIF(name, ''), NULLIF(nickname, '')) AS name FROM wiki_people
+            WHERE l.from_handle <> '' AND handles ? l.from_handle
+            ORDER BY id LIMIT 1
+         ) p ON true
+         WHERE mine.at IS NOT NULL
+           AND EXISTS (
+              SELECT 1 FROM data_communication_message t
+              WHERE t.conversation_id = l.conversation_id
+                AND COALESCE((t.metadata->>'is_from_me')::boolean, false) = false
+                AND t.occurred_at > mine.at AND t.occurred_at <= $1 AND t.deleted_at_source IS NULL
+                AND (t.body LIKE '%?%' OR lower(t.body) ~ $3)
+           )",
+    )
+    .bind(now)
+    .bind(WINDOW_DAYS as i32)
+    .bind(ASKS)
+    .fetch_all(pool)
+    .await?;
+
+    let mut out = Vec::with_capacity(rows.len());
+    for r in rows {
+        let conversation: String = r.try_get("conversation_id")?;
+        let handle: String = r.try_get("from_identifier")?;
+        let person_id: Option<String> = r.try_get("person_id")?;
+        let who = r
+            .try_get::<Option<String>, _>("person_name")?
+            .or(r.try_get::<Option<String>, _>("from_name")?.filter(|n| !n.trim().is_empty()))
+            .unwrap_or_else(|| handle.clone());
+        let turns = turns(pool, &conversation, now).await?;
+        let handle = handle.trim().to_string();
+        let thread_id = home(pool, person_id.as_deref()).await?;
+        out.push(Waiting {
+            key: format!("message:{conversation}:{}", r.try_get::<String, _>("id")?),
+            kind: "message",
+            title: r.try_get::<Option<String>, _>("body")?.unwrap_or_default(),
+            occurred_at: r.try_get("occurred_at")?,
+            why: format!("Here because {who} asked you something and you have not replied."),
+            open_url: Some(format!("sms:{handle}")),
+            sender: handle.to_lowercase(),
+            who,
+            person_id,
+            thread_id,
+            turns,
+            preview: None,
+            ended_at: None,
+            location: None,
+        });
+    }
+    Ok(out)
+}
+
+/// A conversation's last few turns, oldest first. Reactions are left out.
+async fn turns(pool: &PgPool, conversation: &str, now: DateTime<Utc>) -> Result<Vec<Turn>> {
+    let rows = sqlx::query(
+        "SELECT body, occurred_at, COALESCE((metadata->>'is_from_me')::boolean, false) AS from_me
+         FROM data_communication_message
+         WHERE conversation_id = $1 AND occurred_at <= $2 AND deleted_at_source IS NULL
+           AND COALESCE(NULLIF(metadata->>'reaction_type', '')::int, 0) < 2000
+           AND COALESCE(body, '') <> ''
+         ORDER BY occurred_at DESC, id DESC
+         LIMIT $3",
+    )
+    .bind(conversation)
+    .bind(now)
+    .bind(TURNS)
+    .fetch_all(pool)
+    .await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for r in rows.iter().rev() {
+        out.push(Turn { from_me: r.try_get("from_me")?, body: r.try_get("body")?, occurred_at: r.try_get("occurred_at")? });
+    }
+    Ok(out)
+}
+
+/// The mail conversations whose last message is theirs and that you have
+/// written in.
+async fn emails(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting>> {
+    let rows = sqlx::query(
+        "WITH last AS (
+            SELECT DISTINCT ON (conversation_id) *
+            FROM data_communication_email
+            WHERE conversation_id IS NOT NULL AND deleted_at_source IS NULL
+              AND occurred_at <= $1 AND occurred_at > $1 - make_interval(days => $2::int)
+            ORDER BY conversation_id, occurred_at DESC, id DESC
+         )
+         SELECT l.id, l.conversation_id, l.subject, l.body_preview, l.occurred_at, l.from_name, l.from_email,
+                l.metadata->>'gmail_id' AS gmail_id, p.id AS person_id, p.name AS person_name
+         FROM last l
+         LEFT JOIN LATERAL (
+            SELECT id, COALESCE(NULLIF(name, ''), NULLIF(nickname, '')) AS name FROM wiki_people
+            WHERE emails ? lower(l.from_email)
+            ORDER BY id LIMIT 1
+         ) p ON true
+         WHERE l.direction = 'received'
+           AND EXISTS (
+              SELECT 1 FROM data_communication_email s
+              WHERE s.conversation_id = l.conversation_id AND s.direction = 'sent'
+                AND s.occurred_at < l.occurred_at AND s.deleted_at_source IS NULL
+           )",
+    )
+    .bind(now)
+    .bind(WINDOW_DAYS as i32)
+    .fetch_all(pool)
+    .await?;
+
+    let mut out = Vec::with_capacity(rows.len());
+    for r in rows {
+        let person_id: Option<String> = r.try_get("person_id")?;
+        let who = r
+            .try_get::<Option<String>, _>("person_name")?
+            .or(r.try_get::<Option<String>, _>("from_name")?.filter(|n| !n.trim().is_empty()))
+            .unwrap_or(r.try_get("from_email")?);
+        let gmail_id: Option<String> = r.try_get("gmail_id")?;
+        let sender: String = r.try_get::<String, _>("from_email")?.trim().to_lowercase();
+        out.push(Waiting {
+            key: format!("email:{}:{}", r.try_get::<String, _>("conversation_id")?, r.try_get::<String, _>("id")?),
+            kind: "email",
+            title: r.try_get::<Option<String>, _>("subject")?.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "(No subject)".into()),
+            occurred_at: r.try_get("occurred_at")?,
+            why: format!("Here because {who} wrote back in a conversation you started or answered."),
+            open_url: gmail_id.map(|id| format!("https://mail.google.com/mail/u/0/#all/{id}")),
+            thread_id: home(pool, person_id.as_deref()).await?,
+            who,
+            person_id,
+            sender,
+            turns: Vec::new(),
+            preview: r.try_get("body_preview")?,
+            ended_at: None,
+            location: None,
+        });
+    }
+    Ok(out)
+}
+
+/// The invites you have not answered, for events still ahead.
+async fn invites(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting>> {
+    let rows = sqlx::query(
+        "SELECT e.id, e.title, e.started_at, e.ended_at, e.location_name, e.organizer_identifier, e.external_url,
+                p.id AS person_id, p.name AS person_name
+         FROM data_calendar_event e
+         LEFT JOIN LATERAL (
+            SELECT id, COALESCE(NULLIF(name, ''), NULLIF(nickname, '')) AS name FROM wiki_people
+            WHERE e.organizer_identifier IS NOT NULL AND emails ? lower(e.organizer_identifier)
+            ORDER BY id LIMIT 1
+         ) p ON true
+         WHERE e.response_status = 'needsAction' AND e.started_at > $1 AND e.deleted_at_source IS NULL",
+    )
+    .bind(now)
+    .fetch_all(pool)
+    .await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for r in rows {
+        let person_id: Option<String> = r.try_get("person_id")?;
+        let sender: String = r.try_get::<Option<String>, _>("organizer_identifier")?.unwrap_or_default().trim().to_lowercase();
+        let who: String = r
+            .try_get::<Option<String>, _>("person_name")?
+            .or(r.try_get::<Option<String>, _>("organizer_identifier")?.filter(|o| !o.trim().is_empty()))
+            .unwrap_or_else(|| "Someone".into());
+        out.push(Waiting {
+            key: format!("invite:{}", r.try_get::<String, _>("id")?),
+            kind: "invite",
+            title: r.try_get::<Option<String>, _>("title")?.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "An invite".into()),
+            occurred_at: r.try_get("started_at")?,
+            why: format!("Here because {who} invited you and you have not answered."),
+            open_url: r.try_get("external_url")?,
+            thread_id: home(pool, person_id.as_deref()).await?,
+            who,
+            person_id,
+            sender,
+            turns: Vec::new(),
+            preview: None,
+            ended_at: r.try_get("ended_at")?,
+            location: r.try_get("location_name")?,
+        });
+    }
+    Ok(out)
+}
+
+/// The first active thread, in your order, that links the person.
+async fn home(pool: &PgPool, person_id: Option<&str>) -> Result<Option<String>> {
+    let Some(person) = person_id else { return Ok(None) };
+    Ok(sqlx::query_scalar(
+        "SELECT t.id FROM app_threads t
+         JOIN app_thread_items i ON i.thread_id = t.id
+         WHERE t.state = 'active' AND i.url = '/person/' || $1
+         ORDER BY t.sort_order, t.id LIMIT 1",
+    )
+    .bind(person)
+    .fetch_optional(pool)
+    .await?)
+}
+
+/// What you told your Inbox: don't bring this kind of item, from this
+/// person or sender, or for this thread. With none of the three it covers
+/// the whole kind.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Rule {
+    pub id: String,
+    pub kind: String,
+    pub person_id: Option<String>,
+    pub sender: Option<String>,
+    pub thread_id: Option<String>,
+    /// The rule in one sentence: "Don't bring messages from Maya".
+    pub sentence: String,
+    pub created_at: DateTime<Utc>,
+}
+
+impl Rule {
+    fn covers(&self, w: &Waiting) -> bool {
+        self.kind == w.kind
+            && self.person_id.as_ref().is_none_or(|p| w.person_id.as_ref() == Some(p))
+            && self.sender.as_ref().is_none_or(|s| *s == w.sender)
+            && self.thread_id.as_ref().is_none_or(|t| w.thread_id.as_ref() == Some(t))
+    }
+}
+
+/// A rule to add, from an item's ⋯ menu.
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+pub struct NewRule {
+    pub kind: String,
+    #[serde(default)]
+    pub person_id: Option<String>,
+    #[serde(default)]
+    pub sender: Option<String>,
+    #[serde(default)]
+    pub thread_id: Option<String>,
+}
+
+/// The words for a kind of item in a rule's sentence.
+fn kind_words(kind: &str) -> &'static str {
+    match kind {
+        "message" => "messages",
+        "email" => "mail",
+        _ => "invites",
+    }
+}
+
+/// Every rule, newest first, each with its sentence.
+pub async fn rules(pool: &PgPool) -> Result<Vec<Rule>> {
+    let rows = sqlx::query(
+        "SELECT r.id, r.kind, r.person_id, r.sender, r.thread_id, r.created_at,
+                COALESCE(NULLIF(p.name, ''), NULLIF(p.nickname, '')) AS person_name, t.name AS thread_name
+         FROM app_inbox_rules r
+         LEFT JOIN wiki_people p ON p.id = r.person_id
+         LEFT JOIN app_threads t ON t.id = r.thread_id
+         ORDER BY r.created_at DESC, r.id",
+    )
+    .fetch_all(pool)
+    .await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for r in rows {
+        let kind: String = r.try_get("kind")?;
+        let person_id: Option<String> = r.try_get("person_id")?;
+        let sender: Option<String> = r.try_get("sender")?;
+        let thread_id: Option<String> = r.try_get("thread_id")?;
+        let person_name: Option<String> = r.try_get("person_name")?;
+        let thread_name: Option<String> = r.try_get("thread_name")?;
+        let mut sentence = format!("Don't bring {}", kind_words(&kind));
+        if let Some(who) = person_name.or(sender.clone()) {
+            sentence.push_str(&format!(" from {who}"));
+        }
+        if let Some(name) = thread_name {
+            sentence.push_str(&format!(" for {name}"));
+        }
+        out.push(Rule { id: r.try_get("id")?, kind, person_id, sender, thread_id, sentence, created_at: r.try_get("created_at")? });
+    }
+    Ok(out)
+}
+
+/// Add a rule. The same rule twice is one rule.
+pub async fn add_rule(pool: &PgPool, new: NewRule) -> Result<Rule> {
+    if !["message", "email", "invite"].contains(&new.kind.as_str()) {
+        return Err(Error::InvalidInput(format!("{} is not something that waits in the Inbox", new.kind)));
+    }
+    let clean = |v: Option<String>| v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let person_id = clean(new.person_id);
+    let sender = clean(new.sender).map(|s| s.to_lowercase());
+    let thread_id = clean(new.thread_id);
+    let id = generate_id(
+        "inrule",
+        &[&new.kind, person_id.as_deref().unwrap_or(""), sender.as_deref().unwrap_or(""), thread_id.as_deref().unwrap_or("")],
+    );
+    sqlx::query(
+        "INSERT INTO app_inbox_rules (id, kind, person_id, sender, thread_id) VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (id) DO NOTHING",
+    )
+    .bind(&id)
+    .bind(&new.kind)
+    .bind(&person_id)
+    .bind(&sender)
+    .bind(&thread_id)
+    .execute(pool)
+    .await?;
+    rules(pool)
+        .await?
+        .into_iter()
+        .find(|r| r.id == id)
+        .ok_or_else(|| Error::NotFound(format!("The rule {id} was not saved")))
+}
+
+/// Remove a rule: what it kept out comes back, if it still waits on you.
+pub async fn remove_rule(pool: &PgPool, id: &str) -> Result<()> {
+    sqlx::query("DELETE FROM app_inbox_rules WHERE id = $1").bind(id).execute(pool).await?;
+    Ok(())
+}
+
+fn check_key(key: &str) -> Result<()> {
+    if ["message:", "email:", "invite:"].iter().any(|p| key.starts_with(p)) {
+        Ok(())
+    } else {
+        Err(Error::InvalidInput(format!("{key} is not something that waits in the Inbox")))
+    }
+}
+
+/// Done: you answered it somewhere your server cannot see.
+pub async fn done(pool: &PgPool, key: &str) -> Result<()> {
+    check_key(key)?;
+    sqlx::query(
+        "INSERT INTO app_inbox_marks (key, is_done) VALUES ($1, true)
+         ON CONFLICT (key) DO UPDATE SET is_done = true, updated_at = now()",
+    )
+    .bind(key)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Later: out of the Inbox until `remind_at`.
+pub async fn later(pool: &PgPool, key: &str, remind_at: DateTime<Utc>) -> Result<()> {
+    later_at(pool, key, remind_at, Utc::now()).await
+}
+
+pub async fn later_at(pool: &PgPool, key: &str, remind_at: DateTime<Utc>, now: DateTime<Utc>) -> Result<()> {
+    check_key(key)?;
+    if remind_at <= now {
+        return Err(Error::InvalidInput("Later needs a time that has not passed".into()));
+    }
+    if remind_at > now + Duration::days(366) {
+        return Err(Error::InvalidInput("Later can be at most a year away".into()));
+    }
+    sqlx::query(
+        "INSERT INTO app_inbox_marks (key, remind_at) VALUES ($1, $2)
+         ON CONFLICT (key) DO UPDATE SET remind_at = $2, is_done = false, updated_at = now()",
+    )
+    .bind(key)
+    .bind(remind_at)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Undo Done or Later: the item is back if it still waits on you.
+pub async fn unmark(pool: &PgPool, key: &str) -> Result<()> {
+    check_key(key)?;
+    sqlx::query("DELETE FROM app_inbox_marks WHERE key = $1").bind(key).execute(pool).await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(s: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(s).unwrap().to_utc()
+    }
+
+    async fn message(pool: &PgPool, id: &str, conversation: &str, from_me: bool, body: &str, when: &str, group: bool) {
+        sqlx::query(
+            "INSERT INTO data_communication_message
+               (id, message_id, conversation_id, channel, body, from_identifier, from_name, from_handle,
+                is_group_message, occurred_at, metadata, source_stream_id, source_table, source_provider)
+             VALUES ($1, $1, $2, 'imessage', $3, $4, $5, $6, $7, $8, jsonb_build_object('is_from_me', $9::boolean),
+                     'stream_' || $1, 'imessage', 'mac')",
+        )
+        .bind(id)
+        .bind(conversation)
+        .bind(body)
+        .bind(if from_me { "me" } else { "+15125550101" })
+        .bind(if from_me { None } else { Some("Maya") })
+        .bind(if from_me { "" } else { "+15125550101" })
+        .bind(group)
+        .bind(at(when))
+        .bind(from_me)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_message_waits_only_when_it_asks_and_you_have_not_replied(pool: PgPool) {
+        let now = at("2030-01-09T12:00:00Z");
+        // Asks, and you wrote in it before: waits.
+        message(&pool, "m1", "c_run", true, "Long run this weekend?", "2030-01-07T09:00:00Z", false).await;
+        message(&pool, "m2", "c_run", false, "Does Sunday still work? I can do 7 or 8 am.", "2030-01-08T18:00:00Z", false).await;
+        // Ends with their thanks: does not wait.
+        message(&pool, "m3", "c_thanks", true, "Here is the recipe", "2030-01-07T09:00:00Z", false).await;
+        message(&pool, "m4", "c_thanks", false, "thanks!", "2030-01-08T09:00:00Z", false).await;
+        // A request with no question mark: waits.
+        message(&pool, "m5", "c_lease", true, "Sent it over", "2030-01-06T09:00:00Z", false).await;
+        message(&pool, "m6", "c_lease", false, "Can you sign page two by Friday", "2030-01-08T10:00:00Z", false).await;
+        // You have the last word: does not wait.
+        message(&pool, "m7", "c_done", false, "Are you coming?", "2030-01-08T10:00:00Z", false).await;
+        message(&pool, "m8", "c_done", true, "Yes", "2030-01-08T11:00:00Z", false).await;
+        // You never wrote in it: does not wait.
+        message(&pool, "m9", "c_code", false, "What is your code?", "2030-01-08T10:00:00Z", false).await;
+        // A group that does not name you: does not wait.
+        message(&pool, "m10", "c_group", true, "Count me in", "2030-01-07T10:00:00Z", true).await;
+        message(&pool, "m11", "c_group", false, "Who brings drinks?", "2030-01-08T10:00:00Z", true).await;
+        // Too old: does not wait.
+        message(&pool, "m12", "c_old", true, "See you", "2029-12-20T10:00:00Z", false).await;
+        message(&pool, "m13", "c_old", false, "Did you get home?", "2029-12-21T10:00:00Z", false).await;
+
+        let keys: Vec<String> = waiting_at(&pool, now).await.unwrap().into_iter().map(|w| w.key).collect();
+        assert_eq!(keys, vec!["message:c_run:m2", "message:c_lease:m6"]);
+
+        let first = &waiting_at(&pool, now).await.unwrap()[0];
+        assert_eq!(first.who, "Maya");
+        assert_eq!(first.turns.len(), 2);
+        assert!(first.turns[0].from_me && !first.turns[1].from_me);
+
+        // Your reply clears it on the next read.
+        message(&pool, "m14", "c_run", true, "Sunday at 8 works", "2030-01-09T08:00:00Z", false).await;
+        let keys: Vec<String> = waiting_at(&pool, now).await.unwrap().into_iter().map(|w| w.key).collect();
+        assert_eq!(keys, vec!["message:c_lease:m6"]);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn done_and_later_set_an_item_aside_until_a_new_message(pool: PgPool) {
+        let now = at("2030-01-09T12:00:00Z");
+        message(&pool, "m1", "c_run", true, "Long run?", "2030-01-07T09:00:00Z", false).await;
+        message(&pool, "m2", "c_run", false, "Does Sunday work?", "2030-01-08T18:00:00Z", false).await;
+
+        done(&pool, "message:c_run:m2").await.unwrap();
+        assert!(waiting_at(&pool, now).await.unwrap().is_empty());
+        unmark(&pool, "message:c_run:m2").await.unwrap();
+        assert_eq!(waiting_at(&pool, now).await.unwrap().len(), 1);
+
+        later_at(&pool, "message:c_run:m2", at("2030-01-10T08:00:00Z"), now).await.unwrap();
+        assert!(waiting_at(&pool, now).await.unwrap().is_empty());
+        assert_eq!(waiting_at(&pool, at("2030-01-10T09:00:00Z")).await.unwrap().len(), 1);
+
+        // A new question from them is a new item.
+        done(&pool, "message:c_run:m2").await.unwrap();
+        message(&pool, "m3", "c_run", false, "Or Saturday?", "2030-01-09T10:00:00Z", false).await;
+        let keys: Vec<String> = waiting_at(&pool, now).await.unwrap().into_iter().map(|w| w.key).collect();
+        assert_eq!(keys, vec!["message:c_run:m3"]);
+
+        assert!(later_at(&pool, "message:c_run:m3", at("2030-01-01T00:00:00Z"), now).await.is_err());
+        assert!(done(&pool, "task:t1").await.is_err());
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_rule_keeps_out_what_it_names_and_removing_it_brings_it_back(pool: PgPool) {
+        let now = at("2030-01-09T12:00:00Z");
+        sqlx::query("INSERT INTO wiki_people (id, name, handles) VALUES ('person_maya', 'Maya', '[\"+15125550101\"]')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO app_threads (id, name) VALUES ('thr_run', 'Marathon in April')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO app_thread_items (thread_id, url) VALUES ('thr_run', '/person/person_maya')").execute(&pool).await.unwrap();
+        message(&pool, "m1", "c_run", true, "Long run?", "2030-01-07T09:00:00Z", false).await;
+        message(&pool, "m2", "c_run", false, "Does Sunday work?", "2030-01-08T18:00:00Z", false).await;
+        let w = &waiting_at(&pool, now).await.unwrap()[0];
+        assert_eq!((w.person_id.as_deref(), w.thread_id.as_deref(), w.sender.as_str()), (Some("person_maya"), Some("thr_run"), "+15125550101"));
+
+        // From the person.
+        let r = add_rule(&pool, NewRule { kind: "message".into(), person_id: Some("person_maya".into()), ..Default::default() }).await.unwrap();
+        assert_eq!(r.sentence, "Don't bring messages from Maya");
+        assert!(waiting_at(&pool, now).await.unwrap().is_empty());
+        // The same rule twice is one rule.
+        add_rule(&pool, NewRule { kind: "message".into(), person_id: Some("person_maya".into()), ..Default::default() }).await.unwrap();
+        assert_eq!(rules(&pool).await.unwrap().len(), 1);
+        remove_rule(&pool, &r.id).await.unwrap();
+        assert_eq!(waiting_at(&pool, now).await.unwrap().len(), 1);
+
+        // For the thread, by the sender, and the whole kind.
+        for new in [
+            NewRule { kind: "message".into(), thread_id: Some("thr_run".into()), ..Default::default() },
+            NewRule { kind: "message".into(), sender: Some("+15125550101".into()), ..Default::default() },
+            NewRule { kind: "message".into(), ..Default::default() },
+        ] {
+            let r = add_rule(&pool, new).await.unwrap();
+            assert!(waiting_at(&pool, now).await.unwrap().is_empty(), "{}", r.sentence);
+            remove_rule(&pool, &r.id).await.unwrap();
+        }
+        // A rule for another kind does not touch messages.
+        add_rule(&pool, NewRule { kind: "email".into(), ..Default::default() }).await.unwrap();
+        assert_eq!(waiting_at(&pool, now).await.unwrap().len(), 1);
+        assert_eq!(rules(&pool).await.unwrap()[0].sentence, "Don't bring mail");
+        assert!(add_rule(&pool, NewRule { kind: "task".into(), ..Default::default() }).await.is_err());
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn mail_waits_in_conversations_you_wrote_in_and_invites_until_answered(pool: PgPool) {
+        let now = at("2030-01-09T12:00:00Z");
+        let mail = |id: &'static str, conv: &'static str, dir: &'static str, when: &'static str| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query(
+                    "INSERT INTO data_communication_email
+                       (id, message_id, conversation_id, subject, from_email, from_name, direction, occurred_at,
+                        metadata, source_stream_id, source_table, source_provider)
+                     VALUES ($1, $1, $2, 'The lease', 'david@example.com', 'David Okafor', $3, $4,
+                             jsonb_build_object('gmail_id', $1), 'stream_' || $1, 'gmail', 'google')",
+                )
+                .bind(id)
+                .bind(conv)
+                .bind(dir)
+                .bind(at(when))
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+        };
+        mail("e1", "t_lease", "sent", "2030-01-06T09:00:00Z").await;
+        mail("e2", "t_lease", "received", "2030-01-08T09:00:00Z").await;
+        mail("e3", "t_news", "received", "2030-01-08T09:00:00Z").await;
+        sqlx::query(
+            "INSERT INTO data_calendar_event (id, title, started_at, ended_at, response_status, organizer_identifier,
+                                              source_stream_id, source_table, source_provider)
+             VALUES ('ev_dinner', 'Dinner at Nick''s', '2030-01-12T19:00:00Z', '2030-01-12T22:00:00Z', 'needsAction',
+                     'nick@example.com', 'stream_ev', 'google_calendar', 'google'),
+                    ('ev_past', 'Old party', '2030-01-02T19:00:00Z', '2030-01-02T22:00:00Z', 'needsAction',
+                     'nick@example.com', 'stream_ev2', 'google_calendar', 'google'),
+                    ('ev_yes', 'Lunch', '2030-01-11T12:00:00Z', '2030-01-11T13:00:00Z', 'accepted',
+                     'nick@example.com', 'stream_ev3', 'google_calendar', 'google')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let got = waiting_at(&pool, now).await.unwrap();
+        let keys: Vec<&str> = got.iter().map(|w| w.key.as_str()).collect();
+        assert_eq!(keys, vec!["invite:ev_dinner", "email:t_lease:e2"]);
+        assert_eq!(got[1].who, "David Okafor");
+        assert_eq!(got[1].open_url.as_deref(), Some("https://mail.google.com/mail/u/0/#all/e2"));
+    }
+}

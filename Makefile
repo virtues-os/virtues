@@ -66,7 +66,7 @@ DEV_CORE_BIN = $(shell cargo metadata --no-deps --format-version 1 | sed -n 's/.
 DEV_CORE_RUN = "$(DEV_CORE_BIN)"
 ifeq ($(WATCH),1)
 ifneq ($(CARGO_WATCH),)
-# Rebuild the applet binaries on every restart too, or an .rs edit under
+# Rebuild the skill programs on every restart too, or an .rs edit under
 # skills/ restarts core against stale (or missing) siblings.
 DEV_CORE_RUN = cargo watch -x 'build -p virtues -p virtues-skills -p virtues-door' -s '"$(DEV_CORE_BIN)"'
 endif
@@ -122,7 +122,7 @@ help: ## Show this help
 # ignoring the index and committing only the named paths. The flock serializes
 # the add, so a concurrent `git add` can't land in between.
 #
-#   make commit MSG="fix(applets): the thing" FILES="a/one.rs b/two.rs"
+#   make commit MSG="fix(skills): the thing" FILES="a/one.rs b/two.rs"
 #
 # Only paths that still exist are staged: `git rm` clears a path from the index
 # AND the worktree, so no pathspec can match it and `git add` would abort the
@@ -243,11 +243,11 @@ db: ## Ensure brew postgres@$(PG_MAJOR) is installed + running, db exists with p
 # what faces.rs does on every boot. Superuser used to make that implicit; in
 # PG16+ a CREATEROLE role may only grant membership in roles it has ADMIN on,
 # and these are created by the cluster owner, so the option has to be handed
-# over explicitly. Without it the grant fails, no applet table is readable, and
-# the failure looks like a permissions bug in the applet rather than in setup.
-	@$(PG_BIN)/psql -d postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname='virtues_face_reader'" | grep -q 1 || $(PG_BIN)/psql -d postgres -c "CREATE ROLE virtues_face_reader NOLOGIN" >/dev/null
-	@$(PG_BIN)/psql -d postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname='virtues_applet_writer'" | grep -q 1 || $(PG_BIN)/psql -d postgres -c "CREATE ROLE virtues_applet_writer NOLOGIN" >/dev/null
-	@$(PG_BIN)/psql -d postgres -c "GRANT virtues_face_reader, virtues_applet_writer TO virtues WITH ADMIN OPTION" >/dev/null
+# over explicitly. Without it the grant fails, no skill table is readable, and
+# the failure looks like a permissions bug in the skill rather than in setup.
+	@$(PG_BIN)/psql -d postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname='virtues_view_reader'" | grep -q 1 || $(PG_BIN)/psql -d postgres -c "CREATE ROLE virtues_view_reader NOLOGIN" >/dev/null
+	@$(PG_BIN)/psql -d postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname='virtues_skill_writer'" | grep -q 1 || $(PG_BIN)/psql -d postgres -c "CREATE ROLE virtues_skill_writer NOLOGIN" >/dev/null
+	@$(PG_BIN)/psql -d postgres -c "GRANT virtues_view_reader, virtues_skill_writer TO virtues WITH ADMIN OPTION" >/dev/null
 	@echo "✓ postgres ready on :5432, dbs 'virtues' (pgvector) + 'virtues_api', role 'virtues'"
 
 db-stop: ## Stop the brew postgres service (preserves data)
@@ -282,10 +282,10 @@ dev-core: ## Run virtues-core on the host (HTTP :8000, auto-migrates + prod-seed
 	@if [ "$(WATCH)" = "1" ] && [ -z "$(CARGO_WATCH)" ]; then \
 	  echo "→ WATCH=1 but cargo-watch not found — running once. Install: cargo install cargo-watch"; \
 	fi
-# Applet binaries (package `virtues-skills`) are spawned as siblings of the
+# Skill programs (package `virtues-skills`) are spawned as siblings of the
 # running virtues binary in the shared target dir (resolve_program in
 # virtues-core/src/skill_runner/mod.rs). Nothing else in the dev loop builds
-# them, so on a fresh checkout every applet run fails instantly with "failed
+# them, so on a fresh checkout every skill run fails instantly with "failed
 # to spawn action command: No such file or directory". Building both packages
 # in ONE cargo invocation shares the dependency graph, so this is one parallel
 # build rather than two serial ones, and the `cargo run` below starts with
@@ -413,20 +413,20 @@ dev-reset: ## Drop + recreate the dev dbs (DESTRUCTIVE, dev only)
 # integrity, so the pull stays ~constant regardless of total history. Media never
 # rides along (it's on-disk on the box); fetch it lazily over the box loopback.
 #
-# EVERY APPLET IS DISABLED IN THE COPY, as the last step of the restore. The
+# EVERY SKILL IS DISABLED IN THE COPY, as the last step of the restore. The
 # scheduler has no off switch, so whatever the box had armed starts firing here
 # every 15 minutes against data it cannot act on:
 #
 #   · credentialed syncs (gmail, calendar, plaid) decrypt their OAuth tokens
 #     with the BOX's key, which never leaves the box — so they can't work on a
 #     laptop, not now and not after any amount of fixing;
-#   · the embedding/extraction applets want the llama sidecar on :18181,
+#   · the embedding/extraction skills want the llama sidecar on :18181,
 #     which `dev-real` doesn't start;
 #   · and the ones that DO run would write into a snapshot nobody keeps.
 #
 # The result was a wall of ERROR lines every quarter hour, which trains you to
 # ignore the log — the expensive kind of noise. Re-enable individually in the
-# copy if you're actually working on an applet; it's a throwaway, and the next
+# copy if you're actually working on a skill; it's a throwaway, and the next
 # pull disarms them again.
 dev-pull: db ## Snapshot the live box's Postgres into a throwaway local db (~min, network-bound). Run occasionally.
 	@dump="$${TMPDIR:-/tmp}/virtues-box.$$$$.dump"; \
@@ -438,9 +438,9 @@ dev-pull: db ## Snapshot the live box's Postgres into a throwaway local db (~min
 	$(PG_BIN)/createdb -O virtues $(DEV_BOXCOPY_DB); \
 	$(PG_BIN)/psql -d $(DEV_BOXCOPY_DB) -c "CREATE EXTENSION IF NOT EXISTS vector" >/dev/null; \
 	$(PG_BIN)/pg_restore --no-owner --role=virtues -d $(DEV_BOXCOPY_DB) "$$dump" || true; \
-	echo "→ disarming applets in the copy…"; \
+	echo "→ disarming skills in the copy…"; \
 	$(PG_BIN)/psql -d $(DEV_BOXCOPY_DB) -tAc "UPDATE app_skills SET enabled = false WHERE enabled" >/dev/null 2>&1 || true; \
-	echo "✓ '$(DEV_BOXCOPY_DB)' refreshed ($$($(PG_BIN)/psql -d $(DEV_BOXCOPY_DB) -tAc "SELECT pg_size_pretty(pg_database_size('$(DEV_BOXCOPY_DB)'))")), applets disabled. Raw dump deleted. Run 'make dev-real'."
+	echo "✓ '$(DEV_BOXCOPY_DB)' refreshed ($$($(PG_BIN)/psql -d $(DEV_BOXCOPY_DB) -tAc "SELECT pg_size_pretty(pg_database_size('$(DEV_BOXCOPY_DB)'))")), skills disabled. Raw dump deleted. Run 'make dev-real'."
 
 dev-real: db ## Run dev-core + dev-web against your real-box snapshot (virtues_boxcopy). Auto-pulls on first use. Ctrl-C stops all.
 	@$(PG_BIN)/psql -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='$(DEV_BOXCOPY_DB)'" | grep -q 1 || { \

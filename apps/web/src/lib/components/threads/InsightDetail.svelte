@@ -30,7 +30,7 @@
 	import { askVirtues } from '$lib/stores/pendingPrompt.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { projectColor } from '$lib/sidebar/pin-colors';
-	import { THREAD_ICON } from '$lib/utils/iconHelpers';
+	import { threadIcon } from '$lib/threads/icon.svelte';
 	import PaneColumns from '$lib/components/PaneColumns.svelte';
 	import SideGroup from '$lib/components/SideGroup.svelte';
 	import PreviewRow from '$lib/components/threads/PreviewRow.svelte';
@@ -371,7 +371,7 @@
 				{/if}
 				{#each threads as t (t.id)}
 					<PreviewRow
-						icon={t.icon || THREAD_ICON}
+						icon={threadIcon(t)}
 						iconColor={projectColor(t)}
 						onclick={() => windowShellStore.openTabFromRoute(`/thread/${t.id}`, { label: t.name, focusExisting: true })}
 					>

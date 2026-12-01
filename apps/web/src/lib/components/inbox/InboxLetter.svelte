@@ -3,7 +3,8 @@
 	 * The Inbox as a letter to you: a date stamp, a lede, and a few short
 	 * parts in prose, with each thing you have woven into the sentences as a
 	 * link. It runs the full width of the Inbox in one centered column at a
-	 * reading measure. Day, Week and Month pick how far it looks.
+	 * reading measure. It is a letter about today: the Inbox hands it only
+	 * what waits on you now.
 	 *
 	 * `composeLetter` (`$lib/inbox/letter`) writes every sentence from the
 	 * Inbox's items, so the letter is always current. A question from your
@@ -25,7 +26,7 @@
 	import type { ProjectSummary, TaskLink } from '$lib/api/client';
 	import type { InboxItem } from '$lib/inbox/items';
 	import { isReady } from '$lib/inbox/graph';
-	import { composeLetter, inSentence, LETTER_RANGES, letterStamp, moreBeyond, RANGE_LABEL, type LetterRange } from '$lib/inbox/letter';
+	import { composeLetter, inSentence, letterStamp, type LetterRange } from '$lib/inbox/letter';
 	import { EVENING_HOUR, eveningClose, laterDay, SETTLED_SAID, type Settled } from '$lib/inbox/letter-settle';
 	import { projectColor } from '$lib/sidebar/pin-colors';
 	import { tasksStore } from '$lib/stores/tasks.svelte';
@@ -34,7 +35,6 @@
 	import type { PlaceAnswer, Reply } from '$lib/inbox/questions';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { fade } from '$lib/utils/transitions';
-	import Segmented from '../Segmented.svelte';
 
 	let {
 		items,
@@ -61,7 +61,7 @@
 		onNew?: () => void;
 	} = $props();
 
-	let range = $state<LetterRange>('day');
+	const range: LetterRange = 'day';
 	/** The thing whose strip is open. */
 	let sel = $state<string | null>(null);
 	/** What you settled this visit, by key: the thing as it was, what became of it, and how to take it back. */
@@ -114,7 +114,6 @@
 		}
 		return out;
 	}
-	const beyond = $derived(moreBeyond(items, range));
 	/** An answer counts once its question has left the Inbox, so a failed save shows the question again. */
 	const present = $derived(new Set(items.map((it) => it.key)));
 	const answered = $derived(said.filter((s) => !present.has(s.key)));
@@ -220,9 +219,6 @@
 {/snippet}
 
 <div class="letter-view">
-	<div class="top">
-		<Segmented label="How far the letter looks" value={range} options={LETTER_RANGES.map((r) => ({ value: r, label: RANGE_LABEL[r] }))} onchange={(r) => (range = r)} />
-	</div>
 
 	<div class="scroll">
 		{#if empty && !answered.length}
@@ -286,9 +282,6 @@
 					</section>
 				{/if}
 
-				{#if beyond && range !== 'month'}
-					<p class="para hint">{range === 'day' ? 'Week and Month show what comes after today.' : 'Month shows what comes later.'}</p>
-				{/if}
 
 				{#if answered.length || wrote.length}
 					<section class="part" in:fade>
@@ -319,18 +312,6 @@
 		flex-direction: column;
 		height: 100%;
 		min-height: 0;
-		background: var(--color-page);
-	}
-
-	/* The range row stays above the letter on the page's own ground, so the
-	   text never shows through it. */
-	.top {
-		position: relative;
-		z-index: 1;
-		display: flex;
-		justify-content: flex-end;
-		flex: none;
-		padding: 8px 12px;
 		background: var(--color-page);
 	}
 
@@ -384,13 +365,6 @@
 
 	.para.first {
 		margin-top: 24px;
-	}
-
-	.para.hint {
-		margin-top: 32px;
-		font-family: var(--font-sans);
-		font-size: var(--text-small);
-		color: var(--color-foreground-subtle);
 	}
 
 	.para.mine {

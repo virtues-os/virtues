@@ -143,7 +143,7 @@ mod tests {
         seed(&pool).await;
         for ctx in [
             ToolContext::default(),
-            ToolContext { chat_id: Some("chat_a".into()), skill_id: Some("applet_a".into()), ..Default::default() },
+            ToolContext { chat_id: Some("chat_a".into()), skill_id: Some("a".into()), ..Default::default() },
         ] {
             let result = run(&pool, &args(), &ctx).await;
             assert!(!result.success);

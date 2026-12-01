@@ -68,7 +68,7 @@ pub(crate) fn execute(arguments: &serde_json::Value, own: Option<&str>) -> Resul
     if let Some(own) = own {
         if name != own || file.is_none() {
             return Err(ToolError::InvalidParameters(format!(
-                "In {own}'s turn, use_applet reads only {own}'s own files, by name and file."
+                "In {own}'s turn, use_skill reads only {own}'s own files, by name and file."
             )));
         }
     }
@@ -95,7 +95,7 @@ fn load(skill: &UsableSkill) -> Result<ToolResult, ToolError> {
     if !skill.for_assistant {
         return Err(not_for_assistant(skill));
     }
-    let mut next = "Follow these instructions now, in this turn, with the tools you have. Read a listed file with use_applet and its path only when the instructions need it.".to_string();
+    let mut next = "Follow these instructions now, in this turn, with the tools you have. Read a listed file with use_skill and its path only when the instructions need it.".to_string();
     if let Some(schema) = &skill.schema {
         next.push_str(&format!(" Its own tables are in schema {schema}: name them {schema}.<table> in this turn."));
     }
@@ -160,7 +160,7 @@ mod tests {
             files: vec!["references/units.md".into()],
             folder: folder.to_path_buf(),
             for_assistant,
-            schema: Some("applet_water".into()),
+            schema: Some("water".into()),
         }
     }
 
@@ -171,7 +171,7 @@ mod tests {
         assert!(r.success);
         assert_eq!(r.data["instructions"], "Log what they drank in the drinks table.");
         assert_eq!(r.data["files"][0], "references/units.md");
-        assert!(r.data["next"].as_str().unwrap().contains("applet_water.<table>"), "{}", r.data["next"]);
+        assert!(r.data["next"].as_str().unwrap().contains("water.<table>"), "{}", r.data["next"]);
 
         let e = load(&water(dir.path(), false)).unwrap_err().to_string();
         assert!(e.contains("/water"), "{e}");

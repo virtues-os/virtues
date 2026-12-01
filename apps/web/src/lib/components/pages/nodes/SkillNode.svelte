@@ -1,5 +1,5 @@
 <!--
-	AppletNode: a skill's face in a block page.
+	SkillNode: a site block in a page.
 
 	Mounted once the block scrolls near the screen (the node view is lazy), so
 	a page with a dozen skills loads one frame per skill the reader reaches,
@@ -98,17 +98,17 @@
 	});
 </script>
 
-<figure bind:this={el} class="doc-applet" class:selected={view.selected}>
-	<figcaption class="doc-applet-name">
+<figure bind:this={el} class="doc-site" class:selected={view.selected}>
+	<figcaption class="doc-site-name">
 		<Icon icon="mynaui:grid" width="14" />
 		<span>{name ?? ref}</span>
 	</figcaption>
-	<div class="doc-applet-face">
+	<div class="doc-site-face">
 		<FaceFrame skillId={ref} height={`${dragHeight ?? height}px`} />
 	</div>
 	{#if view.editable}
 		<div
-			class="doc-applet-handle"
+			class="doc-site-handle"
 			role="slider"
 			tabindex="0"
 			aria-label="Site height"
@@ -125,18 +125,18 @@
 </figure>
 
 <style>
-	.doc-applet {
+	.doc-site {
 		margin: 0;
 		padding: 8px 0;
 	}
 
-	.doc-applet.selected .doc-applet-face {
+	.doc-site.selected .doc-site-face {
 		outline: 2px solid var(--color-primary);
 		outline-offset: 2px;
 		border-radius: var(--radius-xl);
 	}
 
-	.doc-applet-name {
+	.doc-site-name {
 		display: flex;
 		align-items: center;
 		gap: 6px;
@@ -145,7 +145,7 @@
 		color: var(--color-foreground-muted);
 	}
 
-	.doc-applet-handle {
+	.doc-site-handle {
 		height: 8px;
 		margin: 4px auto 0;
 		width: 48px;
@@ -157,9 +157,9 @@
 		transition: opacity var(--motion-hover-out) var(--ease-premium);
 	}
 
-	.doc-applet:hover .doc-applet-handle,
-	.doc-applet.selected .doc-applet-handle,
-	.doc-applet-handle:focus-visible {
+	.doc-site:hover .doc-site-handle,
+	.doc-site.selected .doc-site-handle,
+	.doc-site-handle:focus-visible {
 		opacity: 1;
 		transition-duration: var(--motion-hover-in);
 	}
@@ -168,18 +168,18 @@
 	   thumb that begins a scroll over it scrolls, and writes no height. Its
 	   hit area is a thumb's 44pt, grown around the 8px bar. */
 	@media (pointer: coarse) {
-		.doc-applet-handle {
+		.doc-site-handle {
 			position: relative;
 			pointer-events: none;
 			touch-action: auto;
 		}
 
-		.doc-applet.selected .doc-applet-handle {
+		.doc-site.selected .doc-site-handle {
 			pointer-events: auto;
 			touch-action: none;
 		}
 
-		.doc-applet-handle::after {
+		.doc-site-handle::after {
 			content: "";
 			position: absolute;
 			top: 50%;
@@ -191,19 +191,19 @@
 	}
 
 	@media print {
-		.doc-applet {
+		.doc-site {
 			break-inside: avoid;
 			padding: 12px;
 			border: 1px solid var(--color-border);
 			border-radius: var(--radius-xl);
 		}
 
-		.doc-applet-face,
-		.doc-applet-handle {
+		.doc-site-face,
+		.doc-site-handle {
 			display: none;
 		}
 
-		.doc-applet-name {
+		.doc-site-name {
 			padding: 0;
 			font-size: 0.875rem;
 			color: var(--color-foreground);

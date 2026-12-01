@@ -43,6 +43,7 @@
 mod transform;
 
 use anyhow::{anyhow, Context, Result};
+use virtues_skills::CheckStatus;
 use serde_json::Value;
 use std::collections::HashMap;
 use virtues::storage::lake;
@@ -357,8 +358,8 @@ async fn start_watch(client: &reqwest::Client, token: &str, cal_id: &str, push: 
         .send()
         .await
         .context("watch request failed")?
-        .error_for_status()
-        .context("watch non-2xx")?
+        .check_status("Google Calendar watch")
+        .await?
         .json()
         .await
         .context("watch response was not JSON")?;
@@ -385,8 +386,11 @@ async fn stop_watch(client: &reqwest::Client, token: &str, w: &Watch) {
         .bearer_auth(token)
         .json(&serde_json::json!({ "id": w.id, "resourceId": w.resource_id }))
         .send()
-        .await
-        .and_then(|r| r.error_for_status());
+        .await;
+    let res = match res {
+        Ok(r) => r.check_status("Google Calendar channel stop").await.map(drop),
+        Err(e) => Err(e.into()),
+    };
     if let Err(e) = res {
         tracing::debug!(error = %e, "could not stop an old calendar watch");
     }
@@ -407,8 +411,8 @@ async fn list_calendars(client: &reqwest::Client, token: &str) -> Result<Vec<Val
         .send()
         .await
         .context("calendarList request failed")?
-        .error_for_status()
-        .context("calendarList non-2xx")?
+        .check_status("Google Calendar list")
+        .await?
         .json()
         .await
         .context("calendarList response was not JSON")?;
@@ -453,11 +457,7 @@ async fn sync_calendar(
 
 /// True when the error chain carries a 410 from the events endpoint.
 fn is_token_expired(err: &anyhow::Error) -> bool {
-    err.chain().any(|c| {
-        c.downcast_ref::<reqwest::Error>()
-            .and_then(|e| e.status())
-            .is_some_and(|s| s == reqwest::StatusCode::GONE)
-    })
+    virtues_skills::http_status(err) == Some(reqwest::StatusCode::GONE)
 }
 
 async fn sync_pages(
@@ -503,8 +503,8 @@ async fn sync_pages(
             .send()
             .await
             .context("events request failed")?
-            .error_for_status()
-            .context("events non-2xx")?
+            .check_status("Google Calendar events")
+            .await?
             .json()
             .await
             .context("events response was not JSON")?;

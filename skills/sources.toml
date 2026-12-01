@@ -134,7 +134,7 @@ auth = { kind = "via_proxy", start_path = "/x/start" }
 # asked for — the connect form makes every field required, and that header is
 # painful to find by hand. If it proves necessary, the collector harvest (which
 # sees the live request) supplies it as an optional `www_claim` secret the
-# applet already reads. Each saved post's image is copied into Drive (its CDN
+# skill already reads. Each saved post's image is copied into Drive (its CDN
 # URL expires), so the image pass can read it (agents/record/bookmarks.md).
 [[source]]
 id = "instagram"

@@ -55,11 +55,16 @@ class NotesStore {
 		return this.items.filter((n) => n.subjects.includes(url));
 	}
 
-	/** Not now: hide it here at once, set it aside on the server, offer it back. */
-	async dismiss(note: Note): Promise<void> {
+	/**
+	 * Not now: hide it here at once, set it aside on the server, offer it
+	 * back. `quiet` sets it aside with no toast, as the Inbox does once you
+	 * have read an insight and moved on.
+	 */
+	async dismiss(note: Note, opts: { quiet?: boolean } = {}): Promise<void> {
 		this.items = this.items.filter((n) => n.key !== note.key);
 		try {
 			await dismissNote(note.key);
+			if (opts.quiet) return;
 			toast('Set aside', {
 				action: {
 					label: 'Undo',

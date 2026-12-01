@@ -75,8 +75,8 @@ export default defineConfig(({ mode }) => {
 		server: {
 			fs: {
 				// Allow Vite to serve files from the repo root, not just apps/web/.
-				// View-runtime applet UIs live at skills/<name>/ui/ and are
-				// imported via `import.meta.glob` from $lib/applet-views.
+				// A skill's view lives in the repo's skills/ folder, outside
+				// apps/web/.
 				allow: ['../..']
 			},
 			proxy: {
@@ -109,10 +109,6 @@ export default defineConfig(({ mode }) => {
 				// is the path before the rename to skills. The `/service` proxy
 				// fronts service-URL views the same way.
 				'/view': {
-					target: env.BACKEND_URL || 'http://localhost:8000',
-					changeOrigin: true
-				},
-				'/face': {
 					target: env.BACKEND_URL || 'http://localhost:8000',
 					changeOrigin: true
 				},

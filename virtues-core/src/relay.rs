@@ -26,8 +26,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 use tokio::sync::Notify;
 use virtues_iroh::{
-    build_endpoint, iroh_port, serve, AllowPolicy, Endpoint, EndpointId, RelayUrl, SecretKey,
-    StaticAllow, Watcher,
+    build_endpoint, iroh_port, serve_with_pairing, AllowPolicy, Endpoint, EndpointId, RelayUrl,
+    SecretKey, StaticAllow, Watcher,
 };
 
 /// Box secret holding this box's persistent iroh secret key (hex of the
@@ -377,9 +377,11 @@ pub fn maybe_spawn(db: PgPool, app: axum::Router) {
             let ep_handle = endpoint.clone();
 
             let allow = load_allowlist(&db).await;
-            // Serve the existing axum app over iroh. Hold the router handle until a
-            // rebind (dropping it aborts the accept loop).
-            let router = serve(endpoint, app.clone(), allow);
+            // Serve the existing axum app over iroh, and the pair code exchange
+            // on its own protocol for a phone pairing through the relay. Hold the
+            // router handle until a rebind (dropping it aborts the accept loop).
+            let pairing = crate::api::pair::pairing_router(db.clone());
+            let router = serve_with_pairing(endpoint, app.clone(), allow, Some(pairing));
             // Periodic reconcile catches drift the event-driven path (after_pairing_change)
             // can't: a revoke from the `virtues device rm` CLI, which runs in another
             // process and cannot reach this allowlist, an allowlist query that failed,
@@ -435,15 +437,9 @@ fn set_box_endpoint_id(eid: &str) {
     }
 }
 
-/// The relay every box homes on unless told otherwise. A compiled-in default,
-/// not a fetched one, because the alternative is the bootstrap problem: a box
-/// cannot fetch the address of the thing it needs in order to be reachable,
-/// and requiring an account link to learn it is the coupling the open-relay
-/// work deleted (agents/record/open-relay.md). This is the industry-normal shape —
-/// Tailscale bakes its DERP list, Syncthing its relay pool, iroh its n0
-/// relays. What it reveals is only "this pubkey is online at this IP": the
-/// relay is open-admission, e2e-blind, and reports to no one.
-pub const DEFAULT_RELAY_URL: &str = "https://relay.virtues.ch";
+/// The relay every box homes on unless told otherwise. Defined in
+/// `virtues-iroh`, so a phone pairing through the relay dials the same one.
+pub use virtues_iroh::DEFAULT_RELAY_URL;
 
 /// `VIRTUES_RELAY_URL=off` (or `none`/`disabled`): run relay-less. The off
 /// switch must be an explicit word — an *empty* env var falls through to the

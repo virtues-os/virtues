@@ -7,7 +7,7 @@
 	import ThreadPage from '$lib/components/threads/ThreadPage.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
-	import { THREAD_ICON } from '$lib/utils/iconHelpers';
+	import { threadIcon } from '$lib/threads/icon.svelte';
 
 	let { tab, active = false }: { tab: Tab; active?: boolean } = $props();
 
@@ -18,7 +18,7 @@
 	const detail = $derived(threadId ? (projectStore.getCached(threadId) ?? null) : null);
 	$effect(() => {
 		if (!detail) return;
-		const icon = detail.icon || THREAD_ICON;
+		const icon = threadIcon(detail);
 		if (tab.label !== detail.name || tab.icon !== icon) {
 			windowShellStore.updateTab(tab.id, { label: detail.name, icon });
 		}

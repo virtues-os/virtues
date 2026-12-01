@@ -5,7 +5,7 @@
 //! under `metadata`, where every value is a string. The body is the prompt.
 //! [`parse`] reads one into the catalog's [`Template`], which reconcile, the
 //! runner and the scheduler use. The format and every key are described in
-//! agents/plan/applet-shape.md.
+//! agents/build/skill-shape.md.
 //!
 //! Every problem is returned as a sentence, and the loader refuses the folder
 //! when there is any. A `metadata` key or a tool name this build does not
@@ -217,7 +217,7 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
     };
     let gate = meta("gate").and_then(|v| check_gate_sql(v, &mut errors));
     // TODO(2026-11-29): remove `run: sql` once release A has rewritten saved
-    // skills to `gate:` (agents/plan/applet-removal-plan.md, slice 1). Until
+    // skills to `gate:` (agents/record/skill-rename.md, slice 1). Until
     // then a skill saved on a server with `run: sql …` keeps working.
     let run_sql = match (gate, run_as_gate) {
         (Some(_), Some(_)) => {
@@ -623,7 +623,7 @@ pub(crate) fn limit_from_config(limits: &serde_json::Map<String, serde_json::Val
 }
 
 /// A `SKILL.md` with an edit applied: the fields the PATCH path sends
-/// (`scheduler::skills::update_applet`), written into the frontmatter and
+/// (`scheduler::skills::update_skill`), written into the frontmatter and
 /// the body, so reconcile reads the edit back instead of reverting it.
 ///
 /// - `agent` is the body; null empties it.
@@ -1031,7 +1031,7 @@ const SHIPPED_ONLY: &[&str] =
 /// The tool ids a skill may list: what ordinary chat offers, for a turn
 /// `/name` starts, and what an unattended run can be given. An unattended
 /// run is offered only the tools on both its list and the run allowlist
-/// (`tools::get_tools_for_applet`).
+/// (`tools::get_tools_for_skill`).
 fn listable_tools() -> Vec<String> {
     let mut out: Vec<String> = crate::api::chat_skills::chat_tool_ids();
     out.extend(crate::tools::skill_run_tool_ids().iter().map(|t| t.to_string()));
@@ -1595,12 +1595,11 @@ mod tests {
         assert_eq!(cfg["model_slot"].as_str(), Some("standard"));
     }
 
-    /// A skill of the owner's may not take a name the chat reads as a mode,
-    /// including the old name of the skill that writes skills.
+    /// A skill of the owner's may not take a name the chat reads as a mode.
     #[test]
     fn a_skill_of_yours_may_not_take_a_reserved_name() {
         let f = tempfile::tempdir().unwrap();
-        for name in ["sudo", "new-applet"] {
+        for name in ["sudo", "deep_research"] {
             let text = format!("---\nname: {name}\ndescription: Mine.\nmetadata:\n  invoke: chat\n---\nDo it.\n");
             let e = parse(&text, f.path(), "user/mine", false).unwrap_err();
             assert!(e.iter().any(|m| m.contains("already starts a built-in chat mode")), "{name}: {e:?}");

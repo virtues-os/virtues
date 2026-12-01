@@ -73,7 +73,7 @@ differs from the first version of this plan:
 
 - **Pictures.** The API returns `picture_url`, a Drive route, and never a
   remote link (`picture_url_sql` in `api/bookmarks.rs`). Instead of a change
-  to each sync, the enrichment applet ends each run with
+  to each sync, the enrichment skill ends each run with
   `bookmark_media::keep_remote_pictures`, which copies up to 25 remote
   `thumbnail_url`s a run into Drive and names each copy in
   `metadata.picture_id`.

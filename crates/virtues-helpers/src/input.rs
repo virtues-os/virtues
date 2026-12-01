@@ -1,6 +1,6 @@
 //! stdin/stdout I/O for action subprocess binaries.
 //!
-//! `AppletInput` / `AppletOutput` types live in `crate::contract` (single
+//! `SkillInput` / `SkillOutput` types live in `crate::contract` (single
 //! source of truth — runner serializes from owned values, subprocess
 //! deserializes here). This module wraps stdin/stdout reads and writes.
 
@@ -8,17 +8,17 @@ use anyhow::{Context, Result};
 
 pub use crate::contract::{SkillInput, SkillOutput};
 
-/// Read an `AppletInput` from stdin.
+/// Read an `SkillInput` from stdin.
 pub fn read_input() -> Result<SkillInput> {
     serde_json::from_reader(std::io::stdin())
-        .context("failed to parse AppletInput from stdin")
+        .context("failed to parse SkillInput from stdin")
 }
 
 /// Write the result and updated config to stdout as a single JSON object.
 pub fn output(result: &str, config: &serde_json::Value) -> Result<()> {
     let out = SkillOutput::new(result, config.clone());
     serde_json::to_writer(std::io::stdout(), &out)
-        .context("failed to write AppletOutput to stdout")?;
+        .context("failed to write SkillOutput to stdout")?;
     Ok(())
 }
 
@@ -27,6 +27,6 @@ pub fn output(result: &str, config: &serde_json::Value) -> Result<()> {
 pub fn output_with_records(result: &str, config: &serde_json::Value, records: i64) -> Result<()> {
     let out = SkillOutput::new(result, config.clone()).with_records(records);
     serde_json::to_writer(std::io::stdout(), &out)
-        .context("failed to write AppletOutput to stdout")?;
+        .context("failed to write SkillOutput to stdout")?;
     Ok(())
 }

@@ -5,7 +5,7 @@
 //!   db/virtues.dump          (pg_dump --format=custom output)
 //!   env/virtues.env          (holds VIRTUES_ENCRYPTION_KEY)
 //!   lake/<file...>           (the data lake)
-//!   applets/<file...>        (chat-authored skills + imported packs)
+//!   skills/<file...>         (chat-authored skills + imported packs)
 //!   manifest.json            (LAST — see `stream_archive`)
 //!
 //! The manifest records the binary version, the schema migration version,
@@ -217,7 +217,7 @@ pub(crate) async fn write_archive(
         "→ scanning authored skills at {}…",
         sources.skills.display()
     );
-    collect_files(&sources.skills, "applets", &mut members)?;
+    collect_files(&sources.skills, "skills", &mut members)?;
 
     let schema_version = current_schema_version(pool).await?;
     println!(
@@ -347,7 +347,7 @@ fn read_distro() -> Option<String> {
 ///
 /// `VIRTUES_BACKUP_RECIPIENT`, then `backup-recipient` under the state root,
 /// then, in a debug build without one, `.backup-recipient` in the checkout
-/// (gitignored alongside `.applet-state`). Same precedence as
+/// (gitignored alongside `.skill-state`). Same precedence as
 /// `storage::lake::lake_root` (`paths::state_path`), and for the same reason:
 /// a hardcoded box path makes the command unusable anywhere else. `/var/lib`
 /// is root-owned, so a dev machine cannot even create the directory, and

@@ -15,10 +15,11 @@
 	                      lasting use": what installing here will do,
 	                      "Install on this Mac", and the choice between
 	                      a released server and an early build.
-	              The band, "Already have a server?", goes on with "Find my
-	              server", to the scan on an iPhone that can scan and to the
-	              search elsewhere. It is also the last step of the mini
-	              path, once that server is installed. A phone cannot be the
+	              The mini path is two numbered steps: run the line, then
+	              connect with the code it prints. "Find my server" is that
+	              second step and the page's main button, going to the scan
+	              on an iPhone that can scan and to the search elsewhere. It
+	              is also the way on for a server installed before. A phone cannot be the
 	              server, so it gets the mini card only. On a device that is
 	              already paired (`paired`), the band gives way to a line
 	              saying so (and the server's address when the page knows
@@ -643,20 +644,25 @@
 		<div class="server-detail">
 			<div class="server-pic"><ServerPicture kind={where} on /></div>
 			{#if where === "mini"}
-				<p>
-					Run this on your mini computer.
-					<TextAction inline href={SERVER_GUIDE_URL} onclick={openGuide}>Need one? See recommended servers</TextAction>
-				</p>
-				<div class="server-install-line">
-					<pre><code>{INSTALL_LINE}</code></pre>
-					<button type="button" class="server-copy" onclick={copyInstallLine}>{copied ? "Copied" : "Copy"}</button>
-				</div>
-				{#if !paired}
-					<p class="server-have-line">
-						Already set one up?
-						<TextAction inline onclick={haveServer}>I already have a server</TextAction>
-					</p>
-				{/if}
+				<!-- One path in two steps: install, then connect with the code the
+				     install prints. A server set up before starts at step 2. -->
+				<ol class="server-steps">
+					<li>
+						<p>
+							Run this on your mini computer.
+							<TextAction inline href={SERVER_GUIDE_URL} onclick={openGuide}>Need one? See recommended servers</TextAction>
+						</p>
+						<div class="server-install-line">
+							<pre><code>{INSTALL_LINE}</code></pre>
+							<button type="button" class="server-copy" onclick={copyInstallLine}>{copied ? "Copied" : "Copy"}</button>
+						</div>
+					</li>
+					{#if !paired}
+						<li>
+							<p>When it finishes, it prints a code. Choose Find my server and enter it.</p>
+						</li>
+					{/if}
+				</ol>
 			{:else}
 				<p class="server-why">
 					While {thisComputer} sleeps, your days aren't written and your phone can't reach your server.
@@ -855,6 +861,8 @@
 			<Button onclick={() => void onpaired()}>Continue</Button>
 		{:else if phase === "where" && paired}
 			<Button onclick={() => oncontinue?.()}>Continue</Button>
+		{:else if phase === "where" && where === "mini"}
+			<Button onclick={haveServer}>Find my server</Button>
 		{:else if phase === "where" && where === "here"}
 			<Button disabled={!canInstall} onclick={installHere}>Install on {thisComputer}</Button>
 		{:else if phase === "installing" && installError}
@@ -978,11 +986,22 @@
 		opacity: 0.9;
 		transition-duration: var(--motion-hover-in);
 	}
-	.server-have-line {
+	/* The mini path's two steps, numbered in the margin. */
+	.server-steps {
 		margin: 0;
-		font-size: var(--text-small);
-		line-height: 20px;
-		color: var(--color-foreground-muted);
+		padding-left: 20px;
+	}
+	.server-steps > li + li {
+		margin-top: 16px;
+	}
+	.server-steps > li::marker {
+		color: var(--color-foreground-subtle);
+	}
+	.server-steps p {
+		margin-bottom: 12px;
+	}
+	.server-steps > li:last-child p {
+		margin-bottom: 0;
 	}
 	.server-why {
 		color: var(--color-foreground-muted);

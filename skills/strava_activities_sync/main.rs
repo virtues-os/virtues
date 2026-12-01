@@ -10,6 +10,7 @@
 mod transform;
 
 use anyhow::{Context, Result};
+use virtues_skills::CheckStatus;
 use serde_json::Value;
 use virtues::storage::lake;
 use virtues_helpers::{connect_from_env, output, read_input};
@@ -58,8 +59,8 @@ async fn main() -> Result<()> {
             .send()
             .await
             .context("strava request failed")?
-            .error_for_status()
-            .context("strava returned non-2xx")?
+            .check_status("Strava activities")
+            .await?
             .json()
             .await
             .context("strava response was not JSON array")?;

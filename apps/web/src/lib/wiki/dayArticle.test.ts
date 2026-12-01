@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
 	abstractOf,
+	abstractSentences,
+	sensitiveSentence,
 	clockMinutes,
 	dayStartIn,
 	figureRefs,
@@ -398,5 +400,33 @@ describe("the cover", () => {
 		const a = parseDayArticle(`A day at the museum.\n\n## The museum\n\nYou stayed until it closed.\n\n${COVER}`);
 		expect(a.cover).toBeNull();
 		expect(a.blocks.map((b) => b.kind)).toEqual(["heading", "paragraph", "figure"]);
+	});
+});
+
+describe("sensitiveSentence", () => {
+	it("finds a sentence about a sensitive matter and leaves an ordinary one", () => {
+		expect(sensitiveSentence("You saw the doctor about your knee.")).toBe(true);
+		expect(sensitiveSentence("The talk with [⟦Nick⟧](/person/person_n) got tense near the end.")).toBe(true);
+		expect(sensitiveSentence("You and ⟦Nick⟧ talked late about faith.")).toBe(true);
+		expect(sensitiveSentence("You baked a pie and watched a film.")).toBe(false);
+		expect(sensitiveSentence("You walked to ⟦Ashgrove Museum⟧ in the rain.")).toBe(false);
+	});
+
+	it("reads whole words, so a word inside another is not a match", () => {
+		expect(sensitiveSentence("You fixed the courtyard gate.")).toBe(false);
+		expect(sensitiveSentence("You sent the still photos.")).toBe(false);
+	});
+});
+
+describe("abstractSentences", () => {
+	it("keeps the space after the lead word on the first sentence", () => {
+		expect(abstractSentences(" spent the day at home. Then a walk.")).toEqual([" spent the day at home.", "Then a walk."]);
+	});
+
+	it("cuts the Abstract into its sentences", () => {
+		expect(abstractSentences("A quiet Sunday at home. You saw Dr. Okafor about your knee.")).toEqual([
+			"A quiet Sunday at home.",
+			"You saw Dr. Okafor about your knee.",
+		]);
 	});
 });

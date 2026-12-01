@@ -1,4 +1,4 @@
-//! The `applet` tool: list, get, setup, edit, run and delete, chosen by its
+//! The `skill` tool: list, get, setup, edit, run and delete, chosen by its
 //! `action`. Setup lives in `skill_setup`; the rest wrap the same core
 //! helpers the HTTP layer uses in `crate::scheduler::skills` +
 //! `crate::skill_runner`.
@@ -15,7 +15,7 @@ use crate::scheduler::skills;
 use crate::server::yjs::YjsState;
 use virtues_registry::tools::SKILL_READ_ACTIONS;
 
-/// The `applet` tool's `action`.
+/// The `skill` tool's `action`.
 pub fn action(arguments: &serde_json::Value) -> Option<&str> {
     arguments.get("action").and_then(|v| v.as_str())
 }
@@ -25,7 +25,7 @@ pub fn is_read(arguments: &serde_json::Value) -> bool {
     action(arguments).is_some_and(|a| SKILL_READ_ACTIONS.contains(&a))
 }
 
-/// Run one `applet` call. A running skill may only read: it runs ungated,
+/// Run one `skill` call. A running skill may only read: it runs ungated,
 /// with nobody present to approve a change, so its own tool list offers list
 /// and get and this refuses anything else whatever the list says.
 pub async fn execute(
@@ -151,9 +151,6 @@ pub async fn get_skill(
         .get("id")
         .and_then(|v| v.as_str())
         .ok_or_else(|| ToolError::InvalidParameters("id is required".into()))?;
-    // An id from before ids became skill names resolves to the current one.
-    let current = skills::current_id(pool, id).await.map_err(map_err)?;
-    let id = current.as_str();
 
     let action = skills::get_skill(pool, id).await.map_err(map_err)?;
     let runs = skills::query_runs(pool, Some(id), None, 10)
@@ -176,9 +173,6 @@ pub async fn edit_skill(
         .get("id")
         .and_then(|v| v.as_str())
         .ok_or_else(|| ToolError::InvalidParameters("id is required".into()))?;
-    // An id from before ids became skill names resolves to the current one.
-    let current = skills::current_id(pool, id).await.map_err(map_err)?;
-    let id = current.as_str();
     let patch = arguments
         .get("patch")
         .cloned()
@@ -208,11 +202,8 @@ pub async fn delete_skill(
         .get("id")
         .and_then(|v| v.as_str())
         .ok_or_else(|| ToolError::InvalidParameters("id is required".into()))?;
-    // An id from before ids became skill names resolves to the current one.
-    let current = skills::current_id(pool, id).await.map_err(map_err)?;
-    let id = current.as_str();
 
-    // Full teardown (row + on-disk folder) lives in `applets::delete_applet`.
+    // Full teardown (row + on-disk folder) lives in `skills::delete_skill`.
     // The tool keeps the skill's data by default — dropping owned tables is a
     // user decision made on the delete confirm, not something the model does.
     skills::delete_skill(pool, id, false)
@@ -251,9 +242,6 @@ pub async fn run_skill(
         .get("id")
         .and_then(|v| v.as_str())
         .ok_or_else(|| ToolError::InvalidParameters("id is required".into()))?;
-    // An id from before ids became skill names resolves to the current one.
-    let current = skills::current_id(pool, id).await.map_err(map_err)?;
-    let id = current.as_str();
 
     let payload = with_date(arguments.get("payload").cloned(), arguments.get("date").and_then(|v| v.as_str()));
 
@@ -273,8 +261,8 @@ pub async fn run_skill(
         SkillRunStatus::BudgetExceeded => "budget_exceeded",
         SkillRunStatus::NotFound => "not_found",
         SkillRunStatus::Forbidden => "forbidden",
-        // Tool-call dispatch awaits the full run via `run_applet`, never
-        // `run_applet_detached`, so this arm is unreachable in practice.
+        // Tool-call dispatch awaits the full run via `run_skill`, never
+        // `run_skill_detached`, so this arm is unreachable in practice.
         SkillRunStatus::Running => "running",
     };
 

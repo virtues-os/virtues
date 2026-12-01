@@ -95,15 +95,12 @@ export class ToolSideEffects {
 	collectNewSites(messages: Message[]): BuiltSite[] {
 		return this.#sites.collect(messages, (part) => {
 			const setup =
-				part.type === "tool-setup_applet" ||
-				((part.type === "tool-skill" || part.type === "tool-applet") &&
-					(part as { input?: { action?: string } }).input?.action === "setup");
+				part.type === "tool-skill" && (part as { input?: { action?: string } }).input?.action === "setup";
 			if (!setup) return null;
 			const output = part.output as
-				| { skill_id?: string; 'applet_id'?: string; name?: string; has_view?: boolean; status?: string }
+				| { skill_id?: string; name?: string; has_view?: boolean; status?: string }
 				| undefined;
-			// `applet_id` in a chat from before the rename to skills.
-			const id = output?.skill_id ?? output?.['applet_id'];
+			const id = output?.skill_id;
 			if (!id || !output?.has_view) return null;
 			if (output.status !== "created" && output.status !== "updated") return null;
 			return { skillId: id, name: output.name ?? "" };

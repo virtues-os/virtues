@@ -4,12 +4,12 @@
 	 * the screen where the thumb is.
 	 *
 	 * Chat comes first. After it come the doors the owner arranged on the
-	 * desktop that are places of their own: Inbox, Pages and Wiki, in that
-	 * owner's order, without the ones they hid. Create is a menu and has no
-	 * place to open, and Bookmarks is left off the phone's bar.
+	 * desktop that are places of their own: Inbox, Tasks, Pages and Wiki, in
+	 * the owner's order, without the ones they hid. Create is a menu and has
+	 * no place to open, and Bookmarks is left off the phone's bar.
 	 *
-	 * The lit door is the place the open view belongs to, so a thread or a
-	 * task lights Inbox and a day lights Wiki. Tapping a door opens that
+	 * The lit door is the place the open view belongs to, so a thread lights
+	 * Inbox, a task lights Tasks and a day lights Wiki. Tapping a door opens that
 	 * place's front, which is also the way back from anything inside it.
 	 * Wiki opens on yesterday's page, and that page's Browse opens the
 	 * Wiki's front.
@@ -33,7 +33,8 @@
 
 	/** The desktop's doors that are places on the phone, by door id. */
 	const PLACES: Partial<Record<DoorId, Place>> = {
-		threads: { route: "/inbox", holds: (r) => /^\/(inbox|threads?|task|insight)([/?]|$)/.test(r) },
+		threads: { route: "/inbox", holds: (r) => /^\/(inbox|threads?|insight)([/?]|$)/.test(r) },
+		tasks: { route: "/tasks", holds: (r) => /^\/tasks?([/?]|$)/.test(r) },
 		pages: { route: "/page", holds: (r) => /^\/page([/?]|$)/.test(r) },
 		wiki: {
 			// Yesterday's page, the newest day your server can have written:

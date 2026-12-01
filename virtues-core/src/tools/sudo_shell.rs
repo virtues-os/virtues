@@ -375,10 +375,10 @@ mod tests {
             ]
         );
         assert_eq!(
-            database_env("postgresql://virtues_applet_writer:x@localhost/virtues?host=/run/postgresql"),
+            database_env("postgresql://virtues_skill_writer:x@localhost/virtues?host=/run/postgresql"),
             vec![
                 ("PGHOST", "/run/postgresql".to_string()),
-                ("PGUSER", "virtues_applet_writer".to_string()),
+                ("PGUSER", "virtues_skill_writer".to_string()),
                 ("PGDATABASE", "virtues".to_string()),
             ]
         );

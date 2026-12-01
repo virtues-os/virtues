@@ -211,14 +211,7 @@ pub async fn fork_handler(
 }
 
 /// `GET /api/skills/:id/source/*path` — one file, as text.
-pub async fn file_handler(
-    axum::extract::State(state): axum::extract::State<crate::server::webhook::AppState>,
-    Path((skill_id, rel)): Path<(String, String)>,
-) -> Response {
-    let skill_id = match crate::scheduler::skills::current_id(state.db.pool(), &skill_id).await {
-        Ok(id) => id,
-        Err(e) => return e.into_response(),
-    };
+pub async fn file_handler(Path((skill_id, rel)): Path<(String, String)>) -> Response {
     let Some((root, _)) = skill_dir(&skill_id) else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -299,7 +292,7 @@ mod tests {
     #[test]
     fn walk_skips_dotdirs_and_symlinks() {
         let base = std::env::temp_dir().join(format!("vsrc-{}", std::process::id()));
-        let skill = base.join("applet");
+        let skill = base.join("tide-log");
         let outside = base.join("outside");
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(skill.join(".git")).unwrap();

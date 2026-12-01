@@ -92,6 +92,14 @@ pub fn routes() -> Router<AppState> {
         .route("/api/notes/:key", get(note_handler))
         .route("/api/notes/:key/dismiss", post(dismiss_note_handler).delete(restore_note_handler))
         .route("/api/notes/:key/mute", post(mute_note_handler).delete(unmute_note_handler))
+        // What waits on you that has no row of its own (`api::inbox`):
+        // messages, mail and invites, with Done, Later and the way back.
+        .route("/api/inbox/waiting", get(inbox_waiting_handler))
+        .route("/api/inbox/waiting/:key/done", post(inbox_done_handler))
+        .route("/api/inbox/waiting/:key/later", post(inbox_later_handler))
+        .route("/api/inbox/waiting/:key/mark", delete(inbox_unmark_handler))
+        .route("/api/inbox/rules", get(inbox_rules_handler).post(add_inbox_rule_handler))
+        .route("/api/inbox/rules/:id", delete(remove_inbox_rule_handler))
         .route(
             "/api/threads/:id",
             get(get_thread_handler)
@@ -524,6 +532,50 @@ pub async fn thread_week_handler(
     api_response(crate::api::thread_week::week(pool, start).await)
 }
 
+/// GET /api/inbox/waiting - Messages, mail and invites that wait on you
+pub async fn inbox_waiting_handler(State(state): State<AppState>) -> Response {
+    api_response(crate::api::inbox::waiting(state.db.pool()).await)
+}
+
+/// POST /api/inbox/waiting/:key/done - You answered it where your server cannot see
+pub async fn inbox_done_handler(State(state): State<AppState>, Path(key): Path<String>) -> Response {
+    api_response(crate::api::inbox::done(state.db.pool(), &key).await)
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct InboxLaterBody {
+    pub remind_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// POST /api/inbox/waiting/:key/later - Out of the Inbox until `remind_at`
+pub async fn inbox_later_handler(
+    State(state): State<AppState>,
+    Path(key): Path<String>,
+    Json(body): Json<InboxLaterBody>,
+) -> Response {
+    api_response(crate::api::inbox::later(state.db.pool(), &key, body.remind_at).await)
+}
+
+/// DELETE /api/inbox/waiting/:key/mark - Undo Done or Later
+pub async fn inbox_unmark_handler(State(state): State<AppState>, Path(key): Path<String>) -> Response {
+    api_response(crate::api::inbox::unmark(state.db.pool(), &key).await)
+}
+
+/// GET /api/inbox/rules - What you told your Inbox, newest first
+pub async fn inbox_rules_handler(State(state): State<AppState>) -> Response {
+    api_response(crate::api::inbox::rules(state.db.pool()).await)
+}
+
+/// POST /api/inbox/rules - Don't bring this kind, from this person or sender, or for this thread
+pub async fn add_inbox_rule_handler(State(state): State<AppState>, Json(body): Json<crate::api::inbox::NewRule>) -> Response {
+    api_response(crate::api::inbox::add_rule(state.db.pool(), body).await)
+}
+
+/// DELETE /api/inbox/rules/:id - Undo a rule
+pub async fn remove_inbox_rule_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    api_response(crate::api::inbox::remove_rule(state.db.pool(), &id).await)
+}
+
 #[derive(Debug, serde::Deserialize)]
 pub struct NotesQuery {
     /// `true` lists the notes set aside with "Not now" instead.
@@ -679,15 +731,12 @@ pub async fn create_publication_handler(
 
 #[derive(Debug, Deserialize)]
 pub struct PreviewQuery {
-    /// `applet_id` is the name a caller from before the rename to skills
-    /// sends. TODO(2026-11-30): drop the alias in release B.
-    #[serde(alias = "applet_id")]
     pub skill_id: Option<String>,
     pub page_id: Option<String>,
     pub chat_id: Option<String>,
 }
 
-/// GET /api/publications/preview?applet_id= | ?page_id= | ?chat_id= — what sharing would send.
+/// GET /api/publications/preview?skill_id= | ?page_id= | ?chat_id= — what sharing would send.
 pub async fn preview_publication_handler(
     State(state): State<AppState>,
     Query(q): Query<PreviewQuery>,

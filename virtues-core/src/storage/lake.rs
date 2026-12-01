@@ -112,7 +112,7 @@ pub const SKILLS_FOLDER: &str = "skills";
 const FORMER_SKILLS_FOLDER: &str = "applets";
 
 /// Move `applets/` in the lake to `skills/`, with the `storage_key`s of the
-/// files indexed under it, once (agents/plan/applet-removal-plan.md, slice 7,
+/// files indexed under it, once (agents/record/skill-rename.md, slice 7,
 /// piece 2). The folder and the rows move together so no row names a file
 /// that is not there. Runs before reconcile at startup, so before any skill
 /// runs; afterwards there is no `applets/` and it does nothing.

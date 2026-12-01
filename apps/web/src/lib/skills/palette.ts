@@ -173,12 +173,12 @@ export function skillGlyph(a: Pick<Skill, 'origin' | 'has_face' | 'config'>): st
 	if (typeof delivers === 'string' && DELIVERS_GLYPH[delivers]) return DELIVERS_GLYPH[delivers];
 	if (a.has_face) return 'dashboard';
 	if (typeof a.config?.chat_id === 'string' && a.config.chat_id) return 'chats';
-	return 'applets';
+	return 'skills';
 }
 
 /**
  * Where a skill's work goes, in words, for the table's "Goes to" column.
- * The same reading as `appletGlyph`, so the icon and the words agree.
+ * The same reading as `skillGlyph`, so the icon and the words agree.
  */
 export function skillDestination(a: Pick<Skill, 'origin' | 'has_face' | 'config'>): string {
 	const glyph = skillGlyph(a);

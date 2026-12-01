@@ -7,7 +7,7 @@
 //! context, first [`MAX_ROWS`] of them and the total. No rows means there is
 //! nothing to do: with a prompt after it the run is recorded as skipped and
 //! no model is called. A program after it gets the rows as `gate` in its
-//! input. The design is in agents/plan/applet-removal-plan.md, rule 1.
+//! input. The design is in agents/build/skill-shape.md, rule 1.
 
 use crate::error::{Error, Result};
 

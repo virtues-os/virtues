@@ -32,6 +32,7 @@
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::time::Duration;
 use url::Url;
 
 use crate::model::PairedBox;
@@ -66,22 +67,6 @@ struct ConsumeResponse {
     /// Device-anchored webhook mapping, e.g. `{"ios_ingest": "ios-ingest.dev_…"}`.
     #[serde(default)]
     skill_ids: std::collections::HashMap<String, String>,
-    /// The same map under its name before the rename to skills, which is all
-    /// a server from before release A sends. Two fields, not an alias: a
-    /// server that sends both would make an alias a duplicate field.
-    #[serde(default, rename = "applet_ids")]
-    former_ids: std::collections::HashMap<String, String>,
-}
-
-impl ConsumeResponse {
-    /// The device's skill ids, from whichever key the server sent.
-    fn ids(&mut self) -> std::collections::HashMap<String, String> {
-        if self.skill_ids.is_empty() {
-            std::mem::take(&mut self.former_ids)
-        } else {
-            std::mem::take(&mut self.skill_ids)
-        }
-    }
 }
 
 /// A device identity minted for a pairing whose consume exchange rides another
@@ -160,7 +145,7 @@ pub fn finish_consume(
         .find(|a| a.is_ipv4())
         .map(|a| format!("http://{}:8000", a.ip()))
         .unwrap_or_else(|| "http://virtues.local:8000".to_string());
-    let skill_ids = parsed.ids();
+    let skill_ids = std::mem::take(&mut parsed.skill_ids);
     let rec = PairedBox {
         box_url,
         device_id: parsed.device_id,
@@ -216,6 +201,9 @@ pub fn install_id(dir: &std::path::Path) -> Option<String> {
 /// `expected_server_id` is the server id a scanned QR carried. With one, a
 /// reply that names any other id, or none, is refused and nothing is stored
 /// (see the module docs). `None` for a typed code.
+///
+/// When the server can't be reached at `origin` and `expected_server_id` is
+/// given, the pairing goes through the relay instead ([`consume_over_relay`]).
 pub async fn consume(
     store: &dyn BoxStore,
     origin: &str,
@@ -223,6 +211,189 @@ pub async fn consume(
     kind: &str,
     device_info: serde_json::Value,
     expected_server_id: Option<&str>,
+) -> Result<PairedBox> {
+    consume_via(store, origin, token, kind, device_info, expected_server_id, &RelayRoute::default()).await
+}
+
+/// How a pairing reaches a server through the relay: which relay, and the
+/// iroh port to try at the QR's address first. [`consume`] uses the defaults;
+/// tests point it at an in-process server.
+struct RelayRoute {
+    relay_url: Option<virtues_iroh::RelayUrl>,
+    iroh_port: u16,
+}
+
+impl Default for RelayRoute {
+    fn default() -> Self {
+        Self {
+            relay_url: virtues_iroh::DEFAULT_RELAY_URL.parse().ok(),
+            iroh_port: virtues_iroh::DEFAULT_IROH_PORT,
+        }
+    }
+}
+
+/// The whole limit on the direct attempt, and its connect limit without a
+/// relay to fall back to.
+const DIRECT_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// The direct attempt's connect limit when the relay comes next.
+const DIRECT_CONNECT_WITH_RELAY: Duration = Duration::from_secs(5);
+
+/// The limit on the whole relay attempt: finding the server, the request and
+/// the reply. A server homed on the relay answered in under a second when
+/// this was measured; the rest is room for a slow phone network. With the
+/// direct attempt before it, a server that is off is reported in about 15 s.
+const RELAY_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// What a failed relay attempt says when the server never answered. The app
+/// matches on it to word the failure (`setup/pairing.ts`, `connect.html`).
+pub const RELAY_UNREACHABLE: &str = "couldn't reach the server through the relay";
+
+/// What a failed relay attempt says when the server answered but has no
+/// `virtues/pair/1`: it is older than pairing through the relay. The app
+/// matches on it too.
+pub const RELAY_UNSUPPORTED: &str = "the server doesn't take pairing through the relay";
+
+/// Why the direct attempt failed: the server was never reached, or it
+/// answered with a refusal that the relay would only repeat.
+enum Direct {
+    Unreachable(anyhow::Error),
+    Answered(anyhow::Error),
+}
+
+/// `POST /api/pair/consume` to the server's address.
+async fn consume_direct(client: &reqwest::Client, origin: &str, body: &ConsumeRequest) -> Result<ConsumeResponse, Direct> {
+    let url = format!("{origin}/api/pair/consume");
+    let unreachable = |e: &reqwest::Error| e.is_connect() || e.is_timeout();
+    // Retry ONCE on a transport error (lost response). Idempotent enough: a
+    // second consume of an already-consumed token just fails and the user
+    // re-pairs with a fresh code. A connection that never opened is not
+    // retried, since the relay is the better second try.
+    let resp = match client.post(&url).json(body).send().await {
+        Ok(r) => r,
+        Err(e) if e.is_connect() => {
+            return Err(Direct::Unreachable(anyhow!(e).context(format!("POST {url}"))));
+        }
+        Err(_) => match client.post(&url).json(body).send().await {
+            Ok(r) => r,
+            Err(e) => {
+                let gone = unreachable(&e);
+                let e = anyhow!(e).context(format!("POST {url}"));
+                return Err(if gone { Direct::Unreachable(e) } else { Direct::Answered(e) });
+            }
+        },
+    };
+
+    let status = resp.status();
+    if !status.is_success() {
+        let text = resp.text().await.unwrap_or_default();
+        return Err(Direct::Answered(anyhow!("pair failed: {status} — {text}")));
+    }
+    resp.json()
+        .await
+        .context("decode /api/pair/consume response")
+        .map_err(Direct::Answered)
+}
+
+/// `POST /api/pair/consume` to the server through the relay, on
+/// `virtues/pair/1` (`virtues_iroh::serve_with_pairing`).
+///
+/// The server is dialed by the id the QR carried, and the dial is made with
+/// `seed`, the key this device is about to pair as: the server refuses a
+/// request that enrolls any key other than the one that connected. The QR's
+/// address goes along as a direct path for iroh to try.
+async fn consume_over_relay(
+    seed: &[u8; 32],
+    body: &ConsumeRequest,
+    server_id: &str,
+    origin: &str,
+    route: &RelayRoute,
+) -> Result<ConsumeResponse> {
+    let server: virtues_iroh::EndpointId = server_id
+        .trim()
+        .to_ascii_lowercase()
+        .parse()
+        .map_err(|_| anyhow!("the scanned server id is not a server key"))?;
+    let mut addr = virtues_iroh::EndpointAddr::new(server);
+    if let Some(relay) = &route.relay_url {
+        addr = addr.with_relay_url(relay.clone());
+    }
+    if let Some(ip) = Url::parse(origin).ok().and_then(|u| match u.host() {
+        Some(url::Host::Ipv4(v4)) => Some(std::net::IpAddr::V4(v4)),
+        Some(url::Host::Ipv6(v6)) => Some(std::net::IpAddr::V6(v6)),
+        _ => None,
+    }) {
+        addr = addr.with_ip_addr(std::net::SocketAddr::new(ip, route.iroh_port));
+    }
+
+    let json = serde_json::to_vec(body).context("encode consume body")?;
+    let endpoint = virtues_iroh::build_endpoint(virtues_iroh::SecretKey::from_bytes(seed), route.relay_url.clone(), None)
+        .await
+        .context("start this device's iroh endpoint")?;
+    let result = tokio::time::timeout(RELAY_TIMEOUT, exchange_over_relay(&endpoint, addr, &json)).await;
+    // Closing waits for the endpoint's connections to wind down, about 3 s
+    // after a dial that found nobody. The answer is already in hand, so the
+    // close runs on its own instead of holding the person's screen.
+    tokio::spawn(async move { endpoint.close().await });
+    let (status, text) = match result {
+        Ok(r) => r?,
+        Err(_) => bail!("{RELAY_UNREACHABLE} (no answer in {}s)", RELAY_TIMEOUT.as_secs()),
+    };
+    if !(200..300).contains(&status) {
+        bail!("pair failed: {status} — {text}");
+    }
+    serde_json::from_str(&text).context("decode /api/pair/consume response")
+}
+
+/// One request and its reply on a `virtues/pair/1` connection.
+async fn exchange_over_relay(
+    endpoint: &virtues_iroh::Endpoint,
+    addr: virtues_iroh::EndpointAddr,
+    json: &[u8],
+) -> Result<(u16, String)> {
+    let conn = endpoint
+        .connect(addr, virtues_iroh::PAIR_ALPN)
+        .await
+        .map_err(|e| refused_or_unreachable(&e.to_string()))?;
+    let (mut send, mut recv) = conn.open_bi().await.map_err(|e| refused_or_unreachable(&e.to_string()))?;
+    let mut raw = format!(
+        "POST /api/pair/consume HTTP/1.1\r\nHost: virtues\r\nContent-Type: application/json\r\n\
+         Content-Length: {}\r\nConnection: close\r\n\r\n",
+        json.len()
+    )
+    .into_bytes();
+    raw.extend_from_slice(json);
+    // The send half stays open until the reply is in: on a bi-stream a FIN
+    // reads to the server's hyper as the peer leaving, and it aborts before
+    // answering (`virtues_iroh::VirtuesIrohClient::request`).
+    send.write_all(&raw).await.map_err(|e| anyhow!("{RELAY_UNREACHABLE}: {e}"))?;
+    let resp = recv
+        .read_to_end(64 * 1024)
+        .await
+        .map_err(|e| refused_or_unreachable(&e.to_string()))?;
+    let _ = send.finish();
+    conn.close(0u32.into(), b"done");
+    crate::handoff::split_response(&resp)
+}
+
+/// A relay failure in the words the app matches on. A server without
+/// `virtues/pair/1` fails the handshake for want of a shared protocol.
+fn refused_or_unreachable(e: &str) -> anyhow::Error {
+    if e.contains("no application protocol") || e.contains("peer doesn't support any known protocol") {
+        anyhow!("{RELAY_UNSUPPORTED} ({e})")
+    } else {
+        anyhow!("{RELAY_UNREACHABLE}: {e}")
+    }
+}
+
+async fn consume_via(
+    store: &dyn BoxStore,
+    origin: &str,
+    token: &str,
+    kind: &str,
+    device_info: serde_json::Value,
+    expected_server_id: Option<&str>,
+    route: &RelayRoute,
 ) -> Result<PairedBox> {
     let origin = origin.trim_end_matches('/').to_string();
     let token: String = token.chars().filter(|c| !c.is_whitespace()).collect();
@@ -244,40 +415,32 @@ pub async fn consume(
         device_node_id,
     };
 
+    // With a server id to dial, the direct attempt gets a short connect limit,
+    // because the relay is the next thing to try.
+    let connect_limit = if expected_server_id.is_some() { DIRECT_CONNECT_WITH_RELAY } else { DIRECT_TIMEOUT };
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(15))
+        .timeout(DIRECT_TIMEOUT)
+        .connect_timeout(connect_limit)
         .build()?;
 
-    let url = format!("{origin}/api/pair/consume");
-    // Retry ONCE on a transport error (lost response). Idempotent enough: a
-    // second consume of an already-consumed token just fails and the user
-    // re-pairs with a fresh code.
-    let resp = match client.post(&url).json(&body).send().await {
-        Ok(r) => r,
-        Err(_) => client
-            .post(&url)
-            .json(&body)
-            .send()
-            .await
-            .with_context(|| format!("POST {url}"))?,
+    let mut parsed = match consume_direct(&client, &origin, &body).await {
+        Ok(parsed) => parsed,
+        // The server could not be reached at its address, and the QR named
+        // it: dial it by that id through the relay, as the key it will pair.
+        Err(Direct::Unreachable(direct)) => match expected_server_id {
+            Some(id) => consume_over_relay(&seed, &body, id, &origin, route)
+                .await
+                .map_err(|relay| anyhow!("pair failed: {relay:#} (direct: {direct:#})"))?,
+            None => return Err(direct),
+        },
+        Err(Direct::Answered(e)) => return Err(e),
     };
-
-    let status = resp.status();
-    if !status.is_success() {
-        let text = resp.text().await.unwrap_or_default();
-        bail!("pair failed: {status} — {text}");
-    }
-
-    let mut parsed: ConsumeResponse = resp
-        .json()
-        .await
-        .context("decode /api/pair/consume response")?;
 
     if let Some(expected) = expected_server_id {
         check_pinned(expected, parsed.box_node_id.as_deref(), &origin)?;
     }
 
-    let skill_ids = parsed.ids();
+    let skill_ids = std::mem::take(&mut parsed.skill_ids);
     let rec = PairedBox {
         box_url: origin,
         device_id: parsed.device_id,
@@ -603,6 +766,85 @@ mod tests {
         assert!(line.starts_with("POST /api/pair/consume "), "{line}");
     }
 
+    /// An in-process server with no relay: `virtues/pair/1` (unless `old`)
+    /// answering consume with its own id, after checking the enrolled key is
+    /// the connecting key as the real server does. Returns the server's id,
+    /// its iroh port, and the endpoint, which the test keeps alive.
+    async fn iroh_server(old: bool) -> (String, u16, virtues_iroh::Endpoint) {
+        use axum::{extract::Extension, routing::post, Json, Router};
+        let ep = virtues_iroh::build_endpoint(virtues_iroh::SecretKey::from_bytes(&[if old { 8u8 } else { 9u8 }; 32]), None, None)
+            .await
+            .unwrap();
+        let id = ep.id().to_string();
+        let port = ep.bound_sockets().iter().find(|s| s.is_ipv4()).map(|s| s.port()).unwrap();
+        let reply_id = id.clone();
+        let pairing = Router::new().route(
+            "/api/pair/consume",
+            post(move |Extension(virtues_iroh::PairingPeer(peer)): Extension<virtues_iroh::PairingPeer>,
+                       Json(body): Json<serde_json::Value>| {
+                let reply_id = reply_id.clone();
+                async move {
+                    if body["device_node_id"].as_str() != Some(peer.to_string().as_str()) {
+                        return (axum::http::StatusCode::BAD_REQUEST, Json(serde_json::json!({"error": "device_key_mismatch"})));
+                    }
+                    (axum::http::StatusCode::OK, Json(serde_json::json!({
+                        "device_id": "dev_1",
+                        "box_node_id": reply_id,
+                        "box_direct_addrs": ["192.168.1.20:51820"],
+                    })))
+                }
+            }),
+        );
+        let allow: std::sync::Arc<dyn virtues_iroh::AllowPolicy> = std::sync::Arc::new(virtues_iroh::StaticAllow::new([]));
+        let router = virtues_iroh::serve_with_pairing(ep.clone(), Router::new(), allow, (!old).then_some(pairing));
+        std::mem::forget(router);
+        (id, port, ep)
+    }
+
+    /// Nothing listens here, so a direct attempt fails to connect at once.
+    const NOBODY: &str = "http://127.0.0.1:1";
+
+    /// A server the phone can't reach at its address is paired with through
+    /// the relay, dialed by the scanned id, as the key the phone stores.
+    #[tokio::test]
+    async fn an_unreachable_server_is_paired_through_the_relay() {
+        let (id, port, _ep) = iroh_server(false).await;
+        let store = Memory::default();
+        let route = RelayRoute { relay_url: None, iroh_port: port };
+        let origin = NOBODY.to_string();
+        let rec = consume_via(&store, &origin, "123 456", "mobile_app", serde_json::json!({}), Some(&id), &route)
+            .await
+            .expect("pairs through the relay");
+        assert_eq!(rec.box_node_id.as_deref(), Some(id.as_str()));
+        assert_eq!(rec.box_url, origin, "the address stays the QR's");
+        let stored = store.load().unwrap().expect("stored");
+        assert!(stored.device_secret_hex.is_some());
+    }
+
+    /// A server too old for `virtues/pair/1` says so, in words the app
+    /// matches on, along with why the direct attempt failed.
+    #[tokio::test]
+    async fn an_old_server_says_it_takes_no_relay_pairing() {
+        let (id, port, _ep) = iroh_server(true).await;
+        let route = RelayRoute { relay_url: None, iroh_port: port };
+        let err = consume_via(&Memory::default(), NOBODY, "123456", "mobile_app", serde_json::json!({}), Some(&id), &route)
+            .await
+            .unwrap_err();
+        let err = format!("{err:#}");
+        assert!(err.contains(RELAY_UNSUPPORTED), "{err}");
+        assert!(err.contains("direct:"), "{err}");
+    }
+
+    /// A typed code carries no server id, so it stays direct only.
+    #[tokio::test]
+    async fn a_typed_code_never_tries_the_relay() {
+        let err = consume_via(&Memory::default(), NOBODY, "123456", "mobile_app", serde_json::json!({}), None, &RelayRoute::default())
+            .await
+            .unwrap_err();
+        let err = format!("{err:#}");
+        assert!(!err.contains(RELAY_UNREACHABLE) && !err.contains(RELAY_UNSUPPORTED), "{err}");
+    }
+
     #[test]
     fn a_pin_refuses_any_other_server() {
         let id = "ab".repeat(32);
@@ -613,22 +855,5 @@ mod tests {
         let none = check_pinned(&id, None, "http://10.0.0.5:8000").unwrap_err().to_string();
         assert!(none.contains(NOT_THE_SCANNED_SERVER), "{none}");
         assert!(!same_server("", ""), "an empty id names no server");
-    }
-}
-
-#[cfg(test)]
-mod skill_ids_tests {
-    use super::*;
-
-    /// A server from release A on sends both keys; one from before sends only
-    /// `applet_ids`. Either way the device keeps the map.
-    #[test]
-    fn the_reply_gives_skill_ids_or_falls_back_to_skill_ids() {
-        let both = r#"{"device_id": "dev_1", "skill_ids": {"ios_ingest": "ios-ingest.dev_1"}, "applet_ids": {"ios_ingest": "ios-ingest.dev_1"}}"#;
-        let mut r: ConsumeResponse = serde_json::from_str(both).unwrap();
-        assert_eq!(r.ids().get("ios_ingest").map(String::as_str), Some("ios-ingest.dev_1"));
-        let before = r#"{"device_id": "dev_1", "applet_ids": {"ios_ingest": "applet_ios_ingest_dev_1"}}"#;
-        let mut r: ConsumeResponse = serde_json::from_str(before).unwrap();
-        assert_eq!(r.ids().get("ios_ingest").map(String::as_str), Some("applet_ios_ingest_dev_1"));
     }
 }

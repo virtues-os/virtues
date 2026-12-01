@@ -5,7 +5,8 @@
 	 *   Active    open threads
 	 *   Archived  threads you finished or archived
 	 *
-	 * Tasks and insights live in the Inbox. A click opens a thread, J and K
+	 * Graph, beside the tabs, shows the same threads as a field of points.
+	 * Tasks live in Tasks. The sidebar's Threads heading opens this page. A click opens a thread, J and K
 	 * walk the list, Enter opens the chosen one, F2 renames it, C makes a new
 	 * thread. A row takes a dropped chat, page or pin.
 	 */
@@ -31,9 +32,24 @@
 		REF_DRAG_TYPE,
 	} from '$lib/utils/projectActions';
 	import { renameRef } from '$lib/refs/identity.svelte';
+	import { windowShellStore } from '$lib/stores/window-shell.svelte';
+	import { tasksStore } from '$lib/stores/tasks.svelte';
+	import { notesStore } from '$lib/stores/notes.svelte';
+	import { taskDay, taskWhen } from '$lib/tasks/due';
+	import Icon from '$lib/components/Icon.svelte';
+	import InboxView from './InboxView.svelte';
 	import { onMount } from 'svelte';
 
-	let { tab: _tab, active = false }: { tab: Tab; active?: boolean } = $props();
+	let { tab, active = false }: { tab: Tab; active?: boolean } = $props();
+
+	/**
+	 * The page's two views: this List, and the Graph (`?view=graph`), which
+	 * is the split page the Inbox and Tasks draw, with the Graph alone.
+	 */
+	const graph = $derived(new URLSearchParams(tab.route.split('?')[1] ?? '').get('view') === 'graph');
+	function showGraph() {
+		windowShellStore.updateTab(tab.id, { route: '/threads?view=graph' });
+	}
 
 	type Filter = 'active' | 'archived';
 	const FILTERS: { id: Filter; label: string }[] = [
@@ -44,7 +60,29 @@
 
 	onMount(() => {
 		projectStore.load();
+		void tasksStore.load();
+		notesStore.start();
+		return () => notesStore.stop();
 	});
+
+	/**
+	 * What a thread's row says under its name: the newest thing your server
+	 * noticed about it, else its next task and that task's day. A thread with
+	 * neither says where it stands, if you wrote that.
+	 */
+	function rowLine(p: ProjectSummary): { insight: boolean; text: string } | null {
+		const note = notesStore.about(`/thread/${p.id}`)[0];
+		if (note) return { insight: true, text: note.title || note.text };
+		const next = tasksStore.open
+			.filter((t) => t.thread_id === p.id)
+			.sort((a, b) => (taskDay(a) ?? '9').localeCompare(taskDay(b) ?? '9'))[0];
+		if (next) {
+			const when = taskWhen(next);
+			return { insight: false, text: when ? `${next.title}, ${when}` : next.title };
+		}
+		const said = p.current_status || p.instructions;
+		return said ? { insight: false, text: said } : null;
+	}
 
 	const firstLoad = $derived(!projectStore.loaded && projectStore.loading);
 	const rows = $derived<ProjectSummary[]>(filter === 'archived' ? projectStore.archived : projectStore.projects);
@@ -70,7 +108,7 @@
 	}
 
 	function onKey(e: KeyboardEvent) {
-		if (!active || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+		if (!active || graph || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
 		if (e.key === 'Enter' && e.target instanceof Element && e.target.closest('button, a, [role="dialog"]')) return;
 		if (newTaskDialog.isOpen || newThreadDialog.isOpen || dialogStore.pending) return;
 		const target = e.target;
@@ -146,12 +184,18 @@
 	/>
 {/snippet}
 
+{#if graph}
+<InboxView {tab} {active} home="threads" />
+{:else}
 <Page title="Threads" maxWidth="medium" {heading}>
 
-	<div class="filters" role="tablist" aria-label="Show">
-		{#each FILTERS as f (f.id)}
-			<button class="vt" role="tab" aria-selected={filter === f.id} onclick={() => (filter = f.id)}>{f.label}</button>
-		{/each}
+	<div class="tools">
+		<div class="filters" role="tablist" aria-label="Show">
+			{#each FILTERS as f (f.id)}
+				<button class="vt" role="tab" aria-selected={filter === f.id} onclick={() => (filter = f.id)}>{f.label}</button>
+			{/each}
+		</div>
+		<button type="button" class="vt" onclick={showGraph}>Graph</button>
 	</div>
 
 	{#if firstLoad}
@@ -171,6 +215,7 @@
 	{:else}
 		<div class="rows" role="listbox" tabindex="-1" aria-label="Threads">
 			{#each rows as p (p.id)}
+				{@const line = rowLine(p)}
 				<div
 					id={`thread-row-${p.id}`}
 					class="row"
@@ -229,10 +274,12 @@
 						{:else}
 							<span class="name">{p.name || 'Untitled thread'}</span>
 						{/if}
-						<span class="line">
-							{p.is_adding_automatic ? 'Gathers on its own.' : 'You file things here.'}
-							{#if p.current_status || p.instructions}{p.current_status || p.instructions}{/if}
-						</span>
+						{#if line}
+							<span class="line" class:insight={line.insight}>
+								{#if line.insight}<Icon icon="mynaui:sparkles" width="14" />{/if}
+								{line.text}
+							</span>
+						{/if}
 					</span>
 					<span class="when">
 						{p.archived_at ? `${outcomeLabel(p)} ${dayOf(p.archived_at)}` : formatRelativeTimestamp(p.updated_at)}
@@ -242,12 +289,19 @@
 		</div>
 	{/if}
 </Page>
+{/if}
 
 <style>
+	.tools {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 4px;
+		margin: 24px 0 8px;
+	}
 	.filters {
 		display: flex;
 		gap: 4px;
-		margin: 24px 0 8px;
 	}
 	.vt {
 		height: 28px;
@@ -343,6 +397,14 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+	/* Something your server noticed wears its mark, in the accent like the
+	   thread page's insights. */
+	.line.insight :global(svg) {
+		display: inline-block;
+		vertical-align: -2px;
+		margin-right: 4px;
+		color: var(--color-primary);
 	}
 	.when {
 		flex: none;

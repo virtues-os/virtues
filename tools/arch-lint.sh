@@ -196,7 +196,7 @@ if [ -d "services/virtues-atlas/migrations" ]; then
     fi
 fi
 
-# Applets must not build a bare reqwest client.
+# Skills must not build a bare reqwest client.
 #
 # `skills/Cargo.toml` builds reqwest with `rustls-tls-no-provider`, so a bare
 # `reqwest::Client::new()` compiles fine and then PANICS ("No provider set") on
@@ -212,7 +212,7 @@ if [ -d "skills" ]; then
         || true)
     if [ -n "$violations" ]; then
         report \
-            "applet builds its own reqwest client" \
+            "skill builds its own reqwest client" \
             "reqwest is built rustls-tls-no-provider here, so a bare client panics 'No provider set' on first use — at runtime, on a box. Use virtues_skills::http_client()." \
             "$violations"
     fi

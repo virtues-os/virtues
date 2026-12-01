@@ -30,10 +30,6 @@ import { mobileLayout } from '$lib/stores/mobileLayout.svelte';
 export type { Tab, TabType, PaneState };
 export { parseRoute };
 
-/** Tab types saved before the rename to skills, and what each is now. A
- *  site's view once had a tab type of its own; it opens on the site's page. */
-// TODO(2026-11-30): drop in release B of agents/plan/applet-removal-plan.md.
-const FORMER_TAB_TYPES: Record<string, TabType> = { applets: 'skills', applet: 'skill', 'applet-view': 'skill' };
 
 // ============================================================================
 // Types
@@ -440,10 +436,6 @@ class WindowShellStore {
 					const migratedPanes = data.panes.map((pane: PaneState) => {
 						const seenIds = new Set<string>();
 						const uniqueTabs = pane.tabs
-							.map((tab: Tab) => {
-								const type = FORMER_TAB_TYPES[tab.type as string];
-								return type ? { ...tab, type } : tab;
-							})
 							// A tab whose view no longer exists restores as nothing
 							// rather than as "Unknown View".
 							.filter((tab: Tab) => tab.type in tabRegistry)

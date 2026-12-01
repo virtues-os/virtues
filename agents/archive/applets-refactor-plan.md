@@ -1,5 +1,11 @@
 # Applets: make scheduled applets run reliably and show their results
 
+> Archived 2026-11-30. Slice 0's fixes, the auto-allow decision and runs that
+> start clean were built through [applet-shape.md](applet-shape.md), and the
+> list and page were rebuilt as Sites and Server tasks
+> ([task-skill-site-plan.md](task-skill-site-plan.md)). Kept for the user
+> report and the decisions.
+
 **Status:** Planned 2026-10-06. Nothing built. Written against `wave` after an
 audit of the whole applets surface (10 areas, each finding checked against the
 code by a second reader). File and line links below are from that day.
@@ -166,7 +172,7 @@ Syncs and ingest under their connection in Sources; upkeep in System. The
 | How slice 0 ships before 2026-10-25: hotfix from the stable tag, or next stable from `staging` | Needs the owner; either works if it lands in time |
 | The default daily cap for AI-made applets | $1.00, editable on the page |
 | Catch-up after the box was off | Run once if still within the period and the next run is more than 2 hours away; label it late |
-| First notification channel | Phone push, since the user report was about a phone; the push work in [reminders-plan.md](reminders-plan.md) becomes the critical path |
+| First notification channel | Phone push, since the user report was about a phone; the push work in [reminders-plan.md](../plan/reminders-plan.md) becomes the critical path |
 | Hide Applets until slice 1 | No: the damage in "What is wrong" 7 happens either way, and hiding removes the off switch |
 
 ## Related

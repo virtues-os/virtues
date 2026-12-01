@@ -889,11 +889,11 @@ mod tests {
         .await?;
         sqlx::query(
             "INSERT INTO app_skills (id, name, owner, agent, device_id) \
-             VALUES ('applet_phone', 'applet_phone', 'user', 'x', 'dev_phone')",
+             VALUES ('phone', 'phone', 'user', 'x', 'dev_phone')",
         )
         .execute(&pool)
         .await?;
-        let run = crate::scheduler::skills::create_run(&pool, Some("applet_phone"), "webhook")
+        let run = crate::scheduler::skills::create_run(&pool, Some("phone"), "webhook")
             .await
             .unwrap();
         // As ingest completes: success, the count only in the summary.

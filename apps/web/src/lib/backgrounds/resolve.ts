@@ -181,10 +181,8 @@ export type Setting =
 	| { kind: 'path'; style: string; collection?: string; picture?: string };
 
 const SEGMENT = /^[a-z0-9-]{1,64}$/;
-// A site's id is its name (lowercase words and hyphens); one chosen before
-// ids were names is an `applet_…` id, which the server moves to the name on
-// its next start.
-const SITE_ID = /^(?:applet_[a-z0-9_]{1,96}|[a-z0-9]+(?:-[a-z0-9]+){0,15})$/;
+// A site's id is its name: lowercase words and hyphens.
+const SITE_ID = /^[a-z0-9]+(?:-[a-z0-9]+){0,15}$/;
 
 /** The setting for one of your sites as the background: `site:` and the skill's id. */
 export const siteSetting = (id: string) => `site:${id}`;

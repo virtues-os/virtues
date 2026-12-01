@@ -168,7 +168,7 @@ its own and aligning the two by host time.
   `source_provider = 'mac'` and `source_table = 'stream_mac_call_audio'`, and
   puts the extra fields in `metadata`. The table needs no migration.
 - `externalize_blobs` and `ingest_one` in `skills/ios_ingest/microphone.rs`
-  move into a shared helper that both applets call, in the same change. A
+  move into a shared helper that both skills call, in the same change. A
   second copy is the pattern CLAUDE.md asks us to avoid.
 - A 300 s chunk is two mono 16 kHz files, together a few MB at the current
   bit rate, small next to the attachment posts the Uploader already batches.

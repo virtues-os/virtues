@@ -97,7 +97,7 @@
 	     its name, when it refreshes, what that costs, and the switch. -->
 	<div class="site">
 		<div class="head">
-			<Icon icon="atlas:applets" width="15" />
+			<Icon icon="atlas:skills" width="15" />
 			<div class="titles">
 				<TextAction onclick={open}>{name}</TextAction>
 				{#if description}

@@ -1,8 +1,9 @@
 /**
  * The sidebar's doors, as the owner arranged them.
  *
- * The doors are the places every box has (Create, Inbox, Pages, Wiki,
- * Bookmarks). Tasks and threads have no door of their own: the Inbox door holds them. Their arrangement is the owner's: an order and a set of
+ * The doors are the places every box has (Create, Inbox, Tasks, Pages, Wiki,
+ * Bookmarks). Threads have no door: the sidebar lists them under their own
+ * heading, which opens the Threads page. Their arrangement is the owner's: an order and a set of
  * hidden doors, saved on the profile (`sidebar_doors`, migration 0058) so
  * every device shows the same sidebar. Setup is not a door here: it shows
  * while setup is unfinished and leaves when it is done.
@@ -16,7 +17,7 @@
  */
 import { getProfile, updateProfile, type Profile } from '$lib/api/client';
 
-export type DoorId = 'new-chat' | 'pages' | 'threads' | 'wiki' | 'storage';
+export type DoorId = 'new-chat' | 'pages' | 'threads' | 'tasks' | 'wiki' | 'storage';
 
 export interface Door {
 	id: DoorId;
@@ -30,6 +31,7 @@ export const DOORS: readonly Door[] = [
 	{ id: 'new-chat', label: 'Create', glyph: 'plus' },
 	// Its id predates the Inbox: saved arrangements name it 'threads'.
 	{ id: 'threads', label: 'Inbox', glyph: 'inbox' },
+	{ id: 'tasks', label: 'Tasks', glyph: 'tasks' },
 	{ id: 'pages', label: 'Pages', glyph: 'pages' },
 	// Sites has no door for now; /sites still opens from ⌘K and links.
 	{ id: 'wiki', label: 'Wiki', glyph: 'wiki' },

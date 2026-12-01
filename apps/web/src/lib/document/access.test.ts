@@ -898,7 +898,7 @@ describe('keyboard paths', () => {
 		// On touch a handle takes the pointer only on a selected widget.
 		for (const [file, selected] of [
 			['../components/pages/nodes/MediaNode.svelte', '.doc-media.selected .doc-image-handle'],
-			['../components/pages/nodes/SkillNode.svelte', '.doc-applet.selected .doc-applet-handle'],
+			['../components/pages/nodes/SkillNode.svelte', '.doc-site.selected .doc-site-handle'],
 		]) {
 			const source = read(file);
 			const coarse = source.slice(source.indexOf('@media (pointer: coarse)'));
@@ -1588,7 +1588,7 @@ describe('printing', () => {
 	});
 
 	it('a skill that never mounted prints as a box naming it, not the height its frame reserves', () => {
-		expect(printCss()).toMatch(/\.doc-applet-placeholder \{\s+height: auto !important;/);
+		expect(printCss()).toMatch(/\.doc-site-placeholder \{\s+height: auto !important;/);
 	});
 
 	it('wraps a long line of code onto the sheet rather than cut it off', () => {
@@ -1709,7 +1709,7 @@ describe('keys a markdown page has', () => {
 	// showed it first.
 	for (const [kind, html] of [
 		['an image', '<img src="/api/media/harbour.png" alt="Harbour">'],
-		['a skill', '<virtues-applet ref="sleep-week" height="200"></virtues-applet>'],
+		['a skill', '<virtues-site ref="sleep-week" height="200"></virtues-site>'],
 		['a file', '<virtues-file src="/api/media/plan.pdf" data-name="plan.pdf"></virtues-file>'],
 		['a rule', '<hr>'],
 	]) {

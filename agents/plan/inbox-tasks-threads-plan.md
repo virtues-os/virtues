@@ -1,7 +1,9 @@
 # Inbox, Tasks and Threads: one home each
 
-**Status:** open. Nothing is built. Written 2026-11-30 against `wave`, and
-revised the same day after an audit of the first draft.
+**Status:** open. Slices 1 and 4 are built on `wave` (2026-11-30), slice 0 is
+done and slices 2, 3, 5 and 6 are built (2026-12-01); slices 7 to 9 are not
+started. Written 2026-11-30 against `wave`, and revised the same day
+after an audit of the first draft.
 
 Today the Inbox is the only home for tasks and insights. It lists every open
 task by time, holds Triage and "Your server", and carries six views. Tasks,
@@ -181,30 +183,47 @@ switch and the Assistant switch that exist today stay where they are.
 
 ### Which messages count
 
-This is the part of the plan with the least known about it. Two simple rules
-fail in opposite directions:
+Two simple rules fail in opposite directions:
 
-- "The last word is theirs" is true of most finished conversations, because
-  they end with a thank-you. It would fill the Inbox.
+- "The last word is theirs" is true of most finished conversations, which
+  just stop. It would fill the Inbox.
 - "The sender is linked to an active thread" is true of very few people,
   because linking is rarely used, and it leaves out family. It would leave the
   Inbox empty.
 
-So slice 0 measures before anything is built. The candidates:
+Three rules were measured on a private copy of a real record (slice 0): A
+(the last word is theirs, the conversation is one-to-one, you have written to
+this person before, and it is recent), B (A, and a question or request since
+your last reply), and C (A, and a model judges it). C was not run, since it
+would send message text to a model.
 
-- A: the last word is theirs, the conversation is one-to-one, you have written
-  to this person before, and the message is recent.
-- B: A, and the last message reads as a question or a request by simple
-  tests.
-- C: A, and a small model call says whether the message asks something of
-  you.
+**The rule, decided 2026-12-01: B.** A message conversation is waiting on you
+when all of these hold:
+
+- it is one-to-one,
+- its last message is theirs and arrived in the last seven days,
+- you have written in it before,
+- and one of their messages since your last reply has a question mark, or
+  starts as a request ("can you", "could you", "would you", "will you",
+  "please", "pls", "let me know", "lmk", "are you", "do you", "did you",
+  "when", "what", "where", "should").
+
+A was dropped because many of the conversations it raises never needed a
+reply. B misses a request with neither a question mark nor one of those
+openings ("Call me when you're free"); if that matters, C can be added later
+on the morning pass, with a row in
+[privacy-boundary.md](../build/privacy-boundary.md) first.
+
+**Mail, by default:** a mail conversation is waiting on you when its last
+message was received in the last seven days and you have sent a message in
+that conversation before. "The last word is theirs" alone raises every
+newsletter.
+
+**Invites:** an event whose `response_status` is `needsAction` and that is
+still ahead.
 
 A thread link decides an item's home and its place in the order. It does not
 decide whether the item comes in.
-
-If C is chosen, message text goes to the model, so
-[privacy-boundary.md](../build/privacy-boundary.md) gains a row and the call
-rides the morning pass.
 
 ### Tasks
 
@@ -258,9 +277,10 @@ Each has a default, which is what gets built if nothing else is said.
 
 0. **Measure which messages count.** On a private copy of a real record, read
    only, count how many items candidates A, B and C would raise on an ordinary
-   day, and read a sample of each for wrong ones. The numbers and the samples
-   go to the owner and stay out of this repo. This plan then records only the
-   rule that was chosen.
+   day. The numbers go to the owner and stay out of this repo; this plan
+   records only the rule that was chosen.
+   **Done 2026-12-01.** A and B were counted, read-only and as counts only.
+   B was chosen (see "Which messages count"). No message text was read.
 1. **Nav and homes.** Web only, and safe to ship alone. Add a `tasks` door to
    `DOORS` with the check-circle glyph, after Inbox. Add a `tasks` tab type at
    `/tasks` and a `TasksView` that reuses `InboxList`, `InboxTable`,
@@ -270,8 +290,19 @@ Each has a default, which is what gets built if nothing else is said.
    switch using `InboxGraph`. `InboxView` keeps List and Letter. Remove the
    `TODO(2026-11-19)` in `InboxView` about moving `ThreadsView` onto it, which
    this replaces.
+   **Built 2026-11-30.** `InboxView` takes a `home` (`inbox`, `tasks`,
+   `threads`) that picks its views, its route, its title and the keys it
+   saves choices under (`tasks_arrange`, `tasks_folded`,
+   `tasks_default_view`). `TasksView` draws it with `home="tasks"`, which
+   leaves out notes, questions, suggestions and what your server needs.
+   `ThreadsView` draws it with `home="threads"` at `/threads?view=graph`.
+   The phone's door bar has Tasks too. An old link to `/inbox?view=calendar`
+   (or table, map, graph) opens the Inbox's List. Routing is tested in
+   `lib/tabs/homes.svelte.test.ts`. Checked in the browser with invented
+   tasks and threads.
 2. **Waiting on you.** Server. A route, `GET /api/inbox/waiting`, works out
-   the message, email and invite items with the rule from slice 0. Because it
+   the message, email and invite items with the rules in "Which messages
+   count". Because it
    works them out on each read, an item clears itself as soon as its condition
    stops holding. Done and Later on these items need storage keyed by the
    item; claim a migration number when this slice starts. The route also
@@ -283,15 +314,55 @@ Each has a default, which is what gets built if nothing else is said.
    pages, the ⋯ menu, the fold after ten rows, the empty state, and the Letter
    over today's items. Slices 2 and 3 release together, so the Inbox gains
    messages in the same release that takes the rest of your tasks out of it.
+   **Slices 2 and 3 built 2026-12-01.** `api::inbox` works out messages
+   (rule B), mail and invites on each read; `app_inbox_marks` (migration
+   0142) keeps Done and Later by item key; the routes are
+   `GET /api/inbox/waiting`, `POST …/:key/done`, `POST …/:key/later` and
+   `DELETE …/:key/mark`. The message query reads one conversation at a
+   time by its index, which keeps it well under a second on a real
+   record's size; a version over one shared CTE took minutes. On the web, `inboxItems` builds the flat list,
+   `waitingStore` loads what waits, `WaitingDetail` is the page of a
+   message, an email or an invite, and a row's answer and Later show on
+   the row you point at and the chosen row. An insight is set aside, with
+   no toast, once you move from it. The Letter reads only today's list.
+   Not built: a person's or a thread's own "Bring to my Inbox", the ⋯
+   menu's controls (slice 6 adds them; the menu holds the reason only),
+   answering an invite from Virtues (Open goes to the calendar).
 4. **Threads.** One line per thread on the Threads page. Insights above Tasks
    on the thread page, marked "In your Inbox" until opened.
+   **Built 2026-11-30.** A Threads row's line is the thread's newest live
+   insight (with its mark), else its next open task and that task's day,
+   else what you wrote for where it stands. `ThreadList` draws an
+   "Insights" heading above the tasks: the live insights about the thread,
+   each marked "In your Inbox", then the ones you set aside, read from
+   `GET /api/notes?set_aside=true`, in a quieter color. A row opens the
+   insight's page. "In your Inbox" means "not set aside" until slice 3
+   makes opening an insight the act that clears it. Checked in the browser
+   with invented threads, tasks and insights.
 5. **Suggestions withdraw themselves.** The morning pass re-checks each open
    suggestion against its gate and withdraws one whose condition no longer
    holds, writing the history line from open decision 3.
+   **Built 2026-12-01.** The re-check runs in a server loop every five
+   minutes (`suggestions::spawn`), not only in the morning pass, so a
+   suggestion leaves soon after life settles it. `withdraw_settled` ends an
+   open suggestion as `withdrawn` (migration 0143) when you added a task
+   like it yourself, you filed its record yourself, its thread ended or was
+   deleted, or its moment passed. The reason is kept in one sentence in
+   `withdrawn_reason`. Not built: showing that reason on the thread's page.
 6. **Why, and what you told it.** Each item carries a `why` sentence and its
    subjects (person, thread, kind). A rules table holds what you told your
    Inbox; the route and `inboxItems` apply it. Settings → Inbox lists the
    rules with Undo.
+   **Built 2026-12-01.** Migration 0144 adds `app_inbox_rules` (kind, and
+   any of person, sender, thread); `api::inbox` drops what a rule covers
+   and lists, adds and removes rules (`/api/inbox/rules`). Each waiting
+   item carries its `sender` so a rule can name someone your server does
+   not know. On the web, `dontBringChoices` gives the ⋯ menu and the row
+   menu "Don't bring … from {person}", "… for {thread}" and the whole
+   kind; the toast's Undo removes the rule; Settings → Assistant lists the
+   rules with Remove. Rules cover messages, mail and invites; insights and
+   suggestions keep the controls they had. Not built: "Bring to my Inbox"
+   on a person's page.
 7. **The phone.** The Inbox in the phone's layout, where most messages get
    answered: swipe one way for the answer and the other for Later, and Open in
    Messages as a link into the Messages app.

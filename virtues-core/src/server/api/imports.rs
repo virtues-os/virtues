@@ -12,7 +12,7 @@
 //! The skill reads only files in its staging folder and removes the file
 //! when it is done.
 //!
-//! Past chats has its own route (`/api/chat-import/upload` in `applets.rs`)
+//! Past chats has its own route (`/api/chat-import/upload` in `skills.rs`)
 //! that the app and older setups call, and it stages through the same code
 //! here.
 
@@ -82,7 +82,7 @@ pub async fn import_upload_handler(
     start_import(&state, skill_id, staged).await
 }
 
-/// Start `applet_id` on a staged file and answer with the run's status.
+/// Start `skill_id` on a staged file and answer with the run's status.
 pub(crate) async fn start_import(state: &AppState, skill_id: &str, staged: StagedUpload) -> Response {
     let deps = crate::skill_runner::RunnerDeps {
         db: state.db.pool().clone(),

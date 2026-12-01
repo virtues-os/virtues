@@ -6,7 +6,7 @@ them and the compiler cannot see them. That is not hypothetical: the 2026-08-17
 column renames left `"timestamp"` and `"start_time"` in the column arrays of
 seven ingest paths — heart rate, HRV, steps, active energy, distance, calendar
 (Google and EventKit), Strava — and every one would have failed at the first
-insert, on a box, with the applet reporting an error nobody reads.
+insert, on a box, with the skill reporting an error nobody reads.
 
 Usage:  DATABASE_URL=postgres://... python3 tools/check-dynamic-inserts.py
 Exit 1 if any named column does not exist on its table.

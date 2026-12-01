@@ -10,7 +10,7 @@ const clock = (local: string) => new Date(local).toLocaleTimeString(undefined, {
 
 const skill = (over: Partial<Skill> = {}): Skill =>
 	({
-		id: 'applet_a',
+		id: 'tea-log',
 		name: 'Morning examen',
 		kind: 'skill',
 		origin: 'user',
@@ -42,7 +42,7 @@ describe('whenInWords', () => {
 
 describe('needsYou', () => {
 	const failedRun = { status: 'error', started_at: null, records_processed: null, error: 'x' } as Skill['last_run'];
-	const bare = (over: Partial<Skill> = {}) => ({ id: 'applet_a', enabled: true, archived_at: null, next_due_at: null, ...over }) as Skill;
+	const bare = (over: Partial<Skill> = {}) => ({ id: 'tea-log', enabled: true, archived_at: null, next_due_at: null, ...over }) as Skill;
 
 	it('is true for a failed last run and for a run more than an hour late', () => {
 		expect(needsYou(bare({ last_run: failedRun }), NOW)).toBe(true);
@@ -118,7 +118,7 @@ describe('actionOf', () => {
 	});
 });
 
-describe('appletLine', () => {
+describe('skillLine', () => {
 	it('says when it runs, then how the last run went', () => {
 		expect(skillLine(skill(), NOW)).toBe(`Daily at 7am. Ran today at ${clock('2026-10-06T07:00:00')}.`);
 		expect(skillLine(failed('The weather service did not answer.'), NOW)).toBe('Daily at 7am. The weather service did not answer.');
@@ -171,7 +171,7 @@ function failedRun(error: string): Partial<Skill> {
 	return { last_run: { status: 'error', started_at: at('2026-10-06T06:00:00'), records_processed: null, error } };
 }
 
-describe('appletsLead', () => {
+describe('skillsLead', () => {
 	const fine = skill({ id: 'a', name: 'Search index', origin: 'system', last_run: { status: 'success', started_at: at('2026-10-06T11:56:00'), records_processed: null, error: null } });
 
 	it('names the last run when nothing needs you', () => {

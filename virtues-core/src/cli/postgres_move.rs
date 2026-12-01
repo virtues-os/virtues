@@ -104,8 +104,8 @@ fn pg_hba() -> String {
          # logs in as the role virtues.\n\
          local all     {PG_USER} peer\n\
          local all     virtues peer map=virtues\n\
-         local virtues virtues_applet_writer scram-sha-256\n\
-         local virtues virtues_face_reader scram-sha-256\n\
+         local virtues virtues_skill_writer scram-sha-256\n\
+         local virtues virtues_view_reader scram-sha-256\n\
          local virtues virtues_skill_writer scram-sha-256\n\
          local virtues virtues_view_reader scram-sha-256\n"
     )
@@ -757,7 +757,7 @@ mod tests {
         let short = parse_counts("public.a|2\npublic.b|0\n");
         let why = count_mismatch(&old, &short).unwrap();
         assert!(why.contains("public.a has 2 rows instead of 3"), "{why}");
-        assert!(why.contains("applet_x.t is missing"), "{why}");
+        assert!(why.contains("x.t is missing"), "{why}");
     }
 
     #[test]

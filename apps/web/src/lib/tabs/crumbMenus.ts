@@ -20,13 +20,13 @@ const GLYPH: Record<RecentKind, string> = {
 	chat: 'atlas:chats',
 	page: 'atlas:pages',
 	thread: 'atlas:projects',
-	skill: 'atlas:applets',
+	skill: 'atlas:skills',
 };
 
 /** The list kinds: the noun for "All …" and the palette scope. */
 const LISTS = {
 	pages: { kind: 'page', noun: 'pages' },
-	'applets': { kind: 'skill', noun: 'sites' },
+	sites: { kind: 'skill', noun: 'sites' },
 } as const;
 
 export function crumbMenuItems(
@@ -61,7 +61,7 @@ export function crumbMenuItems(
 
 	const list = LISTS[menu.kind];
 	const rows =
-		menu.kind === 'applets'
+		menu.kind === 'sites'
 			? skillsStore.sites.slice(0, LIST_ROWS).map(
 					(a): ContextMenuItem => ({
 						id: a.id,

@@ -23,7 +23,7 @@ set -uo pipefail
 
 # Only the paths these ratchets read. A commit touching none of them (docs,
 # a migration, a workflow) has nothing to measure.
-git diff --cached --quiet HEAD -- apps/web/src applets virtues-core tools crates services 2>/dev/null && exit 0
+git diff --cached --quiet HEAD -- apps/web/src skills virtues-core tools crates services 2>/dev/null && exit 0
 
 tmp=$(mktemp -d) || exit 1
 trap 'rm -rf "$tmp"' EXIT

@@ -97,7 +97,7 @@ function syncMessageInPlace(target: any, src: any): void {
 }
 // -----------------------------------------------------------------------------
 
-/** The shipped skill whose turns run root commands (`chat_applets::ADMIN_APPLET`). */
+/** The shipped skill whose turns run root commands (`chat_skills::ADMIN_SKILL`). */
 const ADMIN_SKILL = 'admin';
 
 interface ChatInstanceEntry {

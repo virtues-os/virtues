@@ -13,14 +13,14 @@ class Uploader {
     /// Takes precedence over `config.skillIds` once set. It has to: the
     /// config is a `let` read from disk at pair time, so if the id there ever
     /// stops existing box-side there is no other way to move off it.
-    private var cachedAppletId: String?
+    private var cachedSkillId: String?
 
     /// Set when the box answers 404 for the id we used, which means that id is
     /// gone — the skill was deleted, re-created, or renamed. Distinct from the
     /// transient failures the backoff is for: retrying a 404 with the same id
     /// never succeeds, however long you wait. Cleared once a refetch produces
     /// a new one.
-    private var appletIdIsStale = false
+    private var skillIdIsStale = false
 
     // Thread-safe state management
     private let stateQueue = DispatchQueue(label: "com.virtues.uploader.state")
@@ -285,7 +285,7 @@ class Uploader {
                 || visitsWithIds.count >= recordsPerPost
 
             // Resolve the webhook target (from pair, else a one-shot refetch).
-            guard let appletId = await macActivityAppletId() else {
+            guard let skillId = await macActivitySkillId() else {
                 print("⚠️ No 'mac_ingest' action id — re-pair this collector " +
                       "(`virtues-collector init <token>`). Skipping upload.")
                 return (0, pending, false)
@@ -345,7 +345,7 @@ class Uploader {
 
             // Host is ignored over iroh (the box is dialed by EndpointId); only
             // the path matters. Auth is this device's allowlisted key — no bearer.
-            guard let url = URL(string: "\(config.apiEndpoint)/webhook/\(appletId)") else {
+            guard let url = URL(string: "\(config.apiEndpoint)/webhook/\(skillId)") else {
                 print("Invalid API endpoint")
                 return (0, pending, false)
             }
@@ -388,10 +388,10 @@ class Uploader {
                 // stay pending, and the next cycle resolves a fresh id rather
                 // than posting to the same dead one.
                 print(
-                    "⚠️ Webhook 404 for skill id \(appletId) — it no longer exists on the box. "
+                    "⚠️ Webhook 404 for skill id \(skillId) — it no longer exists on the box. "
                         + "Refetching on the next cycle; \(pending) records held.")
-                appletIdIsStale = true
-                cachedAppletId = nil
+                skillIdIsStale = true
+                cachedSkillId = nil
                 consecutive401Errors = 0
                 return (0, pending, false)
             } else if httpResponse.statusCode >= 500 {
@@ -484,8 +484,8 @@ class Uploader {
     /// marked unavailable and looked at again later — never an error, and it
     /// never touches message sync.
     private func uploadAttachments() async {
-        guard let appletId = await macActivityAppletId(),
-            let url = URL(string: "\(config.apiEndpoint)/webhook/\(appletId)")
+        guard let skillId = await macActivitySkillId(),
+            let url = URL(string: "\(config.apiEndpoint)/webhook/\(skillId)")
         else { return }
 
         // Deletions first: the owner removed these, so the box should too
@@ -591,8 +591,8 @@ class Uploader {
             case 401:
                 handle401(data)
             case 404:
-                appletIdIsStale = true
-                cachedAppletId = nil
+                skillIdIsStale = true
+                cachedSkillId = nil
             default:
                 print("Attachment upload failed with status: \(http.statusCode)")
             }
@@ -634,19 +634,19 @@ class Uploader {
     /// had gone away box-side would post to it forever, take a 404, back off,
     /// and retry the same dead id until someone re-paired. Nothing surfaced but
     /// a `print`. So the order is deliberate: a value we fetched from the box
-    /// beats a value we read off disk, and `appletIdIsStale` forces a refetch
+    /// beats a value we read off disk, and `skillIdIsStale` forces a refetch
     /// even when the config still has something to offer.
-    private func macActivityAppletId() async -> String? {
-        if !appletIdIsStale, let id = cachedAppletId {
+    private func macActivitySkillId() async -> String? {
+        if !skillIdIsStale, let id = cachedSkillId {
             return id
         }
-        if !appletIdIsStale, let id = config.skillIds["mac_ingest"] {
+        if !skillIdIsStale, let id = config.skillIds["mac_ingest"] {
             return id
         }
-        if let id = await refetchMacActivityAppletId() {
-            cachedAppletId = id
-            appletIdIsStale = false
-            persistAppletId(id)
+        if let id = await refetchMacActivitySkillId() {
+            cachedSkillId = id
+            skillIdIsStale = false
+            persistSkillId(id)
             return id
         }
         // The refetch failed (box unreachable, or it genuinely has no
@@ -664,7 +664,7 @@ class Uploader {
     ///
     /// Best-effort: a failed write costs one more recovery cycle next launch,
     /// which is strictly better than taking collection down over it.
-    private func persistAppletId(_ id: String) {
+    private func persistSkillId(_ id: String) {
         var ids = config.skillIds
         guard ids["mac_ingest"] != id else { return }
         ids["mac_ingest"] = id
@@ -684,32 +684,24 @@ class Uploader {
         }
     }
 
-    private func refetchMacActivityAppletId() async -> String? {
-        // `skill-ids`, then `applet-ids`, which is all a server from before the
-        // rename to skills answers.
-        for path in ["/api/devices/skill-ids", "/api/devices/applet-ids"] {
-            guard let url = URL(string: "\(config.apiEndpoint)\(path)") else {
-                return nil
-            }
-            // Over iroh (BoxTransport) — authenticated by this device's proven key.
-            var request = URLRequest(url: url)
-            request.httpMethod = "GET"
-            do {
-                let (data, http) = try await BoxTransport.shared.send(request)
-                if http.statusCode == 404 {
-                    continue
-                }
-                guard http.statusCode == 200,
-                      let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let ids = (json["skill_ids"] as? [String: String]) ?? (json["applet_ids"] as? [String: String]) else {
-                    return nil
-                }
-                return ids["mac_ingest"]
-            } catch {
-                return nil
-            }
+    private func refetchMacActivitySkillId() async -> String? {
+        guard let url = URL(string: "\(config.apiEndpoint)/api/devices/skill-ids") else {
+            return nil
         }
-        return nil
+        // Over iroh (BoxTransport) — authenticated by this device's proven key.
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        do {
+            let (data, http) = try await BoxTransport.shared.send(request)
+            guard http.statusCode == 200,
+                  let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let ids = json["skill_ids"] as? [String: String] else {
+                return nil
+            }
+            return ids["mac_ingest"]
+        } catch {
+            return nil
+        }
     }
 
     /// Rename the iMessage record keys to the `mac_ingest` skill's contract

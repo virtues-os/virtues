@@ -41,8 +41,8 @@ describe('parseSetting', () => {
 	});
 
 	it('reads a site of yours', () => {
-		expect(parseSetting(siteSetting('applet_user__reading_garden'))).toEqual({ kind: 'site', id: 'applet_user__reading_garden' });
-		for (const bad of ['site:', 'site:water_log', 'site:applet_../x', 'site:applet_Big', 'site:applet_a/b']) {
+		expect(parseSetting(siteSetting('reading-garden'))).toEqual({ kind: 'site', id: 'reading-garden' });
+		for (const bad of ['site:', 'site:water_log', 'site:../x', 'site:Big', 'site:a/b']) {
 			expect(parseSetting(bad)).toEqual({ kind: 'default' });
 		}
 	});

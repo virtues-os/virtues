@@ -421,9 +421,9 @@ mod tests {
     /// A skill's run sees its folder at /skill, and has no way out.
     #[test]
     fn an_skills_shell_sees_its_folder_and_no_network() {
-        let req = ShellRequest { command: "true".into(), timeout: 30, folder: Some("/applets/user/tides".into()) };
+        let req = ShellRequest { command: "true".into(), timeout: 30, folder: Some("/skills/user/tides".into()) };
         let props = sandbox_unit(30, Path::new("/ws"), None, &req).properties();
-        assert!(props.iter().any(|p| p == "BindReadOnlyPaths=/applets/user/tides:/skill"));
+        assert!(props.iter().any(|p| p == "BindReadOnlyPaths=/skills/user/tides:/skill"));
         assert!(!props.iter().any(|p| p.contains("egress")));
     }
 

@@ -15,7 +15,7 @@
 	import { search } from "$lib/stores/search.svelte";
 	import { trafficLights } from "$lib/tauri/trafficLights.svelte";
 	import SidebarFooter from "./SidebarFooter.svelte";
-	import AtlasIcon, { ROW_GLYPH_PX } from "./AtlasIcon.svelte";
+	import AtlasIcon, { ROW_GLYPH_PX, ROW_GLYPH_STROKE } from "./AtlasIcon.svelte";
 	import HomePanel from "./panels/HomePanel.svelte";
 	import { shortcuts } from "$lib/shortcuts/registry.svelte";
 	import { newPage, newTask } from "$lib/utils/newActions";
@@ -252,10 +252,17 @@
 	// stands beside the buttons on its own glass (HeaderMark).
 	const reachesTop = $derived(!(isCollapsed && trafficLights.shown));
 	const glassTop = $derived(reachesTop ? "var(--chrome-control-top)" : "var(--chrome-row-h)");
-	/** Air below the rail's last glyph. */
+	/** Air below the rail's last glyph: Settings' row inset. */
 	const RAIL_END_PX = 4;
-	/** Where the rail ends, in px from the window's top. */
-	let railBottom = $state(0);
+	/** Air between the last thread and Settings, with a short rule in it. */
+	const RAIL_SETTINGS_GAP_PX = 16;
+	/** A rail row: a 32px square. */
+	const RAIL_ROW_PX = RAIL_GLASS_PX - 8;
+	/** Where the rail's rows end (the doors, then the threads), in px from
+	 *  the window's top. Settings stands below them, inside the rail. */
+	let railContentEnd = $state(0);
+	const railSettingsTop = $derived(railContentEnd + RAIL_SETTINGS_GAP_PX);
+	const railBottom = $derived(railContentEnd > 0 ? railSettingsTop + RAIL_ROW_PX + RAIL_END_PX : 0);
 	$effect(() => {
 		const column = columnEl;
 		if (!column) return;
@@ -270,7 +277,7 @@
 			// instead of moving on every frame.
 			const head = end.querySelector(".group-head");
 			const label = head ? head.getBoundingClientRect().height : 0;
-			railBottom = Math.round(end.getBoundingClientRect().bottom - label + RAIL_END_PX);
+			railContentEnd = Math.round(end.getBoundingClientRect().bottom - label);
 		};
 		// The doors and the threads change size as they fold, and the threads
 		// mount and unmount with the first and last active thread.
@@ -529,19 +536,23 @@
 		<div class="settings-room" aria-hidden="true"></div>
 	</div>
 
-	<!-- Settings stands at the window's bottom left. Closed, it floats there
-	     on its own glass, apart from the rail. Open, the sidebar's glass
-	     reaches down around it and it widens into the column's last row. It
-	     is fixed to the window, like the glass. Closed, it rises to the
-	     height of the background button in the page's other corner. -->
+	<!-- Settings is the sidebar's last row. Open, it stands at the window's
+	     bottom left; closed, it rises to stand under the threads, the rail's
+	     last group, inside the rail's glass. It is fixed to the window, like
+	     the glass, and its bottom edge eases between the two places. The
+	     window's air caps it, as max-height caps the glass. -->
 	<button
 		type="button"
 		class="sidebar-settings"
 		class:railed={isCollapsed}
+		class:unmeasured={isCollapsed && railBottom === 0}
 		class:selected={inSettings}
-		class:resizing
+		class:resizing={resizing || !glassSettled}
 		style:left="{SIDEBAR_INSET + 4}px"
-		style:width="{isCollapsed ? RAIL_GLASS_PX - 8 : panelWidth - 8}px"
+		style:width="{isCollapsed ? RAIL_ROW_PX : panelWidth - 8}px"
+		style:bottom={isCollapsed && railBottom > 0
+			? `max(calc(var(--window-air) + ${RAIL_END_PX}px), calc(100vh - ${railSettingsTop + RAIL_ROW_PX}px))`
+			: undefined}
 		onclick={openSettings}
 		aria-label="Settings"
 		aria-current={inSettings ? "page" : undefined}
@@ -549,8 +560,7 @@
 		data-tip-key={isCollapsed ? "mod+," : undefined}
 		data-tip-side="right"
 	>
-		<span class="settings-glass lq" aria-hidden="true"></span>
-		<AtlasIcon name="settings" size={ROW_GLYPH_PX} bare fillable />
+		<AtlasIcon name="settings" size={ROW_GLYPH_PX} stroke={ROW_GLYPH_STROKE} bare fillable />
 		<span class="settings-row-label">Settings</span>
 	</button>
 
@@ -844,6 +854,25 @@
 		opacity: 0;
 	}
 
+	/* Light's sidebar glass (themes.css, --sidebar-glass-*), in place of
+	   the app's. Dark keeps the app's glass. None and reduced transparency
+	   keep their plain surface. */
+	:global(:root:not([data-theme="asgard"])) .sidebar-glass {
+		--lq-sheen: var(--sidebar-glass-sheen);
+		--lq-specular: none;
+		--lq-rim: var(--sidebar-glass-rim);
+		--lq-lift: var(--sidebar-glass-lift);
+	}
+
+	@media not (prefers-reduced-transparency: reduce) {
+		:global(:root:not([data-theme="asgard"]):not([data-glass="none"])) .sidebar-glass {
+			--lq-fill: linear-gradient(
+				color-mix(in srgb, var(--color-surface) max(0%, 100% - var(--sidebar-glass-see) * var(--lq-see)), transparent),
+				color-mix(in srgb, var(--color-surface) max(0%, 100% - var(--sidebar-glass-see) * var(--lq-see)), transparent));
+			--lq-filter: var(--sidebar-glass-filter);
+		}
+	}
+
 	.sidebar-column {
 		position: relative;
 		z-index: 1;
@@ -856,9 +885,9 @@
 		height: calc(var(--sidebar-interactive-height) + 8px);
 	}
 
-	/* Laid out as a sidebar row (HomePanel's .panel-row): the glyph 10px in,
-	   then the label. Closed, it is a square as wide as a rail row with the
-	   glyph in the middle, on its own glass. */
+	/* Laid out as a sidebar row (HomePanel's .panel-row): the glyph 8px in,
+	   then the label. Closed, it is a rail row, a 32px square with the
+	   glyph in the middle. */
 	.sidebar-settings {
 		position: fixed;
 		bottom: calc(var(--window-air) + 4px);
@@ -867,53 +896,68 @@
 		align-items: center;
 		gap: var(--sidebar-interactive-gap);
 		height: var(--sidebar-interactive-height);
-		padding: 0 10px;
+		padding: 0 8px;
 		overflow: hidden;
 		border: none;
 		border-radius: var(--sidebar-interactive-radius);
 		background: transparent;
-		color: color-mix(in srgb, var(--color-foreground) 84%, transparent);
+		color: var(--sidebar-ink);
 		font-size: var(--chrome-label-font-size);
 		white-space: nowrap;
 		text-align: left;
 		cursor: pointer;
 		transition:
 			width var(--motion-sidebar) var(--ease-sidebar),
-			height var(--motion-sidebar) var(--ease-sidebar),
 			bottom var(--motion-sidebar) var(--ease-sidebar),
+			opacity var(--motion-hover-out) var(--ease-premium),
 			background-color var(--motion-hover-out) var(--ease-premium),
-			color var(--motion-hover-out) var(--ease-premium),
-			transform var(--motion-release) var(--ease-glass);
+			color var(--motion-hover-out) var(--ease-premium);
 	}
 
-	/* 10px in, as the rail's rows, so the glyph stands on their column.
-	   Closed, it stands level with the background button in the page's
-	   bottom right corner (BackgroundControl): that sits 16px inside the
-	   page card, whose edge is the window's air plus a 1px border in from
-	   the window's. */
+	.sidebar-settings.unmeasured {
+		opacity: 0;
+	}
+
+	/* The short rule above Settings in the rail, in the middle of the 16px
+	   between it and the last thread. */
+	.sidebar-settings::before {
+		content: "";
+		position: absolute;
+		top: -8px;
+		left: 8px;
+		width: 16px;
+		height: 1px;
+		background: var(--sidebar-rule);
+		opacity: 0;
+		transition: opacity 100ms ease-in;
+	}
+
 	.sidebar-settings.railed {
-		bottom: calc(var(--window-air) + 1px + 16px);
-		height: calc(var(--rail-w) - 8px);
-		border-radius: var(--radius-lg);
+		overflow: visible;
 	}
 
-	/* The glyph overhangs 1px each side, as a door's does (HomePanel), so
-	   the gear and the label line up with the rows above. */
+	.sidebar-settings.railed::before {
+		opacity: 1;
+		transition: opacity 200ms var(--ease-premium) 160ms;
+	}
+
 	.sidebar-settings :global(.atlas-icon) {
-		margin: 0 -1px;
+		flex: none;
 	}
 
 	.sidebar-settings:hover,
 	.sidebar-settings.selected {
-		color: var(--color-foreground);
-		transition-duration: var(--motion-sidebar), var(--motion-sidebar), var(--motion-sidebar), var(--motion-hover-in), var(--motion-hover-in), var(--motion-release);
+		color: var(--sidebar-ink-strong);
+		transition-duration: var(--motion-sidebar), var(--motion-sidebar), var(--motion-hover-in), var(--motion-hover-in), var(--motion-hover-in);
 	}
 
 	.sidebar-settings:not(.railed):hover {
 		background: var(--hover-bg);
 	}
 
-	.sidebar-settings:not(.railed).selected {
+	/* Where you are, and a press: the rows' flat tint, open or closed. */
+	.sidebar-settings.selected,
+	.sidebar-settings:active {
 		background: var(--lq-row-selected);
 	}
 
@@ -929,38 +973,8 @@
 		opacity: 0;
 	}
 
-	/* The square sinks under a press, as glass does. */
-	.sidebar-settings.railed:active {
-		transform: scale(0.92);
-	}
-
 	.sidebar-settings.resizing {
 		transition: none;
-	}
-
-	/* Its own glass shows only while it stands apart from the sidebar's.
-	   It goes quickly as the sidebar's glass comes down around it, and comes
-	   back once that glass has drawn up to the rail. */
-	.settings-glass {
-		position: absolute;
-		inset: 0;
-		border-radius: inherit;
-		pointer-events: none;
-		opacity: 0;
-		transition: opacity 120ms var(--ease-premium);
-	}
-
-	.railed .settings-glass {
-		opacity: 1;
-		transition: opacity 200ms var(--ease-premium) 160ms;
-	}
-
-	.sidebar-settings.railed:hover .settings-glass {
-		box-shadow: var(--lq-rim), var(--lq-hover-wash), var(--lq-lift); /* design-ok: glass under the pointer */
-	}
-
-	.sidebar-settings > :global(:not(.settings-glass)) {
-		position: relative;
 	}
 
 	/* The label comes and goes with the sidebar's words. Its own class name:
@@ -981,9 +995,9 @@
 			transform 100ms ease-in;
 	}
 
-	/* Rows stand 2px apart, open or closed. */
+	/* Rows stand 4px apart, open or closed. */
 	.sidebar-column :global(:is(.panel-doors, .sidebar-expandable-inner)) {
-		gap: 2px;
+		gap: 4px;
 	}
 
 	/* Closed, each row stands 4px in from the rail's edges, as it does

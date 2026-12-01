@@ -13,7 +13,7 @@
 //!   over [`LAKE_FOLDER_LIMIT_BYTES`];
 //! - the whole lake read-only at `/data/lake`;
 //! - the Postgres socket, with `DATABASE_URL` logged in as the shared skill
-//!   writer (`virtues_applet_writer`), which writes skill schemas and
+//!   writer (`virtues_skill_writer`), which writes skill schemas and
 //!   nothing else;
 //! - its credentials as a file, `$CREDENTIALS_DIRECTORY/credentials.json`
 //!   (systemd `LoadCredential=`), which only the run can read. The stdin
@@ -24,7 +24,7 @@
 //!   records every request on the run, where the owner sees it.
 //!
 //! Shipped code keeps running directly as the box user, outside all of this.
-//! The design is in agents/plan/applet-shape.md, under "What a skill may
+//! The design is in agents/build/skill-shape.md, under "What a skill may
 //! do".
 
 use std::path::{Path, PathBuf};
@@ -99,7 +99,6 @@ pub(super) fn env(run_id: &str, declared: Vec<(String, String)>) -> Vec<(String,
     }
     out.push(("STORAGE_PATH".into(), LAKE.into()));
     out.push((crate::virtues_api::client::SKILL_RUN_ENV.into(), run_id.into()));
-    out.push((crate::virtues_api::client::FORMER_SKILL_RUN_ENV.into(), run_id.into()));
     out.extend(declared);
     out
 }
@@ -409,10 +408,10 @@ mod tests {
 
     #[test]
     fn a_path_in_the_skill_folder_is_rewritten_to_where_the_unit_sees_it() {
-        let folder = Path::new("/var/lib/virtues/applets/user/tides");
-        assert_eq!(inside_path("/var/lib/virtues/applets/user/tides/scripts/fetch.py", Some(folder)), "/skill/scripts/fetch.py");
+        let folder = Path::new("/var/lib/virtues/skills/user/tides");
+        assert_eq!(inside_path("/var/lib/virtues/skills/user/tides/scripts/fetch.py", Some(folder)), "/skill/scripts/fetch.py");
         assert_eq!(inside_path("python3", Some(folder)), "python3");
-        assert_eq!(inside_path("/var/lib/virtues/applets/user/tidesx/a.py", Some(folder)), "/var/lib/virtues/applets/user/tidesx/a.py");
+        assert_eq!(inside_path("/var/lib/virtues/skills/user/tidesx/a.py", Some(folder)), "/var/lib/virtues/skills/user/tidesx/a.py");
         assert_eq!(inside_path("--flag", None), "--flag");
     }
 
@@ -425,14 +424,14 @@ mod tests {
         assert!(get("VIRTUES_ENCRYPTION_KEY").is_none());
         assert!(get("VIRTUES_API_KEY").is_none());
         if let Some(url) = get("DATABASE_URL") {
-            assert!(url.starts_with("postgres://virtues_applet_writer:"), "{url}");
+            assert!(url.starts_with("postgres://virtues_skill_writer:"), "{url}");
             assert!(url.ends_with("?host=/run/postgresql"), "{url}");
         }
     }
 
     #[sqlx::test]
     async fn the_lake_folder_is_indexed_after_a_run(pool: PgPool) {
-        let id = format!("applet_lake_probe_{}", std::process::id());
+        let id = format!("lake-probe-{}", std::process::id());
         let (dir, prefix) = lake_folder(&id);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("photos")).unwrap();

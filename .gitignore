@@ -190,11 +190,10 @@ tmp/*
 .worktrees/
 /.agent-scratch/
 
-# Chat/AI-authored applets materialize here per-box at runtime — they are
+# Chat/AI-authored skills materialize here per-box at runtime — they are
 # local state, not shipped source (built-in skills live under skills/<name>/).
 /skills/user/
 /.skill-state/
-/.applet-state/
 /.publication-state/
 /.page-conversion-state/
 # Evaluation labels and question sets (cli/session_check.rs); they name real

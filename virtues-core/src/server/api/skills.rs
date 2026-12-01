@@ -18,7 +18,7 @@ use crate::server::AppState;
 /// This area's authenticated routes. Merged into the protected router, whose
 /// `route_layer` requires a resolved `AuthUser`.
 /// A skill's id from the path, as its row has it now. An id from before ids
-/// became skill names, which a paired device or a page may still send,
+/// became skill names, which a paired phone, a page or a pin still holds,
 /// resolves to the current one (`scheduler::skills::current_id`).
 pub struct SkillIdPath(pub String);
 
@@ -40,14 +40,10 @@ where
     }
 }
 
-/// One skill's routes, under `/api/skills/:id` and under `/api/applets/:id`,
-/// the path before the rename to skills, which a CLI, an outside agent or a
-/// saved link may still use.
-// TODO(2026-11-30): drop the `/api/applets` prefix in release B of
-// agents/plan/applet-removal-plan.md.
-fn one_skill_routes(mut router: Router<AppState>) -> Router<AppState> {
-    for prefix in ["/api/skills", "/api/applets"] {
-        router = router
+/// One skill's routes, under `/api/skills/:id`.
+fn one_skill_routes(router: Router<AppState>) -> Router<AppState> {
+    let prefix = "/api/skills";
+    let router = router
             .route(
                 &format!("{prefix}/:id"),
                 get(get_skill_handler).patch(patch_skill_handler).delete(delete_skill_handler),
@@ -66,13 +62,11 @@ fn one_skill_routes(mut router: Router<AppState>) -> Router<AppState> {
             .route(&format!("{prefix}/:id/runs"), get(list_skill_runs_handler))
             .route(&format!("{prefix}/:id/log"), get(skill_log_handler))
             .route(&format!("{prefix}/:id/pages"), get(skill_pages_handler));
-    }
     // The view token — AUTHENTICATED. The app mints a short-lived per-skill
     // token and passes it into the frame's `src` (?vt=). It is the gate on the
     // whole view data door (faces.rs).
     router
         .route("/api/skills/:id/view-token", get(crate::server::faces::mint_face_token_handler))
-        .route("/api/applets/:id/face-token", get(crate::server::faces::mint_face_token_handler))
 }
 
 pub fn routes() -> Router<AppState> {
@@ -91,15 +85,8 @@ pub fn routes() -> Router<AppState> {
             "/oauth/callback",
             get(crate::api::source_auth::oauth_callback_handler),
         )
-        // Every skill. `GET /api/skills` is still the composer's `/` menu,
-        // which an app built before the rename asks there, so the list keeps
-        // this path until release B moves it (agents/plan/applet-removal-plan.md,
-        // slice 7, piece 4).
-        // TODO(2026-11-30): serve the list at `GET /api/skills` in release B.
-        .route(
-            "/api/applets",
-            get(list_skills_handler),
-        )
+        // Every skill.
+        .route("/api/skills", get(list_skills_handler))
         // Chat-export upload (one-time import). Per-route body limit
         // overrides the router-wide 260MB cap: a ChatGPT zip carries every
         // uploaded file and image, and runs to gigabytes.
@@ -177,7 +164,7 @@ const CHAT_IMPORT_MAX_BYTES: usize = 4 * 1024 * 1024 * 1024;
 /// from inside it. The file streams into the staging folder, so a large
 /// export never sits in memory, and the `chat_import` action starts in the
 /// background. The response is 202 with the run id; the UI follows the run in
-/// `/api/runs?applet_id=chat-import` for its summary or error.
+/// `/api/runs?skill_id=chat-import` for its summary or error.
 pub async fn chat_import_upload_handler(
     State(state): State<AppState>,
     mut multipart: axum::extract::Multipart,
@@ -264,7 +251,7 @@ pub async fn list_skills_handler(State(state): State<AppState>) -> Response {
             r.result_summary AS last_run_summary,
             -- The card's pulse and its excerpt, fetched with the row instead
             -- of by the client afterwards. The list was firing two extra
-            -- requests PER APPLET — around fifty on a page — for two small
+            -- requests PER SKILL — around fifty on a page — for two small
             -- facts that the database can hand over in the same pass.
             p.pulse,
             s.summary AS last_success_summary,
@@ -714,9 +701,6 @@ pub async fn get_skill_data_handler(
 pub struct RunsQuery {
     pub limit: Option<i64>,
     pub status: Option<String>,
-    /// `applet_id` is the name a caller from before the rename to skills
-    /// sends. TODO(2026-11-30): drop the alias in release B.
-    #[serde(alias = "applet_id")]
     pub skill_id: Option<String>,
 }
 
@@ -736,7 +720,7 @@ pub async fn list_skill_runs_handler(
     Ok(Json(runs))
 }
 
-/// GET /api/runs?status=&applet_id=&limit= — global run history.
+/// GET /api/runs?status=&skill_id=&limit= — global run history.
 pub async fn list_runs_handler(
     State(state): State<AppState>,
     axum::extract::Query(q): axum::extract::Query<RunsQuery>,
@@ -912,7 +896,7 @@ pub async fn patch_credential_handler(
         } else {
             // Re-activating is not supported via PATCH. A revoked device must
             // be re-paired via the QR / manual-link flow so a fresh
-            // device_token and applet_ids fan-out are generated.
+            // device_token and the skill ids fan-out are generated.
             return (
                 StatusCode::BAD_REQUEST,
                 Json(serde_json::json!({
@@ -932,7 +916,7 @@ pub async fn patch_credential_handler(
 ///   modal; the row never had a token or fan-out actions, so nothing to
 ///   preserve).
 /// - `active`   → revoke (drop fan-out actions, keep history with
-///   `applet_id = NULL`).
+///   `skill_id = NULL`).
 /// - `revoked`  → already revoked, idempotent 204.
 pub async fn delete_credential_handler(
     State(state): State<AppState>,
@@ -1047,7 +1031,7 @@ pub async fn list_tables_handler(
 }
 
 
-/// GET /api/devices/applet-ids — devices refresh their applet_id routing map.
+/// GET /api/devices/skill-ids — devices refresh their skill_id routing map.
 ///
 /// Used by paired devices when their local routing table goes stale (e.g. after
 /// templates.toml adds a new stream, or the device reinstalls). Authenticated by
@@ -1063,9 +1047,6 @@ pub async fn device_skill_ids_handler(
             Json(serde_json::json!({
                 "device_id": user.device_id,
                 "skill_ids": skill_ids,
-                // For an app built before the rename to skills.
-                // TODO(2026-11-30): drop once no app older than release A is in use.
-                "applet_ids": skill_ids,
             })),
         )
             .into_response(),
@@ -1131,10 +1112,11 @@ mod sql_console_tests {
         assert_eq!(v["code"], "owner_proof_required");
     }
 
-    /// A skill answers under `/api/skills`, and under `/api/applets` with an
-    /// id from before ids were names; the `/` menu answers at its own path.
+    /// A skill answers at `/api/skills/:id`, under its id or the id it had
+    /// before ids were names, the list at `/api/skills` and the `/` menu at
+    /// its own path; nothing answers under the old paths.
     #[sqlx::test(migrations = "./migrations")]
-    async fn a_skill_answers_under_both_paths_and_the_menu_at_its_own(pool: sqlx::PgPool) {
+    async fn a_skill_answers_at_its_path_and_the_menu_at_its_own(pool: sqlx::PgPool) {
         let mac = virtues_iroh::SecretKey::from_bytes(&[44; 32]);
         sqlx::query(
             "INSERT INTO app_device (id, user_id, kind, label, endpoint_id) \
@@ -1164,7 +1146,7 @@ mod sql_console_tests {
             live_turns: crate::api::live_turn::LiveTurns::new(),
             day_rewrites: crate::api::day_rewrites::DayRewrites::new(),
         });
-        for uri in ["/api/skills/tea-log", "/api/applets/applet_user__tea_log", "/api/skills/applet_user__tea_log"] {
+        for uri in ["/api/skills/tea-log", "/api/skills/applet_user__tea_log"] {
             let mut req = Request::builder().uri(uri).header("host", "127.0.0.1:7117").body(Body::empty()).unwrap();
             req.extensions_mut().insert(virtues_iroh::ProvenPeer(mac.public()));
             let res = app.call(req).await.unwrap();
@@ -1177,6 +1159,11 @@ mod sql_console_tests {
             let mut req = Request::builder().uri(uri).header("host", "127.0.0.1:7117").body(Body::empty()).unwrap();
             req.extensions_mut().insert(virtues_iroh::ProvenPeer(mac.public()));
             assert_eq!(app.call(req).await.unwrap().status(), StatusCode::OK, "{uri}");
+        }
+        for uri in ["/api/applets", "/api/applets/tea-log"] {
+            let mut req = Request::builder().uri(uri).header("host", "127.0.0.1:7117").body(Body::empty()).unwrap();
+            req.extensions_mut().insert(virtues_iroh::ProvenPeer(mac.public()));
+            assert_eq!(app.call(req).await.unwrap().status(), StatusCode::NOT_FOUND, "{uri}");
         }
     }
 }

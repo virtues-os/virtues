@@ -5,8 +5,8 @@
 	 * short cover across the top when the thread has one, the header (tile,
 	 * name, the description, and a line of badges for status, target date and
 	 * what the thread links), a box to ask about the thread, then one table of
-	 * what it holds (`ThreadList`): its open tasks, a line from your server
-	 * when it has one, and every page, file, link and chat.
+	 * what it holds (`ThreadList`): its insights, its open tasks, and every
+	 * page, file, link and chat.
 	 *
 	 * Anything dropped on the page joins the thread, and so does anything
 	 * pasted while you are not typing: files are uploaded, a web address
@@ -25,7 +25,7 @@
 	 * paste, which belong to the view around it. It has no ask box there,
 	 * since the Inbox has its own field for asking about the thread.
 	 */
-	import type { ProjectDetail, ProjectGraphNode, Suggestion, Task } from '$lib/api/client';
+	import type { Note, ProjectDetail, ProjectGraphNode, Suggestion, Task } from '$lib/api/client';
 	import DetailFrame from '$lib/components/DetailFrame.svelte';
 	import Icon from '$lib/components/Icon.svelte';
 	import RefPicker from '$lib/components/RefPicker.svelte';
@@ -46,7 +46,7 @@
 	import { toast } from 'svelte-sonner';
 	import { onMount, type Snippet } from 'svelte';
 	import { slide } from '$lib/utils/transitions';
-	import { ApiError, uploadDriveFile, addProjectItem, createPage, getProjectGraph } from '$lib/api/client';
+	import { ApiError, uploadDriveFile, addProjectItem, createPage, getNotes, getProjectGraph } from '$lib/api/client';
 	import { backendUrl } from '$lib/config/backend';
 	import { dropZone, hasFiles } from '$lib/actions/dropZone';
 	import { droppedRefUrl, fileIntoProject, projectMemberUrl, REF_DRAG_TYPE } from '$lib/utils/projectActions';
@@ -119,6 +119,28 @@
 	});
 
 	const notes = $derived(threadId ? notesStore.about(`/thread/${threadId}`) : []);
+
+	/**
+	 * The insights about the thread that you set aside. They have left the
+	 * Inbox and stay listed here. Read again when the live list changes, so
+	 * one you just set aside moves down at once.
+	 */
+	let pastNotes = $state<Note[]>([]);
+	$effect(() => {
+		const about = threadId ? `/thread/${threadId}` : null;
+		void notesStore.revision;
+		void notesStore.items.length;
+		if (!about) return;
+		let stale = false;
+		getNotes({ setAside: true })
+			.then((all) => {
+				if (!stale) pastNotes = all.filter((n) => n.subjects.includes(about));
+			})
+			.catch((e) => console.error('[ThreadPage] loading set-aside insights failed:', e));
+		return () => {
+			stale = true;
+		};
+	});
 
 	// What the morning pass suggests for this thread. Accepting does it, so
 	// the table then reads what changed: the new task, or the record filed.
@@ -357,6 +379,7 @@
 					{show}
 					bind:finding
 					{notes}
+					{pastNotes}
 					{changes}
 					onAcceptChange={(c) => void acceptChange(c)}
 					onSetAsideChange={(c) => void suggestionsStore.setAside(c)}

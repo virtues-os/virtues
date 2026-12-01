@@ -24,11 +24,11 @@
 //!
 //! | Field | Meaning |
 //! |---|---|
-//! | `kind` | what happened, dotted, noun first: `box.crashed`, `applet.run.failed` |
+//! | `kind` | what happened, dotted, noun first: `box.crashed`, `skill.run.failed` |
 //! | `source` | which process or device produced it: `box`, `skill:<id>`, `device:<id>` |
 //! | `request_id` | one HTTP request; also returned as the `x-request-id` header |
 //! | `run_id` | one skill run (`app_skill_runs.id`) |
-//! | `applet_id` | which skill the run belongs to |
+//! | `skill_id` | which skill the run belongs to |
 //! | `chat_id` / `turn_id` | a chat and one turn within it |
 //! | `device_id` | the paired device acting |
 //!
@@ -88,7 +88,7 @@ pub fn init(default_filter: &str) {
 /// reader who filters to a run and asks for `.message` gets back a string of
 /// JSON they have to parse a second time.
 ///
-/// The runner already supplies `run_id` and `applet_id`, so the subprocess's
+/// The runner already supplies `run_id` and `skill_id`, so the subprocess's
 /// own structure adds nothing and costs legibility. It writes prose; the
 /// wrapper makes it structured.
 pub fn init_with(default_filter: &str, format: Format) {
@@ -236,7 +236,7 @@ mod tests {
         tracing::subscriber::with_default(subscriber, || {
             let span = run_span("run_123", "day_summary");
             let _g = span.enter();
-            tracing::warn!(kind = "applet.stderr", "skill stderr: boom");
+            tracing::warn!(kind = "skill.stderr", "skill stderr: boom");
         });
 
         let out = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
@@ -246,7 +246,7 @@ mod tests {
         assert_eq!(line["span"]["run_id"], "run_123");
         assert_eq!(line["span"]["skill_id"], "day_summary");
         // Event fields flattened to the top level, not nested under "fields".
-        assert_eq!(line["kind"], "applet.stderr");
+        assert_eq!(line["kind"], "skill.stderr");
         assert_eq!(line["level"], "WARN");
     }
 

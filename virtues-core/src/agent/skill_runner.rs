@@ -1,13 +1,13 @@
 //! Agent loop runner for actions with an `agent` field set.
 //!
 //! This runs the LLM agent loop for an action. It is invoked by the unified
-//! `crate::skill_runner::run_applet` after any subprocess phase has completed.
+//! `crate::skill_runner::run_skill` after any subprocess phase has completed.
 //! Trigger validation, condition evaluation, concurrency gating, and run-row
 //! lifecycle are all handled upstream. The loop itself is
 //! `agent::headless`; this module adds what is particular to skills: the
 //! model slot, the prompt and its memory.
 //!
-//! A run starts clean and writes into no chat (agents/plan/applet-shape.md,
+//! A run starts clean and writes into no chat (agents/build/skill-shape.md,
 //! "Output and where results go"). It reads its memory and its tables, and
 //! what it says lands on its own run, in the skill's thread on its page.
 
@@ -34,6 +34,8 @@ pub struct AgentLoopResult {
     /// than finishing. The run is recorded `budget_exceeded`, not `error`:
     /// nothing broke, a ceiling the owner set was reached.
     pub budget_stopped: Option<String>,
+    /// Set when the step ceiling ended the loop (`HeadlessOutcome`).
+    pub step_stopped: Option<String>,
     /// Set when the model stream reported an error (no key, upstream failure,
     /// a tool loop that died). The run is recorded `error`, never `success` —
     /// the loop ends quietly after an error event, so without this a run that
@@ -48,7 +50,7 @@ pub struct AgentLoopResult {
 /// `prompt` is the action's `agent` field (the instruction). `context` is an
 /// optional dynamic context block — typically the result summary from a
 /// subprocess phase that ran immediately before. Concurrency/condition gating
-/// is handled upstream by `crate::skill_runner::run_applet`.
+/// is handled upstream by `crate::skill_runner::run_skill`.
 ///
 /// `run_id` is the row this run's model spend is attributed to. Every `Usage`
 /// event becomes one `app_ai_calls` row tagged with it — which is what makes
@@ -58,10 +60,6 @@ pub struct AgentLoopResult {
 /// `thread_id` is the thread a pass of an `each: thread` skill is about, which
 /// the thread pass's write tools act on (`tools::thread_pass`).
 ///
-/// `add_only` is a run started by something said near the owner's phone
-/// (`tools::heard::tell`). Anyone there may have said it, so the run is
-/// offered only the tools that read and the one that adds rows to the
-/// skill's own tables, and that tool takes an INSERT alone.
 /// The owner's home time zone, when the profile has one.
 async fn home_zone(pool: &PgPool) -> Option<String> {
     match crate::api::profile::get_timezone(pool).await {
@@ -73,6 +71,14 @@ async fn home_zone(pool: &PgPool) -> Option<String> {
     }
 }
 
+/// `add_only` is a run started by something said near the owner's phone
+/// (`tools::heard::tell`). Anyone there may have said it, so the run is
+/// offered only the tools that read and the one that adds rows to the
+/// skill's own tables, and that tool takes an INSERT alone.
+///
+/// `sources` is the records the run's gate handed it, by their `source`
+/// column. A tool told that something came from a record must name one of
+/// them (`ToolContext::from_this_run`).
 #[allow(clippy::too_many_arguments)]
 pub async fn run_agent_loop(
     pool: &PgPool,
@@ -84,6 +90,7 @@ pub async fn run_agent_loop(
     message: Option<&str>,
     thread_id: Option<&str>,
     add_only: bool,
+    sources: Option<Vec<String>>,
 ) -> Result<AgentLoopResult> {
     let skill_id = &action.id;
     let limits = crate::skill_runner::limits::Limits::from_config(&action.config);
@@ -139,6 +146,7 @@ pub async fn run_agent_loop(
         // as UTC.
         timezone: home_zone(pool).await,
         add_only,
+        run_sources: sources,
         ..Default::default()
     };
     let config = crate::agent::AgentConfig {
@@ -188,6 +196,7 @@ pub async fn run_agent_loop(
         message: outcome.message,
         cost_micros: outcome.cost_micros,
         budget_stopped: outcome.budget_stopped,
+        step_stopped: outcome.step_stopped,
         error: outcome.error,
         pages_written: outcome.pages_written.len(),
     })
@@ -229,7 +238,7 @@ async fn build_skill_system_prompt(
     if let Some(mem) = memory {
         if !mem.trim().is_empty() {
             prompt.push_str(&format!(
-                "\n\n<memory>\nYour persistent memory from prior runs. You can update this with the update_applet_memory tool.\n{}\n</memory>",
+                "\n\n<memory>\nYour persistent memory from prior runs. You can update this with the update_skill_memory tool.\n{}\n</memory>",
                 mem
             ));
         }

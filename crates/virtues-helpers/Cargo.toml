@@ -30,7 +30,7 @@ sqlx = { version = "0.8", features = ["postgres", "runtime-tokio", "chrono", "js
 # without `ca-certificates` installed. `-no-provider` keeps the crypto
 # backend unpinned; auth::proxy installs ring itself before building a
 # client (rustls below), because this crate is linked into standalone
-# applet binaries whose `main` installs nothing — the `credential_refresh`
+# skill programs whose `main` installs nothing — the `credential_refresh`
 # cron panicked "No provider set" hourly for six weeks on that assumption.
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-no-provider", "rustls-tls-webpki-roots-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring"] }

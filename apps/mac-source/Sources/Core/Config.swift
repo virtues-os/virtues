@@ -41,32 +41,15 @@ struct Config: Codable {
 
         enum CodingKeys: String, CodingKey {
             case deviceId, apiEndpoint, skillIds, boxNodeId, relayUrl, createdAt
-            /// The spelling before the rename to skills, which every collector
-            /// paired before release A has on disk.
-            case appletIds
-            /// The spelling before that, from before the skills rename.
-            case actionIds
         }
 
-        /// Accept `appletIds` and `actionIds` as well as `skillIds`.
-        ///
-        /// The rename moved this key without a read-side fallback, so an
-        /// installed collector could not decode the config it wrote itself —
-        /// `load()` returned nil and the daemon exited on launch. That also
-        /// disarmed the recovery this same release shipped (a 404 clears the
-        /// cached id and refetches): it cannot run in a process that dies
-        /// before it starts. The VALUES are left alone deliberately — they are
-        /// stale `action_*` ids, and letting that recovery correct them is the
-        /// point of having it.
+        /// A config without `skillIds` decodes with none, and the uploader
+        /// fetches them from the box (`refetchMacActivitySkillId`).
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             deviceId = try c.decode(String.self, forKey: .deviceId)
             apiEndpoint = try c.decode(String.self, forKey: .apiEndpoint)
-            skillIds =
-                try c.decodeIfPresent([String: String].self, forKey: .skillIds)
-                ?? c.decodeIfPresent([String: String].self, forKey: .appletIds)
-                ?? c.decodeIfPresent([String: String].self, forKey: .actionIds)
-                ?? [:]
+            skillIds = try c.decodeIfPresent([String: String].self, forKey: .skillIds) ?? [:]
             boxNodeId = try c.decode(String.self, forKey: .boxNodeId)
             relayUrl = try c.decode(String.self, forKey: .relayUrl)
             createdAt = try c.decode(Date.self, forKey: .createdAt)
@@ -309,9 +292,7 @@ struct Config: Codable {
                 + "(is the box's iroh endpoint up?)"
             )
         }
-        // `applet_ids` is all a server from before the rename to skills sends.
-        let skillIds = (json["skill_ids"] as? [String: String])
-            ?? (json["applet_ids"] as? [String: String]) ?? [:]
+        let skillIds = (json["skill_ids"] as? [String: String]) ?? [:]
         return Paired(
             deviceId: deviceId,
             endpoint: root,

@@ -40,7 +40,7 @@ The server's own outbound fetches refuse loopback (`fetch/guard.rs`,
 | `virtues query/search/write/...` (`cli/data.rs`) | `POST /api/console/tool/:tool` on `127.0.0.1` | the console door only |
 | `virtues agent-exec`, as `virtues-agent` | the same console door | the console door only |
 | A browser over `ssh -L 8000:localhost:8000` (`cli/link.rs` prints the recipe after the QR) | the whole web app | full owner, by design today |
-| Applet webhooks driven from the machine (`server/webhook.rs`) | the console exemption from device ownership | the console's ownership exemption |
+| Skill webhooks driven from the machine (`server/webhook.rs`) | the console exemption from device ownership | the console's ownership exemption |
 | `make dev`'s Vite proxy | loopback with no forwarding header | covered again by branch 3 (`ENVIRONMENT=dev`) |
 | The installer's health check, `virtues doctor`, `virtues pair`, `virtues status` | public `/api/box/health`, or the database directly | nothing from the console |
 
@@ -80,7 +80,7 @@ Built on wave 2026-11-16, unverified on a real server. The code is
   group.
 - **Who the socket admits** (`classify`, by `SO_PEERCRED`):
   - root, `virtues`, or a member of `virtues-console`: `local-console`;
-  - `virtues-agent`: the console door, `PATCH /api/applets/<id>` (applet
+  - `virtues-agent`: the console door, `PATCH /api/skills/<id>` (skill
     enable) and `/api/mcp` (`agent_may`), and nothing else;
   - anyone else: disconnected before the request is read.
 - **TCP loopback** lost branch 2 in `middleware/auth.rs`. Branch 3 stays, so a

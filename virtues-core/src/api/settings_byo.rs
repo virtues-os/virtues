@@ -244,7 +244,7 @@ pub async fn save_handler(
     let probe_model = probe_model(req.models.as_ref());
     let probe = probe_endpoint(&endpoint_url, req.api_key.trim(), &probe_model).await;
     let host = endpoint_host(&endpoint_url).unwrap_or_else(|| "that endpoint".to_string());
-    if let Some(refusal) = probe_refusal(probe, &host) {
+    if let Some(refusal) = probe_refusal(&probe, &host, &probe_model) {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": refusal }))).into_response();
     }
 
@@ -380,7 +380,7 @@ pub async fn save_handler(
      * `validate_endpoint`), and a rule we cannot state correctly would refuse
      * working setups. The key is saved; the sentence rides along. */
     let mut ok = json!({ "ok": true });
-    if let Some(warning) = probe_warning(probe, &host, &probe_model) {
+    if let Some(warning) = probe_warning(&probe, &host, &probe_model) {
         ok["warning"] = json!(warning);
     }
     (StatusCode::OK, Json(ok)).into_response()
@@ -493,10 +493,18 @@ pub async fn byo_is_active_checked(pool: &PgPool) -> Result<bool, sqlx::Error> {
 const PROBE_TIMEOUT_SECS: u64 = 20;
 
 /// What came back when we asked the endpoint whether it is there.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Probe {
-    /// Something HTTP answered, with this status.
+    /// Something HTTP answered, with this status, and it was not a 401 or 403.
     Answered(u16),
+    /// The endpoint answered 401 or 403. `said` is the provider's own error
+    /// message, when its reply carried one we could read.
+    ///
+    /// The status alone does not say what was refused. A gateway answers 403
+    /// both for a bad key and for a model the account may not use (the
+    /// Vercel AI Gateway does the second for some accounts on our default
+    /// model), so the message is what tells them apart.
+    Refused { status: u16, said: Option<String> },
     /// Nothing answered: DNS, TLS, refused, timed out.
     Unreachable(&'static str),
     /// We never asked — our own HTTP client would not build. Reads as a pass,
@@ -545,7 +553,15 @@ async fn probe_endpoint(endpoint_url: &str, api_key: &str, model: &str) -> Probe
         .send()
         .await
     {
-        Ok(resp) => Probe::Answered(resp.status().as_u16()),
+        Ok(resp) => match resp.status().as_u16() {
+            status @ (401 | 403) => {
+                // A reply we cannot read leaves `said` empty and the refusal
+                // unclassified, which still blocks the save.
+                let body = resp.text().await.unwrap_or_default();
+                Probe::Refused { status, said: provider_message(&body, api_key) }
+            }
+            status => Probe::Answered(status),
+        },
         // The person reads this sentence, so it says what to go and look at,
         // never `reqwest::Error`'s chain of middle names.
         Err(e) if e.is_timeout() => Probe::Unreachable("it didn't answer in time"),
@@ -557,6 +573,64 @@ async fn probe_endpoint(endpoint_url: &str, api_key: &str, model: &str) -> Probe
             tracing::warn!("BYO probe: request failed: {:#}", e.without_url());
             Probe::Unreachable("the address didn't resolve, or the connection failed")
         }
+    }
+}
+
+/// The provider's own error message out of a refusal's body, short enough to
+/// show in a sentence. OpenAI-style gateways send `{"error": {"message"}}`;
+/// some send `{"error": "..."}` or `{"message": "..."}`; anything else is
+/// taken as plain text. The key is cut out in case a provider echoes it.
+fn provider_message(body: &str, api_key: &str) -> Option<String> {
+    let parsed: Option<serde_json::Value> = serde_json::from_str(body).ok();
+    let text = parsed
+        .as_ref()
+        .and_then(|v| {
+            v.pointer("/error/message")
+                .or_else(|| v.get("error").filter(|e| e.is_string()))
+                .or_else(|| v.get("message"))
+                .or_else(|| v.get("detail"))
+                .and_then(|m| m.as_str())
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| if parsed.is_some() { String::new() } else { body.to_string() });
+    let key = api_key.trim();
+    let text = if key.len() >= 8 { text.replace(key, "[key]") } else { text };
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.is_empty() {
+        return None;
+    }
+    const MAX_CHARS: usize = 200;
+    Some(if line.chars().count() > MAX_CHARS {
+        format!("{}…", line.chars().take(MAX_CHARS).collect::<String>())
+    } else {
+        line
+    })
+}
+
+/// What a 401 or 403 refused, read from the provider's message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Refused {
+    Key,
+    Model,
+    /// No message, or one that names neither.
+    Unclear,
+}
+
+/// A message that talks about the model and not the key is a refused model.
+/// One that talks about the key, a token or authorization is a refused key.
+/// The model is checked first only when the key is not also named, because
+/// "invalid API key for model access" is a key problem.
+fn refused_what(said: Option<&str>, model: &str) -> Refused {
+    let Some(said) = said else { return Refused::Unclear };
+    let s = said.to_lowercase();
+    let names_key = ["key", "token", "credential", "unauthori", "authenticat"]
+        .iter()
+        .any(|w| s.contains(w));
+    let names_model = s.contains("model") || (!model.is_empty() && s.contains(&model.to_lowercase()));
+    match (names_key, names_model) {
+        (false, true) => Refused::Model,
+        (true, _) => Refused::Key,
+        (false, false) => Refused::Unclear,
     }
 }
 
@@ -574,8 +648,8 @@ fn probe_model(models: Option<&std::collections::BTreeMap<String, String>>) -> S
 
 /// What the save says when the endpoint answered the test call with an error
 /// that does not block it. `None` for a success or no answer to judge.
-fn probe_warning(probe: Probe, host: &str, model: &str) -> Option<String> {
-    match probe {
+fn probe_warning(probe: &Probe, host: &str, model: &str) -> Option<String> {
+    match *probe {
         Probe::Answered(status) if !(200..300).contains(&status) => Some(format!(
             "Your server saved the key, but {host} answered a test call for the model {model} with error {status}. If replies fail, check the address and the model names."
         )),
@@ -592,13 +666,32 @@ fn probe_warning(probe: Probe, host: &str, model: &str) -> Option<String> {
 /// and `validate_endpoint` already argues at length that a rule we cannot
 /// state correctly refuses working setups to no benefit. Adding `404` to this
 /// list would break Azure and every gateway with its own model names.
-fn probe_refusal(probe: Probe, host: &str) -> Option<String> {
+///
+/// A 401 or 403 blocks whatever it refused, but the sentence says which: a
+/// refused model told as a refused key sends people to make new keys that
+/// can never work. The web app's setup step matches these sentences
+/// (`StepAi.svelte`, `byoError`), so change both together.
+fn probe_refusal(probe: &Probe, host: &str, model: &str) -> Option<String> {
     match probe {
         Probe::Unreachable(why) => {
             Some(format!("Your server couldn't reach {host}: {why}. Nothing was saved."))
         }
-        Probe::Answered(401) | Probe::Answered(403) => {
-            Some(format!("{host} answered, but wouldn't take that key. Nothing was saved."))
+        Probe::Refused { status, said } => {
+            let they_said = said
+                .as_deref()
+                .map(|s| format!(" {host} said: {s}"))
+                .unwrap_or_default();
+            Some(match refused_what(said.as_deref(), model) {
+                Refused::Key => format!(
+                    "{host} answered, but wouldn't take that key. Nothing was saved.{they_said}"
+                ),
+                Refused::Model => format!(
+                    "{host} refused the model {model} for this key. Enter a model your account can use, then try again. Nothing was saved.{they_said}"
+                ),
+                Refused::Unclear => format!(
+                    "{host} refused a test call for the model {model} with error {status}. Either the key or the model isn't allowed for this account. Nothing was saved.{they_said}"
+                ),
+            })
         }
         Probe::Answered(_) | Probe::NotRun => None,
     }
@@ -857,21 +950,23 @@ mod tests {
     /// "improve" it by refusing more statuses.
     #[test]
     fn only_silence_and_a_refused_key_block_the_save() {
-        assert!(probe_refusal(Probe::Unreachable("nothing is listening there"), "gw.example").is_some());
-        assert!(probe_refusal(Probe::Answered(401), "gw.example").is_some());
-        assert!(probe_refusal(Probe::Answered(403), "gw.example").is_some());
+        let refuse = |p: Probe| probe_refusal(&p, "gw.example", "m");
+        let refused = |status| Probe::Refused { status, said: None };
+        assert!(refuse(Probe::Unreachable("nothing is listening there")).is_some());
+        assert!(refuse(refused(401)).is_some());
+        assert!(refuse(refused(403)).is_some());
 
         // A wrong path, a model name this gateway spells differently, an
         // Azure deployment — all 404, all indistinguishable from here, none
         // of them ours to refuse.
-        assert!(probe_refusal(Probe::Answered(404), "gw.example").is_none());
-        assert!(probe_refusal(Probe::Answered(400), "gw.example").is_none());
+        assert!(refuse(Probe::Answered(404)).is_none());
+        assert!(refuse(Probe::Answered(400)).is_none());
         // Their rate limit is not our verdict on their key.
-        assert!(probe_refusal(Probe::Answered(429), "gw.example").is_none());
-        assert!(probe_refusal(Probe::Answered(500), "gw.example").is_none());
-        assert!(probe_refusal(Probe::Answered(200), "gw.example").is_none());
+        assert!(refuse(Probe::Answered(429)).is_none());
+        assert!(refuse(Probe::Answered(500)).is_none());
+        assert!(refuse(Probe::Answered(200)).is_none());
         // Our own HTTP client failing to build says nothing about their URL.
-        assert!(probe_refusal(Probe::NotRun, "gw.example").is_none());
+        assert!(refuse(Probe::NotRun).is_none());
     }
 
     /// The test call sends the model a chat turn would send, so a 400 from a
@@ -888,11 +983,11 @@ mod tests {
         let blank: BTreeMap<String, String> = [("standard".to_string(), "  ".to_string())].into();
         assert_eq!(probe_model(Some(&blank)), ours);
 
-        let warning = probe_warning(Probe::Answered(400), "api.example.com", "gpt-example").unwrap();
+        let warning = probe_warning(&Probe::Answered(400), "api.example.com", "gpt-example").unwrap();
         assert!(warning.contains("api.example.com") && warning.contains("gpt-example") && warning.contains("400"));
         assert!(!warning.contains('—'), "UI strings use no em dashes");
-        assert!(probe_warning(Probe::Answered(200), "api.example.com", "gpt-example").is_none());
-        assert!(probe_warning(Probe::NotRun, "api.example.com", "gpt-example").is_none());
+        assert!(probe_warning(&Probe::Answered(200), "api.example.com", "gpt-example").is_none());
+        assert!(probe_warning(&Probe::NotRun, "api.example.com", "gpt-example").is_none());
     }
 
     /// A failed probe's log line carries no URL, so a key in the query string
@@ -912,9 +1007,52 @@ mod tests {
     /// was not stored — the two things they need to act.
     #[test]
     fn a_refusal_names_the_host_and_says_nothing_was_saved() {
-        let msg = probe_refusal(Probe::Answered(401), "api.openai.com").unwrap();
+        let msg = probe_refusal(&Probe::Refused { status: 401, said: None }, "api.openai.com", "m").unwrap();
         assert!(msg.contains("api.openai.com"));
         assert!(msg.contains("Nothing was saved"));
+    }
+
+    /// A 403 that names the model is a refused model, and the sentence says
+    /// so and names it. Telling it as a refused key sends people to make new
+    /// keys that can never work.
+    #[test]
+    fn a_refused_model_is_not_told_as_a_refused_key() {
+        let probe = Probe::Refused {
+            status: 403,
+            said: provider_message(
+                r#"{"error":{"message":"The model example/model-x is not available for this account.","type":"forbidden"}}"#,
+                "sk-test-0000",
+            ),
+        };
+        let msg = probe_refusal(&probe, "gw.example", "example/model-x").unwrap();
+        assert!(msg.contains("refused the model example/model-x"), "{msg}");
+        assert!(!msg.contains("wouldn't take that key"), "{msg}");
+        assert!(msg.contains("gw.example said: The model example/model-x is not available"), "{msg}");
+        assert!(!msg.contains('—'), "UI strings use no em dashes");
+
+        let key = Probe::Refused { status: 401, said: provider_message(r#"{"error":"Invalid API key"}"#, "sk-x") };
+        assert!(probe_refusal(&key, "gw.example", "m").unwrap().contains("wouldn't take that key"));
+        // Names both: the key is the problem.
+        assert_eq!(refused_what(Some("Invalid API key for model access"), "m"), Refused::Key);
+        // Names the model id only.
+        assert_eq!(refused_what(Some("example/model-x is restricted"), "example/model-x"), Refused::Model);
+        assert_eq!(refused_what(Some("Forbidden"), "m"), Refused::Unclear);
+
+        let unclear = Probe::Refused { status: 403, said: None };
+        let msg = probe_refusal(&unclear, "gw.example", "m").unwrap();
+        assert!(msg.contains("Either the key or the model"), "{msg}");
+    }
+
+    /// The provider's message rides into a sentence a person reads, so it is
+    /// one short line and never carries the key back.
+    #[test]
+    fn the_provider_message_is_short_and_keyless() {
+        let echoed = provider_message(r#"{"message":"bad key sk-test-0000-abcd"}"#, "sk-test-0000-abcd").unwrap();
+        assert_eq!(echoed, "bad key [key]");
+        assert_eq!(provider_message("  Forbidden\n ", "k").as_deref(), Some("Forbidden"));
+        assert_eq!(provider_message("{}", "k"), None);
+        assert_eq!(provider_message("", "k"), None);
+        assert!(provider_message(&"x ".repeat(500), "k").unwrap().chars().count() <= 201);
     }
 
     /// The legacy table resolves old rows and old clients; it must still be

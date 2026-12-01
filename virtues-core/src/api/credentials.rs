@@ -121,7 +121,7 @@ pub async fn list_credentials(db: &PgPool) -> Result<Vec<CredentialListItem>> {
               c.metadata::text,
               c.last_seen_at::text,
               c.created_at::text,
-              (SELECT COUNT(*) FROM app_skills WHERE credential_id = c.id) AS applet_count,
+              (SELECT COUNT(*) FROM app_skills WHERE credential_id = c.id) AS skill_count,
               (SELECT COUNT(*) FROM app_skill_runs r JOIN app_skills a ON a.id = r.skill_id
                  WHERE a.credential_id = c.id) AS total_runs,
               (SELECT COUNT(*) FROM app_skill_runs r JOIN app_skills a ON a.id = r.skill_id
@@ -216,13 +216,13 @@ pub async fn rename_credential(db: &PgPool, credential_id: &str, new_name: &str)
 ///    honors the grant until the owner revokes it there; the box no longer
 ///    holds it. A grant the provider bills for is kept sealed until the
 ///    provider releases it (`credentials::pending_release`).
-/// 2. Nullify `applet_id` on any historical runs for the credential's
+/// 2. Nullify `skill_id` on any historical runs for the credential's
 ///    fan-out actions (FK safety).
 /// 3. Delete the per-credential action rows. Reconcile won't re-create
 ///    them because the credential is no longer active.
 ///
 /// The row itself stays, and run history is preserved with
-/// `applet_id = NULL`, so the history view can still surface past runs.
+/// `skill_id = NULL`, so the history view can still surface past runs.
 ///
 /// The box's own keys ([`INTERNAL_SOURCE_IDS`]) are not found here, as in
 /// the list. Billing is the only place that removes them: removing the BYO

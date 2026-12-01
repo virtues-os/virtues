@@ -12,10 +12,10 @@ A skill is a short file, `SKILL.md` in the
 [Agent Skills](https://agentskills.io/specification) format: a name, a
 one-sentence description, and optionally when it starts, a SQL check that
 runs first, and a prompt. The design is
-[agents/plan/applet-shape.md](../agents/plan/applet-shape.md).
+[agents/build/skill-shape.md](../agents/build/skill-shape.md).
 
 The in-box assistant writes skills with the `skill` tool's `setup` action.
-Its description is the whole instruction the assistant gets (`APPLET_ACTIONS`
+Its description is the whole instruction the assistant gets (`SKILL_ACTIONS`
 in [crates/virtues-registry/src/tools.rs](../crates/virtues-registry/src/tools.rs)).
 Setup's parameters are the file's keys by the same names, so this page and
 that instruction describe one thing. `virtues skill put <folder>` sends a
@@ -178,8 +178,8 @@ A check on new data, with no model call unless a reading is high:
   has no streaks, no count toward a goal and no "days since", because someone
   in recovery may be the one reading it.
 
-An example that ships: `skills/morning-examen/` (a scheduled prompt with a
-limit). No site ships with the server; the water log's view above is the
+An example that ships: `skills/thread-pass/` (a scheduled prompt with a
+gate and a limit). No site ships with the server; the water log's view above is the
 example of one.
 
 ## For builtin (Rust) skill development

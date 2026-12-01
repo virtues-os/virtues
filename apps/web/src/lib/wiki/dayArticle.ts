@@ -297,6 +297,48 @@ export function veilMarks(markdown: string, drawn: "markdown" | "text" = "markdo
 	return { markdown: out, phrases };
 }
 
+/**
+ * Words that put a sentence about a sensitive matter: health and the body,
+ * death and grief, money trouble, a fight or a breakup, sex and intimacy,
+ * faith, drink and drugs, and the law. With the veil on, a sentence that
+ * names one is hidden whole, as the writer's ⟦marked⟧ phrases are, so a page
+ * read with someone in the room shows neither who nor what was hard.
+ *
+ * It reads the page's own words, so it hides more than it needs to rather
+ * than less: "the talk got tense" is hidden along with a diagnosis.
+ */
+const SENSITIVE = new RegExp(
+	"\\b(" +
+		[
+			"diagnos\\w*", "doctors?", "hospital\\w*", "clinic", "therap\\w*", "surger\\w*", "medication\\w*", "prescri\\w*", "pills?",
+			"ill(ness)?", "sick", "symptoms?", "injur\\w*", "pregnan\\w*", "miscarr\\w*", "cancer", "depress\\w*", "anxi\\w*",
+			"panic", "mental health", "died", "dies", "death", "dying", "funeral", "grie\\w*", "passed away", "debts?", "overdra\\w*",
+			"bankrupt\\w*", "loans?", "owe[sd]?", "afford", "evict\\w*", "argu\\w*", "fight\\w*", "fought", "broke up", "break ?up",
+			"divorc\\w*", "cheat\\w*", "affair", "jealous\\w*", "tense", "upset", "cried", "cry(ing)?", "tears", "angry", "hurt",
+			"sex\\w*", "intima\\w*", "faith", "pray\\w*", "religio\\w*", "drunk", "hungover", "hangover", "weed", "cannabis",
+			"cocaine", "drugs?", "sober\\w*", "relapse\\w*", "rehab", "lawyers?", "lawsuit", "arrest\\w*", "police", "court",
+		].join("|") +
+		")\\b",
+	"i",
+);
+
+/** A sentence, as markdown, that names a sensitive matter. */
+export function sensitiveSentence(markdown: string): boolean {
+	return SENSITIVE.test(plainText(veilMarks(markdown).markdown));
+}
+
+/**
+ * The Abstract cut into its sentences, so the veil can hide one and leave the
+ * rest. The space it opens with stays on its first sentence: it is what
+ * parts the semibold lead word from the next ("You| spent").
+ */
+export function abstractSentences(markdown: string): string[] {
+	const text = readHardBreaks(markdown).replace(/\s*\n\s*/g, " ");
+	const parts = splitSentences(text.trim()).filter((x) => x.length > 0);
+	const lead = /^\s/.test(text) ? " " : "";
+	return parts.length ? [lead + parts[0], ...parts.slice(1)] : [];
+}
+
 /** The Abstract of another day's page as plain text, for a previous / next card: links as their words, escapes read. */
 export function abstractOf(markdown: string | null | undefined): string {
 	if (!markdown) return "";

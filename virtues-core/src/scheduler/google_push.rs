@@ -20,10 +20,8 @@ use sqlx::PgPool;
 use crate::skill_runner::{run_skill, SkillRunStatus, RunnerDeps};
 use crate::virtues_api::client::{BearerClient, Purpose};
 
-/// Which skills take the signals. One row exists per Google credential,
-/// named by its id from before ids became skill names, or by the skill's
-/// name and the credential.
-const FORMER_PREFIX: &str = "applet_google_calendar_sync_cred_";
+/// Which skills take the signals: one row per Google credential, named by
+/// the skill's name and the credential.
 const SKILL_PREFIX: &str = "google-calendar-sync.cred_";
 const ROUTE: &str = "/v1/push/google/calendar";
 /// How often the loop re-reads the skill list and push id, so a calendar
@@ -108,9 +106,8 @@ async fn round(deps: &RunnerDeps, client: &BearerClient) -> Result<Round> {
 async fn calendar_skills(db: &PgPool) -> Result<Vec<String>> {
     Ok(sqlx::query_scalar(
         "SELECT id FROM app_skills
-          WHERE (starts_with(id, $1) OR starts_with(id, $2)) AND enabled AND triggers ? 'webhook'",
+          WHERE starts_with(id, $1) AND enabled AND triggers ? 'webhook'",
     )
-    .bind(FORMER_PREFIX)
     .bind(SKILL_PREFIX)
     .fetch_all(db)
     .await?)

@@ -21,7 +21,7 @@ export function browserLabel(url: string | null): string {
 }
 import { getLocalDateSlug } from '$lib/utils/dateUtils';
 import { THREAD_ICON } from '$lib/utils/iconHelpers';
-import { SERVER_TASKS_ROUTE, SITES_ROUTE, homeRoute, readAddress, type AddressWord } from '$lib/skills/routes';
+import { SITES_ROUTE, homeRoute, readAddress, type AddressWord } from '$lib/skills/routes';
 
 // Views are loaders (see ./lazy.ts): each chunk arrives the first time a
 // tab of that kind opens. Chat and home stay eager — a session opens on them.
@@ -41,6 +41,7 @@ const SettingsView: ViewLoader = () => import('$lib/components/tabs/views/Settin
 const StorageView: ViewLoader = () => import('$lib/components/tabs/views/StorageView.svelte');
 const DesignView: ViewLoader = () => import('$lib/components/tabs/views/DesignView.svelte');
 const InboxView: ViewLoader = () => import('$lib/components/tabs/views/InboxView.svelte');
+const TasksView: ViewLoader = () => import('$lib/components/tabs/views/TasksView.svelte');
 const AssetView: ViewLoader = () => import('$lib/components/tabs/views/AssetView.svelte');
 const PagesView: ViewLoader = () => import('$lib/components/tabs/views/PagesView.svelte');
 const PageDetailView: ViewLoader = () => import('$lib/components/tabs/views/PageDetailView.svelte');
@@ -528,17 +529,18 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	// the Project* types in api/client.ts to thread names once the files that
 	// import them hold no other session's uncommitted work.
 	//
-	// `/threads` is the list of every thread. Tasks and insights live in
-	// the Inbox, which also answers the old `/tasks` addresses.
+	// `/threads` is the list of every thread, and `/threads?view=graph` its
+	// Graph. Tasks live at `/tasks`.
 	// ========================================================================
 	thread: {
 		match: (path) =>
 			path === '/threads' ||
 			path === '/thread' ||
 			/^\/thread\/[^/]+$/.test(path),
-		parse: (path) => {
+		parse: (path, params) => {
 			if (!/^\/thread\/[^/]+$/.test(path)) {
-				return { type: 'thread', label: 'Threads', icon: THREAD_ICON, normalizedRoute: '/threads' };
+				const query = params?.get('view') === 'graph' ? '?view=graph' : '';
+				return { type: 'thread', label: 'Threads', icon: THREAD_ICON, normalizedRoute: `/threads${query}` };
 			}
 			const match = path.match(/^\/thread\/([^/]+)$/);
 			return {
@@ -582,7 +584,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	},
 
 	// ========================================================================
-	// TASK: /task/{id}, one task's page. It sits under the Threads door.
+	// TASK: /task/{id}, one task's page. It sits under the Tasks door.
 	// ========================================================================
 	task: {
 		match: (path) => /^\/task\/[^/]+$/.test(path),
@@ -596,7 +598,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 		// `task_task_…`, and the type prefix comes off whole.
 		serialize: (id) => (id ? `task_${id}` : 'task'),
 		deserialize: (serialized) =>
-			serialized.startsWith('task_') && serialized.length > 5 ? `/task/${serialized.slice(5)}` : '/inbox',
+			serialized.startsWith('task_') && serialized.length > 5 ? `/task/${serialized.slice(5)}` : '/tasks',
 		icon: 'atlas:tasks',
 		defaultLabel: 'Task',
 		component: TaskView,
@@ -764,23 +766,19 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	},
 
 	// ========================================================================
-	// SITES: /sites, the door for what you set up. The addresses it had
-	// before (/applets, /actions/*) still resolve.
+	// SITES: /sites, the door for what you set up.
 	// ========================================================================
 	skills: {
-		match: (path) =>
-			path === SITES_ROUTE ||
-			path === '/applets' ||
-			path === '/actions' || /^\/actions\/(actions|templates|history)$/.test(path),
+		match: (path) => path === SITES_ROUTE,
 		parse: () => ({
 			type: 'skills',
 			label: 'Sites',
-			icon: 'atlas:applets',
+			icon: 'atlas:skills',
 			normalizedRoute: SITES_ROUTE,
 		}),
 		serialize: () => 'skills',
 		deserialize: () => SITES_ROUTE,
-		icon: 'atlas:applets',
+		icon: 'atlas:skills',
 		defaultLabel: 'Sites',
 		component: SkillsView,
 	},
@@ -788,9 +786,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	// ========================================================================
 	// A SITE, A SKILL OR A SERVER TASK: /site/{name}, /skill/{name} and
 	// /server-task/{name}, each with /options for its other side
-	// (`skills/routes.ts`). The addresses used before (/site/{old name},
-	// /applet/applet_{id} with /view or ?panel=, and /job/{name}) resolve to
-	// these.
+	// (`skills/routes.ts`).
 	// ========================================================================
 	skill: {
 		match: (path) => readAddress(path) !== null,
@@ -800,21 +796,17 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 			return {
 				type: 'skill',
 				label: address ? ADDRESS_LABEL[address.word] : 'Site',
-				icon: 'atlas:applets',
+				icon: 'atlas:skills',
 				entityId: address?.id,
 				normalizedRoute: address?.route,
 			};
 		},
 		serialize: (id) => (id ? `skill_${id}` : 'skill'),
-		// `skill_` and the id, or `applet_` in one saved before the rename to
-		// skills. A tab saved before ids were names holds an old id there,
-		// which `homeRoute` writes as an old address.
 		deserialize: (serialized) => {
-			const prefix = ['skill_', 'applet_'].find((p) => serialized.startsWith(p));
-			const id = prefix ? serialized.slice(prefix.length) : '';
+			const id = serialized.startsWith('skill_') ? serialized.slice('skill_'.length) : '';
 			return id ? homeRoute(id) : SITES_ROUTE;
 		},
-		icon: 'atlas:applets',
+		icon: 'atlas:skills',
 		defaultLabel: 'Site',
 		component: SkillDetailView,
 		detailComponent: SkillDetailView,
@@ -1000,23 +992,15 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	},
 
 	// ========================================================================
-	// INBOX: /inbox. Tasks, insights and what your server needs, with the
-	// chosen one whole beside the list. The page opens on its list; any
-	// other view is in the query (`?view=map`, and the others InboxView
-	// names). The sidebar's Inbox row opens it. The day on a map is its Map
-	// view, so the address the Timeline page had (`/timeline`, and
-	// `/timeline/YYYY-MM-DD` from an old link or pin) opens that view.
+	// INBOX: /inbox. What waits on you, with the chosen one whole beside the
+	// list, in List or Letter (`?view=letter`). The sidebar's Inbox row opens
+	// it. A link to a view that moved to Tasks opens the List.
 	// ========================================================================
 	inbox: {
-		match: (path) =>
-			path === '/inbox' ||
-			/^\/tasks(\/(assistant|all))?$/.test(path) ||
-			path === '/timeline' || /^\/timeline\/\d{4}-\d{2}-\d{2}$/.test(path),
-		parse: (path, params) => {
-			// An old link to the week view opens the Calendar, which replaced it.
-			const asked = path.startsWith('/timeline') ? 'map' : params?.get('view');
-			const view = asked === 'week' ? 'calendar' : asked;
-			const query = view && ['list', 'table', 'calendar', 'map', 'graph', 'letter'].includes(view) ? `?view=${view}` : '';
+		match: (path) => path === '/inbox',
+		parse: (_path, params) => {
+			const view = params?.get('view');
+			const query = view === 'list' || view === 'letter' ? `?view=${view}` : '';
 			return { type: 'inbox', label: 'Inbox', icon: 'mynaui:inbox', normalizedRoute: `/inbox${query}` };
 		},
 		serialize: () => 'inbox',
@@ -1024,6 +1008,29 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 		icon: 'mynaui:inbox',
 		defaultLabel: 'Inbox',
 		component: InboxView,
+	},
+
+	// ========================================================================
+	// TASKS: /tasks. Every open task, in List, Table, Calendar or Map
+	// (`?view=map`). The sidebar's Tasks row opens it. The day on a map is
+	// its Map view, so the address the Timeline page had (`/timeline`, and
+	// `/timeline/YYYY-MM-DD` from an old link or pin) opens that view.
+	// ========================================================================
+	tasks: {
+		match: (path) =>
+			/^\/tasks(\/(assistant|all))?$/.test(path) || path === '/timeline' || /^\/timeline\/\d{4}-\d{2}-\d{2}$/.test(path),
+		parse: (path, params) => {
+			// An old link to the week view opens the Calendar, which replaced it.
+			const asked = path.startsWith('/timeline') ? 'map' : params?.get('view');
+			const view = asked === 'week' ? 'calendar' : asked;
+			const query = view && ['list', 'table', 'calendar', 'map'].includes(view) ? `?view=${view}` : '';
+			return { type: 'tasks', label: 'Tasks', icon: 'atlas:tasks', normalizedRoute: `/tasks${query}` };
+		},
+		serialize: () => 'tasks',
+		deserialize: () => '/tasks',
+		icon: 'atlas:tasks',
+		defaultLabel: 'Tasks',
+		component: TasksView,
 	},
 
 	// ========================================================================
@@ -1050,15 +1057,12 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	virtues: {
 		match: (path) => path === '/virtues' || path.startsWith('/virtues/'),
 		parse: (path) => {
-			// The Server tasks page was at /virtues/applets, then /virtues/jobs.
-			const moved = path === '/virtues/applets' || path === '/virtues/jobs';
-			const page = path === '/virtues' ? 'you' : moved ? 'server-tasks' : path.replace('/virtues/', '');
+			const page = path === '/virtues' ? 'you' : path.replace('/virtues/', '');
 			return {
 				type: 'virtues',
 				label: 'Settings',
 				icon: 'mynaui:cog',
 				virtuesPage: page,
-				...(moved ? { normalizedRoute: SERVER_TASKS_ROUTE } : {}),
 			};
 		},
 		serialize: (id) => (id ? `virtues_${id}` : 'virtues'),
@@ -1119,7 +1123,8 @@ export function parseRoute(route: string): ParsedRoute {
 		'drive', // Has /drive/* pattern
 		'trash', // Drive trash
 		'design', // The design system: /design
-		'inbox', // /inbox, and the Timeline page's old /timeline
+		'inbox', // /inbox
+		'tasks', // /tasks, and the Timeline page's old /timeline
 		'chat-history', // Chat history list (before 'chat')
 		// Entity namespaces
 		'chat', // Also matches /

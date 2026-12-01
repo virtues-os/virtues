@@ -730,7 +730,6 @@ pub async fn create_user(cfg: &InstallConfig) -> Result<()> {
         fs::create_dir_all(cfg.data_dir.join(sub))
             .with_context(|| format!("creating {}/{sub}", cfg.data_dir.display()))?;
     }
-    migrate_skills_out_of_shipped_tree(cfg)?;
     // chown -R virtues:virtues, EXCEPT the Postgres cluster.
     //
     // Appliance boxes from earlier installers keep their cluster at
@@ -839,9 +838,9 @@ pub async fn provision_db() -> Result<()> {
 /// The NOLOGIN privilege-separation roles the schema depends on — created here
 /// as `postgres`, not by the migrations that declare them.
 ///
-/// These are CLUSTER objects, not database objects. Migration 0052
-/// (`virtues_face_reader`) and 0054 (`virtues_applet_writer`) each open with a
-/// guarded `CREATE ROLE … NOLOGIN`, and migrations run at pool connect as the
+/// These are CLUSTER objects, not database objects. The migrations that
+/// first made the reader and the writer opened with a guarded
+/// `CREATE ROLE … NOLOGIN`, and migrations run at pool connect as the
 /// `virtues` LOGIN role — which `provision_db` above deliberately creates with
 /// `--no-createrole`. So the installer handed the server a role and then the
 /// server's own schema demanded a privilege that same installer had just
@@ -865,8 +864,17 @@ pub async fn provision_db() -> Result<()> {
 /// migration fails one line later on the GRANT — the same outage wearing a
 /// more confusing error.
 async fn provision_separation_roles() -> Result<()> {
-    for role in SEPARATION_ROLES {
-        if !psql_exists(&format!("SELECT 1 FROM pg_roles WHERE rolname='{role}'")).await? {
+    for (role, former) in SEPARATION_ROLES.into_iter().zip(FORMER_SEPARATION_ROLES) {
+        let exists = |name: &str| {
+            let sql = format!("SELECT 1 FROM pg_roles WHERE rolname='{name}'");
+            async move { psql_exists(&sql).await }
+        };
+        if !exists(role).await? && exists(former).await? {
+            let mut cmd = Command::new("sudo");
+            cmd.args(["-u", "postgres", "psql", "-v", "ON_ERROR_STOP=1", "-c"]);
+            cmd.arg(format!("ALTER ROLE {former} RENAME TO {role}"));
+            run_step(&format!("Rename Postgres role '{former}' to '{role}'"), cmd).await?;
+        } else if !exists(role).await? {
             let mut cmd = Command::new("sudo");
             cmd.args(["-u", "postgres", "psql", "-v", "ON_ERROR_STOP=1", "-c"]);
             cmd.arg(format!("CREATE ROLE {role} NOLOGIN"));
@@ -888,10 +896,13 @@ async fn provision_separation_roles() -> Result<()> {
 }
 
 /// The NOLOGIN roles [`provision_separation_roles`] creates, on every
-/// platform. Must agree with virtues-core/migrations: 0052 (face reader),
-/// 0054 (applet writer). A role declared there without a line here
-/// reintroduces exactly the failure that function exists to prevent.
-pub(crate) const SEPARATION_ROLES: [&str; 2] = ["virtues_face_reader", "virtues_applet_writer"];
+/// platform. Must agree with core's `database::restricted::Login::role`.
+pub(crate) const SEPARATION_ROLES: [&str; 2] = ["virtues_view_reader", "virtues_skill_writer"];
+
+/// Each of [`SEPARATION_ROLES`] under its name before the rename to skills,
+/// which a cluster from before it has. The installer renames the role rather
+/// than make a second one, so its grants and what it owns go with it.
+pub(crate) const FORMER_SEPARATION_ROLES: [&str; 2] = ["virtues_face_reader", "virtues_applet_writer"];
 
 /// The WAL and checkpoint settings [`harden_postgres`] explains, set with
 /// `ALTER SYSTEM` on every platform. All of them apply on a reload.
@@ -1154,18 +1165,27 @@ async fn merge_env_file(
             l.split_once('=').map(|(k, v)| (k.trim().to_string(), v.trim().trim_matches('"').to_string()))
         })
         .collect();
-    let present: std::collections::HashSet<String> = values.keys().cloned().collect();
-    // A key renamed since takes the old key's value where the file has one,
-    // so a folder someone chose is kept.
+    // The keys before the rename to skills give their values to the new
+    // keys where those name somewhere someone chose, and are removed.
     let old = |k: &str| values.get(k).filter(|v| !v.is_empty()).cloned();
     let skill_state = old("VIRTUES_APPLET_STATE_DIR")
-        .map(|v| moved_location(Path::new(&v), "applets", "skills"))
+        .map(|v| former_skill_state(cfg, &v))
         .unwrap_or_else(|| cfg.skill_state_dir().display().to_string());
-    let former_share = cfg.share_virtues_dir().join("applets").display().to_string();
+    let shipped_before = [cfg.share_virtues_dir().join("applets"), cfg.share_virtues_dir().join("actions")];
     let skills_dir = old("VIRTUES_APPLETS_DIR")
-        .filter(|v| *v != former_share)
+        .filter(|v| !shipped_before.iter().any(|p| Path::new(v) == p))
         .unwrap_or_else(|| cfg.skills_dir().display().to_string());
-    let skills_bin = old("VIRTUES_APPLETS_BIN_DIR").unwrap_or_else(|| cfg.skills_bin_dir().display().to_string());
+    let skills_bin = old("VIRTUES_APPLETS_BIN_DIR")
+        .or_else(|| old("VIRTUES_ACTIONS_BIN_DIR"))
+        .unwrap_or_else(|| cfg.skills_bin_dir().display().to_string());
+    let removed: Vec<&str> = OLD_ENV_KEYS.iter().copied().filter(|k| values.contains_key(*k)).collect();
+    let existing: String = existing
+        .lines()
+        .filter(|l| !l.trim().split_once('=').is_some_and(|(k, _)| removed.contains(&k.trim())))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let present: std::collections::HashSet<String> =
+        values.keys().filter(|k| !removed.contains(&k.as_str())).cloned().collect();
 
     // The full list of keys this installer would write on a fresh
     // install. Anything missing gets appended.
@@ -1184,7 +1204,7 @@ async fn merge_env_file(
     want.extend(inference_env_keys(mode, validation));
 
     let missing: Vec<&(&str, String)> = want.iter().filter(|(k, _)| !present.contains(*k)).collect();
-    if missing.is_empty() {
+    if missing.is_empty() && removed.is_empty() {
         ui::skip(&format!("Env file at {} already complete", path.display()));
         return Ok(());
     }
@@ -1253,7 +1273,7 @@ pub async fn run_bringup(cfg: &InstallConfig) -> Result<()> {
 }
 
 /// Give the two restricted Postgres roles their logins before the server
-/// first starts. SQL that chat or an applet writes logs in as them, and a box
+/// first starts. SQL that chat or a skill writes logs in as them, and a box
 /// refuses to run that SQL without them (core's `database::restricted`).
 ///
 /// This runs core's own `db-logins` system repair, the one every upgrade
@@ -1483,7 +1503,7 @@ pub(crate) fn query_probe(cfg: &InstallConfig) -> String {
     )
 }
 
-/// Chat and applet SQL, run through the installed binary's own `query` verb
+/// Chat and skill SQL, run through the installed binary's own `query` verb
 /// as the service account (`probe` runs [`query_probe`]), which takes the
 /// path chat's `sql_query` takes. A binary that runs that SQL on the
 /// restricted logins refuses without them, and its error names the fix. An
@@ -1659,13 +1679,12 @@ pub(crate) fn state_paths_json(cfg: &InstallConfig, earlier: Option<&serde_json:
     let from_env = if cfg.platform == "linux" && earlier.is_some() && recorded.is_none() { env_locations(env) } else { Vec::new() };
     let mut out = serde_json::Map::new();
     for (key, name) in STATE_LOCATIONS {
-        // A key renamed since: the old key's value, through the same test of
-        // a finished move as core's `paths::moved_location`.
-        let former = FORMER_STATE_LOCATIONS.iter().find(|(k, _, _)| k == key);
-        let from_former = former.and_then(|(_, old_key, old_name)| {
-            let v = recorded.and_then(|r| r.get(*old_key)).and_then(|v| v.as_str())?;
-            Some(moved_location(Path::new(v), old_name, name))
-        });
+        // The skills folder's entry under its key before the rename to
+        // skills, which this install moves (`move_skill_state`).
+        let from_former = (*key == "VIRTUES_SKILL_STATE_DIR")
+            .then(|| recorded.and_then(|r| r.get("VIRTUES_APPLET_STATE_DIR")).and_then(|v| v.as_str()))
+            .flatten()
+            .map(|v| former_skill_state(cfg, v));
         let value = recorded
             .and_then(|r| r.get(*key))
             .and_then(|v| v.as_str())
@@ -1675,36 +1694,28 @@ pub(crate) fn state_paths_json(cfg: &InstallConfig, earlier: Option<&serde_json:
             .filter(|v| Path::new(v).is_absolute())
             .unwrap_or_else(|| cfg.data_dir.join(name).display().to_string());
         out.insert(key.to_string(), serde_json::json!(value));
-        // The old key stays as it was, for root in a binary from before the
-        // rename, which a rollback starts.
-        if let Some((_, old_key, _)) = former {
-            if let Some(v) = recorded.and_then(|r| r.get(*old_key)) {
-                out.insert(old_key.to_string(), v.clone());
-            }
-        }
     }
     serde_json::Value::Object(out)
 }
 
-/// State locations renamed since: (the key now, the key before, the folder's
-/// name before). Keep in step with core's `paths::FORMER_STATE_LOCATIONS`.
-// TODO(2026-11-30): drop in release B of agents/plan/applet-removal-plan.md.
-const FORMER_STATE_LOCATIONS: &[(&str, &str, &str)] = &[("VIRTUES_SKILL_STATE_DIR", "VIRTUES_APPLET_STATE_DIR", "applets")];
+/// The env keys before the rename to skills, which a re-run removes.
+const OLD_ENV_KEYS: &[&str] =
+    &["VIRTUES_APPLET_STATE_DIR", "VIRTUES_APPLETS_DIR", "VIRTUES_APPLETS_BIN_DIR", "VIRTUES_ACTIONS_DIR", "VIRTUES_ACTIONS_BIN_DIR"];
 
-/// `path`, or the folder beside it named `new` when `path` is named `old`, is
-/// the link `old -> new`, and that folder exists: what a finished move leaves.
-fn moved_location(path: &Path, old: &str, new: &str) -> String {
-    if path.file_name().is_some_and(|n| n == old) && fs::read_link(path).is_ok_and(|t| t == Path::new(new)) {
-        if let Some(moved) = path.parent().map(|p| p.join(new)).filter(|p| p.is_dir()) {
-            return moved.display().to_string();
-        }
+/// Where a skills folder named under the old key is now: `<data dir>/skills`
+/// for the default `<data dir>/applets`, which [`move_skill_state`] moved,
+/// and the same path for a folder someone chose.
+fn former_skill_state(cfg: &InstallConfig, value: &str) -> String {
+    if Path::new(value) == cfg.data_dir.join("applets") {
+        cfg.skill_state_dir().display().to_string()
+    } else {
+        value.to_string()
     }
-    path.display().to_string()
 }
 
 /// Move the writable skills folder from its name before the rename to
-/// skills, `<data dir>/applets`, to `<data dir>/skills`, and leave the link
-/// `applets -> skills` for a binary from before the rename. Core's
+/// skills, `<data dir>/applets`, to `<data dir>/skills`, leaving no old name.
+/// A link `applets -> skills`, which release A left, is removed. Core's
 /// `skill-folders` repair does the same on an upgrade
 /// (`cli/system_repairs.rs`); the installer does it first because it creates
 /// `skills` and writes the env file and install.json under the new name.
@@ -1719,6 +1730,7 @@ pub(crate) fn move_skill_state(data_dir: &Path) -> Result<()> {
         return Ok(());
     };
     if old_meta.file_type().is_symlink() && fs::read_link(&old).is_ok_and(|t| t == Path::new("skills")) {
+        fs::remove_file(&old).with_context(|| format!("removing the link {}", old.display()))?;
         return Ok(());
     }
     if let Ok(meta) = fs::symlink_metadata(&new) {
@@ -1735,11 +1747,6 @@ pub(crate) fn move_skill_state(data_dir: &Path) -> Result<()> {
         fs::remove_dir(&new).with_context(|| format!("removing the empty {}", new.display()))?;
     }
     fs::rename(&old, &new).with_context(|| format!("moving {} to {}", old.display(), new.display()))?;
-    std::os::unix::fs::symlink("skills", &old).with_context(|| format!("linking {} to skills", old.display()))?;
-    {
-        use std::os::unix::fs::MetadataExt;
-        let _ = std::os::unix::fs::lchown(&old, Some(old_meta.uid()), Some(old_meta.gid()));
-    }
     ui::ok(&format!("Moved {} to {}", old.display(), new.display()));
     Ok(())
 }
@@ -1758,30 +1765,9 @@ fn env_locations(env: Option<&str>) -> Vec<(&str, String)> {
             out.push((key, value.to_string()));
         }
     }
-    // A key renamed since, set only under its old name, read through a
-    // finished move.
-    for (now, before, old_name) in FORMER_STATE_LOCATIONS {
-        if !out.iter().any(|(k, _)| k == now) {
-            if let Some((_, v)) = env_old_values(env).into_iter().find(|(k, _)| k == before) {
-                let name = STATE_LOCATIONS.iter().find(|(k, _)| k == now).map_or(*old_name, |(_, n)| *n);
-                out.push((now, moved_location(Path::new(v), old_name, name)));
-            }
-        }
-    }
     out
 }
 
-/// Each `KEY=value` in the env file text with a value.
-fn env_old_values(env: Option<&str>) -> Vec<(&str, &str)> {
-    env.unwrap_or_default()
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.starts_with('#'))
-        .filter_map(|l| l.split_once('='))
-        .map(|(k, v)| (k.trim(), v.trim().trim_matches('"')))
-        .filter(|(_, v)| !v.is_empty())
-        .collect()
-}
 
 /// A sentence for each location the env file (`env`) sets to something
 /// other than what `state_paths` records. Root goes by `state_paths`, so
@@ -1857,67 +1843,6 @@ pub fn systemd_units(cfg: &InstallConfig, mode: &InferenceMode) -> Services {
     Services { units, sidecars, extra_files: Vec::new(), postgres }
 }
 
-/// One-time rescue: move authored applets out of the shipped tree.
-///
-/// Before the state root existed, chat-authored applets were written into
-/// `<share>/virtues/{applets,actions}/user/` — inside the tree the installer
-/// replaces on every release. Boxes built that way still have them there, and
-/// leaving them puts user data one slot-flip away from being displaced.
-///
-/// Runs as root, which is what makes it possible at all: the shipped tree is
-/// root-owned, so virtues-core (running as `virtues`) cannot move anything out
-/// of it itself. Merges rather than clobbers, and never overwrites something
-/// already in the state root — a slug present in both means the state copy is
-/// the live one.
-///
-/// REMOVE AFTER: every box installed before 2026-07-21 (when the state root
-/// arrived) has run an installer that includes this. Then delete this function
-/// and its call.
-fn migrate_skills_out_of_shipped_tree(cfg: &InstallConfig) -> Result<()> {
-    let dest_root = cfg.skill_state_dir().join("user");
-    let mut moved = 0usize;
-
-    for legacy_parent in ["applets", "actions"] {
-        let src_root = cfg.share_virtues_dir().join(legacy_parent).join("user");
-        if !src_root.is_dir() {
-            continue;
-        }
-        for entry in fs::read_dir(&src_root)
-            .with_context(|| format!("reading {}", src_root.display()))?
-            .flatten()
-        {
-            let src = entry.path();
-            if !src.is_dir() {
-                continue;
-            }
-            let dest = dest_root.join(entry.file_name());
-            if dest.exists() {
-                ui::warn(&format!(
-                    "applet {} already present in the state dir — leaving the copy at {} alone",
-                    dest.display(),
-                    src.display()
-                ));
-                continue;
-            }
-            fs::create_dir_all(&dest_root)
-                .with_context(|| format!("creating {}", dest_root.display()))?;
-            fs::rename(&src, &dest)
-                .with_context(|| format!("moving {} -> {}", src.display(), dest.display()))?;
-            moved += 1;
-        }
-        // Only removes the now-empty `user/` shell; a non-empty one (something
-        // was skipped above) is left for the operator to look at.
-        let _ = fs::remove_dir(&src_root);
-    }
-
-    if moved > 0 {
-        ui::ok(&format!(
-            "Moved {moved} authored applet(s) into {}",
-            dest_root.display()
-        ));
-    }
-    Ok(())
-}
 
 #[cfg(test)]
 mod unit_tests {
@@ -2052,8 +1977,9 @@ mod unit_tests {
 
     /// A Linux box installed before the manifest recorded locations keeps a
     /// lake its operator moved by hand. A Mac takes nothing from the env file.
-    /// The skills folder moves from `applets` once, leaving a link, and a
-    /// re-run over it changes nothing. A `skills` with contents stops it.
+    /// The skills folder moves from `applets` once, leaving no old name, and
+    /// a re-run changes nothing. Release A's link is removed. A `skills`
+    /// with contents stops it.
     #[test]
     fn the_skills_state_folder_moves_once() {
         let d = tempfile::tempdir().unwrap();
@@ -2061,9 +1987,13 @@ mod unit_tests {
         fs::create_dir_all(d.path().join("skills")).unwrap();
         move_skill_state(d.path()).unwrap();
         assert!(d.path().join("skills/user/tides").is_dir());
-        assert_eq!(fs::read_link(d.path().join("applets")).unwrap(), Path::new("skills"));
+        assert!(fs::symlink_metadata(d.path().join("applets")).is_err());
         move_skill_state(d.path()).unwrap();
         assert!(d.path().join("skills/user/tides").is_dir());
+
+        std::os::unix::fs::symlink("skills", d.path().join("applets")).unwrap();
+        move_skill_state(d.path()).unwrap();
+        assert!(fs::symlink_metadata(d.path().join("applets")).is_err(), "release A's link is removed");
 
         let e = tempfile::tempdir().unwrap();
         fs::create_dir_all(e.path().join("applets")).unwrap();
@@ -2072,43 +2002,23 @@ mod unit_tests {
         move_skill_state(tempfile::tempdir().unwrap().path()).unwrap();
     }
 
-    /// A re-run keeps a skills folder the env file names under the old key,
-    /// in the env file and in install.json, and an old key at its default
-    /// gives the new default.
+
+    /// install.json takes the skills folder from the old key, at its new
+    /// name for the default folder and as it was for one someone chose, and
+    /// keeps no old key.
     #[test]
-    fn a_rerun_keeps_a_chosen_skills_folder() {
+    fn the_skills_location_comes_from_the_old_key() {
         let cfg = InstallConfig::at(
             &<crate::platform::linux::Linux as crate::platform::Platform>::LAYOUT,
             "/usr/local".into(),
             "/var/lib/virtues".into(),
         );
-        let env = "VIRTUES_APPLET_STATE_DIR=/mnt/disk/my-skills\n";
-        let older = serde_json::json!({ "profile": "bundled" });
-        let paths = state_paths_json(&cfg, Some(&older), Some(env));
-        assert_eq!(paths["VIRTUES_SKILL_STATE_DIR"], "/mnt/disk/my-skills");
-        assert!(env_location_warnings(&paths, Some(env)).is_empty());
-    }
-
-    /// install.json takes the skills folder from the old key, follows a
-    /// finished move, and keeps the old key for a binary from before it.
-    #[test]
-    fn the_skills_location_comes_from_the_old_key() {
-        let d = tempfile::tempdir().unwrap();
-        let root = d.path().to_path_buf();
-        let cfg = InstallConfig::at(&<crate::platform::linux::Linux as crate::platform::Platform>::LAYOUT, "/usr/local".into(), root.clone());
-        let old = root.join("applets").display().to_string();
-        let earlier = serde_json::json!({ "state_paths": { "VIRTUES_APPLET_STATE_DIR": old } });
-        fs::create_dir_all(root.join("applets")).unwrap();
-        let paths = state_paths_json(&cfg, Some(&earlier), None);
-        assert_eq!(paths["VIRTUES_SKILL_STATE_DIR"], serde_json::json!(old), "not moved yet");
-        assert_eq!(paths["VIRTUES_APPLET_STATE_DIR"], serde_json::json!(old));
-        move_skill_state(&root).unwrap();
-        let paths = state_paths_json(&cfg, Some(&earlier), None);
-        assert_eq!(paths["VIRTUES_SKILL_STATE_DIR"], serde_json::json!(root.join("skills").display().to_string()));
-        assert_eq!(paths["VIRTUES_APPLET_STATE_DIR"], serde_json::json!(old));
-        let fresh = state_paths_json(&cfg, None, None);
-        assert_eq!(fresh["VIRTUES_SKILL_STATE_DIR"], serde_json::json!(root.join("skills").display().to_string()));
-        assert!(fresh.get("VIRTUES_APPLET_STATE_DIR").is_none());
+        for (old, now) in [("/var/lib/virtues/applets", "/var/lib/virtues/skills"), ("/mnt/disk/my-skills", "/mnt/disk/my-skills")] {
+            let earlier = serde_json::json!({ "state_paths": { "VIRTUES_APPLET_STATE_DIR": old } });
+            let paths = state_paths_json(&cfg, Some(&earlier), None);
+            assert_eq!(paths["VIRTUES_SKILL_STATE_DIR"], now);
+            assert!(paths.get("VIRTUES_APPLET_STATE_DIR").is_none());
+        }
     }
 
     #[test]

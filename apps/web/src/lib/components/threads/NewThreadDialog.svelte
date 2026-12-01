@@ -49,7 +49,7 @@
 	});
 
 	/** The glyph as ProjectGlyph draws it, from the draft. */
-	const glyph = $derived({ id: 'draft', icon: draft.icon, accent_color: draft.color });
+	const glyph = $derived({ id: 'draft', name: draft.name, icon: draft.icon, accent_color: draft.color });
 	const underThing = $derived(draft.under ? thingsStore.byId(draft.under) : undefined);
 
 	async function create() {

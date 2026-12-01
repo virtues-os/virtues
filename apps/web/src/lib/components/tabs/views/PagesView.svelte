@@ -4,8 +4,8 @@
 	 * search, group and sort.
 	 *
 	 * On the phone New page is one wide control pinned under the list, above
-	 * the door bar, and the search field takes a line of its own with Group
-	 * and Sort on the next.
+	 * the door bar. Group and Sort are one Arrange button in the top bar, and
+	 * the list has no search field: the menu's search finds pages.
 	 */
 	import type { Tab } from "$lib/tabs/types";
 	import type { PageSummary } from "$lib/api/client";
@@ -232,51 +232,50 @@
 {/snippet}
 
 <Page title="Pages" maxWidth="reading" actions={phone ? undefined : newPageButton}>
-	<div class:phone-list={phone}>
-		<UniversalDataGrid
-			items={pages}
-			{columns}
-			entityType="pages-list"
-			viewModes={["list"]}
-			defaultViewMode="list"
-			defaultGroupBy="threads"
-			showCounts={false}
-			{sortChoices}
-			selectable
-			pageSize={100000}
-			{loading}
-			{error}
-			emptyIcon="mynaui:file-text"
-			emptyMessage="Pages you write show up here. Start one with New page."
-			loadingMessage="Loading pages…"
-			searchPlaceholder="Search pages"
-			onItemClick={openPage}
-			onItemContextMenu={handleContextMenu}
-			onRetry={() => pagesStore.loadPages()}
-		>
-			{#snippet groupHeader(group: GroupInfo<PageSummary>)}
-				{#if threadIds.has(group.key)}
-					<button type="button" class="group-name link" onclick={(e) => openThread(group.key, e)}>{group.key}</button>
-					<span class="group-note">{lastWritten(group)}</span>
-				{:else}
-					<h2 class="group-name">{group.key}</h2>
-				{/if}
-			{/snippet}
+	<UniversalDataGrid
+		arrangeInBar
+		items={pages}
+		{columns}
+		entityType="pages-list"
+		viewModes={["list"]}
+		defaultViewMode="list"
+		defaultGroupBy="threads"
+		showCounts={false}
+		{sortChoices}
+		selectable
+		pageSize={100000}
+		{loading}
+		{error}
+		emptyIcon="mynaui:file-text"
+		emptyMessage="Pages you write show up here. Start one with New page."
+		loadingMessage="Loading pages…"
+		searchPlaceholder="Search pages"
+		onItemClick={openPage}
+		onItemContextMenu={handleContextMenu}
+		onRetry={() => pagesStore.loadPages()}
+	>
+		{#snippet groupHeader(group: GroupInfo<PageSummary>)}
+			{#if threadIds.has(group.key)}
+				<button type="button" class="group-name link" onclick={(e) => openThread(group.key, e)}>{group.key}</button>
+				<span class="group-note">{lastWritten(group)}</span>
+			{:else}
+				<h2 class="group-name">{group.key}</h2>
+			{/if}
+		{/snippet}
 
-			{#snippet bulkActions(selected: PageSummary[], clear: () => void)}
-				<Button variant="secondary" icon="mynaui:trash" loading={deleting} onclick={() => deleteSelected(selected, clear)}>Delete</Button>
-			{/snippet}
+		{#snippet bulkActions(selected: PageSummary[], clear: () => void)}
+			<Button variant="secondary" icon="mynaui:trash" loading={deleting} onclick={() => deleteSelected(selected, clear)}>Delete</Button>
+		{/snippet}
 
-			<!-- One line a page: the title is what you scan for. -->
-			{#snippet listRow(page: PageSummary)}
-				<ListRow
-					icon={page.icon || "mynaui:file-text"}
-					title={displayTitle(page)}
-					note={formatRelativeTimestamp(page.updated_at)}
-				/>
-			{/snippet}
-		</UniversalDataGrid>
-	</div>
+		<!-- One line a page: the title is what you scan for. -->
+		{#snippet listRow(page: PageSummary)}
+			<ListRow
+				icon={page.icon || "mynaui:file-text"}
+				title={displayTitle(page)}
+				note={formatRelativeTimestamp(page.updated_at)}
+			/>
+		{/snippet}
+	</UniversalDataGrid>
 </Page>
 
 <!-- On the phone New page is pinned under the list. The tab's body is a
@@ -320,20 +319,6 @@
 	.group-note {
 		font-size: 0.8125rem;
 		color: var(--color-foreground-muted);
-	}
-
-	/* On the phone the search field takes the first line and Group and Sort
-	   share the next, so the row fits a 375px screen. */
-	.phone-list :global(.datagrid-toolbar) {
-		flex-wrap: wrap;
-		gap: 8px;
-	}
-	.phone-list :global(.search-container) {
-		flex: 1 0 100%;
-		max-width: none;
-	}
-	.phone-list :global(.toolbar-meta) {
-		flex-wrap: wrap;
 	}
 
 	/* The phone's New page control, under the list and above the door bar.

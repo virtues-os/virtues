@@ -8,7 +8,7 @@
 //! All real work lives in [`virtues::bookmark_enrichment::run_enrichment_job`];
 //! this binary is the subprocess wrapper for the runner's stdin/stdout
 //! contract. It has to live in core rather than here because the skill role
-//! (`virtues_applet_writer`) cannot write `data_*` tables.
+//! (`virtues_skill_writer`) cannot write `data_*` tables.
 
 use anyhow::Result;
 use virtues::bookmark_enrichment::run_enrichment_job;

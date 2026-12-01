@@ -183,6 +183,7 @@ pub fn routes() -> Router<AppState> {
         )
         // Wiki - Paint this day: a picture of a place the page names
         .route("/api/wiki/day/:date/picture", post(wiki_paint_day_handler))
+        .route("/api/wiki/day/:date/picture/subjects", get(wiki_day_picture_subjects_handler))
         .route(
             "/api/wiki/chapter/:id",
             put(wiki_update_chapter_handler)
@@ -1012,22 +1013,38 @@ pub async fn wiki_rewrite_day_handler(
 /// painted again and the new one takes its place.
 ///
 /// `style` is `oil`, `watercolor`, `pencil` or `gouache`; without one, the
-/// owner's choice, and oil when they chose none. Answers when it is done,
+/// owner's choice, and watercolor when they chose none. `pick` paints one of
+/// the subjects `GET .../picture/subjects` offered, and `ask` a subject the
+/// owner typed; without either the director chooses. Answers when it is done,
 /// which takes about twenty seconds: `{painted: true}`, or `{painted: false,
-/// reason}` with `nothing_to_paint`, `busy` (another writer holds the day),
-/// `billing` or `failed`. The painting runs in a task of its own, so a client
+/// reason}` with `nothing_to_paint`, `not_paintable` (an asked subject names
+/// a person), `busy` (another writer holds the day), `billing` or `failed`. The painting runs in a task of its own, so a client
 /// that stops waiting does not stop it between the paid image and the page.
 pub async fn wiki_paint_day_handler(
     State(state): State<AppState>,
     Path(date): Path<String>,
     body: Option<Json<serde_json::Value>>,
 ) -> Response {
-    use crate::api::day_picture::{self, PaintOutcome, Style};
+    use crate::api::day_picture::{self, Choice, PaintOutcome, Pick, Style};
 
     let Ok(date) = date.parse::<chrono::NaiveDate>() else {
         return error_response(Error::InvalidInput(format!("Invalid date format: {date}")));
     };
     let pool = state.db.pool().clone();
+    let field = |key: &str| body.as_ref().and_then(|Json(b)| b.get(key)).filter(|v| !v.is_null()).cloned();
+    let choice = if let Some(pick) = field("pick") {
+        match serde_json::from_value::<Pick>(pick) {
+            Ok(pick) => Choice::Offered(pick),
+            Err(e) => return error_response(Error::InvalidInput(format!("pick does not read: {e}"))),
+        }
+    } else if let Some(ask) = field("ask") {
+        match ask.as_str().map(str::trim).filter(|a| !a.is_empty()) {
+            Some(words) => Choice::Asked(words.to_string()),
+            None => return error_response(Error::InvalidInput("ask is empty".into())),
+        }
+    } else {
+        Choice::Director
+    };
     let asked = body
         .as_ref()
         .and_then(|Json(b)| b.get("style"))
@@ -1036,14 +1053,14 @@ pub async fn wiki_paint_day_handler(
     let style = match asked {
         Some(style) => style,
         None => match day_picture::chosen_style(&pool).await {
-            Ok(chosen) => chosen.unwrap_or(Style::Oil),
+            Ok(chosen) => chosen.unwrap_or(day_picture::DEFAULT_STYLE),
             Err(e) => return error_response(e),
         },
     };
 
     let yjs = state.yjs_state.clone();
     let drive = state.drive_config.clone();
-    let outcome = tokio::spawn(async move { day_picture::paint_day(&pool, &yjs, &drive, date, style, true).await })
+    let outcome = tokio::spawn(async move { day_picture::paint_day(&pool, &yjs, &drive, date, style, true, choice).await })
         .await
         .unwrap_or_else(|e| PaintOutcome::Failed(format!("the painting stopped: {e}")));
     Json(match outcome.reason() {
@@ -1051,6 +1068,19 @@ pub async fn wiki_paint_day_handler(
         Some(reason) => serde_json::json!({ "painted": false, "reason": reason }),
     })
     .into_response()
+}
+
+/// Other subjects the day's card could be painted as: up to three, each with
+/// the first line of its label (`⟦veiled⟧` as the page veils it) and the pick
+/// to send back as `pick` to paint it. One director call, a fraction of a cent.
+pub async fn wiki_day_picture_subjects_handler(State(state): State<AppState>, Path(date): Path<String>) -> Response {
+    let Ok(date) = date.parse::<chrono::NaiveDate>() else {
+        return error_response(Error::InvalidInput(format!("Invalid date format: {date}")));
+    };
+    match crate::api::day_picture::other_subjects(state.db.pool(), &state.yjs_state, date).await {
+        Ok(offers) => Json(serde_json::json!({ "subjects": offers })).into_response(),
+        Err(e) => error_response(e),
+    }
 }
 
 /// List days in a date range

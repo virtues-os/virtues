@@ -196,16 +196,16 @@ pub async fn run(
                     Some(src) => refresh_named("web UI", src, &canonical(&dirs.web)),
                     None => ui::warn("tarball carries no web/ — skipped"),
                 },
-                "skills" | "applets" | "actions" => {
+                "skills" => {
                     match &actions_src {
-                        Some(src) => refresh_named("applets", src, &canonical(&dirs.actions)),
-                        None => ui::warn("tarball carries no applets/ — skipped"),
+                        Some(src) => refresh_named("skills", src, &canonical(&dirs.skills)),
+                        None => ui::warn("tarball carries no skills/ — skipped"),
                     }
                     match &actions_bin_src {
                         Some(src) => {
                             refresh_named("skill binaries", src, &canonical(&dirs.skills_bin))
                         }
-                        None => ui::warn("tarball carries no applets-bin/ — skipped"),
+                        None => ui::warn("tarball carries no skills-bin/ — skipped"),
                     }
                 }
                 other => {
@@ -1026,7 +1026,7 @@ fn stage_slot(
     if let Some(p) = llama {
         copy_bin(p, "llama-server")?;
     }
-    for (src, name) in [(web, "web"), (actions, "applets"), (skills_bin, "applets-bin")] {
+    for (src, name) in [(web, "web"), (actions, "skills"), (skills_bin, "skills-bin")] {
         if let Some(s) = src {
             copy_dir_all(s, &slot.join(name))?;
         }
@@ -1070,7 +1070,7 @@ fn canonical(p: &Path) -> PathBuf {
 /// in the installer crate.
 struct InstallDirs {
     web: PathBuf,
-    actions: PathBuf,
+    skills: PathBuf,
     skills_bin: PathBuf,
 }
 
@@ -1083,30 +1083,10 @@ impl InstallDirs {
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from(default))
         };
-        // Skills dir: honor whichever env var the box was provisioned with,
-        // in the SAME order the runtime resolves it (skill_templates.rs /
-        // skill_runner.rs try APPLETS_ first, then legacy ACTIONS_). A box
-        // installed before the actions→skills rename only sets the ACTIONS_
-        // vars; defaulting straight to /applets here would refresh into a dir
-        // the runtime never reads (the bug that stranded document_extraction
-        // on a box). Falls through to the new default only when neither
-        // is set.
-        let env_dir_multi = |vars: &[&str], default: &str| {
-            vars.iter()
-                .find_map(|v| std::env::var(v).ok().filter(|s| !s.is_empty()))
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from(default))
-        };
         Self {
             web: env_dir("STATIC_DIR", "/usr/local/share/virtues/web"),
-            actions: env_dir_multi(
-                &["VIRTUES_SKILLS_DIR", "VIRTUES_APPLETS_DIR", "VIRTUES_ACTIONS_DIR"],
-                "/usr/local/share/virtues/applets",
-            ),
-            skills_bin: env_dir_multi(
-                &["VIRTUES_SKILLS_BIN_DIR", "VIRTUES_APPLETS_BIN_DIR", "VIRTUES_ACTIONS_BIN_DIR"],
-                "/usr/local/libexec/virtues",
-            ),
+            skills: env_dir("VIRTUES_SKILLS_DIR", "/usr/local/share/virtues/skills"),
+            skills_bin: env_dir("VIRTUES_SKILLS_BIN_DIR", "/usr/local/libexec/virtues"),
         }
     }
 }
@@ -1558,49 +1538,20 @@ fn remove_stale_setup_sudoers() {
     }
 }
 
-/// The names this machine's server tarball can have in a release, newest
-/// first: `virtues-server-<tag>-<arch>-<os>.tar.gz`, then
-/// `virtues-<tag>-<arch>-<os>.tar.gz`.
-///
-/// This is the stop of `agents/plan/applet-removal-plan.md` (slice 7, piece
-/// 7). Releases up to release B carry the second name, and B and every
-/// release after it carry only the first. An upgrader from
-/// v0.2.0-staging.17 on, which takes only a release that carries the second
-/// name, never sees B: it upgrades to the newest release before B, which
-/// does everything A does, and from there, with this upgrader, to B. An
-/// older upgrader picks a release without looking at its files, so it picks
-/// B, finds no tarball under the second name, and changes nothing; the plan
-/// says how such a server gets to the A line. The installer
-/// (`download::tarball_names`) reads both names the same way.
-fn host_asset_names(tag: &str) -> Vec<String> {
-    let (arch, os) = (host_arch(), host_os());
-    vec![format!("virtues-server-{tag}-{arch}-{os}.tar.gz"), format!("virtues-{tag}-{arch}-{os}.tar.gz")]
+/// The server tarball a release carries for this machine.
+fn host_asset_name(tag: &str) -> String {
+    format!("virtues-{tag}-{}-{}.tar.gz", host_arch(), host_os())
 }
 
-/// Download this machine's tarball for `tag` into `work`, under whichever
-/// of [`host_asset_names`] the release carries, checked against its sha256.
-/// Returns the open file and its path.
+/// Download this machine's tarball for `tag` into `work`, checked against its
+/// sha256. Returns the open file and its path.
 async fn download_release(tag: &str, work: &Path) -> Result<(File, PathBuf), crate::Error> {
     let base = format!("https://github.com/{RELEASE_REPO}/releases/download/{tag}");
-    let names = host_asset_names(tag);
-    let mut misses = Vec::new();
-    for name in &names {
-        let sha_url = format!("{base}/{name}.sha256");
-        // The sidecar, a few hundred bytes, says which name this release uses.
-        if let Err(e) = fetch_text(&sha_url).await {
-            misses.push(e.to_string());
-            continue;
-        }
-        let path = work.join(name);
-        ui::step(&format!("downloading {name}…"));
-        let file = download_verified(&format!("{base}/{name}"), &sha_url, &path).await?;
-        return Ok((file, path));
-    }
-    Err(crate::Error::Other(format!(
-        "release {tag} has no tarball for this machine under {} ({})",
-        names.join(" or "),
-        misses.join("; ")
-    )))
+    let name = host_asset_name(tag);
+    let path = work.join(&name);
+    ui::step(&format!("downloading {name}…"));
+    let file = download_verified(&format!("{base}/{name}"), &format!("{base}/{name}.sha256"), &path).await?;
+    Ok((file, path))
 }
 
 /// The operating system part of a release tarball's name, as the release
@@ -1837,12 +1788,11 @@ fn is_draft(r: &serde_json::Value) -> bool {
 /// strings order as the times do. A release without one sorts last, and the
 /// list's order breaks a tie.
 ///
-/// Only a release that carries this machine's tarball under one of the
-/// names `asset_for` gives counts.
+/// Only a release that carries this machine's tarball (`asset_for`) counts.
 /// A release ships without its macOS assets when the macOS build fails, and
 /// a Mac that took it as the newest would fail every upgrade with a 404
 /// until the next tag.
-fn newest_box_tag(rels: &[serde_json::Value], prerelease: bool, asset_for: impl Fn(&str) -> Vec<String>) -> Option<String> {
+fn newest_box_tag(rels: &[serde_json::Value], prerelease: bool, asset_for: impl Fn(&str) -> String) -> Option<String> {
     let has_asset = |r: &serde_json::Value, name: &str| {
         r.get("assets")
             .and_then(|a| a.as_array())
@@ -1851,7 +1801,7 @@ fn newest_box_tag(rels: &[serde_json::Value], prerelease: bool, asset_for: impl 
     let mut best: Option<(&str, &str)> = None;
     for r in rels.iter().filter(|r| !is_draft(r) && is_prerelease(r) == prerelease) {
         let Some(tag) = release_tag(r).filter(|t| is_box_tag(t)) else { continue };
-        if !asset_for(tag).iter().any(|name| has_asset(r, name)) {
+        if !has_asset(r, &asset_for(tag)) {
             continue;
         }
         let published = r.get("published_at").and_then(|v| v.as_str()).unwrap_or("");
@@ -1864,13 +1814,13 @@ fn newest_box_tag(rels: &[serde_json::Value], prerelease: bool, asset_for: impl 
 
 /// Newest stable (non-prerelease) box release tag.
 pub(crate) async fn fetch_latest_tag() -> Result<String, crate::Error> {
-    newest_box_tag(&list_releases().await?, false, host_asset_names)
+    newest_box_tag(&list_releases().await?, false, host_asset_name)
         .ok_or_else(|| crate::Error::Other("no stable release for this machine found".to_string()))
 }
 
 /// Newest *prerelease* box tag (the staging/edge channel).
 pub(crate) async fn fetch_latest_prerelease() -> Result<String, crate::Error> {
-    newest_box_tag(&list_releases().await?, true, host_asset_names).ok_or_else(|| {
+    newest_box_tag(&list_releases().await?, true, host_asset_name).ok_or_else(|| {
         crate::Error::Other("no prerelease for this machine found in the latest 30 releases".to_string())
     })
 }
@@ -2062,14 +2012,9 @@ fn extract_binary(file: File, work: &Path) -> Result<PathBuf, crate::Error> {
     Ok(bin)
 }
 
-/// What a release archive names its skill files and its programs, in order:
-/// the names since the rename to skills, then the ones before, then the ones
-/// before that. Release A's archive still uses `applets/` and `applets-bin/`,
-/// which the upgrader on a server before A looks for; an upgrader from A on
-/// reads either, so release B can drop the old names
-/// (agents/plan/applet-removal-plan.md, slice 7, piece 6).
-const SKILLS_DIRS: &[&str] = &["skills", "applets", "actions"];
-const SKILLS_BIN_DIRS: &[&str] = &["skills-bin", "applets-bin", "actions-bin"];
+/// What a release archive names its skill files and its programs.
+const SKILLS_DIRS: &[&str] = &["skills"];
+const SKILLS_BIN_DIRS: &[&str] = &["skills-bin"];
 
 /// The first of `names` that is a top-level directory of the extracted
 /// release, by [`find_dir_named`].
@@ -2077,7 +2022,7 @@ fn first_dir_named(dir: &Path, names: &[&str]) -> Option<PathBuf> {
     names.iter().find_map(|n| find_dir_named(dir, n).ok())
 }
 
-/// A top-level directory of the extracted release (`web/`, `applets/`, …).
+/// A top-level directory of the extracted release (`web/`, `skills/`, …).
 ///
 /// Top level only: the release tarball lays its components out flat
 /// (`release-server.yml`), and a search that descends would take any nested
@@ -2324,7 +2269,7 @@ pub(super) fn ensure_space(path: &Path, need: u64, what: &str) -> Result<(), cra
 /// compressed asset.
 ///
 /// Measured on a real box rather than guessed: the aarch64 `edge` tarball is
-/// 120MB and unpacks to 360MB, so 3.0×. (`applets-bin` is two thirds of it —
+/// 120MB and unpacks to 360MB, so 3.0×. (`skills-bin` is two thirds of it —
 /// 236MB — which is why the ratio is higher than "mostly already-compressed
 /// binaries" would suggest.)
 const UNPACK_INFLATION: u64 = 3;
@@ -2349,22 +2294,15 @@ const SLOT_HEADROOM: u64 = UNPACK_INFLATION;
 mod tests {
     use super::*;
 
-    /// A release archive's skills are found under `skills/` once release B
-    /// names them so, and under `applets/` or `actions/` in the archives
-    /// before; the newest name wins when two are present.
+    /// A release archive's skills are found under `skills/` and
+    /// `skills-bin/`.
     #[test]
-    fn the_skills_are_found_under_any_name_an_archive_has_used() {
-        for (made, found) in [("skills", "skills"), ("applets", "applets"), ("actions", "actions")] {
-            let d = tempfile::tempdir().unwrap();
-            fs::create_dir_all(d.path().join(made)).unwrap();
-            fs::create_dir_all(d.path().join(format!("{made}-bin"))).unwrap();
-            assert_eq!(first_dir_named(d.path(), SKILLS_DIRS), Some(d.path().join(found)));
-            assert_eq!(first_dir_named(d.path(), SKILLS_BIN_DIRS), Some(d.path().join(format!("{found}-bin"))));
-        }
-        let both = tempfile::tempdir().unwrap();
-        fs::create_dir_all(both.path().join("skills")).unwrap();
-        fs::create_dir_all(both.path().join("applets")).unwrap();
-        assert_eq!(first_dir_named(both.path(), SKILLS_DIRS), Some(both.path().join("skills")));
+    fn the_skills_are_found_in_the_archive() {
+        let d = tempfile::tempdir().unwrap();
+        fs::create_dir_all(d.path().join("skills")).unwrap();
+        fs::create_dir_all(d.path().join("skills-bin")).unwrap();
+        assert_eq!(first_dir_named(d.path(), SKILLS_DIRS), Some(d.path().join("skills")));
+        assert_eq!(first_dir_named(d.path(), SKILLS_BIN_DIRS), Some(d.path().join("skills-bin")));
         assert_eq!(first_dir_named(tempfile::tempdir().unwrap().path(), SKILLS_DIRS), None);
     }
 
@@ -2453,9 +2391,8 @@ mod tests {
     /// GitHub listed `.9` ahead of `.10`; the later publish time decides.
     #[test]
     fn the_newest_release_is_the_one_published_last_whatever_the_list_order() {
-        let name = |tag: &str| format!("virtues-{tag}-x86_64-linux.tar.gz");
-        let linux = |tag: &str| vec![name(tag)];
-        let assets = |tag: &str| serde_json::json!([{ "name": name(tag) }, { "name": format!("{}.sha256", name(tag)) }]);
+        let linux = |tag: &str| format!("virtues-{tag}-x86_64-linux.tar.gz");
+        let assets = |tag: &str| serde_json::json!([{ "name": linux(tag) }, { "name": format!("{}.sha256", linux(tag)) }]);
         let rels = serde_json::json!([
             { "tag_name": "v0.2.0-staging.9", "prerelease": true, "draft": false, "published_at": "2026-11-20T03:31:04Z", "assets": assets("v0.2.0-staging.9") },
             { "tag_name": "v0.2.0-staging.10", "prerelease": true, "draft": false, "published_at": "2026-11-20T18:06:59Z", "assets": assets("v0.2.0-staging.10") },
@@ -2470,38 +2407,17 @@ mod tests {
         assert_eq!(newest_box_tag(&[], true, linux), None);
     }
 
-    /// The stop: an upgrader that knows only the old tarball name never sees
-    /// a release that carries only the new one, and this upgrader sees both.
-    #[test]
-    fn an_upgrader_from_before_release_a_never_sees_release_b() {
-        let old = |tag: &str| format!("virtues-{tag}-x86_64-linux.tar.gz");
-        let new = |tag: &str| format!("virtues-server-{tag}-x86_64-linux.tar.gz");
-        let rels = serde_json::json!([
-            { "tag_name": "v0.3.0", "prerelease": false, "draft": false, "published_at": "2026-12-03T00:00:00Z",
-              "assets": [{ "name": new("v0.3.0") }] },
-            { "tag_name": "v0.2.1", "prerelease": false, "draft": false, "published_at": "2026-12-02T00:00:00Z",
-              "assets": [{ "name": old("v0.2.1") }] },
-        ]);
-        let rels = rels.as_array().unwrap();
-        assert_eq!(newest_box_tag(rels, false, |t| vec![old(t)]).as_deref(), Some("v0.2.1"), "before A");
-        assert_eq!(newest_box_tag(rels, false, |t| vec![new(t), old(t)]).as_deref(), Some("v0.3.0"), "from A on");
-        let names = host_asset_names("v0.3.0");
-        assert!(names[0].starts_with("virtues-server-v0.3.0-") && names[1].starts_with("virtues-v0.3.0-"), "{names:?}");
-    }
-
     /// A release that shipped without this machine's tarball is passed over
     /// for the newest one that has it.
     #[test]
     fn a_release_without_this_machines_tarball_is_not_the_newest() {
-        let lname = |tag: &str| format!("virtues-{tag}-x86_64-linux.tar.gz");
-        let mname = |tag: &str| format!("virtues-{tag}-aarch64-darwin.tar.gz");
-        let linux = |tag: &str| vec![lname(tag)];
-        let mac = |tag: &str| vec![mname(tag)];
+        let linux = |tag: &str| format!("virtues-{tag}-x86_64-linux.tar.gz");
+        let mac = |tag: &str| format!("virtues-{tag}-aarch64-darwin.tar.gz");
         let rels = serde_json::json!([
             { "tag_name": "v0.3.0", "prerelease": false, "draft": false, "published_at": "2026-12-02T00:00:00Z",
-              "assets": [{ "name": lname("v0.3.0") }] },
+              "assets": [{ "name": linux("v0.3.0") }] },
             { "tag_name": "v0.2.0", "prerelease": false, "draft": false, "published_at": "2026-12-01T00:00:00Z",
-              "assets": [{ "name": lname("v0.2.0") }, { "name": mname("v0.2.0") }] },
+              "assets": [{ "name": linux("v0.2.0") }, { "name": mac("v0.2.0") }] },
             { "tag_name": "v0.1.0", "prerelease": false, "draft": false, "published_at": "2026-11-01T00:00:00Z" },
         ]);
         let rels = rels.as_array().unwrap();
@@ -2513,7 +2429,7 @@ mod tests {
     #[test]
     fn find_dir_named_looks_only_at_the_top_level() {
         let d = tempfile::tempdir().unwrap();
-        fs::create_dir_all(d.path().join("applets/web")).unwrap();
+        fs::create_dir_all(d.path().join("skills/web")).unwrap();
         assert!(
             find_dir_named(d.path(), "web").is_err(),
             "a nested web/ is not the release's web component"

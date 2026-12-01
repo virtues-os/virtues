@@ -22,8 +22,8 @@
  *     after the rest and rows appearing above the selection would move it.
  *
  * A leading `#chats`, `#pages`, `#threads`, `#sites`, `#bookmarks`,
- * `#settings` or `#commands` shows that kind only. `#projects`, `#applets`
- * and `#tags` still work.
+ * `#settings` or `#commands` shows that kind only. `#projects` and `#tags`
+ * still work.
  */
 import type { LocalSearchHit } from '$lib/api/client';
 import { matchRank } from '$lib/search/match';
@@ -102,7 +102,6 @@ const SCOPES: Record<string, Scope> = {
 	page: 'page', pages: 'page',
 	project: 'thread', projects: 'thread',
 	thread: 'thread', threads: 'thread',
-	'applet': 'skill', 'applets': 'skill',
 	site: 'skill', sites: 'skill',
 	skill: 'skill', skills: 'skill',
 	command: 'command', commands: 'command',

@@ -482,7 +482,7 @@ mod tests {
              <a href=\"/x\"><code>fn</code></a></p>\
              <ul data-type=\"taskList\" data-id=\"t\"><li data-type=\"taskItem\" data-checked=\"true\" data-id=\"i\"><p data-id=\"q\">done</p></li></ul>\
              <table data-id=\"tb\"><tr><th><p data-id=\"x\">A</p></th><th><p data-id=\"z\">B</p></th></tr><tr><td colspan=\"2\"><p data-id=\"y\">1</p></td></tr></table>\
-             <virtues-applet data-id=\"ap\" ref=\"sleep-week\" height=\"240\"></virtues-applet>",
+             <virtues-site data-id=\"ap\" ref=\"sleep-week\" height=\"240\"></virtues-site>",
         );
     }
 

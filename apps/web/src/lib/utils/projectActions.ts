@@ -10,6 +10,7 @@ import type { ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 import { GETTING_STARTED_CHAT_ID } from '$lib/components/chat/getting-started/getting-started';
 import { INTERVIEW_CHAT_ID } from '$lib/components/chat/interview/interview';
 import { THREAD_ICON } from '$lib/utils/iconHelpers';
+import { threadIcon } from '$lib/threads/icon.svelte';
 import { isRecordRoute, parseRef } from '$lib/utils/refRoutes';
 import { untitled } from '$lib/refs/identity.svelte';
 import { chatSessions } from '$lib/stores/chatSessions.svelte';
@@ -217,7 +218,7 @@ export function projectMenuItems(target: FileTarget | null, opts: { recommended?
 	const row = (p: Project): ContextMenuItem => ({
 		id: `project-${p.id}`,
 		label: p.name || untitled('thread'),
-		icon: p.icon || THREAD_ICON,
+		icon: threadIcon(p),
 		checked: isIn(p),
 		action: () => fileIntoProject(p, target),
 	});
@@ -238,7 +239,7 @@ export function projectMenuItems(target: FileTarget | null, opts: { recommended?
 					options: recent.map((p) => ({
 						id: p.id,
 						label: p.name || untitled('thread'),
-						icon: p.icon || THREAD_ICON,
+						icon: threadIcon(p),
 						checked: isIn(p),
 					})),
 				});

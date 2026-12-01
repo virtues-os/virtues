@@ -119,23 +119,27 @@ enum Outcome {
 #[cfg(target_os = "macos")]
 const REPAIRS: &[(&str, fn(&std::path::Path) -> Outcome)] = &[("skill-folders", skill_folders), ("db-logins", db_logins)];
 
-/// The skills folders under their names since the rename to skills: the
-/// state root's folder is `skills`, `<prefix>/share/virtues/skills` reaches
-/// the shipped skills, and the env file and install.json name both under the
-/// new keys.
+/// The skills folders under their names since the rename to skills, on a
+/// server that still has the old ones. The state root's `applets` becomes
+/// `skills`; `<prefix>/share/virtues/skills` reaches the release slot's skill
+/// files and `<prefix>/libexec/virtues` its programs; the env file names
+/// them as `VIRTUES_SKILL_STATE_DIR`, `VIRTUES_SKILLS_DIR` and
+/// `VIRTUES_SKILLS_BIN_DIR`; and install.json records the state folder under
+/// the new key. No old name, key or link is left. This repair reads the old
+/// names only to move them, and nothing else in the server reads them.
 ///
-/// Each old name stays as a link to the new one, and the old keys stay in
-/// the env file and install.json, so a binary from before the rename, which a
-/// rollback starts, still finds both folders. Release B of
-/// `agents/plan/applet-removal-plan.md` drops the links and the old keys.
-///
-/// The state root's folder is the one root already trusts
+/// The state folder is the one root already trusts
 /// (`cli::storage::settle_for_root` set `VIRTUES_SKILL_STATE_DIR` from
-/// install.json or the default). A folder by another name, which someone chose
-/// with `virtues storage set-path`, is left where it is and only recorded.
+/// install.json or the default), unless install.json still names it under the
+/// old key, which wins here. A folder by another name, which someone chose
+/// with `virtues storage set-path`, stays where it is and is recorded under
+/// the new key.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn skill_folders(data_dir: &std::path::Path) -> Outcome {
     const KEY: &str = "VIRTUES_SKILL_STATE_DIR";
+    const OLD_KEY: &str = "VIRTUES_APPLET_STATE_DIR";
+    const OLD_ENV_KEYS: &[&str] =
+        &["VIRTUES_APPLET_STATE_DIR", "VIRTUES_APPLETS_DIR", "VIRTUES_APPLETS_BIN_DIR", "VIRTUES_ACTIONS_DIR", "VIRTUES_ACTIONS_BIN_DIR"];
     // `migrate --check` runs while the server from before the upgrade is
     // still up (an upgrade's preflight, an update's preparation), and that
     // server may write into the folder while it moves. The upgrade's own
@@ -152,88 +156,138 @@ fn skill_folders(data_dir: &std::path::Path) -> Outcome {
         }
         return Outcome::Failed(format!("root has no trusted location for {KEY}"));
     };
-    // A trusted `skills` still gets its `applets` checked: a restore by a
-    // binary from before the rename puts a real `applets` back beside it.
-    let old = if trusted.file_name().is_some_and(|n| n == "skills") { trusted.with_file_name("applets") } else { trusted.clone() };
-    let state = match move_to_skills(&old) {
-        Ok((path, moved)) => {
-            if moved {
-                done.push(format!("moved {} to {}", old.display(), path.display()));
-            }
-            path
-        }
-        Err(why) => return Outcome::Failed(why),
-    };
-    // The rest of this process reads the folder by its new name.
-    std::env::set_var(KEY, &state);
 
-    // install.json, which root reads the location from.
-    let recorded = crate::install_manifest::load_trusted(&crate::install_manifest::manifest_path())
-        .map(|m| m.state_paths.get(KEY).cloned());
-    if let Some(recorded) = recorded {
-        if recorded.as_deref() != Some(state.as_path()) {
+    // install.json: an entry under the old key names the folder, and where
+    // it moves to below.
+    let manifest = crate::install_manifest::load_trusted(&crate::install_manifest::manifest_path());
+    let old_entry = manifest.as_ref().and_then(|m| m.state_paths.get(OLD_KEY).cloned());
+    let has_new_entry = manifest.as_ref().is_some_and(|m| m.state_paths.contains_key(KEY));
+    // The default folder moves; one someone chose stays where it is, as the
+    // installer leaves it (`former_skill_state` there).
+    let state = match &old_entry {
+        Some(old) if !has_new_entry && *old == data_dir.join("applets") => data_dir.join("skills"),
+        Some(old) if !has_new_entry => old.clone(),
+        _ => trusted,
+    };
+
+    // The folder.
+    if state == data_dir.join("skills") {
+        match move_to_skills(&data_dir.join("applets")) {
+            Ok(Some(what)) => done.push(what),
+            Ok(None) => {}
+            Err(why) => return Outcome::Failed(why),
+        }
+    }
+    if let Some(m) = &manifest {
+        if m.state_paths.get(KEY) != Some(&state) {
             if let Err(e) = crate::install_manifest::record_state_paths(&[(KEY.to_string(), state.clone())]) {
                 return Outcome::Failed(format!("could not record {KEY} in install.json: {e}"));
             }
             done.push(format!("recorded {KEY} in install.json"));
         }
-    }
-
-    // `<prefix>/share/virtues/skills`, a link to what `applets` reaches: the
-    // release slot's folder through `current`, or the folder itself.
-    let share = crate::paths::install_prefix().join("share/virtues");
-    let (shipped_old, shipped_new) = (share.join("applets"), share.join("skills"));
-    let mut shipped = None;
-    if std::fs::symlink_metadata(&shipped_new).is_ok() {
-        shipped = Some(shipped_new.clone());
-    } else if let Ok(meta) = std::fs::symlink_metadata(&shipped_old) {
-        let target = if meta.file_type().is_symlink() {
-            match std::fs::read_link(&shipped_old) {
-                Ok(t) => t,
-                Err(e) => return Outcome::Failed(format!("could not read the link {}: {e}", shipped_old.display())),
+        if old_entry.is_some() {
+            if let Err(e) = crate::install_manifest::forget_state_paths(&[OLD_KEY]) {
+                return Outcome::Failed(format!("could not remove {OLD_KEY} from install.json: {e}"));
             }
-        } else {
-            std::path::PathBuf::from("applets")
-        };
-        if let Err(e) = std::os::unix::fs::symlink(&target, &shipped_new) {
-            return Outcome::Failed(format!("could not link {}: {e}", shipped_new.display()));
         }
-        done.push(format!("linked {} to {}", shipped_new.display(), target.display()));
-        shipped = Some(shipped_new.clone());
+    }
+    // The rest of this process reads the folder by its new name.
+    std::env::set_var(KEY, &state);
+
+    // Run files under the folder's name before the rename: what a run killed
+    // by the upgrade's restart left, which can hold a decrypted key. The
+    // server sweeps only `skill-env` now, and no run is in flight here.
+    let old_runs = data_dir.join("applet-env");
+    if old_runs.is_dir() && !old_runs.is_symlink() {
+        if let Err(e) = std::fs::remove_dir_all(&old_runs) {
+            return Outcome::Failed(format!("could not remove {}: {e}", old_runs.display()));
+        }
+        done.push(format!("removed {}", old_runs.display()));
     }
 
-    // The env file: the new keys, from the values the old keys hold where
-    // those name somewhere of the person's choosing.
+    // The shipped skill files and programs, through the release slot.
+    let prefix = crate::paths::install_prefix();
+    let share = prefix.join("share/virtues");
+    let current = share.join("current");
+    if current.is_dir() {
+        // Every slot names its folders `skills` and `skills-bin`, so the links
+        // below stay right when `current` flips back to an earlier slot (a
+        // failed start, `virtues rollback`). A slot an upgrader from before
+        // this release staged has them as `applets` and `applets-bin`. The
+        // slots are root's, so nothing here follows a link someone else made.
+        if let Ok(slots) = std::fs::read_dir(share.join("releases")) {
+            for slot in slots.flatten().map(|e| e.path()).filter(|p| p.is_dir() && !p.is_symlink()) {
+                for (old, new) in [("applets", "skills"), ("applets-bin", "skills-bin")] {
+                    let (from, to) = (slot.join(old), slot.join(new));
+                    if from.is_dir() && !from.is_symlink() && std::fs::symlink_metadata(&to).is_err() {
+                        if let Err(e) = std::fs::rename(&from, &to) {
+                            return Outcome::Failed(format!("could not move {} to {new}: {e}", from.display()));
+                        }
+                        done.push(format!("moved {} to {}", from.display(), to.display()));
+                    }
+                }
+            }
+        }
+        for (link, target) in [
+            (share.join("skills"), current.join("skills")),
+            (prefix.join("libexec/virtues"), current.join("skills-bin")),
+        ] {
+            match point_link(&link, &target) {
+                Ok(true) => done.push(format!("linked {} to {}", link.display(), target.display())),
+                Ok(false) => {}
+                Err(why) => return Outcome::Failed(why),
+            }
+        }
+        for old in ["applets", "actions"] {
+            let link = share.join(old);
+            if link.is_symlink() {
+                if let Err(e) = std::fs::remove_file(&link) {
+                    return Outcome::Failed(format!("could not remove the link {}: {e}", link.display()));
+                }
+                done.push(format!("removed the link {}", link.display()));
+            }
+        }
+    } else if share.join("applets").is_dir() && !share.join("skills").exists() {
+        // A layout without release slots keeps the files in place.
+        if let Err(e) = std::fs::rename(share.join("applets"), share.join("skills")) {
+            return Outcome::Failed(format!("could not move {} to skills: {e}", share.join("applets").display()));
+        }
+        done.push(format!("moved {} to {}", share.join("applets").display(), share.join("skills").display()));
+    }
+
+    // The env file: the new keys, taking a value someone chose from the old
+    // key, and no old key.
     let env_path = data_dir.join("virtues.env");
     let Some(env) = crate::box_env::read(&env_path) else {
         return finish(done);
     };
     let old_value = |k: &str| env.get(k).filter(|v| !v.is_empty()).cloned();
     let mut set: Vec<(&str, String)> = Vec::new();
-    let mut want = |key: &'static str, value: Option<String>| {
-        if let Some(v) = value {
-            if env.get(key) != Some(&v) {
-                set.push((key, v));
-            }
-        }
-    };
-    want(KEY, Some(state.display().to_string()));
-    let skills_dir = match old_value("VIRTUES_APPLETS_DIR") {
-        Some(v) if std::path::Path::new(&v) != shipped_old => Some(v),
-        _ => shipped.map(|p| p.display().to_string()),
-    };
+    // A folder someone chose in the env file alone, on a server whose
+    // install.json names none, stays theirs under the new key. It is not
+    // recorded in install.json: the service user can write the env file.
+    let chosen_in_env = (old_entry.is_none() && !has_new_entry)
+        .then(|| old_value(OLD_KEY))
+        .flatten()
+        .filter(|v| std::path::Path::new(v) != data_dir.join("applets"));
+    let state_value = chosen_in_env.unwrap_or_else(|| state.display().to_string());
+    if env.get(KEY) != Some(&state_value) {
+        set.push((KEY, state_value));
+    }
     if env.get("VIRTUES_SKILLS_DIR").is_none() {
-        want("VIRTUES_SKILLS_DIR", skills_dir);
+        let chosen = old_value("VIRTUES_APPLETS_DIR").filter(|v| !v.ends_with("/share/virtues/applets") && !v.ends_with("/share/virtues/actions"));
+        set.push(("VIRTUES_SKILLS_DIR", chosen.unwrap_or_else(|| share.join("skills").display().to_string())));
     }
     if env.get("VIRTUES_SKILLS_BIN_DIR").is_none() {
-        want("VIRTUES_SKILLS_BIN_DIR", old_value("VIRTUES_APPLETS_BIN_DIR"));
+        let chosen = old_value("VIRTUES_APPLETS_BIN_DIR").or_else(|| old_value("VIRTUES_ACTIONS_BIN_DIR"));
+        set.push(("VIRTUES_SKILLS_BIN_DIR", chosen.unwrap_or_else(|| prefix.join("libexec/virtues").display().to_string())));
     }
-    if !set.is_empty() {
-        let names = set.iter().map(|(k, _)| *k).collect::<Vec<_>>().join(", ");
-        if let Err(e) = crate::box_env::edit(&env_path, &set, &[]) {
-            return Outcome::Failed(format!("could not write {names} to {}: {e}", env_path.display()));
+    let unset: Vec<&str> = OLD_ENV_KEYS.iter().copied().filter(|k| env.contains_key(*k)).collect();
+    if !set.is_empty() || !unset.is_empty() {
+        if let Err(e) = crate::box_env::edit(&env_path, &set, &unset) {
+            return Outcome::Failed(format!("could not rewrite {}: {e}", env_path.display()));
         }
-        done.push(format!("set {names} in virtues.env"));
+        done.push("rewrote the skills settings in virtues.env".to_string());
     }
     finish(done)
 }
@@ -247,29 +301,39 @@ fn finish(done: Vec<String>) -> Outcome {
     }
 }
 
-/// Move a state folder named `applets` to `skills` beside it and leave a link
-/// `applets -> skills`. Returns the folder's path now and whether it moved.
-/// A folder by any other name is returned as it is.
+/// Make `link` a link to `target`. A link elsewhere is replaced; anything
+/// that is not a link is left alone. `Ok(true)` when it changed.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn point_link(link: &std::path::Path, target: &std::path::Path) -> Result<bool, String> {
+    match std::fs::read_link(link) {
+        Ok(t) if t == target => return Ok(false),
+        Ok(_) => std::fs::remove_file(link).map_err(|e| format!("could not remove the link {}: {e}", link.display()))?,
+        Err(_) if link.exists() => return Ok(false),
+        Err(_) => {}
+    }
+    std::os::unix::fs::symlink(target, link).map_err(|e| format!("could not link {}: {e}", link.display()))?;
+    Ok(true)
+}
+
+/// Move a state folder named `applets` to `skills` beside it. A link
+/// `applets -> skills`, which release A left, is removed. Returns what
+/// changed, if anything.
 ///
 /// The parent is the state root, which the service user writes in, so each
 /// step refuses what it did not expect instead of following it: a `skills`
 /// that is anything but an empty folder stops the move, and a rename of a
 /// folder onto a name someone put there in between fails.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn move_to_skills(old: &std::path::Path) -> Result<(std::path::PathBuf, bool), String> {
-    if old.file_name().is_none_or(|n| n != "applets") {
-        return Ok((old.to_path_buf(), false));
-    }
+fn move_to_skills(old: &std::path::Path) -> Result<Option<String>, String> {
     let new = old.with_file_name("skills");
     let old_meta = match std::fs::symlink_metadata(old) {
         Ok(m) => m,
-        // Nothing to move: the folder starts under its new name.
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((new, false)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("could not read {}: {e}", old.display())),
     };
-    // Already moved.
     if old_meta.file_type().is_symlink() && std::fs::read_link(old).is_ok_and(|t| t == std::path::Path::new("skills")) {
-        return Ok((new, false));
+        std::fs::remove_file(old).map_err(|e| format!("could not remove the link {}: {e}", old.display()))?;
+        return Ok(Some(format!("removed the link {}", old.display())));
     }
     match std::fs::symlink_metadata(&new) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -288,21 +352,7 @@ fn move_to_skills(old: &std::path::Path) -> Result<(std::path::PathBuf, bool), S
         Err(e) => return Err(format!("could not read {}: {e}", new.display())),
     }
     std::fs::rename(old, &new).map_err(|e| format!("could not move {} to {}: {e}", old.display(), new.display()))?;
-    if let Err(e) = std::os::unix::fs::symlink("skills", old) {
-        return Err(format!(
-            "moved {} to {}, but could not leave a link under the old name: {e}",
-            old.display(),
-            new.display()
-        ));
-    }
-    // The link gets the folder's owner, the service user, so `state-ownership`
-    // has nothing to change. A link's own owner grants nothing, so a failure
-    // here is left alone.
-    {
-        use std::os::unix::fs::MetadataExt;
-        let _ = std::os::unix::fs::lchown(old, Some(old_meta.uid()), Some(old_meta.gid()));
-    }
-    Ok((new, true))
+    Ok(Some(format!("moved {} to {}", old.display(), new.display())))
 }
 
 /// The restricted logins can log in with the passwords the server derives
@@ -312,6 +362,14 @@ fn move_to_skills(old: &std::path::Path) -> Result<(std::path::PathBuf, bool), S
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn db_logins(data_dir: &std::path::Path) -> Outcome {
     let cluster = crate::database::cluster::get();
+    // `migrate --check` runs while the server from before the upgrade is
+    // still up, and that server logs in under the roles' old names. Renaming
+    // them then would cut it off until it restarts, or for good if it is
+    // older than the release that reads either name. The upgrade's own
+    // `migrate`, with the server stopped, renames them.
+    if std::env::args().any(|a| a == "--check") && still_has_former_roles(&cluster) {
+        return Outcome::Converged;
+    }
     let Some(key) = crate::box_env::read(&data_dir.join("virtues.env"))
         .and_then(|mut env| env.remove("VIRTUES_ENCRYPTION_KEY"))
         .filter(|k| !k.is_empty())
@@ -355,14 +413,66 @@ fn superuser_sql(cluster: &crate::database::cluster::Cluster, sql: &str) -> Resu
     }
 }
 
-/// Learn the restricted roles' names on `cluster`, which release B changes
-/// (`database::restricted::learn_role_names`), before anything here names them.
+/// Put `line` in `cluster`'s `pg_hba.conf` ahead of its first rule and
+/// reload, unless it is there already. Returns the file, and whether this
+/// added the line.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn learn_role_names(cluster: &crate::database::cluster::Cluster) -> Result<(), String> {
-    let answer = superuser_query(cluster, crate::database::restricted::ROLES_RENAMED_SQL)
-        .map_err(|why| format!("could not ask Postgres which names the logins have: {why}"))?;
-    crate::database::restricted::set_role_names(answer == "t");
-    Ok(())
+fn add_hba_line(cluster: &crate::database::cluster::Cluster, line: &str, why: &str) -> Result<(std::path::PathBuf, bool), String> {
+    let hba = superuser_query(cluster, "SHOW hba_file")
+        .ok()
+        .filter(|p| !p.is_empty())
+        .map(std::path::PathBuf::from)
+        .ok_or("could not ask Postgres where pg_hba.conf is")?;
+    let text = std::fs::read_to_string(&hba).map_err(|e| format!("could not read {}: {e}", hba.display()))?;
+    let Some(updated) = with_hba_line(&text, line, why) else {
+        return Ok((hba, false));
+    };
+    replace_keeping_owner(&hba, &updated).map_err(|e| format!("could not write {}: {e}", hba.display()))?;
+    superuser_query(cluster, "SELECT pg_reload_conf()")
+        .map_err(|_| format!("added `{line}` to {} but could not reload Postgres", hba.display()))?;
+    Ok((hba, true))
+}
+
+/// Rename the restricted roles from their names before the rename to skills
+/// (`virtues_face_reader`, `virtues_applet_writer`) where the cluster still
+/// has them. A rename keeps every grant and everything the role owns. The
+/// password, which is derived from the name, is set again by the caller.
+/// `Ok` says what it renamed.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn rename_roles(cluster: &crate::database::cluster::Cluster) -> Result<Vec<&'static str>, String> {
+    use crate::database::restricted::Login;
+    let mut renamed = Vec::new();
+    for login in Login::ALL {
+        let (old, new) = (login.former_role(), login.role());
+        let sql = format!(
+            "SELECT (SELECT count(*) FROM pg_roles WHERE rolname = '{old}')::text || \
+             (SELECT count(*) FROM pg_roles WHERE rolname = '{new}')::text"
+        );
+        match superuser_query(cluster, &sql)?.as_str() {
+            "10" => {
+                superuser_sql(cluster, &format!("ALTER ROLE {old} RENAME TO {new}"))
+                    .map_err(|why| format!("could not rename {old} to {new}: {why}"))?;
+                renamed.push(new);
+            }
+            "11" => {
+                return Err(format!(
+                    "the cluster has both {old} and {new}. Move what {old} owns to {new}, drop {old}, and run sudo virtues migrate"
+                ))
+            }
+            _ => {}
+        }
+    }
+    Ok(renamed)
+}
+
+/// Whether `cluster` still has a restricted role under its name before the
+/// rename to skills. A failed check reads as no, so the repair goes on and
+/// says what it found.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn still_has_former_roles(cluster: &crate::database::cluster::Cluster) -> bool {
+    use crate::database::restricted::Login;
+    let names = Login::ALL.iter().map(|l| format!("'{}'", l.former_role())).collect::<Vec<_>>().join(", ");
+    superuser_query(cluster, &format!("SELECT count(*) > 0 FROM pg_roles WHERE rolname IN ({names})")).is_ok_and(|v| v == "t")
 }
 
 /// One value from `sql`, run as the Postgres superuser on `cluster`. For SQL
@@ -403,9 +513,10 @@ fn bundled_db_logins(key: &str, cluster: &crate::database::cluster::Cluster) -> 
     use crate::database::restricted::{alter_login_sql, password, Login};
     use std::process::Command;
 
-    if let Err(why) = learn_role_names(cluster) {
-        return Outcome::Failed(why);
-    }
+    let renamed = match rename_roles(cluster) {
+        Ok(r) => r,
+        Err(why) => return Outcome::Failed(why),
+    };
     let psql = cluster.tool("psql");
     // The password goes through the environment, never argv.
     let can_log_in = |login: Login| {
@@ -419,9 +530,10 @@ fn bundled_db_logins(key: &str, cluster: &crate::database::cluster::Cluster) -> 
             .map(|o| o.status.success())
             .unwrap_or(false)
     };
+    let mut done: Vec<String> = renamed.iter().map(|r| format!("renamed the role {r}")).collect();
     let missing: Vec<Login> = Login::ALL.into_iter().filter(|l| !can_log_in(*l)).collect();
     if missing.is_empty() {
-        return Outcome::Converged;
+        return finish(done);
     }
     for login in &missing {
         if let Err(why) = superuser_sql(cluster, &alter_login_sql(key, *login)) {
@@ -429,8 +541,21 @@ fn bundled_db_logins(key: &str, cluster: &crate::database::cluster::Cluster) -> 
         }
     }
     let roles = missing.iter().map(|l| l.role()).collect::<Vec<_>>().join(", ");
+    done.push(format!("set the login for {roles}"));
+    // A cluster installed before the rename has `pg_hba.conf` lines for the
+    // old names only.
+    if !missing.iter().all(|l| can_log_in(*l)) {
+        for login in &missing {
+            let line = format!("local virtues {} scram-sha-256", login.role());
+            match add_hba_line(cluster, &line, "chat and skill SQL logs in with a password on the socket.") {
+                Ok((_, true)) => done.push(format!("let {} log in on the socket", login.role())),
+                Ok((_, false)) => {}
+                Err(why) => return Outcome::Failed(format!("set the login for {roles}, but {why}")),
+            }
+        }
+    }
     if missing.iter().all(|l| can_log_in(*l)) {
-        Outcome::Repaired(format!("set the login for {roles}"))
+        finish(done)
     } else {
         Outcome::Failed(format!(
             "set the login for {roles}, but Postgres still refuses it on its socket in {} (check the \
@@ -648,7 +773,7 @@ fn retired_npu(_data_dir: &std::path::Path) -> Outcome {
 
 /// The two low-privilege Postgres roles can log in, with the passwords the
 /// server derives from this box's encryption key (`database::restricted`).
-/// Model- and applet-written SQL runs on those logins, and a box refuses to
+/// Model- and skill-written SQL runs on those logins, and a box refuses to
 /// run that SQL without them.
 ///
 /// Root is needed because the server's role has no CREATEROLE and so cannot
@@ -675,9 +800,10 @@ fn distro_db_logins(key: &str, cluster: &crate::database::cluster::Cluster) -> O
     use crate::database::restricted::{alter_login_sql, password, Login};
     use std::process::Command;
 
-    if let Err(why) = learn_role_names(cluster) {
-        return Outcome::Failed(why);
-    }
+    let renamed = match rename_roles(cluster) {
+        Ok(r) => r,
+        Err(why) => return Outcome::Failed(why),
+    };
 
     // The password goes through the environment, never argv, which any user
     // can read in `ps`.
@@ -689,34 +815,9 @@ fn distro_db_logins(key: &str, cluster: &crate::database::cluster::Cluster) -> O
             .map(|o| o.status.success())
             .unwrap_or(false)
     };
-    let as_postgres = |sql: &str| {
-        cluster
-            .as_superuser("psql")
-            .args(["-d", "postgres", "-tAc", sql])
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-    };
-    // Put `line` in pg_hba.conf and reload, unless it is there already.
-    // Returns the file, and whether this added the line.
-    let add_hba_line = |line: &str, why: &str| -> Result<(std::path::PathBuf, bool), String> {
-        let Some(hba) = as_postgres("SHOW hba_file").filter(|p| !p.is_empty()) else {
-            return Err("could not ask Postgres where pg_hba.conf is".into());
-        };
-        let hba = std::path::PathBuf::from(hba);
-        let text = std::fs::read_to_string(&hba).map_err(|e| format!("could not read {}: {e}", hba.display()))?;
-        let Some(updated) = with_hba_line(&text, line, why) else {
-            return Ok((hba, false));
-        };
-        replace_keeping_owner(&hba, &updated).map_err(|e| format!("could not write {}: {e}", hba.display()))?;
-        if as_postgres("SELECT pg_reload_conf()").is_none() {
-            return Err(format!("added `{line}` to {} but could not reload Postgres", hba.display()));
-        }
-        Ok((hba, true))
-    };
+    let add_hba_line = |line: &str, why: &str| add_hba_line(cluster, line, why);
 
-    let mut done = Vec::new();
+    let mut done: Vec<String> = renamed.iter().map(|r| format!("renamed the role {r}")).collect();
     let missing: Vec<Login> = Login::ALL.into_iter().filter(|l| !can_log_in(*l)).collect();
     for login in &missing {
         // The SQL goes on stdin for the same reason.
@@ -805,7 +906,7 @@ fn logins_tcp_line() -> String {
 /// rule, or `None` when it already has the line. Postgres takes the first
 /// rule that matches, so the line has to come before the `peer` and `ident`
 /// rules a box ships with.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 fn with_hba_line(hba: &str, line: &str, why: &str) -> Option<String> {
     let has = hba.lines().any(|l| l.split_whitespace().collect::<Vec<_>>().join(" ") == line);
     if has {
@@ -833,7 +934,7 @@ fn with_hba_line(hba: &str, line: &str, why: &str) -> Option<String> {
 
 /// Write `path` through a file beside it and a rename, with the original's
 /// owner and mode, so a failed write cannot leave Postgres a half file.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn replace_keeping_owner(path: &std::path::Path, contents: &str) -> std::io::Result<()> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let meta = std::fs::metadata(path)?;
@@ -974,24 +1075,19 @@ mod tests {
         assert!(with_hba_line(&updated, &tcp_line, "why").is_none(), "added once");
     }
 
-    /// The state folder moves once, keeps what is in it, and leaves a link
-    /// under the old name. A `skills` that already holds something stops it.
+    /// The state folder moves once and keeps what is in it, with no link
+    /// left. A link release A left is removed, and a `skills` that already
+    /// holds something stops it.
     #[test]
-    fn the_skills_state_folder_moves_once_and_leaves_a_link() {
+    fn the_skills_state_folder_moves_once() {
         let d = tempfile::tempdir().unwrap();
         let old = d.path().join("applets");
         std::fs::create_dir_all(old.join("user/tides")).unwrap();
         std::fs::create_dir_all(d.path().join("skills")).unwrap();
-        let (new, moved) = move_to_skills(&old).unwrap();
-        assert!(moved, "an empty skills folder is replaced");
-        assert_eq!(new, d.path().join("skills"));
-        assert!(new.join("user/tides").is_dir());
-        assert_eq!(std::fs::read_link(&old).unwrap(), std::path::Path::new("skills"));
-        assert!(old.join("user/tides").is_dir(), "the old name still reaches the folder");
-        assert_eq!(move_to_skills(&old).unwrap(), (new.clone(), false), "a second run changes nothing");
-
-        let other = d.path().join("chosen");
-        assert_eq!(move_to_skills(&other).unwrap(), (other, false), "a folder by another name stays");
+        assert!(move_to_skills(&old).unwrap().is_some(), "an empty skills folder is replaced");
+        assert!(d.path().join("skills/user/tides").is_dir());
+        assert!(std::fs::symlink_metadata(&old).is_err(), "no old name is left");
+        assert_eq!(move_to_skills(&old).unwrap(), None, "a second run changes nothing");
 
         let e = tempfile::tempdir().unwrap();
         let old = e.path().join("applets");
@@ -1001,28 +1097,34 @@ mod tests {
         assert!(old.is_dir() && !old.is_symlink());
 
         let f = tempfile::tempdir().unwrap();
-        assert_eq!(move_to_skills(&f.path().join("applets")).unwrap(), (f.path().join("skills"), false));
-
-        // A restore by a binary from before the rename replaced the link with
-        // a real `applets` beside a `skills` that holds the older copy.
-        let g = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(g.path().join("skills/user/old")).unwrap();
-        std::fs::create_dir_all(g.path().join("applets/user/restored")).unwrap();
-        assert!(move_to_skills(&g.path().join("applets")).is_err(), "neither copy wins by guess");
+        std::fs::create_dir_all(f.path().join("skills/user/tides")).unwrap();
+        std::os::unix::fs::symlink("skills", f.path().join("applets")).unwrap();
+        assert!(move_to_skills(&f.path().join("applets")).unwrap().is_some());
+        assert!(std::fs::symlink_metadata(f.path().join("applets")).is_err(), "release A's link is removed");
+        assert!(f.path().join("skills/user/tides").is_dir());
     }
 
-    /// The lines name the roles `database::restricted` connects as, and on
-    /// a server whose roles have their former names they are the lines every
-    /// earlier release wrote, so this release adds nothing to its file.
+    /// A link is pointed at its target once; something that is not a link
+    /// is left alone.
+    #[test]
+    fn a_link_is_pointed_once() {
+        let d = tempfile::tempdir().unwrap();
+        let (a, b, link) = (d.path().join("a"), d.path().join("b"), d.path().join("link"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        assert!(point_link(&link, &a).unwrap());
+        assert!(!point_link(&link, &a).unwrap());
+        assert!(point_link(&link, &b).unwrap());
+        assert_eq!(std::fs::read_link(&link).unwrap(), b);
+        assert!(!point_link(&a, &b).unwrap(), "a real folder stays");
+    }
+
+    /// The lines name the roles `database::restricted` connects as.
     #[test]
     fn the_hba_lines_name_the_restricted_roles() {
         use crate::database::restricted::Login;
         let roles = Login::ALL.iter().map(|l| l.role()).collect::<Vec<_>>().join(",");
         assert_eq!(logins_tcp_line().split_whitespace().nth(2), Some(roles.as_str()));
         assert_eq!(writer_socket_line().split_whitespace().nth(2), Some(Login::Writer.role()));
-        if Login::Writer.role() == Login::Writer.former_name() {
-            assert_eq!(writer_socket_line(), "local virtues virtues_applet_writer scram-sha-256");
-            assert_eq!(logins_tcp_line(), "host virtues virtues_face_reader,virtues_applet_writer 127.0.0.1/32 scram-sha-256");
-        }
     }
 }
