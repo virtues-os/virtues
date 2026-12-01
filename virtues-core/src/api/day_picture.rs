@@ -45,7 +45,7 @@ use std::sync::LazyLock;
 
 use chrono::{Duration, NaiveDate, NaiveTime};
 use regex::Regex;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use virtues_registry::models::ModelSlot;
 
@@ -176,6 +176,16 @@ static LINK: LazyLock<Regex> =
 static PERSON_LINK: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\[([^\]]+)\]\(/person/([^)\s]+)\)").expect("static regex"));
 static VEILED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"⟦([^⟧]+)⟧").expect("static regex"));
+/// A veiled name the page uses as a person: "you and ⟦Nick⟧", "with ⟦Nick⟧",
+/// "⟦Nick⟧ and you", "⟦Nick⟧ said", "⟦Nick⟧'s". The page's own words say who
+/// is a person where it links no one and the record knows them by another
+/// spelling.
+static PERSON_USE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)(?:\b(?:you and|with|and you and|met|told|asked|called|texted|messaged|hugged|thanked)\s+⟦([^⟧]+)⟧)|(?:⟦([^⟧]+)⟧(?:'s|’s|\s+and you\b|\s+(?:said|says|told|asked|wanted|thought|felt|laughed|cried|called|texted|wrote|joined|came|arrived|left)\b))",
+    )
+    .expect("static regex")
+});
 /// A saint's name, as public places carry them ("St. Oriel's"): never a
 /// person in the record, whoever else shares the name.
 static SAINT: LazyLock<Regex> =
@@ -502,6 +512,11 @@ impl PageFacts {
             let text = c.get(1)?.as_str().replace(['⟦', '⟧'], "");
             Some(veiled_words(&text))
         }));
+        names.extend(PERSON_USE.captures_iter(md).filter_map(|c| {
+            let name = c.get(1).or_else(|| c.get(2))?.as_str();
+            // "with ⟦the museum's director⟧" is not a name; a person reads as one.
+            reads_as_name(name).then(|| veiled_words(name))
+        }));
         let mut seen = std::collections::HashSet::new();
         names.retain(|n| n.chars().filter(|c| c.is_alphabetic()).count() >= 2 && seen.insert(n.clone()));
         let mut seen = std::collections::HashSet::new();
@@ -827,8 +842,8 @@ fn director_prompt(
 
 /// What the director chose: a candidate by its number as it was shown, from
 /// 1, and the words for it. Everything else comes from the candidate.
-#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
-pub(crate) struct Pick {
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+pub struct Pick {
     /// The candidate's number, or 0 with a `thing`.
     #[serde(default)]
     pub candidate: usize,
@@ -1488,6 +1503,8 @@ pub enum PaintOutcome {
     /// cover and was not asked to paint over it, the director chose nothing,
     /// or the check refused its pick.
     NothingToPaint,
+    /// The subject you typed is one your server does not paint (a person).
+    NotPaintable,
     /// Another writer holds the day.
     Busy,
     /// Billing refused a model call.
@@ -1501,11 +1518,25 @@ impl PaintOutcome {
         match self {
             Self::Painted { .. } => None,
             Self::NothingToPaint => Some("nothing_to_paint"),
+            Self::NotPaintable => Some("not_paintable"),
             Self::Busy => Some("busy"),
             Self::Billing => Some("billing"),
             Self::Failed(_) => Some("failed"),
         }
     }
+}
+
+/// What a painting paints.
+#[derive(Debug, Clone)]
+pub enum Choice {
+    /// The director chooses from the page.
+    Director,
+    /// One of the other subjects the card offered ([`other_subjects`]),
+    /// checked again exactly as the director's pick is.
+    Offered(Pick),
+    /// A subject you typed, in your own words. The director writes its scene
+    /// and label; your server still paints no person.
+    Asked(String),
 }
 
 /// Paint one past day's cover, in `style`, holding the day's lock so it never
@@ -1519,13 +1550,14 @@ pub async fn paint_day(
     date: NaiveDate,
     style: Style,
     replace: bool,
+    choice: Choice,
 ) -> PaintOutcome {
     let lock = match day_summary::try_lock_day(pool, date).await {
         Ok(Some(lock)) => lock,
         Ok(None) => return PaintOutcome::Busy,
         Err(e) => return PaintOutcome::Failed(e.to_string()),
     };
-    let outcome = paint_locked(pool, yjs, drive, date, style, replace).await;
+    let outcome = paint_locked(pool, yjs, drive, date, style, replace, choice).await;
     lock.release().await;
     let outcome = outcome.unwrap_or_else(|e| {
         if crate::virtues_api::client::is_payment_refusal(&e) {
@@ -1549,6 +1581,7 @@ async fn paint_locked(
     date: NaiveDate,
     style: Style,
     replace: bool,
+    choice: Choice,
 ) -> Result<PaintOutcome> {
     if !day_summary::day_is_over(pool, date).await? {
         return Ok(PaintOutcome::NothingToPaint);
@@ -1597,8 +1630,50 @@ async fn paint_locked(
         )
         .await
     };
-    let Some(checked) = choose(date, &facts, &found, yesterday.as_deref(), first, ask).await? else {
-        return Ok(PaintOutcome::NothingToPaint);
+    let checked = match choice {
+        Choice::Director => match choose(date, &facts, &found, yesterday.as_deref(), first, ask).await? {
+            Some(checked) => checked,
+            None => return Ok(PaintOutcome::NothingToPaint),
+        },
+        // You chose it, so yesterday's subject may come again.
+        Choice::Offered(pick) => match check_pick(&pick, &found, &facts, None) {
+            Ok(checked) => checked,
+            Err(why) => {
+                tracing::info!(date = %date, why, "the offered pick did not pass");
+                return Ok(PaintOutcome::NothingToPaint);
+            }
+        },
+        Choice::Asked(words) => {
+            let subject = match asked_subject(&words, &facts) {
+                Ok(subject) => subject,
+                Err(why) => {
+                    tracing::info!(date = %date, why, "the asked subject is not painted");
+                    return Ok(PaintOutcome::NotPaintable);
+                }
+            };
+            let prompt = format!("<page>\n{}\n</page>\n\n<asked>\n{subject}\n</asked>\n", director_page(&text));
+            let raw = crate::virtues_api::completion::system_completion(
+                pool,
+                ModelSlot::Lite,
+                "day_picture_director",
+                ASKED_PROMPT,
+                &prompt,
+                Thinking::Low,
+                0.3,
+            )
+            .await?;
+            match parse_asked(&raw).map(|a| check_asked(&subject, &a, &facts)) {
+                Some(Ok(checked)) => checked,
+                Some(Err(why)) => {
+                    tracing::info!(date = %date, why, "the asked subject's words did not pass");
+                    return Ok(PaintOutcome::NothingToPaint);
+                }
+                None => {
+                    tracing::warn!(date = %date, "the director's answer did not read - nothing to paint");
+                    return Ok(PaintOutcome::NothingToPaint);
+                }
+            }
+        }
     };
 
     let image = crate::api::image_gen::generate_image_via_gateway(
@@ -1707,6 +1782,195 @@ where
         );
     }
     Ok(None)
+}
+
+// ── Another subject ──────────────────────────────────────────────────────────
+
+/// The most other subjects the card offers.
+const MAX_OFFERS: usize = 3;
+/// How many picks the director is asked for, so that [`MAX_OFFERS`] still
+/// pass when some fail the check.
+const ASKED_PICKS: usize = 5;
+/// The most words a subject you type may have.
+const ASKED_MAX_WORDS: usize = 8;
+
+/// The director's rules, asked for other subjects than the card's.
+static OFFERS_PROMPT: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "{DIRECTOR_PROMPT}\n\nThis time the card already has a picture, named in <current>, and the person wants to see what else it could be. Instead of choosing one, give {ASKED_PICKS} other picks when the page has that many, and at least three whenever it can: a page that names a dish, a game, a gift, an object, a place and a setting has six to choose from. Each is a different subject from the others and from the current one: the things the day turned on first, then the places, then the settings, of different kinds where the page allows. Every pick keeps the rules above. Give the sky only when the page offers nothing else. Answer with JSON only: {{\"picks\": [{{\"candidate\": <number>, \"scene\": \"...\", \"caption\": \"...\"}}, {{\"thing\": \"<words from the page>\", \"scene\": \"...\", \"caption\": \"...\"}}]}}, or {{\"picks\": []}}."
+    )
+});
+
+const ASKED_PROMPT: &str = r#"You write the picture on one day's card: a small painting of one subject on a card beside the page's title, with a short label under it. The person whose day it is chose the subject themselves, in <asked>. A painter who knows nothing about this person paints it from your words alone.
+
+The scene is for the painter: the subject, named in the person's words, then how it looks as the page tells it, or plainly when the page does not say, and the light falling on it, in at most 50 words. The subject is painted alone, so describe nothing around it. Name no person.
+
+The caption is the card's label: two short lowercase lines joined by " / ". The first names the subject in two to four words; the second says when or how, in two to four words, from the page when it can. Name no person.
+
+Answer with JSON only: {"scene": "<the scene>", "caption": "<the caption>"}"#;
+
+/// One other subject the card offers: its label's first line, as the page
+/// veils it, and the pick to send back to paint it.
+#[derive(Debug, Clone, Serialize)]
+pub struct Offer {
+    pub label: String,
+    pub pick: Pick,
+}
+
+#[derive(Deserialize)]
+struct Offers {
+    #[serde(default)]
+    picks: Vec<serde_json::Value>,
+}
+
+/// The director's list of picks. A pick may come bare or wrapped as
+/// `{"pick": {...}}`, as the single-pick answer is; one that does not read
+/// is left out.
+fn parse_offers(raw: &str) -> Vec<Pick> {
+    let Some(json) = raw.find('{').zip(raw.rfind('}')).and_then(|(s, e)| raw.get(s..=e)) else {
+        return Vec::new();
+    };
+    let Ok(offers) = serde_json::from_str::<Offers>(json) else {
+        return Vec::new();
+    };
+    offers
+        .picks
+        .into_iter()
+        .filter_map(|v| {
+            let v = match v.get("pick") {
+                Some(inner) => inner.clone(),
+                None => v,
+            };
+            serde_json::from_value::<Pick>(v).ok()
+        })
+        .collect()
+}
+
+/// The scene and caption the director wrote for a subject you typed.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub(crate) struct AskedWords {
+    #[serde(default)]
+    pub scene: String,
+    #[serde(default)]
+    pub caption: String,
+}
+
+fn parse_asked(raw: &str) -> Option<AskedWords> {
+    let s = raw.find('{')?;
+    let e = raw.rfind('}')?;
+    serde_json::from_str(raw.get(s..=e)?).ok()
+}
+
+/// The checked offers in the director's order: each passes [`check_pick`],
+/// none paints the card's current subject, and no two paint the same one.
+pub(crate) fn checked_offers(picks: &[Pick], candidates: &[Candidate], facts: &PageFacts, current: Option<&str>) -> Vec<Offer> {
+    let mut seen: Vec<String> = Vec::new();
+    let mut out = Vec::new();
+    for pick in picks {
+        let checked = match check_pick(pick, candidates, facts, None) {
+            Ok(checked) => checked,
+            Err(why) => {
+                tracing::info!(why, candidate = pick.candidate, has_thing = !pick.thing.is_empty(), of = candidates.len(), "an offered pick did not pass");
+                continue;
+            }
+        };
+        let key = fold(&checked.subject);
+        let first = checked.caption.split(" / ").next().unwrap_or("").trim().to_string();
+        let current_names = current.is_some_and(|c| has_phrase(c, unarticled(&checked.subject), false));
+        if seen.contains(&key) || current_names || first.is_empty() {
+            continue;
+        }
+        seen.push(key);
+        out.push(Offer { label: first, pick: pick.clone() });
+        if out.len() == MAX_OFFERS {
+            break;
+        }
+    }
+    out
+}
+
+/// Up to [`MAX_OFFERS`] other subjects for a day's card, from one director
+/// call; none when the day has no page or is not over.
+pub async fn other_subjects(pool: &PgPool, yjs: &YjsState, date: NaiveDate) -> Result<Vec<Offer>> {
+    if !day_summary::day_is_over(pool, date).await? {
+        return Ok(Vec::new());
+    }
+    let Some(page) = day_summary::day_page(pool, date).await? else {
+        return Ok(Vec::new());
+    };
+    let text = yjs.read_text(&page.page_id).await.map_err(Error::Other)?;
+    let facts = PageFacts::read(&text, day_names(pool, date, &text).await?);
+    let firsts: Vec<String> = crate::api::wiki::day_firsts(pool, date)
+        .await?
+        .places
+        .into_iter()
+        .filter_map(|p| p.name)
+        .collect();
+    let found = candidates(&text, &facts, &firsts);
+    if found.is_empty() {
+        return Ok(Vec::new());
+    }
+    let current = cover_caption(&text);
+    let weather = crate::api::day_article::day_facts(pool, date).await?;
+    let mut prompt = director_prompt(date, weather.temperature_high_c, weather.temperature_low_c, &text, &found, &[]);
+    if let Some(c) = &current {
+        prompt.push_str(&format!("\n<current>\n{c}\n</current>\n"));
+    }
+    let raw = crate::virtues_api::completion::system_completion(
+        pool,
+        ModelSlot::Lite,
+        "day_picture_director",
+        &OFFERS_PROMPT,
+        &prompt,
+        Thinking::Low,
+        0.5,
+    )
+    .await?;
+    Ok(checked_offers(&parse_offers(&raw), &found, &facts, current.as_deref()))
+}
+
+/// A subject you typed, as the painter is told it: one line, one to
+/// [`ASKED_MAX_WORDS`] words, naming no person from the day, since your
+/// server paints no person and sends no one's name to the painter.
+pub(crate) fn asked_subject(words: &str, facts: &PageFacts) -> std::result::Result<String, &'static str> {
+    let subject = one_line(words).replace(['⟦', '⟧'], "");
+    let subject = subject.trim().trim_end_matches('.').trim().to_string();
+    if subject.is_empty() || word_count(&subject) > ASKED_MAX_WORDS || subject.chars().count() > SUBJECT_MAX_CHARS {
+        return Err("the subject is not one to eight words");
+    }
+    if subject_names_person(&subject, &facts.names) {
+        return Err("the subject names a person");
+    }
+    Ok(subject)
+}
+
+/// The director's words for a subject you typed, held to the same limits as
+/// a pick's: a scene and a label of the right length that name no person,
+/// with every phrase the page veils veiled in the label too.
+pub(crate) fn check_asked(subject: &str, words: &AskedWords, facts: &PageFacts) -> std::result::Result<Checked, &'static str> {
+    let scene = one_line(&words.scene).replace(['⟦', '⟧'], "");
+    if scene.is_empty() || word_count(&scene) > SCENE_MAX_WORDS {
+        return Err("the scene is empty or too long");
+    }
+    let caption = one_line(&words.caption).replace(['⟦', '⟧'], "");
+    if caption.is_empty() || word_count(&caption) > CAPTION_MAX_WORDS {
+        return Err("the caption is empty or too long");
+    }
+    for text in [&scene, &caption] {
+        let unsainted = SAINT.replace_all(text, " ");
+        if facts.names.iter().any(|n| has_phrase(&unsainted, n, true)) {
+            return Err("the scene or caption names a person");
+        }
+    }
+    let mut caption = caption;
+    for phrase in &facts.veiled {
+        if has_phrase(&caption, phrase, false) {
+            if let Some(re) = phrase_regex(phrase) {
+                caption = re.replace_all(&caption, "⟦$0⟧").into_owned();
+            }
+        }
+    }
+    Ok(Checked { subject: subject.to_string(), scene, caption })
 }
 
 /// Set a figure block into the page as its cover, through the editor's
@@ -1846,7 +2110,7 @@ pub async fn daily(pool: &PgPool, yjs: &YjsState, drive: &DriveConfig) -> Result
     let mut painted = Vec::new();
     for date in days.into_iter().take(room) {
         asked += 1;
-        match paint_day(pool, yjs, drive, date, style, false).await {
+        match paint_day(pool, yjs, drive, date, style, false, Choice::Director).await {
             PaintOutcome::Painted { .. } => painted.push(date),
             PaintOutcome::NothingToPaint | PaintOutcome::Busy => continue,
             outcome => return Ok(Daily::Stopped { date, outcome }),
@@ -1921,6 +2185,63 @@ mod tests {
     }
 
     const SCENE: &str = "The great domed front of St. Oriel's Cathedral on a rainy late morning in autumn, wet stone steps, grey light, a few small figures with umbrellas far off.";
+
+    #[test]
+    fn the_card_offers_other_subjects_that_pass_and_differ() {
+        let p = pick("Morning at the cathedral", "St. Oriel's Cathedral", SCENE, "st. oriel's cathedral / a wet morning");
+        let again = Pick { caption: "st. oriel's cathedral / in the rain".into(), ..p.pick.clone() };
+        let named = Pick { caption: "st. oriel's cathedral / with David".into(), ..p.pick.clone() };
+        let offers = checked_offers(&[named, p.pick.clone(), again], &p.candidates, &facts(), None);
+        assert_eq!(offers.len(), 1, "one that names a person is dropped, and the same subject is offered once");
+        assert_eq!(offers[0].label, "⟦st. oriel's cathedral⟧", "the label's first line, veiled as the page veils it");
+        assert_eq!(offers[0].pick, p.pick, "the pick goes back as it came");
+        let current = Some("⟦st. oriel's cathedral⟧ / a first visit");
+        assert!(checked_offers(&[p.pick.clone()], &p.candidates, &facts(), current).is_empty(), "the card's own subject is not offered");
+    }
+
+    #[test]
+    fn the_picks_read_bare_or_wrapped() {
+        let raw = r#"Here: {"picks": [{"candidate": 2, "scene": "s", "caption": "c"}, {"pick": {"thing": "a chess board", "scene": "s", "caption": "c"}}, "junk"]}"#;
+        let picks = parse_offers(raw);
+        assert_eq!(picks.len(), 2);
+        assert_eq!(picks[0].candidate, 2);
+        assert_eq!(picks[1].thing, "a chess board");
+        assert!(parse_offers("no json").is_empty());
+    }
+
+    #[test]
+    fn a_name_the_page_uses_as_a_person_is_a_person() {
+        let page = "You and ⟦Mara⟧ walked to ⟦Ashgrove Museum⟧.\n\nLater ⟦Theo⟧'s bike broke, and ⟦Ivo⟧ said it was fine. You ate with ⟦Pell⟧ near ⟦Lindell Park⟧.";
+        let f = PageFacts::read(page, Vec::new());
+        for name in ["Mara", "Theo", "Ivo", "Pell"] {
+            assert!(f.names.iter().any(|n| n == name), "{name} is a person");
+        }
+        assert!(!f.names.iter().any(|n| n == "Ashgrove Museum" || n == "Lindell Park"), "places stay places");
+        let found = candidates(page, &f, &[]);
+        assert!(!found.iter().any(|c| c.subject == "Mara"), "a person is never a place to paint");
+        assert!(found.iter().any(|c| c.subject == "Ashgrove Museum"));
+        assert!(asked_subject("Mara's scarf", &f).is_err(), "nor a subject you type");
+    }
+
+    #[test]
+    fn a_subject_you_type_is_painted_unless_it_names_a_person() {
+        assert_eq!(asked_subject("  a red kite. ", &facts()), Ok("a red kite".to_string()));
+        assert!(asked_subject("David's old guitar", &facts()).is_err(), "your server paints no person");
+        assert!(asked_subject("one two three four five six seven eight nine", &facts()).is_err());
+        assert!(asked_subject("", &facts()).is_err());
+    }
+
+    #[test]
+    fn the_words_for_a_typed_subject_name_no_person_and_veil_what_the_page_veils() {
+        let ok = AskedWords { scene: "A red kite high in a pale sky, its tail loose.".into(), caption: "a red kite / after his lost wallet".into() };
+        let c = check_asked("a red kite", &ok, &facts()).expect("passes");
+        assert_eq!(c.caption, "a red kite / after ⟦his lost wallet⟧");
+        assert_eq!(c.subject, "a red kite");
+        let named = AskedWords { scene: "David's red kite in a pale sky.".into(), caption: "a red kite / a windy day".into() };
+        assert!(check_asked("a red kite", &named, &facts()).is_err());
+        let empty = AskedWords { scene: String::new(), caption: "a red kite / a windy day".into() };
+        assert!(check_asked("a red kite", &empty, &facts()).is_err());
+    }
 
     #[test]
     fn a_public_place_the_page_names_passes() {

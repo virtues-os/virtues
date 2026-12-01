@@ -327,9 +327,16 @@ export function sensitiveSentence(markdown: string): boolean {
 	return SENSITIVE.test(plainText(veilMarks(markdown).markdown));
 }
 
-/** The Abstract cut into its sentences, so the veil can hide one and leave the rest. */
+/**
+ * The Abstract cut into its sentences, so the veil can hide one and leave the
+ * rest. The space it opens with stays on its first sentence: it is what
+ * parts the semibold lead word from the next ("You| spent").
+ */
 export function abstractSentences(markdown: string): string[] {
-	return splitSentences(readHardBreaks(markdown).replace(/\s*\n\s*/g, " ").trim()).filter((x) => x.length > 0);
+	const text = readHardBreaks(markdown).replace(/\s*\n\s*/g, " ");
+	const parts = splitSentences(text.trim()).filter((x) => x.length > 0);
+	const lead = /^\s/.test(text) ? " " : "";
+	return parts.length ? [lead + parts[0], ...parts.slice(1)] : [];
 }
 
 /** The Abstract of another day's page as plain text, for a previous / next card: links as their words, escapes read. */

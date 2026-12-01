@@ -419,6 +419,10 @@ describe("sensitiveSentence", () => {
 });
 
 describe("abstractSentences", () => {
+	it("keeps the space after the lead word on the first sentence", () => {
+		expect(abstractSentences(" spent the day at home. Then a walk.")).toEqual([" spent the day at home.", "Then a walk."]);
+	});
+
 	it("cuts the Abstract into its sentences", () => {
 		expect(abstractSentences("A quiet Sunday at home. You saw Dr. Okafor about your knee.")).toEqual([
 			"A quiet Sunday at home.",

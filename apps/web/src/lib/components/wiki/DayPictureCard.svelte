@@ -29,7 +29,9 @@
 </script>
 
 <script lang="ts">
+	import type { Snippet } from "svelte";
 	import { veiled } from "$lib/actions/veil";
+	import { Popover } from "$lib/floating";
 
 	interface Props {
 		src: string;
@@ -47,9 +49,14 @@
 		veiling?: boolean;
 		small?: boolean;
 		onerror?: () => void;
+		/** The card's menu, opened from its ∴ mark. Without one the mark is only drawn. */
+		menu?: Snippet<[{ close: () => void }]>;
+		/** Called as the menu opens. */
+		onmenu?: () => void;
+		menuOpen?: boolean;
 	}
 
-	let { src, caption, date, stock, clear = false, soft = false, hidden = false, veiling = false, small = false, onerror }: Props = $props();
+	let { src, caption, date, stock, clear = false, soft = false, hidden = false, veiling = false, small = false, onerror, menu, onmenu, menuOpen = $bindable(false) }: Props = $props();
 
 	const lines = $derived(caption.markdown.split(" / ").map((l) => l.trim()).filter(Boolean).slice(0, 2));
 	const stamp = $derived.by(() => {
@@ -58,11 +65,38 @@
 	});
 </script>
 
+{#snippet glyph()}<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="3" /><circle cx="4.5" cy="18" r="3" /><circle cx="19.5" cy="18" r="3" /></svg>{/snippet}
+
 <figure class="card {stock}" class:small class:clear class:soft aria-label={lines.length ? undefined : "A picture painted from this page"}>
-	<span class="ground" aria-hidden="true"></span>
-	<img {src} alt="" class:hidden-place={hidden} loading={small ? "lazy" : undefined} onerror={() => onerror?.()} />
+	<!-- The paper and the picture are clipped to the card; the mark's menu is not. -->
+	<div class="paper">
+		<span class="ground" aria-hidden="true"></span>
+		<img {src} alt="" class:hidden-place={hidden} loading={small ? "lazy" : undefined} onerror={() => onerror?.()} />
+	</div>
 	{#if !small}
-		<svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="3" /><circle cx="4.5" cy="18" r="3" /><circle cx="19.5" cy="18" r="3" /></svg>
+		{#if menu}
+			<div class="mark">
+				<Popover bind:open={menuOpen} placement="bottom-end" offset={6}>
+					{#snippet trigger({ toggle })}
+						<button
+							type="button"
+							class="mark-button"
+							aria-label="Picture options"
+							title="Picture options"
+							aria-haspopup="menu"
+							aria-expanded={menuOpen}
+							onclick={() => {
+								if (!menuOpen) onmenu?.();
+								toggle();
+							}}>{@render glyph()}</button
+						>
+					{/snippet}
+					{#snippet children({ close })}{@render menu({ close })}{/snippet}
+				</Popover>
+			</div>
+		{:else}
+			<span class="mark" aria-hidden="true">{@render glyph()}</span>
+		{/if}
 	{/if}
 	<figcaption class="label">
 		{#if !small && lines.length}
@@ -82,7 +116,6 @@
 		margin: 0;
 		/* design-ok: a card of paper has a small cut corner, not the app's radius. */
 		border-radius: 2px;
-		overflow: hidden;
 		background: var(--paper);
 		/* design-ok: the card is a piece of paper on the page, and the subject stands on it; both cast a soft shadow. */
 		box-shadow: 0 1px 2px rgba(26, 32, 48, 0.08), 0 10px 24px rgba(26, 32, 48, 0.07);
@@ -256,14 +289,44 @@
 		font-size: 0.5625rem;
 	}
 
+	.paper {
+		position: absolute;
+		inset: 0;
+		overflow: hidden;
+		/* design-ok: the paper keeps the card's own cut corner. */
+		border-radius: inherit;
+	}
+
 	.mark {
 		position: absolute;
 		right: 0.875rem;
 		bottom: 0.9375rem;
+		display: flex;
+	}
+
+	.mark svg {
+		display: block;
 		width: 0.625rem;
 		height: 0.625rem;
 		fill: currentColor;
 		opacity: 0.75;
+	}
+
+	/* The mark is the card's menu: a little more room to press, and it darkens under the pointer. */
+	.mark-button {
+		display: flex;
+		margin: -0.375rem;
+		padding: 0.375rem;
+		border: none;
+		border-radius: var(--radius-full);
+		background: none;
+		color: inherit;
+		cursor: pointer;
+	}
+
+	.mark-button:hover svg,
+	.mark-button[aria-expanded="true"] svg {
+		opacity: 1;
 	}
 
 	/* Dark paper under Dark, whatever the stock. A painting still on its own

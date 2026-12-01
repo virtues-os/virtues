@@ -332,6 +332,18 @@ and then a picture.
   Abstract, tilted a little; where the pane is narrow it sits centered above
   the title. Its label is the caption's two lines and the date, in a
   typewriter face, with a small ∴ in the corner.
+  - The ∴ opens the card's menu. "Paint it as" lists up to three other
+    subjects from the day (`GET /api/wiki/day/:date/picture/subjects`: one
+    director call asked for five picks, each checked as the daily pick is,
+    none the card's current subject); a field takes a subject you type; and
+    Paint it again lets the director choose afresh. A chosen subject goes
+    back as `pick` and is checked again; a typed one goes as `ask`, the
+    director writes its scene and label, and it is refused before any call
+    when it names a person (`not_paintable`).
+  - A person is any name the record has for the day, any name the page
+    links as a person, and any veiled name the page uses as one ("you and
+    ⟦Mara⟧", "with ⟦Mara⟧", "⟦Mara⟧ said", "⟦Mara⟧'s"). None of them is
+    offered as a place or sent to the painter.
   - Only what an image model can draw truthfully, the first of these the
     page gives: a thing the day turned on, painted as a still life (the dish
     they cooked, the game they played), a well-known public place the page

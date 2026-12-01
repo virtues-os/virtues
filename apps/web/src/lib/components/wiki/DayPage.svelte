@@ -50,7 +50,10 @@
 		writeDayAgain,
 		getDayWriteAgain,
 		paintDay,
+		dayPictureSubjects,
 		type DayPictureStyle,
+		type DayPicturePick,
+		type DayPictureSubject,
 		revertArticle,
 		type DayRewriteStatus,
 		type RevertOutcome,
@@ -755,6 +758,32 @@
 	/** The cover whose file would not load: the page is drawn without it. */
 	let coverFailed = $state<string | null>(null);
 	/** The page has its card: it sits beside the title and the Abstract, inside the story's lead. */
+	/** The card's menu: open, the other subjects it offers for the day it was opened on, and what you typed. */
+	let cardMenuOpen = $state(false);
+	let offered = $state<{ day: string; subjects: DayPictureSubject[] | null; failed: boolean } | null>(null);
+	let asked = $state("");
+
+	/** Ask your server for other subjects once per day; the menu shows them when they come. */
+	function loadSubjects() {
+		const day = currentDateSlug;
+		if (offered?.day === day && (offered.subjects || !offered.failed)) return;
+		offered = { day, subjects: null, failed: false };
+		dayPictureSubjects(day)
+			.then((subjects) => {
+				if (offered?.day === day) offered = { day, subjects, failed: false };
+			})
+			.catch(() => {
+				if (offered?.day === day) offered = { day, subjects: [], failed: true };
+			});
+	}
+
+	function paintAs(choice: { pick?: DayPicturePick; ask?: string }, close: () => void) {
+		close();
+		asked = "";
+		offered = null;
+		void paintThisDay(choice);
+	}
+
 	const carded = $derived(view === "article" && showAutobiography && !!parsed.cover?.src && coverFailed !== parsed.cover.src);
 
 	const abstractLead = $derived.by(() => {
@@ -1211,6 +1240,7 @@
 	];
 	const PAINT_COPY: Record<string, string> = {
 		nothing_to_paint: "Your server found nothing on this page to paint, so the page hasn't changed.",
+		not_paintable: "Your server doesn't paint people, so the picture hasn't changed. Try a thing or a place from the day.",
 		busy: "Your server is writing this day's page right now. Try painting it in a few minutes.",
 		billing: "Billing stopped your server before it could paint this day, so the page hasn't changed. Check Billing, then try again.",
 		failed: "Your server couldn't paint this day, so the page hasn't changed. Try again later.",
@@ -1225,15 +1255,22 @@
 	/** A server older than the picture route answers 404; the item stays gone until the page reloads. */
 	let paintMissing = $state(false);
 	const canPaint = $derived(canRewrite && pictures !== "off" && !paintMissing);
+	/** The card's own menu paints again whatever the Pictures choice: you asked from the picture itself. */
+	const canRepaint = $derived(canRewrite && !paintMissing);
 
 	/** Paint this day in your style; a picture that lands brings the page as your server has it now. */
-	async function paintThisDay() {
-		if (paintingDay || pictures === "off") return;
+	/**
+	 * Paint this day. Without a choice the director picks the subject; from
+	 * the card's menu, `choice` is another subject it offered or one you typed,
+	 * painted in your style (your server's default when pictures are off).
+	 */
+	async function paintThisDay(choice?: { pick?: DayPicturePick; ask?: string }) {
+		if (paintingDay || (pictures === "off" && !choice)) return;
 		const slug = currentDateSlug;
 		paintingDay = slug;
 		paintLine = null;
 		try {
-			const r = await paintDay(slug, pictures);
+			const r = await paintDay(slug, pictures === "off" ? undefined : pictures, choice);
 			if (r.painted) {
 				const a = await fetchArticle(slug);
 				if (a.slug === currentDateSlug && a.article) summaryText = a.article;
@@ -1451,6 +1488,54 @@
 	</header>
 {/snippet}
 
+{#snippet cardMenu({ close }: { close: () => void })}
+	<div class="day-menu card-menu" role="menu" aria-label="Picture options" use:menuKeys>
+		<span class="menu-label paint-as">Paint it as</span>
+		{#if !offered?.subjects}
+			<span class="menu-hint paint-as" role="status">Finding other subjects from this day…</span>
+		{:else}
+			{#each offered.subjects as subject (subject.label)}
+				{@const label = veilMarks(subject.label, "text")}
+				<button
+					type="button"
+					role="menuitem"
+					class="subject"
+					disabled={paintingDay !== null || rewriteRunning}
+					onclick={() => paintAs({ pick: subject.pick }, close)}
+					><span use:veiled={{ hiding: veil.hiding, phrases: label.phrases }}>{label.markdown}</span></button
+				>
+			{:else}
+				<span class="menu-hint paint-as">{offered.failed ? "Your server couldn't suggest other subjects. Try again later." : "Your server found no other subject on this page."}</span>
+			{/each}
+		{/if}
+		<form
+			class="ask"
+			onsubmit={(e) => {
+				e.preventDefault();
+				if (asked.trim()) paintAs({ ask: asked.trim() }, close);
+			}}
+		>
+			<input
+				class="ask-field"
+				type="text"
+				bind:value={asked}
+				maxlength="80"
+				placeholder="Something else from the day"
+				aria-label="Paint it as something else"
+				onkeydown={(e) => e.stopPropagation()}
+			/>
+			<button type="submit" class="picture-choice" disabled={!asked.trim() || paintingDay !== null || rewriteRunning}>Paint</button>
+		</form>
+		<div class="menu-rule" role="separator"></div>
+		<MenuItem
+			label="Paint it again"
+			disabled={paintingDay !== null || rewriteRunning}
+			onclick={() => paintAs({}, close)}
+		/>
+		<span class="menu-hint paint-as">Each painting takes about twenty seconds.</span>
+	</div>
+{/snippet}
+
 {#snippet dayCard()}
 	{#if parsed.cover?.src}
 		{@const src = parsed.cover.src}
@@ -1465,6 +1550,9 @@
 				veiling={veil.hiding}
 				hidden={veil.hiding && coverCaption.phrases.length > 0}
 				onerror={() => (coverFailed = src)}
+				menu={canRepaint ? cardMenu : undefined}
+				onmenu={loadSubjects}
+				bind:menuOpen={cardMenuOpen}
 			/>
 		</div>
 	{/if}
@@ -2131,6 +2219,54 @@
 		float: right;
 		margin: 0.25rem -0.375rem 1.25rem 2.5rem;
 		transform: rotate(1.2deg);
+	}
+
+	.card-menu {
+		width: 17rem;
+	}
+
+	.paint-as {
+		padding: 4px 8px;
+	}
+
+	.subject {
+		padding: 4px 8px;
+		border: none;
+		border-radius: var(--radius-md);
+		background: transparent;
+		color: var(--color-foreground);
+		font: inherit;
+		font-size: 14px;
+		text-align: left;
+		cursor: pointer;
+	}
+
+	.subject:hover:not(:disabled) {
+		background: var(--hover-bg);
+	}
+
+	.subject:disabled {
+		opacity: 0.5;
+		cursor: not-allowed;
+	}
+
+	.ask {
+		display: flex;
+		gap: 4px;
+		padding: 4px 8px;
+	}
+
+	.ask-field {
+		flex: 1;
+		min-width: 0;
+		padding: 4px 8px;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-md);
+		background: transparent;
+		color: var(--color-foreground);
+		font: inherit;
+		font-family: var(--font-sans);
+		font-size: 13px;
 	}
 
 	.day-card-place.flat {

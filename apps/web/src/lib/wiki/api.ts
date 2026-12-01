@@ -714,20 +714,44 @@ export function getDayWriteAgain(date: string): Promise<DayWriteAgainStatus> {
 /** How the day's pictures are made: `ui_preferences.day_pictures`, watercolor when unset. */
 export type DayPictureStyle = 'oil' | 'watercolor' | 'pencil' | 'gouache';
 
+/** A subject the director chose for a day's card, as your server sends it and takes it back. */
+export interface DayPicturePick {
+	candidate: number;
+	thing: string;
+	scene: string;
+	caption: string;
+}
+
+/** Another subject a day's card could be painted as: its label's first line (`⟦veiled⟧`) and the pick to paint it. */
+export interface DayPictureSubject {
+	label: string;
+	pick: DayPicturePick;
+}
+
+/** Up to three other subjects for a day's card, from one director call on your server. */
+export async function dayPictureSubjects(date: string): Promise<DayPictureSubject[]> {
+	const r = await apiGet<{ subjects: DayPictureSubject[] }>(`/wiki/day/${encodeURIComponent(date)}/picture/subjects`);
+	return r?.subjects ?? [];
+}
+
 /**
- * Ask your server to paint a past day: one picture of a place the page
- * names, set into the page. It answers when it is done, in about twenty
- * seconds. `reason` is nothing_to_paint, busy (another writer holds the
- * day), billing or failed; only `painted: true` changed the page.
+ * Ask your server to paint a past day: one picture of a subject from the
+ * page, set into the page. Without a choice the director picks the subject;
+ * `pick` paints one `dayPictureSubjects` offered, and `ask` a subject you
+ * typed. It answers when it is done, in about twenty seconds. `reason` is
+ * nothing_to_paint, not_paintable (what you typed names a person), busy
+ * (another writer holds the day), billing or failed; only `painted: true`
+ * changed the page.
  */
 export function paintDay(
 	date: string,
-	style?: DayPictureStyle
+	style?: DayPictureStyle,
+	choice?: { pick?: DayPicturePick; ask?: string }
 ): Promise<{
 	painted: boolean;
-	reason?: 'nothing_to_paint' | 'busy' | 'billing' | 'failed';
+	reason?: 'nothing_to_paint' | 'not_paintable' | 'busy' | 'billing' | 'failed';
 }> {
-	return apiSend('POST', `/wiki/day/${encodeURIComponent(date)}/picture`, style ? { style } : {});
+	return apiSend('POST', `/wiki/day/${encodeURIComponent(date)}/picture`, { ...(style ? { style } : {}), ...(choice ?? {}) });
 }
 
 
