@@ -437,15 +437,9 @@ fn set_box_endpoint_id(eid: &str) {
     }
 }
 
-/// The relay every box homes on unless told otherwise. A compiled-in default,
-/// not a fetched one, because the alternative is the bootstrap problem: a box
-/// cannot fetch the address of the thing it needs in order to be reachable,
-/// and requiring an account link to learn it is the coupling the open-relay
-/// work deleted (agents/record/open-relay.md). This is the industry-normal shape —
-/// Tailscale bakes its DERP list, Syncthing its relay pool, iroh its n0
-/// relays. What it reveals is only "this pubkey is online at this IP": the
-/// relay is open-admission, e2e-blind, and reports to no one.
-pub const DEFAULT_RELAY_URL: &str = "https://relay.virtues.ch";
+/// The relay every box homes on unless told otherwise. Defined in
+/// `virtues-iroh`, so a phone pairing through the relay dials the same one.
+pub use virtues_iroh::DEFAULT_RELAY_URL;
 
 /// `VIRTUES_RELAY_URL=off` (or `none`/`disabled`): run relay-less. The off
 /// switch must be an explicit word — an *empty* env var falls through to the

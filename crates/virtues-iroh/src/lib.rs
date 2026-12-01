@@ -21,7 +21,8 @@ pub mod owner_proof;
 
 pub use client::{is_not_allowlisted, NotAllowlisted, PathKind, VirtuesIrohClient};
 pub use endpoint::{
-    build_endpoint, install_crypto_provider, iroh_port, DEFAULT_IROH_PORT, PAIR_ALPN, VIRTUES_ALPN,
+    build_endpoint, install_crypto_provider, iroh_port, DEFAULT_IROH_PORT, DEFAULT_RELAY_URL, PAIR_ALPN,
+    VIRTUES_ALPN,
 };
 pub use server::{
     serve, serve_with_pairing, AllowPolicy, PairingPeer, ProvenPeer, StaticAllow, CLOSE_NOT_ALLOWLISTED,
@@ -126,11 +127,14 @@ mod tests {
 
         let conn = client_ep.connect(addr.clone(), PAIR_ALPN).await.expect("pairing connect");
         let (mut send, mut recv) = conn.open_bi().await.expect("open stream");
-        let two = b"POST /pair HTTP/1.1\r\nHost: box\r\nContent-Length: 0\r\n\r\n\
-                    POST /pair HTTP/1.1\r\nHost: box\r\nContent-Length: 0\r\n\r\n";
+        // Two requests, each with a body, and the send half left open until
+        // the reply is in: a FIN before reading makes hyper abort
+        // (`VirtuesIrohClient::request`).
+        let two = b"POST /pair HTTP/1.1\r\nHost: box\r\nContent-Length: 2\r\n\r\n{}\
+                    POST /pair HTTP/1.1\r\nHost: box\r\nContent-Length: 2\r\n\r\n{}";
         send.write_all(two).await.unwrap();
-        send.finish().unwrap();
         let resp = recv.read_to_end(64 * 1024).await.expect("read reply");
+        let _ = send.finish();
         conn.close(0u32.into(), b"done");
         let text = String::from_utf8_lossy(&resp);
         assert!(text.starts_with("HTTP/1.1 200"), "unexpected reply: {text}");

@@ -10,9 +10,7 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use anyhow::{bail, Context, Result};
-use virtues_iroh::{RelayUrl, SecretKey};
-
-const DEFAULT_RELAY: &str = "https://relay.virtues.ch";
+use virtues_iroh::{RelayUrl, SecretKey, DEFAULT_RELAY_URL};
 
 fn arg(name: &str) -> Option<String> {
     let args: Vec<String> = std::env::args().collect();
@@ -45,7 +43,7 @@ async fn main() -> Result<()> {
         .init();
 
     let root = PathBuf::from(arg("--root").context("--root <bundle directory> is required")?);
-    let relay = arg("--relay").unwrap_or_else(|| DEFAULT_RELAY.to_string());
+    let relay = arg("--relay").unwrap_or_else(|| DEFAULT_RELAY_URL.to_string());
     let relay = RelayUrl::from_str(&relay).with_context(|| format!("not a relay URL: {relay}"))?;
 
     let key = load_key()?;

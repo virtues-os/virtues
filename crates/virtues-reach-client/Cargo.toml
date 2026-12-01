@@ -36,3 +36,7 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 uuid = { version = "1", features = ["v5"] }
 # Enumerate local interfaces to pick the private /24 to scan for boxes.
 local-ip-address = "0.6"
+
+[dev-dependencies]
+# An in-process server on `virtues/pair/1` for the relay fallback's tests.
+axum = "0.7"

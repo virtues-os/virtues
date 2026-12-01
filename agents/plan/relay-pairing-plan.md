@@ -1,7 +1,8 @@
 # Pairing a phone over the relay
 
-Status: slice 1 (the server protocol) built on wave 2026-12-01, not run on a
-server. Slices 2 to 4 are not started. Comes from VIR-416.
+Status: slices 1 (the server protocol) and 2 (the phone's fallback) built on
+wave 2026-12-01, not run on a server or a phone. Slices 3 and 4 are not
+started. Comes from VIR-416.
 
 ## The problem
 
@@ -180,11 +181,22 @@ fail:
    `a_stranger_reaches_only_the_pairing_router` (virtues-iroh) and
    `relay_pairing_tests` (pair.rs). The per-code limit is unchanged and keeps
    its own test.
-2. **Phone fallback.** `consume_over_relay` in `virtues-reach-client/pair.rs`,
-   called from `consume` on a reachability error when a server id is present.
-   Tests against an in-process server endpoint with the direct port closed.
-   No change to the plugin command's signature, so `connect.html` and
-   `pairing.ts` keep calling `plugin:reach|pair` as they do today.
+2. **Phone fallback. Built.** `consume_direct` and `consume_over_relay` in
+   `crates/virtues-reach-client/src/pair.rs`. `consume` falls back on a
+   connect failure or timeout when a server id is present, with a 5-second
+   connect limit on the direct attempt then, and 20 seconds for the relay
+   attempt. A failure through the relay says `RELAY_UNREACHABLE` or, for a
+   server without `virtues/pair/1`, `RELAY_UNSUPPORTED`, followed by the
+   direct error; slice 3 words both. `DEFAULT_RELAY_URL` moved to
+   `virtues-iroh`, so the server, the door and the phone share it. Tests:
+   `an_unreachable_server_is_paired_through_the_relay`,
+   `an_old_server_says_it_takes_no_relay_pairing` and
+   `a_typed_code_never_tries_the_relay`, against an in-process iroh server
+   with no relay. The plugin command's signature is unchanged, so
+   `connect.html` and `pairing.ts` keep calling `plugin:reach|pair`. The
+   device leaves its send half open until the reply is in, because a FIN
+   before reading makes the server's hyper abort (`VirtuesIrohClient::request`
+   says the same).
 3. **Words.** `pairError` in both copies, their tests (`pairing.test.ts`), the
    manual's pairing page, and `privacy-boundary.md`.
 4. **Run it.** A dev server with the relay on, and the simulator on a
