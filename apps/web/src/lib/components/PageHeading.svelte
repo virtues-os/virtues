@@ -92,7 +92,7 @@
 	}
 
 	[data-level="1"] .page-title {
-		font-size: 36px;
+		font-size: var(--text-title);
 	}
 	[data-level="2"] .page-title {
 		font-size: 26px;

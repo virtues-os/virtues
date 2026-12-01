@@ -224,7 +224,7 @@
 	/* The type scale (design.md, "Type"): seven steps, and every font size
 	   in the app is one of them. A chart's SVG may set its own tick and lane
 	   labels below 12px; nothing else may. */
-	--text-title: 36px;
+	--text-title: 32px;
 	--text-heading: 22px;
 	--text-lead: 18px;
 	--text-body: 16px;

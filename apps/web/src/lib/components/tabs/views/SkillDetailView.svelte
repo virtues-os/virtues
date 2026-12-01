@@ -1000,7 +1000,7 @@
 		margin: 0;
 		font-family: var(--font-serif);
 		font-weight: 400;
-		font-size: 36px;
+		font-size: var(--text-title);
 		line-height: 1.15;
 	}
 	.page-by {

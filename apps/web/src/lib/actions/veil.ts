@@ -4,6 +4,8 @@
  * What is hidden inside the node:
  * - every entity link the markdown renders (`.ref-link`: people, places);
  * - every phrase in `phrases` (the spans the writer marked with ⟦ ⟧);
+ * - every element marked `data-sensitive` (a sentence about a sensitive
+ *   matter, `sensitiveSentence` in wiki/dayArticle.ts), whole;
  * - the whole node, when `whole` is set (another day's preview, which carries
  *   no marks).
  *
@@ -320,7 +322,10 @@ export const veiled: Action<HTMLElement, VeilParams> = (node, params) => {
 		hiding = p.hiding;
 		if (p.hiding) {
 			if (p.whole) wrapAll(node);
-			else wrapPhrases(node, p.phrases ?? []);
+			else {
+				wrapPhrases(node, p.phrases ?? []);
+				for (const el of node.querySelectorAll<HTMLElement>("[data-sensitive]")) wrapAll(el);
+			}
 			const els = targets(node);
 			if (!els.length) return;
 			const known = new Set(hidden.map((h) => h.el));

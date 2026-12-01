@@ -1418,7 +1418,7 @@
 	.page-title-input {
 		flex: 1;
 		font-family: var(--font-serif, Georgia, serif);
-		font-size: 2.25rem;
+		font-size: var(--text-title);
 		font-weight: 400;
 		line-height: 1.2;
 		color: var(--color-foreground);

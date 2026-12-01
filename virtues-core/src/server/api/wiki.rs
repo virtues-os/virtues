@@ -1036,7 +1036,7 @@ pub async fn wiki_paint_day_handler(
     let style = match asked {
         Some(style) => style,
         None => match day_picture::chosen_style(&pool).await {
-            Ok(chosen) => chosen.unwrap_or(Style::Oil),
+            Ok(chosen) => chosen.unwrap_or(day_picture::DEFAULT_STYLE),
             Err(e) => return error_response(e),
         },
     };

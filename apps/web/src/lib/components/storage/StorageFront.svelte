@@ -291,7 +291,7 @@
 	h1 {
 		font-family: var(--font-serif);
 		font-weight: 400;
-		font-size: 2.625rem;
+		font-size: var(--text-title);
 		line-height: 1.1;
 		margin: 0 0 1.375rem;
 		color: var(--color-foreground);

@@ -88,7 +88,7 @@
 	}
 
 	h1 {
-		font-size: 2.5rem;
+		font-size: var(--text-title);
 		font-weight: 400;
 		line-height: 1.1;
 		margin: 0;

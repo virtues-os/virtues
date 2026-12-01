@@ -711,7 +711,7 @@ export function getDayWriteAgain(date: string): Promise<DayWriteAgainStatus> {
 	return apiSend('GET', `/wiki/day/${encodeURIComponent(date)}/page/write-again`);
 }
 
-/** How the day's pictures are made: `ui_preferences.day_pictures`, oil when unset. */
+/** How the day's pictures are made: `ui_preferences.day_pictures`, watercolor when unset. */
 export type DayPictureStyle = 'oil' | 'watercolor' | 'pencil' | 'gouache';
 
 /**

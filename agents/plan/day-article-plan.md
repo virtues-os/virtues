@@ -63,9 +63,18 @@ narrow for both sides the column starts where the margin still fits, and
 on a phone the margin drops under each block. The day's records are a
 second view of the page, opened from the story's foot or from a sentence's
 source; "← Back to the day" (or "to the sentence") returns, to the place and
-the control you left. Toolbar: `Write a note · Edit · ⋯`. Write a note
-shows on a day that has begun; Edit shows when the day has a page and
-opens it in the Pages editor. The ⋯ menu holds the rest, in this order:
+the control you left. Toolbar: `Write a note · Edit · eye · ⋯`. Write a
+note shows on a day that has begun; Edit shows when the day has a page and
+opens it in the Pages editor.
+
+The eye button beside the ⋯ menu is the veil, a per-device setting
+(`stores/veil.svelte.ts`). It hides names, the writer's ⟦marked⟧ phrases,
+every sentence, heading, list or quote about a sensitive matter
+(`sensitiveSentence`: health, death and grief, money trouble, a fight or a
+breakup, sex and intimacy, faith, drink and drugs, the law), your notes, and
+the names and words in a card. While it is on, holding `V` lifts it.
+
+The ⋯ menu holds the rest, in this order:
 
 - **Rewrite this page…**, on a past day that has a page (see "Rewrite this
   page").
@@ -74,12 +83,12 @@ opens it in the Pages editor. The ⋯ menu holds the rest, in this order:
 - **History**; **Open in Timeline** (the one Timeline tab, moved to this
   day); **Copy link** (the day's URL; the row says "Link copied", or
   "Couldn't copy the link" where there is no clipboard).
-- **Hide names / Show names**: the veil, a per-device setting
-  (`stores/veil.svelte.ts`). It hides names, the writer's ⟦marked⟧ phrases,
-  your notes, and the names and words in a card; while it is on, holding `V`
-  lifts it.
-- **Pictures**: Oil · Watercolor · Pencil · Gouache · Off, saved as
-  `ui_preferences.day_pictures` (oil when unset).
+- **Pictures**: Watercolor · Oil · Pencil · Gouache · Off, saved as
+  `ui_preferences.day_pictures` (watercolor when unset).
+- **Card**: Neutral · Warm · Dots · Lines · None, the paper the day's card
+  is drawn on, saved as `ui_preferences.day_card` (neutral when unset). None
+  draws no card: the picture and its label sit straight on the page. Under Dark the
+  card is dark paper whatever the choice.
 
 Focus starts on the menu's first row, ↑ and ↓ move, and Esc hands focus back
 to ⋯. The rewrite's and the painting's status lines sit above the Abstract.
@@ -317,14 +326,18 @@ and then a picture.
   the phone's own fixes, dashed into any fix that came more than ten minutes
   after the one before. Caption: "Where your phone was. Dashed where it went
   quiet." Nothing draws without location data.
-- **The cover** (`api/day_picture.rs`): a painting for each finished day,
-  drawn as a band across the top of the page with its caption on it.
+- **The card** (`api/day_picture.rs`, `DayPictureCard.svelte`): one subject
+  painted for each finished day, cut out of its white and set on a small
+  card of paper the app draws. The card floats beside the title and the
+  Abstract, tilted a little; where the pane is narrow it sits centered above
+  the title. Its label is the caption's two lines and the date, in a
+  typewriter face, with a small ∴ in the corner.
   - Only what an image model can draw truthfully, the first of these the
-    page gives: a well-known public place the page names (a church, an
-    airport, a stadium, a museum), a setting of travel the page's words put
-    the day in (an airport gate, the view from a plane window, a train
-    platform), a thing the day turned on, painted as a still life (a chess
-    board, a puzzle box), the city the day was in, another setting (a beach,
+    page gives: a thing the day turned on, painted as a still life (the dish
+    they cooked, the game they played), a well-known public place the page
+    names (a church, an airport, a stadium, a museum), a setting of travel the
+    page's words put the day in (an airport gate, the view from a plane
+    window, a train platform), the city the day was in, another setting (a beach,
     a park, a rainy street, a lakeshore, a hiking trail), and last the sky
     that day, which every day has. Never a particular person: people only as
     a few small figures seen from behind or far away, with no faces. Never a
@@ -336,21 +349,28 @@ and then a picture.
     the page, footnotes stripped, the candidates and the captions of the last
     two weeks' covers, and picks a candidate by its number, or names a thing
     in the page's own words, with a scene for the painter and a caption of
-    one sentence. Code checks the pick: the candidate is on the list, or the
+    two short lowercase lines joined by " / " ("plum cake / a
+    sunday bake"). Code checks the pick: the candidate is on the list, or the
     thing stands on the page in a sentence that veils no hard matter; the
     subject is no person and no home or medical place; neither scene nor
     caption names a person from the page or a veiled phrase other than the
     subject; both name the subject; and it is not yesterday's subject again
     (the sky may repeat). A failed check is asked once more, told why.
-  - The Image slot paints it (about $0.067) in the owner's style: oil by
-    default, watercolor, pencil or gouache, or no pictures at all (the
-    ⋯ menu's Pictures choice). Every prompt carries the guardrails: no text,
-    no logos, no signature, no frame, no faces. Stored as a JPEG, longest side
-    1400 px, in the media store, and set in as a `picture` figure after the
-    Abstract, before the first section. A picture figure there is the page's
-    cover: the day page lifts it out of the story and draws it above the
-    title, its caption veiling the place as the page does, and the days on
-    either side show theirs small. A rewrite keeps it (`carry_pictures`).
+  - The Image slot paints it (about $0.067) in the owner's style:
+    watercolor by default (an ink and watercolor sketch: a sepia pen line
+    and clear washes that fade into the white), oil, pencil or gouache, or
+    no pictures at all (the ⋯ menu's Pictures choice). Watercolor and pencil
+    sit in the card's paper with no shadow; the solid styles stand on it with
+    a soft one. Every prompt carries the guardrails: no text,
+    no logos, no signature, no frame, no faces, and the subject alone on pure
+    white. The server cuts the subject out of the white (`cut_out`) and
+    stores a cropped PNG in the media store, set in as a `picture` figure
+    with `ground: clear` after the Abstract, before the first section. A
+    painting that did not keep to white is stored whole as a JPEG without
+    `ground`, and the card fades its edges into the paper. A picture figure
+    there is the page's card: the day page lifts it out of the story and
+    draws it beside the title, its label veiling the place as the page does,
+    and the days on either side show theirs as small cards. A rewrite keeps it (`carry_pictures`).
   - A picture figure inside a section is an older page's, from when one was
     painted a week. It is still drawn where it sits; nothing paints one now.
   - It is saved the same way as a rewrite: under the day's lock, through
