@@ -321,7 +321,7 @@ async fn image_as_chat(state: &AppState, account_id: &str, model: &str, request:
             tracing::warn!("ai image settle failed: {e}");
         }
     }
-    match image_body_as_chat(&body) {
+    match image_body_as_chat(&body, cost_micros) {
         Some(chat) => Json(chat).into_response(),
         None => err(StatusCode::BAD_GATEWAY, "upstream_parse_error", "the image model returned no image"),
     }
@@ -351,10 +351,18 @@ fn last_user_text(request: &Value) -> Option<String> {
 }
 
 /// An images-route answer (`data[0].b64_json`) in the chat shape a box
-/// parses: `choices[0].message.images[0].image_url.url` as a data URL.
-fn image_body_as_chat(body: &Value) -> Option<Value> {
+/// parses: `choices[0].message.images[0].image_url.url` as a data URL. The
+/// `usage` block carries the cost, because a box records a call, and counts
+/// it against the day picture's daily cap, only when the answer has one.
+fn image_body_as_chat(body: &Value, cost_micros: i64) -> Option<Value> {
     let b64 = body.pointer("/data/0/b64_json")?.as_str()?;
+    let tokens = |k: &str| body.pointer(&format!("/usage/{k}")).and_then(Value::as_i64).unwrap_or(0);
     Some(json!({
+        "usage": {
+            "prompt_tokens": tokens("input_tokens"),
+            "completion_tokens": tokens("output_tokens"),
+            "cost": cost_micros as f64 / 1_000_000.0
+        },
         "choices": [{"index": 0, "finish_reason": "stop", "message": {
             "role": "assistant",
             "content": "",
@@ -538,9 +546,12 @@ mod tests {
         assert_eq!(last_user_text(&parts).as_deref(), Some("A pear."));
         assert_eq!(last_user_text(&serde_json::json!({"messages": []})), None);
 
-        let chat = image_body_as_chat(&serde_json::json!({"data": [{"b64_json": "QUJD"}]})).unwrap();
+        let body = serde_json::json!({"data": [{"b64_json": "QUJD"}], "usage": {"input_tokens": 15, "output_tokens": 1024}});
+        let chat = image_body_as_chat(&body, 10266).unwrap();
         assert_eq!(chat.pointer("/choices/0/message/images/0/image_url/url").unwrap(), "data:image/png;base64,QUJD");
-        assert!(image_body_as_chat(&serde_json::json!({"data": []})).is_none());
+        assert_eq!(chat.pointer("/usage/cost").and_then(|c| c.as_f64()), Some(0.010266), "the box records the call only with a usage block");
+        assert_eq!(chat.pointer("/usage/completion_tokens").and_then(|c| c.as_i64()), Some(1024));
+        assert!(image_body_as_chat(&serde_json::json!({"data": []}), 0).is_none());
     }
 
     #[test]
