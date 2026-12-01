@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from "svelte";
+	import { onMount, untrack } from "svelte";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import Icon from "$lib/components/Icon.svelte";
 	import {
@@ -228,10 +228,13 @@
 	let columnEl = $state<HTMLElement | null>(null);
 	const WORDS = ".panel-row-text, .sidebar-label, .door-meta, .group-head, .recent-zone";
 	const WORD_STAGGER_CAP = 16;
+	// Only a changed place is written: each write restyles its word, in the
+	// frame the sidebar starts to move.
 	$effect(() => {
 		void isCollapsed;
 		columnEl?.querySelectorAll<HTMLElement>(WORDS).forEach((el, i) => {
-			el.style.setProperty("--i", String(Math.min(i, WORD_STAGGER_CAP)));
+			const place = String(Math.min(i, WORD_STAGGER_CAP));
+			if (el.style.getPropertyValue("--i") !== place) el.style.setProperty("--i", place);
 		});
 	});
 	const asideWidth = $derived(isCollapsed ? RAIL_WIDTH : SIDEBAR_INSET + panelWidth + PANE_GAP_PX);
@@ -261,23 +264,45 @@
 	/** Where the rail's rows end (the doors, then the threads), in px from
 	 *  the window's top. Settings stands below them, inside the rail. */
 	let railContentEnd = $state(0);
+	/** True from a toggle until the sidebar has landed (the longer clock, opening's 240ms, plus air). */
+	let sidebarMoving = false;
+	const SIDEBAR_SETTLE_MS = 320;
 	const railSettingsTop = $derived(railContentEnd + RAIL_SETTINGS_GAP_PX);
 	const railBottom = $derived(railContentEnd > 0 ? railSettingsTop + RAIL_ROW_PX + RAIL_END_PX : 0);
+	/** Where the rail's rows end in its closed layout, from the rows as they are now. */
+	function measureRail() {
+		const column = columnEl;
+		const end = column?.querySelector(".threads-zone") ?? column?.querySelector(".panel-doors");
+		if (!end) return;
+		// In the rail a group's label takes no room (.railed .group-head),
+		// and while the sidebar opens or closes it is partway there, so the
+		// threads below it are moving. Leaving out whatever height it has now
+		// gives the rail's end in its closed layout at every moment, so the
+		// glass's target holds still for the whole close instead of moving on
+		// every frame.
+		const head = end.querySelector(".group-head");
+		const label = head ? head.getBoundingClientRect().height : 0;
+		railContentEnd = Math.round(end.getBoundingClientRect().bottom - label);
+	}
+	// While the sidebar opens or closes, the group heads fold on every frame
+	// and the observers below fire with them. The target is taken as the move
+	// begins, the frames in between are skipped, and one measure follows the
+	// landing.
+	$effect(() => {
+		void isCollapsed;
+		untrack(measureRail);
+		sidebarMoving = true;
+		const settle = setTimeout(() => {
+			sidebarMoving = false;
+			measureRail();
+		}, SIDEBAR_SETTLE_MS);
+		return () => clearTimeout(settle);
+	});
 	$effect(() => {
 		const column = columnEl;
 		if (!column) return;
 		const measure = () => {
-			const end = column.querySelector(".threads-zone") ?? column.querySelector(".panel-doors");
-			if (!end) return;
-			// In the rail a group's label takes no room (.railed .group-head),
-			// and while the sidebar opens or closes it is partway there, so
-			// the threads below it are moving. Leaving out whatever height it
-			// has now gives the rail's end in its closed layout at every
-			// moment, so the glass's target holds still for the whole close
-			// instead of moving on every frame.
-			const head = end.querySelector(".group-head");
-			const label = head ? head.getBoundingClientRect().height : 0;
-			railContentEnd = Math.round(end.getBoundingClientRect().bottom - label);
+			if (!sidebarMoving) measureRail();
 		};
 		// The doors and the threads change size as they fold, and the threads
 		// mount and unmount with the first and last active thread.
@@ -291,7 +316,7 @@
 			measure();
 		});
 		watch();
-		measure();
+		measureRail();
 		parts.observe(column, { childList: true, subtree: true });
 		return () => {
 			sizes.disconnect();
@@ -786,27 +811,25 @@
 	   fades. Group heads keep their height, so the glyphs below them stay
 	   where they were.
 
-	   Opening, the words come into focus beside their glyphs as the
-	   panel opens, not after it: each fades in, slides 4px from the left
-	   and loses a 2px blur over 160ms, a row 8ms after the one above it
-	   (--i, set in document order). A panel that lands empty and fills a
+	   Opening, the words come in beside their glyphs as the panel opens,
+	   not after it: each fades in and slides 4px from the left over 160ms,
+	   a row 8ms after the one above it (--i, set in document order). No
+	   blur: a filter gives each word a layer of its own, dozens of them in
+	   the frame the sidebar starts to move. A panel that lands empty and fills a
 	   beat later reads as slow. Closing, they go in 100ms, before the
 	   sidebar's edge reaches them, so no word is seen clipped. */
 	.sidebar-column :global(:is(.panel-row-text, .sidebar-label, .door-meta, .group-head, .recent-zone)) {
 		--word-delay: calc(var(--i, 0) * 8ms);
 		transition:
 			opacity 160ms var(--ease-premium) var(--word-delay),
-			transform 160ms var(--ease-premium) var(--word-delay),
-			filter 160ms var(--ease-premium) var(--word-delay);
+			transform 160ms var(--ease-premium) var(--word-delay);
 	}
 
 	.railed :global(:is(.panel-row-text, .sidebar-label, .door-meta, .group-head, .recent-zone)) {
 		transform: translateX(-4px);
-		filter: blur(2px);
 		transition:
 			opacity 100ms ease-in,
-			transform 100ms ease-in,
-			filter 100ms ease-in;
+			transform 100ms ease-in;
 	}
 
 	.railed :global(:is(.panel-row-text, .sidebar-label, .door-meta, .row-actions, .row-unread, .group-head, .recent-zone)) {
@@ -827,7 +850,6 @@
 		transition:
 			opacity 160ms var(--ease-premium) var(--word-delay),
 			transform 160ms var(--ease-premium) var(--word-delay),
-			filter 160ms var(--ease-premium) var(--word-delay),
 			height var(--motion-sidebar) var(--ease-sidebar);
 	}
 
@@ -836,7 +858,6 @@
 		transition:
 			opacity 100ms ease-in,
 			transform 100ms ease-in,
-			filter 100ms ease-in,
 			height var(--motion-sidebar) var(--ease-sidebar) 100ms;
 	}
 
