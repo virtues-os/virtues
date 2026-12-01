@@ -232,10 +232,13 @@ All on `wave`, measured in the dev app and not yet in the Mac app.
   waits; drawn backgrounds draw 10 frames a second while another app has the
   focus.
 
-Not done: hiding kept tabs with `content-visibility` instead of
-`display: none`, replacing the shell `:has()` rules, and unmounting the oldest
-kept tab when idle. They live in `TabContent.svelte`, `SplitContainer.svelte`
-and `themes.css`, which held another session's uncommitted edits. The search
+- Kept tabs: hidden with `content-visibility: hidden`, `visibility: hidden`
+  and `inert` instead of `display: none`, so they keep their layout; the
+  shell's `:has()` rules on tab switches are replaced by a `homeShown` store;
+  a tab leaving the kept set unmounts when idle (46db93734). Switching to a
+  tab with 3,000 paragraphs forced 12 ms of layout, down from 31 ms.
+
+The search
 veil's blur animation stays: it is a design choice, and it runs for a few
 hundred milliseconds. The streamed-token passes in `ChatView.svelte` and
 `DayArticleBody.svelte`'s resize work are open.
