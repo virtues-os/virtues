@@ -39,8 +39,9 @@ All on 2026-11-30.
    brings back a Tasks door, which was removed on 2026-11-16.
 3. **A task enters the Inbox on its day.** A task due today comes in that
    morning. A task for tomorrow, or with no date, is only in Tasks.
-4. **Views go to the home of what they draw.** Inbox: List and Letter. Tasks:
-   List, Table, Calendar, Map. Threads: List and Graph. No view is deleted.
+4. **Views go to the home of what they draw.** Inbox: List. Tasks: List,
+   Table, Calendar, Map. Threads: List and Graph. The Letter stayed in the
+   Inbox at first and was removed on 2026-12-01.
 5. **An item page shows the thing itself.** A message shows the last three or
    four messages as a conversation. An email shows the email. An invite shows
    the event. No server-written headline and no "Messages, Sunday 6:12 pm"
@@ -254,11 +255,8 @@ state that [thread-agent-plan.md](thread-agent-plan.md) calls Triage means
 
 ### The Letter
 
-The Letter reads the same items as the List, so it is a letter about today.
-Its Week and Month ranges go. The people waiting on you have a part of their
-own, "Waiting on you": "Maya wrote “Does Sunday still work?”", "David
-Okafor wrote back about the lease.", "Nick invited you to dinner on
-Saturday." Each names the item as a link, as the rest of the letter does.
+Removed on 2026-12-01 (fb6f583b1): the Inbox has the List only, and
+`/inbox?view=letter` opens the List.
 
 ## Open decisions
 
@@ -391,7 +389,8 @@ Each has a default, which is what gets built if nothing else is said.
    waiting row swipes like a task's: pulled right it is Done, pulled left
    its Later times open. Done is the right swipe, not Open, so a swipe
    never leaves the app; Open in Messages is one tap inside the row.
-   Also done with it: the Letter's week and month code is gone, the Letter
+   Also done with it (the Letter parts were later removed with the Letter
+   view): the Letter's week and month code is gone, the Letter
    has its "Waiting on you" part, a note from your server that starts with
    a name keeps the name's capital in the Letter, and a waiting row's
    right-click menu opens again (it had two items with one id, and the
@@ -450,7 +449,7 @@ conversation, so it waits on the same privacy decision as candidate C.
 ## What each persona gets
 
 - **Narrative seeker:** insights stay on the thread's page as written
-  sentences, and the Letter is a short letter about today.
+  sentences, and a message's page shows the conversation in its own words.
 - **Quantified self:** an insight's page keeps its dates and figures, and
   Table and Calendar sit with the tasks.
 - **Tech prosumer:** an Inbox that can be emptied in a few minutes, keys for
