@@ -32,6 +32,12 @@ const DEDUPE_MS = 60_000;
 /** The frecency read is cached this long; ⌘K opens refresh it past this. */
 const FRECENCY_TTL_MS = 60_000;
 
+/** Run `fn` when the browser is idle, or within a second regardless. */
+function whenIdle(fn: () => void): void {
+	if (typeof requestIdleCallback === 'function') requestIdleCallback(fn, { timeout: 1000 });
+	else setTimeout(fn, 0);
+}
+
 /** Visits are kept for chats, pages and projects (⌘K ranks these) and skills (Recent shows them). */
 function parseVisit(route: string): { kind: VisitKind; id: string } | null {
 	const address = readAddress(route);
@@ -73,7 +79,10 @@ class VisitsStore {
 			const last = this.lastNoted.get(key) ?? 0;
 			if (now - last < DEDUPE_MS) return;
 			this.lastNoted.set(key, now);
-			this.lastAt = new Map(this.lastAt).set(key, now);
+			// Recent re-sorts and its rows animate to their places. Done when
+			// the window is idle, so it does not land inside the next click,
+			// key or scroll.
+			whenIdle(() => (this.lastAt = new Map(this.lastAt).set(key, now)));
 			// Fire and forget: a lost visit is a lost visit. Logged, never surfaced.
 			recordVisit(visit.kind, visit.id).catch((e) => {
 				console.warn('[visits] not recorded:', e);

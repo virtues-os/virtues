@@ -5,6 +5,7 @@
  * shows them in turn. A view that shows notes calls `start` while it is
  * mounted; the list reloads every minute while anything is watching.
  */
+import { sameData } from '$lib/utils/sameData';
 import { dismissNote, getNotes, restoreNote, type Note } from '$lib/api/client';
 import { toast } from 'svelte-sonner';
 
@@ -23,9 +24,11 @@ class NotesStore {
 
 	async load(): Promise<void> {
 		try {
-			this.items = await getNotes();
+			const items = await getNotes();
 			this.loaded = true;
 			this.failed = false;
+			if (sameData(items, this.items)) return;
+			this.items = items;
 			this.revision += 1;
 		} catch (e) {
 			console.error('[notes] load failed:', e);

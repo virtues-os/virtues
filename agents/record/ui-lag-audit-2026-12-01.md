@@ -210,3 +210,32 @@ Then, in this order:
 4. **The 120 Hz cap.** Test one build without `frame_rate::uncap` once 1 to 3
    are in, since the extra frames matter less when each frame is cheap.
 5. **The smaller items** above, each a few lines.
+
+## What was fixed on 2026-12-01
+
+All on `wave`, measured in the dev app and not yet in the Mac app.
+
+- Arrow keys and typing: one dispatch per key instead of two (c5ec93bab).
+  A caret move no longer runs the Yjs sync; link decorations rescan only the
+  edited block; code highlighting skips pages with no code; the block grip
+  hides while scrolling; the outline updates only when a heading changes;
+  the keyboard caret glide is 80 ms and snaps while a key is held (9c0f2d285).
+- Sidebar motion: no label blur, and no re-measure while it moves (3a9d1f85e).
+- Tab switching: `activeTabId` is set in place, the save waits 250 ms, the
+  arrival fade plays only on navigation, and the tab strip reuses its drag
+  items (37095f43c). Measured 0.4 to 1.4 ms of script and 1 to 2 ms of layout
+  per switch.
+- Smaller items: ThinkingMark paints 30 poses a second; Recent's re-sort after
+  a visit waits for idle; the notes, waiting, attention, pins, pages, threads
+  and chats lists keep their array when a reload brings the same data
+  (`utils/sameData.ts`); a sent message's countdown clock runs only while it
+  waits; drawn backgrounds draw 10 frames a second while another app has the
+  focus.
+
+Not done: hiding kept tabs with `content-visibility` instead of
+`display: none`, replacing the shell `:has()` rules, and unmounting the oldest
+kept tab when idle. They live in `TabContent.svelte`, `SplitContainer.svelte`
+and `themes.css`, which held another session's uncommitted edits. The search
+veil's blur animation stays: it is a design choice, and it runs for a few
+hundred milliseconds. The streamed-token passes in `ChatView.svelte` and
+`DayArticleBody.svelte`'s resize work are open.

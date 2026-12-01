@@ -98,7 +98,8 @@ A renderer must:
   goes").
 - **Cost little while it moves.** The window's glass blurs whatever is
   under it, and a frame that changes makes the blur redraw. Draw at most
-  20 frames a second, nothing while `document.hidden`, and one still frame
+  20 frames a second, 10 while another app has the focus, nothing while
+  `document.hidden`, and one still frame
   under `motion.reduced` (`stores/motion.svelte.ts`).
   `components/backgrounds/DrawnField.svelte` does all three: a renderer's
   component hands it a draw function and the moment for the still frame,

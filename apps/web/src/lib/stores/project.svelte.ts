@@ -9,6 +9,7 @@
  * Tab/window/URL concerns live in `window-shell.svelte.ts`, not here.
  */
 
+import { sameData } from '$lib/utils/sameData';
 import { toast } from 'svelte-sonner';
 import {
 	listProjects,
@@ -118,7 +119,7 @@ export class ProjectStore {
 		this.error = null;
 		try {
 			const res = await listProjects({ includeArchived: true });
-			this.all = res.threads;
+			if (!sameData(res.threads, this.all)) this.all = res.threads;
 			this.loaded = true;
 		} catch (e) {
 			console.error('[ProjectStore] Failed to load projects:', e);

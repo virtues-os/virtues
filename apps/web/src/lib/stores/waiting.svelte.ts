@@ -8,6 +8,7 @@
  * Done and Later take an item out at once and offer it back. A server older
  * than the route answers 404, and then nothing waits.
  */
+import { sameData } from '$lib/utils/sameData';
 import { toast } from 'svelte-sonner';
 import {
 	addInboxRule,
@@ -34,7 +35,8 @@ class WaitingStore {
 
 	async load(): Promise<void> {
 		try {
-			this.items = await getWaiting();
+			const items = await getWaiting();
+			if (!sameData(items, this.items)) this.items = items;
 		} catch (e) {
 			// A server from before the route has nothing that waits; anything
 			// else keeps what the list had.

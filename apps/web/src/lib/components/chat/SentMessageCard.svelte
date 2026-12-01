@@ -64,7 +64,6 @@
 	// ── Following the row ────────────────────────────────────────────────────
 
 	let timer: ReturnType<typeof setTimeout> | undefined;
-	let ticker: ReturnType<typeof setInterval> | undefined;
 
 	/** How soon to ask again, or `null` when the row has settled. */
 	function nextPoll(r: Partial<OutboxMessage>): number | null {
@@ -102,11 +101,20 @@
 	$effect(() => {
 		if (!outboxId) return;
 		poll();
-		ticker = setInterval(() => (now = Date.now()), 250);
-		return () => {
-			clearTimeout(timer);
-			clearInterval(ticker);
-		};
+		return () => clearTimeout(timer);
+	});
+
+	// The countdown's clock runs only while a send is waiting for its time.
+	// It ticked every 250 ms for as long as the card was on screen, sent or
+	// not, and every message in a long chat kept one.
+	$effect(() => {
+		if (row.state !== "pending" || !Number.isFinite(sendAt)) return;
+		const at = sendAt;
+		const ticker = setInterval(() => {
+			now = Date.now();
+			if (now >= at) clearInterval(ticker);
+		}, 250);
+		return () => clearInterval(ticker);
 	});
 
 	async function cancel() {

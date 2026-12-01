@@ -6,6 +6,7 @@
  * resolves its name and icon from the thing each time the list loads, and
  * leaves out a pin whose thing is in Recently deleted.
  */
+import { sameData } from '$lib/utils/sameData';
 import { listPins, createPin, deletePin, reorderPins, type Pin } from '$lib/api/client';
 
 class PinsStore {
@@ -14,7 +15,8 @@ class PinsStore {
 
 	async load() {
 		try {
-			this.pins = await listPins();
+			const pins = await listPins();
+			if (!sameData(pins, this.pins)) this.pins = pins;
 			this.loaded = true;
 		} catch (e) {
 			console.error('[pinsStore] load failed', e);
