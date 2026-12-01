@@ -4,16 +4,14 @@
 	 * what kind it is: a filled dot waits on you, ∴ is something your server
 	 * noticed, and a dashed ring is a task of yours.
 	 *
-	 * In a row the mark is drawn as a sidebar icon is: an 18px box
-	 * (`ROW_GLYPH_PX`), a ring as wide as a round Myna glyph in it (16px),
-	 * and the sidebar's 1.25px line. The dot is half the ring, which gives it
-	 * about the ink of a ring or the ∴.
+	 * In a row the mark is an 18px box, a ring as wide as a round Myna glyph
+	 * in it (16px), and the scale's 1.25px line. The dot is half the ring,
+	 * which gives it about the ink of a ring or the ∴.
 	 *
 	 * A thing that names what it is about (`glyph`, a Myna icon) wears that
-	 * icon instead, at the sidebar's size and line.
+	 * icon instead, at the same size and line.
 	 */
 	import Icon from '$lib/components/Icon.svelte';
-	import { ROW_GLYPH_PX } from '$lib/components/sidebar/AtlasIcon.svelte';
 	import type { ItemKind } from '$lib/inbox/items';
 
 	let {
@@ -25,9 +23,9 @@
 		glyph?: string;
 	} = $props();
 
-	const box = ROW_GLYPH_PX;
-	const ring = ROW_GLYPH_PX - 2;
-	const dot = (ROW_GLYPH_PX - 2) / 2;
+	const box = 18;
+	const ring = box - 2;
+	const dot = ring / 2;
 	/** The ∴ at the size the sidebar's header draws it (16px), centered in the box. */
 	const logo = 16;
 </script>
@@ -46,7 +44,7 @@
 		vertical-align: middle;
 		color: var(--color-primary);
 	}
-	/* A Myna icon's line, set to the sidebar's 1.25px of ink. */
+	/* A Myna icon's line, set to the scale's 1.25px of ink. */
 	.mark :global(svg [stroke-width]) {
 		stroke-width: var(--line);
 	}

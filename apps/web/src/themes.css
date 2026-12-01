@@ -192,6 +192,31 @@
 	/* Where you are inside glass: a flat tint, never a second pane of
 	   glass with its own rim and shadow. */
 	--lq-row-selected: color-mix(in srgb, var(--color-foreground) 6%, transparent);
+	/* The sidebar's ink (UnifiedSidebar, HomePanel): one grey for every
+	   glyph and word at rest and a stronger one under the pointer and where
+	   you are. In Light it is a neutral grey rather than the page's navy,
+	   so the rail carries no color. The short rules between the rail's
+	   groups are the same ink, faint. */
+	--sidebar-ink: #474747;
+	--sidebar-ink-strong: #1B1B1B;
+	--sidebar-rule: rgb(27 27 27 / 0.12);
+	/* In Light the sidebar's glass is thinner than the other glass and lit
+	   like a pane of real glass: a bright line along the top, a softer one
+	   along the bottom, a faint ring, and a sheen across it at 160deg,
+	   brightest at the top left. A hairline and a long soft shadow that
+	   shows only below it lift it off the painting. The fill thins with
+	   the Glass setting like the others (UnifiedSidebar applies these). */
+	--sidebar-glass-see: 56%;
+	--sidebar-glass-filter: blur(20px) saturate(1.8) brightness(1.04);
+	--sidebar-glass-sheen: linear-gradient(160deg, rgb(255 255 255 / 0.44), rgb(255 255 255 / 0.1) 36%, rgb(255 255 255 / 0) 60%, rgb(255 255 255 / 0.12));
+	--sidebar-glass-rim:
+		inset 0 1px 0 rgb(255 255 255 / 0.72),
+		inset 0 -1px 0 rgb(255 255 255 / 0.2),
+		inset 0 0 0 1px rgb(255 255 255 / 0.24);
+	--sidebar-glass-lift:
+		0 0 0 1px rgb(0 0 0 / 0.06),
+		0 1px 2px rgb(0 0 0 / 0.06),
+		0 12px 32px -12px rgb(0 0 0 / 0.24);
 	/* The picture behind the window. The mask is for the ones that stand
 	   along the bottom and fade up into the desk (Background.svelte). */
 	--window-scene-filter: none;
@@ -418,12 +443,11 @@
 	/* The window header: 34px glass controls with 10px of air above and
 	   below, so the panes start 54px down. The ∴ is as tall as a
 	   control; the sidebar's rows are 2px shorter (--sidebar-interactive-height),
-	   so a row lands every 34px. The rail is wider than a control, 44px
-	   (RAIL_GLASS_PX in sidebarState), so its glyphs have room around
-	   them. */
+	   so a row lands every 34px. The rail is 40px (RAIL_GLASS_PX in
+	   sidebarState): 32px rows 4px in from its edges. */
 	--chrome-row-h: 54px;
 	--chrome-tab-h: var(--control-h);
-	--rail-w: 44px;
+	--rail-w: 40px;
 	/* Where the header's controls start: the air above a control. */
 	--chrome-control-top: calc((var(--chrome-row-h) - var(--chrome-tab-h)) / 2);
 	/* Air between the window's edge and what floats on it. Mirrored in
@@ -710,6 +734,10 @@
 	--lq-row-selected: color-mix(in srgb, var(--color-foreground) 8%, transparent);
 	--lq-hover-wash: inset 0 0 0 100vmax rgb(255 255 255 / 0.04);
 	--lq-glint: rgb(255 255 255 / 0.1);
+	/* Dark keeps the app's glass on the sidebar; only its ink moves. */
+	--sidebar-ink: color-mix(in srgb, var(--color-foreground) 84%, transparent);
+	--sidebar-ink-strong: var(--color-foreground);
+	--sidebar-rule: rgb(255 255 255 / 0.12);
 	--window-scene-filter: brightness(0.55) saturate(0.8);
 	/* The one floating shadow, deep enough to show on near-black. At
 	   Light's 15% a menu had no edge but its fill. */

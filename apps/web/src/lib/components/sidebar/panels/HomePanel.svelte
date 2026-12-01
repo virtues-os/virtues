@@ -83,7 +83,7 @@
 	import { dndManager, PROJECT_DROP_ATTR } from '$lib/stores/dndManager.svelte';
 	import AtlasIcon from '../AtlasIcon.svelte';
 	import Icon from '$lib/components/Icon.svelte';
-	import { ROW_GLYPH_PX } from '$lib/components/sidebar/AtlasIcon.svelte';
+	import { ROW_GLYPH_PX, ROW_GLYPH_STROKE } from '$lib/components/sidebar/AtlasIcon.svelte';
 	import { openMenuItems } from '$lib/utils/openMenuItems';
 
 	const RECENTS_CAP = 10;
@@ -894,7 +894,7 @@
 		{@const act = doorActions[door.id]}
 		<!-- The slot moves as one when doors are reordered, so the Projects
 		     door carries its tree with it. -->
-		<div class="door-slot" animate:rowFlip>
+		<div class="door-slot" class:create-slot={door.id === 'new-chat'} animate:rowFlip>
 		<!-- A div, not a button, so a door's + can be a real button inside it. -->
 		<!-- The role is a link or, for Create, a button; svelte-check cannot read it. -->
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -961,7 +961,7 @@
 				return () => (createRow = null);
 			}}
 		>
-			<AtlasIcon name={door.glyph} size={ROW_GLYPH_PX} bare fillable />
+			<AtlasIcon name={door.glyph} size={ROW_GLYPH_PX} stroke={ROW_GLYPH_STROKE} bare fillable />
 			<span class="panel-row-text">{door.label}</span>
 			{#if act.add}
 				{@const add = act.add}
@@ -1372,14 +1372,14 @@
 		display: grid;
 		place-items: center;
 		flex: none;
-		width: 18px;
-		height: 18px;
+		width: 16px;
+		height: 16px;
 	}
 	.thread-tile {
 		display: grid;
 		place-items: center;
-		width: 18px;
-		height: 18px;
+		width: 16px;
+		height: 16px;
 		border-radius: var(--radius-sm);
 		background: color-mix(in srgb, var(--tile) 16%, transparent);
 		color: var(--tile);
@@ -1405,6 +1405,17 @@
 	}
 	.thread-chev svg.turned {
 		transform: none;
+	}
+	/* In the rail a thread is its glyph alone, in the rail's grey and as
+	   large as a door's: no colored tile. The color comes back as the
+	   sidebar opens. */
+	:global(.sidebar-column.railed) .thread-tile {
+		background: transparent;
+		color: inherit;
+	}
+	:global(.sidebar-column.railed) .thread-tile :global(svg) {
+		width: 16px;
+		height: 16px;
 	}
 	/* The swap, in the open sidebar only: the rail has no room to open a thread. */
 	:global(.sidebar-column:not(.railed)) .thread-row:not(.stale-hover):hover .thread-tile,
@@ -1452,7 +1463,7 @@
 		}
 	}
 	.thread-kids {
-		padding-left: calc(18px + var(--sidebar-interactive-gap));
+		padding-left: calc(16px + var(--sidebar-interactive-gap));
 	}
 	.thread-kid {
 		color: var(--color-foreground-muted);
@@ -1633,19 +1644,44 @@
 		color: var(--color-foreground);
 	}
 
-	/* A door's glyph is muted and its word is ink, like the header's controls
-	   above it; pointing at the door brings the glyph up to ink. It is 18px,
-	   a pixel past the row's 16px slot on each side, so its center stays on
-	   the icons' column and the label does not move. */
+	/* A door's glyph wears the row's ink, so every glyph in the rail is the
+	   same grey (--sidebar-ink, UnifiedSidebar); pointing at the door brings
+	   it up to the stronger ink with the word. */
 	.panel-door > :global(.atlas-icon) {
-		margin: 0 -1px;
-		color: var(--color-foreground-muted);
-		transition: color var(--motion-hover-out) var(--ease-premium);
+		flex: none;
 	}
 
-	.panel-door:not(.stale-hover):hover > :global(.atlas-icon) {
-		color: var(--color-foreground);
-		transition-duration: var(--motion-hover-in);
+	/* Create is an action, the doors after it are places: 12px more air
+	   below it, and in the rail a short rule in that air. */
+	.create-slot {
+		position: relative;
+		margin-bottom: 12px;
+	}
+
+	:global(.sidebar-column.railed) .create-slot::after {
+		content: "";
+		position: absolute;
+		left: calc((var(--rail-w) - 8px - 16px) / 2);
+		bottom: -8px;
+		width: 16px;
+		height: 1px;
+		background: var(--sidebar-rule);
+	}
+
+	/* The same rule between the doors and the threads, in the 16px the
+	   group's folded label leaves. */
+	.threads-zone {
+		position: relative;
+	}
+
+	:global(.sidebar-column.railed) .threads-zone::before {
+		content: "";
+		position: absolute;
+		left: calc((var(--rail-w) - 8px - 16px) / 2);
+		top: -10px;
+		width: 16px;
+		height: 1px;
+		background: var(--sidebar-rule);
 	}
 
 	.panel-row {
@@ -1655,17 +1691,17 @@
 		gap: var(--sidebar-interactive-gap);
 		width: 100%;
 		height: var(--sidebar-interactive-height);
-		/* 10px, as in the rail, so a glyph keeps its place when the sidebar
+		/* 8px, as in the rail, so a glyph keeps its place when the sidebar
 		   opens or closes (UnifiedSidebar). */
-		padding: 0 10px;
+		padding: 0 8px;
 		border: none;
 		border-radius: var(--sidebar-interactive-radius);
 		background: none;
 		cursor: pointer;
 		text-align: left;
 		font-size: var(--chrome-label-font-size);
-		/* A shade under full ink at rest, so the pointer can bring it up. */
-		color: color-mix(in srgb, var(--color-foreground) 84%, transparent);
+		/* The sidebar's grey at rest, so the pointer can bring it up. */
+		color: var(--sidebar-ink);
 		/* A drag starts from a row, so a press-and-move must not select its
 		   text instead, which WebKit tries first. */
 		user-select: none;
@@ -1683,7 +1719,7 @@
 	   no fill on the row itself: a box appearing on each row looked boxy,
 	   most of all in the narrow rail, where the icon is all there is. */
 	.panel-row:not(.stale-hover):hover {
-		color: var(--color-foreground);
+		color: var(--sidebar-ink-strong);
 		transition-duration: var(--motion-hover-in);
 	}
 
@@ -1700,7 +1736,7 @@
 	.panel-row.active,
 	.panel-row.active:hover {
 		background: var(--lq-row-selected);
-		color: var(--color-foreground);
+		color: var(--sidebar-ink-strong);
 	}
 
 	/* Pressed, a row takes the tint it will have once you are there, at once
@@ -1708,7 +1744,7 @@
 	   another row and it fades off like a hover. */
 	.panel-row:active:not(.active) {
 		background: var(--lq-row-selected);
-		color: var(--color-foreground);
+		color: var(--sidebar-ink-strong);
 		transition-duration: var(--motion-press);
 	}
 

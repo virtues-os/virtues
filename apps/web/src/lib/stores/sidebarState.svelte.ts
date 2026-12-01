@@ -38,12 +38,11 @@ export const SIDEBAR_INSET = DESK_GAP_PX;
 export const PANE_GAP_PX = 10;
 
 /**
- * The rail, the sidebar closed to its glyphs: a glass column 44px wide
- * (themes.css, --rail-w), so each glyph has 10px of air on either side of
- * it. It is wider than a tab is tall: the header stays low and the rail
- * does not look pinched.
+ * The rail, the sidebar closed to its glyphs: a glass column 40px wide
+ * (themes.css, --rail-w). Each row is a 32px square 4px in from its edges,
+ * with a 16px glyph in the middle.
  */
-export const RAIL_GLASS_PX = 44;
+export const RAIL_GLASS_PX = 40;
 /** A header control's height and a tab's (themes.css, --chrome-tab-h). */
 export const CHROME_TAB_PX = 34;
 /** The aside's width with the sidebar closed: the air, the rail, the gap. */

@@ -98,10 +98,16 @@
 	export const SHELL_GLYPH_PX = 16;
 
 	/**
-	 * The size of a door's glyph on the sidebar's rows. At 16px in the 44px
-	 * rail the glyphs looked small for their rows.
+	 * The size of a door's glyph on the sidebar's rows: 16px in a 32px row,
+	 * 8px of air on every side.
 	 */
-	export const ROW_GLYPH_PX = 18;
+	export const ROW_GLYPH_PX = 16;
+	/**
+	 * The sidebar's glyphs are drawn with a 1px line, lighter than the
+	 * scale's 1.25px, so the rail reads as quiet glass and not as a toolbar.
+	 * In the 24-unit box at 16px that is 1.5 units.
+	 */
+	export const ROW_GLYPH_STROKE = 24 / ROW_GLYPH_PX;
 </script>
 
 <script lang="ts">
