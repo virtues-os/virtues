@@ -88,23 +88,20 @@ pub struct Limits {
 /// names a client from before admin and deep research were skills sends.
 /// [`ChatMode::from_wire`] reads these first, so a skill the box did not
 /// ship may not take one as its `/name`: an imported `sudo` would start the
-/// real admin skill, and a skill of yours named `new-applet` would start the
-/// skill that writes skills, which had that name until 2026-11-22.
+/// real admin skill.
 pub(crate) const RESERVED_CHAT_NAMES: &[&str] =
-    &["chat", "interview", "local", getting_started::AGENT_MODE, "sudo", "deep_research", "new-applet"];
+    &["chat", "interview", "local", getting_started::AGENT_MODE, "sudo", "deep_research"];
 
 impl ChatMode {
     /// The mode the client asked for. Unknown strings are ordinary chat.
     pub fn from_wire(requested: &str) -> Self {
-        use crate::api::chat_skills::{turn_named, ADMIN_SKILL, CREATE_SKILL, DEEP_RESEARCH_SKILL};
+        use crate::api::chat_skills::{turn_named, ADMIN_SKILL, DEEP_RESEARCH_SKILL};
         let skill = match requested {
             "chat" => return Self::Chat,
             "interview" => return Self::Interview,
             getting_started::AGENT_MODE => return Self::GettingStarted,
-            // What a client from before these were skills sends, and the
-            // name the skill that writes skills had until 2026-11-22.
+            // What a client from before these were skills sends.
             "sudo" => ADMIN_SKILL,
-            "new-applet" => CREATE_SKILL,
             "deep_research" => DEEP_RESEARCH_SKILL,
             other => other,
         };
@@ -367,9 +364,6 @@ pub(crate) mod tests {
         for name in names {
             assert!(matches!(ChatMode::from_wire(&name), ChatMode::Skill(ref a) if a.name == name), "{name}");
         }
-        // An app from before the skill that writes skills was renamed still
-        // reaches it by its old name.
-        assert!(matches!(ChatMode::from_wire("new-applet"), ChatMode::Skill(ref a) if a.name == "new-skill"));
     }
 
     /// A shipped skill `/weekly-review` starts runs as a turn shaped by its

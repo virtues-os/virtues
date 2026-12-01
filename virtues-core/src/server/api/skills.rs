@@ -251,7 +251,7 @@ pub async fn list_skills_handler(State(state): State<AppState>) -> Response {
             r.result_summary AS last_run_summary,
             -- The card's pulse and its excerpt, fetched with the row instead
             -- of by the client afterwards. The list was firing two extra
-            -- requests PER APPLET — around fifty on a page — for two small
+            -- requests PER SKILL — around fifty on a page — for two small
             -- facts that the database can hand over in the same pass.
             p.pulse,
             s.summary AS last_success_summary,
@@ -1127,7 +1127,7 @@ mod sql_console_tests {
         .execute(&pool)
         .await
         .unwrap();
-        sqlx::query("INSERT INTO app_skills (id, name, owner, former_id) VALUES ('tea-log', 'Tea log', 'ai', 'applet_user__tea_log')")
+        sqlx::query("INSERT INTO app_skills (id, name, owner, former_id) VALUES ('tea-log', 'Tea log', 'ai', 'tea-log')")
             .execute(&pool)
             .await
             .unwrap();
@@ -1146,7 +1146,7 @@ mod sql_console_tests {
             live_turns: crate::api::live_turn::LiveTurns::new(),
             day_rewrites: crate::api::day_rewrites::DayRewrites::new(),
         });
-        for uri in ["/api/skills/tea-log", "/api/skills/applet_user__tea_log"] {
+        for uri in ["/api/skills/tea-log", "/api/skills/tea-log"] {
             let mut req = Request::builder().uri(uri).header("host", "127.0.0.1:7117").body(Body::empty()).unwrap();
             req.extensions_mut().insert(virtues_iroh::ProvenPeer(mac.public()));
             let res = app.call(req).await.unwrap();

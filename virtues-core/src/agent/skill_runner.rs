@@ -1,7 +1,7 @@
 //! Agent loop runner for actions with an `agent` field set.
 //!
 //! This runs the LLM agent loop for an action. It is invoked by the unified
-//! `crate::skill_runner::run_applet` after any subprocess phase has completed.
+//! `crate::skill_runner::run_skill` after any subprocess phase has completed.
 //! Trigger validation, condition evaluation, concurrency gating, and run-row
 //! lifecycle are all handled upstream. The loop itself is
 //! `agent::headless`; this module adds what is particular to skills: the
@@ -48,7 +48,7 @@ pub struct AgentLoopResult {
 /// `prompt` is the action's `agent` field (the instruction). `context` is an
 /// optional dynamic context block — typically the result summary from a
 /// subprocess phase that ran immediately before. Concurrency/condition gating
-/// is handled upstream by `crate::skill_runner::run_applet`.
+/// is handled upstream by `crate::skill_runner::run_skill`.
 ///
 /// `run_id` is the row this run's model spend is attributed to. Every `Usage`
 /// event becomes one `app_ai_calls` row tagged with it — which is what makes
@@ -229,7 +229,7 @@ async fn build_skill_system_prompt(
     if let Some(mem) = memory {
         if !mem.trim().is_empty() {
             prompt.push_str(&format!(
-                "\n\n<memory>\nYour persistent memory from prior runs. You can update this with the update_applet_memory tool.\n{}\n</memory>",
+                "\n\n<memory>\nYour persistent memory from prior runs. You can update this with the update_skill_memory tool.\n{}\n</memory>",
                 mem
             ));
         }

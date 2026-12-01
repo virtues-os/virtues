@@ -46,7 +46,7 @@ pub(crate) struct Layout {
     pub platform: &'static str,
     /// Binaries, the web app, and the release slots in `share/virtues/releases`.
     pub prefix: &'static str,
-    /// The state root: the env file, the lake, models and authored applets.
+    /// The state root: the env file, the lake, models and authored skills.
     pub data_dir: &'static str,
     /// The account the server and its sidecars run as.
     pub service_user: &'static str,

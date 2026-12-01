@@ -1,4 +1,4 @@
-//! Per-applet limits — declared in `config.limits`, enforced here.
+//! Per-skill limits — declared in `config.limits`, enforced here.
 //!
 //! The manifest speaks in the units a person writes: **dollars** for money
 //! (`max_llm_cost = 0.25`), **seconds** for time, plain counts for runs.
@@ -25,7 +25,7 @@ use crate::error::Result;
 
 /// Global subprocess ceiling when a manifest declares none. Generous enough
 /// for the largest legitimate batch, short enough that a wedged process frees
-/// the per-applet run lock instead of blocking it until the box restarts.
+/// the per-skill run lock instead of blocking it until the box restarts.
 pub const DEFAULT_SUBPROCESS_TIMEOUT: std::time::Duration =
     std::time::Duration::from_secs(300);
 

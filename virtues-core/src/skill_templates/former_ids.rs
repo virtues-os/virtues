@@ -48,6 +48,22 @@ pub(super) fn new_id_for(templates: &[Template], old: &str) -> Option<String> {
         .map(|(_, id)| id)
 }
 
+/// The name a row you or the assistant made has when no template made it
+/// (its folder is gone, or it never had one): the old id without
+/// `applet_user__` or `applet_`, with `_` as `-`. `None` when that is not a
+/// name a skill can have (lowercase letters, digits and single hyphens),
+/// which leaves the row as it is.
+fn name_from_old_id(old: &str) -> Option<String> {
+    let rest = old.strip_prefix("applet_user__").or_else(|| old.strip_prefix("applet_"))?;
+    let name = rest.replace('_', "-");
+    let ok = !name.is_empty()
+        && !name.starts_with('-')
+        && !name.ends_with('-')
+        && !name.contains("--")
+        && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    ok.then_some(name)
+}
+
 /// Statements that move ids kept by value from each row's former id to its
 /// id. Each matches only values that are still a former id. A store with a
 /// unique key skips a value whose new form is already there, which leaves
@@ -105,15 +121,15 @@ const FOLLOWERS: &[&str] = &[
 /// leaves every id as it was. Returns how many rows moved.
 pub(super) async fn move_to_names(db: &PgPool, templates: &[Template]) -> Result<usize> {
     // `_` is a LIKE wildcard, so the prefix is matched with `starts_with`.
-    let old: Vec<String> = sqlx::query_scalar("SELECT id FROM app_skills WHERE starts_with(id, 'applet_')")
+    let old: Vec<(String, String)> = sqlx::query_as("SELECT id, owner FROM app_skills WHERE starts_with(id, 'applet_')")
         .fetch_all(db)
         .await?;
     let mut tx = db.begin().await?;
     let mut moved = 0usize;
-    for id in &old {
-        let Some(new) = new_id_for(templates, id) else {
-            // No template made it: a folder that is gone. Reconcile's own
-            // passes decide what happens to the row.
+    for (id, owner) in &old {
+        // A row the server made with no template left is reconcile's to
+        // remove; one you or the assistant made keeps its data under a name.
+        let Some(new) = new_id_for(templates, id).or_else(|| (owner != "system").then(|| name_from_old_id(id)).flatten()) else {
             continue;
         };
         if &new == id {
@@ -167,6 +183,18 @@ mod tests {
         assert_eq!(new_id_for(&catalog, "applet_mail_"), None);
     }
 
+    /// A row you or the assistant made with no template left takes the name
+    /// its old id spells; one that spells no name keeps its id.
+    #[test]
+    fn a_row_with_no_template_takes_the_name_its_old_id_spells() {
+        assert_eq!(name_from_old_id("applet_user__tide_notes").as_deref(), Some("tide-notes"));
+        assert_eq!(name_from_old_id("applet_harbor_log").as_deref(), Some("harbor-log"));
+        assert_eq!(name_from_old_id("applet_user__a__b"), None);
+        assert_eq!(name_from_old_id("applet_user__Caps"), None);
+        assert_eq!(name_from_old_id("applet_user__"), None);
+        assert_eq!(name_from_old_id("tide-notes"), None);
+    }
+
     /// Rows move with their runs and table versions, the stores that keep an
     /// id by value follow, and a second pass changes nothing.
     #[sqlx::test]
@@ -176,6 +204,7 @@ mod tests {
             ("applet_google_gmail_sync_cred_1a2b", "Gmail", "system"),
             ("applet_user__water_log", "Water log", "ai"),
             ("applet_gone", "Gone", "system"),
+            ("applet_user__tide_notes", "Tide notes", "ai"),
         ] {
             sqlx::query("INSERT INTO app_skills (id, name, owner) VALUES ($1, $2, $3)")
                 .bind(id)
@@ -216,7 +245,7 @@ mod tests {
         .await
         .unwrap();
 
-        assert_eq!(move_to_names(&pool, &catalog).await.unwrap(), 2);
+        assert_eq!(move_to_names(&pool, &catalog).await.unwrap(), 3);
 
         let rows: Vec<(String, Option<String>)> =
             sqlx::query_as("SELECT id, former_id FROM app_skills ORDER BY id").fetch_all(&pool).await.unwrap();
@@ -225,6 +254,7 @@ mod tests {
             [
                 ("applet_gone".to_string(), None),
                 ("google-gmail-sync.cred_1a2b".to_string(), Some("applet_google_gmail_sync_cred_1a2b".to_string())),
+                ("tide-notes".to_string(), Some("applet_user__tide_notes".to_string())),
                 ("water-log".to_string(), Some("applet_user__water_log".to_string())),
             ]
         );

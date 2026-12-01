@@ -431,7 +431,7 @@ pub(crate) async fn reader_transaction(
 
 /// Put a skill's own schema on a transaction's search path, with `public`
 /// after it when `public` is true. The name comes from
-/// `scheduler::skills::applet_schema_name`, which only makes `skill_`
+/// `scheduler::skills::skill_schema_name`, which only makes `skill_`
 /// and lowercase letters, digits and underscores; anything else is refused
 /// rather than written into SQL.
 pub(crate) async fn set_skill_search_path(

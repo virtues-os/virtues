@@ -144,7 +144,7 @@ struct Template {
     id_prefix: Option<String>,
     /// The id this skill had before ids were skill names (`applet_…`), which
     /// rows, paired devices and pages may still hold. `former_ids` moves
-    /// rows from it, and [`template_for_applet_id`] still answers to it.
+    /// rows from it, and [`template_for_skill_id`] still answers to it.
     #[serde(skip)]
     former_id: Option<String>,
     name: String,
@@ -186,8 +186,8 @@ struct Template {
     source: Option<SourceRef>,
     /// Runtime contract — how the action executes.
     ///
-    /// - `function` (default) — fork-per-trigger CLI; reads `AppletInput` JSON
-    ///   from stdin, writes `AppletOutput` JSON to stdout, exits.
+    /// - `function` (default) — fork-per-trigger CLI; reads `SkillInput` JSON
+    ///   from stdin, writes `SkillOutput` JSON to stdout, exits.
     /// - `view` — pure Svelte component; never invoked server-side. The
     ///   runner skips `view` actions; the scheduler refuses to enqueue them.
     /// Argv to spawn (JSON array in SQL). A bare `command[0]` resolves to a
@@ -1114,7 +1114,7 @@ pub struct UsableSkill {
     pub folder: std::path::PathBuf,
     /// Its `invoke` includes `assistant` and it is a prompt alone, so the
     /// assistant may load it. A skill with a `run` stage starts through
-    /// the `applet` tool's `run` instead, which runs the whole skill.
+    /// the `skill` tool's `run` instead, which runs the whole skill.
     pub for_assistant: bool,
     /// The schema its tables are in, when it has `tables/`. Its prompt names
     /// them without it, which a chat turn that loads the prompt has to add.
@@ -1365,7 +1365,7 @@ fn template_for_skill_id<'a>(templates: &'a [Template], skill_id: &str) -> Optio
 }
 
 /// Resolve the manifest folder (relative to a skill root) that produced
-/// an action id, by [`template_for_applet_id`]. Used by the face server to
+/// an action id, by [`template_for_skill_id`]. Used by the face server to
 /// root static serving at the skill's folder.
 pub fn dir_for_skill_id(skill_id: &str) -> Option<String> {
     let guard = catalog_lock().read().expect("catalog rwlock poisoned");
@@ -1374,7 +1374,7 @@ pub fn dir_for_skill_id(skill_id: &str) -> Option<String> {
 
 /// Which ontologies a live skill instance writes, resolved from its id.
 ///
-/// The instance-id → template match is [`template_for_applet_id`].
+/// The instance-id → template match is [`template_for_skill_id`].
 ///
 /// This is the join that lets a stream say *why* it is empty. Freshness alone
 /// cannot: a stream whose writing skill has failed on every run for three days
@@ -1471,7 +1471,7 @@ pub async fn reconcile_templates(db: &PgPool) -> Result<usize> {
     // credential row (OAuth/api actions) or a revoked/absent device (ingest
     // actions). The revoke paths handle this inline, but any state drift
     // (direct SQL, import, bug) leaves orphans. Nullify run FKs first so history
-    // is preserved under `applet_id = NULL`.
+    // is preserved under `skill_id = NULL`.
     //
     // Deliberately NOT keyed on credential status: a recoverable blip
     // (`reauth_required`, refresh error) must not destroy the row's operational
@@ -1586,7 +1586,7 @@ pub async fn reconcile_templates(db: &PgPool) -> Result<usize> {
 
             if matches!(source.auth, SourceAuth::SelfIssuedBearer) {
                 // Device source (iOS/Mac/sensor): fan out per DEVICE. The device's
-                // allowlisted iroh key authorizes its `/webhook/:applet_id` posts,
+                // allowlisted iroh key authorizes its `/webhook/:skill_id` posts,
                 // so the action is anchored on device_id — no credential/bearer.
                 let devices: Vec<(String, Option<String>)> = sqlx::query_as(
                     "SELECT id, label FROM app_device
@@ -1676,7 +1676,7 @@ pub async fn reconcile_templates(db: &PgPool) -> Result<usize> {
     // it. `user`-owned rows are never touched, and the pass is guarded on a
     // non-empty SHIPPED catalog so a load failure can't wipe the table.
     // Run-history FKs are nullified first so history survives under
-    // `applet_id = NULL`.
+    // `skill_id = NULL`.
     //
     // The guard keys on the shipped root specifically, NOT on `live_ids`.
     // System rows come only from the shipped tree, so a shipped root that
@@ -2099,7 +2099,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
     }
 
     /// The state root must never resolve to a path the process cannot create.
-    /// It previously returned `/var/lib/virtues/applets` unconditionally, so
+    /// It previously returned `/var/lib/virtues/skills` unconditionally, so
     /// on a dev machine (no `/var/lib/virtues`, and `/var/lib` root-owned)
     /// every authoring attempt died with a permission error.
     #[test]
@@ -2409,7 +2409,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         .unwrap();
         // The migrations table references the skill row, as on a real box.
         sqlx::query("INSERT INTO app_skills (id, name) VALUES ($1, $2)")
-            .bind("applet_replay_probe")
+            .bind("replay-probe")
             .bind("Replay Probe")
             .execute(&pool)
             .await
@@ -2417,7 +2417,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
 
         let ran = crate::tools::skill_schema::replay_pending(
             &pool,
-            "applet_replay_probe",
+            "replay-probe",
             "replay_probe",
             &dir,
         )
@@ -2436,7 +2436,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         // Recorded, so a second replay does not run it again.
         let ran_again = crate::tools::skill_schema::replay_pending(
             &pool,
-            "applet_replay_probe",
+            "replay-probe",
             "replay_probe",
             &dir,
         )
@@ -2444,7 +2444,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         assert_eq!(ran_again, 0, "a version must be applied exactly once");
         let recorded: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM app_skill_schema_migrations \
-              WHERE skill_id = 'applet_replay_probe'",
+              WHERE skill_id = 'replay-probe'",
         )
         .fetch_one(&pool)
         .await
@@ -2643,7 +2643,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         };
         let watched = || async {
             sqlx::query_as::<_, (serde_json::Value, Option<chrono::DateTime<chrono::Utc>>)>(
-                "SELECT watch, watched_through FROM app_skills WHERE id = 'applet_meeting_notes'",
+                "SELECT watch, watched_through FROM app_skills WHERE id = 'meeting-notes'",
             )
             .fetch_one(&pool)
             .await
@@ -2651,19 +2651,19 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         };
 
         let t = reconcile("15 minutes after data_calendar_event ends");
-        upsert_row(&pool, &t, "applet_meeting_notes", None, None, None).await.unwrap();
+        upsert_row(&pool, &t, "meeting-notes", None, None, None).await.unwrap();
         let (watch, _) = watched().await;
         assert_eq!(watch["kind"], "after_end");
-        sqlx::query("UPDATE app_skills SET watched_through = now() WHERE id = 'applet_meeting_notes'")
+        sqlx::query("UPDATE app_skills SET watched_through = now() WHERE id = 'meeting-notes'")
             .execute(&pool)
             .await
             .unwrap();
 
-        upsert_row(&pool, &t, "applet_meeting_notes", None, None, None).await.unwrap();
+        upsert_row(&pool, &t, "meeting-notes", None, None, None).await.unwrap();
         assert!(watched().await.1.is_some(), "the same trigger keeps its place");
 
         let t = reconcile("30 minutes after data_calendar_event ends");
-        upsert_row(&pool, &t, "applet_meeting_notes", None, None, None).await.unwrap();
+        upsert_row(&pool, &t, "meeting-notes", None, None, None).await.unwrap();
         let (watch, through) = watched().await;
         assert_eq!((watch["minutes"].as_i64(), through), (Some(30), None), "a changed one starts again");
     }
@@ -2675,7 +2675,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
     /// and model from the file. The edit path wrote only the row, so the next
     /// boot or Reconcile put the old values back without a word.
     ///
-    /// Drives the row through `update_applet` and the file through
+    /// Drives the row through `update_skill` and the file through
     /// `skill::apply_patch` on a temp copy, because the catalog that resolves
     /// an id to its folder is global to the test process.
     #[sqlx::test]
@@ -2690,7 +2690,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
              limit: $0.5 per run\n  invoke: none\n---\nSay good morning.\n",
         )
         .unwrap();
-        let id = "applet_user__retime_probe";
+        let id = "retime-probe";
         let reconcile = |pool: sqlx::PgPool| {
             let (path, folder) = (path.clone(), folder.clone());
             async move {

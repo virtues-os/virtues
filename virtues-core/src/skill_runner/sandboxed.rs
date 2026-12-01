@@ -408,10 +408,10 @@ mod tests {
 
     #[test]
     fn a_path_in_the_skill_folder_is_rewritten_to_where_the_unit_sees_it() {
-        let folder = Path::new("/var/lib/virtues/applets/user/tides");
-        assert_eq!(inside_path("/var/lib/virtues/applets/user/tides/scripts/fetch.py", Some(folder)), "/skill/scripts/fetch.py");
+        let folder = Path::new("/var/lib/virtues/skills/user/tides");
+        assert_eq!(inside_path("/var/lib/virtues/skills/user/tides/scripts/fetch.py", Some(folder)), "/skill/scripts/fetch.py");
         assert_eq!(inside_path("python3", Some(folder)), "python3");
-        assert_eq!(inside_path("/var/lib/virtues/applets/user/tidesx/a.py", Some(folder)), "/var/lib/virtues/applets/user/tidesx/a.py");
+        assert_eq!(inside_path("/var/lib/virtues/skills/user/tidesx/a.py", Some(folder)), "/var/lib/virtues/skills/user/tidesx/a.py");
         assert_eq!(inside_path("--flag", None), "--flag");
     }
 
@@ -431,7 +431,7 @@ mod tests {
 
     #[sqlx::test]
     async fn the_lake_folder_is_indexed_after_a_run(pool: PgPool) {
-        let id = format!("applet_lake_probe_{}", std::process::id());
+        let id = format!("lake-probe-{}", std::process::id());
         let (dir, prefix) = lake_folder(&id);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("photos")).unwrap();

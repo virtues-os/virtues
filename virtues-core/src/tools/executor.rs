@@ -375,7 +375,7 @@ impl ToolExecutor {
         {
             return Ok(None);
         }
-        // Only interactive chat is gated. Autonomous action runs set `applet_id` (and may carry a
+        // Only interactive chat is gated. Autonomous skill runs set `skill_id` (and may carry a
         // linked `chat_id`) but have no user present to approve, so they must run ungated.
         if context.skill_id.is_some() {
             return Ok(None);

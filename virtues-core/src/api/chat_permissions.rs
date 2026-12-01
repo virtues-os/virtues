@@ -117,16 +117,16 @@ mod ghost_tests {
     #[test]
     fn a_ghost_keeps_its_grants_and_leaves_nothing() {
         let ghosts = GhostPermissions::new();
-        assert!(!ghosts.has("chat_ghost", "applet_digest"));
+        assert!(!ghosts.has("chat_ghost", "digest"));
 
-        ghosts.grant("chat_ghost", "applet_digest");
-        assert!(ghosts.has("chat_ghost", "applet_digest"));
+        ghosts.grant("chat_ghost", "digest");
+        assert!(ghosts.has("chat_ghost", "digest"));
         // Scoped to the chat that granted it, like the table it replaces.
-        assert!(!ghosts.has("chat_other", "applet_digest"));
-        assert!(!ghosts.has("chat_ghost", "applet_else"));
+        assert!(!ghosts.has("chat_other", "digest"));
+        assert!(!ghosts.has("chat_ghost", "else"));
 
         ghosts.forget("chat_ghost");
-        assert!(!ghosts.has("chat_ghost", "applet_digest"));
+        assert!(!ghosts.has("chat_ghost", "digest"));
     }
 
     /// A ghost grant writes nothing — not the permission, and above all not the
@@ -139,7 +139,7 @@ mod ghost_tests {
             &ghosts,
             "chat_ghost",
             AddPermissionRequest {
-                entity_id: "applet_digest".to_string(),
+                entity_id: "digest".to_string(),
                 entity_type: "action".to_string(),
                 entity_title: Some("Daily digest".to_string()),
                 temporary: true,
@@ -147,8 +147,8 @@ mod ghost_tests {
         )
         .await
         .expect("a ghost grant succeeds");
-        assert_eq!(response.permission.entity_id, "applet_digest");
-        assert!(ghosts.has("chat_ghost", "applet_digest"));
+        assert_eq!(response.permission.entity_id, "digest");
+        assert!(ghosts.has("chat_ghost", "digest"));
 
         let chats: i64 = sqlx::query_scalar("SELECT count(*) FROM app_chats")
             .fetch_one(&pool)

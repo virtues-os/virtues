@@ -3,7 +3,7 @@
 //!
 //! `/name` runs the skill as a turn of the chat it was typed in, not as a
 //! headless run: its body rides in the turn's tail as the prompt, and its
-//! tools, ceilings and model shape the turn ([`AppletTurn`]). The composer
+//! tools, ceilings and model shape the turn ([`SkillTurn`]). The composer
 //! sends the name as `agent_mode`; `ChatMode::from_wire` resolves it here.
 //!
 //! The person's own skills, which `save_skill` wrote to
@@ -247,6 +247,8 @@ fn parse_saved(src: &str) -> Result<SavedSkill, String> {
             "tools" => {
                 for t in value.split(',').map(str::trim).filter(|t| !t.is_empty()) {
                     let t = match t {
+                        // Names a saved file can hold from before the rename
+                        // to skills and the move to `shell`.
                         "setup_applet" | "list_applets" | "get_applet" | "edit_applet" | "delete_applet"
                         | "run_applet" => "skill",
                         "code_interpreter" => "shell",

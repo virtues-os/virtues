@@ -1,5 +1,5 @@
-//! The data verbs: `virtues query`, `search`, `schema`, `applet`, `page`,
-//! and `applet check`, the dry run of the check chat runs before it creates.
+//! The data verbs: `virtues query`, `search`, `schema`, `skill`, `page`,
+//! and `skill check`, the dry run of the check chat runs before it creates.
 //!
 //! Each verb is a registry tool run through `ToolExecutor`, never SQL of its
 //! own. The CLI connects as the `virtues` service user, which owns every
@@ -479,7 +479,7 @@ impl Verbs {
                     table(&["field", "error", "suggestion"], findings);
                     return Err(format!("{} finding(s); nothing was created", findings.len()));
                 }
-                let id = cell(&data["applet_id"]);
+                let id = cell(&data["skill_id"]);
                 let mut enabled = data["enabled"].as_bool() == Some(true);
                 if !enabled && !off {
                     console.set_enabled(&id, true).await?;

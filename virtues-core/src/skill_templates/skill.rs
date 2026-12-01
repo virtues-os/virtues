@@ -623,7 +623,7 @@ pub(crate) fn limit_from_config(limits: &serde_json::Map<String, serde_json::Val
 }
 
 /// A `SKILL.md` with an edit applied: the fields the PATCH path sends
-/// (`scheduler::skills::update_applet`), written into the frontmatter and
+/// (`scheduler::skills::update_skill`), written into the frontmatter and
 /// the body, so reconcile reads the edit back instead of reverting it.
 ///
 /// - `agent` is the body; null empties it.
@@ -1031,7 +1031,7 @@ const SHIPPED_ONLY: &[&str] =
 /// The tool ids a skill may list: what ordinary chat offers, for a turn
 /// `/name` starts, and what an unattended run can be given. An unattended
 /// run is offered only the tools on both its list and the run allowlist
-/// (`tools::get_tools_for_applet`).
+/// (`tools::get_tools_for_skill`).
 fn listable_tools() -> Vec<String> {
     let mut out: Vec<String> = crate::api::chat_skills::chat_tool_ids();
     out.extend(crate::tools::skill_run_tool_ids().iter().map(|t| t.to_string()));
@@ -1595,12 +1595,11 @@ mod tests {
         assert_eq!(cfg["model_slot"].as_str(), Some("standard"));
     }
 
-    /// A skill of the owner's may not take a name the chat reads as a mode,
-    /// including the old name of the skill that writes skills.
+    /// A skill of the owner's may not take a name the chat reads as a mode.
     #[test]
     fn a_skill_of_yours_may_not_take_a_reserved_name() {
         let f = tempfile::tempdir().unwrap();
-        for name in ["sudo", "new-applet"] {
+        for name in ["sudo", "deep_research"] {
             let text = format!("---\nname: {name}\ndescription: Mine.\nmetadata:\n  invoke: chat\n---\nDo it.\n");
             let e = parse(&text, f.path(), "user/mine", false).unwrap_err();
             assert!(e.iter().any(|m| m.contains("already starts a built-in chat mode")), "{name}: {e:?}");

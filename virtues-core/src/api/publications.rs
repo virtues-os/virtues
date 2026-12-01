@@ -521,7 +521,7 @@ pub enum Producer {
 }
 
 impl Producer {
-    /// From a request naming exactly one of `applet_id`, `page_id` or `chat_id`.
+    /// From a request naming exactly one of `skill_id`, `page_id` or `chat_id`.
     pub fn from_ids(
         skill_id: Option<String>,
         page_id: Option<String>,
@@ -532,7 +532,7 @@ impl Producer {
             (Some(a), None, None) => Ok(Producer::Skill(a)),
             (None, Some(p), None) => Ok(Producer::Page(p)),
             (None, None, Some(c)) => Ok(Producer::Chat(c)),
-            _ => Err(Error::InvalidInput("name exactly one of applet_id, page_id or chat_id".into())),
+            _ => Err(Error::InvalidInput("name exactly one of skill_id, page_id or chat_id".into())),
         }
     }
 

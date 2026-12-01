@@ -1356,7 +1356,7 @@ pub async fn server_id(pool: &PgPool) -> Option<String> {
 
 /// Reconcile action templates (so per-credential `app_skills` rows are
 /// fanned out) and read back the binary-name → action-id map the device
-/// uses to route stream flushes to `POST /webhook/<applet_id>`. Lifted
+/// uses to route stream flushes to `POST /webhook/<skill_id>`. Lifted
 /// out of the legacy `pair_complete_handler` so the unified pair flow
 /// produces identical device-side behavior.
 pub(crate) async fn assemble_skill_fanout(

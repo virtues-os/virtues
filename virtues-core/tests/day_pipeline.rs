@@ -478,7 +478,7 @@ fn attempt_is_recorded_before_the_chain_runs() {
     );
     assert!(
         !src.contains("wiki_events e"),
-        "the queue must not live in the applet and must not key on the event \
+        "the queue must not live in the skill and must not key on the event \
          count — a day whose cut failed has zero events and would be invisible; \
          use day_summary::next_catchup_day"
     );

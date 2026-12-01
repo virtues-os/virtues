@@ -512,7 +512,7 @@ fn pass_features() -> Vec<&'static str> {
 ///
 /// `app_ai_calls` carries no tag for the pass, so its calls are found by
 /// what they record: one of [`pass_features`], made in this process, on or
-/// after `setup_pass_started_at`. "In this process" is `applet_run_id IS
+/// after `setup_pass_started_at`. "In this process" is `skill_run_id IS
 /// NULL`: the hourly day writer records the same features from a skill
 /// run, which carries its run id. A day page someone writes in the server in
 /// those minutes, such as a rewrite they ask for, records the same features

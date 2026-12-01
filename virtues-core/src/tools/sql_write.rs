@@ -1,4 +1,4 @@
-//! `sql_write` — the scoped write path into applet-owned tables.
+//! `sql_write` — the scoped write path into skill-owned tables.
 //!
 //! Runs one statement logged in as the `virtues_skill_writer` PG role
 //! (`database::restricted`), whose grants cover DML **inside `skill_*`

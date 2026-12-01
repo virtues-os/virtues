@@ -757,7 +757,7 @@ mod tests {
         let short = parse_counts("public.a|2\npublic.b|0\n");
         let why = count_mismatch(&old, &short).unwrap();
         assert!(why.contains("public.a has 2 rows instead of 3"), "{why}");
-        assert!(why.contains("applet_x.t is missing"), "{why}");
+        assert!(why.contains("x.t is missing"), "{why}");
     }
 
     #[test]

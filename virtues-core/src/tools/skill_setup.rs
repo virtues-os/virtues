@@ -1,4 +1,4 @@
-//! The `applet` tool's `setup` action: write a skill's file from the
+//! The `skill` tool's `setup` action: write a skill's file from the
 //! file's own keys.
 //!
 //! The parameters are the `SKILL.md` keys with the same names (`prompt` is the

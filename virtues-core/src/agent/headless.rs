@@ -32,7 +32,7 @@ pub struct HeadlessJob<'a> {
     pub max_cost_micros: Option<i64>,
     /// `app_ai_calls.feature` for the run's model calls.
     pub feature: &'static str,
-    /// `app_ai_calls.applet_run_id`, for a skill run.
+    /// `app_ai_calls.skill_run_id`, for a skill run.
     pub skill_run_id: Option<String>,
 }
 

@@ -121,9 +121,9 @@ pub fn get_all_tool_definitions_for_llm() -> Vec<serde_json::Value> {
 pub(crate) const SUDO_ONLY_TOOLS: &[&str] = &["sudo"];
 
 /// The explicit allowlist for a headless skill run — the runtime capability
-/// table from agents/record/applets.md, enforced. What a skill's
+/// table from agents/record/skills.md, enforced. What a skill's
 /// agent may do: think, read (sql_query/semantic_search/web_search), write
-/// its own skill_* tables (sql_write), keep notes (update_applet_memory),
+/// its own skill_* tables (sql_write), keep notes (update_skill_memory),
 /// write pages, run commands in the sandbox (`shell`), and introspect skills read-only. Its
 /// run RESULT posts to the linked chat — that's the delivery verb, not a
 /// tool. Everything else — skill management (self-modification), memory/
@@ -237,7 +237,7 @@ pub fn get_tools_for_skill(has_chat: bool, allowed: Option<&[String]>) -> Vec<se
 }
 
 /// The tools behind the CLI's data verbs (`virtues query`, `search`,
-/// `schema`, `applet`, `page`). Each verb is one of these run through the
+/// `schema`, `skill`, `page`). Each verb is one of these run through the
 /// executor, so it gets the same role drop, timeout and arguments as chat;
 /// `cli::data` refuses anything [`cli_reads`] does not allow.
 const CLI_TOOLS: &[&str] = &["sql_query", "semantic_search", "get_page_content"];

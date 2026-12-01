@@ -424,7 +424,7 @@ mod tests {
         assert_eq!(get_profile(&pool).await.unwrap().sidebar_doors, None, "shipped arrangement");
         let doors = SidebarDoors {
             order: vec!["wiki".into(), "new-chat".into(), "pages".into()],
-            hidden: vec!["applets".into()],
+            hidden: vec!["sites".into()],
         };
         let updated = update_profile(
             &pool,

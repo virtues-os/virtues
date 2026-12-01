@@ -236,8 +236,7 @@ fn tail_journal(lines: usize) -> String {
 ///    a "JSON with level ERROR" rule would throw away. Backtraces, loader
 ///    failures and OOM messages arrive the same way.
 /// 2. **Our own records at ERROR**, except those re-emitted from a skill
-///    subprocess (`source` starting `skill:`, or `applet:` in a log written
-///    before the rename to skills). A skill's error is a real
+///    subprocess (`source` starting `skill:`). A skill's error is a real
 ///    error and belongs in the journal — but it runs in a different process,
 ///    it is rarely why the daemon died, and it is the likeliest line in the
 ///    system to quote a filename or a fragment of the user's own content.
@@ -266,7 +265,7 @@ fn keep_line(line: &str) -> bool {
             let from_skill = v
                 .get("source")
                 .and_then(|s| s.as_str())
-                .is_some_and(|s| s.starts_with("skill:") || s.starts_with("applet:"));
+                .is_some_and(|s| s.starts_with("skill:"));
             !from_skill && matches!(v.get("level").and_then(|l| l.as_str()), Some("ERROR"))
         }
         // JSON, but not one of our records (a skill echoing a payload, say).
@@ -343,7 +342,7 @@ mod skill_source_tests {
     fn an_skill_error_stays_on_the_box() {
         // Skill lines now arrive at their true level, so ERROR ones would
         // have slipped back into the beacon that was just narrowed.
-        let line = r#"{"level":"ERROR","message":"failed to read /var/lib/virtues/lake/notes/private.md","kind":"skill.log","source":"skill:applet_document_extraction"}"#;
+        let line = r#"{"level":"ERROR","message":"failed to read /var/lib/virtues/lake/notes/private.md","kind":"skill.log","source":"skill:document-extraction"}"#;
         assert!(!keep_line(line));
     }
 

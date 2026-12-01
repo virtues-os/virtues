@@ -1,4 +1,4 @@
-//! Applet-owned tables: versioned, append-only, written from the whole schema.
+//! Skill-owned tables: versioned, append-only, written from the whole schema.
 //!
 //! Setup takes every `CREATE TABLE` a skill wants, every time (`tables`).
 //! [`delta`] compares that with the tables the skill has and writes only
@@ -571,9 +571,8 @@ fn validate_statements(ddl: &str, slug: &str) -> Result<(), String> {
     let expected = format!("{}{slug}", crate::scheduler::skills::SKILL_SCHEMA_PREFIX);
     for token in lowered.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.')) {
         if let Some((schema, _)) = token.split_once('.') {
-            // Another skill's schema, under either name: one the rename left
-            // as `applet_…` belongs to some other skill all the same.
-            if ((schema.starts_with(crate::scheduler::skills::SKILL_SCHEMA_PREFIX) || schema.starts_with("applet_")) && schema != expected)
+            // Another skill's schema.
+            if (schema.starts_with(crate::scheduler::skills::SKILL_SCHEMA_PREFIX) && schema != expected)
                 || schema == "public"
                 || schema.starts_with("data_")
                 || schema.starts_with("app_")
@@ -742,7 +741,7 @@ mod tests {
     /// DDL against tables that already exist.
     #[sqlx::test]
     async fn replay_applies_each_version_exactly_once(pool: PgPool) {
-        let id = "applet_user__t1";
+        let id = "t1";
         insert_skill(&pool, id).await;
         let tmp = tempfile::tempdir().unwrap();
         write_version(
@@ -764,7 +763,7 @@ mod tests {
     /// An edit adds a version, and only the new one runs.
     #[sqlx::test]
     async fn replay_runs_only_the_new_version(pool: PgPool) {
-        let id = "applet_user__t2";
+        let id = "t2";
         insert_skill(&pool, id).await;
         let tmp = tempfile::tempdir().unwrap();
         write_version(

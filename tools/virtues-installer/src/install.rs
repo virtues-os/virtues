@@ -1273,7 +1273,7 @@ pub async fn run_bringup(cfg: &InstallConfig) -> Result<()> {
 }
 
 /// Give the two restricted Postgres roles their logins before the server
-/// first starts. SQL that chat or an applet writes logs in as them, and a box
+/// first starts. SQL that chat or a skill writes logs in as them, and a box
 /// refuses to run that SQL without them (core's `database::restricted`).
 ///
 /// This runs core's own `db-logins` system repair, the one every upgrade
@@ -1503,7 +1503,7 @@ pub(crate) fn query_probe(cfg: &InstallConfig) -> String {
     )
 }
 
-/// Chat and applet SQL, run through the installed binary's own `query` verb
+/// Chat and skill SQL, run through the installed binary's own `query` verb
 /// as the service account (`probe` runs [`query_probe`]), which takes the
 /// path chat's `sql_query` takes. A binary that runs that SQL on the
 /// restricted logins refuses without them, and its error names the fix. An
