@@ -74,6 +74,9 @@ pub struct Provider {
     /// Every call a box may make, as (method, path). `*` is one segment. Add
     /// a line here when the box learns a new call; nothing else is forwarded.
     allowed: &'static [(&'static str, &'static str)],
+    /// How many accounts one Virtues account may connect. Truto charges for
+    /// each connection, so a new sign-in past this is refused.
+    max_accounts: Option<i64>,
 }
 
 /// Truto's Google app serves Gmail and Calendar, and `www.googleapis.com`
@@ -116,6 +119,7 @@ const GOOGLE: Provider = Provider {
         ("PATCH", "calendar/v3/calendars/*/events/*"),
         ("DELETE", "calendar/v3/calendars/*/events/*"),
     ],
+    max_accounts: Some(3),
 };
 
 /// Truto's Outlook mail and Outlook calendar integrations share one Microsoft
@@ -145,6 +149,7 @@ const OUTLOOK: Provider = Provider {
         ("GET", "v1.0/me/calendars"),
         ("GET", "v1.0/me/calendars/*/calendarView"),
     ],
+    max_accounts: None,
 };
 
 pub const PROVIDERS: [&Provider; 2] = [&GOOGLE, &OUTLOOK];
@@ -281,6 +286,16 @@ async fn link(p: &Provider, state: &AppState, token: &str, mut body: Value, redi
 /// Truto files it under the account's opaque id, with no name or address.
 async fn connect(p: &Provider, State(state): State<Arc<AppState>>, BearerAuth(wallet): BearerAuth, body: Option<Json<LinkRequest>>) -> Response {
     let Some(token) = state.config.truto_api_token.clone() else { return not_configured(p) };
+    if let Some(max) = p.max_accounts {
+        match connection_count(&state.db, p, &wallet.account_id).await {
+            Ok(n) if n >= max => return at_limit(p, max),
+            Ok(_) => {}
+            Err(e) => {
+                tracing::error!(error = %e, provider = p.name, "vendor connection count failed");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "could not count the connections");
+            }
+        }
+    }
     let redirect_uri = body.and_then(|Json(b)| b.redirect_uri);
     link(p, &state, &token, json!({ "tenant_id": wallet.account_id }), redirect_uri).await
 }
@@ -386,6 +401,23 @@ async fn connection_id(db: &sqlx::PgPool, p: &Provider, account_id: &str, truto_
         .bind(account_id)
         .fetch_optional(db)
         .await
+}
+
+/// The connections this account has recorded for one provider. A box lists
+/// its connections right after each sign-in, which records the new one.
+async fn connection_count(db: &sqlx::PgPool, p: &Provider, account_id: &str) -> sqlx::Result<i64> {
+    sqlx::query_scalar(&format!("SELECT count(*) FROM {} WHERE account_id = $1", p.table))
+        .bind(account_id)
+        .fetch_one(db)
+        .await
+}
+
+fn at_limit(p: &Provider, max: i64) -> Response {
+    err(
+        StatusCode::CONFLICT,
+        "account_limit",
+        &format!("You can connect up to {max} {} accounts. Remove one on the Sources page to add another.", p.label),
+    )
 }
 
 /// The Truto account behind a connection, if the caller owns it and it
@@ -744,6 +776,18 @@ mod tests {
         assert_eq!(status, StatusCode::BAD_GATEWAY);
         assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({ "code": "upstream_error", "upstream_status": 500 }));
         assert_eq!(translate(&GOOGLE, 429, b"{}").0, StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_fourth_google_account_is_refused(db: sqlx::PgPool) {
+        for n in 1..=3 {
+            connection_id(&db, &GOOGLE, "acct_a", &format!("truto-{n}")).await.unwrap().expect("recorded");
+        }
+        connection_id(&db, &GOOGLE, "acct_b", "truto-9").await.unwrap().expect("recorded");
+        assert_eq!(connection_count(&db, &GOOGLE, "acct_a").await.unwrap(), 3);
+        assert_eq!(connection_count(&db, &GOOGLE, "acct_b").await.unwrap(), 1, "counted per account");
+        assert_eq!(GOOGLE.max_accounts, Some(3));
+        assert_eq!(at_limit(&GOOGLE, 3).status(), StatusCode::CONFLICT);
     }
 
     #[sqlx::test(migrations = "./migrations")]

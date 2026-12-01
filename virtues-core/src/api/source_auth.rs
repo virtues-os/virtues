@@ -237,6 +237,35 @@ pub async fn oauth_start_handler(
         }
     }
 
+    // A new account past the source's limit is refused before any sign-in,
+    // whichever way the sign-in would go.
+    if let (None, Some(max)) = (&req.credential_id, super::vendor_api::account_limit(&source_id)) {
+        let connected: i64 = match sqlx::query_scalar(
+            "SELECT count(*) FROM credentials WHERE kind = 'source' AND key = $1 AND status NOT IN ('revoked', 'pending')",
+        )
+        .bind(&source_id)
+        .fetch_one(state.db.pool())
+        .await
+        {
+            Ok(n) => n,
+            Err(e) => {
+                tracing::error!(error = %e, "credential count failed");
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({ "error": "credential count failed" })),
+                )
+                    .into_response();
+            }
+        };
+        if connected >= max {
+            return (
+                StatusCode::CONFLICT,
+                Json(serde_json::json!({ "error": super::vendor_api::at_limit_message(&source.display_name, max) })),
+            )
+                .into_response();
+        }
+    }
+
     let signed_state = match sign_oauth_state(&source_id, req.credential_id.as_deref()) {
         Ok(s) => s,
         Err(e) => return auth_error_response(e),
@@ -258,10 +287,14 @@ pub async fn oauth_start_handler(
                 },
                 None => None,
             };
-            if let Some(redirect_url) =
-                super::vendor_api::sign_in_link(state.db.pool(), &source_id, &redirect_uri, reconnecting.as_deref()).await
-            {
-                return (StatusCode::OK, Json(OauthStartResponse { redirect_url })).into_response();
+            match super::vendor_api::sign_in_link(state.db.pool(), &source_id, &redirect_uri, reconnecting.as_deref()).await {
+                super::vendor_api::SignIn::Link(redirect_url) => {
+                    return (StatusCode::OK, Json(OauthStartResponse { redirect_url })).into_response();
+                }
+                super::vendor_api::SignIn::Refused(message) => {
+                    return (StatusCode::CONFLICT, Json(serde_json::json!({ "error": message }))).into_response();
+                }
+                super::vendor_api::SignIn::Unavailable => {}
             }
         }
         if super::vendor_api::only_through_api(&source_id) {

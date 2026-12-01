@@ -31,6 +31,18 @@ pub fn serves(source_id: &str) -> bool {
     SOURCES.contains(&source_id)
 }
 
+/// How many accounts of a source one server may connect. virtues-api refuses
+/// a fourth Google account too, since Truto charges for each; this check also
+/// covers the direct Google sign-in, which virtues-api never sees.
+pub fn account_limit(source_id: &str) -> Option<i64> {
+    (source_id == "google").then_some(3)
+}
+
+/// The message for a sign-in past [`account_limit`].
+pub fn at_limit_message(display_name: &str, max: i64) -> String {
+    format!("You can connect up to {max} {display_name} accounts. Remove one on the Sources page to add another.")
+}
+
 /// Whether a source can only be signed in through virtues-api. A Google
 /// sign-in falls back to the direct one when virtues-api offers none.
 pub fn only_through_api(source_id: &str) -> bool {
@@ -141,26 +153,44 @@ async fn send(pool: &PgPool, method: reqwest::Method, path: &str, body: Option<&
     Ok((status, resp.json().await.unwrap_or(Value::Null)))
 }
 
+/// What virtues-api answered when asked for a sign-in link.
+#[derive(Debug, PartialEq)]
+pub enum SignIn {
+    /// Send the person here.
+    Link(String),
+    /// virtues-api said no for a reason the person should read, such as the
+    /// account limit. The caller shows the message and starts nothing else.
+    Refused(String),
+    /// virtues-api does not offer this: it has no such route, the route is
+    /// switched off, or this box has no key or no plan for it. For Google the
+    /// caller then starts the direct sign-in; Outlook has none.
+    Unavailable,
+}
+
 /// A sign-in link from virtues-api, for a new account or (with `reconnecting`,
-/// a connection id) to repair one. `None` when virtues-api does not offer
-/// this: it has no such route, the route is switched off, or this box has no
-/// key or no plan for it. For Google the caller then starts the direct
-/// sign-in; Outlook has none.
-pub async fn sign_in_link(pool: &PgPool, source_id: &str, redirect_uri: &str, reconnecting: Option<&str>) -> Option<String> {
+/// a connection id) to repair one.
+pub async fn sign_in_link(pool: &PgPool, source_id: &str, redirect_uri: &str, reconnecting: Option<&str>) -> SignIn {
     let path = match reconnecting {
         Some(id) => format!("/v1/{source_id}/connections/{}/reconnect", urlencoding::encode(id)),
         None => format!("/v1/{source_id}/connect"),
     };
     match send(pool, reqwest::Method::POST, &path, Some(&json!({ "redirect_uri": redirect_uri }))).await {
-        Ok((200, body)) => body.get("url").and_then(|v| v.as_str()).map(String::from),
-        Ok((status, _)) => {
+        Ok((status, body)) => sign_in_answer(status, &body).unwrap_or_else(|| {
             tracing::info!(status, source_id, "virtues-api offers no sign-in for this source");
-            None
-        }
+            SignIn::Unavailable
+        }),
         Err(e) => {
             tracing::info!(error = %e, source_id, "could not ask virtues-api for a sign-in");
-            None
+            SignIn::Unavailable
         }
+    }
+}
+
+fn sign_in_answer(status: u16, body: &Value) -> Option<SignIn> {
+    match status {
+        200 => body.get("url").and_then(|v| v.as_str()).map(|u| SignIn::Link(u.to_string())),
+        409 if body["error"]["code"] == "account_limit" => body["error"]["message"].as_str().map(|m| SignIn::Refused(m.to_string())),
+        _ => None,
     }
 }
 
@@ -231,6 +261,18 @@ pub async fn disconnect(pool: &PgPool, source_id: &str, connection_id: &str) -> 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_account_limit_is_shown_and_not_routed_around() {
+        let refused = json!({ "error": { "code": "account_limit", "message": "You can connect up to 3 Google accounts." } });
+        assert_eq!(sign_in_answer(409, &refused), Some(SignIn::Refused("You can connect up to 3 Google accounts.".into())));
+        assert_eq!(sign_in_answer(200, &json!({ "url": "https://example.com/connect" })), Some(SignIn::Link("https://example.com/connect".into())));
+        // Any other refusal leaves the direct Google sign-in to the caller.
+        assert_eq!(sign_in_answer(409, &json!({ "error": { "code": "other" } })), None);
+        assert_eq!(sign_in_answer(503, &json!({})), None);
+        assert_eq!(account_limit("google"), Some(3));
+        assert_eq!(account_limit("outlook"), None);
+    }
+
     use super::*;
 
     #[test]
