@@ -45,7 +45,8 @@
 		isSettledLine,
 		introductionsRecorded,
 		eyebrowsFor,
-		railTurns,
+		railTurnsCache,
+		type RailTurn,
 		splitTurn,
 		stopReason,
 		turnMovedPast,
@@ -1120,13 +1121,19 @@
 	// arguing with the floor.
 	/** The pane's width, which decides whether there is a gutter to put it in. */
 	let pageWidth = $state(0);
-	const railTurnList = $derived(
-		mobileLayout.isMobile ||
-			inRoom ||
-			currentChatConversationId === INTERVIEW_CHAT_ID
-			? []
-			: railTurns(uniqueMessages).filter((turn) => drawnIds.has(turn.id)),
-	);
+	// Read on every streamed token, so it goes through a cache that reads
+	// only the message that grew and keeps the same list while nothing shown
+	// changed (railTurnsCache). A hidden kept chat draws no rail.
+	const railOf = railTurnsCache();
+	const NO_TURNS: RailTurn[] = [];
+	let railShown: { all: RailTurn[]; drawn: Set<string>; out: RailTurn[] } | null = null;
+	const railTurnList = $derived.by(() => {
+		if (!active || mobileLayout.isMobile || inRoom || currentChatConversationId === INTERVIEW_CHAT_ID) return NO_TURNS;
+		const all = railOf(uniqueMessages);
+		if (railShown && railShown.all === all && railShown.drawn === drawnIds) return railShown.out;
+		railShown = { all, drawn: drawnIds, out: all.filter((turn) => drawnIds.has(turn.id)) };
+		return railShown.out;
+	});
 
 	/** The one line per step that carries its number — keyed by message id. */
 	const eyebrowFor = $derived(
@@ -2225,7 +2232,11 @@
 											{@const isStreaming = turnPhase.working && isLastMessage}
 											<!-- Narration, tool calls and reasoning go to the thinking
 											     block; the reply starts at bodyFromIndex (see splitTurn). -->
-											{@const turn = splitTurn(message.parts, isStreaming)}
+											<!-- A hidden kept chat reads its reply untracked, so a
+											     reply streaming behind another tab does not split
+											     the turn and re-render its markdown on every token.
+											     Shown again, `active` changes and both catch up. -->
+											{@const turn = active ? splitTurn(message.parts, isStreaming) : untrack(() => splitTurn(message.parts, isStreaming))}
 
 											{@const subagents =
 												isLastMessage
@@ -2267,7 +2278,7 @@
 											{/if}
 											{#each message.parts as part, partIndex (part.type === "text" ? `text-${partIndex}` : (part as any).toolCallId || `part-${partIndex}`)}
 												{#if part.type === "text" && part.text.trim() && partIndex >= turn.bodyFromIndex}
-													{@const shown = reveal.revealed(message.id, part.text)}
+													{@const shown = active ? reveal.revealed(message.id, part.text) : untrack(() => reveal.revealed(message.id, part.text))}
 													<!-- No `text-base`. Size and leading are `--md-body-*`,
 													     which resolve to the same 1rem/1.5 Tailwind was
 													     setting - one declaration, so a change to the
