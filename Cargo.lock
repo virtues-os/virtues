@@ -8418,6 +8418,7 @@ name = "virtues-reach-client"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "axum",
  "hex",
  "local-ip-address",
  "rand 0.9.5",
