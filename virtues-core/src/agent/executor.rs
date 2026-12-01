@@ -346,6 +346,18 @@ async fn execute_single(
                 success = result.success,
                 "Tool execution completed"
             );
+            // A headless run keeps no transcript, so this line is the only
+            // place a refused call's reason can be read afterwards. The text is
+            // the tool's own message, cut short; the arguments are not logged.
+            if !result.success {
+                let reason: String = result.error.as_deref().unwrap_or("no reason given").chars().take(300).collect();
+                tracing::warn!(
+                    tool_call_id = %tool_call.id,
+                    tool_name = %tool_call.name,
+                    reason = %reason,
+                    "Tool refused the call"
+                );
+            }
             attach_query_ref(tool_call, context, &mut result);
             Ok(result)
         }
