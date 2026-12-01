@@ -71,7 +71,7 @@
 	const locked = $derived(starting || mode === "checkout" || mode === "saving" || mode === "sending");
 	/** The choices, as SetupChoices lists them. */
 	const AI_CHOICES = $derived<Choice[]>([
-		{ id: "sub", title: "A Virtues subscription", tag: "Recommended", line: "$29 a month, with $20 of AI included." },
+		{ id: "sub", title: "A Virtues subscription", tag: "Recommended", line: "$29 a month." },
 		...(chatgptPlanOffer.shown ? [{ id: "chatgpt", title: "Your ChatGPT plan", line: "Uses the models your plan includes." }] : []),
 		{ id: "byo", title: "Your own AI", line: "Your API key or model. You pay your provider." },
 	]);
