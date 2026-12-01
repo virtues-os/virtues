@@ -2,7 +2,8 @@
 
 **Status:** open. Slices 1 and 4 are built on `wave` (2026-11-30), slice 0 is
 done and slices 2, 3, 5, 6 and 7 are built (2026-12-01), with slice 6's
-"Bring all of it"; slices 8 and 9 are not started. Written 2026-11-30 against `wave`, and revised the same day
+"Bring all of it"; slice 8 is built without Apple push; slice 9 is not
+started. Written 2026-11-30 against `wave`, and revised the same day
 after an audit of the first draft.
 
 Today the Inbox is the only home for tasks and insights. It lists every open
@@ -275,9 +276,13 @@ Each has a default, which is what gets built if nothing else is said.
    Messages".
 4. **Order.** Default: your tasks for today first, then people waiting on you,
    then what your server noticed, each group in your thread order.
-5. **Which items send a notification.** Not every Inbox item should reach the
-   phone. Default: a reminder you set, and a message from a person you chose
-   with "Always notify me" in the ⋯ menu. Nothing else.
+5. **Which items send a notification.** Decided 2026-12-01, the owner's
+   words: "Keep these four". Your server needing a look, a message that asks
+   you something (rule B) from the last day, an invite you have not answered
+   for today or tomorrow, and a reminder you set, come due in the last day.
+   Mail and insights wait for the Inbox. The narrower default before it
+   (reminders, and messages only from people marked "Always notify me") is
+   dropped.
 6. **Live Slack.** Waiting-on-a-reply needs a live connection, and Slack's
    limit for apps outside its Marketplace makes a live sync unusable. Default:
    do the Marketplace review after iMessage, email and calendar ship.
@@ -399,10 +404,33 @@ Each has a default, which is what gets built if nothing else is said.
    for one person beats a bring rule; mail you asked to bring offers only
    "Don't bring mail from …"; the person page's line reads every rule that
    touches their mail.
-8. **Notifications.** After open decision 5. A push needs phase 2 of
-   [reminders-plan.md](reminders-plan.md); nothing sends today. Blocked on
-   the owner: Push turned on for the app in Apple's developer portal, and
-   the route that signs a push.
+8. **Notifications.** One list on your server of what is worth a
+   notification, shown by the Mac and the phone, with Apple push as a later
+   second way to deliver the same list.
+   **Built 2026-12-01, without Apple push.** `api::notices` and
+   `GET /api/inbox/notices` list the four kinds decided in open decision 5, each
+   keyed like its thing, so a new message is a new notice and a settled
+   thing drops off. Your Inbox rules, Done and Later apply. The Mac app's
+   tray loop asks every minute (it asked `/api/attention` every five
+   before) and shows what is new; the first poll after launch shows only
+   your server's problems, so a restart does not buzz for yesterday's
+   message. Against a server without the route it falls back to
+   `/api/attention`. More than three at once are one notification with no
+   count. The phone has no open connection in the background, but while it
+   records it uploads every few minutes, so each upload that reaches your
+   server asks for the list on the same connection before it parks
+   (`plugins/reach/src/notices.rs`) and hands it to `NoticePoster.swift`,
+   which keeps the keys it has shown, seeds on its first list, shows
+   nothing while the app is open, removes a delivered notice whose thing
+   settled, and never asks for permission (the Connection card does). Limits:
+   with recording off, or the app paused or swiped away, the phone shows
+   nothing until it opens; a notice can be up to five minutes late, fifteen
+   on cellular or Low Power Mode; a tap opens the app, not the item.
+   Not run on a device or in the Mac app yet.
+   **Left:** Apple push, which needs Push turned on for the app in Apple's
+   developer portal before `aps-environment` goes into the entitlements,
+   and a route that signs a push (phase 2 of
+   [reminders-plan.md](reminders-plan.md)); a tap that opens the item.
 9. **Slack, live.** After open decision 6. Blocked on Slack: the app's
    Marketplace review.
 
