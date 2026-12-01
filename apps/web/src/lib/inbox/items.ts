@@ -6,7 +6,7 @@
  * matters, and a kind, which picks its mark. Every view of the Inbox reads
  * the one list.
  */
-import type { AttentionItem, Note, Suggestion, Task, TaskLink, ThreadSuggestion } from '$lib/api/client';
+import type { AttentionItem, Note, Suggestion, Task, TaskLink, ThreadSuggestion, Waiting } from '$lib/api/client';
 import { dueGroup, taskDay, taskWhen } from '$lib/tasks/due';
 import { remindLabel, reminderState } from '$lib/tasks/reminders';
 import type { Question } from './questions';
@@ -60,6 +60,62 @@ export interface InboxItem {
 	suggestion?: ThreadSuggestion;
 	/** A change the morning pass suggests for one thread (`Suggestion`). */
 	change?: Suggestion;
+	/** A message, an email or an invite that waits on you (`Waiting`). */
+	waiting?: Waiting;
+}
+
+/** The mark a message, an email and an invite wear. */
+const WAITING_GLYPH: Record<Waiting['kind'], string> = {
+	message: 'mynaui:message',
+	email: 'mynaui:envelope',
+	invite: 'mynaui:calendar',
+};
+
+/**
+ * Something that waits on you, as a row: who it is from and what they
+ * asked. Its home is the thread the person is linked to, when it is active.
+ */
+export function waitingItem(w: Waiting, active: ReadonlySet<string>): InboxItem {
+	return {
+		key: `waiting:${w.key}`,
+		kind: 'needs',
+		ring: 1,
+		title: w.title,
+		glyph: WAITING_GLYPH[w.kind],
+		meta: w.who,
+		threadId: w.thread_id && active.has(w.thread_id) ? w.thread_id : null,
+		waiting: w,
+	};
+}
+
+/** How many rows the Inbox shows before "Show the rest". */
+export const INBOX_SHOWN = 10;
+
+/**
+ * The Inbox: only what waits on you now, in one list with no headings.
+ * Each thing leaves once you act on it, and lives on in its home.
+ *
+ *   1. Your tasks for today or before, a task a reminder brought back, and
+ *      a task you typed with no place yet (Triage), once.
+ *   2. People waiting on you: messages, mail and invites.
+ *   3. What your server raised: what it noticed, what it asks, what it
+ *      suggests.
+ *   4. What your server needs to keep running, last.
+ *
+ * Inside each group the order is the one `buildItems` gives (nearest
+ * first) for tasks, and newest first for the rest. A thing set for later is
+ * out until it comes back.
+ */
+export function inboxItems(src: {
+	items: InboxItem[];
+	questions: InboxItem[];
+	suggestions: InboxItem[];
+	waiting: InboxItem[];
+}): InboxItem[] {
+	const tasks = src.items.filter((it) => it.task && !it.reminded && (it.ring <= 1 || it.triage));
+	const noticed = src.items.filter((it) => it.note);
+	const upkeep = src.items.filter((it) => it.attention);
+	return [...tasks, ...src.waiting, ...noticed, ...src.questions, ...src.suggestions, ...upkeep];
 }
 
 /**

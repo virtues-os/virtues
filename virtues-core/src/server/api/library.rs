@@ -92,6 +92,12 @@ pub fn routes() -> Router<AppState> {
         .route("/api/notes/:key", get(note_handler))
         .route("/api/notes/:key/dismiss", post(dismiss_note_handler).delete(restore_note_handler))
         .route("/api/notes/:key/mute", post(mute_note_handler).delete(unmute_note_handler))
+        // What waits on you that has no row of its own (`api::inbox`):
+        // messages, mail and invites, with Done, Later and the way back.
+        .route("/api/inbox/waiting", get(inbox_waiting_handler))
+        .route("/api/inbox/waiting/:key/done", post(inbox_done_handler))
+        .route("/api/inbox/waiting/:key/later", post(inbox_later_handler))
+        .route("/api/inbox/waiting/:key/mark", delete(inbox_unmark_handler))
         .route(
             "/api/threads/:id",
             get(get_thread_handler)
@@ -522,6 +528,35 @@ pub async fn thread_week_handler(
         }
     };
     api_response(crate::api::thread_week::week(pool, start).await)
+}
+
+/// GET /api/inbox/waiting - Messages, mail and invites that wait on you
+pub async fn inbox_waiting_handler(State(state): State<AppState>) -> Response {
+    api_response(crate::api::inbox::waiting(state.db.pool()).await)
+}
+
+/// POST /api/inbox/waiting/:key/done - You answered it where your server cannot see
+pub async fn inbox_done_handler(State(state): State<AppState>, Path(key): Path<String>) -> Response {
+    api_response(crate::api::inbox::done(state.db.pool(), &key).await)
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct InboxLaterBody {
+    pub remind_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// POST /api/inbox/waiting/:key/later - Out of the Inbox until `remind_at`
+pub async fn inbox_later_handler(
+    State(state): State<AppState>,
+    Path(key): Path<String>,
+    Json(body): Json<InboxLaterBody>,
+) -> Response {
+    api_response(crate::api::inbox::later(state.db.pool(), &key, body.remind_at).await)
+}
+
+/// DELETE /api/inbox/waiting/:key/mark - Undo Done or Later
+pub async fn inbox_unmark_handler(State(state): State<AppState>, Path(key): Path<String>) -> Response {
+    api_response(crate::api::inbox::unmark(state.db.pool(), &key).await)
 }
 
 #[derive(Debug, serde::Deserialize)]

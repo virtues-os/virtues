@@ -1165,6 +1165,60 @@ export function setNoteMuted(key: string, muted: boolean): Promise<void> {
 	return apiSend<void>(muted ? 'POST' : 'DELETE', `/notes/${encodeURIComponent(key)}/mute`);
 }
 
+/** One turn of a message conversation, oldest first. */
+export interface WaitingTurn {
+	from_me: boolean;
+	body: string;
+	occurred_at: string;
+}
+
+/**
+ * Something that waits on you and has no row of its own: a message or an
+ * email that asks something of you, or an invite you have not answered
+ * (`GET /api/inbox/waiting`). It leaves once you answer it anywhere your
+ * server can see.
+ */
+export interface Waiting {
+	/** `message:…`, `email:…` or `invite:…`; a new message is a new key. */
+	key: string;
+	kind: 'message' | 'email' | 'invite';
+	who: string;
+	person_id: string | null;
+	/** Their last message, an email's subject, or an invite's title. */
+	title: string;
+	/** When the last message arrived, or when the event starts. */
+	occurred_at: string;
+	/** The active thread the person is linked to. */
+	thread_id: string | null;
+	/** Why it is here, in one sentence. */
+	why: string;
+	/** Where to answer it: Messages, Gmail or the calendar. */
+	open_url: string | null;
+	turns: WaitingTurn[];
+	preview: string | null;
+	ended_at: string | null;
+	location: string | null;
+}
+
+export function getWaiting(): Promise<Waiting[]> {
+	return apiGet<Waiting[]>('/inbox/waiting');
+}
+
+/** Done: you answered it somewhere your server cannot see. */
+export function markWaitingDone(key: string): Promise<void> {
+	return apiSend<void>('POST', `/inbox/waiting/${encodeURIComponent(key)}/done`);
+}
+
+/** Later: out of the Inbox until `when`. */
+export function setWaitingLater(key: string, when: Date): Promise<void> {
+	return apiSend<void>('POST', `/inbox/waiting/${encodeURIComponent(key)}/later`, { remind_at: when.toISOString() });
+}
+
+/** Undo Done or Later. */
+export function unmarkWaiting(key: string): Promise<void> {
+	return apiSend<void>('DELETE', `/inbox/waiting/${encodeURIComponent(key)}/mark`);
+}
+
 export async function getAttention(): Promise<AttentionItem[]> {
 	return apiGet<AttentionItem[]>('/attention');
 }

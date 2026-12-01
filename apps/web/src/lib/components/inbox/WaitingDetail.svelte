@@ -1,0 +1,204 @@
+<script lang="ts">
+	/**
+	 * The page of something that waits on you in the Inbox: a message, an
+	 * email or an invite. It shows the thing itself, in its own form: a
+	 * message's last few turns as a conversation, an email's subject and
+	 * first lines, an invite's time and place. Nothing your server wrote sits
+	 * above it.
+	 *
+	 * Open answers it where it lives (Messages, Gmail, the calendar). Done is
+	 * for an answer your server cannot see, given in person or by phone.
+	 * Later takes it out until a time you pick. Why it is here is behind the
+	 * ⋯ menu at the top right.
+	 */
+	import type { Waiting } from '$lib/api/client';
+	import { Button, IconButton } from '$lib';
+	import Popover from '$lib/floating/primitives/Popover.svelte';
+	import RemindChoices from '$lib/components/tasks/RemindChoices.svelte';
+	import ProjectGlyph from '$lib/components/ProjectGlyph.svelte';
+	import Icon from '$lib/components/Icon.svelte';
+	import { projectStore } from '$lib/stores/project.svelte';
+	import { openExternal } from '$lib/tauri/bridge';
+
+	let { waiting, onDone, onLater }: { waiting: Waiting; onDone: () => void; onLater: (when: Date) => void } = $props();
+
+	const OPEN_IN: Record<Waiting['kind'], string> = { message: 'Open in Messages', email: 'Open in Mail', invite: 'Open in Calendar' };
+	const thread = $derived(waiting.thread_id ? (projectStore.projects.find((p) => p.id === waiting.thread_id) ?? null) : null);
+
+	let whyOpen = $state(false);
+	let laterOpen = $state(false);
+
+	const when = (iso: string, opts: Intl.DateTimeFormatOptions) => new Date(iso).toLocaleString(undefined, opts);
+	const span = $derived.by(() => {
+		if (waiting.kind !== 'invite') return '';
+		const day = when(waiting.occurred_at, { weekday: 'long', month: 'long', day: 'numeric' });
+		const from = when(waiting.occurred_at, { hour: 'numeric', minute: '2-digit' });
+		const to = waiting.ended_at ? when(waiting.ended_at, { hour: 'numeric', minute: '2-digit' }) : null;
+		return to ? `${day}, ${from} to ${to}` : `${day}, ${from}`;
+	});
+</script>
+
+<article class="waiting" aria-label={waiting.kind === 'message' ? `Messages with ${waiting.who}` : waiting.title}>
+	<div class="more">
+		<Popover bind:open={whyOpen} placement="bottom-end" offset={4}>
+			{#snippet trigger({ toggle })}
+				<IconButton icon="mynaui:dots" label="More" haspopup="dialog" expanded={whyOpen} onclick={toggle} />
+			{/snippet}
+			{#snippet children()}
+				<p class="why">{waiting.why}</p>
+			{/snippet}
+		</Popover>
+	</div>
+
+	<p class="crumb">
+		<Icon icon="mynaui:user" width="16" />
+		<span>{waiting.who}</span>
+		{#if thread}
+			<span aria-hidden="true">/</span>
+			<ProjectGlyph project={thread} size={14} tinted />
+			<span>{thread.name}</span>
+		{/if}
+	</p>
+
+	{#if waiting.kind === 'message'}
+		<ol class="chat" aria-label="The last messages">
+			{#each waiting.turns as t, i (i)}
+				<li class="b" class:me={t.from_me}>{t.body}</li>
+			{/each}
+		</ol>
+	{:else if waiting.kind === 'email'}
+		<h2 class="h2">{waiting.title}</h2>
+		{#if waiting.preview}<p class="body">{waiting.preview}</p>{/if}
+	{:else}
+		<h2 class="h2">{waiting.title}</h2>
+		<dl class="props">
+			<dt>When</dt>
+			<dd>{span}</dd>
+			{#if waiting.location}
+				<dt>Where</dt>
+				<dd>{waiting.location}</dd>
+			{/if}
+			<dt>From</dt>
+			<dd>{waiting.who}</dd>
+		</dl>
+	{/if}
+
+	<div class="acts">
+		{#if waiting.open_url}
+			{@const url = waiting.open_url}
+			<Button variant="primary" onclick={() => void openExternal(url)}>{OPEN_IN[waiting.kind]}</Button>
+		{/if}
+		<Button variant="secondary" onclick={onDone}>Done</Button>
+		<Popover bind:open={laterOpen} placement="bottom-start" offset={4}>
+			{#snippet trigger({ toggle })}
+				<Button variant="ghost" onclick={toggle}>Later</Button>
+			{/snippet}
+			{#snippet children()}
+				<div class="later-menu">
+					<RemindChoices
+						onPick={(w) => {
+							laterOpen = false;
+							onLater(w);
+						}}
+					/>
+				</div>
+			{/snippet}
+		</Popover>
+	</div>
+</article>
+
+<style>
+	.waiting {
+		position: relative;
+		padding: 40px 48px;
+		max-width: 640px;
+	}
+	.more {
+		position: absolute;
+		top: 12px;
+		right: 12px;
+	}
+	.why {
+		max-width: 280px;
+		margin: 0;
+		padding: 8px 12px;
+		font-size: var(--text-small);
+		line-height: 20px;
+		color: var(--color-foreground-muted);
+	}
+	.crumb {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin: 0 0 24px;
+		font-size: var(--text-small);
+		color: var(--color-foreground-muted);
+	}
+	.chat {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.b {
+		align-self: flex-start;
+		max-width: 75%;
+		padding: 8px 16px;
+		border-radius: var(--radius-xl);
+		background: var(--color-surface-elevated);
+		color: var(--color-foreground);
+		font-size: var(--text-body);
+		line-height: 1.4;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	.b.me {
+		align-self: flex-end;
+		background: var(--color-primary);
+		color: var(--color-surface);
+	}
+	.h2 {
+		margin: 0 0 16px;
+		font-family: var(--font-serif);
+		font-size: var(--md-h2-size);
+		font-weight: 400;
+		line-height: 1.25;
+		color: var(--color-foreground);
+	}
+	.body {
+		margin: 0;
+		font-family: var(--font-serif);
+		font-size: var(--md-body-size, 18px);
+		line-height: 1.5;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	.props {
+		display: grid;
+		grid-template-columns: 96px 1fr;
+		row-gap: 8px;
+		margin: 0;
+	}
+	.props dt {
+		color: var(--color-foreground-muted);
+	}
+	.props dd {
+		margin: 0;
+	}
+	.acts {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin-top: 28px;
+	}
+	.later-menu {
+		padding: 4px;
+	}
+	@media (max-width: 640px) {
+		.waiting {
+			padding: 24px 16px;
+		}
+	}
+</style>

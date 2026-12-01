@@ -22,6 +22,9 @@
 import { fromIsoDay, taskDay } from '$lib/tasks/due';
 import type { InboxItem } from './items';
 
+// TODO(2026-12-01): migrate composeLetter to today only. The Letter now reads
+// only what waits on you today (InboxLetter), so the week and month ranges,
+// RANGE_LABEL and moreBeyond have no caller outside their tests.
 export const LETTER_RANGES = ['day', 'week', 'month'] as const;
 export type LetterRange = (typeof LETTER_RANGES)[number];
 export const RANGE_LABEL: Record<LetterRange, string> = { day: 'Day', week: 'Week', month: 'Month' };

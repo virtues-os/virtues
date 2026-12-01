@@ -102,6 +102,8 @@
 		sweeping = null,
 		moving = null,
 		onDone,
+		answerOf,
+		onAnswer,
 		onMenu,
 		under,
 		lit = null,
@@ -143,6 +145,15 @@
 		moving?: string | null;
 		/** Finish a task from its check. The host can then offer the way back. */
 		onDone?: (it: InboxItem) => void;
+		/**
+		 * The one answer a row offers beside Later, in a word or two ("Open",
+		 * "Answer"), or null for none. It shows on the row you point at and on
+		 * the chosen row, in place of its last word. A task needs none: its
+		 * dot is its check.
+		 */
+		answerOf?: (it: InboxItem) => string | null;
+		/** Give a row its answer. */
+		onAnswer?: (it: InboxItem) => void;
 		/** A right-click on a row, for the host's menu. */
 		onMenu?: (e: MouseEvent, it: InboxItem) => void;
 		/** Drawn under a chosen question or suggestion, where the page has no room beside the list. */
@@ -305,6 +316,11 @@
 		if (it.cameBackAt && it.cameBackFrom && sameDay(it.cameBackAt, now)) return backLabel(it.cameBackFrom, now);
 		// What your server needs sits under its own heading, which says where it is from.
 		if (it.attention) return '';
+		// Who a message or an email is from leads its title, and someone
+		// waiting on you is never shown with an age. An invite says its day.
+		if (it.waiting) {
+			return it.waiting.kind === 'invite' ? new Date(it.waiting.occurred_at).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) : '';
+		}
 		if (it.task && it.kind === 'needs') return it.meta;
 		const day = it.task ? taskDay(it.task) : null;
 		if (it.task && !day) return '';
@@ -467,6 +483,8 @@
 	{@const head = s.thread ? threadById(s.thread) : null}
 	{@const total = head ? minutes?.get(head.id) : undefined}
 	<section aria-label={s.name} data-thread-section={s.thread} class:lifted={drag?.kind === 'thread' && drag.id === s.thread}>
+		<!-- A section with no name is the whole list, as the Inbox's is: it has no heading to fold. -->
+		{#if s.name}
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<h3
 			class="group"
@@ -518,6 +536,7 @@
 				</button>
 			{/if}
 		</h3>
+		{/if}
 		{#if open}
 			<div class="rows" transition:slide>
 				<ul>
@@ -526,7 +545,8 @@
 						{@const mine = it.kind === 'task' && it.task}
 						{@const when = whenOf(it, s.name)}
 						{@const openUnder = !!under && !!(it.question || it.suggestion) && it.key === picked}
-						{@const canLater = !!onLater && !!it.task && !it.reminded}
+						{@const canLater = !!onLater && (!!it.task || !!it.waiting) && !it.reminded}
+						{@const answer = !phone && answerOf ? answerOf(it) : null}
 						{@const ghost = preview?.key === it.key && laterOpen(it.key) ? remindLabel(preview.when, new Date()) : null}
 						{@const pulled = swipe?.key === it.key ? swipe : null}
 						<!-- A thread's color, or gray for a task in no thread. -->
@@ -540,6 +560,7 @@
 							class:lifted={drag?.kind === 'task' && drag.key === it.key}
 							class:reminded={!!it.reminded}
 							class:offers={canLater}
+							class:answers={!!answer}
 							class:later-open={laterOpen(it.key)}
 							class:sweeping={sweeping === it.key}
 							class:lit={lit === `k:${it.key}`}
@@ -589,8 +610,21 @@
 								aria-pressed={it.key === picked}
 								onkeydown={(e) => movable && nudge(e, { kind: 'task', key: it.key, section: s.key })}
 							>
+								{#if it.waiting}<span class="who">{it.waiting.who}</span>{/if}
 								{it.title}
 							</button>
+							{#if answer}
+								<button
+									type="button"
+									class="answer"
+									onclick={(e) => {
+										e.stopPropagation();
+										onAnswer?.(it);
+									}}
+								>
+									{answer}
+								</button>
+							{/if}
 							{#if ghost}
 								<span class="when ghost">{ghost}</span>
 							{:else if phone && it.task}
@@ -650,7 +684,7 @@
 				</ul>
 				{#if onShowAll && s.total > (s.cap ?? SECTION_SHOWN)}
 					{@const all = s.rows.length === s.total}
-					<p class="more"><TextAction quiet onclick={() => onShowAll?.(s.key, !all)}>{all ? 'Show less' : 'Show all'}</TextAction></p>
+					<p class="more"><TextAction quiet onclick={() => onShowAll?.(s.key, !all)}>{all ? 'Show less' : s.name ? 'Show all' : 'Show the rest'}</TextAction></p>
 				{/if}
 			</div>
 		{/if}
@@ -848,6 +882,50 @@
 	}
 	.when.ghost {
 		color: var(--color-foreground-subtle);
+	}
+	/* Who a message or an email is from, before what they asked. */
+	.who {
+		margin-right: 8px;
+		color: var(--color-foreground-muted);
+	}
+	/* A row's answer sits left of its clock, on the row you point at and the
+	   chosen row, where the row's last word was. */
+	.answer {
+		position: absolute;
+		top: 6px;
+		right: 36px;
+		height: 24px;
+		padding: 0 12px;
+		border: 1px solid var(--color-border-strong);
+		border-radius: var(--radius-sm);
+		background: var(--color-surface);
+		font: inherit;
+		font-family: var(--font-sans);
+		font-size: var(--text-small);
+		color: var(--color-foreground);
+		cursor: pointer;
+		opacity: 0;
+	}
+	.answer:hover {
+		background: var(--hover-bg);
+	}
+	.row.answers:hover .answer,
+	.row.answers.on .answer,
+	.answer:focus-visible {
+		opacity: 1;
+	}
+	.row.answers:hover .when,
+	.row.answers.on .when {
+		visibility: hidden;
+	}
+	/* The title gives up its end to the answer and the clock, so neither
+	   sits on its words. */
+	.row.answers:hover .title,
+	.row.answers.on .title {
+		margin-right: 88px;
+	}
+	.row.answers.on .remind {
+		opacity: 1;
 	}
 	.later-menu {
 		padding: 4px;

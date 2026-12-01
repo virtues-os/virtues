@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { AttentionItem, Note, Task, TaskLink } from '$lib/api/client';
+import type { AttentionItem, Note, Task, TaskLink, Waiting } from '$lib/api/client';
 import type { TimelineDay } from '$lib/timeline/day';
-import { buildItems, changeItem, listSections, noteRing, questionItem, reorderValues, SECTION_SHOWN, suggestionItem, taskRing, type Arrangement, type InboxItem } from './items';
+import { buildItems, changeItem, inboxItems, listSections, waitingItem, noteRing, questionItem, reorderValues, SECTION_SHOWN, suggestionItem, taskRing, type Arrangement, type InboxItem } from './items';
 import { placeQuestion, reasonLine, type PlaceQuestion } from './questions';
 import { fitLabels, labelWidth, markBox } from './labels';
 import { CLOCK_X0, MAP_H, MAP_W, buildRoute, clockScale, dayBars, dayBounds, entriesAhead, geoBox, itemTime, stack } from './route';
@@ -648,5 +648,49 @@ describe('server questions', () => {
 		expect(questionItem(placeQuestion(place({ ask: 'home' }))).glyph).toBe('mynaui:map-pin-house');
 		expect(questionItem(placeQuestion(place({ ask: 'work' }))).glyph).toBe('mynaui:map-pin');
 		expect(questionItem(placeQuestion(place())).glyph).toBe('mynaui:map-pin');
+	});
+});
+
+describe('the Inbox holds only what waits on you now', () => {
+	const waiting = (over: Partial<Waiting>): Waiting => ({
+		key: 'message:c_run:m2',
+		kind: 'message',
+		who: 'Maya',
+		person_id: null,
+		title: 'Does Sunday still work?',
+		occurred_at: '2026-03-12T09:00:00Z',
+		thread_id: null,
+		why: 'Here because Maya asked you something and you have not replied.',
+		open_url: 'sms:+15125550101',
+		turns: [],
+		preview: null,
+		ended_at: null,
+		location: null,
+		...over,
+	});
+
+	it('lists today and earlier, Triage, people waiting, then what your server raised, and nothing later', () => {
+		const items = buildItems({
+			tasks: [
+				task({ id: 'today', title: 'Call the plumber', due_on: '2026-03-12', is_triaged: true }),
+				task({ id: 'late', title: 'Send the lease', due_on: '2026-03-10', is_triaged: true }),
+				task({ id: 'week', title: 'Book the movers', due_on: '2026-03-14', is_triaged: true }),
+				task({ id: 'loose', title: 'Buy stamps', is_triaged: false }),
+			],
+			notes: [],
+			attention: [],
+			active: new Set(),
+			now: NOW,
+		});
+		const maya = waitingItem(waiting({}), new Set());
+		const list = inboxItems({ items, questions: [], suggestions: [], waiting: [maya] });
+		expect(list.map((it) => it.key)).toEqual(['task:late', 'task:today', 'task:loose', 'waiting:message:c_run:m2']);
+	});
+
+	it('homes a waiting item in its thread only while the thread is active', () => {
+		const w = waiting({ thread_id: 'thr_run' });
+		expect(waitingItem(w, new Set(['thr_run'])).threadId).toBe('thr_run');
+		expect(waitingItem(w, new Set()).threadId).toBeNull();
+		expect(waitingItem(waiting({ kind: 'invite' }), new Set()).glyph).toBe('mynaui:calendar');
 	});
 });

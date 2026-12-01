@@ -34,7 +34,7 @@
 	import { onMount, untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import type { Tab } from '$lib/tabs/types';
-	import type { ProjectSummary, Task } from '$lib/api/client';
+	import type { Note, ProjectSummary, Task } from '$lib/api/client';
 	import { getAssistantProfile, updateUiPreferences } from '$lib/api/client';
 	import { Button, IconButton, Page, TextAction } from '$lib';
 	import Icon from '$lib/components/Icon.svelte';
@@ -72,6 +72,9 @@
 		questionItem,
 		suggestionItem,
 		changeItem,
+		waitingItem,
+		inboxItems,
+		INBOX_SHOWN,
 		reorderValues,
 		RINGS,
 		type Arrangement,
@@ -89,6 +92,9 @@
 	import { questionsStore } from '$lib/stores/questions.svelte';
 	import { threadSuggestionsStore } from '$lib/stores/thread-suggestions.svelte';
 	import { suggestionsStore } from '$lib/stores/suggestions.svelte';
+	import { waitingStore } from '$lib/stores/waiting.svelte';
+	import { openExternal } from '$lib/tauri/bridge';
+	import WaitingDetail from '$lib/components/inbox/WaitingDetail.svelte';
 	import { tasksStore } from '$lib/stores/tasks.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { mobileLayout } from '$lib/stores/mobileLayout.svelte';
@@ -170,10 +176,13 @@
 		void questionsStore.load();
 		void threadSuggestionsStore.load();
 		void suggestionsStore.load();
+		if (at === 'inbox') waitingStore.start();
 		const tick = setInterval(() => (now = new Date()), 60_000);
 		return () => {
 			notesStore.stop();
 			attention.stop();
+			if (at === 'inbox') waitingStore.stop();
+			if (readNote) void notesStore.dismiss(readNote, { quiet: true });
 			clearInterval(tick);
 		};
 	});
@@ -254,10 +263,14 @@
 	const suggests = $derived(tasksOnly ? [] : threadSuggestionsStore.items.map(suggestionItem));
 	/** The changes the morning pass suggests. Only the List draws these. */
 	const changes = $derived(tasksOnly ? [] : suggestionsStore.items.map(changeItem));
+	/** The messages, mail and invites that wait on you. Only the Inbox lists these. */
+	const waits = $derived(at === 'inbox' ? waitingStore.items.map((w) => waitingItem(w, new Set(activeThreads.map((p) => p.id)))) : []);
 	/** The rows that are not in `items`, which only the List draws. */
-	const listOnly = $derived([...asks, ...suggests, ...changes]);
+	const listOnly = $derived([...asks, ...suggests, ...changes, ...waits]);
 	/** Every part of the list has arrived once, so its rows do not move down as you start to read. */
-	const listReady = $derived(tasksStore.loaded && questionsStore.loaded && threadSuggestionsStore.loaded && suggestionsStore.loaded && attention.loaded);
+	const listReady = $derived(
+		tasksStore.loaded && questionsStore.loaded && threadSuggestionsStore.loaded && suggestionsStore.loaded && attention.loaded && (at !== 'inbox' || waitingStore.loaded),
+	);
 
 	/**
 	 * How the list groups your own things. Each view that shows the list
@@ -314,8 +327,25 @@
 
 	/** The sections you asked to see all of, by key. Each of the others shows its first few rows. */
 	const opened = new SvelteSet<string>();
+	/**
+	 * The Inbox is one list with no headings (`inboxItems`): only what waits
+	 * on you now, folded after its first rows. Tasks arranges its list by
+	 * time, threads, people or places (`listSections`).
+	 */
 	const sectionsFor = (open: ReadonlySet<string>, search = q) =>
-		listSections({
+		at === 'inbox'
+			? capSections(
+					[
+						{
+							key: 'inbox',
+							name: '',
+							cap: INBOX_SHOWN,
+							rows: inboxItems({ items, questions: asks, suggestions: [...suggests, ...changes], waiting: waits }).filter((it) => !search || matches(it)),
+						},
+					],
+					open,
+				)
+			: listSections({
 			items: search ? items.filter(matches) : items,
 			questions: search ? asks.filter(matches) : asks,
 			suggestions: search ? [...suggests, ...changes].filter(matches) : [...suggests, ...changes],
@@ -372,7 +402,11 @@
 	const laterBarItem = $derived.by(() => {
 		if (!later || inList(later.key)) return null;
 		const key = later.key;
-		return items.find((it) => it.key === key && it.task) ?? (current?.key === key && current.task ? current : null);
+		return (
+			items.find((it) => it.key === key && it.task) ??
+			waits.find((it) => it.key === key) ??
+			(current?.key === key && (current.task || current.waiting) ? current : null)
+		);
 	});
 	function askLater(key: string, keys = true) {
 		later = { key, keys };
@@ -392,6 +426,7 @@
 	/** Set a task for later, at `when`. It leaves the list, and the toast is the way back. */
 	async function laterAt(it: InboxItem, when: Date) {
 		later = null;
+		if (it.waiting) return waitingStore.later(it.waiting, when);
 		const task = it.task;
 		if (!task) return;
 		if (!reducedMotion() && inList(it.key)) {
@@ -430,8 +465,13 @@
 			{ id: 'later:pick', label: 'Pick a day or time…', shortcut: 'H', dividerBefore: true, action: () => askLater(it.key, false) },
 		];
 	}
-	/** Finish a task from its check in the list, with the way back. A task that recurs says its own. */
+	/**
+	 * Finish a task from its check in the list, with the way back. A task
+	 * that recurs says its own. A message, an email or an invite is Done:
+	 * you answered it where your server cannot see.
+	 */
 	async function finish(it: InboxItem) {
+		if (it.waiting) return waitingStore.done(it.waiting);
 		const task = it.task;
 		if (!task) return;
 		await toggleTaskDone(task);
@@ -449,10 +489,35 @@
 			toast.error("Your server couldn't change that", { description: e instanceof Error ? e.message : undefined });
 		}
 	}
+	/**
+	 * The one answer an Inbox row offers beside Later. A task has none: its
+	 * dot is its check. What your server noticed has none: reading it is
+	 * the answer.
+	 */
+	function answerOf(it: InboxItem): string | null {
+		if (it.waiting) return it.waiting.open_url ? 'Open' : null;
+		if (it.question) return 'Answer';
+		if (it.suggestion) return 'Start';
+		if (it.change) return 'Accept';
+		if (it.attention) return 'Open';
+		return null;
+	}
+	function answer(it: InboxItem) {
+		if (it.waiting?.open_url) void openExternal(it.waiting.open_url);
+		else if (it.suggestion) void threadSuggestionsStore.start(it.suggestion);
+		else if (it.change) void suggestionsStore.accept(it.change);
+		else if (it.attention) openItem(it);
+		else pick(it.key);
+	}
+
 	/** The menu a right-click on a row opens. */
 	function rowMenu(e: MouseEvent, it: InboxItem) {
 		const menu: ContextMenuItem[] = [];
-		if (it.task && !it.reminded) menu.push({ id: 'later', label: 'Later', icon: 'mynaui:clock-circle', submenu: laterItems(it) });
+		if ((it.task || it.waiting) && !it.reminded) menu.push({ id: 'later', label: 'Later', icon: 'mynaui:clock-circle', submenu: laterItems(it) });
+		if (it.waiting) {
+			if (it.waiting.open_url) menu.push({ id: 'open', label: 'Open', icon: 'mynaui:arrow-up-right', shortcut: 'E', action: () => answer(it) });
+			menu.push({ id: 'done', label: 'Done', icon: 'mynaui:check', shortcut: 'X', action: () => void finish(it) });
+		}
 		if (it.kind === 'task' && it.task) menu.push({ id: 'done', label: 'Mark done', icon: 'mynaui:check', shortcut: 'X', action: () => finish(it) });
 		if (it.kind === 'task' && it.task && it.triage) menu.push({ id: 'keep', label: 'Keep as is', icon: 'mynaui:archive', shortcut: 'E', action: () => void keepAsIs(it.task!) });
 		if (it.suggestion) {
@@ -609,18 +674,6 @@
 	 */
 	const first = $derived(listReady ? (listOrder[0] ?? null) : null);
 	/**
-	 * Nothing needs you today: Triage is empty and nothing of yours is for
-	 * today or before. The List then opens on nothing, and the right side
-	 * shows your own background with one line, as home does. It counts
-	 * nothing and has nothing to keep up, so missing it costs nothing.
-	 *
-	 * That picture is the Inbox's. Tasks is where every task lives, so it
-	 * keeps its list and opens on the first task whatever day it is.
-	 */
-	const clearToday = $derived(
-		!tasksOnly && listReady && !q && listOnly.length === 0 && !items.some((it) => it.triage || (it.task && it.ring <= 1)),
-	);
-	/**
 	 * A task that leaves the Inbox while it is on the right side stays there:
 	 * finishing it, or setting a reminder, does not take the page away from
 	 * under you. It stays until you choose something else, move with J or K,
@@ -629,7 +682,7 @@
 	 */
 	let shownBefore: { it: InboxItem; choice: Choice; view: View } | null = null;
 	const current = $derived.by(() => {
-		const live = picked ?? (view === 'list' && wide && choice.kind === 'rest' && !released && !clearToday ? first : null);
+		const live = picked ?? (view === 'list' && wide && choice.kind === 'rest' && !released ? first : null);
 		const was = shownBefore;
 		const stays =
 			!!was?.it.task && was.choice === choice && was.view === view && live?.key !== was.it.key && !items.some((it) => it.key === was.it.key);
@@ -693,6 +746,7 @@
 		if (it.task) windowShellStore.openTabFromRoute(`/task/${it.task.id}`, { label: it.task.title, focusExisting: true });
 		else if (it.note) openInsight(it.note);
 		else if (it.attention) windowShellStore.openTabFromRoute(it.attention.route, { focusExisting: true });
+		else if (it.waiting?.open_url) void openExternal(it.waiting.open_url);
 	}
 
 	/**
@@ -829,11 +883,6 @@
 		!tasksOnly && view === 'list' && listReady && tasksStore.loaded && !q && !current && !thread && sections.every((s) => s.key === 'upkeep'),
 	);
 	/**
-	 * Nothing needs you today, but later things are listed: the List stays on
-	 * the left and the right side shows your background.
-	 */
-	const atZero = $derived(!atEmpty && view === 'list' && listLeft && !current && !thread && clearToday);
-	/**
 	 * Whether the right side is drawn. The Graph shows a chosen thing on its
 	 * own card, so it has none. The Letter is one column, and the right side
 	 * opens only for a thing you choose in it.
@@ -846,6 +895,19 @@
 		untrack(() => (ask = null));
 	});
 	const currentNoteKey = $derived(current?.note?.key ?? '');
+	/**
+	 * An insight leaves the Inbox once you have read it: when you move from
+	 * it to something else, or leave the Inbox, it is set aside, and it
+	 * stays on its thread's page. Reading is the answer, so it has no button.
+	 */
+	let readNote: Note | null = null;
+	$effect(() => {
+		const shown = at === 'inbox' ? (current?.note ?? null) : null;
+		untrack(() => {
+			if (readNote && readNote.key !== shown?.key) void notesStore.dismiss(readNote, { quiet: true });
+			readNote = shown;
+		});
+	});
 
 	/** The right side starts at the top for each thing. */
 	let readerEl = $state<HTMLElement | null>(null);
@@ -884,11 +946,15 @@
 			// Set the day or the thread of the task on the right side.
 			e.preventDefault();
 			ask = { prop: e.key === 'd' ? 'due' : 'thread', at: Date.now() };
+		} else if (e.key === 'e' && at === 'inbox' && current && !current.task && answerOf(current)) {
+			// The chosen row's answer.
+			e.preventDefault();
+			answer(current);
 		} else if (e.key === 'e' && current?.task && current.triage && current.kind === 'task') {
 			// Keep a task in Triage as it is.
 			e.preventDefault();
 			void keepAsIs(current.task);
-		} else if (e.key === 'x' && current?.kind === 'task' && current.task) {
+		} else if (e.key === 'x' && current && ((current.kind === 'task' && current.task) || current.waiting)) {
 			e.preventDefault();
 			void finish(current);
 		} else if (e.key === 'c') {
@@ -897,7 +963,7 @@
 		} else if (e.key === 'C') {
 			e.preventDefault();
 			void newProject();
-		} else if (e.key === 'h' && listLeft && current?.task && !current.reminded) {
+		} else if (e.key === 'h' && listLeft && (current?.task || current?.waiting) && !current.reminded) {
 			e.preventDefault();
 			askLater(current.key);
 		} else if (e.key === 'Escape' && (!atRest || current)) {
@@ -1069,7 +1135,8 @@
 			<IconButton icon="mynaui:search" label="Search" shortcut="/" onclick={openSearch} />
 		{/if}
 	{/if}
-	{#if listLeft}
+	<!-- The Inbox is one list, so it has no arrangement to choose. -->
+	{#if listLeft && at !== 'inbox'}
 		<IconButton
 			icon="mynaui:sort"
 			label={`Arranged by ${ARRANGE_LABEL[arrange].toLowerCase()}`}
@@ -1180,7 +1247,7 @@
 			{:else if view === 'map' && !wide}
 				<InboxMap stateKey={tab.id} {items} {now} picked={picked?.key ?? null} onPick={pick} {threadOf} />
 			{:else if view === 'letter'}
-				<InboxLetter items={[...asks, ...suggests, ...items]} picked={picked?.key ?? null} onPick={pick} {threadOf} threads={activeThreads} {now} onAnswer={reply} nameOf={subjectName} onNew={newTaskHere} />
+				<InboxLetter items={inboxItems({ items, questions: asks, suggestions: [...suggests, ...changes], waiting: waits })} picked={picked?.key ?? null} onPick={pick} {threadOf} threads={activeThreads} {now} onAnswer={reply} nameOf={subjectName} onNew={newTaskHere} />
 			{:else if view === 'table'}
 				<InboxTable {items} bind:order={tableOrder} picked={picked?.key ?? null} {threadOf} {nameOf} onPick={pick} onDone={finish} onMenu={rowMenu} />
 			{:else if !listReady}
@@ -1229,9 +1296,11 @@
 						onMoveThread={arrange === 'threads' ? moveThreads : undefined}
 						onMoveTask={arrange === 'threads' ? moveTask : undefined}
 						onLater={(key, when) => {
-							const it = items.find((x) => x.key === key);
+							const it = [...items, ...waits].find((x) => x.key === key);
 							if (it) void laterAt(it, when);
 						}}
+						answerOf={at === 'inbox' ? answerOf : undefined}
+						onAnswer={answer}
 						bind:later
 						{sweeping}
 						{moving}
@@ -1277,17 +1346,15 @@
 				style:flex-basis={!listLeft && readerW ? `${readerShown}px` : undefined}
 				aria-label="Chosen"
 				aria-live="polite"
-				class:scene={atZero}
 				class:mapped={!!current?.question}
 			>
-				{#if atZero}
-					<div class="zero" transition:fade>
-						<Background position="70% 100%" />
-						<p class="zero-line lq">Nothing needs you today.</p>
-					</div>
-				{/if}
 				{#if current?.task}
 					<TaskDetail taskId={currentTaskId} {ask} />
+				{:else if current?.waiting}
+					{@const it = current}
+					{#key it.key}
+						<WaitingDetail waiting={it.waiting!} onDone={() => void finish(it)} onLater={(when) => void laterAt(it, when)} />
+					{/key}
 				{:else if current?.note}
 					<InsightDetail key={currentNoteKey} layout="pane" />
 				{:else if current?.question}
@@ -1334,8 +1401,6 @@
 					<div class="cal-pane">
 						<InboxCalendar stateKey={tab.id} {items} picked={popItem?.key ?? null} onPick={pick} {threadOf} threads={activeThreads} {now} lit={shownLit} onLink={(id) => (link = id)} bind:minutes={calMinutes} />
 					</div>
-				{:else if atZero}
-					<!-- The background fills the right side (above). -->
 				{:else if view === 'list'}
 					<!-- The list is already on the left, so the right side does not repeat it. -->
 					{#if sections.length > 0}
@@ -1696,17 +1761,6 @@
 		margin: 0 auto 16px;
 		border-radius: var(--radius-full);
 		padding: 0 16px;
-	}
-	.reader.scene {
-		position: relative;
-		overflow: hidden;
-		border-left-color: transparent;
-	}
-	.zero {
-		position: absolute;
-		inset: 0;
-		--strip-height: 40%;
-		--strip-mask: var(--window-scene-mask);
 	}
 	.zero-line {
 		position: absolute;
