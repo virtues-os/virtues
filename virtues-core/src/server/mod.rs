@@ -297,6 +297,10 @@ fn spawn_background(client: &Virtues, yjs_state: &yjs::YjsState) {
     // raise was first seen, so reading one writes nothing.
     crate::api::notes::spawn(pool.clone());
 
+    // Suggestions: every few minutes, withdraw the ones life has settled
+    // (you did it yourself, the thread ended, the moment passed).
+    crate::api::suggestions::spawn(pool.clone());
+
     // The setup pass, if it started and did not finish: it carries on where
     // its rows say it stopped. See `api::setup_pass`.
     crate::api::setup_pass::resume(pool.clone());

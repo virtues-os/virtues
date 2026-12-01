@@ -1,7 +1,7 @@
 # Inbox, Tasks and Threads: one home each
 
 **Status:** open. Slices 1 and 4 are built on `wave` (2026-11-30), slice 0 is
-done and slices 2 and 3 are built (2026-12-01); slices 5 to 9 are not
+done and slices 2, 3 and 5 are built (2026-12-01); slices 6 to 9 are not
 started. Written 2026-11-30 against `wave`, and revised the same day
 after an audit of the first draft.
 
@@ -342,6 +342,13 @@ Each has a default, which is what gets built if nothing else is said.
 5. **Suggestions withdraw themselves.** The morning pass re-checks each open
    suggestion against its gate and withdraws one whose condition no longer
    holds, writing the history line from open decision 3.
+   **Built 2026-12-01.** The re-check runs in a server loop every five
+   minutes (`suggestions::spawn`), not only in the morning pass, so a
+   suggestion leaves soon after life settles it. `withdraw_settled` ends an
+   open suggestion as `withdrawn` (migration 0143) when you added a task
+   like it yourself, you filed its record yourself, its thread ended or was
+   deleted, or its moment passed. The reason is kept in one sentence in
+   `withdrawn_reason`. Not built: showing that reason on the thread's page.
 6. **Why, and what you told it.** Each item carries a `why` sentence and its
    subjects (person, thread, kind). A rules table holds what you told your
    Inbox; the route and `inboxItems` apply it. Settings → Inbox lists the

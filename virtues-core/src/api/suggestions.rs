@@ -26,6 +26,12 @@
 //!   of at most [`MAX_WITHOUT_THREAD_A_DAY`] made today.
 //! - A task suggestion does not repeat a task you already have open.
 //! - A file suggestion names something that is not already in the thread.
+//!
+//! An open suggestion withdraws itself once life settles it
+//! ([`withdraw_settled`]): you added the task yourself, you filed the record
+//! yourself, its thread ended or was deleted, or its moment passed. It leaves
+//! the Inbox with no toast and keeps the reason in one sentence
+//! (`withdrawn_reason`). A loop checks every few minutes ([`spawn`]).
 
 use axum::{
     extract::{Path, State},
@@ -40,6 +46,9 @@ use crate::error::{Error, Result};
 use crate::ids::generate_id;
 use crate::server::AppState;
 use crate::types::Timestamp;
+
+/// How often the loop withdraws the suggestions life has settled.
+const WITHDRAW_EVERY_SECS: u64 = 5 * 60;
 
 /// The id prefix of a suggestion row.
 const PREFIX: &str = "sug";
@@ -527,6 +536,117 @@ async fn decide(pool: &PgPool, id: &str, status: &str) -> Result<()> {
     Ok(())
 }
 
+/// An open suggestion, with what the checks in [`withdraw_settled_at`] need.
+#[derive(sqlx::FromRow)]
+struct OpenRow {
+    id: String,
+    kind: String,
+    thread_id: Option<String>,
+    payload: sqlx::types::Json<Payload>,
+    until: Option<DateTime<Utc>>,
+    created_at: DateTime<Utc>,
+    /// The thread's state, or none when it has no thread or the thread is gone.
+    thread_state: Option<String>,
+    thread_gone: bool,
+}
+
+/// Why an open suggestion no longer applies, in one sentence to you, or
+/// `None` while it still does.
+fn settled(s: &OpenRow, now: DateTime<Utc>, titles: &[(String, DateTime<Utc>, bool)], filed: bool) -> Option<&'static str> {
+    if s.thread_gone {
+        return Some("The thread was deleted.");
+    }
+    let ended = s.thread_id.is_some() && !matches!(s.thread_state.as_deref(), Some("active" | "background"));
+    match Kind::parse(&s.kind) {
+        Some(Kind::Archive) if ended => return Some("You ended the thread yourself."),
+        _ if ended => return Some("The thread ended."),
+        Some(Kind::Task) => {
+            let title = fold(s.payload.title.as_deref().unwrap_or_default());
+            // A task like it that is open now, or that you made after the
+            // suggestion and may have finished already.
+            if !title.is_empty() && titles.iter().any(|(t, made, open)| fold(t) == title && (*open || *made >= s.created_at)) {
+                return Some("You added this task yourself.");
+            }
+        }
+        Some(Kind::File) if filed => return Some("You added this to the thread yourself."),
+        _ => {}
+    }
+    if s.until.is_some_and(|u| u <= now) {
+        return Some("Its moment passed.");
+    }
+    None
+}
+
+/// Withdraw every open suggestion that life has settled, and say how many.
+pub async fn withdraw_settled(pool: &PgPool) -> Result<u64> {
+    withdraw_settled_at(pool, Utc::now()).await
+}
+
+pub async fn withdraw_settled_at(pool: &PgPool, now: DateTime<Utc>) -> Result<u64> {
+    let open: Vec<OpenRow> = sqlx::query_as(
+        "SELECT s.id, s.kind, s.thread_id, s.payload, s.until, s.created_at,
+                CASE WHEN t.deleted_at IS NULL THEN t.state END AS thread_state,
+                (s.thread_id IS NOT NULL AND (t.id IS NULL OR t.deleted_at IS NOT NULL)) AS thread_gone
+           FROM app_suggestions s
+           LEFT JOIN app_threads t ON t.id = s.thread_id
+          WHERE s.status = 'open'",
+    )
+    .fetch_all(pool)
+    .await?;
+    let Some(oldest) = open.iter().map(|s| s.created_at).min() else { return Ok(0) };
+    let titles: Vec<(String, DateTime<Utc>, bool)> = sqlx::query_as(
+        "SELECT title, created_at, closed_at IS NULL FROM app_tasks WHERE closed_at IS NULL OR created_at >= $1",
+    )
+    .bind(oldest)
+    .fetch_all(pool)
+    .await?;
+
+    let mut withdrawn = 0;
+    for s in &open {
+        let filed = match (Kind::parse(&s.kind), s.thread_id.as_deref(), s.payload.route.as_deref()) {
+            (Some(Kind::File), Some(thread), Some(route)) => {
+                sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app_thread_items WHERE thread_id = $1 AND url = $2)")
+                    .bind(thread)
+                    .bind(route.trim())
+                    .fetch_one(pool)
+                    .await?
+            }
+            _ => false,
+        };
+        if let Some(reason) = settled(s, now, &titles, filed) {
+            withdrawn += sqlx::query(
+                "UPDATE app_suggestions SET status = 'withdrawn', decided_at = $3, withdrawn_reason = $2
+                  WHERE id = $1 AND status = 'open'",
+            )
+            .bind(&s.id)
+            .bind(reason)
+            .bind(now)
+            .execute(pool)
+            .await?
+            .rows_affected();
+        }
+    }
+    Ok(withdrawn)
+}
+
+/// Withdraws settled suggestions every few minutes, so one leaves the Inbox
+/// soon after life settles it.
+pub fn spawn(pool: PgPool) {
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(45)).await;
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(WITHDRAW_EVERY_SECS));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tick.tick().await;
+            match withdraw_settled(&pool).await {
+                Ok(0) => {}
+                Ok(n) => tracing::debug!(n, "suggestions: withdrew settled"),
+                Err(e) => tracing::warn!(error = %e, "suggestions: withdrawing settled suggestions failed"),
+            }
+        }
+    });
+}
+
 // ── HTTP ────────────────────────────────────────────────────────────────────
 
 /// GET /api/suggestions: the open suggestions the Inbox lists.
@@ -664,6 +784,69 @@ mod tests {
             sqlx::query_as("SELECT title, thread_id FROM app_tasks WHERE id = $1").bind(&task_id).fetch_one(&pool).await.unwrap();
         assert_eq!(title, "Reply to Maya");
         assert_eq!(thread_id.as_deref(), Some("nb_sp"));
+        assert!(list_open(&pool).await.unwrap().is_empty());
+    }
+
+    /// A suggestion leaves on its own once life settles it, with the reason,
+    /// and stays while it still applies.
+    #[sqlx::test]
+    async fn a_suggestion_withdraws_itself_once_life_settles_it(pool: PgPool) {
+        for id in ["nb_task", "nb_file", "nb_end", "nb_wait"] {
+            thread(&pool, id).await;
+        }
+        let made = |p: Proposed| match p {
+            Proposed::Made(id) => id,
+            other => panic!("passes the gate: {other:?}"),
+        };
+        let task_id = made(propose(&pool, task("nb_task", "Reply to Maya")).await.unwrap());
+        let file_id = made(
+            propose(
+                &pool,
+                NewSuggestion {
+                    kind: Kind::File,
+                    thread_id: Some("nb_file".into()),
+                    sentence: "Add the lease email to this thread?".into(),
+                    evidence: vec![Evidence { text: "Email from David Okafor".into(), route: "/record/communication_email/e2".into() }],
+                    payload: Payload { route: Some("/record/communication_email/e2".into()), ..Default::default() },
+                    until: None,
+                },
+            )
+            .await
+            .unwrap(),
+        );
+        let end_id = made(propose(&pool, task("nb_end", "Book the hall")).await.unwrap());
+        let wait_id = made(propose(&pool, task("nb_wait", "Call the plumber")).await.unwrap());
+
+        // Nothing has happened yet: all four stay.
+        assert_eq!(withdraw_settled(&pool).await.unwrap(), 0);
+
+        // You add the task yourself, file the email yourself, and end a thread.
+        sqlx::query("INSERT INTO app_tasks (id, origin, title, thread_id) VALUES ('task_mine', 'owner', 'reply to Maya.', 'nb_task')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO app_thread_items (thread_id, url) VALUES ('nb_file', '/record/communication_email/e2')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE app_threads SET state = 'finished', archived_at = now() WHERE id = 'nb_end'")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        assert_eq!(withdraw_settled(&pool).await.unwrap(), 3);
+        let reasons: Vec<(String, String, Option<String>)> =
+            sqlx::query_as("SELECT id, status, withdrawn_reason FROM app_suggestions ORDER BY id").fetch_all(&pool).await.unwrap();
+        let of = |id: &str| reasons.iter().find(|r| r.0 == id).map(|r| (r.1.clone(), r.2.clone())).unwrap();
+        assert_eq!(of(&task_id), ("withdrawn".into(), Some("You added this task yourself.".into())));
+        assert_eq!(of(&file_id), ("withdrawn".into(), Some("You added this to the thread yourself.".into())));
+        assert_eq!(of(&end_id), ("withdrawn".into(), Some("The thread ended.".into())));
+        assert_eq!(of(&wait_id), ("open".into(), None));
+        assert_eq!(list_open(&pool).await.unwrap().len(), 1);
+
+        // Its moment passing withdraws it too.
+        sqlx::query("UPDATE app_suggestions SET until = now() - interval '1 hour' WHERE id = $1").bind(&wait_id).execute(&pool).await.unwrap();
+        assert_eq!(withdraw_settled(&pool).await.unwrap(), 1);
         assert!(list_open(&pool).await.unwrap().is_empty());
     }
 }
