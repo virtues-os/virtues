@@ -678,10 +678,12 @@
       // Mobile takes an early return on IS_MOBILE — a platform check, because
       // what differs is not a missing command but the destination itself (the
       // SPA under this same origin vs a navigation to the loopback).
-      async function finishPairing(say) {
+      async function finishPairing(say, reached = true) {
         // The server took this install's code, so its next launch can race
-        // the probe like any install that has reached its server.
-        markInstallVerified();
+        // the probe like any install that has reached its server. A scanned
+        // handoff never spoke to the server itself, so it counts only once its
+        // first request was answered.
+        if (reached) markInstallVerified();
         if (IS_MOBILE) {
           // `__VIRTUES_PAIRED__` was baked false when this window was built and
           // a reload does not re-bake it, so the SPA's first-run permission
@@ -838,6 +840,10 @@
       // A decoder that runs everywhere costs 251K and removes the whole class.
       let scanStream = null;
       let scanRaf = 0;
+      // The last code that failed. The scanner skips it, so a code that can't
+      // pair is not sent again on the next frame: each try counts against the
+      // server's limit on pairing attempts, and the loop also hid the error.
+      let lastFailedScan = null;
 
       function stopScan() {
         if (scanRaf) { cancelAnimationFrame(scanRaf); scanRaf = 0; }
@@ -895,8 +901,10 @@
           // `environment` = the back camera. A phone pointed at a laptop screen
           // is always using the back one; asking for it by name avoids opening
           // the selfie camera and looking broken.
+          // A handoff code is dense, so ask for more than WebKit's default
+          // 640x480 or the code may never read.
           stream = await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: 'environment' },
+            video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } },
           });
         } catch (e) {
           err.textContent =
@@ -930,7 +938,7 @@
               // `dontInvert`: our code is dark-on-light, and asking jsQR to also
               // try the inverted reading doubles the per-frame cost for nothing.
               const found = window.jsQR(img.data, w, h, { inversionAttempts: 'dontInvert' });
-              if (found && found.data) {
+              if (found && found.data && found.data !== lastFailedScan) {
                 handled = true;
                 stopScan();
                 return acceptScanned(found.data);
@@ -942,7 +950,20 @@
         scanRaf = requestAnimationFrame(tick);
       }
 
+      async function scanAgain(payload, said) {
+        lastFailedScan = payload;
+        await renderScan();
+        const err = document.getElementById('scanerr');
+        if (err) err.textContent = said;
+      }
+
       async function acceptScanned(payload) {
+        // A handoff is JSON and the server's own code is a pair line. Anything
+        // else, such as the code to get the app, is not sent anywhere.
+        if (!Router.splitPasted(payload) && !String(payload).trim().startsWith('{')) {
+          return scanAgain(payload,
+            "That code isn't for pairing. Scan the pairing code on your computer, or the one your server printed.");
+        }
         searchGen++;
         app.innerHTML = `
           <h1>Pairing</h1>
@@ -961,7 +982,14 @@
             });
             if (!status.paired) throw new Error('Pairing did not complete. Run virtues pair on your server and scan the new code.');
           } else {
-            await invoke('plugin:reach|pair_handoff_accept', { payload });
+            const status = await invoke('plugin:reach|pair_handoff_accept', { payload });
+            // The server answered and refused this phone's key: the computer
+            // cancelled the code. A pairing kept now would never connect.
+            if (status && status.session === 'rejected') {
+              try { await invoke('plugin:reach|forget'); } catch { /* already gone */ }
+              throw new Error('That code was cancelled on your computer. Make a new code there and scan it.');
+            }
+            return finishPairing('Paired', !!(status && status.reachable));
           }
           return finishPairing('Paired');
         } catch (e) {
@@ -971,9 +999,7 @@
           // same way (Router.pairError); a handoff's error is already words.
           const raw = e && e.message ? e.message : e;
           const said = line ? Router.pairError(raw, { address: line.address, device: THIS_DEVICE }).text : String(raw);
-          await renderScan();
-          const err = document.getElementById('scanerr');
-          if (err) err.textContent = said;
+          await scanAgain(payload, said);
         }
       }
 

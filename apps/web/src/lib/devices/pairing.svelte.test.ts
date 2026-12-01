@@ -69,25 +69,76 @@ describe('pairing a phone', () => {
 		expect(api.revokeDevice).toHaveBeenCalledTimes(1);
 	});
 
-	it('denies the code and revokes the handoff device when cancelled', async () => {
+	it('denies the code when cancelled, and revokes the handoff device a minute later if no phone came', async () => {
 		const p = new DevicePairing(() => {});
 		await p.start('ios', 'iPhone');
 		p.cancel();
 		expect(api.pairDeny).toHaveBeenCalledWith('tok_1');
-		expect(api.revokeDevice).toHaveBeenCalledWith('dev_1');
 		expect(bridge.closePairDoor).toHaveBeenCalled();
 		expect(p.phase).toBe('idle');
+		expect(api.revokeDevice).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(api.revokeDevice).toHaveBeenCalledWith('dev_1');
 	});
 
-	it('expires after five minutes, as the server does, and undoes the code', async () => {
+	it('keeps the handoff device of a phone that arrived after the sheet closed', async () => {
 		const p = new DevicePairing(() => {});
 		await p.start('ios', 'iPhone');
-		await vi.advanceTimersByTimeAsync(299_000);
+		p.cancel();
+		api.listDevices.mockResolvedValue({ devices: [{ id: 'dev_1', last_seen_at: '2026-01-01T00:00:00Z' }] });
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(api.revokeDevice).not.toHaveBeenCalled();
+	});
+
+	it('expires when the server does, and undoes the code', async () => {
+		const p = new DevicePairing(() => {});
+		await p.start('ios', 'iPhone');
+		await vi.advanceTimersByTimeAsync(294_000);
 		expect(p.phase).toBe('waiting');
+		expect(p.secondsLeft).toBe(1);
 		await vi.advanceTimersByTimeAsync(1_000);
 		expect(p.phase).toBe('expired');
 		expect(api.pairDeny).toHaveBeenCalledWith('tok_1');
+		expect(api.revokeDevice).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(60_000);
 		expect(api.revokeDevice).toHaveBeenCalledWith('dev_1');
+	});
+
+	it('still succeeds for a phone that scanned just before the code expired', async () => {
+		const paired = vi.fn();
+		const p = new DevicePairing(paired);
+		await p.start('ios', 'iPhone');
+		await vi.advanceTimersByTimeAsync(295_000);
+		expect(p.phase).toBe('expired');
+		api.listDevices.mockResolvedValue({ devices: [{ id: 'dev_1', last_seen_at: '2026-01-01T00:00:00Z' }] });
+		await vi.advanceTimersByTimeAsync(2_000);
+		expect(paired).toHaveBeenCalledWith('dev_1');
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(api.revokeDevice).not.toHaveBeenCalled();
+	});
+
+	it('counts down by the clock, so a computer that slept shows what is left', async () => {
+		const p = new DevicePairing(() => {});
+		await p.start('ios', 'iPhone');
+		expect(p.secondsLeft).toBe(295);
+		vi.setSystemTime(Date.now() + 200_000);
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(p.secondsLeft).toBe(94);
+		p.cancel();
+	});
+
+	it('says when this computer cannot reach the server', async () => {
+		const p = new DevicePairing(() => {});
+		await p.start('ios', 'iPhone');
+		api.listDevices.mockRejectedValue(new Error('offline'));
+		await vi.advanceTimersByTimeAsync(4_000);
+		expect(p.unreachable).toBe(false);
+		await vi.advanceTimersByTimeAsync(2_000);
+		expect(p.unreachable).toBe(true);
+		api.listDevices.mockResolvedValue({ devices: [{ id: 'dev_1', last_seen_at: null }] });
+		await vi.advanceTimersByTimeAsync(2_000);
+		expect(p.unreachable).toBe(false);
+		p.cancel();
 	});
 
 	it('undoes a code minted after it was cancelled', async () => {

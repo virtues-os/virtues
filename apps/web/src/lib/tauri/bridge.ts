@@ -1214,19 +1214,15 @@ export type HandoffOutcome =
 /**
  * Does this error read as "the command never reached our code"?
  *
- * Tauri rejects a command absent from the plugin ACL before any of our Rust
- * runs, so the message is the framework's, not ours. Matching it is imprecise
- * by nature — but the classification only picks the WORDING. Both branches
- * surface something; neither returns to the silent null this replaces.
+ * Tauri refuses a command the app doesn't have, or that its ACL doesn't
+ * allow, before any of our Rust runs, and its message names the command
+ * ("… pair_handoff_create not allowed …", "command … not found"). Our own
+ * errors never name it, so a connection error that happens to say "not found"
+ * is not read as an old app.
  */
-function readsAsMissingCommand(message: string): boolean {
+function readsAsMissingCommand(message: string, command: string): boolean {
 	const m = message.toLowerCase();
-	return (
-		m.includes('not allowed') ||
-		m.includes('acl') ||
-		m.includes('not found') ||
-		m.includes('unknown command')
-	);
+	return m.includes(command) && (m.includes('not allowed') || m.includes('not found'));
 }
 
 /**
@@ -1256,6 +1252,6 @@ export async function createPairHandoff(label?: string): Promise<HandoffOutcome>
 	} catch (e) {
 		const error = e instanceof Error ? e.message : String(e);
 		console.warn('[Tauri] pair_handoff_create failed:', e);
-		return readsAsMissingCommand(error) ? { kind: 'too-old' } : { kind: 'failed', error };
+		return readsAsMissingCommand(error, 'pair_handoff_create') ? { kind: 'too-old' } : { kind: 'failed', error };
 	}
 }

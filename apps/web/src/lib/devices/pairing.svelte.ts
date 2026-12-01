@@ -26,6 +26,12 @@
  * Success is the token being redeemed, or, for the handoff, the enrolled
  * device reporting a `last_seen_at`. Enrollment leaves that column NULL; if
  * pairing ever reports success the moment it starts, check that column first.
+ *
+ * A phone that scanned stores its pairing before its first request reaches
+ * the server, and over the relay that request can take 10 to 20 seconds. So a
+ * handoff key the sheet lets go of (closed, expired, replaced) is revoked only
+ * after ARRIVAL_GRACE_MS, and only if its phone never arrived. Revoking it at
+ * once stranded a phone that was still arriving.
  */
 import * as api from '$lib/api/client';
 import { closePairDoor, createPairHandoff, openPairDoor, type HandoffOutcome } from '$lib/tauri/bridge';
@@ -49,10 +55,45 @@ export function handoffReason(u: Exclude<HandoffOutcome, { kind: 'ok' | 'no-shel
 	return "This Mac couldn't make a code for any network.";
 }
 
+/** What a pairing page says while `unreachable` is set. */
+export function unreachableLine(device: string): string {
+	return `This computer can't reach your server right now. Your ${device} can still pair, but this page won't see it.`;
+}
+
 /** How long a code lasts, in seconds. The server expires a code minted from
  *  an app after AUTHORIZED_REDEEM_TTL_MIN (five minutes, api/pair.rs), so the
  *  countdown and the door last as long. */
 const CODE_SECS = 300;
+
+/** The countdown ends this much before the server's expiry, which started a
+ *  request's trip earlier, at mint. */
+const EXPIRY_MARGIN_MS = 5_000;
+
+/** How long a handoff key the sheet let go of stays allowed for a phone that
+ *  is still arriving. If this never runs (the app quit), the server revokes
+ *  enrolled keys that never connected after 15 minutes. */
+const ARRIVAL_GRACE_MS = 60_000;
+
+/** Failed status checks in a row before the sheet says this computer can't
+ *  reach the server. Checks run every two seconds. */
+const UNREACHABLE_AFTER = 3;
+
+type DeviceList = { devices?: { id: string; last_seen_at?: string | null }[] };
+
+/** Whether the server has seen `deviceId`. Null when it couldn't be asked. */
+async function arrived(deviceId: string): Promise<boolean | null> {
+	const list = await api.listDevices<DeviceList>().catch(() => null);
+	if (!list) return null;
+	return !!list.devices?.find((d) => d.id === deviceId)?.last_seen_at;
+}
+
+/** Revoke a handoff key after the grace, unless its phone has arrived. Not
+ *  tied to any sheet, so it still runs after the sheet is gone. */
+function revokeUnlessArrived(deviceId: string): void {
+	setTimeout(async () => {
+		if ((await arrived(deviceId)) !== true) void api.revokeDevice(deviceId);
+	}, ARRIVAL_GRACE_MS);
+}
 
 /** idle: nothing minted · starting: minting · waiting: the code is out ·
  *  expired: nobody used it in time · failed: `error` says why. */
@@ -72,11 +113,19 @@ export class DevicePairing {
 	 *  without it, someone on a network that keeps the two devices apart reads
 	 *  the missing code as a missing feature. */
 	handoffUnavailable = $state<Exclude<HandoffOutcome, { kind: 'ok' | 'no-shell' }> | null>(null);
+	/** The last few status checks failed: this computer can't reach the
+	 *  server. The phone may still pair. */
+	unreachable = $state(false);
 
 	/** The device the handoff enrolled, revoked if the phone never dials in. */
 	private handoffDeviceId: string | null = null;
 	private timer: ReturnType<typeof setInterval> | null = null;
 	private poll: ReturnType<typeof setInterval> | null = null;
+	/** Ends the wait for a phone that scanned just before the code expired. */
+	private grace: ReturnType<typeof setTimeout> | null = null;
+	/** When the code stops working, in this computer's clock. */
+	private deadline = 0;
+	private failedChecks = 0;
 	/** Bumped by `cancel`, so a start still awaiting the server stops there. */
 	private run = 0;
 
@@ -122,6 +171,9 @@ export class DevicePairing {
 		try {
 			const pairing = await api.initiatePairing(deviceType, displayName);
 			if (run !== this.run) return this.undo(pairing.source_id, null);
+			// The server's five minutes started at mint, not when the door
+			// and the handoff code below are ready.
+			this.deadline = Date.now() + CODE_SECS * 1000 - EXPIRY_MARGIN_MS;
 			this.pairing = pairing;
 			if (deviceType === 'ios') {
 				const door = await openPairDoor(CODE_SECS);
@@ -145,11 +197,13 @@ export class DevicePairing {
 		}
 	}
 
-	/** Stop, and undo whatever nobody redeemed. Safe to call at any time. */
+	/** Stop, and undo whatever nobody redeemed. Safe to call at any time. A
+	 *  handoff key gets the grace for a phone still arriving. */
 	cancel(): void {
 		this.run++;
 		this.stop();
-		this.undo(this.pairing?.source_id ?? null, this.handoffDeviceId);
+		this.undo(this.pairing?.source_id ?? null, null);
+		if (this.handoffDeviceId) revokeUnlessArrived(this.handoffDeviceId);
 		this.reset();
 	}
 
@@ -160,16 +214,17 @@ export class DevicePairing {
 			// alone, so its own signal is checked first.
 			if (this.handoffDeviceId) {
 				const id = this.handoffDeviceId;
-				const devices = await api
-					.listDevices<{ devices?: { id: string; last_seen_at?: string | null }[] }>()
-					.catch(() => null);
+				const seen = await arrived(id);
 				if (run !== this.run) return;
-				if (devices?.devices?.find((d) => d.id === id)?.last_seen_at) return this.succeed(id);
+				if (seen === null) return this.failedCheck();
+				if (seen) return this.succeed(id);
 			}
-			const sourceId = this.pairing?.source_id;
-			if (!sourceId) return;
+			// After expiry only a phone that already scanned can still arrive.
+			const sourceId = this.phase === 'waiting' ? this.pairing?.source_id : null;
+			if (!sourceId) return this.reached();
 			const status = await api.getPairingStatus(sourceId);
 			if (run !== this.run) return;
+			this.reached();
 			if (status.status === 'active') this.succeed(sourceId);
 			else if (status.status === 'revoked') {
 				this.stop();
@@ -178,7 +233,18 @@ export class DevicePairing {
 			}
 		} catch (e) {
 			console.error('Failed to check pairing status:', e);
+			if (run === this.run) this.failedCheck();
 		}
+	}
+
+	private failedCheck(): void {
+		this.failedChecks++;
+		if (this.failedChecks >= UNREACHABLE_AFTER) this.unreachable = true;
+	}
+
+	private reached(): void {
+		this.failedChecks = 0;
+		this.unreachable = false;
 	}
 
 	/** One way in was used, so the other is undone: a phone that typed the
@@ -194,24 +260,37 @@ export class DevicePairing {
 		this.onPaired(id);
 	}
 
+	/** Counts down to `deadline` by the clock, so a computer that slept
+	 *  shows what is really left. */
 	private startTimer(): void {
-		this.secondsLeft = CODE_SECS;
-		this.timer = setInterval(() => {
-			this.secondsLeft--;
+		const tick = () => {
+			this.secondsLeft = Math.max(0, Math.ceil((this.deadline - Date.now()) / 1000));
 			if (this.secondsLeft > 0) return;
-			// Don't leave a code or an enrolled key live because someone
-			// walked away. The server's own expiry is the backstop.
-			this.stop();
-			this.undo(this.pairing?.source_id ?? null, this.handoffDeviceId);
-			this.handoffDeviceId = null;
+			// Don't leave a code live because someone walked away. A phone
+			// that scanned just now keeps being looked for, through the grace.
+			if (this.timer) clearInterval(this.timer);
+			this.timer = null;
+			this.undo(this.pairing?.source_id ?? null, null);
 			this.phase = 'expired';
-		}, 1000);
+			const id = this.handoffDeviceId;
+			if (!id) return this.stop();
+			this.grace = setTimeout(() => {
+				this.stop();
+				this.handoffDeviceId = null;
+				void arrived(id).then((seen) => {
+					if (seen !== true) void api.revokeDevice(id);
+				});
+			}, ARRIVAL_GRACE_MS);
+		};
+		tick();
+		this.timer = setInterval(tick, 1000);
 	}
 
 	private stop(): void {
 		if (this.timer) clearInterval(this.timer);
 		if (this.poll) clearInterval(this.poll);
-		this.timer = this.poll = null;
+		if (this.grace) clearTimeout(this.grace);
+		this.timer = this.poll = this.grace = null;
 	}
 
 	/** Deny an unredeemed code, revoke an unused handoff device, and close
@@ -231,5 +310,7 @@ export class DevicePairing {
 		this.handoffQr = null;
 		this.handoffUnavailable = null;
 		this.handoffDeviceId = null;
+		this.unreachable = false;
+		this.failedChecks = 0;
 	}
 }
