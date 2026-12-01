@@ -717,6 +717,12 @@
           "markdownDescription": "Enables the open_full_disk_access command without any pre-configured scope."
         },
         {
+          "description": "Enables the open_inspector command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-inspector",
+          "markdownDescription": "Enables the open_inspector command without any pre-configured scope."
+        },
+        {
           "description": "Enables the ota_check_now command without any pre-configured scope.",
           "type": "string",
           "const": "allow-ota-check-now",
@@ -985,6 +991,12 @@
           "type": "string",
           "const": "deny-open-full-disk-access",
           "markdownDescription": "Denies the open_full_disk_access command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_inspector command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-inspector",
+          "markdownDescription": "Denies the open_inspector command without any pre-configured scope."
         },
         {
           "description": "Denies the ota_check_now command without any pre-configured scope.",

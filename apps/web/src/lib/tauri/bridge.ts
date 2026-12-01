@@ -990,6 +990,30 @@ export async function startDictation(): Promise<void> {
 	}
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Web Inspector
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** The surface that added `open_inspector` (lib.rs `COMMAND_SURFACE_VERSION`). */
+export const INSPECTOR_SURFACE = 25;
+
+/** Whether this shell can open Web Inspector on its own window. */
+export async function canOpenInspector(): Promise<boolean> {
+	if (!isMacOS || isIOS) return false;
+	return shellSupports(INSPECTOR_SURFACE);
+}
+
+/** Open Web Inspector on this window, for recording a slow page in Timelines. */
+export async function openInspector(): Promise<void> {
+	const invoke = await getInvoke();
+	if (!invoke) return;
+	try {
+		await invoke('open_inspector');
+	} catch (e) {
+		console.error('[Tauri] Failed to open the inspector:', e);
+	}
+}
+
 /** The surface that added the phone's `plugin:audio|start_dictation`. */
 export const PHONE_DICTATION_SURFACE = 24;
 

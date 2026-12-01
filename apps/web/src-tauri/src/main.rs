@@ -905,6 +905,15 @@ fn close_permission_tile(app: AppHandle, return_to_app: bool) {
     let _ = (app, return_to_app);
 }
 
+/// Open Web Inspector on the window that asks (⌥⇧⌘I in the web app). Release
+/// builds carry Tauri's `devtools` feature for this, so a slow page can be
+/// recorded in Timelines in the app itself rather than in a browser beside
+/// it. Only someone at this Mac can press it, and the page is theirs.
+#[tauri::command]
+fn open_inspector(window: tauri::WebviewWindow) {
+    window.open_devtools();
+}
+
 /// Start the Mac's own dictation in whatever has focus — the composer, when
 /// its mic button asks. This is the Edit menu's "Start Dictation…" sent down
 /// the responder chain, so the words are Apple's: on the device, streaming
@@ -2081,6 +2090,7 @@ fn main() {
             close_permission_tile,
             start_dictation,
             stop_dictation,
+            open_inspector,
             set_summon_shortcut,
             browser_login,
             browser_login_user_agent,

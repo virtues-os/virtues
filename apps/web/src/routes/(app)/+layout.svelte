@@ -51,6 +51,8 @@
 		bundleUpdateReady,
 		shellIdentity,
 		canDictate,
+		canOpenInspector,
+		openInspector,
 	} from "$lib/tauri/bridge";
 	import { beginDictation, endDictation, dictationListening } from "$lib/tauri/dictation";
 	import { shortcuts } from "$lib/shortcuts/registry.svelte";
@@ -303,6 +305,19 @@
 				run: () => windowShellStore.cycleTab(-1),
 			},
 		);
+
+		// ⌥⇧⌘I opens Web Inspector in the Mac app, release builds included,
+		// so a slow page can be recorded where it is slow.
+		void canOpenInspector().then((yes) => {
+			if (!yes) return;
+			shortcuts.register({
+				id: "dev.inspector",
+				keys: "mod+alt+shift+i",
+				label: "Open Web Inspector",
+				group: "Window",
+				run: () => void openInspector(),
+			});
+		});
 
 		// ⌘D starts the Mac's dictation in the focused field, or in the chat
 		// field when nothing is focused, and a second ⌘D stops it. It binds
