@@ -147,22 +147,6 @@ pub fn enroll_request(
     Ok(raw)
 }
 
-/// Split a raw HTTP/1 response into (status, body).
-pub fn split_response(resp: &[u8]) -> Result<(u16, String)> {
-    let split = resp
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .ok_or_else(|| anyhow!("malformed response from box (no header terminator)"))?;
-    let head = String::from_utf8_lossy(&resp[..split]);
-    let status = head
-        .lines()
-        .next()
-        .and_then(|l| l.split_whitespace().nth(1))
-        .and_then(|c| c.parse::<u16>().ok())
-        .ok_or_else(|| anyhow!("malformed status line from box"))?;
-    Ok((status, String::from_utf8_lossy(&resp[split + 4..]).to_string()))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -222,14 +206,5 @@ mod tests {
             .expect("content-length");
         let body = s.split("\r\n\r\n").nth(1).unwrap();
         assert_eq!(body.len(), len, "Content-Length must match the body");
-    }
-
-    #[test]
-    fn split_response_reads_status_and_body() {
-        let (status, body) =
-            split_response(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}").unwrap();
-        assert_eq!(status, 200);
-        assert_eq!(body, "{}");
-        assert!(split_response(b"no terminator here").is_err());
     }
 }

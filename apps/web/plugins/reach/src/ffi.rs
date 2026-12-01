@@ -310,7 +310,7 @@ pub extern "C" fn virtues_report_push_address(address: *const c_char) -> i32 {
       let Ok(resp) = client.request(&raw).await else {
         return -3;
       };
-      match virtues_reach_client::handoff::split_response(&resp) {
+      match virtues_reach_client::http::split_response(&resp) {
         Ok((status, _)) if (200..300).contains(&status) => 0,
         Ok((status, body)) => {
           tracing::warn!(status, body = %body, "box refused push-address report");

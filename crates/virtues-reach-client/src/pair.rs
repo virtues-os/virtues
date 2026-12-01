@@ -373,7 +373,7 @@ async fn exchange_over_relay(
         .map_err(|e| refused_or_unreachable(&e.to_string()))?;
     let _ = send.finish();
     conn.close(0u32.into(), b"done");
-    crate::handoff::split_response(&resp)
+    crate::http::split_response(&resp)
 }
 
 /// A relay failure in the words the app matches on. A server without

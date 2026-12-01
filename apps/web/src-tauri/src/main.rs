@@ -1226,29 +1226,7 @@ fn get_blocking(path: &str) -> Option<(u16, String)> {
         .ok()?;
     let mut raw = Vec::new();
     let _ = s.read_to_end(&mut raw);
-    let raw = String::from_utf8_lossy(&raw);
-    let (head, body) = raw.split_once("\r\n\r\n")?;
-    let status: u16 = head.lines().next()?.split_whitespace().nth(1)?.parse().ok()?;
-    let body = if head.to_ascii_lowercase().contains("transfer-encoding: chunked") {
-        dechunk(body)?
-    } else {
-        body.to_string()
-    };
-    Some((status, body))
-}
-
-/// Undo HTTP/1.1 chunked framing. `None` on anything malformed.
-fn dechunk(mut rest: &str) -> Option<String> {
-    let mut out = String::new();
-    loop {
-        let (size, after) = rest.split_once("\r\n")?;
-        let size = usize::from_str_radix(size.split(';').next()?.trim(), 16).ok()?;
-        if size == 0 {
-            return Some(out);
-        }
-        out.push_str(after.get(..size)?);
-        rest = after.get(size..)?.strip_prefix("\r\n")?;
-    }
+    virtues_reach_client::http::split_response(&raw).ok()
 }
 
 /// Record a failed check or stage: bump the shared counter, remember the
@@ -2523,11 +2501,5 @@ mod notice_tests {
         let seen: std::collections::HashMap<String, std::time::Instant> = [("attention:source:google".to_string(), start)].into();
         assert!(fresh_notices(&seen, start + std::time::Duration::from_secs(120), true, &list).is_empty());
         assert_eq!(fresh_notices(&seen, start + super::NOTICE_AGAIN_AFTER, true, &list).len(), 1);
-    }
-
-    #[test]
-    fn dechunk_joins_chunks_and_rejects_garbage() {
-        assert_eq!(dechunk("4\r\n[{\"k\r\n3\r\n\":1\r\n2\r\n}]\r\n0\r\n\r\n").as_deref(), Some("[{\"k\":1}]"));
-        assert_eq!(dechunk("zz\r\nnope\r\n"), None);
     }
 }

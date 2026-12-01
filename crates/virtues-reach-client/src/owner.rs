@@ -86,13 +86,14 @@ pub fn parse_nonce_response(status: u16, body: &str) -> Result<Option<String>> {
             None => anyhow!("Your server couldn't start the check. Try again."),
         });
     }
-    let v: serde_json::Value = serde_json::from_str(body).context("decode the proof nonce")?;
-    let nonce = v
-        .get("nonce")
-        .and_then(|n| n.as_str())
+    // As above, the parser's own message goes to the log, not to the owner.
+    let nonce = serde_json::from_str::<serde_json::Value>(body)
+        .map_err(|e| tracing::warn!(error = %e, body, "owner proof: the nonce reply isn't JSON"))
+        .ok()
+        .and_then(|v| v.get("nonce").and_then(|n| n.as_str()).map(str::to_string))
         .filter(|n| !n.is_empty())
         .ok_or_else(|| anyhow!("Your server sent an answer this app couldn't read. Update the app."))?;
-    Ok(Some(nonce.to_string()))
+    Ok(Some(nonce))
 }
 
 #[cfg(test)]
@@ -168,8 +169,19 @@ mod tests {
         let raw = parse_nonce_response(502, "<html>bad gateway</html>").unwrap_err().to_string();
         assert!(!raw.contains("html"), "{raw}");
         assert!(parse_nonce_response(200, r#"{"nonce":""}"#).is_err());
+        let garbled = parse_nonce_response(200, "64\r\n{}").unwrap_err().to_string();
+        assert!(!garbled.contains("trailing"), "{garbled}");
         let raw = String::from_utf8(nonce_request()).unwrap();
         assert!(raw.starts_with("POST /api/owner-proof/nonce HTTP/1.1\r\n"));
         assert!(raw.ends_with("\r\n\r\n"));
+    }
+
+    #[test]
+    fn a_chunked_nonce_reply_reads() {
+        // The box's real reply shape: 100 bytes of JSON, sent chunked.
+        let json = format!(r#"{{"expires_in_seconds":60,"nonce":"{}"}}"#, "0f".repeat(32));
+        let raw = format!("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{json}\r\n0\r\n\r\n", json.len());
+        let (status, body) = crate::http::split_response(raw.as_bytes()).unwrap();
+        assert_eq!(parse_nonce_response(status, &body).unwrap(), Some("0f".repeat(32)));
     }
 }
