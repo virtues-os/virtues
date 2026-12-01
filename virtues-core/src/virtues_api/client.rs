@@ -817,7 +817,7 @@ impl BearerClient {
     /// Whether a model call from a skill's program may go out. A program gets
     /// its run's id as [`SKILL_RUN_ENV`]; the server's own calls have none
     /// and are never refused here. The program's skill must list the slots it
-    /// calls in `models:` (agents/plan/applet-removal-plan.md, rule 2), and
+    /// calls in `models:` (agents/build/skill-shape.md, rule 2), and
     /// the run must be under its per-run spending limit, which nothing else
     /// checks for a program.
     ///

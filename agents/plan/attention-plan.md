@@ -294,8 +294,8 @@ be able to trigger Thursday's *rewrite* without being able to trigger Thursday's
 
 Preconditions before any revision queue is switched on:
 
-1. **A narrate-only path the applet uses.** `--narrate-only` exists as a CLI flag
-   (`cli/mod.rs`); the catch-up applet runs the whole chain.
+1. **A narrate-only path the skill uses.** `--narrate-only` exists as a CLI flag
+   (`cli/mod.rs`); the catch-up skill runs the whole chain.
 2. **The loop must converge.** Catch-up runs hourly and takes one day per tick.
    With no note dedup and no worth gate, a nightly pass that re-dirties days
    produces a stable oscillation of up to 24 Chat-slot narrations per day,
@@ -341,7 +341,7 @@ In dependency order:
    literal (explicit date/time in owner-sent text, thread continuing across the
    event, calendar title match). Feed them to the dossier as **intention** lines,
    under the calendar rules.
-7. **`refs_fingerprint` + narrate-only in the applet**, with a worth gate and a
+7. **`refs_fingerprint` + narrate-only in the skill**, with a worth gate and a
    per-horizon call ceiling. Only after step 6 produces refs worth revising for.
 
 Still undecided:

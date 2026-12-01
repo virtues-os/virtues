@@ -7,7 +7,7 @@
 //! writes `<state root>/user/<name>/`; one with a skill's existing name
 //! changes only the keys it sends, in that skill's own file, or in a shipped
 //! skill's override. The check runs before anything is written, and
-//! reconcile then rebuilds the row from the file (agents/plan/
+//! reconcile then rebuilds the row from the file (agents/archive/
 //! applet-shape.md, slice 8).
 //!
 //! A skill set up here starts on, with no step for the owner to approve

@@ -585,7 +585,7 @@ new messages.
 
 **What it cost.** One migration (`app_skill_taken`, and `after` among the
 triggers a run row may name), one trigger form in the skill reader with its
-lines in `skills/AUTHORING.md` and `agents/plan/applet-shape.md`, and the
+lines in `skills/AUTHORING.md` and `agents/build/skill-shape.md`, and the
 runner calling the scheduler when a run ends (`run_ended` in
 `skill_runner/mod.rs`). A skipped `after` start is remembered in memory, so
 a restart forgets it and the skill's own schedule picks the work up. A run

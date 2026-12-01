@@ -23,7 +23,7 @@ pub const LEGACY_SCHEMA_FILE: &str = "schema.sql";
 
 /// Subdirectory holding the numbered versions, in a `manifest.toml` folder.
 // TODO(2026-10-27): drop with the manifest.toml reader (slice 4 of
-// agents/plan/applet-shape.md).
+// agents/archive/applet-shape.md).
 pub const SCHEMA_DIR: &str = "schema";
 
 /// The same, in a `SKILL.md` folder.
@@ -516,7 +516,7 @@ const FORBIDDEN_WORDS: &[&str] = &["select", "set_config", "ts_stat"];
 
 /// Textual guards. The DDL runs as the server's role, so this is the
 /// boundary until the skill has its own login (slice 9 of
-/// agents/plan/applet-shape.md): every statement is one [`STATEMENTS`]
+/// agents/archive/applet-shape.md): every statement is one [`STATEMENTS`]
 /// allows, nothing is quoted (a quoted `"public"."x"` hides its schema) or
 /// dollar-quoted, nothing reads data, and every schema-qualified identifier
 /// is the skill's own schema.

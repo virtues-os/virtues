@@ -1,11 +1,17 @@
 # Task, skill, site: the three words people see
 
+> Archived 2026-11-30. Every slice was built. Slice D's repeating tasks were
+> removed with agent tasks, and the code's word changed to skill
+> ([record/skill-rename.md](../record/skill-rename.md)). The three words and
+> the rule that tells them apart are in
+> [build/skill-shape.md](../build/skill-shape.md).
+
 Everything the server runs or shows used to be called an applet. People now
 see three words: a **task** is work that gets done, a **skill** is how a task
 is done, and a **site** is something that exists at an address. The owner
 chose these on 2026-11-21. Nothing on screen says "applet". On 2026-11-29
 the code's word changed to skill as well; that work is
-[applet-removal-plan.md](applet-removal-plan.md).
+[record/skill-rename.md](../record/skill-rename.md).
 
 This plan replaces `sites-plan.md`. Slices 1 to 5 of that plan and the Jobs
 page are built on `wave`, under words that were right for one day. This plan
@@ -193,7 +199,7 @@ slice G run.
 
 ### Slice D: the assistant's tasks that repeat
 
-Agent tasks were removed on 2026-11-29, with the standing row this slice added; see [applet-removal-plan.md](applet-removal-plan.md#removing-agent-tasks).
+Agent tasks were removed on 2026-11-29, with the standing row this slice added; see [record/skill-rename.md](../record/skill-rename.md).
 
 The first cut is built on wave (2026-11-21). The server side is covered by
 tests that run the migration. It was also run once against a scratch database
@@ -253,7 +259,7 @@ Left:
 - **An applet that stops being a task** (it gains a view) keeps its row.
 - **The overdue and due-today counts** are still in the assistant's prompt
   line. They are about your own tasks and belong to
-  [tasks-plan.md](tasks-plan.md).
+  [tasks-plan.md](../plan/tasks-plan.md).
 - **`sql_query`'s catalog** does not list `applet_id`.
 
 ### Slice E: Sites holds only sites
@@ -517,7 +523,7 @@ In the owner's words where he said them.
 | 2026-11-22 | The dot cloud is removed, so no site comes with the server. | He picked "Remove the dot cloud" over listing it in Sites. |
 | 2026-11-22 | A one-time request names its model and not where it runs. | He picked "Model only": "Runs on Standard." |
 | 2026-11-22 | "Agent" stays for an outside AI tool connected to a Mac, with the tool's own name where it is known. | "I like 'agent' and or the agents name too" |
-| 2026-11-22 | He asked for the code and the database to stop saying applet, and after an audit decided on one row per folder with no table per word. Whether the code's word changes is open in [applet-removal-plan.md](applet-removal-plan.md). | "I think we should rename for sites & tasks as such and rm applets", then "Yes, one row" |
+| 2026-11-22 | He asked for the code and the database to stop saying applet, and after an audit decided on one row per folder with no table per word. Whether the code's word changes is open in [record/skill-rename.md](../record/skill-rename.md). | "I think we should rename for sites & tasks as such and rm applets", then "Yes, one row" |
 
 Three decisions of 2026-11-20 are replaced by these: "Jobs" as the name for
 the server's work, "everything you set up is a site", and "something with no
@@ -577,10 +583,10 @@ view is a site".
   [applet-shape.md](applet-shape.md) and
   [applets-next-plan.md](applets-next-plan.md) describe them. Changes to
   the file format (`gate:`, `models:`) are in
-  [applet-removal-plan.md](applet-removal-plan.md).
+  [record/skill-rename.md](../record/skill-rename.md).
 - Your own tasks and one-time requests stay as
-  [tasks-plan.md](tasks-plan.md) describes them. Its "Recurring requests"
+  [tasks-plan.md](../plan/tasks-plan.md) describes them. Its "Recurring requests"
   item is slice D here.
-- One-time reminders stay with [reminders-plan.md](reminders-plan.md).
-- Hosting a site on the open web is [publishing-plan.md](publishing-plan.md).
-- Renaming code, tool names, ids and stored names, which [applet-removal-plan.md](applet-removal-plan.md) plans.
+- One-time reminders stay with [reminders-plan.md](../plan/reminders-plan.md).
+- Hosting a site on the open web is [publishing-plan.md](../plan/publishing-plan.md).
+- Renaming code, tool names, ids and stored names, which [record/skill-rename.md](../record/skill-rename.md) plans.

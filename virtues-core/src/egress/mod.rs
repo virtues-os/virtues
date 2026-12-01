@@ -18,7 +18,7 @@
 //!   for the check and the connection;
 //! - records every request, allowed or refused, with its byte counts.
 //!
-//! The design is in agents/plan/applet-shape.md under Network.
+//! The design is in agents/build/skill-shape.md under Network.
 
 pub mod policy;
 

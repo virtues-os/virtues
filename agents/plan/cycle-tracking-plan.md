@@ -120,7 +120,7 @@ whole batch would fail, and the phone retries a failed batch forever (see
 
 ## The privacy gate
 
-- **The grant loop undoes any `REVOKE`.** `ensure_applet_db_grants`
+- **The grant loop undoes any `REVOKE`.** `ensure_skill_db_grants`
   (`server/faces.rs`) grants SELECT on every `data_%` relation to
   `virtues_view_reader` at every boot. It now skips every ontology marked
   `ModelAccess::OwnerOptIn` and revokes them explicitly. The role is created in

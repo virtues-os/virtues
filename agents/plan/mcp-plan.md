@@ -25,22 +25,22 @@ slice.
 |---|---|---|
 | **Tool** | A verb the model or a person can call. Native, or provided by a connection. | Native: `crates/virtues-registry/src/tools.rs`. Connection: listed from its MCP server at runtime. |
 | **Connection** | An account the box holds a credential for, plus the tools it provides. Some connections also sync data; an MCP connection only provides tools. | A `credentials` row of kind `connection`, keyed by the connection's short name, with the server's address in its metadata. |
-| **Applet** | A skill folder (`applet-shape.md` in this directory): instructions, plus an optional trigger, run step, tables and view. It uses the tools its `allowed-tools` names. | `skills/` when shipped, the state root when authored. |
+| **Skill** | A skill folder ([build/skill-shape.md](../build/skill-shape.md)): instructions, plus an optional trigger, run step, tables and view. It uses the tools its `allowed-tools` names. | `skills/` when shipped, the state root when authored. |
 
-A view (`view.html`, called a face in today's code) is a file in an applet's
+A view (`view.html`, called a face in today's code) is a file in a skill's
 folder. It is not a fourth noun. A tool result from a connection can also
 carry a view, under the MCP Apps extension; that is the same thing arriving
 from a server.
 
-Applets use a connection's tools. An applet does not call another applet:
-applets share data through tables, as decided for data triggers.
+Skills use a connection's tools. A skill does not call another skill:
+skills share data through tables, as decided for data triggers.
 
 ## What exists today
 
 - **The box serves MCP at `/api/mcp`** (slice 1,
   `virtues-core/src/server/api/mcp.rs`). `MCP_TOOLS` in `tools/mod.rs`
   lists `sql_query`, `semantic_search`, `get_page_content`, `create_page`,
-  `edit_page`, `sql_write` and `applet`, and `mcp_allows` limits each call
+  `edit_page`, `sql_write` and `skill`, and `mcp_allows` limits each call
   to what a CLI verb could send.
 - **Agents reach it two ways** (slice 2): the Mac app's binary as a stdio
   bridge over iroh, paired as an `agent` device, or `virtues mcp` on the box
@@ -50,15 +50,15 @@ applets share data through tables, as decided for data triggers.
   (`crates/virtues-registry/src/sql_catalog.rs`) lists and the reader login
   `virtues_view_reader` is granted: the `data_` and `wiki_` tables, pages,
   tasks, threads, and the titles and message text of chats with Virtues.
-  The same login serves applet views and applet `run: sql`, so a table
+  The same login serves skill views and skill gates, so a table
   added for agents is readable there too.
 - **The box is an MCP client** for one service at a time (slices 3 and 4):
   a chat's `connection` tool hands the service's tools to a Lite-slot
-  worker, and applets name a connection's tools in `allowed-tools`.
+  worker, and skills name a connection's tools in `allowed-tools`.
 - **One tool table, one executor.** Every tool is a `ToolConfig`;
   `ToolExecutor::execute` (`virtues-core/src/tools/executor.rs`) dispatches by
   name. Callers get a named allowlist in `tools/mod.rs` (`CLI_TOOLS`,
-  `CLI_WRITE_TOOLS`, `MCP_TOOLS`, `SUBAGENT_TOOLS`, the applet and request
+  `CLI_WRITE_TOOLS`, `MCP_TOOLS`, `SUBAGENT_TOOLS`, the skill and request
   lists). The `ToolType::Mcp` variant in the registry's `tools.rs` is unused.
 - **How the box authenticates** (`virtues-core/src/middleware/auth.rs`): a
   proven iroh peer that is an allowlisted device, a caller on the console
@@ -155,19 +155,19 @@ A server that leaves out the labels gets no prompt on a delete and a receipt
 on every call. That is the server's choice, and the featured list is why it
 matters which servers come first.
 
-### Applets and connections
+### Skills and connections
 
-An applet names a connection's tools in `allowed-tools`, by tool or by
+A skill names a connection's tools in `allowed-tools`, by tool or by
 connection (`linear__*`), and a run gets the ones its file names of the
-connections the box holds a sign-in for. There is no approval per applet:
-applet-shape.md decided on 2026-10-28 that an applet can do what chat can,
+connections the box holds a sign-in for. There is no approval per skill:
+[archive/applet-shape.md](../archive/applet-shape.md) decided on 2026-10-28 that a skill can do what chat can,
 and an owner switch per connection went with the host switches. `call_tool`
-still refuses an applet run's call to a tool its file does not name, before
+still refuses a skill run's call to a tool its file does not name, before
 reaching the service, and a tool its server labels destructive is never
 offered to a run, because no one is there to confirm it.
 
 Chat already holds all three legs through `browse` and `send_imessage`, and a
-connection adds another. Applet-shape.md leaves chat's leak paths out of
+connection adds another. [build/skill-shape.md](../build/skill-shape.md) leaves chat's leak paths out of
 scope, and so does this plan.
 
 ### Which servers
@@ -202,10 +202,10 @@ one table, as the CLI plan intended.
 What it exposes:
 
 - **Tier 1** (the owner's own machine): the CLI's read and write sets,
-  `applet` setup and run included, because the owner is present in that
+  `skill` setup and run included, because the owner is present in that
   agent's session. That was the CLI plan's decision and it carries over.
 - **Tier 2 and 3** (a lab's servers calling in): reads plus pages and tasks.
-  No applet writes and no `sql_write`.
+  No skill writes and no `sql_write`.
 - **Never, at any tier:** `send_imessage`, `browse`, `shell`,
   `generate_image` or connection tools. An outside agent holds the data, reads outside text and
   has its own ways out, and the box cannot apply the Rule of Two inside
@@ -287,8 +287,8 @@ name.
   `calendar_event`, with an undo window like `send_imessage`'s outbox. They
   need their own plan and wider Google scopes.
 - **Ingest over MCP.** See above.
-- **Applet views as MCP Apps.** Making `view.html` speak the MCP Apps
-  protocol would let an applet's view render inside Claude or ChatGPT, and a
+- **Skill views as MCP Apps.** Making `view.html` speak the MCP Apps
+  protocol would let a skill's view render inside Claude or ChatGPT, and a
   connection's MCP App render in our chat. Do it when the view bridge next
   changes; it is listed as slice 6 so it is not lost.
 
@@ -302,15 +302,15 @@ name.
    `protected_routes`, and a layer of its own puts the `AuthUser` into the
    request so the `audit = "mcp_tool"` line names the device. `MCP_TOOLS`
    and `mcp_allows` in `tools/mod.rs` allow the CLI's reads and writes and
-   `applet` list, get, check, setup and run. Calls run with `console: true`,
-   so an applet run is a manual run, and a setup gets the default daily spend
+   `skill` list, get, check, setup and run. Calls run with `console: true`,
+   so a skill run is a manual run, and a setup gets the default daily spend
    cap, now one function (`skill_setup::with_default_spend_cap`) shared with
-   `virtues applet put`. A request carrying any `Origin` is refused, which
+   `virtues skill put`. A request carrying any `Origin` is refused, which
    keeps browser pages off the route; the Host check is off, since the iroh
    key authenticates. Checked against a scratch core with MCP Inspector
-   2.12.0: tools/list, a query, an applet list and a page created over MCP;
+   2.12.0: tools/list, a query, a skill list and a page created over MCP;
    a legacy `initialize` and a 2026-07-28 `server/discover`; `shell` and an
-   applet delete refused; an `Origin` answered 403.
+   skill delete refused; an `Origin` answered 403.
 2. **The Mac bridge.** Built 2026-10-26.
    - Migration 0064 adds the `agent` device kind to `app_device` and to
      `app_pair_token.intended_kind`. In `middleware/auth.rs`, a proven peer
@@ -339,7 +339,7 @@ name.
      audit line records as `agent_key`.
    - Checked against a scratch core: an agent paired with the same pairing
      call the app makes; MCP Inspector 2.12.0 drove the built app binary over
-     stdio for tools/list, a query and a refused applet delete, with the audit
+     stdio for tools/list, a query and a refused skill delete, with the audit
      line naming the agent device; the agent's key got 403 on `/api/pages`
      and `/api/devices`. `virtues mcp`, and `agent-exec` with
      `SSH_ORIGINAL_COMMAND=mcp`, were driven the same way, and the audit line
@@ -349,7 +349,7 @@ name.
      `authorized_keys` line set to `restrict` and the forced command. The
      agent user has no sudo, and a shell command over the key was refused.
      Not yet checked: the sheet inside a built Mac app, and Claude Code
-     building an applet through the bridge away from home, the test the CLI
+     building a skill through the bridge away from home, the test the CLI
      plan set for its verbs.
 3. **One MCP connection: Linear** (the owner's pick, 2026-10-26). Done when
    a chat files an issue on it and the chat shows the receipt.
@@ -424,20 +424,20 @@ name.
      sending it to `virtues-signin://done` when the sign-in carries
      `sheet=1`. Not yet run on a phone: whether a source's return to
      `:7117` loads inside the sheet is the open question.
-4. **Connections in applets.** Built on wave: `allowed-tools` takes
+4. **Connections in skills.** Built on wave: `allowed-tools` takes
    `linear__*` and `linear__save_comment`; an unattended run is offered the
    named, non-destructive tools of the connections the box holds; and
-   `call_tool` refuses an applet run's call to anything outside that, before
-   reaching the service. The owner's switch per applet (migration 0071) was
-   removed on 2026-10-28 in applet-shape.md's slice 9, and migration 0075
+   `call_tool` refuses a skill run's call to anything outside that, before
+   reaching the service. The owner's switch per skill (migration 0071) was
+   removed on 2026-10-28 in slice 9 of [archive/applet-shape.md](../archive/applet-shape.md), and migration 0075
    drops the `app_applets.connections` column.
-   Not yet run against a real service from an applet. A turn `/name` starts
+   Not yet run against a real service from a skill. A turn `/name` starts
    does not get connection tools; it has the chat's `connection` tool if
-   the applet lists it. Owner-added URLs from Settings remain.
+   the skill lists it. Owner-added URLs from Settings remain.
 5. **Tier 2.** The SNI router (shared with publishing wave 3), the box as an
    authorization server, the approve-in-the-app flow, the token class, the
    tier 2 allowlist and the terms flag. Tier 3's setting follows from it.
-6. **MCP Apps** for applet views and for connection results.
+6. **MCP Apps** for skill views and for connection results.
 
 ## Open
 

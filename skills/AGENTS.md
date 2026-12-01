@@ -12,7 +12,7 @@ A skill is a short file, `SKILL.md` in the
 [Agent Skills](https://agentskills.io/specification) format: a name, a
 one-sentence description, and optionally when it starts, a SQL check that
 runs first, and a prompt. The design is
-[agents/plan/applet-shape.md](../agents/plan/applet-shape.md).
+[agents/build/skill-shape.md](../agents/build/skill-shape.md).
 
 The in-box assistant writes skills with the `skill` tool's `setup` action.
 Its description is the whole instruction the assistant gets (`SKILL_ACTIONS`

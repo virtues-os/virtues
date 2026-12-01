@@ -290,7 +290,7 @@ path: symphonia decode, a Rust fbank front-end, then tract.
     holds.
   - The ONNX file is 25 MB, too big for `include_bytes!`. Fetch it with a
     pinned SHA in the release build, as the QAIRT libraries are fetched, and
-    ship it next to `applets-bin/`.
+    ship it next to `skills-bin/`.
 - **Front-end: this is where the first spike went wrong, so it is pinned
   exactly.**
   - Kaldi fbank: 80 bins, 25/10 ms, povey window, pre-emphasis 0.97, DC

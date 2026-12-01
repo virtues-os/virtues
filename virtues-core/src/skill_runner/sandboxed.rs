@@ -24,7 +24,7 @@
 //!   records every request on the run, where the owner sees it.
 //!
 //! Shipped code keeps running directly as the box user, outside all of this.
-//! The design is in agents/plan/applet-shape.md, under "What a skill may
+//! The design is in agents/build/skill-shape.md, under "What a skill may
 //! do".
 
 use std::path::{Path, PathBuf};

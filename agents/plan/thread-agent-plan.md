@@ -273,7 +273,7 @@ week it runs there before release.
 - **Who makes a background thread.** The first one has to be suggested from
   records in no thread ("Keep track of the car?"), which also needs the run
   over what is in no thread.
-- **One run per thread.** The applet runner starts one run with one budget. It
+- **One run per thread.** The skill runner starts one run with one budget. It
   needs a run per thread, each with its own limit and a stop on steps.
 - **Nothing pushes.** APNs sends nothing today (`reminders-plan.md`).
 - **How a passed date looks on a task.** A quiet mark: the date in a muted
@@ -311,7 +311,7 @@ How it runs:
    `set_thread_status` and `make_suggestion`, a $0.05 ceiling per run and a
    $0.20 ceiling across a rolling day. The prompt lives in
    `thread_pass.rs`, like the request runner's; there is no skill file and no
-   change to the applet runner.
+   change to the skill runner.
 4. **The two tools** (`tools/thread_pass.rs`) work only inside a pass over
    their own thread. Evidence is a pack handle or a record as
    `<kind>/<id>`; the server writes each evidence line from the real row.

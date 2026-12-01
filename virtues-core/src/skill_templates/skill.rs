@@ -5,7 +5,7 @@
 //! under `metadata`, where every value is a string. The body is the prompt.
 //! [`parse`] reads one into the catalog's [`Template`], which reconcile, the
 //! runner and the scheduler use. The format and every key are described in
-//! agents/plan/applet-shape.md.
+//! agents/build/skill-shape.md.
 //!
 //! Every problem is returned as a sentence, and the loader refuses the folder
 //! when there is any. A `metadata` key or a tool name this build does not
@@ -217,7 +217,7 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
     };
     let gate = meta("gate").and_then(|v| check_gate_sql(v, &mut errors));
     // TODO(2026-11-29): remove `run: sql` once release A has rewritten saved
-    // skills to `gate:` (agents/plan/applet-removal-plan.md, slice 1). Until
+    // skills to `gate:` (agents/record/skill-rename.md, slice 1). Until
     // then a skill saved on a server with `run: sql …` keeps working.
     let run_sql = match (gate, run_as_gate) {
         (Some(_), Some(_)) => {

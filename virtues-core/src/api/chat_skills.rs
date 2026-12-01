@@ -68,7 +68,7 @@ pub const ADMIN_SKILL: &str = "admin";
 pub const DEEP_RESEARCH_SKILL: &str = "deep-research";
 
 /// The step ceiling for a turn a skill starts. The format has no key for
-/// it (agents/plan/applet-shape.md keeps steps internal), so the skill's
+/// it (agents/build/skill-shape.md keeps steps internal), so the skill's
 /// `limit` in dollars and minutes is what bounds a turn; sixty is what admin
 /// work needed as a mode.
 const MAX_STEPS: u32 = 60;

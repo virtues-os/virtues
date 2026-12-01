@@ -10,7 +10,7 @@ now-tier items still open. The Mac pane's half of slice 6 and slice 7 are
 planned. Before `0f5feff2b` reaches staging, read "Release order" below.
 
 The box keeps every secret its owner has, in one table: the sessions and
-tokens its syncs use, the box's own keys, named keys that applets need (API
+tokens its syncs use, the box's own keys, named keys that skills need (API
 keys, webhook tokens), sign-ins for other services' MCP servers, and the
 owner's saved passwords. Settings → Keys shows the syncs' sign-ins and the
 named keys, Sources shows the MCP connections, Drive → Passwords shows saved
@@ -31,18 +31,18 @@ which needed somewhere to keep site sessions.
 - **`virtues.env`**: `VIRTUES_ENCRYPTION_KEY`, which encrypts the table, and
   `DATABASE_URL`, which reaches it. Both stay there: neither can live inside
   the table it unlocks. `box_env::path` is the one resolver for the file
-  (`<data dir>/virtues.env`, from the install manifest). The applet runtime
+  (`<data dir>/virtues.env`, from the install manifest). The skill runtime
   (`skills/src/lib.rs`) and `relay.rs` still read the default path, under a
   dated TODO in `box_env.rs`.
 - **Developer overrides in the environment.** `VIRTUES_API_KEY` is a dev
   override of the box's linked key, read at five call sites in four files:
   `virtues_api/client.rs`, `api/subscription.rs` (twice), `maps/sync.rs`, and
-  `skill_runner/mod.rs`, which passes it to shipped applets only. A box keeps
+  `skill_runner/mod.rs`, which passes it to shipped skills only. A box keeps
   the real key as the `virtues_api` source row. `AI_GATEWAY_API_KEY` is read
   in core only by tests that spend real money. These stay environment
   variables. They are not owner secrets.
 - **Per-box files.** The door key and shared pages, a sandboxed run's env and
-  credential files (`<data dir>/applet-env`), a backup or restore's staging
+  credential files (`<data dir>/skill-env`), a backup or restore's staging
   folder, and the backup recipient. `box_files.rs` lists them, and
   `virtues reset` reads that list.
 
@@ -52,11 +52,11 @@ which needed somewhere to keep site sessions.
 
 | `kind` | Holds | `key` | Value | Read by |
 |---|---|---|---|---|
-| `source` | a sync's session or tokens | source id (`x`) | JSON: `{jar}`, named fields, or OAuth tokens | that source's applets |
+| `source` | a sync's session or tokens | source id (`x`) | JSON: `{jar}`, named fields, or OAuth tokens | that source's skills |
 | `box` | the box's own keys | name (`iroh_secret_key`) | the bare string | core only |
-| `env` | a named key an applet needs | variable name (`OPENAI_API_KEY`) | the bare string | applets that declare it; Settings → Keys through `GET /api/keys/:name/value`, with the owner proof |
+| `env` | a named key a skill needs | variable name (`OPENAI_API_KEY`) | the bare string | skills that declare it; Settings → Keys through `GET /api/keys/:name/value`, with the owner proof |
 | `login` | a saved password | site origin (`https://example.com`) | JSON: `{username, password, notes}` | Drive → Passwords through `GET /api/passwords/:id/secret`, with the owner proof |
-| `connection` | the sign-in for another service's MCP server | the connection's short name, the prefix of its tool names | OAuth tokens, refreshed by rmcp | `tools/connection.rs`, when the chat or an allowed applet calls that service's tools |
+| `connection` | the sign-in for another service's MCP server | the connection's short name, the prefix of its tool names | OAuth tokens, refreshed by rmcp | `tools/connection.rs`, when the chat or an allowed skill calls that service's tools |
 
 Two `source` keys are the box's own: `virtues_api` (the subscription key) and
 `__byo_ai_key__` (the owner's AI provider key). Two hand-kept lists hide them
@@ -97,27 +97,27 @@ change for it, because `kind` already says which rows it would cover.
 ## Who can read what
 
 - **Shipped code acts as the owner; other code runs in the sandbox.** Shipped
-  applet code runs directly as the box user and can do what the owner can do.
+  skill code runs directly as the box user and can do what the owner can do.
   Code from an import or written by the assistant runs in a transient unit
   (`skill_runner/sandboxed.rs`): a throwaway user, the box's data hidden, no
   network unless the owner allowed hosts on its page, the restricted writer
   login for SQL, and only the keys it declares. A release build without
   systemd refuses to run it.
-- **An applet gets the values it declares, as environment variables.** An
-  applet's `SKILL.md` lists `secrets: OPENAI_API_KEY` under `metadata`; the
+- **A skill gets the values it declares, as environment variables.** An
+  skill's `SKILL.md` lists `secrets: OPENAI_API_KEY` under `metadata`; the
   runner reads those `env` rows and sets them for that run alone. The box key
-  goes only to the shipped applets in `VAULT_KEY_APPLETS`
+  goes only to the shipped skills in `VAULT_KEY_SKILLS`
   (`skill_templates/skill.rs`), a list in the code that no folder can join.
   An undeclared value is never passed. A declared one that is missing fails
-  the run with "Add OPENAI_API_KEY in Settings, under Keys." Any applet gets
-  the keys it declares, with no allow per applet: on 2026-10-28 the owner
-  dropped the per-applet allow decided the day before, along with every other
-  per-applet permission ([plan/applet-shape.md](applet-shape.md)). The Keys
-  page shows which applets use each key.
+  the run with "Add OPENAI_API_KEY in Settings, under Keys." Any skill gets
+  the keys it declares, with no allow per skill: on 2026-10-28 the owner
+  dropped the per-skill allow decided the day before, along with every other
+  per-skill permission ([archive/applet-shape.md](../archive/applet-shape.md)). The Keys
+  page shows which skills use each key.
 - **A model sees names, never values.** It can know that a key or a login
   exists, so a chat can say "you have a GitHub token" or ask the owner to add
   one. The owner types the value into Settings. `sql_query` runs as
-  `virtues_view_reader` and sandboxed applet SQL as `virtues_skill_writer`.
+  `virtues_view_reader` and sandboxed skill SQL as `virtues_skill_writer`.
   Neither login has a privilege on `credentials`, `app_pair_token`,
   `app_setup_phrase`, `app_publications` or `app_device`, and tests in
   `database/restricted.rs` pin that, including SQL that resets its own role
@@ -126,17 +126,17 @@ change for it, because `kind` already says which rows it would cover.
   the logins' passwords, and it runs from the installer, first boot,
   `virtues migrate` and `virtues restore`. The Browser pane shows a filled
   password, one-time-code or card field as "(filled, value hidden)" in a
-  snapshot and as dots in a screenshot. Applet `schema_sql` is an open hole in
+  snapshot and as dots in a screenshot. Skill `schema_sql` is an open hole in
   this rule; see Open.
-- **The admin applet is the one exception** (decided 2026-10-27). A chat turn
-  of the admin applet (`/admin`, or agentMode `admin`, or `sudo` from an older
+- **The admin skill is the one exception** (decided 2026-10-27). A chat turn
+  of the admin skill (`/admin`, or agentMode `admin`, or `sudo` from an older
   app) runs bash on the box with passwordless sudo, and its SQL runs as the
   server's role, so it can reach every secret on the box. Its shell starts
   from a clean environment, so the server's variables are not inherited, and
   `virtues backup --init-key` asks first, the way deletes do (`37c526afa`).
   Reads never ask. The description the owner sees in the `/` menu and the
   chip says it can read every saved password and key and that what it reads
-  goes to the AI model (`d053b6e61`). An unshipped applet named `sudo` is
+  goes to the AI model (`d053b6e61`). An unshipped skill named `sudo` is
   refused, and one named `admin` is left out of the `/` menu, so neither can
   start it (`d053b6e61`).
 - **Five actions need the app's own signature** (decided 2026-10-27, built in
@@ -146,8 +146,8 @@ change for it, because `kind` already says which rows it would cover.
   seven routes: `GET /api/passwords/:id/secret`, `GET /api/keys/:name/value`,
   `POST /api/devices/enroll-peer`, `POST /api/pair/mint`,
   `POST /api/pair/mint-collector`, and `POST` and
-  `DELETE /api/settings/byo-key`. Importing an applet package was a sixth
-  until the import left the app on 2026-10-28 (applet-shape.md, slice 9).
+  `DELETE /api/settings/byo-key`. Importing a skill package was a sixth
+  until the import left the app on 2026-10-28 ([archive/applet-shape.md](../archive/applet-shape.md), slice 9).
   The box hands out a one-time nonce (`POST /api/owner-proof/nonce`), and the
   app signs it with the device key, the same signing
   `crates/virtues-reach-client/src/owner.rs` does for an offline box, over a
@@ -170,7 +170,7 @@ change for it, because `kind` already says which rows it would cover.
   terminal alone may carry the proof in its `owner_proof` query parameter,
   signed over `GET /ws/terminal`; `POST /api/terminal/paste` takes the
   header. `POST /api/chat` takes the header when the turn resolves to the
-  admin applet (`ChatMode::is_sudo`), and so does the Allow on one of its
+  admin skill (`ChatMode::is_sudo`), and so does the Allow on one of its
   commands (`POST /api/chats/:id/permissions` with a `sudo:` grant). An app
   that still asks for `sudo` mode is told to update. Start over
   (`POST /api/pair/reopen-onboarding`), which revokes every device, needs
@@ -220,13 +220,13 @@ carries `0f5feff2b` refuses its reveal, pair and AI key requests.
 1. **One table** (`72b40f7e3`). `kind` added, `source_id` renamed to `key`,
    `box_secrets` folded in as `kind = 'box'` and dropped. Every other
    statement on `credentials` names `kind = 'source'`, which also stopped an
-   applet from being handed a box key through its `credential_id`.
+   skill from being handed a box key through its `credential_id`.
 2. **Sessions with an expiry** (`cf27154c8`; the connect form's half in
    `163af1ed8`). A sign-in in the Mac pane hands over `jar`, every cookie with its domain, path, expiry and flags,
    beside the old named fields, so boxes that have not upgraded keep working.
    The box drops Cloudflare's cookies, sets `expires_at` from the source's
    login cookies, and attention warns three days before a session ends.
-   Applets read `jar` first and fall back to the old fields
+   Skills read `jar` first and fall back to the old fields
    (`virtues_skills::cookie`, `cookie_header`). `domain` arrives without a
    leading dot, because the Mac's cookie store does not keep whether a
    cookie was host-only; anything loading `jar` into a browser treats a
@@ -237,8 +237,8 @@ carries `0f5feff2b` refuses its reveal, pair and AI key requests.
    and makes `(kind, key)` unique for both. The installer no longer creates
    the unused `secrets/` directory. `source` and `login` rows keep their own
    paths, since a site can have several of each.
-4. **Declared keys** (`bac2a0657`; the applet page's "Keys it needs"
-   section in `163af1ed8`). `secrets` under `metadata` in an applet's
+4. **Declared keys** (`bac2a0657`; the skill page's "Keys it needs"
+   section in `163af1ed8`). `secrets` under `metadata` in a skill's
    `SKILL.md`; the runner sets the declared `env` values for each run and fails a run
    missing one with the Settings sentence. The loader drops names the box
    sets itself. A sandboxed run gets its environment from a 0600
@@ -250,7 +250,7 @@ carries `0f5feff2b` refuses its reveal, pair and AI key requests.
    trimmed; `GET /api/keys/:name/value` is for when the owner asks to see
    one. The chat's context gets a `keys` line with names only. Settings →
    Keys has the sign-ins (each opens Sources) and the keys grid with the
-   applets that use each.
+   skills that use each.
 6. **Saved logins, box and page** (`d2e306f5a`, page in `163af1ed8`).
    `login` rows: `key` is the site's origin, `name` the host without
    `www.`, and the sealed JSON holds username, password and notes.
@@ -272,7 +272,7 @@ the exception to the first rule, handled under "Release order".
 Built on 2026-10-27 and 10-28. The audit's "Status on 2026-10-28" table maps
 each item to its commit and says which are still open.
 
-- The owner proof on eight routes, seven once the applet import left the
+- The owner proof on eight routes, seven once the skill import left the
   app, and `virtues sudo` removed (`0f5feff2b`);
   an app below surface 15 says to update, and a pairing whose record does
   not load stays paired (`7a3054101`).
@@ -280,7 +280,7 @@ each item to its commit and says which are still open.
   seed is in the Keychain (`2a3ebeeef`).
 - The `Host` check, `no-store` on secret and pair routes, and message
   attachments served sandboxed (`9705ab8c5`, `078b0ad55`).
-- The admin applet's clean shell and `--init-key` ask (`37c526afa`), its
+- The admin skill's clean shell and `--init-key` ask (`37c526afa`), its
   description and reserved name (`d053b6e61`), and the recovery key kept
   off the Terminal's history (`f6e541881`).
 - Model SQL refuses without its login, installs and restores set the
@@ -292,7 +292,7 @@ each item to its commit and says which are still open.
 - A restore reaches its stage through the folder it opened, never its
   name, unpacks only regular files, refuses every link it finds there,
   gives `pg_restore` the dump on stdin, and renames the env file over a
-  link at `virtues.env` (`d6c5fbe2f`). It recreates the lake and applet
+  link at `virtues.env` (`d6c5fbe2f`). It recreates the lake and skill
   folders itself and fills them the same way, and writes the env file
   through the folder it opened (`6d4a408df`).
 - Per-box secret files in one list, and leftover run files swept at the
@@ -306,7 +306,7 @@ each item to its commit and says which are still open.
   (`a96faee9d`, `955df8b38`, `55bbefa72`). The box looks up a Google
   grant's account address itself, so a reconnect to another Google account
   adds a row; the proxy reads no Gmail or Calendar data (`fdd037f4a`).
-- Applet `schema_sql` limited to table and index statements
+- Skill `schema_sql` limited to table and index statements
   (`2d24fd854`). This narrows the hole and does not close it; see Open.
 - The runbook (`95eb83553`, `f6e541881`), the Keys page count
   (`95eb83553`), and the dead credential code: `credentials/types.rs`
@@ -331,18 +331,18 @@ each item to its commit and says which are still open.
 
 ## Open
 
-- **Applet schema DDL runs as the server's role on the main pool.** That
+- **Skill schema DDL runs as the server's role on the main pool.** That
   includes a `check_only` setup the model can call with no allow, whose
   Postgres errors come back to the model. `2d24fd854` refuses the
   statements and functions known to read another table, but the DDL still
   runs as the server's role, so any function a `CHECK` or `DEFAULT` calls
   runs with that role's rights. A text check is not a boundary. The fix is a
-  DDL login that owns only the `applet_*`
+  DDL login that owns only the `skill_*`
   schemas and has no privilege on `public`, `data_*`, `wiki_*` or `app_*`,
   connected the way `database::restricted` connects (never `SET ROLE`), with
   `EXECUTE` on functions in those schemas revoked from `PUBLIC`. One login
-  for all applet DDL, not one per applet: [plan/applet-shape.md](applet-shape.md)
-  dropped a login per applet on 2026-10-28, and nothing plans this one yet.
+  for all skill DDL, not one per skill: [archive/applet-shape.md](../archive/applet-shape.md)
+  dropped a login per skill on 2026-10-28, and nothing plans this one yet.
 - **Drive downloads with `?disposition=inline`** still serve the stored type
   at the box origin with no sandbox CSP (`server/api/drive.rs`). The chat
   file handler is sandboxed by its own rule. Both should move onto
@@ -360,7 +360,7 @@ each item to its commit and says which are still open.
   whose Keychain refused the move, the seed also stays in `box.json`.
   Android keeps it in the app's private storage.
 - **A swapped lake makes the hand-back miss.** Restore fills the lake and
-  applet folders through the folder it opened, then hands them back with
+  skill folders through the folder it opened, then hands them back with
   `chown -R` by path. If code running as the service user moves the filled
   folder aside before that, the hand-back changes the folder at the name and
   the restored one stays root's: the box cannot write its lake until

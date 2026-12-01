@@ -63,7 +63,7 @@ From the spike and the audits. Each is owned by a slice below.
    HTML lacks the attribute, or `h2` parses as level 1; Tiptap's code mark
    excludes every other mark (the contract sets `excludes: "code"`); UniqueID
    must skip remote transactions or every client rewrites ids.
-8. **HTML has no self-closing custom elements;** `<virtues-applet .../>`
+8. **HTML has no self-closing custom elements;** `<virtues-site .../>`
    swallows what follows. Ingest refuses it by name.
 9. **A result written into the page after a wait races undo and every
    device.** A paste that waited on the server's converter, or an upload that
@@ -126,7 +126,7 @@ Tree pages are created only by tests and the flag in this slice.
 - **Writers that send markdown** convert it through the contract's converter
   and write block ops, reporting notes: `api::pages::create_page` (the
   model's `create_page`, `POST /api/pages`, the CLI's `page new`, the morning
-  examen applet, deep research), `YjsState::append_markdown` behind
+  examen skill, deep research), `YjsState::append_markdown` behind
   `POST /api/pages/:id/append` (the PDF pane's "send highlight to page",
   `PdfPane.svelte`, which writes user pages), and `edit_page`'s fallback when
   Yjs is unavailable. `PUT /api/pages/:id` refuses `content` for a tree page.
@@ -142,8 +142,8 @@ Tree pages are created only by tests and the flag in this slice.
 - **Publishing:** `api/publish_page.rs` decodes `yjs_state` as Y.Text and
   would publish a tree page blank. Port its rules, not just the HTML: refs go
   out as names, the names are listed for the Share sheet, Drive images are
-  inlined, outside images counted. A mention is published as its label; an
-  applet is published as a static snapshot or not at all. Day article veil spans
+  inlined, outside images counted. A mention is published as its label; a
+  site is published as a static snapshot or not at all. Day article veil spans
   (`⟦…⟧`, `publish_page.rs:47`) keep their handling.
 - **The chat's page context:** `api/chat.rs` tells the model to use
   find/replace with an empty `find` for a full rewrite. Tree pages get the new
@@ -204,9 +204,9 @@ keeps the table of what was built, and outlives this plan:
 - A page view at 210 mm and a print stylesheet, shared with the frozen
   bundle's paged print in [publishing-plan.md](publishing-plan.md). Every
   widget declares how it prints.
-- Measure a large page (thousands of blocks, a dozen applets) on an iPhone
+- Measure a large page (thousands of blocks, a dozen sites) on an iPhone
   before default: ProseMirror renders the whole document where CodeMirror
-  renders what is visible, and every applet is an iframe.
+  renders what is visible, and every site is an iframe.
 
 ### 3. The model's tools
 
@@ -231,9 +231,9 @@ keeps the table of what was built, and outlives this plan:
   which runs out before the sudo total does.
 - The CLI: `virtues page edit --find --replace` and `page get` (`cli/data.rs`)
   get the block form; find/replace stays for markdown pages until slice 7.
-  Applets get `edit_page` too ([skills/AGENTS.md](../../skills/AGENTS.md)).
+  Skills get `edit_page` too ([skills/AGENTS.md](../../skills/AGENTS.md)).
 - **Measure before default:** fixed real edit tasks on real pages, run
-  against the production chat models and the applet runner's, counting
+  against the production chat models and the skill runner's, counting
   refusals, recoveries on retry, and wrong edits.
 - Replacing a block that contains an inline widget is a whole-block swap in
   the spike; patch the text around the widget so a person's caret stays in
@@ -258,8 +258,8 @@ conformance cases.
   three is a regression) and **table column
   alignment**.
 - **Callout**, exported as `> [!type]`.
-- **Applet**, mounting `components/applets/FaceFrame.svelte`. After
-  `applets-refactor-plan.md` slices 0 and 1 (faces
+- **Site**, mounting `components/skills/FaceFrame.svelte`. After
+  [archive/applets-refactor-plan.md](../archive/applets-refactor-plan.md) slices 0 and 1 (faces
   that load, a token that outlives an hour, theme).
 
 ### Gate: new pages default to the tree

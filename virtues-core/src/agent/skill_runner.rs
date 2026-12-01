@@ -7,7 +7,7 @@
 //! `agent::headless`; this module adds what is particular to skills: the
 //! model slot, the prompt and its memory.
 //!
-//! A run starts clean and writes into no chat (agents/plan/applet-shape.md,
+//! A run starts clean and writes into no chat (agents/build/skill-shape.md,
 //! "Output and where results go"). It reads its memory and its tables, and
 //! what it says lands on its own run, in the skill's thread on its page.
 

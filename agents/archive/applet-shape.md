@@ -1,5 +1,10 @@
 # Applet shape
 
+> Archived 2026-11-30. Every slice here was built, and the code's word changed
+> from applet to skill. The format as it is now is
+> [build/skill-shape.md](../build/skill-shape.md); this file keeps the
+> reasoning and what each slice decided on the way.
+
 An applet is a process the box runs, described by one file. The file says
 what it runs and when; the box keeps whether it is on and what happened.
 Everything built on a box is one: a prompt you start from chat, a scheduled

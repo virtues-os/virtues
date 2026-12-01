@@ -23,7 +23,7 @@ The failure classes, read against the code and the schema:
   no row stores. `input_fingerprint` is never set, so no article can be
   found stale, and none is ever revised. An article can be written before
   most of the records about its subject exist.
-- **Revision gets almost no input and is disabled by default.** The editor applet ships
+- **Revision gets almost no input and is disabled by default.** The editor skill ships
   `default_enabled = false`. When it runs, an entity revision is handed one
   line ("New records reference this subject. Search for them.") and an agent
   on the Standard slot with `web_search`, capped at $0.60 a run. Any new
@@ -250,7 +250,7 @@ and I talk about last spring" one search hit, not a dozen tool calls.
    with a per-month fingerprint and embed for search.
 5. **Article and revision** as one call over notes, ledger and meaning, with
    event triggers. Remove the entity handover's agent and `web_search` path;
-   revision moves to Lite as it leaves the editor applet (whose Standard slot
+   revision moves to Lite as it leaves the editor skill (whose Standard slot
    stays for years, chapters and stories). Fix the colophon so it claims only
    what runs. Re-measure variety by counting distinct opening sentences across
    all articles.

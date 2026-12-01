@@ -92,13 +92,13 @@ understanding of how to work with this."
      integrations share one Microsoft app on `graph.microsoft.com`, so one
      connection through `outlook` asks for `Mail.Read` and `Calendars.Read`
      together. The box's `api::vendor_api` routes both sources; the
-     `outlook-mail-sync` and `outlook-calendar-sync` applets write the
+     `outlook-mail-sync` and `outlook-calendar-sync` skills write the
      existing email and calendar records with `source_provider = 'outlook'`.
    - **Before it can be used:** install the `outlook` integration in Truto's
      Production environment (it is in neither environment today), deploy
      virtues-api, ship the box side, then sign in a real Outlook.com and a
      real Microsoft 365 account. Untested: whether Truto forwards the
-     `Prefer` header (the applets cope without it), what Truto records as the
+     `Prefer` header (the skills cope without it), what Truto records as the
      account's address, and whether a work tenant lets a person consent.
    - **Contacts: not built.** One more scope on the existing Google
      connection does not work. Truto's custom call is tied to the
@@ -110,7 +110,7 @@ understanding of how to work with this."
    sources with polling syncs, one row per meeting in the transcript record
    (decision 3).
    - **Built on wave:** catalog rows, the `fathom-meetings-sync`,
-     `fireflies-meetings-sync` and `granola-meetings-sync` applets with one
+     `fireflies-meetings-sync` and `granola-meetings-sync` skills with one
      shared row writer, labels and a "where to make the key" line in the
      paste form (`apps/web/src/lib/sources/keys.ts`), and readers taught
      that a meeting row is not audio. Each run rereads three days before its
@@ -158,7 +158,7 @@ understanding of how to work with this."
      `spotify-recent-sync` writes plays with the import's key, and an import
      replaces a recent play with its fuller row where the two match.
 5. **Slack,** as an import of a workspace export (decision 1).
-   - **Built on wave:** the `slack-import` applet through the imports route
+   - **Built on wave:** the `slack-import` skill through the imports route
      (`/api/imports/slack/upload`), which also carries the owner's email in
      Slack so the import can find them in `users.json` and keep only
      conversations they are in. Messages go into
@@ -226,7 +226,7 @@ Fixed from that check and a fourth review:
 
 Not covered: photos from a phone, the three meeting tools, Outlook, and a
 real Spotify app, which all need a real account or device. One core test,
-the size limit on the `applet` tool's description, fails on `wave` from the
+the size limit on the `skill` tool's description, fails on `wave` from the
 sites work, not from these sources.
 
 ## Decisions

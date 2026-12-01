@@ -31,7 +31,7 @@
 //! A skill run calls a connection's tools directly. Its file lists them in
 //! `allowed-tools` (`linear__*`, or `linear__save_comment`), and a run gets
 //! the ones it lists of the connections the box holds a sign-in for, with no
-//! approval per skill (decided 2026-10-28, agents/plan/applet-shape.md). A
+//! approval per skill (decided 2026-10-28, agents/archive/applet-shape.md). A
 //! tool the service labels destructive is never offered to a run, because no
 //! one is there to confirm it.
 

@@ -35,7 +35,7 @@ Who it serves, primaries first:
   (`parseDue`, `readDue`, `dueLabel`, `dueGroup`), the List's sections
   (`inbox/items.ts`), the task page and `DuePicker`, `NewTaskDialog`, the
   Table, the Letter, the Map's route, the Graph, chat's `TaskCard`, and
-  applet standing. The calendar (`inbox/calendar.ts` `placeTasks`) draws a
+  a repeating skill's standing task. The calendar (`inbox/calendar.ts` `placeTasks`) draws a
   task with `due_at` as a block and one with only `due_on` in the all-day row.
   Dropping a task (`InboxCalendar.svelte` `place`) and keeping a plan
   (`inbox/plan.ts` `movePatch`) write `due_on` and `due_at`.
@@ -103,8 +103,8 @@ The owner's answers, 2026-11-28, to four questions:
    `NewTaskDialog` and the capture line read the split.
 4. **Calendar.** `placeTasks`, `place`, `stretch`, `movePatch` and the
    popover on `planned_at`; the plan's free-slot search reads planned blocks.
-5. **The rest.** Table, Letter, Map route, Graph, chat's `TaskCard`, applet
-   standing, and the task history wording, each reading the field it means.
+5. **The rest.** Table, Letter, Map route, Graph, chat's `TaskCard`, a
+   repeating skill's standing task, and the task history wording, each reading the field it means.
 
 Slice 1 lands with slice 2 in one release, so a new app never meets a server
 that drops a field it sends.

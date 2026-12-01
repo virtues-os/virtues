@@ -25,7 +25,7 @@ embeddings and reranking: the user owns the endpoint, and we validate it
 before serving it.
 
 **Known limitation worth carrying into the manual:** BYO audio transcription
-does not work. The `transcription_resolution` applet sends audio as an
+does not work. The `transcription_resolution` skill sends audio as an
 `image_url` data URI, the Vercel-gateway idiom; OpenAI-compatible endpoints
 want `input_audio` (chat attachments already send that shape, from
 `api/compaction.rs`). Fixing it needs the route axis, because the encoder has
@@ -100,7 +100,7 @@ tag which axis produced the answer, which the usage view needs.
 
 **Plus a per-route audio encoder.** Vercel, OpenRouter and LiteLLM agree on
 the OpenAI chat/completions shape, but *not* on how audio rides in it. The
-transcription applet sends audio as `type: "image_url"` with a `data:audio/…` URI — a
+transcription skill sends audio as `type: "image_url"` with a `data:audio/…` URI — a
 Vercel-gateway quirk. OpenAI's spec, which OpenRouter follows, uses
 `input_audio: {data, format}`. So the one call carrying the largest line item
 is also the one most likely to 400 on a different gateway. A two-arm match on
@@ -240,14 +240,14 @@ been run against OpenAI.
   redeemed once. A grant without `chatgpt.tokens.use.direct` stores nothing.
 - **Storage.** One `credentials` row (`key = '__chatgpt_plan__'`). The tokens
   and the access token's expiry are sealed in the payload; `expires_at` and
-  `next_refresh_at` stay empty so Attention and the credential-refresh applet
+  `next_refresh_at` stay empty so Attention and the credential-refresh skill
   leave the row alone. Sign-out revokes at OpenAI (three tries), then revokes
   the row and empties it; the row keeps the client id, so the next sign-in
   reuses the registration. The key is in `box_status::non_source_ids`, so it
   never counts as a data source. No migration.
 - **One refresher.** `access_token` refreshes five minutes before expiry
   under a `FOR UPDATE` lock on the row, so any process (the server, an
-  applet, transcription) that finds the token stale waits and reads the
+  skill, transcription) that finds the token stale waits and reads the
   replacement. A refresh error that ends the session marks the row
   `reauth_required` and empties it; a network failure keeps the tokens.
   Sign-out takes the same lock and retires the row before it lets go: a
@@ -437,7 +437,7 @@ there.
    - Change the stub's `responses` handler in `stub.rs` and the tool
      round-trip test in `tests.rs` to the same shape.
 8. **A JSON-schema background call.** No text job sends `response_format`
-   today. The only caller is the transcription applet, which carries audio
+   today. The only caller is the transcription skill, which carries audio
    and never reaches the plan. The spike measured `text.format` with a JSON
    schema at 200 on 2026-11-18, and the translation is tested against the
    stub. So check that background writing runs on the plan instead: after a
@@ -571,7 +571,7 @@ support it. Decision 4 below covers the one that conflicts with our own rules.
 - **Tokens are one encrypted `credentials` row,** as the key is today. An
   access token lasts an hour. A refresh token lasts 30 days and is replaced on
   every refresh.
-- **One process refreshes.** A refresh token works once. Applets and the
+- **One process refreshes.** A refresh token works once. Skills and the
   transcription job run as separate processes that each build a
   `BearerClient`, so two of them refreshing at the same moment would spend the
   same token twice and end the session. The server refreshes under a lock, and
@@ -673,7 +673,7 @@ owner's decision.
 3. **Which work runs on the plan by default?** OpenAI's docs say a Plus
    plan's five-hour limit is shared across every app that uses the plan, and
    that the person can cap one app's weekly share in ChatGPT's settings.
-   Example: David Okafor has Plus. If day summaries and applets run on his
+   Example: David Okafor has Plus. If day summaries and skills run on his
    plan overnight, his own morning session in ChatGPT could start at the
    limit. The choices are chat only with background work as an opt-in, or all
    text work.
@@ -728,7 +728,7 @@ What the probes showed:
 2. **The audio failure was the only quiet one.** Wrong model id,
    missing model, unfunded account all fail loudly. The audio rejection arrived
    at HTTP 200, passed `is_success()`, and would have surfaced as
-   "missing choices[0].message.content" — the applet reporting a parse error for
+   "missing choices[0].message.content" — the skill reporting a parse error for
    what was an upstream rejection, then retrying every cron tick and re-billing the
    user's key. Fixed by `normalize_upstream_error`: a 2xx carrying `error` and
    no `choices` becomes a 502 with the upstream's own message.

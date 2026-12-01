@@ -1,6 +1,6 @@
 # Authoring a Skill
 
-This is the guide for **builtin skills — the ones that ship with the box and run compiled code.** If you are writing a skill from chat, or anything declarative (a prompt, a schedule, a view), [`AGENTS.md`](./AGENTS.md) is the contract you want. The format and the reasons for it are in [agents/plan/applet-shape.md](../agents/plan/applet-shape.md).
+This is the guide for **builtin skills — the ones that ship with the box and run compiled code.** If you are writing a skill from chat, or anything declarative (a prompt, a schedule, a view), [`AGENTS.md`](./AGENTS.md) is the contract you want. The format and the reasons for it are in [agents/build/skill-shape.md](../agents/build/skill-shape.md).
 
 > **The whole story in one sentence.** A skill is a folder at `skills/<name>/` with a `SKILL.md` and, optionally, a view, tables or scripts. Drop the folder, hit `POST /api/admin/reconcile`, and the skill is live.
 

@@ -2,29 +2,29 @@
 
 **Written 2026-10-01, decisions 2026-10-05.** The `virtues` CLI drives the
 box's lifecycle (`pair`, `upgrade`, `backup`, `doctor`) and cannot touch a
-single record. This plan gives it the verbs the chat agent and the applet
+single record. This plan gives it the verbs the chat agent and the skill
 runner already have, so an agent the owner already uses (Claude Code, Codex)
 can work on their box without the box building more authoring surface.
-Applets stay as they are; see [record/applets.md](../record/applets.md).
+Skills stay as they are; see [record/applets.md](../record/applets.md).
 
 ## Why
 
-Most of what an applet is (a prompt on a cron, a face, a table, memory) is
+Most of what a skill is (a prompt on a cron, a face, a table, memory) is
 also what a general agent product ships as routines, artifacts and skills.
 What only the box has is the data, the database roles that restrict access to
 it, and the gate. The CLI is the cheapest way to expose exactly those and
 nothing more: the owner's own agent does the reasoning, and the box supplies
 the data and enforces its access rules.
 
-**Who does what.** Applets are what the box runs by itself. An outside agent
+**Who does what.** Skills are what the box runs by itself. An outside agent
 is how the owner builds and inspects, interactively, while present. Nothing on
 the outside agent's side (a routine, a scheduled task) wakes anything on the
 box; only the box's own scheduler starts runs on the box.
 
-The verbs do not replace applets. A headless 7am run with a cheaper
+The verbs do not replace skills. A headless 7am run with a cheaper
 model and nobody watching still needs flat fields, the check and the limits.
-The verbs let applets shrink over time (a field the outside agent can reach
-through a verb does not need to become a manifest key), but applets remain. Data triggers and Persona ([applets-next-plan.md](applets-next-plan.md))
+The verbs let skills shrink over time (a field the outside agent can reach
+through a verb does not need to become a manifest key), but skills remain. Data triggers and Persona ([archive/applets-next-plan.md](../archive/applets-next-plan.md))
 wait on the test in slice 4 for the same reason.
 
 ## CLI first, MCP as an adapter
@@ -50,7 +50,7 @@ gets its own SQL, its own role switch or its own validation:
   (`parameters`, `description`). The CLI, the MCP tool list and the chat tool
   list are three views of one table.
 - Which tools a caller may use is a named allowlist beside
-  `APPLET_RUN_ALLOWED_TOOLS` in `tools/mod.rs`, not a second list in `cli/`.
+  `SKILL_RUN_ALLOWED_TOOLS` in `tools/mod.rs`, not a second list in `cli/`.
 
 ## Verbs
 
@@ -59,12 +59,12 @@ gets its own SQL, its own role switch or its own validation:
 | `virtues query <sql>` | `sql_query` | |
 | `virtues search <text>` | `semantic_search` | `--entities`, `--from/--to` pass through |
 | `virtues page new/get/edit` | `create_page`, `get_page_content`, `edit_page` | `edit` reads the body from stdin |
-| `virtues applet ls/get` | `applet` with `list`, `get` | |
-| `virtues applet check <dir>` | `applet` `setup` with `check_only` | the LSP, standalone: no disk write, no row; `-` reads JSON arguments |
-| `virtues applet put <dir>` | `applet` `setup` | |
-| `virtues applet on/off <id>` | the app's switch, `PATCH /api/applets/:id` | |
-| `virtues applet run <id>` | `applet` `run` | "Run now": exempt from count caps, not spend |
-| `virtues write <sql>` | `sql_write` | `applet_*` schemas only |
+| `virtues skill ls/get` | `skill` with `list`, `get` | |
+| `virtues skill check <dir>` | `skill` `setup` with `check_only` | the LSP, standalone: no disk write, no row; `-` reads JSON arguments |
+| `virtues skill put <dir>` | `skill` `setup` | |
+| `virtues skill on/off <id>` | the app's switch, `PATCH /api/skills/:id` | |
+| `virtues skill run <id>` | `skill` `run` | "Run now": exempt from count caps, not spend |
+| `virtues write <sql>` | `sql_write` | `skill_*` schemas only |
 | `virtues schema [table]` | the `sql_catalog` description `sql_query` already generates | what an outside agent needs first |
 
 Not exposed: `shell`, `sudo`, `sql_sudo`, `generate_image`
@@ -95,12 +95,12 @@ That changes an invariant in record/applets.md, which reads "no path from
 model output to an enabled, scheduled row without a user-surface action". For
 an outside agent, **the user-surface action is the owner's approval in the
 agent's own session**. The wording in record/applets.md is updated in the same
-change that ships write verbs. The chat path is unchanged: an applet authored in the
+change that ships write verbs. The chat path is unchanged: a skill authored in the
 box's own chat still waits on the Enable card.
 
-What replaces the card as the backstop: **an applet put through the CLI with
+What replaces the card as the backstop: **a skill put through the CLI with
 a prompt gets `max_llm_cost_per_day = 1.00`** when it sets none, so a
-scheduled applet a model wrote cannot run up a bill unattended. The owner can
+scheduled skill a model wrote cannot run up a bill unattended. The owner can
 raise or remove it like any limit. Both are built and documented in
 record/applets.md.
 
@@ -154,7 +154,7 @@ which is the boundary that matters. `agent-key` is box-only.
 ## Slices
 
 1. **Read verbs over the executor.** Built 2026-10-05 in `cli/data.rs`:
-   `query` (`-` reads stdin), `search`, `schema`, `applet ls/get`, `page get`,
+   `query` (`-` reads stdin), `search`, `schema`, `skill ls/get`, `page get`,
    with the output rules above. `CLI_TOOLS` in `tools/mod.rs` is the
    allowlist; `ToolExecutor::without_warmup` skips the shell's Python
    package build `new` starts; `sql_query` results now carry `columns` in the
@@ -163,22 +163,22 @@ which is the boundary that matters. `agent-key` is box-only.
    `DELETE` is refused, a misspelled column gets the did-you-mean.
    `page get` reads the saved page, not live Yjs state, so it can trail an
    open editor by the last save.
-2. **`applet check`.** Built 2026-10-05. The check is one function,
-   `skill_setup::check` over a parsed `Draft`, and applet `setup` takes
+2. **`skill check`.** Built 2026-10-05. The check is one function,
+   `skill_setup::check` over a parsed `Draft`, and skill `setup` takes
    `check_only` to run it and create nothing (no "I allow" in chat, since it
-   writes nothing). `virtues applet check <dir>` maps a folder to the tool's
+   writes nothing). `virtues skill check <dir>` maps a folder to the tool's
    arguments: `manifest.toml`, `face/index.html`, and the schema versions this
    box has not applied, joined in order so an `ALTER` dry-runs after its
-   `CREATE`; a manifest key an authored applet cannot set (`command`,
-   `credential`) is a finding. `virtues applet check -` takes the JSON
+   `CREATE`; a manifest key an authored skill cannot set (`command`,
+   `credential`) is a finding. `virtues skill check -` takes the JSON
    arguments on stdin, which is how a remote agent checks without copying a
    folder onto the box. Exits 1 on findings. Building it found the drift
    parser reading SQL comments as columns, a false finding on any schema that
    explains itself; fixed.
-3. **Write verbs.** Built 2026-10-05: `page new/edit`, `applet put/on/off/run`,
+3. **Write verbs.** Built 2026-10-05: `page new/edit`, `skill put/on/off/run`,
    `write`. They do not run in the CLI process. A page edit has to go through
-   the live Yjs document the server holds, applet `setup` reloads the
-   server's applet catalog, and an applet `run` dispatches through the server's
+   the live Yjs document the server holds, skill `setup` reloads the
+   server's skill catalog, and a skill `run` dispatches through the server's
    runner; a write from another process lands in the database behind all
    three, and an open page's next save puts the old text back. So the CLI
    posts the tool to `POST /api/console/tool/:tool` (`server/api/console.rs`),
@@ -186,7 +186,7 @@ which is the boundary that matters. `agent-key` is box-only.
    already has) and only `CLI_WRITE_TOOLS`, runs it through the same
    executor chat uses, and logs one `audit = "console_tool"` line with the
    tool and a hash of its arguments. That line is the audit, in the server's
-   own journal. `applet on/off` is the app's switch, `PATCH /api/applets/:id`.
+   own journal. `skill on/off` is the app's switch, `PATCH /api/skills/:id`.
    `page edit` saves the page at once (`YjsState::apply_text_edit` saves a
    machine edit without the debounce) so a read straight after sees it. A write needs the server running; the error says
    so. No caller field on `ToolContext` was needed: the endpoint the call
@@ -204,14 +204,14 @@ which is the boundary that matters. `agent-key` is box-only.
    since its user has no database, sends every verb, reads included, to the
    console endpoint over loopback with the key's name in a header; the endpoint logs
    it as `agent_key`. A folder path is refused there (it names a directory on
-   the box); `applet check -` and `applet put -` take JSON. Tested locally
+   the box); `skill check -` and `skill put -` take JSON. Tested locally
    with `SSH_ORIGINAL_COMMAND` set by hand against a scratch server; not yet
    through a real sshd.
 
-   **The test on the spare box**: Claude Code builds three typical applets
+   **The test on the spare box**: Claude Code builds three typical skills
    using only the verbs. **Success criterion, set before the run: it never
    needs a manifest field the verbs cannot reach.** Every field it does need
-   is listed, and that list decides how big applets have to be, and whether
+   is listed, and that list decides how big skills have to be, and whether
    data triggers and Persona are still wanted.
 5. **`virtues mcp`** over the same verbs, for agents without a shell. Moved to
    [mcp-plan.md](mcp-plan.md), which serves the verbs at `/api/mcp`.

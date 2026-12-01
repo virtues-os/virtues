@@ -1,7 +1,7 @@
 //! Data triggers: a skill that starts on rows in a data table.
 //!
 //! `trigger: new data_x`, `30 minutes before data_x` and
-//! `15 minutes after data_x ends` (agents/plan/applet-shape.md, slice 11).
+//! `15 minutes after data_x ends` (agents/archive/applet-shape.md, slice 11).
 //! Every row has a moment: when the box wrote it for `new`, its start minus
 //! the minutes for `before`, its end plus the minutes for `after`. Once a
 //! minute [`poll`] looks for rows whose moment came after the skill's

@@ -41,7 +41,7 @@ the pages above and below describe what replaced it.
 
 - The "Chat sky" switch (`SuggestionsSettings.svelte`) saves a preference that
   nothing reads; `ChatSky.svelte` is rendered nowhere.
-- "Suggested questions" can be switched on Assistant and again on Applets.
+- "Suggested questions" can be switched on Assistant and again on the page that listed skills.
 - Models are picked two ways: Assistant's selects and the catalog's "Use for"
   buttons.
 - Spending limits sit on Assistant while balance and top-up sit on Billing. The
@@ -76,7 +76,7 @@ a link back, the title, one sentence. The sections and their rows:
 | Page | Rows ("planned" where not built yet) |
 |---|---|
 | Profile | Your name; what the assistant calls you; birthday; work; where you work; where you live (the time zone); units, which the app and the assistant both use |
-| The assistant (titled with its name) | Its name; how it talks to you, with a sample reply on request; what it can do: search the web, use your browser, make and change applets, write in your pages; subjects it never raises; models; what it remembers (opens) |
+| The assistant (titled with its name) | Its name; how it talks to you, with a sample reply on request; what it can do: search the web, use your browser, make and change skills and sites, write in your pages; subjects it never raises; models; what it remembers (opens) |
 | Appearance | Theme; glass; reading font; text size; reduce motion |
 | Billing | Subscription (Stripe); balance; auto top-up; the two spending limits; bring your own AI (opens); what AI has cost (opens) |
 | Updates and network | Updates, with install updates on their own and which updates ("Released", "Early, may break"); reach your server away from home |
@@ -136,8 +136,8 @@ data / Backup) lead back to the landing page.
   Sources page has focus and never carries a dot or badge.
 - SQL becomes the Query tab on Sources. Terminal becomes a ⌘K command, "Open a
   terminal on your server".
-- The applet list and its runs move to the Applets door (planned; the list is
-  still at `/virtues/applets`).
+- The skill list and its runs move out of Settings (planned). The server's own
+  skills are at Server tasks (`/virtues/server-tasks`).
 - ⌘K gets a Settings group from the same list and a `#settings` scope; simple
   controls work in the palette.
 
@@ -189,8 +189,8 @@ your server heard it" labels on the device page.
    text and money settings only (see Search).
 6. **Sources and the corner.** The Sources button, its page with five tabs, SQL
    as Query, the Terminal command, redirects from `/virtues/developer/*`, the
-   applet list moved to Applets. Built, except the applet list, which is still
-   in Settings.
+   skill list moved out of Settings. Built, except the skill list: the
+   server's own skills are still in Settings, under Server tasks.
 7. **New settings.** Each needs its own work behind it and can land one at a
    time. Built: reading font and text size (the page display settings a
    page's Aa menu also sets), reduce motion (`stores/motion.svelte.ts`), and

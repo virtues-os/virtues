@@ -43,13 +43,13 @@ No page marks anything as on or off your server.
   words in the route.
 - One source has two pages: `SourceDetail.svelte` lists its connections, and
   `CredentialDetailView.svelte` shows one connection (device info, the
-  applets that use it, Disconnect).
+  skills that use it, Disconnect).
 - Connecting goes through `connectFlow` and `connectDispatch.ts` into four
   kinds: `oauth` (through the proxy), `api_key` (with an in-app login window
   where `login` is set in the catalog), `pair` (`DevicePairModal.svelte`,
   a handoff scan code or an address and code) and `chat_import`.
 - `virtues-core/src/api/capabilities.rs` already turns assistant tools on and
-  off by capability (web search, browser, applets, pages), enforced both when
+  off by capability (web search, browser, skills, pages), enforced both when
   the chat offers tools and in the tool executor.
 - The iPhone's audio schedule lives on the phone and is edited only in the
   phone's own settings (`MobileAudioSettings.svelte`). Muted places are
@@ -155,7 +155,7 @@ Every Connect button opens one window (`Modal`), whatever the kind:
    `/sources/cred_…` forwards to its source. Streams come from
    `/api/streams/days` filtered to the source (a line of the last twelve
    weeks each) and the earliest date from `/api/lake/streams`. Runs are the
-   last runs of the source's applets, with "All runs" opening Jobs. A device
+   last runs of the source's skills, with "All runs" opening Jobs. A device
    row opens its page in Settings. Not built: Disconnect's "delete what it
    has", which needs a deletion scoped to one source through
    `api::deletions` and the owner proof; today Disconnect says the data

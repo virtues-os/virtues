@@ -31,7 +31,7 @@
 //!   Dropped silently: `needs_vault_key` (a kernel list now) and `owner`
 //!   (derived from where the folder is).
 //!
-//! The design is slice 4 of agents/plan/applet-shape.md. The catalog reads
+//! The design is slice 4 of agents/archive/applet-shape.md. The catalog reads
 //! only `SKILL.md`; this module is the one reader of `manifest.toml` left.
 
 use std::path::Path;

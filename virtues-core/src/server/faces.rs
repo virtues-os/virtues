@@ -127,7 +127,7 @@ impl Face {
 /// The face of a skill id, if it has one. `view.html` wins when a folder
 /// has both, which only happens mid-conversion.
 // TODO(2026-10-27): drop `face/` once every manifest is a SKILL.md (slice 4
-// of agents/plan/applet-shape.md).
+// of agents/archive/applet-shape.md).
 pub fn face_for(skill_id: &str) -> Option<Face> {
     let dir = crate::skill_templates::dir_for_skill_id(skill_id)?;
     let folder = crate::skill_templates::resolve_skill_dir(&dir);

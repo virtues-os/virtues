@@ -1431,7 +1431,7 @@ pub fn skill_tool(actions: &[&str]) -> ToolConfig {
         description: "List, read, set up, change, run or delete skills".to_string(),
         // Setup's line is the whole authoring instruction: a skill is a
         // short file a modest model writes in one call, so nothing is fetched
-        // by a second one (agents/plan/applet-shape.md, slice 8).
+        // by a second one (agents/archive/applet-shape.md, slice 8).
         llm_description: format!(
             "Skills are the owner's scheduled tasks, reminders, monitors, trackers and dashboards; one with a view is a site. Set `action`:\n{}",
             lines.join("\n")

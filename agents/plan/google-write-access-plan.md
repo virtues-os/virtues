@@ -66,7 +66,7 @@ Checked against Google's Gmail and Calendar scope pages on 2026-10-31.
   archived in Gmail still looks like it is in the inbox on the box.
 - **Calendar sync.** `skills/google_calendar_sync` keeps `data_calendar_event`
   current with a sync token.
-- **Data triggers.** `trigger: new <table>` wakes an applet on new rows
+- **Data triggers.** `trigger: new <table>` wakes a skill on new rows
   (`skills/AUTHORING.md`, `virtues-core/src/scheduler/watch.rs`).
 - **Undo window.** `virtues-core/src/outbox.rs` holds an iMessage send for
   `UNDO_WINDOW` (5 seconds) so the owner can cancel it.
@@ -192,7 +192,7 @@ without the new scopes gets a message telling the owner to reconnect Google in
 Sources. Slice 2's scope change in `oauth.rs` went live on 2026-11-19, so a
 new sign-in or a reconnect grants `gmail.modify` and `calendar.events`.
 
-### 5. The triage applet
+### 5. The triage skill
 
 - `trigger: new communication_email`.
 - It sorts each new message as needs you, for your information, or junk. This
@@ -201,7 +201,7 @@ new sign-in or a reconnect grants `gmail.modify` and `calendar.events`.
   search, no browsing and no sending, so an email that carries instructions can
   at worst archive mail, and every archive can be undone.
 - It starts by suggesting. The owner approves archives, and once they have
-  approved a sender's mail a few times, the applet archives that sender's mail
+  approved a sender's mail a few times, the skill archives that sender's mail
   on its own.
 - What needs the owner goes into the morning brief's "Waiting on you", written
   as sentences: who wrote, what they want, and by when.

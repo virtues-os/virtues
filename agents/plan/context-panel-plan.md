@@ -20,7 +20,7 @@ One page per chat, opened beside it. From the top:
 3. **Sources:** the records and web pages the replies cite, with "Also read,
    not cited" folded under them. That fold leaves out anything listed in
    another group.
-4. **Made here:** maps, charts, tables, new and edited pages, applets, tasks.
+4. **Made here:** maps, charts, tables, new and edited pages, sites, tasks.
 5. **Left your server:** the model that wrote the answers, with its provider,
    then every web search, browse and image model call. A sentence names the
    providers the answers went to. It is always drawn.
