@@ -195,3 +195,17 @@ test('a pairing failure says which part failed, never the raw error', () => {
   // Anything else still reads as a sentence.
   assert.match(say('something new').text, /^Pairing didn't finish\./);
 });
+
+test('a scanned code that failed through the relay too says so', () => {
+  const say = (raw) => Router.pairError(raw, { address: 'http://192.168.1.20:8000', device: 'this iPhone' });
+  const direct = '(direct: POST http://192.168.1.20:8000/api/pair/consume: client error (Connect): tcp connect error: Operation timed out (os error 60))';
+  assert.equal(
+    say(`pair failed: couldn't reach the server through the relay (no answer in 20s) ${direct}`).text,
+    "This iPhone couldn't reach your server. Check that it's on and connected to the internet, then scan the code again.",
+  );
+  assert.equal(
+    say(`pair failed: the server doesn't take pairing through the relay (peer doesn't support any known protocol) ${direct}`).text,
+    "This iPhone couldn't reach 192.168.1.20:8000 directly. Make sure both are on the same network, or update your server to pair from any network.",
+  );
+  assert.match(say(`pair failed: pair failed: 401 — {"error":"invalid_or_expired_token"} ${direct}`).text, /run virtues pair for a new one/);
+});

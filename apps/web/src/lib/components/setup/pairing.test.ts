@@ -46,6 +46,33 @@ describe('pairError', () => {
 		expect(say('error sending request: operation timed out').text).toMatch(/^This Mac couldn't reach 192\.168\.1\.20:8000/);
 	});
 
+	describe('after the relay was tried too', () => {
+		const direct =
+			'(direct: POST http://192.168.1.20:8000/api/pair/consume: error sending request: client error (Connect): tcp connect error: Operation timed out (os error 60))';
+
+		it('says the server could not be reached at all, not only directly', () => {
+			const r = say(`pair failed: couldn't reach the server through the relay (no answer in 20s) ${direct}`);
+			expect(r.paired).toBe(false);
+			expect(r.text).toBe(
+				"This Mac couldn't reach your server. Check that it's on and connected to the internet, then scan the code again.",
+			);
+		});
+
+		it('says an older server needs an update to pair from any network', () => {
+			const r = say(
+				`pair failed: the server doesn't take pairing through the relay (peer doesn't support any known protocol) ${direct}`,
+			);
+			expect(r.text).toBe(
+				"This Mac couldn't reach 192.168.1.20:8000 directly. Make sure both are on the same network, or update your server to pair from any network.",
+			);
+		});
+
+		it("words the server's own answer through the relay as it would directly", () => {
+			const r = say(`pair failed: pair failed: 401 — {"error":"invalid_or_expired_token"} ${direct}`);
+			expect(r.text).toMatch(/run virtues pair for a new one/);
+		});
+	});
+
 	it('marks a local port clash as already paired', () => {
 		const r = say('bind 127.0.0.1:7117: Address already in use (os error 48)');
 		expect(r.paired).toBe(true);

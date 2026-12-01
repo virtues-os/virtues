@@ -1,8 +1,8 @@
 # Pairing a phone over the relay
 
-Status: slices 1 (the server protocol) and 2 (the phone's fallback) built on
-wave 2026-12-01, not run on a server or a phone. Slices 3 and 4 are not
-started. Comes from VIR-416.
+Status: slices 1 to 3 (server protocol, phone fallback, error wording) built
+on wave 2026-12-01, not run on a server or a phone. Slice 4 and the manual
+change at release are left. Comes from VIR-416.
 
 ## The problem
 
@@ -135,9 +135,9 @@ fail:
 - After, when the relay was tried: "This phone couldn't reach your server.
   Check that it's on and connected to the internet, then scan the code
   again."
-- A server too old to have `virtues/pair/1` refuses the protocol. Then the
-  current text stays, followed by "Update your server to pair from any
-  network."
+- A server too old to have `virtues/pair/1` refuses the protocol: "This
+  phone couldn't reach 192.168.1.20:8000 directly. Make sure both are on the
+  same network, or update your server to pair from any network."
 
 ## Personas
 
@@ -151,9 +151,11 @@ fail:
 - **Recovery.** Nothing changes. No counts, streaks or alarms are added.
 - **Data sovereign.** The pairing request now passes through the relay when
   the direct path fails. The relay forwards end-to-end encrypted QUIC and
-  sees only that a key connected to the server's key. The manual's pairing
-  page and `agents/build/privacy-boundary.md` both need a sentence saying so.
-  Nothing on screen marks it.
+  sees only that a key connected to the server's key. The manual's reach
+  page gets a sentence saying so when this ships (slice 3). Nothing on screen
+  marks it. `agents/build/privacy-boundary.md` needs no change: it leaves
+  transport to that manual page, and nothing new becomes readable off the
+  server.
 
 ## Security
 
@@ -197,8 +199,26 @@ fail:
    device leaves its send half open until the reply is in, because a FIN
    before reading makes the server's hyper abort (`VirtuesIrohClient::request`
    says the same).
-3. **Words.** `pairError` in both copies, their tests (`pairing.test.ts`), the
-   manual's pairing page, and `privacy-boundary.md`.
+3. **Words. Built, except the manual.** `pairError` in `pairing.ts` and
+   `connect.html` matches `RELAY_UNSUPPORTED` and `RELAY_UNREACHABLE` before
+   the direct checks, since a relay error carries the direct error after it.
+   A server's own answer through the relay (a wrong code, a lockout) is worded
+   as it is directly. Tests in `pairing.test.ts` and `connect-router.test.mjs`.
+
+   The manual publishes from `main` and claims only what ships, so the reach
+   page (`docs/operate/reach.md`, "Pairing a device") changes in the release
+   that carries slices 1 and 2. Replace "If your phone is on the same network
+   as the server, the app can scan a QR code instead." with:
+
+   > The app can scan a QR code instead. If your phone can't reach the server
+   > directly, because it's on another network or the Wi-Fi keeps devices
+   > apart, the app pairs through the relay. The pairing is end-to-end
+   > encrypted like everything else that passes through it. A server from
+   > before this change pairs a scanned code only on its own network.
+
+   And the next paragraph's "A phone joining from a different network" becomes
+   "A phone can also get its identity from a laptop that's already paired",
+   since the server's own QR code now works from a different network too.
 4. **Run it.** A dev server with the relay on, and the simulator on a
    different network, scanning the server's code. Then a phone on a guest
    network against a staging box. Never against a real box from the
