@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { splitTurn, stopReason, toUiMessage, turnMovedPast } from "./transcript";
+import { railTurns, railTurnsCache, splitTurn, stopReason, toUiMessage, turnMovedPast } from "./transcript";
 
 const text = (t: string) => ({ type: "text", text: t });
 const tool = (name: string) => ({ type: `tool-${name}`, toolCallId: name });
@@ -146,5 +146,47 @@ describe("splitTurn narration", () => {
 		);
 		expect(turn.narration).toEqual(["Checking your messages."]);
 		expect(turn.bodyFromIndex).toBe(3);
+	});
+});
+
+describe("railTurnsCache", () => {
+	const chat = () => [
+		{ id: "u1", role: "user", parts: [text("When did I last see Nick?")] },
+		{ id: "a1", role: "assistant", parts: [text("In March, at the lake.")] },
+		{ id: "u2", role: "user", parts: [text("And David?")] },
+		{ id: "a2", role: "assistant", parts: [text("")] },
+	];
+
+	it("lists the same turns as railTurns", () => {
+		const messages = chat();
+		expect(railTurnsCache()(messages)).toEqual(railTurns(messages));
+	});
+
+	it("keeps the same list while a reply streams past what the rail shows", () => {
+		const messages = chat();
+		const rail = railTurnsCache();
+		const first = rail(messages);
+		expect(rail(messages)).toBe(first);
+
+		// The reply's opening is the second turn's preview, so it changes the list.
+		messages[3].parts[0].text = "Last week.";
+		const second = rail(messages);
+		expect(second).not.toBe(first);
+		expect(second[1].preview).toBe("Last week.");
+
+		// Past 200 characters the preview stops changing, and so does the list.
+		messages[3].parts[0].text = "x".repeat(250);
+		const long = rail(messages);
+		messages[3].parts[0].text = "x".repeat(400);
+		expect(rail(messages)).toBe(long);
+	});
+
+	it("gives a new list when a turn is added", () => {
+		const messages = chat();
+		const rail = railTurnsCache();
+		const before = rail(messages);
+		messages.push({ id: "u3", role: "user", parts: [text("Thanks")] });
+		expect(rail(messages)).not.toBe(before);
+		expect(rail(messages).map((t) => t.id)).toEqual(["u1", "u2", "u3"]);
 	});
 });

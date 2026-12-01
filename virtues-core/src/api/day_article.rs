@@ -714,6 +714,10 @@ pub(crate) struct Brief {
     pub lede: String,
     #[serde(default)]
     pub moments: Vec<Moment>,
+    /// Things from the day the card's painter could show, for
+    /// `day_picture`. Kept on the day (`wiki_days.picture_subjects`).
+    #[serde(default)]
+    pub pictures: Vec<crate::api::day_picture::Seen>,
 }
 
 /// How long the page is. A short page is the Abstract and one paragraph, two
@@ -878,6 +882,7 @@ pub(crate) async fn write_day(pool: &PgPool, date: NaiveDate, tz: Option<&Tz>, s
     let brief = parse_brief(&raw).filter(|b| !b.moments.is_empty() || !b.lede.trim().is_empty()).ok_or_else(|| {
         crate::error::Error::Other(format!("day article scout returned no brief for {date}"))
     })?;
+    crate::api::day_picture::keep_seen(pool, date, &brief.pictures).await?;
     // The owner's units (Settings · Profile), so distances and temperatures
     // read the way they do everywhere else.
     let writer_system = format!("{WRITER_PROMPT}\n\n{}", crate::api::profile::get_units(pool).await?.instruction());

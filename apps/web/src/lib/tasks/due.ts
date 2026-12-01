@@ -53,8 +53,10 @@ function nameIndex(names: string[], word: string): number {
 	return names.findIndex((n) => n.startsWith(w));
 }
 
-const weekdayIndex = (word: string) => nameIndex(WEEKDAYS, word);
-const monthIndex = (word: string) => nameIndex(MONTH_NAMES, word);
+/** The weekday a word names, 0 for Sunday, or -1: "fri", "tues", "thursday". The `@` menu's dates read words with it too. */
+export const weekdayIndex = (word: string) => nameIndex(WEEKDAYS, word);
+/** The month a word names, 0 for January, or -1: "jan", "sept", "december". */
+export const monthIndex = (word: string) => nameIndex(MONTH_NAMES, word);
 
 type DayMatch = { day: Date; rest: string };
 type TimeMatch = { hours: number; minutes: number; rest: string };

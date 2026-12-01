@@ -99,7 +99,7 @@ import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from 'y-protoc
 import { contract, ITEM_NUMBER, itemNumbers } from './schema';
 import { pageExtensions } from './page-bases';
 import { skillCommands, insertEntity, moveBlock, moveUnitTo, treeCommands, unitAround, type TreeCommandHost } from './commands';
-import { pickedRange, putBackQuery, triggers, triggerState } from './triggers';
+import { openTrigger, pickedRange, setTriggerHint, triggers, triggerState } from './triggers';
 import { fileIcon, parseRef } from '$lib/utils/refRoutes';
 import {
 	clearFind,
@@ -1065,41 +1065,48 @@ describe('typed triggers', () => {
 		expect(triggerState(closed.state, '@').active).toBe(false);
 	});
 
-	// The `@` picker's own search box takes the keyboard as it opens, so
-	// what the person went on typing went there, and Escape or a click
-	// outside threw it away: 'Ping @team about it' became 'Ping @'.
-	it('closing the `@` picker with nothing picked puts what was typed in its box back after the `@`', () => {
-		const at = () => [triggers([{ char: '@', onOpen: () => {}, onQuery: () => {}, onClose: () => {} }])];
+	// The page keeps the keyboard while the `@` menu is open: what is typed
+	// after the `@` is the query, so nothing typed can be lost to a box.
+	it('the insert menu\'s Mention writes the `@` and opens it, and the page keeps the keyboard', () => {
+		const queries: string[] = [];
+		const at = () => [triggers([{ char: '@', onOpen: () => {}, onQuery: (q) => queries.push(q), onClose: () => {} }])];
 		const editor = track(htmlEditor('<p>Ping</p>', at()));
-		editor.commands.setTextSelection(posIn(editor, 'Ping', 4));
-		typeIn(editor, ' @te');
-		const open = triggerState(editor.state, '@');
-		expect(open).toMatchObject({ active: true, query: 'te' });
-		putBackQuery(editor.view, '@', 'team about it', 'te', { from: open.from, to: open.from + 1 });
-		expect(editor.state.doc.textContent).toBe('Ping @team about it');
-		expect(editor.state.selection.from).toBe(posIn(editor, 'Ping @team about it', 'Ping @team about it'.length));
-		expect(triggerState(editor.state, '@').active).toBe(false);
+		const end = posIn(editor, 'Ping', 4);
+		editor.commands.setTextSelection(end);
+		typeIn(editor, ' ');
+		openTrigger(editor.view, '@', end + 1);
+		expect(editor.state.doc.textContent).toBe('Ping @');
+		expect(triggerState(editor.state, '@')).toMatchObject({ active: true, from: end + 1, query: '' });
+		typeIn(editor, 'te');
+		expect(queries.at(-1)).toBe('te');
 
-		// Typed nothing more: the page is left as it is.
-		const same = track(htmlEditor('<p>Ping</p>', at()));
-		same.commands.setTextSelection(posIn(same, 'Ping', 4));
-		typeIn(same, ' @te');
-		const before = same.state.doc;
-		putBackQuery(same.view, '@', 'te', 'te', { from: 0, to: 0 });
-		expect(same.state.doc).toBe(before);
-
-		// The `@` no longer open: after it, in place of what it held.
-		const closed = track(htmlEditor('<p>Ping @te</p>', at()));
-		const sign = posIn(closed, 'Ping @te', 5);
-		putBackQuery(closed.view, '@', 'team', 'te', { from: sign, to: sign + 1 });
-		expect(closed.state.doc.textContent).toBe('Ping @team');
-
-		const picker = fs.readFileSync(path.resolve(HERE, '../components/RefPicker.svelte'), 'utf8');
-		expect(picker).toMatch(/useEscapeKey\(\(\) => onClose\(query\), \(\) => true\);/);
-		expect(picker).toMatch(/\(\) => \[pickerEl\],\s+\(\) => onClose\(query\),/);
 		const page = fs.readFileSync(path.resolve(HERE, '../components/pages/DocumentEditor.svelte'), 'utf8');
-		expect(page).toMatch(/putBackQuery\(editor\.view, "@", typed, pickerQuery, at\);/);
-		expect(page).toMatch(/onClose=\{handlePickerClose\}/);
+		expect(page).toMatch(/<MentionMenu\b/);
+		expect(page).not.toMatch(/RefPicker/);
+		const menu = fs.readFileSync(path.resolve(HERE, '../components/pages/MentionMenu.svelte'), 'utf8');
+		expect(menu).not.toMatch(/<input\b/);
+	});
+
+	it('draws the typed `@` as a token, and the menu\'s hint after the caret until the query changes', () => {
+		const at = () => [triggers([{ char: '@', token: 'doc-mention-typing', onOpen: () => {}, onQuery: () => {}, onClose: () => {} }])];
+		const editor = track(htmlEditor('<p>Lunch with</p>', at()));
+		editor.commands.setTextSelection(posIn(editor, 'Lunch with', 'Lunch with'.length));
+		typeIn(editor, ' @Da');
+		expect(editor.view.dom.querySelector('.doc-mention-typing')?.textContent).toBe('@Da');
+
+		setTriggerHint(editor.view, '@', 'vid Okafor');
+		expect(editor.view.dom.querySelector('.doc-trigger-hint')?.textContent).toBe('vid Okafor');
+		expect(editor.state.doc.textContent).toBe('Lunch with @Da');
+
+		// A new query starts without a hint, so a stale one never shows.
+		typeIn(editor, 'v');
+		expect(triggerState(editor.state, '@').hint).toBeUndefined();
+		expect(editor.view.dom.querySelector('.doc-trigger-hint')).toBeNull();
+
+		// Closed: no token and no hint.
+		setTriggerHint(editor.view, '@', 'id Okafor');
+		editor.view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+		expect(editor.view.dom.querySelector('.doc-mention-typing, .doc-trigger-hint')).toBeNull();
 	});
 
 	it('a pick with the `@` closed replaces the `@` alone, or nothing once it is gone', () => {

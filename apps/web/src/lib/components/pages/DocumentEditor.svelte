@@ -3,7 +3,7 @@
 	(lib/document). Mount it once the binding has synced; it writes nothing on
 	mount.
 
-	It drives the page's existing pieces: RefPicker on `@`, SlashMenu on `/`,
+	It drives the page's existing pieces: MentionMenu on `@`, SlashMenu on `/`,
 	SelectionToolbar on a selection (lib/document/toolbar.ts says when and
 	where; in a code block it offers Ask AI alone), AiPromptPopover on ⌘J,
 	`/ai` and Ask AI, the link panel on ⌘K (claimed from the app's own ⌘K
@@ -27,12 +27,13 @@
 	import { TextSelection } from "@tiptap/pm/state";
 	import type { EditorView } from "@tiptap/pm/view";
 	import type { Node as PmNode } from "@tiptap/pm/model";
-	import { contract } from "$lib/document/schema";
+	import { contract, isRoute } from "$lib/document/schema";
 	import { toast } from "svelte-sonner";
 	import "$lib/document/document.css";
 	import { codeAt, createPageEditor, setPageEditorState, type EditorBinding, type TreeAiDriver } from "$lib/document/editor";
 	import { skillCommands, insertEntity, treeCommands, type TreeCommand } from "$lib/document/commands";
-	import { closeTrigger, pickedRange, putBackQuery, triggerState, triggers } from "$lib/document/triggers";
+	import { closeTrigger, openTrigger, pickedRange, setTriggerHint, triggerState, triggers } from "$lib/document/triggers";
+	import { markLanding } from "$lib/document/landing";
 	import { find } from "$lib/document/find";
 	import { focusMode, setFocusMode } from "$lib/document/focus";
 	import { codeHighlight } from "$lib/document/code";
@@ -66,7 +67,8 @@
 	import { contextMenu } from "$lib/stores/contextMenu.svelte";
 	import { pageDisplay } from "$lib/stores/pageDisplay.svelte";
 	import { veil } from "$lib/stores/veil.svelte";
-	import RefPicker, { type EntityResult } from "$lib/components/RefPicker.svelte";
+	import MentionMenu from "$lib/components/pages/MentionMenu.svelte";
+	import type { MentionRow } from "$lib/mentions/menu";
 	import RefPreview from "$lib/components/RefPreview.svelte";
 	import RecordCard from "$lib/components/RecordCard.svelte";
 	import { RECORD_CITE, recordCards, type RecordCiteDetail } from "$lib/utils/recordCards.svelte";
@@ -152,8 +154,15 @@
 
 	let pickerOpen = $state(false);
 	let pickerPos = $state({ x: 0, y: 0 });
-	/** What was typed after the `@` before the picker opened: its first search. */
-	let pickerQuery = $state("");
+	/** What is typed after the `@`: the menu's query. */
+	let mentionQuery = $state("");
+	/** The routes the page mentions as the menu opens: they come first in it. */
+	let mentionInPage = $state<Set<string>>(new Set());
+	/**
+	 * Counts the `@` menu's openings. Each one gets a fresh menu: one still
+	 * fading out from the last pick would otherwise come back as it was.
+	 */
+	let mentionOpens = $state(0);
 	/**
 	 * What the mention replaces when the `@` is no longer open: the `@`, or
 	 * nothing at a position. Anchored, so edits made while the picker is
@@ -278,13 +287,11 @@
 				});
 			}
 		},
+		// The insert menu's Mention writes the `@`, so the menu reads what is typed after it.
 		mention(pos: number) {
 			if (!editor) return;
-			pickerRange = anchorRange(editor.state, pos, pos);
-			pickerQuery = "";
-			pickerPos = coordsAt(editor.view, pos);
-			pickerPin = pinAt(editor.view, pos, pickerPos);
-			pickerOpen = true;
+			openTrigger(editor.view, "@", pos);
+			editor.commands.focus();
 		},
 		askAi(pos: number) {
 			if (!editor || !ai) return;
@@ -324,29 +331,37 @@
 		}
 	}
 
-	function handleEntity(entity: EntityResult) {
+	function handleMention(row: MentionRow) {
 		if (!editor) return;
 		pickerOpen = false;
 		const caret = editor.state.selection.from;
 		const at = (pickerRange && resolveRange(pickerRange)) ?? { from: caret, to: caret };
 		const range = pickedRange(editor.state, "@", at);
 		closeTrigger(editor.view, "@");
-		insertEntity(editor, range, entity);
+		if (isRoute(row.url)) markLanding(row.url);
+		insertEntity(editor, range, { name: row.label, url: row.url, entity_type: row.kind, mime_type: row.mimeType });
 	}
 
-	/** The picker closed; with nothing picked, what was typed in its box goes back after the `@`. */
-	function handlePickerClose(typed?: string) {
+	/** The menu closed with nothing picked: what was typed after the `@` stays as text. */
+	function handleMentionClose() {
 		pickerOpen = false;
 		if (!editor) return;
-		if (typed) {
-			const caret = editor.state.selection.from;
-			const at = (pickerRange && resolveRange(pickerRange)) ?? { from: caret, to: caret };
-			putBackQuery(editor.view, "@", typed, pickerQuery, at);
-		} else {
-			closeTrigger(editor.view, "@");
-		}
+		closeTrigger(editor.view, "@");
 		editor.commands.focus();
 	}
+
+	/** The routes the page mentions or links to. */
+	function mentionedRoutes(node: PmNode): Set<string> {
+		const out = new Set<string>();
+		node.descendants((n) => {
+			if (n.type.name === "mention" && n.attrs.to) out.add(String(n.attrs.to));
+			for (const m of n.marks) if (m.type.name === "link" && isRoute(String(m.attrs.href ?? ""))) out.add(String(m.attrs.href));
+		});
+		return out;
+	}
+
+	/** The card beside the menu needs room beside it, and the veil keeps a record's words off the screen. */
+	const menuPeeks = () => !veil.hiding && !coarse() && !matchMedia("(max-width: 40rem)").matches;
 
 	function handleFiles(e: Event) {
 		const input = e.target as HTMLInputElement;
@@ -657,15 +672,19 @@
 					},
 					{
 						char: "@",
+						token: "doc-mention-typing",
 						onOpen: (coords, from) => {
-							pickerRange = editor ? anchorRange(editor.state, from, from + 1) : null;
-							pickerQuery = editor ? triggerState(editor.state, "@").query : "";
+							if (!editor) return;
+							pickerRange = anchorRange(editor.state, from, from + 1);
+							mentionQuery = triggerState(editor.state, "@").query;
+							mentionInPage = mentionedRoutes(editor.state.doc);
 							pickerPos = coords;
-							pickerPin = editor ? pinAt(editor.view, from, coords) : null;
+							pickerPin = pinAt(editor.view, from, coords);
+							mentionOpens++;
 							pickerOpen = true;
 						},
-						onQuery: () => {},
-						onClose: () => {},
+						onQuery: (q) => (mentionQuery = q),
+						onClose: () => (pickerOpen = false),
 					},
 				]),
 				find({
@@ -812,7 +831,18 @@
 
 	{#if editor}
 		{#if pickerOpen}
-			<RefPicker position={pickerPos} initialQuery={pickerQuery} onSelect={handleEntity} onClose={handlePickerClose} />
+			{#key mentionOpens}
+				<MentionMenu
+					query={mentionQuery}
+					position={pickerPos}
+					inPage={mentionInPage}
+					self="/page/{pageId}"
+					peeks={menuPeeks()}
+					onSelect={handleMention}
+					onClose={handleMentionClose}
+					onHint={(hint) => editor && setTriggerHint(editor.view, "@", hint)}
+				/>
+			{/key}
 		{/if}
 
 		{#if slashOpen}

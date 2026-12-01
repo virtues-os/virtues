@@ -45,7 +45,8 @@
 		isSettledLine,
 		introductionsRecorded,
 		eyebrowsFor,
-		railTurns,
+		railTurnsCache,
+		type RailTurn,
 		splitTurn,
 		stopReason,
 		turnMovedPast,
@@ -53,6 +54,7 @@
 	import { AttachmentsController } from "$lib/components/chat/state/attachments.svelte";
 	import { ModelChoiceController } from "$lib/components/chat/state/modelChoice.svelte";
 	import ModelChip from "$lib/components/chat/ModelChip.svelte";
+	import { homeShown } from "$lib/stores/homeShown.svelte";
 	import { OpeningRevealController } from "$lib/components/chat/state/openingReveal.svelte";
 	import { ToolSideEffects, isFullReplace } from "$lib/components/chat/state/toolSideEffects";
 	import { showBuiltSite } from "$lib/skills/sites.svelte";
@@ -140,17 +142,13 @@
 	import PageBindingInline from "$lib/components/chat/PageBindingInline.svelte";
 	import ChapterLifeline from "$lib/components/chat/interview/ChapterLifeline.svelte";
 	import PageEditResult from "$lib/components/chat/PageEditResult.svelte";
-	import EditDiffCard from "$lib/components/chat/EditDiffCard.svelte";
 	import InterviewClosedCard from "$lib/components/chat/interview/InterviewClosedCard.svelte";
 	import { setupStateStore } from "$lib/stores/setupState.svelte";
-	import CodeInterpreterCard from "$lib/components/chat/CodeInterpreterCard.svelte";
-	import SentMessageCard from "$lib/components/chat/SentMessageCard.svelte";
 	import TaskCard from "$lib/components/chat/TaskCard.svelte";
 	import ConnectionReceiptCard from "$lib/components/chat/ConnectionReceiptCard.svelte";
 	import Show from "$lib/components/chat/show/Show.svelte";
 	import SkillProposalCard from '$lib/components/chat/SkillProposalCard.svelte';
 	import CompactionCheckpoint from "$lib/components/chat/CompactionCheckpoint.svelte";
-	import ContextViewPanel from "$lib/components/chat/ContextViewPanel.svelte";
 	import MessageFile from "$lib/components/chat/MessageFile.svelte";
 	import ComposerTray from "$lib/components/chat/ComposerTray.svelte";
 	import { ChatError } from "$lib/components/chat";
@@ -1119,13 +1117,19 @@
 	// arguing with the floor.
 	/** The pane's width, which decides whether there is a gutter to put it in. */
 	let pageWidth = $state(0);
-	const railTurnList = $derived(
-		mobileLayout.isMobile ||
-			inRoom ||
-			currentChatConversationId === INTERVIEW_CHAT_ID
-			? []
-			: railTurns(uniqueMessages).filter((turn) => drawnIds.has(turn.id)),
-	);
+	// Read on every streamed token, so it goes through a cache that reads
+	// only the message that grew and keeps the same list while nothing shown
+	// changed (railTurnsCache). A hidden kept chat draws no rail.
+	const railOf = railTurnsCache();
+	const NO_TURNS: RailTurn[] = [];
+	let railShown: { all: RailTurn[]; drawn: Set<string>; out: RailTurn[] } | null = null;
+	const railTurnList = $derived.by(() => {
+		if (!active || mobileLayout.isMobile || inRoom || currentChatConversationId === INTERVIEW_CHAT_ID) return NO_TURNS;
+		const all = railOf(uniqueMessages);
+		if (railShown && railShown.all === all && railShown.drawn === drawnIds) return railShown.out;
+		railShown = { all, drawn: drawnIds, out: all.filter((turn) => drawnIds.has(turn.id)) };
+		return railShown.out;
+	});
 
 	/** The one line per step that carries its number — keyed by message id. */
 	const eyebrowFor = $derived(
@@ -1233,6 +1237,12 @@
 	const SHOW_HOME_WIDGETS: boolean = false;
 	/** Home is showing: the day's headline and the composer, on the painting. */
 	const showsHome = $derived(isEmpty && !isGhost && !threeBodyOpen && attachments.count === 0);
+	// The shell reads this instead of looking for `.home` with `:has()`.
+	$effect(() => {
+		const id = tab.id;
+		homeShown.set(id, active && showsHome);
+		return () => homeShown.set(id, false);
+	});
 	/**
 	 * The first home after the app opens comes in piece by piece (`.intro`
 	 * below, timings in the styles). The class comes off once the pieces
@@ -2073,7 +2083,9 @@
 {#if !chat}
 	<!-- wait for chat to initialize -->
 {:else if isContextView}
-	<ContextViewPanel {conversationId} {active} onCompacted={reloadMessages} />
+	{#await import("$lib/components/chat/ContextViewPanel.svelte") then { default: ContextViewPanel }}
+		<ContextViewPanel {conversationId} {active} onCompacted={reloadMessages} />
+	{/await}
 {:else}
 	<div
 		class="chat-root"
@@ -2218,7 +2230,11 @@
 											{@const isStreaming = turnPhase.working && isLastMessage}
 											<!-- Narration, tool calls and reasoning go to the thinking
 											     block; the reply starts at bodyFromIndex (see splitTurn). -->
-											{@const turn = splitTurn(message.parts, isStreaming)}
+											<!-- A hidden kept chat reads its reply untracked, so a
+											     reply streaming behind another tab does not split
+											     the turn and re-render its markdown on every token.
+											     Shown again, `active` changes and both catch up. -->
+											{@const turn = active ? splitTurn(message.parts, isStreaming) : untrack(() => splitTurn(message.parts, isStreaming))}
 
 											{@const subagents =
 												isLastMessage
@@ -2260,7 +2276,7 @@
 											{/if}
 											{#each message.parts as part, partIndex (part.type === "text" ? `text-${partIndex}` : (part as any).toolCallId || `part-${partIndex}`)}
 												{#if part.type === "text" && part.text.trim() && partIndex >= turn.bodyFromIndex}
-													{@const shown = reveal.revealed(message.id, part.text)}
+													{@const shown = active ? reveal.revealed(message.id, part.text) : untrack(() => reveal.revealed(message.id, part.text))}
 													<!-- No `text-base`. Size and leading are `--md-body-*`,
 													     which resolve to the same 1rem/1.5 Tailwind was
 													     setting - one declaration, so a change to the
@@ -2353,18 +2369,20 @@
 													/>
 												{:else if output?.edit}
 													{@const editPageId = output.edit.page_id}
-													<EditDiffCard
-														status={output.applied ? 'applied' : 'failed'}
-														pageId={editPageId}
-														find={output.edit.find || ''}
-														replace={output.edit.replace || ''}
-														isFullReplace={isFullReplace(output.edit)}
-														onViewPage={editPageId ? () => {
-															// View the edited page WITHOUT creating a split: beside the
-															// chat only when already in split view, else a new tab here.
-															windowShellStore.openRouteInSplitOrActive(`/page/${editPageId}`);
-														} : undefined}
-													/>
+													{#await import("$lib/components/chat/EditDiffCard.svelte") then { default: EditDiffCard }}
+														<EditDiffCard
+															status={output.applied ? 'applied' : 'failed'}
+															pageId={editPageId}
+															find={output.edit.find || ''}
+															replace={output.edit.replace || ''}
+															isFullReplace={isFullReplace(output.edit)}
+															onViewPage={editPageId ? () => {
+																// View the edited page WITHOUT creating a split: beside the
+																// chat only when already in split view, else a new tab here.
+																windowShellStore.openRouteInSplitOrActive(`/page/${editPageId}`);
+															} : undefined}
+														/>
+													{/await}
 												{/if}
 											{:else if part.type === "tool-skill" && (part as any).input?.action === "setup" && (part as any).state === "output-available"}
 											{@const out = (part as any).output}
@@ -2412,34 +2430,38 @@
 												{@const toolPart = part as any}
 												{@const status = toolStatus(toolPart, isStreaming)}
 												{@const isError = status === "failed" || status === "unfinished"}
-												<CodeInterpreterCard
-													status={status === "running" ? 'running' : isError ? 'error' : 'success'}
-													code={toolPart.input?.code || ''}
-													output={toolPart.output ?? (isError ? { error: status === "unfinished" ? "This didn't finish." : toolPart.errorText } : undefined)}
-												/>
+												{#await import("$lib/components/chat/CodeInterpreterCard.svelte") then { default: CodeInterpreterCard }}
+													<CodeInterpreterCard
+														status={status === "running" ? 'running' : isError ? 'error' : 'success'}
+														code={toolPart.input?.code || ''}
+														output={toolPart.output ?? (isError ? { error: status === "unfinished" ? "This didn't finish." : toolPart.errorText } : undefined)}
+													/>
+												{/await}
 											{:else if part.type === "tool-send_imessage" && ((part as any).state === "output-available" || ((part as any).state === "input-available" && isStreaming))}
 												{@const sent = part as any}
 												{@const out = sent.state === "output-available" ? sent.output : undefined}
 												<!-- The message itself, once the model has written it. A
 												     failed send falls through to the error branch below. -->
-												<SentMessageCard
-													outboxId={out?.outbox_id}
-													initial={out
-														? {
-																state: out.state,
-																recipient: out.to,
-																person_id: out.person_id,
-																handle: out.handle,
-																body: out.text,
-																send_at: out.send_at,
-																attachments: out.attachments ?? [],
-															}
-														: undefined}
-													scheduled={out?.scheduled ?? false}
-													to={out?.to ?? sent.input?.to ?? ""}
-													text={out?.text ?? sent.input?.text ?? ""}
-													onOpenPerson={(id) => windowShellStore.openRouteInSplitOrActive(`/person/${id}`)}
-												/>
+												{#await import("$lib/components/chat/SentMessageCard.svelte") then { default: SentMessageCard }}
+													<SentMessageCard
+														outboxId={out?.outbox_id}
+														initial={out
+															? {
+																	state: out.state,
+																	recipient: out.to,
+																	person_id: out.person_id,
+																	handle: out.handle,
+																	body: out.text,
+																	send_at: out.send_at,
+																	attachments: out.attachments ?? [],
+																}
+															: undefined}
+														scheduled={out?.scheduled ?? false}
+														to={out?.to ?? sent.input?.to ?? ""}
+														text={out?.text ?? sent.input?.text ?? ""}
+														onOpenPerson={(id) => windowShellStore.openRouteInSplitOrActive(`/person/${id}`)}
+													/>
+												{/await}
 											{:else if part.type === "tool-delete_data" && (part as any).state === "output-available" && (part as any).output?.awaiting_owner && (part as any).output?.deletion_id}
 												{@const out = (part as any).output}
 												<!-- A deletion the assistant proposed: what it covers, and

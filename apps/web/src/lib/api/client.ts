@@ -2901,8 +2901,16 @@ export interface RefSearchResult {
 	icon: string;
 	url: string;
 	mime_type?: string;
+	/** The line under the name, by kind: how you know a person, a place's
+	 *  address, an organization's relationship or type, the thread a page or
+	 *  chat is in. A box older than this field omits it. */
+	detail?: string | null;
+	/** A person's picture as stored, usually a box path. A box older than this field omits it. */
+	picture?: string | null;
 	/** When the row was written (RFC 3339). A box older than this field omits it. */
 	created_at?: string;
+	/** When the row last changed (RFC 3339). A box older than this field omits it. */
+	updated_at?: string;
 }
 
 /** A skill `/name` starts, as the composer's `/` menu lists it

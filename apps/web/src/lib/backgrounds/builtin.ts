@@ -57,7 +57,8 @@ export const ASCII: AsciiStyle = {
 			id: 'sea',
 			title: 'Sea',
 			pictures: [
-				{ id: 'aquarium', title: 'Aquarium', params: { scene: 'aquarium', cell: 10, speed: 1 } },
+				{ id: 'sharks', title: 'Sharks', params: { scene: 'sharks', cell: 11, speed: 1 } },
+				{ id: 'whale', title: 'Whale', params: { scene: 'whale', cell: 12, speed: 1 } },
 			],
 		},
 		{

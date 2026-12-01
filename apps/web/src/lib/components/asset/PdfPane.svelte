@@ -686,7 +686,7 @@
 	function handleKeydown(e: KeyboardEvent) {
 		// Multiple PDF tabs may be mounted (hidden); only the visible pane
 		// should own ⌘F.
-		if (!scroller || !scroller.offsetParent) return;
+		if (!scroller || !scroller.checkVisibility()) return;
 		if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
 			e.preventDefault();
 			openFind();

@@ -8,6 +8,14 @@
  * It is saved on this device only, since the right width depends on the
  * screen.
  *
+ * The page itself either fills its pane or fits its content. Fit narrows
+ * the pane's card (toolbar and page together) to the content's width plus
+ * `--page-fit-gutter` either side, so your background shows around it
+ * (TabContent.svelte, SplitContainer.svelte). Fit is one choice for every
+ * page, since it is about how the whole app looks, while the content's width
+ * suits each kind of page. Fit does nothing at Full width or on a view
+ * without a page column.
+ *
  * The widths themselves are the `--page-*` tokens in themes.css.
  */
 
@@ -33,6 +41,7 @@ export const PAGE_WIDTH_CSS: Record<PageWidthChoice, string> = {
 };
 
 const STORAGE_KEY = "virtues-page-width";
+const FIT_KEY = "virtues-page-fit";
 /** The pages editor's own width setting, which this replaces. */
 const EDITOR_KEY = "virtues-page-display";
 /** The kind `kindOf` gives an open page in the editor. */
@@ -60,16 +69,27 @@ function load(): Record<string, PageWidthChoice> {
 	return {};
 }
 
+function loadFit(): boolean {
+	try {
+		return localStorage.getItem(FIT_KEY) === "fit";
+	} catch {
+		return false;
+	}
+}
+
 interface Declared {
 	kind: string;
 	initial: PageWidth;
 	sheet: boolean;
+	/** The view's own reading column, when it is not `--page-reading`. */
+	reading?: string;
 	token: symbol;
 }
 
 class PageWidthStore {
 	#chosen = $state<Record<string, PageWidthChoice>>(load());
 	#byTab = $state<Record<string, Declared>>({});
+	#fit = $state(loadFit());
 
 	/** What a tab's view declared, if it has a width at all. */
 	declaredFor(tabId: string | null | undefined): Omit<Declared, "token"> | undefined {
@@ -97,6 +117,34 @@ class PageWidthStore {
 		} catch {
 			// The choice lasts until the app reloads.
 		}
+	}
+
+	/** Whether pages fit their content rather than filling the pane. */
+	get fit(): boolean {
+		return this.#fit;
+	}
+
+	setFit(fit: boolean): void {
+		this.#fit = fit;
+		try {
+			if (fit) localStorage.setItem(FIT_KEY, "fit");
+			else localStorage.removeItem(FIT_KEY);
+		} catch {
+			// The choice lasts until the app reloads.
+		}
+	}
+
+	/**
+	 * The width of a tab's fitted page, or undefined when it fills its pane:
+	 * it does not fit, it has no page column, or its content is Full.
+	 */
+	fitWidthFor(tabId: string): string | undefined {
+		const d = this.#byTab[tabId];
+		if (!d || !this.#fit) return undefined;
+		const w = this.widthFor(d.kind, d.initial, d.sheet);
+		if (w === "full") return undefined;
+		const css = w === "reading" && d.reading ? d.reading : PAGE_WIDTH_CSS[w];
+		return `calc(${css} + 2 * var(--page-fit-gutter))`;
 	}
 
 	declare(tabId: string, d: Omit<Declared, "token">): () => void {
@@ -156,7 +204,7 @@ export function usePageWidth(
 	$effect(() => {
 		const w = initial();
 		if (!ctx || !kind || !w) return;
-		return pageWidth.declare(ctx.tabId(), { kind, initial: w, sheet });
+		return pageWidth.declare(ctx.tabId(), { kind, initial: w, sheet, reading: opts.reading });
 	});
 	const width = $derived.by(() => {
 		const w = initial() ?? "full";

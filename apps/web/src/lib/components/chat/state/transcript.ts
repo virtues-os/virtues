@@ -324,28 +324,62 @@ export function eyebrowsFor(messages: { id: string; subject?: string }[]): Map<s
  * Mention pills come out of the composer as `[Name](/person/id)`; the rail
  * shows the name, since the URL is noise at this size.
  */
+export type RailTurn = { id: string; anchor: string; label: string; preview: string };
+
 export function railTurns(
 	messages: { id: string; role: string; parts?: any[] }[],
-): { id: string; anchor: string; label: string; preview: string }[] {
-	const out: { id: string; anchor: string; label: string; preview: string }[] = [];
+	text: (m: { id: string; parts?: any[] }) => string = (m) => plainText(m.parts),
+): RailTurn[] {
+	const out: RailTurn[] = [];
 	let n = 0;
 	for (let i = 0; i < messages.length; i++) {
 		const m = messages[i];
 		if (m.role !== "user") continue;
 		const anchor = `exchange-${n}`;
 		n++;
-		const label = plainText(m.parts);
+		const label = text(m);
 		if (!label) continue;
 		let preview = "";
 		for (let j = i + 1; j < messages.length; j++) {
 			if (messages[j].role === "user") break;
 			if (messages[j].role !== "assistant") continue;
-			preview = plainText(messages[j].parts);
+			preview = text(messages[j]);
 			if (preview) break;
 		}
 		out.push({ id: m.id, anchor, label, preview: clip(preview, 200) });
 	}
 	return out;
+}
+
+/**
+ * `railTurns` for a chat whose reply streams: called on every token, it
+ * reads each message's text through a cache keyed by the message and the
+ * length of its text parts, so only the message that grew is read again, and
+ * it hands back the same array while nothing the rail shows has changed. The
+ * rail then redraws only when a turn is added or a preview changes, which
+ * stops once a reply is past the preview's 200 characters.
+ */
+export function railTurnsCache(): (messages: { id: string; role: string; parts?: any[] }[]) => RailTurn[] {
+	const texts = new Map<string, { size: number; text: string }>();
+	let last: RailTurn[] = [];
+	const text = (m: { id: string; parts?: any[] }) => {
+		const parts = m.parts ?? [];
+		let size = parts.length;
+		for (const p of parts) if (p?.type === "text" && typeof p.text === "string") size += p.text.length;
+		const hit = texts.get(m.id);
+		if (hit && hit.size === size) return hit.text;
+		const value = plainText(parts);
+		texts.set(m.id, { size, text: value });
+		return value;
+	};
+	return (messages) => {
+		const next = railTurns(messages, text);
+		const same =
+			next.length === last.length &&
+			next.every((t, i) => t.id === last[i].id && t.anchor === last[i].anchor && t.label === last[i].label && t.preview === last[i].preview);
+		if (!same) last = next;
+		return last;
+	};
 }
 
 function plainText(parts: any[] | undefined): string {

@@ -1,13 +1,11 @@
 <script lang="ts">
 	/**
-	 * RefPicker - Unified entity search and selection component
+	 * RefPicker - entity search with its own search box
 	 *
-	 * Used for:
-	 * - Page @ mentions (single select, insert markdown link)
-	 * - Chat @ mentions (single select, add context reference)
-	 * - Edit allow list (multi select, add to permissions)
-	 * - Sidebar "Add..." (single select, add entity/URL to workspace)
-	 * - Page editor link button (single select, apply link mark)
+	 * For places with no text to type a query into: a task's home and what
+	 * it is also about, what a thread holds, a PDF highlight's page. A page's
+	 * `@` is MentionMenu instead, which reads the query typed in the page,
+	 * and the chat composer's is ContextPanel.
 	 *
 	 * Supports both internal entity search and external URL detection.
 	 * When the search input looks like a URL, a synthetic "Link" result
@@ -25,6 +23,7 @@
 	import type { VirtualAnchor } from '$lib/floating';
 	import { inComposition } from '$lib/utils/ime';
 	import { searchRefs, type RefSearchResult } from '$lib/api/client';
+	import { webAddress } from '$lib/mentions/menu';
 
 	/** Entity result from the API */
 	export type EntityResult = RefSearchResult;
@@ -82,15 +81,6 @@
 		initialQuery = '',
 		footerAction
 	}: Props = $props();
-
-	// URL detection helpers
-	function isUrlLike(text: string): boolean {
-		return /^https?:\/\//i.test(text) || /^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z]{2,})/.test(text);
-	}
-
-	function normalizeUrl(text: string): string {
-		return /^https?:\/\//i.test(text) ? text : `https://${text}`;
-	}
 
 	// The input keeps the focus and says which row the arrows have reached,
 	// as a combobox does, so a screen reader reads each row as it is reached.
@@ -155,14 +145,14 @@
 
 	// Synthetic URL result when query looks like a URL
 	const urlResult = $derived.by((): EntityResult | null => {
-		const trimmed = query.trim();
-		if (!trimmed || !isUrlLike(trimmed)) return null;
+		const address = webAddress(query);
+		if (!address) return null;
 		return {
-			id: `url:${normalizeUrl(trimmed)}`,
-			name: trimmed,
+			id: `url:${address}`,
+			name: query.trim(),
 			entity_type: 'url',
 			icon: 'mynaui:link',
-			url: normalizeUrl(trimmed),
+			url: address,
 		};
 	});
 

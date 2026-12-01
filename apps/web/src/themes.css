@@ -859,6 +859,9 @@
 	   label, help and control side by side. A page that holds a table uses
 	   medium. */
 	--page-settings: 42.5rem;
+	/* A page that fits its content (rather than filling the pane) is its
+	   content's width plus this either side: the desktop page's own padding. */
+	--page-fit-gutter: 3rem;
 }
 
 /* Words straight on a picture that fills the window
@@ -870,13 +873,13 @@
 	--on-scene-muted: var(--color-foreground);
 }
 .page-container.home [data-on-scene="light"],
-.app-shell:has(.tab-slot[data-active] .page-container.home) .tab-bar[data-on-scene="light"] {
+.app-shell[data-home] .tab-bar[data-on-scene="light"] {
 	--on-scene: #ffffff;
 	--on-scene-muted: rgb(255 255 255 / 0.86);
 	--on-scene-shade: 0 0 2px rgb(0 0 0 / 0.35), 0 1px 14px rgb(0 0 0 / 0.5);
 }
 .page-container.home [data-on-scene="dark"],
-.app-shell:has(.tab-slot[data-active] .page-container.home) .tab-bar[data-on-scene="dark"] {
+.app-shell[data-home] .tab-bar[data-on-scene="dark"] {
 	--on-scene: #1a2030;
 	--on-scene-muted: rgb(26 32 48 / 0.82);
 	--on-scene-shade: 0 0 14px rgb(255 255 255 / 0.5);

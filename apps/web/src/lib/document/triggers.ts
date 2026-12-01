@@ -13,8 +13,8 @@
  */
 
 import { Extension } from '@tiptap/core';
-import { Plugin, PluginKey, TextSelection, type EditorState } from '@tiptap/pm/state';
-import type { EditorView } from '@tiptap/pm/view';
+import { Plugin, PluginKey, type EditorState } from '@tiptap/pm/state';
+import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
 import { isChangeOrigin } from './ykeys';
 
 export interface TriggerCallbacks {
@@ -25,6 +25,12 @@ export interface TriggerCallbacks {
 	/** The text typed after the trigger changed. */
 	onQuery: (query: string) => void;
 	onClose: () => void;
+	/**
+	 * A class for the trigger and the query typed after it while the menu is
+	 * open, so the page can draw them as a token being written. None draws
+	 * them as the text around them.
+	 */
+	token?: string;
 }
 
 export interface TriggerState {
@@ -32,6 +38,12 @@ export interface TriggerState {
 	/** Position of the trigger character. */
 	from: number;
 	query: string;
+	/**
+	 * The rest of what the menu's highlighted row would write, drawn faintly
+	 * after the caret (`setTriggerHint`). It belongs to this query: a new
+	 * query starts without one, so a stale hint never shows.
+	 */
+	hint?: string;
 }
 
 const CLOSED: TriggerState = { active: false, from: 0, query: '' };
@@ -71,7 +83,7 @@ function follow(prev: TriggerState, state: EditorState, char: string): TriggerSt
 	return query === prev.query ? prev : { active: true, from, query };
 }
 
-type Meta = { open: number } | { close: true };
+type Meta = { open: number } | { close: true } | { hint: string };
 
 /** Where the caret was as a composition began: its textblock's start, and its offset there. */
 interface ComposedFrom {
@@ -107,6 +119,7 @@ export function triggerPlugin(cb: TriggerCallbacks): Plugin<TriggerState> {
 				const meta = tr.getMeta(key) as Meta | undefined;
 				if (meta && 'close' in meta) return CLOSED;
 				if (meta && 'open' in meta) return follow({ active: true, from: meta.open, query: '' }, state, cb.char);
+				if (meta && 'hint' in meta) return prev.active ? { ...prev, hint: meta.hint || undefined } : prev;
 				if (!prev.active) return prev;
 				// Another device's edit reaches the editor as one step over the
 				// whole document, which no mapped position survives. The binding
@@ -120,6 +133,30 @@ export function triggerPlugin(cb: TriggerCallbacks): Plugin<TriggerState> {
 			},
 		},
 		props: {
+			decorations(state) {
+				const t = key.getState(state);
+				if (!t?.active || (!cb.token && !t.hint)) return null;
+				const end = t.from + 1 + t.query.length;
+				const decos: Decoration[] = [];
+				if (cb.token) decos.push(Decoration.inline(t.from, end, { class: cb.token }));
+				if (t.hint && state.selection.empty && state.selection.head === end) {
+					const hint = t.hint;
+					decos.push(
+						Decoration.widget(
+							end,
+							() => {
+								const el = document.createElement('span');
+								el.className = 'doc-trigger-hint';
+								el.setAttribute('aria-hidden', 'true');
+								el.textContent = hint;
+								return el;
+							},
+							{ side: 1, key: `hint:${hint}`, ignoreSelection: true },
+						),
+					);
+				}
+				return DecorationSet.create(state.doc, decos);
+			},
 			// A keyboard sends the trigger alone; an input method, dictation or
 			// a paste of keys can send it among other text (` /ta`), which opens
 			// it too, where it lands.
@@ -224,44 +261,30 @@ export function pickedRange(
 	return { from, to };
 }
 
-/**
- * Close the trigger for `char`, putting `typed` back in the page after it:
- * what was written in a picker's own search box, which takes the keyboard
- * as the picker opens (the `@` picker), when it closes with nothing picked:
- * left there, Escape would throw away everything typed after the `@` but
- * the first keys. It takes the place of the query the page holds after the trigger
- * (`held` when the picker opened, which began its search); with the trigger
- * no longer open, it goes after the trigger where `fallback` says the menu
- * opened, as it is now. The caret ends after it.
- */
-export function putBackQuery(
-	view: EditorView,
-	char: string,
-	typed: string,
-	held: string,
-	fallback: { from: number; to: number },
-): void {
-	const { doc } = view.state;
-	const open = triggerState(view.state, char);
-	let range: { from: number; to: number } | null = null;
-	if (open.active) {
-		range = { from: open.from + 1, to: open.from + 1 + open.query.length };
-	} else if (fallback.to > fallback.from && doc.textBetween(fallback.from, fallback.to) === char) {
-		const after = doc.textBetween(fallback.to, Math.min(fallback.to + held.length, doc.content.size), undefined, '￼');
-		range = { from: fallback.to, to: fallback.to + (held && after === held ? held.length : 0) };
-	}
-	const tr = view.state.tr.setMeta(keyFor(char), { close: true });
-	if (range && typed && doc.textBetween(range.from, range.to, undefined, '￼') !== typed) {
-		tr.insertText(typed, range.from, range.to);
-		tr.setSelection(TextSelection.create(tr.doc, range.from + typed.length));
-	}
-	view.dispatch(tr);
-}
-
 /** Close the trigger for `char` without changing the text. */
 export function closeTrigger(view: EditorView, char: string): void {
 	if (!triggerState(view.state, char).active) return;
 	view.dispatch(view.state.tr.setMeta(keyFor(char), { close: true }));
+}
+
+/**
+ * Write `char` at `pos` and open its menu there, as if it were typed: the
+ * insert menu's Mention does this, so the `@` menu reads what is typed after
+ * it like any other.
+ */
+export function openTrigger(view: EditorView, char: string, pos: number): void {
+	view.dispatch(view.state.tr.insertText(char, pos, pos).setMeta(keyFor(char), { open: pos }));
+}
+
+/**
+ * Draw `hint` faintly after the caret while the trigger for `char` is open:
+ * the rest of the name the menu's highlighted row would write. An empty
+ * hint clears it. Nothing changes in the page.
+ */
+export function setTriggerHint(view: EditorView, char: string, hint: string): void {
+	const open = triggerState(view.state, char);
+	if (!open.active || (open.hint ?? '') === hint) return;
+	view.dispatch(view.state.tr.setMeta(keyFor(char), { hint }));
 }
 
 /** The triggers as one Tiptap extension. */

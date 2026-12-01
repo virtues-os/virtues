@@ -213,9 +213,13 @@ mod tests {
     use std::io::Write;
     use std::path::PathBuf;
 
+    /// A file name no other test in this run shares. Tests run in parallel,
+    /// and two can read the same clock value, so a counter makes it unique.
     fn temp_path(name: &str) -> PathBuf {
-        let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-        std::env::temp_dir().join(format!("slack_import_test_{unique}_{name}"))
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let pid = std::process::id();
+        std::env::temp_dir().join(format!("slack_import_test_{pid}_{n}_{name}"))
     }
 
     fn zip_with(path: &Path, entries: &[(&str, String)]) {

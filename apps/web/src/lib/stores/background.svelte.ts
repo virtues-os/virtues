@@ -72,10 +72,7 @@ export type Shown =
  * fills the window.
  */
 export function isStrip(s: Shown): boolean {
-	// The aquarium is a whole sea seen from above, kept off the middle where
-	// home's words sit, so it fills the window like a photograph.
-	if (s.kind === 'drawn') return (s.params as { scene?: string } | null)?.scene !== 'aquarium';
-	return s.kind === 'picture' && s.strip;
+	return s.kind === 'drawn' || (s.kind === 'picture' && s.strip);
 }
 
 /** A site that can be the background: its skill id and its name. */

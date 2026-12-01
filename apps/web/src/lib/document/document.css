@@ -656,3 +656,19 @@
 .doc-drag-copying .doc-prose .doc-drag-source {
 	opacity: 1;
 }
+
+/* The `@` and what is typed after it while the mention menu is open: a
+   token being written (the trigger plugin's `token`). */
+.doc-mention-typing {
+	border-radius: var(--radius-sm);
+	background: color-mix(in srgb, var(--color-primary) 10%, transparent);
+	color: var(--color-primary);
+}
+
+/* The rest of the name the `@` menu's highlighted row would write, drawn
+   faintly after the caret; Tab or Enter writes it. */
+.doc-trigger-hint {
+	color: var(--color-foreground-subtle);
+	pointer-events: none;
+	user-select: none;
+}
