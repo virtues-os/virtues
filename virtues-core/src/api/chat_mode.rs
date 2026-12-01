@@ -495,8 +495,9 @@ pub(crate) mod tests {
             // core rules and the purposes. Raised 500 on 2026-11-18 for the
             // purposes and the pointer to the skill, and 650 on 2026-11-19 for
             // the next-step card (`chart: "choices"`), and 200 on 2026-11-21
-            // to its size then.
-            ("show", &["show"], 3_250),
+            // to its size then. Raised 200 on 2026-12-01 for next steps that
+            // act (write to someone, research more) and need no skill first.
+            ("show", &["show"], 3_450),
             // The most-used tool, and its table block is generated from the
             // catalog (sql_catalog::prompt_block), so a new table or a longer
             // note lands here. Trimmed from 9.6k on 2026-09-29 with no column
@@ -533,10 +534,10 @@ pub(crate) mod tests {
         // insight-report skill. Rose 300 on 2026-11-21 with sql_query, and
         // 900 more the same day with sql_query, show and pages. Rose 300 on
         // 2026-11-22 with the skills group. Rose 1,100 on 2026-12-01 for
-        // `offer_skill` listing deep research. The rest sit just above their
-        // 2026-09-29 size.
+        // `offer_skill` listing deep research, and 200 more the same day with
+        // show's next steps. The rest sit just above their 2026-09-29 size.
         const MODES: &[(&str, usize)] = &[
-            ("chat", 32_850),
+            ("chat", 33_050),
             ("interview", 1_500),
             ("getting_started", 2_200),
             ("local", 0),
@@ -560,8 +561,8 @@ pub(crate) mod tests {
             ("delete-data", 10_200),
             // Just above its size when it shipped on 2026-11-20. Rose 50 on
             // 2026-11-28 with sql_query, which is inside its own group's
-            // ceiling.
-            ("insight-report", 13_700),
+            // ceiling. Rose 200 on 2026-12-01 with show's next steps.
+            ("insight-report", 13_900),
             // Rose 50 on 2026-11-25 with sql_query.
             ("meeting-prep", 9_600),
             // Rose 50 on 2026-11-28 with sql_query.
