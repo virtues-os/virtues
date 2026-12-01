@@ -54,6 +54,7 @@ class PaneActionsStore {
 	#byTab = $state<Record<string, PaneAction[]>>({});
 	#crumbs = $state<Record<string, CrumbPath>>({});
 	#snippets = $state<Record<string, Snippet[]>>({});
+	#titles = $state.raw<Record<string, Snippet>>({});
 	// Raw, so a teardown can tell its own mark by identity: a deep $state
 	// stores a proxy of the mark, which is never === the object the view passed.
 	#status = $state.raw<Record<string, StatusMark>>({});
@@ -126,6 +127,26 @@ class PaneActionsStore {
 		};
 	}
 
+	/** What a tab's view put in the phone bar's title slot, if anything. */
+	titleFor(tabId: string | null | undefined): Snippet | undefined {
+		return tabId ? this.#titles[tabId] : undefined;
+	}
+
+	/** Set a tab's phone title. Returns the teardown. */
+	setTitle(tabId: string, snippet: Snippet): () => void {
+		untrack(() => {
+			this.#titles = { ...this.#titles, [tabId]: snippet };
+		});
+		return () => {
+			untrack(() => {
+				if (this.#titles[tabId] !== snippet) return;
+				const rest = { ...this.#titles };
+				delete rest[tabId];
+				this.#titles = rest;
+			});
+		};
+	}
+
 	setCrumbs(tabId: string, crumbs: CrumbPath): () => void {
 		untrack(() => {
 			this.#crumbs[tabId] = crumbs;
@@ -178,6 +199,28 @@ export function usePageActions(
 	return {
 		get inToolbar() {
 			return inToolbar;
+		},
+	};
+}
+
+/**
+ * Put something in the phone top bar's title slot, beside the menu button:
+ * where the open view lives, such as the threads a page is in. A chat's
+ * thread goes there through `mobileLayout.chatChrome`. The result says
+ * whether it is there: on the desktop, or outside a tab, `inBar` is false
+ * and the component shows it in its own place.
+ */
+export function usePhoneTitle(snippet: () => Snippet | undefined | null): { readonly inBar: boolean } {
+	const tabId = getContext<(() => string) | undefined>(TAB_ID);
+	const inBar = $derived(!!tabId && mobileLayout.isMobile);
+	$effect(() => {
+		const s = snippet();
+		if (!inBar || !s || !tabId) return;
+		return paneActions.setTitle(tabId(), s);
+	});
+	return {
+		get inBar() {
+			return inBar;
 		},
 	};
 }

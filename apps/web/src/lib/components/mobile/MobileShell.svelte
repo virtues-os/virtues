@@ -232,6 +232,8 @@
 	const chrome = $derived(mobileLayout.chatChrome);
 	/** The open page's own controls, from views that hand them to the phone's bar (`usePageActions` with `phone`). */
 	const controls = $derived(paneActions.snippetsFor(tab?.id));
+	/** Where the open view lives, from views that say it (`usePhoneTitle`): a page's threads. */
+	const viewTitle = $derived(paneActions.titleFor(tab?.id));
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -294,6 +296,10 @@
 						title={`${chrome.project.name}: project options`}
 						onclick={(e) => chrome?.showProjectMenu?.(e)}
 					/>
+				</div>
+			{:else if viewTitle}
+				<div class="bar-title lq">
+					{@render viewTitle()}
 				</div>
 			{/if}
 			<!-- The page's own controls, at the bar's right end. -->
