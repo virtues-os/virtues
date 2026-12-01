@@ -5,9 +5,10 @@
  * clock and the color.
  *
  * Dots sit on a grid and move around their place, never across the screen,
- * so a frame is cheap to draw and the field reads as one surface. They are
- * fainter toward the top, so the field rises out of the bottom of the window
- * as the paintings do.
+ * so a frame is cheap to draw and the field reads as one surface. The
+ * field is even from top to bottom: the window's mask over the background
+ * strip (`--window-scene-mask`) already fades it toward the top, and a
+ * second fade here left most of the dots too faint to see.
  */
 import type { DotsParams } from './resolve';
 
@@ -66,8 +67,6 @@ export function drawDots(
 				y = ((((y0 + fall) % span) + span) % span) - p.gap;
 				x += p.reach * Math.sin(turn * 0.5 + ph * 6.283);
 			}
-			// Fainter toward the top.
-			a *= 0.25 + 0.75 * Math.min(1, Math.max(0, y / height));
 			const step = Math.min(STEPS - 1, Math.floor(a * STEPS));
 			if (step <= 0) continue;
 			paths[step].moveTo(x + r, y);
@@ -85,7 +84,7 @@ export function drawDots(
 
 /** How dark the darkest dot gets in each appearance. */
 export function dotsOpacity(dark: boolean): number {
-	return dark ? 0.42 : 0.32;
+	return dark ? 0.55 : 0.48;
 }
 
 const previews = new Map<string, string>();
