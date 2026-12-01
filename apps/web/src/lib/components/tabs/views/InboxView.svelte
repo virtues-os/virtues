@@ -3,8 +3,8 @@
 	 * The split page that three homes share: the Inbox, Tasks, and the
 	 * Threads page's Graph (`home`). Each home shows only its own views:
 	 *
-	 *   Inbox    List and Letter: your tasks, what your server asks you,
-	 *            what it noticed, and what it needs
+	 *   Inbox    List: your tasks, what your server asks you, what it
+	 *            noticed, and what it needs
 	 *   Tasks    List, Table, Calendar and Map: your tasks and nothing else
 	 *   Threads  Graph. The Threads page draws its own List.
 	 *
@@ -22,7 +22,6 @@
 	 *            A task drags from the List onto a day or an hour
 	 *   Map      the List on the left by place, and the map on the right
 	 *   Graph    a field of points, laid out by threads, time, people or places
-	 *   Letter   the Inbox written as a letter, one column
 	 *
 	 * The view is in the route (`/tasks?view=table`), so a link can open any
 	 * of them. J and K walk the things shown, Enter opens the chosen one on
@@ -50,7 +49,6 @@
 	import TaskDetail from '$lib/components/tasks/TaskDetail.svelte';
 	import RemindChoices from '$lib/components/tasks/RemindChoices.svelte';
 	import InboxTable from '$lib/components/inbox/InboxTable.svelte';
-	import InboxLetter from '$lib/components/inbox/InboxLetter.svelte';
 	import InboxList from '$lib/components/inbox/InboxList.svelte';
 	import InboxGraph from '$lib/components/inbox/InboxGraph.svelte';
 	import InboxMap from '$lib/components/inbox/InboxMap.svelte';
@@ -108,21 +106,22 @@
 	type Home = 'inbox' | 'tasks' | 'threads';
 	let { tab, active = false, home = 'inbox' }: { tab: Tab; active?: boolean; home?: Home } = $props();
 
-	type View = 'list' | 'table' | 'calendar' | 'graph' | 'map' | 'letter';
+	type View = 'list' | 'table' | 'calendar' | 'graph' | 'map';
 	const ALL_VIEWS: { id: View; label: string }[] = [
 		{ id: 'list', label: 'List' },
 		{ id: 'table', label: 'Table' },
 		{ id: 'calendar', label: 'Calendar' },
 		{ id: 'graph', label: 'Graph' },
 		{ id: 'map', label: 'Map' },
-		{ id: 'letter', label: 'Letter' },
 	];
-	const HOME_VIEWS: Record<Home, View[]> = { inbox: ['list', 'letter'], tasks: ['list', 'table', 'calendar', 'map'], threads: ['graph'] };
+	const HOME_VIEWS: Record<Home, View[]> = { inbox: ['list'], tasks: ['list', 'table', 'calendar', 'map'], threads: ['graph'] };
 	const HOME_LABEL: Record<Home, string> = { inbox: 'Inbox', tasks: 'Tasks', threads: 'Threads' };
 	/** The home a view draws never changes once it is drawn. */
 	const at = untrack(() => home);
 	const VIEWS = ALL_VIEWS.filter((v) => HOME_VIEWS[at].includes(v.id));
 	const homeLabel = HOME_LABEL[at];
+	/** The Inbox has one view, so it has no view menu. The Threads page's menu also holds its List. */
+	const pickView = at === 'threads' || VIEWS.length > 1;
 	const homeRoute = `/${at}`;
 	/** Where this home keeps a choice on your server: `inbox_arrange`, `tasks_arrange`, and so on. */
 	const pref = (name: string) => `${at}_${name}`;
@@ -279,7 +278,7 @@
 	 * (`ui_preferences.inbox_arrange`, `tasks_arrange`), so it follows you to
 	 * another device.
 	 */
-	const ARRANGE_DEFAULT: Record<View, Arrangement> = { list: 'time', table: 'time', calendar: 'threads', graph: 'threads', map: 'places', letter: 'time' };
+	const ARRANGE_DEFAULT: Record<View, Arrangement> = { list: 'time', table: 'time', calendar: 'threads', graph: 'threads', map: 'places' };
 	let arranged = $state<Partial<Record<View, Arrangement>>>({});
 	const arrange = $derived(arranged[view] ?? ARRANGE_DEFAULT[view]);
 	onMount(() => {
@@ -921,10 +920,9 @@
 	);
 	/**
 	 * Whether the right side is drawn. The Graph shows a chosen thing on its
-	 * own card, so it has none. The Letter is one column, and the right side
-	 * opens only for a thing you choose in it.
+	 * own card, so it has none.
 	 */
-	const showReader = $derived(view === 'graph' ? false : view === 'letter' ? !!current : true);
+	const showReader = $derived(view !== 'graph');
 	/** What D or T last asked the task page to open. It is for that task only. */
 	let ask = $state<{ prop: 'due' | 'thread'; at: number } | null>(null);
 	$effect(() => {
@@ -1037,7 +1035,7 @@
 		glyph: crumbsForRoute(homeRoute, homeLabel).glyph,
 		crumbs: [
 			{ label: homeLabel, route: homeRoute },
-			{ label: VIEWS.find((v) => v.id === view)?.label ?? 'List', menu: { kind: 'choices', items: viewItems } },
+			...(pickView ? [{ label: VIEWS.find((v) => v.id === view)?.label ?? 'List', menu: { kind: 'choices' as const, items: viewItems } }] : []),
 		],
 	}));
 	/**
@@ -1190,10 +1188,12 @@
 {/snippet}
 
 {#snippet phoneControls()}
-	<button type="button" class="viewpick" aria-haspopup="menu" onclick={(e) => menuUnder(e, viewItems())}>
-		{VIEWS.find((v) => v.id === view)?.label}
-		<Icon icon="mynaui:chevron-down" width="14" />
-	</button>
+	{#if pickView}
+		<button type="button" class="viewpick" aria-haspopup="menu" onclick={(e) => menuUnder(e, viewItems())}>
+			{VIEWS.find((v) => v.id === view)?.label}
+			<Icon icon="mynaui:chevron-down" width="14" />
+		</button>
+	{/if}
 	{@render listControls()}
 {/snippet}
 
@@ -1248,10 +1248,12 @@
 			     puts them in its top bar. -->
 			{#if !crumbs.inToolbar && !phone}
 				<div class="bar">
-					<button type="button" class="viewpick" aria-haspopup="menu" onclick={(e) => menuUnder(e, viewItems())}>
-						{VIEWS.find((v) => v.id === view)?.label}
-						<Icon icon="mynaui:chevron-down" width="14" />
-					</button>
+					{#if pickView}
+						<button type="button" class="viewpick" aria-haspopup="menu" onclick={(e) => menuUnder(e, viewItems())}>
+							{VIEWS.find((v) => v.id === view)?.label}
+							<Icon icon="mynaui:chevron-down" width="14" />
+						</button>
+					{/if}
 					<span class="acts">{@render listControls()}</span>
 				</div>
 			{/if}
@@ -1285,8 +1287,6 @@
 				<div class="body"><InboxCalendar stateKey={tab.id} {items} picked={picked?.key ?? null} onPick={pick} {threadOf} threads={activeThreads} {now} /></div>
 			{:else if view === 'map' && !wide}
 				<InboxMap stateKey={tab.id} {items} {now} picked={picked?.key ?? null} onPick={pick} {threadOf} />
-			{:else if view === 'letter'}
-				<InboxLetter items={inboxItems({ items, questions: asks, suggestions: [...suggests, ...changes], waiting: waits })} picked={picked?.key ?? null} onPick={pick} {threadOf} threads={activeThreads} {now} onAnswer={reply} nameOf={subjectName} onNew={newTaskHere} />
 			{:else if view === 'table'}
 				<InboxTable {items} bind:order={tableOrder} picked={picked?.key ?? null} {threadOf} {nameOf} onPick={pick} onDone={finish} onMenu={rowMenu} />
 			{:else if !listReady}

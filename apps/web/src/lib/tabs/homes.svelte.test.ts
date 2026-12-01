@@ -7,9 +7,9 @@ import { parseRoute } from './registry';
  * new chat, so each home is routed here.
  */
 describe('the three homes route to their own tabs', () => {
-	it('opens the Inbox in List or Letter, and a moved view in the List', () => {
+	it('opens the Inbox in its List for any view in the address', () => {
 		expect(parseRoute('/inbox')).toMatchObject({ type: 'inbox', normalizedRoute: '/inbox' });
-		expect(parseRoute('/inbox?view=letter')).toMatchObject({ type: 'inbox', normalizedRoute: '/inbox?view=letter' });
+		expect(parseRoute('/inbox?view=letter')).toMatchObject({ type: 'inbox', normalizedRoute: '/inbox' });
 		expect(parseRoute('/inbox?view=calendar')).toMatchObject({ type: 'inbox', normalizedRoute: '/inbox' });
 	});
 
