@@ -51,7 +51,7 @@ describe('pairError', () => {
 			'(direct: POST http://192.168.1.20:8000/api/pair/consume: error sending request: client error (Connect): tcp connect error: Operation timed out (os error 60))';
 
 		it('says the server could not be reached at all, not only directly', () => {
-			const r = say(`pair failed: couldn't reach the server through the relay (no answer in 20s) ${direct}`);
+			const r = say(`pair failed: couldn't reach the server through the relay (no answer in 10s) ${direct}`);
 			expect(r.paired).toBe(false);
 			expect(r.text).toBe(
 				"This Mac couldn't reach your server. Check that it's on and connected to the internet, then scan the code again.",

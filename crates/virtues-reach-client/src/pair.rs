@@ -240,8 +240,10 @@ const DIRECT_TIMEOUT: Duration = Duration::from_secs(15);
 const DIRECT_CONNECT_WITH_RELAY: Duration = Duration::from_secs(5);
 
 /// The limit on the whole relay attempt: finding the server, the request and
-/// the reply.
-const RELAY_TIMEOUT: Duration = Duration::from_secs(20);
+/// the reply. A server homed on the relay answered in under a second when
+/// this was measured; the rest is room for a slow phone network. With the
+/// direct attempt before it, a server that is off is reported in about 15 s.
+const RELAY_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// What a failed relay attempt says when the server never answered. The app
 /// matches on it to word the failure (`setup/pairing.ts`, `connect.html`).
@@ -329,7 +331,10 @@ async fn consume_over_relay(
         .await
         .context("start this device's iroh endpoint")?;
     let result = tokio::time::timeout(RELAY_TIMEOUT, exchange_over_relay(&endpoint, addr, &json)).await;
-    endpoint.close().await;
+    // Closing waits for the endpoint's connections to wind down, about 3 s
+    // after a dial that found nobody. The answer is already in hand, so the
+    // close runs on its own instead of holding the person's screen.
+    tokio::spawn(async move { endpoint.close().await });
     let (status, text) = match result {
         Ok(r) => r?,
         Err(_) => bail!("{RELAY_UNREACHABLE} (no answer in {}s)", RELAY_TIMEOUT.as_secs()),

@@ -1,8 +1,9 @@
 # Pairing a phone over the relay
 
-Status: slices 1 to 3 (server protocol, phone fallback, error wording) built
-on wave 2026-12-01, not run on a server or a phone. Slice 4 and the manual
-change at release are left. Comes from VIR-416.
+Status: slices 1 to 3 built on wave 2026-12-01 and run against a server
+through relay.virtues.ch (slice 4, first half). Left: a phone on another
+network against a staging box, and the manual change at release. Comes from
+VIR-416.
 
 ## The problem
 
@@ -186,7 +187,7 @@ fail:
 2. **Phone fallback. Built.** `consume_direct` and `consume_over_relay` in
    `crates/virtues-reach-client/src/pair.rs`. `consume` falls back on a
    connect failure or timeout when a server id is present, with a 5-second
-   connect limit on the direct attempt then, and 20 seconds for the relay
+   connect limit on the direct attempt then, and 10 seconds for the relay
    attempt. A failure through the relay says `RELAY_UNREACHABLE` or, for a
    server without `virtues/pair/1`, `RELAY_UNSUPPORTED`, followed by the
    direct error; slice 3 words both. `DEFAULT_RELAY_URL` moved to
@@ -219,10 +220,32 @@ fail:
    And the next paragraph's "A phone joining from a different network" becomes
    "A phone can also get its identity from a laptop that's already paired",
    since the server's own QR code now works from a different network too.
-4. **Run it.** A dev server with the relay on, and the simulator on a
-   different network, scanning the server's code. Then a phone on a guest
-   network against a staging box. Never against a real box from the
-   simulator.
+4. **Run it. First half done 2026-12-01.** A scratch server built from a
+   clean clone of wave (fresh database, its own ports, `VIRTUES_RELAY_URL`
+   set to the production relay) and the reach client's `consume`, given an
+   address nothing answers at (`192.0.2.1`) and the server's id, so every
+   pairing had to find the server through relay.virtues.ch:
+
+   | Case | Result |
+   |---|---|
+   | Right code | Paired in 5.5 s (the 5 s direct limit, then 0.5 s through the relay), `via: relay` in the audit row |
+   | Then a request on `virtues/http/1`, relay only | Accepted 0.4 s later: the new key was on the allowlist |
+   | Wrong code, or a code already used | 401 through the relay, worded as a wrong code |
+   | The direct address works | Paired at once, no relay, no `via` |
+   | Server off | `RELAY_UNREACHABLE` after 28 s: 5 s direct, 20 s relay, about 3 s closing the phone's endpoint |
+
+   Not covered: the iOS app itself. The simulator shares the Mac's network,
+   so it can't be on another one, and the app reaches the same `consume`
+   through `plugin:reach|pair`. The second half is a phone on a guest
+   network scanning a staging box's code, which needs these commits in a
+   staging prerelease. Never against a real box from the simulator.
+
+   Fixed after the run: 28 s was a long wait for a server that is off. The
+   relay limit went from 20 s to 10 s (a relay dial that works answered in
+   under 1 s here), and the phone's endpoint now closes in the background
+   instead of holding the screen for about 3 s. A server that is off should
+   now be reported in about 15 s; that figure is worked out from the limits,
+   not measured again.
 
 Release order: the server ships first. An app that is ahead of its server
 tries the relay, gets the protocol refused, and shows the "update your server"
