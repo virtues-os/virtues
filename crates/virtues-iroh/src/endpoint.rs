@@ -6,6 +6,11 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 /// ALPN for Virtues HTTP-over-iroh. Version in the string; a wire break bumps it.
 pub const VIRTUES_ALPN: &[u8] = b"virtues/http/1";
 
+/// ALPN for pairing over iroh: one HTTP request from a key the box does not
+/// know yet, which can reach only the pair code exchange. See
+/// [`serve_with_pairing`](crate::serve_with_pairing).
+pub const PAIR_ALPN: &[u8] = b"virtues/pair/1";
+
 /// Default pinned UDP port for the box's iroh endpoint (overridable via
 /// `VIRTUES_IROH_PORT`). Pinned rather than OS-assigned so a restart keeps the
 /// same reachable port: a LAN peer resolves the box's current IP (mDNS) and dials

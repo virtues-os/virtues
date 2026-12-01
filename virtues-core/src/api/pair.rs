@@ -869,8 +869,10 @@ pub(crate) fn box_reach_fields() -> (Option<String>, Option<String>, Vec<String>
 }
 
 /// The bucket a consume attempt counts against, or `None` for a request
-/// with no socket peer (one that arrived over iroh, from a device already on
-/// the allowlist, or the laptop pairing door, which caps its own attempts).
+/// with no socket peer (one that arrived over `virtues/http/1`, from a device
+/// already on the allowlist, or the laptop pairing door, which caps its own
+/// attempts). A request over `virtues/pair/1` never gets here: it counts
+/// against the relay bucket instead (`consume_handler`).
 ///
 /// KEY ON THE SOCKET PEER, not the header. A stock box has no reverse proxy
 /// (the app answers `:8000` directly), so any `X-Forwarded-For` is entirely
@@ -903,10 +905,54 @@ fn consume_rate_key(headers: &axum::http::HeaderMap, peer: Option<&std::net::Soc
     })
 }
 
+/// The largest consume body the pairing router reads. A real one is a few
+/// hundred bytes of device info.
+const PAIRING_BODY_LIMIT: usize = 16 * 1024;
+
+/// The router served on `virtues/pair/1` (`virtues_iroh::serve_with_pairing`).
+///
+/// Any iroh key can reach it, so it holds `/api/pair/consume` and nothing
+/// else, with its own body limit. Never add a route here that a stranger
+/// should not reach.
+pub fn pairing_router(pool: PgPool) -> axum::Router {
+    axum::Router::new()
+        .route("/api/pair/consume", axum::routing::post(consume_handler))
+        .layer(axum::extract::DefaultBodyLimit::max(PAIRING_BODY_LIMIT))
+        .with_state(pool)
+}
+
+/// Whether the key a consume request enrolls is the key its connection
+/// proved. A device pairing over the relay must hold the key it enrolls, so
+/// nobody can enroll a key for another device.
+fn enrolls_own_key(device_node_id: Option<&str>, remote: virtues_iroh::EndpointId) -> bool {
+    device_node_id
+        .and_then(|id| id.trim().to_ascii_lowercase().parse::<virtues_iroh::EndpointId>().ok())
+        .is_some_and(|id| id == remote)
+}
+
+/// The limiter and key a consume attempt counts against. Over the relay it is
+/// always the one relay bucket, whatever headers the request carries.
+fn consume_limit(
+    via_relay: bool,
+    headers: &axum::http::HeaderMap,
+    peer: Option<&std::net::SocketAddr>,
+) -> Option<(String, &'static crate::middleware::rate_limit::SlidingWindowLimiter)> {
+    use crate::middleware::rate_limit::{pair_limiter, relay_pair_limiter, RELAY_PAIR_KEY};
+    if via_relay {
+        return Some((RELAY_PAIR_KEY.to_string(), relay_pair_limiter()));
+    }
+    consume_rate_key(headers, peer).map(|k| (k, pair_limiter()))
+}
+
 /// `POST /api/pair/consume` — anonymous, but valid token required.
+///
+/// It arrives three ways: plain HTTP on `:8000`, over `virtues/http/1` from a
+/// device already paired, and over `virtues/pair/1` from a device pairing
+/// through the relay. The last carries `PairingPeer`.
 pub async fn consume_handler(
     State(pool): State<PgPool>,
     peer: Option<axum::extract::ConnectInfo<std::net::SocketAddr>>,
+    pairing: Option<axum::Extension<virtues_iroh::PairingPeer>>,
     headers: axum::http::HeaderMap,
     Json(body): Json<ConsumeRequest>,
 ) -> axum::response::Response {
@@ -915,17 +961,31 @@ pub async fn consume_handler(
         return (StatusCode::BAD_REQUEST, Json(json!({"error": "missing_token"})))
             .into_response();
     }
+    let pairing_peer = pairing.map(|axum::Extension(virtues_iroh::PairingPeer(id))| id);
 
-    // Per-IP rate limit: 10 attempts per 30-minute window, defending the 6-digit
-    // code space against enumeration. See `consume_rate_key`.
-    let rl_key = consume_rate_key(&headers, peer.as_ref().map(|axum::extract::ConnectInfo(addr)| addr));
-    if let Some(ip_key) = rl_key {
-        if !crate::middleware::rate_limit::pair_limiter().check_and_record(&ip_key) {
+    // Rate limit, defending the 6-digit code space against enumeration: per
+    // address for HTTP (see `consume_rate_key`), one shared bucket for the
+    // relay, where there is no address and keys are free.
+    let limited = consume_limit(
+        pairing_peer.is_some(),
+        &headers,
+        peer.as_ref().map(|axum::extract::ConnectInfo(addr)| addr),
+    );
+    if let Some((ip_key, limiter)) = limited {
+        if !limiter.check_and_record(&ip_key) {
             tracing::warn!(ip = %ip_key, "pair consume: rate-limited");
             return (
                 StatusCode::TOO_MANY_REQUESTS,
                 Json(json!({"error": "too_many_attempts", "retry_after_secs": 1800})),
             )
+                .into_response();
+        }
+    }
+
+    if let Some(remote) = pairing_peer {
+        if !enrolls_own_key(body.device_node_id.as_deref(), remote) {
+            tracing::warn!(%remote, "pair consume: refused — the key to enroll is not the key that connected");
+            return (StatusCode::BAD_REQUEST, Json(json!({"error": "device_key_mismatch"})))
                 .into_response();
         }
     }
@@ -1181,6 +1241,7 @@ pub async fn consume_handler(
             "kind": kind,
             "label": &label,
             "token_id": &token_id,
+            "via": pairing_peer.map(|_| "relay"),
         }),
         ip,
         user_agent,
@@ -1562,6 +1623,99 @@ mod consume_rate_tests {
     #[test]
     fn a_request_with_no_socket_peer_has_no_bucket() {
         assert_eq!(consume_rate_key(&axum::http::HeaderMap::new(), None), None);
+    }
+}
+
+#[cfg(test)]
+mod relay_pairing_tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::Request;
+    use http_body_util::BodyExt;
+    use tower::Service;
+    use virtues_iroh::{PairingPeer, SecretKey};
+
+    fn key(byte: u8) -> virtues_iroh::EndpointId {
+        SecretKey::from_bytes(&[byte; 32]).public()
+    }
+
+    /// A request as `virtues/pair/1` delivers it: no socket peer, the
+    /// connection's key as `PairingPeer`.
+    async fn send(pool: &PgPool, path: &str, remote: virtues_iroh::EndpointId, body: Value) -> (StatusCode, Value) {
+        let mut req = Request::post(path)
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        req.extensions_mut().insert(PairingPeer(remote));
+        let resp = pairing_router(pool.clone()).call(req).await.unwrap();
+        let status = resp.status();
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    #[test]
+    fn the_enrolled_key_must_be_the_connected_key() {
+        let me = key(1);
+        assert!(enrolls_own_key(Some(&me.to_string()), me));
+        assert!(enrolls_own_key(Some(&format!(" {} ", me.to_string().to_uppercase())), me));
+        assert!(!enrolls_own_key(Some(&key(2).to_string()), me));
+        assert!(!enrolls_own_key(Some("not a key"), me));
+        assert!(!enrolls_own_key(None, me));
+    }
+
+    /// A relay attempt counts against the relay bucket even when it carries a
+    /// forwarded-for header or a socket address, so neither buys a new budget.
+    #[test]
+    fn a_relay_attempt_always_counts_against_the_relay_bucket() {
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert("x-forwarded-for", "192.168.1.20".parse().unwrap());
+        let peer: std::net::SocketAddr = "192.168.1.21:50000".parse().unwrap();
+        let (k, _) = consume_limit(true, &headers, Some(&peer)).unwrap();
+        assert_eq!(k, crate::middleware::rate_limit::RELAY_PAIR_KEY);
+        let (k, _) = consume_limit(false, &headers, Some(&peer)).unwrap();
+        assert_eq!(k, "192.168.1.21", "plain HTTP still counts by its socket address");
+    }
+
+    /// Over the relay, a device may enroll only the key it connected with.
+    /// With its own key and a live code it pairs, and the audit row says the
+    /// pairing came over the relay.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_device_pairs_over_the_relay_with_its_own_key(pool: PgPool) {
+        let minted = mint_pair_token(&pool, None, Some("mobile_app")).await.unwrap();
+        let me = key(3);
+        let body = |id: String| json!({"token": minted.token, "kind": "mobile_app", "device_node_id": id});
+
+        let (status, reply) = send(&pool, "/api/pair/consume", me, body(key(4).to_string())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{reply}");
+        assert_eq!(reply["error"], "device_key_mismatch");
+
+        let (status, reply) = send(&pool, "/api/pair/consume", me, body(me.to_string())).await;
+        assert_eq!(status, StatusCode::OK, "{reply}");
+        let device_id = reply["device_id"].as_str().unwrap().to_string();
+
+        let stored: Option<String> = sqlx::query_scalar("SELECT endpoint_id FROM app_device WHERE id = $1")
+            .bind(&device_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(stored.as_deref(), Some(me.to_string().as_str()));
+        let via: Option<String> = sqlx::query_scalar(
+            "SELECT detail->>'via' FROM app_auth_event WHERE device_id = $1 AND event_type = 'paired'",
+        )
+        .bind(&device_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(via.as_deref(), Some("relay"));
+    }
+
+    /// The pairing router serves the pair code exchange and nothing else.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn the_pairing_router_reaches_nothing_else(pool: PgPool) {
+        for path in ["/api/session", "/api/devices", "/api/pair/mint", "/api/pair/status/x"] {
+            let (status, _) = send(&pool, path, key(5), json!({})).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+        }
     }
 }
 

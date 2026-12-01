@@ -30,7 +30,7 @@ hyper-util = { version = "0.1", features = ["tokio", "server", "service"] }
 # Router resolves. `util` provides `service_fn` + `ServiceExt`.
 tower = { version = "0.5", features = ["util"] }
 
-tokio = { version = "1", features = ["rt", "io-util", "sync", "macros"] }
+tokio = { version = "1", features = ["rt", "io-util", "sync", "macros", "time"] }
 anyhow = "1"
 tracing = "0.1"
 

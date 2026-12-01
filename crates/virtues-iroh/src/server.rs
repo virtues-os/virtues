@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::sync::{Arc, RwLock};
+use std::time::Duration;
 
 use hyper::server::conn::http1;
 use hyper_util::rt::TokioIo;
@@ -7,9 +8,10 @@ use hyper_util::service::TowerToHyperService;
 use iroh::endpoint::Connection;
 use iroh::protocol::{AcceptError, ProtocolHandler, Router};
 use iroh::{Endpoint, EndpointId};
+use tokio::sync::Semaphore;
 use tower::ServiceExt; // for Router::oneshot
 
-use crate::endpoint::VIRTUES_ALPN;
+use crate::endpoint::{PAIR_ALPN, VIRTUES_ALPN};
 
 /// QUIC application close code the box sends a peer whose key is not on its
 /// allowlist: a revoked device, or one paired to a box that was since reset
@@ -53,12 +55,112 @@ impl AllowPolicy for StaticAllow {
     }
 }
 
+/// QUIC application close code the box sends a pairing connection when
+/// [`PAIR_MAX_CONNECTIONS`] are already open.
+pub const CLOSE_PAIRING_BUSY: u32 = 2;
+
+/// The remote `EndpointId` a [`PAIR_ALPN`] request arrived on, injected into
+/// its extensions by [`serve_with_pairing`]. The key is proven by the QUIC
+/// handshake but NOT allowlisted: it belongs to a device that is pairing. A
+/// separate type from [`ProvenPeer`], so nothing that authenticates by
+/// `ProvenPeer` can mistake a pairing device for a paired one.
+#[derive(Clone, Copy, Debug)]
+pub struct PairingPeer(pub EndpointId);
+
+/// Pairing connections open at once. A real pairing holds one for under a
+/// second; the cap bounds what keys the box has never seen can cost it.
+pub const PAIR_MAX_CONNECTIONS: usize = 16;
+
+/// How long a pairing connection may take from accept to response.
+const PAIR_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// The most a pairing request's head may buffer. hyper's floor is 8 KiB; a
+/// consume request is a few hundred bytes. The body is capped by the app.
+const PAIR_MAX_BUF: usize = 16 * 1024;
+
 /// Serve `app` (the box's existing axum `Router`) over iroh. Returns the iroh
 /// `Router` handle — call `.shutdown().await` to stop gracefully.
 pub fn serve(endpoint: Endpoint, app: axum::Router, allow: Arc<dyn AllowPolicy>) -> Router {
-    Router::builder(endpoint)
-        .accept(VIRTUES_ALPN, HttpHandler { app, allow })
-        .spawn()
+    serve_with_pairing(endpoint, app, allow, None)
+}
+
+/// [`serve`], plus `pairing` on [`PAIR_ALPN`] when given.
+///
+/// The pairing protocol accepts a connection from ANY key, because a device
+/// that is pairing has no allowlisted key yet. That is why `pairing` must be a
+/// router holding only the pair code exchange, never the full app: whatever it
+/// routes, a stranger reaches. Each connection gets one request, under
+/// [`PAIR_TIMEOUT`], with at most [`PAIR_MAX_CONNECTIONS`] open at once. Each
+/// request carries [`PairingPeer`], so the handler can require that the key it
+/// enrolls is the key that connected.
+pub fn serve_with_pairing(
+    endpoint: Endpoint,
+    app: axum::Router,
+    allow: Arc<dyn AllowPolicy>,
+    pairing: Option<axum::Router>,
+) -> Router {
+    let builder = Router::builder(endpoint).accept(VIRTUES_ALPN, HttpHandler { app, allow });
+    match pairing {
+        Some(app) => builder
+            .accept(PAIR_ALPN, PairHandler { app, slots: Arc::new(Semaphore::new(PAIR_MAX_CONNECTIONS)) })
+            .spawn(),
+        None => builder.spawn(),
+    }
+}
+
+#[derive(Clone)]
+struct PairHandler {
+    app: axum::Router,
+    slots: Arc<Semaphore>,
+}
+
+impl std::fmt::Debug for PairHandler {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PairHandler")
+    }
+}
+
+impl ProtocolHandler for PairHandler {
+    async fn accept(&self, conn: Connection) -> Result<(), AcceptError> {
+        let remote = conn.remote_id();
+        let Ok(_slot) = self.slots.clone().try_acquire_owned() else {
+            tracing::warn!(%remote, "iroh: refusing a pairing connection — too many open");
+            conn.close(CLOSE_PAIRING_BUSY.into(), b"pairing busy");
+            return Ok(());
+        };
+        let app = self.app.clone();
+        let served = tokio::time::timeout(PAIR_TIMEOUT, async move {
+            let (send, recv) = conn.accept_bi().await.ok()?;
+            let io = TokioIo::new(tokio::io::join(recv, send));
+            let svc = TowerToHyperService::new(tower::service_fn(
+                move |req: hyper::Request<hyper::body::Incoming>| {
+                    let app = app.clone();
+                    async move {
+                        let mut req = req.map(axum::body::Body::new);
+                        req.extensions_mut().insert(PairingPeer(remote));
+                        app.oneshot(req).await
+                    }
+                },
+            ));
+            if let Err(e) = http1::Builder::new()
+                .keep_alive(false)
+                .max_buf_size(PAIR_MAX_BUF)
+                .serve_connection(io, svc)
+                .await
+            {
+                tracing::debug!(%remote, error = %e, "iroh pairing connection ended");
+            }
+            // The response is written; the device closes once it has read it.
+            // Returning first would drop the connection under the reply.
+            conn.closed().await;
+            Some(())
+        })
+        .await;
+        if served.is_err() {
+            tracing::debug!(%remote, "iroh: pairing connection timed out");
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone)]

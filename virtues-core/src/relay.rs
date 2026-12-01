@@ -26,8 +26,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 use tokio::sync::Notify;
 use virtues_iroh::{
-    build_endpoint, iroh_port, serve, AllowPolicy, Endpoint, EndpointId, RelayUrl, SecretKey,
-    StaticAllow, Watcher,
+    build_endpoint, iroh_port, serve_with_pairing, AllowPolicy, Endpoint, EndpointId, RelayUrl,
+    SecretKey, StaticAllow, Watcher,
 };
 
 /// Box secret holding this box's persistent iroh secret key (hex of the
@@ -377,9 +377,11 @@ pub fn maybe_spawn(db: PgPool, app: axum::Router) {
             let ep_handle = endpoint.clone();
 
             let allow = load_allowlist(&db).await;
-            // Serve the existing axum app over iroh. Hold the router handle until a
-            // rebind (dropping it aborts the accept loop).
-            let router = serve(endpoint, app.clone(), allow);
+            // Serve the existing axum app over iroh, and the pair code exchange
+            // on its own protocol for a phone pairing through the relay. Hold the
+            // router handle until a rebind (dropping it aborts the accept loop).
+            let pairing = crate::api::pair::pairing_router(db.clone());
+            let router = serve_with_pairing(endpoint, app.clone(), allow, Some(pairing));
             // Periodic reconcile catches drift the event-driven path (after_pairing_change)
             // can't: a revoke from the `virtues device rm` CLI, which runs in another
             // process and cannot reach this allowlist, an allowlist query that failed,
