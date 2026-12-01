@@ -624,6 +624,45 @@ export function applyUpdate(): Promise<ApplyUpdateResponse> {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Sidebar pins (api/pins.rs)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * A pin as your server resolves it (PinView): the URL, plus what it points
+ * at now. `title`, `icon` and `color` are the thing's; `label` is the pin's
+ * own and names only a pin with no record behind it.
+ */
+export interface Pin {
+	id: string;
+	url: string;
+	/** `chat`, `page`, `thread`, a wiki kind, `web`, or `route`. */
+	kind?: string;
+	/** The thing's name now. */
+	title?: string;
+	label: string | null;
+	icon: string | null;
+	sort_order: number;
+	pinned_at: string;
+	color: string | null;
+}
+
+export function listPins(): Promise<Pin[]> {
+	return apiGet<Pin[]>('/pins');
+}
+
+export function createPin(req: { url: string; label?: string | null; icon?: string | null }): Promise<Pin> {
+	return apiSend<Pin>('POST', '/pins', req);
+}
+
+export async function deletePin(id: string): Promise<void> {
+	await apiSend('DELETE', `/pins/${encodeURIComponent(id)}`);
+}
+
+export async function reorderPins(urls: string[]): Promise<void> {
+	await apiSend('PUT', '/pins/reorder', { urls });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Skills
 // ─────────────────────────────────────────────────────────────────────────────
 

@@ -21,6 +21,7 @@ import { newThreadDialog } from '$lib/stores/newThread.svelte';
 import { toast } from 'svelte-sonner';
 import { pendingPrompt } from '$lib/stores/pendingPrompt.svelte';
 import { notifyEnded, notifyTrashed, routeIfOpen } from '$lib/utils/toasts';
+import { pinMenuItem } from '$lib/pins/pinAction';
 
 /**
  * Ask for a name, make the project, and open it (in the tab you are on,
@@ -501,6 +502,7 @@ export function projectRowMenuItems(
 		...openMenuItems(url, project.name),
 		{ id: 'new-chat', label: 'New chat here', icon: 'mynaui:chat-plus', action: () => newChatInProject(project) },
 		{ id: 'rename', label: 'Rename', icon: 'mynaui:edit', action: rename },
+		...[pinMenuItem({ url })].filter((i) => i !== null),
 		// No "Add to project": you can't put a project in a project.
 		{ id: 'finish', label: 'Finish', icon: 'mynaui:check-circle', action: () => endProject(project, 'finished') },
 		{ id: 'archive', label: 'Archive', icon: 'mynaui:archive', action: () => endProject(project, 'archived') },

@@ -1,10 +1,9 @@
-//! TODO(2026-11-28): remove with its routes in server/api/library.rs; the app no longer calls these (agents/plan/threads-plan.md, slice 12).
 //! Sidebar pins API.
 //!
-//! A pin is a single URL pointer the user has dragged to their sidebar's
-//! "Pinned" section — a thing, page, day, person, project, or external URL.
-//! Distinct from project membership (`app_thread_items`): a pin is global to
-//! the user's sidebar, not scoped to a project.
+//! A pin is a single URL pointer you chose to keep in the sidebar's
+//! "Pinned" section: a chat, page, thread, day, person or external URL.
+//! Distinct from thread membership (`app_thread_items`): a pin is global to
+//! your sidebar, not scoped to a thread.
 //!
 //! Same URL convention as the rest of the app: `/person/per_xxx`,
 //! `/page/page_xxx`, `/person/p_xxx`, or `https://...` for externals.

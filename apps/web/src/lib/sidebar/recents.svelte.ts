@@ -15,6 +15,7 @@
 import { chatSessions, type ChatSession } from '$lib/stores/chatSessions.svelte';
 import { pagesStore } from '$lib/stores/pages.svelte';
 import { projectStore } from '$lib/stores/project.svelte';
+import { pinsStore } from '$lib/stores/pins.svelte';
 import { skillsStore } from '$lib/stores/skills.svelte';
 import { visits } from '$lib/stores/visits.svelte';
 import { isUntitled, untitled } from '$lib/refs/identity.svelte';
@@ -69,9 +70,9 @@ export function loadRecentSources() {
 
 /**
  * Every recent thing, newest first. Not capped. The sidebar's Recent
- * (`sidebar`) lists only chats that are in no thread: the Threads section
- * above holds the rest, and Pages has its own door. Search and the menus
- * want them all.
+ * (`sidebar`) lists chats that are in no thread and pages, and leaves out
+ * threads, which have their own section, and anything pinned, which shows
+ * under Pinned. Search and the menus want them all.
  */
 export function recentRows({ sidebar = false }: { sidebar?: boolean } = {}): RecentRow[] {
 	const rows: RecentRow[] = [];
@@ -90,8 +91,6 @@ export function recentRows({ sidebar = false }: { sidebar?: boolean } = {}): Rec
 		});
 	}
 
-	if (sidebar) return rows.filter((r) => r.ts > 0).sort((a, b) => b.ts - a.ts);
-
 	for (const page of pagesStore.pages) {
 		rows.push({
 			kind: 'page',
@@ -103,7 +102,7 @@ export function recentRows({ sidebar = false }: { sidebar?: boolean } = {}): Rec
 	}
 
 	for (const project of projectStore.projects) {
-		if (project.archived_at) continue;
+		if (sidebar || project.archived_at) continue;
 		rows.push({
 			kind: 'thread',
 			url: `/thread/${project.id}`,
@@ -116,6 +115,7 @@ export function recentRows({ sidebar = false }: { sidebar?: boolean } = {}): Rec
 	// Your sites. A skill's page and a task's options are tools,
 	// not places you go back to, and the filter that holds these is Sites.
 	for (const skill of skillsStore.sites) {
+		if (sidebar) continue;
 		const ts = visits.lastVisit('skill', skill.id);
 		if (!ts) continue;
 		rows.push({
@@ -127,5 +127,7 @@ export function recentRows({ sidebar = false }: { sidebar?: boolean } = {}): Rec
 		});
 	}
 
-	return rows.filter((r) => r.ts > 0).sort((a, b) => b.ts - a.ts);
+	return rows
+		.filter((r) => r.ts > 0 && !(sidebar && pinsStore.isPinned(r.url)))
+		.sort((a, b) => b.ts - a.ts);
 }

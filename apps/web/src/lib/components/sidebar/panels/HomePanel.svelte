@@ -14,11 +14,13 @@
 	 *             not a door: it is the ⌘K palette, reached from anywhere.
 	 *             Pages carries a `+` on hover: the word is the list, the
 	 *             plus is the new one. Tasks and threads are in the Inbox.
+	 *   Pinned    what you chose to keep (Pin in a row's or tab's menu), in
+	 *             the order you pinned it. Hidden while empty.
 	 *   Threads   every active thread, in your order. A thread row takes a
 	 *             dropped row or tab, which files it there.
-	 *   Recent    chats, pages, projects and skills, blended by when
-	 *             they last changed or you last opened them, newest first,
-	 *             ten of them (sidebar/recents).
+	 *   Recent    chats in no thread and pages, blended by when they last
+	 *             changed or you last opened them, newest first, as many as
+	 *             fit (sidebar/recents). Anything pinned is left out.
 	 *             When there are more, "See all" ends the list. One group:
 	 *             splitting off "Today" cost a heading and a fold for a
 	 *             calendar fact nobody navigated by. The head's filter
@@ -57,7 +59,7 @@
 	import { newThreadDialog } from '$lib/stores/newThread.svelte';
 	import { newTaskDialog } from '$lib/stores/newTask.svelte';
 	import { memberIcon, memberName, openProject } from '$lib/utils/projectActions';
-	import { renameRef, ownedRef, untitled, isUntitled } from '$lib/refs/identity.svelte';
+	import { renameRef, ownedRef, untitled, isUntitled, identityOf } from '$lib/refs/identity.svelte';
 	import {
 		loadRecentSources,
 		recentRows,
@@ -67,6 +69,9 @@
 	} from '$lib/sidebar/recents.svelte';
 	import ThinkingMark from '$lib/components/ThinkingMark.svelte';
 	import { getProjectMenuItems } from '$lib/utils/contextMenuItems';
+	import { pinsStore } from '$lib/stores/pins.svelte';
+	import { pinMenuItem } from '$lib/pins/pinAction';
+	import type { Pin } from '$lib/api/client';
 	import { newPage as makePage, createMenuItems } from '$lib/utils/newActions';
 	import { notifyTrashed, routeIfOpen } from '$lib/utils/toasts';
 	import { toast } from 'svelte-sonner';
@@ -343,7 +348,6 @@
 		{ id: 'all', label: 'Everything', plural: 'things', seeAll: () => openAllChats() },
 		{ id: 'chat', label: 'Chats', plural: 'chats', seeAll: () => openAllChats() },
 		{ id: 'page', label: 'Pages', plural: 'pages', seeAll: () => openPages() },
-		{ id: 'thread', label: 'Threads', plural: 'threads', seeAll: () => openProjects() },
 	];
 	const RECENT_FILTER_KEY = 'virtues-sidebar-recent-filter';
 	let recentFilter = $state<RecentFilter>(readRecentFilter());
@@ -811,6 +815,7 @@
 		return [
 			...openMenuItems(url, label),
 			{ id: 'rename', label: 'Rename', icon: 'mynaui:edit', action: () => renameChat(s) },
+			...[pinMenuItem({ url, label })].filter((i) => i !== null),
 			...getProjectMenuItems(url, label),
 			{
 				id: 'delete',
@@ -829,6 +834,7 @@
 		return [
 			...openMenuItems(url, label),
 			{ id: 'rename', label: 'Rename', icon: 'mynaui:edit', action: () => renamePage(p) },
+			...[pinMenuItem({ url, label })].filter((i) => i !== null),
 			...getProjectMenuItems(url, label),
 			{
 				id: 'delete',
@@ -839,6 +845,34 @@
 				action: () => removePage(p),
 			},
 		];
+	}
+
+	/** A pin's name and glyph: the thing's own, as your server and the stores have them. */
+	function pinLook(pin: Pin): { title: string; icon: string } {
+		const look = identityOf(pin.url, { kind: pin.kind, title: pin.title ?? pin.label, icon: pin.icon, color: pin.color });
+		const icon = ownedRef(pin.url) || !pin.icon ? memberIcon(pin.url) : pin.icon;
+		return { title: look.title, icon };
+	}
+
+	function openPin(pin: Pin) {
+		const { title } = pinLook(pin);
+		if (isExternal(pin.url)) window.open(pin.url, '_blank', 'noopener');
+		else windowShellStore.openTabFromRoute(pin.url, { label: title, focusExisting: true });
+	}
+
+	/** A pin's menu: open it, and Unpin. */
+	function pinMenu(pin: Pin): ContextMenuItem[] {
+		const { title } = pinLook(pin);
+		const items: ContextMenuItem[] = isExternal(pin.url) ? [] : openMenuItems(pin.url, title);
+		const unpin = pinMenuItem({ url: pin.url }, { dividerBefore: items.length > 0 });
+		return unpin ? [...items, unpin] : items;
+	}
+
+	/** Alt and an arrow move a pin, as they move a thread. */
+	function movePin(from: number, to: number) {
+		void pinsStore.reorder(from, to).catch(() => {
+			toast.error("Your server couldn't move that pin", { description: 'It is back where it was. Try again' });
+		});
 	}
 
 	/** A Recent row opens its thing, in the tab already showing it if there is one. */
@@ -1130,6 +1164,55 @@
 		<span class="row-unread" role="img" aria-label="New reply"></span>
 	{/if}
 {/snippet}
+
+{#if pinsStore.pins.length > 0}
+<!-- Pinned: what you chose to keep, above the threads. -->
+<div class="pinned-zone" role="group" aria-label="Pinned">
+	{@render groupHead('pinned', 'Pinned', pinsStore.pins.length)}
+	<div class="sidebar-expandable fold" class:expanded={!folded('pinned')} style={foldStyle(pinsStore.pins.length)}>
+		<div class="sidebar-expandable-inner">
+			{#each pinsStore.pins as pin, index (pin.id)}
+				{@const look = pinLook(pin)}
+				<div class="row-slot" animate:rowFlip>
+					<div
+						class="panel-row pin-row"
+						class:panel-row-has-actions={!railed}
+						class:active={activeRoute === pin.url}
+						class:stale-hover={staleHover}
+						role="link"
+						tabindex="0"
+						data-tip={look.title}
+						data-tip-clipped={railed ? undefined : true}
+						data-tip-side="right"
+						aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+						onclick={(e) => openFromRow(e, pin.url, look.title, () => openPin(pin))}
+						onkeydown={(e) => {
+							if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
+								e.preventDefault();
+								openPin(pin);
+							} else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+								e.preventDefault();
+								const row = e.currentTarget as HTMLElement;
+								movePin(index, index + (e.key === 'ArrowUp' ? -1 : 1));
+								void tick().then(() => row.focus());
+							}
+						}}
+						oncontextmenu={(e) => showMenu(e, pinMenu(pin))}
+					>
+						<Icon icon={look.icon} width="14" />
+						<span class="panel-row-text" data-tip-text>{look.title}</span>
+						<span class="row-actions">
+							<button type="button" class="row-action" aria-label="More" onclick={(e) => showMenuFromButton(e, pinMenu(pin))}>
+								<AtlasIcon name="more" size={14} bare />
+							</button>
+						</span>
+					</div>
+				</div>
+			{/each}
+		</div>
+	</div>
+</div>
+{/if}
 
 {#if activeThreads.length > 0}
 <!-- Threads: every active thread, in your order. A row takes a dropped row
@@ -1657,11 +1740,19 @@
 	}
 
 	.create-slot,
-	.threads-zone {
+	.threads-zone,
+	.pinned-zone {
 		position: relative;
 	}
 
-	:global(.sidebar-column.railed) :is(.create-slot, .threads-zone)::before {
+	.pin-row {
+		color: var(--color-foreground-muted);
+	}
+	.pin-row :global(svg) {
+		flex: none;
+	}
+
+	:global(.sidebar-column.railed) :is(.create-slot, .pinned-zone, .threads-zone)::before {
 		content: "";
 		position: absolute;
 		top: -10px;
