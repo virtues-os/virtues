@@ -193,15 +193,19 @@
 }
 
 /* Settings · Appearance · Glass (stores/glass.svelte.ts): how much the
-   glass fills thin the surface (themes.css). Medium is 1, the default.
-   None is a plain surface with its rim and lift, and nothing behind it
-   shows through. */
+   glass fills thin the surface (themes.css). Medium, the default, has no
+   attribute; it outranks themes.css's base value of 1 here. None is a plain
+   surface with its rim and lift, and nothing behind it shows through. */
 :root[data-glass="low"] {
-	--lq-see: 0.5;
+	--lq-see: 0.75;
+}
+
+:root:not([data-glass]) {
+	--lq-see: 1.4;
 }
 
 :root[data-glass="high"] {
-	--lq-see: 1.4;
+	--lq-see: 2.1;
 }
 
 :root[data-glass="none"] {
@@ -464,14 +468,20 @@ html.native-mobile * {
 	font-weight: 400;
 }
 
-/* Global heading styles - serif font for all headings */
+/* The heading and body fonts, which Settings · Appearance can change
+   (stores/pageDisplay.svelte.ts puts its choice on the root). */
+:root {
+	--font-heading: var(--font-serif);
+	--font-body: var(--font-sans);
+}
+
 h1,
 h2,
 h3,
 h4,
 h5,
 h6 {
-	font-family: var(--font-serif);
+	font-family: var(--font-heading);
 }
 
 /* ===================================

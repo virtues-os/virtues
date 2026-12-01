@@ -104,7 +104,9 @@
 		flex-direction: column;
 		width: 100%;
 		max-width: 600px;
-		max-height: min(560px, 100%);
+		/* A fixed height, so the card stays put in the middle of the window
+		   while results come and go as you type. */
+		height: min(480px, 100%);
 		background: var(--color-surface);
 		border: 1px solid var(--color-border);
 		border-radius: var(--radius-xl);
@@ -112,7 +114,7 @@
 			var(--shadow-float),
 			0 24px 64px color-mix(in srgb, var(--color-foreground) 12%, transparent);
 		overflow: hidden;
-		transform-origin: 50% 20%;
+		transform-origin: 50% 50%;
 	}
 
 	.field {
@@ -253,6 +255,11 @@
 
 	/* 16px keeps iOS from zooming the page when the field takes focus. */
 	@media (hover: none) {
+		.card {
+			height: auto;
+			max-height: min(560px, 100%);
+		}
+
 		input {
 			font-size: 16px;
 		}

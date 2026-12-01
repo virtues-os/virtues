@@ -4,19 +4,13 @@
  * Shows ⌘1 to ⌘9 on the sidebar's thread rows while the accelerator is down,
  * so the shortcut is discoverable without a permanent badge.
  *
- * FIRES ON KEYDOWN, with no hold delay. A hint you have to wait for isn't a
- * hint — by the time a 400ms gate opened, anyone reaching for ⌘1 had already
- * pressed 1, so the reveal only ever appeared for people who were hesitating.
+ * It waits HOLD_MS before showing, so the labels don't flash during
+ * ordinary chords (⌘S, ⌘K, ⌘N all start with ⌘). Anyone who already knows
+ * ⌘1 presses it before the wait ends and sees nothing; the hint is for
+ * someone who holds ⌘ and looks. The moment a non-modifier key joins,
+ * `#onKeydown` cancels the wait.
  *
- * The delay was there to stop the labels flashing during ordinary chords (⌘S,
- * ⌘K, ⌘N all start with ⌘). Two things make that cheap enough to accept:
- *
- *  · the moment a non-modifier key joins, `#onKeydown` cancels — so a chord
- *    shows the label for only the ~80ms between the two presses;
- *  · the flip is a transition, not a jump, so an aborted chord reads as a
- *    label that started to move and settled back, rather than a blink.
- *
- * The guard that matters is not duration but PURITY: only a bare accelerator
+ * The other guard is purity: only a bare accelerator
  * arms the hint. ⌘⇧4 holds ⌘ for as long as it takes to drag a screenshot
  * marquee, which is why the old badge kept turning up in screenshots of this
  * very app.
@@ -24,9 +18,12 @@
 
 import { isAppleKeyboard } from '$lib/utils/platform';
 
+const HOLD_MS = 600;
+
 class ModifierHintStore {
 	visible = $state(false);
 	#listening = false;
+	#timer: ReturnType<typeof setTimeout> | undefined;
 
 	start(): () => void {
 		if (this.#listening || typeof window === 'undefined') return () => {};
@@ -66,12 +63,12 @@ class ModifierHintStore {
 			this.#cancel();
 			return;
 		}
-		// Synchronously, in the keydown handler — not on a timer, not on a
-		// microtask. Anything deferred costs a frame the user can feel, and the
-		// whole point is that the labels are already there when you look.
 		// keydown repeats while a modifier is held; the guard makes that a no-op.
-		if (this.visible) return;
-		this.visible = true;
+		if (this.visible || this.#timer) return;
+		this.#timer = setTimeout(() => {
+			this.#timer = undefined;
+			this.visible = true;
+		}, HOLD_MS);
 	};
 
 	#onKeyup = (e: KeyboardEvent) => {
@@ -79,6 +76,8 @@ class ModifierHintStore {
 	};
 
 	#cancel = () => {
+		clearTimeout(this.#timer);
+		this.#timer = undefined;
 		this.visible = false;
 	};
 }

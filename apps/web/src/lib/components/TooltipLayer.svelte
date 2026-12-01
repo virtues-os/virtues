@@ -4,7 +4,7 @@
 	 * `data-tip="New chat"`, and `data-tip-key="mod+n"` adds its shortcut,
 	 * formatted for this platform (⌘N on a Mac).
 	 *
-	 * It waits 500ms the first time, so passing over a row on the way to
+	 * It waits 800ms the first time, so passing over a row on the way to
 	 * somewhere else shows nothing. Once one has shown, the next appears at
 	 * once for 1.5s, so running along a toolbar reads each button without
 	 * waiting again, as macOS does. Keyboard focus shows it too, at once.
@@ -23,7 +23,7 @@
 	import { onMount, tick } from 'svelte';
 	import { shortcuts } from '$lib/shortcuts/registry.svelte';
 
-	const DELAY_MS = 500;
+	const DELAY_MS = 800;
 	const WARM_MS = 1500;
 	const GAP_PX = 6;
 	const EDGE_PX = 8;

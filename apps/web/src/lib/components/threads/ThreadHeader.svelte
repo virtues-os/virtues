@@ -45,7 +45,7 @@
 	import type { ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 	import { deleteProject, endProject, newChatInProject, openProjects, removeFromProject, reopenProject } from '$lib/utils/projectActions';
 	import { toast } from 'svelte-sonner';
-	import { tick, type Snippet } from 'svelte';
+	import type { Snippet } from 'svelte';
 
 	let {
 		thread: given,
@@ -144,11 +144,21 @@
 		if (name !== thread.name) await save({ name });
 	}
 
-	async function openBrief() {
-		briefOpen = true;
-		await tick();
-		briefEl?.focus();
+	/**
+	 * Grows the description with its text where the browser lacks
+	 * `field-sizing: content` (Firefox, older Safari).
+	 */
+	function autosize(node: HTMLTextAreaElement, _text: string) {
+		if (CSS.supports('field-sizing', 'content')) return;
+		const fit = () => {
+			node.style.height = 'auto';
+			node.style.height = `${node.scrollHeight}px`;
+		};
+		fit();
+		node.addEventListener('input', fit);
+		return { update: fit, destroy: () => node.removeEventListener('input', fit) };
 	}
+
 	async function commitBrief() {
 		briefOpen = false;
 		const brief = briefDraft.trim() || null;
@@ -479,26 +489,32 @@
 	</Popover>
 </header>
 
-{#if briefOpen}
+<!-- The description is always its own field, so clicking puts the caret
+     where you clicked and the text wraps the same before and while you edit.
+     Enter saves; Shift-Enter starts a new line; Escape puts it back. -->
+{#if !ended}
 	<textarea
 		bind:this={briefEl}
-		class="dek open"
+		class="dek"
 		bind:value={briefDraft}
+		use:autosize={briefDraft}
 		rows="1"
 		placeholder="What is this thread for?"
 		aria-label="Description"
+		onfocus={() => (briefOpen = true)}
 		onblur={commitBrief}
 		onkeydown={(e) => {
 			if (e.key === 'Escape') {
 				briefDraft = thread.instructions ?? '';
 				e.currentTarget.blur();
+			} else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+				e.preventDefault();
+				e.currentTarget.blur();
 			}
 		}}
 	></textarea>
 {:else if thread.instructions}
-	<button type="button" class="dek" disabled={ended} aria-label="Description. Press to edit" onclick={openBrief}>{thread.instructions}</button>
-{:else if !ended}
-	<button type="button" class="dek empty" onclick={openBrief}>What is this thread for?</button>
+	<p class="dek">{thread.instructions}</p>
 {/if}
 
 <div class="facts">
@@ -566,7 +582,9 @@
 			<button type="button" class="link" onclick={() => (allLinks = true)}>and {ordered.length - shownLinks.length} more</button>
 		{/if}
 		{#if canLink && links.length === 0}
-			<button type="button" class="link empty" onclick={(e) => onAddLink?.(e)}>Who or what it's about</button>
+			<button type="button" class="link empty" aria-label="Add who or what it's about" onclick={(e) => onAddLink?.(e)}
+				><Icon icon="mynaui:plus" width="12" />About</button
+			>
 		{:else if canLink}
 			<button type="button" class="link more" aria-label="Add who or what it's about" data-tip="Add another" onclick={(e) => onAddLink?.(e)}>
 				<Icon icon="mynaui:plus" width="12" />
@@ -636,7 +654,7 @@
 		outline: 3px solid var(--color-page);
 	}
 	.title,
-	.dek.open {
+	.dek {
 		display: block;
 		padding: 0;
 		border: 0;
@@ -649,14 +667,14 @@
 	.title {
 		flex: 1 1 240px;
 		min-width: 4ch;
-		font-family: var(--font-serif);
+		font-family: var(--font-heading);
 		font-weight: 400;
 		font-size: var(--text-title);
 		line-height: 44px;
 		color: var(--color-foreground);
 	}
 	.title::placeholder,
-	.dek.open::placeholder {
+	.dek::placeholder {
 		color: var(--color-foreground-subtle);
 	}
 	.actions {
@@ -691,7 +709,8 @@
 		background: var(--hover-bg);
 		color: var(--color-foreground);
 	}
-	/* One line until you press it; then it opens to its full length. */
+	/* The description at its full length, wrapped. It reads muted and turns
+	   to full ink while you edit it. */
 	.dek {
 		display: block;
 		width: 100%;
@@ -700,26 +719,20 @@
 		padding: 0;
 		border: 0;
 		background: transparent;
-		font-family: var(--font-serif);
+		font-family: var(--font-body);
 		font-weight: 400;
 		font-size: var(--text-lead);
 		line-height: 28px;
 		text-align: left;
 		color: var(--color-foreground-muted);
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
+		white-space: pre-wrap;
+		min-height: 28px;
 		cursor: text;
 	}
-	.dek.open {
-		white-space: normal;
-		min-height: 28px;
+	.dek:focus {
 		color: var(--color-foreground);
 	}
-	.dek.empty {
-		color: var(--color-foreground-subtle);
-	}
-	.dek:disabled {
+	p.dek {
 		cursor: default;
 	}
 	.cover-anchor {
@@ -776,6 +789,8 @@
 	}
 	/* Not set yet: the badge's outline only, as quiet as an empty description. */
 	.facts .link.empty {
+		gap: 4px;
+		padding-left: 8px;
 		background: transparent;
 		outline: 1px solid var(--color-border);
 		outline-offset: -1px;

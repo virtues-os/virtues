@@ -925,7 +925,7 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
-		font-family: var(--font-serif);
+		font-family: var(--font-body);
 		font-size: var(--text-lead);
 		line-height: 24px;
 	}
@@ -1171,7 +1171,7 @@
 		-webkit-line-clamp: 2;
 		line-clamp: 2;
 		-webkit-box-orient: vertical;
-		font-family: var(--font-serif);
+		font-family: var(--font-body);
 		font-size: var(--text-body);
 		line-height: 20px;
 		color: var(--color-foreground);
@@ -1240,7 +1240,7 @@
 	}
 	.sheet-body h3 {
 		margin: 0 0 12px;
-		font-family: var(--font-serif);
+		font-family: var(--font-heading);
 		font-weight: 400;
 		font-size: var(--text-heading);
 		line-height: 32px;
@@ -1248,7 +1248,7 @@
 	}
 	.sheet-body p {
 		margin: 0 0 12px;
-		font-family: var(--font-serif);
+		font-family: var(--font-body);
 		font-size: var(--text-lead);
 		line-height: 28px;
 		color: var(--color-foreground);

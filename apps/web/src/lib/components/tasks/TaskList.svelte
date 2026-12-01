@@ -188,7 +188,8 @@
 	/** The home's name opens the home, beside the list. */
 	function openHome(url: string, name: string, e: MouseEvent) {
 		e.stopPropagation();
-		windowShellStore.openTabFromRoute(url, { label: name, focusExisting: true });
+		if (e.metaKey || e.ctrlKey) windowShellStore.openInNewTab(url, name);
+		else windowShellStore.openTabFromRoute(url, { label: name, focusExisting: true });
 	}
 
 	function dayText(t: Task): string {
@@ -265,8 +266,13 @@
 		windowShellStore.openTabFromRoute(`/task/${t.id}`, { label: t.title, focusExisting: true });
 	}
 
-	function pick(t: Task) {
+	/** ⌘-click (Ctrl elsewhere) opens the task's page in a new tab, as a link does. */
+	function pick(t: Task, e?: MouseEvent) {
 		focused = t.id;
+		if (e && (e.metaKey || e.ctrlKey)) {
+			windowShellStore.openInNewTab(`/task/${t.id}`, t.title);
+			return;
+		}
 		// A page that answers false did not take the task, so it opens on its own page.
 		if (!onPick || onPick(t) === false) openPage(t);
 	}
@@ -443,7 +449,7 @@
 		tabindex={t.id === tabStop ? 0 : -1}
 		onmouseenter={() => onHover?.(t)}
 		onfocus={() => (focused = t.id)}
-		onclick={() => pick(t)}
+		onclick={(e) => pick(t, e)}
 		ondblclick={() => openPage(t)}
 	>
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -698,7 +704,7 @@
 		height: 36px;
 	}
 	.task-list.serif .title {
-		font-family: var(--font-serif);
+		font-family: var(--font-body);
 		font-size: var(--text-lead);
 		line-height: 24px;
 	}

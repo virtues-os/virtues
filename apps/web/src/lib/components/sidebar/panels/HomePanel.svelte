@@ -1086,7 +1086,6 @@
 				type="button"
 				class="row-action"
 				aria-label="More"
-				data-tip="More"
 				onclick={(e) => showMenuFromButton(e, recentMenu(row))}
 			>
 				<AtlasIcon name="more" size={14} bare />
@@ -1254,7 +1253,6 @@
 								type="button"
 								class="row-action"
 								aria-label="More"
-								data-tip="More"
 								onclick={(e) => showMenuFromButton(e, projectRowMenuItems(t, { rename: () => startRename(`/thread/${t.id}`, t.name, 'thread') }))}
 							>
 								<AtlasIcon name="more" size={14} bare />

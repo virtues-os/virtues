@@ -55,6 +55,7 @@ function clampWidth(v: number): number {
 
 let collapsed = $state(false);
 let width = $state(SIDEBAR_DEFAULT_WIDTH);
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
 // True while the seam is being dragged. Not persisted. The window header
 // lines its tab strips up with the cards below, and it drops its width
 // transition while this is on so the strips follow the pointer.
@@ -102,9 +103,11 @@ export const sidebarState = {
 	},
 	set width(val: number) {
 		width = clampWidth(val);
-		if (typeof localStorage !== "undefined") {
-			localStorage.setItem(WIDTH_KEY, String(width));
-		}
+		// Saved once the width settles, not on every frame of a drag.
+		clearTimeout(saveTimer);
+		saveTimer = setTimeout(() => {
+			if (typeof localStorage !== "undefined") localStorage.setItem(WIDTH_KEY, String(width));
+		}, 200);
 	},
 	resetWidth() {
 		sidebarState.width = SIDEBAR_DEFAULT_WIDTH;

@@ -371,11 +371,19 @@
 		}
 		dragTravel = Math.max(dragTravel, Math.abs(e.clientX - dragStartX), Math.abs(e.clientY - dragStartY));
 		dragIntent = dragStartWidth + (e.clientX - dragStartX);
-		// The setter clamps, so the panel stops at the floor while the pointer
-		// keeps going — the drag feels like it hit a wall rather than jittering.
-		sidebarState.width = dragIntent;
 		collapseArmed = dragIntent < SIDEBAR_COLLAPSE_AT;
+		// One width per frame: pointer moves come faster than frames, and each
+		// width relays out the whole window and resizes the glass under it.
+		if (!resizeFrame) {
+			resizeFrame = requestAnimationFrame(() => {
+				resizeFrame = 0;
+				// The setter clamps, so the panel stops at the floor while the
+				// pointer keeps going: the drag hits a wall rather than jittering.
+				if (resizing) sidebarState.width = dragIntent;
+			});
+		}
 	}
+	let resizeFrame = 0;
 
 	function onResizeEnd(e: PointerEvent) {
 		if (!resizing) return;
@@ -401,6 +409,11 @@
 
 	/** End the drag where it is, deciding nothing. */
 	function stopDrag() {
+		if (resizeFrame) {
+			cancelAnimationFrame(resizeFrame);
+			resizeFrame = 0;
+			sidebarState.width = dragIntent;
+		}
 		resizing = false;
 		collapseArmed = false;
 	}

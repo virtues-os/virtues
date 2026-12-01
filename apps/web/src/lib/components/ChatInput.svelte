@@ -761,11 +761,13 @@
 	.one-row .mic-button { grid-area: 1 / 4; }
 	.one-row .action-btn { grid-area: 1 / 5; }
 
-	/* On a phone the bar is a control, so what you type is in the interface
-	   font, like every other control; the serif is for the assistant's
-	   replies. */
+	/* What you type, and the placeholder, are in the body font even in the
+	   essay layout, whose serif is for the assistant's replies. */
+	.chat-input-wrapper {
+		--prose-family: var(--font-body);
+	}
+
 	.chat-input-wrapper.phone {
-		--prose-family: var(--font-sans);
 		--prose-size: 1rem;
 	}
 

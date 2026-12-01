@@ -76,7 +76,7 @@
 					class:on={action.on}
 					aria-label={action.label}
 					aria-pressed={action.on}
-					data-tip={action.label}
+					data-tip={action.id === 'close' ? undefined : action.label}
 					onclick={(e) => {
 						e.stopPropagation();
 						action.run();

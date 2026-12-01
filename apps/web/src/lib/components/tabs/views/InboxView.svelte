@@ -47,7 +47,6 @@
 	import { taskWhen } from '$lib/tasks/due';
 	import ThreadPreview from '$lib/components/threads/ThreadPreview.svelte';
 	import InsightDetail from '$lib/components/threads/InsightDetail.svelte';
-	import { openInsight } from '$lib/components/threads/NoteBox.svelte';
 	import TaskDetail from '$lib/components/tasks/TaskDetail.svelte';
 	import RemindChoices from '$lib/components/tasks/RemindChoices.svelte';
 	import InboxTable from '$lib/components/inbox/InboxTable.svelte';
@@ -98,6 +97,7 @@
 	import WaitingDetail from '$lib/components/inbox/WaitingDetail.svelte';
 	import { tasksStore } from '$lib/stores/tasks.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
+	import { insightRoute } from '$lib/components/threads/NoteBox.svelte';
 	import { mobileLayout } from '$lib/stores/mobileLayout.svelte';
 	import { subjectName, subjectUrl } from '$lib/tasks/homes';
 	import { isClosed, toggleTaskDone } from '$lib/tasks/actions';
@@ -751,11 +751,30 @@
 		untrack(() => (released = false));
 	});
 
+	/** The page an item opens, when it has one. */
+	function itemRoute(it: InboxItem): { route: string; label?: string } | null {
+		if (it.task) return { route: `/task/${it.task.id}`, label: it.task.title };
+		if (it.note) return insightRoute(it.note);
+		if (it.attention) return { route: it.attention.route };
+		return null;
+	}
+
 	function openItem(it: InboxItem) {
-		if (it.task) windowShellStore.openTabFromRoute(`/task/${it.task.id}`, { label: it.task.title, focusExisting: true });
-		else if (it.note) openInsight(it.note);
-		else if (it.attention) windowShellStore.openTabFromRoute(it.attention.route, { focusExisting: true });
+		const to = itemRoute(it);
+		if (to) windowShellStore.openTabFromRoute(to.route, { label: to.label, focusExisting: true });
 		else if (it.waiting?.open_url) void openExternal(it.waiting.open_url);
+	}
+
+	/**
+	 * ⌘-click (Ctrl elsewhere) on any row, in any of the views, opens its page
+	 * in a new tab, as a link does. The rows call `pick` with a key and no
+	 * event, so the door notes the modifier as the click passes down
+	 * (`onclickcapture`) and `pick` reads it once.
+	 */
+	let newTabClick = false;
+	function noteClick(e: MouseEvent) {
+		newTabClick = e.metaKey || e.ctrlKey;
+		if (newTabClick) setTimeout(() => (newTabClick = false));
 	}
 
 	/**
@@ -770,6 +789,12 @@
 	function pick(key: string, el?: HTMLElement) {
 		const it = [...listOnly, ...items].find((i) => i.key === key);
 		if (!it) return;
+		const to = newTabClick ? itemRoute(it) : null;
+		newTabClick = false;
+		if (to) {
+			windowShellStore.openInNewTab(to.route, to.label);
+			return;
+		}
 		// Beside the calendar a thing opens in a popover, so the calendar stays.
 		if (linked && el) {
 			pop = { kind: 'item', key, anchor: el };
@@ -1191,7 +1216,7 @@
 	</span>
 {/snippet}
 
-<div class="door" class:empty-door={atEmpty} class:phone bind:clientWidth={doorWidth}>
+<div class="door" class:empty-door={atEmpty} class:phone bind:clientWidth={doorWidth} onclickcapture={noteClick}>
 	{#if atEmpty}
 		<div class="empty-scene" transition:fade>
 			<Background position="70% 100%" />
@@ -1306,7 +1331,10 @@
 						{threadById}
 						onPick={pick}
 						onThread={pickThread}
-						onSubject={(link) => windowShellStore.openTabFromRoute(subjectUrl(link), { label: subjectName(link), focusExisting: true })}
+						onSubject={(link) =>
+							newTabClick
+								? windowShellStore.openInNewTab(subjectUrl(link), subjectName(link))
+								: windowShellStore.openTabFromRoute(subjectUrl(link), { label: subjectName(link), focusExisting: true })}
 						onMoveThread={arrange === 'threads' ? moveThreads : undefined}
 						onMoveTask={arrange === 'threads' ? moveTask : undefined}
 						onLater={(key, when) => {
