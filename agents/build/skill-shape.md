@@ -127,10 +127,10 @@ For each photo, say whether a plant in it looks dry...
 | `license`, `compatibility` | | as the spec says | shown; the server does not read them |
 
 When `allowed-tools` is absent the skill gets chat's ordinary tools. No skill
-may list `browse`, `send_imessage` or `sudo`, and some tools only a shipped
-skill may list (`SHIPPED_ONLY` in `skill_templates/skill.rs`): `sudo` for
-`admin`, `dispatch_subagents` for `deep-research`, and the thread pass's
-writes among them.
+may list `browse` or `send_imessage`. Some tools only a shipped skill may list
+(`SHIPPED_ONLY` in `skill_templates/skill.rs`): `sudo`, which only `admin`
+has, `dispatch_subagents` for `deep-research`, and the thread pass's writes
+among them.
 
 ### Virtues keys, under `metadata`
 
@@ -151,7 +151,7 @@ Every value is a string, as the spec requires. Most skills set one to three.
 | `icon`, `color` | | an icon id; a palette name | derived |
 | `writes`, `secrets` | for code: the data tables it writes, and the named keys it needs | comma-separated names | none |
 | `forked-from` | the shipped skill a fork was copied from | a name | none |
-| `id` | an older id to keep, which only a converted folder carries | an id differing from the folder's only in hyphens and underscores | the folder's |
+| `id` | an older id to keep, which only a converted folder carries | an id differing from the folder's former id (`applet_` and the folder path) only in hyphens and underscores | the folder's former id |
 
 The reader leaves out a metadata key or tool name it does not know and says
 which in the load log and in setup's reply (`left_out`), so a skill written
@@ -360,7 +360,7 @@ listed only on Server tasks, never in Tasks or the Inbox.
   there.
 - **Ours, beside `SKILL.md`:** `view.html` and `tables/`. The spec allows
   extra files.
-- **Where we differ on purpose:** in the spec a model always reads the
+- **Where ours differs from the spec:** in the spec a model always reads the
   skill. Ours can run a program on a trigger with no model.
 - **Not self-contained yet:** a shipped program is named by its binary, and
   its source sits in a second folder (`skills/bookmark-enrichment/` holds

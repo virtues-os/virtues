@@ -78,7 +78,8 @@ and the copy and the cluster were deleted afterwards.
 - **The ids.** Reconciled with its own skill folders the way boot does it,
   every row with a folder in the catalog moved to its name, and no row, run,
   memory, saved state, on/off setting or table version was lost. A second
-  reconcile moved nothing. Rows with no folder kept their old ids. The run
+  reconcile moved nothing. Rows with no folder kept their old ids then; a
+  later change (below) moves the ones you or the assistant made. The run
   found an older fault: a `manifest.toml` with only a view and tables
   converted to a `SKILL.md` the reader refused. The converter now writes such
   a folder as a plain site.
@@ -112,10 +113,17 @@ two faults in the upgrade order: the preflight (`migrate --check`, run while
 the old server is up) had renamed the roles under it, and a slot staged by an
 older upgrader left the skill links pointing at folders it did not have.
 
-What the removal breaks, as its commit states: a server older than
-`v0.2.0-staging.22` that upgrades straight past it gets no shipped skills
-until it is reinstalled, old chats show setup cards as plain tool calls, and
-an old backup restores without your own skills.
+What the removal breaks: a server older than `v0.2.0-staging.22` that
+upgrades straight past it gets no shipped skills until it is reinstalled,
+and old chats show setup cards as plain tool calls. Its commit also said an
+old backup restores without your own skills; a later change made restore
+read the old folder name, so it restores them.
+
+Commit 0c5afce16 then made every id a name. A row you or the assistant made
+that no template produces takes the name its old id spells, unless a
+template has that name or the row is one account's or device's. A row the
+move cannot rename keeps its old id, and its schema is the one its old id
+named.
 
 ## What still converts old names, and why
 
@@ -128,7 +136,10 @@ rename, which nothing else can rewrite.
 | `skill-folders` | `cli/system_repairs.rs`, and the installer | moves the state root's `applets` folder to `skills`, renames the folders in each release slot, and rewrites the env file and `install.json` to the new keys |
 | `db-logins` | `cli/system_repairs.rs`, and the installer | renames the old database roles where a cluster still has them and resets both passwords; it leaves them alone under `migrate --check` |
 | The saved-file rewrite | `skill_templates/skill_rename.rs` | table and schema names in skill files saved in the state root |
-| The id move and the former-id lookup | `skill_templates/former_ids.rs`, `scheduler::skills::current_id` | rows still under an old id; a phone posting to `/webhook/<old id>` from its keychain, a page's site block and a pin that name an old id |
+| The id move and the former-id lookup | `skill_templates/former_ids.rs`, `scheduler::skills::current_id` | rows still under an old id, including one of yours with no folder (`name_from_old_id`); a phone posting to `/webhook/<old id>` from its keychain, a page's site block and a pin that name an old id |
+| The old id in the schema slug | `scheduler::skills::skill_slug` | a row the id move could not rename keeps the schema its old id named |
+| Restore | `cli/restore.rs` | a backup taken before the rename keeps your skills under `applets/` |
+| The old run-file folder | `skill-folders` in `cli/system_repairs.rs` | removes `<data dir>/applet-env`, which a run killed by an upgrade can leave with a decrypted key in it |
 | `formerly` in the document contract | `crates/virtues-document/src/contract.rs` | a page saved under contract version 3 holds its site block as an `applet` element; it is read as `site` |
 | The pairing record alias | `crates/virtues-reach-client/src/model.rs` | a phone's saved pairing record that says `applet_ids` |
 | The outbox column migration | `crates/virtues-reach-client/src/outbox.rs` | a phone's local outbox whose key column is still `applet_key` or `action_key` |

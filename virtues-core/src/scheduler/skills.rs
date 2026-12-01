@@ -267,7 +267,17 @@ pub(crate) fn skill_schema_name(skill_id: &str) -> Option<String> {
 /// `<slug>`, not `skill_<slug>`) take it from here rather than stripping the
 /// prefix back off, which is how two spellings drifted apart once.
 pub(crate) fn skill_slug(skill_id: &str) -> Option<String> {
-    let slug = skill_id.replace(['-', '.'], "_");
+    // A row the id move could not rename (its name was taken, or its old id
+    // spells no name) still holds its old id, and migration 0128 put its
+    // tables in the schema its slug named then: the id without its prefix.
+    // `applet_user_x`, one underscore short, was never a valid id.
+    let named = match (skill_id.strip_prefix("applet_user__"), skill_id.strip_prefix("applet_")) {
+        (Some(yours), _) => yours,
+        (None, Some(rest)) if rest.starts_with("user_") => return None,
+        (None, Some(shipped)) => shipped,
+        (None, None) => skill_id,
+    };
+    let slug = named.replace(['-', '.'], "_");
     if slug.is_empty()
         || !slug
             .bytes()
@@ -1357,19 +1367,22 @@ mod tests {
         assert_eq!(skill_schema_name("calorie-tracker").as_deref(), Some("skill_calorie_tracker"));
         assert_eq!(skill_schema_name("google-mail.cred_1").as_deref(), Some("skill_google_mail_cred_1"));
         assert_eq!(skill_schema_name(""), None);
+        // A row the id move could not rename keeps the schema it had.
+        assert_eq!(skill_schema_name("applet_user__charts").as_deref(), Some("skill_charts"));
+        assert_eq!(skill_schema_name("applet_user_charts"), None);
     }
 
     /// An id from before ids became skill names gives the row's current id;
     /// any other id comes back as it was.
     #[sqlx::test]
     async fn a_former_id_resolves_to_the_current_one(pool: PgPool) {
-        sqlx::query("INSERT INTO app_skills (id, name, owner, former_id) VALUES ('water-log', 'Water log', 'user', 'water-log')")
+        sqlx::query("INSERT INTO app_skills (id, name, owner, former_id) VALUES ('water-log', 'Water log', 'user', 'applet_user__water_log')")
             .execute(&pool)
             .await
             .unwrap();
+        assert_eq!(current_id(&pool, "applet_user__water_log").await.unwrap(), "water-log");
         assert_eq!(current_id(&pool, "water-log").await.unwrap(), "water-log");
-        assert_eq!(current_id(&pool, "water-log").await.unwrap(), "water-log");
-        assert_eq!(current_id(&pool, "nothing").await.unwrap(), "nothing");
+        assert_eq!(current_id(&pool, "applet_nothing").await.unwrap(), "applet_nothing");
     }
 
     /// Slugs are interpolated unquoted into SQL, so anything outside

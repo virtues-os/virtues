@@ -500,7 +500,7 @@ mod tests {
         let mut sched = scheduler(&pool).await;
         assert_eq!(sched.sync_jobs().await.unwrap(), 0, "empty catalog");
 
-        insert_skill(&pool, "plaid-transactions-sync-cred-x", "0 */30 * * * *").await;
+        insert_skill(&pool, "plaid-transactions-sync.cred_x", "0 */30 * * * *").await;
 
         assert_eq!(sched.sync_jobs().await.unwrap(), 1, "new row scheduled");
         assert_eq!(sched.sync_jobs().await.unwrap(), 0, "already registered");

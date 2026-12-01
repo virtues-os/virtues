@@ -194,6 +194,17 @@ fn skill_folders(data_dir: &std::path::Path) -> Outcome {
     // The rest of this process reads the folder by its new name.
     std::env::set_var(KEY, &state);
 
+    // Run files under the folder's name before the rename: what a run killed
+    // by the upgrade's restart left, which can hold a decrypted key. The
+    // server sweeps only `skill-env` now, and no run is in flight here.
+    let old_runs = data_dir.join("applet-env");
+    if old_runs.is_dir() && !old_runs.is_symlink() {
+        if let Err(e) = std::fs::remove_dir_all(&old_runs) {
+            return Outcome::Failed(format!("could not remove {}: {e}", old_runs.display()));
+        }
+        done.push(format!("removed {}", old_runs.display()));
+    }
+
     // The shipped skill files and programs, through the release slot.
     let prefix = crate::paths::install_prefix();
     let share = prefix.join("share/virtues");

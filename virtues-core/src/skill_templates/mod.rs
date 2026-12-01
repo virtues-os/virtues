@@ -2099,7 +2099,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
     }
 
     /// The state root must never resolve to a path the process cannot create.
-    /// It previously returned `/var/lib/virtues/skills` unconditionally, so
+    /// It previously returned `/var/lib/virtues/applets` unconditionally, so
     /// on a dev machine (no `/var/lib/virtues`, and `/var/lib` root-owned)
     /// every authoring attempt died with a permission error.
     #[test]

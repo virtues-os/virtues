@@ -1127,7 +1127,7 @@ mod sql_console_tests {
         .execute(&pool)
         .await
         .unwrap();
-        sqlx::query("INSERT INTO app_skills (id, name, owner, former_id) VALUES ('tea-log', 'Tea log', 'ai', 'tea-log')")
+        sqlx::query("INSERT INTO app_skills (id, name, owner, former_id) VALUES ('tea-log', 'Tea log', 'ai', 'applet_user__tea_log')")
             .execute(&pool)
             .await
             .unwrap();
@@ -1146,7 +1146,7 @@ mod sql_console_tests {
             live_turns: crate::api::live_turn::LiveTurns::new(),
             day_rewrites: crate::api::day_rewrites::DayRewrites::new(),
         });
-        for uri in ["/api/skills/tea-log", "/api/skills/tea-log"] {
+        for uri in ["/api/skills/tea-log", "/api/skills/applet_user__tea_log"] {
             let mut req = Request::builder().uri(uri).header("host", "127.0.0.1:7117").body(Body::empty()).unwrap();
             req.extensions_mut().insert(virtues_iroh::ProvenPeer(mac.public()));
             let res = app.call(req).await.unwrap();

@@ -5,7 +5,7 @@
 //!   db/virtues.dump          (pg_dump --format=custom output)
 //!   env/virtues.env          (holds VIRTUES_ENCRYPTION_KEY)
 //!   lake/<file...>           (the data lake)
-//!   skills/<file...>        (chat-authored skills + imported packs)
+//!   skills/<file...>         (chat-authored skills + imported packs)
 //!   manifest.json            (LAST — see `stream_archive`)
 //!
 //! The manifest records the binary version, the schema migration version,

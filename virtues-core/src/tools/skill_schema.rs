@@ -571,8 +571,9 @@ fn validate_statements(ddl: &str, slug: &str) -> Result<(), String> {
     let expected = format!("{}{slug}", crate::scheduler::skills::SKILL_SCHEMA_PREFIX);
     for token in lowered.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.')) {
         if let Some((schema, _)) = token.split_once('.') {
-            // Another skill's schema.
-            if (schema.starts_with(crate::scheduler::skills::SKILL_SCHEMA_PREFIX) && schema != expected)
+            // Another skill's schema, or one migration 0128 left under its
+            // old name because the server's login did not own it.
+            if ((schema.starts_with(crate::scheduler::skills::SKILL_SCHEMA_PREFIX) || schema.starts_with("applet_")) && schema != expected)
                 || schema == "public"
                 || schema.starts_with("data_")
                 || schema.starts_with("app_")

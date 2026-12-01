@@ -121,22 +121,36 @@ const FOLLOWERS: &[&str] = &[
 /// leaves every id as it was. Returns how many rows moved.
 pub(super) async fn move_to_names(db: &PgPool, templates: &[Template]) -> Result<usize> {
     // `_` is a LIKE wildcard, so the prefix is matched with `starts_with`.
-    let old: Vec<(String, String)> = sqlx::query_as("SELECT id, owner FROM app_skills WHERE starts_with(id, 'applet_')")
-        .fetch_all(db)
-        .await?;
+    let old: Vec<(String, String, bool)> = sqlx::query_as(
+        "SELECT id, owner, credential_id IS NULL AND device_id IS NULL FROM app_skills WHERE starts_with(id, 'applet_')",
+    )
+    .fetch_all(db)
+    .await?;
+    // Rows a template made move first, so a shipped skill always gets its
+    // own name. Then a row you or the assistant made with no template left
+    // takes the name its old id spells, unless a template has that name (it
+    // would take the row over on the next upsert), or the row is one
+    // account's or device's (its name comes from its template, which may
+    // only be missing for now). A row the server made with no template left
+    // is reconcile's to remove.
+    let template_names: Vec<&str> = templates.iter().filter_map(|t| t.id_prefix.as_deref()).collect();
+    let mut plan: Vec<(&str, String)> = old.iter().filter_map(|(id, _, _)| Some((id.as_str(), new_id_for(templates, id)?))).collect();
+    plan.extend(old.iter().filter_map(|(id, owner, anchorless)| {
+        if new_id_for(templates, id).is_some() || owner == "system" || !anchorless {
+            return None;
+        }
+        let name = name_from_old_id(id)?;
+        (!template_names.contains(&name.as_str())).then_some((id.as_str(), name))
+    }));
     let mut tx = db.begin().await?;
     let mut moved = 0usize;
-    for (id, owner) in &old {
-        // A row the server made with no template left is reconcile's to
-        // remove; one you or the assistant made keeps its data under a name.
-        let Some(new) = new_id_for(templates, id).or_else(|| (owner != "system").then(|| name_from_old_id(id)).flatten()) else {
-            continue;
-        };
-        if &new == id {
+    for (id, new) in &plan {
+        let (id, new) = (*id, new.as_str());
+        if new == id {
             continue;
         }
         let taken: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app_skills WHERE id = $1)")
-            .bind(&new)
+            .bind(new)
             .fetch_one(&mut *tx)
             .await?;
         if taken {
@@ -144,7 +158,7 @@ pub(super) async fn move_to_names(db: &PgPool, templates: &[Template]) -> Result
             continue;
         }
         sqlx::query("UPDATE app_skills SET id = $1, former_id = $2, updated_at = now() WHERE id = $2")
-            .bind(&new)
+            .bind(new)
             .bind(id)
             .execute(&mut *tx)
             .await?;
@@ -193,6 +207,34 @@ mod tests {
         assert_eq!(name_from_old_id("applet_user__Caps"), None);
         assert_eq!(name_from_old_id("applet_user__"), None);
         assert_eq!(name_from_old_id("tide-notes"), None);
+    }
+
+    /// A shipped skill keeps its name when a row of yours with no template
+    /// would spell the same one, whichever row the database lists first; and
+    /// one account's row with no template left keeps its old id.
+    #[sqlx::test]
+    async fn a_shipped_skill_keeps_its_name_from_a_row_of_yours(pool: PgPool) {
+        let catalog = [template("charts", false)];
+        sqlx::query("INSERT INTO credentials (id, key, name, status, secrets_ciphertext) VALUES ('cred_abc', 'mysync', 'Mine', 'active', 'x')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        for (id, owner, credential) in [
+            ("applet_user__charts", "ai", None),
+            ("applet_charts", "system", None),
+            ("applet_mysync_cred_abc", "user", Some("cred_abc")),
+        ] {
+            sqlx::query("INSERT INTO app_skills (id, name, owner, credential_id) VALUES ($1, $1, $2, $3)")
+                .bind(id)
+                .bind(owner)
+                .bind(credential)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        assert_eq!(move_to_names(&pool, &catalog).await.unwrap(), 1);
+        let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM app_skills ORDER BY id").fetch_all(&pool).await.unwrap();
+        assert_eq!(ids, ["applet_mysync_cred_abc", "applet_user__charts", "charts"]);
     }
 
     /// Rows move with their runs and table versions, the stores that keep an
