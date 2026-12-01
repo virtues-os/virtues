@@ -32,8 +32,8 @@ pub fn serves(source_id: &str) -> bool {
 }
 
 /// How many accounts of a source one server may connect. virtues-api refuses
-/// a fourth Google account too, since Truto charges for each; this check also
-/// covers the direct Google sign-in, which virtues-api never sees.
+/// a fourth Google account too; this check also covers the direct Google
+/// sign-in, which virtues-api never sees.
 pub fn account_limit(source_id: &str) -> Option<i64> {
     (source_id == "google").then_some(3)
 }

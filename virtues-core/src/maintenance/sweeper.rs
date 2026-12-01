@@ -27,8 +27,8 @@
 //!     transcribed (`api::recordings::delete_expired_audio`); off by default.
 //!
 //!   - A source sync's runs that changed nothing are deleted after
-//!     `QUIET_RUN_RETENTION_DAYS` ([`prune_quiet_runs`]). Gmail checks every
-//!     two minutes, so most of its runs are these.
+//!     `QUIET_RUN_RETENTION_DAYS` ([`prune_quiet_runs`]). A sync runs every
+//!     15 minutes per account, so most of its runs are these.
 //!
 //! No job queue, no worker pool, no PID file — one tokio task spawned by
 //! `server::run`. Stops when the daemon stops.

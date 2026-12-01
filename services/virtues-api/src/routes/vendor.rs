@@ -74,8 +74,8 @@ pub struct Provider {
     /// Every call a box may make, as (method, path). `*` is one segment. Add
     /// a line here when the box learns a new call; nothing else is forwarded.
     allowed: &'static [(&'static str, &'static str)],
-    /// How many accounts one Virtues account may connect. Truto charges for
-    /// each connection, so a new sign-in past this is refused.
+    /// How many accounts one Virtues account may connect. A new sign-in past
+    /// this is refused.
     max_accounts: Option<i64>,
 }
 
