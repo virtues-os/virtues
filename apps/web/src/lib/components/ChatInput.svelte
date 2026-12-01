@@ -1,7 +1,7 @@
 <script lang="ts">
 	import Icon from "$lib/components/Icon.svelte";
 	import { motion } from "$lib/stores/motion.svelte";
-	import { onDestroy, onMount } from "svelte";
+	import { onDestroy, onMount, type Snippet } from "svelte";
 	import { Spring } from "svelte/motion";
 	import { fly } from "$lib/utils/transitions";
 	import { quintOut } from "svelte/easing";
@@ -40,6 +40,7 @@
 		mentionQuery = $bindable(null),
 		inline = false,
 		glass = false,
+		toolbarStart = undefined,
 	}: {
 		value?: string;
 		disabled?: boolean;
@@ -66,6 +67,8 @@
 		/** The composer sits on the painting (home), so it is drawn in the
 		 *  app's glass and follows the Glass setting. */
 		glass?: boolean;
+		/** Controls after (+) in the toolbar, such as a new chat's model chip. */
+		toolbarStart?: Snippet;
 	} = $props();
 
 	let fileInputEl: HTMLInputElement | null = $state(null);
@@ -628,6 +631,8 @@
 						<span class="plus-mark"><Icon icon="mynaui:plus" width="18" /></span>
 					</button>
 				{/if}
+
+				{@render toolbarStart?.()}
 
 				<!-- Said inside the box because sending is where being offline bites.
 				     The phone has its own banner under the header (MobileShell). -->
