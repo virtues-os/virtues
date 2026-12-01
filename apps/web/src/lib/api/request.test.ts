@@ -1,7 +1,7 @@
 // request(): identical GETs in flight share one fetch, each caller gets its own
 // object, writes never share, and a GET without a signal gets a deadline.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, request } from './client';
+import { ApiError, prefetchGet, request } from './client';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -67,5 +67,33 @@ describe('request', () => {
 			expect(e.status).toBe(500);
 			expect(e.message).toBe('box is unhappy');
 		}
+	});
+});
+
+describe('prefetchGet', () => {
+	it('hands its answer to the next identical GET, once', async () => {
+		const calls = stubFetch();
+		prefetchGet('/wiki/day/2026-01-02');
+		prefetchGet('/wiki/day/2026-01-02');
+		expect(calls).toHaveLength(1);
+		expect(await request('/wiki/day/2026-01-02')).toEqual({ n: 1 });
+		expect(calls).toHaveLength(1);
+		await request('/wiki/day/2026-01-02');
+		expect(calls).toHaveLength(2);
+	});
+
+	it('matches a GET by its query', async () => {
+		const calls = stubFetch();
+		prefetchGet('/notes?set_aside=true');
+		await request('/notes', { query: { set_aside: 'true' } });
+		expect(calls).toHaveLength(1);
+	});
+
+	it('is dropped by a write', async () => {
+		const calls = stubFetch();
+		prefetchGet('/wiki/person/person_a');
+		await request('/wiki/person/person_a', { method: 'PUT', body: '{}' });
+		await request('/wiki/person/person_a');
+		expect(calls).toHaveLength(3);
 	});
 });

@@ -51,6 +51,7 @@
 	import { sidebarState } from '$lib/stores/sidebarState.svelte';
 	import { chatActivity } from '$lib/stores/chatActivity.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
+	import { prefetchOnHover } from '$lib/tabs/prefetch';
 	import { sidebarZones } from '$lib/stores/sidebarZones.svelte';
 	import { contextMenu, type ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 	import { deleteChat, threadState, type PageSummary, type ProjectSummary } from '$lib/api/client';
@@ -1095,6 +1096,7 @@
 		}}
 		ondragend={endDrag}
 		onclick={(e) => openFromRow(e, row.url, row.title, () => openRecent(row))}
+		{@attach prefetchOnHover(row.url)}
 		ondblclick={(e) => renameFromRow(e, row.url, row.title, row.kind)}
 		onkeydown={(e) => {
 			// The row's own keys only: Enter on More presses that button.
@@ -1186,6 +1188,7 @@
 						data-tip-side="right"
 						aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
 						onclick={(e) => openFromRow(e, pin.url, look.title, () => openPin(pin))}
+						{@attach prefetchOnHover(pin.url)}
 						onkeydown={(e) => {
 							if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
 								e.preventDefault();
@@ -1286,6 +1289,7 @@
 							void dropOnThread(e, t);
 						}}
 						onclick={(e) => openFromRow(e, `/thread/${t.id}`, t.name, () => openProject(t))}
+						{@attach prefetchOnHover(`/thread/${t.id}`)}
 						onkeydown={(e) => {
 							if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
 								e.preventDefault();
@@ -1372,6 +1376,7 @@
 										endDrag();
 									}}
 									onclick={(e) => openFromRow(e, kid.url, kid.title, () => windowShellStore.openTabFromRoute(kid.url, { label: kid.title, focusExisting: true }))}
+									{@attach prefetchOnHover(kid.url)}
 									onkeydown={(e) => {
 										if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
 											e.preventDefault();

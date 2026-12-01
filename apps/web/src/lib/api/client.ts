@@ -88,6 +88,62 @@ interface ReadResponse {
  */
 const inflightGets = new Map<string, Promise<ReadResponse>>();
 
+/**
+ * GETs started ahead of need by {@link prefetchGet}, by URL. The next
+ * identical GET through `request()` takes the answer once and removes it, so
+ * a later refresh still reaches the server. An entry older than
+ * `PREFETCH_TTL_MS` is dropped unused, and any write clears them all, for the
+ * same reason a write ends `inflightGets` sharing.
+ */
+const prefetchedGets = new Map<string, { at: number; pending: Promise<ReadResponse> }>();
+const PREFETCH_TTL_MS = 5_000;
+
+function apiUrl(path: string, query?: Record<string, QueryValue>): string {
+	let url = `${API_BASE}${path}`;
+	if (query) {
+		const qs = new URLSearchParams();
+		for (const [key, value] of Object.entries(query)) {
+			if (value !== undefined && value !== null) qs.set(key, String(value));
+		}
+		const q = qs.toString();
+		if (q) url += `?${q}`;
+	}
+	return url;
+}
+
+/** Take a fresh prefetched answer for `url`, if there is one. */
+function takePrefetched(url: string): Promise<ReadResponse> | undefined {
+	const hit = prefetchedGets.get(url);
+	if (!hit) return undefined;
+	prefetchedGets.delete(url);
+	return Date.now() - hit.at <= PREFETCH_TTL_MS ? hit.pending : undefined;
+}
+
+/**
+ * Start a GET that a view is about to make, so its answer is waiting when the
+ * view asks (see `$lib/tabs/prefetch`). Only GETs: a write must happen when
+ * the person acts, never on a hover. Does nothing when the same GET is
+ * already in flight or was prefetched within the last few seconds. Errors are
+ * dropped here; the view's own request sees them.
+ */
+export function prefetchGet(path: string, query?: Record<string, QueryValue>): void {
+	const url = apiUrl(path, query);
+	if (inflightGets.has(url)) return;
+	const hit = prefetchedGets.get(url);
+	if (hit && Date.now() - hit.at <= PREFETCH_TTL_MS) return;
+	const pending = readResponse(url, { signal: deadline(GET_DEADLINE_MS) });
+	const entry = { at: Date.now(), pending };
+	prefetchedGets.set(url, entry);
+	pending.then(
+		(res) => {
+			if (!res.ok && prefetchedGets.get(url) === entry) prefetchedGets.delete(url);
+		},
+		() => {
+			if (prefetchedGets.get(url) === entry) prefetchedGets.delete(url);
+		},
+	);
+}
+
 async function readResponse(url: string, init?: RequestInit): Promise<ReadResponse> {
 	const res = await fetch(url, init);
 	// Remember it whether or not this request failed: an error thrown LATER,
@@ -112,7 +168,8 @@ async function readResponse(url: string, init?: RequestInit): Promise<ReadRespon
  * the parsed JSON body (or `undefined` for empty/204 responses).
  *
  * A GET without its own signal gets a 30s deadline, and joins an identical GET
- * already in flight (see `inflightGets`).
+ * already in flight (see `inflightGets`) or one {@link prefetchGet} started a
+ * moment ago.
  *
  * Not for binary/blob endpoints or progress-tracked uploads — those keep their
  * own `fetch`/XHR (see uploadMedia, downloadDriveFile).
@@ -121,28 +178,25 @@ export async function request<T>(
 	path: string,
 	init?: RequestInit & { query?: Record<string, QueryValue> },
 ): Promise<T> {
-	let url = `${API_BASE}${path}`;
-	if (init?.query) {
-		const qs = new URLSearchParams();
-		for (const [key, value] of Object.entries(init.query)) {
-			if (value !== undefined && value !== null) qs.set(key, String(value));
-		}
-		const q = qs.toString();
-		if (q) url += `?${q}`;
-	}
+	const url = apiUrl(path, init?.query);
 
 	const { query: _query, ...fetchInit } = init ?? {};
 	const isGet = (fetchInit.method ?? 'GET').toUpperCase() === 'GET';
 	let res: ReadResponse;
 	// A write ends sharing: a GET that starts after it must not take the
 	// answer of one that started before it and read the old state.
-	if (!isGet) inflightGets.clear();
+	if (!isGet) {
+		inflightGets.clear();
+		prefetchedGets.clear();
+	}
 	if (isGet && !fetchInit.signal && fetchInit.body == null) {
 		// Headers would make two GETs differ; the shared ones are header-free.
 		const shareable = fetchInit.headers == null;
 		let pending = shareable ? inflightGets.get(url) : undefined;
 		if (!pending) {
-			pending = readResponse(url, { ...fetchInit, signal: deadline(GET_DEADLINE_MS) });
+			pending =
+				(shareable ? takePrefetched(url) : undefined) ??
+				readResponse(url, { ...fetchInit, signal: deadline(GET_DEADLINE_MS) });
 			if (shareable) {
 				inflightGets.set(url, pending);
 				const forget = () => {

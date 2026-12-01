@@ -2,6 +2,7 @@
 	import Icon from "$lib/components/Icon.svelte";
 	import RefPreview from "$lib/components/RefPreview.svelte";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
+	import { prefetchOnHover } from "$lib/tabs/prefetch";
 	import { contextMenu } from "$lib/stores/contextMenu.svelte";
 	import { openMenuItems } from "$lib/utils/openMenuItems";
 	import { refIcon, getEntityTypeFromRoute, isRecordRoute } from "$lib/utils/refRoutes";
@@ -83,6 +84,7 @@
 	role={quietLink ? "link" : undefined}
 	class="ref-link {variant === 'quiet' && !cite ? 'ref-link--quiet' : ''} {cite ? 'ref-link--cite' : ''}"
 	onclick={handleClick}
+	{@attach prefetchOnHover(cite ? null : url)}
 	oncontextmenu={handleContextMenu}
 	title={cite ? undefined : `View ${shown}`}
 	data-cite-route={cite ? url : undefined}
