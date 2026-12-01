@@ -168,16 +168,10 @@ describe('the built-in ASCII style', () => {
 		const { ASCII, BUILTIN_STYLES } = await import('./builtin');
 		expect(BUILTIN_STYLES.map((s) => s.style)).toEqual(['dots', 'ascii', 'watercolors']);
 		const all: StyleManifest[] = [...BUILTIN_STYLES, ...styles];
-		expect(pool(all, parseSetting('ascii')).length).toBe(2);
-		const aquarium = find(all, { style: 'ascii', collection: 'sea', picture: 'aquarium' });
-		expect(aquarium && isDrawn(aquarium) ? (aquarium.params as { scene: string }).scene : undefined).toBe('aquarium');
-		expect(ASCII.collections.flatMap((c) => c.pictures.map((p) => p.id))).toEqual(['aquarium', 'moon']);
-	});
-
-	it('reads a saved choice of the old Sharks or Whale as the aquarium', () => {
-		expect(parseSetting('ascii/sea/sharks')).toEqual({ kind: 'path', style: 'ascii', collection: 'sea', picture: 'aquarium' });
-		expect(parseSetting('ascii/sea/whale')).toEqual({ kind: 'path', style: 'ascii', collection: 'sea', picture: 'aquarium' });
-		expect(parseSetting('ascii/night/moon')).toEqual({ kind: 'path', style: 'ascii', collection: 'night', picture: 'moon' });
+		expect(pool(all, parseSetting('ascii')).length).toBe(3);
+		const whale = find(all, { style: 'ascii', collection: 'sea', picture: 'whale' });
+		expect(whale && isDrawn(whale) ? (whale.params as { scene: string }).scene : undefined).toBe('whale');
+		expect(ASCII.collections.flatMap((c) => c.pictures.map((p) => p.id))).toEqual(['sharks', 'whale', 'moon']);
 	});
 });
 

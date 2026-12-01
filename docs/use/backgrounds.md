@@ -19,10 +19,8 @@ shown.
 
 **Dots** and **ASCII** are drawn by the app itself, so they need no
 download. Dots drift, swell or fall slowly. ASCII draws a scene in
-characters: an aquarium seen from above, with a shark, a manta, a sea turtle
-and jellyfish, or a turning moon. Dots and the moon use the color of your
-text, and the aquarium tints its animals a little. All of them stay still
-when Reduce motion is on.
+characters: sharks or a whale swimming past, or a turning moon. Both use
+the color of your text and stay still when Reduce motion is on.
 
 One picture from each **Watercolors** collection comes with Virtues too, in
 Light and Dark, so you can pick Watercolors during setup, before your server
