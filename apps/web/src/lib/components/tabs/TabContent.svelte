@@ -7,7 +7,7 @@
 	import Button from "$lib/components/Button.svelte";
 	import ActionToolbar from "./ActionToolbar.svelte";
 	import { provideTabId } from "$lib/stores/paneActions.svelte";
-	import { providePageKind, kindOf } from "$lib/stores/pageWidth.svelte";
+	import { providePageKind, kindOf, pageWidth } from "$lib/stores/pageWidth.svelte";
 	import { mobileLayout } from "$lib/stores/mobileLayout.svelte";
 
 	let { tab, active }: { tab: Tab; active: boolean } = $props();
@@ -18,6 +18,15 @@
 	// A tab shows one thing ('/person/person_abc') or a list ('/wiki').
 	// "/" is a new chat, which counts as one.
 	const isOne = $derived(tab.route === '/' || !!routeToEntityId(tab.route));
+
+	// A page that fits its content draws its own card, as wide as the
+	// content, and the pane behind it lets the background through
+	// (SplitContainer). The phone always fills.
+	const fitWidth = $derived(mobileLayout.isMobile ? undefined : pageWidth.fitWidthFor(tab.id));
+	// A page with a column always carries its own paper, the same as the
+	// pane's beneath it. Switching to Fit then only clears the pane's, so
+	// the page never shows the background through itself on the way.
+	const column = $derived(!mobileLayout.isMobile && !!pageWidth.declaredFor(tab.id));
 
 	// Which view this tab wants, as a loader (see $lib/tabs/lazy.ts). Handles
 	// detail variants for entity namespaces.
@@ -77,7 +86,14 @@
 
 <!-- On the desktop every page has the action toolbar on top (ActionToolbar).
      The phone has no toolbar row. -->
-<div class="tab-content" class:active style:display={active ? "flex" : "none"}>
+<div
+	class="tab-content"
+	class:active
+	class:column
+	class:fit={!!fitWidth}
+	inert={!active}
+	style:--fit-width={fitWidth}
+>
 	{#if !mobileLayout.isMobile}
 		<ActionToolbar {tab} />
 	{/if}
@@ -108,9 +124,43 @@
 <style>
 	.tab-content {
 		position: absolute;
+		display: flex;
 		inset: 0;
+		margin-inline: auto;
 		flex-direction: column;
 		overflow: hidden;
+		max-width: 100%;
+		border-radius: calc(var(--radius-xl) - 1px);
+		transition: max-width var(--motion-layout) var(--ease-premium);
+	}
+
+	/* Not the pane's tab: hidden with its layout kept, so showing it again
+	   costs a paint, not a rebuild (SplitContainer's `.tab-slot[data-kept]`
+	   says why). */
+	.tab-content:not(.active) {
+		visibility: hidden;
+		content-visibility: hidden;
+		pointer-events: none;
+	}
+
+	.tab-content.column {
+		background-color: var(--color-page);
+	}
+
+	/* Fit: the page's paper, toolbar and all, centered in a pane that
+	   shows the background (SplitContainer clears the pane's paper). When
+	   less than 1.5rem of background would show either side, the page
+	   fills the pane instead: the last term is 0 while there is room and
+	   huge once there is not. */
+	.tab-content.fit {
+		max-width: calc(var(--fit-width) + max(0px, (3rem - (100% - var(--fit-width))) * 1000));
+		border: 1px solid var(--card-edge);
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.tab-content {
+			transition: none;
+		}
 	}
 
 	/* Under the toolbar, the view gets the column layout and containment it

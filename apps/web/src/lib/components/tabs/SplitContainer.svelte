@@ -17,6 +17,9 @@
 	import { onMount, untrack } from "svelte";
 	import { listenForBrowserOpen } from "./browserPaneListener";
 	import ChatView from "./views/ChatView.svelte";
+	import { homeShown } from "$lib/stores/homeShown.svelte";
+	import { pageWidth } from "$lib/stores/pageWidth.svelte";
+	import { mobileLayout } from "$lib/stores/mobileLayout.svelte";
 	import type { Tab } from "$lib/tabs/types";
 
 	let isResizing = $state(false);
@@ -75,6 +78,13 @@
 		windowShellStore.panes[1]?.activeTabId ?? null,
 	);
 
+	// What each pane's card shows under its view. Read from stores rather
+	// than with `:has()` on the container, which re-matched whenever a tab
+	// switch changed `data-active` and so restyled the whole split.
+	const NEW_CHAT_LEFT = "new-chat-left";
+	const leftShownId = $derived(leftPaneTabs.length === 0 ? NEW_CHAT_LEFT : leftPaneActiveTabId);
+	const fits = (id: string | null) => !!id && !mobileLayout.isMobile && !!pageWidth.fitWidthFor(id);
+
 	// All tabs across all panes - single source for the unified {#each} loop
 	// Svelte 5 keyed {#each} preserves component identity when items stay in the array
 	const allTabs = $derived(windowShellStore.getAllTabs());
@@ -98,7 +108,39 @@
 		const visible = visibleTabIds;
 		untrack(() => (recentTabIds = touch(recentTabIds, visible)));
 	});
-	const mountedTabIds = $derived(mountedTabs(allTabs, visibleTabIds, recentTabIds));
+	const wantedTabIds = $derived(mountedTabs(allTabs, visibleTabIds, recentTabIds));
+	// A tab that joins the set mounts at once; one that leaves it unmounts
+	// when the window is idle. Unmounting the oldest kept tab inside the
+	// switch that pushed it out tore down its editor or transcript in the
+	// click's own frame.
+	let mountedTabIds = $state<Set<string>>(new Set());
+	let dropping = 0;
+	$effect(() => {
+		const want = wantedTabIds;
+		untrack(() => {
+			const have = mountedTabIds;
+			if ([...want].some((id) => !have.has(id))) mountedTabIds = new Set([...have, ...want]);
+			if (![...have].some((id) => !want.has(id))) return;
+			cancelIdle(dropping);
+			dropping = whenIdle(() => {
+				dropping = 0;
+				mountedTabIds = new Set([...mountedTabIds].filter((id) => wantedTabIds.has(id)));
+			});
+		});
+	});
+	$effect(() => () => cancelIdle(dropping));
+
+	/** Run `fn` when the browser is idle, or within two seconds regardless. */
+	function whenIdle(fn: () => void): number {
+		return typeof requestIdleCallback === "function"
+			? requestIdleCallback(fn, { timeout: 2000 })
+			: window.setTimeout(fn, 200);
+	}
+	function cancelIdle(id: number) {
+		if (!id) return;
+		if (typeof cancelIdleCallback === "function") cancelIdleCallback(id);
+		else clearTimeout(id);
+	}
 
 	// Compute widths
 	const leftWidth = $derived(
@@ -354,6 +396,29 @@
 		}
 	}
 
+	/**
+	 * A page that fits its content leaves background either side of it
+	 * (TabContent's `.fit`). A wheel over that background scrolls the page,
+	 * as it would over the page itself: it goes to the scroller under the
+	 * same height at the page's middle.
+	 */
+	function scrollFromMargin(e: WheelEvent) {
+		const slot = e.currentTarget as HTMLElement;
+		if (e.target !== slot) return;
+		const page = slot.querySelector<HTMLElement>(":scope > .tab-content.fit");
+		if (!page) return;
+		const r = page.getBoundingClientRect();
+		let el = document.elementFromPoint(r.left + r.width / 2, e.clientY) as HTMLElement | null;
+		while (el && el !== page) {
+			const { overflowY } = getComputedStyle(el);
+			if ((overflowY === "auto" || overflowY === "scroll") && el.scrollHeight > el.clientHeight) break;
+			el = el.parentElement;
+		}
+		if (!el || el === page) return;
+		const unit = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : e.deltaMode === WheelEvent.DOM_DELTA_PAGE ? el.clientHeight : 1;
+		el.scrollBy({ top: e.deltaY * unit, left: 0 });
+	}
+
 	function handlePaneClick(paneId: "left" | "right") {
 		if (!isSplitEnabled) return;
 		windowShellStore.setActivePane(paneId);
@@ -465,6 +530,8 @@
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex a11y_no_noninteractive_element_interactions -->
 	<div
 		class="pane-shell left-pane"
+		class:home={homeShown.has(leftShownId)}
+		class:fit={fits(leftShownId)}
 		class:active={!isSplitEnabled || windowShellStore.activePaneId === "left"}
 		class:collapsed={frame.left === 0}
 		style:width="calc({frame.left}% - {frame.gutter / 2}px)"
@@ -504,6 +571,8 @@
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex a11y_no_noninteractive_element_interactions -->
 	<div
 		class="pane-shell right-pane"
+		class:home={homeShown.has(rightPaneActiveTabId)}
+		class:fit={fits(rightPaneActiveTabId)}
 		class:active={isSplitEnabled && windowShellStore.activePaneId === "right"}
 		class:collapsed={frame.right === 0}
 		style:width="calc({frame.right}% - {frame.gutter / 2}px)"
@@ -533,16 +602,19 @@
 		{@const box = slotBox(side, leaving ? leaving.frame : frame)}
 		<div
 			class="tab-slot"
+			class:home={isActive && homeShown.has(tab.id)}
 			use:arrive={{ route: tab.route, active: isActive }}
 			data-tab-id={tab.id}
 			data-side={side}
 			data-active={isActive ? "" : undefined}
+			data-kept={isActive || leaving ? undefined : ""}
+			inert={!isActive && !leaving}
 			data-motion={leaving ? "leave" : entering ? "enter" : undefined}
 			data-clip={(leaving?.clip ?? entering?.clip) ? "" : undefined}
-			style:display={isActive || leaving ? "flex" : "none"}
 			style:left={box.left}
 			style:width={box.width}
 			onpointerdown={() => isSplitEnabled && handlePaneClick(paneId)}
+			onwheel={scrollFromMargin}
 		>
 			{#if mountedTabIds.has(tab.id)}
 				<TabContent {tab} active={isActive} />
@@ -556,7 +628,7 @@
 	{#if leftPaneTabs.length === 0}
 		{@const box = slotBox("left", frame)}
 		{@const newChatTab = {
-			id: "new-chat-left",
+			id: NEW_CHAT_LEFT,
 			type: "chat",
 			label: "New Chat",
 			route: "/chat",
@@ -566,9 +638,9 @@
 		} satisfies Tab}
 		<div
 			class="tab-slot"
+			class:home={homeShown.has(NEW_CHAT_LEFT)}
 			data-side="left"
 			data-active=""
-			style:display="flex"
 			style:left={box.left}
 			style:width={box.width}
 			onpointerdown={() => isSplitEnabled && handlePaneClick("left")}
@@ -620,12 +692,20 @@
 	   the painting. The paper goes at once, so a window that opens on home
 	   never shows a sheet dissolving while the view loads, and comes back
 	   with a fade when the chat begins (the transition above). */
-	.split-container:has(> .tab-slot[data-side="left"][data-active] :global(.page-container.home)) > .pane-shell.left-pane,
-	.split-container:has(> .tab-slot[data-side="right"][data-active] :global(.page-container.home)) > .pane-shell.right-pane {
+	.pane-shell.home {
 		background-color: transparent;
 		background-image: none;
 		border-color: transparent;
 		transition: width var(--motion-layout) var(--ease-premium);
+	}
+
+	/* A page that fits its content draws its own, narrower paper
+	   (TabContent), so the pane's paper goes clear and the background
+	   shows either side. */
+	.pane-shell.fit:not(.home) {
+		background-color: transparent;
+		background-image: none;
+		border-color: transparent;
 	}
 
 	/* Nor a toolbar: there is nothing on home to go back from or to name.
@@ -633,7 +713,7 @@
 	   above) and the toolbar comes in with the page as the chat gets its
 	   route ($lib/tabs/arrive). The toolbar has no motion of its own, so a
 	   tab switch does not replay one. */
-	.tab-slot:has(:global(.page-container.home)) :global(.action-toolbar) {
+	.tab-slot.home :global(.action-toolbar) {
 		display: none;
 	}
 
@@ -653,6 +733,7 @@
 	   view that changes sides slides there. */
 	.tab-slot {
 		position: absolute;
+		display: flex;
 		top: 1px;
 		bottom: 1px;
 		border-radius: calc(var(--radius-xl) - 1px);
@@ -661,6 +742,20 @@
 		transition:
 			left var(--motion-layout) var(--ease-premium),
 			width var(--motion-layout) var(--ease-premium);
+	}
+
+	/* A kept tab is hidden without `display: none`, which threw its layout
+	   away, so showing it again rebuilt a whole chat transcript or page.
+	   `content-visibility: hidden` skips its style, layout and paint while it
+	   is hidden and keeps the result for when it shows; `visibility` keeps
+	   its own box from painting over the visible tab, and `inert` keeps it
+	   out of focus and out of what assistive technology reads.
+	   Code that asks whether something in it is on screen uses
+	   `checkVisibility()`, which knows about both. */
+	.tab-slot[data-kept] {
+		visibility: hidden;
+		content-visibility: hidden;
+		pointer-events: none;
 	}
 
 	.split-container.dragging .pane-shell,

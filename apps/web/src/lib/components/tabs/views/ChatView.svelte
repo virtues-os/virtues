@@ -53,6 +53,7 @@
 	import { AttachmentsController } from "$lib/components/chat/state/attachments.svelte";
 	import { ModelChoiceController } from "$lib/components/chat/state/modelChoice.svelte";
 	import ModelChip from "$lib/components/chat/ModelChip.svelte";
+	import { homeShown } from "$lib/stores/homeShown.svelte";
 	import { OpeningRevealController } from "$lib/components/chat/state/openingReveal.svelte";
 	import { ToolSideEffects, isFullReplace } from "$lib/components/chat/state/toolSideEffects";
 	import { showBuiltSite } from "$lib/skills/sites.svelte";
@@ -1233,6 +1234,12 @@
 	const SHOW_HOME_WIDGETS: boolean = false;
 	/** Home is showing: the day's headline and the composer, on the painting. */
 	const showsHome = $derived(isEmpty && !isGhost && !threeBodyOpen && attachments.count === 0);
+	// The shell reads this instead of looking for `.home` with `:has()`.
+	$effect(() => {
+		const id = tab.id;
+		homeShown.set(id, active && showsHome);
+		return () => homeShown.set(id, false);
+	});
 	/**
 	 * The first home after the app opens comes in piece by piece (`.intro`
 	 * below, timings in the styles). The class comes off once the pieces

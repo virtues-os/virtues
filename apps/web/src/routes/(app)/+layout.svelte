@@ -22,6 +22,7 @@
 	import { linkEditor } from "$lib/stores/linkEditor.svelte";
 	import { iconPickerStore } from "$lib/stores/iconPicker.svelte";
 	import { chatSessions } from "$lib/stores/chatSessions.svelte";
+	import { homeShown } from "$lib/stores/homeShown.svelte";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import { chatInstances } from "$lib/stores/chatInstances.svelte";
 	import { isTemporaryRoute } from "$lib/components/chat/state/chatRoute";
@@ -91,7 +92,7 @@
 	 * A kept tab's fields are hidden and can't take focus, so they are skipped.
 	 */
 	function dictationField(): HTMLElement | null {
-		const visible = (el: HTMLElement | null) => (el && el.getClientRects().length > 0 ? el : null);
+		const visible = (el: HTMLElement | null) => (el?.checkVisibility() ? el : null);
 		const id = windowShellStore.activeTabId;
 		const slot = id ? document.querySelector<HTMLElement>(`.tab-slot[data-tab-id="${CSS.escape(id)}"]`) : null;
 		const inTab =
@@ -557,6 +558,7 @@
 	class:desk={!mobileLayout.isMobile}
 	class:mobile-shell={mobileLayout.isMobile}
 	class:opening
+	data-home={homeShown.any ? "" : undefined}
 >
 	<!-- The picture behind the whole window, the sidebar and the panes
 	     alike. It does not move between pages: the
@@ -823,7 +825,7 @@
 		transition: opacity 700ms var(--ease-premium);
 	}
 
-	.app-shell:has(:global(.tab-slot[data-active] .page-container.home)) .window-scene {
+	.app-shell[data-home] .window-scene {
 		opacity: 1;
 	}
 
