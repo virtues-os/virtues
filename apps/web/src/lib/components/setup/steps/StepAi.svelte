@@ -388,7 +388,19 @@
 	function byoError(e: unknown): string {
 		const said = e instanceof Error ? e.message : "";
 		if (e instanceof ApiError && e.status === 400) {
-			if (/wouldn't take that key/i.test(said)) return "That address answered, but it wouldn't take the key. Check the key and try again.";
+			// The provider's own words, after "<host> said: ", when it sent any.
+			const theirs = said.match(/ said: (.+)$/)?.[1];
+			const quoted = theirs ? ` Your provider said: "${theirs}"` : "";
+			const model = chatModel.trim() ? `the model ${chatModel.trim()}` : "Virtues' default model";
+			if (/wouldn't take that key/i.test(said)) return `That address answered, but it wouldn't take the key. Check the key and try again.${quoted}`;
+			if (/refused the model/i.test(said)) {
+				moreOptions = true;
+				return `That address refused ${model} for this account, so your key may be fine. Enter a model your account can use under Chat model, then try again.${quoted}`;
+			}
+			if (/either the key or the model/i.test(said)) {
+				moreOptions = true;
+				return `That address refused a test call with ${model}. Either the key or the model isn't allowed for this account. Check the key, or enter a model your account can use under Chat model.${quoted}`;
+			}
 			if (/couldn't reach/i.test(said)) return "Your server couldn't reach that address. Check the address and try again.";
 			if (/over https/i.test(said)) return "Your server can only reach that address over https. Change it to start with https://, then try again.";
 			return "Your server couldn't use that address. Enter the full address of your model, starting with https://, then try again.";
@@ -532,9 +544,9 @@
 						{#if moreOptions || chatModel}
 							<label class="ai-wide">
 								Chat model
-								<input bind:value={chatModel} placeholder="Leave empty for the default" disabled={mode === "saving"} />
+								<input bind:value={chatModel} placeholder="Virtues' default model" disabled={mode === "saving"} />
 							</label>
-							<p class="ai-help">Only if this address uses a different name for its model. Your server uses it for chat, background work and deep research.</p>
+							<p class="ai-help">Leave empty to use Virtues' default model. If your provider names models differently, or your account can't use that one, enter one of its model names. Your server uses it for chat, background work and deep research.</p>
 						{:else}
 							<p class="ai-wide"><TextAction quiet onclick={() => (moreOptions = true)}>More options</TextAction></p>
 						{/if}

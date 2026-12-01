@@ -1,7 +1,7 @@
 ---
 title: Bring your own AI
 description: Answer with your own AI provider's key instead of the Virtues subscription, and what changes about where your data goes.
-updated: 2026-11-29
+updated: 2026-12-01
 ---
 
 Your server sends its AI requests through your Virtues subscription unless
@@ -20,8 +20,9 @@ speaks the OpenAI chat-completions format, such as OpenRouter, a LiteLLM
 proxy, or a local Ollama.
 
 1. In Settings, open **Models and spending**, then **Your own AI provider**.
-2. Enter the **Endpoint** and the **Key**. Fill in **Model names** only if
-   your provider names models differently from Virtues.
+2. Enter the **Endpoint** and the **Key**. Fill in **Model names** if your
+   provider names models differently from Virtues, or if your account can't
+   use the models Virtues picks. Some Vercel AI Gateway accounts can't.
 3. Choose **Check and use it**.
 
 ## Next steps
@@ -95,8 +96,11 @@ With a key set, every AI call except web search goes to your endpoint. If
 you also use your ChatGPT plan, text goes to the plan and your key takes
 image generation and transcription.
 
-Your server checks the endpoint before it saves the key. It refuses an
-endpoint that doesn't answer and a key the endpoint turns down. Plain `http`
+Your server checks the endpoint before it saves the key, with a one-token
+request for your chat model, or Virtues' default model if you left it empty.
+It refuses an endpoint that doesn't answer, and a key or model the endpoint
+turns down. The message says which one was turned down when your provider's
+reply says so, and quotes that reply. Plain `http`
 works only for an address on your server itself. Transcription sends audio in
 the shape the Vercel AI Gateway accepts, so on most other endpoints it fails
 with your provider's error.

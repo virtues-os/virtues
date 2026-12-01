@@ -639,6 +639,40 @@ describe("Your own AI", () => {
       "Your server couldn't save your AI. Check your connection and try again.",
     );
   });
+
+  it("tells a refused model apart from a refused key, and shows the model field", async () => {
+    open();
+    choose("byo");
+    const [address, key] = [
+      ...target.querySelectorAll<HTMLInputElement>("form#ai-byo input"),
+    ];
+    type(address, "https://gateway.example.com/v1/chat/completions");
+    type(key, "sk-test-0000");
+
+    api.setByoKey.mockRejectedValueOnce(
+      new ApiError(
+        400,
+        "gateway.example.com refused the model example/model-x for this key. Enter a model your account can use, then try again. Nothing was saved. gateway.example.com said: Model not available on this plan.",
+      ),
+    );
+    await submit("ai-byo");
+    expect(alert()).toBe(
+      "That address refused Virtues' default model for this account, so your key may be fine. Enter a model your account can use under Chat model, then try again. Your provider said: \"Model not available on this plan.\"",
+    );
+    expect(alert()).not.toContain("Check the key");
+    expect(text()).toContain("Chat model");
+
+    api.setByoKey.mockRejectedValueOnce(
+      new ApiError(
+        400,
+        "gateway.example.com refused a test call for the model m with error 403. Either the key or the model isn't allowed for this account. Nothing was saved.",
+      ),
+    );
+    await submit("ai-byo");
+    expect(alert()).toBe(
+      "That address refused a test call with Virtues' default model. Either the key or the model isn't allowed for this account. Check the key, or enter a model your account can use under Chat model.",
+    );
+  });
 });
 
 describe("Done", () => {
