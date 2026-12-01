@@ -94,7 +94,8 @@ import { GapCursor } from '@tiptap/pm/gapcursor';
 import { yXmlFragmentToProseMirrorRootNode } from '@tiptap/y-tiptap';
 import * as Y from 'yjs';
 import { filterCommands, menuKey } from '$lib/components/menuCommand';
-import { createPageEditor } from './editor';
+import { createPageEditor, othersOnly } from './editor';
+import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from 'y-protocols/awareness';
 import { contract, ITEM_NUMBER, itemNumbers } from './schema';
 import { pageExtensions } from './page-bases';
 import { skillCommands, insertEntity, moveBlock, moveUnitTo, treeCommands, unitAround, type TreeCommandHost } from './commands';
@@ -4283,5 +4284,41 @@ describe('keys a writer reaches for', () => {
 		const threshold = editor.view.someProp('scrollThreshold');
 		expect(margin).toBeGreaterThanOrEqual(48);
 		expect(threshold).toBeGreaterThanOrEqual(48);
+	});
+});
+
+describe("the caret plugin's awareness (othersOnly)", () => {
+	it("hides changes to this device's own cursor and passes other devices' changes", () => {
+		const mine = new Awareness(new Y.Doc());
+		const theirs = new Awareness(new Y.Doc());
+		const seen: number[][] = [];
+		const listener = (changes: { added: number[]; updated: number[]; removed: number[] }) =>
+			seen.push([...changes.added, ...changes.updated, ...changes.removed]);
+		const quiet = othersOnly(mine);
+		quiet.on('change', listener);
+
+		// Moving this device's caret: no redraw is asked for.
+		mine.setLocalStateField('cursor', { anchor: 1, head: 1 });
+		mine.setLocalStateField('cursor', { anchor: 2, head: 2 });
+		expect(seen).toEqual([]);
+
+		// Another device arrives and moves: both reach the plugin.
+		theirs.setLocalStateField('cursor', { anchor: 5, head: 5 });
+		applyAwarenessUpdate(mine, encodeAwarenessUpdate(theirs, [theirs.clientID]), 'remote');
+		theirs.setLocalStateField('cursor', { anchor: 6, head: 6 });
+		applyAwarenessUpdate(mine, encodeAwarenessUpdate(theirs, [theirs.clientID]), 'remote');
+		expect(seen).toEqual([[theirs.clientID], [theirs.clientID]]);
+
+		// Everything else is the awareness itself.
+		expect(quiet.clientID).toBe(mine.clientID);
+		expect(quiet.getLocalState()?.cursor).toEqual({ anchor: 2, head: 2 });
+
+		// Off takes the listener away.
+		quiet.off('change', listener);
+		theirs.setLocalStateField('cursor', { anchor: 7, head: 7 });
+		applyAwarenessUpdate(mine, encodeAwarenessUpdate(theirs, [theirs.clientID]), 'remote');
+		expect(seen).toHaveLength(2);
+		mine.destroy();
+		theirs.destroy();
 	});
 });

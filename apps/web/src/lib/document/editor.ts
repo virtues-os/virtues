@@ -307,6 +307,64 @@ const DragBetweenPages = Extension.create({
 	},
 });
 
+/**
+ * The awareness the caret plugin reads, without the `change` events that only
+ * moved this device's own cursor. y-tiptap redraws the other devices' carets
+ * on every `change`, with a second dispatch on the next tick (`setMeta` in its
+ * cursor plugin). This device's caret is not among the ones it draws, so a
+ * change that touched only it redrew nothing, and every arrow press and
+ * keystroke paid for a second full dispatch through every plugin view.
+ * Changes from other devices, and every `update` event, pass through.
+ */
+export function othersOnly(awareness: Awareness): Awareness {
+	type Listener = (changes: { added: number[]; updated: number[]; removed: number[] }, origin: unknown) => void;
+	const wrapped = new Map<Listener, Listener>();
+	return new Proxy(awareness, {
+		get(target, prop) {
+			if (prop === 'on') {
+				return (name: string, fn: Listener) => {
+					if (name !== 'change') return target.on(name, fn);
+					const quiet: Listener = (changes, origin) => {
+						const own = target.clientID;
+						const onlyOwn =
+							changes.added.length === 0 &&
+							changes.removed.length === 0 &&
+							changes.updated.every((id) => id === own);
+						if (!onlyOwn) fn(changes, origin);
+					};
+					wrapped.set(fn, quiet);
+					target.on('change', quiet);
+				};
+			}
+			if (prop === 'off') {
+				return (name: string, fn: Listener) => {
+					const quiet = name === 'change' ? wrapped.get(fn) : undefined;
+					if (quiet) wrapped.delete(fn);
+					target.off(name, quiet ?? fn);
+				};
+			}
+			const value = Reflect.get(target, prop, target);
+			return typeof value === 'function' ? value.bind(target) : value;
+		},
+	});
+}
+
+/**
+ * The provider with `othersOnly` in place of its awareness. Everything else
+ * is the provider itself: UniqueID reads the caret extension's provider and
+ * waits for its `synced` event.
+ */
+function withQuietAwareness<P extends { awareness: Awareness }>(provider: P): P {
+	const awareness = othersOnly(provider.awareness);
+	return new Proxy(provider, {
+		get(target, prop) {
+			if (prop === 'awareness') return awareness;
+			const value = Reflect.get(target, prop, target);
+			return typeof value === 'function' ? value.bind(target) : value;
+		},
+	});
+}
+
 export function createPageEditor(o: PageEditorOptions): Editor {
 	const user = o.user ?? localUser(o.doc.ydoc.clientID);
 	const extensions: AnyExtension[] = [
@@ -324,7 +382,7 @@ export function createPageEditor(o: PageEditorOptions): Editor {
 		...(o.doc.provider
 			? [
 					CollaborationCaret.configure({
-						provider: o.doc.provider,
+						provider: withQuietAwareness(o.doc.provider),
 						user,
 						render: renderCaret,
 						selectionRender: renderSelection,
