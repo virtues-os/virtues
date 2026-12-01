@@ -84,6 +84,7 @@ pub fn default_tools() -> Vec<ToolConfig> {
         edit_page_tool(),
         skill_tool(&SKILL_ALL_ACTIONS),
         use_skill_tool(&[]),
+        offer_skill_tool(&[]),
         update_skill_memory_tool(),
         get_project_item_tool(),
         generate_image_tool(),
@@ -1528,6 +1529,65 @@ fn use_skill_base() -> ToolConfig {
         id: "use_skill".to_string(),
         name: "Use a skill".to_string(),
         description: "Load a skill's instructions or read one of its files".to_string(),
+        llm_description: String::new(),
+        parameters: serde_json::json!({ "type": "object", "properties": {} }),
+        tool_type: ToolType::Builtin,
+        category: ToolCategory::Data,
+        icon: "ri:robot-2-line".to_string(),
+        display_order: 8,
+        is_system: true,
+    }
+}
+
+/// One skill `offer_skill` lists: a skill the owner starts with `/name`.
+pub struct OfferEntry<'a> {
+    pub name: &'a str,
+    pub description: &'a str,
+}
+
+/// `offer_skill` as chat offers it: the skills chat cannot load into its own
+/// turn, which the owner starts with `/name`, by name and description. A
+/// call puts a button under the reply; the owner's tap starts the skill.
+///
+/// In the registry with no entries, as a system tool, so the web client has
+/// an entry for it; chat builds the real one from the catalog
+/// (`ChatMode::tools`).
+pub fn offer_skill_tool(entries: &[OfferEntry]) -> ToolConfig {
+    let lines: Vec<String> = entries
+        .iter()
+        .take(USE_SKILL_MAX_ENTRIES)
+        .map(|e| format!("- {}: {}", e.name, e.description.chars().take(USE_SKILL_MAX_DESCRIPTION).collect::<String>()))
+        .collect();
+    let names: Vec<&str> = entries.iter().take(USE_SKILL_MAX_ENTRIES).map(|e| e.name).collect();
+    ToolConfig {
+        llm_description: format!(
+            "Offer a skill the owner starts themselves, when a request needs more than one chat turn gives, such as a report that weighs many sources. Give your short answer first, then call this as the last thing in your reply. It shows a button under the reply and runs nothing: a tap starts the skill in this chat with `request` as its message. Offer only when the request matches a skill below.\nSkills:\n{}",
+            lines.join("\n")
+        ),
+        parameters: serde_json::json!({
+            "type": "object",
+            "required": ["name", "request", "reason"],
+            "properties": {
+                "name": { "type": "string", "enum": names },
+                "request": {
+                    "type": "string",
+                    "description": "What the skill should do, complete on its own and in the owner's words where you can. Include where the result goes if they said, such as a thread."
+                },
+                "reason": {
+                    "type": "string",
+                    "description": "One sentence to the owner on why this needs the skill, such as \"This needs more sources than a chat reply can check.\""
+                }
+            }
+        }),
+        ..offer_skill_base()
+    }
+}
+
+fn offer_skill_base() -> ToolConfig {
+    ToolConfig {
+        id: "offer_skill".to_string(),
+        name: "Offer a skill".to_string(),
+        description: "Offer to start a skill, with a button under the reply".to_string(),
         llm_description: String::new(),
         parameters: serde_json::json!({ "type": "object", "properties": {} }),
         tool_type: ToolType::Builtin,

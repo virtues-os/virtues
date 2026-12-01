@@ -47,6 +47,7 @@ pub mod skill_schema;
 pub mod skill_setup;
 pub mod skill_management;
 pub(crate) mod use_skill;
+pub(crate) mod offer_skill;
 pub(crate) mod view_check;
 
 pub use executor::{

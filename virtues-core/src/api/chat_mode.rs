@@ -195,6 +195,8 @@ impl ChatMode {
                 tools.extend(tools_named(&connected_mac_tools()));
                 // The skills it may load, when there are any.
                 tools.extend(crate::tools::use_skill::definition());
+                // The skills it may offer the owner to start, when there are any.
+                tools.extend(crate::tools::offer_skill::definition());
                 tools
             }
             // A listener, not an agent. Exactly one tool — the finisher that
@@ -422,6 +424,7 @@ pub(crate) mod tests {
 
         let mut chat = every.clone();
         chat.insert("use_skill".into());
+        chat.insert("offer_skill".into());
         assert_eq!(tool_names(&ChatMode::Chat), chat);
         assert_eq!(tool_names(&ChatMode::Skill(skill("admin"))), set(&["sudo", "sql_query", "sql_write"]));
         assert_eq!(
@@ -461,6 +464,9 @@ pub(crate) mod tests {
             // shipped catalog has none; a box's grows to the cap in
             // `use_skill_tool`.
             ("use_skill", &["use_skill"], 4_800),
+            // The skills chat may offer, which the owner starts with
+            // `/name`. The shipped catalog has deep research alone.
+            ("offer_skill", &["offer_skill"], 1_200),
             ("analysis", &["shell", "think", "read_asset", "generate_image"], 2_400),
             // Raised 100 on 2026-11-21 to its size then.
             ("pages", &["edit_page", "get_page_content", "create_page", "get_project_item"], 2_500),
@@ -526,10 +532,11 @@ pub(crate) mod tests {
         // card. Rose 200 on 2026-11-20 for `use_skill` listing the
         // insight-report skill. Rose 300 on 2026-11-21 with sql_query, and
         // 900 more the same day with sql_query, show and pages. Rose 300 on
-        // 2026-11-22 with the skills group. The rest sit just above their
+        // 2026-11-22 with the skills group. Rose 1,100 on 2026-12-01 for
+        // `offer_skill` listing deep research. The rest sit just above their
         // 2026-09-29 size.
         const MODES: &[(&str, usize)] = &[
-            ("chat", 31_750),
+            ("chat", 32_850),
             ("interview", 1_500),
             ("getting_started", 2_200),
             ("local", 0),
