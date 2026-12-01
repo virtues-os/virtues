@@ -55,6 +55,12 @@ flate2 = "1.0"
 # Re-hash an unpacked OTA bundle against its own manifest (web_bundle.rs).
 # Already in the lock through other crates; this is one edge, not a new tree.
 sha2 = "0.10"
+# Reach core. web_bundle.rs reads the box's HTTP replies with its parser on
+# every target, so this cannot sit in the desktop table. main.rs (desktop) also
+# uses it for the LAN subnet scan behind `discover_servers` and for agent
+# pairing. tauri-plugin-reach already links it on every target, so this is one
+# edge, not a new tree.
+virtues-reach-client = { path = "../../../crates/virtues-reach-client" }
 
 # Desktop-only: the tray, self-updater, keychain and shell/opener helpers, plus
 # the tauri desktop features (tray-icon, macos-private-api) that don't build on
@@ -82,9 +88,6 @@ keyring = "3"
 # In-process iroh reach (pair + :7117 loopback) — replaces the retired
 # virtues-client proxy sidecar on desktop. Same crate the mobile app uses.
 tauri-plugin-reach = { path = "../plugins/reach" }
-# Reach core, for the LAN subnet scan behind `discover_servers` (the plugin's
-# discovery isn't exposed as a ReachExt method).
-virtues-reach-client = { path = "../../../crates/virtues-reach-client" }
 
 # iOS-only: raw objc for the appearance bridge (set_appearance flips the UIKit
 # windows' overrideUserInterfaceStyle so the status bar / keyboard track the
