@@ -22,6 +22,7 @@ import { pagesStore } from '$lib/stores/pages.svelte';
 import { projectStore } from '$lib/stores/project.svelte';
 import { windowShellStore } from '$lib/stores/window-shell.svelte';
 import { parseRef } from '$lib/utils/refRoutes';
+import { threadIcon } from '$lib/threads/icon.svelte';
 import { renameBrowsing, renameConversation } from '$lib/conversations/api';
 
 export interface Identity {
@@ -80,7 +81,7 @@ function storeIdentity(url: string): Identity | null {
 		if (p) return { kind: 'page', title: p.title?.trim() || untitled('page'), icon: p.icon, color: p.icon_color };
 	} else if (owned?.kind === 'thread') {
 		const p = projectStore.projects.find((x) => x.id === owned.id);
-		if (p) return { kind: 'thread', title: p.name?.trim() || untitled('thread'), icon: p.icon, color: p.accent_color ?? null };
+		if (p) return { kind: 'thread', title: p.name?.trim() || untitled('thread'), icon: threadIcon(p), color: p.accent_color ?? null };
 	}
 	return null;
 }
