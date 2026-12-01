@@ -308,6 +308,34 @@ const DragBetweenPages = Extension.create({
 });
 
 /**
+ * The Yjs binding writes the editor's document into the shared one from its
+ * plugin view, which ProseMirror calls on every transaction. A caret move
+ * leaves the document as it was, so the walk over the whole page and the Yjs
+ * transaction it opened found nothing to write. This wrapper calls it only
+ * when the document is a new one.
+ */
+export function syncOnDocChange(plugin: Plugin): Plugin {
+	const make = plugin.spec.view;
+	if (!make) return plugin;
+	(plugin.spec as { view: typeof make }).view = (view) => {
+		const inner = make(view);
+		return {
+			update: (v: EditorView, prev: EditorState) => {
+				if (v.state.doc !== prev.doc) inner.update?.(v, prev);
+			},
+			destroy: () => inner.destroy?.(),
+		};
+	};
+	return plugin;
+}
+
+const SyncOnDocChange = Collaboration.extend({
+	addProseMirrorPlugins() {
+		return (this.parent?.() ?? []).map((p) => (p.spec.key === ySyncPluginKey ? syncOnDocChange(p) : p));
+	},
+});
+
+/**
  * The awareness the caret plugin reads, without the `change` events that only
  * moved this device's own cursor. y-tiptap redraws the other devices' carets
  * on every `change`, with a second dispatch on the next tick (`setMeta` in its
@@ -377,7 +405,7 @@ export function createPageEditor(o: PageEditorOptions): Editor {
 			filterTransaction: (tr) => !isChangeOrigin(tr),
 		}),
 		// Its y-undo is the undo: one history of the person's own edits.
-		Collaboration.configure({ document: o.doc.ydoc, field: contract.fragment }),
+		SyncOnDocChange.configure({ document: o.doc.ydoc, field: contract.fragment }),
 		KeptThroughOthersEdits,
 		...(o.doc.provider
 			? [

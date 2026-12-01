@@ -4322,3 +4322,23 @@ describe("the caret plugin's awareness (othersOnly)", () => {
 		theirs.destroy();
 	});
 });
+
+describe('the Yjs binding on a caret move', () => {
+	it('opens no Yjs transaction when only the selection moved, and still writes typed text', async () => {
+		const { doc } = pageDoc(FIXTURE);
+		const { editor } = bind(doc);
+		await settle(50);
+		let transactions = 0;
+		const count = () => transactions++;
+		doc.on('beforeTransaction', count);
+		for (let i = 0; i < 10; i++) editor.commands.setTextSelection(2 + i);
+		expect(transactions).toBe(0);
+
+		const before = doc.getXmlFragment(contract.fragment).toString();
+		editor.commands.insertContent('Zq');
+		expect(transactions).toBeGreaterThan(0);
+		expect(doc.getXmlFragment(contract.fragment).toString()).not.toBe(before);
+		expect(doc.getXmlFragment(contract.fragment).toString()).toContain('Zq');
+		doc.off('beforeTransaction', count);
+	});
+});

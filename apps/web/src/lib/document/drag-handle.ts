@@ -223,6 +223,9 @@ const GRIP_SVG =
 	'<circle cx="2.5" cy="8" r="1.4"/><circle cx="7.5" cy="8" r="1.4"/>' +
 	'<circle cx="2.5" cy="13" r="1.4"/><circle cx="7.5" cy="13" r="1.4"/></svg>';
 
+/** How long after a scroll's last event the grip comes back. */
+const SCROLL_REST_MS = 120;
+
 /** How far from the scroller's top or bottom edge a drag scrolls the page, and its fastest step a frame. */
 const EDGE = 56;
 const EDGE_STEP = 18;
@@ -349,6 +352,10 @@ class Grip {
 	private dragPointer: number | null = null;
 	private scrollFrame = 0;
 	private endTimer: ReturnType<typeof setTimeout> | undefined;
+	/** Runs once a scroll under this page has stopped, to show the grip again. */
+	private restTimer: ReturnType<typeof setTimeout> | undefined;
+	/** The page's scroller, found once: pointer moves outside it are not this page's. */
+	private area: HTMLElement | null = null;
 	private dropTimer: ReturnType<typeof setTimeout> | undefined;
 	/** Whether the drop line is drawn from the margin, its dragover passed to the editor. */
 	private relayed = false;
@@ -405,6 +412,7 @@ class Grip {
 	destroy(): void {
 		cancelAnimationFrame(this.frame);
 		clearTimeout(this.endTimer);
+		clearTimeout(this.restTimer);
 		clearTimeout(this.dropTimer);
 		this.stopScrolling();
 		document.removeEventListener('drop', this.onDrop, { capture: true });
@@ -464,6 +472,9 @@ class Grip {
 	private onMove = (event: MouseEvent): void => {
 		// Over the grip, it stays beside the block it was shown for.
 		if (event.target instanceof Node && this.dom.contains(event.target)) return;
+		// Every open page listens on the document, kept tabs included. A move
+		// outside this page's scroller is another page's, and costs no layout.
+		if (!this.unit && !(event.target instanceof Node && this.scroller().contains(event.target))) return;
 		this.pointer = { x: event.clientX, y: event.clientY };
 		if (this.unit || this.near(this.pointer)) this.schedule();
 	};
@@ -486,9 +497,29 @@ class Grip {
 		);
 	}
 
-	/** A scroll under a still pointer puts the grip beside the block now under it; a drag's scrolling does not. */
-	private onScroll = (): void => {
-		if (this.unit && !this.drag) this.schedule();
+	/** The page's scroller, looked up again only after the page moved in the window. */
+	private scroller(): HTMLElement {
+		if (!this.area?.isConnected) this.area = scrollerOf(this.view.dom);
+		return this.area;
+	}
+
+	/**
+	 * A scroll under this page hides the grip, and once it stops the grip goes
+	 * beside the block under the still pointer. Placing it every frame of a
+	 * scroll cost a hit test and several layout reads per frame. A drag's own
+	 * scrolling leaves it alone.
+	 */
+	private onScroll = (event: Event): void => {
+		if (this.drag) return;
+		const target = event.target;
+		if (target instanceof Node && target !== document && !target.contains(this.view.dom)) return;
+		if (this.unit) this.hide();
+		if (!this.pointer) return;
+		clearTimeout(this.restTimer);
+		this.restTimer = setTimeout(() => {
+			this.restTimer = undefined;
+			if (this.pointer && !this.drag) this.schedule();
+		}, SCROLL_REST_MS);
 	};
 
 	private schedule(): void {
