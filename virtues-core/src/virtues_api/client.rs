@@ -1042,9 +1042,16 @@ impl BearerClient {
         }
         let Some(usage) = resp.body.get("usage") else { return };
         let as_i64 = |k: &str| usage.get(k).and_then(|v| v.as_i64()).unwrap_or(0);
+        // The images route reports its cost under `providerMetadata`, as a
+        // string, instead of in `usage`.
         let cost_micros = usage
             .get("cost")
             .and_then(|c| c.as_f64())
+            .or_else(|| {
+                resp.body
+                    .pointer("/providerMetadata/gateway/cost")
+                    .and_then(|c| c.as_f64().or_else(|| c.as_str().and_then(|s| s.parse().ok())))
+            })
             .map(|c| (c * 1_000_000.0).round() as i64)
             .unwrap_or(0);
         let reasoning = usage

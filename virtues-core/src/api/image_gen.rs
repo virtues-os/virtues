@@ -2,13 +2,17 @@
 //!
 //! Used by the `generate_image` chat tool (the assistant turns a prompt into
 //! an inline image) and by the day's picture (`api::day_picture`). Routes
-//! through virtues-api `/v1/ai/chat/completions` on the device bearer (same as
-//! every other AI call), so the gateway key never lives on the box and
-//! image-gen cost is metered through the entitlement.
+//! through virtues-api on the device bearer (same as every other AI call), so
+//! the gateway key never lives on the box and image-gen cost is metered
+//! through the entitlement.
 //!
-//! The gateway returns the image inline (base64) in an OpenAI-compatible
-//! response body, but the exact shape has drifted across providers, so
-//! [`extract_image_bytes`] accepts three:
+//! Gemini's image models answer as chat models, at `/v1/ai/chat/completions`.
+//! Every other image model the gateway carries (MAI, Flux, Seedream) answers
+//! only at `/v1/ai/images/generations`
+//! (`virtues_registry::models::image_model_answers_in_chat`).
+//!
+//! The gateway returns the image inline (base64), but the exact shape has
+//! drifted across providers, so [`extract_image_bytes`] accepts four:
 //!
 //! 1. `choices[0].message.images[].image_url.url` as a `data:image/…;base64,`
 //!    URL. **This is what the current gateway actually emits** (observed
@@ -18,6 +22,7 @@
 //! 2. `choices[0].message.content[]` parts carrying `inline_data{mime_type,data}`
 //!    (OpenAI multimodal content parts).
 //! 3. Top-level `files[]` with `mediaType` + `data` (Vercel AI SDK native).
+//! 4. `data[0].b64_json`, the images route's answer.
 
 use serde_json::Value;
 use sqlx::PgPool;
@@ -42,12 +47,13 @@ pub async fn generate_image_via_gateway(
     purpose: Purpose,
 ) -> Result<Vec<u8>> {
     let model = crate::api::assistant_profile::get_image_model(pool).await?;
-    let response = crate::virtues_api::client::BearerClient::from_env(pool.clone())
-        .with_purpose(purpose)
-        .with_feature(feature)
-        .post_json(
+    // A BYO credential is one chat-completions URL, so with BYO on the call
+    // stays in chat, where the owner's endpoint and their slot map answer it.
+    let byo = crate::api::settings_byo::byo_is_active_checked(pool).await?;
+    let (path, body) = if byo || virtues_registry::models::image_model_answers_in_chat(&model) {
+        (
             "/v1/ai/chat/completions",
-            &serde_json::json!({
+            serde_json::json!({
                 "model": model,
                 "messages": [
                     {"role": "user", "content": prompt}
@@ -55,6 +61,16 @@ pub async fn generate_image_via_gateway(
                 "max_tokens": 4096
             }),
         )
+    } else {
+        (
+            "/v1/ai/images/generations",
+            serde_json::json!({"model": model, "prompt": prompt, "n": 1, "size": "1024x1024"}),
+        )
+    };
+    let response = crate::virtues_api::client::BearerClient::from_env(pool.clone())
+        .with_purpose(purpose)
+        .with_feature(feature)
+        .post_json(path, &body)
         .await
         .map_err(|e| Error::Network(format!("Image gen request failed: {e}")))?;
 
@@ -69,7 +85,7 @@ pub async fn generate_image_via_gateway(
 }
 
 /// Pull the first image out of a gateway response body, whichever of the
-/// three known shapes it uses (see the module comment). Pure: no network, no
+/// four known shapes it uses (see the module comment). Pure: no network, no
 /// pool — so each shape has a unit test below.
 pub fn extract_image_bytes(body: &Value) -> Result<Vec<u8>> {
     // Shape 1: choices[0].message.images[].image_url.url — a data URL.
@@ -120,6 +136,17 @@ pub fn extract_image_bytes(body: &Value) -> Result<Vec<u8>> {
                 }
             }
         }
+    }
+
+    // Shape 4: the images route's data[].b64_json.
+    if let Some(b64) = body
+        .get("data")
+        .and_then(|d| d.as_array())
+        .and_then(|d| d.first())
+        .and_then(|d| d.get("b64_json"))
+        .and_then(|b| b.as_str())
+    {
+        return decode_base64(b64);
     }
 
     Err(Error::ExternalApi(
@@ -198,6 +225,14 @@ mod tests {
             ]
         });
         assert_eq!(extract_image_bytes(&body).unwrap(), PNG_SIG);
+    }
+
+    #[test]
+    fn parses_images_route_b64_json() {
+        use base64::Engine;
+        let b64 = base64::engine::general_purpose::STANDARD.encode(b"png-bytes");
+        let body = serde_json::json!({"data": [{"b64_json": b64}]});
+        assert_eq!(extract_image_bytes(&body).unwrap(), b"png-bytes");
     }
 
     #[test]

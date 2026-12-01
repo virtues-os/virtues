@@ -772,7 +772,7 @@ const DIRECTOR_PROMPT: &str = r#"You choose the picture on one day's card: a sma
 After the page comes a numbered list of candidates: the places the page names and the settings it describes, each with its section, the section's time, and the sentence it comes from. The last is always the sky that day.
 
 Choose one, the first of these the page gives you. Most pages name a thing, and a thing says the day best:
-1. The thing the day turned on, painted as a still life with nobody in it, whenever the page has one: the dish they cooked, the game they played, the gift, the instrument, the book, the boat. For example a chess board, a puzzle box, a roast on the counter, a record player. Answer with "thing": two to five words copied exactly from the page. Only from a light moment, and never a phone, a screen or a document, never medicine, alcohol, tobacco or drugs, and never a weapon.
+1. The thing the day turned on, painted as a still life with nobody in it, whenever the page has one: the dish they cooked, the game they played (a video game too, painted as its controller and cartridge or an object from its story, never the screen; a sword from a game is not a weapon), the gift, the instrument, the book, the boat. For example a chess board, a puzzle box, a roast on the counter, a record player. Answer with "thing": two to five words copied exactly from the page. Only from a light moment, and never a phone, a screen or a document, never medicine, alcohol, tobacco or drugs, and never a weapon.
 2. A well-known public place the person was at that day (a church, a museum, a stadium, a landmark, a bridge, a station), by its number. Not a place someone mentioned, suggested or planned, in a message or in talk, and not one they only passed on the way. The sentence and its section tell you which. A first visit comes before a place they have been before.
 3. A setting of travel (an airport gate, the view from a plane window, a train platform), by its number.
 4. The city or town the day was in, when the page names it and they were there, by its number.
@@ -991,7 +991,16 @@ fn thing_subject(pick: &Pick, facts: &PageFacts) -> std::result::Result<String, 
     if subject_names_person(&subject, &facts.names) {
         return Err("the subject names a person");
     }
-    if facts.veiled.iter().any(|v| has_phrase(v, &subject, false) || has_phrase(&subject, v, false)) {
+    // The page veils a title as it veils a name ("⟦Moonfall Saga⟧"),
+    // and a title is still a thing to paint: the caption veils it in turn,
+    // so "Hide names" blurs the card. A veiled phrase that does not read as
+    // a name is a hard matter, and stays off the card.
+    if facts
+        .veiled
+        .iter()
+        .filter(|v| !reads_as_name(v))
+        .any(|v| has_phrase(v, &subject, false) || has_phrase(&subject, v, false))
+    {
         return Err("the thing is something the page veils");
     }
     // Every sentence that names the thing must be light. The opening is
@@ -1003,12 +1012,22 @@ fn thing_subject(pick: &Pick, facts: &PageFacts) -> std::result::Result<String, 
     } else {
         facts.sections.iter().map(|s| s.words.as_str()).collect()
     };
-    let naming: Vec<&str> = body
-        .iter()
-        .flat_map(|w| w.lines())
-        .flat_map(sentences)
-        .filter(|s| has_phrase(s, &subject, false))
-        .collect();
+    let naming_in = |texts: &[&str]| -> Vec<String> {
+        texts
+            .iter()
+            .flat_map(|w| w.lines())
+            .flat_map(sentences)
+            .filter(|s| has_phrase(s, &subject, false))
+            .map(str::to_string)
+            .collect()
+    };
+    let mut naming = naming_in(&body);
+    // A thing only the opening names in those words ("a slow-roasted
+    // ham", where the section says "the ham") is judged by the
+    // opening's own sentences.
+    if naming.is_empty() && !facts.sections.is_empty() {
+        naming = naming_in(&[facts.opening.words.as_str()]);
+    }
     let light = !naming.is_empty() && naming.iter().all(|s| !hard.iter().any(|v| has_phrase(s, v, false)));
     if !light {
         return Err("the thing comes from a sentence about something the page veils");
@@ -1140,12 +1159,15 @@ pub(crate) fn check_pick(
         return Err("that subject was yesterday's cover");
     }
 
-    // A named place is veiled in the caption as the page veils it, so the
-    // page's "Hide names" hides it on the picture too.
+    // A named place, or a thing the page veils (a title), is veiled in the
+    // caption as the page veils it, so the page's "Hide names" hides it on
+    // the picture too.
     // The subject as the label writes it, with its article or without.
+    let veiled_thing = thing
+        && facts.veiled.iter().any(|v| has_phrase(v, &subject, false) || has_phrase(&subject, v, false));
     let written = if has_phrase(&caption, &subject, false) { subject.as_str() } else { unarticled(&subject) };
     let mut caption = match (generic, phrase_regex(written)) {
-        (None, Some(re)) if !thing => re.replace_all(&caption, "⟦$0⟧").into_owned(),
+        (None, Some(re)) if !thing || veiled_thing => re.replace_all(&caption, "⟦$0⟧").into_owned(),
         _ => caption,
     };
     for place in places.iter().filter(|p| has_phrase(&caption_rest, p, false)) {
@@ -2471,6 +2493,16 @@ mod tests {
         let summed = "Chess, then a hard talk about ⟦his lost wallet⟧ and the chess board.[^ev-1]\n\n## Chess on the porch[^cx-1]\n\nYou and Nick played three games on the chess board.[^ev-2]\n\n[^cx-1]: 2:00 PM\n[^ev-1]: Recording · 2:00 PM\n[^ev-2]: Recording · 2:10 PM\n";
         let g = PageFacts::read(summed, vec!["Nick".into()]);
         assert!(check_pick(&thing("the chess board", scene, "Three games on the chess board."), &[], &g, None).is_ok());
+        // A thing only the opening names in those words is judged by the
+        // opening's sentences, on a page with sections too.
+        let opened = "You cooked a slow-roasted ham and talked about ⟦his lost wallet⟧ later.[^ev-1] Then a walk.\n\n## The ham[^cx-1]\n\nYou read the ham instructions out loud.[^ev-2]\n\n[^cx-1]: 2:00 PM\n[^ev-1]: Recording · 2:00 PM\n[^ev-2]: Recording · 2:10 PM\n";
+        let o = PageFacts::read(opened, Vec::new());
+        let ham = thing("slow-roasted ham", "A slow-roasted ham on a platter.", "slow-roasted ham / a first try");
+        assert_eq!(check_pick(&ham, &[], &o, None), Err("the thing comes from a sentence about something the page veils"), "its sentence holds a hard matter");
+        let calm = opened.replace(" and talked about ⟦his lost wallet⟧ later", "");
+        let o = PageFacts::read(&calm, Vec::new());
+        assert!(check_pick(&ham, &[], &o, None).is_ok(), "named only in a light opening sentence");
+
         // Never a screen, medicine, drink or a weapon, though the page names it.
         let dinner = "A late dinner.[^ev-1]\n\n## Dinner on the porch[^cx-1]\n\nYou opened a bottle of wine and left your phone inside.[^ev-2]\n\n[^cx-1]: 7:00 PM\n[^ev-1]: Recording · 7:00 PM\n[^ev-2]: Recording · 7:10 PM\n";
         let d = PageFacts::read(dinner, Vec::new());
@@ -2478,6 +2510,14 @@ mod tests {
             let p = thing(t, &format!("A still life of {t}."), &format!("An evening with {t}."));
             assert_eq!(check_pick(&p, &[], &d, None), Err("the thing is one no cover shows"), "{t}");
         }
+
+        // A title the page veils as a name is still a thing, and the caption
+        // veils it in turn so "Hide names" blurs the card.
+        let game = "A late night.[^ev-1]\n\n## Playing after dinner[^cx-1]\n\nYou played ⟦Moonfall Saga⟧ until midnight.[^ev-2]\n\n[^cx-1]: 9:00 PM\n[^ev-1]: Recording · 9:00 PM\n[^ev-2]: Recording · 9:10 PM\n";
+        let m = PageFacts::read(game, Vec::new());
+        let c = check_pick(&thing("Moonfall Saga", "A game controller beside a Moonfall Saga cartridge.", "moonfall saga / a late night"), &[], &m, None)
+            .expect("a veiled title passes");
+        assert_eq!(c.caption, "⟦moonfall saga⟧ / a late night");
 
         // The caption carries no veiled phrase but its subject, a name included.
         let named = thing("the chess board", scene, "The chess board, after Nick left.");
