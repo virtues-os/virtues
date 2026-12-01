@@ -657,6 +657,7 @@ describe('the Inbox holds only what waits on you now', () => {
 		kind: 'message',
 		who: 'Maya',
 		person_id: null,
+		sender: '+15125550101',
 		title: 'Does Sunday still work?',
 		occurred_at: '2026-03-12T09:00:00Z',
 		thread_id: null,

@@ -98,6 +98,8 @@ pub fn routes() -> Router<AppState> {
         .route("/api/inbox/waiting/:key/done", post(inbox_done_handler))
         .route("/api/inbox/waiting/:key/later", post(inbox_later_handler))
         .route("/api/inbox/waiting/:key/mark", delete(inbox_unmark_handler))
+        .route("/api/inbox/rules", get(inbox_rules_handler).post(add_inbox_rule_handler))
+        .route("/api/inbox/rules/:id", delete(remove_inbox_rule_handler))
         .route(
             "/api/threads/:id",
             get(get_thread_handler)
@@ -557,6 +559,21 @@ pub async fn inbox_later_handler(
 /// DELETE /api/inbox/waiting/:key/mark - Undo Done or Later
 pub async fn inbox_unmark_handler(State(state): State<AppState>, Path(key): Path<String>) -> Response {
     api_response(crate::api::inbox::unmark(state.db.pool(), &key).await)
+}
+
+/// GET /api/inbox/rules - What you told your Inbox, newest first
+pub async fn inbox_rules_handler(State(state): State<AppState>) -> Response {
+    api_response(crate::api::inbox::rules(state.db.pool()).await)
+}
+
+/// POST /api/inbox/rules - Don't bring this kind, from this person or sender, or for this thread
+pub async fn add_inbox_rule_handler(State(state): State<AppState>, Json(body): Json<crate::api::inbox::NewRule>) -> Response {
+    api_response(crate::api::inbox::add_rule(state.db.pool(), body).await)
+}
+
+/// DELETE /api/inbox/rules/:id - Undo a rule
+pub async fn remove_inbox_rule_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    api_response(crate::api::inbox::remove_rule(state.db.pool(), &id).await)
 }
 
 #[derive(Debug, serde::Deserialize)]

@@ -94,6 +94,7 @@
 	import { suggestionsStore } from '$lib/stores/suggestions.svelte';
 	import { waitingStore } from '$lib/stores/waiting.svelte';
 	import { openExternal } from '$lib/tauri/bridge';
+	import { dontBringChoices } from '$lib/inbox/rules';
 	import WaitingDetail from '$lib/components/inbox/WaitingDetail.svelte';
 	import { tasksStore } from '$lib/stores/tasks.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
@@ -517,6 +518,11 @@
 		if (it.waiting) {
 			if (it.waiting.open_url) menu.push({ id: 'open', label: 'Open', icon: 'mynaui:arrow-up-right', shortcut: 'E', action: () => answer(it) });
 			menu.push({ id: 'done', label: 'Done', icon: 'mynaui:check', shortcut: 'X', action: () => void finish(it) });
+			const w = it.waiting;
+			const home = w.thread_id ? (threadById(w.thread_id)?.name ?? null) : null;
+			dontBringChoices(w, home).forEach((c, i) =>
+				menu.push({ id: `dont:${i}`, label: c.label, dividerBefore: i === 0, action: () => void waitingStore.dontBring(c.rule, c.label) }),
+			);
 		}
 		if (it.kind === 'task' && it.task) menu.push({ id: 'done', label: 'Mark done', icon: 'mynaui:check', shortcut: 'X', action: () => finish(it) });
 		if (it.kind === 'task' && it.task && it.triage) menu.push({ id: 'keep', label: 'Keep as is', icon: 'mynaui:archive', shortcut: 'E', action: () => void keepAsIs(it.task!) });

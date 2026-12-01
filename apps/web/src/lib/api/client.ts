@@ -1184,6 +1184,8 @@ export interface Waiting {
 	kind: 'message' | 'email' | 'invite';
 	who: string;
 	person_id: string | null;
+	/** The sender as the message carries it: a number, a handle or an address. */
+	sender: string;
 	/** Their last message, an email's subject, or an invite's title. */
 	title: string;
 	/** When the last message arrived, or when the event starts. */
@@ -1217,6 +1219,35 @@ export function setWaitingLater(key: string, when: Date): Promise<void> {
 /** Undo Done or Later. */
 export function unmarkWaiting(key: string): Promise<void> {
 	return apiSend<void>('DELETE', `/inbox/waiting/${encodeURIComponent(key)}/mark`);
+}
+
+/**
+ * What you told your Inbox: don't bring this kind of item, from this person
+ * or sender, or for this thread. With none of the three it covers the kind.
+ */
+export interface InboxRule {
+	id: string;
+	kind: Waiting['kind'];
+	person_id: string | null;
+	sender: string | null;
+	thread_id: string | null;
+	/** "Don't bring messages from Maya". */
+	sentence: string;
+	created_at: string;
+}
+
+export type NewInboxRule = Pick<InboxRule, 'kind'> & Partial<Pick<InboxRule, 'person_id' | 'sender' | 'thread_id'>>;
+
+export function getInboxRules(): Promise<InboxRule[]> {
+	return apiGet<InboxRule[]>('/inbox/rules');
+}
+
+export function addInboxRule(rule: NewInboxRule): Promise<InboxRule> {
+	return apiSend<InboxRule>('POST', '/inbox/rules', rule);
+}
+
+export function removeInboxRule(id: string): Promise<void> {
+	return apiSend<void>('DELETE', `/inbox/rules/${encodeURIComponent(id)}`);
 }
 
 export async function getAttention(): Promise<AttentionItem[]> {

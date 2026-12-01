@@ -1,7 +1,7 @@
 # Inbox, Tasks and Threads: one home each
 
 **Status:** open. Slices 1 and 4 are built on `wave` (2026-11-30), slice 0 is
-done and slices 2, 3 and 5 are built (2026-12-01); slices 6 to 9 are not
+done and slices 2, 3, 5 and 6 are built (2026-12-01); slices 7 to 9 are not
 started. Written 2026-11-30 against `wave`, and revised the same day
 after an audit of the first draft.
 
@@ -353,6 +353,16 @@ Each has a default, which is what gets built if nothing else is said.
    subjects (person, thread, kind). A rules table holds what you told your
    Inbox; the route and `inboxItems` apply it. Settings → Inbox lists the
    rules with Undo.
+   **Built 2026-12-01.** Migration 0144 adds `app_inbox_rules` (kind, and
+   any of person, sender, thread); `api::inbox` drops what a rule covers
+   and lists, adds and removes rules (`/api/inbox/rules`). Each waiting
+   item carries its `sender` so a rule can name someone your server does
+   not know. On the web, `dontBringChoices` gives the ⋯ menu and the row
+   menu "Don't bring … from {person}", "… for {thread}" and the whole
+   kind; the toast's Undo removes the rule; Settings → Assistant lists the
+   rules with Remove. Rules cover messages, mail and invites; insights and
+   suggestions keep the controls they had. Not built: "Bring to my Inbox"
+   on a person's page.
 7. **The phone.** The Inbox in the phone's layout, where most messages get
    answered: swipe one way for the answer and the other for Later, and Open in
    Messages as a link into the Messages app.

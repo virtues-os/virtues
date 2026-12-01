@@ -18,6 +18,7 @@
 	import RulesSettings from '$lib/components/RulesSettings.svelte';
 	import TaskTimeSettings from '$lib/components/TaskTimeSettings.svelte';
 	import SuggestionsSettings from '$lib/components/SuggestionsSettings.svelte';
+	import InboxRulesSettings from '$lib/components/InboxRulesSettings.svelte';
 	import IntroductionSection from './IntroductionSection.svelte';
 	import SettingRow from './SettingRow.svelte';
 	import ModelRows from './ModelRows.svelte';
@@ -117,6 +118,7 @@
 			<div class="block" id="setting-subjects"><RulesSettings assistantName={spoken} /></div>
 			<div class="block" id="setting-task-time"><TaskTimeSettings /></div>
 			<div class="block" id="setting-suggestions"><SuggestionsSettings /></div>
+			<div class="block" id="setting-inbox-rules"><InboxRulesSettings /></div>
 		{:else if id === 'tools'}
 			<CapabilitiesSettings assistantName={spoken} />
 		{:else if id === 'spending'}

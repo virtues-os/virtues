@@ -8,8 +8,9 @@
 	 *
 	 * Open answers it where it lives (Messages, Gmail, the calendar). Done is
 	 * for an answer your server cannot see, given in person or by phone.
-	 * Later takes it out until a time you pick. Why it is here is behind the
-	 * ⋯ menu at the top right.
+	 * Later takes it out until a time you pick. The ⋯ menu at the top right
+	 * says why it is here and offers "Don't bring…": from this person, for
+	 * this thread, or the whole kind (`dontBringChoices`).
 	 */
 	import type { Waiting } from '$lib/api/client';
 	import { Button, IconButton } from '$lib';
@@ -19,6 +20,8 @@
 	import Icon from '$lib/components/Icon.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { openExternal } from '$lib/tauri/bridge';
+	import { dontBringChoices } from '$lib/inbox/rules';
+	import { waitingStore } from '$lib/stores/waiting.svelte';
 
 	let { waiting, onDone, onLater }: { waiting: Waiting; onDone: () => void; onLater: (when: Date) => void } = $props();
 
@@ -26,6 +29,7 @@
 	const thread = $derived(waiting.thread_id ? (projectStore.projects.find((p) => p.id === waiting.thread_id) ?? null) : null);
 
 	let whyOpen = $state(false);
+	const choices = $derived(dontBringChoices(waiting, thread?.name ?? null));
 	let laterOpen = $state(false);
 
 	const when = (iso: string, opts: Intl.DateTimeFormatOptions) => new Date(iso).toLocaleString(undefined, opts);
@@ -45,7 +49,21 @@
 				<IconButton icon="mynaui:dots" label="More" haspopup="dialog" expanded={whyOpen} onclick={toggle} />
 			{/snippet}
 			{#snippet children()}
-				<p class="why">{waiting.why}</p>
+				<div class="menu">
+					<p class="why">{waiting.why}</p>
+					{#each choices as c (c.label)}
+						<button
+							type="button"
+							class="choice"
+							onclick={() => {
+								whyOpen = false;
+								void waitingStore.dontBring(c.rule, c.label);
+							}}
+						>
+							{c.label}
+						</button>
+					{/each}
+				</div>
 			{/snippet}
 		</Popover>
 	</div>
@@ -118,10 +136,32 @@
 		top: 12px;
 		right: 12px;
 	}
+	.menu {
+		display: flex;
+		flex-direction: column;
+		min-width: 240px;
+		max-width: 320px;
+		padding: 4px;
+	}
+	.choice {
+		height: 32px;
+		padding: 0 8px;
+		border: 0;
+		border-radius: var(--radius-sm);
+		background: none;
+		font: inherit;
+		font-size: var(--text-small);
+		color: var(--color-foreground);
+		text-align: left;
+		cursor: pointer;
+	}
+	.choice:hover {
+		background: var(--hover-bg);
+	}
 	.why {
-		max-width: 280px;
-		margin: 0;
-		padding: 8px 12px;
+		margin: 0 0 4px;
+		padding: 8px;
+		border-bottom: 1px solid var(--color-border-subtle);
 		font-size: var(--text-small);
 		line-height: 20px;
 		color: var(--color-foreground-muted);

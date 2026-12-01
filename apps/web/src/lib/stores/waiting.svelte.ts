@@ -9,7 +9,17 @@
  * than the route answers 404, and then nothing waits.
  */
 import { toast } from 'svelte-sonner';
-import { ApiError, getWaiting, markWaitingDone, setWaitingLater, unmarkWaiting, type Waiting } from '$lib/api/client';
+import {
+	addInboxRule,
+	ApiError,
+	getWaiting,
+	markWaitingDone,
+	removeInboxRule,
+	setWaitingLater,
+	unmarkWaiting,
+	type NewInboxRule,
+	type Waiting,
+} from '$lib/api/client';
 import { remindPhrase } from '$lib/tasks/reminders';
 
 const RELOAD_MS = 60_000;
@@ -76,6 +86,29 @@ class WaitingStore {
 		} catch (e) {
 			toast.error("Your server couldn't move that to later", { description: 'It is back in your Inbox. Try again' });
 			await this.load();
+		}
+	}
+
+	/**
+	 * Don't bring: a rule your server keeps. Whatever it covers leaves now,
+	 * and the toast's Undo removes the rule. Settings lists it too.
+	 */
+	async dontBring(rule: NewInboxRule, label: string): Promise<void> {
+		try {
+			const saved = await addInboxRule(rule);
+			await this.load();
+			toast("You won't see these in your Inbox", {
+				description: label,
+				action: {
+					label: 'Undo',
+					onClick: () =>
+						void removeInboxRule(saved.id)
+							.then(() => this.load())
+							.catch(() => toast.error("Your server couldn't undo that", { description: 'Remove it in Settings, under Assistant' })),
+				},
+			});
+		} catch (e) {
+			toast.error("Your server couldn't save that", { description: 'Nothing changed. Try again' });
 		}
 	}
 
