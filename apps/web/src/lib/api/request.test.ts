@@ -71,14 +71,42 @@ describe('request', () => {
 });
 
 describe('prefetchGet', () => {
-	it('hands its answer to the next identical GET, once', async () => {
+	it('hands its answer to every identical GET for five seconds, then forgets it', async () => {
+		vi.useFakeTimers();
+		try {
+			const calls = stubFetch();
+			prefetchGet('/wiki/day/2026-01-02');
+			prefetchGet('/wiki/day/2026-01-02');
+			expect(calls).toHaveLength(1);
+			const first = request('/wiki/day/2026-01-02');
+			await vi.advanceTimersByTimeAsync(10);
+			expect(await first).toEqual({ n: 1 });
+			await request('/wiki/day/2026-01-02');
+			expect(calls).toHaveLength(1);
+			await vi.advanceTimersByTimeAsync(5_000);
+			const late = request('/wiki/day/2026-01-02');
+			await vi.advanceTimersByTimeAsync(10);
+			await late;
+			expect(calls).toHaveLength(2);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('keeps a GET already in flight as the prefetch', async () => {
 		const calls = stubFetch();
-		prefetchGet('/wiki/day/2026-01-02');
-		prefetchGet('/wiki/day/2026-01-02');
+		const card = request('/wiki/person/person_b');
+		prefetchGet('/wiki/person/person_b');
+		await card;
+		await request('/wiki/person/person_b');
 		expect(calls).toHaveLength(1);
-		expect(await request('/wiki/day/2026-01-02')).toEqual({ n: 1 });
-		expect(calls).toHaveLength(1);
-		await request('/wiki/day/2026-01-02');
+	});
+
+	it('does not keep a failed answer', async () => {
+		const calls = stubFetch(500, { error: 'no' });
+		prefetchGet('/wiki/person/person_c');
+		await expect(request('/wiki/person/person_c')).rejects.toBeInstanceOf(ApiError);
+		await expect(request('/wiki/person/person_c')).rejects.toBeInstanceOf(ApiError);
 		expect(calls).toHaveLength(2);
 	});
 

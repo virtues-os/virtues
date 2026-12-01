@@ -89,13 +89,14 @@ interface ReadResponse {
 const inflightGets = new Map<string, Promise<ReadResponse>>();
 
 /**
- * GETs started ahead of need by {@link prefetchGet}, by URL. The next
- * identical GET through `request()` takes the answer once and removes it, so
- * a later refresh still reaches the server. An entry older than
- * `PREFETCH_TTL_MS` is dropped unused, and any write clears them all, for the
- * same reason a write ends `inflightGets` sharing.
+ * GETs started ahead of need by {@link prefetchGet}, by URL. Every identical
+ * GET through `request()` in the next `PREFETCH_TTL_MS` takes the answer: a
+ * hover card and the page it opens can both ask for the same record. Each
+ * entry is deleted when that time runs out, so rows hovered and never opened
+ * leave nothing behind, and any write clears them all, for the same reason a
+ * write ends `inflightGets` sharing.
  */
-const prefetchedGets = new Map<string, { at: number; pending: Promise<ReadResponse> }>();
+const prefetchedGets = new Map<string, Promise<ReadResponse>>();
 const PREFETCH_TTL_MS = 5_000;
 
 function apiUrl(path: string, query?: Record<string, QueryValue>): string {
@@ -111,37 +112,28 @@ function apiUrl(path: string, query?: Record<string, QueryValue>): string {
 	return url;
 }
 
-/** Take a fresh prefetched answer for `url`, if there is one. */
-function takePrefetched(url: string): Promise<ReadResponse> | undefined {
-	const hit = prefetchedGets.get(url);
-	if (!hit) return undefined;
-	prefetchedGets.delete(url);
-	return Date.now() - hit.at <= PREFETCH_TTL_MS ? hit.pending : undefined;
-}
-
 /**
  * Start a GET that a view is about to make, so its answer is waiting when the
  * view asks (see `$lib/tabs/prefetch`). Only GETs: a write must happen when
- * the person acts, never on a hover. Does nothing when the same GET is
- * already in flight or was prefetched within the last few seconds. Errors are
- * dropped here; the view's own request sees them.
+ * the person acts, never on a hover. Does nothing when the same GET was
+ * prefetched within the last few seconds. Errors are dropped here; the
+ * view's own request sees them.
  */
 export function prefetchGet(path: string, query?: Record<string, QueryValue>): void {
 	const url = apiUrl(path, query);
-	if (inflightGets.has(url)) return;
-	const hit = prefetchedGets.get(url);
-	if (hit && Date.now() - hit.at <= PREFETCH_TTL_MS) return;
-	const pending = readResponse(url, { signal: deadline(GET_DEADLINE_MS) });
-	const entry = { at: Date.now(), pending };
-	prefetchedGets.set(url, entry);
-	pending.then(
-		(res) => {
-			if (!res.ok && prefetchedGets.get(url) === entry) prefetchedGets.delete(url);
-		},
-		() => {
-			if (prefetchedGets.get(url) === entry) prefetchedGets.delete(url);
-		},
-	);
+	if (prefetchedGets.has(url)) return;
+	// A GET already out (a hover card's) is kept as the prefetch, so the page
+	// it opens can still use its answer after it settles.
+	const pending = inflightGets.get(url) ?? readResponse(url, { signal: deadline(GET_DEADLINE_MS) });
+	prefetchedGets.set(url, pending);
+	const forget = () => {
+		if (prefetchedGets.get(url) === pending) prefetchedGets.delete(url);
+	};
+	setTimeout(forget, PREFETCH_TTL_MS);
+	// A failed answer is not kept: the next GET asks the server again.
+	pending.then((res) => {
+		if (!res.ok) forget();
+	}, forget);
 }
 
 async function readResponse(url: string, init?: RequestInit): Promise<ReadResponse> {
@@ -195,7 +187,7 @@ export async function request<T>(
 		let pending = shareable ? inflightGets.get(url) : undefined;
 		if (!pending) {
 			pending =
-				(shareable ? takePrefetched(url) : undefined) ??
+				(shareable ? prefetchedGets.get(url) : undefined) ??
 				readResponse(url, { ...fetchInit, signal: deadline(GET_DEADLINE_MS) });
 			if (shareable) {
 				inflightGets.set(url, pending);

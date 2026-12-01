@@ -268,6 +268,9 @@
 
 	let circles = $state<(SVGCircleElement | null)[]>([null, null, null, null, null]);
 
+	/** The least time between two poses: 30 a second. */
+	const PAINT_MS = 1000 / 30 - 1;
+
 	function paint(pose: Dot[]) {
 		for (let i = 0; i < 5; i++) {
 			const c = circles[i];
@@ -298,6 +301,10 @@
 
 		const step = (now: number) => {
 			frame = requestAnimationFrame(step);
+			// Thirty poses a second reads as smooth for five dots, and the Mac
+			// app's 120 Hz would otherwise repaint every mark four times as
+			// often, in the sidebar row and the tab, over the glass.
+			if (now - last < PAINT_MS) return;
 			const dt = Math.min(0.05, (now - last) / 1000);
 			last = now;
 

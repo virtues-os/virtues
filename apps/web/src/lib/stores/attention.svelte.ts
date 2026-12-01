@@ -7,6 +7,7 @@
  * server sees it fixed, so nothing here is dismissed: the list is simply
  * re-read.
  */
+import { sameData } from '$lib/utils/sameData';
 import { getAttention, type AttentionItem } from '$lib/api/client';
 
 const POLL_MS = 60_000;
@@ -23,7 +24,8 @@ class AttentionStore {
 		if (this.inflight) return this.inflight;
 		this.inflight = (async () => {
 			try {
-				this.items = await getAttention();
+				const items = await getAttention();
+				if (!sameData(items, this.items)) this.items = items;
 			} catch (e) {
 				// A blip keeps the last list. An unreachable server has its
 				// own bar; the inbox does not guess at what it can't read.

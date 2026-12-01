@@ -3,9 +3,15 @@
 // The name/coords/relationship a card shows already live in the wiki tables —
 // no lookup, just a GET. We normalize the per-type responses into one shape so
 // RefCard renders every target the same way, and cache by (type,id) so repeat
-// hovers / re-rendered embeds don't refetch.
+// hovers / re-rendered embeds don't refetch. The GETs go through `apiGet`, so
+// a person card shares the request a hover prefetch of the same person
+// started (`$lib/tabs/prefetch`). A failed GET throws, and `getRefSummary`
+// turns that into null.
 
-const API = "/api";
+import { apiGet } from "$lib/api/client";
+
+// biome-ignore lint/suspicious/noExplicitAny: the three wiki responses are read loosely, field by field
+type Row = Record<string, any>;
 
 export interface RefFact {
 	label: string;
@@ -43,9 +49,7 @@ function relativeTime(iso?: string | null): string {
 async function fetchByType(type: string, id: string): Promise<RefSummary | null> {
 	switch (type) {
 		case "person": {
-			const r = await fetch(`${API}/wiki/person/${encodeURIComponent(id)}`);
-			if (!r.ok) return null;
-			const p = await r.json();
+			const p = await apiGet<Row>(`/wiki/person/${encodeURIComponent(id)}`);
 			const facts: RefFact[] = [];
 			if (p.relationship_category) facts.push({ label: "Relationship", value: p.relationship_category });
 			if (p.ref_count) facts.push({ label: "Interactions", value: String(p.ref_count) });
@@ -58,9 +62,7 @@ async function fetchByType(type: string, id: string): Promise<RefSummary | null>
 			};
 		}
 		case "place": {
-			const r = await fetch(`${API}/wiki/place/${encodeURIComponent(id)}`);
-			if (!r.ok) return null;
-			const p = await r.json();
+			const p = await apiGet<Row>(`/wiki/place/${encodeURIComponent(id)}`);
 			const facts: RefFact[] = [];
 			if (p.category) facts.push({ label: "Type", value: p.category });
 			if (p.ref_count) facts.push({ label: "Visits", value: String(p.ref_count) });
@@ -81,9 +83,7 @@ async function fetchByType(type: string, id: string): Promise<RefSummary | null>
 			};
 		}
 		case "org": {
-			const r = await fetch(`${API}/wiki/organization/${encodeURIComponent(id)}`);
-			if (!r.ok) return null;
-			const o = await r.json();
+			const o = await apiGet<Row>(`/wiki/organization/${encodeURIComponent(id)}`);
 			const facts: RefFact[] = [];
 			if (o.role_title) facts.push({ label: "Role", value: o.role_title });
 			if (o.relationship_type) facts.push({ label: "Relationship", value: o.relationship_type });

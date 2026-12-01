@@ -101,8 +101,12 @@ export interface DotsParams {
 	period: number;
 }
 
-/** The scenes the ASCII renderer draws (lib/backgrounds/ascii.ts). */
-export type AsciiScene = 'sharks' | 'whale' | 'moon';
+/**
+ * The scenes the ASCII renderer draws: the moon from a function of the time
+ * (lib/backgrounds/ascii.ts), the aquarium from a world that moves on
+ * (lib/backgrounds/aquarium.js).
+ */
+export type AsciiScene = 'aquarium' | 'moon';
 
 export interface AsciiParams {
 	scene: AsciiScene;
@@ -198,8 +202,18 @@ export function parseSetting(raw: unknown): Setting {
 	const parts = raw.split('/');
 	if (parts.length > 3 || !parts.every((p) => SEGMENT.test(p))) return { kind: 'default' };
 	const [style, collection, picture] = parts;
-	return { kind: 'path', style, collection, picture };
+	return { kind: 'path', style, collection, picture: FORMER_PICTURES[raw] ?? picture };
 }
+
+/**
+ * Pictures that were replaced, by the setting that chose them: ASCII's Sea
+ * was Sharks and Whale until the aquarium took their place on 2026-12-01.
+ * Without this, a saved choice of either fell back to the lake.
+ */
+const FORMER_PICTURES: Record<string, string> = {
+	'ascii/sea/sharks': 'aquarium',
+	'ascii/sea/whale': 'aquarium',
+};
 
 export function formatAddress(a: Address): string {
 	return `${a.style}/${a.collection}/${a.picture}`;

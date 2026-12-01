@@ -2,13 +2,14 @@
  * Project Store
  *
  * A project is the "room" a chat lives in: something unresolved the person is
- * working toward, which ends finished or archived. It gathers entities, chats,
+ * working toward, which ends archived. It gathers entities, chats,
  * and pages as URL-native members and carries an accent tint and a brief.
  *
  * This store owns Project CRUD, the membership list, and the chat↔Project binding.
  * Tab/window/URL concerns live in `window-shell.svelte.ts`, not here.
  */
 
+import { sameData } from '$lib/utils/sameData';
 import { toast } from 'svelte-sonner';
 import {
 	listProjects,
@@ -82,7 +83,7 @@ export class ProjectStore {
 		return this.all.filter((p) => !p.archived_at);
 	}
 
-	/** The ended ones, finished or archived, for the projects page's fold. */
+	/** The archived ones, for the projects page's fold. */
 	get archived(): ProjectSummary[] {
 		return this.all.filter((p) => !!p.archived_at);
 	}
@@ -118,7 +119,7 @@ export class ProjectStore {
 		this.error = null;
 		try {
 			const res = await listProjects({ includeArchived: true });
-			this.all = res.threads;
+			if (!sameData(res.threads, this.all)) this.all = res.threads;
 			this.loaded = true;
 		} catch (e) {
 			console.error('[ProjectStore] Failed to load projects:', e);

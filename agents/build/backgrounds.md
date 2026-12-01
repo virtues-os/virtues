@@ -98,7 +98,8 @@ A renderer must:
   goes").
 - **Cost little while it moves.** The window's glass blurs whatever is
   under it, and a frame that changes makes the blur redraw. Draw at most
-  20 frames a second, nothing while `document.hidden`, and one still frame
+  20 frames a second, 10 while another app has the focus, nothing while
+  `document.hidden`, and one still frame
   under `motion.reduced` (`stores/motion.svelte.ts`).
   `components/backgrounds/DrawnField.svelte` does all three: a renderer's
   component hands it a draw function and the moment for the still frame,
@@ -110,8 +111,10 @@ A renderer must:
 
 A picture whose manifest says `fade: top` (Watercolors, painted with the top
 unpainted) and a drawn style stand along the bottom of the window, under
-`--window-scene-mask`. Every other picture, the lake included, fills the
-window with no mask, cropped around its `focus`. `isStrip` in
+`--window-scene-mask`. The ASCII aquarium is the exception among drawn
+pictures: a whole sea seen from above, it fills the window and keeps its
+animals off the middle, where home's words sit. Every other picture, the
+lake included, fills the window with no mask, cropped around its `focus`. `isStrip` in
 `stores/background.svelte.ts` decides.
 
 Words straight on the background (the headline, the notes line, the
@@ -139,10 +142,15 @@ glass.
 
 ### A drawn style (dots, a shader, ASCII)
 
-1. Write the renderer: a draw function of the time alone, so a frame needs
-   nothing from the one before; a component that takes `params` and
-   `appearance` (`DrawnProps`) and gives it to `DrawnField`; and a still of
-   the same function for a thumbnail.
+1. Write the renderer: a draw function of the time alone where the scene
+   allows, so a frame needs nothing from the one before; a component that
+   takes `params` and `appearance` (`DrawnProps`) and gives it to
+   `DrawnField`; and a still of the same function for a thumbnail. A scene
+   that has to remember (the aquarium's animals steer and hunt) keeps a
+   world that steps on by the time between frames
+   (`lib/backgrounds/aquarium.js`, `AquariumField.svelte`), still drawn
+   through `DrawnField`, and its thumbnail runs a fresh world a few
+   seconds before drawing.
 2. Register it in the three places under Renderers.
 3. Add its manifest to `lib/backgrounds/builtin.ts`: collections of
    pictures, each a set of parameters.

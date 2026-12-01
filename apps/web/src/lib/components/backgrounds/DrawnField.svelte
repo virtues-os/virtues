@@ -7,8 +7,8 @@
 	 *
 	 * It costs as little as it can, because the window's glass blurs whatever
 	 * is under it and redraws that blur with every frame: at most 20 frames a
-	 * second, none while the window is hidden, and one still frame under
-	 * Reduce motion.
+	 * second, 10 while another app has the focus, none while the window is
+	 * hidden, and one still frame under Reduce motion.
 	 */
 	import { motion } from "$lib/stores/motion.svelte";
 
@@ -18,6 +18,9 @@
 
 	/** The longest a frame is shown before the next: 20 frames a second. */
 	const FRAME_MS = 50;
+	/** While another app has the focus: 10 frames a second. The window can
+	 *  still be seen then, so it keeps moving, at half the cost. */
+	const AWAY_FRAME_MS = 100;
 
 	let canvas = $state<HTMLCanvasElement | null>(null);
 	let width = $state(0);
@@ -52,7 +55,7 @@
 		const frame = (now: number) => {
 			raf = 0;
 			if (document.hidden || motion.reduced) return;
-			if (now - last >= FRAME_MS) {
+			if (now - last >= (document.hasFocus() ? FRAME_MS : AWAY_FRAME_MS)) {
 				last = now;
 				frameAt(now);
 			}

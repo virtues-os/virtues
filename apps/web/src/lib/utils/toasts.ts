@@ -19,7 +19,6 @@ import { toast } from 'svelte-sonner';
 import {
 	restoreTrashed,
 	restoreDriveFile,
-	type ProjectOutcome,
 	type TrashKind,
 } from '$lib/api/client';
 import { chatSessions } from '$lib/stores/chatSessions.svelte';
@@ -170,11 +169,11 @@ async function undoTrashAll(kind: TrashedKind, all: TrashedOptions[]): Promise<v
 }
 
 /**
- * A thread ended, finished or archived. No View: ending leaves it open in
- * front of you, and the fold it went to is one click down the projects list.
+ * A thread archived. No View: archiving leaves it open in front of you, and
+ * the fold it went to is one click down the projects list.
  */
-export function notifyEnded(id: string, name: string | null | undefined, outcome: ProjectOutcome): void {
-	toast(`${outcome === 'finished' ? 'Finished' : 'Archived'} ${quoted(name)}`, {
+export function notifyEnded(id: string, name: string | null | undefined): void {
+	toast(`Archived ${quoted(name)}`, {
 		description: 'Find it under Archived in the Threads door',
 		duration: UNDO_DURATION,
 		action: {

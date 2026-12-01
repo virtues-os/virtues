@@ -4,6 +4,7 @@
  * Manages loading and refreshing chat session data from the API.
  */
 
+import { sameData } from '$lib/utils/sameData';
 import { listChats } from '$lib/api/client';
 
 export interface ChatSession {
@@ -86,7 +87,8 @@ class ChatSessionStore {
 			// the server seeds it, and since 2026-09-24 it only carries the
 			// interview behind Setup's one-question pages. Listed, it showed
 			// up as "Getting started — chat" in every recents list.
-			this.sessions = (data.conversations || []).filter((c) => c.conversation_id !== HIDDEN_CHAT);
+			const sessions = (data.conversations || []).filter((c) => c.conversation_id !== HIDDEN_CHAT);
+			if (!sameData(sessions, this.sessions)) this.sessions = sessions;
 		} catch (err) {
 			console.error('Error loading chat sessions:', err);
 			this.error = err instanceof Error ? err.message : 'Failed to load sessions';

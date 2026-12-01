@@ -52,6 +52,7 @@
 	} from "$lib/components/chat/state/transcript";
 	import { AttachmentsController } from "$lib/components/chat/state/attachments.svelte";
 	import { ModelChoiceController } from "$lib/components/chat/state/modelChoice.svelte";
+	import ModelChip from "$lib/components/chat/ModelChip.svelte";
 	import { OpeningRevealController } from "$lib/components/chat/state/openingReveal.svelte";
 	import { ToolSideEffects, isFullReplace } from "$lib/components/chat/state/toolSideEffects";
 	import { showBuiltSite } from "$lib/skills/sites.svelte";
@@ -2787,7 +2788,13 @@
 							onStop={() => handleChatStop()}
 							bind:skill={composerSkill}
 							bind:mentionQuery
-						/>
+						>
+							{#snippet toolbarStart()}
+								{#if isEmpty && !isGhost && !inRoom && !inInterview}
+									<ModelChip {models} />
+								{/if}
+							{/snippet}
+						</ChatInput>
 						{/if}
 
 					</div>

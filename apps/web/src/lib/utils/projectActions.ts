@@ -5,7 +5,7 @@
  */
 
 import { openMenuItems } from '$lib/utils/openMenuItems';
-import { ApiError, threadState, type Project, type ProjectOutcome, type ProjectSummary } from '$lib/api/client';
+import { ApiError, type Project, type ProjectSummary } from '$lib/api/client';
 import type { ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 import { GETTING_STARTED_CHAT_ID } from '$lib/components/chat/getting-started/getting-started';
 import { INTERVIEW_CHAT_ID } from '$lib/components/chat/interview/interview';
@@ -397,34 +397,18 @@ export function newChatInProject(project: Pick<Project, 'id'>, opts: { beside?: 
 }
 
 /**
- * End a thread as finished or archived. Reversible, so no confirm: the toast
- * carries the Undo.
+ * Archive a thread: it leaves the working surfaces and keeps everything.
+ * Reversible, so no confirm: the toast carries the Undo. Archive is the one
+ * way to end a thread; a thread an older app marked finished reads as
+ * archived (`outcomeLabel`).
  */
-export async function endProject(
-	project: Pick<Project, 'id' | 'name'>,
-	outcome: ProjectOutcome,
-): Promise<void> {
+export async function endProject(project: Pick<Project, 'id' | 'name'>): Promise<void> {
 	try {
-		await projectStore.archive(project.id, outcome);
-		notifyEnded(project.id, project.name, outcome);
+		await projectStore.archive(project.id, 'archived');
+		notifyEnded(project.id, project.name);
 	} catch (e) {
-		console.error('[projectActions] ending failed:', e);
-		toast.error(`Your server couldn't ${outcome === 'finished' ? 'finish' : 'archive'} "${project.name}"`, {
-			description: 'Nothing changed. Try again',
-		});
-	}
-}
-
-/** Say an ended project ended the other way, without reopening it. */
-export async function changeOutcome(
-	project: Pick<Project, 'id' | 'name'>,
-	outcome: ProjectOutcome,
-): Promise<void> {
-	try {
-		await projectStore.archive(project.id, outcome);
-	} catch (e) {
-		console.error('[projectActions] changing the outcome failed:', e);
-		toast.error(`Your server couldn't change "${project.name}"`, {
+		console.error('[projectActions] archiving failed:', e);
+		toast.error(`Your server couldn't archive "${project.name}"`, {
 			description: 'Nothing changed. Try again',
 		});
 	}
@@ -441,9 +425,9 @@ export async function reopenProject(project: Pick<Project, 'id' | 'name'>): Prom
 	}
 }
 
-/** "Finished" or "Archived" for an ended thread. */
-export function outcomeLabel(project: Pick<Project, 'state' | 'archived_at' | 'outcome' | 'is_backlog'>): string {
-	return threadState(project) === 'archived' ? 'Archived' : 'Finished';
+/** The word for an ended thread. Finished and archived threads both read as archived. */
+export function outcomeLabel(_project: Pick<Project, 'state' | 'archived_at' | 'outcome' | 'is_backlog'>): string {
+	return 'Archived';
 }
 
 /**
@@ -478,16 +462,9 @@ export function projectRowMenuItems(
 ): ContextMenuItem[] {
 	const url = `/thread/${project.id}`;
 	if (project.archived_at) {
-		const other: ProjectOutcome = threadState(project) === 'archived' ? 'finished' : 'archived';
 		return [
 			{ id: 'open', label: 'Open', icon: THREAD_ICON, action: () => openProject(project) },
 			{ id: 'reopen', label: 'Reopen', icon: 'mynaui:undo', action: () => reopenProject(project) },
-			{
-				id: 'change-outcome',
-				label: other === 'archived' ? 'Mark as archived' : 'Mark as finished',
-				icon: other === 'archived' ? 'mynaui:archive' : 'mynaui:check-circle',
-				action: () => changeOutcome(project, other),
-			},
 			{
 				id: 'delete',
 				label: 'Delete',
@@ -504,8 +481,7 @@ export function projectRowMenuItems(
 		{ id: 'rename', label: 'Rename', icon: 'mynaui:edit', action: rename },
 		...[pinMenuItem({ url })].filter((i) => i !== null),
 		// No "Add to project": you can't put a project in a project.
-		{ id: 'finish', label: 'Finish', icon: 'mynaui:check-circle', action: () => endProject(project, 'finished') },
-		{ id: 'archive', label: 'Archive', icon: 'mynaui:archive', action: () => endProject(project, 'archived') },
+		{ id: 'archive', label: 'Archive', icon: 'mynaui:archive', action: () => endProject(project) },
 		{
 			id: 'delete',
 			label: 'Delete',

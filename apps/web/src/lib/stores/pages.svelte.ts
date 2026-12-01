@@ -9,6 +9,7 @@
  * Coordinates with windowShellStore for space-related operations.
  */
 
+import { sameData } from '$lib/utils/sameData';
 import { createPage, updatePage, deletePage, listPages, type PageSummary, type Page } from '$lib/api/client';
 import { windowShellStore } from './window-shell.svelte';
 
@@ -156,7 +157,7 @@ class PagesStore {
 		this.pagesError = null;
 		try {
 			const response = await listPages();
-			this.pages = response.pages;
+			if (!sameData(response.pages, this.pages)) this.pages = response.pages;
 		} catch (e) {
 			console.error('[PagesStore] Failed to load pages:', e);
 			this.pagesError = e instanceof Error ? e.message : 'Failed to load pages';
