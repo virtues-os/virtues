@@ -48,7 +48,7 @@ pub async fn answer(pool: &PgPool, yjs: Option<&YjsState>, args: &Value, context
         return ToolResult::error(format!("A question is at most {MAX_CHARS} characters. Keep what they asked."));
     }
     let source = match args.get("source").and_then(Value::as_str) {
-        Some(route) => match super::tasks::record_source(pool, route).await {
+        Some(route) => match super::tasks::record_source(pool, route).await.and_then(|r| context.from_this_run(&r).map(|_| r)) {
             Ok(route) => Some(route),
             Err(e) => return ToolResult::error(e),
         },
@@ -78,28 +78,60 @@ pub async fn answer(pool: &PgPool, yjs: Option<&YjsState>, args: &Value, context
         Ok(false) => {}
         Err(e) => return ToolResult::error(e.to_string()),
     }
-    if let Err(e) = append_message(pool, chat_id.clone(), message("user", question, Some(id))).await {
+    // The model wrote these words from what the phone heard, and anyone near
+    // the phone may have said them. The line says so, so neither you nor a
+    // later turn in this chat takes it for something you typed.
+    let heard = match &source {
+        Some(_) => {
+            let zone: chrono_tz::Tz = zone.parse().unwrap_or(chrono_tz::UTC);
+            format!("Heard at {}: “{question}”", asked_at.with_timezone(&zone).format("%-I:%M %P"))
+        }
+        None => format!("Heard: “{question}”"),
+    };
+    if let Err(e) = append_message(pool, chat_id.clone(), message("user", &heard, Some(id))).await {
         return ToolResult::error(e.to_string());
     }
 
     let deps = RunnerDeps { db: pool.clone(), yjs: yjs.cloned().unwrap_or_else(|| YjsState::new(pool.clone())) };
-    write_answer_later(deps, chat_id.clone(), question.to_string());
+    write_answer_later(deps, chat_id.clone(), question.to_string(), source);
     ToolResult::success(json!({ "chat": format!("/chat/{chat_id}"), "asked": question }))
+}
+
+/// The id of the answer to a question heard in a record, so an answer is
+/// written once and a restart can tell whether it was.
+fn answer_id(source: Option<&str>, question: &str) -> String {
+    crate::ids::generate_id(crate::ids::MESSAGE_PREFIX, &["answer", source.unwrap_or(""), question])
 }
 
 /// Run the answering skill and write what it says into the chat. In its own
 /// task, so the run that heard the question does not wait for the answer.
 /// The future is boxed with a named type: a skill's run starts this, and
 /// this starts a skill's run.
-fn write_answer_later(deps: RunnerDeps, chat_id: String, question: String) {
+fn write_answer_later(deps: RunnerDeps, chat_id: String, question: String, source: Option<String>) {
     let work: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> = Box::pin(async move {
         let _one = ANSWERING.lock().await;
+        let id = answer_id(source.as_deref(), &question);
+        match has_message(&deps.db, &id).await {
+            Ok(false) => {}
+            Ok(true) => return,
+            Err(e) => {
+                tracing::error!(chat_id = %chat_id, error = %e, "could not check whether a spoken question was answered");
+                return;
+            }
+        }
         // Marked as said aloud, so the run is offered the tools that read
-        // and nothing else, whatever the skill's file lists.
-        let payload = json!({ "message": question, "said": true });
+        // and nothing else, whatever the skill's file lists. The record goes
+        // on the run, so a restart that cuts it off can start it again
+        // ([`resume_cut_off`]).
+        let payload = json!({ "message": question, "said": true, "source": source });
         let said = crate::skill_runner::run_skill(&deps, ANSWER_SKILL, "message", Some(&payload)).await;
         let reply = match said {
             Ok(run) if run.status == SkillRunStatus::Success && !run.summary.trim().is_empty() => run.summary,
+            // A ceiling stopped it after it answered: the answer is the
+            // summary and the reason is the error (`skill_runner`).
+            Ok(run) if run.status == SkillRunStatus::BudgetExceeded && run.error.is_some() && !run.summary.trim().is_empty() => {
+                run.summary
+            }
             Ok(run) => {
                 tracing::warn!(chat_id = %chat_id, status = ?run.status, error = ?run.error, "a spoken question got no answer");
                 NO_ANSWER.to_string()
@@ -109,34 +141,76 @@ fn write_answer_later(deps: RunnerDeps, chat_id: String, question: String) {
                 NO_ANSWER.to_string()
             }
         };
-        if let Err(e) = append_message(&deps.db, chat_id.clone(), message("assistant", &reply, None)).await {
+        if let Err(e) = append_message(&deps.db, chat_id.clone(), message("assistant", &reply, Some(id))).await {
             tracing::error!(chat_id = %chat_id, error = %e, "could not write the answer to a spoken question");
         }
     });
     tokio::spawn(work);
 }
 
-/// The id of the chat for a day. One day has one.
-fn day_chat_id(day: chrono::NaiveDate) -> String {
-    crate::ids::generate_id(crate::ids::CHAT_PREFIX, &["said", &day.to_string()])
+/// Start again the answers a restart cut off. On boot, a run of the
+/// answering skill still marked running is marked interrupted
+/// (`scheduler::skills::cleanup_stale_runs`), and its question waits in the
+/// day's chat with no answer. Each such run from the last day whose answer
+/// was never written is run again. Called once when the scheduler starts.
+pub async fn resume_cut_off(deps: RunnerDeps) -> crate::error::Result<usize> {
+    let cut_off: Vec<(String, String)> = sqlx::query_as(
+        "SELECT message, said_source FROM app_skill_runs \
+          WHERE skill_id = $1 AND status = 'error' AND error = 'interrupted by restart' \
+            AND message IS NOT NULL AND said_source IS NOT NULL AND created_at > now() - interval '1 day'",
+    )
+    .bind(ANSWER_SKILL)
+    .fetch_all(&deps.db)
+    .await?;
+    let mut resumed = 0;
+    for (question, source) in cut_off {
+        if has_message(&deps.db, &answer_id(Some(&source), &question)).await? {
+            continue;
+        }
+        let asked_at = super::notes::said_at(&deps.db, &source).await?.unwrap_or_else(chrono::Utc::now);
+        let zone = crate::timezone::home_timezone_or_utc(&deps.db, asked_at.date_naive()).await;
+        let chat_id = day_chat(&deps.db, asked_at, &zone).await?;
+        write_answer_later(deps.clone(), chat_id, question, Some(source));
+        resumed += 1;
+    }
+    Ok(resumed)
+}
+
+/// The id of a day's chat. The first is the day's; a later one is made when
+/// you deleted the one before.
+fn day_chat_id(day: chrono::NaiveDate, nth: u32) -> String {
+    match nth {
+        0 => crate::ids::generate_id(crate::ids::CHAT_PREFIX, &["said", &day.to_string()]),
+        n => crate::ids::generate_id(crate::ids::CHAT_PREFIX, &["said", &day.to_string(), &n.to_string()]),
+    }
 }
 
 /// The chat for the day a question was asked, in the owner's zone, made on
 /// the day's first question. Its name is the day's, "Said on Tuesday", and
-/// chat titling leaves it.
+/// chat titling leaves it. A chat you deleted is not written into: the
+/// next question that day makes a new one.
 async fn day_chat(pool: &PgPool, at: chrono::DateTime<chrono::Utc>, timezone: &str) -> crate::error::Result<String> {
     let zone: chrono_tz::Tz = timezone.parse().unwrap_or(chrono_tz::UTC);
     let day = at.with_timezone(&zone).date_naive();
-    let id = day_chat_id(day);
-    sqlx::query(
-        "INSERT INTO app_chats (id, title, title_source, message_count) VALUES ($1, $2, 'settled', 0) \
-         ON CONFLICT (id) DO NOTHING",
-    )
-    .bind(&id)
-    .bind(format!("Said on {}", day.format("%A")))
-    .execute(pool)
-    .await?;
-    Ok(id)
+    for nth in 0..20 {
+        let id = day_chat_id(day, nth);
+        sqlx::query(
+            "INSERT INTO app_chats (id, title, title_source, message_count) VALUES ($1, $2, 'settled', 0) \
+             ON CONFLICT (id) DO NOTHING",
+        )
+        .bind(&id)
+        .bind(format!("Said on {}", day.format("%A")))
+        .execute(pool)
+        .await?;
+        let deleted: bool = sqlx::query_scalar("SELECT deleted_at IS NOT NULL FROM app_chats WHERE id = $1")
+            .bind(&id)
+            .fetch_one(pool)
+            .await?;
+        if !deleted {
+            return Ok(id);
+        }
+    }
+    Err(crate::error::Error::Other("every chat for that day was deleted".into()))
 }
 
 /// Whether a message with this id is already stored.
@@ -213,7 +287,7 @@ mod tests {
             all = messages(&pool).await;
         }
         let said = |role: &str, content: &str| ("Said on Thursday".to_string(), role.to_string(), content.to_string());
-        assert_eq!(all, [said("user", "What time is the dentist on Monday?"), said("assistant", NO_ANSWER)]);
+        assert_eq!(all, [said("user", "Heard at 9:30 pm: “What time is the dentist on Monday?”"), said("assistant", NO_ANSWER)]);
     }
 
     /// The day's chat is made once, named for the day, and chat titling
@@ -229,6 +303,58 @@ mod tests {
         assert_eq!((title.as_str(), source.as_str()), ("Said on Thursday", "settled"));
         assert_ne!(day_chat(&pool, thursday + chrono::Duration::days(1), "UTC").await.unwrap(), first);
         assert!(!has_message(&pool, "said_1").await.unwrap());
+    }
+
+    /// A day's chat you deleted is not written into: the day's next question
+    /// makes a new one.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_deleted_day_chat_gets_no_more_questions(pool: PgPool) {
+        let thursday: chrono::DateTime<chrono::Utc> = "2030-01-03T18:00:00Z".parse().unwrap();
+        let first = day_chat(&pool, thursday, "UTC").await.unwrap();
+        sqlx::query("UPDATE app_chats SET deleted_at = now() WHERE id = $1").bind(&first).execute(&pool).await.unwrap();
+        let next = day_chat(&pool, thursday, "UTC").await.unwrap();
+        assert_ne!(next, first);
+        assert_eq!(day_chat(&pool, thursday, "UTC").await.unwrap(), next, "and then that one is the day's");
+    }
+
+    /// An answer a restart cut off is started again once, and an answer
+    /// already written is not written again.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn an_answer_a_restart_cut_off_is_started_again(pool: PgPool) {
+        sqlx::query(
+            "INSERT INTO data_communication_transcription (id, text, started_at, source_stream_id, source_table, source_provider) \
+             VALUES ('tr_1', 'Virtues, when is the dentist?', now() - interval '1 hour', 'rec_1', 'stream_ios_microphone', 'ios')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let source = "/record/communication_transcription/tr_1";
+        sqlx::query("INSERT INTO app_skills (id, name, owner, agent, triggers) VALUES ($1, $1, 'system', 'Answer it.', '[\"message\"]')")
+            .bind(ANSWER_SKILL)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO app_skill_runs (id, skill_id, status, trigger, message, said_source, error) \
+             VALUES ('run_cut', $1, 'error', 'message', 'When is the dentist?', $2, 'interrupted by restart')",
+        )
+        .bind(ANSWER_SKILL)
+        .bind(source)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let deps = RunnerDeps { db: pool.clone(), yjs: YjsState::new(pool.clone()) };
+        let has_answer = || async { has_message(&pool, &answer_id(Some(source), "When is the dentist?")).await.unwrap() };
+
+        assert_eq!(resume_cut_off(deps.clone()).await.unwrap(), 1);
+        for _ in 0..100 {
+            if has_answer().await {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(has_answer().await, "the answer was written");
+        assert_eq!(resume_cut_off(deps).await.unwrap(), 0, "and is not written twice");
     }
 
     #[sqlx::test(migrations = "./migrations")]

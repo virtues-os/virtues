@@ -79,7 +79,7 @@ pub async fn listeners(pool: &PgPool) -> crate::error::Result<Vec<Listener>> {
     .await?)
 }
 
-pub async fn tell(pool: &PgPool, yjs: Option<&crate::server::yjs::YjsState>, args: &Value) -> ToolResult {
+pub async fn tell(pool: &PgPool, yjs: Option<&crate::server::yjs::YjsState>, args: &Value, context: &ToolContext) -> ToolResult {
     let can_listen = match listeners(pool).await {
         Ok(list) => list,
         Err(e) => return ToolResult::error(e.to_string()),
@@ -99,7 +99,7 @@ pub async fn tell(pool: &PgPool, yjs: Option<&crate::server::yjs::YjsState>, arg
         ));
     }
     let source = match args.get("source").and_then(Value::as_str) {
-        Some(route) => match super::tasks::record_source(pool, route).await {
+        Some(route) => match super::tasks::record_source(pool, route).await.and_then(|r| context.from_this_run(&r).map(|_| r)) {
             Ok(route) => Some(route),
             Err(e) => return ToolResult::error(e),
         },
@@ -137,16 +137,55 @@ pub async fn tell(pool: &PgPool, yjs: Option<&crate::server::yjs::YjsState>, arg
 /// with the recording it was heard in, in its own task. The future is boxed
 /// with a named type: a skill's run starts this, and this starts a skill's
 /// run.
+///
+/// A skill runs once at a time, and a start that finds it running is
+/// skipped. A request is not dropped that way: it waits for the running one
+/// to end, checking every [`WAIT_STEP`], for [`WAIT_AT_MOST`] at most.
 fn start_later(deps: crate::skill_runner::RunnerDeps, skill: String, request: String, source: Option<String>) {
     let work: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> = Box::pin(async move {
         let payload = json!({ "message": request, "said": true, "source": source });
-        match crate::skill_runner::run_skill(&deps, &skill, "message", Some(&payload)).await {
-            Ok(run) => tracing::info!(skill_id = %skill, status = ?run.status, "a spoken request was passed to a skill"),
-            Err(e) => tracing::error!(skill_id = %skill, error = %e, "a spoken request could not start its skill"),
+        let mut waited = std::time::Duration::ZERO;
+        loop {
+            match crate::scheduler::skills::has_active_run(&deps.db, &skill).await {
+                Ok(true) if waited < WAIT_AT_MOST => {
+                    tokio::time::sleep(WAIT_STEP).await;
+                    waited += WAIT_STEP;
+                    continue;
+                }
+                Ok(true) => tracing::warn!(skill_id = %skill, "a spoken request waited for its skill's running run, which did not end; starting anyway"),
+                Ok(false) => {}
+                Err(e) => tracing::warn!(skill_id = %skill, error = %e, "could not check whether the skill is running"),
+            }
+            match crate::skill_runner::run_skill(&deps, &skill, "message", Some(&payload)).await {
+                Ok(run) if run.status == crate::skill_runner::SkillRunStatus::Skipped
+                    && run.summary == crate::skill_runner::STILL_RUNNING
+                    && waited < WAIT_AT_MOST =>
+                {
+                    // Another start got in first: wait for it too.
+                    tokio::time::sleep(WAIT_STEP).await;
+                    waited += WAIT_STEP;
+                }
+                Ok(run) => {
+                    tracing::info!(skill_id = %skill, status = ?run.status, summary = %run.summary, "a spoken request was passed to a skill");
+                    return;
+                }
+                Err(e) => {
+                    tracing::error!(skill_id = %skill, error = %e, "a spoken request could not start its skill");
+                    return;
+                }
+            }
         }
     });
     tokio::spawn(work);
 }
+
+/// How often a request waiting for its skill checks again. Shorter in tests,
+/// which wait for it.
+const WAIT_STEP: std::time::Duration =
+    if cfg!(test) { std::time::Duration::from_millis(200) } else { std::time::Duration::from_secs(15) };
+
+/// How long a request waits for its skill's running run to end.
+const WAIT_AT_MOST: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 /// How long an offered task stays in the Inbox. What was said a week ago is
 /// done or forgotten.
@@ -159,7 +198,7 @@ pub async fn suggest(pool: &PgPool, args: &Value, context: &ToolContext) -> Tool
     let Some(route) = args.get("source").and_then(Value::as_str) else {
         return ToolResult::error("Pass `source`: the record they said it in. A suggestion names what it rests on.");
     };
-    let source = match super::tasks::record_source(pool, route).await {
+    let source = match super::tasks::record_source(pool, route).await.and_then(|r| context.from_this_run(&r).map(|_| r)) {
         Ok(route) => route,
         Err(e) => return ToolResult::error(e),
     };
@@ -214,6 +253,16 @@ fn sentence(source: &str, said_at: Option<chrono::DateTime<chrono_tz::Tz>>, titl
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A run's tools may cite only the records its gate handed it; outside
+    /// such a run any record passes.
+    #[test]
+    fn a_run_cites_only_the_records_it_was_given() {
+        let given = ToolContext { run_sources: Some(vec!["/record/communication_transcription/tr_1".into()]), ..Default::default() };
+        assert!(given.from_this_run("/record/communication_transcription/tr_1").is_ok());
+        assert!(given.from_this_run("/record/communication_transcription/tr_2").is_err());
+        assert!(ToolContext::default().from_this_run("/record/communication_transcription/tr_2").is_ok());
+    }
 
     #[test]
     fn a_suggestion_says_where_it_came_from() {
@@ -315,17 +364,17 @@ mod tests {
         skill(&pool, "old-log", "user", Some("Log it."), false).await;
         skill(&pool, "water-chart", "user", None, true).await;
 
-        let listed = tell(&pool, None, &json!({})).await;
+        let listed = tell(&pool, None, &json!({}), &ToolContext::default()).await;
         let names: Vec<&str> = listed.data["skills"].as_array().unwrap().iter().filter_map(|s| s["skill"].as_str()).collect();
         assert_eq!(names, ["trip-budget", "water-log"]);
 
         for not_theirs in ["morning-brief", "old-log", "water-chart", "nothing"] {
-            let refused = tell(&pool, None, &json!({ "skill": not_theirs, "request": "log two glasses of water" })).await;
+            let refused = tell(&pool, None, &json!({ "skill": not_theirs, "request": "log two glasses of water" }), &ToolContext::default()).await;
             assert!(!refused.success, "{not_theirs} should be refused");
         }
-        assert!(!tell(&pool, None, &json!({ "skill": "water-log" })).await.success, "a request is needed");
+        assert!(!tell(&pool, None, &json!({ "skill": "water-log" }), &ToolContext::default()).await.success, "a request is needed");
 
-        let started = tell(&pool, None, &json!({ "skill": "water-log", "request": "log two glasses of water" })).await;
+        let started = tell(&pool, None, &json!({ "skill": "water-log", "request": "log two glasses of water" }), &ToolContext::default()).await;
         assert!(started.success, "{:?}", started.error);
         let mut said: Option<String> = None;
         for _ in 0..100 {
@@ -376,14 +425,16 @@ mod tests {
             }
         };
 
-        assert_eq!(tell(&pool, None, &ask("tr_1")).await.data["started"], true);
+        assert_eq!(tell(&pool, None, &ask("tr_1"), &ToolContext::default()).await.data["started"], true);
         assert_eq!(runs_from("tr_1").await, 1);
-        let again = tell(&pool, None, &ask("tr_1")).await;
+        let again = tell(&pool, None, &ask("tr_1"), &ToolContext::default()).await;
         assert_eq!((again.data["started"].clone(), again.data["already_started"].clone()), (json!(false), json!(true)));
 
-        assert_eq!(tell(&pool, None, &ask("tr_2")).await.data["started"], true, "another recording is a new request");
+        // The skill may still be running the first request; the second
+        // waits for it and is not dropped.
+        assert_eq!(tell(&pool, None, &ask("tr_2"), &ToolContext::default()).await.data["started"], true, "another recording is a new request");
         assert_eq!(runs_from("tr_2").await, 1);
-        let refused = tell(&pool, None, &json!({ "skill": "water-log", "request": "log water", "source": "/record/communication_transcription/tr_none" })).await;
+        let refused = tell(&pool, None, &json!({ "skill": "water-log", "request": "log water", "source": "/record/communication_transcription/tr_none" }), &ToolContext::default()).await;
         assert!(!refused.success, "a made-up source is refused");
     }
 

@@ -286,7 +286,7 @@ async fn prepare_run(
         return Ok(PrepareOutcome::Early(SkillRunResult {
             run_id: Some(run.id),
             status: SkillRunStatus::Skipped,
-            summary: "previous run still active".to_string(),
+            summary: STILL_RUNNING.to_string(),
             error: None,
         }));
     }
@@ -430,6 +430,11 @@ async fn execute_prepared(
     run_ended(&deps, &skill_id, taken.as_ref(), &result, said).await;
     result
 }
+
+/// The summary of a start skipped because the skill's last run is still
+/// going. A caller that must not drop its start waits and tries again
+/// (`tools::heard::tell`).
+pub const STILL_RUNNING: &str = "previous run still active";
 
 /// Whether a run was started by something said near the owner's phone and
 /// passed on by `tools::heard::tell` or `tools::answers::answer`. Anyone
@@ -639,6 +644,9 @@ async fn execute_prepared_inner(
     let schema = skills::skill_schema_name(&action.id);
     let mut sql_context: Option<String> = None;
     let mut gate_rows: Option<serde_json::Value> = None;
+    // The records the gate handed the run, when its rows name them in a
+    // `source` column. The run's tools may only cite these.
+    let mut run_sources: Option<Vec<String>> = None;
     // `each: thread`: one pass of the prompt per thread the gate returns. A
     // run started for one thread names it in its payload and skips the gate.
     let each_thread = action.config.get("each").and_then(|v| v.as_str()) == Some("thread");
@@ -698,6 +706,11 @@ async fn execute_prepared_inner(
                 if result.total > 0 {
                     sql_context = Some(result.for_prompt());
                     gate_rows = Some(result.for_program());
+                    let named: Vec<String> =
+                        result.rows.iter().filter_map(|r| r.get("source").and_then(|v| v.as_str()).map(str::to_string)).collect();
+                    if !named.is_empty() {
+                        run_sources = Some(named);
+                    }
                 }
             }
         }
@@ -773,6 +786,7 @@ async fn execute_prepared_inner(
                 message.as_deref(),
                 None,
                 said,
+                run_sources.clone(),
             )
             .await
         };
@@ -786,7 +800,7 @@ async fn execute_prepared_inner(
                         true
                     }
                 };
-                match agent_outcome(agent_result, subprocess_summary.clone(), made_rows) {
+                match agent_outcome(agent_result, subprocess_summary.clone(), made_rows, batch.is_some()) {
                     AgentOutcome::Quiet => {
                         if let Err(e) = skills::complete_run(&deps.db, &run_id, "skipped", steps, None, Some("Nothing to say.")).await {
                             tracing::error!(skill_id, error = %e, "complete_run failed after a quiet run");
@@ -818,14 +832,22 @@ async fn execute_prepared_inner(
                             error: Some(msg),
                         };
                     }
-                    AgentOutcome::BudgetExceeded(reason) => {
+                    AgentOutcome::BudgetExceeded { reason, reply } => {
+                        // The model answers on the step a ceiling makes its last.
+                        // That answer is the run's summary, with the reason beside
+                        // it as the error, so a caller that needs the words
+                        // (`tools::answers`) still has them.
+                        let (summary, error) = match reply {
+                            Some(reply) => (reply, Some(reason)),
+                            None => (reason, None),
+                        };
                         if let Err(e) = skills::complete_run(
                             &deps.db,
                             &run_id,
                             "budget_exceeded",
                             steps,
-                            None,
-                            Some(&reason),
+                            error.as_deref(),
+                            Some(&summary),
                         )
                         .await
                         {
@@ -834,8 +856,8 @@ async fn execute_prepared_inner(
                         return SkillRunResult {
                             run_id: Some(run_id),
                             status: SkillRunStatus::BudgetExceeded,
-                            summary: reason,
-                            error: None,
+                            summary,
+                            error,
                         };
                     }
                     AgentOutcome::Success(summary) => {
@@ -909,6 +931,7 @@ async fn run_each_thread(
         message: None,
         cost_micros: 0,
         budget_stopped: None,
+        step_stopped: None,
         error: None,
         pages_written: 0,
     };
@@ -934,6 +957,7 @@ async fn run_each_thread(
             Some(&message),
             Some(thread_id),
             false,
+            None,
         )
         .await;
         crate::thread_pass::close(&deps.db, thread_id).await?;
@@ -976,7 +1000,9 @@ fn is_nothing_to_do(reply: &str) -> bool {
 #[derive(Debug, PartialEq)]
 enum AgentOutcome {
     Failed(String),
-    BudgetExceeded(String),
+    /// A ceiling stopped it: why, and what the model answered on its last
+    /// step, when it answered.
+    BudgetExceeded { reason: String, reply: Option<String> },
     Success(String),
     /// It ended with nothing to say and made nothing, so it is recorded as
     /// skipped and adds no Inbox item.
@@ -989,16 +1015,26 @@ enum AgentOutcome {
 /// An error wins over a ceiling stop: it is the reason the work is missing.
 /// A ceiling stop is partial by definition, so it is neither success nor
 /// failure.
+///
+/// The step ceiling counts as a ceiling stop only for a run that was handed
+/// a data trigger's rows (`rows_handed`): its stop gives the rows back, and
+/// the next run reads the ones it did not reach. Any other run that used its
+/// last step answered with what it had, which is its result.
 fn agent_outcome(
     result: crate::agent::skill_runner::AgentLoopResult,
     subprocess_summary: Option<String>,
     made_rows: bool,
+    rows_handed: bool,
 ) -> AgentOutcome {
     if let Some(msg) = result.error {
         return AgentOutcome::Failed(msg);
     }
+    let reply = result.message.clone().filter(|m| !m.trim().is_empty());
     if let Some(reason) = result.budget_stopped {
-        return AgentOutcome::BudgetExceeded(reason);
+        return AgentOutcome::BudgetExceeded { reason, reply };
+    }
+    if let (Some(reason), true) = (result.step_stopped.clone(), rows_handed) {
+        return AgentOutcome::BudgetExceeded { reason, reply };
     }
     let said = result.message.filter(|m| !m.trim().is_empty()).or(subprocess_summary.filter(|s| !s.trim().is_empty()));
     match said {
@@ -2490,9 +2526,29 @@ mod tests {
             message: message.map(str::to_string),
             cost_micros: 0,
             budget_stopped: budget_stopped.map(str::to_string),
+            step_stopped: None,
             error: error.map(str::to_string),
             pages_written: 0,
         }
+    }
+
+    /// A run handed a data trigger's rows that runs out of steps gives them
+    /// back, because it may not have reached them all. Any other run that
+    /// used its last step answered with what it had.
+    #[test]
+    fn the_step_limit_stops_a_run_over_rows_and_no_other() {
+        let at_limit = || crate::agent::skill_runner::AgentLoopResult {
+            step_stopped: Some("stopped at the step limit after 6 steps".into()),
+            ..loop_result(Some("Added: Water the ferns."), None, None)
+        };
+        assert_eq!(
+            agent_outcome(at_limit(), None, true, true),
+            AgentOutcome::BudgetExceeded {
+                reason: "stopped at the step limit after 6 steps".into(),
+                reply: Some("Added: Water the ferns.".into())
+            }
+        );
+        assert_eq!(agent_outcome(at_limit(), None, true, false), AgentOutcome::Success("Added: Water the ferns.".into()));
     }
 
     /// A model stream that errors ends the loop quietly with zero steps. That
@@ -2502,36 +2558,36 @@ mod tests {
     fn a_model_error_is_a_failed_run() {
         let r = loop_result(None, None, Some("no virtues_api key"));
         assert_eq!(
-            agent_outcome(r, Some("subprocess said hi".into()), false),
+            agent_outcome(r, Some("subprocess said hi".into()), false, false),
             AgentOutcome::Failed("no virtues_api key".into())
         );
 
         // Partial text before the error does not rescue it.
         let r = loop_result(Some("half a"), None, Some("stream reset"));
-        assert_eq!(agent_outcome(r, None, false), AgentOutcome::Failed("stream reset".into()));
+        assert_eq!(agent_outcome(r, None, false, false), AgentOutcome::Failed("stream reset".into()));
 
         // Nor does a ceiling stop: the error is why the work is missing.
         let r = loop_result(None, Some("ceiling"), Some("upstream 500"));
-        assert_eq!(agent_outcome(r, None, false), AgentOutcome::Failed("upstream 500".into()));
+        assert_eq!(agent_outcome(r, None, false, false), AgentOutcome::Failed("upstream 500".into()));
     }
 
     #[test]
     fn a_clean_finish_is_success_and_a_ceiling_is_neither() {
         assert_eq!(
-            agent_outcome(loop_result(Some("done"), None, None), Some("sub".into()), false),
+            agent_outcome(loop_result(Some("done"), None, None), Some("sub".into()), false, false),
             AgentOutcome::Success("done".into())
         );
         assert_eq!(
-            agent_outcome(loop_result(None, None, None), Some("sub".into()), false),
+            agent_outcome(loop_result(None, None, None), Some("sub".into()), false, false),
             AgentOutcome::Success("sub".into())
         );
         assert_eq!(
-            agent_outcome(loop_result(Some("x"), Some("ceiling"), None), None, false),
-            AgentOutcome::BudgetExceeded("ceiling".into())
+            agent_outcome(loop_result(Some("x"), Some("ceiling"), None), None, false, false),
+            AgentOutcome::BudgetExceeded { reason: "ceiling".into(), reply: Some("x".into()) }
         );
         // Nothing said and nothing made is quiet; rows written are something.
-        assert_eq!(agent_outcome(loop_result(Some("  "), None, None), None, false), AgentOutcome::Quiet);
-        assert_eq!(agent_outcome(loop_result(None, None, None), None, true), AgentOutcome::Success(String::new()));
+        assert_eq!(agent_outcome(loop_result(Some("  "), None, None), None, false, false), AgentOutcome::Quiet);
+        assert_eq!(agent_outcome(loop_result(None, None, None), None, true, false), AgentOutcome::Success(String::new()));
     }
 
     /// The vault master key must never be granted by the blanket passthrough.

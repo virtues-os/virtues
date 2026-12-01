@@ -17,6 +17,8 @@
 //!     task stays, without its source link or the words copied into it;
 //!   - takes it out of every note you asked for out loud
 //!     (`forget_note_sources`): the note stays and no longer names it;
+//!   - takes the words out of the runs a spoken request started
+//!     (`forget_said_runs`): the run stays, without the request and its reply;
 //!   - deletes the files it owns: a message's attachments, a recording's
 //!     audio.
 //!
@@ -966,7 +968,8 @@ async fn delete_batch(
     let routes = record_routes(table, ids);
     let quotes = forget_quotes(&mut tx, &routes).await?
         + forget_task_sources(&mut tx, &routes).await?
-        + forget_note_sources(&mut tx, &routes).await?;
+        + forget_note_sources(&mut tx, &routes).await?
+        + forget_said_runs(&mut tx, &routes).await?;
     let records = sqlx::query(&format!("DELETE FROM public.{} WHERE id = ANY($1)", table.name))
         .bind(ids)
         .execute(&mut *tx)
@@ -1073,19 +1076,48 @@ async fn forget_quotes(tx: &mut Transaction<'_, Postgres>, routes: &[String]) ->
 /// assistant wrote them from the record and nobody has edited them since. A
 /// task a skill made from a transcript holds the words said in its notes, so
 /// without this they would outlive the recording.
+///
+/// A repeating task's next one carries the first one's source and notes, so
+/// whether the assistant wrote them, or anyone edited them, is read along
+/// the chain of tasks each one repeats.
 async fn forget_task_sources(tx: &mut Transaction<'_, Postgres>, routes: &[String]) -> Result<u64> {
     if routes.is_empty() {
         return Ok(0);
     }
     Ok(sqlx::query(
-        "UPDATE app_tasks t SET source_url = NULL, \
-                notes = CASE WHEN EXISTS (SELECT 1 FROM app_task_events e \
-                                           WHERE e.task_id = t.id AND e.kind = 'created' AND e.author = 'assistant') \
-                              AND NOT EXISTS (SELECT 1 FROM app_task_events e \
-                                               WHERE e.task_id = t.id AND e.kind = 'edited' AND e.body ? 'notes') \
-                             THEN NULL ELSE notes END, \
+        "WITH RECURSIVE chain (task_id, id, up) AS ( \
+              SELECT t.id, t.id, t.recurred_from_id FROM app_tasks t WHERE t.source_url = ANY($1) \
+              UNION ALL \
+              SELECT c.task_id, p.id, p.recurred_from_id FROM app_tasks p JOIN chain c ON p.id = c.up \
+         ), written AS ( \
+              SELECT c.task_id, \
+                     coalesce(bool_or(e.kind = 'created' AND e.author = 'assistant'), false) AS by_assistant, \
+                     coalesce(bool_or(e.kind = 'edited' AND e.body ? 'notes'), false) AS notes_edited \
+                FROM chain c LEFT JOIN app_task_events e ON e.task_id = c.id \
+               GROUP BY c.task_id \
+         ) \
+         UPDATE app_tasks t SET source_url = NULL, \
+                notes = CASE WHEN w.by_assistant AND NOT w.notes_edited THEN NULL ELSE t.notes END, \
                 updated_at = now() \
-          WHERE source_url = ANY($1)",
+           FROM written w WHERE w.task_id = t.id",
+    )
+    .bind(routes)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected())
+}
+
+/// Take the deleted records out of the runs a spoken request started: a
+/// request passed to one of your skills, or a question passed to the
+/// answering skill. Each run keeps the words it was given and what it
+/// replied, and names the recording they were heard in (`said_source`). The
+/// run stays, so its history and cost are still there, without the words.
+async fn forget_said_runs(tx: &mut Transaction<'_, Postgres>, routes: &[String]) -> Result<u64> {
+    if routes.is_empty() {
+        return Ok(0);
+    }
+    Ok(sqlx::query(
+        "UPDATE app_skill_runs SET message = NULL, result_summary = NULL, said_source = NULL WHERE said_source = ANY($1)",
     )
     .bind(routes)
     .execute(&mut **tx)
@@ -1598,6 +1630,60 @@ mod tests {
                 ("Buy fern food".to_string(), Some("The big pot too.".to_string()), None),
             ]
         );
+    }
+
+    /// A repeating task's next one carries the words said, and a run a
+    /// spoken request started keeps the request and its reply. Deleting the
+    /// recording takes the words out of both. Every line is invented.
+    #[sqlx::test]
+    async fn a_deleted_recording_takes_its_words_from_the_next_task_and_the_runs(pool: PgPool) {
+        sqlx::query(
+            "INSERT INTO data_communication_transcription (id, text, started_at, source_stream_id, source_table, source_provider) \
+             VALUES ('tr_1', 'Virtues, remind me every week to water the ferns.', '2026-03-03T10:00:00Z', 'ios:mic:1', 'stream_ios_microphone', 'ios')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let source = "/record/communication_transcription/tr_1";
+        let assistant = crate::api::tasks::Writer { author: crate::api::tasks::Actor::Assistant, chat_id: None };
+        let made = crate::api::tasks::create_tasks(
+            &pool,
+            vec![crate::api::tasks::NewTask {
+                title: "Water the ferns".into(),
+                notes: Some("\"Virtues, remind me every week to water the ferns.\"".into()),
+                source_url: Some(source.into()),
+                recur_every: Some(1),
+                recur_unit: Some("week".into()),
+                ..Default::default()
+            }],
+            crate::api::tasks::Origin::Chat,
+            &assistant,
+        )
+        .await
+        .unwrap();
+        let owner = crate::api::tasks::Writer { author: crate::api::tasks::Actor::Owner, chat_id: None };
+        let done = crate::api::tasks::TaskPatch { status: Some(crate::api::tasks::Status::Done), ..Default::default() };
+        crate::api::tasks::update_task(&pool, &made[0].id, done, &owner).await.unwrap();
+        sqlx::query(
+            "INSERT INTO app_skill_runs (id, status, trigger, message, result_summary, said_source) \
+             VALUES ('run_1', 'success', 'message', 'log two glasses of water', 'Logged two glasses.', $1)",
+        )
+        .bind(source)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        delete_rows(&pool, "data_communication_transcription", &["tr_1".to_string()]).await.unwrap();
+        let tasks: Vec<(Option<String>, Option<String>, bool)> =
+            sqlx::query_as("SELECT notes, source_url, recurred_from_id IS NOT NULL FROM app_tasks ORDER BY created_at, id")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(tasks.len(), 2, "the first one, done, and the next one");
+        assert!(tasks.iter().all(|(notes, source, _)| notes.is_none() && source.is_none()), "{tasks:?}");
+        let run: (Option<String>, Option<String>, Option<String>) =
+            sqlx::query_as("SELECT message, result_summary, said_source FROM app_skill_runs WHERE id = 'run_1'").fetch_one(&pool).await.unwrap();
+        assert_eq!(run, (None, None, None));
     }
 
     async fn deletion(pool: &PgPool, id: &str, status: &str, approved: Option<&str>) {

@@ -42,7 +42,7 @@ pub async fn add(pool: &PgPool, editor: &PageEditorTool, args: &Value, context: 
         return ToolResult::error(format!("A note is at most {MAX_CHARS} characters. Keep what they asked to have noted."));
     }
     let source = match args.get("source").and_then(Value::as_str) {
-        Some(route) => match super::tasks::record_source(pool, route).await {
+        Some(route) => match super::tasks::record_source(pool, route).await.and_then(|r| context.from_this_run(&r).map(|_| r)) {
             Ok(route) => Some(route),
             Err(e) => return ToolResult::error(e),
         },

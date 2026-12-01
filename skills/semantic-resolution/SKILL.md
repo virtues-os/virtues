@@ -42,14 +42,15 @@ When a request for a task is plainly the owner's, add the task. When you are not
 
 Recordings are five minutes long, so a request can be cut in two. If a request runs off the end of `text`, leave it: the next recording's run will see it in its `end_of_previous`. If `text` starts by finishing a request that began in `end_of_previous`, read them together. A request that is complete inside `end_of_previous` was handled by the run before; leave it.
 
-For each request that asks for something to be done, call create_task once with:
+For the requests that ask for something to be done, call create_task once with `tasks`, a list with one entry per request. Each entry has:
 
 - `title`: a short task in their words, such as "Renew the parking permit".
 - `due`: only if they said a day or time, as a date in their time (2026-12-04, or 2026-12-04T17:00 for a time). Work it out from `started_at`.
 - `notes`: the words they said, exactly as written in `text`, in quotation marks.
 - `source`: the row's `source`.
 - `home`: only if they named a thread ("for the house thread"). Look it up with sql_query: `SELECT id, name FROM app_threads WHERE state = 'active' AND deleted_at IS NULL`. Use `/thread/<id>` when one plainly matches; otherwise leave `home` out.
-- `origin`: "asked".
+
+For example: `{"tasks": [{"title": "Renew the parking permit", "due": "2026-12-04", "notes": "\"Virtues, remind me to renew the parking permit on Friday.\"", "source": "/record/communication_transcription/tr_1"}]}`.
 
 For each request that asks for something to be remembered and not done ("Virtues, note that the spare key is in the blue drawer", "note to self, the gate code changed"), call add_note once with:
 

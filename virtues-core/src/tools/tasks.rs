@@ -58,7 +58,7 @@ pub async fn create(pool: &PgPool, args: &Value, context: &ToolContext) -> ToolR
             (Err(e), _) | (_, Err(e)) => return ToolResult::error(e),
         };
         let source = match item.get("source").and_then(Value::as_str) {
-            Some(route) => match record_source(pool, route).await {
+            Some(route) => match record_source(pool, route).await.and_then(|r| context.from_this_run(&r).map(|_| r)) {
                 Ok(route) => Some(route),
                 Err(e) => return ToolResult::error(e),
             },

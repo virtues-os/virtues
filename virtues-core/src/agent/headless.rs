@@ -49,6 +49,9 @@ pub struct HeadlessOutcome {
     /// Set when the spend ceiling stopped the loop before it finished.
     /// Nothing broke: a limit the owner set was reached.
     pub budget_stopped: Option<String>,
+    /// Set when the step ceiling ended the loop. The model answered on its
+    /// last step with what it had, so the work may be partial.
+    pub step_stopped: Option<String>,
     /// Set when the model stream reported an error (no key, an upstream
     /// failure, a tool loop that died). The loop ends quietly after an error
     /// event, so without this a run that never reached the model looks like
@@ -195,6 +198,9 @@ pub async fn run_headless_with(
                     total_steps.max(1),
                     if total_steps == 1 { "" } else { "s" }
                 ));
+            }
+            crate::agent::AgentEvent::Done { total_steps, finish_reason: crate::agent::FinishReason::MaxSteps } => {
+                out.step_stopped = Some(format!("stopped at the step limit after {total_steps} steps"));
             }
             crate::agent::AgentEvent::Error { message, .. } => {
                 tracing::error!(label, error = %message, "headless run error");
