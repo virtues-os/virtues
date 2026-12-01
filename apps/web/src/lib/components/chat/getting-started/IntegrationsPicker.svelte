@@ -11,8 +11,8 @@
 -->
 <script lang="ts">
 	import Icon from "$lib/components/Icon.svelte";
-	import DevicePairModal from "$lib/components/sources/DevicePairModal.svelte";
-	import ApiKeyConnectModal from "$lib/components/sources/ApiKeyConnectModal.svelte";
+	import type DevicePairModalType from "$lib/components/sources/DevicePairModal.svelte";
+	import type ApiKeyConnectModalType from "$lib/components/sources/ApiKeyConnectModal.svelte";
 	import { connectIntent, reloadOnReturn } from "$lib/components/sources/connectDispatch";
 	import { copyFor } from "$lib/components/onboarding/document/sources-copy";
 	import { isImportSource } from "$lib/imports";
@@ -34,6 +34,23 @@
 	// Modal state — one at a time, over the room.
 	let pair = $state<{ deviceType: "ios" | "mac"; displayName: string } | null>(null);
 	let apiKey = $state<SourceCatalogItem | null>(null);
+
+	// This picker sits in the chat home, which every launch draws first, so
+	// its two modals load the first time one is asked for and stay mounted,
+	// keeping their open and close animations. The pairing modal brings the
+	// whole pairing flow with it.
+	let DevicePairModal = $state<typeof DevicePairModalType | null>(null);
+	let ApiKeyConnectModal = $state<typeof ApiKeyConnectModalType | null>(null);
+	$effect(() => {
+		if (pair && !DevicePairModal) {
+			void import("$lib/components/sources/DevicePairModal.svelte").then((m) => (DevicePairModal = m.default));
+		}
+	});
+	$effect(() => {
+		if (apiKey && !ApiKeyConnectModal) {
+			void import("$lib/components/sources/ApiKeyConnectModal.svelte").then((m) => (ApiKeyConnectModal = m.default));
+		}
+	});
 
 	async function load() {
 		try {
@@ -149,25 +166,29 @@
 	{/if}
 </div>
 
-<DevicePairModal
-	deviceType={pair?.deviceType ?? "ios"}
-	displayName={pair?.displayName ?? ""}
-	open={pair !== null}
-	onClose={() => (pair = null)}
-	onSuccess={() => {
-		pair = null;
-		void refresh();
-	}}
-/>
-<ApiKeyConnectModal
-	source={apiKey}
-	open={apiKey !== null}
-	onClose={() => (apiKey = null)}
-	onSuccess={() => {
-		apiKey = null;
-		void refresh();
-	}}
-/>
+{#if DevicePairModal}
+	<DevicePairModal
+		deviceType={pair?.deviceType ?? "ios"}
+		displayName={pair?.displayName ?? ""}
+		open={pair !== null}
+		onClose={() => (pair = null)}
+		onSuccess={() => {
+			pair = null;
+			void refresh();
+		}}
+	/>
+{/if}
+{#if ApiKeyConnectModal}
+	<ApiKeyConnectModal
+		source={apiKey}
+		open={apiKey !== null}
+		onClose={() => (apiKey = null)}
+		onSuccess={() => {
+			apiKey = null;
+			void refresh();
+		}}
+	/>
+{/if}
 
 <style>
 	.picker {
