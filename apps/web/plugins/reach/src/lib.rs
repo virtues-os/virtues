@@ -901,7 +901,7 @@ impl ReachState {
       .await
       .map_err(|e| Error::Reach(format!("enroll failed: {e:#}")))?;
     let (nonce_status, nonce_body) =
-      virtues_reach_client::handoff::split_response(&nonce_resp).map_err(|e| Error::Reach(e.to_string()))?;
+      virtues_reach_client::http::split_response(&nonce_resp).map_err(|e| Error::Reach(e.to_string()))?;
     let proof = match virtues_reach_client::owner::parse_nonce_response(nonce_status, &nonce_body)
       .map_err(|e| Error::Reach(format!("{e:#}")))?
     {
@@ -927,12 +927,15 @@ impl ReachState {
       .await
       .map_err(|e| Error::Reach(format!("enroll failed: {e:#}")))?;
     let (status, body) =
-      virtues_reach_client::handoff::split_response(&resp).map_err(|e| Error::Reach(e.to_string()))?;
+      virtues_reach_client::http::split_response(&resp).map_err(|e| Error::Reach(e.to_string()))?;
     if status != 200 {
       // The box's own words, not a paraphrase — it distinguishes an unknown
       // kind from a malformed key, and the operator can act on that.
       return Err(Error::Reach(format!("box refused the enrollment ({status}): {body}")));
     }
+    // A code the phone could not pair from is worse than none: the phone
+    // would show as paired and never connect.
+    virtues_reach_client::handoff::check_enroll_reply(&body).map_err(|e| Error::Reach(e.to_string()))?;
 
     // The device row the box just created. The Add-device sheet polls for THIS
     // id to start reporting a `last_seen_at`, which is the only honest signal

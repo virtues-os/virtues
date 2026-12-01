@@ -19,6 +19,7 @@
 	import { veilMarks } from '$lib/wiki/dayArticle';
 	import { veiled } from '$lib/actions/veil';
 	import { veil } from '$lib/stores/veil.svelte';
+	import { prefetchOnHover } from '$lib/tabs/prefetch';
 
 	interface Props {
 		onOpenDay: (slug: string) => void;
@@ -137,7 +138,7 @@
 				<ol class="days">
 					{#each month.days as day (day.slug)}
 						<li>
-							<button class="day" onclick={() => onOpenDay(day.slug)}>
+							<button class="day" onclick={() => onOpenDay(day.slug)} {@attach prefetchOnHover(`/day/day_${day.slug}`)}>
 								<span class="day-date">{day.dayLabel}</span>
 								{#if day.lede}
 									<span

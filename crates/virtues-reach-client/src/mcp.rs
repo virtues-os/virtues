@@ -20,7 +20,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{anyhow, Context, Result};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
@@ -268,8 +268,9 @@ fn request_bytes(message: &Value, known_version: Option<&str>, extra: &[(String,
 /// carries none, for a request, becomes an error reply so the agent is not
 /// left waiting.
 fn replies(message: &Value, response: &[u8]) -> Vec<Value> {
-    match read_response(response) {
-        Ok((status, content_type, body)) => {
+    match crate::http::parse_response(response) {
+        Ok(crate::http::Response { status, content_type, body }) => {
+            let body = String::from_utf8_lossy(&body);
             let found = if content_type.starts_with("text/event-stream") {
                 event_stream_messages(&body)
             } else {
@@ -324,58 +325,6 @@ fn negotiated_version(message: &Value, replies: &[Value]) -> Option<String> {
         .iter()
         .find_map(|r| r.pointer("/result/protocolVersion").and_then(Value::as_str))
         .map(str::to_string)
-}
-
-/// Splits a raw HTTP/1 response into status, content type and body, undoing
-/// chunked transfer encoding.
-fn read_response(response: &[u8]) -> Result<(u16, String, String)> {
-    let split = response
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .ok_or_else(|| anyhow!("your server sent a malformed answer"))?;
-    let head = String::from_utf8_lossy(&response[..split]);
-    let mut lines = head.lines();
-    let status = lines
-        .next()
-        .and_then(|l| l.split_whitespace().nth(1))
-        .and_then(|c| c.parse::<u16>().ok())
-        .ok_or_else(|| anyhow!("your server sent a malformed status line"))?;
-    let mut content_type = String::new();
-    let mut chunked = false;
-    for line in lines {
-        let Some((key, value)) = line.split_once(':') else { continue };
-        let (key, value) = (key.trim().to_ascii_lowercase(), value.trim().to_ascii_lowercase());
-        if key == "content-type" {
-            content_type = value;
-        } else if key == "transfer-encoding" && value.contains("chunked") {
-            chunked = true;
-        }
-    }
-    let body = &response[split + 4..];
-    let body = if chunked { dechunk(body)? } else { body.to_vec() };
-    Ok((status, content_type, String::from_utf8_lossy(&body).into_owned()))
-}
-
-fn dechunk(mut body: &[u8]) -> Result<Vec<u8>> {
-    let mut out = Vec::new();
-    loop {
-        let line_end = body
-            .windows(2)
-            .position(|w| w == b"\r\n")
-            .ok_or_else(|| anyhow!("your server sent a malformed chunk"))?;
-        let size_text = String::from_utf8_lossy(&body[..line_end]);
-        let size = usize::from_str_radix(size_text.split(';').next().unwrap_or("").trim(), 16)
-            .context("read a chunk size")?;
-        body = &body[line_end + 2..];
-        if size == 0 {
-            return Ok(out);
-        }
-        if body.len() < size {
-            bail!("your server's answer ended inside a chunk");
-        }
-        out.extend_from_slice(&body[..size]);
-        body = body.get(size + 2..).unwrap_or(&[]);
-    }
 }
 
 #[cfg(test)]

@@ -943,90 +943,14 @@ fn reply(raw: &[u8]) -> Reply {
     }
 }
 
-/// Split a raw HTTP/1.1 response into its body, if the status is 2xx.
-///
-/// Separated from the socket so it can be tested — response framing is where
-/// hand-rolled HTTP goes wrong. It went wrong here: this used to take
-/// everything after the header terminator as the body, which is correct for
-/// exactly one of the three framings HTTP/1.1 allows. It happens to be the one
-/// the box uses today (a buffered `Body::from(bytes)` behind
-/// `Connection: close`), so the bug was invisible — and would have surfaced as
-/// "OTA stopped working" the day the tarball handler started streaming or
-/// anything added a compression layer, with chunk-size lines being fed to a
-/// gzip decoder.
-///
-/// All three framings, in the precedence RFC 9112 gives them:
-///   • `Transfer-Encoding: chunked` wins over any content-length;
-///   • `Content-Length` otherwise;
-///   • close-delimited (read to EOF) when neither is present.
+/// The body of a 2xx answer, or `None` for any other status or anything
+/// malformed or cut off. `virtues_reach_client::http` undoes the framing; the
+/// box can send any of the three HTTP/1.1 allows, and the tarball must not be
+/// unpacked with chunk-size lines inside it. A body cut off at
+/// `MAX_TARBALL_BYTES` is refused there as a short read.
 fn split_http_response(raw: &[u8]) -> Option<Vec<u8>> {
-    let head_end = raw.windows(4).position(|w| w == b"\r\n\r\n")?;
-    let head = std::str::from_utf8(&raw[..head_end]).ok()?;
-
-    let mut lines = head.split("\r\n");
-    let status = lines.next()?.split_whitespace().nth(1)?;
-    if !status.starts_with('2') {
-        return None;
-    }
-
-    let mut content_length: Option<usize> = None;
-    let mut chunked = false;
-    for line in lines {
-        // A line we cannot read is skipped, not fatal: refusing the whole
-        // response over one odd header would be a worse failure than ignoring
-        // it, and the framing headers we care about are the ones below.
-        let Some((name, value)) = line.split_once(':') else {
-            continue;
-        };
-        let value = value.trim();
-        if name.eq_ignore_ascii_case("content-length") {
-            content_length = value.parse().ok();
-        } else if name.eq_ignore_ascii_case("transfer-encoding") {
-            chunked = value
-                .split(',')
-                .any(|c| c.trim().eq_ignore_ascii_case("chunked"));
-        }
-    }
-
-    let body = &raw[head_end + 4..];
-    if chunked {
-        return dechunk(body);
-    }
-    match content_length {
-        // Shorter than advertised means the read was cut off — `MAX_TARBALL_BYTES`
-        // does exactly that at the cap. A truncated archive must not be
-        // reported as a body; the caller would unpack a torn bundle.
-        Some(n) if n <= body.len() => Some(body[..n].to_vec()),
-        Some(_) => None,
-        None => Some(body.to_vec()),
-    }
-}
-
-/// Reassemble a `Transfer-Encoding: chunked` body.
-///
-/// `None` for anything malformed or truncated, which the caller reads as "the
-/// box said nothing usable" — the same fail-safe every other path here takes.
-fn dechunk(mut body: &[u8]) -> Option<Vec<u8>> {
-    let mut out: Vec<u8> = Vec::new();
-    loop {
-        let eol = body.windows(2).position(|w| w == b"\r\n")?;
-        let line = std::str::from_utf8(&body[..eol]).ok()?;
-        // Chunk extensions (`1a;name=value`) are legal and ignorable.
-        let size = usize::from_str_radix(line.split(';').next()?.trim(), 16).ok()?;
-        body = &body[eol + 2..];
-        if size == 0 {
-            return Some(out);
-        }
-        if out.len().saturating_add(size) > MAX_TARBALL_BYTES {
-            return None;
-        }
-        // size + 2: the chunk, then its trailing CRLF.
-        if body.len() < size + 2 {
-            return None;
-        }
-        out.extend_from_slice(&body[..size]);
-        body = &body[size + 2..];
-    }
+    let r = virtues_reach_client::http::parse_response(raw).ok()?;
+    (200..300).contains(&r.status).then_some(r.body)
 }
 
 // ─── Serving ────────────────────────────────────────────────────────────────

@@ -11,7 +11,8 @@
  *     the prose leading, which would make it tower over body copy. Its width
  *     grows with its height, so it keeps its proportions at every size.
  *
- *  2. It glides between positions on the keyboard (105ms) instead of jumping.
+ *  2. It glides between positions on the keyboard (80ms) instead of jumping,
+ *     and snaps while a key is held down.
  *     The curve is front-loaded: it leaves fast and settles, because a
  *     symmetric curve at this duration feels like lag. Typed characters glide
  *     in 60ms, since keys land every 60 to 100ms at speed and a longer glide
@@ -108,8 +109,8 @@ class DrawnCaret {
 		this.schedule();
 	}
 
-	/** What moved the caret last: the CSS drops the glide for a pointer. */
-	setInput(kind: 'pointer' | 'typing' | 'keyboard') {
+	/** What moved the caret last: the CSS drops the glide for a pointer and a held key. */
+	setInput(kind: 'pointer' | 'typing' | 'keyboard' | 'held') {
 		this.bar.dataset.input = kind;
 	}
 
@@ -241,7 +242,8 @@ export function drawnCaret(): Extension {
 								return false;
 							},
 							keydown: (view, event) => {
-								carets.get(view)?.setInput(typingKey(event) ? 'typing' : 'keyboard');
+								// A held key repeats faster than any glide: the caret snaps.
+								carets.get(view)?.setInput(event.repeat ? 'held' : typingKey(event) ? 'typing' : 'keyboard');
 								return false;
 							},
 						},

@@ -27,7 +27,7 @@
 <script lang="ts">
 	import { onDestroy, onMount } from "svelte";
 	import { openExternal } from "$lib/tauri/bridge";
-	import { DevicePairing, DOWNLOADS_URL, handoffReason } from "$lib/devices/pairing.svelte";
+	import { DevicePairing, DOWNLOADS_URL, handoffReason, unreachableLine } from "$lib/devices/pairing.svelte";
 	import TextAction from "$lib/components/TextAction.svelte";
 	import SetupChoices from "./SetupChoices.svelte";
 	import SetupSplit from "./SetupSplit.svelte";
@@ -119,8 +119,8 @@
 						id: "pair",
 						title: "2. Pair it",
 						line: session.scanQr
-							? "In the app, choose Find my server, then Open the camera, and scan this."
-							: "In the app, choose Find my server, then Type the address and code.",
+							? "In the app, tap Begin Setup, then Open the camera, and scan this."
+							: "In the app, tap Begin Setup, then Type the address and code.",
 					},
 				]}
 				value={step}
@@ -174,6 +174,7 @@
 	</SetupSplit>
 
 	<p class="pair-wait" role="status">Waiting for your iPhone. The code works for five minutes.</p>
+	{#if session.unreachable}<p class="pair-note" role="alert">{unreachableLine(device)}</p>{/if}
 {:else}
 	<ol class="pair-steps">
 		<li>
@@ -194,6 +195,7 @@
 	</p>
 
 	<p class="pair-wait" role="status">Waiting for your {device}. The code works for five minutes.</p>
+	{#if session.unreachable}<p class="pair-note" role="alert">{unreachableLine(device)}</p>{/if}
 {/if}
 
 <style>

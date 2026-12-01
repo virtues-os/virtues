@@ -312,10 +312,29 @@ mod tests {
                 format!("{}/{name}", cfg.models_base),
                 format!("{}/{name}.sha256", cfg.models_base),
             ] {
-                match client.head(&url).send().await {
-                    Ok(resp) if resp.status().is_success() => {}
-                    Ok(resp) => missing.push(format!("{url} — HTTP {}", resp.status())),
-                    Err(e) => missing.push(format!("{url} — {e}")),
+                // A 4xx is an asset that is not there, which is what this
+                // audit is for. A 5xx or a failed request is GitHub having a
+                // moment, so it gets three tries before it counts.
+                let mut last = String::new();
+                for attempt in 0..3 {
+                    if attempt > 0 {
+                        tokio::time::sleep(std::time::Duration::from_secs(2 * attempt)).await;
+                    }
+                    match client.head(&url).send().await {
+                        Ok(resp) if resp.status().is_success() => {
+                            last.clear();
+                            break;
+                        }
+                        Ok(resp) if resp.status().is_client_error() => {
+                            last = format!("HTTP {}", resp.status());
+                            break;
+                        }
+                        Ok(resp) => last = format!("HTTP {}", resp.status()),
+                        Err(e) => last = e.to_string(),
+                    }
+                }
+                if !last.is_empty() {
+                    missing.push(format!("{url} — {last}"));
                 }
             }
         }

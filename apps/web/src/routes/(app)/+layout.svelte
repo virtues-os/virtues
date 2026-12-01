@@ -51,6 +51,8 @@
 		bundleUpdateReady,
 		shellIdentity,
 		canDictate,
+		canOpenInspector,
+		openInspector,
 	} from "$lib/tauri/bridge";
 	import { beginDictation, endDictation, dictationListening } from "$lib/tauri/dictation";
 	import { shortcuts } from "$lib/shortcuts/registry.svelte";
@@ -83,6 +85,25 @@
 	// browser treats as a refused drop, so a file let go outside every zone is
 	// not opened in the window. The root layout swallows a stray `drop` as a
 	// second guard. Hoisted to component scope so onDestroy can remove it.
+	/**
+	 * Where ⌘D dictates when nothing is focused: the active tab's own text
+	 * (a page's editor or a chat's message box), else the visible chat field.
+	 * A kept tab's fields are hidden and can't take focus, so they are skipped.
+	 */
+	function dictationField(): HTMLElement | null {
+		const visible = (el: HTMLElement | null) => (el && el.getClientRects().length > 0 ? el : null);
+		const id = windowShellStore.activeTabId;
+		const slot = id ? document.querySelector<HTMLElement>(`.tab-slot[data-tab-id="${CSS.escape(id)}"]`) : null;
+		const inTab =
+			slot &&
+			(visible(slot.querySelector<HTMLElement>('#chat-input [contenteditable="true"]')) ??
+				visible(slot.querySelector<HTMLElement>('.ProseMirror[contenteditable="true"]')));
+		if (inTab) return inTab;
+		return (
+			[...document.querySelectorAll<HTMLElement>('#chat-input [contenteditable="true"]')].find((el) => visible(el)) ?? null
+		);
+	}
+
 	function refuseUnclaimedDrag(e: DragEvent) {
 		if (e.defaultPrevented) return;
 		e.preventDefault();
@@ -304,10 +325,24 @@
 			},
 		);
 
-		// ⌘D starts the Mac's dictation in the focused field, or in the chat
-		// field when nothing is focused, and a second ⌘D stops it. It binds
-		// only in a shell that can dictate, so a browser keeps ⌘D for its own
-		// bookmark key.
+		// ⌥⇧⌘I opens Web Inspector in the Mac app, release builds included,
+		// so a slow page can be recorded where it is slow.
+		void canOpenInspector().then((yes) => {
+			if (!yes) return;
+			shortcuts.register({
+				id: "dev.inspector",
+				keys: "mod+alt+shift+i",
+				label: "Open Web Inspector",
+				group: "Window",
+				run: () => void openInspector(),
+			});
+		});
+
+		// ⌘D starts the Mac's dictation in the focused field. With nothing
+		// focused it starts in the active tab's own field: a page's text or a
+		// chat's message box, else the chat field. A second ⌘D stops it. It
+		// binds only in a shell that can dictate, so a browser keeps ⌘D for
+		// its own bookmark key.
 		void canDictate().then((yes) => {
 			if (!yes) return;
 			shortcuts.register({
@@ -326,9 +361,12 @@
 						active?.tagName === "TEXTAREA" ||
 						active?.tagName === "INPUT";
 					if (!typing) {
-						document
-							.querySelector<HTMLElement>('#chat-input [contenteditable="true"]')
-							?.focus();
+						// A page's editor takes focus through Tiptap, so its caret
+						// goes back where it was instead of the page's start.
+						const field = dictationField();
+						const editor = (field as { editor?: { commands: { focus: () => boolean } } } | null)?.editor;
+						if (editor) editor.commands.focus();
+						else field?.focus();
 					}
 					beginDictation();
 				},

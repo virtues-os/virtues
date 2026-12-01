@@ -15,7 +15,7 @@
 	import Button from "$lib/components/Button.svelte";
 	import TextAction from "$lib/components/TextAction.svelte";
 	import { openExternal } from "$lib/tauri/bridge";
-	import { DevicePairing, DOWNLOADS_URL } from "$lib/devices/pairing.svelte";
+	import { DevicePairing, DOWNLOADS_URL, handoffReason, unreachableLine } from "$lib/devices/pairing.svelte";
 
 	interface Props {
 		deviceType: "ios" | "mac";
@@ -27,15 +27,24 @@
 
 	let { deviceType, displayName, open, onClose, onSuccess }: Props = $props();
 
+	/** The device that paired. The sheet stays open on a paired state until
+	 *  it is closed, so the fingerprint can still be compared with the one the
+	 *  new device shows after it pairs. */
+	let pairedId = $state<string | null>(null);
+	/** The fingerprint shown with the code, kept after the pairing ends. */
+	let shownFingerprint = $state<string | null>(null);
+	$effect(() => {
+		if (session.fingerprint) shownFingerprint = session.fingerprint;
+	});
+
 	const session = new DevicePairing((id) => {
 		showManual = false;
-		onSuccess(id);
-		onClose();
+		pairedId = id;
 	});
 
 	// Start pairing when the sheet opens.
 	$effect(() => {
-		if (open && session.phase === "idle") void session.start(deviceType, displayName);
+		if (open && !pairedId && session.phase === "idle") void session.start(deviceType, displayName);
 	});
 
 	/** The typed-address fallback, unfolded. Only meaningful while a handoff
@@ -53,8 +62,16 @@
 	}
 
 	function handleClose() {
-		// Undoes the unused code and handoff device, and closes the door,
-		// which is bound to the LAN, rather than waiting out its own timer.
+		if (pairedId) {
+			const id = pairedId;
+			pairedId = null;
+			onSuccess(id);
+			onClose();
+			return;
+		}
+		// Undoes the unused code and closes the door, which is bound to the
+		// LAN, rather than waiting out its own timer. An unused handoff key is
+		// revoked a minute later, unless a phone arrived with it.
 		session.cancel();
 		showManual = false;
 		onClose();
@@ -79,7 +96,21 @@
 <!-- "Computer", not "Mac": this sheet is served to any device, and a PC
      user can reach it. -->
 <Modal open={open} onClose={handleClose} title={deviceType === "mac" ? "Add your computer" : `Add your ${displayName || "iPhone"}`} width="md">
-	{#if deviceType === "ios"}
+	{#if pairedId}
+		<div class="text-center py-6">
+			<p class="font-serif text-lg text-foreground mb-2">
+				Your {deviceType === "mac" ? "computer" : displayName || "iPhone"} is paired
+			</p>
+			{#if shownFingerprint}
+				<p class="text-sm text-foreground-muted mb-1">Your server's fingerprint is</p>
+				<p class="door-value mb-3">{shownFingerprint}</p>
+				<p class="text-xs text-foreground-subtle mb-6">
+					If you typed the code, the new device shows a fingerprint too. If the two don't match, remove that device in Settings, Devices.
+				</p>
+			{/if}
+			<Button variant="primary" onclick={handleClose}>Done</Button>
+		</div>
+	{:else if deviceType === "ios"}
 		<!-- iOS flow: the handoff QR when this computer can make one, and the
 		     address and code to type -->
 		<div class="space-y-5">
@@ -89,7 +120,7 @@
 				<div class="text-center py-6">
 					<p class="font-serif text-lg text-foreground mb-2">Code expired</p>
 					<p class="text-sm text-foreground-muted mb-6">
-						The pairing session timed out. No device connected.
+						The code expired before your iPhone used it.
 					</p>
 					<div class="flex justify-center gap-4">
 						<Button variant="ghost" onclick={handleClose}>Cancel</Button>
@@ -105,19 +136,21 @@
 						<p class="text-sm leading-relaxed text-foreground-muted">
 							{#if session.scanQr}
 								<span class="step-n">2</span> Open it, tap
-								<strong class="text-foreground">Begin</strong>, then
-								<strong class="text-foreground">I have a server</strong> and
+								<strong class="text-foreground">Begin Setup</strong>, then
 								<strong class="text-foreground">Open the camera</strong>, and point it here
 							{:else}
 								<span class="step-n">2</span> Open it, tap
-								<strong class="text-foreground">Begin</strong>, then
-								<strong class="text-foreground">I have a server</strong> and
+								<strong class="text-foreground">Begin Setup</strong>, then
 								<strong class="text-foreground">Type the address and code</strong>
 							{/if}
 						</p>
 					</div>
 
-					{#if session.scanQr}
+					{#if session.phase === "starting"}
+						<!-- No code yet: the server's code could show before this
+						     Mac's own, and swap under the camera. -->
+						<p class="text-sm text-foreground-muted mb-5">Making a pairing code…</p>
+					{:else if session.scanQr}
 						<!-- This Mac app's handoff code, which needs nothing of the
 						     network, else the server's own, which works on its network
 						     (DevicePairing.scanQr). -->
@@ -135,22 +168,17 @@
 						</div>
 					{/if}
 
-					{#if session.handoffUnavailable}
+					{#if session.handoffUnavailable && session.phase === "waiting"}
 						<!-- The scan-anywhere option is missing and the person is entitled
 						     to know why. Silence here reads as "no such feature", and leaves
 						     someone on a client-isolating network with only an address their
-						     phone cannot reach. -->
+						     phone cannot reach. The command's own text goes to the console
+						     (createPairHandoff). -->
 						<div class="notice mb-5">
-							{#if session.handoffUnavailable.kind === "too-old"}
-								<p class="notice-title">Scanning needs a newer app on this Mac</p>
-								<p class="notice-body">
-									Update Virtues here, then reopen this window. Until then the phone
-									has to reach this computer's network using the address below.
-								</p>
-							{:else}
-								<p class="notice-title">Couldn't prepare a scan code</p>
-								<p class="notice-body">{session.handoffUnavailable.error}</p>
-							{/if}
+							<p class="notice-title">
+								{session.scanQr ? "This code works only on your server's network" : "There's no code to scan"}
+							</p>
+							<p class="notice-body">{handoffReason(session.handoffUnavailable)}</p>
 						</div>
 					{/if}
 
@@ -186,6 +214,12 @@
 									<span class="door-label">Code</span>
 									<span class="door-value">{session.code ?? "…"}</span>
 								</div>
+								{#if session.fingerprint}
+									<div class="door-row">
+										<span class="door-label">Fingerprint</span>
+										<span class="door-value">{session.fingerprint}</span>
+									</div>
+								{/if}
 								<p class="door-note">
 									{#if session.handoffQr}
 										In the app, choose Type the address and code and enter these. Your
@@ -217,6 +251,12 @@
 									<span class="door-label">Code</span>
 									<span class="door-value">{session.code ?? "…"}</span>
 								</div>
+								{#if session.fingerprint}
+									<div class="door-row">
+										<span class="door-label">Fingerprint</span>
+										<span class="door-value">{session.fingerprint}</span>
+									</div>
+								{/if}
 								<p class="door-note">Your iPhone needs to be on the same network as your server.</p>
 							{:else}
 								<p class="text-sm text-error">Your server couldn't make a pairing code. Close this and try again.</p>
@@ -234,6 +274,9 @@
 							<span>Waiting for your device…</span>
 							<span class="font-mono text-xs tabular-nums text-foreground-subtle">{formatTime(session.secondsLeft)}</span>
 						</div>
+						{#if session.unreachable}
+							<p class="text-xs text-foreground-muted mt-3 max-w-xs" role="alert">{unreachableLine("iPhone")}</p>
+						{/if}
 					{/if}
 				</div>
 
@@ -287,6 +330,9 @@
 
 					{#if session.phase === "waiting"}
 						<p class="text-sm text-foreground-muted">Waiting for your device…</p>
+						{#if session.unreachable}
+							<p class="text-xs text-foreground-muted mt-2" role="alert">{unreachableLine("computer")}</p>
+						{/if}
 					{/if}
 
 					<!-- The app switches collection on itself as part of pairing

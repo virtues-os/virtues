@@ -109,6 +109,13 @@ pub struct EnrollPeerRequest<'a> {
 /// The path [`enroll_request`] posts to, which an owner proof for it signs.
 pub const ENROLL_PATH: &str = "/api/devices/enroll-peer";
 
+/// Refuse an enroll reply a phone could not pair from, before it goes into a
+/// scan code. The phone runs the same check when it reads the code
+/// ([`crate::pair::finish_consume`]).
+pub fn check_enroll_reply(box_json: &str) -> Result<()> {
+    crate::pair::parse_enroll_reply(box_json).map(|_| ())
+}
+
 /// Build the raw HTTP request that enrolls `node_id` with the box.
 ///
 /// `owner_proof` is the header value from
@@ -145,22 +152,6 @@ pub fn enroll_request(
     raw.extend_from_slice(b"Connection: close\r\n\r\n");
     raw.extend_from_slice(&body);
     Ok(raw)
-}
-
-/// Split a raw HTTP/1 response into (status, body).
-pub fn split_response(resp: &[u8]) -> Result<(u16, String)> {
-    let split = resp
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .ok_or_else(|| anyhow!("malformed response from box (no header terminator)"))?;
-    let head = String::from_utf8_lossy(&resp[..split]);
-    let status = head
-        .lines()
-        .next()
-        .and_then(|l| l.split_whitespace().nth(1))
-        .and_then(|c| c.parse::<u16>().ok())
-        .ok_or_else(|| anyhow!("malformed status line from box"))?;
-    Ok((status, String::from_utf8_lossy(&resp[split + 4..]).to_string()))
 }
 
 #[cfg(test)]
@@ -222,14 +213,5 @@ mod tests {
             .expect("content-length");
         let body = s.split("\r\n\r\n").nth(1).unwrap();
         assert_eq!(body.len(), len, "Content-Length must match the body");
-    }
-
-    #[test]
-    fn split_response_reads_status_and_body() {
-        let (status, body) =
-            split_response(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}").unwrap();
-        assert_eq!(status, 200);
-        assert_eq!(body, "{}");
-        assert!(split_response(b"no terminator here").is_err());
     }
 }

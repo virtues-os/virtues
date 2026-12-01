@@ -157,6 +157,15 @@ impl ModelSlot {
 /// set. The exclusion is now tracked by
 /// `report_whether_the_gemini_3_exclusion_still_holds` rather than asserted
 /// here, and wants re-evaluating before the next slot decision.
+/// Whether an image model answers as a chat model, at the gateway's
+/// `/v1/chat/completions`. Gemini's image models do. Every other image model
+/// the gateway carries (MAI, Flux, Seedream) answers only at
+/// `/v1/images/generations`. The box picks its route by this, and the cloud
+/// proxy uses it to serve boxes that send every image model to chat.
+pub fn image_model_answers_in_chat(model: &str) -> bool {
+    model.starts_with("google/")
+}
+
 pub fn default_model_for_slot(slot: ModelSlot) -> &'static str {
     match slot {
         // DeepSeek V4.1 Flash 1017, chosen 2026-10-22 on cost at about the
@@ -220,14 +229,13 @@ pub fn default_model_for_slot(slot: ModelSlot) -> &'static str {
         // `zeroDataRetention` per request (Catalog::enforce_zdr). If that
         // enforcement is ever removed, re-check this slot's posture first.
         ModelSlot::Lite => "openai/gpt-6-luna",
-        // Nano Banana 2 (the 3.1 generation), replacing gemini-3-pro-image on
-        // 2026-09-15. Newer, and a quarter the price on the gateway's catalog
-        // ($0.0005/$0.003 per 1k against $0.002/$0.012). Compared head to head
-        // on the same painterly prompt: 3.1-flash lays paint on thickly —
-        // palette-knife ridges, saturated — where 3-pro is subtler and more
-        // atmospheric but holds a "leave this area quiet" instruction better.
-        // The thick-paint character is what we want for the plates.
-        ModelSlot::Image => "google/gemini-3.1-flash-image",
+        // MAI-Image-2.7-Flash, about $0.010 an image against $0.067 for
+        // gemini-3.1-flash-image. Chosen 2026-12-01 from nine models painting
+        // the same eight day cards from one prompt: it kept the subject alone
+        // on white, drew the named objects right, and painted drinks their
+        // true color. It answers at the images route, not in chat
+        // (`image_model_answers_in_chat`), and supports zero data retention.
+        ModelSlot::Image => "microsoft/mai-image-2.7-flash",
         // The audio-native model that won a controlled 5-clip bench. Stays out
         // of the Gemini-3 parallel-tool-call problem entirely: transcription
         // uses no tools. Every audio-in model besides Gemini rejects audio on

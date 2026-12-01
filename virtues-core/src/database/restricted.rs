@@ -148,16 +148,23 @@ pub async fn ensure_logins(pool: &PgPool) {
         }
     };
     let fallback = fallback_allowed();
+    // The two roles belong to the whole cluster, and Postgres fails all but
+    // one of several `ALTER ROLE`s on the same role at once ("tuple
+    // concurrently updated"). Parallel tests in one process would each set the
+    // same password at the same moment, so this process sets them one at a
+    // time. Another process (a dev server beside the tests) can still win the
+    // race, so a failed `ALTER` is followed by one more connect: the password
+    // it set is the same.
+    static SETTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one_at_a_time = SETTING.lock().await;
     for login in Login::ALL {
         let mut connected = pool_for(pool, login, Some(&secret)).await;
         if connected.is_err() && may_alter {
-            match sqlx::query(&alter_login_sql(&secret, login)).execute(pool).await {
-                Ok(_) => {
-                    forget_failure(pool, login);
-                    connected = pool_for(pool, login, Some(&secret)).await;
-                }
-                Err(e) => tracing::warn!(role = login.role(), error = %e, "could not set the restricted login"),
+            if let Err(e) = sqlx::query(&alter_login_sql(&secret, login)).execute(pool).await {
+                tracing::warn!(role = login.role(), error = %e, "could not set the restricted login");
             }
+            forget_failure(pool, login);
+            connected = pool_for(pool, login, Some(&secret)).await;
         }
         if let Err(why) = connected {
             report(login, &why, fallback);

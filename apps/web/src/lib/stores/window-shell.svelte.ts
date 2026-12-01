@@ -71,6 +71,8 @@ const TAB_STORAGE_KEY_PREFIX = 'virtues-window-tabs';
 // tabs the user had open at full width.
 const MOBILE_STORAGE_KEY = 'virtues-window-mobile';
 const TAB_STORAGE_VERSION = 10; // Per-tab navigation history (browser model)
+/** How long after the last change the tabs are saved (`persistTabState`). */
+const TAB_SAVE_DELAY_MS = 250;
 const HISTORY_CAP = 50; // Max routes kept in a single tab's history stack
 
 /**
@@ -397,12 +399,31 @@ class WindowShellStore {
 		return this.singleWindow ? MOBILE_STORAGE_KEY : TAB_STORAGE_KEY_PREFIX;
 	}
 
+	/**
+	 * Save the windows' tabs, a moment after the last change. Serializing
+	 * every pane and each tab's history walks the whole state and writes
+	 * localStorage synchronously, and it ran inside every tab switch's click.
+	 * Leaving the page (a reload, a quit) saves at once.
+	 */
 	private persistTabState(): void {
 		if (typeof window === 'undefined') return;
+		if (!this.#saveOnLeave) {
+			this.#saveOnLeave = true;
+			window.addEventListener('pagehide', () => this.flushTabState());
+		}
+		clearTimeout(this.#saveTimer);
+		this.#saveTimer = setTimeout(() => this.flushTabState(), TAB_SAVE_DELAY_MS);
+	}
 
+	#saveTimer: ReturnType<typeof setTimeout> | undefined;
+	#saveOnLeave = false;
+
+	private flushTabState(): void {
+		clearTimeout(this.#saveTimer);
+		this.#saveTimer = undefined;
 		const data = {
 			version: TAB_STORAGE_VERSION,
-			panes: this.panes,
+			panes: $state.snapshot(this.panes),
 			activePaneId: this.activePaneId,
 		};
 
@@ -1092,15 +1113,18 @@ class WindowShellStore {
 		}
 	}
 
+	/**
+	 * Show a tab. Only the pane's `activeTabId` changes, in place: replacing
+	 * the panes array made everything that reads it recompute on every switch
+	 * (the slots, the tab strip, each toolbar), though only which tab shows
+	 * had changed.
+	 */
 	setActiveTab(tabId: string): void {
 		const pane = this.findPaneForTab(tabId);
 		if (!pane) return;
+		if (pane.activeTabId === tabId && this.activePaneId === pane.id) return;
 
-		this.updatePane(pane.id, p => ({
-			...p,
-			activeTabId: tabId
-		}));
-
+		pane.activeTabId = tabId;
 		this.activePaneId = pane.id;
 		this.persistTabState();
 		this.syncActiveToUrl(false);
@@ -1110,8 +1134,9 @@ class WindowShellStore {
 	setActiveTabInPane(tabId: string, paneId: 'left' | 'right'): void {
 		const pane = this.panes.find(p => p.id === paneId);
 		if (!pane?.tabs.some(t => t.id === tabId)) return;
+		if (pane.activeTabId === tabId && this.activePaneId === paneId) return;
 
-		this.updatePane(paneId, p => ({ ...p, activeTabId: tabId }));
+		pane.activeTabId = tabId;
 		this.activePaneId = paneId;
 		this.persistTabState();
 		this.syncActiveToUrl(false);
@@ -1120,6 +1145,11 @@ class WindowShellStore {
 	updateTab(tabId: string, updates: Partial<Omit<Tab, 'id' | 'createdAt'>>): void {
 		const pane = this.findPaneForTab(tabId);
 		if (!pane) return;
+		// Views report their label and icon on every change (a page's title as
+		// you type it); one that matches what the tab has already changes
+		// nothing, and must not rebuild the panes.
+		const current = pane.tabs.find(t => t.id === tabId);
+		if (current && Object.entries(updates).every(([k, v]) => current[k as keyof Tab] === v)) return;
 
 		// Check if route is changing (need to sync URL if so)
 		const routeChanged = updates.route !== undefined;

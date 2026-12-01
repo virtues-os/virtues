@@ -127,7 +127,7 @@ describe('PairDevice', () => {
 		expect(target.querySelector('[data-test="handoff"]')).toBeTruthy();
 		expect(target.querySelector('[data-test="server"]')).toBeNull();
 		// The iPhone's own words for the way there (StepServer).
-		expect(text()).toContain('In the app, choose Find my server, then Open the camera, and scan this.');
+		expect(text()).toContain('In the app, tap Begin Setup, then Open the camera, and scan this.');
 		expect(text()).not.toContain("server's network.");
 		expect(text()).not.toContain('123456');
 
@@ -196,7 +196,7 @@ describe('PairDevice', () => {
 
 		expect(target.querySelector('.pair-qr svg')).toBeNull();
 		expect(text()).toContain("There's no code to scan. Type the address and code below.");
-		expect(text()).toContain('In the app, choose Find my server, then Type the address and code.');
+		expect(text()).toContain('In the app, tap Begin Setup, then Type the address and code.');
 		expect(text()).toContain('123456');
 		expect(text()).not.toContain('enroll refused');
 	});

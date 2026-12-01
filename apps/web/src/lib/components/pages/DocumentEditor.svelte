@@ -26,6 +26,7 @@
 	import { isChangeOrigin } from "@tiptap/extension-collaboration";
 	import { TextSelection } from "@tiptap/pm/state";
 	import type { EditorView } from "@tiptap/pm/view";
+	import type { Node as PmNode } from "@tiptap/pm/model";
 	import { contract } from "$lib/document/schema";
 	import { toast } from "svelte-sonner";
 	import "$lib/document/document.css";
@@ -216,7 +217,22 @@
 		const local = changedHere;
 		changedHere = false;
 		onDocChange?.(treeStats(editor.state.doc), local);
-		onOutline?.(treeHeadings(editor.state.doc));
+		reportOutline(editor.state.doc);
+	}
+
+	/**
+	 * The outline, only when its headings changed. A new array on every
+	 * report made the outline rail measure itself again after each pause in
+	 * typing, though the words typed were almost never in a heading.
+	 */
+	let outlineKey: string | null = null;
+	function reportOutline(doc: PmNode) {
+		if (!onOutline) return;
+		const headings = treeHeadings(doc);
+		const key = JSON.stringify(headings);
+		if (key === outlineKey) return;
+		outlineKey = key;
+		onOutline(headings);
 	}
 
 	function scheduleReport(local: boolean) {
@@ -731,7 +747,8 @@
 		onEditorReady?.(e);
 		onOutlineNav?.(treeOutlineNav(e));
 		onDocChange?.(treeStats(e.state.doc), false);
-		onOutline?.(treeHeadings(e.state.doc));
+		outlineKey = null;
+		reportOutline(e.state.doc);
 	});
 
 	$effect(() => {

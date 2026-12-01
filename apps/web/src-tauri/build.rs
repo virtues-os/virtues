@@ -94,6 +94,8 @@ const APP_COMMANDS: &[&str] = &[
     "stop_dictation",
     // Window chrome (desktop).
     "set_summon_shortcut",
+    // Web Inspector on the app's own window, ⌥⇧⌘I (desktop).
+    "open_inspector",
     // Logging in to a source in a window of its own (desktop, browser.rs).
     "browser_login",
     "browser_login_user_agent",

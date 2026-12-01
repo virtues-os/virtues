@@ -108,6 +108,8 @@ pub mod web_bundle;
 /// | 24 | `plugin:audio|start_dictation` / `stop_dictation` (iOS): the phone
 /// |   | composer's mic, Apple's speech recognizer run on the phone, with the
 /// |   | words sent to the page over a channel as they are heard |
+/// | 25 | `open_inspector` (desktop): ⌥⇧⌘I opens Web Inspector on the app's
+/// |   | own window, in release builds too (the `devtools` feature) |
 ///
 /// `bundle-contract.json` requires 9. No shell below it has ever run a box
 /// bundle (they all boot white), so requiring it strands no client: they keep
@@ -115,7 +117,7 @@ pub mod web_bundle;
 ///
 /// Lives here rather than in main.rs so mobile can see it: main.rs is the
 /// desktop bin and is never compiled for iOS/Android.
-pub const COMMAND_SURFACE_VERSION: u32 = 24;
+pub const COMMAND_SURFACE_VERSION: u32 = 25;
 
 /// What the native shell knows about itself.
 ///

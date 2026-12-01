@@ -39,18 +39,19 @@
 	border-radius: var(--radius-xs);
 	background: var(--color-primary);
 	pointer-events: none;
-	/* Front-loaded curve: leaves fast, settles slow. A symmetric ease at
-	   105ms feels like lag; this feels like travel. Only the position
+	/* Front-loaded curve: leaves fast, settles slow. A symmetric ease
+	   feels like lag; this feels like travel. 80ms, so an arrow press lands
+	   before the next one usually comes. Only the position
 	   glides: the bar's size snaps, since a height that grows while the
 	   caret crosses into a larger heading reads as the caret lagging. */
-	transition: transform 105ms cubic-bezier(0.22, 0.61, 0.36, 1);
+	transition: transform 80ms cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 
 .doc-caret[hidden] {
 	display: none;
 }
 
-/* Typing gets a shorter glide: keys land faster than 105ms, and a caret
+/* Typing gets a shorter glide: keys land faster than 80ms, and a caret
    still travelling when the next letter appears sits behind the text. */
 .doc-caret[data-input='typing'] {
 	transition-duration: 60ms;
@@ -60,6 +61,7 @@
    collapsing). Gliding toward the spot someone just pointed at is the
    fastest way to make an editor feel slow. */
 .doc-caret[data-input='pointer'],
+.doc-caret[data-input='held'],
 .doc-caret.doc-caret--arriving {
 	transition: none;
 }

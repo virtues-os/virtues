@@ -124,13 +124,11 @@ const BUBBLES = 30;
 type Field = (u: number, v: number, t: number, aspect: number) => number;
 
 const FIELDS: Record<AsciiScene, Field> = {
-	// Three sharks cross at different depths under rays of light.
+	// Three sharks cross at different depths. The water stays under GROUND:
+	// shaded water drew wherever it crossed the threshold, which put boxes of
+	// dots along the top. Drifting specks (`marks`) stand for the water.
 	sharks(u, v, t, aspect) {
-		// Light from the surface, faint enough that only its brightest flecks show.
-		let b =
-			0.03 +
-			0.07 * Math.max(0, Math.sin(u * 5 + fbm(u * 2, t * 0.05) * 3 + t * 0.15)) * (1 - v) +
-			0.04 * fbm(u * 6 + t * 0.2, v * 6, 2);
+		let b = 0;
 		for (const k of SHARKS) {
 			const x = lap(k.phase * aspect + k.dir * t * k.speed, aspect, k.len);
 			const y = k.y + Math.sin(t * 0.6 + k.phase * 9) * 0.01;
@@ -141,8 +139,7 @@ const FIELDS: Record<AsciiScene, Field> = {
 	// One humpback crossing very slowly.
 	whale(u, v, t, aspect) {
 		const x = lap(0.2 * aspect + t * 0.025, aspect, 0.9);
-		const water = 0.05 + 0.08 * (1 - v) * fbm(u * 3 + t * 0.03, v * 2, 3);
-		return Math.max(water, body(u, v, x, 0.55 + Math.sin(t * 0.2) * 0.03, -0.05, 0.95, t, WHALE));
+		return Math.max(0, body(u, v, x, 0.55 + Math.sin(t * 0.2) * 0.03, -0.05, 0.95, t, WHALE));
 	},
 	// A cratered moon turning, its lit side moving across it.
 	moon(u, v, t, aspect) {
@@ -164,8 +161,17 @@ const FIELDS: Record<AsciiScene, Field> = {
 	},
 };
 
-/** Characters a scene puts on top of its field, such as the whale's bubbles. */
+/** Specks drifting in the water of the sea scenes. */
+const SPECKS = 46;
+
+/** Characters a scene puts on top of its field: specks in the sea, the whale's bubbles. */
 function marks(scene: AsciiScene, t: number, aspect: number, put: (u: number, v: number, ch: string) => void): void {
+	if (scene === 'moon') return;
+	for (let i = 0; i < SPECKS; i++) {
+		const x = (hash(i, 7) * aspect + t * (0.004 + 0.01 * hash(i, 8))) % aspect;
+		const y = (hash(i, 9) + 0.02 * Math.sin(t * 0.3 + i)) % 1;
+		put(x, y, hash(i, 10) > 0.8 ? ':' : '.');
+	}
 	if (scene !== 'whale') return;
 	for (let i = 0; i < BUBBLES; i++) {
 		const x = hash(i, 1);

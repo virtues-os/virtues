@@ -990,6 +990,30 @@ export async function startDictation(): Promise<void> {
 	}
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Web Inspector
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** The surface that added `open_inspector` (lib.rs `COMMAND_SURFACE_VERSION`). */
+export const INSPECTOR_SURFACE = 25;
+
+/** Whether this shell can open Web Inspector on its own window. */
+export async function canOpenInspector(): Promise<boolean> {
+	if (!isMacOS || isIOS) return false;
+	return shellSupports(INSPECTOR_SURFACE);
+}
+
+/** Open Web Inspector on this window, for recording a slow page in Timelines. */
+export async function openInspector(): Promise<void> {
+	const invoke = await getInvoke();
+	if (!invoke) return;
+	try {
+		await invoke('open_inspector');
+	} catch (e) {
+		console.error('[Tauri] Failed to open the inspector:', e);
+	}
+}
+
 /** The surface that added the phone's `plugin:audio|start_dictation`. */
 export const PHONE_DICTATION_SURFACE = 24;
 
@@ -1190,19 +1214,15 @@ export type HandoffOutcome =
 /**
  * Does this error read as "the command never reached our code"?
  *
- * Tauri rejects a command absent from the plugin ACL before any of our Rust
- * runs, so the message is the framework's, not ours. Matching it is imprecise
- * by nature — but the classification only picks the WORDING. Both branches
- * surface something; neither returns to the silent null this replaces.
+ * Tauri refuses a command the app doesn't have, or that its ACL doesn't
+ * allow, before any of our Rust runs, and its message names the command
+ * ("… pair_handoff_create not allowed …", "command … not found"). Our own
+ * errors never name it, so a connection error that happens to say "not found"
+ * is not read as an old app.
  */
-function readsAsMissingCommand(message: string): boolean {
+function readsAsMissingCommand(message: string, command: string): boolean {
 	const m = message.toLowerCase();
-	return (
-		m.includes('not allowed') ||
-		m.includes('acl') ||
-		m.includes('not found') ||
-		m.includes('unknown command')
-	);
+	return m.includes(command) && (m.includes('not allowed') || m.includes('not found'));
 }
 
 /**
@@ -1232,6 +1252,6 @@ export async function createPairHandoff(label?: string): Promise<HandoffOutcome>
 	} catch (e) {
 		const error = e instanceof Error ? e.message : String(e);
 		console.warn('[Tauri] pair_handoff_create failed:', e);
-		return readsAsMissingCommand(error) ? { kind: 'too-old' } : { kind: 'failed', error };
+		return readsAsMissingCommand(error, 'pair_handoff_create') ? { kind: 'too-old' } : { kind: 'failed', error };
 	}
 }

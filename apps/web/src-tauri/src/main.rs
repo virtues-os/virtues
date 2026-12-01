@@ -170,10 +170,12 @@ fn probe_box_session_blocking(attempts: u8) -> Option<bool> {
             let _ = s.set_read_timeout(Some(PROBE_READ_TIMEOUT));
             let req = "GET /auth/session HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
             if s.write_all(req.as_bytes()).is_ok() {
-                let mut buf = String::new();
-                let _ = s.read_to_string(&mut buf);
-                if let Some(verdict) = classify_session_response(&buf) {
-                    return Some(verdict);
+                let mut buf = Vec::new();
+                let _ = s.read_to_end(&mut buf);
+                match virtues_reach_client::session::classify(&buf) {
+                    virtues_reach_client::SessionState::Authed => return Some(true),
+                    virtues_reach_client::SessionState::Rejected => return Some(false),
+                    virtues_reach_client::SessionState::Unknown => {}
                 }
             }
         }
@@ -192,33 +194,6 @@ async fn probe_box_session(attempts: u8) -> Option<bool> {
     tauri::async_runtime::spawn_blocking(move || probe_box_session_blocking(attempts))
         .await
         .unwrap_or(None)
-}
-
-/// Classify a raw `/auth/session` HTTP response into rejected (`Some(false)`),
-/// authenticated (`Some(true)`), or indeterminate (`None`, retry).
-///
-/// Parses deliberately: a 401 status line is a definitive rejection, and the
-/// `user` check runs ONLY against the body (after the header terminator) so
-/// header text can never false-match. `/auth/session` returns a small known
-/// shape — `{"user":null}` unauth, `{"user":{…}}` authed — so a body substring
-/// test is sufficient without dragging in an HTTP/JSON dep.
-fn classify_session_response(raw: &str) -> Option<bool> {
-    // Status line first: an explicit 401 means the box rejected this device.
-    if let Some(status_line) = raw.lines().next() {
-        if status_line.contains(" 401") {
-            return Some(false);
-        }
-    }
-    // Body only — split on the header terminator so we never inspect headers.
-    let body = raw.split("\r\n\r\n").nth(1)?;
-    let body = body.split_whitespace().collect::<String>(); // drop chunk framing/whitespace
-    if body.contains("\"user\":null") {
-        return Some(false);
-    }
-    if body.contains("\"user\":{") {
-        return Some(true);
-    }
-    None
 }
 
 /// Coarse internet check: can this Mac open a TCP connection to a public
@@ -326,45 +301,6 @@ mod own_page_tests {
         assert!(!own("tauri://evil.example/"));
         assert!(!own("virtues://evil.example/"));
         assert!(!own("data:text/html,hi"));
-    }
-}
-
-#[cfg(test)]
-mod session_probe_tests {
-    use super::classify_session_response;
-
-    fn resp(status: &str, body: &str) -> String {
-        format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{body}")
-    }
-
-    #[test]
-    fn unauth_user_null_is_rejected() {
-        assert_eq!(classify_session_response(&resp("200 OK", "{\"user\":null}")), Some(false));
-    }
-
-    #[test]
-    fn authed_user_object_is_ok() {
-        assert_eq!(
-            classify_session_response(&resp("200 OK", "{\"user\":{\"device_id\":\"d1\"}}")),
-            Some(true)
-        );
-    }
-
-    #[test]
-    fn status_401_is_rejected() {
-        assert_eq!(classify_session_response(&resp("401 Unauthorized", "{}")), Some(false));
-    }
-
-    #[test]
-    fn header_text_never_false_matches() {
-        // A header value containing the sentinel must not be read as the body.
-        let raw = "HTTP/1.1 200 OK\r\nX-Note: \"user\":null\r\n\r\n{\"user\":{\"device_id\":\"d\"}}";
-        assert_eq!(classify_session_response(raw), Some(true));
-    }
-
-    #[test]
-    fn indeterminate_when_no_body() {
-        assert_eq!(classify_session_response("HTTP/1.1 200 OK\r\n\r\n"), None);
     }
 }
 
@@ -905,6 +841,15 @@ fn close_permission_tile(app: AppHandle, return_to_app: bool) {
     let _ = (app, return_to_app);
 }
 
+/// Open Web Inspector on the window that asks (⌥⇧⌘I in the web app). Release
+/// builds carry Tauri's `devtools` feature for this, so a slow page can be
+/// recorded in Timelines in the app itself rather than in a browser beside
+/// it. Only someone at this Mac can press it, and the page is theirs.
+#[tauri::command]
+fn open_inspector(window: tauri::WebviewWindow) {
+    window.open_devtools();
+}
+
 /// Start the Mac's own dictation in whatever has focus — the composer, when
 /// its mic button asks. This is the Edit menu's "Start Dictation…" sent down
 /// the responder chain, so the words are Apple's: on the device, streaming
@@ -1226,29 +1171,7 @@ fn get_blocking(path: &str) -> Option<(u16, String)> {
         .ok()?;
     let mut raw = Vec::new();
     let _ = s.read_to_end(&mut raw);
-    let raw = String::from_utf8_lossy(&raw);
-    let (head, body) = raw.split_once("\r\n\r\n")?;
-    let status: u16 = head.lines().next()?.split_whitespace().nth(1)?.parse().ok()?;
-    let body = if head.to_ascii_lowercase().contains("transfer-encoding: chunked") {
-        dechunk(body)?
-    } else {
-        body.to_string()
-    };
-    Some((status, body))
-}
-
-/// Undo HTTP/1.1 chunked framing. `None` on anything malformed.
-fn dechunk(mut rest: &str) -> Option<String> {
-    let mut out = String::new();
-    loop {
-        let (size, after) = rest.split_once("\r\n")?;
-        let size = usize::from_str_radix(size.split(';').next()?.trim(), 16).ok()?;
-        if size == 0 {
-            return Some(out);
-        }
-        out.push_str(after.get(..size)?);
-        rest = after.get(size..)?.strip_prefix("\r\n")?;
-    }
+    virtues_reach_client::http::split_response(&raw).ok()
 }
 
 /// Record a failed check or stage: bump the shared counter, remember the
@@ -2103,6 +2026,7 @@ fn main() {
             close_permission_tile,
             start_dictation,
             stop_dictation,
+            open_inspector,
             set_summon_shortcut,
             browser_login,
             browser_login_user_agent,
@@ -2523,11 +2447,5 @@ mod notice_tests {
         let seen: std::collections::HashMap<String, std::time::Instant> = [("attention:source:google".to_string(), start)].into();
         assert!(fresh_notices(&seen, start + std::time::Duration::from_secs(120), true, &list).is_empty());
         assert_eq!(fresh_notices(&seen, start + super::NOTICE_AGAIN_AFTER, true, &list).len(), 1);
-    }
-
-    #[test]
-    fn dechunk_joins_chunks_and_rejects_garbage() {
-        assert_eq!(dechunk("4\r\n[{\"k\r\n3\r\n\":1\r\n2\r\n}]\r\n0\r\n\r\n").as_deref(), Some("[{\"k\":1}]"));
-        assert_eq!(dechunk("zz\r\nnope\r\n"), None);
     }
 }

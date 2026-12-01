@@ -128,15 +128,22 @@
 	}
 
 	// Build DnD items from tabs with source information
+	/**
+	 * The strip's items, reusing the one already there for a tab whose
+	 * fields have not changed. A new object for every tab made each row
+	 * re-render, and svelte-dnd-action take off and put back the listeners
+	 * on every one, whenever any tab changed.
+	 */
 	function buildDndItems(): DndTabItem[] {
-		return tabs.map((tab) => ({
-			id: tab.id,
-			url: tab.route,
-			label: tabLook(tab).title,
-			icon: tab.icon,
-			source: zoneId,
-			tab,
-		}));
+		const before = new Map(untrack(() => dndItems).map((item) => [item.id, item]));
+		return tabs.map((tab) => {
+			const label = tabLook(tab).title;
+			const kept = before.get(tab.id);
+			if (kept && kept.tab === tab && kept.url === tab.route && kept.label === label && kept.icon === tab.icon && kept.source === zoneId) {
+				return kept;
+			}
+			return { id: tab.id, url: tab.route, label, icon: tab.icon, source: zoneId, tab };
+		});
 	}
 
 	// Sync DnD items when tabs change. Not while a tab is in the air: the

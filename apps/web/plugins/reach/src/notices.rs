@@ -54,7 +54,7 @@ pub(crate) async fn hand_off(client: &VirtuesIrohClient, backgrounded: bool) {
     }
   };
   // A box older than the route answers 404, and then nothing is shown.
-  let Ok((200, body)) = virtues_reach_client::handoff::split_response(&resp) else { return };
+  let Ok((200, body)) = virtues_reach_client::http::split_response(&resp) else { return };
   let Ok(json) = CString::new(body) else { return };
   handler(json.as_ptr(), backgrounded as i32);
 }

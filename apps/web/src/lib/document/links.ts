@@ -34,7 +34,7 @@
 
 import { Extension, getMarkRange, type Editor } from '@tiptap/core';
 import type { Mark, Node as PmNode } from '@tiptap/pm/model';
-import { NodeSelection, Plugin, PluginKey, TextSelection, type EditorState } from '@tiptap/pm/state';
+import { NodeSelection, Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state';
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
 import { toast } from 'svelte-sonner';
 import { contextMenu, type ContextMenuItem } from '$lib/stores/contextMenu.svelte';
@@ -113,22 +113,71 @@ export function openLinkInNewTab(href: string, label: string): void {
 const refLinksKey = new PluginKey<DecorationSet>('refLinks');
 
 /** The decoration over each run of a link: `doc-ref-link` to a route, `doc-web-link` to anywhere else. */
-function refDecorations(doc: PmNode): DecorationSet {
+/** The decoration for one text node's link, or null when it has none. */
+function refDecoration(node: PmNode, pos: number): Decoration | null {
+	const link = node.marks.find((m) => m.type.name === 'link');
+	const href = link ? String(link.attrs.href) : '';
+	if (!link || !href) return null;
+	// A link to a record is a citation: its card opens on a click.
+	if (isRecordRoute(href)) return Decoration.inline(pos, pos + node.nodeSize, { class: 'doc-ref-link doc-cite-link', 'data-ref-href': href, 'data-cite-route': href });
+	return Decoration.inline(pos, pos + node.nodeSize, { class: isRef(href) ? 'doc-ref-link' : 'doc-web-link', 'data-ref-href': href });
+}
+
+export function refDecorations(doc: PmNode): DecorationSet {
 	const decos: Decoration[] = [];
 	doc.descendants((node, pos) => {
 		if (!node.isText) return true;
-		const link = node.marks.find((m) => m.type.name === 'link');
-		const href = link ? String(link.attrs.href) : '';
-		if (link && href && isRecordRoute(href)) {
-			// A link to a record is a citation: its card opens on a click.
-			decos.push(Decoration.inline(pos, pos + node.nodeSize, { class: 'doc-ref-link doc-cite-link', 'data-ref-href': href, 'data-cite-route': href }));
-		} else if (link && href) {
-			const kind = isRef(href) ? 'doc-ref-link' : 'doc-web-link';
-			decos.push(Decoration.inline(pos, pos + node.nodeSize, { class: kind, 'data-ref-href': href }));
-		}
+		const deco = refDecoration(node, pos);
+		if (deco) decos.push(deco);
 		return false;
 	});
 	return DecorationSet.create(doc, decos);
+}
+
+/**
+ * The link decorations after `tr`: the old ones mapped, and only the text
+ * blocks the transaction touched scanned again. A keystroke rescans one
+ * paragraph instead of the page.
+ */
+export function updateRefDecorations(tr: Transaction, prev: DecorationSet): DecorationSet {
+	const doc = tr.doc;
+	const ranges: [number, number][] = [];
+	tr.steps.forEach((step, i) => {
+		// Replace steps carry from/to; mark steps too, and their own map is
+		// empty, so the step's fields are read rather than its map.
+		const st = step as unknown as { from?: number; to?: number; pos?: number };
+		const from = st.from ?? st.pos;
+		const to = st.to ?? st.pos;
+		if (from === undefined || to === undefined) return;
+		const after = tr.mapping.slice(i);
+		ranges.push([after.map(from, -1), after.map(to, 1)]);
+	});
+	if (ranges.length === 0) return prev.map(tr.mapping, doc);
+	let covered = 0;
+	for (const [a, b] of ranges) covered += Math.max(0, b - a);
+	// A remote change replaces the whole document; scanning it once is cheaper.
+	if (covered > doc.content.size / 2) return refDecorations(doc);
+	let set = prev.map(tr.mapping, doc);
+	const size = doc.content.size;
+	for (const [a, b] of ranges) {
+		const from = Math.max(0, Math.min(a, b) - 1);
+		const to = Math.min(size, Math.max(a, b) + 1);
+		doc.nodesBetween(from, to, (node, pos) => {
+			if (!node.isTextblock) return true;
+			const start = pos + 1;
+			const end = pos + node.nodeSize - 1;
+			set = set.remove(set.find(start, end));
+			const add: Decoration[] = [];
+			node.forEach((child, offset) => {
+				if (!child.isText) return;
+				const deco = refDecoration(child, start + offset);
+				if (deco) add.push(deco);
+			});
+			if (add.length) set = set.add(doc, add);
+			return false;
+		});
+	}
+	return set;
 }
 
 /** A link in the page's DOM that previews. */
@@ -336,7 +385,7 @@ export function links(hover?: LinkHover): Extension {
 					key: refLinksKey,
 					state: {
 						init: (_config, state) => refDecorations(state.doc),
-						apply: (tr, prev) => (tr.docChanged ? refDecorations(tr.doc) : prev),
+						apply: (tr, prev) => (tr.docChanged ? updateRefDecorations(tr, prev) : prev),
 					},
 					props: {
 						decorations: (state) => refLinksKey.getState(state),

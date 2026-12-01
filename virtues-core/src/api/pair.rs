@@ -1256,7 +1256,7 @@ pub async fn consume_handler(
 
     // Newly-paired device carries its iroh EndpointId → allowlist it now, BEFORE
     // the fan-out, so its ingest action is created against an allowlisted device.
-    crate::relay::after_pairing_change(pool.clone());
+    crate::relay::after_pairing_change(pool.clone()).await;
 
     // The standing pair code does not outlive claim.
     // The box now has an owner, so any other live standing code is retired;
@@ -1393,7 +1393,7 @@ pub(crate) async fn revoke_unarrived_peers(pool: &PgPool) -> Result<u64, sqlx::E
     .rows_affected();
     if revoked > 0 {
         tracing::info!(revoked, "pair: revoked enrolled devices that never connected");
-        crate::relay::after_pairing_change(pool.clone());
+        crate::relay::after_pairing_change(pool.clone()).await;
     }
     Ok(revoked)
 }

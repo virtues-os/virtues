@@ -39,6 +39,7 @@
     "allow-close-permission-tile",
     "allow-start-dictation",
     "allow-stop-dictation",
+    "allow-open-inspector",
     "allow-set-summon-shortcut",
     "allow-browser-login",
     "allow-browser-login-user-agent",

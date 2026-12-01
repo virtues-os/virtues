@@ -19,6 +19,7 @@
 	import { usePageWidth } from '$lib/stores/pageWidth.svelte';
 	import { onMount } from 'svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
+	import { prefetchOnHover } from '$lib/tabs/prefetch';
 	import { mobileLayout } from '$lib/stores/mobileLayout.svelte';
 	import { WIKI_MODE } from '$lib/sidebar/modes';
 	import AtlasIcon from '$lib/components/sidebar/AtlasIcon.svelte';
@@ -212,7 +213,7 @@
 			<ul class="find-results">
 				{#each matches as m (m.route)}
 					<li>
-						<button type="button" onclick={() => open(m.route)}>
+						<button type="button" onclick={() => open(m.route)} {@attach prefetchOnHover(m.route)}>
 							<span>{m.name}</span>
 							<span class="find-kind">{m.kind}</span>
 						</button>
@@ -258,7 +259,7 @@
 					<ul>
 						{#each list.rows as row (row.route)}
 							<li>
-								<button type="button" class="ent" onclick={() => open(row.route)}>
+								<button type="button" class="ent" onclick={() => open(row.route)} {@attach prefetchOnHover(row.route)}>
 									<span class="ent-name">{row.name}</span>
 									{#if row.meta}<span class="ent-meta">{row.meta}</span>{/if}
 								</button>
@@ -278,7 +279,7 @@
 			<div class="days">
 				{#each front.week as d (d.date)}
 					<div class="row day">
-						<button type="button" class="when" onclick={() => openDay(d.date)}>
+						<button type="button" class="when" onclick={() => openDay(d.date)} {@attach prefetchOnHover(`/day/day_${d.date}`)}>
 							<span class="when-name">{dayName(d.date)}</span>
 							<span class="when-date">{dayDate(d.date, d.date === today)}</span>
 						</button>
@@ -296,7 +297,7 @@
 			<div class="days">
 				{#each onThisDay as d (d.date)}
 					<div class="row day">
-						<button type="button" class="when" onclick={() => openDay(d.date)}>
+						<button type="button" class="when" onclick={() => openDay(d.date)} {@attach prefetchOnHover(`/day/day_${d.date}`)}>
 							<span class="when-name">{d.date.slice(0, 4)}</span>
 							<span class="when-date">{dayDate(d.date, true)}</span>
 						</button>
