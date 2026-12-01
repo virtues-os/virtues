@@ -17,7 +17,9 @@
 	 * view hands over with `usePageActions`, then the buttons it publishes
 	 * with `paneActions.set`, two inline and the rest behind a `···`, since a
 	 * split pane can be dragged to a third of the window. Last is the page's
-	 * width (`usePageWidth`), on every page that has a column of content.
+	 * width (`usePageWidth`), on every page that has a column of content:
+	 * whether the page fills the pane or fits its content, then how wide the
+	 * content is.
 	 */
 	import Icon from "$lib/components/Icon.svelte";
 	import AtlasIcon from "$lib/components/sidebar/AtlasIcon.svelte";
@@ -144,23 +146,51 @@
 
 	const declared = $derived(pageWidth.declaredFor(tab.id));
 	const width = $derived(declared ? pageWidth.widthFor(declared.kind, declared.initial, declared.sheet) : undefined);
-	const widthLabel = $derived(PAGE_WIDTHS.find((w) => w.value === width)?.label);
+	const widthLabel = $derived.by(() => {
+		const label = PAGE_WIDTHS.find((w) => w.value === width)?.label;
+		return declared && width !== "full" && pageWidth.fit ? `${label}, fitted` : label;
+	});
 
-	/** The widths this page can take, the page's own marked as its default. */
+	/**
+	 * Fill or fit, which is one choice for every page, then the widths this
+	 * page's content can take, the page's own marked as its default. Full content already fills the pane, so Fit
+	 * waits for a narrower width.
+	 */
 	function showWidths(e: MouseEvent) {
 		e.stopPropagation();
 		const d = declared;
 		if (!d) return;
 		const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-		contextMenu.show(
-			{ x: rect.right, y: rect.bottom + 4 },
-			PAGE_WIDTHS.filter((w) => w.value !== "sheet" || d.sheet).map((w) => ({
+		const fits = pageWidth.fit;
+		const items: ContextMenuItem[] = [
+			{
+				id: "page-fill",
+				label: "Fill the pane",
+				role: "menuitemradio",
+				checked: !fits,
+				action: () => pageWidth.setFit(false),
+			},
+			{
+				id: "page-fit",
+				label: "Fit the content",
+				description: width === "full" ? "Pick a narrower width to use this." : "Your background shows either side.",
+				role: "menuitemradio",
+				checked: fits,
+				disabled: width === "full",
+				action: () => pageWidth.setFit(true),
+				dividerAfter: true,
+			},
+			...PAGE_WIDTHS.filter((w) => w.value !== "sheet" || d.sheet).map((w) => ({
 				id: `width-${w.value}`,
 				label: w.value === d.initial ? `${w.label} (default)` : w.label,
 				role: "menuitemradio" as const,
 				checked: w.value === width,
 				action: () => pageWidth.choose(d.kind, w.value, d.initial),
 			})),
+		];
+		contextMenu.show(
+			{ x: rect.right, y: rect.bottom + 4 },
+			items,
 			{
 				anchor: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
 				placement: "bottom-end",
