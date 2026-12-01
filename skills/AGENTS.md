@@ -178,8 +178,8 @@ A check on new data, with no model call unless a reading is high:
   has no streaks, no count toward a goal and no "days since", because someone
   in recovery may be the one reading it.
 
-An example that ships: `skills/morning-examen/` (a scheduled prompt with a
-limit). No site ships with the server; the water log's view above is the
+An example that ships: `skills/thread-pass/` (a scheduled prompt with a
+gate and a limit). No site ships with the server; the water log's view above is the
 example of one.
 
 ## For builtin (Rust) skill development

@@ -227,6 +227,25 @@ async fn prepare_run(
         }));
     }
 
+    // 2a'. A prompt needs a model. Until the owner connects AI (a
+    // subscription, their own key or a ChatGPT plan), a run the owner did not
+    // start waits silently: no run row, so a new server's Inbox does not open
+    // on failures it cannot have avoided. A data trigger's rows stay
+    // unclaimed and reach the first run after AI is connected. "Run now" and
+    // a message still run and fail with the reason, because the owner asked.
+    if has_agent
+        && !matches!(trigger, "manual" | "message")
+        && !crate::api::getting_started::ai_connected(&deps.db).await
+    {
+        tracing::debug!(skill_id, trigger, "AI is not connected; unattended prompt run waits");
+        return Ok(PrepareOutcome::Early(SkillRunResult {
+            run_id: None,
+            status: SkillRunStatus::Skipped,
+            summary: "AI is not connected yet".to_string(),
+            error: None,
+        }));
+    }
+
     // 2b. Webhook invariant: a webhook action must resolve to an identity that
     // authorizes the post — a device_id (device ingest, keyed on the proven iroh
     // key) or a credential_id (OAuth/api). One or the other must be set.
@@ -1991,7 +2010,9 @@ mod tests {
         .await
         .unwrap();
 
-        let quiet = run_skill(&deps, "quiet", "cron", None).await.unwrap();
+        // "manual": an unattended trigger would wait for AI to be connected,
+        // which a test database never is, before the gate is reached.
+        let quiet = run_skill(&deps, "quiet", "manual", None).await.unwrap();
         assert_eq!(quiet.status, SkillRunStatus::Skipped);
         let (status, summary): (String, Option<String>) =
             sqlx::query_as("SELECT status, result_summary FROM app_skill_runs WHERE skill_id = 'quiet'")

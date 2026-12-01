@@ -68,7 +68,7 @@ make a thread dirty, and a dirty thread gets a pass.
 - **The report skill.** `skills/insight-report/SKILL.md`: deep slot, $5, a tool
   loop, run only from "Write it up".
 - **Schedules.** A skill can run on a cron with a dollar limit per run
-  (`morning-examen`). Nothing runs one skill once per thread.
+  (`thread-pass`).
 
 ## Thread states
 

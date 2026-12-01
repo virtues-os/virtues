@@ -180,7 +180,9 @@ async fn failed_skills(db: &Database) -> Result<Vec<(String, String, Option<Stri
 /// recur across skills. Anything else is quoted as the run reported it.
 fn plain_failure(error: &str) -> Option<&'static str> {
     let e = error.to_ascii_lowercase();
-    if e.contains("embedding endpoint unreachable") {
+    if e.contains("no virtues_api key") {
+        Some("AI isn't connected. Connect it in Settings")
+    } else if e.contains("embedding endpoint unreachable") {
         Some("Your server's embedding service isn't answering")
     } else if e.contains("failed to spawn") {
         Some("Its program is missing from your server")
@@ -837,12 +839,12 @@ mod tests {
         let mut items = vec![];
         failed_skill_items(&mut items, vec![("tides".into(), "Tides".into(), Some("its SQL failed: relation does not exist\nmore".into()))]);
         new_skill_items(&mut items, vec![
-            ("morning-examen".into(), "Morning examen".into(), "run_2".into(), Some("Tuesday, 3 March".into()), None),
+            ("evening-notes".into(), "Evening notes".into(), "run_2".into(), Some("Tuesday, 3 March".into()), None),
             ("garden".into(), "Garden".into(), "run_3".into(), None, Some("The tomatoes are ready.\nAnd more.".into())),
         ]);
         assert_eq!(items[0].route, "/site/tides");
         assert_eq!(items[0].body, "its SQL failed: relation does not exist. Open it to see what happened.");
-        assert_eq!(items[1].title, "Morning examen wrote Tuesday, 3 March");
+        assert_eq!(items[1].title, "Evening notes wrote Tuesday, 3 March");
         assert_eq!((items[2].title.as_str(), items[2].body.as_str()), ("Garden has something for you", "The tomatoes are ready."));
         assert_ne!(items[1].key, items[2].key);
 
@@ -856,6 +858,11 @@ mod tests {
         let mut items = vec![];
         failed_skill_items(&mut items, vec![("e".into(), "Embedding index".into(), Some("Error: embedding endpoint unreachable at http://127.0.0.1:18181 — nothing accepted a connection; check: systemctl status virtues-embed".into()))]);
         assert_eq!(items[0].body, "Your server's embedding service isn't answering. Open it to see what happened.");
+
+        // A run started by hand before AI is connected says how to fix it.
+        let mut items = vec![];
+        failed_skill_items(&mut items, vec![("m".into(), "Evening notes".into(), Some("Connection failed: no virtues_api key — link a subscription first".into()))]);
+        assert_eq!(items[0].body, "AI isn't connected. Connect it in Settings. Open it to see what happened.");
     }
 
     /// A scheduled run with something to read is in the Inbox until the

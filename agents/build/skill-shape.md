@@ -67,7 +67,7 @@ A skill takes one of three paths.
 | Path | What runs | Example |
 |---|---|---|
 | Code | The program `metadata.run` names runs on its trigger. No prompt. | the Gmail sync, document extraction, backups |
-| Model | The body of `SKILL.md` is the prompt, run as an agent loop with the tools in `allowed-tools`. | weekly-review, morning-examen |
+| Model | The body of `SKILL.md` is the prompt, run as an agent loop with the tools in `allowed-tools`. | weekly-review, thread-pass |
 | Code, then model | The program runs first, and what it returns is given to the prompt. | the wiki editor |
 
 Any path may have a gate: read-only SQL that runs first, on the reader login
