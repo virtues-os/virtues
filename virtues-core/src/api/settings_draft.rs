@@ -124,7 +124,7 @@ pub const FIELDS: &[Field] = &[
     f("accent", "accent", Kind::Choice(ACCENTS), Store::App, "the app's accent color"),
     f("glass", "glass", Kind::Choice(GLASS), Store::App, "how much of the painting shows through the sidebar, tabs and buttons"),
     f("text_size", "text-size", Kind::Choice(SIZES), Store::App, "the size of text on pages"),
-    f("reading_font", "reading-font", Kind::Choice(FONTS), Store::App, "the font pages are read in"),
+    f("reading_font", "reading-font", Kind::Choice(FONTS), Store::App, "the body font for pages, chats and threads"),
     f("reduce_motion", "reduce-motion", Kind::Switch, Store::App, "whether the app keeps still instead of sliding and fading"),
 ];
 

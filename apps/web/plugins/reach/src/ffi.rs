@@ -216,11 +216,20 @@ pub extern "C" fn virtues_drain_blocking(timeout_secs: i32) -> i32 {
   let timeout = std::time::Duration::from_secs(timeout_secs.clamp(1, 60) as u64);
 
   tauri::async_runtime::block_on(async move {
+    let started = std::time::Instant::now();
     let Some(client) = crate::ensure_client(&rec).await else {
       return -2;
     };
     let rc = match tokio::time::timeout(timeout, crate::upload::drain(&client, &rec)).await {
-      Ok(Ok(n)) => n as i32,
+      Ok(Ok(n)) => {
+        // The box answered on this connection: ask for notices before it
+        // parks, inside what is left of the time iOS gave this wake.
+        let left = timeout.saturating_sub(started.elapsed());
+        if n > 0 && left > std::time::Duration::from_secs(1) {
+          let _ = tokio::time::timeout(left, crate::notices::hand_off(&client, crate::app_backgrounded())).await;
+        }
+        n as i32
+      }
       Ok(Err(_)) => -3,
       Err(_) => {
         // The timeout dropped the drain future after claim_batch stamped rows
@@ -316,6 +325,28 @@ pub extern "C" fn virtues_report_push_address(address: *const c_char) -> i32 {
   })
 }
 
+/// Register the function that shows notices (`NoticePoster.swift`), or NULL to
+/// stop. After each upload that reached the box, it is called with the box's
+/// notice list as JSON and 1 when the app is in the background, 0 when not.
+/// It runs on a worker thread and must copy the string before returning.
+#[no_mangle]
+pub extern "C" fn virtues_set_notice_handler(handler: Option<crate::notices::Handler>) {
+  crate::notices::set_handler(handler);
+}
+
+/// Ask for the box's notices on the warm connection and hand them to the
+/// handler as seen, as the app leaves the foreground, so what the owner read
+/// in the app does not buzz on the next background upload. Never dials: with
+/// no warm client it does nothing. Blocks for at most `timeout_secs` (1–10);
+/// call it off the main thread, inside a background task.
+#[no_mangle]
+pub extern "C" fn virtues_seed_notices(timeout_secs: i32) {
+  let timeout = std::time::Duration::from_secs(timeout_secs.clamp(1, 10) as u64);
+  tauri::async_runtime::block_on(async move {
+    let _ = tokio::time::timeout(timeout, crate::notices::seed()).await;
+  });
+}
+
 /// Force the linker to keep the C ABI symbols in the app's static lib. Call once
 /// from the plugin `init` (which is in the link graph); referencing the function
 /// pointer pulls this object out of the archive so Swift can find the symbol.
@@ -329,6 +360,10 @@ pub(crate) fn keep_symbols() {
   let radio: extern "C" fn(i32) = virtues_radio_constrained;
   let push: extern "C" fn(*const c_char) -> i32 = virtues_report_push_address;
   let shared: extern "C" fn(*const c_char) = virtues_set_shared_dir;
+  let notices: extern "C" fn(Option<crate::notices::Handler>) = virtues_set_notice_handler;
+  std::hint::black_box(notices as *const ());
+  let seed: extern "C" fn(i32) = virtues_seed_notices;
+  std::hint::black_box(seed as *const ());
   std::hint::black_box(enqueue as *const ());
   std::hint::black_box(shared as *const ());
   std::hint::black_box(queued as *const ());

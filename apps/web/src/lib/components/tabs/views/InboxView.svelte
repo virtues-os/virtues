@@ -3,8 +3,8 @@
 	 * The split page that three homes share: the Inbox, Tasks, and the
 	 * Threads page's Graph (`home`). Each home shows only its own views:
 	 *
-	 *   Inbox    List and Letter: your tasks, what your server asks you,
-	 *            what it noticed, and what it needs
+	 *   Inbox    List: your tasks, what your server asks you, what it
+	 *            noticed, and what it needs
 	 *   Tasks    List, Table, Calendar and Map: your tasks and nothing else
 	 *   Threads  Graph. The Threads page draws its own List.
 	 *
@@ -22,7 +22,6 @@
 	 *            A task drags from the List onto a day or an hour
 	 *   Map      the List on the left by place, and the map on the right
 	 *   Graph    a field of points, laid out by threads, time, people or places
-	 *   Letter   the Inbox written as a letter, one column
 	 *
 	 * The view is in the route (`/tasks?view=table`), so a link can open any
 	 * of them. J and K walk the things shown, Enter opens the chosen one on
@@ -47,11 +46,9 @@
 	import { taskWhen } from '$lib/tasks/due';
 	import ThreadPreview from '$lib/components/threads/ThreadPreview.svelte';
 	import InsightDetail from '$lib/components/threads/InsightDetail.svelte';
-	import { openInsight } from '$lib/components/threads/NoteBox.svelte';
 	import TaskDetail from '$lib/components/tasks/TaskDetail.svelte';
 	import RemindChoices from '$lib/components/tasks/RemindChoices.svelte';
 	import InboxTable from '$lib/components/inbox/InboxTable.svelte';
-	import InboxLetter from '$lib/components/inbox/InboxLetter.svelte';
 	import InboxList from '$lib/components/inbox/InboxList.svelte';
 	import InboxGraph from '$lib/components/inbox/InboxGraph.svelte';
 	import InboxMap from '$lib/components/inbox/InboxMap.svelte';
@@ -98,6 +95,7 @@
 	import WaitingDetail from '$lib/components/inbox/WaitingDetail.svelte';
 	import { tasksStore } from '$lib/stores/tasks.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
+	import { insightRoute } from '$lib/components/threads/NoteBox.svelte';
 	import { mobileLayout } from '$lib/stores/mobileLayout.svelte';
 	import { subjectName, subjectUrl } from '$lib/tasks/homes';
 	import { isClosed, toggleTaskDone } from '$lib/tasks/actions';
@@ -108,21 +106,22 @@
 	type Home = 'inbox' | 'tasks' | 'threads';
 	let { tab, active = false, home = 'inbox' }: { tab: Tab; active?: boolean; home?: Home } = $props();
 
-	type View = 'list' | 'table' | 'calendar' | 'graph' | 'map' | 'letter';
+	type View = 'list' | 'table' | 'calendar' | 'graph' | 'map';
 	const ALL_VIEWS: { id: View; label: string }[] = [
 		{ id: 'list', label: 'List' },
 		{ id: 'table', label: 'Table' },
 		{ id: 'calendar', label: 'Calendar' },
 		{ id: 'graph', label: 'Graph' },
 		{ id: 'map', label: 'Map' },
-		{ id: 'letter', label: 'Letter' },
 	];
-	const HOME_VIEWS: Record<Home, View[]> = { inbox: ['list', 'letter'], tasks: ['list', 'table', 'calendar', 'map'], threads: ['graph'] };
+	const HOME_VIEWS: Record<Home, View[]> = { inbox: ['list'], tasks: ['list', 'table', 'calendar', 'map'], threads: ['graph'] };
 	const HOME_LABEL: Record<Home, string> = { inbox: 'Inbox', tasks: 'Tasks', threads: 'Threads' };
 	/** The home a view draws never changes once it is drawn. */
 	const at = untrack(() => home);
 	const VIEWS = ALL_VIEWS.filter((v) => HOME_VIEWS[at].includes(v.id));
 	const homeLabel = HOME_LABEL[at];
+	/** The Inbox has one view, so it has no view menu. The Threads page's menu also holds its List. */
+	const pickView = at === 'threads' || VIEWS.length > 1;
 	const homeRoute = `/${at}`;
 	/** Where this home keeps a choice on your server: `inbox_arrange`, `tasks_arrange`, and so on. */
 	const pref = (name: string) => `${at}_${name}`;
@@ -279,7 +278,7 @@
 	 * (`ui_preferences.inbox_arrange`, `tasks_arrange`), so it follows you to
 	 * another device.
 	 */
-	const ARRANGE_DEFAULT: Record<View, Arrangement> = { list: 'time', table: 'time', calendar: 'threads', graph: 'threads', map: 'places', letter: 'time' };
+	const ARRANGE_DEFAULT: Record<View, Arrangement> = { list: 'time', table: 'time', calendar: 'threads', graph: 'threads', map: 'places' };
 	let arranged = $state<Partial<Record<View, Arrangement>>>({});
 	const arrange = $derived(arranged[view] ?? ARRANGE_DEFAULT[view]);
 	onMount(() => {
@@ -514,14 +513,16 @@
 	/** The menu a right-click on a row opens. */
 	function rowMenu(e: MouseEvent, it: InboxItem) {
 		const menu: ContextMenuItem[] = [];
+		/** "Don't bring…" closes the menu, under Open on its own. */
+		const dontBring: ContextMenuItem[] = [];
 		if ((it.task || it.waiting) && !it.reminded) menu.push({ id: 'later', label: 'Later', icon: 'mynaui:clock-circle', submenu: laterItems(it) });
 		if (it.waiting) {
-			if (it.waiting.open_url) menu.push({ id: 'open', label: 'Open', icon: 'mynaui:arrow-up-right', shortcut: 'E', action: () => answer(it) });
+			if (it.waiting.open_url) menu.push({ id: 'open-app', label: 'Open', icon: 'mynaui:arrow-up-right', shortcut: 'E', action: () => answer(it) });
 			menu.push({ id: 'done', label: 'Done', icon: 'mynaui:check', shortcut: 'X', action: () => void finish(it) });
 			const w = it.waiting;
 			const home = w.thread_id ? (threadById(w.thread_id)?.name ?? null) : null;
 			dontBringChoices(w, home).forEach((c, i) =>
-				menu.push({ id: `dont:${i}`, label: c.label, dividerBefore: i === 0, action: () => void waitingStore.dontBring(c.rule, c.label) }),
+				dontBring.push({ id: `dont:${i}`, label: c.label, dividerBefore: i === 0, action: () => void waitingStore.dontBring(c.rule, c.label) }),
 			);
 		}
 		if (it.kind === 'task' && it.task) menu.push({ id: 'done', label: 'Mark done', icon: 'mynaui:check', shortcut: 'X', action: () => finish(it) });
@@ -538,7 +539,8 @@
 				{ id: 'accept', label: 'Accept', icon: 'mynaui:check', action: () => void suggestionsStore.accept(c) },
 				{ id: 'not-now', label: 'Not now', icon: 'mynaui:x', action: () => void suggestionsStore.setAside(c) },
 			);
-		} else if (!it.question) menu.push({ id: 'open', label: 'Open on its own', icon: 'mynaui:arrow-up-right', shortcut: '↵', dividerBefore: menu.length > 0, action: () => openItem(it) });
+		} else if (!it.question && !it.waiting) menu.push({ id: 'open', label: 'Open on its own', icon: 'mynaui:arrow-up-right', shortcut: '↵', dividerBefore: menu.length > 0, action: () => openItem(it) });
+		menu.push(...dontBring);
 		if (menu.length === 0) return;
 		e.preventDefault();
 		contextMenu.show({ x: e.clientX, y: e.clientY }, menu);
@@ -748,11 +750,30 @@
 		untrack(() => (released = false));
 	});
 
+	/** The page an item opens, when it has one. */
+	function itemRoute(it: InboxItem): { route: string; label?: string } | null {
+		if (it.task) return { route: `/task/${it.task.id}`, label: it.task.title };
+		if (it.note) return insightRoute(it.note);
+		if (it.attention) return { route: it.attention.route };
+		return null;
+	}
+
 	function openItem(it: InboxItem) {
-		if (it.task) windowShellStore.openTabFromRoute(`/task/${it.task.id}`, { label: it.task.title, focusExisting: true });
-		else if (it.note) openInsight(it.note);
-		else if (it.attention) windowShellStore.openTabFromRoute(it.attention.route, { focusExisting: true });
+		const to = itemRoute(it);
+		if (to) windowShellStore.openTabFromRoute(to.route, { label: to.label, focusExisting: true });
 		else if (it.waiting?.open_url) void openExternal(it.waiting.open_url);
+	}
+
+	/**
+	 * ⌘-click (Ctrl elsewhere) on any row, in any of the views, opens its page
+	 * in a new tab, as a link does. The rows call `pick` with a key and no
+	 * event, so the door notes the modifier as the click passes down
+	 * (`onclickcapture`) and `pick` reads it once.
+	 */
+	let newTabClick = false;
+	function noteClick(e: MouseEvent) {
+		newTabClick = e.metaKey || e.ctrlKey;
+		if (newTabClick) setTimeout(() => (newTabClick = false));
 	}
 
 	/**
@@ -767,12 +788,21 @@
 	function pick(key: string, el?: HTMLElement) {
 		const it = [...listOnly, ...items].find((i) => i.key === key);
 		if (!it) return;
+		const to = newTabClick ? itemRoute(it) : null;
+		newTabClick = false;
+		if (to) {
+			windowShellStore.openInNewTab(to.route, to.label);
+			return;
+		}
 		// Beside the calendar a thing opens in a popover, so the calendar stays.
 		if (linked && el) {
 			pop = { kind: 'item', key, anchor: el };
 			return;
 		}
-		const under = !!(it.question || it.suggestion || it.change);
+		// A narrow pane, as on a phone, opens these under their row: a question,
+		// a suggestion, and a message, an email or an invite, which have no
+		// page of their own to go to.
+		const under = !!(it.question || it.suggestion || it.change || it.waiting);
 		if (!wide && under && pickedKey === key) {
 			choice = { kind: 'rest' };
 			return;
@@ -890,10 +920,9 @@
 	);
 	/**
 	 * Whether the right side is drawn. The Graph shows a chosen thing on its
-	 * own card, so it has none. The Letter is one column, and the right side
-	 * opens only for a thing you choose in it.
+	 * own card, so it has none.
 	 */
-	const showReader = $derived(view === 'graph' ? false : view === 'letter' ? !!current : true);
+	const showReader = $derived(view !== 'graph');
 	/** What D or T last asked the task page to open. It is for that task only. */
 	let ask = $state<{ prop: 'due' | 'thread'; at: number } | null>(null);
 	$effect(() => {
@@ -1006,7 +1035,7 @@
 		glyph: crumbsForRoute(homeRoute, homeLabel).glyph,
 		crumbs: [
 			{ label: homeLabel, route: homeRoute },
-			{ label: VIEWS.find((v) => v.id === view)?.label ?? 'List', menu: { kind: 'choices', items: viewItems } },
+			...(pickView ? [{ label: VIEWS.find((v) => v.id === view)?.label ?? 'List', menu: { kind: 'choices' as const, items: viewItems } }] : []),
 		],
 	}));
 	/**
@@ -1114,6 +1143,8 @@
 	{:else if it.change}
 		{@const c = it.change}
 		<ChangeDetail change={c} compact onAccept={() => void suggestionsStore.accept(c)} onNotNow={() => void suggestionsStore.setAside(c)} />
+	{:else if it.waiting}
+		<WaitingDetail waiting={it.waiting} compact onDone={() => void finish(it)} onLater={(when) => void laterAt(it, when)} />
 	{/if}
 {/snippet}
 
@@ -1157,10 +1188,12 @@
 {/snippet}
 
 {#snippet phoneControls()}
-	<button type="button" class="viewpick" aria-haspopup="menu" onclick={(e) => menuUnder(e, viewItems())}>
-		{VIEWS.find((v) => v.id === view)?.label}
-		<Icon icon="mynaui:chevron-down" width="14" />
-	</button>
+	{#if pickView}
+		<button type="button" class="viewpick" aria-haspopup="menu" onclick={(e) => menuUnder(e, viewItems())}>
+			{VIEWS.find((v) => v.id === view)?.label}
+			<Icon icon="mynaui:chevron-down" width="14" />
+		</button>
+	{/if}
 	{@render listControls()}
 {/snippet}
 
@@ -1183,7 +1216,7 @@
 	</span>
 {/snippet}
 
-<div class="door" class:empty-door={atEmpty} class:phone bind:clientWidth={doorWidth}>
+<div class="door" class:empty-door={atEmpty} class:phone bind:clientWidth={doorWidth} onclickcapture={noteClick}>
 	{#if atEmpty}
 		<div class="empty-scene" transition:fade>
 			<Background position="70% 100%" />
@@ -1215,10 +1248,12 @@
 			     puts them in its top bar. -->
 			{#if !crumbs.inToolbar && !phone}
 				<div class="bar">
-					<button type="button" class="viewpick" aria-haspopup="menu" onclick={(e) => menuUnder(e, viewItems())}>
-						{VIEWS.find((v) => v.id === view)?.label}
-						<Icon icon="mynaui:chevron-down" width="14" />
-					</button>
+					{#if pickView}
+						<button type="button" class="viewpick" aria-haspopup="menu" onclick={(e) => menuUnder(e, viewItems())}>
+							{VIEWS.find((v) => v.id === view)?.label}
+							<Icon icon="mynaui:chevron-down" width="14" />
+						</button>
+					{/if}
 					<span class="acts">{@render listControls()}</span>
 				</div>
 			{/if}
@@ -1252,8 +1287,6 @@
 				<div class="body"><InboxCalendar stateKey={tab.id} {items} picked={picked?.key ?? null} onPick={pick} {threadOf} threads={activeThreads} {now} /></div>
 			{:else if view === 'map' && !wide}
 				<InboxMap stateKey={tab.id} {items} {now} picked={picked?.key ?? null} onPick={pick} {threadOf} />
-			{:else if view === 'letter'}
-				<InboxLetter items={inboxItems({ items, questions: asks, suggestions: [...suggests, ...changes], waiting: waits })} picked={picked?.key ?? null} onPick={pick} {threadOf} threads={activeThreads} {now} onAnswer={reply} nameOf={subjectName} onNew={newTaskHere} />
 			{:else if view === 'table'}
 				<InboxTable {items} bind:order={tableOrder} picked={picked?.key ?? null} {threadOf} {nameOf} onPick={pick} onDone={finish} onMenu={rowMenu} />
 			{:else if !listReady}
@@ -1298,7 +1331,10 @@
 						{threadById}
 						onPick={pick}
 						onThread={pickThread}
-						onSubject={(link) => windowShellStore.openTabFromRoute(subjectUrl(link), { label: subjectName(link), focusExisting: true })}
+						onSubject={(link) =>
+							newTabClick
+								? windowShellStore.openInNewTab(subjectUrl(link), subjectName(link))
+								: windowShellStore.openTabFromRoute(subjectUrl(link), { label: subjectName(link), focusExisting: true })}
 						onMoveThread={arrange === 'threads' ? moveThreads : undefined}
 						onMoveTask={arrange === 'threads' ? moveTask : undefined}
 						onLater={(key, when) => {

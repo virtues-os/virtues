@@ -1079,14 +1079,25 @@ struct ReadyUpdate {
 }
 
 // ============================================================================
-// Attention: the box's "needs you" list, as notifications
+// Notices: what is worth a notification, from the box
 // ============================================================================
 
-/// How often the tray asks the box what needs the owner. The list changes on
-/// the scale of hours (a stream stalls after a day, a backup is late after
-/// two), so five minutes is prompt without being chatty.
-const ATTENTION_EVERY: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+/// How often the tray asks the box for notices. A message that asks you
+/// something is the quickest of them, and a minute is prompt for that; the
+/// loopback reuses the warm connection the app already keeps.
+const NOTICES_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 
+#[derive(serde::Deserialize)]
+struct Notice {
+    key: String,
+    /// `attention` | `message` | `invite` | `reminder`.
+    #[serde(default)]
+    kind: String,
+    title: String,
+    body: String,
+}
+
+/// An item of `GET /api/attention`, for a box older than `/api/inbox/notices`.
 #[derive(serde::Deserialize)]
 struct AttentionItem {
     key: String,
@@ -1096,69 +1107,112 @@ struct AttentionItem {
     body: String,
 }
 
-/// Kinds that tell the owner what is happening without asking anything of
-/// them (`api/attention.rs`). The home screen shows them; a notification would
-/// be an alarm for something that needs nothing.
-const INFORM_ONLY: &[&str] = &["search"];
-
-/// Turns `GET /api/attention` into native notifications, once per problem.
+/// Turns `GET /api/inbox/notices` into native notifications, once per notice.
 ///
-/// The box knew when a stream stopped, a sign-in expired, the backup drive
-/// went missing or an update rolled back, and said so only on pages the
-/// owner had to think to open. This app is the one thing that is always
-/// running, so it is the one that speaks.
+/// The box works out the list (`api/notices.rs`): your server needing a look,
+/// a message that asks you something, an invite for today or tomorrow, a
+/// reminder come due. This app is the one thing that is always running on the
+/// Mac, so it is the one that speaks. The phone shows the same list.
 ///
-/// A key is notified when it first appears and again only if it goes away
-/// and comes back. The first poll after launch notifies what is already
-/// open; the app runs for days, so that is a reminder, not a stream.
+/// A key is notified when it first appears, and again only after it has
+/// been gone for `NOTICE_AGAIN_AFTER`. Your server's problems skip a check
+/// that fails, so one bad poll can drop a key that is still true; it must not
+/// buzz again a minute later. The first poll after launch notifies your
+/// server's problems already open (the app runs for days, so that is a
+/// reminder) and only notes the rest: a message from yesterday should not
+/// buzz because the app restarted.
 #[derive(Default)]
-struct AttentionNotifier {
+struct NoticeNotifier {
     last_poll: Option<std::time::Instant>,
-    /// Keys the last successful poll returned.
-    known: std::collections::HashSet<String>,
+    /// When each key was last in a successful poll.
+    last_seen: std::collections::HashMap<String, std::time::Instant>,
+    polled: bool,
 }
 
-impl AttentionNotifier {
+/// How long a key must be gone before it may notify again.
+const NOTICE_AGAIN_AFTER: std::time::Duration = std::time::Duration::from_secs(3600);
+
+impl NoticeNotifier {
     fn tick(&mut self, app: &AppHandle) {
-        if self.last_poll.is_some_and(|t| t.elapsed() < ATTENTION_EVERY) || !is_paired() {
+        if self.last_poll.is_some_and(|t| t.elapsed() < NOTICES_EVERY) || !is_paired() {
             return;
         }
         self.last_poll = Some(std::time::Instant::now());
         // A failed poll changes nothing: unreachable is the tray's own line.
-        let Some(items) = fetch_attention_blocking() else { return };
-        let fresh: Vec<&AttentionItem> = items
-            .iter()
-            .filter(|i| !self.known.contains(&i.key) && !INFORM_ONLY.contains(&i.kind.as_str()))
-            .collect();
-        notify_attention(app, &fresh);
-        self.known = items.into_iter().map(|i| i.key).collect();
+        let Some(notices) = fetch_notices_blocking() else { return };
+        let now = std::time::Instant::now();
+        show_notices(app, &fresh_notices(&self.last_seen, now, self.polled, &notices));
+        for n in notices {
+            self.last_seen.insert(n.key, now);
+        }
+        self.last_seen.retain(|_, at| now.duration_since(*at) < 24 * NOTICE_AGAIN_AFTER);
+        self.polled = true;
     }
 }
 
-fn notify_attention(app: &AppHandle, fresh: &[&AttentionItem]) {
+/// The notices to show: the ones not seen within `NOTICE_AGAIN_AFTER`. On the
+/// first poll after launch, only your server's problems.
+fn fresh_notices<'a>(
+    last_seen: &std::collections::HashMap<String, std::time::Instant>,
+    now: std::time::Instant,
+    polled: bool,
+    notices: &'a [Notice],
+) -> Vec<&'a Notice> {
+    notices
+        .iter()
+        .filter(|n| last_seen.get(&n.key).is_none_or(|at| now.duration_since(*at) >= NOTICE_AGAIN_AFTER))
+        .filter(|n| polled || n.kind == "attention")
+        .collect()
+}
+
+fn show_notices(app: &AppHandle, fresh: &[&Notice]) {
     use tauri_plugin_notification::NotificationExt;
     match fresh {
         [] => {}
-        // A handful each get their own; more than that is one summary, so a
-        // bad morning is one notification rather than a stack of them.
+        // A handful each get their own; more than that is one notification,
+        // so a busy morning does not stack up. It never says how many.
         items if items.len() <= 3 => {
-            for i in items {
-                let _ = app.notification().builder().title(&i.title).body(&i.body).show();
+            for n in items {
+                let _ = app.notification().builder().title(&n.title).body(&n.body).show();
             }
         }
         items => {
             let _ = app
                 .notification()
                 .builder()
-                .title(format!("{} things on your server need you", items.len()))
+                .title("A few things need you")
                 .body(format!("{}, and more. Open Virtues to see them.", items[0].title))
                 .show();
         }
     }
 }
 
-/// `GET /api/attention` through the loopback. BLOCKING; the tray thread only.
-fn fetch_attention_blocking() -> Option<Vec<AttentionItem>> {
+/// The box's notices. A box from before `/api/inbox/notices` answers 404,
+/// and then its attention list stands in, as it did before notices existed.
+/// BLOCKING; the tray thread only.
+fn fetch_notices_blocking() -> Option<Vec<Notice>> {
+    match get_blocking("/api/inbox/notices")? {
+        (200, body) => serde_json::from_str(&body).ok(),
+        (404, _) => {
+            let (status, body) = get_blocking("/api/attention")?;
+            if status != 200 {
+                return None;
+            }
+            let items: Vec<AttentionItem> = serde_json::from_str(&body).ok()?;
+            Some(
+                items
+                    .into_iter()
+                    .filter(|i| i.kind != "search")
+                    .map(|i| Notice { key: format!("attention:{}", i.key), kind: "attention".into(), title: i.title, body: i.body })
+                    .collect(),
+            )
+        }
+        _ => None,
+    }
+}
+
+/// `GET path` through the loopback: the status code and the body. BLOCKING.
+fn get_blocking(path: &str) -> Option<(u16, String)> {
     use std::io::{Read, Write};
     use std::net::TcpStream;
 
@@ -1168,21 +1222,19 @@ fn fetch_attention_blocking() -> Option<Vec<AttentionItem>> {
     let mut s = TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(2)).ok()?;
     // The loopback dials the box over iroh; a relay path can take a while.
     let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(30)));
-    s.write_all(b"GET /api/attention HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+    s.write_all(format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").as_bytes())
         .ok()?;
     let mut raw = Vec::new();
     let _ = s.read_to_end(&mut raw);
     let raw = String::from_utf8_lossy(&raw);
     let (head, body) = raw.split_once("\r\n\r\n")?;
-    if !head.lines().next()?.contains(" 200") {
-        return None;
-    }
+    let status: u16 = head.lines().next()?.split_whitespace().nth(1)?.parse().ok()?;
     let body = if head.to_ascii_lowercase().contains("transfer-encoding: chunked") {
         dechunk(body)?
     } else {
         body.to_string()
     };
-    serde_json::from_str(&body).ok()
+    Some((status, body))
 }
 
 /// Undo HTTP/1.1 chunked framing. `None` on anything malformed.
@@ -1712,10 +1764,10 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     std::thread::spawn(move || {
         let mut last_visible = std::time::Instant::now();
         const HIDDEN_APPLY_AFTER: std::time::Duration = std::time::Duration::from_secs(2 * 3600);
-        let mut attention = AttentionNotifier::default();
+        let mut notices = NoticeNotifier::default();
         loop {
             refresh_tray(&app, items.clone());
-            attention.tick(&app);
+            notices.tick(&app);
             let any_visible = app
                 .webview_windows()
                 .values()
@@ -2446,8 +2498,32 @@ fn main() {
 
 
 #[cfg(test)]
-mod attention_tests {
-    use super::dechunk;
+mod notice_tests {
+    use super::{dechunk, fresh_notices, Notice};
+
+    fn n(key: &str, kind: &str) -> Notice {
+        Notice { key: key.into(), kind: kind.into(), title: String::new(), body: String::new() }
+    }
+
+    #[test]
+    fn the_first_poll_shows_only_server_problems_and_later_polls_show_what_is_new() {
+        let list = vec![n("attention:backup", "attention"), n("message:c:m1", "message")];
+        let now = std::time::Instant::now();
+        let keys = |v: Vec<&Notice>| v.into_iter().map(|n| n.key.clone()).collect::<Vec<_>>();
+        let none = std::collections::HashMap::new();
+        assert_eq!(keys(fresh_notices(&none, now, false, &list)), vec!["attention:backup"]);
+        let seen: std::collections::HashMap<String, std::time::Instant> = [("attention:backup".to_string(), now)].into();
+        assert_eq!(keys(fresh_notices(&seen, now, true, &list)), vec!["message:c:m1"]);
+    }
+
+    #[test]
+    fn a_key_gone_for_one_poll_does_not_notify_again_but_one_gone_an_hour_does() {
+        let list = vec![n("attention:source:google", "attention")];
+        let start = std::time::Instant::now();
+        let seen: std::collections::HashMap<String, std::time::Instant> = [("attention:source:google".to_string(), start)].into();
+        assert!(fresh_notices(&seen, start + std::time::Duration::from_secs(120), true, &list).is_empty());
+        assert_eq!(fresh_notices(&seen, start + super::NOTICE_AGAIN_AFTER, true, &list).len(), 1);
+    }
 
     #[test]
     fn dechunk_joins_chunks_and_rejects_garbage() {

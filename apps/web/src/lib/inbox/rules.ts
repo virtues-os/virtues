@@ -18,12 +18,17 @@ export interface DontBring {
 	rule: NewInboxRule;
 }
 
-/** The choices for one item, narrowest first. `threadName` names its thread, when it has one. */
+/**
+ * The choices for one item, narrowest first. `threadName` names its thread,
+ * when it has one. Mail you asked to bring offers only its sender: a rule
+ * for its thread or the whole kind would not keep it out.
+ */
 export function dontBringChoices(w: Waiting, threadName: string | null): DontBring[] {
 	const out: DontBring[] = [];
 	const words = WORDS[w.kind];
 	if (w.person_id) out.push({ label: `Don't bring ${words} from ${w.who}`, rule: { kind: w.kind, person_id: w.person_id } });
 	else if (w.sender) out.push({ label: `Don't bring ${words} from ${w.who}`, rule: { kind: w.kind, sender: w.sender } });
+	if (w.brought) return out;
 	if (w.thread_id && threadName) out.push({ label: `Don't bring ${words} for ${threadName}`, rule: { kind: w.kind, thread_id: w.thread_id } });
 	out.push({ label: KIND_ALL[w.kind], rule: { kind: w.kind } });
 	return out;

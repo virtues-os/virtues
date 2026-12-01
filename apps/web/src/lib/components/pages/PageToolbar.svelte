@@ -29,7 +29,7 @@
 		onToggleReferences?: () => void;
 		onDelete: () => void;
 		/** The page's paper, columns and masthead, for the display menu; null before the page has loaded. */
-		layout?: { paper: PagePaper; column_count: 1 | 2; masthead: Masthead | null } | null;
+		layout?: { paper: PagePaper; masthead: Masthead | null } | null;
 		onLayout?: (patch: PageLayout) => void;
 		/** Find stands in the toolbar's place (DocumentEditor's dock): the toolbar steps aside. */
 		finding?: boolean;

@@ -354,6 +354,9 @@ const TOOLS: Record<string, Presentation> = {
 			return live ? `Using ${name}` : `Used ${name}`;
 		},
 	},
+	// Drawn in the reply as a card with one button; listed here only when a
+	// call failed.
+	offer_skill: { noun: "a skill", depth: 4, say: ["Suggesting a skill", "Suggested a skill"] },
 	update_skill_memory: {
 		noun: "its notes",
 		depth: 4,

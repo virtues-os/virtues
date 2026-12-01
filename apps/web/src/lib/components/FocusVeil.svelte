@@ -111,14 +111,14 @@
 {/if}
 
 <style>
-	/* Centred on the window, with the window's air on both sides. */
+	/* Centred on the window, both ways, with the window's air on both sides. */
 	.veil {
 		position: fixed;
 		inset: 0;
 		display: flex;
-		align-items: flex-start;
+		align-items: center;
 		justify-content: center;
-		padding: calc(var(--chrome-row-h) + 8vh) var(--window-air) 16px;
+		padding: 16px var(--window-air);
 		z-index: var(--z-modal);
 		/* The veil's shade over the tint dims the window a little. */
 		background:
@@ -141,6 +141,7 @@
 			/* Clears the notch on top, and at the bottom the home indicator and
 			   the keyboard this raises the moment it opens. `--keyboard-inset`
 			   is 0 anywhere there isn't one. */
+			align-items: flex-start;
 			padding: max(6vh, env(safe-area-inset-top)) 16px
 				max(16px, env(safe-area-inset-bottom), var(--keyboard-inset, 0px));
 			background: rgba(0, 0, 0, 0.4);

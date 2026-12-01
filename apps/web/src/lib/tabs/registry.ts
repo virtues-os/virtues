@@ -993,16 +993,12 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 
 	// ========================================================================
 	// INBOX: /inbox. What waits on you, with the chosen one whole beside the
-	// list, in List or Letter (`?view=letter`). The sidebar's Inbox row opens
-	// it. A link to a view that moved to Tasks opens the List.
+	// list. The sidebar's Inbox row opens it. A link to any other view opens
+	// the List.
 	// ========================================================================
 	inbox: {
 		match: (path) => path === '/inbox',
-		parse: (_path, params) => {
-			const view = params?.get('view');
-			const query = view === 'list' || view === 'letter' ? `?view=${view}` : '';
-			return { type: 'inbox', label: 'Inbox', icon: 'mynaui:inbox', normalizedRoute: `/inbox${query}` };
-		},
+		parse: () => ({ type: 'inbox', label: 'Inbox', icon: 'mynaui:inbox', normalizedRoute: '/inbox' }),
 		serialize: () => 'inbox',
 		deserialize: () => '/inbox',
 		icon: 'mynaui:inbox',

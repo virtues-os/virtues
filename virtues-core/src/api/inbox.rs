@@ -12,6 +12,10 @@
 //! What you told your Inbox from an item's ⋯ menu ("Don't bring messages
 //! from Maya") is a rule (`app_inbox_rules`): a kind, narrowed by the
 //! person, the sender or the thread. An item a rule covers does not come in.
+//! A bring rule ("Bring mail from David", `is_bring`) works the other way:
+//! mail from that person or sender comes in even if you never wrote in the
+//! conversation, and a rule for the whole kind or a thread does not keep it
+//! out.
 //!
 //! The rules, none of which needs a model:
 //!
@@ -20,8 +24,9 @@
 //!   of their messages since your last reply has a question mark or starts
 //!   as a request ([`ASKS`]).
 //! - A mail conversation's last message was received in the last seven
-//!   days, and you have sent a message in that conversation before. Every
-//!   newsletter would come in without the second part.
+//!   days, and you have sent a message in that conversation before or a
+//!   bring rule names its sender. Every newsletter would come in without the
+//!   second part.
 //! - An invite you have not answered (`response_status = 'needsAction'`)
 //!   for an event still ahead.
 
@@ -65,14 +70,19 @@ pub struct Waiting {
     pub thread_id: Option<String>,
     /// Why it is here, in one sentence.
     pub why: String,
+    /// Here only because a bring rule names its sender, so only a rule for
+    /// that person or sender can keep it out.
+    pub brought: bool,
     /// Where to answer it: Messages, Gmail or the calendar.
     pub open_url: Option<String>,
     /// A message's last few turns, oldest first.
     pub turns: Vec<Turn>,
     /// An email's first lines.
     pub preview: Option<String>,
-    /// An invite's end and place.
+    /// An invite's end and place, and whether it lasts all day: then
+    /// `occurred_at` is midnight UTC of its date, not a time.
     pub ended_at: Option<DateTime<Utc>>,
+    pub all_day: bool,
     pub location: Option<String>,
 }
 
@@ -88,11 +98,34 @@ pub async fn waiting(pool: &PgPool) -> Result<Vec<Waiting>> {
 }
 
 pub async fn waiting_at(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting>> {
-    let mut out = messages(pool, now).await?;
-    out.extend(emails(pool, now).await?);
-    out.extend(invites(pool, now).await?);
+    collect(pool, now, true).await
+}
+
+/// The messages and invites that wait on you, without their turns and
+/// without mail: what `api::notices` reads every minute, so it skips the
+/// work it would throw away.
+pub async fn asks_and_invites_at(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting>> {
+    collect(pool, now, false).await
+}
+
+/// Everything that waits (`whole`), or only messages and invites without
+/// turns. The rules and marks apply either way.
+async fn collect(pool: &PgPool, now: DateTime<Utc>, whole: bool) -> Result<Vec<Waiting>> {
     let rules = rules(pool).await?;
-    out.retain(|w| !rules.iter().any(|r| r.covers(w)));
+    let mut out = messages(pool, now, whole).await?;
+    if whole {
+        out.extend(emails(pool, now, &rules).await?);
+    }
+    out.extend(invites(pool, now).await?);
+    // A rule for one person or sender settles it. Otherwise a bring rule
+    // beats a rule for the whole kind or a thread.
+    out.retain(|w| {
+        let covering = || rules.iter().filter(|r| r.covers(w));
+        if covering().any(|r| !r.bring && (r.person_id.is_some() || r.sender.is_some())) {
+            return false;
+        }
+        covering().any(|r| r.bring) || covering().next().is_none()
+    });
 
     let keys: Vec<&str> = out.iter().map(|w| w.key.as_str()).collect();
     let marks = sqlx::query("SELECT key, is_done, remind_at FROM app_inbox_marks WHERE key = ANY($1)")
@@ -110,8 +143,9 @@ pub async fn waiting_at(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting
     Ok(out)
 }
 
-/// The message conversations that wait on you, by rule B.
-async fn messages(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting>> {
+/// The message conversations that wait on you, by rule B, each with its last
+/// few turns when `with_turns`.
+async fn messages(pool: &PgPool, now: DateTime<Utc>, with_turns: bool) -> Result<Vec<Waiting>> {
     let rows = sqlx::query(
         // Each step reads one conversation by its index. A shared CTE over
         // every message was materialized and rescanned for each conversation,
@@ -165,7 +199,7 @@ async fn messages(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting>> {
             .try_get::<Option<String>, _>("person_name")?
             .or(r.try_get::<Option<String>, _>("from_name")?.filter(|n| !n.trim().is_empty()))
             .unwrap_or_else(|| handle.clone());
-        let turns = turns(pool, &conversation, now).await?;
+        let turns = if with_turns { turns(pool, &conversation, now).await? } else { Vec::new() };
         let handle = handle.trim().to_string();
         let thread_id = home(pool, person_id.as_deref()).await?;
         out.push(Waiting {
@@ -174,6 +208,7 @@ async fn messages(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting>> {
             title: r.try_get::<Option<String>, _>("body")?.unwrap_or_default(),
             occurred_at: r.try_get("occurred_at")?,
             why: format!("Here because {who} asked you something and you have not replied."),
+            brought: false,
             open_url: Some(format!("sms:{handle}")),
             sender: handle.to_lowercase(),
             who,
@@ -182,6 +217,7 @@ async fn messages(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting>> {
             turns,
             preview: None,
             ended_at: None,
+            all_day: false,
             location: None,
         });
     }
@@ -212,8 +248,11 @@ async fn turns(pool: &PgPool, conversation: &str, now: DateTime<Utc>) -> Result<
 }
 
 /// The mail conversations whose last message is theirs and that you have
-/// written in.
-async fn emails(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting>> {
+/// written in, or whose sender a bring rule names.
+async fn emails(pool: &PgPool, now: DateTime<Utc>, rules: &[Rule]) -> Result<Vec<Waiting>> {
+    let bring = rules.iter().filter(|r| r.bring);
+    let senders: Vec<&str> = bring.clone().filter_map(|r| r.sender.as_deref()).collect();
+    let people: Vec<&str> = bring.filter_map(|r| r.person_id.as_deref()).collect();
     let rows = sqlx::query(
         "WITH last AS (
             SELECT DISTINCT ON (conversation_id) *
@@ -223,22 +262,27 @@ async fn emails(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting>> {
             ORDER BY conversation_id, occurred_at DESC, id DESC
          )
          SELECT l.id, l.conversation_id, l.subject, l.body_preview, l.occurred_at, l.from_name, l.from_email,
-                l.metadata->>'gmail_id' AS gmail_id, p.id AS person_id, p.name AS person_name
+                l.metadata->>'gmail_id' AS gmail_id, p.id AS person_id, p.name AS person_name, wrote.yes AS wrote
          FROM last l
          LEFT JOIN LATERAL (
             SELECT id, COALESCE(NULLIF(name, ''), NULLIF(nickname, '')) AS name FROM wiki_people
-            WHERE emails ? lower(l.from_email)
+            WHERE handles ? lower(trim(l.from_email)) OR emails ? lower(trim(l.from_email))
             ORDER BY id LIMIT 1
          ) p ON true
-         WHERE l.direction = 'received'
-           AND EXISTS (
+         CROSS JOIN LATERAL (
+            SELECT EXISTS (
               SELECT 1 FROM data_communication_email s
               WHERE s.conversation_id = l.conversation_id AND s.direction = 'sent'
                 AND s.occurred_at < l.occurred_at AND s.deleted_at_source IS NULL
-           )",
+            ) AS yes
+         ) wrote
+         WHERE l.direction = 'received'
+           AND (wrote.yes OR lower(trim(l.from_email)) = ANY($3) OR p.id = ANY($4))",
     )
     .bind(now)
     .bind(WINDOW_DAYS as i32)
+    .bind(&senders)
+    .bind(&people)
     .fetch_all(pool)
     .await?;
 
@@ -251,12 +295,19 @@ async fn emails(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting>> {
             .unwrap_or(r.try_get("from_email")?);
         let gmail_id: Option<String> = r.try_get("gmail_id")?;
         let sender: String = r.try_get::<String, _>("from_email")?.trim().to_lowercase();
+        let brought = !r.try_get::<bool, _>("wrote")?;
+        let why = if brought {
+            format!("Here because you asked your Inbox to bring mail from {who}.")
+        } else {
+            format!("Here because {who} wrote back in a conversation you started or answered.")
+        };
         out.push(Waiting {
             key: format!("email:{}:{}", r.try_get::<String, _>("conversation_id")?, r.try_get::<String, _>("id")?),
             kind: "email",
             title: r.try_get::<Option<String>, _>("subject")?.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "(No subject)".into()),
             occurred_at: r.try_get("occurred_at")?,
-            why: format!("Here because {who} wrote back in a conversation you started or answered."),
+            why,
+            brought,
             open_url: gmail_id.map(|id| format!("https://mail.google.com/mail/u/0/#all/{id}")),
             thread_id: home(pool, person_id.as_deref()).await?,
             who,
@@ -265,6 +316,7 @@ async fn emails(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting>> {
             turns: Vec::new(),
             preview: r.try_get("body_preview")?,
             ended_at: None,
+            all_day: false,
             location: None,
         });
     }
@@ -274,15 +326,17 @@ async fn emails(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting>> {
 /// The invites you have not answered, for events still ahead.
 async fn invites(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting>> {
     let rows = sqlx::query(
-        "SELECT e.id, e.title, e.started_at, e.ended_at, e.location_name, e.organizer_identifier, e.external_url,
+        "SELECT e.id, e.title, e.started_at, e.ended_at, e.is_all_day, e.location_name, e.organizer_identifier, e.external_url,
                 p.id AS person_id, p.name AS person_name
          FROM data_calendar_event e
          LEFT JOIN LATERAL (
             SELECT id, COALESCE(NULLIF(name, ''), NULLIF(nickname, '')) AS name FROM wiki_people
-            WHERE e.organizer_identifier IS NOT NULL AND emails ? lower(e.organizer_identifier)
+            WHERE e.organizer_identifier IS NOT NULL
+              AND (handles ? lower(trim(e.organizer_identifier)) OR emails ? lower(trim(e.organizer_identifier)))
             ORDER BY id LIMIT 1
          ) p ON true
-         WHERE e.response_status = 'needsAction' AND e.started_at > $1 AND e.deleted_at_source IS NULL",
+         WHERE e.response_status = 'needsAction' AND e.deleted_at_source IS NULL
+           AND (e.started_at > $1 OR (e.is_all_day AND e.ended_at > $1))",
     )
     .bind(now)
     .fetch_all(pool)
@@ -301,6 +355,7 @@ async fn invites(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting>> {
             title: r.try_get::<Option<String>, _>("title")?.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "An invite".into()),
             occurred_at: r.try_get("started_at")?,
             why: format!("Here because {who} invited you and you have not answered."),
+            brought: false,
             open_url: r.try_get("external_url")?,
             thread_id: home(pool, person_id.as_deref()).await?,
             who,
@@ -309,6 +364,7 @@ async fn invites(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting>> {
             turns: Vec::new(),
             preview: None,
             ended_at: r.try_get("ended_at")?,
+            all_day: r.try_get::<Option<bool>, _>("is_all_day")?.unwrap_or(false),
             location: r.try_get("location_name")?,
         });
     }
@@ -331,7 +387,8 @@ async fn home(pool: &PgPool, person_id: Option<&str>) -> Result<Option<String>> 
 
 /// What you told your Inbox: don't bring this kind of item, from this
 /// person or sender, or for this thread. With none of the three it covers
-/// the whole kind.
+/// the whole kind. A bring rule (`bring`) brings mail from one person or
+/// sender instead.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Rule {
     pub id: String,
@@ -339,6 +396,8 @@ pub struct Rule {
     pub person_id: Option<String>,
     pub sender: Option<String>,
     pub thread_id: Option<String>,
+    /// Bring this person's mail, rather than keep it out.
+    pub bring: bool,
     /// The rule in one sentence: "Don't bring messages from Maya".
     pub sentence: String,
     pub created_at: DateTime<Utc>,
@@ -363,6 +422,8 @@ pub struct NewRule {
     pub sender: Option<String>,
     #[serde(default)]
     pub thread_id: Option<String>,
+    #[serde(default)]
+    pub bring: bool,
 }
 
 /// The words for a kind of item in a rule's sentence.
@@ -377,7 +438,7 @@ fn kind_words(kind: &str) -> &'static str {
 /// Every rule, newest first, each with its sentence.
 pub async fn rules(pool: &PgPool) -> Result<Vec<Rule>> {
     let rows = sqlx::query(
-        "SELECT r.id, r.kind, r.person_id, r.sender, r.thread_id, r.created_at,
+        "SELECT r.id, r.kind, r.person_id, r.sender, r.thread_id, r.is_bring, r.created_at,
                 COALESCE(NULLIF(p.name, ''), NULLIF(p.nickname, '')) AS person_name, t.name AS thread_name
          FROM app_inbox_rules r
          LEFT JOIN wiki_people p ON p.id = r.person_id
@@ -394,19 +455,21 @@ pub async fn rules(pool: &PgPool) -> Result<Vec<Rule>> {
         let thread_id: Option<String> = r.try_get("thread_id")?;
         let person_name: Option<String> = r.try_get("person_name")?;
         let thread_name: Option<String> = r.try_get("thread_name")?;
-        let mut sentence = format!("Don't bring {}", kind_words(&kind));
+        let bring: bool = r.try_get("is_bring")?;
+        let mut sentence = format!("{} {}", if bring { "Bring" } else { "Don't bring" }, kind_words(&kind));
         if let Some(who) = person_name.or(sender.clone()) {
             sentence.push_str(&format!(" from {who}"));
         }
         if let Some(name) = thread_name {
             sentence.push_str(&format!(" for {name}"));
         }
-        out.push(Rule { id: r.try_get("id")?, kind, person_id, sender, thread_id, sentence, created_at: r.try_get("created_at")? });
+        out.push(Rule { id: r.try_get("id")?, kind, person_id, sender, thread_id, bring, sentence, created_at: r.try_get("created_at")? });
     }
     Ok(out)
 }
 
-/// Add a rule. The same rule twice is one rule.
+/// Add a rule. The same rule twice is one rule, and a rule for one person or
+/// sender replaces the opposite rule for them.
 pub async fn add_rule(pool: &PgPool, new: NewRule) -> Result<Rule> {
     if !["message", "email", "invite"].contains(&new.kind.as_str()) {
         return Err(Error::InvalidInput(format!("{} is not something that waits in the Inbox", new.kind)));
@@ -415,12 +478,30 @@ pub async fn add_rule(pool: &PgPool, new: NewRule) -> Result<Rule> {
     let person_id = clean(new.person_id);
     let sender = clean(new.sender).map(|s| s.to_lowercase());
     let thread_id = clean(new.thread_id);
-    let id = generate_id(
-        "inrule",
-        &[&new.kind, person_id.as_deref().unwrap_or(""), sender.as_deref().unwrap_or(""), thread_id.as_deref().unwrap_or("")],
-    );
+    if new.bring && (new.kind != "email" || thread_id.is_some() || (person_id.is_none() && sender.is_none())) {
+        return Err(Error::InvalidInput("Your Inbox can bring mail from one person or sender".into()));
+    }
+    let mut parts = vec![new.kind.as_str(), person_id.as_deref().unwrap_or(""), sender.as_deref().unwrap_or(""), thread_id.as_deref().unwrap_or("")];
+    if new.bring {
+        parts.push("bring");
+    }
+    let id = generate_id("inrule", &parts);
+    let mut tx = pool.begin().await?;
+    if thread_id.is_none() && (person_id.is_some() || sender.is_some()) {
+        sqlx::query(
+            "DELETE FROM app_inbox_rules
+             WHERE kind = $1 AND is_bring <> $2 AND thread_id IS NULL
+               AND person_id IS NOT DISTINCT FROM $3 AND sender IS NOT DISTINCT FROM $4",
+        )
+        .bind(&new.kind)
+        .bind(new.bring)
+        .bind(&person_id)
+        .bind(&sender)
+        .execute(&mut *tx)
+        .await?;
+    }
     sqlx::query(
-        "INSERT INTO app_inbox_rules (id, kind, person_id, sender, thread_id) VALUES ($1, $2, $3, $4, $5)
+        "INSERT INTO app_inbox_rules (id, kind, person_id, sender, thread_id, is_bring) VALUES ($1, $2, $3, $4, $5, $6)
          ON CONFLICT (id) DO NOTHING",
     )
     .bind(&id)
@@ -428,8 +509,10 @@ pub async fn add_rule(pool: &PgPool, new: NewRule) -> Result<Rule> {
     .bind(&person_id)
     .bind(&sender)
     .bind(&thread_id)
-    .execute(pool)
+    .bind(new.bring)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     rules(pool)
         .await?
         .into_iter()
@@ -673,5 +756,70 @@ mod tests {
         assert_eq!(keys, vec!["invite:ev_dinner", "email:t_lease:e2"]);
         assert_eq!(got[1].who, "David Okafor");
         assert_eq!(got[1].open_url.as_deref(), Some("https://mail.google.com/mail/u/0/#all/e2"));
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_bring_rule_brings_mail_you_never_answered_and_replaces_its_opposite(pool: PgPool) {
+        let now = at("2030-01-09T12:00:00Z");
+        sqlx::query(
+            "INSERT INTO data_communication_email
+               (id, message_id, conversation_id, subject, from_email, from_name, direction, occurred_at,
+                source_stream_id, source_table, source_provider)
+             VALUES ('e1', 'e1', 't_quote', 'Your quote', 'Ana@Example.com', 'Ana Ruiz', 'received', '2030-01-08T09:00:00Z',
+                     'stream_e1', 'gmail', 'google'),
+                    ('e2', 'e2', 't_news', 'This week', 'news@example.com', 'The Weekly', 'received', '2030-01-08T10:00:00Z',
+                     'stream_e2', 'gmail', 'google')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let keys = |got: &[Waiting]| got.iter().map(|w| w.key.clone()).collect::<Vec<_>>();
+        assert!(waiting_at(&pool, now).await.unwrap().is_empty());
+
+        let bring = |sender: &str| NewRule { kind: "email".into(), sender: Some(sender.into()), bring: true, ..Default::default() };
+        let rule = add_rule(&pool, bring(" ana@example.com ")).await.unwrap();
+        assert_eq!(rule.sentence, "Bring mail from ana@example.com");
+        let got = waiting_at(&pool, now).await.unwrap();
+        assert_eq!(keys(&got), vec!["email:t_quote:e1"]);
+        assert_eq!(got[0].why, "Here because you asked your Inbox to bring mail from Ana Ruiz.");
+        assert!(got[0].brought);
+
+        // A rule for the whole kind keeps the rest of the mail out, not hers.
+        add_rule(&pool, NewRule { kind: "email".into(), ..Default::default() }).await.unwrap();
+        assert_eq!(keys(&waiting_at(&pool, now).await.unwrap()), vec!["email:t_quote:e1"]);
+
+        // "Don't bring mail from Ana" replaces the bring rule, and the reverse.
+        let dont = add_rule(&pool, NewRule { kind: "email".into(), sender: Some("ana@example.com".into()), ..Default::default() })
+            .await
+            .unwrap();
+        let ids = |rules: Vec<Rule>| rules.into_iter().map(|r| r.id).collect::<Vec<_>>();
+        assert!(!ids(rules(&pool).await.unwrap()).contains(&rule.id));
+        assert!(waiting_at(&pool, now).await.unwrap().is_empty());
+        add_rule(&pool, bring("ana@example.com")).await.unwrap();
+        assert!(!ids(rules(&pool).await.unwrap()).contains(&dont.id));
+
+        // A person whose address is stored in another case is still found,
+        // through the lower-case handle entity resolution derives from it.
+        sqlx::query(
+            "INSERT INTO wiki_people (id, name, emails, handles)
+             VALUES ('p_ana', 'Ana Ruiz', '[\"ANA@example.com\"]', '[\"ana@example.com\"]')",
+        )
+            .execute(&pool)
+            .await
+            .unwrap();
+        let got = waiting_at(&pool, now).await.unwrap();
+        assert_eq!(got[0].person_id.as_deref(), Some("p_ana"));
+
+        // A rule that keeps out one person beats a bring rule for her address.
+        add_rule(&pool, NewRule { kind: "email".into(), person_id: Some("p_ana".into()), ..Default::default() }).await.unwrap();
+        assert!(waiting_at(&pool, now).await.unwrap().is_empty());
+
+        // A bring rule names one person or sender, and only mail.
+        for bad in [
+            NewRule { kind: "email".into(), bring: true, ..Default::default() },
+            NewRule { kind: "message".into(), sender: Some("ana@example.com".into()), bring: true, ..Default::default() },
+        ] {
+            assert!(add_rule(&pool, bad).await.is_err());
+        }
     }
 }

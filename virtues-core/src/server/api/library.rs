@@ -100,6 +100,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/inbox/waiting/:key/mark", delete(inbox_unmark_handler))
         .route("/api/inbox/rules", get(inbox_rules_handler).post(add_inbox_rule_handler))
         .route("/api/inbox/rules/:id", delete(remove_inbox_rule_handler))
+        .route("/api/inbox/notices", get(inbox_notices_handler))
         .route(
             "/api/threads/:id",
             get(get_thread_handler)
@@ -535,6 +536,11 @@ pub async fn thread_week_handler(
 /// GET /api/inbox/waiting - Messages, mail and invites that wait on you
 pub async fn inbox_waiting_handler(State(state): State<AppState>) -> Response {
     api_response(crate::api::inbox::waiting(state.db.pool()).await)
+}
+
+/// GET /api/inbox/notices - What is worth a notification on your Mac and phone
+pub async fn inbox_notices_handler(State(state): State<AppState>) -> Response {
+    api_response(crate::api::notices::notices(&state.db).await)
 }
 
 /// POST /api/inbox/waiting/:key/done - You answered it where your server cannot see

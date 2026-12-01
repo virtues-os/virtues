@@ -1,7 +1,8 @@
 # Inbox, Tasks and Threads: one home each
 
 **Status:** open. Slices 1 and 4 are built on `wave` (2026-11-30), slice 0 is
-done and slices 2, 3, 5 and 6 are built (2026-12-01); slices 7 to 9 are not
+done and slices 2, 3, 5, 6 and 7 are built (2026-12-01), with slice 6's
+"Bring all of it"; slice 8 is built without Apple push; slice 9 is not
 started. Written 2026-11-30 against `wave`, and revised the same day
 after an audit of the first draft.
 
@@ -171,11 +172,20 @@ because Maya is linked to Marathon in April.", then the controls: Don't bring
 messages from Maya, Don't bring messages for this thread, Don't bring messages
 waiting on a reply.
 
-### Two places to change what comes
+### Three places to change what comes
 
-1. The ⋯ menu on an item.
-2. Settings → Inbox, which lists what you have told your Inbox, newest first,
-   each with Undo. It starts empty.
+1. The ⋯ menu on an item, and its row's right-click menu: "Don't bring…".
+2. A person's page: "Bring all of it" brings every new email from them, even
+   in a conversation you never wrote in. Mail that never comes in has no row
+   to right-click, so the person's page is where this is set. It covers mail
+   only; messages keep rule B.
+3. Settings → Inbox, which lists what you have told your Inbox, newest first,
+   each with Remove. It starts empty.
+
+A bring rule wins over a rule for the whole kind or a thread, so "Don't bring
+mail" with "Bring mail from David" brings only David's. A rule that keeps out
+one person or sender wins over a bring rule. Adding a rule for one person
+removes the opposite rule for them, and Undo puts it back.
 
 There are no switches per source. Turning a whole kind off is a rule made from
 the ⋯ menu, and it shows in the Settings list like any other. The per-thread
@@ -245,7 +255,10 @@ state that [thread-agent-plan.md](thread-agent-plan.md) calls Triage means
 ### The Letter
 
 The Letter reads the same items as the List, so it is a letter about today.
-Its Week and Month ranges go.
+Its Week and Month ranges go. The people waiting on you have a part of their
+own, "Waiting on you": "Maya wrote “Does Sunday still work?”", "David
+Okafor wrote back about the lease.", "Nick invited you to dinner on
+Saturday." Each names the item as a link, as the rest of the letter does.
 
 ## Open decisions
 
@@ -263,9 +276,13 @@ Each has a default, which is what gets built if nothing else is said.
    Messages".
 4. **Order.** Default: your tasks for today first, then people waiting on you,
    then what your server noticed, each group in your thread order.
-5. **Which items send a notification.** Not every Inbox item should reach the
-   phone. Default: a reminder you set, and a message from a person you chose
-   with "Always notify me" in the ⋯ menu. Nothing else.
+5. **Which items send a notification.** Decided 2026-12-01, the owner's
+   words: "Keep these four". Your server needing a look, a message that asks
+   you something (rule B) from the last day, an invite you have not answered
+   for today or tomorrow, and a reminder you set, come due in the last day.
+   Mail and insights wait for the Inbox. The narrower default before it
+   (reminders, and messages only from people marked "Always notify me") is
+   dropped.
 6. **Live Slack.** Waiting-on-a-reply needs a live connection, and Slack's
    limit for apps outside its Marketplace makes a live sync unusable. Default:
    do the Marketplace review after iMessage, email and calendar ship.
@@ -325,9 +342,9 @@ Each has a default, which is what gets built if nothing else is said.
    message, an email or an invite, and a row's answer and Later show on
    the row you point at and the chosen row. An insight is set aside, with
    no toast, once you move from it. The Letter reads only today's list.
-   Not built: a person's or a thread's own "Bring to my Inbox", the ⋯
-   menu's controls (slice 6 adds them; the menu holds the reason only),
-   answering an invite from Virtues (Open goes to the calendar).
+   Not built: a thread's own "Bring to my Inbox" (a person's is built with
+   slice 6), the ⋯ menu's controls (slice 6 adds them; the menu holds the
+   reason only), answering an invite from Virtues (Open goes to the calendar).
 4. **Threads.** One line per thread on the Threads page. Insights above Tasks
    on the thread page, marked "In your Inbox" until opened.
    **Built 2026-11-30.** A Threads row's line is the thread's newest live
@@ -361,14 +378,67 @@ Each has a default, which is what gets built if nothing else is said.
    menu "Don't bring … from {person}", "… for {thread}" and the whole
    kind; the toast's Undo removes the rule; Settings → Assistant lists the
    rules with Remove. Rules cover messages, mail and invites; insights and
-   suggestions keep the controls they had. Not built: "Bring to my Inbox"
-   on a person's page.
+   suggestions keep the controls they had. **"Bring all of it" built
+   2026-12-01:** migration 0145 adds `is_bring` to `app_inbox_rules`; a
+   bring rule names mail and one person or sender. The person page's
+   Contact list has an Inbox row with "Bring all of it" and Stop.
 7. **The phone.** The Inbox in the phone's layout, where most messages get
    answered: swipe one way for the answer and the other for Later, and Open in
    Messages as a link into the Messages app.
-8. **Notifications.** After open decision 5. A push needs phase 2 of
-   [reminders-plan.md](reminders-plan.md); nothing sends today.
-9. **Slack, live.** After open decision 6.
+   **Built 2026-12-01.** In a narrow pane, as on a phone, a message, an
+   email or an invite opens under its row (a compact `WaitingDetail`) with
+   its last turns, Open, Done and Later; tapping it again closes it. A
+   waiting row swipes like a task's: pulled right it is Done, pulled left
+   its Later times open. Done is the right swipe, not Open, so a swipe
+   never leaves the app; Open in Messages is one tap inside the row.
+   Also done with it: the Letter's week and month code is gone, the Letter
+   has its "Waiting on you" part, a note from your server that starts with
+   a name keeps the name's capital in the Letter, and a waiting row's
+   right-click menu opens again (it had two items with one id, and the
+   menu failed to draw). A check of the build against the canvas and a
+   review on 2026-12-01 fixed: the thread page's tasks get a "Tasks"
+   heading under the insights; the Letter ends a quoted request with a
+   period, says "today", "tomorrow", a weekday or a date for an invite, and
+   writes the changes your server suggests as their own sentences; a
+   person's mail is found whatever case their address is stored in; a rule
+   for one person beats a bring rule; mail you asked to bring offers only
+   "Don't bring mail from …"; the person page's line reads every rule that
+   touches their mail.
+8. **Notifications.** One list on your server of what is worth a
+   notification, shown by the Mac and the phone, with Apple push as a later
+   second way to deliver the same list.
+   **Built 2026-12-01, without Apple push.** `api::notices` and
+   `GET /api/inbox/notices` list the four kinds decided in open decision 5, each
+   keyed like its thing, so a new message is a new notice and a settled
+   thing drops off. Your Inbox rules, Done and Later apply. The Mac app's
+   tray loop asks every minute (it asked `/api/attention` every five
+   before) and shows what is new; the first poll after launch shows only
+   your server's problems, so a restart does not buzz for yesterday's
+   message, and a key notifies again only after an hour gone, since one
+   failed check can drop a problem that is still true. Against a server
+   without the route it falls back to `/api/attention`. More than three at once are one notification with no
+   count. The phone has no open connection in the background, but while it
+   records it uploads every few minutes, so each upload that delivered
+   records asks for the list on the same connection before it parks, inside
+   the time iOS gave the wake (`plugins/reach/src/notices.rs`), and hands it
+   to `NoticePoster.swift`. It keeps the keys it has shown, seeds on its
+   first list, shows nothing while the app is open, marks the list seen as
+   the app goes to the background, removes a delivered notice whose thing
+   settled (never one of your server's problems), clears the summary once
+   none of what it summed up remains, and never asks for permission (the
+   Connection card does). An all-day invite reads "today" or "tomorrow",
+   with no time. The list skips mail and conversation turns, which it would
+   throw away. Limits:
+   with recording off, or the app paused or swiped away, the phone shows
+   nothing until it opens; a notice can be up to five minutes late, fifteen
+   on cellular or Low Power Mode; a tap opens the app, not the item.
+   Not run on a device or in the Mac app yet.
+   **Left:** Apple push, which needs Push turned on for the app in Apple's
+   developer portal before `aps-environment` goes into the entitlements,
+   and a route that signs a push (phase 2 of
+   [reminders-plan.md](reminders-plan.md)); a tap that opens the item.
+9. **Slack, live.** After open decision 6. Blocked on Slack: the app's
+   Marketplace review.
 
 ## Considered, not in the slices
 

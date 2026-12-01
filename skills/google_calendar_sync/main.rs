@@ -17,7 +17,7 @@
 //! shared calendars also gets a Google watch. Google then calls virtues-api
 //! when the calendar changes, the box pulls that signal, and runs this skill
 //! early with the watch's channel id in `push_channels`. A watched calendar
-//! is still checked on the schedule above, in case a signal was lost. Watches
+//! is also checked hourly without a signal, in case one was lost. Watches
 //! last up to 30 days and are renewed a day before they end.
 //!
 //! Two failure modes are load-bearing here, because together they froze a real
@@ -74,11 +74,12 @@ const IDLE_EVERY_SECS: i64 = 3_600;
 /// check is due slightly before its interval is up.
 const DUE_SLACK_SECS: i64 = 300;
 /// A watched calendar is still checked this often, in case a signal was lost.
-/// It matches the 15-minute schedule, so a watch never makes a calendar
-/// slower than it was without one: on the first box to run watches, edits
-/// went unsignalled for 13 hours before signals started arriving. Raise it
-/// once the API's log of Google's calls shows signals can be relied on.
-const WATCHED_EVERY_SECS: i64 = 900;
+/// Google drops only a small share of signals, and each check is an API
+/// call, so a watched calendar is checked hourly. A watch whose signals never
+/// start leaves its calendar up to an hour behind: on the first box to run
+/// watches, signals took 13 hours to start arriving. The API's log of
+/// Google's calls shows whether they arrive.
+const WATCHED_EVERY_SECS: i64 = 3_600;
 /// The longest watch Google gives a calendar.
 const WATCH_TTL_SECS: i64 = 30 * 86_400;
 /// Renew a watch when less than this is left on it.
@@ -622,11 +623,12 @@ mod due_tests {
     }
 
     #[test]
-    fn a_watched_calendar_is_still_checked_every_run() {
-        assert!(is_due("me@example.com", NOW, Some(NOW - 900), NOW, true));
-        // Idle for a week and watched: the watch's interval applies, not the hourly one.
-        assert!(is_due("me@example.com", NOW, Some(NOW - 900), NOW - IDLE_AFTER_SECS, true));
-        assert!(!is_due("me@example.com", NOW, Some(NOW - 200), NOW, true));
+    fn a_watched_calendar_is_checked_hourly_without_a_signal() {
+        assert!(!is_due("me@example.com", NOW, Some(NOW - 900), NOW, true));
+        assert!(is_due("me@example.com", NOW, Some(NOW - 3_600), NOW, true));
+        // Idle for a week and watched: the same hourly check.
+        assert!(!is_due("me@example.com", NOW, Some(NOW - 900), NOW - IDLE_AFTER_SECS, true));
+        assert!(is_due("me@example.com", NOW, Some(NOW - 3_600), NOW - IDLE_AFTER_SECS, true));
     }
 
     #[test]

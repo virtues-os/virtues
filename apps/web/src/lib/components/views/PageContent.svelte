@@ -101,13 +101,12 @@
 	// changes it, and offers the A4 sheet the page prints on.
 	const width = usePageWidth(() => "reading", { sheet: true });
 
-	// ── layout: paper, columns and a report's masthead ──────────────────────
+	// ── layout: paper and a report's masthead ───────────────────────────────
 	// A page set on paper is that sheet whatever width this device picked,
-	// and prints on it; two columns are set when it prints. The layout is
+	// and prints on it. The layout is
 	// read with the page (`layoutFor` names which), so a click before the
 	// page has loaded never writes the last page's layout onto this one.
 	let paper = $state<PagePaper>("screen");
-	let columnCount = $state<1 | 2>(1);
 	let masthead = $state<Masthead | null>(null);
 	let layoutFor = $state<string | null>(null);
 	const onPaper = $derived(paper !== "screen");
@@ -123,15 +122,14 @@
 	async function saveLayout(patch: PageLayout, id = pageId): Promise<boolean> {
 		if (!id || id !== pageId || layoutFor !== id) return false;
 		const mine = ++layoutSaves;
-		const before = { paper, columnCount, masthead };
+		const before = { paper, masthead };
 		if (patch.paper) paper = patch.paper;
-		if (patch.column_count) columnCount = patch.column_count;
 		if (patch.masthead !== undefined) masthead = patch.masthead;
 		try {
 			await setPageLayout(id, patch);
 			return true;
 		} catch (e) {
-			if (id === pageId && mine === layoutSaves) ({ paper, columnCount, masthead } = before);
+			if (id === pageId && mine === layoutSaves) ({ paper, masthead } = before);
 			toast.error("Your server couldn't change the page's layout", {
 				description: e instanceof Error ? e.message : "Nothing changed. Try again",
 			});
@@ -596,7 +594,6 @@
 			});
 			pageData = data;
 			paper = data.paper ?? "screen";
-			columnCount = data.column_count ?? 1;
 			masthead = data.masthead ?? null;
 			layoutFor = data.id;
 			title = data.title;
@@ -914,7 +911,7 @@
 		onViewMarkdown={format === "tree" ? () => (viewingMarkdown = true) : undefined}
 		onPrint={format === "tree" && canPrint ? printPage : undefined}
 		onDelete={deletePage}
-		layout={layoutFor === pageId ? { paper, column_count: columnCount, masthead } : null}
+		layout={layoutFor === pageId ? { paper, masthead } : null}
 		onLayout={saveLayout}
 	/>
 	</div>
@@ -980,7 +977,6 @@
 					bind:clientWidth={columnWidth}
 					class:width-sheet={width.width === "sheet" || onPaper}
 					class:paper-letter={paper === "letter"}
-					class:two-columns={onPaper && columnCount === 2}
 					class:paper-a4={paper === "a4"}
 					class:on-paper={onPaper}
 					class:has-masthead={!!shownMasthead}
@@ -1572,15 +1568,7 @@
 			page: letter-sheet;
 		}
 
-		/* Two columns, as a journal sets them: the masthead and title across
-		   the sheet, the text in two columns under them. Only on paper, where
-		   the sheets break the columns; on screen the sheet has no end, so the
-		   text would run down one very tall column first. A figure, a table or
-		   a code block is kept whole. */
-		.page-inner.two-columns :global(.ProseMirror) {
-			column-count: 2;
-			column-gap: 8mm;
-		}
+		/* A figure, a table or a code block is kept whole across sheets. */
 		.page-inner :global(.ProseMirror > :is(.doc-widget, table, pre, .tableWrapper)) {
 			break-inside: avoid;
 		}

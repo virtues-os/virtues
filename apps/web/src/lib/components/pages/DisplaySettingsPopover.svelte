@@ -13,10 +13,10 @@
 		onViewMarkdown?: () => void;
 		/**
 		 * This page's own layout, kept with the page for everyone who opens
-		 * it: its paper, its columns and its report header. Absent where the
+		 * it: its paper and its report header. Absent where the
 		 * view has no page.
 		 */
-		layout?: { paper: PagePaper; column_count: 1 | 2; masthead: Masthead | null } | null;
+		layout?: { paper: PagePaper; masthead: Masthead | null } | null;
 		onLayout?: (patch: PageLayout) => void;
 	}
 
@@ -108,22 +108,6 @@
 				{#each papers as opt (opt.value)}
 					<button class="seg" class:active={l.paper === opt.value} title={opt.title} onclick={() => onLayout({ paper: opt.value })}>
 						{opt.label}
-					</button>
-				{/each}
-			</div>
-		</div>
-		<div class="row">
-			<span class="row-label">Columns</span>
-			<div class="segmented">
-				{#each [1, 2] as n (n)}
-					<button
-						class="seg"
-						class:active={l.column_count === n}
-						disabled={l.paper === "screen"}
-						title={l.paper === "screen" ? "Two columns are for a page on paper" : n === 2 ? "Printed in two columns" : undefined}
-						onclick={() => onLayout({ column_count: n as 1 | 2 })}
-					>
-						{n === 1 ? "One" : "Two"}
 					</button>
 				{/each}
 			</div>

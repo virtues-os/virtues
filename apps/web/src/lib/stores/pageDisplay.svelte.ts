@@ -5,12 +5,17 @@
  * editor: font mode, text size, heading style, and focus/typewriter mode.
  * The page's width is the same setting every page has
  * (stores/pageWidth.svelte.ts).
+ * The body font and the heading font are app-wide: they set `--font-body`,
+ * `--font-heading`, `--md-body-family` and `--md-heading-major-family` on
+ * the root (`applyFonts`), so chat, thread pages and the wiki follow them
+ * as well as pages. Headings default to the serif and body text to the sans.
  * Font + size are surfaced to the editor via the `--prose-family`,
  * `--prose-size`, `--prose-lh` and `--prose-scale` custom properties (see
  * lib/styles/prose.css), set on an ancestor of the editor so they cascade in.
  */
 
 export type FontMode = "sans" | "serif" | "mono";
+export type HeadingFont = "serif" | "sans";
 export type TextSize = "s" | "m" | "l";
 /** `flat` draws every heading at the body's size, its level marked by `#`s in the margin. */
 export type HeadingMode = "sized" | "flat";
@@ -24,6 +29,18 @@ const FONT_FAMILY: Record<FontMode, string> = {
 	sans: "var(--font-sans, ui-sans-serif, system-ui, -apple-system, sans-serif)",
 	serif: "var(--md-article-family)",
 	mono: "var(--font-mono, ui-monospace, monospace)",
+};
+
+// The faces the root variables take. The body's serif is the article's face
+// (`--md-article-family`), the heading's the plain serif.
+const ROOT_BODY: Record<FontMode, string> = {
+	sans: "var(--font-sans)",
+	serif: "var(--font-serif)",
+	mono: "var(--font-mono)",
+};
+const ROOT_HEADING: Record<HeadingFont, string> = {
+	serif: "var(--font-serif)",
+	sans: "var(--font-sans)",
 };
 
 const FONT_SIZE: Record<TextSize, string> = {
@@ -63,6 +80,7 @@ const SERIF_SCALE: Record<TextSize, number> = { s: 16 / 17, m: 1, l: 19 / 17 };
 
 interface Persisted {
 	fontMode: FontMode;
+	headingFont: HeadingFont;
 	textSize: TextSize;
 	headingMode: HeadingMode;
 	focusMode: boolean;
@@ -71,6 +89,7 @@ interface Persisted {
 
 const DEFAULTS: Persisted = {
 	fontMode: "sans",
+	headingFont: "serif",
 	textSize: "m",
 	headingMode: "sized",
 	focusMode: false,
@@ -89,6 +108,7 @@ function load(): Persisted {
 
 class PageDisplay {
 	fontMode = $state<FontMode>(DEFAULTS.fontMode);
+	headingFont = $state<HeadingFont>(DEFAULTS.headingFont);
 	textSize = $state<TextSize>(DEFAULTS.textSize);
 	headingMode = $state<HeadingMode>(DEFAULTS.headingMode);
 	focusMode = $state(DEFAULTS.focusMode);
@@ -97,10 +117,30 @@ class PageDisplay {
 	constructor() {
 		const p = load();
 		this.fontMode = p.fontMode;
+		this.headingFont = p.headingFont;
 		this.textSize = p.textSize;
 		this.headingMode = p.headingMode;
 		this.focusMode = p.focusMode;
 		this.spellcheck = p.spellcheck;
+		this.applyFonts();
+	}
+
+	/**
+	 * Put the body and heading fonts on the root. The defaults (sans body,
+	 * serif headings) are the tokens' own values, so nothing is set for them
+	 * and the stylesheet's values stand.
+	 */
+	private applyFonts() {
+		if (typeof document === "undefined") return;
+		const root = document.documentElement.style;
+		const set = (name: string, value: string | null) =>
+			value ? root.setProperty(name, value) : root.removeProperty(name);
+		const body = this.fontMode === DEFAULTS.fontMode ? null : ROOT_BODY[this.fontMode];
+		const heading = this.headingFont === DEFAULTS.headingFont ? null : ROOT_HEADING[this.headingFont];
+		set("--font-body", body);
+		set("--md-body-family", body);
+		set("--font-heading", heading);
+		set("--md-heading-major-family", heading);
 	}
 
 	/** CSS value for `--prose-family`. */
@@ -134,6 +174,7 @@ class PageDisplay {
 				STORAGE_KEY,
 				JSON.stringify({
 					fontMode: this.fontMode,
+					headingFont: this.headingFont,
 					textSize: this.textSize,
 					headingMode: this.headingMode,
 					focusMode: this.focusMode,
@@ -147,6 +188,13 @@ class PageDisplay {
 
 	setFontMode(mode: FontMode) {
 		this.fontMode = mode;
+		this.applyFonts();
+		this.persist();
+	}
+
+	setHeadingFont(font: HeadingFont) {
+		this.headingFont = font;
+		this.applyFonts();
 		this.persist();
 	}
 

@@ -603,10 +603,15 @@
 	{/if}
 
 	{#if showTasks}
-		{@render tasks?.(q ? query.trim() : '')}
-		{#if !q}
-			{#each taskChanges as c (c.id)}{@render change(c)}{/each}
-		{/if}
+		<section class="tasks" aria-label="Tasks">
+			<!-- Under the insights the tasks need a heading of their own, or they
+			     read as more insights. It hides when the thread has no tasks. -->
+			{#if show === 'all' && !q && (notes.length > 0 || pastNotes.length > 0)}<h3 class="kind tasks-head">Tasks</h3>{/if}
+			{@render tasks?.(q ? query.trim() : '')}
+			{#if !q}
+				{#each taskChanges as c (c.id)}{@render change(c)}{/each}
+			{/if}
+		</section>
 	{/if}
 
 	{#if show === 'all' && !q}
@@ -920,7 +925,7 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
-		font-family: var(--font-serif);
+		font-family: var(--font-body);
 		font-size: var(--text-lead);
 		line-height: 24px;
 	}
@@ -974,6 +979,9 @@
 	   the end; the ones you set aside are quieter. */
 	.insights {
 		margin: 0 0 12px;
+	}
+	.tasks:not(:has([data-task-id], .row.srv)) .tasks-head {
+		display: none;
 	}
 	.insights .kind {
 		margin-top: 0;
@@ -1163,7 +1171,7 @@
 		-webkit-line-clamp: 2;
 		line-clamp: 2;
 		-webkit-box-orient: vertical;
-		font-family: var(--font-serif);
+		font-family: var(--font-body);
 		font-size: var(--text-body);
 		line-height: 20px;
 		color: var(--color-foreground);
@@ -1232,7 +1240,7 @@
 	}
 	.sheet-body h3 {
 		margin: 0 0 12px;
-		font-family: var(--font-serif);
+		font-family: var(--font-heading);
 		font-weight: 400;
 		font-size: var(--text-heading);
 		line-height: 32px;
@@ -1240,7 +1248,7 @@
 	}
 	.sheet-body p {
 		margin: 0 0 12px;
-		font-family: var(--font-serif);
+		font-family: var(--font-body);
 		font-size: var(--text-lead);
 		line-height: 28px;
 		color: var(--color-foreground);

@@ -662,10 +662,12 @@ describe('the Inbox holds only what waits on you now', () => {
 		occurred_at: '2026-03-12T09:00:00Z',
 		thread_id: null,
 		why: 'Here because Maya asked you something and you have not replied.',
+		brought: false,
 		open_url: 'sms:+15125550101',
 		turns: [],
 		preview: null,
 		ended_at: null,
+		all_day: false,
 		location: null,
 		...over,
 	});

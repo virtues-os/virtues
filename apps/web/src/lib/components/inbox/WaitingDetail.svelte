@@ -23,7 +23,18 @@
 	import { dontBringChoices } from '$lib/inbox/rules';
 	import { waitingStore } from '$lib/stores/waiting.svelte';
 
-	let { waiting, onDone, onLater }: { waiting: Waiting; onDone: () => void; onLater: (when: Date) => void } = $props();
+	let {
+		waiting,
+		compact = false,
+		onDone,
+		onLater,
+	}: {
+		waiting: Waiting;
+		/** Drawn under its row in a narrow pane, as on a phone: tighter, with its buttons free to wrap. */
+		compact?: boolean;
+		onDone: () => void;
+		onLater: (when: Date) => void;
+	} = $props();
 
 	const OPEN_IN: Record<Waiting['kind'], string> = { message: 'Open in Messages', email: 'Open in Mail', invite: 'Open in Calendar' };
 	const thread = $derived(waiting.thread_id ? (projectStore.projects.find((p) => p.id === waiting.thread_id) ?? null) : null);
@@ -42,7 +53,7 @@
 	});
 </script>
 
-<article class="waiting" aria-label={waiting.kind === 'message' ? `Messages with ${waiting.who}` : waiting.title}>
+<article class="waiting" class:compact aria-label={waiting.kind === 'message' ? `Messages with ${waiting.who}` : waiting.title}>
 	<div class="more">
 		<Popover bind:open={whyOpen} placement="bottom-end" offset={4}>
 			{#snippet trigger({ toggle })}
@@ -130,6 +141,20 @@
 		position: relative;
 		padding: 40px 48px;
 		max-width: 640px;
+	}
+	.compact {
+		padding: 12px 0 16px;
+	}
+	.compact .crumb {
+		margin-bottom: 12px;
+	}
+	.compact .acts {
+		margin-top: 16px;
+		flex-wrap: wrap;
+	}
+	.compact .more {
+		top: 4px;
+		right: 0;
 	}
 	.more {
 		position: absolute;

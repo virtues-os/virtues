@@ -48,6 +48,8 @@ asked.
 - **The Inbox keeps five views** (2026-11-25): List, Calendar, Map, Graph and
   Letter. "Rm radar cards and the signal slider." And: "Remove the week view.
   That is the calendar view that we'll get to later."
+- **The Letter is removed** (2026-12-01): "rm letter view from inbox
+  completely." The Inbox has the List only, and `?view=letter` opens it.
 - **One list component in every view** (2026-11-24, confirmed 2026-11-25).
   "In every single one of these views, it is very similar, but just
   categorically arranged differently." Then: "We'll use the same component
@@ -507,11 +509,7 @@ view takes the same props (`items`, `picked`, `onPick`, `threadOf`, `threads`,
   place and time, since the app has no embeddings; messages, photos and
   voice notes are not moments yet, so the field is thinner than the
   mockup's; spacing and type are on the app's grid and scale.
-- **Letter** (`InboxLetter.svelte`, `inbox/letter.ts`): full width, one column,
-  the Inbox written as a letter from the items, with no model call. Questions
-  can be answered in place. Several server problems are one sentence. Not
-  built: a letter written overnight by your server (no such call), "written
-  at", and the actions under a chosen paragraph.
+- **Letter**: removed 2026-12-01, with its component and composer.
 
 ### Audit, 2026-11-25
 
@@ -529,8 +527,6 @@ Left open:
   word to the person. Not traced; the Inbox no longer lists such tasks.
 - Migration 0109's comment calls the duration "Time". It is applied on dev
   databases, and changing its text would change its checksum, so it stays.
-- The Letter reads "you meant to dentist appointment" for a title that is not
-  a verb phrase; telling the two apart needs a word list.
 
 ### Second audit, 2026-11-26
 

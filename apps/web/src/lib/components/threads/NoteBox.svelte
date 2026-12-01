@@ -3,8 +3,14 @@
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 
 	/** Open a note's own page, where it says why your server raised it. */
+	/** An insight's own page, and the label its tab takes. */
+	export function insightRoute(n: Note): { route: string; label: string } {
+		return { route: `/insight/${encodeURIComponent(n.key)}`, label: `Insight about ${n.about}` };
+	}
+
 	export function openInsight(n: Note) {
-		windowShellStore.openTabFromRoute(`/insight/${encodeURIComponent(n.key)}`, { label: `Insight about ${n.about}`, focusExisting: true });
+		const { route, label } = insightRoute(n);
+		windowShellStore.openTabFromRoute(route, { label, focusExisting: true });
 	}
 </script>
 

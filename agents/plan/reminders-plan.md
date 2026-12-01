@@ -7,7 +7,11 @@ stable release carries it, and it is unverified on a device. **Nothing sends:**
 registration fails, the phone reports itself unreachable, and both screens say
 so. The step is the owner's: enable Push Notifications on the App ID in the
 developer portal first, *then* add the entitlement — the other order breaks
-signing. Phases 2 (signer) and 3 (reminders) are not built.
+signing. Phases 2 (signer) and 3 (reminders) are not built. Without push,
+the Mac app and the recording phone already show your server's notices,
+reminders included, by asking for them on connections they already make
+([inbox-tasks-threads-plan.md](inbox-tasks-threads-plan.md), slice 8); push
+is meant to deliver that same list.
 
 A skill can be woken, can check a condition, and can write data.
 It cannot *reach the owner*. [archive/applets-next-plan.md](../archive/applets-next-plan.md) (Persona) states this

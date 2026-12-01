@@ -529,7 +529,6 @@
 }
 
 .prose--essay .prose table {
-	font-family: var(--font-sans);
 	background: var(--color-surface);
 	border-radius: var(--radius-xl);
 	border: 1px solid var(--color-border-subtle);

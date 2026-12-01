@@ -24,6 +24,7 @@
   "get_page_content",
   "get_project_item",
   "make_suggestion",
+  "offer_skill",
   "read_asset",
   "record_introductions",
   "revise_article",

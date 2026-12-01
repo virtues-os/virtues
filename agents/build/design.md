@@ -572,12 +572,15 @@ The sidebar is one list (`HomePanel`):
    check beside the shown ones, and Reset to default. The last shown door
    cannot be hidden. The phone reads the same arrangement and cannot change
    it.
-2. **Threads**: every active thread, in the owner's order. A thread is a
+2. **Pinned**: what you chose to keep with Pin, from a row's or a tab's
+   menu, in the order you pinned it (`lib/stores/pins.svelte.ts`). Each row
+   wears its kind's glyph. Alt and an arrow move a pin. Hidden while empty.
+3. **Threads**: every active thread, in the owner's order. A thread is a
    tile tinted 16% in its own color, holding its glyph. One opens at a time
    to show what is in it, newest first. A thread row takes a dropped row or
    tab, which files it there. Threads move by drag or by Alt and an arrow.
-3. **Recent**: chats, pages, threads and skills you opened or changed,
-   newest first (`lib/sidebar/recents.svelte.ts`).
+4. **Recent**: chats in no thread and pages you opened or changed, newest
+   first, leaving out anything pinned (`lib/sidebar/recents.svelte.ts`).
    It shows as many as fit, up to ten, then "See all". A filter in the
    group's heading narrows it to one kind and is remembered.
 
@@ -952,9 +955,8 @@ Kept for the reasoning. Don't rebuild one without answering why it went.
   over a column of chat looked like two products stacked.
 - **A vertical stepper**, after chips, a progress rule and an accordion.
   Progress on the reading axis needs no rail.
-- **Pins as a shelf of nav rows** that looked like a copy of the doors under
-  them, **Recents as a list** of rooms already in the nav, and **threads as a
-  sidebar group**. Each became a door or a pin.
+- **Recents as a list** of rooms already in the nav. Recent holds things,
+  never doors.
 
 ---
 

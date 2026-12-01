@@ -97,6 +97,7 @@ pub mod identity;
 pub mod network;
 pub mod notes;
 pub mod inbox;
+pub mod notices;
 pub mod findings;
 pub mod record_refs;
 pub mod thread_week;

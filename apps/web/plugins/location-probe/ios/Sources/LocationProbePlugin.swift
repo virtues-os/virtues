@@ -107,6 +107,9 @@ func initPlugin() -> Plugin {
   // callback on the app delegate, then reports on every foreground — never on a
   // background relaunch, and never prompts. See PushRegistrar.swift.
   PushRegistrar.shared.start()
+  // Show the box's notices: the reach plugin hands over its list after each
+  // upload that reached the box. See NoticePoster.swift.
+  NoticePoster.shared.start()
   // The deferred ask for Always runs on a launch or a return to the
   // foreground, never in the burst that granted While Using.
   LocationProbe.shared.installAlwaysEscalation()

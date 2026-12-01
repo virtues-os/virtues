@@ -1950,7 +1950,7 @@
 	}
 
 	/**
-	 * A reply button from a `show` call: its words go as the owner's next
+	 * A reply button from a `show` or `offer_skill` call: its words go as the owner's next
 	 * message. Not through the composer, whose draft and staged files are the
 	 * person's and stay where they are.
 	 */
@@ -1958,6 +1958,9 @@
 		// The same recovery the composer makes: the next message clears an error.
 		if (chat.status === "error") chat.clearError();
 		if (chat.status !== "ready" || turnPhase.working) return false;
+		// An `offer_skill` button sends `/name …`, which runs the turn as
+		// that skill, as typing it would.
+		turnSkill = await skillOf(text);
 		danglingTurn = false;
 		chatInstances.clearSubagents(conversationId);
 		isAwaitingResponse = true;
@@ -2391,6 +2394,19 @@
 													onChoose={sendChoice}
 													onOpenRows={(ref) => windowShellStore.openRouteBeside(ref, (part as any).output?.title || "Query")}
 												/>
+											{:else if part.type === "tool-offer_skill" && (part as any).state === "output-available" && (part as any).output?.message}
+												<!-- A skill chat suggests: one button, which sends the
+												     skill's `/name` and the request as your next message. -->
+												{@const offerOut = (part as any).output}
+												{#await import("$lib/components/chat/show/ShowChoices.svelte") then { default: ShowChoices }}
+													<ShowChoices
+														title={offerOut.title}
+														context={offerOut.context}
+														options={[offerOut.button]}
+														active={isLastMessage && !isStreaming}
+														onChoose={() => sendChoice(offerOut.message)}
+													/>
+												{/await}
 											{:else if part.type === "tool-code_interpreter"}
 												{@const toolPart = part as any}
 												{@const status = toolStatus(toolPart, isStreaming)}

@@ -21,6 +21,7 @@ mod commands;
 mod error;
 mod ffi;
 mod models;
+mod notices;
 mod stats;
 mod store;
 mod upload;
@@ -704,7 +705,11 @@ impl ReachState {
         // different box without restarting this loop.
         let Some(client) = ensure_client(&rec).await else { continue };
         match upload::drain(&client, &rec).await {
-          Ok(n) if n > 0 => tracing::info!("uploaded {n} records"),
+          Ok(n) if n > 0 => {
+            tracing::info!("uploaded {n} records");
+            // The box answered on this connection: ask for notices before it parks.
+            notices::hand_off(&client, app_backgrounded()).await;
+          }
           Ok(_) => {}
           Err(e) => {
             tracing::warn!(error = %format!("{e:#}"), "outbox drain failed");

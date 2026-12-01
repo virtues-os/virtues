@@ -2,7 +2,7 @@
 	/**
 	 * Appearance after the theme and accent, under "On this device": Glass
 	 * (stores/glass), the background behind pages (stores/pageBackground),
-	 * reading font and text size, which are the page display settings a
+	 * heading font, body font and text size, which are the page display settings a
 	 * page's Aa menu also sets (stores/pageDisplay), Reduce motion
 	 * (stores/motion), and the chat essay layout (stores/chatEssay). All six
 	 * are kept in this browser, so a phone and a Mac can differ; the theme
@@ -11,7 +11,7 @@
 	import SettingRow from './SettingRow.svelte';
 	import Segmented from '$lib/components/Segmented.svelte';
 	import Switch from './Switch.svelte';
-	import { pageDisplay, type FontMode, type TextSize } from '$lib/stores/pageDisplay.svelte';
+	import { pageDisplay, type FontMode, type HeadingFont, type TextSize } from '$lib/stores/pageDisplay.svelte';
 	import { motion } from '$lib/stores/motion.svelte';
 	import { glass, type GlassLevel } from '$lib/stores/glass.svelte';
 	import { pageBackground } from '$lib/stores/pageBackground.svelte';
@@ -27,6 +27,11 @@
 		{ value: 'serif', label: 'Serif', style: 'font-family: var(--font-serif); font-size: 14px' },
 		{ value: 'mono', label: 'Mono', style: 'font-family: var(--font-mono); font-size: 12px' },
 	] as const satisfies readonly { value: FontMode; label: string; style: string }[];
+
+	const HEADING_FONTS = [
+		{ value: 'serif', label: 'Serif', style: 'font-family: var(--font-serif); font-size: 14px' },
+		{ value: 'sans', label: 'Sans serif', style: 'font-family: var(--font-sans)' },
+	] as const satisfies readonly { value: HeadingFont; label: string; style: string }[];
 
 	const SIZES = [
 		{ value: 's', label: 'Small' },
@@ -62,7 +67,11 @@
 		<Slider value={pageBackground.percent} label={title('page-background')} onchange={(v) => pageBackground.set(v)} />
 	</SettingRow>
 
-	<SettingRow id="reading-font" label={title('reading-font')} help="The typeface your pages are set in.">
+	<SettingRow id="heading-font" label={title('heading-font')} help="The typeface for titles and headings in pages, chats and threads.">
+		<Segmented id="heading-font-choice" label={title('heading-font')} value={pageDisplay.headingFont} options={HEADING_FONTS} onchange={(v) => pageDisplay.setHeadingFont(v)} />
+	</SettingRow>
+
+	<SettingRow id="reading-font" label={title('reading-font')} help="The typeface for the text you read and write in pages, chats and threads.">
 		<Segmented id="reading-font-choice" label={title('reading-font')} value={pageDisplay.fontMode} options={FONTS} onchange={(v) => pageDisplay.setFontMode(v)} />
 	</SettingRow>
 

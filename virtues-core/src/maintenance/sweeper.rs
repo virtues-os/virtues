@@ -26,6 +26,10 @@
 //!   - Audio past the owner's Keep recordings choice is deleted once it is
 //!     transcribed (`api::recordings::delete_expired_audio`); off by default.
 //!
+//!   - A source sync's runs that changed nothing are deleted after
+//!     `QUIET_RUN_RETENTION_DAYS` ([`prune_quiet_runs`]). A sync runs every
+//!     15 minutes per account, so most of its runs are these.
+//!
 //! No job queue, no worker pool, no PID file — one tokio task spawned by
 //! `server::run`. Stops when the daemon stops.
 
@@ -48,6 +52,13 @@ const EVENT_RETENTION_DAYS: i64 = 90;
 /// ~43k rows. This is derived telemetry about the machine, not anything the
 /// owner recorded, so deleting it loses nothing of theirs.
 const TELEMETRY_RETENTION_DAYS: i64 = 30;
+/// How long a source sync's run that wrote nothing is kept. A week shows
+/// whether a sync has been running; failed runs and runs that wrote records
+/// are kept.
+const QUIET_RUN_RETENTION_DAYS: i64 = 7;
+/// The most quiet runs one tick deletes, so the first tick on a server with
+/// a long history stays short.
+const QUIET_RUN_BATCH: i64 = 5_000;
 
 /// Spawn the sweeper as a background tokio task. Logs cleanup counts at
 /// info level when work was done; silent on no-op ticks. Errors are logged
@@ -174,6 +185,12 @@ async fn run_once(pool: &PgPool) -> Result<Counts, sqlx::Error> {
         tracing::info!(recordings = audio, "sweeper: deleted audio past Keep recordings");
     }
 
+    match prune_quiet_runs(pool).await {
+        Ok(0) => {}
+        Ok(n) => tracing::info!(runs = n, "sweeper: deleted quiet sync runs"),
+        Err(e) => tracing::warn!("sweeper: deleting quiet sync runs failed: {e:#}"),
+    }
+
     Ok(Counts {
         pair_tokens,
         archived,
@@ -184,10 +201,84 @@ async fn run_once(pool: &PgPool) -> Result<Counts, sqlx::Error> {
     })
 }
 
+/// Delete a source sync's runs older than a week that changed nothing: a
+/// scheduled or signalled run that succeeded with no records and made no
+/// output, or one skipped because the previous run was still going. Only
+/// skills tied to a source sign-in count, so a skill someone wrote keeps
+/// its whole history.
+async fn prune_quiet_runs(pool: &PgPool) -> Result<u64, sqlx::Error> {
+    Ok(sqlx::query(
+        "DELETE FROM app_skill_runs WHERE id IN ( \
+           SELECT r.id FROM app_skill_runs r JOIN app_skills a ON a.id = r.skill_id \
+            WHERE a.credential_id IS NOT NULL \
+              AND r.created_at < now() - make_interval(days => $1::int) \
+              AND r.trigger IN ('cron', 'webhook') \
+              AND (r.status = 'skipped' \
+                   OR (r.status = 'success' AND COALESCE(r.records_processed, 0) = 0 \
+                       AND NOT EXISTS (SELECT 1 FROM app_skill_run_outputs o WHERE o.run_id = r.id))) \
+            LIMIT $2)",
+    )
+    .bind(QUIET_RUN_RETENTION_DAYS as i32)
+    .bind(QUIET_RUN_BATCH)
+    .execute(pool)
+    .await?
+    .rows_affected())
+}
+
 /// Drive files past their 30 days in Recently deleted, purged from the
 /// database and the storage they live in.
 async fn purge_drive_trash(pool: &PgPool) -> crate::Result<u64> {
     let storage = crate::storage::lake::storage_from_env()?;
     let config = crate::api::DriveConfig::new(std::sync::Arc::new(storage));
     crate::api::drive::purge_old_trash(pool, &config).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn run(pool: &PgPool, id: &str, skill: &str, trigger: &str, status: &str, records: i64, days_ago: i32) {
+        sqlx::query(
+            "INSERT INTO app_skill_runs (id, skill_id, trigger, status, records_processed, started_at, created_at) \
+             VALUES ($1, $2, $3, $4, $5, now() - make_interval(days => $6), now() - make_interval(days => $6))",
+        )
+        .bind(id)
+        .bind(skill)
+        .bind(trigger)
+        .bind(status)
+        .bind(records)
+        .bind(days_ago)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    #[sqlx::test]
+    async fn only_old_quiet_runs_of_a_source_sync_are_deleted(pool: PgPool) {
+        sqlx::query("INSERT INTO credentials (id, key, name, status, secrets_ciphertext) VALUES ('cred_g', 'google', 'Google', 'active', 'x')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO app_skills (id, name, owner, command, triggers, credential_id) VALUES \
+             ('sync', 'Mail sync', 'user', '[\"google_gmail_sync\"]', '[\"cron\"]', 'cred_g'), \
+             ('mine', 'Water log', 'user', '[\"water\"]', '[\"cron\"]', NULL)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        run(&pool, "quiet_old", "sync", "cron", "success", 0, 8).await;
+        run(&pool, "skipped_old", "sync", "cron", "skipped", 0, 8).await;
+        run(&pool, "signal_old", "sync", "webhook", "success", 0, 8).await;
+        run(&pool, "wrote_old", "sync", "cron", "success", 3, 8).await;
+        run(&pool, "failed_old", "sync", "cron", "error", 0, 8).await;
+        run(&pool, "manual_old", "sync", "manual", "success", 0, 8).await;
+        run(&pool, "quiet_new", "sync", "cron", "success", 0, 2).await;
+        run(&pool, "mine_old", "mine", "cron", "success", 0, 8).await;
+
+        assert_eq!(prune_quiet_runs(&pool).await.unwrap(), 3);
+        let mut left: Vec<String> = sqlx::query_scalar("SELECT id FROM app_skill_runs").fetch_all(&pool).await.unwrap();
+        left.sort();
+        assert_eq!(left, ["failed_old", "manual_old", "mine_old", "quiet_new", "wrote_old"]);
+    }
 }

@@ -29,6 +29,7 @@
 	import ThinkingMark from "$lib/components/ThinkingMark.svelte";
 	import TabHoverCard, { type TabCardAction } from "./TabHoverCard.svelte";
 	import { cubicBezier, easePremium, motionMs } from "$lib/utils/motion";
+	import { pinMenuItem } from "$lib/pins/pinAction";
 
 	const FLIP_DURATION_MS = 150;
 
@@ -309,9 +310,13 @@
 			});
 		}
 
-		// File it in a thread (an unsent chat files its draft).
+		// File it in a thread (an unsent chat files its draft), and pin it.
+		// The tab exists for every route, so anything you can open you can
+		// pin from here.
 		if (tab.route) {
 			items.push(...projectMenuItems(targetForTab(tab)));
+			const pin = pinMenuItem({ url: tab.route, label: look.title, icon: tab.icon }, { dividerBefore: true });
+			if (pin) items.push(pin);
 		}
 
 		contextMenu.show({ x: e.clientX, y: e.clientY }, items);
