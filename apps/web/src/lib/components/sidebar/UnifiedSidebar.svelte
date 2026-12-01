@@ -924,7 +924,7 @@
 		content: "";
 		position: absolute;
 		top: -8px;
-		left: calc((var(--rail-w) - 8px - 16px) / 2);
+		left: 8px;
 		width: 16px;
 		height: 1px;
 		background: var(--sidebar-rule);

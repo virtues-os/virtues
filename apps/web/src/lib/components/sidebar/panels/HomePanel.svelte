@@ -1652,36 +1652,29 @@
 	}
 
 	/* Create is an action, the doors after it are places: 12px more air
-	   below it, and in the rail a short rule in that air. */
+	   below it. In the rail a short rule stands in that air, and another
+	   in the 16px the threads' folded label leaves above them. */
 	.create-slot {
-		position: relative;
 		margin-bottom: 12px;
 	}
 
-	:global(.sidebar-column.railed) .create-slot::after {
-		content: "";
-		position: absolute;
-		left: calc((var(--rail-w) - 8px - 16px) / 2);
-		bottom: -8px;
-		width: 16px;
-		height: 1px;
-		background: var(--sidebar-rule);
-	}
-
-	/* The same rule between the doors and the threads, in the 16px the
-	   group's folded label leaves. */
+	.create-slot,
 	.threads-zone {
 		position: relative;
 	}
 
-	:global(.sidebar-column.railed) .threads-zone::before {
+	:global(.sidebar-column.railed) :is(.create-slot, .threads-zone)::before {
 		content: "";
 		position: absolute;
-		left: calc((var(--rail-w) - 8px - 16px) / 2);
 		top: -10px;
+		left: 8px;
 		width: 16px;
 		height: 1px;
 		background: var(--sidebar-rule);
+	}
+
+	:global(.sidebar-column.railed) .create-slot::before {
+		top: calc(100% + 7px);
 	}
 
 	.panel-row {
