@@ -17,6 +17,7 @@ const waiting = (over: Partial<Waiting>): Waiting => ({
 	turns: [],
 	preview: null,
 	ended_at: null,
+	all_day: false,
 	location: null,
 	...over,
 });

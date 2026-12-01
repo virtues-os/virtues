@@ -66,7 +66,7 @@ pub async fn notices_at(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Notice>
     let fresh = now - Duration::hours(FRESH_HOURS);
     let mut out = Vec::new();
 
-    for w in crate::api::inbox::waiting_at(pool, now).await? {
+    for w in crate::api::inbox::asks_and_invites_at(pool, now).await? {
         match w.kind {
             "message" if w.occurred_at > fresh => out.push(Notice {
                 key: w.key,
@@ -76,17 +76,21 @@ pub async fn notices_at(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Notice>
                 route: "/inbox".into(),
             }),
             "invite" => {
+                // An all-day event is stored at midnight UTC of its date,
+                // which is a date and not a time in any zone.
                 let starts = w.occurred_at.with_timezone(&tz);
-                let day = match (starts.date_naive() - today).num_days() {
+                let date = if w.all_day { w.occurred_at.date_naive() } else { starts.date_naive() };
+                let day = match (date - today).num_days() {
                     0 => "today",
                     1 => "tomorrow",
                     _ => continue,
                 };
+                let when = if w.all_day { day.to_string() } else { format!("{day} at {}", starts.format("%-I:%M %p")) };
                 out.push(Notice {
                     key: w.key,
                     kind: "invite",
                     title: format!("{} invited you", w.who),
-                    body: format!("{}, {day} at {}", w.title.trim(), starts.format("%-I:%M %p")),
+                    body: format!("{}, {when}", w.title.trim()),
                     route: "/inbox".into(),
                 });
             }
@@ -173,6 +177,17 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
+        // An all-day event on the day itself: stored at midnight UTC, already
+        // begun, and still today.
+        sqlx::query(
+            "INSERT INTO data_calendar_event (id, title, started_at, ended_at, is_all_day, response_status,
+                                              organizer_identifier, source_stream_id, source_table, source_provider)
+             VALUES ('ev_day', 'Garden open day', '2030-01-09T00:00:00Z', '2030-01-10T00:00:00Z', true, 'needsAction',
+                     'nick@example.com', 'stream_ev3', 'google_calendar', 'google')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
         for sql in [
             "INSERT INTO app_tasks (id, title, origin) VALUES ('task_stamps', 'Buy stamps', 'owner'), ('task_done', 'Call the plumber', 'owner')",
             "UPDATE app_tasks SET status = 'done', closed_at = now() WHERE id = 'task_done'",
@@ -186,11 +201,12 @@ mod tests {
 
         let got = notices_at(&pool, now).await.unwrap();
         let keys: Vec<&str> = got.iter().map(|n| n.key.as_str()).collect();
-        assert_eq!(keys, vec!["invite:ev_soon", "message:c_run:m2", "reminder:rem_due"]);
+        assert_eq!(keys, vec!["invite:ev_soon", "message:c_run:m2", "invite:ev_day", "reminder:rem_due"]);
+        assert_eq!(got[2].body, "Garden open day, today");
         assert_eq!((got[1].title.as_str(), got[1].body.as_str()), ("Maya", "Does 8 am work for you?"));
         assert_eq!(got[0].title, "nick@example.com invited you");
         assert_eq!(got[0].body, "Dinner at Nick's, tomorrow at 7:00 PM");
-        assert_eq!((got[2].title.as_str(), got[2].route.as_str()), ("Buy stamps", "/task/task_stamps"));
+        assert_eq!((got[3].title.as_str(), got[3].route.as_str()), ("Buy stamps", "/task/task_stamps"));
     }
 
     #[test]

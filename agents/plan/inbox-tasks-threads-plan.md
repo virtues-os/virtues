@@ -414,15 +414,21 @@ Each has a default, which is what gets built if nothing else is said.
    tray loop asks every minute (it asked `/api/attention` every five
    before) and shows what is new; the first poll after launch shows only
    your server's problems, so a restart does not buzz for yesterday's
-   message. Against a server without the route it falls back to
-   `/api/attention`. More than three at once are one notification with no
+   message, and a key notifies again only after an hour gone, since one
+   failed check can drop a problem that is still true. Against a server
+   without the route it falls back to `/api/attention`. More than three at once are one notification with no
    count. The phone has no open connection in the background, but while it
-   records it uploads every few minutes, so each upload that reaches your
-   server asks for the list on the same connection before it parks
-   (`plugins/reach/src/notices.rs`) and hands it to `NoticePoster.swift`,
-   which keeps the keys it has shown, seeds on its first list, shows
-   nothing while the app is open, removes a delivered notice whose thing
-   settled, and never asks for permission (the Connection card does). Limits:
+   records it uploads every few minutes, so each upload that delivered
+   records asks for the list on the same connection before it parks, inside
+   the time iOS gave the wake (`plugins/reach/src/notices.rs`), and hands it
+   to `NoticePoster.swift`. It keeps the keys it has shown, seeds on its
+   first list, shows nothing while the app is open, marks the list seen as
+   the app goes to the background, removes a delivered notice whose thing
+   settled (never one of your server's problems), clears the summary once
+   none of what it summed up remains, and never asks for permission (the
+   Connection card does). An all-day invite reads "today" or "tomorrow",
+   with no time. The list skips mail and conversation turns, which it would
+   throw away. Limits:
    with recording off, or the app paused or swiped away, the phone shows
    nothing until it opens; a notice can be up to five minutes late, fifteen
    on cellular or Low Power Mode; a tap opens the app, not the item.

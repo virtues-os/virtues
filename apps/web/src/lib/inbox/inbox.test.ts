@@ -667,6 +667,7 @@ describe('the Inbox holds only what waits on you now', () => {
 		turns: [],
 		preview: null,
 		ended_at: null,
+		all_day: false,
 		location: null,
 		...over,
 	});

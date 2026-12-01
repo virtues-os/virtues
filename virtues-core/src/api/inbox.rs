@@ -79,8 +79,10 @@ pub struct Waiting {
     pub turns: Vec<Turn>,
     /// An email's first lines.
     pub preview: Option<String>,
-    /// An invite's end and place.
+    /// An invite's end and place, and whether it lasts all day: then
+    /// `occurred_at` is midnight UTC of its date, not a time.
     pub ended_at: Option<DateTime<Utc>>,
+    pub all_day: bool,
     pub location: Option<String>,
 }
 
@@ -96,9 +98,24 @@ pub async fn waiting(pool: &PgPool) -> Result<Vec<Waiting>> {
 }
 
 pub async fn waiting_at(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting>> {
+    collect(pool, now, true).await
+}
+
+/// The messages and invites that wait on you, without their turns and
+/// without mail: what `api::notices` reads every minute, so it skips the
+/// work it would throw away.
+pub async fn asks_and_invites_at(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting>> {
+    collect(pool, now, false).await
+}
+
+/// Everything that waits (`whole`), or only messages and invites without
+/// turns. The rules and marks apply either way.
+async fn collect(pool: &PgPool, now: DateTime<Utc>, whole: bool) -> Result<Vec<Waiting>> {
     let rules = rules(pool).await?;
-    let mut out = messages(pool, now).await?;
-    out.extend(emails(pool, now, &rules).await?);
+    let mut out = messages(pool, now, whole).await?;
+    if whole {
+        out.extend(emails(pool, now, &rules).await?);
+    }
     out.extend(invites(pool, now).await?);
     // A rule for one person or sender settles it. Otherwise a bring rule
     // beats a rule for the whole kind or a thread.
@@ -126,8 +143,9 @@ pub async fn waiting_at(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting
     Ok(out)
 }
 
-/// The message conversations that wait on you, by rule B.
-async fn messages(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting>> {
+/// The message conversations that wait on you, by rule B, each with its last
+/// few turns when `with_turns`.
+async fn messages(pool: &PgPool, now: DateTime<Utc>, with_turns: bool) -> Result<Vec<Waiting>> {
     let rows = sqlx::query(
         // Each step reads one conversation by its index. A shared CTE over
         // every message was materialized and rescanned for each conversation,
@@ -181,7 +199,7 @@ async fn messages(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting>> {
             .try_get::<Option<String>, _>("person_name")?
             .or(r.try_get::<Option<String>, _>("from_name")?.filter(|n| !n.trim().is_empty()))
             .unwrap_or_else(|| handle.clone());
-        let turns = turns(pool, &conversation, now).await?;
+        let turns = if with_turns { turns(pool, &conversation, now).await? } else { Vec::new() };
         let handle = handle.trim().to_string();
         let thread_id = home(pool, person_id.as_deref()).await?;
         out.push(Waiting {
@@ -199,6 +217,7 @@ async fn messages(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting>> {
             turns,
             preview: None,
             ended_at: None,
+            all_day: false,
             location: None,
         });
     }
@@ -297,6 +316,7 @@ async fn emails(pool: &PgPool, now: DateTime<Utc>, rules: &[Rule]) -> Result<Vec
             turns: Vec::new(),
             preview: r.try_get("body_preview")?,
             ended_at: None,
+            all_day: false,
             location: None,
         });
     }
@@ -306,7 +326,7 @@ async fn emails(pool: &PgPool, now: DateTime<Utc>, rules: &[Rule]) -> Result<Vec
 /// The invites you have not answered, for events still ahead.
 async fn invites(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting>> {
     let rows = sqlx::query(
-        "SELECT e.id, e.title, e.started_at, e.ended_at, e.location_name, e.organizer_identifier, e.external_url,
+        "SELECT e.id, e.title, e.started_at, e.ended_at, e.is_all_day, e.location_name, e.organizer_identifier, e.external_url,
                 p.id AS person_id, p.name AS person_name
          FROM data_calendar_event e
          LEFT JOIN LATERAL (
@@ -315,7 +335,8 @@ async fn invites(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting>> {
               AND (handles ? lower(trim(e.organizer_identifier)) OR emails ? lower(trim(e.organizer_identifier)))
             ORDER BY id LIMIT 1
          ) p ON true
-         WHERE e.response_status = 'needsAction' AND e.started_at > $1 AND e.deleted_at_source IS NULL",
+         WHERE e.response_status = 'needsAction' AND e.deleted_at_source IS NULL
+           AND (e.started_at > $1 OR (e.is_all_day AND e.ended_at > $1))",
     )
     .bind(now)
     .fetch_all(pool)
@@ -343,6 +364,7 @@ async fn invites(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting>> {
             turns: Vec::new(),
             preview: None,
             ended_at: r.try_get("ended_at")?,
+            all_day: r.try_get::<Option<bool>, _>("is_all_day")?.unwrap_or(false),
             location: r.try_get("location_name")?,
         });
     }

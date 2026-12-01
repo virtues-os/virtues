@@ -4,10 +4,12 @@
 //! (`GET /api/inbox/notices`, `virtues-core/src/api/notices.rs`). The Mac app
 //! asks for it every minute. The phone cannot keep a connection open in the
 //! background, but while it records it already dials the box to upload, every
-//! few minutes. So each upload that got a connection asks for the list on the
-//! same connection, before the endpoint parks, and hands it to the Swift side
-//! (`NoticePoster.swift`), which shows what it has not shown before. No dial
-//! is ever made for notices alone.
+//! few minutes. So each upload that delivered records asks for the list on
+//! the same connection, before the endpoint parks, and hands it to the Swift
+//! side (`NoticePoster.swift`), which shows what it has not shown before. An
+//! unreachable box costs no extra dial. When the app goes to the background, Swift asks once more on the
+//! connection the app was using (`seed`), marked as seen in the foreground,
+//! so what you read in the app does not buzz later.
 //!
 //! Nothing here runs until Swift registers a handler, so the Mac and Android
 //! builds, which link this plugin too, never fetch.
@@ -35,9 +37,10 @@ fn handler() -> Option<Handler> {
 
 const REQUEST: &[u8] = b"GET /api/inbox/notices HTTP/1.1\r\nHost: virtues\r\nConnection: close\r\n\r\n";
 
-/// Ask for the list on `client` and hand it over. Bounded, so a slow box
-/// never holds the endpoint awake; a failure only means no notices this time.
-pub(crate) async fn hand_off(client: &VirtuesIrohClient) {
+/// Ask for the list on `client` and hand it over, with whether the app is in
+/// the background. Bounded, so a slow box never holds the endpoint awake; a
+/// failure only means no notices this time.
+pub(crate) async fn hand_off(client: &VirtuesIrohClient, backgrounded: bool) {
   let Some(handler) = handler() else { return };
   let resp = match tokio::time::timeout(std::time::Duration::from_secs(8), client.request(REQUEST)).await {
     Ok(Ok(resp)) => resp,
@@ -53,7 +56,18 @@ pub(crate) async fn hand_off(client: &VirtuesIrohClient) {
   // A box older than the route answers 404, and then nothing is shown.
   let Ok((200, body)) = virtues_reach_client::handoff::split_response(&resp) else { return };
   let Ok(json) = CString::new(body) else { return };
-  handler(json.as_ptr(), crate::app_backgrounded() as i32);
+  handler(json.as_ptr(), backgrounded as i32);
+}
+
+/// Ask on the warm client as the app leaves the foreground, and hand the list
+/// over as seen. Never builds a client: with none warm there is nothing the
+/// app was showing to mark.
+pub(crate) async fn seed() {
+  if handler().is_none() {
+    return;
+  }
+  let Some(client) = crate::warm_client() else { return };
+  hand_off(&client, false).await;
 }
 
 #[cfg(test)]

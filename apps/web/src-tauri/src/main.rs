@@ -1114,18 +1114,23 @@ struct AttentionItem {
 /// reminder come due. This app is the one thing that is always running on the
 /// Mac, so it is the one that speaks. The phone shows the same list.
 ///
-/// A key is notified when it first appears and again only if it goes away
-/// and comes back. The first poll after launch notifies your server's
-/// problems already open (the app runs for days, so that is a reminder) and
-/// only notes the rest: a message from yesterday should not buzz because the
-/// app restarted.
+/// A key is notified when it first appears, and again only after it has
+/// been gone for `NOTICE_AGAIN_AFTER`. Your server's problems skip a check
+/// that fails, so one bad poll can drop a key that is still true; it must not
+/// buzz again a minute later. The first poll after launch notifies your
+/// server's problems already open (the app runs for days, so that is a
+/// reminder) and only notes the rest: a message from yesterday should not
+/// buzz because the app restarted.
 #[derive(Default)]
 struct NoticeNotifier {
     last_poll: Option<std::time::Instant>,
-    /// Keys the last successful poll returned.
-    known: std::collections::HashSet<String>,
+    /// When each key was last in a successful poll.
+    last_seen: std::collections::HashMap<String, std::time::Instant>,
     polled: bool,
 }
+
+/// How long a key must be gone before it may notify again.
+const NOTICE_AGAIN_AFTER: std::time::Duration = std::time::Duration::from_secs(3600);
 
 impl NoticeNotifier {
     fn tick(&mut self, app: &AppHandle) {
@@ -1135,16 +1140,29 @@ impl NoticeNotifier {
         self.last_poll = Some(std::time::Instant::now());
         // A failed poll changes nothing: unreachable is the tray's own line.
         let Some(notices) = fetch_notices_blocking() else { return };
-        show_notices(app, &fresh_notices(&self.known, self.polled, &notices));
-        self.known = notices.into_iter().map(|n| n.key).collect();
+        let now = std::time::Instant::now();
+        show_notices(app, &fresh_notices(&self.last_seen, now, self.polled, &notices));
+        for n in notices {
+            self.last_seen.insert(n.key, now);
+        }
+        self.last_seen.retain(|_, at| now.duration_since(*at) < 24 * NOTICE_AGAIN_AFTER);
         self.polled = true;
     }
 }
 
-/// The notices to show: the ones not known from the last poll. Before the
+/// The notices to show: the ones not seen within `NOTICE_AGAIN_AFTER`. On the
 /// first poll after launch, only your server's problems.
-fn fresh_notices<'a>(known: &std::collections::HashSet<String>, polled: bool, notices: &'a [Notice]) -> Vec<&'a Notice> {
-    notices.iter().filter(|n| !known.contains(&n.key) && (polled || n.kind == "attention")).collect()
+fn fresh_notices<'a>(
+    last_seen: &std::collections::HashMap<String, std::time::Instant>,
+    now: std::time::Instant,
+    polled: bool,
+    notices: &'a [Notice],
+) -> Vec<&'a Notice> {
+    notices
+        .iter()
+        .filter(|n| last_seen.get(&n.key).is_none_or(|at| now.duration_since(*at) >= NOTICE_AGAIN_AFTER))
+        .filter(|n| polled || n.kind == "attention")
+        .collect()
 }
 
 fn show_notices(app: &AppHandle, fresh: &[&Notice]) {
@@ -2490,11 +2508,21 @@ mod notice_tests {
     #[test]
     fn the_first_poll_shows_only_server_problems_and_later_polls_show_what_is_new() {
         let list = vec![n("attention:backup", "attention"), n("message:c:m1", "message")];
-        let none = std::collections::HashSet::new();
+        let now = std::time::Instant::now();
         let keys = |v: Vec<&Notice>| v.into_iter().map(|n| n.key.clone()).collect::<Vec<_>>();
-        assert_eq!(keys(fresh_notices(&none, false, &list)), vec!["attention:backup"]);
-        let known: std::collections::HashSet<String> = ["attention:backup".to_string()].into();
-        assert_eq!(keys(fresh_notices(&known, true, &list)), vec!["message:c:m1"]);
+        let none = std::collections::HashMap::new();
+        assert_eq!(keys(fresh_notices(&none, now, false, &list)), vec!["attention:backup"]);
+        let seen: std::collections::HashMap<String, std::time::Instant> = [("attention:backup".to_string(), now)].into();
+        assert_eq!(keys(fresh_notices(&seen, now, true, &list)), vec!["message:c:m1"]);
+    }
+
+    #[test]
+    fn a_key_gone_for_one_poll_does_not_notify_again_but_one_gone_an_hour_does() {
+        let list = vec![n("attention:source:google", "attention")];
+        let start = std::time::Instant::now();
+        let seen: std::collections::HashMap<String, std::time::Instant> = [("attention:source:google".to_string(), start)].into();
+        assert!(fresh_notices(&seen, start + std::time::Duration::from_secs(120), true, &list).is_empty());
+        assert_eq!(fresh_notices(&seen, start + super::NOTICE_AGAIN_AFTER, true, &list).len(), 1);
     }
 
     #[test]

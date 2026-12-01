@@ -705,13 +705,12 @@ impl ReachState {
         // different box without restarting this loop.
         let Some(client) = ensure_client(&rec).await else { continue };
         match upload::drain(&client, &rec).await {
-          Ok(n) => {
-            if n > 0 {
-              tracing::info!("uploaded {n} records");
-            }
-            // The connection is open: ask for notices before it parks.
-            notices::hand_off(&client).await;
+          Ok(n) if n > 0 => {
+            tracing::info!("uploaded {n} records");
+            // The box answered on this connection: ask for notices before it parks.
+            notices::hand_off(&client, app_backgrounded()).await;
           }
+          Ok(_) => {}
           Err(e) => {
             tracing::warn!(error = %format!("{e:#}"), "outbox drain failed");
             // Drop the (possibly wedged, post-network-switch) connection so the

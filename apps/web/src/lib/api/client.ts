@@ -1201,6 +1201,8 @@ export interface Waiting {
 	turns: WaitingTurn[];
 	preview: string | null;
 	ended_at: string | null;
+	/** An invite that lasts all day: `occurred_at` is midnight UTC of its date. */
+	all_day: boolean;
 	location: string | null;
 }
 
