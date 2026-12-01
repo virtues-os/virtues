@@ -168,7 +168,7 @@ pub async fn revoke_device_cli(pool: &PgPool, device_id: &str) -> Result<bool, s
     // This does not touch the server's allowlist: `relay::ALLOW` is set only
     // in the server process, and the spawned reconcile is dropped when the
     // command exits. Devices hold no credential row to revoke.
-    crate::relay::after_pairing_change(pool.clone());
+    crate::relay::after_pairing_change(pool.clone()).await;
     Ok(true)
 }
 
@@ -308,7 +308,7 @@ pub async fn revoke_handler(
 
     // Drop the revoked device's EndpointId from the iroh transport allowlist
     // so it can no longer dial the box.
-    crate::relay::after_pairing_change(pool.clone());
+    crate::relay::after_pairing_change(pool.clone()).await;
 
     crate::api::audit::record(
         &pool,
@@ -603,7 +603,7 @@ pub(crate) async fn enroll_peer_core(
 
     // Add the EndpointId to the iroh allowlist so the box admits its dial,
     // then fan out the device's ingest actions (anchored on device_id).
-    crate::relay::after_pairing_change(pool.clone());
+    crate::relay::after_pairing_change(pool.clone()).await;
     let skill_ids = crate::api::pair::assemble_skill_fanout(pool, &device_id)
         .await
         .unwrap_or_default();

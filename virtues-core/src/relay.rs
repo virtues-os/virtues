@@ -437,6 +437,18 @@ fn set_box_endpoint_id(eid: &str) {
     }
 }
 
+/// Publish this server's id and direct addresses, as binding the endpoint
+/// does, for a test that serves the app over an endpoint of its own.
+/// Process-wide, like the real ones.
+#[cfg(test)]
+pub(crate) fn publish_reach_for_test(eid: &str, direct_addrs: Vec<String>) {
+    set_box_endpoint_id(eid);
+    let cell = BOX_DIRECT_ADDRS.get_or_init(|| RwLock::new(Vec::new()));
+    if let Ok(mut g) = cell.write() {
+        *g = direct_addrs;
+    }
+}
+
 /// The relay every box homes on unless told otherwise. Defined in
 /// `virtues-iroh`, so a phone pairing through the relay dials the same one.
 pub use virtues_iroh::DEFAULT_RELAY_URL;
@@ -638,14 +650,35 @@ async fn load_allowlist(db: &PgPool) -> Arc<dyn AllowPolicy> {
     Arc::new(allow)
 }
 
-/// Fire-and-forget reconcile after a pairing or revocation. Non-blocking so the
-/// pairing handlers don't wait on it, since a box with no stored relay config
-/// fetches one from atlas first. It swaps the allowlist only in the server
-/// process, the one that set `ALLOW`.
-pub fn after_pairing_change(db: PgPool) {
+/// After a pairing or revocation: put the database's device keys into the
+/// live allowlist before returning, then run the rest of the reconcile in the
+/// background. A new device dials as soon as it has its reply, and the
+/// reconcile can first fetch relay config from atlas, so the allowlist can't
+/// wait for it. It swaps the allowlist only in the server process, the one
+/// that set `ALLOW`.
+pub async fn after_pairing_change(db: PgPool) {
+    refresh_allowlist(&db).await;
     tokio::spawn(async move {
         reconcile(&db).await;
     });
+}
+
+/// Make the live allowlist the database's non-revoked device keys. Nothing
+/// to do outside the server process, where no allowlist was installed.
+async fn refresh_allowlist(db: &PgPool) {
+    let Some(allow) = ALLOW.get() else { return };
+    match allowed_ids(db).await {
+        Ok(ids) => {
+            tracing::debug!(count = ids.len(), "iroh allowlist refreshed");
+            allow.replace(ids);
+        }
+        // Keep serving the live allowlist. Replacing it with an empty set here
+        // is what locked whole fleets out for a reconcile interval.
+        Err(e) => tracing::error!(
+            error = %e,
+            "iroh allowlist query failed — keeping the live allowlist"
+        ),
+    }
 }
 
 /// The one place that makes the box's live reach state match the DB. Idempotent
@@ -656,21 +689,7 @@ pub fn after_pairing_change(db: PgPool) {
 ///   3. model files present (health signal only — the installer owns fetching)
 pub async fn reconcile(db: &PgPool) {
     ensure_relay_config(db).await;
-
-    match allowed_ids(db).await {
-        Ok(ids) => {
-            if let Some(allow) = ALLOW.get() {
-                tracing::debug!(count = ids.len(), "iroh allowlist refreshed");
-                allow.replace(ids);
-            }
-        }
-        // Keep serving the live allowlist. Replacing it with an empty set here
-        // is what locked whole fleets out for a reconcile interval.
-        Err(e) => tracing::error!(
-            error = %e,
-            "iroh allowlist query failed — keeping the live allowlist"
-        ),
-    }
+    refresh_allowlist(db).await;
 
     let report = crate::inference_report::resolution_report();
     let missing = report.missing();

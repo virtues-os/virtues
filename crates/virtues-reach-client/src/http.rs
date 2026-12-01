@@ -68,7 +68,11 @@ pub fn parse_response(raw: &[u8]) -> Result<Response> {
     }
 
     let body = &raw[split + 4..];
-    let body = if chunked {
+    // These carry no body whatever their headers say (RFC 9112 6.3). A 304
+    // may name the length of the body it isn't sending.
+    let body = if (100..200).contains(&status) || status == 204 || status == 304 {
+        Vec::new()
+    } else if chunked {
         dechunk(body)?
     } else if let Some(n) = content_length {
         if body.len() < n {
@@ -137,6 +141,8 @@ mod tests {
         assert_eq!(body(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nbodyLEFTOVER"), Some(b"body".to_vec()));
         // Short of what was advertised is a cut-off read.
         assert_eq!(body(b"HTTP/1.1 200 OK\r\nContent-Length: 99\r\n\r\nbody"), None);
+        // A 304 names a length it doesn't send.
+        assert_eq!(body(b"HTTP/1.1 304 Not Modified\r\nContent-Length: 99\r\n\r\n"), Some(vec![]));
     }
 
     #[test]

@@ -109,6 +109,13 @@ pub struct EnrollPeerRequest<'a> {
 /// The path [`enroll_request`] posts to, which an owner proof for it signs.
 pub const ENROLL_PATH: &str = "/api/devices/enroll-peer";
 
+/// Refuse an enroll reply a phone could not pair from, before it goes into a
+/// scan code. The phone runs the same check when it reads the code
+/// ([`crate::pair::finish_consume`]).
+pub fn check_enroll_reply(box_json: &str) -> Result<()> {
+    crate::pair::parse_enroll_reply(box_json).map(|_| ())
+}
+
 /// Build the raw HTTP request that enrolls `node_id` with the box.
 ///
 /// `owner_proof` is the header value from

@@ -55,7 +55,7 @@ struct ConsumeRequest {
 
 /// Response from `POST /api/pair/consume`.
 #[derive(Debug, Deserialize)]
-struct ConsumeResponse {
+pub(crate) struct ConsumeResponse {
     #[serde(default)]
     device_id: Option<String>,
     #[serde(default)]
@@ -123,9 +123,34 @@ pub fn mint_identity() -> MintedIdentity {
     }
 }
 
-/// Complete a pairing whose consume exchange another device carried (a
-/// paired laptop's QR handoff, `handoff.rs`). Parses the box's response and
-/// persists the same [`PairedBox`] the HTTP path stores.
+/// Parse the server's answer to an enrollment another device asked for
+/// (`POST /api/devices/enroll-peer`), and refuse one the new device could not
+/// pair from. It has to name the device the server created, the server's id,
+/// and at least one way to reach the server: its relay or a direct address.
+///
+/// A device that stored less would show as paired and never connect, and a
+/// phone that pairs by a scan code has no other way to learn what is missing.
+/// The paired Mac checks before it draws the code, and the phone checks again
+/// when it reads one.
+pub(crate) fn parse_enroll_reply(json: &str) -> Result<ConsumeResponse> {
+    let parsed: ConsumeResponse = serde_json::from_str(json).map_err(|e| {
+        tracing::warn!(error = %e, "pairing: the server's enroll reply isn't JSON");
+        anyhow!("Your server sent an answer this app couldn't read. Update the app.")
+    })?;
+    let has = |v: &Option<String>| v.as_deref().is_some_and(|s| !s.trim().is_empty());
+    if !has(&parsed.device_id) {
+        bail!("Your server didn't add the device. Try again.");
+    }
+    if !has(&parsed.box_node_id) || (!has(&parsed.relay_url) && parsed.box_direct_addrs.is_empty()) {
+        bail!("Your server isn't ready to connect devices yet. Wait a minute, then try again.");
+    }
+    Ok(parsed)
+}
+
+/// Complete a pairing whose enrollment another device carried (a paired
+/// laptop's scan code, `handoff.rs`). Checks the box's reply
+/// ([`parse_enroll_reply`]) and persists the same [`PairedBox`] the HTTP path
+/// stores.
 ///
 /// `box_url` is derived rather than known: there is no origin this device
 /// dialed. The box's first IPv4 direct address stands in (LAN HTTP is
@@ -136,8 +161,7 @@ pub fn finish_consume(
     response_json: &str,
     identity: MintedIdentity,
 ) -> Result<PairedBox> {
-    let mut parsed: ConsumeResponse =
-        serde_json::from_str(response_json).context("decode BLE-relayed consume response")?;
+    let mut parsed = parse_enroll_reply(response_json)?;
     let box_url = parsed
         .box_direct_addrs
         .iter()
@@ -285,6 +309,19 @@ async fn consume_direct(client: &reqwest::Client, origin: &str, body: &ConsumeRe
     };
 
     let status = resp.status();
+    // A Virtues server answers this route in JSON, refusals included.
+    // Anything else at the address (a captive portal, another device on a
+    // shared network) is not the server, so the relay still gets its try.
+    let json = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| ct.trim_start().to_ascii_lowercase().starts_with("application/json"));
+    if !json {
+        return Err(Direct::Unreachable(anyhow!(
+            "pair failed: {status} — {url} answered, but not as a Virtues server"
+        )));
+    }
     if !status.is_success() {
         let text = resp.text().await.unwrap_or_default();
         return Err(Direct::Answered(anyhow!("pair failed: {status} — {text}")));
@@ -616,6 +653,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_enroll_reply_without_a_way_to_the_server_is_refused() {
+        let node = "ab".repeat(32);
+        let ok = |j: serde_json::Value| parse_enroll_reply(&j.to_string()).map(|_| ());
+        let relay = serde_json::json!({ "device_id": "dev_1", "box_node_id": node, "relay_url": "https://relay.example.com" });
+        assert!(ok(relay).is_ok());
+        let direct = serde_json::json!({ "device_id": "dev_1", "box_node_id": node, "box_direct_addrs": ["192.168.1.50:51820"] });
+        assert!(ok(direct).is_ok());
+
+        let no_node = serde_json::json!({ "device_id": "dev_1", "box_node_id": null, "relay_url": "https://relay.example.com" });
+        assert!(ok(no_node).unwrap_err().to_string().contains("isn't ready"));
+        let no_path = serde_json::json!({ "device_id": "dev_1", "box_node_id": node, "relay_url": "", "box_direct_addrs": [] });
+        assert!(ok(no_path).unwrap_err().to_string().contains("isn't ready"));
+        let no_device = serde_json::json!({ "box_node_id": node, "relay_url": "https://relay.example.com" });
+        assert!(ok(no_device).unwrap_err().to_string().contains("didn't add"));
+        // A misread body gets a sentence, never the parser's own words.
+        let garbled = parse_enroll_reply("64\r\n{}").map(|_| ()).unwrap_err().to_string();
+        assert!(!garbled.contains("trailing"), "{garbled}");
+    }
+
+    #[test]
     fn parses_localhost_url() {
         let (origin, token) = parse_pair_url("http://localhost:8000/pair#t=abc123&ep=foo").unwrap();
         assert_eq!(origin, "http://localhost:8000");
@@ -732,6 +789,37 @@ mod tests {
             }
         });
         (format!("127.0.0.1:{}", addr.port()), rx)
+    }
+
+    #[tokio::test]
+    async fn a_page_that_is_not_a_virtues_server_counts_as_unreachable() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let mut buf = vec![0u8; 8192];
+                let _ = sock.read(&mut buf).await;
+                let body = "<html>Sign in to the Wi-Fi</html>";
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        });
+        let client = reqwest::Client::new();
+        let body = ConsumeRequest {
+            token: "123456".into(),
+            kind: "mobile_app".into(),
+            device_info: serde_json::json!({}),
+            device_node_id: "ab".repeat(32),
+        };
+        match consume_direct(&client, &format!("http://{addr}"), &body).await {
+            Err(Direct::Unreachable(e)) => assert!(e.to_string().contains("not as a Virtues server"), "{e}"),
+            Err(Direct::Answered(e)) => panic!("read as the server's answer: {e:#}"),
+            Ok(_) => panic!("a web page paired"),
+        }
     }
 
     #[tokio::test]

@@ -933,6 +933,9 @@ impl ReachState {
       // kind from a malformed key, and the operator can act on that.
       return Err(Error::Reach(format!("box refused the enrollment ({status}): {body}")));
     }
+    // A code the phone could not pair from is worse than none: the phone
+    // would show as paired and never connect.
+    virtues_reach_client::handoff::check_enroll_reply(&body).map_err(|e| Error::Reach(e.to_string()))?;
 
     // The device row the box just created. The Add-device sheet polls for THIS
     // id to start reporting a `last_seen_at`, which is the only honest signal

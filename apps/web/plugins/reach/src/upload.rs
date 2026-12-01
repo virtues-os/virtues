@@ -100,8 +100,7 @@ async fn post_batch(
         body.len()
     );
     let resp = client.request(raw.as_bytes()).await?;
-    let text = String::from_utf8_lossy(&resp);
-    let acked = body_acks(&text);
+    let acked = body_acks(&resp);
     if acked {
         crate::stats::bump(|s| s.bytes += body.len() as u64);
     }
@@ -109,8 +108,27 @@ async fn post_batch(
 }
 
 /// The box returns `{"status":"success"}` on a durable ingest. Anything else
-/// (skipped/running/error) is retryable — leave the rows queued.
-fn body_acks(resp: &str) -> bool {
-    let body = resp.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or(resp);
-    body.contains("\"status\":\"success\"") || body.contains("\"status\": \"success\"")
+/// (skipped/running/error, or a reply that can't be read) is retryable —
+/// leave the rows queued.
+fn body_acks(resp: &[u8]) -> bool {
+    virtues_reach_client::http::parse_response(resp)
+        .ok()
+        .and_then(|r| serde_json::from_slice::<serde_json::Value>(&r.body).ok())
+        .is_some_and(|v| v.get("status").and_then(|s| s.as_str()) == Some("success"))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::body_acks;
+
+  #[test]
+  fn only_a_success_status_acks() {
+    assert!(body_acks(b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\n{\"status\":\"success\"}"));
+    assert!(body_acks(
+      b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n6\r\n{\"stat\r\ne\r\nus\":\"success\"}\r\n0\r\n\r\n"
+    ));
+    assert!(!body_acks(b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\n{\"status\":\"skipped\"}"));
+    assert!(!body_acks(b"HTTP/1.1 500 Internal Server Error\r\n\r\n"));
+    assert!(!body_acks(b"no head"));
+  }
 }

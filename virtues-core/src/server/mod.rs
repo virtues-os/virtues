@@ -444,6 +444,11 @@ fn build_app(state: AppState) -> Router {
 /// and `text/event-stream`, so the chat stream is never buffered. A ranged
 /// reply (206, or any `Content-Range`) is also skipped: its byte offsets refer
 /// to the uncompressed file.
+///
+/// Needs tower-http 0.6 or later. An older layer hid the length of every reply
+/// it left uncompressed, so hyper sent them all chunked, and installed apps
+/// that read a body as everything after its headers misread them.
+/// `pairing_wire_tests` checks that pairing replies keep their length.
 fn api_compression() -> tower_http::compression::CompressionLayer<
     impl tower_http::compression::Predicate + Clone,
 > {
@@ -1726,6 +1731,29 @@ mod route_syntax_tests {
 /// whole app the box serves. A handler that took `AuthUser` in place of
 /// `OwnerProven` would pass every test in that module, so this one sends each
 /// gated request as a paired Mac with no proof and expects the refusal.
+/// The whole app, every layer included, over a test database. Files go to a
+/// fresh temporary directory.
+#[cfg(test)]
+fn test_app(pool: &sqlx::PgPool) -> Router {
+    let dir = std::env::temp_dir().join(format!("virtues-test-app-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let storage = Arc::new(crate::storage::Storage::file(dir.to_string_lossy().into_owned()).unwrap());
+    build_app(AppState {
+        db: Arc::new(crate::database::Database::from_pool(pool.clone())),
+        storage: storage.clone(),
+        drive_config: crate::api::drive::DriveConfig::new(storage),
+        tool_executor: None,
+        yjs_state: yjs::YjsState::new(pool.clone()),
+        chat_cancel_state: crate::api::chat::ChatCancellationState::new(),
+        ghost_permissions: crate::api::chat_permissions::GhostPermissions::new(),
+        live_turns: crate::api::live_turn::LiveTurns::new(),
+        day_rewrites: crate::api::day_rewrites::DayRewrites::new(),
+    })
+}
+
+#[cfg(test)]
+mod pairing_wire_tests;
+
 #[cfg(test)]
 mod owner_proof_route_tests {
     use super::*;
@@ -1751,23 +1779,6 @@ mod owner_proof_route_tests {
 
     fn mac_key() -> virtues_iroh::SecretKey {
         virtues_iroh::SecretKey::from_bytes(&[41; 32])
-    }
-
-    fn app(pool: &sqlx::PgPool) -> Router {
-        let dir = std::env::temp_dir().join(format!("virtues-owner-proof-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let storage = Arc::new(crate::storage::Storage::file(dir.to_string_lossy().into_owned()).unwrap());
-        build_app(AppState {
-            db: Arc::new(crate::database::Database::from_pool(pool.clone())),
-            storage: storage.clone(),
-            drive_config: crate::api::drive::DriveConfig::new(storage),
-            tool_executor: None,
-            yjs_state: yjs::YjsState::new(pool.clone()),
-            chat_cancel_state: crate::api::chat::ChatCancellationState::new(),
-            ghost_permissions: crate::api::chat_permissions::GhostPermissions::new(),
-            live_turns: crate::api::live_turn::LiveTurns::new(),
-            day_rewrites: crate::api::day_rewrites::DayRewrites::new(),
-        })
     }
 
     /// A request as the paired Mac sends it through its loopback splice.
@@ -1809,7 +1820,7 @@ mod owner_proof_route_tests {
         .execute(&pool)
         .await
         .unwrap();
-        let mut app = app(&pool);
+        let mut app = test_app(&pool);
 
         for (method, path) in GATED {
             let res = app.call(from_mac(method, path, None)).await.unwrap();
@@ -1908,7 +1919,7 @@ mod owner_proof_route_tests {
         .execute(&pool)
         .await
         .unwrap();
-        let mut app = app(&pool);
+        let mut app = test_app(&pool);
         let refused = (StatusCode::FORBIDDEN, Some("owner_proof_required".to_string()));
 
         // The terminal socket. Past the proof, the request reaches the
@@ -2031,7 +2042,7 @@ mod owner_proof_route_tests {
         .execute(&pool)
         .await
         .unwrap();
-        let mut app = app(&pool);
+        let mut app = test_app(&pool);
         let path = "/api/pair/reopen-onboarding";
         let proof = sign(&mut app, "POST", path).await;
         // Spent on a different route, where it is refused.
