@@ -14,6 +14,13 @@
 //! To add a page, add its file and one entry to [`DEFAULT_PAGES`]. A key
 //! never changes once it has shipped: a server that recorded the old key
 //! would make the page a second time under the new one.
+//!
+//! On a new server, the start that makes every page also makes one thread,
+//! [`GETTING_STARTED_THREAD`], and makes the pages inside it, so a first-time
+//! owner has a thread to open with the app's own pages in it. A server that
+//! already made any of the pages gets no thread: it is not new. The thread
+//! is the owner's like any other, and nothing records it, so it is never
+//! made again.
 
 use crate::api::pages::{create_page_reporting, CreatePageRequest};
 use crate::error::{Error, Result};
@@ -62,6 +69,9 @@ pub const DEFAULT_PAGES: &[DefaultPage] = &[
     },
 ];
 
+/// The name of the thread a new server makes its default pages in.
+pub const GETTING_STARTED_THREAD: &str = "Getting started with Virtues";
+
 /// A default page that still exists, as `GET /api/default-pages` lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
 pub struct DefaultPageRef {
@@ -84,9 +94,29 @@ pub async fn ensure_these(pool: &PgPool, pages: &[DefaultPage]) -> Result<Vec<&'
         .await
         .map_err(|e| Error::Database(format!("Failed to read which default pages exist: {e}")))?;
 
+    let missing: Vec<&DefaultPage> = pages.iter().filter(|p| !made_before.iter().any(|k| k == p.key)).collect();
+    // A new server: nothing made before. Its pages go in one thread.
+    let thread_id = if made_before.is_empty() && !missing.is_empty() {
+        match crate::api::threads::create_thread(
+            pool,
+            crate::api::threads::CreateThreadRequest { name: GETTING_STARTED_THREAD.into(), icon: None, accent_color: None, thing_id: None },
+        )
+        .await
+        {
+            Ok(thread) => Some(thread.id),
+            // The pages are still made, outside any thread.
+            Err(e) => {
+                tracing::warn!("Failed to make the getting started thread: {e}");
+                None
+            }
+        }
+    } else {
+        None
+    };
+
     let mut made = Vec::new();
-    for page in pages.iter().filter(|p| !made_before.iter().any(|k| k == p.key)) {
-        match make(pool, page).await {
+    for page in missing {
+        match make(pool, page, thread_id.as_deref()).await {
             Ok(true) => made.push(page.key),
             Ok(false) => {}
             Err(e) => tracing::warn!(key = page.key, "Failed to make a default page: {e}"),
@@ -97,13 +127,13 @@ pub async fn ensure_these(pool: &PgPool, pages: &[DefaultPage]) -> Result<Vec<&'
 
 /// Make one page and record it. `false` when another start recorded the key
 /// first, in which case the copy made here is removed.
-async fn make(pool: &PgPool, page: &DefaultPage) -> Result<bool> {
+async fn make(pool: &PgPool, page: &DefaultPage, thread_id: Option<&str>) -> Result<bool> {
     let created = create_page_reporting(
         pool,
         CreatePageRequest {
             title: page.title.into(),
             content: page.body().into(),
-            thread_id: None,
+            thread_id: thread_id.map(str::to_string),
             icon: None,
             icon_color: None,
             cover_url: None,
@@ -228,6 +258,44 @@ mod tests {
         assert!(letter.content.contains("A small correction to technology"), "{}", letter.content);
     }
 
+    async fn getting_started_threads(pool: &PgPool) -> Vec<String> {
+        sqlx::query_scalar("SELECT id FROM app_threads WHERE name = $1")
+            .bind(GETTING_STARTED_THREAD)
+            .fetch_all(pool)
+            .await
+            .unwrap()
+    }
+
+    #[sqlx::test]
+    async fn a_new_server_makes_its_pages_in_one_getting_started_thread(pool: PgPool) {
+        ensure(&pool).await.unwrap();
+        let threads = getting_started_threads(&pool).await;
+        assert_eq!(threads.len(), 1);
+        let detail = crate::api::threads::get_thread(&pool, &threads[0]).await.unwrap();
+        for key in keys() {
+            let id = page_id(&pool, key).await;
+            assert!(
+                detail.items.iter().any(|i| i.url.ends_with(&id)),
+                "{key} is not in the thread: {:?}",
+                detail.items.iter().map(|i| &i.url).collect::<Vec<_>>()
+            );
+        }
+
+        // A later start makes no second thread.
+        ensure(&pool).await.unwrap();
+        assert_eq!(getting_started_threads(&pool).await.len(), 1);
+    }
+
+    #[sqlx::test]
+    async fn a_server_that_made_some_pages_gets_no_thread(pool: PgPool) {
+        ensure_these(&pool, &DEFAULT_PAGES[..1]).await.unwrap();
+        assert!(getting_started_threads(&pool).await.len() == 1);
+        sqlx::query("DELETE FROM app_threads").execute(&pool).await.unwrap();
+        // A page a later release adds is made outside any thread.
+        ensure(&pool).await.unwrap();
+        assert!(getting_started_threads(&pool).await.is_empty());
+    }
+
     #[sqlx::test]
     async fn a_trashed_or_purged_page_is_not_made_again(pool: PgPool) {
         ensure(&pool).await.unwrap();
@@ -303,7 +371,7 @@ mod tests {
             .await
             .unwrap();
 
-        assert!(!make(&pool, &DEFAULT_PAGES[0]).await.unwrap());
+        assert!(!make(&pool, &DEFAULT_PAGES[0], None).await.unwrap());
         assert_eq!(page_count(&pool).await, 0);
         assert_eq!(page_id(&pool, "founders_letter").await, "page_made_elsewhere");
     }
