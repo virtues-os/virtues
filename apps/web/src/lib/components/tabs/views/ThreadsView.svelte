@@ -33,6 +33,10 @@
 	} from '$lib/utils/projectActions';
 	import { renameRef } from '$lib/refs/identity.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
+	import { tasksStore } from '$lib/stores/tasks.svelte';
+	import { notesStore } from '$lib/stores/notes.svelte';
+	import { taskDay, taskWhen } from '$lib/tasks/due';
+	import Icon from '$lib/components/Icon.svelte';
 	import InboxView from './InboxView.svelte';
 	import { onMount } from 'svelte';
 
@@ -56,7 +60,29 @@
 
 	onMount(() => {
 		projectStore.load();
+		void tasksStore.load();
+		notesStore.start();
+		return () => notesStore.stop();
 	});
+
+	/**
+	 * What a thread's row says under its name: the newest thing your server
+	 * noticed about it, else its next task and that task's day. A thread with
+	 * neither says where it stands, if you wrote that.
+	 */
+	function rowLine(p: ProjectSummary): { insight: boolean; text: string } | null {
+		const note = notesStore.about(`/thread/${p.id}`)[0];
+		if (note) return { insight: true, text: note.title || note.text };
+		const next = tasksStore.open
+			.filter((t) => t.thread_id === p.id)
+			.sort((a, b) => (taskDay(a) ?? '9').localeCompare(taskDay(b) ?? '9'))[0];
+		if (next) {
+			const when = taskWhen(next);
+			return { insight: false, text: when ? `${next.title}, ${when}` : next.title };
+		}
+		const said = p.current_status || p.instructions;
+		return said ? { insight: false, text: said } : null;
+	}
 
 	const firstLoad = $derived(!projectStore.loaded && projectStore.loading);
 	const rows = $derived<ProjectSummary[]>(filter === 'archived' ? projectStore.archived : projectStore.projects);
@@ -189,6 +215,7 @@
 	{:else}
 		<div class="rows" role="listbox" tabindex="-1" aria-label="Threads">
 			{#each rows as p (p.id)}
+				{@const line = rowLine(p)}
 				<div
 					id={`thread-row-${p.id}`}
 					class="row"
@@ -247,10 +274,12 @@
 						{:else}
 							<span class="name">{p.name || 'Untitled thread'}</span>
 						{/if}
-						<span class="line">
-							{p.is_adding_automatic ? 'Gathers on its own.' : 'You file things here.'}
-							{#if p.current_status || p.instructions}{p.current_status || p.instructions}{/if}
-						</span>
+						{#if line}
+							<span class="line" class:insight={line.insight}>
+								{#if line.insight}<Icon icon="mynaui:sparkles" width="14" />{/if}
+								{line.text}
+							</span>
+						{/if}
 					</span>
 					<span class="when">
 						{p.archived_at ? `${outcomeLabel(p)} ${dayOf(p.archived_at)}` : formatRelativeTimestamp(p.updated_at)}
@@ -368,6 +397,14 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+	/* Something your server noticed wears its mark, in the accent like the
+	   thread page's insights. */
+	.line.insight :global(svg) {
+		display: inline-block;
+		vertical-align: -2px;
+		margin-right: 4px;
+		color: var(--color-primary);
 	}
 	.when {
 		flex: none;

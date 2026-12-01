@@ -1,7 +1,7 @@
 # Inbox, Tasks and Threads: one home each
 
-**Status:** open. Slice 1 is built on `wave` (2026-11-30); slices 0 and 2 to
-9 are not started. Written 2026-11-30 against `wave`, and revised the same day
+**Status:** open. Slices 1 and 4 are built on `wave` (2026-11-30); slices 0,
+2, 3 and 5 to 9 are not started. Written 2026-11-30 against `wave`, and revised the same day
 after an audit of the first draft.
 
 Today the Inbox is the only home for tasks and insights. It lists every open
@@ -296,6 +296,15 @@ Each has a default, which is what gets built if nothing else is said.
    messages in the same release that takes the rest of your tasks out of it.
 4. **Threads.** One line per thread on the Threads page. Insights above Tasks
    on the thread page, marked "In your Inbox" until opened.
+   **Built 2026-11-30.** A Threads row's line is the thread's newest live
+   insight (with its mark), else its next open task and that task's day,
+   else what you wrote for where it stands. `ThreadList` draws an
+   "Insights" heading above the tasks: the live insights about the thread,
+   each marked "In your Inbox", then the ones you set aside, read from
+   `GET /api/notes?set_aside=true`, in a quieter color. A row opens the
+   insight's page. "In your Inbox" means "not set aside" until slice 3
+   makes opening an insight the act that clears it. Checked in the browser
+   with invented threads, tasks and insights.
 5. **Suggestions withdraw themselves.** The morning pass re-checks each open
    suggestion against its gate and withdraws one whose condition no longer
    holds, writing the history line from open decision 3.

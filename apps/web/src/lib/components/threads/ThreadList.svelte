@@ -1,8 +1,10 @@
 <script lang="ts">
 	/**
-	 * What a thread holds, as one table. Its open tasks come first, then a
-	 * line from your server when it has one, then everything else in the
-	 * thread: pages, files, links, chats, events and messages. The people,
+	 * What a thread holds, as one table. Its insights come first, under their
+	 * own heading: what your server noticed about the thread, the ones still
+	 * in your Inbox marked so, then the ones you set aside, which stay here
+	 * after they leave the Inbox. Then its open tasks, then everything else
+	 * in the thread: pages, files, links, chats, events and messages. The people,
 	 * places and organizations a thread links are not rows here: the header's
 	 * line names them, and a name there opens or removes its link.
 	 *
@@ -47,7 +49,6 @@
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { contextMenu } from '$lib/stores/contextMenu.svelte';
 	import type { ContextMenuItem } from '$lib/stores/contextMenu.svelte';
-	import { notesStore } from '$lib/stores/notes.svelte';
 	import { search } from '$lib/stores/search.svelte';
 	import { flip } from '$lib/utils/transitions';
 	import { dueLabel } from '$lib/tasks/due';
@@ -64,6 +65,7 @@
 		show,
 		finding = $bindable(false),
 		notes = [],
+		pastNotes = [],
 		changes = [],
 		onAcceptChange,
 		onSetAsideChange,
@@ -79,8 +81,10 @@
 		show: ShowKind;
 		/** The find field is open. */
 		finding?: boolean;
-		/** What your server noticed about the thread. */
+		/** What your server noticed about the thread, still in your Inbox. */
 		notes?: Note[];
+		/** What it noticed that you have already set aside, which stays here. */
+		pastNotes?: Note[];
 		/** The changes your server suggests for this thread. */
 		changes?: Suggestion[];
 		onAcceptChange?: (change: Suggestion) => void;
@@ -576,6 +580,28 @@
 		</label>
 	{/if}
 
+	{#if show === 'all' && !q && (notes.length > 0 || pastNotes.length > 0)}
+		<section class="insights" aria-label="Insights">
+			<h3 class="kind">Insights</h3>
+			{#each notes as n (n.key)}
+				<div class="row ins">
+					<Icon icon="mynaui:sparkles" width="16" />
+					<button type="button" class="t open" title={n.text} onclick={() => openInsight(n)}>{n.title || n.text}</button>
+					{#if n.action_route !== here}
+						<button type="button" class="pill" onclick={() => act(n)}>{n.action}</button>
+					{/if}
+					<span class="where">In your Inbox</span>
+				</div>
+			{/each}
+			{#each pastNotes as n (n.key)}
+				<div class="row ins past">
+					<Icon icon="mynaui:sparkles" width="16" />
+					<button type="button" class="t open" title={n.text} onclick={() => openInsight(n)}>{n.title || n.text}</button>
+				</div>
+			{/each}
+		</section>
+	{/if}
+
 	{#if showTasks}
 		{@render tasks?.(q ? query.trim() : '')}
 		{#if !q}
@@ -585,17 +611,6 @@
 
 	{#if show === 'all' && !q}
 		{#each otherChanges as c (c.id)}{@render change(c)}{/each}
-		{#each notes as n (n.key)}
-			<div class="row srv">
-				<Icon icon="mynaui:sparkles" width="16" />
-				<span class="t" title={n.text}>{n.text}</span>
-				{#if n.action_route !== here}
-					<button type="button" class="pill" onclick={() => act(n)}>{n.action}</button>
-				{/if}
-				<button type="button" class="pill q" onclick={() => openInsight(n)}>Why?</button>
-				<button type="button" class="pill q late" onclick={() => notesStore.dismiss(n)}>Not now</button>
-			</div>
-		{/each}
 	{/if}
 
 	{#if show === 'all'}<div class="gap" aria-hidden="true"></div>{/if}
@@ -954,6 +969,43 @@
 	}
 	.srv > :global(svg) {
 		color: var(--color-primary);
+	}
+	/* Insights: a row opens its page. The ones still in your Inbox say so at
+	   the end; the ones you set aside are quieter. */
+	.insights {
+		margin: 0 0 12px;
+	}
+	.insights .kind {
+		margin-top: 0;
+	}
+	.ins {
+		margin: 0 -12px;
+	}
+	.ins > :global(svg) {
+		color: var(--color-primary);
+	}
+	.ins .open {
+		flex: 1 1 auto;
+		min-width: 0;
+		padding: 0;
+		border: 0;
+		background: none;
+		font: inherit;
+		color: inherit;
+		text-align: left;
+		cursor: pointer;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.ins .where {
+		flex: none;
+		font-size: var(--text-small);
+		color: var(--color-foreground-muted);
+	}
+	.ins.past .open,
+	.ins.past > :global(svg) {
+		color: var(--color-foreground-muted);
 	}
 	/* A task your server would add sits with the tasks, as their next row. */
 	.srv.of-task {
