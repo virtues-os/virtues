@@ -64,6 +64,8 @@ export interface ShowOutput {
 	as_of?: string;
 	/** lollipop only: the window in days */
 	days?: number;
+	/** dayline only: a day still going, as a time written like its rows'. Hours after it are not counted as unrecorded. */
+	until?: string;
 	/** density only: the stretch the minutes cover */
 	period?: string;
 	/** numbers only: the rows behind each figure that has them, by the figure's column. */

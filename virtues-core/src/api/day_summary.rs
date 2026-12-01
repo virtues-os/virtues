@@ -1492,8 +1492,8 @@ pub async fn apply_day_rewrite(
         tracing::warn!(date = %page.date, chars = draft.len(), "the rewrite's draft is too thin to replace the page");
         return RewriteOutcome::ThinDraft;
     }
-    // A draft that leaves out the page's painted picture gets it back: the
-    // weekly gate would not paint another for days.
+    // A draft that leaves out the page's painted picture gets it back, so a
+    // rewrite never costs the page its cover.
     let carried = crate::api::day_picture::carry_pictures(before, draft);
     let draft = carried.as_str();
 

@@ -94,6 +94,8 @@ pub struct Msg {
     pub is_group: bool,
     pub from_me: bool,
     pub from_name: Option<String>,
+    /// The sender's phone number, address or handle, as the source gave it.
+    pub from_handle: Option<String>,
     pub body: Option<String>,
     pub provider: String,
 }
@@ -497,8 +499,8 @@ pub async fn resessionize(pool: &PgPool, conversation_id: &str, from: Option<Dat
             "INSERT INTO data_message_session \
                (id, conversation_id, is_group_message, started_at, ended_at, member_count, participant_ids, \
                 content, title, summary, summary_model, summarized_at, is_open, closed_by, source_provider, \
-                is_title_yours, opened_at, summary_tried_at, created_at, updated_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, now())",
+                is_title_yours, opened_at, summary_tried_at, created_at, is_conversation, updated_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, now())",
         )
         .bind(&id)
         .bind(conversation_id)
@@ -522,6 +524,7 @@ pub async fn resessionize(pool: &PgPool, conversation_id: &str, from: Option<Dat
         // the session; only a session with new words is asked again at once.
         .bind(if retitle { None } else { kept.and_then(|o| o.summary_tried_at) })
         .bind(kept.map_or(ctx.now, |o| o.created_at))
+        .bind(is_conversation(members))
         .execute(&mut *tx)
         .await?;
         outcome.sessions += 1;
@@ -577,7 +580,7 @@ pub(crate) async fn load_messages<'e>(
                 COALESCE(metadata->>'reaction_type', '0') NOT IN ('0', '') AS is_reaction, \
                 COALESCE(is_group_message, false) AS is_group, \
                 (metadata->>'is_from_me') = 'true' AS from_me, \
-                from_name, body, source_provider \
+                from_name, from_identifier, body, source_provider \
          FROM data_communication_message \
          WHERE conversation_id = $1 AND deleted_at_source IS NULL \
            AND ($2::timestamptz IS NULL OR occurred_at >= $2) \
@@ -600,11 +603,29 @@ pub(crate) async fn load_messages<'e>(
             // message as someone else's, and the name says who.
             from_me: r.try_get::<Option<bool>, _>("from_me")?.unwrap_or(false),
             from_name: r.try_get("from_name")?,
+            from_handle: r.try_get("from_identifier")?,
             body: r.try_get("body")?,
             provider: r.try_get("source_provider")?,
         });
     }
     Ok(msgs)
+}
+
+/// Whether two or more people spoke in a session: you are one speaker and
+/// each other sender is one, by handle, or by name where a source gives no
+/// handle. Reactions are not speech. One voice (a code from a short number,
+/// an alert, a text you did not answer that day) is not a conversation; a
+/// group chat you only read is, since the others spoke to each other.
+pub fn is_conversation(members: &[Msg]) -> bool {
+    let mut speakers = std::collections::HashSet::new();
+    for m in members.iter().filter(|m| !m.is_reaction) {
+        let who = if m.from_me { None } else { Some(m.from_handle.as_deref().or(m.from_name.as_deref()).unwrap_or("")) };
+        speakers.insert(who);
+        if speakers.len() >= 2 {
+            return true;
+        }
+    }
+    false
 }
 
 /// The session's words in order, for search: one line per turn, reactions
@@ -842,6 +863,7 @@ mod tests {
             is_group: false,
             from_me: false,
             from_name: Some("David Okafor".into()),
+            from_handle: Some("+15125550100".into()),
             body: Some("Invented".into()),
             provider: "invented".into(),
         }
@@ -1146,6 +1168,22 @@ mod tests {
     async fn sessions_cannot_be_deleted_directly(pool: PgPool) {
         let err = crate::api::deletions::delete_rows(&pool, "data_message_session", &["x".to_string()]).await;
         assert!(err.is_err());
+    }
+
+    #[test]
+    fn a_conversation_needs_two_people_speaking() {
+        let them = msg("a", "2026-03-01T09:00:00Z");
+        let mut me = msg("b", "2026-03-01T09:01:00Z");
+        me.from_me = true;
+        let mut someone_else = msg("c", "2026-03-01T09:02:00Z");
+        someone_else.from_handle = Some("+15125550101".into());
+        let mut my_tapback = reaction("r", "2026-03-01T09:03:00Z");
+        my_tapback.from_me = true;
+
+        assert!(!is_conversation(&[them.clone(), them.clone()]), "one sender, however many messages");
+        assert!(is_conversation(&[them.clone(), me]), "a reply");
+        assert!(is_conversation(&[them.clone(), someone_else]), "a group chat you only read");
+        assert!(!is_conversation(&[them, my_tapback]), "a tapback is not speech");
     }
 
     #[test]

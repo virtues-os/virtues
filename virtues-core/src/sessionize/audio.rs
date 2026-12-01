@@ -1,54 +1,70 @@
-//! Audio sessionization: 5-minute recorder slices → coherent context sessions.
+//! Audio sessionization: five-minute recordings into conversations and the
+//! quiet stretches between them.
 //!
-//! Ambient audio is captured in ~5-minute chunks — hundreds a day, each
-//! transcribed and titled in isolation. That granularity is the recorder's, not
-//! the day's. This rolls the chunks up into **sessions**: a conversation, a drive,
-//! a stretch of quiet work, ~10 hours of overnight quiet as one block.
+//! Ambient audio is captured in chunks of about five minutes, hundreds a day,
+//! each transcribed alone. This rolls a day's chunks up into **sessions** of
+//! two kinds:
 //!
-//! **Boundaries come from acoustic context, never topic.** Topic drifts wildly
-//! inside one context ("cable sizes → invoices → lunch → a football score", all at
-//! one desk, is one session). What marks a real change is *who is around and how loud*:
+//!   - a **conversation**: a run of speech. It ends when speech stops for
+//!     [`SPEECH_STOPS`], or when you arrive somewhere new while speech has
+//!     paused for [`ARRIVAL_PAUSE`]. A short lull stays inside it, and talking
+//!     as you walk in from the car stays one conversation;
+//!   - a **quiet stretch**: the recording between conversations, with no
+//!     speech in it. It ends when speech starts or the recording stops.
 //!
-//!   - `average_db_level` — a car, a quiet room, a loud restaurant read differently
-//!   - `speaker_count`, bucketed {silent 0, solo 1, dyad 2, group 3+} — raw
-//!     diarization is noisy (it will claim 40 speakers), so the tail is clamped
+//! A change of subject never ends a conversation: one dinner covers ten
+//! subjects. Subjects belong to headings inside a conversation, written
+//! later. Loudness is not read either. It moves inside one conversation and
+//! often does not move across a long silence, so a cut at its changes kept
+//! long silences inside one session and split continuous speech (the project
+//! owner, 2026-11-30, after both rules were run on their own recordings:
+//! "Go"). See `agents/plan/sessions-plan.md`.
 //!
-//! Those two features, z-normalised and speaker-weighted, go through
-//! [`changepoint::detect`]. Verified on a real day: 271 chunks → ~24 coherent
-//! blocks, with topic drift staying inside its session.
+//! `speaker_mode` is the most voices any chunk of the session had: 0 for a
+//! quiet stretch, 1 for one voice throughout (a memo, something playing, you
+//! alone), 2 or 3 for a conversation between people. Readers name the session
+//! from it; a session with one voice is not called a conversation.
 //!
-//! This is **mechanical**. It finds boundaries and stitches the chunk summaries it
-//! already has; it writes no titles and calls no model. All labelling — turning
-//! "quiet, no speakers, 10h, at home, overnight" into "Sleeping" — is the day
-//! detective's job, where the full context (time, place, duration) lives.
+//! This is **mechanical**. It finds boundaries and stitches the chunk
+//! summaries it already has; it writes no titles and calls no model, so a
+//! re-cut after a deletion needs none and gives the same answer every time.
 
-use super::{carry, changepoint};
+use super::carry;
 use crate::error::Result;
+use chrono::{DateTime, Duration, Utc};
 use sqlx::{PgPool, Row};
 
 /// The ontology name of an audio session, as links and redirects name it.
 pub const ONTOLOGY: &str = "audio_session";
 
+/// A conversation ends when no speech is heard for this long.
+pub const SPEECH_STOPS: Duration = Duration::minutes(15);
+
+/// An arrival somewhere new ends a conversation only when speech has also
+/// paused for this long. Most arrivals happen mid-sentence, and ending there
+/// would cut continuous speech.
+pub const ARRIVAL_PAUSE: Duration = Duration::minutes(5);
+
 /// An audio session as the last cut of its day left it.
 struct OldSession {
     id: String,
-    started_at: chrono::DateTime<chrono::Utc>,
-    ended_at: chrono::DateTime<chrono::Utc>,
+    started_at: DateTime<Utc>,
+    ended_at: DateTime<Utc>,
     member_count: i32,
     title: Option<String>,
     summary: Option<String>,
     summary_model: Option<String>,
-    summarized_at: Option<chrono::DateTime<chrono::Utc>>,
+    summarized_at: Option<DateTime<Utc>>,
     is_title_yours: bool,
-    opened_at: Option<chrono::DateTime<chrono::Utc>>,
-    created_at: chrono::DateTime<chrono::Utc>,
+    opened_at: Option<DateTime<Utc>>,
+    created_at: DateTime<Utc>,
 }
 
 /// A transcribed 5-minute recording, the input unit.
 #[derive(Debug, Clone)]
 pub struct Chunk {
-    pub start: chrono::DateTime<chrono::Utc>,
-    pub end: chrono::DateTime<chrono::Utc>,
+    pub start: DateTime<Utc>,
+    pub end: DateTime<Utc>,
     /// Ambient loudness (dB). `None` when the recording carried no level.
     pub db: Option<f64>,
     /// Distinct speakers this chunk, raw (noisy — clamped internally).
@@ -60,123 +76,165 @@ pub struct Chunk {
     pub is_silent: bool,
 }
 
-/// A coherent-context session: a span, the chunks it covers, their stitched
-/// content, and a speaker profile. No title, no generated summary — see the
-/// module doc.
+/// Why a session ended, written to `closed_by`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum End {
+    /// Speech stopped for [`SPEECH_STOPS`].
+    Silence,
+    /// You arrived somewhere new during a pause of [`ARRIVAL_PAUSE`].
+    Arrival,
+    /// A quiet stretch ended because speech began.
+    Speech,
+    /// A quiet stretch ended because the recording stopped for [`SPEECH_STOPS`].
+    Recording,
+    /// The day's recordings ended.
+    Day,
+}
+
+impl End {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            End::Silence => "silence",
+            End::Arrival => "arrival",
+            End::Speech => "speech",
+            End::Recording => "recording",
+            End::Day => "day",
+        }
+    }
+}
+
+/// One session: a span, the chunks it covers, their stitched content, and a
+/// speaker profile. No title, no generated summary — see the module doc.
 #[derive(Debug, Clone)]
 pub struct Session {
-    pub start: chrono::DateTime<chrono::Utc>,
-    pub end: chrono::DateTime<chrono::Utc>,
-    /// Indices into the input slice, in order.
+    pub start: DateTime<Utc>,
+    pub end: DateTime<Utc>,
+    /// Indices into the input slice, in order and with none skipped.
     pub chunk_idx: Vec<usize>,
     /// The chunk summaries, joined — the detective's content clue and the search
-    /// document. Empty for a silent session (nothing was said).
+    /// document. Empty for a quiet stretch (nothing was said).
     pub stitched: String,
-    /// Modal speaker bucket over the session: 0 silent, 1 solo, 2 dyad, 3 group.
+    /// The most voices any chunk had: 0 quiet, 1 one voice, 2 a pair, 3 a group.
     pub speaker_mode: u8,
     /// Mean loudness, for the labeller downstream.
     pub avg_db: Option<f64>,
+    pub closed_by: End,
 }
 
 /// Diarization garbage-collector: real social contexts are silent, solo, a pair,
-/// or a group. Beyond three the count is noise, and it would only inflate the
-/// feature and manufacture boundaries.
-fn speaker_bucket(s: Option<i64>) -> f64 {
-    s.unwrap_or(0).clamp(0, 3) as f64
+/// or a group. Beyond three the count is noise. A chunk with no speech has no
+/// speakers, whatever count it carries.
+fn speaker_bucket(c: &Chunk) -> u8 {
+    if c.is_silent {
+        return 0;
+    }
+    c.speaker_count.unwrap_or(0).clamp(0, 3) as u8
 }
 
-/// The recall/precision dial, in **BIC units** — the raw penalty is scaled by
-/// `ln(n)` inside [`sessionize`], so this one constant behaves the same whether a
-/// day has 20 chunks or 300. (An absolute penalty does not: the value that gives
-/// ~24 sessions on a day of a few hundred chunks would merge everything in a
-/// 10-chunk test.)
-///
-/// These sessions are CLUES the detective can merge but never un-split, so we bias
-/// toward more of them. Calibrated on a real day: base 2.0 → ~18-24 coherent
-/// sessions (conversations, a drive, a long overnight quiet block) with few
-/// single-chunk fragments. Lower over-segments on speaker
-/// flicker (diarization reads 2,0,2 across one conversation); higher merges real
-/// shifts. Overridable per run via `VIRTUES_AUDIO_PENALTY` while it is tuned
-/// against a labelled week.
-pub const DEFAULT_PENALTY: f64 = 2.0;
-
-/// The penalty a cut uses: `VIRTUES_AUDIO_PENALTY` while it is being tuned
-/// against real days, else [`DEFAULT_PENALTY`].
-pub fn penalty() -> f64 {
-    std::env::var("VIRTUES_AUDIO_PENALTY")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(DEFAULT_PENALTY)
+/// Whether an arrival falls after `after` and at or before `up_to`. `arrivals`
+/// is sorted.
+fn arrived_between(arrivals: &[DateTime<Utc>], after: DateTime<Utc>, up_to: DateTime<Utc>) -> bool {
+    let i = arrivals.partition_point(|a| *a <= after);
+    arrivals.get(i).is_some_and(|a| *a <= up_to)
 }
 
-/// Speakers weigh more than loudness: a conversation is defined by voices, and dB
-/// is only a weak proxy for environment.
-const WEIGHTS: [f64; 2] = [0.7, 2.0];
-
-/// A missing dB reads as a low floor (silence), not as "unknown".
-const DB_FLOOR: f64 = -60.0;
-
-/// Cut a day's chunks into sessions. Pure — no I/O, no model. Chunks must be in
-/// time order.
-pub fn sessionize(chunks: &[Chunk], penalty: f64) -> Vec<Session> {
-    if chunks.is_empty() {
-        return Vec::new();
+/// Cut a day's chunks into conversations and quiet stretches. Pure — no I/O,
+/// no model. Chunks must be in time order; `arrivals` are the times you
+/// arrived somewhere new, sorted.
+pub fn sessionize(chunks: &[Chunk], arrivals: &[DateTime<Utc>]) -> Vec<Session> {
+    // Conversations: each runs from its first chunk of speech to its last, so
+    // the silent chunks of a short lull are inside it.
+    let mut ranges: Vec<(usize, usize, End)> = Vec::new();
+    let mut run: Option<(usize, usize)> = None;
+    for (i, c) in chunks.iter().enumerate() {
+        if c.is_silent {
+            continue;
+        }
+        run = match run {
+            None => Some((i, i)),
+            Some((first, last)) => {
+                let prev = &chunks[last];
+                let pause = c.start - prev.end;
+                let ended = if pause >= SPEECH_STOPS {
+                    Some(End::Silence)
+                } else if pause >= ARRIVAL_PAUSE && arrived_between(arrivals, prev.start, c.start) {
+                    Some(End::Arrival)
+                } else {
+                    None
+                };
+                match ended {
+                    Some(end) => {
+                        ranges.push((first, last, end));
+                        Some((i, i))
+                    }
+                    None => Some((first, i)),
+                }
+            }
+        };
+    }
+    if let (Some((first, last)), Some(day_end)) = (run, chunks.last().map(|c| c.end)) {
+        // The last conversation ended in silence when the recording went on
+        // without speech; otherwise the day's recordings ended on it.
+        let end = if day_end - chunks[last].end >= SPEECH_STOPS { End::Silence } else { End::Day };
+        ranges.push((first, last, end));
     }
 
-    let features: Vec<Vec<f64>> = chunks
-        .iter()
-        .map(|c| vec![c.db.unwrap_or(DB_FLOOR), speaker_bucket(c.speaker_count)])
-        .collect();
-    let norm = changepoint::normalize(features, &WEIGHTS);
-    // BIC scaling: penalty grows with ln(n) so one `penalty` base is portable
-    // across days of wildly different length.
-    let effective = penalty * (chunks.len() as f64).ln().max(1.0);
-    let bounds = changepoint::detect(&norm, effective, 1);
-
-    // Turn boundary indices into [start, end) index ranges.
-    let mut ranges: Vec<(usize, usize)> = Vec::new();
-    let mut prev = 0usize;
-    for &b in &bounds {
-        ranges.push((prev, b));
-        prev = b;
+    // Quiet stretches: the chunks no conversation holds, split where the
+    // recording itself stopped.
+    let mut covered = vec![false; chunks.len()];
+    for (first, last, _) in &ranges {
+        covered[*first..=*last].fill(true);
     }
-    ranges.push((prev, chunks.len()));
+    let mut i = 0;
+    while i < chunks.len() {
+        if covered[i] {
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        let mut end = End::Day;
+        loop {
+            match chunks.get(j + 1) {
+                None => break,
+                Some(_) if covered[j + 1] => {
+                    end = End::Speech;
+                    break;
+                }
+                Some(next) if next.start - chunks[j].end >= SPEECH_STOPS => {
+                    end = End::Recording;
+                    break;
+                }
+                Some(_) => j += 1,
+            }
+        }
+        ranges.push((i, j, end));
+        i = j + 1;
+    }
+    ranges.sort_by_key(|r| r.0);
 
     ranges
         .into_iter()
-        .map(|(a, b)| {
-            let seg = &chunks[a..b];
+        .map(|(a, b, closed_by)| {
+            let seg = &chunks[a..=b];
             let stitched = seg
                 .iter()
                 .filter_map(|c| c.summary.as_deref().map(str::trim).filter(|s| !s.is_empty()))
                 .collect::<Vec<_>>()
                 .join(" ");
-
-            // The PEAK speaker bucket — was this context social at all, and how.
-            // Not the mode: most chunks in a day are silent (only ~1 in 4 carry
-            // speech), so a real conversation of 3 talking + 5 quiet chunks would
-            // read "silent" by mode. Peak captures "the busiest this context got",
-            // which is what the label needs.
-            let speaker_mode = seg
-                .iter()
-                .map(|c| speaker_bucket(c.speaker_count) as u8)
-                .max()
-                .unwrap_or(0);
-
+            // The most voices at once, not the commonest count: a conversation
+            // of three talking chunks and a five-chunk lull is still a
+            // conversation.
+            let speaker_mode = seg.iter().map(speaker_bucket).max().unwrap_or(0);
             let dbs: Vec<f64> = seg.iter().filter_map(|c| c.db).collect();
-            let avg_db = if dbs.is_empty() {
-                None
-            } else {
-                Some(dbs.iter().sum::<f64>() / dbs.len() as f64)
-            };
-
+            let avg_db = if dbs.is_empty() { None } else { Some(dbs.iter().sum::<f64>() / dbs.len() as f64) };
             Session {
                 start: seg[0].start,
                 end: seg[seg.len() - 1].end,
-                chunk_idx: (a..b).collect(),
+                chunk_idx: (a..=b).collect(),
                 stitched,
                 speaker_mode,
                 avg_db,
+                closed_by,
             }
         })
         .collect()
@@ -195,11 +253,9 @@ pub(crate) async fn day_chunks<'e>(db: impl sqlx::PgExecutor<'e>, start: &str, e
     // put INVENTED prose there (a titled scene of someone's morning routine) over
     // a chunk the VAD measured as no-speech, and real sessions carried it.
     //
-    // Null it here rather than filtering the row out: dropping silent chunks from
-    // the query would remove them from segmentation too, and silence is exactly
-    // what marks where one session ends and the next begins — every boundary would
-    // move. Consequence: a session covering no speech now stitches to nothing,
-    // which is what `silent_session_stitches_to_nothing` has always asserted.
+    // Null it here rather than filtering the row out: a silent chunk still
+    // belongs to a session, either the lull inside a conversation or a quiet
+    // stretch, and a quiet stretch stitches to nothing.
     let rows = sqlx::query(
         "SELECT t.started_at, t.ended_at, t.speaker_count, \
                 CASE WHEN t.text = '' THEN NULL ELSE t.summary END AS summary, \
@@ -262,8 +318,17 @@ pub async fn sessionize_day(pool: &PgPool, date: chrono::NaiveDate) -> Result<u3
     let mut tx = pool.begin().await?;
     carry::lock(&mut tx, ONTOLOGY, "all").await?;
     let chunks = day_chunks(&mut *tx, &start_str, &end_str).await?;
+    let arrivals: Vec<DateTime<Utc>> = sqlx::query_scalar(
+        "SELECT started_at FROM data_location_visit \
+         WHERE started_at >= $1::timestamptz AND started_at < $2::timestamptz \
+           AND deleted_at_source IS NULL AND NOT is_archived ORDER BY started_at",
+    )
+    .bind(&start_str)
+    .bind(&end_str)
+    .fetch_all(&mut *tx)
+    .await?;
 
-    let sessions = sessionize(&chunks, penalty());
+    let sessions = sessionize(&chunks, &arrivals);
 
     // Each session keeps its id through the re-cut: the old session of this
     // day that shares the most chunks with it lends its id (`sessionize::carry`).
@@ -295,7 +360,7 @@ pub async fn sessionize_day(pool: &PgPool, date: chrono::NaiveDate) -> Result<u3
     }
     let old_ids: Vec<String> = old.iter().map(|o| o.id.clone()).collect();
     let old_spans: Vec<_> = old.iter().map(|o| (o.started_at, o.ended_at)).collect();
-    let times: Vec<chrono::DateTime<chrono::Utc>> = chunks.iter().map(|c| c.start).collect();
+    let times: Vec<DateTime<Utc>> = chunks.iter().map(|c| c.start).collect();
     let pieces: Vec<std::ops::Range<usize>> =
         sessions.iter().map(|s| s.chunk_idx[0]..s.chunk_idx[s.chunk_idx.len() - 1] + 1).collect();
     let shared = carry::overlaps(&times, &pieces, &old_spans);
@@ -330,8 +395,8 @@ pub async fn sessionize_day(pool: &PgPool, date: chrono::NaiveDate) -> Result<u3
         sqlx::query(
             "INSERT INTO data_audio_session \
              (id, started_at, ended_at, speaker_mode, avg_db, member_count, content, title, summary, \
-              summary_model, summarized_at, is_title_yours, opened_at, created_at, updated_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, now())",
+              summary_model, summarized_at, is_title_yours, opened_at, created_at, closed_by, updated_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, now())",
         )
         .bind(&id)
         .bind(s.start)
@@ -347,6 +412,7 @@ pub async fn sessionize_day(pool: &PgPool, date: chrono::NaiveDate) -> Result<u3
         .bind(yours)
         .bind(kept.and_then(|o| o.opened_at))
         .bind(kept.map_or(now, |o| o.created_at))
+        .bind(s.closed_by.as_str())
         .execute(&mut *tx)
         .await?;
         new_ids.push(id);
@@ -358,69 +424,123 @@ pub async fn sessionize_day(pool: &PgPool, date: chrono::NaiveDate) -> Result<u3
     Ok(sessions.len() as u32)
 }
 
+/// Cut again up to `limit` days whose sessions were written before this rule:
+/// their `closed_by` is empty, which every session written here fills in. The
+/// newest days go first. Ids are carried, so a link or a search hit that
+/// names an old session still opens the one holding its recordings. Returns
+/// the days cut.
+pub async fn recut_old_days(pool: &PgPool, limit: usize) -> Result<usize> {
+    let rows: Vec<(String, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT id, started_at FROM data_audio_session WHERE closed_by IS NULL ORDER BY started_at DESC LIMIT 500",
+    )
+    .fetch_all(pool)
+    .await?;
+    let mut days: Vec<(chrono::NaiveDate, Vec<String>)> = Vec::new();
+    for (id, started_at) in rows {
+        let tz = super::messages::zone_at(pool, started_at).await?;
+        let date = started_at.with_timezone(&tz).date_naive();
+        match days.iter().position(|(d, _)| *d == date) {
+            Some(i) => days[i].1.push(id),
+            None if days.len() < limit => days.push((date, vec![id])),
+            None => {}
+        }
+    }
+    for (date, ids) in &days {
+        sessionize_day(pool, *date).await?;
+        // A session the day's window did not hold is marked, so it is not
+        // picked again on every pass.
+        sqlx::query("UPDATE data_audio_session SET closed_by = $2 WHERE id = ANY($1) AND closed_by IS NULL")
+            .bind(ids)
+            .bind(End::Day.as_str())
+            .execute(pool)
+            .await?;
+    }
+    Ok(days.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn chunk(min: i64, db: f64, spk: i64, s: &str) -> Chunk {
-        let base = chrono::DateTime::from_timestamp(1_700_000_000, 0).unwrap();
-        Chunk {
-            start: base + chrono::Duration::minutes(min),
-            end: base + chrono::Duration::minutes(min + 5),
-            db: Some(db),
-            speaker_count: Some(spk),
-            summary: Some(s.to_string()),
-            is_silent: false,
-        }
+    fn at(min: i64) -> DateTime<Utc> {
+        DateTime::from_timestamp(1_700_000_000, 0).unwrap() + Duration::minutes(min)
+    }
+
+    /// A five-minute chunk of speech starting at `min`.
+    fn chunk(min: i64, spk: i64, s: &str) -> Chunk {
+        Chunk { start: at(min), end: at(min + 5), db: Some(-22.0), speaker_count: Some(spk), summary: Some(s.to_string()), is_silent: false }
+    }
+
+    /// A five-minute chunk with no speech.
+    fn quiet(min: i64) -> Chunk {
+        Chunk { is_silent: true, summary: None, speaker_count: Some(0), ..chunk(min, 0, "") }
+    }
+
+    fn shape(sessions: &[Session]) -> Vec<(usize, u8, End)> {
+        sessions.iter().map(|s| (s.chunk_idx.len(), s.speaker_mode, s.closed_by)).collect()
     }
 
     #[test]
-    fn topic_drift_within_one_context_stays_one_session() {
-        // The case that killed the embedding approach: same desk, same 2 speakers,
-        // same loudness — wildly different topics. Topic is not even a feature; the
-        // acoustic context is flat, so it is one session no matter what is said.
+    fn a_change_of_subject_does_not_end_a_conversation() {
         let chunks = vec![
-            chunk(0, -22.0, 2, "stapler refills"),
-            chunk(5, -22.0, 2, "invoices"),
-            chunk(10, -22.0, 2, "shipping"),
-            chunk(15, -22.0, 2, "lunch plans"),
-            chunk(20, -22.0, 2, "the weekend match"),
+            chunk(0, 2, "stapler refills"),
+            chunk(5, 2, "invoices"),
+            chunk(10, 2, "shipping"),
+            chunk(15, 2, "lunch plans"),
+            chunk(20, 2, "the weekend match"),
         ];
-        let s = sessionize(&chunks, DEFAULT_PENALTY);
-        assert_eq!(s.len(), 1, "topic drift must not split a single context");
-        assert_eq!(s[0].speaker_mode, 2);
+        let s = sessionize(&chunks, &[]);
+        assert_eq!(shape(&s), vec![(5, 2, End::Day)]);
         assert!(s[0].stitched.contains("stapler") && s[0].stitched.contains("match"));
     }
 
     #[test]
-    fn a_real_context_shift_gets_its_own_session() {
-        // Quiet writing → a conversation → quiet again. Two boundaries.
-        let mut chunks = Vec::new();
-        for i in 0..4 {
-            chunks.push(chunk(i * 5, -42.0, 0, "writing"));
-        }
-        for i in 4..7 {
-            chunks.push(chunk(i * 5, -20.0, 2, "talking about tide tables"));
-        }
-        for i in 7..11 {
-            chunks.push(chunk(i * 5, -43.0, 0, "writing again"));
-        }
-        let s = sessionize(&chunks, DEFAULT_PENALTY);
-        assert_eq!(s.len(), 3, "the conversation is its own session");
-        assert_eq!(s[1].speaker_mode, 2, "middle session is the conversation");
-        assert_eq!(s[0].speaker_mode, 0);
+    fn speech_stopping_ends_a_conversation_and_a_short_lull_does_not() {
+        let mut chunks = vec![chunk(0, 2, "talking about tide tables"), quiet(5), quiet(10), chunk(15, 2, "still the tides")];
+        // Then twenty minutes with no speech, and someone else.
+        chunks.extend([quiet(20), quiet(25), quiet(30), quiet(35), chunk(40, 3, "a group arrives")]);
+        let s = sessionize(&chunks, &[]);
+        assert_eq!(
+            shape(&s),
+            vec![(4, 2, End::Silence), (4, 0, End::Speech), (1, 3, End::Day)],
+            "the ten-minute lull is inside the first conversation; the twenty-minute one ends it"
+        );
+        assert_eq!(s[1].stitched, "", "a quiet stretch stitches to nothing");
     }
 
     #[test]
-    fn a_long_flat_stretch_stays_one_block() {
-        // 120 chunks of overnight quiet. Flat features → one session, no
-        // matter how long.
-        let chunks: Vec<Chunk> =
-            (0..120).map(|i| chunk(i * 5, -49.0, 0, "")).collect();
-        let s = sessionize(&chunks, DEFAULT_PENALTY);
-        assert_eq!(s.len(), 1, "a coherent 10h stretch is one block, not 120");
-        assert_eq!(s[0].chunk_idx.len(), 120);
-        assert_eq!(s[0].stitched, "", "silent session stitches to nothing");
+    fn an_arrival_ends_a_conversation_only_when_speech_has_paused() {
+        // Talking as you walk in: the arrival falls between two back-to-back chunks.
+        let walking_in = vec![chunk(0, 2, "in the car"), chunk(5, 2, "through the door")];
+        assert_eq!(sessionize(&walking_in, &[at(5)]).len(), 1);
+
+        // Seven minutes without speech, and you arrived somewhere in them.
+        let paused = vec![chunk(0, 2, "in the car"), quiet(5), chunk(12, 2, "at the cafe")];
+        let s = sessionize(&paused, &[at(8)]);
+        assert_eq!(shape(&s), vec![(1, 2, End::Arrival), (1, 0, End::Speech), (1, 2, End::Day)]);
+        // The same pause with no arrival is a lull.
+        assert_eq!(sessionize(&paused, &[]).len(), 1);
+    }
+
+    #[test]
+    fn one_voice_throughout_is_not_a_conversation_between_people() {
+        let s = sessionize(&[chunk(0, 1, "a memo"), chunk(5, 1, "more of the memo")], &[]);
+        assert_eq!(shape(&s), vec![(2, 1, End::Day)]);
+    }
+
+    #[test]
+    fn a_long_quiet_stretch_is_one_block_until_the_recording_stops() {
+        let mut chunks: Vec<Chunk> = (0..120).map(|i| quiet(i * 5)).collect();
+        assert_eq!(shape(&sessionize(&chunks, &[])), vec![(120, 0, End::Day)]);
+        // The phone stops recording for an hour, then records quiet again.
+        chunks.push(quiet(120 * 5 + 60));
+        assert_eq!(shape(&sessionize(&chunks, &[])), vec![(120, 0, End::Recording), (1, 0, End::Day)]);
+    }
+
+    #[test]
+    fn the_last_conversation_ends_in_silence_when_the_recording_goes_on() {
+        let chunks = vec![chunk(0, 2, "goodnight"), quiet(5), quiet(10), quiet(15), quiet(20)];
+        assert_eq!(shape(&sessionize(&chunks, &[])), vec![(1, 2, End::Silence), (4, 0, End::Day)]);
     }
 
     /// A silent chunk must not put its summary into a session's content.
@@ -443,9 +563,8 @@ mod tests {
                 .and_utc()
         };
 
-        // Two chunks in one flat acoustic context: one real speech, one silent
-        // carrying a fabricated summary. Same loudness/speakers so they land in a
-        // single session — this is about content, not segmentation.
+        // A chunk of real speech, then a silent one carrying a fabricated
+        // summary. This is about content, whichever session each lands in.
         for (i, (text, summary, start)) in [
             ("we should ship it friday", "talking about the release", at(14, 0)),
             ("", "Lantern Repair Hour — someone sanding a brass hinge", at(14, 5)),
@@ -505,6 +624,36 @@ mod tests {
         .execute(pool)
         .await
         .expect("insert chunk");
+    }
+
+    #[sqlx::test]
+    async fn a_day_cut_by_an_older_rule_is_cut_again_and_keeps_its_ids(pool: sqlx::PgPool) {
+        let date = chrono::NaiveDate::from_ymd_opt(2026, 7, 20).unwrap();
+        let at = |h: u32, m: u32| date.and_hms_opt(h, m, 0).unwrap().and_utc();
+        // Two conversations an hour apart, which an older cut wrote as one session.
+        for (i, (h, m)) in [(14, 0), (14, 5), (15, 30)].into_iter().enumerate() {
+            chunk_at(&pool, &format!("t{i}"), at(h, m), 2, "an invented chat about the garden").await;
+        }
+        sqlx::query(
+            "INSERT INTO data_audio_session (id, started_at, ended_at, speaker_mode, member_count, content, source_table, source_provider) \
+             VALUES ('aud_old', $1, $2, 2, 3, 'an invented chat about the garden', 'derived', 'virtues')",
+        )
+        .bind(at(14, 0))
+        .bind(at(15, 35))
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        assert_eq!(recut_old_days(&pool, 10).await.unwrap(), 1);
+        let rows: Vec<(String, i32, Option<String>)> =
+            sqlx::query_as("SELECT id, member_count, closed_by FROM data_audio_session ORDER BY started_at")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(rows.len(), 2, "the hour without speech ends the first conversation");
+        assert_eq!((rows[0].0.as_str(), rows[0].1, rows[0].2.as_deref()), ("aud_old", 2, Some("silence")), "the larger half keeps the id");
+        assert!(rows[1].2.is_some());
+        assert_eq!(recut_old_days(&pool, 10).await.unwrap(), 0, "a day cut by this rule is not cut again");
     }
 
     async fn ids(pool: &sqlx::PgPool) -> Vec<(String, i32, Option<String>)> {

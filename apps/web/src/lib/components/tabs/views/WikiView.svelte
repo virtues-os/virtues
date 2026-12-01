@@ -636,6 +636,9 @@
 	}
 
 	.wiki-view {
+		/* The front page pins its finder to the bottom of this box on the
+		   phone (WikiFront, `.front.phone .find`). */
+		position: relative;
 		display: flex;
 		flex-direction: column;
 		height: 100%;

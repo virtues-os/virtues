@@ -254,7 +254,7 @@ pub fn get_table_metadata() -> HashMap<&'static str, TableMetadata> {
         note: None,
     });
     m.insert("data_message_session", TableMetadata {
-        description: "Message conversations: one row per conversation-day, cut from messages at each night; content holds the turns in order",
+        description: "Message sessions: one row per chat per day, cut at each night; a conversation when two or more people spoke; content holds the turns in order",
         category: "communication",
         key_columns: &["conversation_id", "started_at", "content", "title"],
         join_hint: Some("JOIN data_communication_message m ON m.conversation_id = data_message_session.conversation_id AND m.occurred_at BETWEEN data_message_session.started_at AND data_message_session.ended_at"),

@@ -90,6 +90,7 @@
 	import { suggestionsStore } from '$lib/stores/suggestions.svelte';
 	import { tasksStore } from '$lib/stores/tasks.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
+	import { mobileLayout } from '$lib/stores/mobileLayout.svelte';
 	import { subjectName, subjectUrl } from '$lib/tasks/homes';
 	import { isClosed, toggleTaskDone } from '$lib/tasks/actions';
 	import { remindChoices, remindLabel, remindPhrase, reminderState } from '$lib/tasks/reminders';
@@ -215,6 +216,9 @@
 	// and press Return. "i need to do laundry next week" becomes "Do
 	// laundry", due next Monday. With no thread and no day it waits in
 	// Triage. The field keeps focus, so several can go in one after another.
+	// On a phone the line sits at the bottom of the view, above the door bar,
+	// where a thumb reaches it.
+	const phone = $derived(mobileLayout.isMobile);
 	let captureText = $state('');
 	const captured = $derived(captureText.trim() ? readCapture(captureText) : null);
 	async function capture() {
@@ -919,9 +923,10 @@
 	 * The page bar's right end holds the page's controls, so no second bar
 	 * runs under it: for what is open on the right, back to the calendar,
 	 * previous, next and open on its own; for the list, search, arrange and
-	 * New. A phone has no page bar, so there the list keeps its own bar.
+	 * New. On the phone they go to the top bar beside the menu button: the
+	 * view menu and the list's controls.
 	 */
-	usePageActions(() => pageControls);
+	usePageActions(() => (phone ? phoneControls : pageControls), { phone: true });
 	/** Each view, the default marked as such, then a way to make the one you are on the default. */
 	const viewItems = (): ContextMenuItem[] => [
 		...VIEWS.map(
@@ -954,10 +959,15 @@
 
 <svelte:window onkeydown={onKey} />
 
-<!-- The capture line: one typed line becomes a task. -->
-{#snippet captureLine()}
-	<div class="capture" class:on-scene={atEmpty} class:lq={atEmpty}>
-		<Icon icon="mynaui:plus" width="16" />
+<!-- The capture line: one typed line becomes a task. `docked` draws it as
+     the phone's field at the bottom of the view. -->
+{#snippet captureLine(docked: boolean)}
+	<div class="capture" class:docked class:on-scene={atEmpty && !docked} class:lq={atEmpty}>
+		{#if docked}
+			<span class="capture-ring" aria-hidden="true"></span>
+		{:else}
+			<Icon icon="mynaui:plus" width="16" />
+		{/if}
 		<input
 			bind:value={captureText}
 			placeholder="Add a task, like “laundry next week”"
@@ -1048,6 +1058,14 @@
 	{/if}
 {/snippet}
 
+{#snippet phoneControls()}
+	<button type="button" class="viewpick" aria-haspopup="menu" onclick={(e) => menuUnder(e, viewItems())}>
+		{VIEWS.find((v) => v.id === view)?.label}
+		<Icon icon="mynaui:chevron-down" width="14" />
+	</button>
+	{@render listControls()}
+{/snippet}
+
 {#snippet pageControls()}
 	<span class="acts">
 		{#if wide && !atEmpty && showReader && (current || thread)}
@@ -1067,7 +1085,7 @@
 	</span>
 {/snippet}
 
-<div class="door" class:empty-door={atEmpty} bind:clientWidth={doorWidth}>
+<div class="door" class:empty-door={atEmpty} class:phone bind:clientWidth={doorWidth}>
 	{#if atEmpty}
 		<div class="empty-scene" transition:fade>
 			<Background position="70% 100%" />
@@ -1086,15 +1104,18 @@
 			</div>
 		</div>
 	{/if}
-	<Page title="Inbox" maxWidth="none" padding="none" scrollable={false} class="flex flex-col md:flex-row">
+	<!-- A phone shows no title: the lit door says where you are, and the
+	     view menu's bar starts the page. -->
+	<Page title={phone ? undefined : "Inbox"} maxWidth="none" padding="none" scrollable={false} class="flex flex-col md:flex-row">
 		<div
 			class="main"
 			class:list={listLeft && wide && !atEmpty}
 			style:flex-basis={listLeft && wide && listW && !atEmpty ? `${listShown}px` : undefined}
 		>
-			<!-- A phone has no page bar, so the view menu and the list's controls
-			     keep a bar of their own there. -->
-			{#if !crumbs.inToolbar}
+			<!-- A view drawn outside a tab has no page bar, so the view menu and
+			     the list's controls keep a bar of their own there. The phone
+			     puts them in its top bar. -->
+			{#if !crumbs.inToolbar && !phone}
 				<div class="bar">
 					<button type="button" class="viewpick" aria-haspopup="menu" onclick={(e) => menuUnder(e, viewItems())}>
 						{VIEWS.find((v) => v.id === view)?.label}
@@ -1144,12 +1165,12 @@
 			{:else if atEmpty}
 				<!-- The background fills the Inbox (below the bar); the capture
 				     line stays, so there is always a way to add one. -->
-				<div class="body">{@render captureLine()}</div>
+				<div class="body">{#if !phone}{@render captureLine(false)}{/if}</div>
 			{:else if sections.length === 0 && tasksStore.loaded && !q}
 				{@render emptyInbox()}
 			{:else}
-				<div class="body">
-					{#if view === 'list'}{@render captureLine()}{/if}
+				<div class="body listed">
+					{#if view === 'list' && !phone}{@render captureLine(false)}{/if}
 					{#if q && sections.every((s) => s.key === 'upkeep')}
 						<p class="clear">Nothing in the list matches “{query.trim()}”.</p>
 					{/if}
@@ -1187,6 +1208,9 @@
 				</div>
 			{/if}
 
+			{#if phone && view === 'list' && listReady && !loadFailed}
+				<div class="capture-dock">{@render captureLine(true)}</div>
+			{/if}
 		</div>
 
 		{#if wide && listLeft && !atEmpty}
@@ -1497,6 +1521,51 @@
 		font-size: var(--text-small);
 		color: var(--color-foreground-muted);
 		font-variant-numeric: tabular-nums;
+	}
+	/* On a phone the capture line is a field at the bottom of the view. The
+	   view ends at the door bar, or at the keys while they are up, so the
+	   field sits just above either. */
+	.capture-dock {
+		flex: none;
+		padding: 8px 16px;
+	}
+	.capture.docked {
+		height: 48px;
+		margin: 0;
+		padding: 0 16px;
+		box-sizing: border-box;
+		border-radius: var(--radius-xl);
+	}
+	/* Over the empty Inbox's picture the field is glass, which has its own edge. */
+	.capture.docked:not(.lq) {
+		border: 1px solid var(--color-border);
+		background: var(--color-surface);
+	}
+	/* Mobile Safari zooms the page when a field with smaller type takes focus. */
+	.capture.docked input {
+		font-size: var(--text-body);
+	}
+	.capture-ring {
+		flex: none;
+		width: 16px;
+		height: 16px;
+		box-sizing: border-box;
+		border: 1.5px solid var(--color-foreground-subtle);
+		border-radius: 50%;
+	}
+	.empty-door .capture-dock {
+		pointer-events: auto;
+	}
+	/* A task's row runs to the screen's edges on a phone, so the list is told
+	   how far in it sits, and a row pulled sideways does not scroll the list. */
+	/* The phone has no title and its controls are in the top bar, so the
+	   list starts under that bar. */
+	.door.phone .main {
+		padding-top: 24px;
+	}
+	.door.phone .body.listed {
+		--list-gutter: 24px;
+		overflow-x: hidden;
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.search {

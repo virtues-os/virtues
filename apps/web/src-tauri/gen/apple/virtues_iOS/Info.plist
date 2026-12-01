@@ -55,6 +55,8 @@
 	<string>Virtues records your location to build your personal timeline.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Virtues records the sound around you through the day and transcribes it, so your timeline can include what was said.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Virtues turns what you say into text in the message box. Recognition runs on your iPhone.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>location</string>

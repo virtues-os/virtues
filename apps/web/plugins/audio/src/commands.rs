@@ -80,3 +80,20 @@ pub(crate) async fn set_override<R: Runtime>(
 ) -> Result<AudioStatus> {
   app.audio().set_override(mode, minutes)
 }
+
+/// Dictate into the composer with Apple's on-device speech recognizer. Words
+/// arrive over `on_event` as `{text, final}`; the command returns once
+/// listening has started, or fails with a sentence the page can show.
+#[command]
+pub(crate) async fn start_dictation<R: Runtime>(
+  app: AppHandle<R>,
+  on_event: tauri::ipc::Channel<serde_json::Value>,
+) -> Result<()> {
+  app.audio().start_dictation(on_event)
+}
+
+/// Stop listening. The last words and `final: true` follow on the channel.
+#[command]
+pub(crate) async fn stop_dictation<R: Runtime>(app: AppHandle<R>) -> Result<()> {
+  app.audio().stop_dictation()
+}

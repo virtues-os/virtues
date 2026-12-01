@@ -151,11 +151,11 @@ async fn stamp_failure(pool: &PgPool, kind: Kind, id: &str) -> Result<()> {
 }
 
 /// Which conversations of a kind are worth a call. A message conversation
-/// needs [`MIN_TURNS`] turns; one email, or one question and its answer,
+/// needs two people speaking (`is_conversation`) and [`MIN_TURNS`] turns; one email, or one question and its answer,
 /// already says enough. A thread only automated senders wrote gets no call.
 fn worth_a_call(kind: Kind) -> &'static str {
     match kind {
-        Kind::Messages => "cardinality(string_to_array(content, E'\\n')) >= $2",
+        Kind::Messages => "is_conversation AND cardinality(string_to_array(content, E'\\n')) >= $2",
         Kind::Email => "member_count >= 1 AND $2 > 0 AND NOT is_automated AND content <> ''",
         Kind::AiChat => "member_count >= 2 AND $2 > 0 AND content <> ''",
     }
@@ -770,6 +770,7 @@ mod tests {
             is_group: false,
             from_me,
             from_name: name.map(Into::into),
+            from_handle: None,
             body: Some(body.into()),
             provider: "test".into(),
         }
@@ -983,6 +984,30 @@ mod db_tests {
 
         write(&pool, &first, "Planning dinner", None).await;
         assert_eq!(due(&pool, Kind::Messages, Some(all), 10, false, None).await.unwrap(), vec![second], "a titled conversation is done");
+    }
+
+    #[sqlx::test]
+    async fn one_voice_is_not_a_conversation_and_gets_no_title(pool: PgPool) {
+        // Three texts nobody answered that day, and a later one so the day closes.
+        for (id, at) in [("a1", "2026-03-03T19:00:00Z"), ("a2", "2026-03-03T19:05:00Z"), ("a3", "2026-03-03T19:06:00Z")] {
+            message(&pool, id, "alerts", at, false, "Your invented code is ready").await;
+        }
+        message(&pool, "a4", "alerts", "2026-03-06T12:00:00Z", false, "Another invented notice").await;
+        let (first, _) = two_evenings(&pool).await;
+        sqlx::query("UPDATE data_message_session SET participant_ids = '{person_1}'").execute(&pool).await.unwrap();
+
+        let kinds: Vec<(String, bool)> = sqlx::query_as(
+            "SELECT conversation_id, bool_or(is_conversation) FROM data_message_session GROUP BY 1 ORDER BY 1",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(kinds, vec![("alerts".into(), false), ("c1".into(), true), ("c2".into(), false)]);
+
+        let due = due(&pool, Kind::Messages, Some(at("2026-01-01T00:00:00Z")), 10, true, None).await.unwrap();
+        assert!(due.contains(&first) && due.len() == 2, "only the two evenings where both of you spoke are due");
+        let listed = crate::api::conversations::for_person(&pool, "person_1", None, 50).await.unwrap();
+        assert_eq!(listed.len(), 2, "a person's page lists conversations, not one-sided texts");
     }
 
     #[sqlx::test]

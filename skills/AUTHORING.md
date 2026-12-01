@@ -245,8 +245,12 @@ A data trigger (`new <table>`, `30 minutes before <table>`,
 waiting, and every run of the skill takes the rows that came since its last
 one. A `gate` reads them as `new_rows`, and the prompt is given them as a
 table under that name, before what the gate returned. Code gets `{"table", "after", "through"}` as its payload,
-the times the rows' moments fall between. The design is in
-`virtues-core/src/scheduler/watch.rs`.
+the times the rows' moments fall between. `before` and `after … ends` may
+watch several tables the same way, such as `1 hour after data_message_session
+ends, 1 hour after data_email_session ends`. Their rows come as one `new_rows`
+with four columns: `from_table`, `id`, `moment`, and `row`, the whole row as
+JSON (`skills/semantic-resolution-written`). `new` watches one table. The
+design is in `virtues-core/src/scheduler/watch.rs`.
 
 ---
 

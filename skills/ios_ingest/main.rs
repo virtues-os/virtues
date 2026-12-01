@@ -30,7 +30,7 @@ use anyhow::{anyhow, Result};
 use serde_json::Value;
 use sqlx::PgPool;
 use virtues::storage::lake::{self, Envelope};
-use virtues_helpers::{connect_from_env, output, read_input, SkillInput};
+use virtues_helpers::{connect_from_env, output_with_records, read_input, SkillInput};
 
 const PROVIDER: &str = "ios";
 
@@ -44,7 +44,11 @@ async fn main() -> Result<()> {
     let payload = input.payload.as_ref();
     let storage = lake::storage_from_env()?;
 
-    let summary = match stream.as_str() {
+    // The records each stream wrote. A run that wrote any starts the skills
+    // that follow ios-ingest (`after ios-ingest`, transcription for a
+    // microphone batch), so a duplicate batch the phone sent again writes
+    // none and starts nothing.
+    let (summary, records): (String, usize) = match stream.as_str() {
         "healthkit" => {
             let recs = archive(
                 &db,
@@ -54,7 +58,7 @@ async fn main() -> Result<()> {
                 records(payload, "healthkit")?,
             )
             .await?;
-            healthkit_ingest(&db, &recs).await?
+            (healthkit_ingest(&db, &recs).await?, recs.len())
         }
         "location" => {
             let recs = archive(
@@ -66,7 +70,7 @@ async fn main() -> Result<()> {
             )
             .await?;
             let written = location::write_locations(&db, &recs).await?;
-            format!("locations: {}/{}", written, recs.len())
+            (format!("locations: {}/{}", written, recs.len()), written)
         }
         "eventkit" => {
             let recs = archive(
@@ -78,7 +82,7 @@ async fn main() -> Result<()> {
             )
             .await?;
             let written = eventkit::write_events(&db, &recs).await?;
-            format!("events: {} written", written)
+            (format!("events: {} written", written), written)
         }
         "contacts" => {
             // Photos FIRST, the bookmark arm's order: each card's photo goes to
@@ -88,7 +92,7 @@ async fn main() -> Result<()> {
             let recs = contacts::externalize_photos(&db, &storage, recs).await?;
             let recs = archive(&db, &storage, "contacts", payload, &recs).await?;
             let (resolved, failed) = contacts::resolve_contacts(&db, &recs).await?;
-            format!("contacts: {} resolved, {} failed", resolved, failed)
+            (format!("contacts: {} resolved, {} failed", resolved, failed), resolved)
         }
         "microphone" => {
             // Blobs FIRST: the audio is externalized to the lake before the records
@@ -98,7 +102,7 @@ async fn main() -> Result<()> {
             let recs = microphone::externalize_blobs(&db, &storage, recs).await?;
             let recs = archive(&db, &storage, "microphone", payload, &recs).await?;
             let (written, failed) = microphone::ingest_all(&db, &recs).await?;
-            format!("audio recordings: {} written, {} failed", written, failed)
+            (format!("audio recordings: {} written, {} failed", written, failed), written)
         }
         // The share sheet's landing point. Named `bookmark` (singular) to match
         // the payload's `stream` field; it fans into data_content_bookmark the
@@ -111,11 +115,12 @@ async fn main() -> Result<()> {
             let recs = bookmark::externalize_images(&db, &storage, recs).await?;
             let recs = archive(&db, &storage, "bookmark", payload, &recs).await?;
             let (written, skipped) = bookmark::write_bookmarks(&db, &recs).await?;
-            if skipped > 0 {
+            let summary = if skipped > 0 {
                 format!("bookmarks: {written} written, {skipped} with nothing to point at")
             } else {
                 format!("bookmarks: {written} written")
-            }
+            };
+            (summary, written)
         }
         // Photo favorites: a row and a picture for each.
         "photos" => {
@@ -126,7 +131,7 @@ async fn main() -> Result<()> {
             let recs = records(payload, "photos")?;
             let recs = photos::externalize_pictures(&db, &storage, recs).await?;
             let w = photos::write_photos(&db, &recs).await?;
-            format!("photos: {} written, {} removed, {} skipped", w.written, w.removed, w.skipped)
+            (format!("photos: {} written, {} removed, {} skipped", w.written, w.removed, w.skipped), w.written as usize)
         }
         "financekit" => {
             let recs = archive(
@@ -139,7 +144,7 @@ async fn main() -> Result<()> {
             .await?;
             let accounts = financekit::write_accounts(&db, &recs).await?;
             let transactions = financekit::write_transactions(&db, &recs).await?;
-            format!("accounts: {}, transactions: {}", accounts, transactions)
+            (format!("accounts: {}, transactions: {}", accounts, transactions), accounts + transactions)
         }
         other => {
             return Err(anyhow!(
@@ -150,7 +155,7 @@ async fn main() -> Result<()> {
         }
     };
 
-    output(&summary, &input.config)?;
+    output_with_records(&summary, &input.config, records as i64)?;
     Ok(())
 }
 

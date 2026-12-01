@@ -12,6 +12,13 @@ the fact strip, the Notes dropdown, the dateline's "heard N of 24 hours" bar,
 the Veil button, the Dayline's Sleep and Autonomic modes, Data's AI Chats
 and Metadata sections, and the Article/Data transition.
 
+**Redesigned 2026-11-30** from a Design canvas the owner worked through:
+one reading column, with the day from midnight to midnight and the way to
+the records under the story. Gone: the numbers strip (DayNumbers), the
+Article | Data switch, the lane chart (DaylineChart) and the margin's
+"Nothing recorded" marks. The weekly picture inside a section gave way to
+a cover painted for each day (see "Figures").
+
 ## Why
 
 The day article was written from the segmenter's event summaries: transcript →
@@ -50,10 +57,14 @@ work is choosing what input the model reads and the prompt it reads it with.
 
 ## The page
 
-One page, two views of the same day: **Article | Data** (a segmented switch,
-not tabs; switching is instant). Toolbar:
-`Article | Data · Write a note · Edit · ⋯`. Write a note shows on the
-Article of a day that has begun; Edit shows when the day has a page and
+One page: the story in a reading column (38.75rem; 46rem at Full width)
+centered in the page, with the margin to its right. Where the pane is too
+narrow for both sides the column starts where the margin still fits, and
+on a phone the margin drops under each block. The day's records are a
+second view of the page, opened from the story's foot or from a sentence's
+source; "← Back to the day" (or "to the sentence") returns, to the place and
+the control you left. Toolbar: `Write a note · Edit · ⋯`. Write a note
+shows on a day that has begun; Edit shows when the day has a page and
 opens it in the Pages editor. The ⋯ menu holds the rest, in this order:
 
 - **Rewrite this page…**, on a past day that has a page (see "Rewrite this
@@ -73,65 +84,50 @@ opens it in the Pages editor. The ⋯ menu holds the rest, in this order:
 Focus starts on the menu's first row, ↑ and ↓ move, and Esc hands focus back
 to ⋯. The rewrite's and the painting's status lines sit above the Abstract.
 
-Article, top to bottom:
+The story, top to bottom:
 
 1. **Title**: the weekday and date, "Saturday, March 14", which opens the
    date picker. Under it a dateline: the year · the weather
    ("2026 · 73° / 51°", the day's high and low in °F from the weather
    records, left out when the day has none). There is no coverage line: the
-   margin and Data show what was recorded.
+   day line under the story shows what was recorded.
 2. **Abstract**: one or two plain sentences: the day's one event and what
    made it that day. Body size. Its first letter is a two-line drop cap
    (`initial-letter: 2`, a float where unsupported) and the rest of its first
    word is EB Garamond SemiBold (`--font-serif-lead`), the one semibold on
    the page. An Abstract that opens on a link, a veiled phrase or emphasis
    keeps the cap and has no bold word.
-3. **Your numbers** (DayNumbers): up to five measures you pin, the same on
-   every day. Each cell has its label, the day's value, 31 bars (the 30 days
-   before and this one: a light band for the middle half of the days before,
-   this day dark, a day with no value a tick on the baseline) and "Usual N"
-   in words, with the middle-half sentence as its tooltip. A day the measure
-   cannot judge reads "Not recorded", never zero: rows outside a measure's
-   `coverage` are not measured, and a day with no rows at all is a zero only
-   where the registry sets `empty_is_zero` (messages, visits, purchases,
-   workouts), never for sleep, steps, speech heard or a rate.
-   - **Most unusual today** (the pin `unusual`, chosen on the server in
-     `lifeline::day_measures`): among the measures whose lane no other pin
-     shows, those with a value today and at least 7 days before with 4 or
-     more distinct values, the one furthest from its usual by
-     |today − median| / IQR, when that is at least 1. Its cell puts a small
-     claret "Most unusual today" over the winner's label and draws today's
-     bar in claret; with no winner it reads "Nothing stood out".
-   - Before you pin any: steps, people who messaged you, messages sent,
-     screen time and the unusual pin, where your data includes them.
-   - **Edit numbers** hangs in the margin beside the strip (under it with no
-     margin) and opens the picker: "Your numbers · n of 5", "The same five
-     on every day.", the unusual pin first, then "In your record" (each
-     measure, "From <source>", its 31 days, the ones with the most data first), then "Not
-     in your record yet" (what would give it, such as "Needs Apple Health on
-     your phone", and Connect it, which opens Sources). At five, the rest are
-     disabled under "Uncheck one to choose another." One request
-     (`/api/wiki/day/:date/measures`) brings every measure's 31 days, so the
-     picker asks nothing more. Pins live in `ui_preferences.day_measures`.
-4. Body: up to three sections, headings of 3–6 words naming a thing or a
-   moment (never a bare proper noun). Tables are allowed where the day has
-   a list. Figures sit at the end of their section (see Figures).
+3. Body: up to four sections, headings of 3–6 words naming a thing or a
+   moment (never a bare proper noun), each with its span of time above it.
+   Tables are allowed where the day has a list. A table, a map and a chart
+   sit on the page's card (DayCard: a white sheet on a quiet ground); a quote
+   is set at the prose's size on a quiet ground. Figures sit at the end of
+   their section (see Figures). On a short page, one paragraph and no
+   headings, the Abstract runs into that paragraph (`runInBlock`), so the
+   day reads as one entry.
+4. **The day, hour by hour** (DayHours): the chart kit's `dayline` drawn
+   from the day's timeline events (`lib/wiki/dayHours.ts`): a stretch for
+   each event, a thin line for travel, bare track where nothing was
+   recorded. "Show it as a list" opens the same stretches as rows, with
+   the unrecorded hours named. Under it, "See all N records from this
+   day" and a count for each kind of record. A day with records and no
+   events (a day still to come, with its calendar) has the link alone.
+   With names hidden the chart and the list are blurred and inert.
 5. Previous / next day as plain text: "← Saturday, October 3" and its
    Abstract, clamped to three lines; a neighbor with no page reads "No page
    yet".
 6. **Similar days.**
 
-A day with no page still shows your numbers and your notes, then says why it
-has no page.
+A day with no page still shows your notes, says why it has no page, and
+has its day line and records.
 
 **The margin** sits beside the text column on a wide screen and drops under
 its block on a narrow one. Code produces all of it; the writer produces none:
 
 | | What it says | From |
 |---|---|---|
-| **Section times** | the section's span, quiet, beside its heading | the `[^cx-N]` footnotes code writes after the writer (`day_article::render`) |
-| **Gaps** | "Nothing recorded" and a 12-hour span after a short dashed rule, for every stretch of 30 minutes or more inside the day the microphone did not record; beside the first paragraph whose evidence starts at or after the gap ends, gaps that land on one paragraph sharing one mark | `coverage` from `/api/wiki/day/:date/facts` (recording spans merged within 10 minutes), placed by `recordingGaps` and `placeMarks` (`lib/wiki/dayArticle.ts`). An older page's paragraph that only says "Nothing was recorded between…" is dropped from the body. |
-| **Firsts** | a claret "new", then "The Ashgrove Museum / First visit in your record", "First visit in your record" alone for a place with no real name, or "First message from Nick"; beside the paragraph whose evidence spans the moment, one to a paragraph, three to a page, people and named places first | `/api/wiki/day/:date/firsts` (`wiki::day_firsts`): a place whose earliest visit, or a person whose earliest message, falls on the day, once that kind of data has been collected for 14 days before it |
+| **Section times** (above the heading, not in the margin) | the section's span, quiet | the `[^cx-N]` footnotes code writes after the writer (`day_article::render`) |
+| **Firsts** | a claret "new", then "The Ashgrove Museum / First visit in your record", "First visit in your record" alone for a place with no real name, or "First message from Nick"; beside the paragraph whose evidence spans the moment, one to a paragraph, three to a page, people and named places first | `/api/wiki/day/:date/firsts` (`wiki::day_firsts`), placed by `placeMarks` (`lib/wiki/dayArticle.ts`): a place whose earliest visit, or a person whose earliest message, falls on the day, once that kind of data has been collected for 14 days before it |
 | **Your hand** | your notes | below |
 
 **Your hand.** Handwriting on the page is only ever yours (the
@@ -152,7 +148,7 @@ with its sources says "This sentence shares no words with its source."
 On a wide screen the card opens in the margin beside its sentence; with no
 margin it is a popover, and on a phone a sheet. Its layout
 matches the person card's: a kicker (kind · time · who; "Voices not identified"
-on a recording), the body, one row of actions (Open in Data · n of N ·
+on a recording), the body, one row of actions (Open the record · n of N ·
 Write a note). ← and → step to the previous and next sentence or figure with
 a source; Esc closes. It reads the writer's `[^ev-N]` tags; nothing shows
 until asked.
@@ -321,31 +317,42 @@ and then a picture.
   the phone's own fixes, dashed into any fix that came more than ten minutes
   after the one before. Caption: "Where your phone was. Dashed where it went
   quiet." Nothing draws without location data.
-- **The weekly picture** (`api/day_picture.rs`): about once a week, a
-  painting of one place a page names, set into its section.
-  - Only what an image model can draw accurately: a well-known public place
-    the page names (a church, an airport, a stadium, a museum, a skyline),
-    or one of a short list of generic settings (an airport gate, the view
-    from a plane window, a train platform, a beach, a park, a rainy street,
-    a lakeshore, a hiking trail) when the page's own words put the day
-    there. Never a particular person: people only as a few small figures
-    seen from behind or far away, with no faces. Never a home, a medical
-    place, a workplace, or anything from a hard or private conversation.
-  - A director on the Lite slot reads the page, footnotes stripped, and picks
-    a section, a subject, a scene for the painter (the place, the light, the
-    weather, the season, the time of day) and a caption, or nothing. Code
-    checks the pick: the section is on the page and holds no picture; the
-    subject is on the page, or is a generic setting the page's words support,
-    and is no home or medical place; neither scene nor caption names a person
-    from the page or a veiled phrase other than the subject; the caption is
-    25 words at most. A failed check means nothing is painted, and it is not retried.
+- **The cover** (`api/day_picture.rs`): a painting for each finished day,
+  drawn as a band across the top of the page with its caption on it.
+  - Only what an image model can draw truthfully, the first of these the
+    page gives: a well-known public place the page names (a church, an
+    airport, a stadium, a museum), a setting of travel the page's words put
+    the day in (an airport gate, the view from a plane window, a train
+    platform), a thing the day turned on, painted as a still life (a chess
+    board, a puzzle box), the city the day was in, another setting (a beach,
+    a park, a rainy street, a lakeshore, a hiking trail), and last the sky
+    that day, which every day has. Never a particular person: people only as
+    a few small figures seen from behind or far away, with no faces. Never a
+    home, a medical place, a workplace, or anything from a hard or private
+    conversation.
+  - Code finds the candidates: the places the page veils that read as
+    names, each marked when it is the day's first visit in the record; the
+    settings its words cue; and the sky. A director on the Lite slot reads
+    the page, footnotes stripped, the candidates and the captions of the last
+    two weeks' covers, and picks a candidate by its number, or names a thing
+    in the page's own words, with a scene for the painter and a caption of
+    one sentence. Code checks the pick: the candidate is on the list, or the
+    thing stands on the page in a sentence that veils no hard matter; the
+    subject is no person and no home or medical place; neither scene nor
+    caption names a person from the page or a veiled phrase other than the
+    subject; both name the subject; and it is not yesterday's subject again
+    (the sky may repeat). A failed check is asked once more, told why.
   - The Image slot paints it (about $0.067) in the owner's style: oil by
     default, watercolor, pencil or gouache, or no pictures at all (the
     ⋯ menu's Pictures choice). Every prompt carries the guardrails: no text,
     no logos, no signature, no frame, no faces. Stored as a JPEG, longest side
-    1400 px, in the media store, and set in as a `picture` figure at the end
-    of its section under "Painted from the record" ("Drawn from the record"
-    for pencil), its caption veiling the place as the page does.
+    1400 px, in the media store, and set in as a `picture` figure after the
+    Abstract, before the first section. A picture figure there is the page's
+    cover: the day page lifts it out of the story and draws it above the
+    title, its caption veiling the place as the page does, and the days on
+    either side show theirs small. A rewrite keeps it (`carry_pictures`).
+  - A picture figure inside a section is an older page's, from when one was
+    painted a week. It is still drawn where it sits; nothing paints one now.
   - It is saved the same way as a rewrite: under the day's lock, through
     the editor's document, after a restore point, as a version credited to
     the server ("Added a picture" in History). The edition (`machine_text`)
@@ -353,15 +360,14 @@ and then a picture.
     a page look edited by its owner.
   - **Paint this day** in the ⋯ menu asks for one now
     (`POST /api/wiki/day/:date/picture`, optional `{style}`, about twenty
-    seconds). It answers `{painted: true}`, and the page reloads its text,
-    or a reason (`nothing_to_paint`, `busy`, `billing`, `failed`) the page
-    says in a line above the Abstract. Otherwise a daily tick in the core
+    seconds), and paints over a cover the page already has. It answers
+    `{painted: true}`, and the page reloads its text, or a reason
+    (`nothing_to_paint`, `busy`, `billing`, `failed`) the page says in a line
+    above the Abstract. Otherwise a daily tick in the core
     (`day_picture::spawn`, off in a dev checkout unless
-    `VIRTUES_DAY_PICTURES=1`) paints when pictures are on and no page dated
-    in the last seven days has a picture and none was painted in that
-    time: it walks that week's past days with pages, most unlike the usual
-    first, skipping pages whose upkeep is off, and asks the director about
-    three at most.
+    `VIRTUES_DAY_PICTURES=1`) paints, when pictures are on, the finished days
+    of the last three that have a page and no cover, newest first, skipping
+    pages whose upkeep is off. A failure stops the tick.
 
 ### Open
 
@@ -425,36 +431,23 @@ or only when the day has a picturable moment.
 
 ## Frontend
 
-Built (see "The page"): DayNumbers; DayArticleBody, drawing paragraphs
-sentence by sentence (DayInline) beside its margin; RecordCard; DayGloss;
-DayHand; DayFigure. Data, top to bottom:
+Built (see "The page"): DayArticleBody, drawing paragraphs sentence by
+sentence (DayInline) beside its margin; DayCard; DayHours; RecordCard;
+DayGloss; DayHand; DayFigure. The records view, top to bottom:
 
-1. **Cited in the article**, when a citation opened Data: the cited
+1. **Cited in the article**, when a citation opened the records: the cited
    record's time, kind, label and words.
-2. **The day line** (`DaylineChart`, `lib/wiki/dayLine.ts`): the day's
-   events on its own clock, local midnight to local midnight, so a
-   daylight-saving day is 23 or 25 hours wide and an event that ends at
-   midnight ends at the right edge. Each known event is a block from its
-   start to its end, with its height showing how unusual it was for the owner:
-   above the line when unusual, below when more typical than usual, clamped at ±3. The
-   score is `local_novelty_z`, else `novelty_z` (`usualScore`), the same one
-   the event timeline's badge reads. Unknown stretches stay empty; an event
-   nobody scored is an outline on the line. Hover gives its label, its times,
-   and "Unlike your usual", "Like your usual", "Your server hasn't scored
-   this" or "Most unlike your usual". Under it, a thin lane per stream
-   (Audio, Location, Messages, Health, Screen), filled where that stream
-   recorded something, from the day's lifeline lanes. The Audio lane now shows
-   what was heard.
-3. **Places** (`DayPlaces`), when the day has location: the stops on a strip
+2. **Places** (`DayPlaces`), when the day has location: the stops on a strip
    across the day's clock and the track and stops on a map; hovering the
    strip moves a dot along the track. A stop nobody named reads "Unnamed
    place".
-4. **Event timeline** (`EventTimeline`): the segmenter's events, collapsed,
+3. **Event timeline** (`EventTimeline`): the segmenter's events, collapsed,
    with the one most unlike your usual open and badged "Most unlike your
    usual". Each lists its people only, never the owner, and its place only
    when the place has a real name; an unknown stretch reads "Not recorded".
-   The event labels show only here; they are the weakest data on the page.
-5. **Data ontologies**: every record of the day in one chronological grid,
+   The event labels show here and on the story's day line; they are the
+   weakest data on the page.
+4. **Data ontologies**: every record of the day in one chronological grid,
    with a chip per ontology to filter it.
 
 The timeline's words come from the segmenter (`SEGMENT_PROMPT`,
@@ -477,16 +470,19 @@ Open on the page:
 - Naming places. A stop nobody named reads "Unnamed place", and nothing
   names a city yet, so the dateline carries no place. A place-naming agent
   is open.
-- Custom measures described in a sentence, and practices with a check-in
-  (the mockup showed both).
+- Numbers on the page. The strip of pinned measures was removed on
+  2026-11-30 until the measures are right (the server's
+  `/api/wiki/day/:date/measures` route is still there). Custom measures
+  described in a sentence, and practices with a check-in, were in an
+  earlier mockup.
 - A clip or video of the day's moment (see Figures).
 
 ## Slices
 
 1. Backend: assembly, prompt, check, names, marginalia, oldest-first queue.
    Behind the existing narration path; re-run on dev against a box copy.
-2. Frontend: the page above: Article | Data, the margin, the cards, your
-   numbers, figures.
+2. Frontend: the page above: the story and its records, the margin, the
+   cards, figures.
 3. Backfill three weeks on the box, re-embed.
 4. Mac attachments upload; photo figure.
 5. Veil, Similar days; the chaos/order mark is not built.

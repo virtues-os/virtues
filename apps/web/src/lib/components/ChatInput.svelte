@@ -7,7 +7,8 @@
 	import { quintOut } from "svelte/easing";
 	import ContextPanel from "$lib/components/chat/ContextPanel.svelte";
 	import SkillsPanel from "$lib/components/chat/SkillsPanel.svelte";
-	import type { RefSearchResult, SkillSummary } from "$lib/api/client";
+	import { getAssistantProfile, type RefSearchResult, type SkillSummary } from "$lib/api/client";
+	import { DEFAULT_ASSISTANT_NAME } from "$lib/settings";
 	import { mobileLayout } from "$lib/stores/mobileLayout.svelte";
 	import { reachability } from "$lib/stores/reachability.svelte";
 	import { createComposer, type Composer } from "$lib/document/composer";
@@ -16,7 +17,8 @@
 	import { ATTACH_ACCEPT } from "$lib/components/chat/state/attachments.svelte";
 	import { COMPOSER_OVERLAY_ATTR } from "$lib/components/chat/state/composerReserve";
 	import { contextMenu, type ContextMenuItem } from "$lib/stores/contextMenu.svelte";
-	import { canDictate } from "$lib/tauri/bridge";
+	import { canDictate, canDictateOnPhone, startPhoneDictation, stopPhoneDictation } from "$lib/tauri/bridge";
+	import { toast } from "svelte-sonner";
 	import { beginDictation, endDictation } from "$lib/tauri/dictation";
 	import { inComposition } from "$lib/utils/ime";
 	import { dndManager, MENTION_DROP_ATTR, MENTION_DROP_EVENT } from "$lib/stores/dndManager.svelte";
@@ -242,9 +244,19 @@
 		editor?.setDisabled(next);
 	});
 
-	// A phone's one-row pill has room for the short form only.
+	// A phone's one-row pill has room for the short form only, which names
+	// the assistant you are writing to: the name you gave it, or Virtues.
+	let assistantName = $state(DEFAULT_ASSISTANT_NAME);
+	onMount(() => {
+		if (!mobileLayout.isMobile || placeholderProp) return;
+		void getAssistantProfile<{ assistant_name?: string | null }>()
+			.then((p) => (assistantName = p.assistant_name?.trim() || DEFAULT_ASSISTANT_NAME))
+			.catch(() => {
+				// The default name stays in the placeholder.
+			});
+	});
 	const placeholder = $derived(
-		placeholderProp ?? (mobileLayout.isMobile ? "Ask anything" : "Ask anything, or type @ to add context"),
+		placeholderProp ?? (mobileLayout.isMobile ? `Message ${assistantName}` : "Ask anything, or type @ to add context"),
 	);
 
 	// The placeholder can change after the editor exists: the chat's mode
@@ -368,6 +380,7 @@
 
 		// Sending ends the dictation that was writing the message.
 		endDictation();
+		endPhoneDictation();
 		onSubmit?.(content);
 		docText = "";
 		value = "";
@@ -380,13 +393,47 @@
 		onStop?.();
 	}
 
-	// The Mac app's mic: Apple's dictation, into this field. A phone has the
-	// keyboard's own mic and a browser has nothing to ask, so only the Mac
-	// shell new enough to answer shows it.
+	// The Mac app's mic: Apple's dictation, into this field. A browser has
+	// nothing to ask, so only a Mac shell new enough to answer shows it. The
+	// phone app has its own mic below.
 	let showMic = $state(false);
 	function dictate() {
 		editor?.focus();
 		beginDictation();
+	}
+
+	// The phone app's mic: Apple's speech recognizer, run on the phone. It
+	// sits where send goes while the box is empty, and send takes its place
+	// once there is text. The field is not focused, so the keyboard stays
+	// down while you talk. Each tap of the mic starts or stops a session,
+	// and what it hears follows whatever the box held when it began.
+	let phoneMic = $state(false);
+	let listening = $state(false);
+	let session = 0;
+	async function togglePhoneDictation() {
+		if (listening) {
+			void stopPhoneDictation();
+			return;
+		}
+		const id = ++session;
+		const before = docText.trim() ? `${docText.trimEnd()} ` : "";
+		listening = true;
+		const failure = await startPhoneDictation((text, final) => {
+			if (id !== session) return;
+			if (text !== null) editor?.setMarkdown(before + text);
+			if (final) listening = false;
+		});
+		if (failure && id === session) {
+			listening = false;
+			toast.error(failure);
+		}
+	}
+	/** End a session without keeping what it hears after this point. */
+	function endPhoneDictation() {
+		if (!listening) return;
+		session++;
+		listening = false;
+		void stopPhoneDictation();
 	}
 
 	function handleWrapperClick(e: MouseEvent) {
@@ -435,9 +482,11 @@
 		editorReady = true;
 		markStartup("composer-ready");
 		void canDictate().then((yes) => (showMic = yes));
+		void canDictateOnPhone().then((yes) => (phoneMic = yes));
 	});
 
 	onDestroy(() => {
+		endPhoneDictation();
 		editor?.destroy();
 		editor = null;
 	});
@@ -606,6 +655,19 @@
 						<Icon icon="mynaui:microphone" width="17" />
 					</button>
 				{/if}
+				{#if phoneMic && phone && trailingMode === "send" && (listening || (inputIsEmpty && !isBusy))}
+					<button
+						type="button"
+						onclick={togglePhoneDictation}
+						{disabled}
+						class="pill-btn mic-button"
+						class:listening
+						aria-label={listening ? "Stop dictating" : "Dictate"}
+						aria-pressed={listening}
+					>
+						<Icon icon={listening ? "mynaui:stop-solid" : "mynaui:microphone"} width={listening ? 15 : 17} />
+					</button>
+				{/if}
 				<!-- One persistent trailing button — its icon flips between send and
 				     stop so a turn starting animates rather than swaps. -->
 				<button
@@ -613,7 +675,7 @@
 					onclick={trailingAction}
 					disabled={trailingMode === "send" && !canSubmit && !canQueue}
 					class="pill-btn action-btn"
-					class:idle={phone && trailingMode === "send" && !canSubmit && !canQueue && !isBusy}
+					class:idle={phone && trailingMode === "send" && ((!canSubmit && !canQueue && !isBusy) || listening)}
 					aria-label={trailingLabel}
 				>
 					<span class="icon-swap">
@@ -1010,6 +1072,14 @@
 	.attach-button:active,
 	.mic-button:active:not(:disabled) {
 		background: var(--press-bg);
+	}
+	/* Listening: the mic becomes a stop in the send button's square, so
+	   the place you tap to stop is the place send will appear. */
+	.mic-button.listening,
+	.mic-button.listening:hover:not(:disabled) {
+		border-radius: var(--radius-md);
+		background: var(--color-primary);
+		color: var(--color-surface);
 	}
 
 	/* Send is a soft square: grey while there is nothing to send, the navy

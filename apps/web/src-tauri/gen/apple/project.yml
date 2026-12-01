@@ -95,6 +95,7 @@ targets:
         NSContactsUsageDescription: "Virtues reads your contacts so it knows who the people in your messages and calendar are."
         # Microphone: continuous ambient recording, transcribed after upload.
         NSMicrophoneUsageDescription: "Virtues records the sound around you through the day and transcribes it, so your timeline can include what was said."
+        NSSpeechRecognitionUsageDescription: "Virtues turns what you say into text in the message box. Recognition runs on your iPhone."
         # FinanceKit read access — without a usage string the API SIGABRTs.
         # Both keys (Apple's documented one + the one the prod app used) for safety.
         NSFinancialDataUsageDescription: "Virtues reads your Apple Card, Apple Cash and connected account transactions to add them to your timeline."

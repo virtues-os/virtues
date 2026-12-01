@@ -1007,8 +1007,9 @@ pub async fn wiki_rewrite_day_handler(
         .into_response()
 }
 
-/// Paint this day: a picture of one place the day's page names, set into the
-/// page at the end of its section (`api::day_picture`).
+/// Paint this day: the day's cover, painted from its page and set into the
+/// page after the Abstract (`api::day_picture`). A page that has a cover is
+/// painted again and the new one takes its place.
 ///
 /// `style` is `oil`, `watercolor`, `pencil` or `gouache`; without one, the
 /// owner's choice, and oil when they chose none. Answers when it is done,
@@ -1042,7 +1043,7 @@ pub async fn wiki_paint_day_handler(
 
     let yjs = state.yjs_state.clone();
     let drive = state.drive_config.clone();
-    let outcome = tokio::spawn(async move { day_picture::paint_day(&pool, &yjs, &drive, date, style).await })
+    let outcome = tokio::spawn(async move { day_picture::paint_day(&pool, &yjs, &drive, date, style, true).await })
         .await
         .unwrap_or_else(|e| PaintOutcome::Failed(format!("the painting stopped: {e}")));
     Json(match outcome.reason() {

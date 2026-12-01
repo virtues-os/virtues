@@ -923,8 +923,9 @@ pub enum Commands {
     #[command(hide = true)]
     AnnotateEvents,
 
-    /// Roll a day's 5-minute audio chunks up into coherent context sessions
-    /// (changepoint on loudness + speaker count). Idempotent per day.
+    /// Roll a day's 5-minute audio chunks up into conversations, each a run of
+    /// speech ended by a pause, and the quiet stretches between them.
+    /// Idempotent per day.
     #[command(hide = true)]
     SessionizeAudio {
         /// Date to sessionize (YYYY-MM-DD). Omit for all days with audio.
@@ -960,16 +961,6 @@ pub enum Commands {
     #[command(hide = true)]
     SessionCheck {
         /// Only the last this many days. Omit for everything.
-        #[arg(long)]
-        days: Option<i32>,
-    },
-
-    /// Count how often each proposed audio boundary would cut (a change of
-    /// place, a meeting's start or end, a long silence) against today's cuts.
-    /// Prints aggregate counts only.
-    #[command(hide = true)]
-    AudioCheck {
-        /// Only the last this many days. Omit for every day with audio.
         #[arg(long)]
         days: Option<i32>,
     },

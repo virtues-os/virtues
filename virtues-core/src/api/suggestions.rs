@@ -188,7 +188,7 @@ pub fn key(kind: Kind, thread_id: Option<&str>, about: &str) -> String {
 }
 
 /// Lowercase letters and digits, one space between words.
-fn fold(s: &str) -> String {
+pub(crate) fn fold(s: &str) -> String {
     s.chars()
         .map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { ' ' })
         .collect::<String>()

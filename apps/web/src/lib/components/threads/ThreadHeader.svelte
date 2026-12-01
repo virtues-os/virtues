@@ -1,8 +1,7 @@
 <script lang="ts">
 	/**
 	 * The top of a thread's page, under its cover: the tile, the name edited
-	 * in place, the description on one line, a quiet line of facts, and a box
-	 * to ask about the thread.
+	 * in place, the description on one line, and a quiet line of facts.
 	 *
 	 * The line says, in order: where the thread stands (Active, Finished or
 	 * Archived, which opens a menu to change it), its target date (a day,
@@ -16,12 +15,10 @@
 	 *
 	 * The controls are View (lines or icons), Arrange (your order, newest
 	 * first, by kind), Filter (which kinds, finished tasks), Find, Add and the
-	 * settings menu. In a thread's own tab they sit in the page bar
-	 * (`usePageActions`); inside another view (`inBar` false: the Inbox) or
-	 * on a phone they sit beside the name, with what the view adds (`extra`).
-	 *
-	 * The ask box (`chat`) starts a chat in the thread beside the page with
-	 * what you typed. The Inbox leaves it out, since it has its own.
+	 * settings menu. In a thread's own tab they sit in the page bar, or on
+	 * a phone in its top bar (`usePageActions`); inside another view (`inBar`
+	 * false: the Inbox) they sit beside the name, with what the view adds
+	 * (`extra`).
 	 *
 	 * The tile is paper with only its glyph in the thread's color. With a
 	 * cover the tile overlaps the cover's bottom edge. The settings menu
@@ -39,7 +36,6 @@
 	import { Popover } from '$lib/floating';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { usePageActions } from '$lib/stores/paneActions.svelte';
-	import { askVirtues } from '$lib/stores/pendingPrompt.svelte';
 	import { projectColor } from '$lib/sidebar/pin-colors';
 	import { TARGET_MIN_API, targetChoices, targetLabel, targetOf, type ThreadTarget } from '$lib/threads/target';
 	import { threadViewPrefs, type ShowKind } from '$lib/threads/viewPrefs.svelte';
@@ -55,7 +51,6 @@
 		thread: given,
 		links = [],
 		linksReady = false,
-		chat = true,
 		inBar = false,
 		finding = false,
 		extra,
@@ -74,8 +69,6 @@
 		links?: ProjectGraphNode[];
 		/** The links have been read, so an empty list means the thread links none. */
 		linksReady?: boolean;
-		/** Show the ask box. Off where the view around the page has its own. */
-		chat?: boolean;
 		/** Put the controls in the page bar, in a thread's own tab. */
 		inBar?: boolean;
 		/** Find is open, so its button shows held. */
@@ -244,15 +237,6 @@
 		contextMenu.show(under ? { x: box.left, y: box.bottom + 4 } : { x: e.clientX, y: e.clientY }, items);
 	}
 
-	// ── the ask box ──────────────────────────────────────────────────────
-	let askText = $state('');
-	function ask() {
-		const text = askText.trim();
-		if (!text) return;
-		askText = '';
-		askVirtues(text, thread.id, { beside: true });
-	}
-
 	// ── settings ─────────────────────────────────────────────────────────
 	// Answers from: 0 is only this thread, 100 is everything with no boost.
 	let reach = $state(50);
@@ -280,7 +264,7 @@
 	];
 	const filtering = $derived(show !== 'all' || threadViewPrefs.finished);
 
-	const bar = usePageActions(() => (inBar ? controls : null));
+	const bar = usePageActions(() => (inBar ? controls : null), { phone: true });
 	const inline = $derived(!inBar || !bar.inToolbar);
 </script>
 
@@ -591,22 +575,6 @@
 	{/if}
 </div>
 
-{#if chat && !ended}
-	<textarea
-		class="ask"
-		bind:value={askText}
-		rows="1"
-		placeholder={`Ask about ${thread.name || 'this thread'}`}
-		aria-label="Ask about this thread. A chat opens beside the page."
-		onkeydown={(e) => {
-			if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
-				e.preventDefault();
-				ask();
-			}
-		}}
-	></textarea>
-{/if}
-
 {#if ended}
 	<div class="ended">
 		<Icon icon={current === 'archived' ? 'mynaui:archive' : 'mynaui:check-circle'} width="16" />
@@ -879,33 +847,6 @@
 		color: var(--color-foreground);
 		background: var(--active-bg, var(--hover-bg));
 	}
-	/* Ask about the thread: a box across the page, under the line. */
-	.ask {
-		display: block;
-		width: 100%;
-		min-height: 44px;
-		margin-top: 16px;
-		padding: 10px 16px;
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-lg);
-		background: var(--color-page);
-		resize: none;
-		field-sizing: content;
-		font: inherit;
-		font-size: var(--text-label);
-		line-height: 22px;
-		color: var(--color-foreground);
-		outline: none;
-		transition: border-color var(--motion-hover-out) var(--ease-premium);
-	}
-	.ask::placeholder {
-		color: var(--color-foreground-subtle);
-	}
-	.ask:hover,
-	.ask:focus {
-		border-color: var(--color-foreground-subtle);
-		transition-duration: var(--motion-hover-in);
-	}
 	.ended {
 		display: flex;
 		align-items: center;
@@ -938,8 +879,7 @@
 		}
 	}
 	@media (prefers-reduced-motion: reduce) {
-		.tile,
-		.ask {
+		.tile {
 			transition: none;
 		}
 	}

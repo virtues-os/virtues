@@ -157,13 +157,19 @@ export function provideTabId(tabId: () => string): void {
  * Put a component's page-level controls in its tab's action toolbar. Call
  * it while the component initialises, from anywhere under a tab's view.
  *
- * The toolbar exists only on the desktop, so the result says where the
- * controls are: while `inToolbar` is false (the phone, or a view drawn
- * outside a tab), the component renders the snippet in its own place.
+ * The toolbar exists only on the desktop. With `phone`, the controls go to
+ * the phone's top bar instead (MobileShell draws them beside the menu
+ * button), for a page whose controls fit there. The result says where the
+ * controls are: while `inToolbar` is false (the phone without `phone`, or
+ * a view drawn outside a tab), the component renders the snippet in its
+ * own place.
  */
-export function usePageActions(snippet: () => Snippet | undefined | null): { readonly inToolbar: boolean } {
+export function usePageActions(
+	snippet: () => Snippet | undefined | null,
+	opts: { phone?: boolean } = {},
+): { readonly inToolbar: boolean } {
 	const tabId = getContext<(() => string) | undefined>(TAB_ID);
-	const inToolbar = $derived(!!tabId && !mobileLayout.isMobile);
+	const inToolbar = $derived(!!tabId && (!mobileLayout.isMobile || !!opts.phone));
 	$effect(() => {
 		const s = snippet();
 		if (!inToolbar || !s || !tabId) return;

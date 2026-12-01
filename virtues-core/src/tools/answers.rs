@@ -1,18 +1,21 @@
 //! `answer_in_chat`: a question the owner asked their server out loud, by
-//! name, is answered in that day's chat (agents/plan/spoken-capture-plan.md,
+//! name, is answered in that day's chat (agents/plan/semantic-resolution-plan.md,
 //! slice 4).
 //!
 //! The always-on mic can be anyone near the phone, so what it starts may
 //! only read. The question is written into the day's chat as the owner's
-//! message, and the `spoken-answer` skill answers it there. That skill's
-//! file lists the tools the answer may use, all of which read.
+//! message, and the `answer-resolution` skill answers it there. That skill's
+//! file lists the tools the answer may use, all of which read, and its run
+//! is started as one said aloud (`skill_runner::said_aloud`), which is
+//! offered no tool that writes: not its own memory, which every later
+//! answer would read.
 //!
 //! The call returns as soon as the question is in the chat. The answer is
 //! written when the skill's run ends, and one answer runs at a time, because
 //! a skill has one run going at most and a second question would be skipped.
 //!
 //! System-only: a skill that listens for spoken requests is given it
-//! (`skills/spoken-capture`).
+//! (`skills/semantic-resolution`).
 
 use serde_json::{json, Value};
 use sqlx::PgPool;
@@ -26,7 +29,7 @@ use crate::types::Timestamp;
 pub const ANSWER_TOOL: &str = "answer_in_chat";
 
 /// The shipped skill that answers.
-pub const ANSWER_SKILL: &str = "spoken-answer";
+pub const ANSWER_SKILL: &str = "answer-resolution";
 
 /// The longest question taken. A spoken question is a sentence.
 const MAX_CHARS: usize = 500;
@@ -91,7 +94,10 @@ pub async fn answer(pool: &PgPool, yjs: Option<&YjsState>, args: &Value, context
 fn write_answer_later(deps: RunnerDeps, chat_id: String, question: String) {
     let work: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> = Box::pin(async move {
         let _one = ANSWERING.lock().await;
-        let said = crate::skill_runner::run_skill(&deps, ANSWER_SKILL, "message", Some(&json!({ "message": question }))).await;
+        // Marked as said aloud, so the run is offered the tools that read
+        // and nothing else, whatever the skill's file lists.
+        let payload = json!({ "message": question, "said": true });
+        let said = crate::skill_runner::run_skill(&deps, ANSWER_SKILL, "message", Some(&payload)).await;
         let reply = match said {
             Ok(run) if run.status == SkillRunStatus::Success && !run.summary.trim().is_empty() => run.summary,
             Ok(run) => {

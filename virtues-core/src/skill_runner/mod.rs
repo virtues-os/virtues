@@ -320,8 +320,21 @@ async fn prepare_run(
     } else {
         crate::scheduler::watch::claim(&deps.db, &action).await?
     };
+    // From here until the run's row holds the batch, an error would lose the
+    // rows just taken, so it gives them back.
+    async fn give_back_on(deps: &RunnerDeps, skill_id: &str, batch: Option<&Batch>, e: crate::error::Error) -> crate::error::Error {
+        if let Some(b) = batch {
+            if let Err(back) = crate::scheduler::watch::give_back(&deps.db, skill_id, b).await {
+                tracing::error!(skill_id, error = %back, "could not give back rows a run took before it started");
+            }
+        }
+        e
+    }
     let nothing_new = match &batch {
-        Some(b) if trigger == "data" => b.is_empty(&deps.db).await?,
+        Some(b) if trigger == "data" => match b.is_empty(&deps.db).await {
+            Ok(empty) => empty,
+            Err(e) => return Err(give_back_on(deps, skill_id, batch.as_ref(), e).await),
+        },
         _ => trigger == "data",
     };
     if nothing_new {
@@ -333,8 +346,17 @@ async fn prepare_run(
         }));
     }
 
-    // 5. Create run row.
-    let run = skills::create_run(&deps.db, Some(&action.id), trigger).await?;
+    // 5. Create run row, holding the batch.
+    let run = match skills::create_run(&deps.db, Some(&action.id), trigger).await {
+        Ok(run) => run,
+        Err(e) => return Err(give_back_on(deps, skill_id, batch.as_ref(), e).await),
+    };
+    if let Some(b) = &batch {
+        if let Err(e) = crate::scheduler::watch::keep_on_run(&deps.db, &run.id, b).await {
+            // The run goes ahead: only a restart during it needs the batch.
+            tracing::warn!(skill_id, error = %e, "could not keep a run's batch on its row");
+        }
+    }
     Ok(PrepareOutcome::Ready {
         action,
         run_id: run.id,
@@ -382,11 +404,21 @@ async fn execute_prepared(
     // spawned task, which is the behavior we actually want here.
     let span = crate::observe::run_span(&run_id, &action.id);
     let (skill_id, taken) = (action.id.clone(), batch.clone());
+    let said = said_aloud(&trigger, payload.as_ref());
     let result = execute_prepared_inner(deps.clone(), action, run_id, trigger, payload, batch)
         .instrument(span)
         .await;
-    run_ended(&deps, &skill_id, taken.as_ref(), &result).await;
+    run_ended(&deps, &skill_id, taken.as_ref(), &result, said).await;
     result
+}
+
+/// Whether a run was started by something said near the owner's phone and
+/// passed on by `tools::heard::tell` or `tools::answers::answer`. Anyone
+/// there may have said it, so such a run may only read and add rows to its
+/// own tables: it runs no program, makes no pass over each thread, and
+/// starts no other skill when it ends.
+pub(crate) fn said_aloud(trigger: &str, payload: Option<&serde_json::Value>) -> bool {
+    trigger == "message" && payload.and_then(|p| p.get("said")).and_then(|v| v.as_bool()) == Some(true)
 }
 
 /// Skills whose `after <skill>` start found them running. Each starts again
@@ -404,7 +436,10 @@ static START_AGAIN: std::sync::LazyLock<std::sync::Mutex<std::collections::HashS
 ///   wrote at once (`watch::poll_early`).
 /// - A skill whose `after` start was skipped while this run was going starts
 ///   now.
-async fn run_ended(deps: &RunnerDeps, skill_id: &str, batch: Option<&Batch>, result: &SkillRunResult) {
+///
+/// `said` is a run started by speech ([`said_aloud`]). Its end starts no
+/// other skill: what anyone near the phone said starts one run.
+async fn run_ended(deps: &RunnerDeps, skill_id: &str, batch: Option<&Batch>, result: &SkillRunResult, said: bool) {
     let failed = matches!(result.status, SkillRunStatus::Failed | SkillRunStatus::BudgetExceeded);
     if let (true, Some(batch)) = (failed, batch) {
         match crate::scheduler::watch::give_back(&deps.db, skill_id, batch).await {
@@ -426,7 +461,7 @@ async fn run_ended(deps: &RunnerDeps, skill_id: &str, batch: Option<&Batch>, res
         }
     }
 
-    if result.status == SkillRunStatus::Success {
+    if result.status == SkillRunStatus::Success && !said {
         let records = match &result.run_id {
             Some(run_id) => skills::run_records(&deps.db, run_id).await,
             None => Ok(0),
@@ -504,6 +539,7 @@ async fn execute_prepared_inner(
     batch: Option<Batch>,
 ) -> SkillRunResult {
     let skill_id = action.id.clone();
+    let said = said_aloud(&trigger, payload.as_ref());
 
     // What the person said, when this wake was a person saying something. The
     // exchange lives on the run — this plus `result_summary` IS the
@@ -520,6 +556,14 @@ async fn execute_prepared_inner(
     if let Some(text) = &message {
         if let Err(e) = skills::set_run_message(&deps.db, &run_id, text).await {
             tracing::warn!(skill_id, error = %e, "failed to record run message");
+        }
+    }
+    // The recording a request said aloud was heard in, so a second try at the
+    // run that heard it does not pass the same words on again
+    // (`tools::heard::tell`).
+    if let Some(source) = payload.as_ref().filter(|_| said).and_then(|p| p.get("source")).and_then(|v| v.as_str()) {
+        if let Err(e) = sqlx::query("UPDATE app_skill_runs SET said_source = $2 WHERE id = $1").bind(&run_id).bind(source).execute(&deps.db).await {
+            tracing::warn!(skill_id, error = %e, "failed to record where a spoken request was heard");
         }
     }
 
@@ -586,6 +630,13 @@ async fn execute_prepared_inner(
         .and_then(|v| v.as_str())
         .map(str::to_string);
     let mut threads: Vec<String> = asked_thread.iter().cloned().collect();
+    // A program is not held to adding rows, and a pass over each thread has
+    // its own tools, so speech starts neither.
+    if said && (has_command || each_thread) {
+        let why = if has_command { "runs a program" } else { "runs once for each thread" };
+        let msg = format!("This skill {why}, and a request said aloud may only start a skill that reads and adds rows. Nothing ran.");
+        return fail(&deps, &run_id, &skill_id, msg).await;
+    }
     if let Some(sql) = action.run_sql.as_deref().filter(|s| !s.trim().is_empty() && asked_thread.is_none()) {
         match run_sql::run(&deps.db, sql, new_rows.as_deref(), schema.as_deref()).await {
             Err(e) => {
@@ -693,9 +744,6 @@ async fn execute_prepared_inner(
         let passes = if each_thread {
             run_each_thread(&deps, &action, prompt, ctx, &run_id, &threads).await
         } else {
-            // A message that was said aloud near the phone, and not typed,
-            // starts a run that may only add (`tools::heard::tell`).
-            let add_only = message.is_some() && payload.as_ref().and_then(|p| p.get("said")).and_then(|v| v.as_bool()) == Some(true);
             crate::agent::skill_runner::run_agent_loop(
                 &deps.db,
                 &deps.yjs,
@@ -705,7 +753,7 @@ async fn execute_prepared_inner(
                 &run_id,
                 message.as_deref(),
                 None,
-                add_only,
+                said,
             )
             .await
         };
@@ -2091,7 +2139,7 @@ mod tests {
 
         skills::complete_run(&pool, &going.id, "success", 0, None, Some("done")).await.unwrap();
         let ended = SkillRunResult { run_id: Some(going.id), status: SkillRunStatus::Success, summary: String::new(), error: None };
-        run_ended(&deps, "again-skill", None, &ended).await;
+        run_ended(&deps, "again-skill", None, &ended, false).await;
         assert_eq!(runs_with(&pool, "again-skill", "after", "success", 1).await, 1);
     }
 
@@ -2127,10 +2175,40 @@ mod tests {
             ..crate::scheduler::watch::Batch::empty(skill.watch.clone().unwrap())
         };
         let failed = SkillRunResult { run_id: None, status: SkillRunStatus::Failed, summary: String::new(), error: None };
-        run_ended(&deps, "early-watch", Some(&batch), &failed).await;
+        run_ended(&deps, "early-watch", Some(&batch), &failed, false).await;
         let waiting: Vec<String> =
             sqlx::query_scalar("SELECT row_id FROM app_skill_taken WHERE is_waiting").fetch_all(&pool).await.unwrap();
         assert_eq!(waiting, ["ev_fresh"]);
+    }
+
+    /// A restart cuts a run off before it ends, so the run cannot give its
+    /// rows back, and the watermark has already passed them. The run keeps
+    /// its batch on its row, and on boot the rows go back and the run is
+    /// marked interrupted. The next poll takes them again.
+    #[sqlx::test]
+    async fn a_restart_gives_back_the_rows_of_a_run_it_cut_off(pool: sqlx::PgPool) {
+        let deps = RunnerDeps { db: pool.clone(), yjs: YjsState::new(pool.clone()) };
+        watching_skill(&pool, "cut_off", None, Some("select title from new_rows")).await;
+        let PrepareOutcome::Ready { run_id, .. } = prepare_run(&deps, "cut_off", "data", false).await.unwrap() else {
+            panic!("the run should start with two rows");
+        };
+        // The server stops here, mid-run. On the next boot:
+        assert_eq!(crate::scheduler::watch::give_back_interrupted(&pool).await.unwrap(), 1);
+        skills::cleanup_stale_runs(&pool).await.unwrap();
+
+        let mut waiting: Vec<String> = sqlx::query_scalar("SELECT row_id FROM app_skill_taken WHERE skill_id = 'cut_off' AND is_waiting")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        waiting.sort();
+        assert_eq!(waiting, ["cut_offev_1", "cut_offev_2"]);
+        let status: String = sqlx::query_scalar("SELECT status FROM app_skill_runs WHERE id = $1").bind(&run_id).fetch_one(&pool).await.unwrap();
+        assert_eq!(status, "error");
+
+        // The next run reads them.
+        let again = run_skill(&deps, "cut_off", "data", None).await.unwrap();
+        assert_eq!(again.status, SkillRunStatus::Success);
+        assert_eq!(again.summary, "2 rows.");
     }
 
     /// The prompt is handed the rows that woke it as `new_rows`, whether or
@@ -2200,6 +2278,83 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(said.as_deref(), Some("I had eggs"), "the words are on the run");
+    }
+
+    /// Speech starts a run that may only read and add. A program is not
+    /// held to that, and neither is a pass over each thread, so a run marked
+    /// as said aloud fails before either starts. The program here would
+    /// write a file if it ran.
+    #[sqlx::test]
+    async fn speech_does_not_start_a_program_or_a_pass_over_each_thread(pool: sqlx::PgPool) {
+        let deps = RunnerDeps { db: pool.clone(), yjs: YjsState::new(pool.clone()) };
+        let ran = std::env::temp_dir().join(format!("virtues-said-{}", uuid::Uuid::new_v4()));
+        let command = serde_json::json!(["/bin/sh", "-c", format!("touch {}", ran.display())]).to_string();
+        sqlx::query(
+            "INSERT INTO app_skills (id, name, owner, agent, command, triggers, config) VALUES \
+               ('with_program', 'With a program', 'user', 'Log it.', $1, '[\"manual\",\"message\"]', '{}'), \
+               ('each_thread', 'Each thread', 'user', 'Look at the thread.', NULL, '[\"manual\",\"message\"]', '{\"each\":\"thread\"}')",
+        )
+        .bind(&command)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let said = serde_json::json!({ "message": "log two glasses of water", "said": true });
+        for (id, why) in [("with_program", "runs a program"), ("each_thread", "runs once for each thread")] {
+            let run = run_skill(&deps, id, "message", Some(&said)).await.unwrap();
+            assert_eq!(run.status, SkillRunStatus::Failed, "{id}");
+            assert!(run.error.as_deref().unwrap_or_default().contains(why), "{id}: {:?}", run.error);
+        }
+        assert!(!ran.exists(), "the program ran");
+
+        // Neither is offered to the skill that hears requests.
+        let can_listen = crate::tools::heard::listeners(&pool).await.unwrap();
+        assert!(can_listen.is_empty(), "{can_listen:?}");
+    }
+
+    /// What marks a run as started by speech: a message with `said` true.
+    /// A typed message, and any other trigger carrying the mark, are not.
+    #[test]
+    fn only_a_message_marked_as_said_is_a_run_started_by_speech() {
+        let said = serde_json::json!({ "message": "log water", "said": true });
+        let typed = serde_json::json!({ "message": "log water" });
+        assert!(said_aloud("message", Some(&said)));
+        assert!(!said_aloud("message", Some(&typed)));
+        assert!(!said_aloud("message", None));
+        assert!(!said_aloud("cron", Some(&said)));
+    }
+
+    /// A run started by speech starts no other skill when it ends, though it
+    /// succeeded and wrote records. The same end from any other run does.
+    #[sqlx::test]
+    async fn a_run_started_by_speech_starts_no_skill_after_it(pool: sqlx::PgPool) {
+        let deps = RunnerDeps { db: pool.clone(), yjs: YjsState::new(pool.clone()) };
+        sqlx::query(
+            "INSERT INTO app_skills (id, name, owner, run_sql, triggers, config) VALUES \
+               ('water_log', 'Water log', 'user', NULL, '[\"manual\",\"message\"]', '{}'), \
+               ('water_chart', 'Water chart', 'user', 'select 1', '[\"manual\",\"after\"]', '{\"after\":[\"water_log\"]}')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let run = skills::create_run(&pool, Some("water_log"), "message").await.unwrap();
+        skills::complete_run(&pool, &run.id, "success", 1, None, Some("Logged.")).await.unwrap();
+        let ended = SkillRunResult { run_id: Some(run.id), status: SkillRunStatus::Success, summary: "Logged.".into(), error: None };
+
+        run_ended(&deps, "water_log", None, &ended, true).await;
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert_eq!(run_count(&pool, "water_chart").await, 0, "speech started a second skill");
+
+        run_ended(&deps, "water_log", None, &ended, false).await;
+        let mut started = 0;
+        for _ in 0..100 {
+            started = run_count(&pool, "water_chart").await;
+            if started > 0 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert_eq!(started, 1, "an ordinary run's end still starts what follows it");
     }
 
     /// A shipped skill's code state survives reconcile. Reconcile replaces a
@@ -2462,16 +2617,79 @@ mod skill_stderr_tests {
         assert!(due(pool.clone(), gate).await.is_empty(), "suggestions off for the owner");
     }
 
-    /// The spoken capture gate, as it ships, keeps only phone transcripts
+    /// The semantic resolution gate, as it ships, keeps only phone transcripts
     /// with the name or a reminder phrase, or whose recording before ends
     /// mid-sentence after one, and hands the prompt the end of the recording
     /// before. A recording after a finished request is left out. It
     /// runs on the reader login, so this also proves the login may read the
     /// transcripts. Every line is invented.
     #[sqlx::test]
-    async fn the_spoken_capture_gate_keeps_only_requests(pool: PgPool) {
+    async fn the_written_gate_keeps_conversations_that_may_hold_a_task(pool: PgPool) {
         crate::server::faces::ensure_skill_db_grants(&pool).await.unwrap();
-        let text = std::fs::read_to_string(crate::skill_templates::shipped_root().join("spoken-capture/SKILL.md")).unwrap();
+        let text = std::fs::read_to_string(crate::skill_templates::shipped_root().join("semantic-resolution-written/SKILL.md")).unwrap();
+        let gate = crate::skill_templates::key_value(&text, "gate").expect("a gate");
+        assert!(gate_reads_new_rows(Some(&gate)), "the prompt must see only the gate's rows");
+        let watch = crate::skill_templates::watch_in(&crate::skill_templates::key_value(&text, "trigger").unwrap()).expect("a data trigger");
+        assert_eq!(watch.tables().collect::<Vec<_>>(), ["data_message_session", "data_email_session"]);
+
+        // Every line is invented.
+        let messages = [
+            ("ms_a", 120, true, "Nick: Can you send me the slides by Friday?\nYou: Sure"),
+            ("ms_b", 120, false, "Your code is 482913. Please do not share it."),
+            ("ms_c", 120, true, "Nick: Great game last night\nYou: It was"),
+            ("ms_d", 10, true, "Nick: Can you call me later?"),
+        ];
+        for (id, ended_minutes_ago, conversation, content) in messages {
+            sqlx::query(
+                "INSERT INTO data_message_session (id, conversation_id, started_at, ended_at, member_count, content, is_conversation, source_provider) \
+                 VALUES ($1, $1, now() - make_interval(mins => $2 + 30), now() - make_interval(mins => $2), 2, $3, $4, 'imessage')",
+            )
+            .bind(id)
+            .bind(ended_minutes_ago)
+            .bind(content)
+            .bind(conversation)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        for (id, automated, content) in [
+            ("es_a", false, "David Okafor: Could you review the draft before the meeting?"),
+            ("es_b", true, "Weekly news: please read our latest update."),
+        ] {
+            sqlx::query(
+                "INSERT INTO data_email_session (id, conversation_id, subject, is_automated, started_at, ended_at, member_count, content, source_provider) \
+                 VALUES ($1, $1, 'Draft', $2, now() - interval '3 hours', now() - interval '2 hours', 2, $3, 'gmail')",
+            )
+            .bind(id)
+            .bind(automated)
+            .bind(content)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        let now = chrono::Utc::now();
+        let batch = crate::scheduler::watch::Batch {
+            range: Some((now - chrono::Duration::hours(5), now)),
+            ..crate::scheduler::watch::Batch::empty(watch)
+        };
+        let r = run_sql::run(&pool, &gate, Some(&batch.cte().unwrap()), None).await.unwrap();
+        let mut sources: Vec<&str> = r.rows.iter().filter_map(|row| row.get("source").and_then(|v| v.as_str())).collect();
+        sources.sort();
+        assert_eq!(
+            sources,
+            ["/record/email_session/es_a", "/record/message_session/ms_a"],
+            "ms_b has one voice, ms_c holds no request, ms_d went quiet less than an hour ago, es_b is automated"
+        );
+        let a = r.rows.iter().find(|row| row["source"] == "/record/email_session/es_a").unwrap();
+        assert_eq!(a["title"], "Draft");
+        assert!(crate::tools::tasks_record_exists_for_test(&pool, "/record/message_session/ms_a").await, "a suggestion can rest on the route the gate writes");
+    }
+
+    #[sqlx::test]
+    async fn the_semantic_resolution_gate_keeps_only_requests(pool: PgPool) {
+        crate::server::faces::ensure_skill_db_grants(&pool).await.unwrap();
+        let text = std::fs::read_to_string(crate::skill_templates::shipped_root().join("semantic-resolution/SKILL.md")).unwrap();
         let gate = crate::skill_templates::key_value(&text, "gate").expect("a gate");
         assert!(gate_reads_new_rows(Some(&gate)), "the prompt must see only the gate's rows");
 

@@ -786,6 +786,25 @@ public final class AudioRecorder: NSObject {
 
   private(set) var recording = false
 
+  /// Dictation's reader of the input tap (see `Dictation`). The tap runs on
+  /// the audio thread and dictation sets this from its own queue, so both
+  /// go through the lock. It survives a re-arm: the new tap feeds it too.
+  private let dictationLock = NSLock()
+  private var dictationSink: ((AVAudioPCMBuffer) -> Void)?
+
+  func setDictationSink(_ sink: ((AVAudioPCMBuffer) -> Void)?) {
+    dictationLock.lock()
+    dictationSink = sink
+    dictationLock.unlock()
+  }
+
+  private func feedDictation(_ buf: AVAudioPCMBuffer) {
+    dictationLock.lock()
+    let sink = dictationSink
+    dictationLock.unlock()
+    sink?(buf)
+  }
+
   private override init() {
     super.init()
     let d = UserDefaults.standard
@@ -1216,6 +1235,7 @@ public final class AudioRecorder: NSObject {
       converter = conv
       input.installTap(onBus: 0, bufferSize: 4096, format: hw) { [weak self] buf, _ in
         self?.process(buf)
+        self?.feedDictation(buf)
       }
       tapInstalled = true
       lastBufferAt = Date()  // reset heartbeat so the watchdog gives the new tap time

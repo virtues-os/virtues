@@ -323,32 +323,36 @@ correspond to any real activity, so chunks must roll up into **sessions**
 `location_point → location_visit`) before the detective reads them. This is a
 **nightly** step.
 
-**Session boundaries come from acoustic context, never from topic.** The obvious
-signal — embedding/topic distance between chunks — gives the wrong answer: topic
-changes constantly *within* a single context ("a bug → the budget → lunch →
-weekend plans", all at one desk with one colleague, is one session). What
-actually marks a context change is **who is around and how loud it is**, and both
-are already measured:
+**A session is a conversation or a quiet stretch.** A conversation is a run of
+speech. It ends when speech stops for 15 minutes, or when you arrive somewhere
+new while speech has paused for five minutes, so talking as you walk in from
+the car stays one conversation. A quiet stretch is the recording between
+conversations, with no speech in it; a night's sleep is one of them. The cut
+is in `sessionize::audio`, runs with no model, and gives the same answer every
+time, so a re-cut after a deletion needs no call.
 
-- **`average_db_level`** (on `data_audio_recording`) — a car, a quiet room, a
-  loud restaurant, and a lull all have different levels.
-- **`speaker_count`** (on the transcription) — bucketed to {silent 0, solo 1,
-  dyad 2, group 3+}, because raw diarization is noisy (it will claim 40 speakers).
+**A change of subject never ends a conversation.** Topic changes constantly
+inside one sitting ("a bug → the budget → lunch → weekend plans", all at one
+desk with one colleague, is one conversation), so embedding or topic distance
+between chunks gives the wrong answer. Subjects belong to headings inside a
+conversation.
 
-Run **PELT changepoint detection** (offline, deterministic, O(n), no LLM) over
-the `(db, speaker-bucket)` series, weighted toward speakers. Tested on a real
-day, it cut a few hundred chunks into a couple of dozen coherent context blocks,
-with a night's sleep as *one* block and each distinct conversation as its own.
-Topic changes stayed inside their session, and a real context change got its own
-session. It uses no embeddings, no reranking, and no topics — just db + speakers
-+ PELT.
+**Loudness is not read.** An earlier cut looked for changes in
+`average_db_level` and in the bucketed `speaker_count`. Run on real
+recordings, it kept long silences inside one session and split continuous
+speech, because loudness moves inside one conversation and often does not
+move across a silence.
 
-**Prefer more sessions over fewer.** Session boundaries are *hints for the
-detective*, not final decisions. The detective can merge boundaries it was
-given, but it can never split at a boundary it was not given. Over-segmentation
-is therefore recoverable and under-segmentation loses information. Tune the
-penalty toward recall, stopping only where a boundary becomes noise (a
-single-chunk diarization blip).
+**`speaker_mode` says who was heard.** It is the most voices any chunk of the
+session had, from `speaker_count` bucketed to {quiet 0, one voice 1, a pair 2,
+a group 3+} because raw diarization is noisy (it will claim 40 speakers). A
+session with one voice throughout (a memo, something playing) is not called a
+conversation.
+
+**Session boundaries are hints for the detective.** It can merge boundaries it
+was given, but it can never split at a boundary it was not given. A
+conversation that runs for hours in one place stays one session until the
+people speaking can be told apart.
 
 **Labels use session context, not individual chunks.** A 5-minute recording of a
 fan is correctly titled "Steady Engine Hum" when it has no context. A better

@@ -71,6 +71,10 @@ export interface ArticleBlock {
 export interface DayArticle {
 	/** The first paragraph, markers removed. Empty when the page has none. */
 	abstract: string;
+	/** The page's cover: the fields of a picture figure that comes before the
+	 *  first section. Null when the page has none. */
+	cover: Record<string, string> | null;
+	/** The story's blocks, without the Abstract and the cover. */
 	blocks: ArticleBlock[];
 }
 
@@ -168,8 +172,9 @@ export function figureRefs(fields: Record<string, string>): string[] {
 
 /**
  * A paragraph that only says what wasn't recorded ("Nothing was recorded
- * between 7:41 and 12:39.") is the margin's to say: its gap mark is computed
- * from the day's coverage, so the paragraph goes.
+ * between 7:41 and 12:39.") is the day line's to say: the bare track and the
+ * list under the story (DayHours) show the unrecorded hours, so the
+ * paragraph goes.
  */
 const PROSE_TIME = String.raw`\d{1,2}(?::\d{2})?(?:\s*[ap]\.?\s?m\.?)?`;
 const GAP_PARAGRAPH = new RegExp(
@@ -265,7 +270,14 @@ export function parseDayArticle(markdown: string): DayArticle {
 
 	const first = blocks.findIndex((b) => b.kind === "paragraph");
 	const abstract = first === 0 ? blocks[0].markdown : "";
-	return { abstract, blocks: first === 0 ? blocks.slice(1) : blocks };
+	const story = first === 0 ? blocks.slice(1) : blocks;
+	// The cover: a picture before the first section (your server sets it after
+	// the Abstract). A picture inside a section is an older page's and stays
+	// where it is.
+	const heading = story.findIndex((b) => b.kind === "heading");
+	const at = story.findIndex((b, i) => (heading < 0 || i < heading) && b.kind === "figure" && b.fields?.kind === "picture" && !!b.fields.src);
+	const cover = at >= 0 ? (story[at].fields ?? null) : null;
+	return { abstract, cover, blocks: at >= 0 ? story.filter((_, i) => i !== at) : story };
 }
 
 /**
@@ -292,6 +304,18 @@ export function abstractOf(markdown: string | null | undefined): string {
 }
 
 // ── The margin's computed marks ──────────────────────────────────────────
+
+/**
+ * The one paragraph of a short page, which the Abstract runs into so the day
+ * reads as one entry: block 0 when the page opens on its only paragraph and
+ * has no heading, else -1. A page that opens on a figure or a table keeps
+ * the Abstract above it, so the Abstract is still read first.
+ */
+export function runInBlock(blocks: ArticleBlock[]): number {
+	if (blocks[0]?.kind !== "paragraph") return -1;
+	if (blocks.some((b) => b.kind === "heading")) return -1;
+	return blocks.filter((b) => b.kind === "paragraph").length === 1 ? 0 : -1;
+}
 
 /** No more than this many "new" marks on a page. */
 export const FIRSTS_PER_PAGE = 3;

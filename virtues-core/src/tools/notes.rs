@@ -17,7 +17,7 @@
 //! owner's zone, or today when there is no source.
 //!
 //! System-only: a skill that listens for spoken requests is given it
-//! (`skills/spoken-capture`). Chat is not, so a typed "note that…" is
+//! (`skills/semantic-resolution`). Chat is not, so a typed "note that…" is
 //! unchanged.
 
 use serde_json::{json, Value};
@@ -77,11 +77,27 @@ pub async fn add(pool: &PgPool, editor: &PageEditorTool, args: &Value, context: 
     }
 
     let made = async {
-        let day = crate::api::wiki_days::get_or_create_day(pool, day).await?;
-        crate::api::wiki_notes::create_note_from(pool, "day", &day.id, body, source.as_deref()).await
+        let day_row = crate::api::wiki_days::get_or_create_day(pool, day).await?;
+        // A run that failed after keeping this note is tried again, and the
+        // second try reads the same record. The note it already kept stands.
+        if let Some(route) = source.as_deref() {
+            let kept: Vec<(i64, String)> = sqlx::query_as(
+                "SELECT id, body FROM wiki_notes WHERE subject_type = 'day' AND subject_id = $1 AND source_refs ? $2",
+            )
+            .bind(&day_row.id)
+            .bind(route)
+            .fetch_all(pool)
+            .await?;
+            let folded = crate::api::suggestions::fold(body);
+            if let Some((id, body)) = kept.into_iter().find(|(_, b)| crate::api::suggestions::fold(b) == folded) {
+                return Ok(json!({ "note": { "id": id, "day": day.to_string(), "body": body }, "already_kept": true }));
+            }
+        }
+        let note = crate::api::wiki_notes::create_note_from(pool, "day", &day_row.id, body, source.as_deref()).await?;
+        Ok::<_, crate::error::Error>(json!({ "note": { "id": note.id, "day": day.to_string(), "body": note.body } }))
     };
     match made.await {
-        Ok(note) => ToolResult::success(json!({ "note": { "id": note.id, "day": day.to_string(), "body": note.body } })),
+        Ok(result) => ToolResult::success(result),
         Err(e) => ToolResult::error(e.to_string()),
     }
 }
@@ -150,6 +166,16 @@ async fn thread_note(
         .map_err(|e| e.to_string())?;
         return Ok(made.id);
     };
+
+    // A run that failed after writing this line is tried again. The line
+    // names its recording, so a page that already holds the recording's link
+    // and these words has it.
+    if let Some(route) = source {
+        let text = pages::get_page(pool, &page_id).await.map_err(|e| e.to_string())?.content;
+        if text.contains(route) && (text.contains(body) || text.contains(&escape(body))) {
+            return Ok(page_id);
+        }
+    }
 
     let edit = match pages::page_format(pool, &page_id).await.map_err(|e| e.to_string())? {
         PageFormat::Tree => {
@@ -235,6 +261,12 @@ mod tests {
             )]
         );
 
+        // A second try at the run that heard it keeps no second note.
+        let retried = add(&pool, &editor(&pool), &json!({ "body": "the spare key is in the blue drawer", "source": source }), &ctx).await;
+        assert!(retried.success, "{:?}", retried.error);
+        assert_eq!(retried.data["already_kept"], true);
+        assert_eq!(notes(&pool).await.len(), 1);
+
         // Without a source it is today's note, with nothing to name.
         let today = add(&pool, &editor(&pool), &json!({ "body": "The gate code changed." }), &ctx).await;
         assert!(today.success, "{:?}", today.error);
@@ -289,6 +321,13 @@ mod tests {
         assert_eq!(pages_in_thread().await.len(), 1, "the same page");
         let text = text_of(pages[0].0.clone()).await;
         assert!(text.contains("The boiler was serviced.") && text.contains("The plumber's quote was 400."), "{text}");
+
+        // A second try at the run that heard the first note writes no second
+        // line for it.
+        let retried = add(&pool, &tool, &json!({ "body": "The boiler was serviced.", "source": source, "thread": "/thread/nb_house" }), &ctx).await;
+        assert!(retried.success, "{:?}", retried.error);
+        let text = text_of(pages[0].0.clone()).await;
+        assert_eq!(text.matches("The boiler was serviced.").count(), 1, "{text}");
 
         // Nothing went to the day's notes.
         assert!(notes(&pool).await.is_empty());

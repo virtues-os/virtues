@@ -55,7 +55,9 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
       commands::set_quiet_hours,
       commands::set_schedule,
       commands::set_places,
-      commands::set_override
+      commands::set_override,
+      commands::start_dictation,
+      commands::stop_dictation
     ])
     .setup(|app, api| {
       #[cfg(mobile)]

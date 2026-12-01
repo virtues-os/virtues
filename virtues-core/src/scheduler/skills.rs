@@ -563,9 +563,9 @@ pub async fn complete_run(
 
     // Onboarding: a device's first successful run completes its init
     // backfill. A device's skill runs only when the device pushes, so a
-    // successful run is data arriving; `records_processed` can't be the test,
-    // because the ingest path completes with 0 even when it wrote rows (it
-    // says so in the summary instead). Same anchor and logging as
+    // successful run is data arriving. `records_processed` can't be the test,
+    // because a batch the phone sent again writes nothing and completes with
+    // 0, and it is still data arriving. Same anchor and logging as
     // `create_run` above.
     if status == "success" {
         if let Err(e) = sqlx::query(

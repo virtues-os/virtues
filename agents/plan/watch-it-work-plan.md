@@ -253,7 +253,7 @@ replaced two cards: the day page's evidence card and slice 1's chat card.
 | Surface | What opens the card | Stops for ← → | The open action |
 |---|---|---|---|
 | Chat answer (`Markdown.svelte`) | A link to a record, or a query citation | Links to records and cited queries, in order | "Open beside", or "Show all rows" for a query |
-| Day page (`DayArticleBody.svelte`) | A sentence's sources, or a table, photo or figure | The page's sentences with sources, as before | "Open in Data", which opens the day's Data view |
+| Day page (`DayArticleBody.svelte`) | A sentence's sources, or a table, photo or figure | The page's sentences with sources, as before | "Open the record", which opens the day's records on it |
 | Page (`DocumentEditor.svelte`, `document/links.ts`) | A mention of a record, or a link to one (`doc-cite-link`) | Links to records, in order | "Open beside" |
 
 Every surface marks the words shared with the sentence around the link,
@@ -262,7 +262,7 @@ including a mention in a page.
 ### Where it differs from what was planned
 
 - **The open action is the surface's.** It does not read "Open beside"
-  everywhere. On the day page it opens the record in the day's Data view,
+  everywhere. On the day page it opens the record among the day's records,
   as it did before.
 - **Inside a page's editor, the open link is not tinted.** A class set on
   the editor's own elements is a change to its DOM, which it would read

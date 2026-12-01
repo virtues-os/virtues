@@ -1,8 +1,8 @@
 <!--
 	DrawerAdd.svelte
 
-	The + beside New chat at the foot of the phone's drawer. Like quick add,
-	a glass menu grows from the button and the + turns into a chevron. The
+	The + beside the search field at the foot of the phone's menu. A glass
+	menu grows from the button and the + turns into a chevron. The
 	screen behind dims and softens, so the menu stands out over the list.
 	The drawer is a stacking context of its own (the shell moves it), so the
 	open menu, its scrim and the chevron that closes it all render on the
@@ -164,7 +164,8 @@
 
 	.menu {
 		position: fixed;
-		right: 16px;
+		/* The menu's foot ends where the sliver of the view begins (MobileShell). */
+		right: calc(16px + var(--drawer-sliver, 0px));
 		bottom: calc(76px + env(safe-area-inset-bottom));
 		z-index: var(--z-context-menu);
 		display: flex;
@@ -252,7 +253,7 @@
 	}
 	.plus.open {
 		position: fixed;
-		right: 16px;
+		right: calc(16px + var(--drawer-sliver, 0px));
 		bottom: calc(16px + env(safe-area-inset-bottom));
 		z-index: var(--z-context-menu);
 		border-color: transparent;

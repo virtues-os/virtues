@@ -26,8 +26,10 @@ pub const ONTOLOGY: &str = "browsing_session";
 /// The browsing gap while nothing has measured a better one.
 pub const DEFAULT_GAP: Duration = Duration::minutes(30);
 
-/// Another app in front this long between two pages ends the run.
-pub const AWAY: Duration = Duration::minutes(5);
+/// Another app in front this long between two pages ends the run. A shorter
+/// detour stays inside it: at five minutes, real browsing came out as runs a
+/// few minutes long, one for every look at another window.
+pub const AWAY: Duration = Duration::minutes(15);
 
 /// How far before the earliest change a re-cut reaches, so a run that the
 /// change touches is cut again whole.
@@ -423,13 +425,13 @@ mod tests {
             visit("a", 0, "example.com", "One"),
             visit("b", 10, "example.com", "Two"),
             visit("c", 50, "example.org", "Three"),
-            visit("d", 60, "example.org", "Four"),
+            visit("d", 70, "example.org", "Four"),
         ];
-        // Another app in front for 8 of the 10 minutes between c and d.
-        let away = [(at(51), at(59))];
+        // Another app in front for 18 of the 20 minutes between c and d.
+        let away = [(at(51), at(69))];
         let runs = cut(&vs, &away, DEFAULT_GAP);
         assert_eq!(runs, vec![(0..2, Some(End::Gap)), (2..3, Some(End::App)), (3..4, None)]);
-        assert_eq!(cut(&vs, &[(at(51), at(53))], DEFAULT_GAP).len(), 2, "a short look away does not end it");
+        assert_eq!(cut(&vs, &[(at(51), at(59))], DEFAULT_GAP).len(), 2, "a short detour does not end it");
     }
 
     #[test]

@@ -20,6 +20,7 @@
 -->
 
 <script lang="ts">
+	import { SvelteSet } from 'svelte/reactivity';
 	import { Page } from '$lib';
 	import Icon from '$lib/components/Icon.svelte';
 	import IconButton from '$lib/components/IconButton.svelte';
@@ -52,6 +53,8 @@
 	let conversation = $state<Conversation | null>(null);
 	let loading = $state(true);
 	let error = $state<string | null>(null);
+	// Pictures the server could not send: shown as a line, not a broken image.
+	const missing = new SvelteSet<string>();
 	let summaryNote = $state(false);
 
 	$effect(() => {
@@ -303,13 +306,16 @@
 										</details>
 									{/if}
 									{#each turn.attachments as a (a.index)}
-										{#if isPicture(a.mime_type)}
+										{#if isPicture(a.mime_type) && !missing.has(`${turn.id}/${a.index}`)}
 											<img
 												class="picture"
 												src={`/api/messages/${encodeURIComponent(turn.id)}/attachments/${a.index}`}
 												alt={a.name ?? 'A picture in the conversation'}
 												loading="lazy"
+												onerror={() => missing.add(`${turn.id}/${a.index}`)}
 											/>
+										{:else if isPicture(a.mime_type)}
+											<p class="attachment">This picture isn't on your server.</p>
 										{:else}
 											<p class="attachment">{a.name ?? 'An attachment'}</p>
 										{/if}

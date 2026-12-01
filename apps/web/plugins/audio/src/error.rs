@@ -6,6 +6,9 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub enum Error {
   #[error(transparent)]
   Io(#[from] std::io::Error),
+  /// A command that exists only on the phone, called elsewhere.
+  #[error("{0}")]
+  Unavailable(&'static str),
   #[cfg(mobile)]
   #[error(transparent)]
   PluginInvoke(#[from] tauri::plugin::mobile::PluginInvokeError),

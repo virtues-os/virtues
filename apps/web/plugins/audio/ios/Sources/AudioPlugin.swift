@@ -102,6 +102,30 @@ class AudioPlugin: Plugin {
     AudioRecorder.shared.setPlaces(json: args.places.map { $0.json })
     invoke.resolve(AudioPlugin.fullStatus())
   }
+
+  /// Start dictation into the composer. Words arrive over `onEvent`; the
+  /// invoke resolves once listening has started, or rejects with a sentence
+  /// the page can show.
+  @objc public func startDictation(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(DictationArgs.self)
+    Dictation.shared.start(channel: args.onEvent) { failure in
+      if let failure {
+        invoke.reject(failure)
+      } else {
+        invoke.resolve()
+      }
+    }
+  }
+
+  /// Stop listening. The last words and `final: true` follow on the channel.
+  @objc public func stopDictation(_ invoke: Invoke) throws {
+    Dictation.shared.stop()
+    invoke.resolve()
+  }
+}
+
+struct DictationArgs: Decodable {
+  let onEvent: Channel
 }
 
 struct ScheduleArgs: Decodable {

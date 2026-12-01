@@ -1,5 +1,5 @@
 ---
-name: spoken-answer
+name: answer-resolution
 description: "Answers a question you asked your server out loud by name. The answer waits in that day's chat."
 allowed-tools: think sql_query semantic_search
 metadata:

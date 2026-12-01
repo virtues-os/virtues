@@ -3,24 +3,27 @@
 	 * A thread's page, wherever it is shown: in its own tab (`ThreadView`) and
 	 * beside the Inbox's list (`ThreadPreview`, `embedded`). One column: a
 	 * short cover across the top when the thread has one, the header (tile,
-	 * name, the description, a line of badges for status, target date and what
-	 * the thread links, and a box to ask about it), then
-	 * one table of what it holds (`ThreadList`): its open tasks, a line from
-	 * your server when it has one, and every page, file, link and chat.
+	 * name, the description, and a line of badges for status, target date and
+	 * what the thread links), a box to ask about the thread, then one table of
+	 * what it holds (`ThreadList`): its open tasks, a line from your server
+	 * when it has one, and every page, file, link and chat.
 	 *
 	 * Anything dropped on the page joins the thread, and so does anything
 	 * pasted while you are not typing: files are uploaded, a web address
 	 * becomes a link, and other text becomes a page.
 	 *
 	 * A chat about the thread opens beside it, never on this page
-	 * (agents/plan/threads-plan.md, "The thread page and sidebar").
+	 * (agents/plan/threads-plan.md, "The thread page and sidebar"). The ask
+	 * box starts one with what you typed. It sits under the badges, and on
+	 * the phone it is pinned under the list, above the door bar, where a
+	 * thumb reaches it.
 	 *
 	 * In its own tab the page scrolls itself, sits in the page frame at the
 	 * tab's width, and takes the keys and a paste. `embedded` is the page
 	 * inside another view's column: that view scrolls and sets the width, the
 	 * cover is a band inside the column, and the page takes no keys and no
-	 * paste, which belong to the view around it. The header leaves out Chat
-	 * there, since the Inbox has its own field for asking about the thread.
+	 * paste, which belong to the view around it. It has no ask box there,
+	 * since the Inbox has its own field for asking about the thread.
 	 */
 	import type { ProjectDetail, ProjectGraphNode, Suggestion, Task } from '$lib/api/client';
 	import DetailFrame from '$lib/components/DetailFrame.svelte';
@@ -31,8 +34,10 @@
 	import ThreadList from '$lib/components/threads/ThreadList.svelte';
 	import { TextAction } from '$lib';
 	import { projectStore } from '$lib/stores/project.svelte';
+	import { mobileLayout } from '$lib/stores/mobileLayout.svelte';
 	import { newTaskDialog } from '$lib/stores/newTask.svelte';
 	import { notesStore } from '$lib/stores/notes.svelte';
+	import { askVirtues } from '$lib/stores/pendingPrompt.svelte';
 	import { suggestionsStore } from '$lib/stores/suggestions.svelte';
 	import { tasksStore } from '$lib/stores/tasks.svelte';
 	import { thingsStore } from '$lib/stores/things.svelte';
@@ -241,6 +246,18 @@
 		}
 	}
 
+	// ── the ask box ───────────────────────────────────────────────────────
+	/** A thread you can still add to, in its own tab, takes a question. */
+	const canAsk = $derived(!embedded && !archived);
+	let askText = $state('');
+	function ask() {
+		const id = threadId;
+		const text = askText.trim();
+		if (!id || !text) return;
+		askText = '';
+		askVirtues(text, id, { beside: true });
+	}
+
 	// ── paste anywhere ────────────────────────────────────────────────────
 	const WEB_ADDRESS = /^https?:\/\/\S+$/i;
 	async function onPaste(e: ClipboardEvent) {
@@ -305,7 +322,6 @@
 			<main class="main">
 				<ThreadHeader
 					thread={detail}
-					chat={!embedded}
 					inBar={!embedded}
 					{finding}
 					extra={headerExtra}
@@ -321,6 +337,7 @@
 					onUpload={() => fileInput?.click()}
 					onPick={(e) => openPicker(e)}
 				/>
+				{#if canAsk && !mobileLayout.isMobile}{@render askBox(detail.name)}{/if}
 				<input
 					bind:this={fileInput}
 					type="file"
@@ -368,6 +385,29 @@
 					<span class="drop-card"><Icon icon="mynaui:upload" width="16" />Drop to add it to {detail.name}</span>
 				</div>
 			{/if}
+{/snippet}
+
+<!-- On the phone the ask box is pinned under the page. The tab's body is a
+     column, so the page above gives up the room and its last row ends above
+     the box. -->
+{#if canAsk && mobileLayout.isMobile && detail && !error}
+	<div class="ask-dock">{@render askBox(detail.name)}</div>
+{/if}
+
+{#snippet askBox(name: string)}
+	<textarea
+		class="ask"
+		bind:value={askText}
+		rows="1"
+		placeholder={`Ask about ${name || 'this thread'}`}
+		aria-label={mobileLayout.isMobile ? 'Ask about this thread. A chat opens.' : 'Ask about this thread. A chat opens beside the page.'}
+		onkeydown={(e) => {
+			if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+				e.preventDefault();
+				ask();
+			}
+		}}
+	></textarea>
 {/snippet}
 
 {#if pickerPos && detail}
@@ -425,6 +465,70 @@
 		padding: 48px 32px;
 		color: var(--color-foreground-muted);
 	}
+	/* Ask about the thread: a box across the page, under the line. */
+	.ask {
+		display: block;
+		width: 100%;
+		min-height: 44px;
+		margin-top: 16px;
+		padding: 10px 16px;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-lg);
+		background: var(--color-page);
+		resize: none;
+		field-sizing: content;
+		font: inherit;
+		font-size: var(--text-label);
+		line-height: 22px;
+		color: var(--color-foreground);
+		outline: none;
+		transition: border-color var(--motion-hover-out) var(--ease-premium);
+	}
+	.ask::placeholder {
+		color: var(--color-foreground-subtle);
+	}
+	.ask:hover,
+	.ask:focus {
+		border-color: var(--color-foreground-subtle);
+		transition-duration: var(--motion-hover-in);
+	}
+	/* The phone's ask box, under the page and above the door bar. The page
+	   ends 8px above the bar already. With the keyboard up the bar is gone
+	   and the page ends at the keys, so the dock keeps that 8px itself, and
+	   the home indicator's room when no keyboard covers it. */
+	.ask-dock {
+		position: relative;
+		z-index: 1;
+		flex: none;
+		padding: 0 16px;
+		padding-bottom: max(
+			0px,
+			8px + max(env(safe-area-inset-bottom) - var(--keyboard-inset, 0px), 0px) - var(--shell-dock-inset, 0px)
+		);
+		background: var(--color-page);
+	}
+	/* The list fades out as it reaches the box. */
+	.ask-dock::before {
+		content: '';
+		position: absolute;
+		left: 0;
+		right: 0;
+		bottom: 100%;
+		height: 24px;
+		background: linear-gradient(to top, var(--color-page), transparent);
+		pointer-events: none;
+	}
+	/* 48px tall, and type at 16px, the size below which a phone zooms the
+	   page when a field takes focus. */
+	.ask-dock .ask {
+		min-height: 48px;
+		max-height: 144px;
+		margin-top: 0;
+		padding: 12px 16px;
+		border-radius: var(--radius-xl);
+		font-size: var(--text-body);
+		overflow-y: auto;
+	}
 	/* Anything dragged over the page lands in the thread. */
 	.drop-over {
 		position: absolute;
@@ -457,6 +561,9 @@
 	@media (prefers-reduced-motion: reduce) {
 		.drop-over {
 			animation: none;
+		}
+		.ask {
+			transition: none;
 		}
 	}
 </style>

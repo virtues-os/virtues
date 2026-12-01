@@ -56,6 +56,7 @@ export interface ChatChrome {
 const shellMobile = detectShellFlag();
 let viewportMobile = $state(detectViewport());
 let drawerOpen = $state(false);
+let searchOpen = $state(false);
 let chatChrome = $state<ChatChrome | null>(null);
 let backgroundOpen = $state(false);
 
@@ -90,6 +91,23 @@ export const mobileLayout = {
 	},
 	closeDrawer() {
 		drawerOpen = false;
+		searchOpen = false;
+	},
+	/**
+	 * Search, in the menu's place: the menu takes the whole width and its
+	 * foot becomes the search field (MobileDrawer). It opens the menu if it
+	 * was shut, so anything can start a search with this.
+	 */
+	get searchOpen(): boolean {
+		return searchOpen;
+	},
+	openSearch() {
+		drawerOpen = true;
+		searchOpen = true;
+	},
+	/** Back to the menu, which stays open. */
+	closeSearch() {
+		searchOpen = false;
 	},
 	get chatChrome(): ChatChrome | null {
 		return chatChrome;

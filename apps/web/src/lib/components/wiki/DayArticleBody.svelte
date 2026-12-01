@@ -42,6 +42,7 @@
 		dayStartIn,
 		figureRefs,
 		placeMarks,
+		runInBlock,
 		veilMarks,
 		type ArticleBlock,
 		type FirstMark,
@@ -104,13 +105,8 @@
 
 	const context = (b: ArticleBlock) => b.notes.filter((n) => n.kind === "cx");
 
-	/** The one paragraph of a short page, which the Abstract runs into: its
-	 *  block index, or -1 on a page with headings or more than one paragraph. */
-	const runIn = $derived.by(() => {
-		if (!abstract || blocks.some((b) => b.kind === "heading")) return -1;
-		const paragraphs = blocks.flatMap((b, i) => (b.kind === "paragraph" ? [i] : []));
-		return paragraphs.length === 1 ? paragraphs[0] : -1;
-	});
+	/** The paragraph the Abstract runs into on a short page, or -1. */
+	const runIn = $derived(abstract ? runInBlock(blocks) : -1);
 	const blockEvidence = (b: ArticleBlock) => b.notes.filter((n) => n.kind === "ev" && n.ref);
 
 	// ── Evidence ────────────────────────────────────────────────────────────
@@ -494,33 +490,32 @@
 {/snippet}
 
 <div class="day-body" bind:this={root} class:veiled-notes={veil.hiding}>
-	{#if lead || abstract}
-		<div class="row row-lead">
-			<div class="text">
-				{@render lead?.()}
-				{#if abstract && runIn < 0}
-					<div class="day-abstract" use:veiled={{ hiding: veil.hiding, phrases: abstract.phrases }}>
-						<div class="markdown prose prose--article"><p class="abstract">{@render abstractWords(abstract)}</p></div>
-					</div>
-				{/if}
-			</div>
-			<aside class="margin" aria-label="Your notes on this day">
-				{#each leadNotes as p (p.note.id)}
-					<DayHand
-						text={p.note.body}
-						written={written(p.note.created_at)}
-						lost={p.lost}
-						drawing={drawn === p.note.id}
-						removing={removing.includes(p.note.id)}
-						failed={removeFailed.includes(p.note.id)}
-						onremove={onremove ? () => onremove(p.note.id) : undefined}
-						onundo={onundo ? () => onundo(p.note.id) : undefined}
-					/>
-				{/each}
-				{#if writing && !writing.at}{@render editor()}{/if}
-			</aside>
+	<!-- Always there: its margin holds the notes about the whole day. -->
+	<div class="row row-lead">
+		<div class="text">
+			{@render lead?.()}
+			{#if abstract && runIn < 0}
+				<div class="day-abstract" use:veiled={{ hiding: veil.hiding, phrases: abstract.phrases }}>
+					<div class="markdown prose prose--article"><p class="abstract">{@render abstractWords(abstract)}</p></div>
+				</div>
+			{/if}
 		</div>
-	{/if}
+		<aside class="margin" aria-label="Your notes on this day">
+			{#each leadNotes as p (p.note.id)}
+				<DayHand
+					text={p.note.body}
+					written={written(p.note.created_at)}
+					lost={p.lost}
+					drawing={drawn === p.note.id}
+					removing={removing.includes(p.note.id)}
+					failed={removeFailed.includes(p.note.id)}
+					onremove={onremove ? () => onremove(p.note.id) : undefined}
+					onundo={onundo ? () => onundo(p.note.id) : undefined}
+				/>
+			{/each}
+			{#if writing && !writing.at}{@render editor()}{/if}
+		</aside>
+	</div>
 	{#each blocks as block, i (i)}
 		{@const cx = context(block)}
 		{@const ev = blockEvidence(block)}
@@ -543,6 +538,7 @@
 				</div>
 			{:else}
 				<div class="text" use:veiled={{ hiding: veil.hiding, phrases: abstract && runIn === i ? [...abstract.phrases, ...marked.phrases] : marked.phrases }}>
+					{#if block.kind === "heading" && cx.length}<p class="when">{cx.map((n) => n.label).join(" · ")}</p>{/if}
 					{#if block.kind === "paragraph"}
 						<div class="markdown prose prose--article">
 							<p class:abstract={runIn === i}>
@@ -563,7 +559,6 @@
 							{@render whole(block, marked.markdown)}
 						</div><button type="button" class="ev-trigger" data-for="evidence" aria-haspopup="dialog" aria-expanded="false" onclick={(e) => onTrigger(e, `${i}`)}>Source</button>
 					{:else}
-						{#if block.kind === "heading" && cx.length}<p class="when">{cx.map((n) => n.label).join(" · ")}</p>{/if}
 						{@render whole(block, marked.markdown)}
 					{/if}
 				</div>
@@ -697,10 +692,6 @@
 		margin-top: 2rem;
 	}
 
-	.row-heading:first-child {
-		margin-top: 0;
-	}
-
 	.row-heading .text :global(h2) {
 		margin: 0 0 0.75rem;
 	}
@@ -806,14 +797,6 @@
 		line-height: 1.35;
 		color: var(--color-foreground-subtle);
 		font-variant-numeric: tabular-nums;
-	}
-
-	/* A heading's notes hang beside it without making its row taller, so a
-	   second note never pushes the paragraph below away from its heading. */
-	.row-heading .margin {
-		padding-top: 0.6rem;
-		height: 0;
-		overflow: visible;
 	}
 
 	/* A photo with its caption on the line under it: the caption reads as one,
@@ -982,12 +965,6 @@
 		.margin {
 			padding-top: 0;
 			margin: 0.25rem 0 0;
-		}
-
-		.row-heading .margin {
-			padding-top: 0;
-			height: auto;
-			margin: -0.375rem 0 0.75rem;
 		}
 	}
 

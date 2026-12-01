@@ -13,6 +13,8 @@ const COMMANDS: &[&str] = &[
   "set_schedule",
   "set_places",
   "set_override",
+  "start_dictation",
+  "stop_dictation",
 ];
 
 fn main() {

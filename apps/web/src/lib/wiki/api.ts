@@ -972,6 +972,10 @@ export interface DayFactsApi {
 	coverage: [string, string][];
 	/** How long the day was in minutes; a server older than this field leaves it out. */
 	day_minutes?: number;
+	/** The kinds of record your server was collecting around the day, and
+	 *  whether each has anything on the day. A server older than this field
+	 *  leaves it out. */
+	sources?: { source_type: string; present: boolean }[];
 }
 
 export function getDayFacts(date: string): Promise<DayFactsApi | null> {

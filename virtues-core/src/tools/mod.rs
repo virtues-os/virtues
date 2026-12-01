@@ -161,6 +161,15 @@ const THREAD_PASS_TOOLS: &[&str] = &[thread_pass::STATUS_TOOL, thread_pass::SUGG
 const REQUEST_TOOLS: &[&str] =
     &[tasks::CREATE_TOOL, notes::ADD_TOOL, answers::ANSWER_TOOL, heard::SUGGEST_TOOL, heard::TELL_TOOL];
 
+/// The request tools only a shipped skill may list. A skill given one reads
+/// words that anyone near the phone may have said, so its run is not offered
+/// `update_skill_memory`: a note it kept would be read as instructions by
+/// every later run.
+const HEARING_TOOLS: &[&str] = &[notes::ADD_TOOL, answers::ANSWER_TOOL, heard::SUGGEST_TOOL, heard::TELL_TOOL];
+
+/// The tool a run keeps notes for its later runs with.
+const MEMORY_TOOL: &str = "update_skill_memory";
+
 /// What a run started by something said aloud may use: the tools that read,
 /// and the one that adds rows to the skill's own tables.
 const ADD_ONLY_TOOLS: &[&str] = &["think", "sql_query", "semantic_search", "sql_write"];
@@ -176,6 +185,12 @@ pub fn tools_for_add_only_run(allowed: Option<&[String]>) -> Vec<serde_json::Val
         .collect()
 }
 
+/// Whether `record_source` accepts a route, for tests outside this module.
+#[cfg(test)]
+pub(crate) async fn tasks_record_exists_for_test(pool: &sqlx::PgPool, route: &str) -> bool {
+    tasks::record_source(pool, route).await.is_ok()
+}
+
 /// The tools a skill's `allowed-tools` may name.
 pub(crate) fn skill_run_tool_ids() -> &'static [&'static str] {
     SKILL_RUN_ALLOWED_TOOLS
@@ -188,20 +203,25 @@ pub(crate) fn skill_run_tool_ids() -> &'static [&'static str] {
 /// refuses when there is no chat to keep the file in.
 ///
 /// `allowed` is the skill's own list (`allowed-tools` in a `SKILL.md`), which
-/// narrows the allowlist; the tools in `ALWAYS_ALLOWED_TOOLS` stay. `None`
+/// narrows the allowlist; the tools in `ALWAYS_ALLOWED_TOOLS` stay, except
+/// that a skill that hears speech keeps no memory ([`HEARING_TOOLS`]). `None`
 /// gives the whole allowlist. This is the list the model is offered, and the
 /// agent loop refuses a call to a tool that was not offered.
 pub fn get_tools_for_skill(has_chat: bool, allowed: Option<&[String]>) -> Vec<serde_json::Value> {
     let ids: Vec<&str> = match allowed {
-        Some(list) => SKILL_RUN_ALLOWED_TOOLS
-            .iter()
-            .chain(THREAD_PASS_TOOLS)
-            .chain(REQUEST_TOOLS)
-            .copied()
-            .filter(|id| {
-                crate::skill_templates::ALWAYS_ALLOWED_TOOLS.contains(id) || list.iter().any(|t| t == id)
-            })
-            .collect(),
+        Some(list) => {
+            let hears = list.iter().any(|t| HEARING_TOOLS.contains(&t.as_str()));
+            SKILL_RUN_ALLOWED_TOOLS
+                .iter()
+                .chain(THREAD_PASS_TOOLS)
+                .chain(REQUEST_TOOLS)
+                .copied()
+                .filter(|id| {
+                    crate::skill_templates::ALWAYS_ALLOWED_TOOLS.contains(id) || list.iter().any(|t| t == id)
+                })
+                .filter(|id| !(hears && *id == MEMORY_TOOL))
+                .collect()
+        }
         None => SKILL_RUN_ALLOWED_TOOLS.to_vec(),
     };
     let mut tools = tools_named(&ids);
@@ -553,6 +573,37 @@ mod sudo_scope {
             checked += 1;
         }
         assert!(checked >= 3, "found {checked} shipped skills that start themselves");
+    }
+
+    /// The two shipped skills that work from what the phone heard are
+    /// offered no way to keep a note for a later run. Read from their files,
+    /// as their runs are built: the listening skill by its own list, the
+    /// answering skill as a run started by speech (`tools::answers`).
+    #[test]
+    fn the_skills_that_hear_speech_cannot_write_their_own_memory() {
+        let listed = |skill: &str| -> Vec<String> {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../skills").join(skill).join("SKILL.md");
+            let text = std::fs::read_to_string(&path).unwrap();
+            crate::skill_templates::key_value(&text, "allowed-tools").unwrap().split_whitespace().map(str::to_string).collect()
+        };
+        let listening = names(&get_tools_for_skill(false, Some(&listed("semantic-resolution"))));
+        assert!(listening.contains(&"create_task".to_string()), "it is still offered its own tools");
+        assert!(!listening.contains(&MEMORY_TOOL.to_string()), "the listening run can leave itself instructions");
+
+        let answering = names(&tools_for_add_only_run(Some(&listed(answers::ANSWER_SKILL))));
+        assert_eq!(answering, ["think", "semantic_search", "sql_query"], "the answering run reads and nothing else");
+
+        // The skill that reads messages and email can only offer: someone
+        // else wrote what it reads.
+        let written = names(&get_tools_for_skill(false, Some(&listed("semantic-resolution-written"))));
+        assert!(written.contains(&"suggest_task".to_string()));
+        for tool in ["create_task", "add_note", "answer_in_chat", "tell_skill", "sql_query", "sql_write", MEMORY_TOOL] {
+            assert!(!written.contains(&tool.to_string()), "`{tool}` is offered to a run over what other people wrote");
+        }
+
+        // A skill that hears nothing keeps its memory.
+        let plain = names(&get_tools_for_skill(false, Some(&["sql_query".to_string()])));
+        assert!(plain.contains(&MEMORY_TOOL.to_string()));
     }
 
     /// A run started by something said aloud gets the reading tools and the

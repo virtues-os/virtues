@@ -4,14 +4,17 @@
 	One run of browsing: the pages you opened between two breaks, in order
 	(`sessionize::browsing`). Named by its time ("Browsing, Tuesday evening")
 	until you rename it from the page bar or the tab. No model reads it, and
-	nothing here counts anything: the page lists what you opened. Earlier and
-	Later step through your browsing; the arrow keys do the same.
+	nothing here counts anything: the page lists what you opened, in order or
+	grouped by site, since one sitting usually goes back and forth between a
+	few sites. Earlier and Later step through your browsing; the arrow keys do
+	the same.
 -->
 
 <script lang="ts">
 	import { Page } from '$lib';
 	import Icon from '$lib/components/Icon.svelte';
 	import IconButton from '$lib/components/IconButton.svelte';
+	import Segmented from '$lib/components/Segmented.svelte';
 	import { contextMenu, type ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 	import { usePageCrumbs } from '$lib/stores/paneActions.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
@@ -20,7 +23,8 @@
 	import { openWebLink } from '$lib/utils/webLinks';
 	import type { Tab } from '$lib/tabs/types';
 	import { toast } from 'svelte-sonner';
-	import { browsingRoute, clock, getBrowsing, whenInWords, type Browsing } from '$lib/conversations/api';
+	import { browsingRoute, clock, getBrowsing, whenInWords, type Browsing, type BrowsingPage } from '$lib/conversations/api';
+	import { bySite, clockSpan, withoutRepeats } from '$lib/conversations/browsing';
 
 	let { tab }: { tab: Tab } = $props();
 
@@ -29,6 +33,9 @@
 	let run = $state<Browsing | null>(null);
 	let loading = $state(true);
 	let error = $state<string | null>(null);
+	let order = $state<'time' | 'site'>('time');
+	const pages = $derived(run ? withoutRepeats(run.pages) : []);
+	const groups = $derived(order === 'site' ? bySite(pages) : []);
 
 	$effect(() => {
 		const wanted = id;
@@ -115,6 +122,20 @@
 	<IconButton icon="mynaui:dots" label="More" onclick={more} />
 {/snippet}
 
+{#snippet pageRow(p: BrowsingPage, timezone: string, withSite: boolean)}
+	<li>
+		<span class="at">{clock(p.at, timezone)}</span>
+		{#if p.url}
+			<button class="page" onclick={() => p.url && void openWebLink(p.url)}>
+				<span class="name">{p.title || p.site || p.url}</span>
+				{#if withSite && p.site && p.title}<span class="site">{p.site}</span>{/if}
+			</button>
+		{:else}
+			<span class="page"><span class="name">{p.title || p.site || 'A page'}</span></span>
+		{/if}
+	</li>
+{/snippet}
+
 <Page title={label} maxWidth="reading" actions={run ? moreButton : undefined}>
 	{#if loading && !run}
 		<p class="state">Opening…</p>
@@ -145,21 +166,37 @@
 			{/if}
 		</dl>
 
-		<ol class="pages">
-			{#each b.pages as p (p.id)}
-				<li>
-					<span class="at">{clock(p.at, b.timezone)}</span>
-					{#if p.url}
-						<button class="page" onclick={() => p.url && void openWebLink(p.url)}>
-							<span class="name">{p.title || p.site || p.url}</span>
-							{#if p.site && p.title}<span class="site">{p.site}</span>{/if}
-						</button>
-					{:else}
-						<span class="page"><span class="name">{p.title || p.site || 'A page'}</span></span>
-					{/if}
-				</li>
+		<div class="order">
+			<Segmented
+				value={order}
+				options={[
+					{ value: 'time', label: 'In order' },
+					{ value: 'site', label: 'By site' },
+				]}
+				label="How the pages are listed"
+				onchange={(v) => (order = v)}
+			/>
+		</div>
+
+		{#if order === 'site'}
+			{#each groups as g (g.site ?? '')}
+				<section class="group">
+					<h2 class="group-site">{g.site ?? 'No site'}</h2>
+					<p class="group-when">{clockSpan(g.pages[0].at, g.pages[g.pages.length - 1].at, b.timezone)}</p>
+					<ol class="pages">
+						{#each g.pages as p (p.id)}
+							{@render pageRow(p, b.timezone, false)}
+						{/each}
+					</ol>
+				</section>
 			{/each}
-		</ol>
+		{:else}
+			<ol class="pages">
+				{#each pages as p (p.id)}
+					{@render pageRow(p, b.timezone, true)}
+				{/each}
+			</ol>
+		{/if}
 
 		<nav class="steps" aria-label="Earlier and later browsing">
 			{#if b.earlier}
@@ -232,6 +269,28 @@
 
 	.sep {
 		margin-right: 4px;
+	}
+
+	.order {
+		margin: 0 0 24px;
+	}
+
+	.group-site {
+		font-family: var(--font-serif);
+		font-size: var(--text-body);
+		font-weight: 400;
+		color: var(--color-foreground);
+		margin: 0;
+	}
+
+	.group-when {
+		font-size: var(--text-small);
+		color: var(--color-foreground-muted);
+		margin: 0 0 8px;
+	}
+
+	.group .pages {
+		margin-bottom: 24px;
 	}
 
 	.pages {

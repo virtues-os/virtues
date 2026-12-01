@@ -2,7 +2,20 @@
 
 **Status:** All nine slices are built on `wave` (2026-11-29 to 2026-11-30). The
 eight defects an end-to-end audit found are fixed (`9ab6dbbb9`), and so are
-seven of its eight smaller ones. Nothing has run on a real server or shipped. This plan now describes what is built, what
+seven of its eight smaller ones. On 2026-11-30 every cut was run on a copy of
+a real server's data: none failed, a second pass changed no id, and sampled
+conversation and browsing pages, a person's list, "Part of" and a deletion
+all returned. Twenty real conversations were titled through a local gateway
+with no failure, and the project owner read the titles and summaries: "They
+read right". The conversation, email, browsing and person pages were opened
+in a browser against a server on that copy, which found two things to fix (a
+picture the server cannot send, and a page listed many times in a row). The
+last month of messages and conversations on the copy was indexed with the
+shipped embedding model, and the assistant's search was scored on it: nearly
+every sampled message and titled conversation came back first for its own
+words, no result list held more than two hits from one conversation, every
+message hit carried its conversation, and no browsing came back. The whole
+history has not been indexed, and nothing has shipped. This plan now describes what is built, what
 is still owed, and the decisions waiting on measurements from a real server.
 When it ships it splits as "When this ships" says.
 
@@ -82,6 +95,27 @@ Quoted from the project owner, by date.
     loudness and the number of speakers: "I think this is just the wrong thing
     to 'look for' holistically for conversation changes: Let's ideate a better
     boundary system."
+16. **The audio rule** (2026-11-30), after the old cut and the proposed rule
+    were shown side by side on the project owner's own recordings: "Go". A
+    conversation ends when speech stops for 15 minutes, or at an arrival
+    somewhere new when speech has also paused for five minutes; calendar
+    events end nothing; a run with one voice throughout is not called a
+    conversation; a model never draws a boundary.
+17. **Browsing** (2026-11-30): "whatever your rec is". The recommendation,
+    made after reading real browsing: keep the 30-minute gap, since a longer
+    one makes a run span most of a day; list a run's pages by site as well as
+    in order, since most changes of site inside a run go back to a site
+    already open in it; and let another app hold focus for 15 minutes, not
+    five, before it ends a run, since five cut a sitting at every short
+    detour. No model, and no counts on the page.
+18. **Real data** (2026-11-30): "feel free to use more of my servers data to
+    read/test, just DO NOT rm it/overwrite". Tests run on a copy; the
+    original is opened read-only.
+19. **What counts as a conversation** (2026-11-30): "Yes, build that". A
+    message session is called a conversation only when two or more people
+    spoke in it. The project owner asked whether the server can always tie a
+    conversation to a person; it cannot, so the rule reads the speakers in
+    the messages and never the person link.
 
 ## Which records get a session
 
@@ -90,7 +124,7 @@ Quoted from the project owner, by date.
 | Messages (iMessage, SMS, Slack and Discord imports) | Message conversation, cut at each night, with exchanges | Built |
 | Email | Email conversation, one per thread | Built |
 | Chats imported from other assistants | AI chat conversation, with question-and-answer exchanges | Built |
-| Phone audio | Audio session, cut at changepoints; the ones with speech are searchable | Built, no titles and no page |
+| Phone audio | Conversations (runs of speech ended by a pause) and the quiet stretches between them; the ones with speech are searchable | Built, no titles and no page |
 | Meeting-tool transcripts (Fathom, Fireflies.ai, Granola) | One audio conversation per call | Owed: `sessionize_day` leaves them out |
 | Web browsing | Browsing run | Built |
 | App sessions, photos, listening | App stints, photo bursts, listening sets | Outside this plan |
@@ -104,7 +138,7 @@ which all assume one table per ontology.
 
 | Table | Migration | Kind columns |
 |---|---|---|
-| `data_message_session` | 0124 | `conversation_id`, `is_group_message` |
+| `data_message_session` | 0124, 0140 | `conversation_id`, `is_group_message`, `is_conversation` |
 | `data_email_session` | 0132 | `conversation_id`, `subject`, `is_automated` |
 | `data_ai_chat_session` | 0132 | `conversation_id` |
 | `data_audio_session` | 0130 (reshaped) | `speaker_mode`, `avg_db` |
@@ -201,6 +235,17 @@ its own with `VIRTUES_EXCHANGE_GAP_MINUTES`, or by fitting 30 or more gap
 labels (`virtues label-gaps`). Reactions are
 members and never start an exchange. Group chats split the same way.
 
+**A conversation needs two people speaking** (`messages::is_conversation`,
+decision 19). Every message belongs to a session, so "Part of", deletion and
+membership work the same everywhere. A session is a conversation when its
+turns, reactions left out, have two or more speakers: you are one, and each
+other sender is one by handle. A code from a short number, an alert, or a text
+you did not answer that day is one voice: it gets no title, is not on a
+person's page, and is not indexed as a conversation, though its messages are
+found as messages and its page still opens. A group chat you only read is a
+conversation. A conversation with no linked person keeps its title and shows
+the sender's number or handle.
+
 The rule rests on hypotheses about message timing, which `virtues session-check`
 tests on any server: replies peak at seconds; between a minute and several hours
 the counts fall off with no valley; the clear break is overnight.
@@ -213,14 +258,21 @@ stays one conversation however long it goes quiet (decision 13): on the
 project owner's server, threads revived after days were rare.
 An AI chat's exchanges are each question and the answers to it.
 
-**Audio** (`audio.rs`). Changepoints in loudness and speaker count, cut per day.
-Four more boundaries are measured and not on: a change of place, a meeting's
-start or end, call start and stop, and a silence of 30 minutes or more
-(`virtues audio-check`). Calls have no source on the server yet.
+**Audio** (`audio.rs`, decision 16). A day's recordings are cut into
+conversations and the quiet stretches between them. A conversation is a run of
+speech: it ends when speech stops for 15 minutes, or when you arrive somewhere
+new while speech has paused for five minutes, so talking as you walk in stays
+one conversation. A quiet stretch ends when speech starts or the recording
+stops. Calendar events, loudness and changes of subject end nothing.
+`speaker_mode` is the most voices heard at once; one voice throughout is
+"Solo audio", not a conversation. Each session's `closed_by` says why it
+ended. Days cut by the earlier loudness rule are cut again in the background,
+ten a pass, and keep their ids. Conversations that run for hours in one place
+stay whole until speakers can be told apart; headings inside them are owed.
 
 **Browsing** (`browsing.rs`). A run ends where no page came for the browsing gap
-(30 minutes, `VIRTUES_BROWSING_GAP_MINUTES`) or another app held focus for five
-minutes between two pages, browsers excepted.
+(30 minutes, `VIRTUES_BROWSING_GAP_MINUTES`) or another app held focus for 15
+minutes between two pages, browsers excepted (decision 17).
 
 ## Titles, summaries and links
 
@@ -228,7 +280,8 @@ minutes between two pages, browsers excepted.
 conversation that ended in the last two weeks, at most 25 per kind each pass,
 oldest of them first. `virtues summarize-conversations` reaches further back.
 
-- **Who gets a call.** A message conversation with three or more turns; an email
+- **Who gets a call.** A message conversation (two people speaking) with three
+  or more turns; an email
   thread with one email that is not automated; an AI chat with a question and
   an answer. Browsing and audio get none.
 - **What the call is shown.** The turns (each exchange held to its share of
@@ -292,7 +345,10 @@ conversations and email threads.
 
 **The browsing page,** `/browsing/<id>` (`BrowsingView.svelte`,
 `api/browsing.rs`): the label or your title, When, Sites, In, each page with its
-time and site (opening the site), Earlier and Later, and the same menu.
+time and site (opening the site), Earlier and Later, and the same menu. The
+pages list In order or By site, where each site is a heading with the times
+you were on it and its pages under it; nothing is counted. A page opened
+again right after itself is listed once.
 
 ## Search
 
@@ -390,6 +446,8 @@ leave the server. Nothing on a page marks where work happens.
 | 8 | Browsing | `97f776437` |
 | Audit | Eight defects: deletion, search eviction, retries, scale, browsing kept from the model | `9ab6dbbb9` |
 | Audit | Seven smaller defects: the re-cut lock, retries after a failure, lost words, 4am, local-date zones, titling again, removed filings | "fix(sessions): seven smaller audit defects" |
+| Conversations | `is_conversation` on message sessions (migration 0140): titles, a person's page and the conversation index take only sessions where two people spoke | "feat(sessions): a conversation needs two people speaking" |
+| Audio rule | The loudness cut replaced by the speech-pause rule; `changepoint.rs` and `virtues audio-check` removed | "feat(sessions): audio conversations end when speech stops" |
 | Audit | Eleven defects in those fixes: page waits on the lock, retry cap, sender names and the browsing cap in lost words, removed filings across exchanges and merges, and five smaller ones | "fix(sessions): eleven defects an audit found in the smaller fixes" |
 
 Each was tested with invented data; slices 2, 6 and 7 were tried on the real
@@ -399,8 +457,8 @@ Lite model through a local virtues-api, and slices 3, 6, 7 and 8 in the browser.
 
 **Measurements on a real server**, each feeding an open decision: the
 browsing gap histogram in `virtues session-check` (the project owner's server
-copy has no browsing yet), `virtues audio-check`, and a `questions.jsonl` for
-`virtues search-eval`, scored before and after.
+copy has no browsing yet), and a `questions.jsonl` for `virtues search-eval`,
+scored before and after.
 
 **Not built:**
 - Meeting-tool calls as audio conversations.
@@ -417,6 +475,15 @@ copy has no browsing yet), `virtues audio-check`, and a `questions.jsonl` for
 - `continues` links for email and AI chats.
 - Magnet offers, with the thread agent plan's magnets.
 
+**Seen while indexing real data, outside this plan's code:**
+- A search takes seconds while the indexer is embedding, and well under a
+  tenth of a second when it is idle: both use the one embedding process.
+- The indexer's "last 30 days first" has no upper bound, so every future
+  calendar event counts as recent and is embedded ahead of mail, messages and
+  conversations.
+- Long emails are slow to embed, and a month of them takes far longer than a
+  month of messages.
+
 **A smaller defect from the audit:** `day_article.rs` keeps a `Chunk.end` field
 nothing reads since slice 5. The other seven are fixed: re-cuts and the
 writes that race them take one lock; a failed conversation is handed to the
@@ -426,25 +493,10 @@ cleared title is asked for again at once; a filing you removed stays out.
 
 ## Open decisions
 
-1. **What ends an audio conversation** (decision 15). Read from a copy of the
-   project owner's server: the changepoint cut often keeps a long silence
-   inside one session and sometimes cuts between two back-to-back chunks of
-   speech, so loudness is a poor signal. The proposal under discussion is to
-   cut where speech stops for a set time or you arrive at a new place, to
-   leave subject changes to headings inside a conversation, and to mark a run
-   with one voice throughout as something other than a conversation. Whether
-   a model may draw a boundary is part of the question; today no boundary
-   needs one.
-2. **The browsing gap, and whether content matters.** On the same copy a
-   longer gap makes runs span most of a day, and most changes of site inside a
-   run go back to a site already visited in it, so cutting at each change
-   would shred runs. Open: keep 30 minutes and group a run's pages by site
-   inside it, or something else.
-3. **What counts as a conversation.** Many message conversation-days are one
-   message, or one side only (a code, an alert, something you did not answer).
-   Each gets a row today, which keeps membership and linking simple. Open:
-   whether "conversation" needs a reply from each side, and what the rest are
-   called and where they show.
+None. The questions this plan opened are settled in "The project owner's
+decisions". Two of them wait on work elsewhere: telling speakers apart in
+audio (decision 14), which is what would split a conversation that runs for
+hours, and a real trip to judge nights on travel days.
 
 ## Mistakes to avoid
 

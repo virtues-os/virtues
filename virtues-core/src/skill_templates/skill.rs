@@ -1169,10 +1169,23 @@ fn parse_triggers(value: &str, errors: &mut Vec<String>) -> Triggers {
             continue;
         }
         if is_watch_entry(part) {
-            match parse_watch(part) {
-                Ok(_) if out.watch.is_some() => errors.push("`trigger` has more than one data trigger. A skill has one.".into()),
-                Ok(w) => out.watch = Some(w),
-                Err(e) => errors.push(format!("\"{part}\": {e}")),
+            match (parse_watch(part), out.watch.as_mut()) {
+                (Ok(w), None) => out.watch = Some(w),
+                // The same moment in another table: one watch on both.
+                (Ok(w), Some(have))
+                    if have.kind == w.kind && have.minutes == w.minutes && have.kind != crate::scheduler::watch::WatchKind::New =>
+                {
+                    if !have.tables().any(|t| t == w.table) {
+                        have.label = format!("{} and {}", have.label, w.label);
+                        have.also.push(w.table);
+                    }
+                }
+                (Ok(_), Some(_)) => errors.push(
+                    "`trigger` has more than one data trigger. A skill has one, or watches several tables the same way: \
+                     `1 hour after data_message_session ends, 1 hour after data_email_session ends`. `new` watches one table."
+                        .into(),
+                ),
+                (Err(e), _) => errors.push(format!("\"{part}\": {e}")),
             }
             continue;
         }
@@ -1194,7 +1207,7 @@ fn parse_triggers(value: &str, errors: &mut Vec<String>) -> Triggers {
 
 /// The data trigger in a `trigger` value, when it has one that reads.
 pub(crate) fn watch_in(trigger: &str) -> Option<Watch> {
-    trigger_entries(trigger).iter().filter(|e| is_watch_entry(e)).find_map(|e| parse_watch(e).ok())
+    parse_triggers(trigger, &mut Vec::new()).watch
 }
 
 /// The skill an `after <skill>` entry names: this skill starts when a run of
@@ -1254,7 +1267,7 @@ fn parse_watch(entry: &str) -> Result<Watch, String> {
     if kind == WatchKind::AfterEnd && o.end_timestamp_column.is_none() {
         return Err(format!("`{table}` rows have no end. Use `new {table}` or `30 minutes before {table}`."));
     }
-    Ok(Watch { table: o.table_name.to_string(), kind, minutes, label: o.display_name.to_lowercase() })
+    Ok(Watch { table: o.table_name.to_string(), kind, minutes, label: o.display_name.to_lowercase(), also: Vec::new() })
 }
 
 const TIME_HELP: &str = "Use a schedule such as `every day at 07:00`, `every monday at 09:00`, \
@@ -1770,6 +1783,30 @@ mod tests {
 
         let t = ok(&format!("{BASE}\nmetadata:\n  trigger: new data_health_heart_rate\n  gate: select * from new_rows where bpm > 120"), "");
         assert!(t.run_sql.is_some() && t.agent.is_none());
+    }
+
+    /// Several tables watched the same way are one data trigger. `new`
+    /// keeps a record of single rows, so it watches one table, and two
+    /// different moments are still two triggers.
+    #[test]
+    fn a_data_trigger_can_watch_several_tables_the_same_way() {
+        let t = ok(
+            &format!("{BASE}\nmetadata:\n  trigger: 1 hour after data_message_session ends, 1 hour after data_email_session ends"),
+            "Read them.",
+        );
+        let w = t.watch.expect("a data trigger");
+        assert_eq!(w.tables().collect::<Vec<_>>(), ["data_message_session", "data_email_session"]);
+        assert_eq!((w.kind, w.minutes), (crate::scheduler::watch::WatchKind::AfterEnd, 60));
+        assert_eq!(w.label, "message conversations and email conversations");
+
+        for trigger in [
+            "new data_message_session, new data_email_session",
+            "1 hour after data_message_session ends, 2 hours after data_email_session ends",
+            "1 hour after data_message_session ends, 30 minutes before data_calendar_event",
+        ] {
+            let e = refused(&format!("{BASE}\nmetadata:\n  trigger: {trigger}"), "Read them.");
+            assert!(e.contains("more than one data trigger"), "{trigger}: {e}");
+        }
     }
 
     #[test]

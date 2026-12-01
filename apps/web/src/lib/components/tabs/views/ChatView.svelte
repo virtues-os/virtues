@@ -2022,11 +2022,6 @@
 		});
 	}
 
-	// The phone's quick-add +, on an empty chat until you type. Then it
-	// steps aside, so send stands alone at the bar's right edge and a thumb
-	// reaching for it cannot open the menu instead; attach moves into the bar.
-	const showQuickAdd = $derived(mobileLayout.isMobile && isEmpty && !inRoom && !input.trim());
-
 	// Publish this chat's state to the phone shell, whose top-right button is
 	// modal: ghost toggle while the chat is empty (compose would be a no-op),
 	// compose once a conversation exists. Only the active view speaks; the
@@ -2694,19 +2689,11 @@
 						</div>
 					{/if}
 
-					{#if showQuickAdd}
-						<!-- Phones only, so it loads when first shown, not before every first paint. -->
-						{#await import("$lib/components/mobile/QuickAdd.svelte") then { default: QuickAdd }}
-							<QuickAdd onFiles={(f) => attachments.add(f)} />
-						{/await}
-					{/if}
-
 					<!-- ChatInput -->
 					<div
 						bind:this={composerEl}
 						class="chat-input-wrapper"
 						class:is-empty={isEmpty}
-						class:with-quick-add={showQuickAdd}
 						class:has-messages={!isEmpty}
 						class:transitions-enabled={enableTransitions}
 						class:focused={inputFocused}
@@ -2771,7 +2758,7 @@
 						{:else}
 						<ChatInput
 							allowEmptySubmit={attachments.count > 0}
-							onAttach={showQuickAdd ? undefined : (f) => attachments.add(f)}
+							onAttach={(f) => attachments.add(f)}
 							bind:value={input}
 							bind:focused={inputFocused}
 							disabled={false}
@@ -3259,40 +3246,48 @@
 	   purpose: it ties them on specificity, and cascade order is what lets it
 	   win — an earlier version lived above them and silently lost. */
 	/* The phone shell's bar floats over the view (MobileShell), so the
-	   transcript starts below it. Home's painting fills the bottom part and
-	   fades out at its top, as on the desktop, and the day's headline sits
-	   just above where it begins. */
+	   transcript starts below it. Home's day headline sits at the top left
+	   under that bar, where a saved chat has its title. Home's painting
+	   takes the lower part of the screen and fades up into the page, so the
+	   headline sits on plain page. It ends a little under the composer,
+	   fading out there too, so the town at the painting's foot sits just
+	   above the composer and the door bar rests on plain page. */
 	@media (max-width: 768px), (pointer: coarse) {
+		.home-scene {
+			top: auto;
+			bottom: calc(var(--shell-dock-inset, 0px) + 40px);
+			height: 48%;
+			-webkit-mask-image: linear-gradient(transparent, #000 40%, #000 88%, transparent);
+			mask-image: linear-gradient(transparent, #000 40%, #000 88%, transparent);
+		}
 		.messages-container {
 			padding-top: calc(1.5rem + var(--shell-bar-inset, 0px));
 		}
 		.init-hero {
-			bottom: calc(46% + 24px);
+			top: calc(var(--shell-bar-inset, 0px) + 20px);
+			bottom: auto;
 			justify-content: flex-start;
 			padding: 0 24px;
 		}
 	}
 
 	@media (max-width: 768px), (pointer: coarse) {
-		/* 16px from the screen edge, the margin the bar and the quick-add
-		   menu share. While the + shows, the bar leaves room for it (48px
-		   and an 8px gap). */
+		/* 16px from the screen edge, the margin the door bar shares. */
 		.chat-input-wrapper {
 			padding-left: 16px;
 			padding-right: 16px;
-		}
-		.chat-input-wrapper.with-quick-add {
-			padding-right: 72px;
 		}
 		.chat-input-wrapper,
 		.chat-input-wrapper.is-empty {
 			bottom: 0;
 			transform: translateY(0);
-			/* Snug above the keys: the home-indicator gap collapses as the
-			   keyboard inset grows, so the pill hugs the keyboard when it's up
-			   and clears the indicator when it's not. */
-			padding-bottom: calc(
-				1rem + max(env(safe-area-inset-bottom) - var(--keyboard-inset, 0px), 0px)
+			/* Above the door bar while it shows (--shell-dock-inset, from
+			   MobileShell). The bar leaves with the keyboard up, and then the
+			   pill is snug above the keys: the home-indicator gap collapses
+			   as the keyboard inset grows. */
+			padding-bottom: max(
+				var(--shell-dock-inset, 0px),
+				calc(1rem + max(env(safe-area-inset-bottom) - var(--keyboard-inset, 0px), 0px))
 			);
 		}
 	}
