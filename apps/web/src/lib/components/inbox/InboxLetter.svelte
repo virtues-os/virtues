@@ -26,7 +26,7 @@
 	import type { ProjectSummary, TaskLink } from '$lib/api/client';
 	import type { InboxItem } from '$lib/inbox/items';
 	import { isReady } from '$lib/inbox/graph';
-	import { composeLetter, inSentence, letterStamp, type LetterRange } from '$lib/inbox/letter';
+	import { composeLetter, inSentence, letterStamp } from '$lib/inbox/letter';
 	import { EVENING_HOUR, eveningClose, laterDay, SETTLED_SAID, type Settled } from '$lib/inbox/letter-settle';
 	import { projectColor } from '$lib/sidebar/pin-colors';
 	import { tasksStore } from '$lib/stores/tasks.svelte';
@@ -61,7 +61,6 @@
 		onNew?: () => void;
 	} = $props();
 
-	const range: LetterRange = 'day';
 	/** The thing whose strip is open. */
 	let sel = $state<string | null>(null);
 	/** What you settled this visit, by key: the thing as it was, what became of it, and how to take it back. */
@@ -91,7 +90,6 @@
 	const letter = $derived(
 		composeLetter({
 			items: shownItems,
-			range,
 			now,
 			threadName: (id) => names.get(id) ?? items.map(threadOf).find((t) => t?.id === id)?.name ?? null,
 			threadOrder: threads.map((t) => t.id),
@@ -100,10 +98,17 @@
 	);
 
 	function namesOf(it: InboxItem): string[] {
-		// The names a title may start with: who and where the task is tied to.
-		// A thread's name is left out, since it is often a common word ("Move").
+		// The names a title may start with: who and where the task or the
+		// note is tied to. A thread's name is left out, since it is often a
+		// common word ("Move").
 		const out: string[] = [];
 		const t = it.task;
+		if (it.note && nameOf) {
+			for (const s of it.note.subjects) {
+				const m = s.match(/^\/(person|place|org|thing)\/(.+)$/);
+				if (m) out.push(nameOf({ kind: m[1] as TaskLink['kind'], id: m[2] }));
+			}
+		}
 		if (t && nameOf) {
 			const links: TaskLink[] = [...(t.also_about ?? [])];
 			if (t.person_id) links.push({ kind: 'person', id: t.person_id });
@@ -117,7 +122,7 @@
 	/** An answer counts once its question has left the Inbox, so a failed save shows the question again. */
 	const present = $derived(new Set(items.map((it) => it.key)));
 	const answered = $derived(said.filter((s) => !present.has(s.key)));
-	/** Nothing at all is waiting, in any range. */
+	/** Nothing at all is waiting. */
 	const empty = $derived(items.every((it) => it.reminded));
 	/** Everything there is waits on a reminder. The Inbox sends these only when it lists reminded things. */
 	const allReminded = $derived(items.length > 0 && empty);
@@ -186,7 +191,7 @@
 	}
 
 	// ── the evening close ──────────────────────────────────────────────────
-	const evening = $derived(range === 'day' && now.getHours() >= EVENING_HOUR);
+	const evening = $derived(now.getHours() >= EVENING_HOUR);
 	const todayKeys = $derived(new Set((letter.parts.find((p) => p.key === 'today')?.paras ?? []).flatMap((p) => p.pieces.flatMap((x) => (x.item ? [x.item.key] : [])))));
 	const closing = $derived.by(() => {
 		if (!evening) return '';
@@ -223,7 +228,7 @@
 	<div class="scroll">
 		{#if empty && !answered.length}
 			<article class="letter" aria-label="Letter">
-				<div class="stamp">{letterStamp('day', now)}</div>
+				<div class="stamp">{letterStamp(now)}</div>
 				{#if allReminded}
 					<h1 class="lede">Nothing needs you until a task you set for later comes back.</h1>
 					<p class="para first">The tasks you set for later come back to this letter on their day.</p>

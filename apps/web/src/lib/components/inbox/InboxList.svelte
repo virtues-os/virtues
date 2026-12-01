@@ -56,7 +56,8 @@
 	 * A phone has no pointer to hover with, so there a task starts with its
 	 * check, drawn as a ring in its thread's color, and ends with the
 	 * thread's icon and its day in a word or two (`shortWhen`). Pulling a
-	 * task's row to the right finishes it, and pulling it to the left opens
+	 * task's row to the right finishes it (a message's, an email's or an
+	 * invite's is Done), and pulling it to the left opens
 	 * its Later times; what letting go will do shows in the space the row
 	 * leaves.
 	 */
@@ -391,7 +392,10 @@
 	 */
 	function swipeStart(e: PointerEvent, it: InboxItem, canLater: boolean) {
 		if (!phone || e.pointerType !== 'touch' || !e.isPrimary || e.clientX <= EDGE_PX) return;
-		if (it.kind !== 'task' || !it.task || (swipe && !swipe.settling)) return;
+		// A task, or a message, an email or an invite: pulled right it is Done,
+		// pulled left its Later times open.
+		const swipes = (it.kind === 'task' && !!it.task) || !!it.waiting;
+		if (!swipes || (swipe && !swipe.settling)) return;
 		// Open Later times are placed against the window; a row that moves would carry them along.
 		if (later?.key === it.key || (e.target instanceof Element && e.target.closest('.later-at'))) return;
 		const id = e.pointerId;
@@ -544,7 +548,7 @@
 						{@const thread = threadOf(it)}
 						{@const mine = it.kind === 'task' && it.task}
 						{@const when = whenOf(it, s.name)}
-						{@const openUnder = !!under && !!(it.question || it.suggestion) && it.key === picked}
+						{@const openUnder = !!under && !!(it.question || it.suggestion || it.change || it.waiting) && it.key === picked}
 						{@const canLater = !!onLater && (!!it.task || !!it.waiting) && !it.reminded}
 						{@const answer = !phone && answerOf ? answerOf(it) : null}
 						{@const ghost = preview?.key === it.key && laterOpen(it.key) ? remindLabel(preview.when, new Date()) : null}

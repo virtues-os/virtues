@@ -603,10 +603,15 @@
 	{/if}
 
 	{#if showTasks}
-		{@render tasks?.(q ? query.trim() : '')}
-		{#if !q}
-			{#each taskChanges as c (c.id)}{@render change(c)}{/each}
-		{/if}
+		<section class="tasks" aria-label="Tasks">
+			<!-- Under the insights the tasks need a heading of their own, or they
+			     read as more insights. It hides when the thread has no tasks. -->
+			{#if show === 'all' && !q && (notes.length > 0 || pastNotes.length > 0)}<h3 class="kind tasks-head">Tasks</h3>{/if}
+			{@render tasks?.(q ? query.trim() : '')}
+			{#if !q}
+				{#each taskChanges as c (c.id)}{@render change(c)}{/each}
+			{/if}
+		</section>
 	{/if}
 
 	{#if show === 'all' && !q}
@@ -974,6 +979,9 @@
 	   the end; the ones you set aside are quieter. */
 	.insights {
 		margin: 0 0 12px;
+	}
+	.tasks:not(:has([data-task-id], .row.srv)) .tasks-head {
+		display: none;
 	}
 	.insights .kind {
 		margin-top: 0;

@@ -514,14 +514,16 @@
 	/** The menu a right-click on a row opens. */
 	function rowMenu(e: MouseEvent, it: InboxItem) {
 		const menu: ContextMenuItem[] = [];
+		/** "Don't bring…" closes the menu, under Open on its own. */
+		const dontBring: ContextMenuItem[] = [];
 		if ((it.task || it.waiting) && !it.reminded) menu.push({ id: 'later', label: 'Later', icon: 'mynaui:clock-circle', submenu: laterItems(it) });
 		if (it.waiting) {
-			if (it.waiting.open_url) menu.push({ id: 'open', label: 'Open', icon: 'mynaui:arrow-up-right', shortcut: 'E', action: () => answer(it) });
+			if (it.waiting.open_url) menu.push({ id: 'open-app', label: 'Open', icon: 'mynaui:arrow-up-right', shortcut: 'E', action: () => answer(it) });
 			menu.push({ id: 'done', label: 'Done', icon: 'mynaui:check', shortcut: 'X', action: () => void finish(it) });
 			const w = it.waiting;
 			const home = w.thread_id ? (threadById(w.thread_id)?.name ?? null) : null;
 			dontBringChoices(w, home).forEach((c, i) =>
-				menu.push({ id: `dont:${i}`, label: c.label, dividerBefore: i === 0, action: () => void waitingStore.dontBring(c.rule, c.label) }),
+				dontBring.push({ id: `dont:${i}`, label: c.label, dividerBefore: i === 0, action: () => void waitingStore.dontBring(c.rule, c.label) }),
 			);
 		}
 		if (it.kind === 'task' && it.task) menu.push({ id: 'done', label: 'Mark done', icon: 'mynaui:check', shortcut: 'X', action: () => finish(it) });
@@ -538,7 +540,8 @@
 				{ id: 'accept', label: 'Accept', icon: 'mynaui:check', action: () => void suggestionsStore.accept(c) },
 				{ id: 'not-now', label: 'Not now', icon: 'mynaui:x', action: () => void suggestionsStore.setAside(c) },
 			);
-		} else if (!it.question) menu.push({ id: 'open', label: 'Open on its own', icon: 'mynaui:arrow-up-right', shortcut: '↵', dividerBefore: menu.length > 0, action: () => openItem(it) });
+		} else if (!it.question && !it.waiting) menu.push({ id: 'open', label: 'Open on its own', icon: 'mynaui:arrow-up-right', shortcut: '↵', dividerBefore: menu.length > 0, action: () => openItem(it) });
+		menu.push(...dontBring);
 		if (menu.length === 0) return;
 		e.preventDefault();
 		contextMenu.show({ x: e.clientX, y: e.clientY }, menu);
@@ -772,7 +775,10 @@
 			pop = { kind: 'item', key, anchor: el };
 			return;
 		}
-		const under = !!(it.question || it.suggestion || it.change);
+		// A narrow pane, as on a phone, opens these under their row: a question,
+		// a suggestion, and a message, an email or an invite, which have no
+		// page of their own to go to.
+		const under = !!(it.question || it.suggestion || it.change || it.waiting);
 		if (!wide && under && pickedKey === key) {
 			choice = { kind: 'rest' };
 			return;
@@ -1114,6 +1120,8 @@
 	{:else if it.change}
 		{@const c = it.change}
 		<ChangeDetail change={c} compact onAccept={() => void suggestionsStore.accept(c)} onNotNow={() => void suggestionsStore.setAside(c)} />
+	{:else if it.waiting}
+		<WaitingDetail waiting={it.waiting} compact onDone={() => void finish(it)} onLater={(when) => void laterAt(it, when)} />
 	{/if}
 {/snippet}
 

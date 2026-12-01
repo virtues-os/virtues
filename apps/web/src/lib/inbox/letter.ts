@@ -8,26 +8,15 @@
  * things themselves, which the view draws as links. A question from your
  * server ends its paragraph, so the view can put its answers after it.
  *
- * The range picks how far the letter looks:
- *   day     what is for today or earlier, what your server noticed for
- *           today, and its questions
- *   week    adds tomorrow and the rest of the week through Sunday
- *   month   adds everything later and everything with no date
- * When your server needs a look to keep running, "Your server" closes the
- * letter.
+ * It is a letter about today. The Inbox hands it only what waits on you
+ * now: your tasks for today, the people waiting on your reply, what your
+ * server noticed, asks and suggests. When your server needs a look to keep
+ * running, "Your server" closes the letter.
  *
  * The letter never counts what is late and never says how long ago a day
  * was. A task whose day has passed is written as one you meant to do today.
  */
-import { fromIsoDay, taskDay } from '$lib/tasks/due';
 import type { InboxItem } from './items';
-
-// TODO(2026-12-01): migrate composeLetter to today only. The Letter now reads
-// only what waits on you today (InboxLetter), so the week and month ranges,
-// RANGE_LABEL and moreBeyond have no caller outside their tests.
-export const LETTER_RANGES = ['day', 'week', 'month'] as const;
-export type LetterRange = (typeof LETTER_RANGES)[number];
-export const RANGE_LABEL: Record<LetterRange, string> = { day: 'Day', week: 'Week', month: 'Month' };
 
 /** Plain words, or a thing the view draws as a link. */
 export type Piece = { text: string; item?: undefined } | { text: string; item: InboxItem };
@@ -39,7 +28,7 @@ export interface LetterPara {
 }
 
 export interface LetterPart {
-	key: 'today' | 'week' | 'later' | 'server';
+	key: 'today' | 'people' | 'server';
 	name: string;
 	paras: LetterPara[];
 }
@@ -162,6 +151,20 @@ function noticedPara(notes: InboxItem[], src: ComposeSource): LetterPara[] {
 	return [{ pieces }];
 }
 
+/**
+ * The changes your server suggests, each its own sentence as it wrote it:
+ * "Your server has a suggestion. Add a task to answer Nick's invite."
+ */
+function changePara(changes: InboxItem[]): LetterPara[] {
+	if (!changes.length) return [];
+	const pieces: Piece[] = [{ text: changes.length === 1 ? 'Your server has a suggestion. ' : 'Your server has suggestions. ' }];
+	changes.forEach((it, i) => {
+		if (i > 0) pieces.push({ text: ' ' });
+		pieces.push({ text: capital(bare(it.change?.sentence || it.title)), item: it }, { text: '.' });
+	});
+	return [{ pieces }];
+}
+
 /** A thread your server suggests you start. */
 function suggestionPara(suggestions: InboxItem[]): LetterPara[] {
 	if (!suggestions.length) return [];
@@ -178,43 +181,45 @@ function questionParas(questions: InboxItem[]): LetterPara[] {
 	});
 }
 
-const WEEKDAY = (d: string) => fromIsoDay(d).toLocaleDateString('en-US', { weekday: 'long' });
-const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
-const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-
-/** The rest of the week's tasks, a sentence per day: "On Thursday you plan to …". */
-function weekTasks(tasks: InboxItem[], src: ComposeSource): LetterPara[] {
-	if (!tasks.length) return [];
-	const tomorrow = iso(addDays(src.now, 1));
-	const days = new Map<string, InboxItem[]>();
-	for (const it of tasks) {
-		const d = (it.task && taskDay(it.task)) ?? '';
-		days.set(d, [...(days.get(d) ?? []), it]);
-	}
-	const pieces: Piece[] = [];
-	[...days].sort((a, b) => a[0].localeCompare(b[0])).forEach(([day, rows], i) => {
-		if (i > 0) pieces.push({ text: ' ' });
-		const when = !day ? 'This week' : day === tomorrow ? 'Tomorrow' : `On ${WEEKDAY(day)}`;
-		pieces.push(...taskSentences(rows, `${when} you plan to `, 'You also plan to ', src.names));
-	});
-	return [{ pieces }];
+/**
+ * An invite's day as the letter says it: "today", "tomorrow", "on Friday"
+ * within the week, and the date beyond it.
+ */
+function inviteDay(at: Date, now: Date): string {
+	const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+	const ahead = Math.round((day(at) - day(now)) / 86_400_000);
+	if (ahead <= 0) return 'today';
+	if (ahead === 1) return 'tomorrow';
+	if (ahead < 7) return `on ${at.toLocaleDateString('en-US', { weekday: 'long' })}`;
+	return `on ${at.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}`;
 }
 
-/** Later tasks: the dated ones first, then the ones with no date. */
-function laterTasks(tasks: InboxItem[], src: ComposeSource): LetterPara[] {
-	const dated = tasks.filter((it) => it.task && taskDay(it.task));
-	const undated = tasks.filter((it) => !(it.task && taskDay(it.task)));
-	const out: LetterPara[] = [];
-	if (dated.length) out.push({ pieces: taskSentences(dated, 'Further out, you plan to ', 'You also plan to ', src.names) });
-	if (undated.length) {
-		out.push({ pieces: chunks(undated, PER_SENTENCE).flatMap((run, i) => [
-			...(i > 0 ? [{ text: ' ' }] : []),
-			{ text: i === 0 ? 'With no date yet, you want to ' : 'You also want to ' },
-			...listOf(run, (it) => inSentence(it.title, src.names(it))),
-			{ text: '.' },
-		]) });
-	}
-	return out;
+/** Their words in quotes, ending the sentence: a request with no mark of its own gets a period. */
+const quoted = (words: string) => {
+	const t = words.trim();
+	return `“${/[.!?…]$/.test(t) ? t : `${t}.`}”`;
+};
+
+/**
+ * The people waiting on your reply, each in a sentence of their own, with
+ * their words as they wrote them. "Maya wrote “Does Sunday still work?”"
+ */
+function peoplePara(waiting: InboxItem[], now: Date): LetterPara[] {
+	if (!waiting.length) return [];
+	const pieces: Piece[] = [];
+	waiting.forEach((it, i) => {
+		const w = it.waiting!;
+		if (i > 0) pieces.push({ text: ' ' });
+		if (w.kind === 'invite') {
+			pieces.push({ text: `${w.who} invited you to ` }, { text: inSentence(w.title, [w.who]), item: it }, { text: ` ${inviteDay(new Date(w.occurred_at), now)}.` });
+		} else if (w.kind === 'email') {
+			const subject = w.title.replace(/^(?:(?:re|fwd?|aw)\s*:\s*)+/i, '');
+			pieces.push({ text: `${w.who} wrote back about ` }, { text: inSentence(subject, [w.who]), item: it }, { text: '.' });
+		} else {
+			pieces.push({ text: `${w.who} wrote ` }, { text: quoted(w.title), item: it });
+		}
+	});
+	return [{ pieces }];
 }
 
 /**
@@ -231,46 +236,30 @@ function serverPara(needs: InboxItem[]): LetterPara[] {
 	return [{ pieces: [{ text: 'A few things on your server ' }, { text: 'need a look', item: needs[0] }, { text: '.' }] }];
 }
 
-/**
- * The days the letter covers, in words. Week runs from today through
- * Sunday, and on a Sunday through tomorrow, since tomorrow is always in it.
- * Month has no end, since it holds everything later and everything with no
- * date.
- */
-export function letterStamp(range: LetterRange, now: Date): string {
-	const day = (d: Date) => d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
-	if (range === 'day') return day(now);
-	if (range === 'week') return `${day(now)} to ${day(addDays(now, (7 - now.getDay()) % 7 || 1))}`;
-	return `From ${day(now)} on`;
+/** The day the letter is for, in words: "Tuesday, November 24". */
+export function letterStamp(now: Date): string {
+	return now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
 }
 
-const SPAN: Record<LetterRange, { about: string; holds: string; none: string }> = {
-	day: { about: 'Today is mostly about', holds: 'Here is what today holds.', none: 'Nothing is set for today.' },
-	week: { about: 'This week is mostly about', holds: 'Here is what this week holds.', none: 'Nothing is set for this week.' },
-	month: { about: 'What is ahead is mostly about', holds: 'Here is everything ahead.', none: 'Nothing is set from today on.' },
-};
-
 /**
- * The lede: the one or two threads the range is mostly about, in the
- * owner's thread order when two tie. They are named only when they hold
- * more than half of what the range shows. Otherwise it says what the range
- * holds, and with nothing for the range, it says so.
+ * The lede: the one or two threads today is mostly about, in the owner's
+ * thread order when two tie. They are named only when they hold more than
+ * half of what the letter shows. Otherwise it says what today holds, and
+ * with nothing, it says so.
  */
-function lede(range: LetterRange, inRange: InboxItem[], src: ComposeSource): string {
-	const span = SPAN[range];
-	if (!inRange.length) return span.none;
+function lede(inRange: InboxItem[], src: ComposeSource): string {
+	if (!inRange.length) return 'Nothing is set for today.';
 	const tally = new Map<string, number>();
 	for (const it of inRange) if (it.threadId) tally.set(it.threadId, (tally.get(it.threadId) ?? 0) + 1);
 	const order = (id: string) => (src.threadOrder.indexOf(id) < 0 ? Infinity : src.threadOrder.indexOf(id));
 	const top = [...tally].sort((a, b) => b[1] - a[1] || order(a[0]) - order(b[0])).slice(0, 2);
 	const covered = top.reduce((n, [, c]) => n + c, 0);
-	if (!top.length || covered * 2 <= inRange.length) return span.holds;
-	return `${span.about} ${top.map(([id]) => threadLabel(id, src)).join(' and ')}.`;
+	if (!top.length || covered * 2 <= inRange.length) return 'Here is what today holds.';
+	return `Today is mostly about ${top.map(([id]) => threadLabel(id, src)).join(' and ')}.`;
 }
 
 export interface ComposeSource {
 	items: InboxItem[];
-	range: LetterRange;
 	now: Date;
 	/** An active thread's name, or null. */
 	threadName: (id: string) => string | null;
@@ -281,56 +270,29 @@ export interface ComposeSource {
 }
 
 /**
- * The letter for a range. A thing you asked to be reminded of later stays
- * out until its reminder. Questions and suggested threads are written into
- * Today whatever their ring, since they wait on you now.
+ * The letter for today. A thing you asked to be reminded of later stays out
+ * until its reminder. Today holds your tasks, what your server noticed and
+ * suggests, and its questions; the people waiting on you have a part of
+ * their own.
  */
 export function composeLetter(src: ComposeSource): Letter {
-	const { range, now } = src;
 	const items = src.items.filter((it) => !it.reminded);
 	const asks = items.filter((it) => it.question);
 	const suggestions = items.filter((it) => it.suggestion);
 	const needs = items.filter((it) => it.attention);
-	const rest = items.filter((it) => !it.question && !it.suggestion && !it.attention);
+	const waiting = items.filter((it) => it.waiting);
+	const rest = items.filter((it) => !it.question && !it.suggestion && !it.attention && !it.waiting);
 	const tasks = rest.filter((it) => it.kind === 'task');
-	const notes = rest.filter((it) => it.kind === 'insight');
-	const at = (ring: (r: number) => boolean) => ({ tasks: tasks.filter((it) => ring(it.ring)), notes: notes.filter((it) => ring(it.ring)) });
+	const changes = rest.filter((it) => it.change);
+	const notes = rest.filter((it) => it.kind === 'insight' && !it.change);
 
-	const today = at((r) => r <= 1);
 	const parts: LetterPart[] = [];
-	const todayParas = [
-		...todayTasks(today.tasks, src),
-		...noticedPara(today.notes, src),
-		...suggestionPara(suggestions),
-		...questionParas(asks),
-	];
+	const todayParas = [...todayTasks(tasks, src), ...noticedPara(notes, src), ...changePara(changes), ...suggestionPara(suggestions), ...questionParas(asks)];
 	if (todayParas.length) parts.push({ key: 'today', name: 'Today', paras: todayParas });
-
-	const week = at((r) => r === 2);
-	if (range !== 'day') {
-		const paras = [...weekTasks(week.tasks, src), ...noticedPara(week.notes, src)];
-		if (paras.length) parts.push({ key: 'week', name: 'This week', paras });
-	}
-	const later = at((r) => r === 3);
-	if (range === 'month') {
-		const paras = [...laterTasks(later.tasks, src), ...noticedPara(later.notes, src)];
-		if (paras.length) parts.push({ key: 'later', name: 'Later', paras });
-	}
+	const people = peoplePara(waiting, src.now);
+	if (people.length) parts.push({ key: 'people', name: 'Waiting on you', paras: people });
 	const server = serverPara(needs);
 	if (server.length) parts.push({ key: 'server', name: 'Your server', paras: server });
 
-	const shown = [...today.tasks, ...today.notes, ...suggestions, ...asks];
-	if (range !== 'day') shown.push(...week.tasks, ...week.notes);
-	if (range === 'month') shown.push(...later.tasks, ...later.notes);
-	return { stamp: letterStamp(range, now), lede: lede(range, shown, src), parts };
-}
-
-/**
- * Whether the range leaves things out that a wider range would show, so a
- * quiet day can point to the week.
- */
-export function moreBeyond(items: InboxItem[], range: LetterRange): boolean {
-	if (range === 'month') return false;
-	const limit = range === 'day' ? 1 : 2;
-	return items.some((it) => !it.reminded && !it.attention && !it.question && !it.suggestion && (it.kind === 'task' || it.kind === 'insight') && it.ring > limit);
+	return { stamp: letterStamp(src.now), lede: lede([...tasks, ...notes, ...changes, ...suggestions, ...asks, ...waiting], src), parts };
 }

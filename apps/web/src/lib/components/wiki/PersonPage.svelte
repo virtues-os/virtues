@@ -24,7 +24,8 @@
 	import { updatePerson, samePeople, mergePerson, type SamePersonApi } from "$lib/wiki/api";
 	import { reloadApp } from "$lib/reload";
 	import TextAction from "$lib/components/TextAction.svelte";
-	import { uploadMedia } from "$lib/api/client";
+	import { addInboxRule, getInboxRules, removeInboxRule, uploadMedia, type InboxRule } from "$lib/api/client";
+	import { waitingStore } from "$lib/stores/waiting.svelte";
 	import { contextMenu } from "$lib/stores/contextMenu.svelte";
 	import PersonPicture from "./PersonPicture.svelte";
 
@@ -223,6 +224,54 @@
 		else mergeError = `Your server couldn't merge ${other.name} into ${page.name}. Try again.`;
 	}
 
+	// ── their mail in your Inbox ──────────────────────────────────────────
+	// Mail from someone comes to your Inbox only in a conversation you wrote
+	// in. "Bring all of it" is a rule your server keeps (`app_inbox_rules`):
+	// every new email from them comes in. The line reads every rule that
+	// touches their mail, by this person or by one of their addresses, so a
+	// "Don't bring…" chosen in the Inbox shows here too.
+	let rules = $state<InboxRule[] | null>(null);
+	let mailBusy = $state(false);
+	let mailError = $state<string | null>(null);
+
+	const addresses = $derived((page.emails ?? []).map((e) => e.trim().toLowerCase()));
+	const theirs = (r: InboxRule) =>
+		r.kind === "email" && !r.thread_id && (r.person_id === page.id || (!!r.sender && addresses.includes(r.sender)));
+	const bringRules = $derived((rules ?? []).filter((r) => r.bring && theirs(r)));
+	const keepRules = $derived((rules ?? []).filter((r) => !r.bring && theirs(r)));
+	/** "Don't bring mail waiting on a reply": none of their mail comes unless you bring it. */
+	const keepAll = $derived((rules ?? []).some((r) => !r.bring && r.kind === "email" && !r.thread_id && !r.person_id && !r.sender));
+
+	async function loadRules(id: string) {
+		try {
+			const all = await getInboxRules();
+			if (page.id === id) rules = all;
+		} catch {
+			// A server without the rules route draws no Inbox row.
+		}
+	}
+	$effect(() => {
+		const id = page.id;
+		rules = null;
+		void loadRules(id);
+	});
+
+	/** Bring all their mail, or stop: the rules that say otherwise go. */
+	async function setMail(bring: boolean) {
+		mailBusy = true;
+		mailError = null;
+		try {
+			for (const r of bring ? keepRules : bringRules) await removeInboxRule(r.id);
+			if (bring) await addInboxRule({ kind: "email", person_id: page.id, bring: true });
+			void waitingStore.load();
+		} catch {
+			mailError = "Your server couldn't change that. Try again.";
+		} finally {
+			await loadRules(page.id);
+			mailBusy = false;
+		}
+	}
+
 	/** "1948 – 2019" under the name once a death is recorded; birthday alone
 	 *  stays where it was (the About list). */
 	const lifespan = $derived.by(() => {
@@ -384,6 +433,27 @@
 								</dd>
 							</div>
 						{/if}
+						{#if page.emails?.length && rules}
+							<div class="info-row">
+								<dt>Inbox</dt>
+								<dd>
+									{#if keepRules.length}
+										You asked your Inbox not to bring mail from {page.name}.
+										<TextAction inline loading={mailBusy} onclick={() => setMail(true)}>Bring all of it</TextAction>
+									{:else if bringRules.length}
+										Every new email from {page.name} comes to your Inbox.
+										<TextAction inline loading={mailBusy} onclick={() => setMail(false)}>Stop</TextAction>
+									{:else if keepAll}
+										You asked your Inbox not to bring mail, so none from {page.name} comes in.
+										<TextAction inline loading={mailBusy} onclick={() => setMail(true)}>Bring all of it</TextAction>
+									{:else}
+										Mail from {page.name} comes to your Inbox when you wrote in the conversation.
+										<TextAction inline loading={mailBusy} onclick={() => setMail(true)}>Bring all of it</TextAction>
+									{/if}
+									{#if mailError}<p class="mail-error" role="alert">{mailError}</p>{/if}
+								</dd>
+							</div>
+						{/if}
 						{#if page.phones && page.phones.length > 0}
 							<div class="info-row">
 								<dt>Phone</dt>
@@ -458,6 +528,11 @@
 </div>
 
 <style>
+	.mail-error {
+		margin: 4px 0 0;
+		color: var(--color-error);
+	}
+
 	.person-page-layout {
 		display: flex;
 		height: 100%;

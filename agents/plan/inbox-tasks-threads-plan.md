@@ -1,8 +1,8 @@
 # Inbox, Tasks and Threads: one home each
 
 **Status:** open. Slices 1 and 4 are built on `wave` (2026-11-30), slice 0 is
-done and slices 2, 3, 5 and 6 are built (2026-12-01); slices 7 to 9 are not
-started. Written 2026-11-30 against `wave`, and revised the same day
+done and slices 2, 3, 5, 6 and 7 are built (2026-12-01), with slice 6's
+"Bring all of it"; slices 8 and 9 are not started. Written 2026-11-30 against `wave`, and revised the same day
 after an audit of the first draft.
 
 Today the Inbox is the only home for tasks and insights. It lists every open
@@ -171,11 +171,20 @@ because Maya is linked to Marathon in April.", then the controls: Don't bring
 messages from Maya, Don't bring messages for this thread, Don't bring messages
 waiting on a reply.
 
-### Two places to change what comes
+### Three places to change what comes
 
-1. The ⋯ menu on an item.
-2. Settings → Inbox, which lists what you have told your Inbox, newest first,
-   each with Undo. It starts empty.
+1. The ⋯ menu on an item, and its row's right-click menu: "Don't bring…".
+2. A person's page: "Bring all of it" brings every new email from them, even
+   in a conversation you never wrote in. Mail that never comes in has no row
+   to right-click, so the person's page is where this is set. It covers mail
+   only; messages keep rule B.
+3. Settings → Inbox, which lists what you have told your Inbox, newest first,
+   each with Remove. It starts empty.
+
+A bring rule wins over a rule for the whole kind or a thread, so "Don't bring
+mail" with "Bring mail from David" brings only David's. A rule that keeps out
+one person or sender wins over a bring rule. Adding a rule for one person
+removes the opposite rule for them, and Undo puts it back.
 
 There are no switches per source. Turning a whole kind off is a rule made from
 the ⋯ menu, and it shows in the Settings list like any other. The per-thread
@@ -245,7 +254,10 @@ state that [thread-agent-plan.md](thread-agent-plan.md) calls Triage means
 ### The Letter
 
 The Letter reads the same items as the List, so it is a letter about today.
-Its Week and Month ranges go.
+Its Week and Month ranges go. The people waiting on you have a part of their
+own, "Waiting on you": "Maya wrote “Does Sunday still work?”", "David
+Okafor wrote back about the lease.", "Nick invited you to dinner on
+Saturday." Each names the item as a link, as the rest of the letter does.
 
 ## Open decisions
 
@@ -325,9 +337,9 @@ Each has a default, which is what gets built if nothing else is said.
    message, an email or an invite, and a row's answer and Later show on
    the row you point at and the chosen row. An insight is set aside, with
    no toast, once you move from it. The Letter reads only today's list.
-   Not built: a person's or a thread's own "Bring to my Inbox", the ⋯
-   menu's controls (slice 6 adds them; the menu holds the reason only),
-   answering an invite from Virtues (Open goes to the calendar).
+   Not built: a thread's own "Bring to my Inbox" (a person's is built with
+   slice 6), the ⋯ menu's controls (slice 6 adds them; the menu holds the
+   reason only), answering an invite from Virtues (Open goes to the calendar).
 4. **Threads.** One line per thread on the Threads page. Insights above Tasks
    on the thread page, marked "In your Inbox" until opened.
    **Built 2026-11-30.** A Threads row's line is the thread's newest live
@@ -361,14 +373,38 @@ Each has a default, which is what gets built if nothing else is said.
    menu "Don't bring … from {person}", "… for {thread}" and the whole
    kind; the toast's Undo removes the rule; Settings → Assistant lists the
    rules with Remove. Rules cover messages, mail and invites; insights and
-   suggestions keep the controls they had. Not built: "Bring to my Inbox"
-   on a person's page.
+   suggestions keep the controls they had. **"Bring all of it" built
+   2026-12-01:** migration 0145 adds `is_bring` to `app_inbox_rules`; a
+   bring rule names mail and one person or sender. The person page's
+   Contact list has an Inbox row with "Bring all of it" and Stop.
 7. **The phone.** The Inbox in the phone's layout, where most messages get
    answered: swipe one way for the answer and the other for Later, and Open in
    Messages as a link into the Messages app.
+   **Built 2026-12-01.** In a narrow pane, as on a phone, a message, an
+   email or an invite opens under its row (a compact `WaitingDetail`) with
+   its last turns, Open, Done and Later; tapping it again closes it. A
+   waiting row swipes like a task's: pulled right it is Done, pulled left
+   its Later times open. Done is the right swipe, not Open, so a swipe
+   never leaves the app; Open in Messages is one tap inside the row.
+   Also done with it: the Letter's week and month code is gone, the Letter
+   has its "Waiting on you" part, a note from your server that starts with
+   a name keeps the name's capital in the Letter, and a waiting row's
+   right-click menu opens again (it had two items with one id, and the
+   menu failed to draw). A check of the build against the canvas and a
+   review on 2026-12-01 fixed: the thread page's tasks get a "Tasks"
+   heading under the insights; the Letter ends a quoted request with a
+   period, says "today", "tomorrow", a weekday or a date for an invite, and
+   writes the changes your server suggests as their own sentences; a
+   person's mail is found whatever case their address is stored in; a rule
+   for one person beats a bring rule; mail you asked to bring offers only
+   "Don't bring mail from …"; the person page's line reads every rule that
+   touches their mail.
 8. **Notifications.** After open decision 5. A push needs phase 2 of
-   [reminders-plan.md](reminders-plan.md); nothing sends today.
-9. **Slack, live.** After open decision 6.
+   [reminders-plan.md](reminders-plan.md); nothing sends today. Blocked on
+   the owner: Push turned on for the app in Apple's developer portal, and
+   the route that signs a push.
+9. **Slack, live.** After open decision 6. Blocked on Slack: the app's
+   Marketplace review.
 
 ## Considered, not in the slices
 

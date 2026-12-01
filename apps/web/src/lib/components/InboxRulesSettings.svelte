@@ -1,9 +1,10 @@
 <script lang="ts">
 	/**
 	 * What you told your Inbox, newest first: each "Don't bring…" you chose
-	 * from an item's ⋯ menu or its row menu (`app_inbox_rules`). Remove takes
-	 * a rule back, and whatever it kept out comes back if it still waits on
-	 * you. The list starts empty; there is nothing to set up here.
+	 * from an item's ⋯ menu or its row menu, and each "Bring all of it" from a
+	 * person's page (`app_inbox_rules`). Remove takes a rule back, and your
+	 * Inbox goes back to what it brings on its own. The list starts empty;
+	 * there is nothing to set up here.
 	 */
 	import { onMount } from 'svelte';
 	import { getInboxRules, removeInboxRule, type InboxRule } from '$lib/api/client';
@@ -43,8 +44,8 @@
 	<section>
 		<h2 class="settings-label">What you told your Inbox</h2>
 		<p class="sec-hint">
-			Choose "Don't bring…" in a message's, an email's or an invite's ⋯ menu, and it shows here. Remove one to let those
-			back in.
+			Choose "Don't bring…" in a message's, an email's or an invite's ⋯ menu, or bring all of someone's mail from their
+			page, and it shows here. Remove one to go back to what your Inbox brings on its own.
 		</p>
 		{#if loaded && rules.length === 0}
 			<p class="empty">Nothing yet.</p>

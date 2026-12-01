@@ -12,6 +12,7 @@ import { toast } from 'svelte-sonner';
 import {
 	addInboxRule,
 	ApiError,
+	getInboxRules,
 	getWaiting,
 	markWaitingDone,
 	removeInboxRule,
@@ -91,10 +92,17 @@ class WaitingStore {
 
 	/**
 	 * Don't bring: a rule your server keeps. Whatever it covers leaves now,
-	 * and the toast's Undo removes the rule. Settings lists it too.
+	 * and the toast's Undo removes the rule. Settings lists it too. Your
+	 * server drops a "Bring all of it" for the same person when this is
+	 * added, so Undo puts that back.
 	 */
 	async dontBring(rule: NewInboxRule, label: string): Promise<void> {
 		try {
+			const replaced = rule.thread_id
+				? undefined
+				: (await getInboxRules()).find(
+						(r) => r.bring && r.kind === rule.kind && !r.thread_id && r.person_id === (rule.person_id ?? null) && r.sender === (rule.sender?.toLowerCase() ?? null),
+					);
 			const saved = await addInboxRule(rule);
 			await this.load();
 			toast("You won't see these in your Inbox", {
@@ -103,6 +111,7 @@ class WaitingStore {
 					label: 'Undo',
 					onClick: () =>
 						void removeInboxRule(saved.id)
+							.then(() => (replaced ? addInboxRule(replaced) : undefined))
 							.then(() => this.load())
 							.catch(() => toast.error("Your server couldn't undo that", { description: 'Remove it in Settings, under Assistant' })),
 				},

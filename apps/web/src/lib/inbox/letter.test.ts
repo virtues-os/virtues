@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { Task } from '$lib/api/client';
+import type { Task, Waiting } from '$lib/api/client';
 import type { InboxItem } from './items';
-import { composeLetter, inSentence, letterStamp, moreBeyond, type Letter, type LetterRange } from './letter';
+import { composeLetter, inSentence, letterStamp, type Letter } from './letter';
 import type { Question } from './questions';
 
 // Tuesday, November 24, 2026, mid-morning.
@@ -51,15 +51,24 @@ const attention: InboxItem = {
 	attention: { key: 'backup', kind: 'backup', title: 'Your server has no backup', body: '', route: '/settings' },
 };
 
-function letter(items: InboxItem[], range: LetterRange = 'day', now = NOW): Letter {
+const waiting = (key: string, kind: Waiting['kind'], who: string, title: string, occurred_at = '2026-11-24T09:00:00Z'): InboxItem => ({
+	key: `waiting:${key}`,
+	kind: 'needs',
+	ring: 0,
+	title,
+	meta: who,
+	threadId: null,
+	waiting: { key, kind, who, title, occurred_at } as Waiting,
+});
+
+function letter(items: InboxItem[], now = NOW): Letter {
 	return composeLetter({
 		items,
-		range,
 		now,
 		threadName: (id) => THREADS[id] ?? null,
 		threadOrder: ['move', 'bread', 'blank'],
 		// Only people, places and organizations: a thread's name is often a common word.
-		names: (it) => (it.task?.person_id === 'p_rosa' ? ['Rosa Street'] : []),
+		names: (it) => (it.task?.person_id === 'p_rosa' ? ['Rosa Street'] : it.note?.subjects.includes('/person/p_david') ? ['David Okafor'] : []),
 	});
 }
 
@@ -115,7 +124,7 @@ describe('composeLetter', () => {
 		]);
 	});
 
-	it('names threads in the lede only when they hold more than half the range', () => {
+	it('names threads in the lede only when they hold more than half of the letter', () => {
 		const mostly = letter([task('a', 'Confirm the movers', 1, { thread: 'move' }), task('b', 'Pack the kitchen', 1, { thread: 'move' }), task('c', 'Water the plants', 1)]);
 		expect(mostly.lede).toBe('Today is mostly about Moving to the new apartment.');
 		const half = letter([task('a', 'Confirm the movers', 1, { thread: 'move' }), task('b', 'Water the plants', 1)]);
@@ -157,20 +166,58 @@ describe('composeLetter', () => {
 		expect(l.parts[0].paras[1].ask?.key).toBe('ask:place:p1');
 	});
 
-	it('closes with what your server needs, in every range', () => {
-		for (const range of ['day', 'week', 'month'] as const) {
-			expect(said(letter([attention], range), 'server')).toEqual(['Your server has no backup.']);
-			const second: InboxItem = { ...attention, key: 'attention:sync', title: 'Weather sync did not finish its last run' };
-			expect(said(letter([attention, second], range), 'server')).toEqual(['A few things on your server need a look.']);
-		}
+	it("keeps the capital of a name that starts your server's note", () => {
+		const david = note('n', 'David Okafor replied about the lease.', 1);
+		david.note!.subjects = ['/person/p_david'];
+		const l = letter([david, note('m', 'The movers come at nine.', 1)]);
+		expect(said(l, 'today')).toEqual(['Your server noticed that David Okafor replied about the lease. It also noticed that the movers come at nine.']);
 	});
 
-	it('leaves the week and later out of a day, and adds them as the range widens', () => {
-		const items = [task('w', 'Return the ladder', 2, { due: '2026-11-26' }), task('t', 'Renew the library card', 2, { due: '2026-11-25' }), task('l', 'Fix the hallway door', 3)];
-		expect(letter(items, 'day').parts).toEqual([]);
-		expect(letter(items, 'day').lede).toBe('Nothing is set for today.');
-		expect(said(letter(items, 'week'), 'week')).toEqual(['Tomorrow you plan to renew the library card. On Thursday you plan to return the ladder.']);
-		expect(said(letter(items, 'month'), 'later')).toEqual(['With no date yet, you want to fix the hallway door.']);
+	it('ends a quoted request with a period, and dates an invite by how far ahead it is', () => {
+		const l = letter([
+			waiting('m1', 'message', 'Maya', 'Can you sign page two by Friday'),
+			waiting('i1', 'invite', 'Nick', 'Lunch', new Date(2026, 10, 24, 13).toISOString()),
+			waiting('i2', 'invite', 'Nick', 'Dinner', new Date(2026, 10, 25, 19).toISOString()),
+			waiting('i3', 'invite', 'Nick', 'The party', new Date(2026, 11, 15, 19).toISOString()),
+		]);
+		expect(said(l, 'people')).toEqual([
+			'Maya wrote “Can you sign page two by Friday.” Nick invited you to lunch today. Nick invited you to dinner tomorrow. Nick invited you to the party on Tuesday, December 15.',
+		]);
+	});
+
+	it('writes the changes your server suggests as its own sentences', () => {
+		const change: InboxItem = {
+			key: 'change:s1',
+			kind: 'insight',
+			ring: 2,
+			title: 'David replied about the lease, so add a task to answer him.',
+			meta: '',
+			threadId: null,
+			change: { id: 's1', sentence: 'David replied about the lease, so add a task to answer him.' } as InboxItem['change'],
+		};
+		expect(said(letter([change]), 'today')).toEqual(['Your server has a suggestion. David replied about the lease, so add a task to answer him.']);
+	});
+
+	it('closes with what your server needs', () => {
+		expect(said(letter([attention]), 'server')).toEqual(['Your server has no backup.']);
+		const second: InboxItem = { ...attention, key: 'attention:sync', title: 'Weather sync did not finish its last run' };
+		expect(said(letter([attention, second]), 'server')).toEqual(['A few things on your server need a look.']);
+	});
+
+	it('writes the people waiting on you in a part of their own, with their words', () => {
+		const l = letter([
+			task('a', 'Call the dentist', 1),
+			waiting('m1', 'message', 'Maya', 'Does Sunday still work?'),
+			waiting('e1', 'email', 'David Okafor', 'Re: Lease renewal.'),
+			waiting('i1', 'invite', 'Nick', 'Board game night', new Date(2026, 10, 27, 19).toISOString()),
+		]);
+		expect(l.parts.map((p) => p.key)).toEqual(['today', 'people']);
+		expect(said(l, 'people')).toEqual([
+			'Maya wrote “Does Sunday still work?” David Okafor wrote back about lease renewal. Nick invited you to board game night on Friday.',
+		]);
+		const linked = l.parts[1].paras[0].pieces.filter((p) => p.item).map((p) => p.item!.key);
+		expect(linked).toEqual(['waiting:m1', 'waiting:e1', 'waiting:i1']);
+		expect(l.lede).toBe('Here is what today holds.');
 	});
 
 	it('never counts days or calls a task late', () => {
@@ -186,16 +233,8 @@ describe('composeLetter', () => {
 	});
 });
 
-describe('letterStamp and moreBeyond', () => {
-	it('stamps the day, today through Sunday, and everything from today on', () => {
-		expect(letterStamp('day', NOW)).toBe('Tuesday, November 24');
-		expect(letterStamp('week', NOW)).toBe('Tuesday, November 24 to Sunday, November 29');
-		expect(letterStamp('week', new Date(2026, 10, 29, 10, 0))).toBe('Sunday, November 29 to Monday, November 30');
-		expect(letterStamp('month', NOW)).toBe('From Tuesday, November 24 on');
-	});
-	it('knows when a wider range holds more', () => {
-		const later = [task('l', 'Fix the hallway door', 3)];
-		expect(moreBeyond(later, 'day')).toBe(true);
-		expect(moreBeyond(later, 'month')).toBe(false);
+describe('letterStamp', () => {
+	it('stamps the day', () => {
+		expect(letterStamp(NOW)).toBe('Tuesday, November 24');
 	});
 });

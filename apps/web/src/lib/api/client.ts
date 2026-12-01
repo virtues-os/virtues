@@ -1194,6 +1194,8 @@ export interface Waiting {
 	thread_id: string | null;
 	/** Why it is here, in one sentence. */
 	why: string;
+	/** Here only because you asked to bring mail from its sender. */
+	brought: boolean;
 	/** Where to answer it: Messages, Gmail or the calendar. */
 	open_url: string | null;
 	turns: WaitingTurn[];
@@ -1231,12 +1233,14 @@ export interface InboxRule {
 	person_id: string | null;
 	sender: string | null;
 	thread_id: string | null;
-	/** "Don't bring messages from Maya". */
+	/** Bring this person's mail, rather than keep it out. Mail only, from one person or sender. */
+	bring: boolean;
+	/** "Don't bring messages from Maya", "Bring mail from David Okafor". */
 	sentence: string;
 	created_at: string;
 }
 
-export type NewInboxRule = Pick<InboxRule, 'kind'> & Partial<Pick<InboxRule, 'person_id' | 'sender' | 'thread_id'>>;
+export type NewInboxRule = Pick<InboxRule, 'kind'> & Partial<Pick<InboxRule, 'person_id' | 'sender' | 'thread_id' | 'bring'>>;
 
 export function getInboxRules(): Promise<InboxRule[]> {
 	return apiGet<InboxRule[]>('/inbox/rules');
