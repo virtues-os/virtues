@@ -128,10 +128,37 @@ pub async fn run_skill(
     payload: Option<&serde_json::Value>,
 ) -> Result<SkillRunResult> {
     match prepare_run(deps, skill_id, trigger, false).await? {
-        PrepareOutcome::Early(result) => Ok(result),
+        PrepareOutcome::Early(result) => {
+            if trigger == "webhook" && result.summary == STILL_RUNNING {
+                if let Some(channels) = push_channels(payload) {
+                    owe_signals(deps, skill_id, channels).await;
+                }
+            }
+            Ok(result)
+        }
         PrepareOutcome::Ready { action, run_id, batch } => {
             let payload = payload.cloned();
             Ok(execute_prepared(deps.clone(), action, run_id, trigger.to_string(), payload, batch).await)
+        }
+    }
+}
+
+/// The channel ids of a change signal's run (`scheduler::google_push`).
+fn push_channels(payload: Option<&serde_json::Value>) -> Option<&Vec<serde_json::Value>> {
+    payload?.get("push_channels")?.as_array().filter(|a| !a.is_empty())
+}
+
+/// Keep a change signal that found its skill running, so the skill runs
+/// again with it when the run ends. Every signal that arrives meanwhile goes
+/// to that one run.
+async fn owe_signals(deps: &RunnerDeps, skill_id: &str, channels: &[serde_json::Value]) {
+    owe(skill_id, channels);
+    // The run may have ended between the busy check and the line above, and
+    // its end would then have found nothing to start.
+    if !skills::has_active_run(&deps.db, skill_id).await.unwrap_or(true) {
+        let owed = START_AGAIN.lock().expect("start-again map").remove(skill_id);
+        if let Some(owed) = owed {
+            start_again(deps, skill_id, owed);
         }
     }
 }
@@ -271,7 +298,7 @@ async fn prepare_run(
         // A start that names another skill's run is not repeated by a clock,
         // so it is kept and made again when the run going now ends.
         if trigger == "after" {
-            START_AGAIN.lock().expect("start-again set").insert(action.id.clone());
+            START_AGAIN.lock().expect("start-again map").entry(action.id.clone()).or_default().after = true;
         }
         let run = skills::create_run(&deps.db, Some(&action.id), trigger).await?;
         skills::complete_run(
@@ -445,11 +472,49 @@ pub(crate) fn said_aloud(trigger: &str, payload: Option<&serde_json::Value>) -> 
     trigger == "message" && payload.and_then(|p| p.get("said")).and_then(|v| v.as_bool()) == Some(true)
 }
 
-/// Skills whose `after <skill>` start found them running. Each starts again
-/// when its run ends ([`run_ended`]). Kept in memory: after a restart the
-/// skill's own schedule picks the work up.
-static START_AGAIN: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+/// Starts that found their skill running. Each skill starts again when its
+/// run ends ([`run_ended`]). Kept in memory: after a restart the skill's own
+/// schedule picks the work up.
+static START_AGAIN: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, Again>>> =
     std::sync::LazyLock::new(Default::default);
+
+/// Add channels to what a skill owes, each once.
+fn owe(skill_id: &str, channels: &[serde_json::Value]) {
+    let mut again = START_AGAIN.lock().expect("start-again map");
+    let owed = &mut again.entry(skill_id.to_string()).or_default().push_channels;
+    for c in channels {
+        if !owed.contains(c) {
+            owed.push(c.clone());
+        }
+    }
+}
+
+/// What one skill owes when its run ends.
+#[derive(Default, Debug)]
+struct Again {
+    /// An `after <skill>` start was skipped.
+    after: bool,
+    /// Change signals that were skipped, merged ([`owe_signals`]).
+    push_channels: Vec<serde_json::Value>,
+}
+
+/// Start what a skill owes. The signals go first, as a `webhook` run; an
+/// owed `after` start that then finds it running is kept again.
+fn start_again(deps: &RunnerDeps, skill_id: &str, owed: Again) {
+    if !owed.push_channels.is_empty() {
+        let (deps, id) = (deps.clone(), skill_id.to_string());
+        let payload = serde_json::json!({ "push_channels": owed.push_channels });
+        let run: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> = Box::pin(async move {
+            if let Err(e) = run_skill(&deps, &id, "webhook", Some(&payload)).await {
+                tracing::warn!(skill_id = %id, error = %e, "the run owed to change signals failed to start");
+            }
+        });
+        tokio::spawn(run);
+    }
+    if owed.after {
+        start_run(deps.clone(), skill_id.to_string(), "after", false);
+    }
+}
 
 /// What a run's end sets going. Nothing here changes the run's own result.
 ///
@@ -458,8 +523,8 @@ static START_AGAIN: std::sync::LazyLock<std::sync::Mutex<std::collections::HashS
 /// - A run that succeeded with at least one record starts the skills that
 ///   name it in `after <skill>`, and lets data triggers take the rows it
 ///   wrote at once (`watch::poll_early`).
-/// - A skill whose `after` start was skipped while this run was going starts
-///   now.
+/// - A skill whose `after` start or change signal was skipped while this run
+///   was going starts now.
 ///
 /// `said` is a run started by speech ([`said_aloud`]). Its end starts no
 /// other skill: what anyone near the phone said starts one run.
@@ -504,8 +569,9 @@ async fn run_ended(deps: &RunnerDeps, skill_id: &str, batch: Option<&Batch>, res
         }
     }
 
-    if START_AGAIN.lock().expect("start-again set").remove(skill_id) {
-        start_run(deps.clone(), skill_id.to_string(), "after", false);
+    let owed = START_AGAIN.lock().expect("start-again map").remove(skill_id);
+    if let Some(owed) = owed {
+        start_again(deps, skill_id, owed);
     }
 }
 
@@ -1940,6 +2006,21 @@ pub(crate) fn resolve_program(argv0: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn signals_that_find_a_skill_running_add_up_to_one_owed_run() {
+        let id = "google-calendar-sync.cred_owed_test";
+        START_AGAIN.lock().unwrap().entry(id.to_string()).or_default().after = true;
+        owe(id, &[serde_json::json!("ch_1")]);
+        owe(id, &[serde_json::json!("ch_1"), serde_json::json!("ch_2")]);
+        let owed = START_AGAIN.lock().unwrap().remove(id).expect("owed");
+        assert!(owed.after, "an owed after start is kept beside the signals");
+        assert_eq!(owed.push_channels, vec![serde_json::json!("ch_1"), serde_json::json!("ch_2")]);
+
+        assert_eq!(push_channels(Some(&serde_json::json!({ "push_channels": [] }))), None);
+        assert_eq!(push_channels(Some(&serde_json::json!({}))), None);
+        assert!(push_channels(Some(&serde_json::json!({ "push_channels": ["ch_1"] }))).is_some());
+    }
+
     use super::ENV_PASSTHROUGH;
     use super::*;
 
