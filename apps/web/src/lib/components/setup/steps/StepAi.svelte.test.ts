@@ -181,7 +181,7 @@ describe("Connect your AI", () => {
     chatgptPlanOffer.shown = true;
     open();
     expect(text()).toContain("$29 a month, with $20 of AI included.");
-    expect(text()).toContain("Includes $20 of AI a month on models we tune and test, or any model you choose.");
+    expect(text()).toContain("Includes AI on models we tune and test, or any model you choose.");
     expect(text()).not.toContain("Search and bank connections still need a subscription.");
     expect(text()).not.toMatch(/retention|training|providers that agree|How was my day/);
   });
