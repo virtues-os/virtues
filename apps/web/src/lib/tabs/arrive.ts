@@ -2,18 +2,18 @@
  * A page you open comes in rather than cutting: it rises from a few pixels
  * below as it fades up, quickly enough that opening still feels instant.
  *
- * It plays on a pane's tab slot whenever the page in it changes: when the
- * slot becomes the active one (switching tabs), and when its tab navigates
- * in place (a link, the sidebar, Back, search). A CSS animation could do
- * only the first, since an in-place navigation keeps the same element on
- * screen.
+ * It plays on a pane's tab slot when its tab navigates in place (a link,
+ * the sidebar, Back, search), and when a slot first opens on a page. It does
+ * not play when you switch to a tab that is already open, except from search
+ * (below): that page is not arriving, and fading the whole slot put it on a
+ * layer of its own at retina size in the frame you clicked.
  *
  * A page opened from search arrives with more weight: it comes up from
  * further below on a soft spring, a beat after the search card drops away
  * ($lib/search/handoff).
  *
  * Closing the tab you are on is a switch to its neighbour: the closed page
- * goes at once and the page that takes its place arrives as above.
+ * goes at once and its neighbour is simply there.
  *
  * Two cases keep still. Home and a new chat stand on glass cards over the
  * window's painting, and a fading ancestor cuts glass off from what it
@@ -66,7 +66,11 @@ export function arrive(node: HTMLElement, params: Arrival) {
 
 	return {
 		update(next: Arrival) {
-			if (next.active && (!last.active || next.route !== last.route)) play(next.route);
+			// A switch plays only as search's hand-off, which opens a page that
+			// was already in a tab and expects it to come up as the card drops.
+			const switched = next.active && !last.active;
+			const navigated = next.active && last.active && next.route !== last.route;
+			if (navigated || (switched && document.documentElement.classList.contains('search-handoff'))) play(next.route);
 			last = next;
 		},
 	};
