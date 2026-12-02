@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { balanceRows, type WalletUsage } from './balance';
+import { balanceRows, inFirstMonth, type WalletUsage } from './balance';
 
 const SINCE = 'November 14';
 const usage = (over: Partial<WalletUsage>): WalletUsage => ({
@@ -55,5 +55,24 @@ describe('balanceRows', () => {
 	it('shows nothing when the service sends no renewal', () => {
 		expect(balanceRows(usage({ period_start: undefined, period_used_micros: undefined }), SINCE)).toEqual([]);
 		expect(balanceRows(usage({ period_start: null, period_used_micros: null }), SINCE)).toEqual([]);
+	});
+});
+
+describe('inFirstMonth', () => {
+	const now = new Date('2026-12-02T12:00:00Z');
+
+	it('is true for a server set up in the last 30 days', () => {
+		expect(inFirstMonth('2026-11-20T09:00:00Z', now)).toBe(true);
+	});
+
+	it('is false once 30 days have passed', () => {
+		expect(inFirstMonth('2026-11-02T12:00:00Z', now)).toBe(false);
+		expect(inFirstMonth('2026-06-01T00:00:00Z', now)).toBe(false);
+	});
+
+	it('is false when the server sends no date or an unreadable one', () => {
+		expect(inFirstMonth(undefined, now)).toBe(false);
+		expect(inFirstMonth(null, now)).toBe(false);
+		expect(inFirstMonth('not a date', now)).toBe(false);
 	});
 });

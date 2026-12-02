@@ -47,3 +47,19 @@ export function balanceRows(usage: WalletUsage, since: string): BalanceRow[] {
 	const put = credit.reduce((sum, r) => sum + r.micros, 0);
 	return [...credit, { label: `Used on AI and web search since ${since}`, micros: toCents(usage.balance_micros) - put }];
 }
+
+/** How long after setup Billing explains the first month's higher AI cost. */
+export const FIRST_MONTH_DAYS = 30;
+
+/**
+ * Whether this server is in its first month, counted from when its database
+ * was created (`server_created_at` from `/api/billing/state`). That month
+ * costs more because the server reads and summarizes the history you connect,
+ * once. A server too old to send the date is past it.
+ */
+export function inFirstMonth(serverCreatedAt: string | null | undefined, now: Date = new Date()): boolean {
+	if (!serverCreatedAt) return false;
+	const created = new Date(serverCreatedAt).getTime();
+	if (Number.isNaN(created)) return false;
+	return now.getTime() - created < FIRST_MONTH_DAYS * 24 * 60 * 60 * 1000;
+}
