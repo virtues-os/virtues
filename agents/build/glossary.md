@@ -27,7 +27,7 @@ has to build.
 | **State** | Backlog, Active, Finished or Archived. Only a project has one. | `state` |
 | **Link** | A task, a project or a record points at a subject or a project. It can have none or several. | `app_project_items`, `app_task_links`, `wiki_refs`, and `object_id` on a task |
 | **Main link** | The one link where something belongs and counts once. For a project the app picks it: you, the only link, or the first one added. For a task it is the project or subject it sits under. | `main_subject_url` for a project: the server reads back the one you chose, or else the first subject linked. The home columns on `app_tasks` for a task. |
-| **Task** | One step. Its main link is a project or a subject, and it can have none. | `app_tasks` |
+| **Task** | One step. Its main link is a project or a subject, or you when it has neither. | `app_tasks` |
 | **Record** | One row from a source: something that happened, or something planned such as a calendar entry. | `data_*` |
 | **Suggestion** | A change your server proposes, which you answer with one tap. | `app_suggestions` |
 | **Insight** | A sentence your server tells you, with its evidence. | [thread-agent-plan.md](../plan/thread-agent-plan.md) |
@@ -37,6 +37,42 @@ as words beside goal, telos for a project's end, entity for a subject,
 subject for a day, year, chapter or life page, topic, folder as a kind of
 project, cancelled as a state, and home, also about, parent and child, and
 involves for a connection.
+
+## Principles the data and the app rest on
+
+These hold for the schema and for what a person sees.
+
+1. **Everything has one main link and can have many links.** The main link is
+   where a thing lives and where it counts once in a total. A link is any
+   other place it shows. Main links form one tree that ends at you (owner,
+   2026-11-24 and 2026-11-25). A main link is never missing: when your server
+   cannot place something, the main link is a default, and your server
+   proposes a better one for the person to confirm. The default is you, for a
+   project, a task, a session or a record alike (owner, 2026-12-02). Projects
+   and tasks have main links today. A chat has at most one project, and
+   pages, files and records have no main link yet.
+2. **Signal is not a node.** Signal is the raw readings a source sends: a
+   heart-rate reading, a GPS point or a five-minute audio slice. It gets no
+   links. Sessionizing rolls signal up into sessions, such as a conversation,
+   a stay at a place or a run of browsing, and a session is the first thing
+   that gets a main link. A reading belongs to its session by its time, so
+   no link is stored for it. The sessionizers are in
+   `virtues-core/src/sessionize/` and call no model.
+3. **Time is free.** Every record has a time, so it falls in a day, a year and
+   a chapter without a stored link. Links are only for meaning.
+4. **Only a project has a state and a goal.** A subject has a page and no
+   state, so a person's page never shows Active or Finished. A project is
+   Backlog, Active, Finished or Archived, and only a project with a goal can
+   be tracked or finished.
+5. **What your server writes cites records.** A day page, a summary, an
+   insight or a project's status points back to the records it rests on, and
+   text a model wrote carries the provenance *generated* (see
+   [Provenance](#provenance)).
+6. **Your server proposes and the person decides.** Only the person makes a
+   project or names an object. Your server can suggest one, and the person
+   answers with one tap. Your server files something into a project without
+   asking only when the project's Adding is Automatic. It never names a value
+   for the person.
 
 ## The three axes
 
@@ -235,8 +271,8 @@ component names in Rust and the web app still say thread, and a few response
 fields are still named `threads` or `thread`.
 
 A **task** is one step (`app_tasks`). Its main link is a project, a person,
-a place, an organization or an object, and it can have none (`project_id`,
-`person_id`, `place_id`, `org_id`, `object_id`). A
+a place, an organization or an object (`project_id`, `person_id`, `place_id`,
+`org_id`, `object_id`). When all five are empty, its main link is you. A
 task can recur: it comes back `recur_every` `recur_unit`s after the day the
 person finishes it, so one occurrence is open at a time and a missed one
 never piles up. What recurs on fixed dates is a recurring calendar event.
