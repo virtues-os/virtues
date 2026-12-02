@@ -1,7 +1,7 @@
 <script lang="ts">
 	import Icon from "$lib/components/Icon.svelte";
 	import { motion } from "$lib/stores/motion.svelte";
-	import { onDestroy, onMount, type Snippet } from "svelte";
+	import { onDestroy, onMount } from "svelte";
 	import { Spring } from "svelte/motion";
 	import { fly } from "$lib/utils/transitions";
 	import { quintOut } from "svelte/easing";
@@ -40,7 +40,7 @@
 		mentionQuery = $bindable(null),
 		inline = false,
 		glass = false,
-		toolbarStart = undefined,
+		plusItems = undefined as (() => ContextMenuItem[]) | undefined,
 	}: {
 		value?: string;
 		disabled?: boolean;
@@ -67,8 +67,8 @@
 		/** The composer sits on the painting (home), so it is drawn in the
 		 *  app's glass and follows the Glass setting. */
 		glass?: boolean;
-		/** Controls after (+) in the toolbar, such as a new chat's model chip. */
-		toolbarStart?: Snippet;
+		/** More rows for the (+) menu, under its own: a new chat's model and its temporary switch. */
+		plusItems?: () => ContextMenuItem[];
 	} = $props();
 
 	let fileInputEl: HTMLInputElement | null = $state(null);
@@ -110,15 +110,21 @@
 			return;
 		}
 		const r = anchorEl.getBoundingClientRect();
+		const more = plusItems?.() ?? [];
+		if (more.length) more[0] = { ...more[0], dividerBefore: true };
 		contextMenu.show(
 			{ x: r.left, y: r.top },
 			[
 				{ id: "attach", label: "Add files", icon: "mynaui:paperclip", action: pickFiles },
 				{ id: "photos", label: "Add photos", icon: "mynaui:image", action: () => photoInputEl?.click() },
+				...more,
 			],
 			{
 				anchor: { x: r.left, y: r.top, width: r.width, height: r.height },
-				placement: "top-start",
+				// Under the composer on home, where it sits mid-page; above it
+				// once it is docked at the foot of a chat. On a computer (+) is
+				// at the composer's right end, so the menu hangs from that end.
+				placement: phone ? "top-start" : glass ? "bottom-end" : "top-end",
 			},
 		);
 		attachOpen = true;
@@ -400,6 +406,9 @@
 	// nothing to ask, so only a Mac shell new enough to answer shows it. The
 	// phone app has its own mic below.
 	let showMic = $state(false);
+	// On a computer the mic is the last button while the field is empty, and
+	// send takes its place once there is something to send.
+	const micLast = $derived(showMic && !phone && trailingMode === "send" && inputIsEmpty && !canSubmit && !isBusy);
 	function dictate() {
 		editor?.focus();
 		beginDictation();
@@ -551,7 +560,7 @@
 			</div>
 		</div>
 
-		<div class="composer-card" class:bg-surface={!phone && !onGlass} class:one-row={oneRow}>
+		<div class="composer-card" class:bg-surface={!phone && !onGlass} class:one-row={oneRow} class:plus-end={!phone}>
 			{#if onAttach}
 				<input
 					bind:this={fileInputEl}
@@ -631,8 +640,6 @@
 					</button>
 				{/if}
 
-				{@render toolbarStart?.()}
-
 				<!-- Said inside the box because sending is where being offline bites.
 				     The phone has its own banner under the header (MobileShell). -->
 				{#if reachability.unreachable && !mobileLayout.isMobile}
@@ -644,7 +651,7 @@
 
 				<span class="toolbar-spacer"></span>
 
-				{#if showMic}
+				{#if micLast}
 					<!-- mousedown is held back so the field keeps the focus the
 					     dictation writes into. -->
 					<button
@@ -679,6 +686,7 @@
 					onclick={trailingAction}
 					disabled={trailingMode === "send" && !canSubmit && !canQueue}
 					class="pill-btn action-btn"
+					class:gone={micLast}
 					class:idle={phone && trailingMode === "send" && ((!canSubmit && !canQueue && !isBusy) || listening)}
 					aria-label={trailingLabel}
 				>
@@ -764,6 +772,39 @@
 	.one-row .offline-note { grid-area: 1 / 3; margin-right: 0.25rem; }
 	.one-row .mic-button { grid-area: 1 / 4; }
 	.one-row .action-btn { grid-area: 1 / 5; }
+
+	/* On a computer (+) sits at the right, beside the last button, so the
+	   words you type start the row. It stays there when the text wraps. */
+	.plus-end .composer-toolbar .offline-note { order: 0; }
+	.plus-end .composer-toolbar .toolbar-spacer { order: 1; }
+	.plus-end .composer-toolbar .attach-button { order: 2; }
+	.plus-end .composer-toolbar .mic-button { order: 3; }
+	.plus-end .composer-toolbar .action-btn { order: 3; }
+	.composer-card.plus-end.one-row {
+		grid-template-columns: minmax(0, 1fr) auto auto auto auto;
+		padding-left: 1rem;
+	}
+	.plus-end.one-row .field-row { grid-area: 1 / 1; }
+	.plus-end.one-row .offline-note { grid-area: 1 / 2; }
+	.plus-end.one-row .attach-button { grid-area: 1 / 3; }
+	.plus-end.one-row .mic-button { grid-area: 1 / 4; }
+	.plus-end.one-row .action-btn { grid-area: 1 / 5; }
+	/* The mic stands where send goes while the field is empty. */
+	.action-btn.gone {
+		display: none;
+	}
+	/* One row is a full pill. Once the text wraps, or the tray opens above
+	   the card, the corners ease back to the card's own. */
+	.chat-input-wrapper {
+		transition:
+			border-color var(--motion-hover-out) var(--ease-premium),
+			box-shadow var(--motion-hover-out) var(--ease-premium),
+			border-radius var(--motion-layout) var(--ease-premium);
+	}
+	.chat-input-wrapper:not(.phone):not(.tray-open):has(.one-row) {
+		/* design-ok: half the one-row composer's height, so its ends are round. */
+		--shell-radius: 1.625rem;
+	}
 
 	/* What you type, and the placeholder, are in the body font even in the
 	   essay layout, whose serif is for the assistant's replies. */

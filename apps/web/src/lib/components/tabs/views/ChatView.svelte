@@ -53,7 +53,7 @@
 	} from "$lib/components/chat/state/transcript";
 	import { AttachmentsController } from "$lib/components/chat/state/attachments.svelte";
 	import { ModelChoiceController } from "$lib/components/chat/state/modelChoice.svelte";
-	import ModelChip from "$lib/components/chat/ModelChip.svelte";
+	import { loadModelChoices, modelMenuItems } from "$lib/components/chat/modelMenu";
 	import { homeShown } from "$lib/stores/homeShown.svelte";
 	import { OpeningRevealController } from "$lib/components/chat/state/openingReveal.svelte";
 	import { ToolSideEffects, isFullReplace } from "$lib/components/chat/state/toolSideEffects";
@@ -222,6 +222,29 @@
 	// What the picker shows, what goes on the wire, and the capability gate
 	// that judges the staged attachments against it (see state/modelChoice).
 	const models = new ModelChoiceController(() => attachments.items);
+	loadModelChoices();
+
+	/**
+	 * What a new chat adds to the composer's + menu: the model for this chat,
+	 * and whether it is temporary. Both are choices about a chat that has not
+	 * started, so a chat with messages adds nothing.
+	 */
+	function composerMenu(): ContextMenuItem[] {
+		if (!isEmpty || inRoom || inInterview) return [];
+		return [
+			...(isGhost ? [] : modelMenuItems(models)),
+			{
+				id: "temporary",
+				label: "Temporary chat",
+				icon: "mynaui:incognito",
+				role: "menuitemcheckbox",
+				checked: isGhost,
+				// The tab's route says whether a chat is temporary, so the
+				// choice survives a reload and the tab strip names it.
+				action: () => windowShellStore.updateTab(tab.id, isGhost ? { route: "/", label: "New chat" } : { route: "/?temporary=1", label: "Temporary chat" }),
+			},
+		];
+	}
 
 	// Through the same door as the error card's Try again: the turn that
 	// failed may still be running on the box, and a bare regenerate would
@@ -2774,7 +2797,7 @@
 								disabled={true}
 								sendDisabled={true}
 								maxWidth="max-w-full"
-								inline={!isEmpty}
+								inline={!isEmpty || !mobileLayout.isMobile}
 								placeholder="Connect AI above to write here"
 								onSubmit={() => {}}
 							/>
@@ -2788,20 +2811,15 @@
 							sendDisabled={turnPhase.working}
 							isStreaming={turnPhase.working}
 							maxWidth="max-w-full"
-							inline={!isEmpty}
+							inline={!isEmpty || !mobileLayout.isMobile}
 							glass={showsHome}
 							placeholder={isGhost ? "Ask anything. This chat isn't saved" : undefined}
 							onSubmit={(text) => handleChatSubmit(text)}
 							onStop={() => handleChatStop()}
 							bind:skill={composerSkill}
 							bind:mentionQuery
-						>
-							{#snippet toolbarStart()}
-								{#if isEmpty && !isGhost && !inRoom && !inInterview}
-									<ModelChip {models} />
-								{/if}
-							{/snippet}
-						</ChatInput>
+							plusItems={composerMenu}
+						/>
 						{/if}
 
 					</div>

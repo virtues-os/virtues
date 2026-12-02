@@ -114,7 +114,7 @@ headline.
 - The new chat's headline is `components/chat/home/HomeHero.svelte`, at 40px.
 - The composer already has dictation on the Mac and the phone
   (`lib/tauri/dictation`), and none in a browser.
-- The model is chosen on a chip in the composer (`components/chat/ModelChip.svelte`).
+- The model is chosen in the composer's + menu (`components/chat/modelMenu.ts`).
 - Table, Calendar and Map exist only behind the Tasks door. The Inbox draws
   the List alone (`components/tabs/views/InboxView.svelte`).
 - Nothing records whether a person has seen what the server raised.
@@ -146,8 +146,15 @@ headline.
    in the tab strip's + menu, which is unchanged and still says "New chat".
    The temporary chat is in that + menu until step 4. New and Search now
    sit together with no gap, at the owner's word.
-4. **Composer.** One line, the plus on the right with its menu, the model
-   chip folded into that menu, the microphone on the last button.
+4. **Composer. Built 2026-12-02.** On a computer a new chat's composer is
+   one row with round ends, and the plus is on the right beside the last
+   button. It grows to two rows when the text wraps. The plus menu holds Add
+   files, Add photos, Model as a submenu, and Temporary chat as one row
+   with a check. The model chip is gone. The temporary chat left the tab
+   strip's + menu and is still found in search and on its key command. On
+   the Mac the microphone is the last button while the field is empty, and
+   send replaces it once there are words; this was not seen, since
+   dictation does not exist in a browser. The phone's composer is unchanged.
 5. **New chat.** The smaller headline and quick nav.
 6. **Drag and drop** across the lists and onto the Projects row.
 7. **Dots.** Needs a record of what a person has seen, which is new state on

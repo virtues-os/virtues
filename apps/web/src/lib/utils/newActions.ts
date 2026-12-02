@@ -63,9 +63,8 @@ function dayPageRoute(daysAgo: number): string {
 /**
  * Everything you can make, each with its shortcut. The sidebar's New menu
  * shows the four kinds by their nouns alone, since New is the row above
- * them. The tab strip's + menu and search say "New chat" and so on, and
- * also hold the temporary chat. `paneId` is where a new chat opens; `open`
- * is where everything else does.
+ * them. The tab strip's + menu and search say "New chat" and so on.
+ * `paneId` is where a new chat opens; `open` is where everything else does.
  */
 export function createMenuItems(open: Opener, paneId?: 'left' | 'right', opts: { nouns?: boolean } = {}): ContextMenuItem[] {
 	const label = (noun: string) => (opts.nouns ? noun : `New ${noun.toLowerCase()}`);
@@ -99,17 +98,6 @@ export function createMenuItems(open: Opener, paneId?: 'left' | 'right', opts: {
 			action: () => newProject(open),
 		},
 	];
-	if (opts.nouns) return items;
-	// TODO(2026-12-02): the temporary chat moves to the composer's + menu
-	// (agents/plan/sidebar-new-chat-plan.md, step 4) and leaves this one.
-	items.splice(1, 0, {
-		id: 'new-temporary-chat',
-		label: 'New temporary chat',
-		icon: 'mynaui:incognito',
-		shortcut: shortcuts.format('mod+shift+i'),
-		action: () => open('/?temporary=1', 'Temporary chat'),
-		dividerAfter: true,
-	});
 	return items;
 }
 
@@ -119,10 +107,22 @@ export function createMenuItems(open: Opener, paneId?: 'left' | 'right', opts: {
  * (Mac only, so the caller says whether it is there) and the sidebar's
  * doors. Search has its own button in the window's corner, so it is not
  * offered here.
+ *
+ * A temporary chat is a switch in a new chat's composer, so the menu does
+ * not list it. Search does (`temporary`), so typing its name still finds it.
  */
-export function newTabMenuItems(paneId: 'left' | 'right' | undefined, opts: { browser: boolean }): ContextMenuItem[] {
+export function newTabMenuItems(paneId: 'left' | 'right' | undefined, opts: { browser: boolean; temporary?: boolean }): ContextMenuItem[] {
 	const open = inNewTab(paneId);
 	const made = createMenuItems(open, paneId);
+	if (opts.temporary) {
+		made.splice(1, 0, {
+			id: 'new-temporary-chat',
+			label: 'New temporary chat',
+			icon: 'mynaui:incognito',
+			shortcut: shortcuts.format('mod+shift+i'),
+			action: () => open('/?temporary=1', 'Temporary chat'),
+		});
+	}
 	made[made.length - 1].dividerAfter = true;
 	const items: ContextMenuItem[] = [
 		...made,

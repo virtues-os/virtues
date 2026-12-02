@@ -367,7 +367,8 @@ them, so a row lands every 34px.
 | `--radius-full` | a pill: a badge, a chip, a toggle's track |
 
 The composer is the one exception today: `ChatInput.svelte` gives it its own
-16px radius, which is off this scale.
+16px radius, which is off this scale. On a computer, while it is one row,
+its ends are round (a 26px radius, half its height).
 
 ```specimen Radius
 ```
