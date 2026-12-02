@@ -1,11 +1,11 @@
 # Resolution pipeline: from a new record to its subjects and projects
 
-**Status:** Decided 2026-12-01. Slice 1 is built on wave and has not run on
-a server. The nine decisions are the project owner's; the slices are
-proposed.
+**Status:** Decided 2026-12-01. Slices 1 and 2 are built on wave and have
+not run on a server. The nine decisions are the project owner's; the slices
+are proposed.
 
 This plan puts the work that runs after a record arrives into one ordered
-chain of skills: entity resolution, sessionize, and one semantic resolution
+chain of skills: entity resolution, session cut, and one semantic resolution
 pass per conversation. That pass also links a conversation to the subjects it
 is about, which nothing does today.
 
@@ -71,8 +71,8 @@ one-line reason (migration 0136).
 | Step | What runs it | When | Model |
 |---|---|---|---|
 | Entity resolution: records to people, places and organizations in `wiki_refs` | the `entity-resolution` skill (slice 1; a tokio loop every 15 minutes before it) | after each sync that writes its inputs, and daily | none |
-| Sessionize: messages, email and AI chats cut into conversations, audio cut from a finished day | a tokio loop, `sessionize::spawn` | on its own timer | none |
-| Titles, summaries, headings, `continues` links and filing into projects | the same loop, `sessionize/summaries.rs` | a closed conversation with three or more turns, 25 every 15 minutes | Lite |
+| Sessionize: messages, email and AI chats cut into conversations, audio cut from a finished day | the `session-cut` skill (slice 2; a tokio loop every 15 minutes before it) | after entity resolution, after a chat import, and every 15 minutes | none |
+| Titles, summaries, headings, `continues` links and filing into projects | the same skill, `sessionize/summaries.rs`, on its 15-minute schedule only | a closed conversation with three or more turns, 25 every 15 minutes | Lite |
 | Requests said out loud ("Virtues, …", "remind me") | the skill `semantic-resolution` | each new transcript | Lite agent, may add tasks |
 | Tasks a message or email conversation may hold | the skill `semantic-resolution-written` | an hour after a conversation goes quiet | Lite agent, may only suggest |
 | Audio conversations | cut from a finished day with no title (`sessionize/audio.rs`); the day pass reads their stitched chunk summaries | nightly | none for the session itself |
@@ -109,7 +109,7 @@ What is wrong with that:
 ## The chain
 
 ```
-ingest skills ─▶ entity-resolution ─▶ sessionize ─▶ semantic-resolution ─▶ articles marked due
+ingest skills ─▶ entity-resolution ─▶ session-cut ─▶ semantic-resolution ─▶ articles marked due
                                                     (one pass per conversation)
 
 transcript chunks ─▶ spoken requests (fast path, beside the chain)
@@ -136,7 +136,7 @@ morning thread pass keep their own triggers and read what the chain wrote.
   `after` starts only when the run before it ends with a record count above
   zero (`run_ended` in `skill_runner/mod.rs`). A message from a number that
   matches nobody links nothing and still has to be cut into a conversation,
-  so sessionize must start whenever new rows arrived.
+  so session-cut must start whenever new rows arrived.
 - **The daily run stays a full pass.** The people passes reconcile every
   message on purpose: saving a contact makes that number's old messages
   resolvable. Their skip-when-nothing-moved check is a fingerprint held in
@@ -147,17 +147,21 @@ morning thread pass keep their own triggers and read what the chain wrote.
   spawn in `server/mod.rs`. `virtues resolve-entities` stays and calls the
   same function. The header of `entity_resolution/mod.rs` is corrected.
 
-### Step 2: sessionize, a skill
+### Step 2: session-cut, a skill
 
-- `run: sessionize`, triggered `after entity-resolution`, plus a schedule for
+- The skill is `session-cut` with `run: session_cut`. A one-word name would
+  put the Rust source in the skill's own folder, which `skills/AUTHORING.md`
+  keeps separate.
+- Triggered `after entity-resolution` and `after chat-import`, plus a schedule for
   closing conversations by time (a message conversation closes at night, an
   email thread a day after its last email).
-- It only cuts. Titling moves to step 3.
+- It only cuts once step 3 is built. Until then it also titles what closed,
+  as the loop did.
 - Audio sessions stay where they are cut today: the day pass
   (`day-summary-eod`) cuts a finished day, because the speech-pause rule
   needs the whole day. Step 3 picks them up the same way as the rest.
-- **Removed in the same change:** the loop in `sessionize::spawn`, including
-  its call to `summaries::run_pass`.
+- **Removed in the same change:** the loop in `sessionize::spawn`. Its call
+  to `summaries::run_pass` moved into the skill.
 
 ### Step 3: semantic-resolution, one pass per conversation
 
@@ -266,7 +270,7 @@ only words allowed to act, because you said them to it. The current skill
 keeps doing this on each transcript chunk, with its gate, its tools and its
 limits, renamed `spoken-requests` (decisions 7 and 8).
 
-Everything else said aloud reaches step 3 once sessionize has cut the day's
+Everything else said aloud reaches step 3 once the day pass has cut the day's
 audio into conversations. That covers the "no phrase" suggestions the
 semantic resolution plan assigns to conversation resolution.
 
@@ -291,8 +295,11 @@ semantic resolution plan assigns to conversation resolution.
    header corrected. `google-gmail-sync`, `plaid-transactions-sync` and
    `mac-ingest` reported no record count, so no `after` trigger could follow
    them; they now report what they wrote.
-2. **sessionize as a skill.** The loop removed, titling left in place until
-   slice 3.
+2. **session-cut as a skill.** Built. The skill and its binary, the cursors
+   and retries in the skill's state, the loop and its spawn removed. Titling
+   and the linked-conversation suggestion run in the same skill until slice
+   3; its schedule can then slow to hourly, since it only closes
+   conversations.
 3. **One pass per conversation.** The skill with the `summaries.rs` call
    moved in and `tasks` added. `semantic-resolution-written` removed, which
    closes its late-row gap; the project owner chose on 2026-12-01 to leave
@@ -327,5 +334,5 @@ Slices 1 and 2 change no behavior a person sees and can ship first.
 - **Recovery:** no counts, streaks or alarms. A filed link makes no
   notification and no Inbox item.
 - **Data sovereign:** each conversation is sent to Lite once instead of
-  twice, under one privacy-boundary row. Entity resolution and sessionize
+  twice, under one privacy-boundary row. Entity resolution and session-cut
   appear in the skills list and send nothing.

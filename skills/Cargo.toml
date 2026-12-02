@@ -37,6 +37,10 @@ name = "entity_resolution"
 path = "entity_resolution/main.rs"
 
 [[bin]]
+name = "session_cut"
+path = "session_cut/main.rs"
+
+[[bin]]
 name = "day_summary_eod"
 path = "day_summary_eod/main.rs"
 

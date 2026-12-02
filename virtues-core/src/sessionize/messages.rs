@@ -78,9 +78,6 @@ const RECUT_SLACK: Duration = Duration::hours(48);
 /// never writes again.
 const CLOSE_AFTER_QUIET: Duration = Duration::hours(48);
 
-/// How often the background pass runs.
-pub(super) const TICK: std::time::Duration = std::time::Duration::from_secs(900);
-
 /// A pass reads rows changed since the last pass started, less this, so a row
 /// committed while the last pass was reading is not missed.
 pub(super) const SINCE_SLACK: Duration = Duration::minutes(5);

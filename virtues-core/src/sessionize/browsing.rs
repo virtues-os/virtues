@@ -372,7 +372,7 @@ pub async fn run_pass(pool: &PgPool, since: Option<DateTime<Utc>>) -> Result<usi
 
 /// Cut again from the first run that holds fewer pages than it says: a page
 /// deleted where no deletion re-cut it, or one whose re-cut failed. It reads
-/// every run, so the background loop runs it once a day; a deletion through
+/// every run, so the `session-cut` skill runs it once a day; a deletion through
 /// `api::deletions` re-cuts its runs at once.
 pub async fn heal(pool: &PgPool) -> Result<usize> {
     let from: Option<DateTime<Utc>> = sqlx::query_scalar(

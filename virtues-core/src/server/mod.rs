@@ -279,10 +279,6 @@ fn spawn_background(client: &Virtues, yjs_state: &yjs::YjsState) {
 
     spawn_review_pair_code(pool.clone());
 
-    // Message sessions: every 15 minutes, cut new and changed messages into
-    // conversation-days and their exchanges. See `sessionize::messages`.
-    crate::sessionize::spawn(pool.clone());
-
     // Messages the assistant sends as the owner: each waits out its undo
     // window or its scheduled time, then goes through the Mac app.
     crate::outbox::spawn(pool.clone());
