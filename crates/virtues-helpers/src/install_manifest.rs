@@ -363,18 +363,18 @@ pub fn platform() -> Platform {
 /// runs `virtues-embed-next` until it finishes (`cli::model_set`). So the list
 /// is the manifest's units plus every sidecar Virtues can install, kept to
 /// those whose unit file or plist exists, each once under this machine's name
-/// for it (`service::name`).
+/// for it (`service_units::name`).
 pub fn sidecar_units() -> Vec<String> {
     let known = ["virtues-embed", "virtues-rerank", "virtues-embed-next"];
     let mut units: Vec<String> = Vec::new();
     let listed = get().as_ref().map(|m| m.sidecars.clone()).unwrap_or_default();
     for u in listed.iter().map(String::as_str).chain(known) {
-        let name = crate::service::name(u);
+        let name = crate::service_units::name(u);
         if !units.contains(&name) {
             units.push(name);
         }
     }
-    units.retain(|u| crate::service::is_installed(u));
+    units.retain(|u| crate::service_units::is_installed(u));
     units
 }
 

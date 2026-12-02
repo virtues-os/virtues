@@ -56,6 +56,11 @@ url = "2"
 # See `src/transport/mod.rs`.
 dev-transport = []
 
+[target.'cfg(unix)'.dependencies]
+# getgrnam(3) and chown(2) for the run folder's console group (paths.rs).
+libc = "0.2"
+
 [dev-dependencies]
+tempfile = "3"
 base64 = "0.22"
 dotenv = "0.15"

@@ -27,6 +27,7 @@
 
 pub mod auth;
 pub mod bookmarks;
+pub mod box_env;
 pub mod contract;
 pub mod conversations;
 pub mod crypto;
@@ -36,9 +37,12 @@ pub mod error;
 pub mod handles;
 pub mod ids;
 pub mod input;
+pub mod install_manifest;
 pub mod ios;
 pub mod mac;
 pub mod observe;
+pub mod paths;
+pub mod service_units;
 pub mod transcript;
 pub mod transport;
 

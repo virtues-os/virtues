@@ -37,7 +37,7 @@ pub mod proxy;
 /// and the index guard, correctly, refuses to let it write. The config drift was
 /// always there; embeddings are just the first thing sharp enough to cut on it.
 pub fn init_tracing() {
-    let _ = dotenv::from_path(virtues::box_env::path_for_startup());
+    let _ = dotenv::from_path(virtues_helpers::box_env::path_for_startup());
     if dotenv::dotenv().is_err() {
         let _ = dotenv::from_path("../.env");
     }

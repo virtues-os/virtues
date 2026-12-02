@@ -38,74 +38,14 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::install_manifest::Platform;
+pub use virtues_helpers::service_units::{definition, is_installed, manager, name, Manager};
+use virtues_helpers::service_units::{name_for, LABEL_PREFIX};
 
-/// Which service manager runs the server's services.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Manager {
-    Systemd,
-    Launchd,
-}
-
-/// This machine's service manager, from the install manifest.
-pub fn manager() -> Manager {
-    manager_for(crate::install_manifest::platform())
-}
-
-fn manager_for(platform: Platform) -> Manager {
-    match platform {
-        Platform::Linux => Manager::Systemd,
-        Platform::Macos => Manager::Launchd,
-    }
-}
-
-/// Where launchd loads system daemons from.
-const LAUNCH_DAEMONS: &str = "/Library/LaunchDaemons";
-/// Where the installer writes systemd units.
-const SYSTEMD_UNITS: &str = "/etc/systemd/system";
-/// The prefix of every Virtues LaunchDaemon label.
-const LABEL_PREFIX: &str = "com.virtues.";
 /// The root job that runs [`RootVerb`]s on a Mac.
 pub const UPDATER_LABEL: &str = "com.virtues.updater";
 /// The updater's log. It runs as root, so its log is outside the state root
 /// (`UPDATER_LOG` in the installer's `launchd.rs`).
 const UPDATER_LOG: &str = "/Library/Logs/Virtues/updater.log";
-
-/// `unit` as this machine names it. See the module doc.
-pub fn name(unit: &str) -> String {
-    name_for(manager(), unit)
-}
-
-fn name_for(manager: Manager, unit: &str) -> String {
-    let unit = unit.strip_suffix(".service").unwrap_or(unit);
-    match manager {
-        Manager::Systemd => unit.to_string(),
-        Manager::Launchd => {
-            if unit.starts_with(LABEL_PREFIX) {
-                unit.to_string()
-            } else if unit == "virtues" {
-                format!("{LABEL_PREFIX}server")
-            } else if unit == "postgresql" {
-                format!("{LABEL_PREFIX}postgres")
-            } else {
-                format!("{LABEL_PREFIX}{}", unit.strip_prefix("virtues-").unwrap_or(unit))
-            }
-        }
-    }
-}
-
-/// The file that defines `unit`: its systemd unit file or its plist.
-pub fn definition(unit: &str) -> PathBuf {
-    definition_for(manager(), unit)
-}
-
-fn definition_for(manager: Manager, unit: &str) -> PathBuf {
-    let name = name_for(manager, unit);
-    match manager {
-        Manager::Systemd => Path::new(SYSTEMD_UNITS).join(format!("{name}.service")),
-        Manager::Launchd => Path::new(LAUNCH_DAEMONS).join(format!("{name}.plist")),
-    }
-}
 
 /// The port the server serves on, read from its unit's `ExecStart`
 /// (`… server --host [::] --port 8000`) or its plist's wrapper script
@@ -143,11 +83,6 @@ fn port_in_definition(manager: Manager, text: &str) -> Option<u16> {
         }
     }
     None
-}
-
-/// Whether the installer (or a model change) put `unit` on this machine.
-pub fn is_installed(unit: &str) -> bool {
-    definition(unit).exists()
 }
 
 /// `launchctl`'s name for a system daemon.
@@ -656,6 +591,7 @@ pub fn boot_id() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use virtues_helpers::service_units::definition_for;
 
     #[test]
     fn linux_unit_names_become_the_installers_labels_on_a_mac() {

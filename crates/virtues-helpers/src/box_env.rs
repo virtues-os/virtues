@@ -14,7 +14,21 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use crate::error::{Error, Result};
+/// An env file that could not be read, locked or rewritten. The message
+/// names the file and what failed. virtues-core turns it into its own
+/// `Error::Other` with the same message.
+#[derive(Debug)]
+pub struct EnvFileError(String);
+
+impl std::fmt::Display for EnvFileError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for EnvFileError {}
+
+type Result<T> = std::result::Result<T, EnvFileError>;
 
 /// The box env file: `<data dir>/virtues.env`, where the installer wrote it
 /// and where the server unit's `EnvironmentFile=` points. The data dir is
@@ -224,7 +238,7 @@ pub fn edit(path: &Path, set: &[(&str, String)], unset: &[&str]) -> Result<bool>
     // rename replaces the inode, so a waiter re-reads the new file below.
     let _lock = Flock::exclusive(&file)?;
     let contents = std::fs::read_to_string(path)
-        .map_err(|e| Error::Other(format!("read {}: {e}", path.display())))?;
+        .map_err(|e| EnvFileError(format!("read {}: {e}", path.display())))?;
     let key_of = |l: &str| l.trim_start().split_once('=').map(|(k, _)| k.trim().to_string());
     let mut written: Vec<&str> = Vec::new();
     let mut out: Vec<String> = Vec::new();
@@ -260,7 +274,7 @@ pub fn edit(path: &Path, set: &[(&str, String)], unset: &[&str]) -> Result<bool>
     // write and the change.
     use std::io::Write;
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-    let meta = file.metadata().map_err(|e| Error::Other(format!("stat {}: {e}", path.display())))?;
+    let meta = file.metadata().map_err(|e| EnvFileError(format!("stat {}: {e}", path.display())))?;
     let tmp = path.with_extension(format!("env.{}.tmp", std::process::id()));
     let _ = std::fs::remove_file(&tmp);
     let written = (|| -> std::io::Result<()> {
@@ -272,7 +286,7 @@ pub fn edit(path: &Path, set: &[(&str, String)], unset: &[&str]) -> Result<bool>
     })();
     if let Err(e) = written {
         let _ = std::fs::remove_file(&tmp);
-        return Err(Error::Other(format!("rewrite {}: {e}", path.display())));
+        return Err(EnvFileError(format!("rewrite {}: {e}", path.display())));
     }
     Ok(true)
 }
@@ -282,7 +296,7 @@ struct Flock<'a>(&'a std::fs::File);
 
 impl<'a> Flock<'a> {
     fn exclusive(file: &'a std::fs::File) -> Result<Self> {
-        file.lock().map_err(|e| Error::Other(format!("lock the box env file: {e}")))?;
+        file.lock().map_err(|e| EnvFileError(format!("lock the box env file: {e}")))?;
         Ok(Self(file))
     }
 }
