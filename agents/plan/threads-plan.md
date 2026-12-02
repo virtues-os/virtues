@@ -41,13 +41,18 @@ fine while there are no users, with every schema change still a migration.
 
 - **Threads are gone, and projects take their place.** A project is what a
   thread was meant to be. The word "thread" leaves the app.
-- **There is one kind of project.** It requires a name and nothing else. A
-  goal is optional. With a goal, a project can finish and can be tracked.
-  Without one it keeps things together: it never finishes, it shows no
-  progress, and nothing asks the person for more. Asked "Keep one kind of
-  project, with an optional goal and a hint when the name matches a
-  subject?", the owner answered "Yes, one kind". There is no separate folder
-  object, which agrees with "There is no goal object" under Decided.
+- **There is one kind of project, and an Active one needs a goal with an end
+  date (2026-12-02).** Asked "Should an active project require a goal with an
+  end date?", the owner answered "yes, require a goal". No project runs
+  forever. A goal is judged once at its date, or each day, week or month
+  until that date, so "run 3 times a week" also has an until. When the date
+  comes the project finishes, and a routine it built can go on without it.
+  A project with no goal yet waits in Backlog. This replaces the 2026-12-01
+  answer ("Yes, one kind") that a goal was optional and a project without
+  one kept things together. There is no separate folder object, which agrees
+  with "There is no goal object" under Decided. Not built: the server still
+  lets a project be Active with no goal, the New project dialog asks for a
+  name and an optional goal, and a period that repeats has no column.
 - **Virtues Tracking is a choice on each project.** Turning it on gives the
   project progress and insights. A project with tracking off gets neither.
   Tracking needs an end or a date. Before your server tracks toward a goal,
@@ -70,8 +75,11 @@ fine while there are no users, with every schema change still a migration.
 - **A pet is a person's row.** A pet goes in People, which already has a
   picture, a birthday, a bond and a date of death. There is no pets class.
 - **A project has four states: Backlog, Active, Finished and Archived.**
-  Backlog is a project not started. Finished is one that reached its end.
-  Archived is one stopped or put away, so there is no Cancelled.
+  Backlog is a project with no goal yet: later, not now. The owner on
+  2026-12-02: "a little like a triage, later, not now aesthetic, not supposed
+  to be used actively as a 'folder'". Its first task is to define the goal.
+  Finished is one that reached its end. Archived is one stopped or put away,
+  so there is no Cancelled.
 - **Tracking only gates what your server says about that project.** Your
   server still raises things that belong to no tracked project, for example
   the tasks and notes semantic resolution makes from something said aloud.
@@ -95,9 +103,11 @@ fine while there are no users, with every schema change still a migration.
 - **The fourth class of subject is Objects.** An object is a particular
   physical thing in the person's life, such as a car or a bicycle. The word
   replaces "thing" on screen and in new code.
-- **The wiki has no topics.** A general interest or an area of life is a
-  project without a goal, for example "Model trains". The wiki keeps
-  particular people, places, organizations and objects.
+- **The wiki has no topics.** The wiki keeps particular people, places,
+  organizations and objects. Since 2026-12-02 a general interest, for
+  example "Model trains", is not a project either, so it has no home. The
+  owner called this a weakness in the app and floated folders in Pinned,
+  which is not decided.
 - **The app hints when a new project is really a subject.** When the name of
   a new project matches a subject the person already has, the app offers to
   link the project to that subject. It matches against names the wiki already
