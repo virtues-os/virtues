@@ -318,28 +318,36 @@ pub async fn oauth_start_handler(
         .return_url
         .unwrap_or_else(|| "/oauth/callback".to_string());
 
-    // Register the connect with the proxy first, so the proxy hands the
-    // provider's tokens only to this box (`register_connect`). The browser
-    // then carries just the ticket. An unlinked box has no key to register
-    // with, and a proxy that predates `/sessions` answers 404; both fall back
-    // to the unregistered link, which the proxy accepts until it sets
-    // `OAUTH_REQUIRE_REGISTERED`.
+    // The proxy hands a provider's tokens only to a server that sends its
+    // Virtues key at `/exchange`, so a server that was never linked is
+    // refused here, before the owner signs in at the provider for nothing.
     let api_key = match virtues_helpers::auth::read_box_api_key(state.db.pool()).await {
-        Ok(k) => k,
+        Ok(Some(key)) => key,
+        Ok(None) => {
+            return (
+                StatusCode::CONFLICT,
+                Json(serde_json::json!({
+                    "error": format!(
+                        "Link this server to your Virtues account to connect {}.",
+                        source.display_name
+                    )
+                })),
+            )
+                .into_response();
+        }
+        Err(e) => return auth_error_response(e),
+    };
+    // Register the connect with the proxy first, so the proxy hands the
+    // provider's tokens only to this server (`register_connect`). The browser
+    // then carries just the ticket. A proxy that predates `/sessions` answers
+    // 404, and the connect falls back to the unregistered link, which the
+    // proxy accepts until it sets `OAUTH_REQUIRE_REGISTERED`.
+    let ticket = match register_connect(&proxy_url(), start_path, &return_url, &signed_state, &api_key).await {
+        Ok(ticket) => Some(ticket),
         Err(e) => {
-            tracing::warn!(error = %e, "could not read box api_key to register the connect");
+            tracing::warn!(source_id = %source_id, error = %e, "could not register the connect; using an unregistered link");
             None
         }
-    };
-    let ticket = match api_key {
-        Some(key) => match register_connect(&proxy_url(), start_path, &return_url, &signed_state, &key).await {
-            Ok(ticket) => Some(ticket),
-            Err(e) => {
-                tracing::warn!(source_id = %source_id, error = %e, "could not register the connect; using an unregistered link");
-                None
-            }
-        },
-        None => None,
     };
     let redirect_url = match ticket {
         Some(ticket) => format!(
@@ -535,9 +543,10 @@ pub async fn oauth_callback_handler(
 
         // 2. POST the exchange token to the proxy; receive normalized
         //    {secrets, metadata, expires_in, scopes}. The box identifies itself
-        //    with its Virtues key when it has one — an unlinked box is a normal
-        //    caller here (connecting a source needs no account), so absence is
-        //    fine; a vault that cannot be read is logged, not treated as absence.
+        //    with its Virtues key, which the proxy requires. `oauth_start`
+        //    refuses an unlinked box before the sign-in, so a missing key here
+        //    means the box was unlinked mid-connect, and the proxy's 401 says
+        //    so. A vault that cannot be read is logged, not treated as absence.
         let api_key = match virtues_helpers::auth::read_box_api_key(pool).await {
             Ok(k) => k,
             Err(e) => {

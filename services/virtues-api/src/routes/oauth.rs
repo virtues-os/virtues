@@ -943,8 +943,8 @@ fn require_registered() -> bool {
 
 /// The caller's box key, if it sent one. Every box release since v0.1.1 sends
 /// it on `/exchange` and `/refresh`. `/sessions` and `/refresh` require it
-/// ([`check_caller_key`]). `/exchange` requires the key that registered the
-/// session, and the browser routes (`/start`, `/callback`) cannot carry it.
+/// ([`check_caller_key`]), and so does `/exchange` ([`admit_exchange`]). The
+/// browser routes (`/start`, `/callback`) cannot carry it.
 fn caller_api_key(headers: &HeaderMap) -> Option<String> {
     headers
         .get("x-virtues-api-key")
@@ -1566,35 +1566,8 @@ async fn exchange(
     // *unforgeable*; this makes it *single-use* — the five-minute window was
     // wide enough for anything that saw the redirect URL to replay it.
     let sig = token.rsplit('.').next().unwrap_or_default();
-    // Only the box that registered the connect may spend its token. The token
-    // travels through the browser and may reach whatever address the browser
-    // was sent to, so holding it proves nothing; the registering key does.
-    // Checked before the spend, so a refused caller does not burn the owner's
-    // token.
-    match exchange_owner(&state.db, sig).await {
-        Ok(Some(Some(expected))) => {
-            let presented = caller_api_key(&headers).map(|k| key_hash(&k));
-            if presented.as_deref() != Some(expected.as_slice()) {
-                tracing::warn!(provider = %provider, code = "wrong_box_key", "oauth exchange refused");
-                return err(
-                    StatusCode::FORBIDDEN,
-                    "this exchange_token belongs to the server that registered the connect",
-                );
-            }
-        }
-        Ok(Some(None)) => {
-            if require_registered() {
-                tracing::warn!(provider = %provider, code = "unregistered_exchange", "oauth exchange refused");
-                return err(StatusCode::FORBIDDEN, "this connect was not registered by a server");
-            }
-        }
-        // Spent, expired or never bound: `consume_exchange` below refuses it
-        // with the usual answer.
-        Ok(None) => {}
-        Err(e) => {
-            tracing::error!(error = %e, "oauth exchange owner lookup failed");
-            return err(StatusCode::INTERNAL_SERVER_ERROR, "exchange bookkeeping failed");
-        }
+    if let Some(refused) = admit_exchange(&state.db, &state.blocklist, &headers, &provider, sig).await {
+        return refused;
     }
     match consume_exchange(&state.db, sig).await {
         Ok(true) => {}
@@ -1619,6 +1592,76 @@ async fn exchange(
         "scopes": claims.scopes,
     }))
     .into_response()
+}
+
+/// Whether this caller may spend the exchange token whose signature is `sig`.
+/// `Some` is the refusal to return. `/exchange` asks before the spend, so a
+/// refused caller does not burn the owner's token.
+///
+/// The token travels through the browser and can reach whatever address the
+/// browser was sent to, so holding it proves nothing. Every caller needs a
+/// server key we issued and have not blocked. A registered connect needs the
+/// key that registered it. A connect started without a ticket, by a server
+/// that predates `/sessions`, accepts any such key until
+/// `OAUTH_REQUIRE_REGISTERED` refuses it outright. Linked servers on every
+/// release send their key here, so a caller with no key is either a server
+/// that was never linked or someone who caught a token on its way to another
+/// server.
+async fn admit_exchange(
+    db: &sqlx::PgPool,
+    blocklist: &Blocklist,
+    headers: &HeaderMap,
+    provider: &str,
+    sig: &str,
+) -> Option<axum::response::Response> {
+    let refuse = |status: StatusCode, code: &str, msg: &str| {
+        tracing::warn!(provider = %provider, code, "oauth exchange refused");
+        Some((status, Json(json!({ "error": msg, "code": code }))).into_response())
+    };
+    let registered_by = match exchange_owner(db, sig).await {
+        Ok(Some(registered_by)) => registered_by,
+        // Spent, expired or never bound: `consume_exchange` refuses it with
+        // the usual answer.
+        Ok(None) => return None,
+        Err(e) => {
+            tracing::error!(error = %e, "oauth exchange owner lookup failed");
+            return Some(err(StatusCode::INTERNAL_SERVER_ERROR, "exchange bookkeeping failed"));
+        }
+    };
+    if registered_by.is_none() && require_registered() {
+        return refuse(
+            StatusCode::FORBIDDEN,
+            "unregistered_exchange",
+            "This connect was not registered by a server. Update your Virtues server, then connect again.",
+        );
+    }
+    let Some(key) = caller_api_key(headers) else {
+        return refuse(
+            StatusCode::UNAUTHORIZED,
+            "missing_key",
+            "This server is not linked to a Virtues account. Link it, then connect again.",
+        );
+    };
+    match resolve_box_key(db, blocklist, &key).await {
+        Ok(_) => {}
+        Err(BearerError::Internal(e)) => {
+            tracing::error!(provider = %provider, error = %e, "oauth exchange key lookup failed");
+            return Some(err(StatusCode::INTERNAL_SERVER_ERROR, "key lookup failed"));
+        }
+        Err(refused) => {
+            use virtues_helpers::error::StructuredError;
+            let status = StatusCode::from_u16(refused.status()).unwrap_or(StatusCode::UNAUTHORIZED);
+            return refuse(status, refused.code(), &refused.message());
+        }
+    }
+    match registered_by {
+        Some(expected) if key_hash(&key) != expected => refuse(
+            StatusCode::FORBIDDEN,
+            "wrong_box_key",
+            "this exchange_token belongs to the server that registered the connect",
+        ),
+        _ => None,
+    }
 }
 
 /// Count a newly linked bank against the account's limit (`crate::banks`).
@@ -2413,6 +2456,58 @@ mod tests {
         // A spent token has no owner to check; `consume_exchange` refuses it.
         assert!(consume_exchange(&pool, "sig-reg").await.unwrap());
         assert_eq!(exchange_owner(&pool, "sig-reg").await.unwrap(), None);
+    }
+
+    /// `/exchange` serves a registered connect only to the key that registered
+    /// it, and any other connect only to a key we issued and have not
+    /// blocked. A refusal leaves the owner's token unspent.
+    #[sqlx::test]
+    async fn exchange_needs_a_known_key_and_the_registering_one(pool: sqlx::PgPool) {
+        let blocklist = Blocklist::from_env();
+        let header = |key: &str| {
+            let mut h = HeaderMap::new();
+            h.insert("x-virtues-api-key", key.parse().unwrap());
+            h
+        };
+        let admit = |headers: HeaderMap, sig: &'static str| {
+            let (pool, blocklist) = (pool.clone(), &blocklist);
+            async move {
+                admit_exchange(&pool, blocklist, &headers, "google", sig)
+                    .await
+                    .map(|refused| refused.status())
+            }
+        };
+        let ret = "http://192.168.1.40:7117/oauth/callback";
+        for (key, account) in [("box-key-owner", "acct-owner"), ("box-key-other", "acct-other")] {
+            entitlement::register_device(&pool, &key_hash(key), account, None)
+                .await
+                .expect("register the box key");
+        }
+
+        let owner = key_hash("box-key-owner");
+        put_oauth_session(&pool, "sess-reg", "google", ret, "rust-state", None, Some(&owner))
+            .await
+            .expect("open the registered session");
+        assert!(bind_exchange_sig(&pool, "sess-reg", "sig-reg").await.unwrap());
+        assert_eq!(admit(HeaderMap::new(), "sig-reg").await, Some(StatusCode::UNAUTHORIZED));
+        assert_eq!(admit(header("box-key-other"), "sig-reg").await, Some(StatusCode::FORBIDDEN));
+        assert_eq!(admit(header("box-key-owner"), "sig-reg").await, None);
+
+        // Started without a ticket, by a server that predates `/sessions`.
+        put_oauth_session(&pool, "sess-old", "google", ret, "rust-state", None, None)
+            .await
+            .expect("open the unregistered session");
+        assert!(bind_exchange_sig(&pool, "sess-old", "sig-old").await.unwrap());
+        assert_eq!(admit(HeaderMap::new(), "sig-old").await, Some(StatusCode::UNAUTHORIZED));
+        assert_eq!(admit(header("box-key-stranger"), "sig-old").await, Some(StatusCode::UNAUTHORIZED));
+        assert_eq!(admit(header("box-key-other"), "sig-old").await, None);
+
+        assert!(consume_exchange(&pool, "sig-old").await.unwrap(), "refusals must not spend the token");
+
+        blocklist
+            .block(&pool, &owner, crate::blocklist::REASON_RATE_ABUSE, None)
+            .await;
+        assert_eq!(admit(header("box-key-owner"), "sig-reg").await, Some(StatusCode::FORBIDDEN));
     }
 
     /// Plaid carries the key through `plaid_link_session` to the row its
