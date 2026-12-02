@@ -22,12 +22,10 @@ has to build.
 | **Organization** | A company, a school or a team. | `wiki_orgs` |
 | **Object** | A particular physical thing, such as a car or a boat. | `wiki_objects`. Rust and web identifiers still say thing. |
 | **Project** | Something you mean to get done or keep to. An Active project has a goal and the date it ends, so no project runs forever. One with no goal yet waits in Backlog. A project cannot hold a project. | `app_projects`. Rust and web identifiers still say thread. The server does not require a goal yet. |
-| **Goal** | What a project aims for, with the date it ends. An Active project must have one (owner, 2026-12-02). A goal can be judged once at its date, or each day, week or month until that date. | `app_projects.goal`. The description is `instructions`. The date is `target_on`, and `target_span` widens it to the week, month or season it falls in. A period that repeats is not built. |
-| **Description** | What a project is for, in your words. Magnet needs one. | `app_projects.instructions`. Every chat in the project also follows it. |
-| **Shape** | The three choices that make a goal trackable: what is counted (a total that adds up, or a reading such as a weight or a time of day), the line (at least, at most, or between two values), and the end (always a date, with or without a day, week or month the goal is judged in until then). Proposed on 2026-12-02. | Not built. A goal is free text with one date. |
-| **Virtues Tracking** | A switch on a project. It starts off, turns on by itself once the goal has a date or a period, and can be turned off. On, your server shows progress and insights about that project. Off, it shows neither. | `app_projects.is_tracking`. It needs `goal` and `target_on`. Nothing reads it yet: progress and insights are not built. |
+| **Goal** | What a project aims for, with the date it ends. An Active project must have one (owner, 2026-12-02). A goal can be judged once at its date, or each day, week or month until that date. | `app_projects.goal`. `instructions` held a description, which the owner removed on 2026-12-02; the column is not dropped yet. The date is `target_on`, and `target_span` widens it to the week, month or season it falls in. A period that repeats is not built. |
+| **Shape** | The three choices that make a goal trackable: what is counted (a total that adds up, or a reading such as a weight or a time of day), the line (at least, at most, or between two values), and the end (always a date, with or without a day, week or month the goal is judged in until then). Your server reads it from the goal, and the person can change any part (owner, 2026-12-02). | Not built. A goal is free text with one date. The design is in [project-shaping-plan.md](../plan/project-shaping-plan.md). |
+| **Virtues Tracking** | The one switch on a project. On, your server links the records, chats, messages and transcripts that fit the goal, and shows progress and insights for it. When it turns on, your server looks back once over the records since the project started. It is on when a project starts Active, and it can be turned off (owner, 2026-12-02). | `app_projects.is_tracking`, which needs `goal` and `target_on` and which nothing reads yet. Adding is still its own column, `is_adding_automatic`, which only the filing of conversations reads. Progress, insights and the look-back are not built. |
 | **Progress** | What Virtues Tracking shows. For a goal with a date, it is what is done and what is left. For a goal judged each period, it is how many recent periods met the line. It never shows a run of days. | Not built. |
-| **Magnet** | A switch on a project. On, your server adds the records and links that fit the description. It needs a description. | `app_projects.is_adding_automatic`. Only the filing of conversations reads it, and the app has no control for it. |
 | **State** | Backlog, Active, Finished or Archived. Only a project has one. Backlog is a project not defined yet: later, not now. It is not a place to keep things. | `state` |
 | **Status** | One to three sentences on where a project stands. It is separate from the state. | `current_status`, with who wrote it. Nothing on the server writes one. The Projects list shows it. |
 | **Link** | A task, a project or a record points at a subject or a project. It can have none or several. | `app_project_items`, `app_task_links`, `wiki_refs`, and `object_id` on a task |
@@ -42,9 +40,10 @@ has to build.
 | **Source** | A connection that brings records in, such as your calendar or your phone. | the sync and import skills that `skills/sources.toml` lists |
 | **Conversation** | A session where people talk: messages, an email thread, a recording, or a chat from another assistant. It is the word people see for a session. | the `data_*_session` tables |
 | **Inbox** | The list of what is waiting on you. A thing leaves when you answer it, or when life answers for you. | open `app_suggestions`, with `app_inbox_marks` and `app_inbox_rules` |
-| **Pin** | A shortcut you keep in the sidebar. | `app_pins` |
+| **Pin** | A shortcut you keep in the sidebar. A folder in Pinned holds pins for a general interest: one level deep, with no goal, state or tracking. | `app_pins`. Folders are not built. |
 
-Words we do not use: thread and thing (replaced on 2026-12-01), aim and end
+Words we do not use: thread and thing (replaced on 2026-12-01), Magnet, Adding
+and a project's description (merged or removed on 2026-12-02), aim and end
 as words beside goal, telos for a project's end, entity for a subject,
 subject for a day, year, chapter or life page, topic, folder as a kind of
 project, cancelled as a state, and home, also about, parent and child, and
@@ -83,7 +82,7 @@ These hold for the schema and for what a person sees.
 6. **Your server proposes and the person decides.** Only the person makes a
    project or names an object. Your server can suggest one, and the person
    answers with one tap. Your server files something into a project without
-   asking only when the project's Adding is Automatic. It never names a value
+   asking only when the project's Virtues Tracking is on. It never names a value
    for the person.
 
 ## The three axes
@@ -268,11 +267,11 @@ What is not a project, and where it goes:
 | one step | a task |
 | something to keep handy | a pin |
 | something with no goal yet | a project in Backlog, whose first task is to define the goal |
-| a general interest, such as model trains | nowhere yet. The wiki has no topics, and this gap is open. |
+| a general interest, such as model trains | a folder in Pinned (owner, 2026-12-02). The wiki has no topics. Not built. |
 
 Your assistant is meant to use this table when it helps someone shape a
 project: it asks for the part of the goal that is missing, says what it can
-count from the person's records, and says when tracking would not help. That
+count from the person's records. It never advises against tracking. That
 help is not built.
 
 A project can link to any number of subjects, or to none. One link is the
@@ -289,7 +288,7 @@ routes are `/projects` and `/project/{id}`. A project's links are the subjects
 among its `app_project_items`, and `main_subject_url` stores the main link the
 person chose; the server reads back that one, or else the first subject
 linked. The goal is `goal`,
-the description is `instructions`, and the target is `target_on`
+`instructions` is the removed description, and the target is `target_on`
 with `target_span`. The server does not yet refuse an Active project that
 has no goal. A
 message or email conversation is `conversation_id`, which is unrelated. The

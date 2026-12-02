@@ -53,11 +53,21 @@ fine while there are no users, with every schema change still a migration.
   with "There is no goal object" under Decided. Not built: the server still
   lets a project be Active with no goal, the New project dialog asks for a
   name and an optional goal, and a period that repeats has no column.
-- **Virtues Tracking is a choice on each project.** Turning it on gives the
-  project progress and insights. A project with tracking off gets neither.
-  Tracking needs an end or a date. Before your server tracks toward a goal,
-  the person defines the shape of its end. The end can be the project's own,
-  or the end of a period that repeats, such as each week or each month.
+- **Virtues Tracking is the one switch on each project (2026-12-02).** On,
+  your server gathers the records that fit the goal and shows progress and
+  insights. Off, it does neither. The separate setting for adding records,
+  called Adding on 2026-11-17 and Magnet on 2026-12-02, is merged into it,
+  so automatic adding is the default for an Active project and Manual is no
+  longer the default. When tracking turns on, your server looks back once
+  over the records since the project started. Tracking needs a goal with an
+  end date. The goal is judged once at that date, or each period until it,
+  such as each week. The dialog and the help are in
+  [project-shaping-plan.md](project-shaping-plan.md).
+- **A project has no description (2026-12-02).** The owner: "rm it
+  entirely imo, even from the projects page later on". The goal does its
+  work. This replaces "Description and instructions stay one field" from
+  2026-11-28. The column `instructions` is not dropped yet, and every chat
+  in a project is still given it.
 - **Two words name every connection: main link and link.** The main link is
   the one place a task, a project or a record belongs. A link is any other
   place it shows. Where older sections of this page say a task's "home" or
@@ -65,11 +75,10 @@ fine while there are no users, with every schema change still a migration.
 - **The one word is goal.** A project's goal covers what it aims for and
   when that is judged. "Aim" (2026-11-25) and "end" are not separate words
   on screen or in the glossary.
-- **Tracking turns on by itself.** A new project starts with tracking off.
-  Adding a goal starts the step that defines its end, and tracking turns on
-  once the end is defined. The person can turn it off. A goal that never
-  gets an end stays as the project's description, and the project stays
-  untracked.
+- **Tracking starts on (2026-12-02).** A project created with a goal and an
+  end date has tracking on, and the person can turn it off. A project with
+  no goal waits in Backlog and has tracking off. Your server never advises
+  against tracking.
 - **A project cannot hold a project.** Decided again on 2026-12-01; "No
   nesting" (2026-11-26) stands.
 - **A pet is a person's row.** A pet goes in People, which already has a
@@ -86,8 +95,7 @@ fine while there are no users, with every schema change still a migration.
   When it raises something, it prefers what relates to an active project: a
   new task or note that relates to one ranks higher, and your server proposes
   that project as its main link for the person to confirm. It files without
-  asking only in a project whose Adding is Automatic, as decided on
-  2026-11-17.
+  asking only in a project whose Virtues Tracking is on.
 - **Links to subjects are optional.** A project can link to no subject, to
   one, or to several.
 - **Every project has one main link, and the app never asks for it.** With no
@@ -105,9 +113,9 @@ fine while there are no users, with every schema change still a migration.
   replaces "thing" on screen and in new code.
 - **The wiki has no topics.** The wiki keeps particular people, places,
   organizations and objects. Since 2026-12-02 a general interest, for
-  example "Model trains", is not a project either, so it has no home. The
-  owner called this a weakness in the app and floated folders in Pinned,
-  which is not decided.
+  example "Model trains", is not a project either. It lives in a folder in
+  Pinned (owner, 2026-12-02): a shelf of shortcuts, one level deep, with no
+  goal, state or tracking. Not built.
 - **The app hints when a new project is really a subject.** When the name of
   a new project matches a subject the person already has, the app offers to
   link the project to that subject. It matches against names the wiki already
