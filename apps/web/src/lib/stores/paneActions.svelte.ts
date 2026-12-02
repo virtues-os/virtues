@@ -246,9 +246,10 @@ export function usePageStatus(mark: () => StatusMark | null | undefined): { read
 }
 
 /**
- * Set the path of the tab a component is drawn in, from anywhere under its
- * view (see `usePageActions`). While `inToolbar` is false the component
- * draws its own breadcrumb.
+ * Set where the page of the tab a component is drawn in is, from anywhere
+ * under its view (see `usePageActions`). The toolbar names the page from
+ * the path's last segment. While `inToolbar` is false the component draws
+ * its own breadcrumb.
  */
 export function usePageCrumbs(path: () => CrumbPath | null | undefined): { readonly inToolbar: boolean } {
 	const tabId = getContext<(() => string) | undefined>(TAB_ID);

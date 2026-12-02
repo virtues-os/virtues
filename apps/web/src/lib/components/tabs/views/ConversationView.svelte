@@ -227,7 +227,7 @@
 			{@const c = conversation}
 			<div class="layout">
 				<article class="conversation" aria-label={label}>
-					<h1 class="title" class:untitled>{label}</h1>
+					<h1 class="title" class:untitled data-page-heading>{label}</h1>
 
 					<dl class="props">
 						<dt>With</dt>

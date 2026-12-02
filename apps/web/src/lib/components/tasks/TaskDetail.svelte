@@ -18,6 +18,8 @@
 	import { dueLabel, plannedDay } from '$lib/tasks/due';
 	import TextAction from '$lib/components/TextAction.svelte';
 	import Icon from '$lib/components/Icon.svelte';
+	import PageParent from '$lib/components/tabs/PageParent.svelte';
+	import type { CrumbPath } from '$lib/tabs/crumbs';
 	import Markdown from '$lib/components/Markdown.svelte';
 	import Popover from '$lib/floating/primitives/Popover.svelte';
 	import TaskDescription from '$lib/components/tasks/TaskDescription.svelte';
@@ -48,8 +50,14 @@
 		taskId,
 		current = $bindable(null),
 		ask = null,
+		page = null,
 	}: {
 		taskId: string | null;
+		/** Where the task sits when it is a page of its own (TaskView). Its
+		 *  title is then the page's heading, which the action toolbar watches,
+		 *  and the line above the title opens the path. In the Inbox's pane
+		 *  the page is the Inbox, so there is none. */
+		page?: CrumbPath | null;
 		/**
 		 * Open a property's choices, for a host whose keys set them (D for
 		 * the day, T for the thread). `at` makes the same ask twice count.
@@ -345,6 +353,7 @@
 {/if}
 
 {#snippet titleRow(task: Task)}
+	{#if page}<PageParent path={page} />{/if}
 	<div class="head">
 		<span class="head-check">
 			<TaskCheck done={isClosed(task)} label={isClosed(task) ? `Reopen ${task.title}` : `Complete ${task.title}`} onclick={() => void toggle()} />
@@ -353,6 +362,7 @@
 		<textarea
 			class="title"
 			class:closed={isClosed(task)}
+			data-page-heading={page ? true : undefined}
 			value={task.title}
 			rows="1"
 			aria-label="Title"

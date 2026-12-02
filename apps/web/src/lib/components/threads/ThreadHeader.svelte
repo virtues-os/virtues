@@ -459,6 +459,7 @@
 	<div class="row">
 		<textarea
 			class="title"
+			data-page-heading
 			bind:value={nameDraft}
 			rows="1"
 			readonly={ended}

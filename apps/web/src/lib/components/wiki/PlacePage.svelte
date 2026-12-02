@@ -113,7 +113,7 @@
 			<WikiCrumbs bar path={[{ label: "Places", route: "/wiki/places" }, { label: page.name }]} />
 			<!-- Header -->
 			<header class="page-header">
-				<h1 class="page-title">{page.name}</h1>
+				<h1 class="page-title" data-page-heading>{page.name}</h1>
 				<!-- A subtitle and a city were read here and never set: two more
 				     optional fields on a page type nothing filled. The address
 				     below is what the record actually holds. -->

@@ -158,7 +158,7 @@
 </script>
 
 <div class="page" style:max-width={width.css}>
-	<h1>Settings</h1>
+	<h1 data-page-heading>Settings</h1>
 	<!-- Once you type, Esc clears. The wrapper keeps the field its own
 	     height in this column. -->
 	<div class="search">

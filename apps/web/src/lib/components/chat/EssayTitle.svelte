@@ -206,7 +206,7 @@
 	}
 </script>
 
-<h1 bind:this={el} class="essay-title" aria-busy={waiting}>
+<h1 bind:this={el} class="essay-title" data-page-heading aria-busy={waiting}>
 	<span
 		bind:this={wordsEl}
 		class="words"

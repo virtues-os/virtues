@@ -1,12 +1,17 @@
 /**
- * The path the action toolbar shows for a tab: the room it sits in, then the
- * page. A segment with a menu opens it (`crumbMenus.ts`: what is inside the
- * segment); one with only a route is a link the toolbar opens in place.
+ * Where a tab's page is: the room it sits in, then the page. The action
+ * toolbar shows only the last segment, the page's name; a segment with
+ * `choices` (the Inbox's views) makes that name a menu.
  *
  * Derived from the route and the sidebar's own lists (`sidebar/modes.ts`),
  * so a page is placed where the sidebar puts it. A view that knows more,
- * such as the project a chat is filed in, publishes its own path with
+ * such as the thread a chat is filed in, publishes its own path with
  * `paneActions.setCrumbs`.
+ *
+ * The parents show only when asked for: clicking the page's name opens
+ * `pathMenuItems`, the parents top down and the page last, and the line
+ * above a page's heading (`PageParent`) names the nearest parent and opens
+ * the same menu.
  */
 
 import { SETTINGS_MODE, STORAGE_MODE, WIKI_MODE, rowForRoute, type ModeRow } from '$lib/sidebar/modes';
@@ -14,51 +19,35 @@ import type { ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 
 export interface Crumb {
 	label: string;
-	/** Opened in the tab when the segment is clicked. The last one has none. */
+	/** The segment's own page. The last one has none. */
 	route?: string;
-	/** Run instead of opening a route, for a view that moves within itself
-	 *  (Drive's folders). */
-	run?: () => void;
-	/** What is inside the segment, listed when it is clicked. */
+	/** Choices a view gives its page segment, such as the Inbox's views. */
 	menu?: CrumbMenu;
 }
 
-export type CrumbMenu =
-	| { kind: 'thread'; id: string }
-	| { kind: 'pages' }
-	| { kind: 'sites' }
-	/** A sidebar mode's rows: all of them by heading, or one heading's. */
-	| { kind: 'mode'; mode: 'settings' | 'wiki' | 'storage'; group?: string }
-	/** Choices a view gives its own page segment, such as the Inbox's views.
-	 *  The segment opens them even when it is the page. */
-	| { kind: 'choices'; items: () => ContextMenuItem[] };
+export type CrumbMenu = { kind: 'choices'; items: () => ContextMenuItem[] };
 
 export const threadsCrumb = (): Crumb => ({ label: 'Threads', route: '/threads' });
 
-export const threadCrumb = (id: string, name: string): Crumb => ({
-	label: name,
-	route: `/thread/${id}`,
-	menu: { kind: 'thread', id },
-});
+export const threadCrumb = (id: string, name: string): Crumb => ({ label: name, route: `/thread/${id}` });
 
-export const wikiCrumb = (): Crumb => ({ label: 'Wiki', route: '/wiki', menu: { kind: 'mode', mode: 'wiki' } });
+export const wikiCrumb = (): Crumb => ({ label: 'Wiki', route: '/wiki' });
 
 export interface CrumbPath {
 	/** AtlasIcon glyph drawn before the first segment. */
 	glyph: string;
 	crumbs: Crumb[];
-	/** The path stops where the page is filed and leaves the page out. A
-	 *  chat's tab already carries its name, so its bar says where the chat
-	 *  is instead: its project, or nothing. */
+	/** The path stops where the page is filed and leaves the page out, so
+	 *  the page's name is the tab's (a chat's). */
 	withoutPage?: boolean;
 }
 
 /** A door in the sidebar and the routes that sit under it. */
 const DOORS: { prefixes: string[]; root: Crumb; glyph: string }[] = [
-	{ prefixes: ['/page'], root: { label: 'Pages', route: '/page', menu: { kind: 'pages' } }, glyph: 'pages' },
+	{ prefixes: ['/page'], root: { label: 'Pages', route: '/page' }, glyph: 'pages' },
 	{ prefixes: ['/tasks', '/task'], root: { label: 'Tasks', route: '/tasks' }, glyph: 'tasks' },
 	{ prefixes: ['/threads', '/thread', '/insight'], root: threadsCrumb(), glyph: 'projects' },
-	{ prefixes: ['/sites', '/site'], root: { label: 'Sites', route: '/sites', menu: { kind: 'sites' } }, glyph: 'skills' },
+	{ prefixes: ['/sites', '/site'], root: { label: 'Sites', route: '/sites' }, glyph: 'skills' },
 ];
 
 /** Wiki entity routes that are not under their row's href. */
@@ -103,7 +92,7 @@ export function crumbsForRoute(route: string, title: string, fallbackGlyph = 'ch
 	if (path === '/virtues') return { glyph: 'settings', crumbs: [{ label: 'Settings' }] };
 	const settingsRow = rowForRoute(SETTINGS_MODE, path);
 	if (settingsRow) {
-		const root: Crumb = { label: 'Settings', route: '/virtues', menu: { kind: 'mode', mode: 'settings' } };
+		const root: Crumb = { label: 'Settings', route: '/virtues' };
 		// A Settings tab is labelled "Settings · Billing", or just "Settings"
 		// when opened from its address; only the part after the dot names the
 		// page, and a page a row opens (Billing / What AI has cost) has no
@@ -114,20 +103,14 @@ export function crumbsForRoute(route: string, title: string, fallbackGlyph = 'ch
 		// (Settings / Server / Devices). It links to the landing page, where
 		// that heading's links are.
 		const group = settingsRow.group;
-		if (group && group !== settingsRow.label) {
-			crumbs.splice(1, 0, {
-				label: group,
-				route: '/virtues',
-				menu: { kind: 'mode', mode: 'settings', group },
-			});
-		}
+		if (group && group !== settingsRow.label) crumbs.splice(1, 0, { label: group, route: '/virtues' });
 		return { glyph: 'settings', crumbs };
 	}
 
 	if (path === '/storage') return { glyph: 'drive', crumbs: [{ label: 'Storage' }] };
 	const storageRow = rowForRoute(STORAGE_MODE, path);
 	if (storageRow) {
-		const root: Crumb = { label: 'Storage', route: '/storage', menu: { kind: 'mode', mode: 'storage' } };
+		const root: Crumb = { label: 'Storage', route: '/storage' };
 		return { glyph: 'drive', crumbs: inRow(root, storageRow, path, title) };
 	}
 
@@ -142,4 +125,32 @@ export function crumbsForRoute(route: string, title: string, fallbackGlyph = 'ch
 	if (path.startsWith('/chat/')) return { glyph: fallbackGlyph, crumbs: [], withoutPage: true };
 
 	return { glyph: fallbackGlyph, crumbs: [{ label: title }] };
+}
+
+/** The segments above the page: all of the path when it leaves the page out. */
+export function parentsOf(path: CrumbPath): Crumb[] {
+	return path.withoutPage ? path.crumbs : path.crumbs.slice(0, -1);
+}
+
+/** Whether any segment above the page is a page you can open. */
+export function hasParentPages(path: CrumbPath): boolean {
+	return parentsOf(path).some((c) => !!c.route);
+}
+
+/**
+ * Where a page lives, as a menu: the parents you can open, top down, then
+ * the page itself, checked. `rename` adds the page's Rename after it.
+ */
+export function pathMenuItems(
+	path: CrumbPath,
+	page: string,
+	open: (route: string) => void,
+	rename?: () => void,
+): ContextMenuItem[] {
+	const items: ContextMenuItem[] = parentsOf(path).flatMap((c, i) =>
+		c.route ? [{ id: `path-${i}`, label: c.label, action: () => open(c.route!) }] : [],
+	);
+	items.push({ id: 'path-page', label: page, checked: true, dividerAfter: !!rename });
+	if (rename) items.push({ id: 'rename', label: 'Rename', icon: 'mynaui:edit', action: rename });
+	return items;
 }

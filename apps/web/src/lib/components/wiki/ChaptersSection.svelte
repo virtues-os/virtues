@@ -242,7 +242,7 @@
 
 <div class="chapters-room">
 	<header class="mast">
-		<h1>Chapters</h1>
+		<h1 data-page-heading>Chapters</h1>
 		<p class="standfirst">
 			Your life in the chapters you named. Every day in your history falls inside exactly one of them.
 		</p>

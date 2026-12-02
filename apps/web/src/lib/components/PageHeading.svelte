@@ -41,7 +41,7 @@
 		<div class="page-heading-titles">
 			{#if title}
 				{#if level === 1}
-					<h1 class="page-title">{title}</h1>
+					<h1 class="page-title" data-page-heading>{title}</h1>
 				{:else if level === 2}
 					<h2 class="page-title">{title}</h2>
 				{:else}

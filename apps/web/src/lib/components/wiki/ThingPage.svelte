@@ -18,9 +18,8 @@
 	import { projectStore } from "$lib/stores/project.svelte";
 	import { tasksStore } from "$lib/stores/tasks.svelte";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
-	import { usePageCrumbs } from "$lib/stores/paneActions.svelte";
 	import { confirmAction } from "$lib/stores/dialog.svelte";
-	import { wikiCrumb } from "$lib/tabs/crumbs";
+	import WikiCrumbs from "./WikiCrumbs.svelte";
 	import { newProject, openProject, outcomeLabel } from "$lib/utils/projectActions";
 	import { toast } from "svelte-sonner";
 
@@ -37,14 +36,6 @@
 	/** A newer copy after an edit made here, so a rename or a new article shows without a reload. */
 	let edited = $state<ThingDetailApi | null>(null);
 	const thing = $derived(edited && edited.id === page.id ? edited : page);
-
-	// The path: Wiki / Things / this one.
-	// TODO(2026-11-16): draw the path with WikiCrumbs once it takes a path.
-	// Until then a phone shows no breadcrumb on this page.
-	usePageCrumbs(() => ({
-		glyph: "wiki",
-		crumbs: [wikiCrumb(), { label: "Things", route: "/wiki/things" }, { label: thing.title }],
-	}));
 
 	// ── name and sentence ───────────────────────────────────────────────────
 
@@ -175,9 +166,11 @@
 <div class="page-layout">
 	<article class="wiki-article">
 		<div class="page-content">
+			<WikiCrumbs bar path={[{ label: "Things", route: "/wiki/things" }, { label: thing.title }]} />
 			<header class="page-header">
 				<textarea
 					class="title-input"
+					data-page-heading
 					bind:value={titleDraft}
 					rows="1"
 					aria-label="Name"

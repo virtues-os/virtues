@@ -90,7 +90,7 @@
 						<img src={page.cover_image} alt={page.name} />
 					</div>
 				{/if}
-				<h1 class="page-title">{page.name}</h1>
+				<h1 class="page-title" data-page-heading>{page.name}</h1>
 				<!-- A subtitle was read here and never set. -->
 				<div class="page-meta">
 					<span class="meta-item org-badge">{orgLabel(page.organization_type)}</span>

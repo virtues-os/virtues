@@ -191,7 +191,7 @@
 
 <div class="front-wrap">
 	<div style:max-width={width.css} class="front">
-		<h1>Storage</h1>
+		<h1 data-page-heading>Storage</h1>
 
 		<form class="find" onsubmit={(e) => e.preventDefault()}>
 			<label class="find-box">

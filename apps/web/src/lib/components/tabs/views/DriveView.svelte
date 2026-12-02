@@ -28,22 +28,16 @@
 
 	let { tab, active }: { tab: Tab; active: boolean } = $props();
 
-	// The folders are the path in the tab's action toolbar, under Storage,
-	// and the folder's actions sit at its end. The phone keeps both above
-	// the list.
+	// The open folder names the page in the tab's action toolbar, and the
+	// folder's actions sit at its end. The folders above it are a path over
+	// the list, which is also where the phone keeps the actions.
 	const toolbar = usePageActions(() => driveActions);
 	$effect(() => {
 		if (!toolbar.inToolbar) return;
 		const crumbs = breadcrumbs();
 		return paneActions.setCrumbs(tab.id, {
 			glyph: "drive",
-			crumbs: [
-				{ label: "Storage", route: "/storage", menu: { kind: "mode", mode: "storage" } },
-				...crumbs.map((c, i) => ({
-					label: c.name,
-					run: i < crumbs.length - 1 ? () => void navigateToFolder(c.path) : undefined,
-				})),
-			],
+			crumbs: [{ label: "Storage", route: "/storage" }, ...crumbs.map((c) => ({ label: c.name }))],
 		});
 	});
 
@@ -600,9 +594,9 @@
 			</div>
 		{/if}
 
-		<!-- The folders and their actions; on the desktop both are in the
-		     action toolbar. -->
-		<div class="flex items-center justify-between mb-4" class:hidden={toolbar.inToolbar}>
+		<!-- The folders and their actions. On the desktop the actions are in
+		     the action toolbar, and the path shows once you are in a folder. -->
+		<div class="flex items-center justify-between mb-4" class:hidden={toolbar.inToolbar && breadcrumbs().length < 2}>
 			<!-- Breadcrumbs -->
 			<nav class="flex items-center gap-1 text-sm">
 				{#each breadcrumbs() as crumb, i}

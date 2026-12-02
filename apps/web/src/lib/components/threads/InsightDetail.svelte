@@ -312,7 +312,7 @@
 {#snippet paneBody(detail: NoteDetail)}
 	<PaneColumns sideLabel="About this insight">
 		{#snippet head()}
-			<h1 class="headline">{detail.title || detail.text}</h1>
+			<h1 class="headline" data-page-heading>{detail.title || detail.text}</h1>
 		{/snippet}
 
 		<!-- The story: the insight in a sentence, the one thing to do about
@@ -406,7 +406,7 @@
 						{/each}
 					{/if}
 				</p>
-				<h1 class="headline">{detail.text}</h1>
+				<h1 class="headline" data-page-heading>{detail.text}</h1>
 				<p class="leaves">
 					{#if detail.is_dismissed}
 						Set aside. It leaves on its own after {leaves(detail.until)}.

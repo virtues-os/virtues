@@ -91,7 +91,7 @@
 					<Icon icon="mynaui:database" width="12" />
 					<span>{record.display_name}</span>
 				</div>
-				<h1 class="title">{title}</h1>
+				<h1 class="title" data-page-heading>{title}</h1>
 				{#if timestamp}
 					<div class="meta">{timestamp}</div>
 				{/if}

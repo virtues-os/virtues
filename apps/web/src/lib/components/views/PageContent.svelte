@@ -1078,6 +1078,7 @@
 							onkeydown={handleTitleKeydown}
 							rows="1"
 							class="page-title-input"
+							data-page-heading
 						></textarea>
 					</div>
 					{#if shownMasthead && pageData}

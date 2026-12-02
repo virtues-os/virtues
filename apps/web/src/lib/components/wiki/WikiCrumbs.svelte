@@ -6,15 +6,18 @@
 	path reads the same as the sidebar. The last part is the page itself and
 	is not a link.
 
-	On the desktop the path is the tab's action toolbar's (usePageCrumbs) and
-	this draws nothing. On the phone it draws the breadcrumb: the day page
-	puts it in its own bar, on the line with the day's controls, and pages
-	without a bar pass `bar` to get a row of the same height.
+	On the desktop the path goes to the tab's action toolbar (usePageCrumbs),
+	which names the page and opens the path as a menu, and this draws the
+	line above the heading (PageParent): the nearest parent, which opens the
+	same menu. On the phone it draws the breadcrumb: the day page puts it in
+	its own bar, on the line with the day's controls, and pages without a
+	bar pass `bar` to get a row of the same height.
 -->
 <script lang="ts">
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import { usePageCrumbs } from "$lib/stores/paneActions.svelte";
-	import { wikiCrumb, type Crumb } from "$lib/tabs/crumbs";
+	import { wikiCrumb, type Crumb, type CrumbPath } from "$lib/tabs/crumbs";
+	import PageParent from "$lib/components/tabs/PageParent.svelte";
 
 	interface Props {
 		/** Below Wiki: the parents with their hrefs, then the page. */
@@ -24,10 +27,8 @@
 
 	let { path, bar = false }: Props = $props();
 
-	const toolbar = usePageCrumbs(() => ({
-		glyph: "wiki",
-		crumbs: [wikiCrumb(), ...path],
-	}));
+	const full = $derived<CrumbPath>({ glyph: "wiki", crumbs: [wikiCrumb(), ...path] });
+	const toolbar = usePageCrumbs(() => full);
 
 	// A plain link changes the browser's URL and leaves the tab where it was,
 	// so a click moves the tab itself, the way the day page steps between
@@ -45,9 +46,9 @@
 	{:else}
 		{@render crumbs()}
 	{/if}
-{:else if bar}
+{:else}
 	<!-- The page's first line keeps some air under the toolbar. -->
-	<div class="crumb-space" aria-hidden="true"></div>
+	<div class="crumb-space"><PageParent path={full} /></div>
 {/if}
 
 {#snippet crumbs()}
@@ -75,6 +76,8 @@
 	}
 
 	.crumb-space {
+		display: flex;
+		align-items: center;
 		height: 2rem;
 	}
 

@@ -152,15 +152,14 @@
 	const underPageBar = $derived(dayToolbar.inToolbar && !mobileLayout.isMobile);
 
 	/**
-	 * Below Wiki. On the desktop, the action toolbar's path climbs through
-	 * the year (a page of its own) and the month to the day's title; the
-	 * month has no page, so it is not a link. The phone's line is shorter.
+	 * Below Wiki. On the desktop the path climbs through the year, a page of
+	 * its own, to the day's title. A month has no page, so it is left out.
+	 * The phone's line is shorter.
 	 */
 	const crumbPath = $derived(
 		underPageBar
 			? [
 					{ label: String(date.getFullYear()), route: `/year/year_${date.getFullYear()}` },
-					{ label: date.toLocaleDateString("en-US", { month: "long" }) },
 					{ label: titleLabel },
 				]
 			: [{ label: "Days", route: "/wiki/days" }, { label: crumbLabel }],
@@ -1456,7 +1455,7 @@
 
 {#snippet heading()}
 	<header class="day-header">
-		<h1 class="day-title">
+		<h1 class="day-title" data-page-heading>
 			<DayDatePicker
 				pageDate={date}
 				{currentDateSlug}

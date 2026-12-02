@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fadeWhenClipped } from "$lib/actions/fadeWhenClipped";
 	import { flip } from "$lib/utils/transitions";
 	import { reducedMotion } from "$lib/stores/motion.svelte";
 	import { onMount, untrack } from "svelte";
@@ -499,26 +500,6 @@
 	/** The chat a tab shows, for its spinner and unread dot. */
 	function chatOf(tab: Tab): string | null {
 		return tab.type === "chat" ? routeToEntityId(tab.route) : null;
-	}
-
-	/**
-	 * Marks a label whose title does not fit, so it fades out at its end as
-	 * a browser tab's does. An ellipsis spends three letters' room saying
-	 * the same thing. Re-measured when the tab resizes or its title changes.
-	 */
-	function fadeWhenClipped(node: HTMLElement, _title: string) {
-		// The title's own line clips itself, so it is the one that overflows.
-		const measure = () => {
-			const text = node.firstElementChild as HTMLElement | null;
-			node.classList.toggle("clipped", !!text && text.scrollWidth > text.clientWidth + 1);
-		};
-		const observer = new ResizeObserver(measure);
-		observer.observe(node);
-		measure();
-		return {
-			update: () => requestAnimationFrame(measure),
-			destroy: () => observer.disconnect(),
-		};
 	}
 
 	/**

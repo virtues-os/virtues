@@ -61,7 +61,7 @@
 
 <div class="identity">
 	<header class="mast">
-		<h1>{me?.name ?? 'You'}</h1>
+		<h1 data-page-heading>{me?.name ?? 'You'}</h1>
 		<p class="standfirst">
 			Your own page. Your server writes everything else here from your data.
 			You write this page in your own words, and only you can edit it.

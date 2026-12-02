@@ -135,7 +135,7 @@
 					placeholder="What do you call this year?"
 				/>
 			{:else}
-				<h1>
+				<h1 data-page-heading>
 					{page.title ?? page.year}
 					{#if page.title}<span class="numeral">{page.year}</span>{/if}
 				</h1>

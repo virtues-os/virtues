@@ -2,10 +2,12 @@
 	/**
 	 * One task's page: the task whole (TaskDetail) in the page frame. The tab
 	 * wears the task's title, and the path names its thread: Threads / Its
-	 * thread / The task, where the thread's segment opens it.
+	 * thread / The task. The line above the title and the toolbar's name
+	 * both open it as a menu.
 	 */
 	import type { Tab } from '$lib/tabs/types';
 	import type { Task } from '$lib/api/client';
+	import type { CrumbPath } from '$lib/tabs/crumbs';
 	import TaskDetail from '$lib/components/tasks/TaskDetail.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { usePageCrumbs } from '$lib/stores/paneActions.svelte';
@@ -28,7 +30,7 @@
 	const crumbThread = $derived(
 		task?.thread_id ? [...projectStore.projects, ...projectStore.archived].find((p) => p.id === task?.thread_id) : undefined,
 	);
-	usePageCrumbs(() =>
+	const path = $derived<CrumbPath | null>(
 		task
 			? {
 					glyph: 'projects',
@@ -40,10 +42,11 @@
 				}
 			: null,
 	);
+	usePageCrumbs(() => path);
 </script>
 
 <div class="task-page" style:--task-page-width={`calc(${width.css} + 96px)`}>
-	<TaskDetail {taskId} bind:current={task} />
+	<TaskDetail {taskId} page={path} bind:current={task} />
 </div>
 
 <style>

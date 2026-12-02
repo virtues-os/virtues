@@ -146,7 +146,7 @@
 		</p>
 	{:else if run}
 		{@const b = run}
-		<h1 class="title" class:untitled={!b.title}>{label}</h1>
+		<h1 class="title" class:untitled={!b.title} data-page-heading>{label}</h1>
 
 		<dl class="props">
 			<dt>When</dt>
