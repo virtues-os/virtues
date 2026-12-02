@@ -8,7 +8,7 @@
 //! maps it:
 //!
 //! - root, the service user (`install_manifest::service_user`), and members
-//!   of the [`CONSOLE_GROUP`] group are the owner;
+//!   of the [`crate::paths::CONSOLE_GROUP`] group are the owner;
 //! - `virtues-agent`, the user an outside agent's SSH key runs as
 //!   (`cli/agent_key.rs`), reaches only the routes the data verbs use
 //!   ([`agent_may`]);
@@ -30,12 +30,8 @@
 //!
 //! A browser over SSH reaches the console the same way, with
 //! `ssh -L 8000:/run/virtues/console.sock you@server`: sshd connects as the
-//! login, so it is the owner only for a login in [`CONSOLE_GROUP`].
+//! login, so it is the owner only for a login in [`crate::paths::CONSOLE_GROUP`].
 
-/// The group whose members are the owner at the console. The system repair
-/// creates it and adds the login that ran `sudo virtues migrate` or the
-/// installer.
-pub const CONSOLE_GROUP: &str = "virtues-console";
 
 /// The outside agent's user (`cli/agent_key.rs`).
 const AGENT_USER: &str = "virtues-agent";
@@ -184,7 +180,7 @@ fn known() -> Known {
     Known {
         service: users::uid_of(crate::install_manifest::service_user()),
         agent: users::uid_of(AGENT_USER),
-        console_members: users::members_of(CONSOLE_GROUP),
+        console_members: users::members_of(crate::paths::CONSOLE_GROUP),
     }
 }
 

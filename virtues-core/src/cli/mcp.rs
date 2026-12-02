@@ -55,7 +55,7 @@ impl Forwarder for ConsoleSocket {
                 anyhow::bail!(
                     "the server refused this user at {}. Run this as a login in the {} group, or with sudo",
                     path.display(),
-                    crate::console_socket::CONSOLE_GROUP
+                    crate::paths::CONSOLE_GROUP
                 );
             }
             Ok(response)

@@ -70,7 +70,7 @@ const ARCH: &str = "aarch64";
 const OS: &str = "darwin";
 
 /// The group whose members the console socket treats as the owner. Must
-/// match core's `console_socket::CONSOLE_GROUP`.
+/// match core's `paths::CONSOLE_GROUP`.
 const CONSOLE_GROUP: &str = "virtues-console";
 
 /// The ids a new account or group may take. Below 500 macOS treats an

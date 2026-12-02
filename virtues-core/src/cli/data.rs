@@ -161,7 +161,7 @@ impl Console {
             format!(
                 "the virtues server closed the connection at {} without answering. Either this user isn't allowed (run this as a login in the {} group, which the installer and sudo virtues migrate add the login that runs them to, or with sudo), or the server stopped ({})",
                 socket.display(),
-                crate::console_socket::CONSOLE_GROUP,
+                crate::paths::CONSOLE_GROUP,
                 crate::service::status_command("virtues")
             )
         })?;

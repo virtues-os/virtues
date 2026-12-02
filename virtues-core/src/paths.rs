@@ -15,6 +15,11 @@ use std::path::{Path, PathBuf};
 
 use crate::install_manifest::{InstallManifest, Platform};
 
+/// The group whose members are the owner at the console. The system repair
+/// creates it and adds the login that ran `sudo virtues migrate` or the
+/// installer.
+pub const CONSOLE_GROUP: &str = "virtues-console";
+
 /// The state root on a server whose install manifest names none. Every Linux
 /// box installed before the manifest recorded its root uses this path.
 pub const DEFAULT_DATA_DIR: &str = "/var/lib/virtues";
@@ -98,7 +103,7 @@ pub fn ensure_run_dir() {
         }
         // The mode asked for is masked by the umask; set it outright.
         let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o750));
-        if let (Some(gid), Ok(path)) = (group_id(crate::console_socket::CONSOLE_GROUP), std::ffi::CString::new(dir.as_os_str().as_encoded_bytes())) {
+        if let (Some(gid), Ok(path)) = (group_id(CONSOLE_GROUP), std::ffi::CString::new(dir.as_os_str().as_encoded_bytes())) {
             // SAFETY: `path` is a valid C string; uid -1 leaves the owner as is.
             unsafe { libc::chown(path.as_ptr(), u32::MAX as libc::uid_t, gid) };
         }

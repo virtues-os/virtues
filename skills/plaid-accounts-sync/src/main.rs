@@ -48,7 +48,7 @@ async fn main() -> Result<()> {
 
     // Proxied through virtues-api: the box sends only the per-user access_token;
     // the master Plaid secret stays server-side.
-    let resp: Value = virtues_skills::service_proxy(
+    let resp: Value = virtues_skills::proxy::service_proxy(
         &pool,
         "plaid",
         "accounts/get",
