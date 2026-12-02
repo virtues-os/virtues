@@ -25,7 +25,8 @@
 //!   Settings switch. With no thread, only the Settings switch applies.
 //! - It is the only one made for its thread today. With no thread there is
 //!   no daily limit.
-//! - A task suggestion does not repeat a task you already have open.
+//! - A task suggestion does not repeat a task you already have open, or one
+//!   already offered from the same record in other words ([`same_task`]).
 //! - A file suggestion names something that is not already in the thread.
 //!
 //! An open suggestion withdraws itself once life settles it
@@ -298,6 +299,34 @@ pub(crate) fn fold(s: &str) -> String {
         .join(" ")
 }
 
+/// Words too small to tell two tasks apart.
+const SMALL_WORDS: &[&str] =
+    &["a", "an", "the", "to", "for", "of", "on", "in", "at", "with", "and", "your", "my", "this", "that", "from", "by", "about"];
+
+/// Whether two task titles that rest on the same record name one task. A
+/// second read words a task differently ("Bring the chairs", then "Bring the
+/// chairs for Lena"), so each title is compared as its leading verb and the
+/// words after it, without the small ones. They are one task when the words
+/// after the verb are the same, or when the verbs match and every word of
+/// one title is in the other.
+fn same_task(a: &str, b: &str) -> bool {
+    let parts = |s: &str| -> (String, Vec<String>) {
+        let folded = fold(s);
+        let mut words = folded.split(' ').filter(|w| !SMALL_WORDS.contains(w)).map(str::to_string);
+        let verb = words.next().unwrap_or_default();
+        let mut rest: Vec<String> = words.collect();
+        rest.sort();
+        rest.dedup();
+        (verb, rest)
+    };
+    let ((verb_a, a), (verb_b, b)) = (parts(a), parts(b));
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    let (short, long) = if a.len() <= b.len() { (&a, &b) } else { (&b, &a) };
+    a == b || (verb_a == verb_b && short.iter().all(|w| long.contains(w)))
+}
+
 /// Run the gate and store the suggestion when it passes.
 pub async fn propose(pool: &PgPool, new: NewSuggestion) -> Result<Proposed> {
     let sentence = new.sentence.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -376,7 +405,8 @@ pub async fn propose(pool: &PgPool, new: NewSuggestion) -> Result<Proposed> {
 
     match new.kind {
         Kind::Task => {
-            let title = fold(new.payload.title.as_deref().unwrap_or_default());
+            let raw = new.payload.title.as_deref().unwrap_or_default();
+            let title = fold(raw);
             let open: Vec<String> = sqlx::query_scalar(
                 "SELECT title FROM app_tasks WHERE closed_at IS NULL",
             )
@@ -384,6 +414,21 @@ pub async fn propose(pool: &PgPool, new: NewSuggestion) -> Result<Proposed> {
             .await?;
             if open.iter().any(|t| fold(t) == title) {
                 return Ok(Proposed::Refused(Refused::HaveTask));
+            }
+            // A later read of a conversation words its task differently, so
+            // the key does not catch it. A task already offered from the same
+            // record, whatever became of it, is not offered again.
+            let routes: Vec<&str> = new.evidence.iter().map(|e| e.route.as_str()).collect();
+            let offered: Vec<String> = sqlx::query_scalar(
+                "SELECT payload->>'title' FROM app_suggestions \
+                 WHERE kind = 'task' AND payload->>'title' IS NOT NULL \
+                   AND EXISTS (SELECT 1 FROM jsonb_array_elements(evidence) e WHERE e->>'route' = ANY($1))",
+            )
+            .bind(&routes)
+            .fetch_all(pool)
+            .await?;
+            if offered.iter().any(|t| same_task(t, raw)) {
+                return Ok(Proposed::Refused(Refused::Repeat));
             }
         }
         Kind::File => {
@@ -614,7 +659,7 @@ pub async fn answer(pool: &PgPool, id: &str, person_id: Option<&str>) -> Result<
     }
     tx.commit().await?;
     let read_again = match person_id {
-        Some(_) => crate::sessionize::about::read_again(pool, &with, &word).await?,
+        Some(pid) => crate::sessionize::about::read_again(pool, &with, &word, pid).await?,
         None => 0,
     };
     Ok(Answered { person_id: person_id.map(str::to_string), read_again })
@@ -868,6 +913,45 @@ mod tests {
         }
     }
 
+    /// Two titles name one task when the words after the verb are the same,
+    /// or the verbs match and one title's words are all in the other.
+    #[test]
+    fn a_task_worded_again_is_the_same_task() {
+        assert!(same_task("Bring the folding chairs", "Bring the folding chairs for Lena Park"));
+        assert!(same_task("Bring the folding chairs for Lena", "Bring the folding chairs"));
+        assert!(same_task("Send Nick the slides", "Email the slides to Nick"), "another verb, the same words after it");
+        assert!(same_task("Call Maya", "Call Maya about the invoice"));
+        assert!(!same_task("Book flights to Denver", "Book a hotel in Denver"), "two things to book");
+        assert!(!same_task("Call Maya", "Email Maya the invoice"), "another verb and more to it");
+        assert!(!same_task("Bring the chairs", "Bring the tables"));
+        assert!(!same_task("Call", "Call Maya"), "nothing after the verb to compare");
+    }
+
+    /// A second read of a conversation words its task differently. The gate
+    /// refuses it, also once you set the first aside; another task from the
+    /// same conversation, and the same words from another record, pass.
+    #[sqlx::test]
+    async fn a_task_already_offered_from_a_record_is_not_offered_again(pool: PgPool) {
+        let from = |route: &str, title: &str| NewSuggestion {
+            kind: Kind::Task,
+            project_id: None,
+            sentence: format!("A possible task from your messages: {title}"),
+            evidence: vec![Evidence { text: "Messages with Lena Park".into(), route: route.into() }],
+            payload: Payload { title: Some(title.into()), ..Default::default() },
+            until: None,
+        };
+        let chat = "/record/message_session/ms_1";
+        let Proposed::Made(first) = propose(&pool, from(chat, "Bring the folding chairs")).await.unwrap() else { panic!("offered") };
+        let again = propose(&pool, from(chat, "Bring the folding chairs for Lena Park")).await.unwrap();
+        assert_eq!(again, Proposed::Refused(Refused::Repeat));
+        dismiss(&pool, &first).await.unwrap();
+        let after = propose(&pool, from(chat, "Bring the folding chairs for Lena")).await.unwrap();
+        assert_eq!(after, Proposed::Refused(Refused::Repeat), "set aside, and not offered again in other words");
+        assert!(matches!(propose(&pool, from(chat, "Book the hall for Saturday")).await.unwrap(), Proposed::Made(_)));
+        let other = propose(&pool, from("/record/message_session/ms_2", "Bring the folding chairs for Lena")).await.unwrap();
+        assert!(matches!(other, Proposed::Made(_)), "another conversation is another request");
+    }
+
     /// Only a task may be suggested with no thread. Filing and archiving
     /// are about a thread, so the gate stores neither without one.
     #[sqlx::test]
@@ -915,7 +999,8 @@ mod tests {
     /// A question about a name is asked once, is not accepted with a plain
     /// tap, and is answered with one of the people it offers: that writes an
     /// alias that holds with Lena and marks the recent conversations with her
-    /// that named the name to be read again. "Someone else" writes nothing.
+    /// that named the name to be read again, apart from one the person
+    /// chosen takes part in. "Someone else" writes nothing.
     /// Every name is invented.
     #[sqlx::test]
     async fn a_question_about_a_name_is_answered_with_a_choice(pool: PgPool) {
@@ -924,6 +1009,18 @@ mod tests {
                                                source_provider, participant_ids, summarized_at) \
              VALUES ('ms_1', 'ms_1', now() - interval '3 hours', now() - interval '2 hours', 3, \
                      E'Lena Park: Theo lands at six\nYou: Great\nLena Park: See you there', true, 'imessage', '{person_lena}', now())",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        // A group conversation Theo Marsh takes part in: the name heads his
+        // own lines there.
+        sqlx::query(
+            "INSERT INTO data_message_session (id, conversation_id, started_at, ended_at, member_count, content, is_conversation, \
+                                               source_provider, participant_ids, summarized_at) \
+             VALUES ('ms_group', 'ms_group', now() - interval '5 hours', now() - interval '4 hours', 3, \
+                     E'Theo Marsh: Running late\nLena Park: No rush\nYou: See you soon', true, 'imessage', \
+                     '{person_lena,person_theo_m}', now())",
         )
         .execute(&pool)
         .await
@@ -941,6 +1038,9 @@ mod tests {
         let read: Option<DateTime<Utc>> =
             sqlx::query_scalar("SELECT summarized_at FROM data_message_session WHERE id = 'ms_1'").fetch_one(&pool).await.unwrap();
         assert!(read.is_none(), "the conversation is read again");
+        let group: Option<DateTime<Utc>> =
+            sqlx::query_scalar("SELECT summarized_at FROM data_message_session WHERE id = 'ms_group'").fetch_one(&pool).await.unwrap();
+        assert!(group.is_some(), "a conversation Theo Marsh takes part in is not read again");
 
         let Proposed::Made(other) = propose(&pool, who("Sam")).await.unwrap() else { panic!("asked") };
         let none = answer(&pool, &other, None).await.unwrap();

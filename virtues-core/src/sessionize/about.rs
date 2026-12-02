@@ -494,19 +494,22 @@ pub async fn choose(pool: &PgPool, shared: &[SharedName], people_in_it: &[String
 }
 
 /// Read again the recent conversations with `with_person_id` that named
-/// `word`, now that the name means someone with them: each is due on the
-/// next pass. Returns how many.
-pub async fn read_again(pool: &PgPool, with_person_id: &str, word: &str) -> Result<u64> {
+/// `word`, now that the name means `person_id` with them: each is due on the
+/// next pass. A conversation `person_id` takes part in is left alone: the
+/// name there heads their own lines, and nothing about it has changed.
+/// Returns how many.
+pub async fn read_again(pool: &PgPool, with_person_id: &str, word: &str, person_id: &str) -> Result<u64> {
     let mut marked = 0;
     for table in ["data_message_session", "data_email_session"] {
         marked += sqlx::query(&format!(
             "UPDATE {table} SET summarized_at = NULL \
-             WHERE $1 = ANY(participant_ids) AND summarized_at IS NOT NULL \
+             WHERE $1 = ANY(participant_ids) AND NOT ($4 = ANY(participant_ids)) AND summarized_at IS NOT NULL \
                AND ended_at >= now() - $3::interval AND strpos(content, $2) > 0"
         ))
         .bind(with_person_id)
         .bind(word)
         .bind(format!("{} seconds", super::summaries::RECENT.num_seconds()))
+        .bind(person_id)
         .execute(pool)
         .await?
         .rows_affected();

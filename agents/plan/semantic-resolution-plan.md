@@ -429,9 +429,11 @@ what you say to Virtues by name.
   messages: Send Nick the slides" or "…from your email: …", and its evidence
   line opens the conversation. One tap adds it.
 - **A conversation that starts again** after an hour's quiet is read again
-  from its start, at most once every three hours. A task offered with the
-  same words is refused as a repeat; one the model words differently can be
-  offered twice.
+  from its start, at most once every three hours. A task already offered
+  from the same conversation is refused as a repeat, in the same words or
+  in others (`api::suggestions::same_task`): the titles are one task when
+  the words after the verb are the same, or the verbs match and one title's
+  words are all in the other.
 - **What it shares.** The skill is held to $0.50 a day. Suggestions with no
   thread have no daily limit: until 2026-12-02 they were held to five a day
   across speech and conversations, and one refused for the limit was never

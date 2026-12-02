@@ -173,13 +173,17 @@ not designed yet.
    (`ChangeDetail.svelte`). `api::suggestions::answer` writes an alias scoped
    to that person (`made_by = 'answer'`) and marks the recent conversations
    with them that named the word to be read again
-   (`about::read_again`). The gate asks once per name and person and
+   (`about::read_again`), apart from one the person chosen takes part in,
+   where the name heads their own lines. The gate asks once per name and person and
    withdraws a question once the name already means someone with that
    person. A plain accept is refused. A read of two weeks of real
    conversations on a copy of the data, 2026-12-02, asked mostly about first
    names in mail the owner had only received, offering people with no tie to
    the sender. So a question now needs a conversation you take part in
    (`summaries::you_take_part`) and at least one tie (`about::choose`).
+   The card, the answer and the reading again that follows were checked in
+   a browser on invented data the same day. A question's row in the Inbox
+   offers no Accept, because its answer is a choice.
 
 ## What each persona gets
 

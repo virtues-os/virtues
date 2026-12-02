@@ -499,20 +499,21 @@
 	/**
 	 * The one answer an Inbox row offers beside Later. A task has none: its
 	 * dot is its check. What your server noticed has none: reading it is
-	 * the answer.
+	 * the answer. A question about who a name means has none: its answer is
+	 * a choice among the people in its detail.
 	 */
 	function answerOf(it: InboxItem): string | null {
 		if (it.waiting) return it.waiting.open_url ? 'Open' : null;
 		if (it.question) return 'Answer';
 		if (it.suggestion) return 'Start';
-		if (it.change) return 'Accept';
+		if (it.change) return it.change.kind === 'who' ? null : 'Accept';
 		if (it.attention) return 'Open';
 		return null;
 	}
 	function answer(it: InboxItem) {
 		if (it.waiting?.open_url) void openExternal(it.waiting.open_url);
 		else if (it.suggestion) void threadSuggestionsStore.start(it.suggestion);
-		else if (it.change) void suggestionsStore.accept(it.change);
+		else if (it.change && it.change.kind !== 'who') void suggestionsStore.accept(it.change);
 		else if (it.attention) openItem(it);
 		else pick(it.key);
 	}
@@ -542,10 +543,8 @@
 			);
 		} else if (it.change) {
 			const c = it.change;
-			menu.push(
-				{ id: 'accept', label: 'Accept', icon: 'mynaui:check', action: () => void suggestionsStore.accept(c) },
-				{ id: 'not-now', label: 'Not now', icon: 'mynaui:x', action: () => void suggestionsStore.setAside(c) },
-			);
+			if (c.kind !== 'who') menu.push({ id: 'accept', label: 'Accept', icon: 'mynaui:check', action: () => void suggestionsStore.accept(c) });
+			menu.push({ id: 'not-now', label: 'Not now', icon: 'mynaui:x', action: () => void suggestionsStore.setAside(c) });
 		} else if (!it.question && !it.waiting) menu.push({ id: 'open', label: 'Open on its own', icon: 'mynaui:arrow-up-right', shortcut: '↵', dividerBefore: menu.length > 0, action: () => openItem(it) });
 		menu.push(...dontBring);
 		if (menu.length === 0) return;
