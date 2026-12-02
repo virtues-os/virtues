@@ -1,13 +1,9 @@
-# One prose stylesheet for chat, pages and the composer
+# Prose stylesheet
 
-**Status: slices 1-7 done, and headings scale with the text size (2026-10-21).**
-What is left is in `apps/web/src/themes.css`: set `--md-h3-weight` to 400, and
-correct the comments above the `--md-*` tokens, which still name `.markdown`
-in app.css, `.doc-prose` and `.markdown--article`. The table header's weight
-has no token: prose.css writes 400 where it is used. Delete this plan when
-that lands.
+How the app came to style all rendered text with one stylesheet, the values it
+chose, and what constrains a change to it.
 
-## Why
+## Why there is one stylesheet
 
 The same markdown was styled three times and the three copies disagreed:
 `.markdown` in app.css for chat replies and articles, `.doc-prose` in
@@ -17,28 +13,27 @@ a link, a table and an image each looked different in a reply and on a page.
 Streamdown's default Tailwind classes also leaked through wherever app.css set
 nothing for a property.
 
-## What is built
+## What was built
 
 - **One stylesheet,** `apps/web/src/lib/styles/prose.css`, for every element
-  both renderers emit: p, h1-h6, strong, em, s, u, mark, inline code, links,
-  lists, task lists, blockquote, hr, tables, images, callouts, code blocks,
+  the renderers emit: p, h1-h6, strong, em, s, u, mark, inline code, links,
+  lists, task lists, blockquote, hr, tables, images, callouts, code blocks and
   footnotes.
 - **One class, three variants.** Every renderer puts `prose` on its root.
   `prose--article` is the serif reading text of the wiki, day articles and a
   page in Serif mode. `prose--compact` is the composer.
-- **Tokens for values.** Sizes, faces and line heights are the `--md-*`
-  tokens. Spacing is the `--prose-*` tokens declared at the top of prose.css
-  (`--prose-gap`, `--prose-heading-space-1..6`, `--prose-after-heading`,
-  `--prose-indent`, `--prose-item-gap`, `--prose-code-pad`,
-  `--prose-link-offset`). A surface tunes its rhythm by setting tokens and
-  never by rewriting a rule.
+- **Tokens for values.** Sizes, faces, weights and line heights are the
+  `--md-*` tokens in `themes.css`. Spacing is the `--prose-*` tokens declared
+  at the top of prose.css (`--prose-gap`, `--prose-heading-space-1..6`,
+  `--prose-after-heading`, `--prose-indent`, `--prose-item-gap`,
+  `--prose-code-pad`, `--prose-link-offset`). A surface tunes its rhythm by
+  setting tokens, never by rewriting a rule.
 - **Shared block markup.** The code block, the callout and the task list use
-  one structure in both renderers, so one stylesheet covers them.
-- **Streamdown's theme is emptied,** so prose.css owns every property and the
-  leaks are gone.
-- **The test that keeps it,** `lib/styles/prose.test.ts`: it fails when a
+  one structure in every renderer, so one stylesheet covers them.
+- **Streamdown's theme is emptied,** so prose.css owns every property.
+- **A test keeps it that way:** `lib/styles/prose.test.ts` fails when a
   stylesheet outside prose.css styles a text element under one of the
-  renderers' roots. A rule that is only a surface's own goes in its `ALLOWED`
+  renderers' roots. A rule that belongs to one surface goes in its `ALLOWED`
   list with a reason.
 
 ## What each surface keeps
@@ -49,12 +44,12 @@ nothing for a property.
 - `ChatInput.svelte`: the composer's caret, placeholder and field padding.
 - `Markdown.svelte`: chat-only behavior. The word fade and its reduced-motion
   override, citations, query refs.
-- `app.css`: nothing for text elements.
+- `app.css`: nothing for text elements. `.markdown` only fills its column.
 
 ## Values that were chosen
 
-Each took the page's value unless noted. They are the reason chat's look
-changed in slice 3.
+Each took the page's value unless noted, which is why chat's look changed when
+it moved onto prose.css.
 
 | Question | Built as | Why |
 |---|---|---|
@@ -71,12 +66,13 @@ Two display behaviors changed with it: a page in Serif mode is
 `prose--article` at 17px on a 1.65 line, because EB Garamond's x-height makes
 16px read smaller than chat; and headings scale with the text size.
 
-## Constraints for anyone changing it
+## Constraints on a change
 
 - `--font-serif` ships weights up to 400. A token that asks it for 500 or 600
-  draws at 400 with no warning, which is why `--md-h3-weight` should say 400.
+  draws at 400 with no warning, so the serif headings (h1-h3) ask for 400.
 - `tools/design-lint.sh` exempts only `themes.css` and `app.css` from its
   color and mono rules. prose.css's mono lines carry `design-ok` comments.
-- The ratchet baselines are cut from a clean clone, never from this checkout.
+- The ratchet baselines are cut from a clean clone, never from the shared
+  checkout.
 - `access.test.ts` reads the task list, `.tableWrapper`, `mark` and `a` rules
   from prose.css. Move its targets in the same commit as any rule it reads.

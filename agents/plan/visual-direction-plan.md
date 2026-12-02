@@ -69,7 +69,7 @@ Each has a pick. The numbers are the original ones.
     person would care about now.
 16. **Serif replies.** Pick: EB Garamond at 19.5px for assistant replies,
     through the shared stylesheet in
-    [prose-consolidation-plan.md](prose-consolidation-plan.md).
+    [prose-stylesheet.md](../record/prose-stylesheet.md).
 17. **Mobile.** The phone layout needs its own sketch round before any slice
     that changes the shell.
 
