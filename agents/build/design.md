@@ -627,11 +627,22 @@ Every page on the desktop has an action toolbar along its top
 its own).
 
 - **Left**: back and forward for this tab.
-- **Middle**: where the page is (`tabs/crumbs.ts`, or a path a view publishes
-  with `paneActions.setCrumbs`). A segment that holds things
-  opens a menu of them. The last segment is the page: double-click to rename
-  it in place, right-click for its actions. The page's title is that segment,
-  so a page draws no title row of its own.
+- **Middle**: the page's name, and no path. It is the last segment of where
+  the page is (`tabs/crumbs.ts`, or a path a view publishes with
+  `paneActions.setCrumbs`), or the tab's name when that leaves the page out.
+  It shows only while the page's own heading (the element marked
+  `data-page-heading`) is out of sight: a page opens on its heading with the
+  middle empty, and the name fades in as the heading scrolls away. A page
+  with no heading shows the name all the time. Click the name to see where
+  the page lives: its parents top down, each opening its page, then the page
+  itself, checked, then Rename (`pathMenuItems`). Double-click the name to
+  rename it in place, right-click for its actions. A view that gives its
+  page choices (the Inbox's views) makes the name their menu instead.
+- **Above the heading**: while the heading is on screen, the line above it
+  (`PageParent`) names the nearest parent and opens the same menu. Wiki
+  pages draw it through `WikiCrumbs`, and a task's own page draws it above
+  its title. Other pages don't draw it; their name in the bar still opens
+  the menu once the heading scrolls away.
 - **Right**: the page's status (`usePageStatus`), such as "Saving",
   "Offline" or "Couldn't save" (a saved page shows nothing), then what the
   page lets you do: controls handed over with

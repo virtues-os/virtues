@@ -155,7 +155,7 @@
 	import { skills } from "$lib/stores/skillMenu.svelte";
 	import { type SkillSummary } from "$lib/api/client";
 	import { chatUsage } from "$lib/stores/chatUsage.svelte";
-	import { threadCrumb } from "$lib/tabs/crumbs";
+	import { threadCrumb, threadsCrumb } from "$lib/tabs/crumbs";
 	import { paneActions } from "$lib/stores/paneActions.svelte";
 	import { untitled, renameRef } from "$lib/refs/identity.svelte";
 	import ProjectChip from "$lib/components/ProjectChip.svelte";
@@ -337,13 +337,14 @@
 		}
 	}
 
-	// A chat filed in a project names it in the action toolbar's path. The
-	// tab already says the chat's own name, so the path stops at the project.
+	// A chat filed in a thread is a page under it: the toolbar's name opens
+	// Threads / the thread / this chat. The tab already says the chat's own
+	// name, so the path stops at the thread.
 	$effect(() => {
 		if (!chatProject || isGhost || mobileLayout.isMobile || inRoom) return;
 		return paneActions.setCrumbs(tab.id, {
 			glyph: "projects",
-			crumbs: [threadCrumb(chatProject.id, chatProject.name || untitled("thread"))],
+			crumbs: [threadsCrumb(), threadCrumb(chatProject.id, chatProject.name || untitled("thread"))],
 			withoutPage: true,
 		});
 	});

@@ -253,6 +253,54 @@ jobs:
       - name: Build + verify (tools/ios-release.sh)
         run: tools/ios-release.sh
 
+      # A failed export prints one line ("Automatic signing cannot update
+      # bundle identifier") and writes the reason, such as the capability it
+      # could not enable, to a .xcdistributionlogs bundle in the user's temp
+      # directory. Print it, since the runner is wiped. The failed step and the
+      # errors under it are in IDEDistribution.verbose.log; the standard log
+      # carries none of them. IDEDistributionProvisioning.log is written only
+      # when signing with an API key, and holds what App Store Connect answered.
+      #
+      # The bundle itself is not uploaded, and what is printed is filtered:
+      # its ContentDelivery and AppStoreConnect logs carry session tokens, the
+      # verbose and provisioning logs name the team's owner, and anyone signed
+      # in to GitHub can read this repository's logs and artifacts. Every
+      # field whose key ends in "name" is blanked, whatever its prefix: a
+      # list of known keys missed requesterFirstName and requesterLastName.
+      - name: Why the export failed
+        if: failure()
+        run: |
+          TMP="$(getconf DARWIN_USER_TEMP_DIR)"
+          redact() {
+            sed -E \
+              -e 's/eyJ[A-Za-z0-9_-]{10,}(\.[A-Za-z0-9_-]+)*/<redacted>/g' \
+              -e 's/[A-Za-z0-9+\/=_-]{80,}/<long>/g' \
+              -e 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/<email>/g' \
+              -e 's/(Distribution|Development|Developer ID Application): [^"(,]*/\1: <name> /g' \
+              -e "s/([A-Za-z]*[Nn]ame)([\"' ]*[:=][\"' ]*)[^,'\"]*/\1\2<name>/g" \
+              | cut -c1-2000
+          }
+          found=0
+          for bundle in "$TMP"/*.xcdistributionlogs; do
+            [ -d "$bundle" ] || continue
+            found=1
+            echo "::group::$(basename "$bundle")"
+            for log in IDEDistribution.critical.log IDEDistribution.verbose.log; do
+              [ -s "$bundle/$log" ] || continue
+              echo "--- $log"
+              grep -nE 'Step failed|Error Domain|NSLocalized|IDEDistributionIssue' "$bundle/$log" | redact || true
+            done
+            log=IDEDistributionProvisioning.log
+            if [ -s "$bundle/$log" ]; then
+              echo "--- $log (last 200 lines)"
+              tail -n 200 "$bundle/$log" | redact
+            fi
+            echo "::endgroup::"
+          done
+          if [ "$found" = 0 ]; then
+            echo "No .xcdistributionlogs bundle in $TMP, so the run failed before or after the export."
+          fi
+
       # The upload is where App Store validation runs: an IPA it refuses fails
       # here. It returns once Apple has the build; processing takes minutes
       # more, and TestFlight emails when the build is ready or if processing

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { crumbsForRoute } from './crumbs';
+import { crumbsForRoute, hasParentPages, pathMenuItems, threadCrumb, threadsCrumb } from './crumbs';
 
 const labels = (route: string, title: string) => crumbsForRoute(route, title).crumbs.map((c) => c.label);
 
@@ -40,5 +40,35 @@ describe("Settings' crumbs", () => {
 			'Models',
 			'Every model you can pick',
 		]);
+	});
+});
+
+describe('the path menu', () => {
+	const task = { glyph: 'projects', crumbs: [threadsCrumb(), threadCrumb('t1', 'Marathon in April'), { label: 'Buy shoes' }] };
+
+	it('lists the parents top down, then the page checked', () => {
+		const items = pathMenuItems(task, 'Buy shoes', () => {});
+		expect(items.map((i) => [i.label, !!i.checked])).toEqual([
+			['Threads', false],
+			['Marathon in April', false],
+			['Buy shoes', true],
+		]);
+	});
+
+	it('opens a parent by its route', () => {
+		const opened: string[] = [];
+		pathMenuItems(task, 'Buy shoes', (r) => opened.push(r))[1].action?.();
+		expect(opened).toEqual(['/thread/t1']);
+	});
+
+	it('leaves out parents with no page and adds Rename last', () => {
+		const day = { glyph: 'wiki', crumbs: [{ label: 'Wiki', route: '/wiki' }, { label: 'December' }, { label: 'Tue, Dec 1' }] };
+		expect(pathMenuItems(day, 'Tue, Dec 1', () => {}, () => {}).map((i) => i.label)).toEqual(['Wiki', 'Tue, Dec 1', 'Rename']);
+	});
+
+	it('treats a path that leaves the page out as all parents', () => {
+		const chat = { glyph: 'projects', crumbs: [threadsCrumb(), threadCrumb('t1', 'Marathon in April')], withoutPage: true };
+		expect(pathMenuItems(chat, 'Pace questions', () => {}).map((i) => i.label)).toEqual(['Threads', 'Marathon in April', 'Pace questions']);
+		expect(hasParentPages({ glyph: 'tasks', crumbs: [{ label: 'Tasks' }] })).toBe(false);
 	});
 });

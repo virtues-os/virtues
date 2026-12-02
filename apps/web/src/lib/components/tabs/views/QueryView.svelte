@@ -138,7 +138,7 @@
 					<Icon icon="mynaui:table" width="12" />
 					<span>Query{loaded.ran ? ` · ${formatTime(loaded.ran, { withDate: true })}` : ""}</span>
 				</div>
-				<h1 class="title">{headline}</h1>
+				<h1 class="title" data-page-heading>{headline}</h1>
 				{#if loaded.sentences.length}
 					<blockquote class="cited">
 						{#each loaded.sentences.slice(0, 3) as sentence, i (i)}

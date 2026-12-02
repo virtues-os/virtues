@@ -55,7 +55,7 @@
 </script>
 
 <div class="mast">
-	<h1>Things</h1>
+	<h1 data-page-heading>Things</h1>
 	<p class="standfirst">
 		The parts of your life that aren't people or places, like your dog, your car or your piano.
 		Name one, and the threads and tasks about it gather on its page.

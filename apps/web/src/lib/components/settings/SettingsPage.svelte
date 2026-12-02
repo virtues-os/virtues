@@ -44,7 +44,7 @@
 		{back.label}
 	</button>
 	<div class="head">
-		<h1>{title}</h1>
+		<h1 data-page-heading>{title}</h1>
 		{#if actions}<div class="actions">{@render actions()}</div>{/if}
 	</div>
 	{#if lede}<p class="lede">{lede}</p>{/if}

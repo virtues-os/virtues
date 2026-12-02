@@ -161,7 +161,7 @@
 							{shape.site}
 						</p>
 					{/if}
-					<h1 class="title">{shape.headline}</h1>
+					<h1 class="title" data-page-heading>{shape.headline}</h1>
 					{#if shape.summary}<p class="summary">{shape.summary}</p>{/if}
 					{#if shape.facts.length}<p class="when">{shape.facts.join(' · ')}</p>{/if}
 				{:else if shape.kind === 'picture'}

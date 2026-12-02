@@ -302,7 +302,7 @@
 				</button>
 				<input bind:this={pictureInput} type="file" accept="image/*" hidden onchange={onPicturePicked} />
 				<div class="person-heading">
-					<h1 class="person-title">{page.name}</h1>
+					<h1 class="person-title" data-page-heading>{page.name}</h1>
 					{#if page.nickname && page.nickname !== page.name}
 						<p class="person-subtitle">"{page.nickname}"</p>
 					{/if}

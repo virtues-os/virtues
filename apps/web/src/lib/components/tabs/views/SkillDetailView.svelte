@@ -620,9 +620,9 @@
 							<div class="head-actions">{@render headActions()}</div>
 						{/if}
 						{#if !onePage}
-							<h1 class="title">Options</h1>
+							<h1 class="title" data-page-heading>Options</h1>
 						{:else if !toolbar.inToolbar}
-							<h1 class="title">{action.name}</h1>
+							<h1 class="title" data-page-heading>{action.name}</h1>
 						{/if}
 						{#if action.description}<p class="status">{action.description}</p>{/if}
 					</header>
@@ -662,7 +662,7 @@
 				<header class="head">
 					<span class="glyph" aria-hidden="true"><AtlasIcon name={skillGlyph(action)} size={20} bare /></span>
 					<div class="title-block">
-						{#if !toolbar.inToolbar}<h1 class="title">{action.name}</h1>{/if}
+						{#if !toolbar.inToolbar}<h1 class="title" data-page-heading>{action.name}</h1>{/if}
 						<p class="status">{status}</p>
 					</div>
 					<!-- One title block, the icons centred on it, the switch last. -->

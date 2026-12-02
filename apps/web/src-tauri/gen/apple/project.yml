@@ -121,7 +121,12 @@ targets:
       path: virtues_iOS/virtues_iOS.entitlements
       properties:
         com.apple.developer.healthkit: true
-        com.apple.developer.healthkit.access: []
+        # No com.apple.developer.healthkit.access, not even an empty array.
+        # The app reads no clinical or verifiable health records. With the
+        # key present, Xcode 26 signing with an API key tries to enable
+        # "HealthKit Access (Verifiable Health Records)" on the App ID,
+        # cannot, and the export fails. Xcode's capability editor adds the
+        # key back when HealthKit is toggled; take it out again.
         # Must be the ARRAY ["financial-data"] (matching the App ID's registered
         # capability + the prod app's entitlements) — NOT `true`. A bool value
         # mismatches the provisioning profile ("doesn't match the entitlements

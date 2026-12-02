@@ -227,7 +227,7 @@
 {/snippet}
 
 <div style:max-width={width.css} class="front" class:phone>
-	<h1>Wiki</h1>
+	<h1 data-page-heading>Wiki</h1>
 
 	{#if !phone}{@render find()}{/if}
 
