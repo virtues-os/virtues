@@ -61,49 +61,56 @@ function dayPageRoute(daysAgo: number): string {
 }
 
 /**
- * Everything you can make, each with its shortcut: the sidebar's Create
- * menu, and the first rows of the tab strip's + menu. `paneId` is where a
- * new chat opens; `open` is where everything else does.
+ * Everything you can make, each with its shortcut. The sidebar's New menu
+ * shows the four kinds by their nouns alone, since New is the row above
+ * them. The tab strip's + menu and search say "New chat" and so on, and
+ * also hold the temporary chat. `paneId` is where a new chat opens; `open`
+ * is where everything else does.
  */
-export function createMenuItems(open: Opener, paneId?: 'left' | 'right'): ContextMenuItem[] {
-	return [
+export function createMenuItems(open: Opener, paneId?: 'left' | 'right', opts: { nouns?: boolean } = {}): ContextMenuItem[] {
+	const label = (noun: string) => (opts.nouns ? noun : `New ${noun.toLowerCase()}`);
+	const items: ContextMenuItem[] = [
 		{
 			id: 'new-chat',
-			label: 'New chat',
-			icon: 'atlas:new-chat',
+			label: label('Chat'),
+			icon: opts.nouns ? 'atlas:chats' : 'atlas:new-chat',
 			shortcut: shortcuts.format('mod+n'),
 			action: () => void windowShellStore.newChat(paneId),
 		},
 		{
-			id: 'new-temporary-chat',
-			label: 'New temporary chat',
-			icon: 'mynaui:incognito',
-			shortcut: shortcuts.format('mod+shift+i'),
-			action: () => open('/?temporary=1', 'Temporary chat'),
-			dividerAfter: true,
-		},
-		{
 			id: 'new-page',
-			label: 'New page',
+			label: label('Page'),
 			icon: 'atlas:pages',
 			shortcut: shortcuts.format('mod+shift+n'),
 			action: () => newPage(open),
 		},
 		{
 			id: 'new-task',
-			label: 'New task',
+			label: label('Task'),
 			icon: 'atlas:tasks',
 			shortcut: shortcuts.format('mod+shift+e'),
 			action: () => newTask(),
 		},
 		{
 			id: 'new-thread',
-			label: 'New project',
+			label: label('Project'),
 			icon: 'atlas:projects',
 			shortcut: shortcuts.format('mod+shift+h'),
 			action: () => newProject(open),
 		},
 	];
+	if (opts.nouns) return items;
+	// TODO(2026-12-02): the temporary chat moves to the composer's + menu
+	// (agents/plan/sidebar-new-chat-plan.md, step 4) and leaves this one.
+	items.splice(1, 0, {
+		id: 'new-temporary-chat',
+		label: 'New temporary chat',
+		icon: 'mynaui:incognito',
+		shortcut: shortcuts.format('mod+shift+i'),
+		action: () => open('/?temporary=1', 'Temporary chat'),
+		dividerAfter: true,
+	});
+	return items;
 }
 
 /**

@@ -137,8 +137,15 @@ headline.
    and from search. The phone's bar keeps Tasks and Pages. New still opens
    the old menu, which is step 3, and the search glass in the sidebar's
    header is still there beside the Search row.
-3. **New menu.** Four rows, key commands, the sidebar fading while it is
-   open. Today, Yesterday, Browser and Go to move out of it.
+3. **New menu. Built 2026-12-02.** Four rows, Chat, Page, Task and Project,
+   each with its key command. It opens as wide as the New row and on Chat,
+   so New then Enter makes a chat. The rest of the sidebar fades while it
+   is open. It is the app's shared menu, so it has that menu's look and
+   keys; the board's solid icons on hover and its 1 to 4 keys are not in.
+   Today, Yesterday, Browser and Go to were never in this menu: they are
+   in the tab strip's + menu, which is unchanged and still says "New chat".
+   The temporary chat is in that + menu until step 4. New and Search now
+   sit together with no gap, at the owner's word.
 4. **Composer.** One line, the plus on the right with its menu, the model
    chip folded into that menu, the microphone on the last button.
 5. **New chat.** The smaller headline and quick nav.

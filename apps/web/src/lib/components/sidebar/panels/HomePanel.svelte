@@ -560,8 +560,14 @@
 		const r = row.getBoundingClientRect();
 		contextMenu.show(
 			{ x: r.left, y: r.bottom },
-			createMenuItems((route, label) => windowShellStore.openTabFromRoute(route, { label })),
-			{ anchor: { x: r.left, y: r.top, width: r.width, height: r.height }, placement: railed ? 'right-start' : 'bottom-start' },
+			createMenuItems((route, label) => windowShellStore.openTabFromRoute(route, { label }), undefined, { nouns: true }),
+			{
+				anchor: { x: r.left, y: r.top, width: r.width, height: r.height },
+				placement: railed ? 'right-start' : 'bottom-start',
+				// As wide as the row it opens from, and on Chat, so Enter makes one.
+				fitAnchor: !railed,
+				focusFirst: true,
+			},
 		);
 		createShown = true;
 	}
@@ -886,6 +892,7 @@
      across chats, pages and projects. -->
 <div
 	class="panel-doors"
+	class:making={createOpen}
 	role="group"
 	aria-label="Doors"
 	ondragleave={leaveDoors}
@@ -1727,11 +1734,37 @@
 		flex: none;
 	}
 
-	/* Create is an action, the doors after it are places: 12px more air
-	   below it. In the rail a short rule stands in that air, and another
-	   in the 16px the threads' folded label leaves above them. */
-	.create-slot {
-		margin-bottom: 12px;
+	/* While the New menu is open the rest of the sidebar steps back, so the
+	   four kinds are the only sharp thing in the column. The fade does the
+	   work; the blur is slight, since this is a menu and not the search
+	   palette. */
+	.panel-doors .door-slot,
+	.threads-zone,
+	.pinned-zone,
+	.recent-zone {
+		transition:
+			opacity var(--motion-exit) var(--ease-premium),
+			filter var(--motion-exit) var(--ease-premium);
+	}
+
+	.panel-doors.making .door-slot:not(.create-slot),
+	.panel-doors.making ~ :is(.threads-zone, .pinned-zone, .recent-zone) {
+		opacity: 0.42;
+		filter: blur(1px);
+		transition-duration: var(--motion-enter);
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.panel-doors .door-slot,
+		.threads-zone,
+		.pinned-zone,
+		.recent-zone {
+			transition: none;
+		}
+		.panel-doors.making .door-slot:not(.create-slot),
+		.panel-doors.making ~ :is(.threads-zone, .pinned-zone, .recent-zone) {
+			filter: none;
+		}
 	}
 
 	.create-slot,
@@ -1747,7 +1780,8 @@
 		flex: none;
 	}
 
-	:global(.sidebar-column.railed) :is(.create-slot, .pinned-zone, .threads-zone)::before {
+	/* In the rail a short rule stands in the air above Pinned and Projects. */
+	:global(.sidebar-column.railed) :is(.pinned-zone, .threads-zone)::before {
 		content: "";
 		position: absolute;
 		top: -10px;
@@ -1755,10 +1789,6 @@
 		width: 16px;
 		height: 1px;
 		background: var(--sidebar-rule);
-	}
-
-	:global(.sidebar-column.railed) .create-slot::before {
-		top: calc(100% + 7px);
 	}
 
 	/* A door's key command, shown under the pointer. */
