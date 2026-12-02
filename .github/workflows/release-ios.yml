@@ -263,8 +263,10 @@ jobs:
       #
       # The bundle itself is not uploaded, and what is printed is filtered:
       # its ContentDelivery and AppStoreConnect logs carry session tokens, the
-      # verbose log names the team's owner, and anyone signed in to GitHub can
-      # read this repository's logs and artifacts.
+      # verbose and provisioning logs name the team's owner, and anyone signed
+      # in to GitHub can read this repository's logs and artifacts. Every
+      # field whose key ends in "name" is blanked, whatever its prefix: a
+      # list of known keys missed requesterFirstName and requesterLastName.
       - name: Why the export failed
         if: failure()
         run: |
@@ -275,7 +277,7 @@ jobs:
               -e 's/[A-Za-z0-9+\/=_-]{80,}/<long>/g' \
               -e 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/<email>/g' \
               -e 's/(Distribution|Development|Developer ID Application): [^"(,]*/\1: <name> /g' \
-              -e "s/(teamName|displayName|firstName|lastName)([\"' ]*[:=][\"' ]*)[^,'\"]*/\1\2<name>/g" \
+              -e "s/([A-Za-z]*[Nn]ame)([\"' ]*[:=][\"' ]*)[^,'\"]*/\1\2<name>/g" \
               | cut -c1-2000
           }
           found=0
