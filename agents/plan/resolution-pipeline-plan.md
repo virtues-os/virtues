@@ -1,8 +1,9 @@
 # Resolution pipeline: from a new record to its subjects and projects
 
 **Status:** Decided 2026-12-01. All seven slices are built on wave and have
-not run on a server. The evaluation's model half ran once on invented
-conversations (slice 7). The nine decisions are the project owner's; the slices
+not run on a server. The evaluation's model half ran on invented
+conversations (slice 7), and the read ran once over two weeks of a copy of
+real data (slice 4). The nine decisions are the project owner's; the slices
 are proposed.
 
 This plan puts the work that runs after a record arrives into one ordered
@@ -336,7 +337,12 @@ semantic resolution plan assigns to conversation resolution.
    step in `sessionize/about.rs`, the Conversations section on the person,
    place, organization and object pages with the reason and Remove, a
    re-cut dropping links with their conversation, the reader check, and the
-   rule changes in the four places decision 4 names.
+   rule changes in the four places decision 4 names. A read of two weeks of
+   real conversations on a copy of the data, 2026-12-02, linked some message
+   conversations to a second card for the person they were with: the sender
+   lines carry that person's full name, and only the card in the
+   conversation was left out. Candidates now also leave out any person with
+   the same full name as someone in the conversation.
 5. **Audio conversations in the pass.** Built. Step 3 reads each audio
    session with two or more voices (`speaker_mode`), so a conversation said
    aloud gets a title, links and suggestions like a written one. A session

@@ -240,7 +240,10 @@ impl Subjects {
     /// The candidates for a conversation whose words are `text` and whose
     /// people are `exclude`: the named subjects in the order they first
     /// appear, then every object. The people in the conversation are left
-    /// out, and an alias scoped to one of them applies. A first name counts
+    /// out, and so is any other person with the same full name as one of
+    /// them: that is one person on two cards, and the sender lines name them
+    /// in every message. An alias scoped to one of the people in it applies.
+    /// A first name counts
     /// only as written with a capital, so "Will" can offer a person and
     /// "will" cannot.
     pub fn candidates(&self, text: &str, exclude: &[String]) -> Vec<Candidate> {
@@ -261,10 +264,18 @@ impl Subjects {
                 .filter_map(|s| first_word_match(&lower, &s.alias))
                 .min()
         };
+        let names_in_it: Vec<String> = self
+            .named
+            .iter()
+            .filter(|n| n.candidate.kind == "person" && exclude.contains(&n.candidate.id))
+            .map(|n| n.candidate.name.to_lowercase())
+            .collect();
+        let same_name_as_one_in_it =
+            |n: &Named| n.candidate.kind == "person" && names_in_it.contains(&n.candidate.name.to_lowercase());
         let mut found: Vec<(usize, &Candidate)> = self
             .named
             .iter()
-            .filter(|n| !exclude.contains(&n.candidate.id))
+            .filter(|n| !exclude.contains(&n.candidate.id) && !same_name_as_one_in_it(n))
             .filter_map(|n| {
                 n.names
                     .iter()
@@ -640,6 +651,19 @@ mod tests {
         let found = subjects().candidates(text, &["person_nick".to_string()]);
         let ids: Vec<&str> = found.iter().map(|c| c.id.as_str()).collect();
         assert_eq!(ids, ["org_shop", "person_david", "obj_car"]);
+    }
+
+    /// A second card with the same full name as someone in the conversation
+    /// is that person twice, so it is not offered; a different person named
+    /// in the same text still is. Every name is invented.
+    #[test]
+    fn a_second_card_for_someone_in_it_is_not_offered() {
+        let c = |id: &str, name: &str| (Candidate { kind: "person", id: id.into(), name: name.into(), sentence: None }, vec![]);
+        let subjects =
+            Subjects::new(vec![c("person_mira", "Mira Chen"), c("person_mira_2", "mira chen"), c("person_priya", "Priya Nair")], vec![]);
+        let text = "Mira Chen: Priya Nair got the job\nYou: Great news";
+        let offered: Vec<String> = subjects.candidates(text, &["person_mira".into()]).into_iter().map(|c| c.id).collect();
+        assert_eq!(offered, ["person_priya"]);
     }
 
     /// A first name offers a person only when no other person has it, only
