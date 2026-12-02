@@ -432,9 +432,10 @@ what you say to Virtues by name.
   from its start, at most once every three hours. A task offered with the
   same words is refused as a repeat; one the model words differently can be
   offered twice.
-- **What it shares.** Thread-less suggestions are held to five a day across
-  speech and conversations together (`MAX_WITHOUT_THREAD_A_DAY`), and the
-  skill to $0.50 a day.
+- **What it shares.** The skill is held to $0.50 a day. Suggestions with no
+  thread have no daily limit: until 2026-12-02 they were held to five a day
+  across speech and conversations, and one refused for the limit was never
+  offered again.
 
 The other kinds in "What you say with no phrase" (a promise made to you,
 something you finished, a calendar change, a prompt for the assistant) are
@@ -671,7 +672,7 @@ will wake it sometimes.
    others, and the listening skill offers a task it is unsure you asked for
    (`suggest_task`, `tools/heard.rs`): "Heard something like a request at
    5:40 pm: Bring the charger", resting on the recording, one tap to add,
-   five a day at most, gone after a week. Not built: the lines on the day
+   gone after a week. Not built: the lines on the day
    page, the kinds that mark a task done, change the calendar and start the
    assistant, suggestions from speech with no request in it, looking back,
    and the offer of a rule after repeated removals.

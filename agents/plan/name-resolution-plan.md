@@ -102,7 +102,11 @@ candidate finder, the wiki API and the alias editor.
 ## Step 4: the question in the Inbox
 
 When a shared first name has no clear leader in a conversation, the Inbox
-asks once, with the evidence:
+asks once, with the evidence. It asks only about a conversation you take
+part in (a message conversation with one person, or an email thread you
+wrote in), and only when at least one person who has the name is tied to
+the person you were talking with. In mail you only received, a first name is
+most often a signature or a mailing's wording. The question reads:
 
 > In your messages with Lena Park, who is "Theo"? Theo Marsh: you two have a
 > group chat with him. Theo Alvarez: you were at his birthday dinner.
@@ -111,8 +115,12 @@ The card names at most three people, the ones most tied to that participant.
 The answer writes an alias scoped to that participant, so the same name in
 their next conversations needs no question, and the conversations already
 read that named them are read again. "Someone else" and "Not sure" close the
-question without an alias. Questions share the Inbox's daily limit on
-suggestions outside a project, and the card carries no count or badge.
+question without an alias. The card carries no count or badge. Suggestions
+outside a project have no daily limit since 2026-12-02 (the project owner:
+"Rm the limit for now?", then "Yes, both"): a suggestion refused for the
+limit was lost, because the conversation it came from had already been
+read. Holding suggestions in a backlog and showing a set number each day is
+not designed yet.
 
 ## Not in this plan
 
@@ -165,9 +173,13 @@ suggestions outside a project, and the card carries no count or badge.
    (`ChangeDetail.svelte`). `api::suggestions::answer` writes an alias scoped
    to that person (`made_by = 'answer'`) and marks the recent conversations
    with them that named the word to be read again
-   (`about::read_again`). The gate asks once per name and person, shares the
-   daily limit outside a project, and withdraws a question once the name
-   already means someone with that person. A plain accept is refused.
+   (`about::read_again`). The gate asks once per name and person and
+   withdraws a question once the name already means someone with that
+   person. A plain accept is refused. A read of two weeks of real
+   conversations on a copy of the data, 2026-12-02, asked mostly about first
+   names in mail the owner had only received, offering people with no tie to
+   the sender. So a question now needs a conversation you take part in
+   (`summaries::you_take_part`) and at least one tie (`about::choose`).
 
 ## What each persona gets
 

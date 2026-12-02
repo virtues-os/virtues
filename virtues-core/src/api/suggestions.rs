@@ -23,8 +23,8 @@
 //!   something you accepted or set aside is never suggested again.
 //! - Its thread is open, it has suggestions on, and so does the owner's
 //!   Settings switch. With no thread, only the Settings switch applies.
-//! - It is the only one made for its thread today. With no thread, it is one
-//!   of at most [`MAX_WITHOUT_THREAD_A_DAY`] made today.
+//! - It is the only one made for its thread today. With no thread there is
+//!   no daily limit.
 //! - A task suggestion does not repeat a task you already have open.
 //! - A file suggestion names something that is not already in the thread.
 //!
@@ -57,9 +57,6 @@ const PREFIX: &str = "sug";
 const MAX_SENTENCE_CHARS: usize = 240;
 /// The most evidence lines one suggestion keeps.
 pub const MAX_EVIDENCE: usize = 4;
-/// The most suggestions with no thread made in one day. A thread's own
-/// limit is one a day; these have no thread to count by.
-pub const MAX_WITHOUT_THREAD_A_DAY: i64 = 5;
 
 /// What accepting a suggestion does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -358,31 +355,23 @@ pub async fn propose(pool: &PgPool, new: NewSuggestion) -> Result<Proposed> {
         return Ok(Proposed::Refused(Refused::Repeat));
     }
 
-    let today_start = local_day_start(pool).await?;
-    let at_limit: bool = match project_id {
-        Some(project_id) => {
-            // A filing you took out of a thread (`set_aside_filing`) was never
-            // suggested, so it does not count.
-            sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM app_suggestions WHERE project_id = $1 AND created_at >= $2 \
-                 AND NOT payload ? 'taken_out')",
-            )
-                .bind(project_id)
-                .bind(today_start)
-                .fetch_one(pool)
-                .await?
+    // A project takes one suggestion a day. Outside a project there is no
+    // daily limit: what a suggestion rests on has been read by then, so one
+    // refused here would never be offered again.
+    if let Some(project_id) = project_id {
+        // A filing you took out of a thread (`set_aside_filing`) was never
+        // suggested, so it does not count.
+        let made_today: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM app_suggestions WHERE project_id = $1 AND created_at >= $2 \
+             AND NOT payload ? 'taken_out')",
+        )
+        .bind(project_id)
+        .bind(local_day_start(pool).await?)
+        .fetch_one(pool)
+        .await?;
+        if made_today {
+            return Ok(Proposed::Refused(Refused::DailyLimit));
         }
-        None => {
-            let made: i64 =
-                sqlx::query_scalar("SELECT count(*) FROM app_suggestions WHERE project_id IS NULL AND created_at >= $1")
-                    .bind(today_start)
-                    .fetch_one(pool)
-                    .await?;
-            made >= MAX_WITHOUT_THREAD_A_DAY
-        }
-    };
-    if at_limit {
-        return Ok(Proposed::Refused(Refused::DailyLimit));
     }
 
     match new.kind {

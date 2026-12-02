@@ -583,11 +583,33 @@ pub async fn summarize(pool: &PgPool, kind: Kind, id: &str, subjects: &super::ab
     Ok(Some(Read { tasks, links, questions }))
 }
 
+/// Whether you take part in a conversation, which a question about a name
+/// in it needs. In mail you never answered, a first name is most often a
+/// signature or a mailing's wording, and means no one you know.
+///
+/// An email thread counts when you wrote in it. A message conversation is
+/// read only when two people spoke in it ([`worth_a_call`]) and a question is
+/// asked only when it is with one person, so one of the two is you.
+async fn you_take_part(pool: &PgPool, kind: Kind, session_id: &str) -> Result<bool> {
+    match kind {
+        Kind::Messages => Ok(true),
+        Kind::Email => Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM data_email_session s \
+               JOIN data_communication_email m ON m.conversation_id = s.conversation_id \
+              WHERE s.id = $1 AND m.direction = 'sent' AND m.deleted_at_source IS NULL)",
+        )
+        .bind(session_id)
+        .fetch_one(pool)
+        .await?),
+        Kind::AiChat | Kind::Audio => Ok(false),
+    }
+}
+
 /// Ask in the Inbox who each name means that code could not settle
-/// (`about::choose`), resting on the conversation. The suggestion gate asks
-/// once per name and person, and holds these to its daily limit outside a
-/// project. Each question lasts two weeks from the conversation's last turn.
-/// Returns how many were asked.
+/// (`about::choose`), resting on the conversation. Only a conversation you
+/// take part in is asked about ([`you_take_part`]), and the suggestion gate
+/// asks once per name and person. Each question lasts two weeks from the
+/// conversation's last turn. Returns how many were asked.
 async fn ask_who(pool: &PgPool, kind: Kind, session_id: &str, ended_at: DateTime<Utc>, unsure: &[super::about::Unsure]) -> usize {
     use crate::api::suggestions::{propose, Kind as SuggestionKind, NewSuggestion, Payload, Proposed};
     let place = match kind {
@@ -595,6 +617,17 @@ async fn ask_who(pool: &PgPool, kind: Kind, session_id: &str, ended_at: DateTime
         Kind::Email => "email",
         Kind::AiChat | Kind::Audio => return 0,
     };
+    if unsure.is_empty() {
+        return 0;
+    }
+    match you_take_part(pool, kind, session_id).await {
+        Ok(true) => {}
+        Ok(false) => return 0,
+        Err(e) => {
+            tracing::warn!(session = %session_id, error = %e, "a question was not asked");
+            return 0;
+        }
+    }
     let source = format!("/record/{}/{session_id}", kind.ontology());
     let mut asked = 0;
     for u in unsure {
@@ -1476,6 +1509,52 @@ mod db_tests {
             .await
             .unwrap();
         assert_eq!(due, vec![person], "the receipt gets no call");
+    }
+
+    /// A question about a name is asked only in a conversation you take
+    /// part in: an email thread you wrote in, and not mail you only received.
+    /// Every name and line is invented.
+    #[sqlx::test]
+    async fn you_take_part_in_an_email_thread_you_wrote_in(pool: PgPool) {
+        for (id, thread, from, direction) in [
+            ("e1", "thread-news", "hello@shop.example.com", "received"),
+            ("e2", "thread-david", "david@example.com", "received"),
+            ("e3", "thread-david", "you@example.com", "sent"),
+        ] {
+            sqlx::query(
+                "INSERT INTO data_communication_email \
+                   (id, message_id, conversation_id, subject, body, from_email, direction, occurred_at, \
+                    source_stream_id, source_table, source_provider) \
+                 VALUES ($1, $1, $2, 'Invented', 'Invented words.', $3, $4, \
+                         '2026-03-03T09:00:00Z'::timestamptz + ('1 minute'::interval * length($1)), 'test:' || $1, 'test', 'gmail')",
+            )
+            .bind(id)
+            .bind(thread)
+            .bind(from)
+            .bind(direction)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let mut session = std::collections::HashMap::new();
+        for thread in ["thread-news", "thread-david"] {
+            super::super::threads::resessionize(&pool, Kind::Email, thread).await.unwrap();
+            let id: String = sqlx::query_scalar("SELECT id FROM data_email_session WHERE conversation_id = $1")
+                .bind(thread)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            session.insert(thread, id);
+        }
+        assert!(!you_take_part(&pool, Kind::Email, &session["thread-news"]).await.unwrap(), "mail you only received");
+        assert!(you_take_part(&pool, Kind::Email, &session["thread-david"]).await.unwrap(), "a thread you wrote in");
+        assert!(!you_take_part(&pool, Kind::Audio, "aud_1").await.unwrap(), "a recording does not say which voice is yours");
+
+        // A name in the mail you only received is not asked about.
+        let unsure = vec![crate::sessionize::about::Unsure { word: "Theo".into(), with_person_id: "person_x".into(), options: vec![] }];
+        assert_eq!(ask_who(&pool, Kind::Email, &session["thread-news"], at("2026-03-03T09:00:00Z"), &unsure).await, 0);
+        let asked: i64 = sqlx::query_scalar("SELECT count(*) FROM app_suggestions").fetch_one(&pool).await.unwrap();
+        assert_eq!(asked, 0);
     }
 
     #[sqlx::test]

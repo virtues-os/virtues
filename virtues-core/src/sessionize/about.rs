@@ -421,7 +421,8 @@ impl Ties {
 /// of them that named the person in full counts two, and a related name on
 /// either one's contact card counts five. Code decides; a model never does.
 /// A name no one leads, in a conversation with exactly one person, becomes a
-/// question; in a group, or with no one in it, it is left alone.
+/// question when at least one of its holders has a tie; in a group, with no
+/// one in it, or with no tie at all, it is left alone.
 pub async fn choose(pool: &PgPool, shared: &[SharedName], people_in_it: &[String]) -> Result<Choice> {
     let mut out = Choice::default();
     if people_in_it.is_empty() {
@@ -460,27 +461,34 @@ pub async fn choose(pool: &PgPool, shared: &[SharedName], people_in_it: &[String
         let scores: Vec<(String, i64)> = ties.iter().map(|(id, _, t)| (id.clone(), t.score())).collect();
         if let Some(id) = leader(&scores) {
             out.chosen.push((name.word.clone(), id));
-        } else if let [with_id] = people_in_it {
-            let with: Option<String> = sqlx::query_scalar("SELECT name FROM wiki_people WHERE id = $1")
-                .bind(with_id)
-                .fetch_optional(pool)
-                .await?;
-            // absent-ok: a person in the conversation with no row has no name
-            // to ask about, so no question is made.
-            let Some(with) = with else { continue };
-            let mut options: Vec<(i64, crate::api::suggestions::WhoOption)> = ties
-                .iter()
-                .map(|(id, person, t)| {
-                    (t.score(), crate::api::suggestions::WhoOption { person_id: id.clone(), name: person.clone(), why: t.why(&with) })
-                })
-                .collect();
-            options.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.name.cmp(&b.1.name)));
-            out.unsure.push(Unsure {
-                word: name.word.clone(),
-                with_person_id: with_id.clone(),
-                options: options.into_iter().take(WHO_OPTIONS_MAX).map(|(_, o)| o).collect(),
-            });
+            continue;
         }
+        // A question needs one person to ask about, and at least one holder
+        // of the name tied to them: with no tie, nothing says the name means
+        // any of them.
+        let [with_id] = people_in_it else { continue };
+        if !scores.iter().any(|(_, score)| *score > 0) {
+            continue;
+        }
+        let with: Option<String> = sqlx::query_scalar("SELECT name FROM wiki_people WHERE id = $1")
+            .bind(with_id)
+            .fetch_optional(pool)
+            .await?;
+        // absent-ok: a person in the conversation with no row has no name to
+        // ask about, so no question is made.
+        let Some(with) = with else { continue };
+        let mut options: Vec<(i64, crate::api::suggestions::WhoOption)> = ties
+            .iter()
+            .map(|(id, person, t)| {
+                (t.score(), crate::api::suggestions::WhoOption { person_id: id.clone(), name: person.clone(), why: t.why(&with) })
+            })
+            .collect();
+        options.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.name.cmp(&b.1.name)));
+        out.unsure.push(Unsure {
+            word: name.word.clone(),
+            with_person_id: with_id.clone(),
+            options: options.into_iter().take(WHO_OPTIONS_MAX).map(|(_, o)| o).collect(),
+        });
     }
     Ok(out)
 }
@@ -946,6 +954,18 @@ mod db_tests {
             .await
             .unwrap();
         assert_eq!(choose(&pool, &theo, &["person_nick".into()]).await.unwrap().chosen, [("Theo".to_string(), "person_theo_a".to_string())]);
+    }
+
+    /// With no tie between anyone who has the name and the person in the
+    /// conversation, nothing says who it means, so no question is asked.
+    /// Every name is invented.
+    #[sqlx::test]
+    async fn a_name_no_one_is_tied_to_is_not_asked_about(pool: PgPool) {
+        for (id, name) in [("person_theo_a", "Theo Alvarez"), ("person_theo_b", "Theo Brandt"), ("person_nick", "Nick Abara")] {
+            sqlx::query("INSERT INTO wiki_people (id, name) VALUES ($1, $2)").bind(id).bind(name).execute(&pool).await.unwrap();
+        }
+        let theo = vec![SharedName { word: "Theo".into(), people: vec!["person_theo_a".into(), "person_theo_b".into()] }];
+        assert_eq!(choose(&pool, &theo, &["person_nick".into()]).await.unwrap(), Choice::default());
     }
 
     /// A question offers at most three people: the one with a tie first, then

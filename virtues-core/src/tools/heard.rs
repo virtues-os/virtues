@@ -343,19 +343,18 @@ mod tests {
         assert!(suggestions::list_open(&pool).await.unwrap().is_empty());
     }
 
-    /// With no thread to count by, a few are made in a day and then no more.
+    /// With no project there is no daily limit: every task offered in a day
+    /// is kept, because one refused would never be offered again.
     #[sqlx::test(migrations = "./migrations")]
-    async fn only_a_few_are_offered_in_a_day(pool: PgPool) {
+    async fn every_task_offered_in_a_day_is_kept(pool: PgPool) {
         heard(&pool, "tr_1", "A long afternoon of maybes.").await;
         let ctx = ToolContext::default();
         let source = "/record/communication_transcription/tr_1";
-        for n in 0..suggestions::MAX_WITHOUT_THREAD_A_DAY {
+        for n in 0..8 {
             let made = suggest(&pool, &json!({ "title": format!("Errand number {n}"), "source": source }), &ctx).await;
             assert!(made.success, "{n}: {:?}", made.error);
         }
-        let one_more = suggest(&pool, &json!({ "title": "One errand too many", "source": source }), &ctx).await;
-        assert!(!one_more.success);
-        assert_eq!(suggestions::list_open(&pool).await.unwrap().len() as i64, suggestions::MAX_WITHOUT_THREAD_A_DAY);
+        assert_eq!(suggestions::list_open(&pool).await.unwrap().len(), 8);
     }
 
     async fn skill(pool: &PgPool, id: &str, owner: &str, prompt: Option<&str>, enabled: bool) {
