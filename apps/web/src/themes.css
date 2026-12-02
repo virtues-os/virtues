@@ -159,13 +159,14 @@
 	   filter never pushes the desk to pure white (see --lq-filter). */
 	--lq-see: 1;
 	/* Dense enough that a label stays readable where the picture is behind
-	   it: about 66% at Medium. One flat layer: a fade down a surface as
-	   tall as the sidebar draws as visible bands, because the browser does
-	   not dither gradients. The sheen lights the top instead. Over the
-	   plain desk the fill hardly shows. */
+	   it, at every level: about 86% white at Low, 73% at Medium and 60% at
+	   High. One flat layer: a fade down a surface as tall as the sidebar
+	   draws as visible bands, because the browser does not dither
+	   gradients. The sheen lights the top instead. Over the plain desk the
+	   fill hardly shows. */
 	--lq-fill: linear-gradient(
-		color-mix(in srgb, var(--color-surface) max(0%, 100% - 24% * var(--lq-see)), transparent),
-		color-mix(in srgb, var(--color-surface) max(0%, 100% - 24% * var(--lq-see)), transparent));
+		color-mix(in srgb, var(--color-surface) max(0%, 100% - 19% * var(--lq-see)), transparent),
+		color-mix(in srgb, var(--color-surface) max(0%, 100% - 19% * var(--lq-see)), transparent));
 	/* What shows through is blurred past reading, its color muted so the
 	   glass does not turn blue over a sky or brown over trees, and its
 	   contrast cut so dark shapes behind a label stay faint. The small
