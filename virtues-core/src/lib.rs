@@ -41,7 +41,10 @@ pub mod browser;
 pub mod box_env;
 pub mod box_files;
 pub mod net_check;
-pub mod observe;
+// TODO(2026-12-02): migrate the core's `crate::observe` and `crate::transcript`
+// callers to `virtues_helpers::`, then drop these re-exports. Four of those
+// files hold the projects rename's uncommitted edits.
+pub use virtues_helpers::observe;
 pub mod outbox;
 pub mod paths;
 pub mod peer_addr;
@@ -61,7 +64,7 @@ pub mod thread_pass;
 pub mod timezone;
 pub mod virtues_api;
 pub mod tools;
-pub mod transcript;
+pub use virtues_helpers::transcript;
 pub mod types;
 
 // Re-export main types

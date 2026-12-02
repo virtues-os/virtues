@@ -51,7 +51,7 @@ pub fn init_tracing() {
     // events turned into the one class of event the box could not query. The
     // runner now UNWRAPS a structured line instead of quoting it (see
     // `emit_subprocess_stderr`), so structure here is what it wants.
-    virtues::observe::init("info");
+    virtues_helpers::observe::init("info");
 }
 
 /// A reqwest client with a generous default timeout for action HTTP calls

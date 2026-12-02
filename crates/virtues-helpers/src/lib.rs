@@ -38,6 +38,8 @@ pub mod ids;
 pub mod input;
 pub mod ios;
 pub mod mac;
+pub mod observe;
+pub mod transcript;
 pub mod transport;
 
 // Hot-path re-exports (used by every action subprocess binary).
