@@ -64,7 +64,9 @@ means.
 
 A person whose name has two or more words is offered when their first name
 appears capitalized as a whole word and no other person has that first
-name. People in the conversation, and you, are never offered.
+name. People in the conversation, and you, are never offered. Your own first
+name offers no one and is not treated as shared, whoever else has it: in
+your conversations it means you (`Subjects::without_your_name`).
 
 ## Step 2: a shared first name, scored by the people in the conversation
 
@@ -105,6 +107,7 @@ asks once, with the evidence:
 > In your messages with Lena Park, who is "Theo"? Theo Marsh: you two have a
 > group chat with him. Theo Alvarez: you were at his birthday dinner.
 
+The card names at most three people, the ones most tied to that participant.
 The answer writes an alias scoped to that participant, so the same name in
 their next conversations needs no question, and the conversations already
 read that named them are read again. "Someone else" and "Not sure" close the
@@ -156,8 +159,9 @@ suggestions outside a project, and the card carries no count or badge.
 4. **The question card.** Built. A suggestion of kind `who` (migration 0153)
    asks "Who is “Theo” in your messages with Lena Park?" when `about::choose`
    finds no clear leader in a conversation with one person; a group or a
-   recording is not asked about. The card offers each person with their
-   strongest tie, "Someone else" and "Not now"
+   recording is not asked about. The card offers up to three people, the
+   strongest ties first, each with their strongest tie, then "Someone else"
+   and "Not now"
    (`ChangeDetail.svelte`). `api::suggestions::answer` writes an alias scoped
    to that person (`made_by = 'answer'`) and marks the recent conversations
    with them that named the word to be read again

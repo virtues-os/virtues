@@ -110,10 +110,16 @@ fn first_name(c: &Candidate) -> Option<String> {
     let mut words = c.name.split_whitespace();
     let first = words.next()?;
     words.next()?;
-    if first.chars().count() < NAME_MIN_CHARS || !first.chars().all(char::is_alphabetic) {
+    capitalized(first)
+}
+
+/// A word as a first name is written: a capital, then lowercase. None for a
+/// word under [`NAME_MIN_CHARS`] letters or with anything but letters in it.
+fn capitalized(word: &str) -> Option<String> {
+    if word.chars().count() < NAME_MIN_CHARS || !word.chars().all(char::is_alphabetic) {
         return None;
     }
-    let mut letters = first.chars();
+    let mut letters = word.chars();
     let head = letters.next()?;
     Some(head.to_uppercase().chain(letters.flat_map(char::to_lowercase)).collect())
 }
@@ -152,6 +158,20 @@ impl Subjects {
             }
         }
         Self { named, objects, scoped: Vec::new(), shared }
+    }
+
+    /// Leave out your own first name. Someone writing to you uses it, so in
+    /// one of your conversations it means you, whoever else has it: it offers
+    /// no one and is never asked about.
+    pub fn without_your_name(mut self, your_name: Option<&str>) -> Self {
+        let Some(first) = your_name.and_then(|n| n.split_whitespace().next()).and_then(capitalized) else { return self };
+        for n in &mut self.named {
+            if n.first.as_deref() == Some(first.as_str()) {
+                n.first = None;
+            }
+        }
+        self.shared.remove(&first);
+        self
     }
 
     /// The first names in `text`, written with a capital, that several people
@@ -234,7 +254,15 @@ impl Subjects {
         )
         .fetch_all(pool)
         .await?;
-        Ok(Self::new(named, objects).with_scoped(scoped))
+        // absent-ok: no row means you have no person page yet, so there is no
+        // name of yours to leave out.
+        let your_name: Option<String> = sqlx::query_scalar(
+            "SELECT name FROM wiki_people WHERE id = (SELECT self_person_id FROM app_user_profile LIMIT 1)",
+        )
+        .fetch_optional(pool)
+        .await?
+        .flatten();
+        Ok(Self::new(named, objects).with_scoped(scoped).without_your_name(your_name.as_deref()))
     }
 
     /// The candidates for a conversation whose words are `text` and whose
@@ -320,6 +348,10 @@ const LEAD_RATIO: i64 = 3;
 
 /// The least a leader must score to be offered.
 const LEAD_MIN: i64 = 2;
+
+/// The most people a question offers: the ones with the strongest ties.
+/// "Someone else" on the card covers the rest.
+const WHO_OPTIONS_MAX: usize = 3;
 
 /// The person a shared first name means in this conversation, when one
 /// clearly leads: they score at least [`LEAD_MIN`] and [`LEAD_RATIO`] times
@@ -446,7 +478,7 @@ pub async fn choose(pool: &PgPool, shared: &[SharedName], people_in_it: &[String
             out.unsure.push(Unsure {
                 word: name.word.clone(),
                 with_person_id: with_id.clone(),
-                options: options.into_iter().map(|(_, o)| o).collect(),
+                options: options.into_iter().take(WHO_OPTIONS_MAX).map(|(_, o)| o).collect(),
             });
         }
     }
@@ -664,6 +696,24 @@ mod tests {
         let text = "Mira Chen: Priya Nair got the job\nYou: Great news";
         let offered: Vec<String> = subjects.candidates(text, &["person_mira".into()]).into_iter().map(|c| c.id).collect();
         assert_eq!(offered, ["person_priya"]);
+    }
+
+    /// Your own first name offers no one and is not asked about, whoever else
+    /// has it; a full name still offers its person. Every name is invented.
+    #[test]
+    fn your_own_first_name_means_you() {
+        let c = |id: &str, name: &str| (Candidate { kind: "person", id: id.into(), name: name.into(), sentence: None }, vec![]);
+        let people = || vec![c("person_sam_a", "Sam Reyes"), c("person_sam_b", "Sam Ortiz"), c("person_priya", "Priya Nair")];
+        let text = "Lena Park: Hi Sam, did Priya call you?";
+        assert_eq!(Subjects::new(people(), vec![]).shared_first_names(text, &[]).len(), 1, "two other people are called Sam");
+        let yours = Subjects::new(people(), vec![]).without_your_name(Some("sam Okafor"));
+        assert!(yours.shared_first_names(text, &[]).is_empty());
+        assert_eq!(yours.candidates(text, &[]).into_iter().map(|c| c.id).collect::<Vec<_>>(), ["person_priya"]);
+
+        let one = Subjects::new(vec![c("person_sam_a", "Sam Reyes")], vec![]).without_your_name(Some("Sam Okafor"));
+        assert!(one.candidates("Hi Sam, are you free?", &[]).is_empty(), "the one other Sam is not offered for your name");
+        assert_eq!(one.candidates("Sam Reyes called", &[]).len(), 1, "their full name still offers them");
+        assert_eq!(Subjects::new(people(), vec![]).without_your_name(None).shared_first_names(text, &[]).len(), 1);
     }
 
     /// A first name offers a person only when no other person has it, only
@@ -896,6 +946,36 @@ mod db_tests {
             .await
             .unwrap();
         assert_eq!(choose(&pool, &theo, &["person_nick".into()]).await.unwrap().chosen, [("Theo".to_string(), "person_theo_a".to_string())]);
+    }
+
+    /// A question offers at most three people: the one with a tie first, then
+    /// by name. Every name is invented.
+    #[sqlx::test]
+    async fn a_question_offers_at_most_three_people(pool: PgPool) {
+        for (id, name) in [
+            ("person_theo_a", "Theo Alvarez"),
+            ("person_theo_b", "Theo Brandt"),
+            ("person_theo_c", "Theo Castell"),
+            ("person_theo_d", "Theo Dunmore"),
+            ("person_nick", "Nick Abara"),
+        ] {
+            sqlx::query("INSERT INTO wiki_people (id, name) VALUES ($1, $2)").bind(id).bind(name).execute(&pool).await.unwrap();
+        }
+        sqlx::query(
+            "INSERT INTO data_message_session (id, conversation_id, started_at, ended_at, member_count, content, is_conversation, source_provider, participant_ids) \
+             VALUES ('ms_1', 'ms_1', now() - interval '3 days', now() - interval '3 days', 3, 'Invented words', true, 'imessage', \
+                     ARRAY['person_nick', 'person_theo_d'])",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let theo = vec![SharedName {
+            word: "Theo".into(),
+            people: ["person_theo_a", "person_theo_b", "person_theo_c", "person_theo_d"].map(String::from).to_vec(),
+        }];
+        let unsure = choose(&pool, &theo, &["person_nick".into()]).await.unwrap().unsure;
+        let offered: Vec<&str> = unsure[0].options.iter().map(|o| o.person_id.as_str()).collect();
+        assert_eq!(offered, ["person_theo_d", "person_theo_a", "person_theo_b"]);
     }
 
     /// A re-cut that finds the conversation gone takes its links and your
