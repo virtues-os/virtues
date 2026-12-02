@@ -223,7 +223,7 @@ mod tests {
     }
 
     /// The four shipped chat skills are also the assistant's, so chat on
-    /// any box lists them; the two old modes and the code skills are not.
+    /// any box lists them; deep research and the code skills are not.
     #[test]
     fn chat_lists_the_shipped_skills_the_assistant_may_load() {
         let def = definition().expect("shipped skills are loadable");
@@ -233,10 +233,9 @@ mod tests {
             let r = execute(&serde_json::json!({ "name": name }), None).unwrap();
             assert!(!r.data["instructions"].as_str().unwrap().is_empty(), "{name}");
         }
-        for name in ["admin", "deep-research", "new-skill", "wiki-editor", "day-summary-eod"] {
+        for name in ["deep-research", "new-skill", "wiki-editor", "day-summary-eod"] {
             assert!(!names.contains(&serde_json::json!(name)), "{name} is listed");
         }
-        assert!(execute(&serde_json::json!({ "name": "admin" }), None).is_err(), "admin is /admin only");
         // A skill's own turn reads its own files and nothing of another's.
         let e = execute(&serde_json::json!({ "name": "meeting-prep" }), Some("weekly-review")).unwrap_err().to_string();
         assert!(e.contains("only weekly-review's own files"), "{e}");

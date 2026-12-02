@@ -89,10 +89,6 @@ pub struct ToolContext {
     pub temporary: bool,
     /// Where a ghost's grants live for as long as the ghost does.
     pub ghost_permissions: Option<crate::api::chat_permissions::GhostPermissions>,
-    /// The turn runs the admin skill: the owner picked it in this chat. Nothing
-    /// asks before it runs, and `sudo` runs at all. Set only by the chat
-    /// handler — skill runs and subagents build their context without it.
-    pub sudo: bool,
     /// The skill whose prompt this turn or run follows: a `/name` turn or
     /// a skill's run. `use_skill` then reads only that skill's files.
     pub own_skill: Option<String>,
@@ -166,7 +162,6 @@ impl Default for ToolContext {
             worker_budget: None,
             temporary: false,
             ghost_permissions: None,
-            sudo: false,
             own_skill: None,
             skill_run_id: None,
             timezone: None,
@@ -382,16 +377,6 @@ impl ToolExecutor {
         if skill_action == Some("setup") && super::skill_setup::wants_check_only(arguments) {
             return Ok(None);
         }
-        // Sudo is the owner's bypass: these run, and a delete in SQL or the
-        // shell asks for itself (`sudo_gate`). Deleting a skill and
-        // spending money still ask.
-        if context.sudo
-            && context.skill_id.is_none()
-            && skill_action != Some("delete")
-            && tool_name != "generate_image"
-        {
-            return Ok(None);
-        }
         // Only interactive chat is gated. Autonomous skill runs set `skill_id` (and may carry a
         // linked `chat_id`) but have no user present to approve, so they must run ungated.
         if context.skill_id.is_some() {
@@ -465,16 +450,6 @@ impl ToolExecutor {
             crate::api::chat_permissions::has_permission(self._pool.as_ref(), chat_id, entity_id)
                 .await
                 .unwrap_or(false)
-        }
-    }
-
-    /// Whether the owner has allowed this exact sudo command (`sudo_gate`).
-    async fn sudo_granted(&self, context: &ToolContext, kind: &str, command: &str) -> bool {
-        match context.chat_id.as_deref() {
-            Some(chat_id) => {
-                self.granted(context, chat_id, &super::sudo_gate::grant_id(kind, command)).await
-            }
-            None => false,
         }
     }
 
@@ -555,20 +530,6 @@ impl ToolExecutor {
                     )
                     .await
             }
-            // Sudo: the database tools run any statement on any table, as the
-            // app's own role. `list_tables` / `get_schema` stay as they are.
-            "sql_query" | "sql_write"
-                if context.sudo
-                    && context.skill_id.is_none()
-                    && arguments.get("operation").and_then(|v| v.as_str()).unwrap_or("query")
-                        == "query" =>
-            {
-                let sql = super::sql_sudo::statement(&arguments)?;
-                if super::sudo_gate::sql_destroys(&sql) && !self.sudo_granted(context, "sql", &sql).await {
-                    return Ok(super::sudo_gate::ask("sql", &sql));
-                }
-                super::sql_sudo::execute(&self._pool, &sql, context.timezone.as_deref()).await
-            }
             "sql_query" => {
                 // A saved chat can keep a result as a file for shell.
                 let chat_id = context.chat_id.as_deref().filter(|_| !context.temporary);
@@ -587,20 +548,6 @@ impl ToolExecutor {
                 )
                 .await
             }
-            // The tool lists already keep it out of every other mode; this is
-            // the second lock, for a model that names a tool it was not given.
-            "sudo" if context.sudo && context.skill_id.is_none() => {
-                use super::sudo_gate;
-                let command =
-                    arguments.get("command").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-                if sudo_gate::shell_destroys(&command) && !self.sudo_granted(context, "sudo", &command).await {
-                    return Ok(sudo_gate::ask("sudo", &command));
-                }
-                super::sudo_shell::execute(arguments).await
-            }
-            "sudo" => Err(ToolError::ExecutionFailed(
-                "sudo runs only in the admin skill, which the owner picks with /admin in the chat".into(),
-            )),
             "read_asset" => self.execute_read_asset(arguments).await,
             "show" => {
                 let schema = context.skill_schema();
@@ -639,9 +586,9 @@ impl ToolExecutor {
             }
             "shell" => self.execute_shell(arguments, context).await,
             // Deep Research fan-out: spawn read-only research workers in parallel.
-            // Only a shipped skill's own turn that lists it may, as with
-            // `sudo`: the turn loop refuses a tool it did not offer, and this
-            // holds even if a list offers it by mistake.
+            // Only a shipped skill's own turn that lists it may: the turn loop
+            // refuses a tool it did not offer, and this holds even if a list
+            // offers it by mistake.
             "dispatch_subagents" => {
                 let allowed = context.skill_id.is_none()
                     && context.own_skill.as_deref().and_then(crate::skill_templates::chat_skill_named).is_some_and(

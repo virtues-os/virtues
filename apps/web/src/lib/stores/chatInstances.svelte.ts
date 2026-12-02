@@ -13,7 +13,6 @@ import { windowShellStore } from '$lib/stores/window-shell.svelte';
 import type { CheckpointMessage } from '$lib/types/chat';
 import { placeCheckpoint } from '$lib/components/chat/state/checkpoint';
 import { dropReplayedPartial } from '$lib/components/chat/state/rejoin';
-import { ownerProofHeaders } from '$lib/api/client';
 
 // --- Streaming reactivity helpers (see replaceMessage override below) ---------
 //
@@ -96,9 +95,6 @@ function syncMessageInPlace(target: any, src: any): void {
     if (tParts.length > sParts.length) tParts.length = sParts.length;
 }
 // -----------------------------------------------------------------------------
-
-/** The shipped skill whose turns run root commands (`chat_skills::ADMIN_SKILL`). */
-const ADMIN_SKILL = 'admin';
 
 interface ChatInstanceEntry {
     chat: Chat;
@@ -256,11 +252,6 @@ class ChatInstanceStore {
             api: '/api/chat',
             prepareSendMessagesRequest: async ({ messages, trigger }) => {
                 const inputs = turnInputs();
-                // An admin turn runs root commands on the box, so the box
-                // asks for the app's owner proof (`ChatMode::is_sudo`).
-                const headers =
-                    inputs.agentMode === ADMIN_SKILL ? await ownerProofHeaders('POST', '/chat') : undefined;
-
                 // The box owns the history and rebuilds it from its own
                 // store, reading only the last user turn off the wire; it
                 // was sent the whole transcript every turn regardless. Now
@@ -275,7 +266,6 @@ class ChatInstanceStore {
                 const wireMessages = inputs.temporary ? messages : messages.slice(-1);
 
                 return {
-                    headers,
                     body: {
                         chatId: conversationId,
                         agentId: 'auto',

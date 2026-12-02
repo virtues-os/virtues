@@ -37,7 +37,6 @@
   "skip_step",
   "sql_query",
   "sql_write",
-  "sudo",
   "suggest_task",
   "tell_skill",
   "think",

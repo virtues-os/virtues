@@ -47,8 +47,7 @@ the earlier slices is in [archive/applet-shape.md](../archive/applet-shape.md).
 - **Embedding calls do not count as model calls.**
 - **No imported code for now.** When imports return, they come with one
   consent at import, not a permission system.
-- Deep research and the root shell are the shipped `deep-research` and
-  `admin` skills.
+- Deep research is the shipped `deep-research` skill.
 
 ## What a skill is
 
@@ -128,9 +127,8 @@ For each photo, say whether a plant in it looks dry...
 
 When `allowed-tools` is absent the skill gets chat's ordinary tools. No skill
 may list `browse` or `send_imessage`. Some tools only a shipped skill may list
-(`SHIPPED_ONLY` in `skill_templates/skill.rs`): `sudo`, which only `admin`
-has, `dispatch_subagents` for `deep-research`, and the thread pass's writes
-among them.
+(`SHIPPED_ONLY` in `skill_templates/skill.rs`): `dispatch_subagents` for
+`deep-research` and the thread pass's writes among them.
 
 ### Virtues keys, under `metadata`
 
@@ -279,10 +277,9 @@ The rules:
 - **The lake:** code reads it read-only and writes its own folder,
   `skills/<name>/` in the lake, which has a size limit and is indexed after
   each run.
-- **Lines that stay:** only `admin` has `sudo`, the root shell; deleting data
-  asks, as it does in chat; no skill sends messages or drives your Mac's
-  browser; `dispatch_subagents` is deep research's alone, because of what it
-  costs.
+- **Lines that stay:** deleting data asks, as it does in chat; no skill
+  sends messages or drives your Mac's browser; `dispatch_subagents` is deep
+  research's alone, because of what it costs.
 
 Code that did not ship runs in the sandbox (`skill_runner/sandboxed.rs`),
 described in [architecture.md](architecture.md).

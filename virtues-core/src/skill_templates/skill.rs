@@ -1011,13 +1011,12 @@ fn check_name(name: &str) -> Result<(), String> {
     }
 }
 
-/// Tools no skill may list: they leave the box (`browse`, `send_imessage`)
-/// or run as root (`sudo`).
-const NEVER_LISTED: &[&str] = &["browse", "send_imessage", "sudo"];
+/// Tools no skill may list: they leave the box (`browse`, `send_imessage`).
+const NEVER_LISTED: &[&str] = &["browse", "send_imessage"];
 
-/// Tools only a shipped skill may list: `sudo`, for `admin`,
-/// `dispatch_subagents`, the worker fan-out `deep-research` runs on, which no
-/// skill could reach before these were skills, the thread pass's two
+/// Tools only a shipped skill may list: `dispatch_subagents`, the worker
+/// fan-out `deep-research` runs on, which no skill could reach before these
+/// were skills, the thread pass's two
 /// writes (`crate::tools::thread_pass`), `add_note`, which writes a note
 /// as the owner's (`crate::tools::notes`), `answer_in_chat`, which writes
 /// a question into a chat as theirs (`crate::tools::answers`), and
@@ -1026,7 +1025,7 @@ const NEVER_LISTED: &[&str] = &["browse", "send_imessage", "sudo"];
 /// only by the installer, and a folder elsewhere with the same name is read
 /// as unshipped, so it is refused.
 const SHIPPED_ONLY: &[&str] =
-    &["sudo", "dispatch_subagents", "set_thread_status", "make_suggestion", "add_note", "answer_in_chat", "suggest_task", "tell_skill"];
+    &["dispatch_subagents", "set_thread_status", "make_suggestion", "add_note", "answer_in_chat", "suggest_task", "tell_skill"];
 
 /// The tool ids a skill may list: what ordinary chat offers, for a turn
 /// `/name` starts, and what an unattended run can be given. An unattended
@@ -1874,12 +1873,13 @@ mod tests {
             let e = refused(&format!("{BASE}\nallowed-tools: {entry}"), "Do it.");
             assert!(e.contains(expect), "{entry}: {e}");
         }
-        let e = refused(&format!("{BASE}\nallowed-tools: sudo"), "Do it.");
-        assert!(e.contains("`sudo` is not available to a skill"), "{e}");
+        let e = refused(&format!("{BASE}\nallowed-tools: dispatch_subagents"), "Do it.");
+        assert!(e.contains("`dispatch_subagents` is not available to a skill"), "{e}");
         let f = folder();
-        let shipped = parse(&skill(&format!("{BASE}\nallowed-tools: sudo"), "Do it."), f.path(), "weekly-review", true)
-            .expect("a shipped skill may list sudo");
-        assert_eq!(shipped.config.unwrap()["allowed_tools"][0].as_str(), Some("sudo"));
+        let shipped =
+            parse(&skill(&format!("{BASE}\nallowed-tools: dispatch_subagents"), "Do it."), f.path(), "weekly-review", true)
+                .expect("a shipped skill may list dispatch_subagents");
+        assert_eq!(shipped.config.unwrap()["allowed_tools"][0].as_str(), Some("dispatch_subagents"));
         assert!(ok(&format!("{BASE}\nallowed-tools: get_project_item"), "Do it.").config.is_some(), "a chat tool is listable");
         assert!(ok(&format!("{BASE}\nallowed-tools: shell"), "Do it.").config.is_some(), "the sandboxed shell is");
         let e = refused(&format!("{BASE}\nallowed-tools: sql_qeury"), "Do it.");
@@ -2101,7 +2101,7 @@ mod tests {
         assert!(over.contains("$2 per run") && over.contains("Do y.") && !over.contains("07:00"), "{over}");
         assert!(overlay(shipped, "---\nmetadata:\n  run: sql select 1\n---\n").is_err());
         assert!(overlay(shipped, "---\nmetadata:\n  gate: select 1\n---\n").is_err());
-        let tools = shipped.replace("metadata:", "allowed-tools: sudo\nmetadata:");
+        let tools = shipped.replace("metadata:", "allowed-tools: shell\nmetadata:");
         assert!(override_between(shipped, &tools).is_err(), "what it may use is not an override's");
     }
 

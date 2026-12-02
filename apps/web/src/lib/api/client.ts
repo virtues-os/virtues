@@ -254,9 +254,9 @@ export function apiSend<T>(method: string, path: string, jsonBody?: unknown): Pr
  * process on a paired Mac reaches the box as that Mac through the app's
  * loopback port, and only the app holds the device's key: revealing a password
  * or a key, adding a device or minting a pair code, changing the AI key or auto
- * top-up, the terminal, and an admin turn with the Allow on its commands. {@link apiSendProven} and {@link requestProven} call the
- * ordinary routes; the terminal socket and the chat stream take
- * {@link ownerProof} and {@link ownerProofHeaders} directly.
+ * top-up, and the terminal. {@link apiSendProven} and {@link requestProven}
+ * call the ordinary routes; the terminal socket takes {@link ownerProof}
+ * directly.
  *
  * The box issues a one-time nonce, and the app signs it with the method and
  * path (`plugin:reach|owner_proof_sign`); the key never reaches this page.
@@ -297,7 +297,7 @@ export async function ownerProof(method: string, path: string): Promise<string |
  * The owner proof header for `method` on `path` under `/api`, or none where
  * {@link ownerProof} returns none.
  */
-export async function ownerProofHeaders(method: string, path: string): Promise<Record<string, string>> {
+async function ownerProofHeaders(method: string, path: string): Promise<Record<string, string>> {
 	const proof = await ownerProof(method, `${API_BASE}${path}`);
 	return proof ? { 'X-Virtues-Owner-Proof': proof } : {};
 }
@@ -3581,10 +3581,8 @@ export function compactChat<T = unknown>(id: string, force = true): Promise<T> {
 export function getChatPermissions<T = unknown>(id: string): Promise<T> {
 	return apiGet<T>(`/chats/${encodeURIComponent(id)}/permissions`);
 }
-/** Allowing an admin command (a `sudo:` grant) takes the owner proof. */
 export function addChatPermission<T = unknown>(id: string, body: { entity_id: string } & Record<string, unknown>): Promise<T> {
-	const send = body.entity_id.startsWith('sudo:') ? apiSendProven : apiSend;
-	return send<T>('POST', `/chats/${encodeURIComponent(id)}/permissions`, body);
+	return apiSend<T>('POST', `/chats/${encodeURIComponent(id)}/permissions`, body);
 }
 export function removeChatPermission<T = unknown>(id: string, entityId: string): Promise<T> {
 	return apiSend<T>(

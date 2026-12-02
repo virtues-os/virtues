@@ -30,9 +30,6 @@ pub struct SkillTurn {
     pub slot: ModelSlot,
     /// An icon id for the `/` menu.
     pub icon: Option<String>,
-    /// It ships with the box. Only a shipped skill can make a sudo turn
-    /// (`ChatMode::is_sudo`).
-    pub shipped: bool,
 }
 
 /// A skill as the composer's `/` menu lists it. The wire shape is the one
@@ -61,16 +58,13 @@ pub struct Menu {
 /// The shipped skill that helps the person write one of their own.
 pub const CREATE_SKILL: &str = "new-skill";
 
-/// The shipped skill that runs commands on the server as its admin.
-pub const ADMIN_SKILL: &str = "admin";
-
 /// The shipped skill that investigates and writes a cited report.
 pub const DEEP_RESEARCH_SKILL: &str = "deep-research";
 
 /// The step ceiling for a turn a skill starts. The format has no key for
 /// it (agents/build/skill-shape.md keeps steps internal), so the skill's
-/// `limit` in dollars and minutes is what bounds a turn; sixty is what admin
-/// work needed as a mode.
+/// `limit` in dollars and minutes is what bounds a turn; sixty is what deep
+/// research needed as a mode.
 const MAX_STEPS: u32 = 60;
 
 /// Every skill `/name` starts, in the order the Skills page lists them:
@@ -130,12 +124,11 @@ fn turn_from_skill(a: crate::skill_templates::ChatSkill) -> SkillTurn {
         max_minutes: a.max_minutes.unwrap_or(10),
         slot: if a.deep { ModelSlot::Deep } else { ModelSlot::Standard },
         icon: a.icon,
-        shipped: a.shipped,
     }
 }
 
-/// The tools ordinary chat offers: never the sudo-only `sudo` tool, the system
-/// tools, or the Mac app's. `think` too, which chat sends separately.
+/// The tools ordinary chat offers: never the system tools or the Mac app's.
+/// `think` too, which chat sends separately.
 pub(crate) fn chat_tool_ids() -> Vec<String> {
     crate::tools::get_tool_definitions_for_llm()
         .iter()

@@ -158,17 +158,6 @@ const TOOLS: Record<string, Presentation> = {
 			return live ? "Working out what to delete" : "Asked you before deleting";
 		},
 	},
-	sudo: {
-		noun: "your server",
-		depth: 4,
-		// The command itself, not a paraphrase: in the admin skill this line
-		// is how the owner sees what ran on their server.
-		say: (input, live, short) => {
-			const command = ((input.command as string) || "").trim().split("\n")[0];
-			if (!command) return live ? "Running a command" : "Ran a command";
-			return `${live ? "Running" : "Ran"} ${short ? clip(command) : clip(command, 90)}`;
-		},
-	},
 	read_asset: { noun: "a file", depth: 4, say: ["Opening a file", "Opened a file"] },
 	// A service the owner connected over MCP, such as Linear. The chat hands
 	// it a whole task; a worker with only that service's tools does it.

@@ -25,11 +25,6 @@
 //!   card and clears the breaker that stops a failing card being retried.
 //! - `GET /ws/terminal` and `POST /api/terminal/paste`, a shell on the box as
 //!   the service user, who has passwordless sudo.
-//! - `POST /api/chat` when the turn resolves to the admin skill
-//!   (`ChatMode::is_sudo`), and the Allow on one of its commands
-//!   (`POST /api/chats/:id/permissions` with a `sudo:` grant). An admin turn
-//!   runs root commands. Those two check with [`proven`] and [`check`] in
-//!   their handlers, since only some of their requests need the proof.
 //!
 //! On each, the request carries an `X-Virtues-Owner-Proof` header: a nonce
 //! from `POST /api/owner-proof/nonce` and the device key's signature over
@@ -87,9 +82,8 @@ const TERMINAL_SOCKET_PATH: &str = "/ws/terminal";
 const QUERY_PARAM: &str = "owner_proof";
 
 /// What a refused request is told. Every refusal gets the same words, so the
-/// answer says nothing about which part of a proof was wrong. A handler that
-/// sends its own response shape uses these words too.
-pub const REFUSED: &str = "Only the Virtues app on one of your paired devices can do this. Use the app, or update it if you already are.";
+/// answer says nothing about which part of a proof was wrong.
+const REFUSED: &str = "Only the Virtues app on one of your paired devices can do this. Use the app, or update it if you already are.";
 
 /// The nonces issued and not yet used.
 #[derive(Default)]
@@ -188,25 +182,12 @@ pub async fn check(
     path: &str,
     headers: &HeaderMap,
 ) -> Result<(), Response> {
-    if proven(pool, user, method, path, headers).await? {
+    let proof = headers.get(HTTP_OWNER_PROOF_HEADER).and_then(|v| v.to_str().ok());
+    if verify(pool, user, method, path, proof).await? {
         Ok(())
     } else {
         Err(refused())
     }
-}
-
-/// Whether `headers` carry a valid owner proof for this request from `user`,
-/// for a handler that words its own refusal. `Err` is a response for a
-/// failed device lookup.
-pub async fn proven(
-    pool: &PgPool,
-    user: &AuthUser,
-    method: &str,
-    path: &str,
-    headers: &HeaderMap,
-) -> Result<bool, Response> {
-    let proof = headers.get(HTTP_OWNER_PROOF_HEADER).and_then(|v| v.to_str().ok());
-    verify(pool, user, method, path, proof).await
 }
 
 async fn verify(

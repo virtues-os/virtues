@@ -1658,8 +1658,7 @@ pub async fn chat_handler(
     State(cancel_state): State<ChatCancellationState>,
     State(live_turns): State<LiveTurns>,
     State(ghost_permissions): State<crate::api::chat_permissions::GhostPermissions>,
-    user: AuthUser,
-    headers: axum::http::HeaderMap,
+    _user: AuthUser,
     Json(request): Json<ChatRequest>,
 ) -> Response {
     // One turn, one key. Nothing persists a turn id — a turn is a request, not
@@ -1679,8 +1678,6 @@ pub async fn chat_handler(
         State(cancel_state),
         State(live_turns),
         State(ghost_permissions),
-        user,
-        headers,
         Json(request),
     )
     .instrument(span)
@@ -1693,8 +1690,6 @@ async fn chat_handler_inner(
     State(cancel_state): State<ChatCancellationState>,
     State(live_turns): State<LiveTurns>,
     State(ghost_permissions): State<crate::api::chat_permissions::GhostPermissions>,
-    user: AuthUser,
-    headers: axum::http::HeaderMap,
     Json(request): Json<ChatRequest>,
 ) -> Response {
     // Where the time before the first model call goes, one log line per turn
@@ -1711,17 +1706,6 @@ async fn chat_handler_inner(
     // The turn's mode, decided once. Some chats are a mode by id (the
     // interview, the getting-started room), whatever the client sent.
     let mode = ChatMode::resolve(&pool, &request.chat_id, &request.agent_mode).await;
-
-    // An admin turn runs root commands, so it needs the app's owner proof
-    // (`api::owner_proof`), or any program on a paired Mac could start one
-    // through the app's loopback port.
-    if mode.is_sudo() {
-        match crate::api::owner_proof::proven(&pool, &user, "POST", "/api/chat", &headers).await {
-            Ok(true) => {}
-            Ok(false) => return admin_refused(&request.agent_mode),
-            Err(failed) => return failed,
-        }
-    }
 
     if let Some(refusal) = reject_if_unready(&pool, &request, &live_turns, &cancel_state).await {
         return refusal;
@@ -1891,22 +1875,6 @@ fn local_refused() -> Response {
             error: "Local mode was removed".to_string(),
             details: Some("Start a new chat to talk to your assistant.".to_string()),
         }),
-    )
-        .into_response()
-}
-
-/// The refusal for an admin turn without a valid owner proof, in the shape
-/// the chat view reads (`ChatError.svelte`). An app from before admin was an
-/// skill asks for `sudo`, and it cannot sign, so it is told to update.
-fn admin_refused(agent_mode: &str) -> Response {
-    let details = if agent_mode == "sudo" {
-        "Update the Virtues app to use admin. This version can't sign the check your server asks for."
-    } else {
-        crate::api::owner_proof::REFUSED
-    };
-    (
-        StatusCode::FORBIDDEN,
-        Json(ChatError { error: "owner_proof_required".to_string(), details: Some(details.to_string()) }),
     )
         .into_response()
 }
@@ -2396,7 +2364,6 @@ fn create_agent_stream(
             worker_budget: Some(worker_budget),
             temporary,
             ghost_permissions: Some(ghost_permissions.clone()),
-            sudo: mode.is_sudo(),
             own_skill: mode.skill_name().map(str::to_string),
             skill_run_id: None,
             timezone: request.timezone.clone(),
@@ -3601,12 +3568,12 @@ mod persist_turn_tests {
     async fn a_temporary_turn_writes_only_its_ai_call(pool: PgPool) {
         let (message, usage) = recorded_turn("Off the record.");
         assert!(message.is_some(), "the turn said something; only `temporary` keeps it out");
-        persist_turn(&pool, "chat_ghost", "anthropic/claude-x", "sudo", true, message, usage, &[], false, None).await;
+        persist_turn(&pool, "chat_ghost", "anthropic/claude-x", "chat", true, message, usage, &[], false, None).await;
 
         assert_eq!(count(&pool, MESSAGES, "chat_ghost").await, 0);
         assert_eq!(count(&pool, USAGE, "chat_ghost").await, 0);
         assert_eq!(count(&pool, "SELECT count(*) FROM app_chats WHERE id = $1", "chat_ghost").await, 0);
-        let cost: i64 = sqlx::query_scalar("SELECT cost_micros::bigint FROM app_ai_calls WHERE feature = 'sudo'")
+        let cost: i64 = sqlx::query_scalar("SELECT cost_micros::bigint FROM app_ai_calls WHERE feature = 'chat'")
             .fetch_one(&pool)
             .await
             .unwrap();

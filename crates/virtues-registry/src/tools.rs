@@ -76,7 +76,6 @@ pub fn default_tools() -> Vec<ToolConfig> {
         sql_query_tool(true),
         sql_write_tool(),
         delete_data_tool(),
-        sudo_tool(),
         shell_tool(),
         dispatch_subagents_tool(),
         create_page_tool(),
@@ -1314,50 +1313,6 @@ fn delete_data_tool() -> ToolConfig {
     }
 }
 
-/// Sudo tool — a command on the server itself, as its admin account.
-/// The admin skill only: no other skill may list it, and the executor
-/// refuses it outside a sudo turn. The sandboxed `shell` is the one chat and
-/// every other skill gets.
-fn sudo_tool() -> ToolConfig {
-    ToolConfig {
-        id: "sudo".to_string(),
-        name: "Sudo".to_string(),
-        description: "Run a command on the server, with sudo".to_string(),
-        llm_description: r#"Run a shell command on the server this assistant runs on, as its admin account, which has passwordless sudo. Anything a person could do over ssh is possible: read and change files anywhere, query or change any database, read logs, manage services, install packages, and read every secret on the server, saved passwords and the box key included. Calls run at once. Two kinds wait for the owner to allow them: a command that deletes data, and virtues backup --init-key, which prints a new backup recovery key.
-
-The command runs through bash -c with no terminal and no stdin, so anything that prompts reads nothing: pass -y / --yes / --no-pager, and never open an editor or a pager. It starts from a clean environment, not the server's. Returns exit_code, stdout and stderr; long output keeps its beginning and its end. All of it comes into this chat.
-
-- Database: psql -c '…' with no connection arguments, as the app's role.
-- Logs: journalctl -u virtues --no-pager -n 200 (add -p warning, --since "1 hour ago").
-- Long jobs: raise timeout_seconds (default 120, max 600), or run them in the background with output to a file (nohup … >/tmp/job.log 2>&1 &) and check the file later.
-
-This server is running this conversation: restarting the virtues service, rebooting, or killing its process ends the turn mid-reply, so do that last."#.to_string(),
-        parameters: serde_json::json!({
-            "type": "object",
-            "required": ["command"],
-            "properties": {
-                "command": {
-                    "type": "string",
-                    "description": "The command line, run with bash -c"
-                },
-                "timeout_seconds": {
-                    "type": "integer",
-                    "description": "Kill the command after this many seconds (default 120, max 600)"
-                },
-                "cwd": {
-                    "type": "string",
-                    "description": "Working directory (default: the account's home)"
-                }
-            }
-        }),
-        tool_type: ToolType::Builtin,
-        category: ToolCategory::Edit,
-        icon: "ri:terminal-box-line".to_string(),
-        display_order: 8,
-        is_system: false,
-    }
-}
-
 /// What each of the skill tool's actions does, in the words the model reads.
 /// The tool's description and schema are built from this table, so a caller
 /// offered only some actions (a skill's own run may only read) is told
@@ -1708,7 +1663,6 @@ mod tests {
         assert!(ids.contains(&"semantic_search"));
         assert!(ids.contains(&"sql_query"));
         assert!(ids.contains(&"shell"));
-        assert!(ids.contains(&"sudo"));
         assert!(ids.contains(&"create_page"));
         assert!(ids.contains(&"get_page_content"));
         assert!(ids.contains(&"edit_page"));

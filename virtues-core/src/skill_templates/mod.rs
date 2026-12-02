@@ -357,8 +357,8 @@ const SOURCES_TOML: &str = include_str!("../../../skills/sources.toml");
 ///
 /// Only the installer writes here. Everything else is in the state root
 /// ([`state_root`]), and a folder there with a shipped folder's name is read
-/// as unshipped, which is what keeps `sudo` and the other shipped-only grants
-/// to the skills that shipped.
+/// as unshipped, which is what keeps the shipped-only grants to the skills
+/// that shipped.
 pub fn shipped_root() -> std::path::PathBuf {
     if let Some(dir) = std::env::var_os("VIRTUES_SKILLS_DIR").filter(|d| !d.is_empty()) {
         return std::path::PathBuf::from(dir);
@@ -1082,8 +1082,8 @@ pub fn chat_skills() -> Vec<ChatSkill> {
     out.sort_by(|a, b| (!a.shipped, &a.name).cmp(&(!b.shipped, &b.name)));
     // `/name` and the wire carry only the name, which resolves to the shipped
     // skill, so an unshipped one with a shipped one's name would show in the
-    // menu as itself and start the shipped one (a pack's `admin` would open
-    // the root shell). It is left out instead.
+    // menu as itself and start the shipped one (a pack's `deep-research`
+    // would run the shipped prompt). It is left out instead.
     let shipped: std::collections::HashSet<String> =
         out.iter().filter(|a| a.shipped).map(|a| a.name.clone()).collect();
     out.retain(|a| {
@@ -2281,7 +2281,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         assert_eq!(edit_shipped(text, Some(&over), back.as_object().unwrap(), &folder, "morning-note").unwrap(), None);
 
         // An override that reaches for the tools is not applied.
-        std::fs::write(override_in(overrides.path(), "morning-note"), "---\nallowed-tools: sudo\n---\n").unwrap();
+        std::fs::write(override_in(overrides.path(), "morning-note"), "---\nallowed-tools: shell\n---\n").unwrap();
         assert_eq!(scan_root(shipped.path(), true, Some(overrides.path()))[0].agent.as_deref(), Some("Write the note."));
     }
 

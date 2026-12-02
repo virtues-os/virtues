@@ -505,7 +505,6 @@
 		class:glass={onGlass}
 		class:lq={onGlass}
 		class:tray-open={trayOpen}
-		class:sudo={skill?.name === "admin"}
 		class:mention-over={mentionOver}
 		bind:this={shellEl}
 		{...{ [MENTION_DROP_ATTR]: "" }}
@@ -863,13 +862,6 @@
 
 	.chat-input-wrapper.focused {
 		border-color: color-mix(in srgb, var(--color-foreground) 28%, var(--color-border-strong));
-	}
-
-	/* The admin skill holds the border in the error color, focused or not:
-	   a shell with sudo has to be impossible to miss while typing into it. */
-	.chat-input-wrapper.sudo,
-	.chat-input-wrapper.sudo.focused {
-		border-color: var(--color-error) !important;
 	}
 
 	.field-row {

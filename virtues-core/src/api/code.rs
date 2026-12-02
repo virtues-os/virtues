@@ -34,15 +34,17 @@
 //!   has Python only once the release ships it (`code_env::base_python`).
 
 use serde::Serialize;
+use std::collections::VecDeque;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Instant;
+use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 use tokio::time::{timeout, Duration};
 
 use crate::api::code_env::{self, Workspace};
 use crate::sandbox::{Backend, Bind, Running, Sandbox, Unit};
-use crate::tools::sudo_shell::{keep_only_basics, read_capped, Captured};
 
 /// One `shell` call.
 #[derive(Debug, Default)]
@@ -316,7 +318,7 @@ fn sandboxed_command(sb: &Sandbox, env: Option<&Path>, request: &ShellRequest) -
 }
 
 /// Run the command directly, unsandboxed. Developer machines only. It keeps
-/// only the basics of the server's environment (`sudo_shell::KEPT_ENV`), so
+/// only the basics of the server's environment ([`KEPT_ENV`]), so
 /// the box key and the database URL stay behind, as they do in the sandbox.
 fn direct_command(ws: &Workspace, env: Option<&Path>, command: &str) -> Command {
     let mut cmd = Command::new("bash");
@@ -330,6 +332,78 @@ fn direct_command(ws: &Workspace, env: Option<&Path>, command: &str) -> Command 
         None => cmd.env("PATH", path),
     };
     cmd
+}
+
+/// What a command run outside the sandbox keeps of the server's own
+/// environment. None of these holds a secret. The `virtues` CLI reads
+/// `virtues.env` itself, so it works without the rest; `INSTALL_PREFIX` is how
+/// it finds that file on an install outside `/usr/local`
+/// (`install_manifest::manifest_path`).
+const KEPT_ENV: &[&str] =
+    &["HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "TZ", "TMPDIR", "INSTALL_PREFIX"];
+
+/// Clear `cmd`'s environment, then set each [`KEPT_ENV`] name that
+/// `server_env` has. `server_env` reads the server's variables; a test passes
+/// its own.
+fn keep_only_basics(cmd: &mut Command, server_env: &dyn Fn(&str) -> Option<OsString>) {
+    cmd.env_clear();
+    for name in KEPT_ENV {
+        if let Some(value) = server_env(name) {
+            cmd.env(name, value);
+        }
+    }
+}
+
+/// Kept from the start and from the end of each stream. The end is where the
+/// error usually is; the start is where the header that explains it usually is.
+const HEAD_BYTES: usize = 12 * 1024;
+const TAIL_BYTES: usize = 12 * 1024;
+
+#[derive(Default)]
+struct Captured {
+    head: Vec<u8>,
+    tail: VecDeque<u8>,
+    dropped: usize,
+}
+
+impl Captured {
+    fn render(&self) -> String {
+        let mut s = String::from_utf8_lossy(&self.head).into_owned();
+        if self.dropped > 0 {
+            s.push_str(&format!("\n… {} bytes omitted …\n", self.dropped));
+        }
+        let tail: Vec<u8> = self.tail.iter().copied().collect();
+        s.push_str(&String::from_utf8_lossy(&tail));
+        s
+    }
+}
+
+/// Read a stream to its end, keeping its first and last bytes. Reading to the
+/// end even past the cap matters: a full pipe blocks the writer, and a command
+/// blocked on its own output never exits.
+async fn read_capped(mut r: impl AsyncRead + Unpin) -> Captured {
+    let mut c = Captured::default();
+    let mut buf = [0u8; 8192];
+    loop {
+        let n = match r.read(&mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => n,
+        };
+        let mut chunk = &buf[..n];
+        if c.head.len() < HEAD_BYTES {
+            let take = chunk.len().min(HEAD_BYTES - c.head.len());
+            c.head.extend_from_slice(&chunk[..take]);
+            chunk = &chunk[take..];
+        }
+        for &b in chunk {
+            if c.tail.len() == TAIL_BYTES {
+                c.tail.pop_front();
+                c.dropped += 1;
+            }
+            c.tail.push_back(b);
+        }
+    }
+    c
 }
 
 struct Run {
@@ -439,7 +513,7 @@ mod tests {
         let from_bash = ["PWD", "OLDPWD", "SHLVL", "_"];
         for name in r.stdout.render().lines() {
             assert!(
-                crate::tools::sudo_shell::KEPT_ENV.contains(&name)
+                KEPT_ENV.contains(&name)
                     || ["PATH", "MPLBACKEND"].contains(&name)
                     || from_bash.contains(&name),
                 "{name} came through from the server"

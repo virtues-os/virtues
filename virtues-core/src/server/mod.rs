@@ -1894,10 +1894,9 @@ mod owner_proof_route_tests {
         (status, String::from_utf8_lossy(&body).into_owned())
     }
 
-    /// The two ways to act as the box's admin, the terminal and an admin
-    /// chat turn, with the paste and the Allow beside them: each refuses the
-    /// Mac without a proof, gets past the check with one, and refuses the
-    /// same proof a second time.
+    /// The terminal and its paste, the box's admin shell: each refuses the
+    /// Mac without a proof, gets past the check with one, and refuses the same
+    /// proof a second time. A chat turn and an Allow on its card need none.
     #[sqlx::test(migrations = "./migrations")]
     async fn the_admin_routes_need_the_proof(pool: sqlx::PgPool) {
         sqlx::query(
@@ -1955,51 +1954,22 @@ mod owner_proof_route_tests {
         let res = app.call(paste(Some(&proof))).await.unwrap();
         assert_eq!(code(res).await, refused, "a replayed paste proof");
 
-        // An admin turn. Past the proof, a box with no AI answers 409.
-        let chat = |mode: &str, proof: Option<&str>| {
-            let mut headers = vec![("content-type", "application/json")];
-            if let Some(p) = proof {
-                headers.push((virtues_iroh::owner_proof::HTTP_OWNER_PROOF_HEADER, p));
-            }
-            let body = serde_json::json!({ "chatId": "chat_admin_test", "messages": [], "agentMode": mode });
-            from_mac_with("POST", "/api/chat", &headers, body.to_string())
-        };
-        let (status, body) = text(app.call(chat("admin", None)).await.unwrap()).await;
-        assert_eq!(status, StatusCode::FORBIDDEN);
-        assert!(body.contains("owner_proof_required"), "{body}");
-        let proof = sign(&mut app, "POST", "/api/chat").await;
-        let (status, body) = text(app.call(chat("admin", Some(&proof))).await.unwrap()).await;
-        assert_eq!(status, StatusCode::CONFLICT, "{body}");
-        assert!(body.contains("AI is not connected"), "{body}");
-        let (status, _) = text(app.call(chat("admin", Some(&proof))).await.unwrap()).await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "a replayed admin proof");
-        // An app from before admin was a skill asks for `sudo` and is told
-        // to update. Ordinary chat needs no proof.
-        let (status, body) = text(app.call(chat("sudo", None)).await.unwrap()).await;
-        assert_eq!(status, StatusCode::FORBIDDEN);
-        assert!(body.contains("Update the Virtues app"), "{body}");
-        let (status, _) = text(app.call(chat("chat", None)).await.unwrap()).await;
-        assert_eq!(status, StatusCode::CONFLICT);
+        // A chat turn needs no proof, and neither does an older app's `sudo`
+        // mode, which is ordinary chat now. A box with no AI answers 409.
+        let json = [("content-type", "application/json")];
+        for mode in ["chat", "sudo"] {
+            let body = serde_json::json!({ "chatId": "chat_proof_test", "messages": [], "agentMode": mode });
+            let (status, body) = text(app.call(from_mac_with("POST", "/api/chat", &json, body.to_string())).await.unwrap()).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{mode}: {body}");
+            assert!(body.contains("AI is not connected"), "{mode}: {body}");
+        }
 
-        // The Allow on an admin command. An ordinary grant needs no proof.
-        let path = "/api/chats/chat_admin_test/permissions";
-        let grant = |entity_id: &str, proof: Option<&str>| {
-            let mut headers = vec![("content-type", "application/json")];
-            if let Some(p) = proof {
-                headers.push((virtues_iroh::owner_proof::HTTP_OWNER_PROOF_HEADER, p));
-            }
-            let body = serde_json::json!({ "entity_id": entity_id, "entity_type": "command" });
-            from_mac_with("POST", path, &headers, body.to_string())
-        };
-        let admin = crate::tools::sudo_gate::grant_id("shell", "rm -rf /tmp/example");
-        let res = app.call(grant(&admin, None)).await.unwrap();
-        assert_eq!(code(res).await, refused);
-        let proof = sign(&mut app, "POST", path).await;
-        let res = app.call(grant(&admin, Some(&proof))).await.unwrap();
-        assert_eq!(res.status(), StatusCode::OK);
-        let res = app.call(grant(&admin, Some(&proof))).await.unwrap();
-        assert_eq!(code(res).await, refused, "a replayed grant proof");
-        let res = app.call(grant("page_example", None)).await.unwrap();
+        // An Allow on a chat's card needs no proof.
+        let body = serde_json::json!({ "entity_id": "page_example", "entity_type": "command" });
+        let res = app
+            .call(from_mac_with("POST", "/api/chats/chat_proof_test/permissions", &json, body.to_string()))
+            .await
+            .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
 
         // Start over revokes every device, the Mac included, so its replay

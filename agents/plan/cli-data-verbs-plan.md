@@ -67,7 +67,7 @@ gets its own SQL, its own role switch or its own validation:
 | `virtues write <sql>` | `sql_write` | `skill_*` schemas only |
 | `virtues schema [table]` | the `sql_catalog` description `sql_query` already generates | what an outside agent needs first |
 
-Not exposed: `shell`, `sudo`, `sql_sudo`, `generate_image`
+Not exposed: `shell`, `generate_image`
 (an outside agent has its own), `web_search` (same, and it spends the box's
 gateway money), `update_memory` and the narrative-identity tools (they write
 the owner's account of themselves).

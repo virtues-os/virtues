@@ -87,7 +87,7 @@ The ones that shape the design:
   passwordless sudo (`/etc/sudoers.d/virtues`, `create_user`), and the server
   uses it for updates (`sudo -n systemd-run … virtues prepare` in
   `api/updates.rs`), for the sandbox, and for the owner's admin shell (the web
-  terminal and the admin skill's `sudo_shell`).
+  terminal).
   [build/deployment.md](../build/deployment.md) ("Privilege") says why.
 - **The sandbox is systemd.** `sandbox::Unit` builds a transient unit's
   properties and runs it with `sudo -n systemd-run`; `api/code.rs` and
@@ -179,9 +179,8 @@ LaunchAgent `com.virtues.collector` in the login's own session. The manifest's
 
 ### Privilege
 
-`_virtues` gets no sudo on a Mac. The web terminal and the admin skill's
-shell run as `_virtues`, so they can manage Virtues' own files and database
-and nothing else on the machine. Work that needs root goes through the
+`_virtues` gets no sudo on a Mac. The web terminal runs as `_virtues`, so it
+can manage Virtues' own files and database and nothing else on the machine. Work that needs root goes through the
 updater's verbs. This is narrower than Linux on purpose: a Mac server is
 often the person's own computer, with their own files beside it, and the
 person already has an admin login for anything else.

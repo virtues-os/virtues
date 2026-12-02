@@ -128,17 +128,10 @@ change for it, because `kind` already says which rows it would cover.
   password, one-time-code or card field as "(filled, value hidden)" in a
   snapshot and as dots in a screenshot. Skill `schema_sql` is an open hole in
   this rule; see Open.
-- **The admin skill is the one exception** (decided 2026-10-27). A chat turn
-  of the admin skill (`/admin`, or agentMode `admin`, or `sudo` from an older
-  app) runs bash on the box with passwordless sudo, and its SQL runs as the
-  server's role, so it can reach every secret on the box. Its shell starts
-  from a clean environment, so the server's variables are not inherited, and
-  `virtues backup --init-key` asks first, the way deletes do (`37c526afa`).
-  Reads never ask. The description the owner sees in the `/` menu and the
-  chip says it can read every saved password and key and that what it reads
-  goes to the AI model (`d053b6e61`). An unshipped skill named `sudo` is
-  refused, and one named `admin` is left out of the `/` menu, so neither can
-  start it (`d053b6e61`).
+- **No chat turn gets a root shell or unrestricted SQL** (decided
+  2026-12-02). The owner's shell on the server is the web terminal, which
+  takes the owner proof. An older app that still asks for `sudo` gets
+  ordinary chat.
 - **Five actions need the app's own signature** (decided 2026-10-27, built in
   `0f5feff2b`). Revealing a password, revealing a key, enrolling a device,
   minting a pair code (the collector's code too, since it redeems into a
@@ -163,16 +156,13 @@ change for it, because `kind` already says which rows it would cover.
   because the previous binary's sweeper fails without it after
   `virtues rollback`. A later migration drops `app_sudo_request`.
 
-  The two ways to act as the box's admin need the proof too, since from
-  either a process reaches the box's console, which the proof exempts, and
+  The terminal, the box's admin shell, needs the proof too, since from it a
+  process reaches the box's console, which the proof exempts, and
   `virtues.env`. `GET /ws/terminal` opens a shell as the service user, which
   has passwordless sudo. A browser socket cannot set a header, so the
   terminal alone may carry the proof in its `owner_proof` query parameter,
   signed over `GET /ws/terminal`; `POST /api/terminal/paste` takes the
-  header. `POST /api/chat` takes the header when the turn resolves to the
-  admin skill (`ChatMode::is_sudo`), and so does the Allow on one of its
-  commands (`POST /api/chats/:id/permissions` with a `sudo:` grant). An app
-  that still asks for `sudo` mode is told to update. Start over
+  header. Start over
   (`POST /api/pair/reopen-onboarding`), which revokes every device, needs
   the proof too (decided 2026-10-28).
 
@@ -192,9 +182,8 @@ released app can ignore. `0f5feff2b` breaks that on purpose for the
 owner-proof routes: a released shell has no `owner_proof_sign`, so a box that
 carries `0f5feff2b` refuses its reveal, pair and AI key requests.
 
-- The same holds for the terminal and admin turns: a box that requires the
-  proof on them refuses a released shell's terminal and its `/admin` turns,
-  and an app that sends the old `sudo` mode is told to update.
+- The same holds for the terminal: a box that requires the proof on it
+  refuses a released shell's terminal.
 - A box build that contains `0f5feff2b` must not reach staging or stable
   until Mac, iOS and Windows shell builds with `owner_proof_sign` (command
   surface 15, `apps/web/src-tauri/src/lib.rs`) are published, and Linux and
@@ -280,9 +269,8 @@ each item to its commit and says which are still open.
   seed is in the Keychain (`2a3ebeeef`).
 - The `Host` check, `no-store` on secret and pair routes, and message
   attachments served sandboxed (`9705ab8c5`, `078b0ad55`).
-- The admin skill's clean shell and `--init-key` ask (`37c526afa`), its
-  description and reserved name (`d053b6e61`), and the recovery key kept
-  off the Terminal's history (`f6e541881`).
+- The recovery key kept off the Terminal's history (`f6e541881`). The
+  admin skill built beside it was removed on 2026-12-02.
 - Model SQL refuses without its login, installs and restores set the
   logins, and tests pin the grants (`5b5c5f4b6`, `10fe384cf`,
   `f6e541881`).

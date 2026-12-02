@@ -12,7 +12,7 @@
 //! `show` next step.
 
 use super::executor::{ToolError, ToolResult};
-use crate::api::chat_skills::{ADMIN_SKILL, CREATE_SKILL};
+use crate::api::chat_skills::CREATE_SKILL;
 use crate::skill_templates::ChatSkill;
 use virtues_registry::tools::OfferEntry;
 
@@ -24,9 +24,8 @@ const MAX_REQUEST_CHARS: usize = 2_000;
 const MAX_REASON_CHARS: usize = 300;
 
 /// The skills chat may offer: those `/name` starts that chat cannot load
-/// with `use_skill`. Not admin, which the owner picks on purpose, and not
-/// new-skill, since chat writes a skill itself with the `skill` tool. A name
-/// is the first skill that has it, the shipped one.
+/// with `use_skill`. Not new-skill, since chat writes a skill itself with
+/// the `skill` tool. A name is the first skill that has it, the shipped one.
 fn offerable() -> Vec<ChatSkill> {
     let loadable: std::collections::HashSet<String> =
         crate::skill_templates::assistant_skills().into_iter().map(|s| s.name).collect();
@@ -34,7 +33,7 @@ fn offerable() -> Vec<ChatSkill> {
     crate::skill_templates::chat_skills()
         .into_iter()
         .filter(|s| seen.insert(s.name.clone()))
-        .filter(|s| s.name != ADMIN_SKILL && s.name != CREATE_SKILL && !loadable.contains(&s.name))
+        .filter(|s| s.name != CREATE_SKILL && !loadable.contains(&s.name))
         .collect()
 }
 
@@ -156,7 +155,7 @@ mod tests {
     }
 
     /// The shipped catalog offers deep research and nothing chat can load
-    /// itself, nor admin or new-skill.
+    /// itself, nor new-skill.
     #[test]
     fn the_shipped_catalog_offers_deep_research_alone() {
         let names: Vec<String> = offerable().into_iter().filter(|s| s.shipped).map(|s| s.name).collect();

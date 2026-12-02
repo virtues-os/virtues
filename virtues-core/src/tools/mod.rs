@@ -37,9 +37,6 @@ pub(crate) mod heard;
 pub(crate) mod notes;
 pub(crate) mod tasks;
 pub(crate) mod thread_pass;
-pub(crate) mod sudo_shell;
-pub(crate) mod sql_sudo;
-pub(crate) mod sudo_gate;
 mod page_editor;
 mod semantic_search;
 mod show;
@@ -91,7 +88,6 @@ pub fn get_tool_definitions_for_llm() -> Vec<serde_json::Value> {
     virtues_registry::tools::default_tools()
         .into_iter()
         .filter(|tool| !tool.is_system)
-        .filter(|tool| !SUDO_ONLY_TOOLS.contains(&tool.id.as_str()))
         .filter(|tool| !is_browser_tool(&tool.id))
         .map(llm_definition)
         .collect()
@@ -105,21 +101,14 @@ fn is_browser_tool(id: &str) -> bool {
 }
 
 /// Get ALL tool definitions including system tools (for action runners).
-/// Still not the sudo-only ones: "all" has never meant "a root shell".
 pub fn get_all_tool_definitions_for_llm() -> Vec<serde_json::Value> {
     virtues_registry::tools::default_tools()
         .into_iter()
-        .filter(|tool| !SUDO_ONLY_TOOLS.contains(&tool.id.as_str()))
         // A skill runs with nobody watching; the browser is the owner's.
         .filter(|tool| !is_browser_tool(&tool.id))
         .map(llm_definition)
         .collect()
 }
-
-/// Tools only the admin skill lists: the owner's admin shell. Every other
-/// tool list is built by filtering these out or by an allowlist that never
-/// names them, and the executor refuses them outside a sudo turn as well.
-pub(crate) const SUDO_ONLY_TOOLS: &[&str] = &["sudo"];
 
 /// The explicit allowlist for a headless skill run — the runtime capability
 /// table from agents/record/skills.md, enforced. What a skill's
@@ -527,9 +516,8 @@ mod slot_model_smoke {
 }
 
 #[cfg(test)]
-mod sudo_scope {
+mod tool_scope {
     use super::*;
-    use crate::api::chat_mode::ChatMode;
 
     fn names(tools: &[serde_json::Value]) -> Vec<String> {
         tools
@@ -542,13 +530,13 @@ mod sudo_scope {
     /// every prompt skill has.
     #[test]
     fn an_skills_allowed_tools_narrow_what_its_run_is_offered() {
-        let allowed = vec!["sql_query".to_string(), "sudo".to_string()];
+        let allowed = vec!["sql_query".to_string(), "browse".to_string()];
         let listed = names(&get_tools_for_skill(true, Some(&allowed)));
         assert!(listed.contains(&"sql_query".to_string()));
         assert!(listed.contains(&"think".to_string()));
         assert!(listed.contains(&"update_skill_memory".to_string()));
         assert!(!listed.contains(&"create_page".to_string()), "not listed, not offered");
-        assert!(!listed.contains(&"sudo".to_string()), "never beyond the allowlist");
+        assert!(!listed.contains(&"browse".to_string()), "never beyond what a run may have");
         assert!(names(&get_tools_for_skill(true, None)).contains(&"create_page".to_string()));
     }
 
@@ -618,25 +606,5 @@ mod sudo_scope {
         }
         let allowed = vec!["sql_query".to_string(), "create_task".to_string(), "web_search".to_string()];
         assert_eq!(names(&tools_for_add_only_run(Some(&allowed))), ["think", "sql_query"]);
-    }
-
-    #[test]
-    fn only_the_admin_skill_lists_the_shell() {
-        let mode = |name| ChatMode::from_wire(name).tools();
-        assert!(names(&mode("admin")).contains(&"sudo".to_string()));
-        for listing in [
-            mode("chat"),
-            mode("deep-research"),
-            mode("interview"),
-            mode("getting_started"),
-            mode("anything-else"),
-            get_tool_definitions_for_llm(),
-            get_all_tool_definitions_for_llm(),
-            get_tools_for_skill(true, None),
-            get_tools_for_skill(false, None),
-            get_tools_for_subagent(),
-        ] {
-            assert!(!names(&listing).contains(&"sudo".to_string()));
-        }
     }
 }

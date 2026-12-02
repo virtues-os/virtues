@@ -421,7 +421,7 @@ mod tests {
             let t = super::super::skill::parse(&text, &entry.path(), &dir, true)
                 .unwrap_or_else(|e| panic!("{dir}: {e:?}"));
             let chat =
-                ["admin", "clarity-review", "deep-research", "delete-data", "insight-report", "meeting-prep", "morning-brief", "trip-planner", "weekly-review", "new-skill"];
+                ["clarity-review", "deep-research", "delete-data", "insight-report", "meeting-prep", "morning-brief", "trip-planner", "weekly-review", "new-skill"];
             assert_eq!(t.invoke_chat, chat.contains(&dir.as_str()), "{dir}");
             // The programs that call a model inside their own code, which the
             // model client refuses unless `models:` says so.

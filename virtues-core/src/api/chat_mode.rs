@@ -5,7 +5,7 @@
 //! the interviewer, the getting-started room is the setup guest or, once the
 //! interview has begun inside it, the interviewer. [`ChatMode::resolve`] makes
 //! that decision once, in the handler; every mode-dependent choice after it
-//! (prompt, tools, ceilings, model slot, pin, sudo) is a question asked of the
+//! (prompt, tools, ceilings, model slot, pin) is a question asked of the
 //! resulting value rather than another string match on the request.
 
 use std::time::Duration;
@@ -70,8 +70,8 @@ pub enum ChatMode {
     /// The getting-started room: its own prompt and tools, no data.
     GettingStarted,
     /// A skill `/name` starts (`api::chat_skills`): its body, tools and
-    /// ceilings shape the turn. Deep research and the owner's admin shell are
-    /// the shipped skills `deep-research` and `admin`.
+    /// ceilings shape the turn. Deep research is the shipped skill
+    /// `deep-research`.
     Skill(SkillTurn),
 }
 
@@ -85,24 +85,24 @@ pub struct Limits {
 }
 
 /// What the wire's mode field names before any skill: the modes, and the old
-/// names a client from before admin and deep research were skills sends.
-/// [`ChatMode::from_wire`] reads these first, so a skill the box did not
-/// ship may not take one as its `/name`: an imported `sudo` would start the
-/// real admin skill.
+/// names an older client sends. [`ChatMode::from_wire`] reads these first, so
+/// a skill the box did not ship may not take one as its `/name`: an app that
+/// still sends `sudo` gets ordinary chat, never an imported skill of that name.
 pub(crate) const RESERVED_CHAT_NAMES: &[&str] =
     &["chat", "interview", "local", getting_started::AGENT_MODE, "sudo", "deep_research"];
 
 impl ChatMode {
     /// The mode the client asked for. Unknown strings are ordinary chat.
     pub fn from_wire(requested: &str) -> Self {
-        use crate::api::chat_skills::{turn_named, ADMIN_SKILL, DEEP_RESEARCH_SKILL};
+        use crate::api::chat_skills::{turn_named, DEEP_RESEARCH_SKILL};
         let skill = match requested {
             "chat" => return Self::Chat,
             "interview" => return Self::Interview,
             getting_started::AGENT_MODE => return Self::GettingStarted,
-            // What a client from before these were skills sends.
-            "sudo" => ADMIN_SKILL,
+            // What a client from before deep research was a skill sends.
             "deep_research" => DEEP_RESEARCH_SKILL,
+            // An older app's root-shell mode, which this box does not have.
+            "sudo" => return Self::Chat,
             other => other,
         };
         turn_named(skill).map_or(Self::Chat, Self::Skill)
@@ -173,14 +173,7 @@ impl ChatMode {
                 Thinking::Low,
             ),
         };
-        // Admin: a long restore or migration through sql_* must not be cut
-        // off at 30s. `sudo` has its own ceiling in agent::executor.
-        let tool_timeout = if self.is_sudo() {
-            Duration::from_secs(crate::tools::sudo_shell::MAX_TIMEOUT_SECS)
-        } else {
-            Duration::from_secs(30)
-        };
-        Limits { max_steps, budget, thinking, tool_timeout }
+        Limits { max_steps, budget, thinking, tool_timeout: Duration::from_secs(30) }
     }
 
     /// The tool definitions the model is offered this turn.
@@ -214,13 +207,6 @@ impl ChatMode {
                 tools
             }
         }
-    }
-
-    /// The owner's bypass, `ToolContext.sudo`: a turn of a shipped skill
-    /// that lists `sudo`, which is `admin`. The reader refuses `sudo` from any
-    /// other folder, and `shipped` is checked again here.
-    pub fn is_sudo(&self) -> bool {
-        matches!(self, Self::Skill(a) if a.shipped && a.tools.iter().any(|t| t == "sudo"))
     }
 
     /// The skill a `/name` turn follows, whose files alone `use_skill`
@@ -286,7 +272,6 @@ pub(crate) mod tests {
             max_minutes: 15,
             slot: ModelSlot::Deep,
             icon: None,
-            shipped: false,
         })
     }
 
@@ -309,7 +294,7 @@ pub(crate) mod tests {
     }
 
     fn all_modes() -> Vec<ChatMode> {
-        ["chat", "admin", "deep-research", "interview", "getting_started", "local"]
+        ["chat", "deep-research", "interview", "getting_started", "local"]
             .into_iter()
             .map(ChatMode::from_wire)
             .collect()
@@ -324,12 +309,13 @@ pub(crate) mod tests {
 
     #[test]
     fn every_known_wire_name_round_trips() {
-        for name in ["chat", "admin", "deep-research", "interview", "getting_started"] {
+        for name in ["chat", "deep-research", "interview", "getting_started"] {
             assert_eq!(ChatMode::from_wire(name).wire_name(), name);
         }
-        // A client from before the two modes were skills.
-        assert_eq!(ChatMode::from_wire("sudo").wire_name(), "admin");
+        // A client from before deep research was a skill.
         assert_eq!(ChatMode::from_wire("deep_research").wire_name(), "deep-research");
+        // An older app's root-shell mode is ordinary chat.
+        assert!(matches!(ChatMode::from_wire("sudo"), ChatMode::Chat));
         assert!(matches!(ChatMode::from_wire("interview"), ChatMode::Interview));
         assert!(matches!(ChatMode::from_wire("getting_started"), ChatMode::GettingStarted));
         // Council was removed; a client that still sends it gets chat.
@@ -351,7 +337,6 @@ pub(crate) mod tests {
         let names: Vec<String> =
             crate::skill_templates::chat_skills().into_iter().filter(|a| a.shipped).map(|a| a.name).collect();
         for name in [
-            "admin",
             "clarity-review",
             "deep-research",
             "delete-data",
@@ -399,13 +384,7 @@ pub(crate) mod tests {
         assert_eq!(l.thinking, Thinking::Default);
         assert_eq!(l.tool_timeout, Duration::from_secs(30));
 
-        let l = ChatMode::Skill(skill("admin")).limits();
-        assert_eq!((l.max_steps, l.budget.max_cost_micros, l.budget.max_wall_clock), (60, Some(5_000_000), secs(30)));
-        assert!(l.budget.tool_caps.is_empty());
-        assert_eq!(l.thinking, Thinking::Default);
-        assert_eq!(l.tool_timeout, Duration::from_secs(crate::tools::sudo_shell::MAX_TIMEOUT_SECS));
-
-        // The fixture's: 40 steps, $5, 15 minutes, and no sudo: it did not ship.
+        // The fixture's: 40 steps, $5, 15 minutes.
         let l = fixture_skill().limits();
         assert_eq!((l.max_steps, l.budget.max_cost_micros, l.budget.max_wall_clock), (40, Some(5_000_000), secs(15)));
         assert!(l.budget.tool_caps.is_empty());
@@ -426,7 +405,6 @@ pub(crate) mod tests {
         chat.insert("use_skill".into());
         chat.insert("offer_skill".into());
         assert_eq!(tool_names(&ChatMode::Chat), chat);
-        assert_eq!(tool_names(&ChatMode::Skill(skill("admin"))), set(&["sudo", "sql_query", "sql_write"]));
         assert_eq!(
             tool_names(&ChatMode::Skill(skill("deep-research"))),
             set(&["think", "web_search", "semantic_search", "sql_query", "shell", "dispatch_subagents", "create_page"])
@@ -514,10 +492,7 @@ pub(crate) mod tests {
             // on 2026-11-30 for the message conversation and exchange tables,
             // less the task columns removed with agent tasks.
             ("sql_query", &["sql_query"], 7_900),
-            // Mode-only tools, each set just above its 2026-09-29 size. Sudo
-            // raised on 2026-10-27 for its clean environment and the
-            // recovery-key ask.
-            ("sudo", &["sudo"], 1_800),
+            // Mode-only tools, each set just above its 2026-09-29 size.
             ("dispatch", &["dispatch_subagents"], 3_300),
             ("interview", &["write_it_up"], 1_500),
             ("getting_started", &["skip_step", "record_introductions"], 2_200),
@@ -542,12 +517,11 @@ pub(crate) mod tests {
             ("getting_started", 2_200),
             ("local", 0),
             // The shipped chat skills, each just above its 2026-10-22 size as a
-            // skill; admin and deep research just above their size as modes,
-            // less what admin no longer lists. Clarity review just above its
-            // size when it shipped on 2026-10-28. New skill is the skill
-            // tool alone, so it follows that group's ceiling.
-            // Each mode with sql_query rose 200 on 2026-11-30 with that group.
-            ("admin", 10_000),
+            // skill; deep research just above its size as a mode. Clarity
+            // review just above its size when it shipped on 2026-10-28. New
+            // skill is the skill tool alone, so it follows that group's
+            // ceiling. Each mode with sql_query rose 200 on 2026-11-30 with
+            // that group.
             // Each mode with sql_query rose 150 on 2026-11-17 with that
             // group, and 300 on 2026-11-21 with it again, then about 500 more
             // the same day (insight report also with show); deep research 100
@@ -626,39 +600,24 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn only_the_interview_refuses_a_pin_and_only_admin_is_sudo() {
+    fn only_the_interview_refuses_a_pin() {
         for mode in all_modes() {
             let name = mode.wire_name().to_string();
             assert_eq!(mode.honors_pin(), !matches!(mode, ChatMode::Interview), "{name}");
-            assert_eq!(mode.is_sudo(), name == "admin", "{name}");
             let want = if name == "deep-research" { ModelSlot::Deep } else { ModelSlot::Standard };
             assert_eq!(mode.slot(), want, "{name}");
         }
         assert_eq!(fixture_skill().slot(), ModelSlot::Deep, "a skill's `model: deep` is honoured");
-
-        // A skill that lists sudo but did not ship is not a sudo turn, even
-        // if a folder got past the reader.
-        let ChatMode::Skill(mut not_shipped) = fixture_skill() else { unreachable!() };
-        not_shipped.tools.push("sudo".into());
-        assert!(!ChatMode::Skill(not_shipped.clone()).is_sudo());
-        not_shipped.shipped = true;
-        assert!(ChatMode::Skill(not_shipped).is_sudo());
     }
 
-    /// The admin prompt moved from the chat prompt into `skills/admin`.
-    /// The sudo shell starts from a clean environment (`tools::sudo_shell`),
-    /// and the gate asks before the recovery key (`tools::sudo_gate`).
+    /// The deep research prompt moved from the chat prompt into
+    /// `skills/deep-research`.
     #[test]
-    fn the_two_old_modes_run_from_their_skill_folders() {
-        let admin = skill("admin");
-        assert!(admin.body.contains("virtues backup --init-key"));
-        assert!(!admin.body.contains("$DATABASE_URL"));
+    fn deep_research_runs_from_its_skill_folder() {
         let research = skill("deep-research");
         assert!(research.body.contains("Start with the think tool to plan your research approach"));
-        for a in [admin, research] {
-            if let Some(line) = a.body.lines().find(|l| l.contains('—')) {
-                panic!("em dash in {}: {line}", a.name);
-            }
+        if let Some(line) = research.body.lines().find(|l| l.contains('—')) {
+            panic!("em dash in {}: {line}", research.name);
         }
     }
 
@@ -669,9 +628,9 @@ pub(crate) mod tests {
         let interview = crate::api::narrative_draft::INTERVIEW_CHAT_ID;
         let room = getting_started::GETTING_STARTED_CHAT_ID;
 
-        assert!(matches!(ChatMode::resolve(&pool, interview, "admin").await, ChatMode::Interview));
-        assert!(matches!(ChatMode::resolve(&pool, room, "admin").await, ChatMode::GettingStarted));
-        assert!(ChatMode::resolve(&pool, "chat_other", "admin").await.is_sudo());
+        assert!(matches!(ChatMode::resolve(&pool, interview, "deep-research").await, ChatMode::Interview));
+        assert!(matches!(ChatMode::resolve(&pool, room, "deep-research").await, ChatMode::GettingStarted));
+        assert!(matches!(ChatMode::resolve(&pool, "chat_other", "deep-research").await, ChatMode::Skill(_)));
         assert!(matches!(ChatMode::resolve(&pool, "chat_other", "nope").await, ChatMode::Chat));
 
         sqlx::query("UPDATE app_user_profile SET interview_started_at = now()")
