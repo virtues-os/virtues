@@ -8,12 +8,11 @@
 	 *
 	 * Doors first, then groups, and the order is the order of reach:
 	 *
-	 *   doors     Create, Inbox, Pages, Wiki, Bookmarks. The verb,
-	 *             then the places. Each place is one row that opens its
-	 *             overview; none of them lists its contents here. Search is
-	 *             not a door: it is the ⌘K palette, reached from anywhere.
-	 *             Pages carries a `+` on hover: the word is the list, the
-	 *             plus is the new one. Tasks and threads are in the Inbox.
+	 *   doors     New, Search, Inbox, Wiki. The verb, the way to anything,
+	 *             then the two places. Each place is one row that opens its
+	 *             overview; neither lists its contents here. Search opens
+	 *             the ⌘K palette. Tasks are in the Inbox, with their Table,
+	 *             Calendar and Map; pages are under Recents.
 	 *   Projects  every active project, in your order. A project row takes a
 	 *             dropped row or tab, which files it there.
 	 *   Pinned    what you chose to keep (Pin in a row's or tab's menu), in
@@ -58,7 +57,6 @@
 	import ProjectGlyph from '$lib/components/ProjectGlyph.svelte';
 	import { projectColor } from '$lib/sidebar/pin-colors';
 	import { newThreadDialog } from '$lib/stores/newThread.svelte';
-	import { newTaskDialog } from '$lib/stores/newTask.svelte';
 	import { memberIcon, memberName, openProject } from '$lib/utils/projectActions';
 	import { renameRef, ownedRef, untitled, isUntitled, identityOf } from '$lib/refs/identity.svelte';
 	import {
@@ -73,7 +71,9 @@
 	import { pinsStore } from '$lib/stores/pins.svelte';
 	import { pinMenuItem } from '$lib/pins/pinAction';
 	import type { Pin } from '$lib/api/client';
-	import { newPage as makePage, createMenuItems } from '$lib/utils/newActions';
+	import { createMenuItems } from '$lib/utils/newActions';
+	import { search } from '$lib/stores/search.svelte';
+	import { shortcuts } from '$lib/shortcuts/registry.svelte';
 	import { notifyTrashed, routeIfOpen } from '$lib/utils/toasts';
 	import { toast } from 'svelte-sonner';
 	import {
@@ -346,7 +346,7 @@
 	// fold, because it says how you want the column to look.
 	type RecentFilter = 'all' | RecentKind;
 	const RECENT_FILTERS: { id: RecentFilter; label: string; plural: string; seeAll: () => void }[] = [
-		{ id: 'all', label: 'Everything', plural: 'things', seeAll: () => openAllChats() },
+		{ id: 'all', label: 'Everything', plural: 'things', seeAll: () => openRecents() },
 		{ id: 'chat', label: 'Chats', plural: 'chats', seeAll: () => openAllChats() },
 		{ id: 'page', label: 'Pages', plural: 'pages', seeAll: () => openPages() },
 	];
@@ -378,19 +378,13 @@
 	const recentsFiltered = $derived(
 		recentFilter === 'all' ? recents.filter((r) => r.kind !== 'skill') : recents.filter((r) => r.kind === recentFilter),
 	);
-	// The sidebar does not scroll. Recent shows as many whole rows as fit
-	// below the doors and threads, up to RECENTS_CAP, and "See all" takes a row
-	// when some are left out. A shorter window shows fewer recents.
+	// The sidebar does not scroll. Recents shows as many whole rows as fit
+	// below the doors and projects, up to RECENTS_CAP. A shorter window shows
+	// fewer, and the Recents row opens them all.
 	let recentZoneEl: HTMLDivElement | undefined = $state();
 	let recentRoom = $state(Infinity);
-	const recentFit = $derived.by(() => {
-		const all = Math.min(RECENTS_CAP, recentsFiltered.length);
-		if (recentRoom >= all) return all;
-		// "See all" stands where the last row would.
-		return Math.max(0, recentRoom - 1);
-	});
+	const recentFit = $derived(Math.min(RECENTS_CAP, recentsFiltered.length, recentRoom));
 	const recentsShown = $derived(recentsFiltered.slice(0, recentFit));
-	const recentsMore = $derived(recentsFiltered.length > recentFit);
 
 	/** Gap between two rows (UnifiedSidebar `.sidebar-expandable-inner`). */
 	const ROW_GAP_PX = 2;
@@ -425,6 +419,10 @@
 			checked: recentFilter === f.id,
 			action: () => setRecentFilter(f.id),
 		}));
+	}
+
+	function openRecents() {
+		windowShellStore.openTabFromRoute('/recents', { label: 'Recents', focusExisting: true });
 	}
 
 	function openAllChats() {
@@ -572,52 +570,24 @@
 		windowShellStore.openTabFromRoute('/page', { label: 'Pages', focusExisting: true });
 	}
 
-	async function newPage(e: MouseEvent) {
-		e.preventDefault();
-		e.stopPropagation();
-		await makePage((route, label) => windowShellStore.openTabFromRoute(route, { label }));
-	}
-
 	function openInbox() {
 		windowShellStore.openTabFromRoute('/inbox', { label: 'Inbox', focusExisting: true });
-	}
-
-	function openTasks() {
-		windowShellStore.openTabFromRoute('/tasks', { label: 'Tasks', focusExisting: true });
 	}
 
 	function openWiki() {
 		windowShellStore.openTabFromRoute('/wiki', { label: 'Wiki', focusExisting: true });
 	}
 
-	function openBookmarks() {
-		windowShellStore.openTabFromRoute('/bookmarks', { label: 'Bookmarks', focusExisting: true });
-	}
-
 	/**
-	 * What each door does. Pages and Tasks carry a + on hover: the word
-	 * is the list, the plus is a new one. Neither the Inbox nor Tasks shows a
-	 * count: what is on their pages does not nag from the sidebar. The Wiki
-	 * opens its front page, whose links reach its sections.
+	 * What each door does. New opens its menu and Search the palette; the
+	 * Inbox and the Wiki open their front pages. No door shows a count: what
+	 * is on a page does not nag from the sidebar.
 	 */
-	const doorActions: Record<DoorId, { open: () => void; add?: { label: string; key?: string; run: (e: MouseEvent) => void } }> = {
+	const doorActions: Record<DoorId, { open: () => void; key?: string }> = {
 		'new-chat': { open: openCreateMenu },
-		pages: { open: openPages, add: { label: 'New page', key: 'mod+shift+n', run: newPage } },
+		search: { open: () => search.show(), key: 'mod+k' },
 		threads: { open: openInbox },
-		tasks: {
-			open: openTasks,
-			add: {
-				label: 'New task',
-				key: 'mod+shift+e',
-				run: (e) => {
-					e.preventDefault();
-					e.stopPropagation();
-					newTaskDialog.open();
-				},
-			},
-		},
 		wiki: { open: openWiki },
-		storage: { open: openBookmarks },
 	};
 
 	// ── arranging the doors ────────────────────────────────────────────────
@@ -935,13 +905,12 @@
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 		<div
 			class="panel-row panel-door drop-slot"
-			class:panel-row-has-actions={!!act.add && !railed}
 			class:drop-before={doorLine === index}
 			class:drop-after={doorLine === doors.length && index === doors.length - 1}
 			class:dragging={draggingDoorId === door.id}
 			class:stale-hover={staleHover}
 			class:open={door.id === 'new-chat' && createOpen}
-			role={door.id === 'new-chat' ? 'button' : 'link'}
+			role={door.id === 'new-chat' || door.id === 'search' ? 'button' : 'link'}
 			aria-haspopup={door.id === 'new-chat' ? 'menu' : undefined}
 			tabindex="0"
 			data-tip={railed ? door.label : undefined}
@@ -998,13 +967,8 @@
 		>
 			<AtlasIcon name={door.glyph} size={ROW_GLYPH_PX} stroke={ROW_GLYPH_STROKE} bare fillable />
 			<span class="panel-row-text">{door.label}</span>
-			{#if act.add}
-				{@const add = act.add}
-				<span class="row-actions">
-					<button type="button" class="row-action" aria-label={add.label} data-tip={add.label} data-tip-key={add.key} onclick={add.run}>
-						<AtlasIcon name="plus" size={14} bare />
-					</button>
-				</span>
+			{#if act.key}
+				<span class="door-key" aria-hidden="true">{shortcuts.format(act.key)}</span>
 			{/if}
 		</div>
 		</div>
@@ -1416,7 +1380,7 @@
 
 {#if recents.length > 0}
 <div class="recent-zone" inert={railed} bind:this={recentZoneEl}>
-	{@render groupHead('recent', recentLabel, Math.max(1, recentsShown.length), recentHeadActions, recentFilter !== 'all')}
+	{@render groupHead('recent', recentLabel, Math.max(1, recentsShown.length), recentHeadActions, recentFilter !== 'all', () => filterDef.seeAll())}
 	<div class="sidebar-expandable fold" class:expanded={!folded('recent')} style={foldStyle(recentsShown.length)}>
 		<div class="sidebar-expandable-inner">
 			{#if recentsShown.length === 0}
@@ -1429,11 +1393,6 @@
 			{/each}
 		</div>
 	</div>
-	<!-- Hidden while Recent is folded: "See all" under a closed heading would
-	     point at nothing on screen. -->
-	{#if recentsMore && !folded('recent')}
-		<button type="button" class="panel-row panel-more" onclick={() => filterDef.seeAll()}>See all</button>
-	{/if}
 </div>
 {/if}
 
@@ -1800,6 +1759,24 @@
 
 	:global(.sidebar-column.railed) .create-slot::before {
 		top: calc(100% + 7px);
+	}
+
+	/* A door's key command, shown under the pointer. */
+	.door-key {
+		margin-left: auto;
+		font-size: var(--text-caption);
+		color: var(--color-foreground-subtle);
+		opacity: 0;
+		transition: opacity var(--motion-hover-out) var(--ease-premium);
+	}
+
+	.panel-row:hover .door-key {
+		opacity: 1;
+		transition-duration: var(--motion-hover-in);
+	}
+
+	:global(.sidebar-column.railed) .door-key {
+		display: none;
 	}
 
 	.panel-row {

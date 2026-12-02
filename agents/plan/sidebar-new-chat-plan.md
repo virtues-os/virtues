@@ -129,9 +129,14 @@ headline.
    opens the Projects page and its chevron folds. The Recents row still
    folds; it opens all recents in step 2. In the open sidebar every row, head
    or item, takes a fill on hover, as the board draws; the rail takes none.
-2. **Doors.** New and Search in; Tasks, Pages and Bookmarks out. Before
-   Tasks goes, Table, Calendar and Map move into the Inbox. Before Pages
-   goes, the all-recents page exists and the Recents row opens it.
+2. **Doors. Built 2026-12-02.** The doors are New, Search, Inbox and Wiki.
+   The Inbox has the Table, Calendar and Map; beside the Calendar and the
+   Map its list is every task, arranged, as on Tasks. `/recents` lists
+   every chat and page, and the Recents row opens it; "See all" is gone.
+   `/tasks`, `/page` and `/bookmarks` still open from the New menu's Go to
+   and from search. The phone's bar keeps Tasks and Pages. New still opens
+   the old menu, which is step 3, and the search glass in the sidebar's
+   header is still there beside the Search row.
 3. **New menu.** Four rows, key commands, the sidebar fading while it is
    open. Today, Yesterday, Browser and Go to move out of it.
 4. **Composer.** One line, the plus on the right with its menu, the model

@@ -3,10 +3,9 @@
 	 * The phone's door bar: the places every server has, along the bottom of
 	 * the screen where the thumb is.
 	 *
-	 * Chat comes first. After it come the doors the owner arranged on the
-	 * desktop that are places of their own: Inbox, Tasks, Pages and Wiki, in
-	 * the owner's order, without the ones they hid. Create is a menu and has
-	 * no place to open, and Bookmarks is left off the phone's bar.
+	 * Chat comes first. After it come Inbox, Tasks, Pages and Wiki. The
+	 * desktop's sidebar has no Tasks or Pages door, so the bar keeps its own
+	 * list; Inbox and Wiki leave it when the owner hid that door.
 	 *
 	 * The lit door is the place the open view belongs to, so a thread lights
 	 * Inbox, a task lights Tasks and a day lights Wiki. Tapping a door opens that
@@ -31,12 +30,12 @@
 
 	const CHAT: Place = { route: "/chat", holds: (r) => r === "/" || /^\/chat(-history)?([/?]|$)/.test(r) };
 
-	/** The desktop's doors that are places on the phone, by door id. */
-	const PLACES: Partial<Record<DoorId, Place>> = {
-		threads: { route: "/inbox", holds: (r) => /^\/(inbox|projects?|insight)([/?]|$)/.test(r) },
-		tasks: { route: "/tasks", holds: (r) => /^\/tasks?([/?]|$)/.test(r) },
-		pages: { route: "/page", holds: (r) => /^\/page([/?]|$)/.test(r) },
-		wiki: {
+	/** The phone's places after Chat, in order. `door` is the desktop door that hides one. */
+	const PLACES: { key: string; label: string; glyph: string; door?: DoorId; place: Place }[] = [
+		{ key: "threads", label: "Inbox", glyph: "inbox", door: "threads", place: { route: "/inbox", holds: (r) => /^\/(inbox|projects?|insight)([/?]|$)/.test(r) } },
+		{ key: "tasks", label: "Tasks", glyph: "tasks", place: { route: "/tasks", holds: (r) => /^\/tasks?([/?]|$)/.test(r) } },
+		{ key: "pages", label: "Pages", glyph: "pages", place: { route: "/page", holds: (r) => /^\/page([/?]|$)/.test(r) } },
+		{ key: "wiki", label: "Wiki", glyph: "wiki", door: "wiki", place: {
 			// Yesterday's page, the newest day your server can have written:
 			// it writes a day's page after the day ends. Read on each tap, so
 			// the date is right after midnight.
@@ -46,17 +45,14 @@
 				return `/day/day_${getLocalDateSlug(d)}`;
 			},
 			holds: (r) => /^\/(wiki|day)([/?]|$)/.test(r),
-		},
-	};
+		} },
+	];
 
 	const route = $derived(windowShellStore.activeTab?.route ?? "");
 
 	const doors = $derived([
 		{ key: "chat", label: "Chat", glyph: "chats", place: CHAT },
-		...sidebarDoors.visible.flatMap((d) => {
-			const place = PLACES[d.id];
-			return place ? [{ key: d.id, label: d.label, glyph: d.glyph, place }] : [];
-		}),
+		...PLACES.filter((p) => !p.door || !sidebarDoors.hidden.has(p.door)),
 	]);
 
 	function open(label: string, place: Place) {

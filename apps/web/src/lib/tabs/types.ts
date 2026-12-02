@@ -12,6 +12,7 @@ export type TabType =
 	// Entity namespaces (Postgres backend)
 	| 'chat' // Chat conversations: /, /chat, /chat/chat_{id}
 	| 'chat-history' // Chat history list: /chat-history
+	| 'recents' // Every chat and page, newest first: /recents
 	| 'page' // User documents: /page, /page/page_{id}
 	| 'wiki' // Wiki room (overview + entity sections): /wiki, /wiki/{section}
 	| 'person' // Wiki people: /person, /person/person_{id}

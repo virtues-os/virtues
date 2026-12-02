@@ -29,6 +29,7 @@ import ChatViewEager from '$lib/components/tabs/views/ChatView.svelte';
 const ChatView: ViewLoader = eager(ChatViewEager);
 const BrowserView: ViewLoader = () => import('$lib/components/tabs/views/BrowserView.svelte');
 const HistoryView: ViewLoader = () => import('$lib/components/tabs/views/HistoryView.svelte');
+const RecentsView: ViewLoader = () => import('$lib/components/tabs/views/RecentsView.svelte');
 const WikiView: ViewLoader = () => import('$lib/components/tabs/views/WikiView.svelte');
 const WikiDetailView: ViewLoader = () => import('$lib/components/tabs/views/WikiDetailView.svelte');
 const SourcesView: ViewLoader = () => import('$lib/components/sources/SourcesView.svelte');
@@ -161,6 +162,18 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 		icon: 'mynaui:globe',
 		defaultLabel: 'Browser',
 		component: BrowserView,
+	},
+
+	// RECENTS: /recents. Every chat and page, newest first. The sidebar's
+	// Recents row opens it.
+	recents: {
+		match: (path) => path === '/recents',
+		parse: () => ({ type: 'recents', label: 'Recents', icon: 'mynaui:clock-circle' }),
+		serialize: () => 'recents',
+		deserialize: () => '/recents',
+		icon: 'mynaui:clock-circle',
+		defaultLabel: 'Recents',
+		component: RecentsView,
 	},
 
 	'chat-history': {
@@ -993,12 +1006,16 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 
 	// ========================================================================
 	// INBOX: /inbox. What waits on you, with the chosen one whole beside the
-	// list. The sidebar's Inbox row opens it. A link to any other view opens
-	// the List.
+	// list. The sidebar's Inbox row opens it. It also has the Table, Calendar
+	// and Map (`?view=table`).
 	// ========================================================================
 	inbox: {
 		match: (path) => path === '/inbox',
-		parse: () => ({ type: 'inbox', label: 'Inbox', icon: 'mynaui:inbox', normalizedRoute: '/inbox' }),
+		parse: (_path, params) => {
+			const view = params?.get('view');
+			const query = view && ['list', 'table', 'calendar', 'map'].includes(view) ? `?view=${view}` : '';
+			return { type: 'inbox', label: 'Inbox', icon: 'mynaui:inbox', normalizedRoute: `/inbox${query}` };
+		},
 		serialize: () => 'inbox',
 		deserialize: () => '/inbox',
 		icon: 'mynaui:inbox',
@@ -1121,6 +1138,7 @@ export function parseRoute(route: string): ParsedRoute {
 		'design', // The design system: /design
 		'inbox', // /inbox
 		'tasks', // /tasks, and the Timeline page's old /timeline
+		'recents', // /recents
 		'chat-history', // Chat history list (before 'chat')
 		// Entity namespaces
 		'chat', // Also matches /

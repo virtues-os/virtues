@@ -7,7 +7,6 @@
  */
 import type { ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 import { windowShellStore } from '$lib/stores/window-shell.svelte';
-import { sidebarDoors, type DoorId } from '$lib/stores/sidebarDoors.svelte';
 import { shortcuts } from '$lib/shortcuts/registry.svelte';
 import { newProject } from '$lib/utils/projectActions';
 import { newTaskDialog } from '$lib/stores/newTask.svelte';
@@ -42,14 +41,14 @@ export function inNewTab(paneId?: 'left' | 'right'): Opener {
 	};
 }
 
-/** Each door's list, for the menu's Go to. New chat is the menu's first row. */
-const DOOR_ROUTES: Partial<Record<DoorId, string>> = {
-	pages: '/page',
-	threads: '/inbox',
-	tasks: '/tasks',
-	wiki: '/wiki',
-	storage: '/bookmarks',
-};
+/** The places the menu's Go to lists. Tasks, Pages and Bookmarks have no door in the sidebar. */
+const GO_TO: { id: string; label: string; glyph: string; route: string }[] = [
+	{ id: 'inbox', label: 'Inbox', glyph: 'inbox', route: '/inbox' },
+	{ id: 'tasks', label: 'Tasks', glyph: 'tasks', route: '/tasks' },
+	{ id: 'pages', label: 'Pages', glyph: 'pages', route: '/page' },
+	{ id: 'wiki', label: 'Wiki', glyph: 'wiki', route: '/wiki' },
+	{ id: 'bookmarks', label: 'Bookmarks', glyph: 'bookmarks', route: '/bookmarks' },
+];
 
 /**
  * A day's page, `daysAgo` before today. Dated, as an open day tab's route
@@ -154,12 +153,7 @@ export function newTabMenuItems(paneId: 'left' | 'right' | undefined, opts: { br
 			id: 'go-to',
 			label: 'Go to',
 			icon: 'mynaui:compass',
-			submenu: sidebarDoors.all.flatMap((door) => {
-				const route = DOOR_ROUTES[door.id];
-				return route
-					? [{ id: `go-${door.id}`, label: door.label, icon: `atlas:${door.glyph}`, action: () => open(route, door.label) }]
-					: [];
-			}),
+			submenu: GO_TO.map((p) => ({ id: `go-${p.id}`, label: p.label, icon: `atlas:${p.glyph}`, action: () => open(p.route, p.label) })),
 		},
 	);
 

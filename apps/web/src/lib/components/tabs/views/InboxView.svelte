@@ -4,7 +4,8 @@
 	 * Threads page's Graph (`home`). Each home shows only its own views:
 	 *
 	 *   Inbox    List: your tasks, what your server asks you, what it
-	 *            noticed, and what it needs
+	 *            noticed, and what it needs. Table, Calendar and Map too,
+	 *            as Tasks draws them
 	 *   Tasks    List, Table, Calendar and Map: your tasks and nothing else
 	 *   Threads  Graph. The Threads page draws its own List.
 	 *
@@ -114,13 +115,17 @@
 		{ id: 'graph', label: 'Graph' },
 		{ id: 'map', label: 'Map' },
 	];
-	const HOME_VIEWS: Record<Home, View[]> = { inbox: ['list'], tasks: ['list', 'table', 'calendar', 'map'], threads: ['graph'] };
+	const HOME_VIEWS: Record<Home, View[]> = {
+		inbox: ['list', 'table', 'calendar', 'map'],
+		tasks: ['list', 'table', 'calendar', 'map'],
+		threads: ['graph'],
+	};
 	const HOME_LABEL: Record<Home, string> = { inbox: 'Inbox', tasks: 'Tasks', threads: 'Projects' };
 	/** The home a view draws never changes once it is drawn. */
 	const at = untrack(() => home);
 	const VIEWS = ALL_VIEWS.filter((v) => HOME_VIEWS[at].includes(v.id));
 	const homeLabel = HOME_LABEL[at];
-	/** The Inbox has one view, so it has no view menu. The Threads page's menu also holds its List. */
+	/** A home with one view has no view menu. The Threads page's menu also holds its List. */
 	const pickView = at === 'threads' || VIEWS.length > 1;
 	const homeRoute = `/${at}`;
 	/** Where this home keeps a choice on your server: `inbox_arrange`, `tasks_arrange`, and so on. */
@@ -328,12 +333,14 @@
 	/** The sections you asked to see all of, by key. Each of the others shows its first few rows. */
 	const opened = new SvelteSet<string>();
 	/**
-	 * The Inbox is one list with no headings (`inboxItems`): only what waits
-	 * on you now, folded after its first rows. Tasks arranges its list by
-	 * time, threads, people or places (`listSections`).
+	 * The Inbox's List is one list with no headings (`inboxItems`): only what
+	 * waits on you now, folded after its first rows. Tasks, and the Inbox
+	 * beside its Calendar and Map, arrange the list by time, threads, people
+	 * or places (`listSections`), since a day or a place needs every task to
+	 * choose from.
 	 */
 	const sectionsFor = (open: ReadonlySet<string>, search = q) =>
-		at === 'inbox'
+		at === 'inbox' && view === 'list'
 			? capSections(
 					[
 						{
@@ -1172,8 +1179,8 @@
 			<IconButton icon="mynaui:search" label="Search" shortcut="/" onclick={openSearch} />
 		{/if}
 	{/if}
-	<!-- The Inbox is one list, so it has no arrangement to choose. -->
-	{#if listLeft && at !== 'inbox'}
+	<!-- The Inbox's List is one list, so it has no arrangement to choose. -->
+	{#if listLeft && !(at === 'inbox' && view === 'list')}
 		<IconButton
 			icon="mynaui:sort"
 			label={`Arranged by ${ARRANGE_LABEL[arrange].toLowerCase()}`}
