@@ -591,9 +591,16 @@ nothing in it is not drawn.
 badges, no rules. Type and spacing make the structure. Nothing in the sidebar
 may be more prominent than the page.
 
-**Hover fills the icon.** Under the pointer and on the active row the line
-glyph becomes its solid version (`SOLID_GLYPHS` and `fillable` in
-`AtlasIcon`) and the ink comes up. There is no hover fill on a sidebar row.
+**Hover fills the icon, and the row in the open sidebar.** Under the pointer
+and on the active row the line glyph becomes its solid version
+(`SOLID_GLYPHS` and `fillable` in `AtlasIcon`) and the ink comes up. In the
+open sidebar the row under the pointer also takes `--hover-bg`, an item and
+a section head alike (owner, 2026-12-02). The rail takes no fill: a box
+behind a lone icon looked boxy there.
+
+**A section head is a row.** Projects, Pinned and Recents are the height,
+corner and type size of the rows under them, in quieter ink. A head whose
+group has a page opens it from the row and folds from its chevron.
 
 ### Tabs
 
@@ -949,8 +956,9 @@ Kept for the reasoning. Don't rebuild one without answering why it went.
   went back to the action toolbar under each tab.
 - **A status capsule** in the header for the server's state. Beside the ∴ it
   read as a second mark.
-- **Sidebar hover fills and a pointer-following glow.** The icon filling in
-  replaced both.
+- **A pointer-following glow in the sidebar, and a hover fill in the rail.**
+  The icon filling in replaced both. The open sidebar's rows took a hover
+  fill again on 2026-12-02.
 - **A "∴ Virtues" logo lockup in the header row, and New chat beside the
   ∴.** The ∴ widening into the sidebar's first row, with "Virtues" on the
   labels' line, replaced both.

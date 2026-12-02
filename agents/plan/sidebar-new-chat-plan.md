@@ -123,8 +123,12 @@ headline.
 
 ## Build order
 
-1. **Section rows.** Projects, Pinned and Recents become full rows; the
-   chevron folds; the order changes. No new data.
+1. **Section rows. Built 2026-12-02, not seen in the app.** Projects,
+   Pinned and Recents are rows the height and type size of an item row,
+   Projects is above Pinned, and the label reads Recents. The Projects row
+   opens the Projects page and its chevron folds. The Recents row still
+   folds; it opens all recents in step 2. In the open sidebar every row, head
+   or item, takes a fill on hover, as the board draws; the rail takes none.
 2. **Doors.** New and Search in; Tasks, Pages and Bookmarks out. Before
    Tasks goes, Table, Calendar and Map move into the Inbox. Before Pages
    goes, the all-recents page exists and the Recents row opens it.

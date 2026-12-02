@@ -14,11 +14,11 @@
 	 *             not a door: it is the ⌘K palette, reached from anywhere.
 	 *             Pages carries a `+` on hover: the word is the list, the
 	 *             plus is the new one. Tasks and threads are in the Inbox.
+	 *   Projects  every active project, in your order. A project row takes a
+	 *             dropped row or tab, which files it there.
 	 *   Pinned    what you chose to keep (Pin in a row's or tab's menu), in
 	 *             the order you pinned it. Hidden while empty.
-	 *   Threads   every active thread, in your order. A thread row takes a
-	 *             dropped row or tab, which files it there.
-	 *   Recent    chats in no thread and pages, blended by when they last
+	 *   Recents   chats in no thread and pages, blended by when they last
 	 *             changed or you last opened them, newest first, as many as
 	 *             fit (sidebar/recents). Anything pinned is left out.
 	 *             When there are more, "See all" ends the list. One group:
@@ -415,7 +415,7 @@
 		measure();
 		return () => observer.disconnect();
 	});
-	const recentLabel = $derived(recentFilter === 'all' ? 'Recent' : `Recent ${filterDef.plural}`);
+	const recentLabel = $derived(recentFilter === 'all' ? 'Recents' : `Recent ${filterDef.plural}`);
 
 	function recentFilterMenu(): ContextMenuItem[] {
 		return RECENT_FILTERS.map((f) => ({
@@ -1011,12 +1011,13 @@
 	{/each}
 </div>
 
-<!-- A group's head: the label folds the group; the chevron says so on
-     approach and stays while the group is shut, because a folded group has
-     to be able to say so. Absence reads as missing data, not a decision.
-     A head given `open` is a place of its own: its label opens that page
-     and its chevron, a button of its own, folds the group. Threads is the
-     one such head, since the threads listed under it have no door. -->
+<!-- A group's head is a row, the size of the rows under it. Pressing it
+     folds the group; the chevron says so on approach and stays while the
+     group is shut, because a folded group has to be able to say so. Absence
+     reads as missing data, not a decision.
+     A head given `open` is a place of its own: the row opens that page and
+     its chevron, a button of its own, folds the group. Projects is the one
+     such head, since the projects listed under it have no door. -->
 {#snippet groupHead(id: string, label: string, rows: number, action?: import('svelte').Snippet, actionShown = false, open?: () => void)}
 	<div class="group-head" class:folded={folded(id)} style={foldStyle(rows)}>
 		{#if open}
@@ -1034,10 +1035,13 @@
 					<path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
 				</svg>
 			</button>
+			<!-- The rest of the row opens the page too, for the pointer. The
+			     label is the one a keyboard reaches. -->
+			<button type="button" class="group-rest" tabindex="-1" aria-hidden="true" onclick={open}></button>
 		{:else}
 			<button
 				type="button"
-				class="group-label group-toggle"
+				class="group-label group-toggle group-whole"
 				aria-expanded={!folded(id)}
 				onclick={(e) => toggleGroup(id, e.currentTarget.parentElement as HTMLElement)}
 			>
@@ -1166,56 +1170,6 @@
 		<span class="row-unread" role="img" aria-label="New reply"></span>
 	{/if}
 {/snippet}
-
-{#if pinsStore.pins.length > 0}
-<!-- Pinned: what you chose to keep, above the threads. -->
-<div class="pinned-zone" role="group" aria-label="Pinned">
-	{@render groupHead('pinned', 'Pinned', pinsStore.pins.length)}
-	<div class="sidebar-expandable fold" class:expanded={!folded('pinned')} style={foldStyle(pinsStore.pins.length)}>
-		<div class="sidebar-expandable-inner">
-			{#each pinsStore.pins as pin, index (pin.id)}
-				{@const look = pinLook(pin)}
-				<div class="row-slot" animate:rowFlip>
-					<div
-						class="panel-row pin-row"
-						class:panel-row-has-actions={!railed}
-						class:active={activeRoute === pin.url}
-						class:stale-hover={staleHover}
-						role="link"
-						tabindex="0"
-						data-tip={look.title}
-						data-tip-clipped={railed ? undefined : true}
-						data-tip-side="right"
-						aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
-						onclick={(e) => openFromRow(e, pin.url, look.title, () => openPin(pin))}
-						{@attach prefetchOnHover(pin.url)}
-						onkeydown={(e) => {
-							if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
-								e.preventDefault();
-								openPin(pin);
-							} else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
-								e.preventDefault();
-								const row = e.currentTarget as HTMLElement;
-								movePin(index, index + (e.key === 'ArrowUp' ? -1 : 1));
-								void tick().then(() => row.focus());
-							}
-						}}
-						oncontextmenu={(e) => showMenu(e, pinMenu(pin))}
-					>
-						<Icon icon={look.icon} width="14" />
-						<span class="panel-row-text" data-tip-text>{look.title}</span>
-						<span class="row-actions">
-							<button type="button" class="row-action" aria-label="More" onclick={(e) => showMenuFromButton(e, pinMenu(pin))}>
-								<AtlasIcon name="more" size={14} bare />
-							</button>
-						</span>
-					</div>
-				</div>
-			{/each}
-		</div>
-	</div>
-</div>
-{/if}
 
 {#if activeThreads.length > 0}
 <!-- Threads: every active thread, in your order. A row takes a dropped row
@@ -1404,6 +1358,56 @@
 </div>
 {/if}
 
+{#if pinsStore.pins.length > 0}
+<!-- Pinned: what you chose to keep, under your projects. -->
+<div class="pinned-zone" role="group" aria-label="Pinned">
+	{@render groupHead('pinned', 'Pinned', pinsStore.pins.length)}
+	<div class="sidebar-expandable fold" class:expanded={!folded('pinned')} style={foldStyle(pinsStore.pins.length)}>
+		<div class="sidebar-expandable-inner">
+			{#each pinsStore.pins as pin, index (pin.id)}
+				{@const look = pinLook(pin)}
+				<div class="row-slot" animate:rowFlip>
+					<div
+						class="panel-row pin-row"
+						class:panel-row-has-actions={!railed}
+						class:active={activeRoute === pin.url}
+						class:stale-hover={staleHover}
+						role="link"
+						tabindex="0"
+						data-tip={look.title}
+						data-tip-clipped={railed ? undefined : true}
+						data-tip-side="right"
+						aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+						onclick={(e) => openFromRow(e, pin.url, look.title, () => openPin(pin))}
+						{@attach prefetchOnHover(pin.url)}
+						onkeydown={(e) => {
+							if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
+								e.preventDefault();
+								openPin(pin);
+							} else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+								e.preventDefault();
+								const row = e.currentTarget as HTMLElement;
+								movePin(index, index + (e.key === 'ArrowUp' ? -1 : 1));
+								void tick().then(() => row.focus());
+							}
+						}}
+						oncontextmenu={(e) => showMenu(e, pinMenu(pin))}
+					>
+						<Icon icon={look.icon} width="14" />
+						<span class="panel-row-text" data-tip-text>{look.title}</span>
+						<span class="row-actions">
+							<button type="button" class="row-action" aria-label="More" onclick={(e) => showMenuFromButton(e, pinMenu(pin))}>
+								<AtlasIcon name="more" size={14} bare />
+							</button>
+						</span>
+					</div>
+				</div>
+			{/each}
+		</div>
+	</div>
+</div>
+{/if}
+
 {#snippet threadHeadActions()}
 	<button type="button" class="row-action" aria-label="New project" data-tip="New project" onclick={() => newThreadDialog.open()}>
 		<AtlasIcon name="plus" size={14} bare />
@@ -1564,19 +1568,34 @@
 			transition: none;
 		}
 	}
-	/* Sentence case, no tracking — design.md forbids uppercase with wide
-	   tracking as something that "signals considered while doing no work". A
-	   group is told from its rows by being SMALLER and quieter, by the air
-	   above it, and by the hand-drawn rule that runs on from its label. */
+	/* A group's head is a row: the height, corner and type size of the rows
+	   under it, so the pointer meets the same target on a head as on an item.
+	   It is told from its rows by quieter ink and the air above it. Sentence
+	   case, no tracking: design.md forbids uppercase with wide tracking. */
 	.group-head {
 		display: flex;
 		align-items: center;
-		/* More air above the label than below it, so it reads as the head of
+		height: var(--sidebar-interactive-height);
+		/* More air above the head than below it, so it reads as the head of
 		   the rows under it and not the tail of the ones above. */
-		height: 22px;
-		margin-top: 16px;
+		margin-top: 12px;
 		padding-right: var(--row-action-inset);
+		border-radius: var(--sidebar-interactive-radius);
+		color: var(--color-foreground-subtle);
 		user-select: none;
+		-webkit-user-select: none;
+		transition:
+			background-color var(--motion-hover-out) var(--ease-premium),
+			color var(--motion-hover-out) var(--ease-premium);
+	}
+
+	/* The ink comes up a step under the pointer and for the keyboard, and
+	   stays quieter than a row's. A click leaves no mark once the pointer
+	   has gone. */
+	.group-head:hover,
+	.group-head:has(:focus-visible) {
+		color: var(--color-foreground-muted);
+		transition-duration: var(--motion-hover-in);
 	}
 
 	.group-label {
@@ -1584,25 +1603,37 @@
 		align-items: center;
 		gap: 6px;
 		height: 100%;
-		padding: 0 0 0 10px;
+		/* 8px, the row's own inset, so a label starts where its rows do. */
+		padding: 0 0 0 8px;
 		border: none;
 		background: none;
 		cursor: pointer;
-		font-size: 12px;
-		color: var(--color-foreground-subtle);
+		font-size: var(--chrome-label-font-size);
+		color: inherit;
 		border-radius: var(--sidebar-interactive-radius);
-		transition: color var(--motion-hover-out) var(--ease-premium);
 	}
 
-	.group-label:hover {
-		color: var(--color-foreground-muted);
+	/* A head that only folds is one button the width of the row. */
+	.group-whole {
+		flex: 1;
+		min-width: 0;
 	}
 
-	/* A head whose label opens a page folds from its chevron alone, which
+	/* A head whose row opens a page folds from its chevron alone, which
 	   sits right after the label. */
 	.group-fold {
-		padding: 0 4px;
-		margin-left: 2px;
+		padding: 0 6px;
+		margin-left: 0;
+	}
+
+	.group-rest {
+		flex: 1;
+		min-width: 0;
+		height: 100%;
+		padding: 0;
+		border: none;
+		background: none;
+		cursor: pointer;
 	}
 
 	/* ONE MOTION for the fold: chevron and body share a duration (--fold-ms,
@@ -1802,12 +1833,18 @@
 	}
 
 	/* Under the pointer a row's ink comes up to full and its icon fills in
-	   (AtlasIcon's `fillable`); the row you are on keeps it filled. There is
-	   no fill on the row itself: a box appearing on each row looked boxy,
-	   most of all in the narrow rail, where the icon is all there is. */
+	   (AtlasIcon's `fillable`); the row you are on keeps it filled. */
 	.panel-row:not(.stale-hover):hover {
 		color: var(--sidebar-ink-strong);
 		transition-duration: var(--motion-hover-in);
+	}
+
+	/* The open sidebar also fills the row under the pointer, heads and items
+	   alike, so the whole row reads as the target. The rail takes no fill: a
+	   box behind a lone icon looked boxy there. */
+	:global(.sidebar-column:not(.railed)) .panel-row:not(.stale-hover):not(.active):hover,
+	:global(.sidebar-column:not(.railed)) .group-head:hover {
+		background: var(--hover-bg);
 	}
 
 	.panel-row:is(:not(.stale-hover):hover, .active) :global(.glyph-solid) {
