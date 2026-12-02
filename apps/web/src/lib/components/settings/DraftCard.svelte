@@ -279,7 +279,7 @@
 		<h2>You do this on its page</h2>
 		<p class="note">{draft.open.reason.replaceAll('{name}', assistantName)}</p>
 		<div class="rows">
-			<button type="button" class="row lit" onclick={() => onopen(draft!.open!.setting_id)}>
+			<button type="button" class="row" onclick={() => onopen(draft!.open!.setting_id)}>
 				<span class="row-title">{title(draft.open.setting_id)}</span>
 				<span class="row-value">{placeOf(draft.open.setting_id)}</span>
 				<svg class="chev" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="m9 18l6-6l-6-6" /></svg>
@@ -315,8 +315,8 @@
 		{#if draft.note}<p class="note">{draft.note}</p>{/if}
 		{#if matches.length}
 			<div class="rows">
-				{#each matches.slice(0, 3) as setting, i (setting.id)}
-					<button type="button" class="row" class:lit={i === 0} onclick={() => onopen(setting.id)}>
+				{#each matches.slice(0, 3) as setting (setting.id)}
+					<button type="button" class="row" onclick={() => onopen(setting.id)}>
 						<span class="row-title">{titleOf(setting.title, assistantName)}</span>
 						<span class="row-value">{settingPlace(setting, assistantName)}</span>
 						<svg class="chev" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="m9 18l6-6l-6-6" /></svg>
@@ -479,8 +479,7 @@
 		cursor: pointer;
 	}
 
-	.row:hover,
-	.row.lit {
+	.row:hover {
 		background: var(--color-surface-elevated);
 	}
 

@@ -110,8 +110,6 @@
 	let draftKey = $state(0);
 	// Bumped after a change is applied or undone, so Changed lately reloads.
 	let version = $state(0);
-	/** Set after an apply, so Changed lately lights its newest row. */
-	let justApplied = $state(false);
 
 	// Editing the text makes the card's answer stale, so it closes.
 	$effect(() => {
@@ -143,7 +141,6 @@
 	function draftApplied() {
 		draftText = null;
 		query = '';
-		justApplied = true;
 		version += 1;
 	}
 
@@ -239,7 +236,7 @@
 			{/each}
 		</div>
 
-		{#key version}<ChangedLately assistantName={spoken} lit={justApplied} />{/key}
+		{#key version}<ChangedLately assistantName={spoken} />{/key}
 	{/if}
 </div>
 
