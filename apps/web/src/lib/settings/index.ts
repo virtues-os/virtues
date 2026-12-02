@@ -119,7 +119,7 @@ export const SETTINGS: readonly Setting[] = [
 
 	// Appearance
 	{ id: 'theme', title: 'Theme', section: 'appearance', kind: 'control', words: ['dark', 'light', 'mode', 'color', 'colour', 'appearance', 'look', 'night', 'sunset', 'sunrise'], route: '/virtues/appearance' },
-	{ id: 'background', title: 'Background', section: 'appearance', kind: 'control', words: ['background', 'picture', 'painting', 'wallpaper', 'image', 'home', 'lake', 'plain'], route: '/virtues/appearance' },
+	{ id: 'background', title: 'Background', section: 'appearance', kind: 'control', words: ['background', 'picture', 'painting', 'watercolor', 'wallpaper', 'image', 'home', 'plain'], route: '/virtues/appearance' },
 	{ id: 'accent', title: 'Accent', section: 'appearance', kind: 'control', words: ['accent', 'color', 'colour', 'tint', 'highlight', 'brand', 'personalize'], route: '/virtues/appearance' },
 	{ id: 'glass', title: 'Glass', section: 'appearance', kind: 'control', words: ['glass', 'transparency', 'translucent', 'blur', 'see-through', 'solid', 'frosted'], route: '/virtues/appearance' },
 	{ id: 'page-background', title: 'Background on pages', section: 'appearance', kind: 'control', words: ['background', 'picture', 'fade', 'opacity', 'transparency', 'dim', 'faded', 'quieter', 'wallpaper'], route: '/virtues/appearance' },

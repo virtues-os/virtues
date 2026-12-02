@@ -1,7 +1,7 @@
 ---
 title: Backgrounds
 description: Choose the picture behind home in Virtues - a style that changes each day, one collection, one picture, one of your sites, or none - and what your server downloads when you pick a style.
-updated: 2026-11-21
+updated: 2026-12-02
 ---
 
 The picture behind home is a setting. It follows you to every device, and
@@ -9,7 +9,7 @@ each picture has a version for Light and one for Dark.
 
 1. Open **Settings › Appearance › Background**.
 2. Pick **Plain** for no picture, or a style. Until you pick one, home shows
-   the lake that Virtues starts with.
+   Watercolors, a different painting each day.
 3. Under the style, pick **Changes daily** or one collection. Under a
    collection, pick **Changes daily** or one picture.
 
@@ -61,9 +61,10 @@ laptop load these pictures from your server.
 
 ## What your server downloads
 
-The lake, Dots, ASCII and the first picture of each Watercolors collection
-are part of Virtues. Every other style is downloaded by your server the
-first time you pick it, and the card shows its size before you do.
+Dots, ASCII and the first picture of each Watercolors collection are part
+of Virtues. Until you pick a style, home uses only those, so your server
+asks Virtues for nothing to show it. Every other style is downloaded by your
+server the first time you pick it, and the card shows its size before you do.
 
 - **What is sent:** when an app opens the backgrounds, your server asks
   Virtues for the list of styles if its copy is a day old, and at most once

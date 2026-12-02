@@ -888,25 +888,6 @@
 		opacity: 0;
 	}
 
-	/* Light's sidebar glass (themes.css, --sidebar-glass-*), in place of
-	   the app's. Dark keeps the app's glass. None and reduced transparency
-	   keep their plain surface. */
-	:global(:root:not([data-theme="asgard"])) .sidebar-glass {
-		--lq-sheen: var(--sidebar-glass-sheen);
-		--lq-specular: none;
-		--lq-rim: var(--sidebar-glass-rim);
-		--lq-lift: var(--sidebar-glass-lift);
-	}
-
-	@media not (prefers-reduced-transparency: reduce) {
-		:global(:root:not([data-theme="asgard"]):not([data-glass="none"])) .sidebar-glass {
-			--lq-fill: linear-gradient(
-				color-mix(in srgb, var(--color-surface) max(0%, 100% - var(--sidebar-glass-see) * var(--lq-see)), transparent),
-				color-mix(in srgb, var(--color-surface) max(0%, 100% - var(--sidebar-glass-see) * var(--lq-see)), transparent));
-			--lq-filter: var(--sidebar-glass-filter);
-		}
-	}
-
 	.sidebar-column {
 		position: relative;
 		z-index: 1;

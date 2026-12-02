@@ -1,15 +1,15 @@
 <script lang="ts">
 	/**
 	 * The home background, filling its parent: the picture the background
-	 * setting resolves to today in the current appearance, the bundled lake
-	 * by default, or nothing under Plain (lib/stores/background.svelte.ts).
+	 * setting resolves to today in the current appearance, Watercolors by
+	 * default, or nothing under Plain (lib/stores/background.svelte.ts).
 	 * The parent places and sizes it. Watercolors and drawn styles stand
 	 * along the parent's bottom edge, `--strip-height` tall under
-	 * `--strip-mask`; every other picture fills the parent (`isStrip`).
+	 * `--strip-mask`; any other picture fills the parent (`isStrip`).
 	 *
-	 * A picture from a style has its own dark version. The lake, and a
-	 * picture from a pack with one version of each, are dimmed in Dark
-	 * through `--window-scene-filter`. A style the app draws itself (Dots)
+	 * A picture from a style has its own dark version. A picture from a pack
+	 * with one version of each is dimmed in Dark through
+	 * `--window-scene-filter`. A style the app draws itself (Dots)
 	 * comes from its renderer, loaded the first time a setting needs it
 	 * (lib/backgrounds/renderers.ts), and draws in the theme's ink. A site
 	 * of yours draws nothing here: home shows it behind a new chat, where it
@@ -29,12 +29,9 @@
 
 	let {
 		position = "50% 100%",
-		dimLake = true,
 	}: {
-		/** `object-position` for the lake and for a picture along the bottom. */
+		/** `object-position` for a picture along the bottom. */
 		position?: string;
-		/** Dim the lake in Dark. Off where the parent animates its own filter. */
-		dimLake?: boolean;
 	} = $props();
 
 	/** How long a new picture takes to fade in. Matches `--fade` below. */
@@ -53,10 +50,10 @@
 	onMount(() => background.start());
 
 	function keyOf(s: Shown): string {
-		return s.kind === "lake" || s.kind === "none" ? s.kind : `${s.kind}:${s.key}`;
+		return s.kind === "none" ? s.kind : `${s.kind}:${s.key}`;
 	}
 
-	const opaque = (s: Shown) => s.kind === "lake" || s.kind === "picture";
+	const opaque = (s: Shown) => s.kind === "picture";
 
 	$effect(() => {
 		const shown = background.shown;
@@ -118,15 +115,7 @@
 			class:strip={isStrip(shown)}
 			class:in={layer.ready && !(clearUnder && top && layer.id < top.id)}
 		>
-			{#if shown.kind === "lake"}
-				<!-- AVIF where the browser takes it (200 KB), WebP on iOS 15 and older
-				     macOS (174 KB), the JPEG last (508 KB). -->
-				<picture>
-					<source srcset="/scenes/lake.avif" type="image/avif" />
-					<source srcset="/scenes/lake.webp" type="image/webp" />
-					<img use:loaded={layer.id} class:dim={dimLake} src="/scenes/lake.jpg" alt="" aria-hidden="true" decoding="async" style:object-position={position} />
-				</picture>
-			{:else if shown.kind === "drawn"}
+			{#if shown.kind === "drawn"}
 				{#await loadRenderer(shown.renderer) then Drawn}
 					<Drawn params={shown.params} appearance={background.appearance} />
 				{/await}

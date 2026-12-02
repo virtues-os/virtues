@@ -3,8 +3,9 @@
 	 * Settings › Appearance › Background: Plain or a style, then a
 	 * collection in it, then one picture. A choice that stops above a
 	 * picture changes picture each day (lib/backgrounds/resolve.ts). Each
-	 * card shows its pictures in the current appearance. The lake is not a
-	 * choice: it is what home shows until one is made (Background.svelte).
+	 * card shows its pictures in the current appearance. Until a choice is
+	 * made, home shows Watercolors, changing daily, and no card is picked
+	 * (`DEFAULT_STYLE`, lib/backgrounds/builtin.ts).
 	 *
 	 * A style the server does not have yet follows the installed ones, with
 	 * its size. Picking it downloads it to the server, and it becomes the

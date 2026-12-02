@@ -24,9 +24,11 @@ file     = picture × appearance (Light or Dark)
   theme's ink.
 
 The setting lives in `ui_preferences.background`, so every device shows the
-same picture. `''` shows the lake (`static/scenes/`), which is not a choice in
-the pickers: it is what home shows until one is made, and the fallback when
-a chosen style is missing. A setting that stops above one picture rotates
+same picture. `''` shows Watercolors, changing daily (`DEFAULT_STYLE` in
+`lib/backgrounds/builtin.ts`), drawn from the starter so nothing is asked of
+the server before a choice is made. It is what home shows until one is made,
+and the fallback when a chosen style is missing or no longer offered
+(`resolved` in the store). A setting that stops above one picture rotates
 daily (`pickForDay` in `lib/backgrounds/resolve.ts`): it changes at local
 midnight, walks a seeded shuffle per cycle, shows every picture once per
 cycle, and never shows one two days running. The arrows choose another
@@ -42,16 +44,20 @@ names it.
 |---|---|---|
 | Built in | `lib/backgrounds/builtin.ts`, shipped with the app | Dots, ASCII |
 | Starter | a part of a downloaded style, its manifest in `lib/backgrounds/<style>-starter.json` and its files in `static/backgrounds/<style>/` | Watercolors |
-| Downloaded | the server's `/var/lib/virtues/backgrounds/<style>/`, fetched once from the catalog when picked | Watercolors, Oil paintings, Photographs |
+| Downloaded | the server's `/var/lib/virtues/backgrounds/<style>/`, fetched once from the catalog when picked | Watercolors |
 
 The store (`lib/stores/background.svelte.ts`) lists built-in styles first,
-then the server's (`allStyles`). A drawn built-in style resolves at once; a
+then the server's (`allStyles`). Styles whose pictures fill the window (Oil
+paintings, Photographs) are not offered: `isOffered` in
+`lib/backgrounds/builtin.ts` leaves them out of `allStyles` and `available`,
+and a setting that names one shows the default. The catalog still lists
+them. A drawn built-in style resolves at once; a
 downloaded one, or a starter, needs `GET /api/backgrounds`, and until it
 answers home shows today's cached picture.
 
 **A drawn style is built in. A style of files is downloaded,** except for
-one starter set. Files ship in the app bundle only for the lake and the
-starter, because every image in the bundle grows every update for everyone.
+one starter set. Files ship in the app bundle only for the starter,
+because every image in the bundle grows every update for everyone.
 
 ### The starter set
 
@@ -111,9 +117,11 @@ A renderer must:
 
 A picture whose manifest says `fade: top` (Watercolors, painted with the top
 unpainted) and a drawn style stand along the bottom of the window, under
-`--window-scene-mask`. Every other picture, the lake included, fills the
-window with no mask, cropped around its `focus`. `isStrip` in
-`stores/background.svelte.ts` decides.
+`--window-scene-mask`. That is the only place the window shows a picture: a
+new style must be painted or cropped for the bottom edge, or it is not
+offered (`isOffered`). A picture without `fade: top` would fill the window
+with no mask, cropped around its `focus`; `isStrip` in
+`stores/background.svelte.ts` decides, and no offered style does that now.
 
 Words straight on the background (the headline, the notes line, the
 unselected tabs) use `use:onScene` (`lib/backgrounds/onScene.svelte.ts`),
