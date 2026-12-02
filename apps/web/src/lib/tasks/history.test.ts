@@ -18,7 +18,7 @@ const event = (
 
 describe('eventLine', () => {
 	it('names each edited field once, with its own words', () => {
-		expect(eventLine(event('edited', { person_id: null, thread_id: 'nb_1', also_about: [] }))).toBe(
+		expect(eventLine(event('edited', { person_id: null, project_id: 'nb_1', also_about: [] }))).toBe(
 			'You changed its home and its links',
 		);
 		expect(eventLine(event('edited', { due_on: '2030-01-03', planned_at: null }))).toBe('You changed the due date and the planned time');

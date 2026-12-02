@@ -34,10 +34,10 @@ const FIRST_GETS: Partial<Record<TabType, (route: ParsedRoute) => string[]>> = {
 	// `getThreadPreviews`), the set-aside insights it filters for this
 	// thread (`getNotes({ setAside: true })`), and the thread itself unless
 	// `projectStore` already has it.
-	thread: ({ entityId: id }) => {
+	project: ({ entityId: id }) => {
 		if (!id) return [];
-		const rest = [`/threads/${enc(id)}/graph`, `/threads/${enc(id)}/previews`, '/notes?set_aside=true'];
-		return projectStore.getCached(id) ? rest : [`/threads/${enc(id)}`, ...rest];
+		const rest = [`/projects/${enc(id)}/graph`, `/projects/${enc(id)}/previews`, '/notes?set_aside=true'];
+		return projectStore.getCached(id) ? rest : [`/projects/${enc(id)}`, ...rest];
 	},
 	// WikiContent: `getPersonById`. The rest of the page waits on it.
 	person: ({ entityId: id }) => (id ? [`/wiki/person/${enc(id)}`] : []),

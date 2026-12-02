@@ -2,7 +2,7 @@
 //! (`crate::thread_pass`).
 //!
 //! Both are system-only and work only inside a pass over the thread the pass
-//! is about, which the pass names in `ToolContext::thread_id`. Evidence is
+//! is about, which the pass names in `ToolContext::project_id`. Evidence is
 //! cited by handle or route and written from real rows by the server; the
 //! gate for a suggestion is `api::suggestions::propose`.
 
@@ -29,7 +29,7 @@ fn refuse_dashes(text: &str) -> Option<&'static str> {
 
 /// The thread this call may write to: the pass's own, and only during a pass.
 fn pass_thread(context: &ToolContext) -> Result<&str, ToolResult> {
-    match (&context.thread_id, &context.chat_id) {
+    match (&context.project_id, &context.chat_id) {
         (Some(id), None) if thread_pass::is_running(id) => Ok(id),
         _ => Err(ToolResult::error("This tool works only inside the morning pass over a thread.")),
     }
@@ -43,7 +43,7 @@ fn cited(args: &Value) -> Vec<String> {
 }
 
 pub async fn set_status(pool: &PgPool, args: &Value, context: &ToolContext) -> ToolResult {
-    let thread_id = match pass_thread(context) {
+    let project_id = match pass_thread(context) {
         Ok(id) => id,
         Err(refused) => return refused,
     };
@@ -58,9 +58,9 @@ pub async fn set_status(pool: &PgPool, args: &Value, context: &ToolContext) -> T
     if let Some(why) = refuse_dashes(&text) {
         return ToolResult::error(why);
     }
-    let evidence = thread_pass::resolve_evidence(pool, thread_id, &cited(args)).await;
+    let evidence = thread_pass::resolve_evidence(pool, project_id, &cited(args)).await;
     let refs: Vec<String> = evidence.into_iter().map(|e| e.route).collect();
-    match thread_pass::write_status(pool, thread_id, &text, &refs).await {
+    match thread_pass::write_status(pool, project_id, &text, &refs).await {
         Ok(StatusWrite::Written) => ToolResult::success(json!({ "written": true, "cites": refs.len() })),
         Ok(StatusWrite::OwnersWords) => {
             ToolResult::error("The owner wrote this thread's status, so it stays as they wrote it.")
@@ -70,7 +70,7 @@ pub async fn set_status(pool: &PgPool, args: &Value, context: &ToolContext) -> T
 }
 
 pub async fn suggest(pool: &PgPool, args: &Value, context: &ToolContext) -> ToolResult {
-    let thread_id = match pass_thread(context) {
+    let project_id = match pass_thread(context) {
         Ok(id) => id,
         Err(refused) => return refused,
     };
@@ -82,7 +82,7 @@ pub async fn suggest(pool: &PgPool, args: &Value, context: &ToolContext) -> Tool
         return ToolResult::error(why);
     }
     let cited = cited(args);
-    let evidence = thread_pass::resolve_evidence(pool, thread_id, &cited).await;
+    let evidence = thread_pass::resolve_evidence(pool, project_id, &cited).await;
     if evidence.is_empty() {
         return ToolResult::error(
             "None of the evidence resolved to a record. Cite handles from the thread (such as e3) or records as \
@@ -109,7 +109,7 @@ pub async fn suggest(pool: &PgPool, args: &Value, context: &ToolContext) -> Tool
         .and_then(|d| d.and_hms_opt(23, 59, 59))
         .and_then(|t| chrono::Utc.from_local_datetime(&t).earliest());
 
-    let new = NewSuggestion { kind, thread_id: Some(thread_id.to_string()), sentence, evidence, payload, until };
+    let new = NewSuggestion { kind, project_id: Some(project_id.to_string()), sentence, evidence, payload, until };
     match suggestions::propose(pool, new).await {
         Ok(Proposed::Made(id)) => ToolResult::success(json!({ "made": true, "id": id })),
         Ok(Proposed::Refused(why)) => ToolResult::error(why.reason()),

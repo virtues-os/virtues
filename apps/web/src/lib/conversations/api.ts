@@ -94,6 +94,10 @@ export interface ConversationRow {
 	ended_at: string;
 	timezone: string;
 	is_group: boolean;
+	/** Why your server linked it to the subject whose list it is on, when it is there for being about them. */
+	reason: string | null;
+	/** Where it opens: its conversation page, or its day's page for a recorded conversation. */
+	route: string;
 }
 
 /** Run a call and, when it fails, give the screen a sentence instead of a status. */
@@ -146,6 +150,11 @@ export const CONVERSATION_MEMBERS = new Set([
 
 export function getPersonConversations(personId: string, before?: string): Promise<ConversationRow[]> {
 	return apiGet(`/wiki/person/${encodeURIComponent(personId)}/conversations`, before ? { before } : undefined);
+}
+
+/** Remove your server's link from a conversation to a subject. It is not made again. */
+export async function removeAboutLink(conversationId: string, subjectId: string): Promise<void> {
+	await apiSend('DELETE', `/conversations/${encodeURIComponent(conversationId)}/about/${encodeURIComponent(subjectId)}`);
 }
 
 /** A page visited during a run of browsing. */

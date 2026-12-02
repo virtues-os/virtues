@@ -174,9 +174,9 @@
 		{ id: 'orgs', title: 'Organizations', href: '/wiki/orgs', rows: entityRows(orgs, 'Came up') },
 		{
 			id: 'things',
-			title: 'Things',
+			title: 'Objects',
 			href: '/wiki/things',
-			rows: things.slice(0, LIST_MAX).map((t) => ({ name: t.title, route: `/thing/${t.id}`, meta: thingMeta(t) })),
+			rows: things.slice(0, LIST_MAX).map((t) => ({ name: t.title, route: `/object/${t.id}`, meta: thingMeta(t) })),
 		},
 	]);
 

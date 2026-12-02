@@ -224,7 +224,7 @@ pub async fn suggest(pool: &PgPool, args: &Value, context: &ToolContext) -> Tool
 
     let new = NewSuggestion {
         kind: Kind::Task,
-        thread_id: None,
+        project_id: None,
         sentence,
         evidence,
         payload: Payload { title: Some(title.to_string()), due_on, route: None },
@@ -301,7 +301,7 @@ mod tests {
         let open = suggestions::list_open(&pool).await.unwrap();
         assert_eq!(open.len(), 1);
         let s = &open[0];
-        assert_eq!((s.kind.as_str(), s.thread_id.as_deref(), s.thread_name.as_deref()), ("task", None, None));
+        assert_eq!((s.kind.as_str(), s.project_id.as_deref(), s.project_name.as_deref()), ("task", None, None));
         assert!(s.sentence.starts_with("Heard something like a request at ") && s.sentence.ends_with(": Bring the charger"), "{}", s.sentence);
         assert_eq!(s.evidence.0.iter().map(|e| e.route.as_str()).collect::<Vec<_>>(), [source]);
         assert!(s.until.is_some());
@@ -312,9 +312,9 @@ mod tests {
         assert!(!again.success);
 
         let done = suggestions::accept(&pool, &s.id).await.unwrap();
-        assert_eq!(done.thread_id, None);
+        assert_eq!(done.project_id, None);
         let (title, thread, task_source, due): (String, Option<String>, Option<String>, Option<NaiveDate>) =
-            sqlx::query_as("SELECT title, thread_id, source_url, due_on FROM app_tasks WHERE id = $1")
+            sqlx::query_as("SELECT title, project_id, source_url, due_on FROM app_tasks WHERE id = $1")
                 .bind(done.task_id.as_deref().unwrap())
                 .fetch_one(&pool)
                 .await

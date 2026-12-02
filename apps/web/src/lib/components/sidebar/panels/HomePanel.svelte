@@ -209,7 +209,7 @@
 		if (from < 0 || from >= ids.length || to < 0 || to >= ids.length) return;
 		const [id] = ids.splice(from, 1);
 		ids.splice(to, 0, id);
-		projectStore.reorder(ids).catch(() => toast.error("Your server couldn't move that thread. Try again"));
+		projectStore.reorder(ids).catch(() => toast.error("Your server couldn't move that project. Try again"));
 	}
 	async function dropOnThread(e: DragEvent, t: ProjectSummary) {
 		threadDropTarget = null;
@@ -885,8 +885,8 @@
 	function recentMenu(row: RecentRow): ContextMenuItem[] {
 		if (row.kind === 'chat') return chatMenu(row.session);
 		if (row.kind === 'page') return pageMenu(row.page);
-		if (row.kind === 'thread') {
-			return projectRowMenuItems(row.project, { rename: () => startRename(row.url, row.title, 'thread') });
+		if (row.kind === 'project') {
+			return projectRowMenuItems(row.project, { rename: () => startRename(row.url, row.title, 'project') });
 		}
 		return openMenuItems(row.url, row.title);
 	}
@@ -1074,7 +1074,7 @@
      and says what kind of thing it is. -->
 {#snippet recentRow(row: RecentRow)}
 	{@const chatId = row.kind === 'chat' ? row.session.conversation_id : null}
-	{@const home = row.kind === 'chat' && row.session.thread_id ? projectStore.byId(row.session.thread_id) : undefined}
+	{@const home = row.kind === 'chat' && row.session.project_id ? projectStore.byId(row.session.project_id) : undefined}
 	<div
 		class="panel-row panel-row-has-actions"
 		class:active={activeRoute === row.url}
@@ -1220,8 +1220,8 @@
 {#if activeThreads.length > 0}
 <!-- Threads: every active thread, in your order. A row takes a dropped row
      or tab; one thread opens at a time to show what is in it. -->
-<div class="threads-zone" role="group" aria-label="Threads">
-	{@render groupHead('threads', 'Threads', Math.max(1, activeThreads.length), threadHeadActions, false, openProjects)}
+<div class="threads-zone" role="group" aria-label="Projects">
+	{@render groupHead('threads', 'Projects', Math.max(1, activeThreads.length), threadHeadActions, false, openProjects)}
 	<div class="sidebar-expandable fold threads-scroll" class:expanded={!folded('threads')}>
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div
@@ -1245,7 +1245,7 @@
 					<div
 						class="panel-row thread-row"
 						class:panel-row-has-actions={!railed}
-						class:active={activeRoute === `/thread/${t.id}`}
+						class:active={activeRoute === `/project/${t.id}`}
 						class:drop-target={threadDropTarget === t.id || dndManager.projectTarget === t.id}
 						class:dragging={draggingThreadId === t.id}
 						class:stale-hover={staleHover}
@@ -1265,7 +1265,7 @@
 								e.dataTransfer.setData('text/plain', t.name);
 								e.dataTransfer.effectAllowed = 'move';
 							}
-							setMentionDrag(e, `/thread/${t.id}`, t.name);
+							setMentionDrag(e, `/project/${t.id}`, t.name);
 						}}
 						ondragend={() => {
 							draggingThreadId = null;
@@ -1288,8 +1288,8 @@
 							if (draggingThreadId !== null) return;
 							void dropOnThread(e, t);
 						}}
-						onclick={(e) => openFromRow(e, `/thread/${t.id}`, t.name, () => openProject(t))}
-						{@attach prefetchOnHover(`/thread/${t.id}`)}
+						onclick={(e) => openFromRow(e, `/project/${t.id}`, t.name, () => openProject(t))}
+						{@attach prefetchOnHover(`/project/${t.id}`)}
 						onkeydown={(e) => {
 							if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
 								e.preventDefault();
@@ -1305,7 +1305,7 @@
 								void tick().then(() => row.focus());
 							}
 						}}
-						oncontextmenu={(e) => showMenu(e, projectRowMenuItems(t, { rename: () => startRename(`/thread/${t.id}`, t.name, 'thread') }))}
+						oncontextmenu={(e) => showMenu(e, projectRowMenuItems(t, { rename: () => startRename(`/project/${t.id}`, t.name, 'project') }))}
 					>
 						<!-- The tile stands where a door's glyph does. Under the
 						     pointer, or with the keyboard on it, the chevron that
@@ -1327,20 +1327,20 @@
 								</svg>
 							</button>
 						</span>
-						{#if index < 9 && renaming?.url !== `/thread/${t.id}`}
+						{#if index < 9 && renaming?.url !== `/project/${t.id}`}
 							<span class="panel-row-text thread-name" class:flipping={numbersShown} data-tip-text>
 								<span class="thread-name-text">{t.name}</span>
 								<span class="thread-name-key" aria-hidden="true">{modKey}{index + 1}</span>
 							</span>
 						{:else}
-							{@render rowTitle(`/thread/${t.id}`, t.name, false)}
+							{@render rowTitle(`/project/${t.id}`, t.name, false)}
 						{/if}
 						<span class="row-actions">
 							<button
 								type="button"
 								class="row-action"
 								aria-label="More"
-								onclick={(e) => showMenuFromButton(e, projectRowMenuItems(t, { rename: () => startRename(`/thread/${t.id}`, t.name, 'thread') }))}
+								onclick={(e) => showMenuFromButton(e, projectRowMenuItems(t, { rename: () => startRename(`/project/${t.id}`, t.name, 'project') }))}
 							>
 								<AtlasIcon name="more" size={14} bare />
 							</button>
@@ -1405,7 +1405,7 @@
 {/if}
 
 {#snippet threadHeadActions()}
-	<button type="button" class="row-action" aria-label="New thread" data-tip="New thread" onclick={() => newThreadDialog.open()}>
+	<button type="button" class="row-action" aria-label="New project" data-tip="New project" onclick={() => newThreadDialog.open()}>
 		<AtlasIcon name="plus" size={14} bare />
 	</button>
 {/snippet}

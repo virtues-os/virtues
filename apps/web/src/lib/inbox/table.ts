@@ -8,7 +8,7 @@ import { taskDay } from '$lib/tasks/due';
 
 export const TABLE_COLUMNS = ['task', 'thread', 'due', 'duration'] as const;
 export type TableColumn = (typeof TABLE_COLUMNS)[number];
-export const COLUMN_LABEL: Record<TableColumn, string> = { task: 'Task', thread: 'Thread', due: 'Due', duration: 'Duration' };
+export const COLUMN_LABEL: Record<TableColumn, string> = { task: 'Task', thread: 'Project', due: 'Due', duration: 'Duration' };
 export type TableSort = { by: TableColumn; down: boolean };
 
 /** The order a table opens in: by day, soonest first. */

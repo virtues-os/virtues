@@ -20,7 +20,7 @@ class ThingsStore {
 			this.loaded = true;
 		} catch (e) {
 			// Keep the last good list: a failed reload is not an empty one.
-			this.error = e instanceof Error ? e.message : "Your server couldn't load your things";
+			this.error = e instanceof Error ? e.message : "Your server couldn't load your objects";
 		} finally {
 			this.loading = false;
 		}

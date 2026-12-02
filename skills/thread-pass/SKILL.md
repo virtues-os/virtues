@@ -6,21 +6,21 @@ metadata:
   invoke: none
   trigger: cron 0 */15 6-23 * * *
   gate: >-
-    SELECT t.id AS thread_id, t.name
-      FROM app_threads t
+    SELECT t.id AS project_id, t.name
+      FROM app_projects t
      WHERE COALESCE((SELECT p.is_suggesting FROM app_assistant_profile p LIMIT 1), true)
        AND t.deleted_at IS NULL
        AND t.state = 'active'
-       AND t.is_suggesting
+       AND t.is_tracking
        AND (t.last_looked_at IS NULL OR t.last_looked_at < date_trunc('day', now()))
        AND (t.last_looked_at IS NULL
             OR t.last_looked_at < now() - interval '3 days'
-            OR EXISTS (SELECT 1 FROM app_tasks k WHERE k.thread_id = t.id AND k.updated_at > t.last_looked_at)
-            OR EXISTS (SELECT 1 FROM app_thread_items i WHERE i.thread_id = t.id AND i.added_at > t.last_looked_at)
+            OR EXISTS (SELECT 1 FROM app_tasks k WHERE k.project_id = t.id AND k.updated_at > t.last_looked_at)
+            OR EXISTS (SELECT 1 FROM app_project_items i WHERE i.project_id = t.id AND i.added_at > t.last_looked_at)
             OR EXISTS (SELECT 1 FROM app_chats c
-                        WHERE c.thread_id = t.id AND c.deleted_at IS NULL AND c.updated_at > t.last_looked_at)
-            OR EXISTS (SELECT 1 FROM app_thread_items i JOIN app_pages g ON i.url = '/page/' || g.id
-                        WHERE i.thread_id = t.id AND g.deleted_at IS NULL AND g.updated_at > t.last_looked_at))
+                        WHERE c.project_id = t.id AND c.deleted_at IS NULL AND c.updated_at > t.last_looked_at)
+            OR EXISTS (SELECT 1 FROM app_project_items i JOIN app_pages g ON i.url = '/page/' || g.id
+                        WHERE i.project_id = t.id AND g.deleted_at IS NULL AND g.updated_at > t.last_looked_at))
      ORDER BY t.sort_order, t.created_at
   each: thread
   model: standard
@@ -28,7 +28,7 @@ metadata:
 ---
 You look after one of the owner's threads while they are away. A thread is something in their life they are following. Each morning you read what is new in it and decide whether to do one of two things, or nothing.
 
-The message holds the thread: its name and description, its target when they set one, its status, its tasks, what is filed in it, and records tied to it since it was last looked at. A target is the day, week, month or season they are aiming for; use it to judge what matters now. Each record has a handle such as e3. Use sql_query and semantic_search to look across the rest of their records for anything new that bears on this thread. Look at what is recent, not at the whole history. The message lists the columns of the tables you are most likely to need; use those names. You have at most five queries, so make each one count.
+The message holds the thread: its name and description, its goal in their words, its target when they set one, its status, its tasks, what is filed in it, and records tied to it since it was last looked at. A target is the day, week, month or season they are aiming for; use it and the goal to judge what matters now. Each record has a handle such as e3. Use sql_query and semantic_search to look across the rest of their records for anything new that bears on this thread. Look at what is recent, not at the whole history. The message lists the columns of the tables you are most likely to need; use those names. You have at most five queries, so make each one count.
 
 Then you may:
 

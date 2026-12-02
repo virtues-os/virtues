@@ -307,7 +307,7 @@ const TOOLS: Record<string, Presentation> = {
 	// Drawn in the reply; listed here only when a call failed.
 	show: { noun: "a figure", depth: 4, say: ["Drawing a figure", "Drew a figure"] },
 	get_project_item: {
-		noun: "a thread",
+		noun: "a project",
 		depth: 4,
 		say: ["Opening something you're working on", "Opened something you're working on"],
 	},

@@ -25,8 +25,8 @@
 	/** The accept button, in the words of what it does. */
 	const ACCEPT: Record<Suggestion['kind'], string> = {
 		task: 'Add the task',
-		file: 'File it in the thread',
-		archive: 'Archive the thread',
+		file: 'File it in the project',
+		archive: 'Archive the project',
 	};
 
 	function open(route: string) {
@@ -36,10 +36,10 @@
 
 <div class="change">
 	{#if !compact}<h2 class="sentence">{change.sentence}</h2>{/if}
-	{#if change.thread_id}
+	{#if change.project_id}
 		<p class="fact">
 			Your server suggests this for
-			<TextAction inline onclick={() => open(`/thread/${change.thread_id}`)}>{change.thread_name}</TextAction>.
+			<TextAction inline onclick={() => open(`/project/${change.project_id}`)}>{change.project_name}</TextAction>.
 		</p>
 	{/if}
 	{#if change.kind === 'task' && change.payload.title}

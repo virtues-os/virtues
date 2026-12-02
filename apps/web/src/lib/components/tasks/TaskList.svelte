@@ -102,9 +102,9 @@
 	/** On a thread's or thing's page: the tasks it is home to, and the ones also about it. */
 	function inScope(t: Task): boolean {
 		if (needle && !t.title.toLowerCase().includes(needle)) return false;
-		const also = (kind: "thread" | "thing", id: string) => (t.also_about ?? []).some((l) => l.kind === kind && l.id === id);
-		if (projectId) return t.thread_id === projectId || also("thread", projectId);
-		if (thingId) return t.thing_id === thingId || also("thing", thingId);
+		const also = (kind: "project" | "object", id: string) => (t.also_about ?? []).some((l) => l.kind === kind && l.id === id);
+		if (projectId) return t.project_id === projectId || also("project", projectId);
+		if (thingId) return t.object_id === thingId || also("object", thingId);
 		return true;
 	}
 
@@ -175,13 +175,13 @@
 	 * wears its own glyph and color, as it does in the week and the sidebar.
 	 */
 	function rowHome(t: Task): { url: string; icon: string; name: string; thread: ProjectSummary | null } | null {
-		if (projectId && t.thread_id === projectId) return null;
-		if (thingId && t.thing_id === thingId) return null;
+		if (projectId && t.project_id === projectId) return null;
+		if (thingId && t.object_id === thingId) return null;
 		// Grouped by home, the heading already names it.
 		if (groupBy === "thread") return null;
 		const home = homeOf(t);
 		if (!home) return null;
-		const thread = home.kind === "thread" ? (threadsById.get(home.id) ?? null) : null;
+		const thread = home.kind === "project" ? (threadsById.get(home.id) ?? null) : null;
 		return { url: subjectUrl(home), icon: subjectIcon(home.kind), name: thread?.name ?? subjectName(home), thread };
 	}
 
@@ -246,14 +246,14 @@
 			const id = `${home.kind}:${home.id}`;
 			let g = groups.get(id);
 			if (!g) {
-				const thread = home.kind === "thread" ? threadsById.get(home.id) : undefined;
+				const thread = home.kind === "project" ? threadsById.get(home.id) : undefined;
 				g = { id, label: thread?.name || subjectName(home), thread, tasks: [] };
 				groups.set(id, g);
 			}
 			g.tasks.push(t);
 		}
 		const out = [...groups.values()];
-		if (none.length) out.push({ id: "none", label: "No thread", tasks: none });
+		if (none.length) out.push({ id: "none", label: "No project", tasks: none });
 		return out;
 	}
 
@@ -279,7 +279,7 @@
 
 	function newTask() {
 		newTaskDialog.open({
-			home: projectId ? { kind: "thread", id: projectId } : thingId ? { kind: "thing", id: thingId } : null,
+			home: projectId ? { kind: "project", id: projectId } : thingId ? { kind: "object", id: thingId } : null,
 		});
 	}
 

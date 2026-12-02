@@ -520,7 +520,7 @@ pub async fn ensure_skill_db_grants(pool: &sqlx::PgPool) -> crate::error::Result
             -- cannot be followed either. app_tasks and app_task_links are
             -- named for the same reason: the task tools send the model to
             -- sql_query to read the list, and this is the role it reads as.
-            -- app_threads and app_thread_items are the owner's threads and
+            -- app_projects and app_project_items are the owner's threads and
             -- what is filed in each, which the SQL catalog describes.
             FOR t IN
                 SELECT n.nspname AS schemaname, c.relname AS tablename
@@ -531,7 +531,7 @@ pub async fn ensure_skill_db_grants(pool: &sqlx::PgPool) -> crate::error::Result
                         AND (c.relname LIKE 'data\_%'
                              OR c.relname LIKE 'wiki\_%'
                              OR c.relname IN ('app_pages', 'app_tasks', 'app_task_links',
-                                             'app_threads', 'app_thread_items')))
+                                             'app_projects', 'app_project_items')))
                        OR n.nspname LIKE 'skill\_%')
             LOOP
                 EXECUTE format('GRANT SELECT ON %I.%I TO virtues_view_reader',
@@ -585,7 +585,7 @@ pub async fn ensure_skill_db_grants(pool: &sqlx::PgPool) -> crate::error::Result
     // (`clarity-review`). Only who wrote what, in which chat and thread and
     // when: tool calls, their results and reasoning stay the server's.
     for grant in [
-        "GRANT SELECT (id, title, thread_id, created_at, updated_at, deleted_at) ON public.app_chats TO virtues_view_reader",
+        "GRANT SELECT (id, title, project_id, created_at, updated_at, deleted_at) ON public.app_chats TO virtues_view_reader",
         "GRANT SELECT (id, chat_id, role, content, subject, sequence_num, created_at) \
          ON public.app_chat_messages TO virtues_view_reader",
     ] {

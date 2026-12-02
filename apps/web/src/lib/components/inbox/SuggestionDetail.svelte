@@ -32,7 +32,7 @@
 
 <div class="suggest">
 	{#if !compact}<h2 class="name">{suggestion.name}</h2>{/if}
-	<p class="fact">Your server suggests this thread.</p>
+	<p class="fact">Your server suggests this project.</p>
 	{#if suggestion.brief}<p class="brief">{suggestion.brief}</p>{/if}
 	{#if suggestion.evidence.length > 0}
 		<div class="rests">
@@ -52,7 +52,7 @@
 		</div>
 	{/if}
 	<div class="replies">
-		<Button variant="secondary" onclick={onStart}>Start this thread</Button>
+		<Button variant="secondary" onclick={onStart}>Start this project</Button>
 		<span class="later"><TextAction quiet onclick={onNotNow}>Don't suggest this</TextAction></span>
 	</div>
 </div>

@@ -1,11 +1,12 @@
 <script lang="ts">
 	/**
-	 * New thread, on the frame New task shares: its glyph and color, its
-	 * name, why you are following it, then a chip for the thing it sits
-	 * under. How things get filed is not offered until your server can file
+	 * New project, on the frame New task shares: its glyph and color, its
+	 * name, an optional goal, then a chip for the subject it is linked to.
+	 * When the name is one a person, place, organization or object already
+	 * has, a second chip offers to link the project to it. How things get filed is not offered until your server can file
 	 * on its own.
 	 *
-	 * Closing keeps the draft until it is empty or the thread is made.
+	 * Closing keeps the draft until it is empty or the project is made.
 	 */
 	import CreateDialog from '$lib/components/create/CreateDialog.svelte';
 	import CreateChip from '$lib/components/create/CreateChip.svelte';
@@ -22,20 +23,56 @@
 	import { THREAD_ICON } from '$lib/utils/iconHelpers';
 	import { toast } from 'svelte-sonner';
 	import { untrack } from 'svelte';
+	import { matchSubjectName, type SubjectMatch } from '$lib/api/client';
 
 	interface Draft {
 		name: string;
-		why: string;
+		goal: string;
 		icon: string | null;
 		color: string | null;
-		under: string | null;
+		/** The subject it starts linked to. */
+		under: { url: string; title: string } | null;
 	}
 
-	function blank(under: string | null): Draft {
-		return { name: '', why: '', icon: null, color: null, under };
+	/** An empty draft, linked to the subject at `url` when the opener gave one. */
+	function blank(url: string | null): Draft {
+		const object = url?.startsWith('/object/') ? thingsStore.byId(url.slice('/object/'.length)) : undefined;
+		const under = url ? { url, title: object?.title ?? 'this page' } : null;
+		return { name: '', goal: '', icon: null, color: null, under };
 	}
+
+	const KIND_WORD: Record<SubjectMatch['kind'], string> = {
+		person: 'a person',
+		place: 'a place',
+		organization: 'an organization',
+		object: 'an object',
+	};
 
 	let draft = $state<Draft>(blank(null));
+
+	// The hint: a subject you already have under the name typed. It is asked
+	// a moment after typing stops, and an answer for an older name is dropped.
+	let match = $state<SubjectMatch | null>(null);
+	$effect(() => {
+		const name = draft.name.trim();
+		match = null;
+		if (!newThreadDialog.isOpen || name.length < 2) return;
+		let stale = false;
+		const timer = setTimeout(async () => {
+			try {
+				const found = await matchSubjectName(name);
+				if (!stale) match = found[0] ?? null;
+			} catch {
+				// absent-ok: the hint is an offer, and a server below API 14 has no such route.
+			}
+		}, 250);
+		return () => {
+			stale = true;
+			clearTimeout(timer);
+		};
+	});
+	const hint = $derived(match && match.url !== draft.under?.url ? match : null);
+
 	let saving = $state(false);
 	let glyphOpen = $state(false);
 
@@ -44,13 +81,12 @@
 	$effect(() => {
 		if (!newThreadDialog.isOpen) return;
 		untrack(() => {
-			if (!draft.name.trim() && !draft.why.trim()) draft = blank(newThreadDialog.under);
+			if (!draft.name.trim() && !draft.goal.trim()) draft = blank(newThreadDialog.under);
 		});
 	});
 
 	/** The glyph as ProjectGlyph draws it, from the draft. */
 	const glyph = $derived({ id: 'draft', name: draft.name, icon: draft.icon, accent_color: draft.color });
-	const underThing = $derived(draft.under ? thingsStore.byId(draft.under) : undefined);
 
 	async function create() {
 		const name = draft.name.trim();
@@ -60,16 +96,16 @@
 			const made = await projectStore.create(name, {
 				icon: draft.icon,
 				accent_color: draft.color,
-				thing_id: draft.under,
-				instructions: draft.why.trim() || null,
+				main_subject_url: draft.under?.url ?? null,
+				goal: draft.goal.trim() || null,
 			});
 			await newThreadDialog.onMade?.(made);
 			const show = newThreadDialog.onOpen ?? ((route: string, label: string) => windowShellStore.openTabFromRoute(route, { label }));
 			draft = blank(null);
 			newThreadDialog.close();
-			show(`/thread/${made.id}`, made.name);
+			show(`/project/${made.id}`, made.name);
 		} catch (e) {
-			toast.error("Your server couldn't create that thread", {
+			toast.error("Your server couldn't create that project", {
 				description: e instanceof Error ? e.message : 'Nothing changed. Try again',
 			});
 		} finally {
@@ -81,21 +117,21 @@
 <CreateDialog
 	open={newThreadDialog.isOpen}
 	onClose={() => newThreadDialog.close()}
-	label="New thread"
+	label="New project"
 	bind:title={draft.name}
-	titlePlaceholder="What are you following?"
-	bind:body={draft.why}
-	bodyPlaceholder="Why are you following it?"
+	titlePlaceholder="Name the project"
+	bind:body={draft.goal}
+	bodyPlaceholder="Add a goal, if it has one"
 	canCreate={!!draft.name.trim()}
 	{saving}
-	createLabel="Create thread"
+	createLabel="Create project"
 	onCreate={create}
 >
 	{#snippet crumb()}
-		<Icon icon={underThing ? 'atlas:things' : THREAD_ICON} width="14" />
-		<span class="crumb-where">{underThing ? underThing.title : 'Threads'}</span>
+		<Icon icon={THREAD_ICON} width="14" />
+		<span class="crumb-where">Projects</span>
 		<Icon icon="mynaui:chevron-right" width="12" />
-		<span>New thread</span>
+		<span>New project</span>
 	{/snippet}
 
 	{#snippet lead()}
@@ -120,7 +156,7 @@
 					{close}
 					color={draft.color}
 					onColorSelect={(c) => (draft.color = c)}
-					label={draft.name || 'New thread'}
+					label={draft.name || 'New project'}
 					fallback={THREAD_ICON}
 				/>
 			{/snippet}
@@ -128,12 +164,12 @@
 	{/snippet}
 
 	{#snippet chips()}
-		<CreateChip icon="atlas:things" label={underThing ? `Under ${underThing.title}` : 'Not under a thing'} quiet={!underThing}>
+		<CreateChip icon="mynaui:link" label={draft.under ? `Linked to ${draft.under.title}` : 'No link'} quiet={!draft.under}>
 			{#snippet menu({ close })}
 				<MenuItem
 					role="menuitemradio"
 					checked={!draft.under}
-					label="Not under a thing"
+					label="No link"
 					onclick={() => {
 						draft.under = null;
 						close();
@@ -143,16 +179,23 @@
 					<MenuItem
 						role="menuitemradio"
 						icon="atlas:things"
-						checked={draft.under === th.id}
+						checked={draft.under?.url === `/object/${th.id}`}
 						label={th.title}
 						onclick={() => {
-							draft.under = th.id;
+							draft.under = { url: `/object/${th.id}`, title: th.title };
 							close();
 						}}
 					/>
 				{/each}
 			{/snippet}
 		</CreateChip>
+		{#if hint}
+			<CreateChip
+				icon="mynaui:plus"
+				label={`You have ${KIND_WORD[hint.kind]} called ${hint.name}. Link to it`}
+				onclick={() => (draft.under = { url: hint.url, title: hint.name })}
+			/>
+		{/if}
 	{/snippet}
 </CreateDialog>
 
@@ -164,7 +207,7 @@
 		white-space: nowrap;
 		color: var(--color-foreground);
 	}
-	/* The thread's glyph in its color at a sixth, as its tile wears it everywhere. */
+	/* The project's glyph in its color at a sixth, as its tile wears it everywhere. */
 	.glyph {
 		display: grid;
 		place-items: center;

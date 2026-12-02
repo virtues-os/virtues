@@ -1395,7 +1395,7 @@ mod tests {
         let req = CreatePageRequest {
             title: "Notes".into(),
             content: content.into(),
-            thread_id: None,
+            project_id: None,
             icon: None,
             icon_color: None,
             cover_url: None,

@@ -178,13 +178,13 @@
 					break;
 				}
 
-				case "thing": {
+				case "object": {
 					const thing = await getThing(entityId);
 					if (thing) {
 						wikiPage = { kind: "thing", page: thing };
 						updateLabel(thing.title);
 					} else {
-						error = `Thing "${entityId}" not found`;
+						error = `Object "${entityId}" not found`;
 					}
 					break;
 				}

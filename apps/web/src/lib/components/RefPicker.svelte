@@ -239,9 +239,9 @@
 			place: 'Places',
 			file: 'Files',
 			org: 'Organizations',
-			thing: 'Things',
+			object: 'Objects',
 			chat: 'Chats',
-			thread: 'Threads'
+			project: 'Projects'
 		};
 		return labels[type] || type;
 	}

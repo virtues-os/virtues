@@ -193,5 +193,5 @@ export function accentCss(value: string | null | undefined): string | null {
  * color around it (`ProjectGlyph`).
  */
 export function projectColor(project: { id: string; accent_color?: string | null }): string {
-	return accentCss(project.accent_color) ?? `var(--cat-${pinColor(`/thread/${project.id}`)})`;
+	return accentCss(project.accent_color) ?? `var(--cat-${pinColor(`/project/${project.id}`)})`;
 }

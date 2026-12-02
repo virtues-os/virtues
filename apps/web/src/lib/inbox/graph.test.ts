@@ -13,7 +13,7 @@ function task(id: string, more: Partial<Task> = {}): Task {
 		status: 'open',
 		due_on: null,
 		planned_at: null,
-		thread_id: null,
+		project_id: null,
 		sort_order: 0,
 		created_at: '2026-11-01T00:00:00Z',
 		updated_at: '2026-11-01T00:00:00Z',
@@ -24,7 +24,7 @@ function task(id: string, more: Partial<Task> = {}): Task {
 
 function taskItem(id: string, ring: Ring, more: Partial<Task> = {}): InboxItem {
 	const t = task(id, more);
-	return { key: `task:${id}`, kind: 'task', ring, title: t.title, meta: 'No date', threadId: t.thread_id, task: t };
+	return { key: `task:${id}`, kind: 'task', ring, title: t.title, meta: 'No date', threadId: t.project_id, task: t };
 }
 
 function noteItem(key: string, subjects: string[], ring: Ring = 2): InboxItem {
@@ -62,7 +62,7 @@ const week: SkyWeek = {
 		},
 	],
 	threads: [
-		{ kind: 'thread', url: '/thread/bread', label: 'Learning to bake bread', moments: ['2026-11-17|c', '2026-11-16|a'] },
+		{ kind: 'project', url: '/project/bread', label: 'Learning to bake bread', moments: ['2026-11-17|c', '2026-11-16|a'] },
 		{ kind: 'page', url: '/page/p1', label: 'A page', moments: ['2026-11-16|b'] },
 	],
 };
@@ -100,12 +100,12 @@ describe('skyPoints', () => {
 
 describe('inboxPoints', () => {
 	const items = [
-		taskItem('a', 1, { thread_id: 'garden', person_id: 'nick' }),
-		taskItem('b', 2, { thread_id: 'bread', also_about: [{ kind: 'place', id: 'cafe' }] }),
+		taskItem('a', 1, { project_id: 'garden', person_id: 'nick' }),
+		taskItem('b', 2, { project_id: 'bread', also_about: [{ kind: 'place', id: 'cafe' }] }),
 		noteItem('n1', ['/task/b']),
 		{ key: 'ask:p1', kind: 'needs' as const, ring: 0 as Ring, title: 'Is this where you work?', meta: '', threadId: null, question: { key: 'p1' } as unknown as Question },
 	];
-	const pts = inboxPoints(items, (it) => it.task?.thread_id ?? null, (l) => (l.id === 'nick' ? 'Nick' : l.id === 'cafe' ? 'Café Rosa' : l.id));
+	const pts = inboxPoints(items, (it) => it.task?.project_id ?? null, (l) => (l.id === 'nick' ? 'Nick' : l.id === 'cafe' ? 'Café Rosa' : l.id));
 
 	it('gives each thing its thread, person and place', () => {
 		expect(pts[0]).toMatchObject({ key: 'item:task:a', thread: 'garden', person: { key: 'person:nick', name: 'Nick' }, item: 'task:a' });

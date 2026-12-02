@@ -17,8 +17,8 @@ export type TabType =
 	| 'person' // Wiki people: /person, /person/person_{id}
 	| 'place' // Wiki places: /place, /place/place_{id}
 	| 'org' // Wiki organizations: /org, /org/org_{id}
-	| 'thing' // Wiki things: /thing/thing_{id}
-	| 'thread' // Threads: the door at /threads, a thread at /thread/{id}
+	| 'object' // Wiki things: /object/thing_{id}
+	| 'project' // Threads: the door at /projects, a thread at /project/{id}
 	| 'task' // One task's page: /task/{id}
 	| 'insight' // One note's page: /insight/{key}
 	| 'inbox' // What waits on you: /inbox

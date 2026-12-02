@@ -319,7 +319,7 @@ async fn fetch_names(
         "org" => {
             "SELECT id, COALESCE(NULLIF(name, ''), id) FROM wiki_orgs WHERE id = ANY($1)"
         }
-        "thing" => "SELECT id, COALESCE(NULLIF(title, ''), id) FROM wiki_things WHERE id = ANY($1)",
+        "object" => "SELECT id, COALESCE(NULLIF(title, ''), id) FROM wiki_objects WHERE id = ANY($1)",
         "page" => {
             "SELECT id, COALESCE(NULLIF(title, ''), 'Untitled page') \
              FROM app_pages WHERE id = ANY($1)"
@@ -331,9 +331,9 @@ async fn fetch_names(
             "SELECT id, COALESCE(NULLIF(title, ''), 'Untitled chat') \
              FROM app_chats WHERE id = ANY($1)"
         }
-        "thread" => {
-            "SELECT id, COALESCE(NULLIF(name, ''), 'Untitled thread') \
-             FROM app_threads WHERE id = ANY($1)"
+        "project" => {
+            "SELECT id, COALESCE(NULLIF(name, ''), 'Untitled project') \
+             FROM app_projects WHERE id = ANY($1)"
         }
         _ => return Vec::new(),
     };
@@ -372,9 +372,9 @@ pub struct RefIdentity {
 
 /// The kinds whose name, icon and color live on their own app table, and
 /// that can be trashed.
-const OWNED: [&str; 3] = ["chat", "page", "thread"];
+const OWNED: [&str; 3] = ["chat", "page", "project"];
 /// Kinds `fetch_names` can look up, so a miss means the record is gone.
-const LOOKED_UP: [&str; 5] = ["person", "place", "org", "thing", "drive"];
+const LOOKED_UP: [&str; 5] = ["person", "place", "org", "object", "drive"];
 
 /// Resolve many URLs to identities. Chats, pages and threads are read here,
 /// with icon, color and trash state, and a database error is returned; every
@@ -408,7 +408,7 @@ pub async fn resolve_identities(
             }
             _ => {
                 "SELECT id, COALESCE(NULLIF(name, ''), 'Untitled project'), icon, accent_color, deleted_at IS NOT NULL \
-                 FROM app_threads WHERE id = ANY($1)"
+                 FROM app_projects WHERE id = ANY($1)"
             }
         };
         let rows = sqlx::query_as::<_, (String, String, Option<String>, Option<String>, bool)>(sql)
@@ -499,14 +499,14 @@ mod tests {
             .unwrap();
         sqlx::query("UPDATE app_pages SET deleted_at = now() WHERE id = 'page_t'").execute(&pool).await.unwrap();
         sqlx::query("INSERT INTO wiki_people (id, name) VALUES ('person_i1', 'Nick')").execute(&pool).await.unwrap();
-        sqlx::query("INSERT INTO wiki_things (id, title) VALUES ('thing_i1', 'The garden')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO wiki_objects (id, title) VALUES ('thing_i1', 'The garden')").execute(&pool).await.unwrap();
         let urls: Vec<String> = [
             "/page/page_l",
             "/page/page_t",
             "/page/page_gone",
             "/person/person_i1",
-            "/thing/thing_i1",
-            "/thing/thing_gone",
+            "/object/thing_i1",
+            "/object/object_gone",
             "/settings/display",
         ]
         .into_iter()
@@ -518,15 +518,15 @@ mod tests {
         assert_eq!(state("/page/page_t").0, "trashed");
         assert_eq!(state("/page/page_gone").0, "gone");
         assert_eq!(state("/person/person_i1"), ("live", "Nick".into()));
-        assert_eq!(state("/thing/thing_i1"), ("live", "The garden".into()));
-        assert_eq!(state("/thing/thing_gone").0, "gone");
+        assert_eq!(state("/object/thing_i1"), ("live", "The garden".into()));
+        assert_eq!(state("/object/object_gone").0, "gone");
         assert_eq!(state("/settings/display").0, "unknown");
     }
 
     #[test]
     fn thread_url_parses_without_its_viewer_params() {
-        assert_eq!(split_ref("/thread/nb_abc"), Some(("thread", "nb_abc")));
-        assert_eq!(split_ref("/thread/nb_abc?page=2"), Some(("thread", "nb_abc")));
+        assert_eq!(split_ref("/project/nb_abc"), Some(("project", "nb_abc")));
+        assert_eq!(split_ref("/project/nb_abc?page=2"), Some(("project", "nb_abc")));
     }
 
     #[test]
@@ -612,7 +612,7 @@ mod live {
     async fn resolves_every_kind_a_real_project_actually_contains() {
         let pool = pool().await;
 
-        let urls: Vec<String> = sqlx::query_scalar("SELECT DISTINCT url FROM app_thread_items")
+        let urls: Vec<String> = sqlx::query_scalar("SELECT DISTINCT url FROM app_project_items")
             .fetch_all(&pool)
             .await
             .expect("project items");

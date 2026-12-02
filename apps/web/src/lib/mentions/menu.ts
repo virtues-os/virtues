@@ -52,7 +52,7 @@ export interface NamePart {
 /** The groups in the order they show, and the search kinds each holds. */
 const GROUPS: { id: string; label: string; kinds: string[] }[] = [
 	{ id: 'people', label: 'People', kinds: ['person'] },
-	{ id: 'work', label: 'Threads and pages', kinds: ['thread', 'page', 'chat'] },
+	{ id: 'work', label: 'Projects and pages', kinds: ['project', 'page', 'chat'] },
 	{ id: 'places', label: 'Places', kinds: ['place'] },
 	{ id: 'orgs', label: 'Organizations', kinds: ['org'] },
 	{ id: 'files', label: 'Files', kinds: ['file'] },
@@ -221,7 +221,7 @@ function detailOf(r: RefSearchResult, now: Date): string {
 		case 'chat':
 			if (detail) return `In ${detail}`;
 			return r.updated_at ? `Chat, ${relativeDay(r.updated_at, now)}` : '';
-		case 'thread':
+		case 'project':
 			return r.updated_at ? `Updated ${relativeDay(r.updated_at, now)}` : '';
 		case 'file':
 			return r.created_at ? `Added ${relativeDay(r.created_at, now)}` : '';

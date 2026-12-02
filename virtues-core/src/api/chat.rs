@@ -215,7 +215,7 @@ pub struct ChatRequest {
     /// The thread this chat lives in. Stored on the chat and inlined into
     /// the system prompt as a salience lens (name + memo + member URLs).
     #[serde(rename = "threadId", default)]
-    pub thread_id: Option<String>,
+    pub project_id: Option<String>,
     /// Optional active page context for AI page editing
     #[serde(rename = "activePage")]
     pub active_page: Option<ActivePageContext>,
@@ -237,7 +237,7 @@ pub struct ChatRequest {
     pub agent_mode: String,
     /// Retrieval scope for project chats: "open" (default — whole graph,
     /// project items up-weighted) or "scoped" (grounded — items only).
-    /// Ignored without a thread_id.
+    /// Ignored without a project_id.
     #[serde(rename = "chatMode", default = "default_chat_mode")]
     pub chat_mode: String,
     /// A temporary ("ghost") chat: nothing about it is written to the box.
@@ -947,7 +947,7 @@ async fn build_system_prompt(
     active_page: Option<&ActivePage>,
     timezone: Option<&str>,
     mode: &ChatMode,
-    thread_id: Option<&str>,
+    project_id: Option<&str>,
 ) -> SystemPrompt {
     use crate::api::assistant_profile::get_assistant_name;
     use crate::api::profile::get_display_name;
@@ -1001,7 +1001,7 @@ async fn build_system_prompt(
         active_page,
         timezone,
         mode,
-        thread_id,
+        project_id,
         &assistant_name,
         &user_name,
     )
@@ -1054,8 +1054,8 @@ async fn assemble_turn_request(
     history: &History,
 ) -> TurnRequest {
     let mut system =
-        build_system_prompt(pool, Some(chat_id), active_page, timezone, mode, history.thread_id.as_deref()).await;
-    if scoped && history.thread_id.is_some() {
+        build_system_prompt(pool, Some(chat_id), active_page, timezone, mode, history.project_id.as_deref()).await;
+    if scoped && history.project_id.is_some() {
         system.stable.push_str(SCOPED_CHAT_LINE);
         let at = system.blocks.iter().position(|b| b.in_tail).unwrap_or(system.blocks.len());
         system.blocks.insert(
@@ -1254,7 +1254,7 @@ async fn build_system_prompt_blocks(
     active_page: Option<&ActivePage>,
     timezone: Option<&str>,
     mode: &ChatMode,
-    thread_id: Option<&str>,
+    project_id: Option<&str>,
     assistant_name: &str,
     user_name: &str,
 ) -> (String, String, Vec<crate::agent::prompt_blocks::RenderedBlock>) {
@@ -1348,7 +1348,7 @@ async fn build_system_prompt_blocks(
         Block {
             meta: BlockMeta { tag: "active_project", author: Author::Ui, mood: Mood::Declarative, rung: 45, cadence: Cadence::Session },
             body: Box::pin(async move {
-                match thread_id {
+                match project_id {
                     Some(id) => build_project_context(pool, id).await,
                     None => None,
                 }
@@ -1557,11 +1557,11 @@ const MAX_PROJECT_ITEMS_INLINED: usize = 100;
 
 /// Build a context block for the active Project (room) the chat lives in.
 /// Returns None if the Project can't be loaded.
-async fn build_project_context(pool: &PgPool, thread_id: &str) -> Option<String> {
-    let detail = match crate::api::threads::get_thread(pool, thread_id).await {
+async fn build_project_context(pool: &PgPool, project_id: &str) -> Option<String> {
+    let detail = match crate::api::threads::get_thread(pool, project_id).await {
         Ok(d) => d,
         Err(e) => {
-            tracing::warn!("[chat] failed to load active project {}: {}", thread_id, e);
+            tracing::warn!("[chat] failed to load active project {}: {}", project_id, e);
             return None;
         }
     };
@@ -1837,7 +1837,7 @@ async fn chat_handler_inner(
         request,
         mode,
         model,
-        history.thread_id,
+        history.project_id,
         api_messages,
         msg_id,
         checkpoint_event,
@@ -1977,7 +1977,7 @@ fn chat_title(messages: &[UIMessage]) -> String {
 pub(crate) async fn store_user_turn(pool: &PgPool, request: &ChatRequest) {
     if !request.temporary && ensure_chat_row(pool, request).await {
         if let Err(e) =
-            crate::api::threads::set_chat_thread(pool, &request.chat_id, request.thread_id.as_deref()).await
+            crate::api::threads::set_chat_thread(pool, &request.chat_id, request.project_id.as_deref()).await
         {
             tracing::warn!("Failed to set chat project: {}", e);
         }
@@ -2147,7 +2147,7 @@ async fn compact_if_critical(pool: &PgPool, chat_id: &str, model: &str) -> Optio
 struct History {
     conversation_summary: Option<String>,
     summary_up_to_index: i64,
-    thread_id: Option<String>,
+    project_id: Option<String>,
     messages: Vec<ChatMessage>,
 }
 
@@ -2160,7 +2160,7 @@ async fn load_history(pool: &PgPool, request: &ChatRequest) -> Result<History, R
         return Ok(History {
             conversation_summary: None,
             summary_up_to_index: 0,
-            thread_id: request.thread_id.clone(),
+            project_id: request.project_id.clone(),
             messages: ghost_history(&request.messages),
         });
     }
@@ -2172,17 +2172,17 @@ async fn load_saved_history(pool: &PgPool, chat_id: &str) -> Result<History, Res
     // The room is read from the persisted row (single source of truth) so the
     // active-thread context always matches the binding, even if a stale
     // client sends a different per-message threadId; the create path has
-    // already bound a new chat from request.thread_id, so the row is current.
+    // already bound a new chat from request.project_id, so the row is current.
     //
-    // `thread_id` decodes as `Option<String>` on purpose: the column is
+    // `project_id` decodes as `Option<String>` on purpose: the column is
     // nullable (and the FK is ON DELETE SET NULL), so an unbound chat
     // legitimately reads NULL. A failed read is a 500, never a None: None
     // reads as "not in a project", so a swallowed error would silently unscope
     // a scoped chat — retrieval stops being hard-filtered and the answer
     // contract is dropped.
-    let (conversation_summary, summary_up_to_index, thread_id) =
+    let (conversation_summary, summary_up_to_index, project_id) =
         match sqlx::query_as::<_, (Option<String>, i64, Option<String>)>(
-            "SELECT conversation_summary, summary_up_to_index, thread_id FROM app_chats WHERE id = $1",
+            "SELECT conversation_summary, summary_up_to_index, project_id FROM app_chats WHERE id = $1",
         )
         .bind(chat_id)
         .fetch_one(pool)
@@ -2203,7 +2203,7 @@ async fn load_saved_history(pool: &PgPool, chat_id: &str) -> Result<History, Res
         }
     };
 
-    Ok(History { conversation_summary, summary_up_to_index, thread_id, messages })
+    Ok(History { conversation_summary, summary_up_to_index, project_id, messages })
 }
 
 /// Drive the turn's stream in its own task, pushing each line to the live
@@ -2300,7 +2300,7 @@ fn create_agent_stream(
     model: String,
     // The chat's project as the handler resolved it — from the row, not the
     // request — so the tools search the same project the prompt describes.
-    thread_id: Option<String>,
+    project_id: Option<String>,
     api_messages: Vec<serde_json::Value>,
     msg_id: String,
     // Emitted first when this turn compacted the chat before it started.
@@ -2351,7 +2351,7 @@ fn create_agent_stream(
         let context = ToolContext {
             page_id: request.active_page.as_ref().and_then(|p| p.page_id.clone()),
             user_id: None,
-            thread_id,
+            project_id,
             scope_mode: if request.chat_mode == "scoped" {
                 crate::search::ScopeMode::Exclusive
             } else {
@@ -3018,8 +3018,8 @@ mod live_project {
         let pool = PgPool::connect(&url).await.expect("dev database");
 
         let id: Option<String> = sqlx::query_scalar(
-            "SELECT thread_id FROM app_thread_items
-             GROUP BY thread_id ORDER BY count(*) DESC LIMIT 1",
+            "SELECT project_id FROM app_project_items
+             GROUP BY project_id ORDER BY count(*) DESC LIMIT 1",
         )
         .fetch_optional(&pool)
         .await
@@ -3053,7 +3053,7 @@ mod project_target {
     /// with no target says nothing about one.
     #[sqlx::test(migrations = "./migrations")]
     async fn the_block_carries_the_target(pool: PgPool) {
-        sqlx::query("INSERT INTO app_threads (id, name) VALUES ('nb_race', 'City marathon')")
+        sqlx::query("INSERT INTO app_projects (id, name) VALUES ('nb_race', 'City marathon')")
             .execute(&pool)
             .await
             .expect("seed a thread");
@@ -3061,7 +3061,7 @@ mod project_target {
         // The preamble names the tag, so look for a closed one.
         assert!(!block.contains("</target>"), "{block}");
 
-        sqlx::query("UPDATE app_threads SET target_on = '2027-04-12', target_span = 'week' WHERE id = 'nb_race'")
+        sqlx::query("UPDATE app_projects SET target_on = '2027-04-12', target_span = 'week' WHERE id = 'nb_race'")
             .execute(&pool)
             .await
             .expect("set a target");
@@ -3086,8 +3086,8 @@ mod live_prompt_audit {
         let pool = PgPool::connect(&url).await.expect("dev database");
 
         let project: Option<String> = sqlx::query_scalar(
-            "SELECT thread_id FROM app_thread_items
-             GROUP BY thread_id ORDER BY count(*) DESC LIMIT 1",
+            "SELECT project_id FROM app_project_items
+             GROUP BY project_id ORDER BY count(*) DESC LIMIT 1",
         )
         .fetch_optional(&pool)
         .await
@@ -3652,7 +3652,7 @@ mod active_page_tests {
             pages::CreatePageRequest {
                 title: "Trip".into(),
                 content: markdown.into(),
-                thread_id: None,
+                project_id: None,
                 icon: None,
                 icon_color: None,
                 cover_url: None,

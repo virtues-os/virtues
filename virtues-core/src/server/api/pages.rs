@@ -503,7 +503,7 @@ mod tests {
         let request = CreatePageRequest {
             title: "Trip".into(),
             content: content.into(),
-            thread_id: None,
+            project_id: None,
             icon: None,
             icon_color: None,
             cover_url: None,

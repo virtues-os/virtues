@@ -134,7 +134,7 @@ pub struct AssistantProfile {
     /// without a time (`crate::api::tasks::estimate_duration`).
     pub is_estimating_task_time: bool,
     /// Whether the morning pass runs at all (`crate::thread_pass`). Each
-    /// thread also has its own switch, `app_threads.is_suggesting`.
+    /// project also has its own switch, `app_projects.is_tracking`.
     pub is_suggesting: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,

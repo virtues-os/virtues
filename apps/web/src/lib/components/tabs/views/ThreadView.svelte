@@ -11,7 +11,7 @@
 
 	let { tab, active = false }: { tab: Tab; active?: boolean } = $props();
 
-	const threadId = $derived(tab.route.match(/^\/thread\/([^/?#]+)/)?.[1] ?? null);
+	const threadId = $derived(tab.route.match(/^\/project\/([^/?#]+)/)?.[1] ?? null);
 
 	// The store's copy, so a rename or a new mark from anywhere reaches the
 	// tab, whichever door opened it.

@@ -29,17 +29,17 @@ pub fn routes() -> Router<AppState> {
         .route("/api/tasks/:id/reminders/:reminder_id", delete(remove_reminder_handler))
         // TODO(2026-11-28): move to the thread routes in library.rs, which
         // another session had open when this was added.
-        .route("/api/threads/time", post(record_thread_time_handler))
-        .route("/api/threads/:id/previews", get(thread_previews_handler))
+        .route("/api/projects/time", post(record_thread_time_handler))
+        .route("/api/projects/:id/previews", get(thread_previews_handler))
 }
 
-/// GET /api/threads/:id/previews — the first words of each thing in the
+/// GET /api/projects/:id/previews — the first words of each thing in the
 /// thread, keyed by its url (`api::threads::thread_previews`).
 async fn thread_previews_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     api_response(crate::api::threads::thread_previews(state.db.pool(), &id).await)
 }
 
-/// POST /api/threads/time — spans of time spent in the app on threads'
+/// POST /api/projects/time — spans of time spent in the app on threads'
 /// tabs, which the week counts as time spent (`api::thread_week::record_time`).
 async fn record_thread_time_handler(
     State(state): State<AppState>,
@@ -48,7 +48,7 @@ async fn record_thread_time_handler(
     api_response(crate::api::thread_week::record_time(state.db.pool(), request).await.map(|stored| serde_json::json!({ "stored": stored })))
 }
 
-/// GET /api/tasks?status=open|closed|all&assignee=&thread_id=
+/// GET /api/tasks?status=open|closed|all&assignee=&project_id=
 async fn list_tasks_handler(
     State(state): State<AppState>,
     Query(filter): Query<ListFilter>,

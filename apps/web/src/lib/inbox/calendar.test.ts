@@ -82,7 +82,7 @@ describe('placeTasks', () => {
 });
 
 describe('weekEvents', () => {
-	const entry = (over: Partial<CalendarEntry>): CalendarEntry => ({ id: 'e', title: 'e', start_hour: 0, end_hour: 1, is_all_day: false, calendar_name: null, location_name: null, url: `/record/calendar_event/${over.id ?? 'e'}`, thread_id: null, ...over });
+	const entry = (over: Partial<CalendarEntry>): CalendarEntry => ({ id: 'e', title: 'e', start_hour: 0, end_hour: 1, is_all_day: false, calendar_name: null, location_name: null, url: `/record/calendar_event/${over.id ?? 'e'}`, project_id: null, ...over });
 	const week: CalendarWeek = {
 		start: '2026-11-23',
 		days: [
@@ -91,7 +91,7 @@ describe('weekEvents', () => {
 				zone: 'UTC',
 				events: [
 					entry({ id: 'trip', title: 'Lake trip', is_all_day: true, start_hour: 0, end_hour: 24 }),
-					entry({ id: 'e1', title: 'Lunch with Nick', start_hour: 13, end_hour: 14, thread_id: 'th1' }),
+					entry({ id: 'e1', title: 'Lunch with Nick', start_hour: 13, end_hour: 14, project_id: 'th1' }),
 					entry({ id: 'e2', title: 'Late show', start_hour: 0, end_hour: 1 }),
 					entry({ id: 'e3', title: 'Pick up the bread', start_hour: 15, end_hour: 15 }),
 				],

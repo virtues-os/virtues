@@ -27,7 +27,7 @@ import { NO_PERSON, NO_PLACE, type InboxItem } from './items';
 
 export const LENSES = ['threads', 'time', 'people', 'places'] as const;
 export type Lens = (typeof LENSES)[number];
-export const LENS_LABEL: Record<Lens, string> = { threads: 'Threads', time: 'Time', people: 'People', places: 'Places' };
+export const LENS_LABEL: Record<Lens, string> = { threads: 'Projects', time: 'Time', people: 'People', places: 'Places' };
 /** How far each layout tips toward you, in radians. */
 export const LENS_PITCH: readonly number[] = [0.2, 0.3, 0.55, 0.4];
 
@@ -161,7 +161,7 @@ export function skyPoints(weeks: Iterable<SkyWeek>): FieldPoint[] {
 	for (const w of weeks) {
 		const threadOf = new Map<string, string>();
 		for (const th of w.threads) {
-			const id = th.kind === 'thread' ? routeId(th.url, 'thread') : null;
+			const id = th.kind === 'project' ? routeId(th.url, 'project') : null;
 			if (!id) continue;
 			for (const m of th.moments) if (!threadOf.has(m)) threadOf.set(m, id);
 		}
@@ -195,8 +195,8 @@ export function skyThreads(weeks: Iterable<SkyWeek>): FieldThread[] {
 	const out = new Map<string, FieldThread>();
 	for (const w of weeks) {
 		for (const th of w.threads) {
-			const id = th.kind === 'thread' ? routeId(th.url, 'thread') : null;
-			if (id && !out.has(id)) out.set(id, { id, name: th.label || 'Untitled thread' });
+			const id = th.kind === 'project' ? routeId(th.url, 'project') : null;
+			if (id && !out.has(id)) out.set(id, { id, name: th.label || 'Untitled project' });
 		}
 	}
 	return [...out.values()];
@@ -294,7 +294,7 @@ export function buildField({ points: input, threads: known, start, end, monthNam
 	// Threads with a point, in the order given, then any the list did not name.
 	const used = new Set(input.map((p) => p.thread).filter((t): t is string => !!t));
 	const threads: FieldThread[] = known.filter((t) => used.has(t.id));
-	for (const id of used) if (!threads.some((t) => t.id === id)) threads.push({ id, name: 'Untitled thread' });
+	for (const id of used) if (!threads.some((t) => t.id === id)) threads.push({ id, name: 'Untitled project' });
 	const tIndex = new Map(threads.map((t, i) => [t.id, i]));
 	const K = threads.length;
 

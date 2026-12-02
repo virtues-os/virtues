@@ -81,7 +81,7 @@
 	<RefPicker
 		mode="single"
 		position={searchAt}
-		placeholder="Find a thread, person, place, organization or thing…"
+		placeholder="Find a project, person, place, organization or object…"
 		excludeIds={[...links.map(subjectUrl), ...(homeOf(task) ? [subjectUrl(homeOf(task)!)] : [])]}
 		filter={(e) => !!linkFromUrl(e.url)}
 		onSelect={found}

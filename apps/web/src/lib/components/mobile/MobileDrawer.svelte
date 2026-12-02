@@ -141,16 +141,16 @@
 	const OTHER_CAP = 8;
 	const activeChatId = $derived(activeRoute.startsWith("/chat/") ? activeRoute.slice("/chat/".length) : null);
 	const activeThreadId = $derived(
-		activeRoute.startsWith("/thread/")
-			? activeRoute.slice("/thread/".length)
-			: (chatSessions.sessions.find((s) => s.conversation_id === activeChatId)?.thread_id ?? null),
+		activeRoute.startsWith("/project/")
+			? activeRoute.slice("/project/".length)
+			: (chatSessions.sessions.find((s) => s.conversation_id === activeChatId)?.project_id ?? null),
 	);
 	// Every active thread in your order, the list the sidebar shows; All
 	// threads holds the rest (background and ended).
 	const threads = $derived(projectStore.projects.filter((p) => threadState(p) === "active"));
-	const otherChats = $derived(chatSessions.sessions.filter((s) => !s.thread_id).slice(0, OTHER_CAP));
+	const otherChats = $derived(chatSessions.sessions.filter((s) => !s.project_id).slice(0, OTHER_CAP));
 	function chatsIn(threadId: string) {
-		return chatSessions.sessions.filter((s) => s.thread_id === threadId).slice(0, THREAD_CHATS);
+		return chatSessions.sessions.filter((s) => s.project_id === threadId).slice(0, THREAD_CHATS);
 	}
 
 	function newChat() {
@@ -158,7 +158,7 @@
 	}
 </script>
 
-<nav class="drawer" aria-label="Threads and chats">
+<nav class="drawer" aria-label="Projects and chats">
 	{#if !searching}
 	<header class="mast">
 		<span class="mark-word">
@@ -190,13 +190,13 @@
 	<div class="list" class:faded={searching}>
 	<div class="body" bind:this={body} inert={searching}>
 		<div class="section">
-			<span>Threads</span>
-			<button class="more" onclick={() => go("/threads", "Threads")}>
-				All threads<Icon icon="mynaui:chevron-right" width={12} />
+			<span>Projects</span>
+			<button class="more" onclick={() => go("/projects", "Projects")}>
+				All projects<Icon icon="mynaui:chevron-right" width={12} />
 			</button>
 		</div>
 		{#each threads as t (t.id)}
-			{@const route = `/thread/${t.id}`}
+			{@const route = `/project/${t.id}`}
 			<button
 				class="row"
 				class:active={activeRoute === route}
@@ -221,7 +221,7 @@
 							{@render state(s.conversation_id)}
 						</button>
 					{:else}
-						<div class="empty">No chats in this thread yet.</div>
+						<div class="empty">No chats in this project yet.</div>
 					{/each}
 				</div>
 			{/if}
@@ -248,7 +248,7 @@
 				{@render state(s.conversation_id)}
 			</button>
 		{:else}
-			<div class="empty">Chats you start outside a thread collect here.</div>
+			<div class="empty">Chats you start outside a project collect here.</div>
 		{/each}
 	</div>
 	{#if searching}

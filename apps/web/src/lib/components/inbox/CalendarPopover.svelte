@@ -131,10 +131,10 @@
 					{/each}
 				</ul>
 			{:else}
-				<p class="meta">Nothing from this thread is in your Inbox.</p>
+				<p class="meta">Nothing from this project is in your Inbox.</p>
 			{/if}
 			<div class="acts">
-				<Button variant="secondary" onclick={onOpen}>Open thread</Button>
+				<Button variant="secondary" onclick={onOpen}>Open project</Button>
 			</div>
 		{/if}
 	</div>

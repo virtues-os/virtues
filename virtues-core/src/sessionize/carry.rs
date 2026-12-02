@@ -190,14 +190,14 @@ async fn move_thread_items(tx: &mut PgConnection, base: &str, old_id: &str, to: 
             let new = format!("{base}/{to}");
             let moved = "($2 || substr(a.url, length($1) + 1))";
             sqlx::query(&format!(
-                "DELETE FROM app_thread_items a WHERE {matches} \
-                 AND EXISTS (SELECT 1 FROM app_thread_items b WHERE b.thread_id = a.thread_id AND b.url = {moved})"
+                "DELETE FROM app_project_items a WHERE {matches} \
+                 AND EXISTS (SELECT 1 FROM app_project_items b WHERE b.project_id = a.project_id AND b.url = {moved})"
             ))
             .bind(&old)
             .bind(&new)
             .execute(&mut *tx)
             .await?;
-            sqlx::query(&format!("UPDATE app_thread_items a SET url = {moved} WHERE {matches}"))
+            sqlx::query(&format!("UPDATE app_project_items a SET url = {moved} WHERE {matches}"))
                 .bind(&old)
                 .bind(&new)
                 .execute(&mut *tx)
@@ -216,7 +216,7 @@ async fn move_thread_items(tx: &mut PgConnection, base: &str, old_id: &str, to: 
             .await?;
         }
         None => {
-            sqlx::query(&format!("DELETE FROM app_thread_items a WHERE {matches}"))
+            sqlx::query(&format!("DELETE FROM app_project_items a WHERE {matches}"))
                 .bind(&old)
                 .execute(&mut *tx)
                 .await?;
@@ -338,7 +338,7 @@ async fn forget_model_text(tx: &mut PgConnection, base: &str, ids: &[String], lo
     let routes: Vec<String> = ids.iter().map(|id| format!("{base}/{id}")).collect();
     let lost_routes: Vec<String> = lost_ids.iter().map(|id| format!("{base}/{id}")).collect();
     sqlx::query(
-        "UPDATE app_thread_items i SET reason = NULL \
+        "UPDATE app_project_items i SET reason = NULL \
          FROM unnest($1::text[]) r(url) \
          WHERE i.added_by = 'model' AND i.reason IS NOT NULL AND (i.url = r.url OR i.url LIKE r.url || '?%')",
     )
@@ -354,7 +354,7 @@ async fn forget_model_text(tx: &mut PgConnection, base: &str, ids: &[String], lo
     .execute(&mut *tx)
     .await?;
     sqlx::query(
-        "DELETE FROM app_thread_suggestions s \
+        "DELETE FROM app_project_suggestions s \
          WHERE s.status = 'open' AND s.source = 'arc' \
            AND EXISTS (SELECT 1 FROM jsonb_array_elements(s.evidence) e WHERE e->>'route' = ANY($1))",
     )

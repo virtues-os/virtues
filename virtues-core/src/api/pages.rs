@@ -252,7 +252,7 @@ impl PageLayout {
                 return Err(Error::InvalidInput(format!("a masthead names at most {MAX_SUBJECTS} subjects")));
             }
             if let Some(bad) = m.subjects.iter().find(|s| s.len() > MAX_SUBJECT_CHARS || !virtues_document::contract::is_route(s)) {
-                return Err(Error::InvalidInput(format!("a masthead subject is an app route like /thread/…, not \"{bad}\"")));
+                return Err(Error::InvalidInput(format!("a masthead subject is an app route like /project/…, not \"{bad}\"")));
             }
             let mut seen = std::collections::HashSet::new();
             if let Some(twice) = m.subjects.iter().find(|s| !seen.insert(s.as_str())) {
@@ -387,7 +387,7 @@ pub struct CreatePageRequest {
     #[serde(default)]
     pub content: String,
     #[serde(rename = "threadId")]
-    pub thread_id: Option<String>,  // Adds the new page to this thread (not stored on the page)
+    pub project_id: Option<String>,  // Adds the new page to this thread (not stored on the page)
     pub icon: Option<String>,
     pub icon_color: Option<String>,
     pub cover_url: Option<String>,
@@ -702,8 +702,8 @@ pub async fn list_pages(
                COALESCE((
                    SELECT json_agg(json_build_object('id', s.id, 'name', s.name)
                                    ORDER BY i.added_at)
-                   FROM app_thread_items i
-                   JOIN app_threads s ON s.id = i.thread_id
+                   FROM app_project_items i
+                   JOIN app_projects s ON s.id = i.project_id
                    WHERE i.url = '/page/' || p.id
                      AND s.deleted_at IS NULL AND s.archived_at IS NULL
                ), '[]'::json) AS threads,
@@ -885,7 +885,7 @@ async fn create_page_reporting_if(pool: &PgPool, req: CreatePageRequest, block_p
 /// empty document writes its own into it. Markdown the converter refuses
 /// creates nothing.
 ///
-/// If thread_id is provided, the page is added to that project.
+/// If project_id is provided, the page is added to that project.
 pub async fn create_page_as(
     pool: &PgPool,
     req: CreatePageRequest,
@@ -930,16 +930,16 @@ pub async fn create_page_as(
     .map_err(|e| Error::Database(format!("Failed to create page: {}", e)))?;
 
     // Auto-add the page as a member of the Project it was created in.
-    if let Some(thread_id) = &req.thread_id {
+    if let Some(project_id) = &req.project_id {
         let url = format!("/page/{}", page.id);
         if let Err(e) = crate::api::threads::add_thread_item(
             pool,
-            thread_id,
+            project_id,
             crate::api::threads::AddThreadItemRequest { url },
         )
         .await
         {
-            tracing::warn!("Failed to auto-add page to project {}: {}", thread_id, e);
+            tracing::warn!("Failed to auto-add page to project {}: {}", project_id, e);
             // Don't fail page creation if auto-add fails
         }
     }
@@ -1100,7 +1100,7 @@ fn get_entity_url(entity_type: &str, id: &str) -> String {
         "page" => format!("/page/{}", id),
         "source" => format!("/source/{}", id),
         "chat" => format!("/chat/{}", id),
-        "thread" => format!("/thread/{}", id),
+        "project" => format!("/project/{}", id),
         "file" => format!("/drive/{}", id),
         _ => format!("/{}/{}", entity_type, id),
     }
@@ -1185,8 +1185,8 @@ pub async fn search_refs(
         UNION ALL
         SELECT p.id, p.title as name, 'page' as entity_type, 'ri:file-text-line' as icon,
                NULL as mime_type,
-               (SELECT s.name FROM app_thread_items i
-                JOIN app_threads s ON s.id = i.thread_id
+               (SELECT s.name FROM app_project_items i
+                JOIN app_projects s ON s.id = i.project_id
                 WHERE i.url = '/page/' || p.id
                   AND s.deleted_at IS NULL AND s.archived_at IS NULL
                 ORDER BY i.added_at LIMIT 1) as detail,
@@ -1201,8 +1201,8 @@ pub async fn search_refs(
         SELECT c.id, c.title as name, 'chat' as entity_type,
                CASE WHEN c.icon LIKE 'ri:%' THEN c.icon ELSE 'ri:chat-3-line' END as icon,
                NULL as mime_type,
-               (SELECT s.name FROM app_thread_items i
-                JOIN app_threads s ON s.id = i.thread_id
+               (SELECT s.name FROM app_project_items i
+                JOIN app_projects s ON s.id = i.project_id
                 WHERE i.url = '/chat/' || c.id
                   AND s.deleted_at IS NULL AND s.archived_at IS NULL
                 ORDER BY i.added_at LIMIT 1) as detail,
@@ -1211,11 +1211,11 @@ pub async fn search_refs(
         FROM app_chats c
         WHERE c.title ILIKE $1 AND c.title <> '' AND c.deleted_at IS NULL
         UNION ALL
-        SELECT id, name, 'thread' as entity_type,
+        SELECT id, name, 'project' as entity_type,
                CASE WHEN icon LIKE 'ri:%' THEN icon ELSE 'ri:folder-line' END as icon,
                NULL as mime_type, NULL as detail, NULL as picture, created_at, updated_at,
                CASE WHEN name ILIKE $2 THEN 0 ELSE 1 END as relevance
-        FROM app_threads
+        FROM app_projects
         WHERE name ILIKE $1 AND deleted_at IS NULL
         ) refs
         WHERE ($5::text[] IS NULL OR entity_type = ANY($5))
@@ -2221,7 +2221,7 @@ mod tests {
             CreatePageRequest {
                 title: "Notes".into(),
                 content: content.into(),
-                thread_id: None,
+                project_id: None,
                 icon: None,
                 icon_color: None,
                 cover_url: None,
@@ -2279,7 +2279,7 @@ mod tests {
             label: Some("Insight report".into()),
             byline: Some("Written by your server".into()),
             records_through: Some("2030-01-08".parse().unwrap()),
-            subjects: vec!["/thread/nb_hall".into()],
+            subjects: vec!["/project/nb_hall".into()],
             abstract_text: Some("A short abstract.".into()),
             hidden: false,
         };
@@ -2451,7 +2451,7 @@ mod tests {
         CreatePageRequest {
             title: "Trip".into(),
             content: content.into(),
-            thread_id: None,
+            project_id: None,
             icon: None,
             icon_color: None,
             cover_url: None,

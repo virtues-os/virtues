@@ -30,7 +30,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/api/chats/title", post(generate_chat_title_handler))
         .route(
-            "/api/chats/:id/thread-suggestion/decline",
+            "/api/chats/:id/project-suggestion/decline",
             post(decline_thread_suggestion_handler),
         )
         .route("/api/chats/live", get(live_chats_handler))

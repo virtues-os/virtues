@@ -23,7 +23,7 @@ describe('the three homes route to their own tabs', () => {
 
 	it('opens a task under Tasks and the Threads page in List or Graph', () => {
 		expect(parseRoute('/task/task_abc')).toMatchObject({ type: 'task', entityId: 'task_abc' });
-		expect(parseRoute('/threads')).toMatchObject({ type: 'thread', normalizedRoute: '/threads' });
-		expect(parseRoute('/threads?view=graph')).toMatchObject({ type: 'thread', normalizedRoute: '/threads?view=graph' });
+		expect(parseRoute('/projects')).toMatchObject({ type: 'project', normalizedRoute: '/projects' });
+		expect(parseRoute('/projects?view=graph')).toMatchObject({ type: 'project', normalizedRoute: '/projects?view=graph' });
 	});
 });

@@ -727,7 +727,7 @@ pub async fn due_articles(pool: &sqlx::PgPool, limit: i64) -> Result<Vec<DueArti
                 update_requested_at IS NOT NULL
              OR last_written_at IS NULL
              OR last_written_at < now() - make_interval(days =>
-                  CASE WHEN subject_type IN ('year', 'thing') THEN 7 ELSE 30 END)
+                  CASE WHEN subject_type IN ('year', 'object') THEN 7 ELSE 30 END)
           )
         ORDER BY update_requested_at NULLS LAST, last_written_at NULLS FIRST
         LIMIT $1
@@ -764,7 +764,7 @@ pub async fn evidence_fingerprint(
     // the year would never be revised no matter how much was written beneath
     // it.
     let (refs, last_ref): (i64, Option<chrono::DateTime<chrono::Utc>>) =
-        if article.subject_type == "thing" {
+        if article.subject_type == "object" {
             // A thing has no refs and usually no dates, so there is no cheap
             // signal that its material grew: finding out would mean running the
             // agent's own searches, which is the expensive thing the gate
@@ -1418,7 +1418,7 @@ mod tests {
         // 0022). A kind the schema allows, the UI gives a room, and the editor
         // has no brief for is an article nothing will ever write — which is
         // how chapters sat with a seeded page and no second sentence.
-        for kind in ["year", "thing", "chapter", "person", "place", "organization"] {
+        for kind in ["year", "object", "chapter", "person", "place", "organization"] {
             assert!(brief_for(kind).is_some(), "{kind} has no brief");
             assert!(system_prompt(kind, &[]).is_ok(), "{kind} has no prompt");
         }

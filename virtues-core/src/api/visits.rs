@@ -26,7 +26,7 @@ pub const VISIT_RETENTION_DAYS: i64 = 90;
 /// Two opens of one record inside this window are one visit.
 const DEDUPE_WINDOW: &str = "1 minute";
 
-const KINDS: [&str; 4] = ["chat", "page", "thread", "skill"];
+const KINDS: [&str; 4] = ["chat", "page", "project", "skill"];
 
 /// How many records `recent` returns. The sidebar shows ten after it drops
 /// pinned and deleted records, so this leaves room for both.

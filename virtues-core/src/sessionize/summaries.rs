@@ -266,7 +266,7 @@ const REASON_MAX: usize = 140;
 /// Your active threads, in your order.
 async fn active_threads(pool: &PgPool) -> Result<Vec<ThreadHint>> {
     let rows = sqlx::query(
-        "SELECT id, name, instructions, is_adding_automatic FROM app_threads \
+        "SELECT id, name, instructions, is_adding_automatic FROM app_projects \
          WHERE state = 'active' AND deleted_at IS NULL AND archived_at IS NULL \
          ORDER BY sort_order, created_at LIMIT $1",
     )
@@ -329,7 +329,7 @@ async fn file_into_threads(
                 pool,
                 NewSuggestion {
                     kind: SuggestionKind::File,
-                    thread_id: Some(t.id.clone()),
+                    project_id: Some(t.id.clone()),
                     sentence: format!("File \u{201c}{label}\u{201d} here: {}", m.reason),
                     evidence: vec![Evidence { text: label.to_string(), route: url.clone() }],
                     payload: Payload { route: Some(url), ..Default::default() },
@@ -1013,7 +1013,7 @@ mod db_tests {
     #[sqlx::test]
     async fn a_match_files_into_an_automatic_thread_and_suggests_into_another(pool: PgPool) {
         for sql in [
-            "INSERT INTO app_threads (id, name, is_adding_automatic) VALUES ('t_auto', 'The lease', true), ('t_ask', 'Dinners', false)",
+            "INSERT INTO app_projects (id, name, is_adding_automatic) VALUES ('t_auto', 'The lease', true), ('t_ask', 'Dinners', false)",
         ] {
             sqlx::query(sql).execute(&pool).await.unwrap();
         }
@@ -1030,12 +1030,12 @@ mod db_tests {
         file_into_threads(&pool, "msess_1", "Planning dinner", &matches, &threads, &exchanges).await;
 
         let filed: Vec<(String, String, Option<String>)> =
-            sqlx::query_as("SELECT url, added_by, reason FROM app_thread_items WHERE thread_id = 't_auto'").fetch_all(&pool).await.unwrap();
+            sqlx::query_as("SELECT url, added_by, reason FROM app_project_items WHERE project_id = 't_auto'").fetch_all(&pool).await.unwrap();
         assert_eq!(filed, vec![("/conversation/msess_1?exchange=exch_1".into(), "model".into(), Some("about the deposit".into()))]);
         let suggested: Vec<(String, String)> =
-            sqlx::query_as("SELECT kind, thread_id FROM app_suggestions").fetch_all(&pool).await.unwrap();
+            sqlx::query_as("SELECT kind, project_id FROM app_suggestions").fetch_all(&pool).await.unwrap();
         assert_eq!(suggested, vec![("file".into(), "t_ask".into())]);
-        let none: i64 = sqlx::query_scalar("SELECT count(*) FROM app_thread_items WHERE thread_id = 't_ask'").fetch_one(&pool).await.unwrap();
+        let none: i64 = sqlx::query_scalar("SELECT count(*) FROM app_project_items WHERE project_id = 't_ask'").fetch_one(&pool).await.unwrap();
         assert_eq!(none, 0, "a thread not set to Automatic only gets a suggestion");
 
         // You take the filing out. A later title call that matches the same
@@ -1046,7 +1046,7 @@ mod db_tests {
         // The next title call matches the whole conversation this time.
         let whole = vec![ThreadMatch { thread: format!("T{auto}"), exchange: None, reason: "about the lease".into() }];
         file_into_threads(&pool, "msess_1", "Planning dinner", &whole, &threads, &exchanges).await;
-        let back: i64 = sqlx::query_scalar("SELECT count(*) FROM app_thread_items WHERE thread_id = 't_auto'").fetch_one(&pool).await.unwrap();
+        let back: i64 = sqlx::query_scalar("SELECT count(*) FROM app_project_items WHERE project_id = 't_auto'").fetch_one(&pool).await.unwrap();
         assert_eq!(back, 0, "a filing you took out stays out, for any part of the conversation");
     }
 

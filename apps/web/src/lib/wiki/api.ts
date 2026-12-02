@@ -393,14 +393,14 @@ export interface ThingApi {
 
 export async function listThings(): Promise<ThingApi[]> {
 	try {
-		return (await apiGet<ThingApi[]>('/wiki/things')) ?? [];
+		return (await apiGet<ThingApi[]>('/wiki/objects')) ?? [];
 	} catch (e) {
 		// A server from before things has no such route.
 		if (e instanceof ApiError && e.status === 404) {
-			throw new ApiError(404, "Your server doesn't have things yet. Update it to use them.", e.body, e.requestId);
+			throw new ApiError(404, "Your server doesn't have objects yet. Update it to use them.", e.body, e.requestId);
 		}
 		if (e instanceof ApiError) {
-			throw new ApiError(e.status, "Your server couldn't load your things. Try again.", e.body, e.requestId);
+			throw new ApiError(e.status, "Your server couldn't load your objects. Try again.", e.body, e.requestId);
 		}
 		throw e;
 	}
@@ -414,28 +414,28 @@ export interface ThingDetailApi extends ThingApi {
 }
 
 export function getThing(id: string): Promise<ThingDetailApi | null> {
-	return getOrNull<ThingDetailApi>(`/wiki/thing/${encodeURIComponent(id)}`);
+	return getOrNull<ThingDetailApi>(`/wiki/object/${encodeURIComponent(id)}`);
 }
 
 /** Only the person names one. The editor may not create a subject. */
 export function createThing(title: string): Promise<ThingApi> {
-	return send('POST', '/wiki/things', { title }, 'Could not name that');
+	return send('POST', '/wiki/objects', { title }, 'Could not name that');
 }
 
 export function updateThing(
 	id: string,
 	fields: Partial<Pick<ThingApi, 'title' | 'summary' | 'started_at' | 'ended_at'>>
 ): Promise<ThingApi> {
-	return send('PUT', `/wiki/thing/${encodeURIComponent(id)}`, fields, 'Could not save that');
+	return send('PUT', `/wiki/object/${encodeURIComponent(id)}`, fields, 'Could not save that');
 }
 
 export async function deleteThing(id: string): Promise<void> {
-	await send('DELETE', `/wiki/thing/${encodeURIComponent(id)}`, undefined, 'Could not remove that');
+	await send('DELETE', `/wiki/object/${encodeURIComponent(id)}`, undefined, 'Could not remove that');
 }
 
 /** Give a thing a page, seeded with their words for the editor to fill. */
 export async function startThingArticle(id: string): Promise<void> {
-	await send('POST', `/wiki/thing/${encodeURIComponent(id)}/article`, undefined, 'Could not start that page');
+	await send('POST', `/wiki/object/${encodeURIComponent(id)}/article`, undefined, 'Could not start that page');
 }
 
 /** Correct a chapter — a boundary, a name, or the sentence about why it ended. */

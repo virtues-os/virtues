@@ -89,7 +89,7 @@ export const SETTINGS: readonly Setting[] = [
 	{ id: 'employer', title: 'Where you work', section: 'you', kind: 'control', words: ['employer', 'company', 'job'], route: '/virtues/profile' },
 	{ id: 'home', title: 'Location', section: 'you', kind: 'control', words: ['home', 'time zone', 'timezone', 'city', 'where you live'], route: '/virtues/profile' },
 	{ id: 'units', title: 'Units', section: 'you', kind: 'control', words: ['miles', 'kilometres', 'kilometers', 'km', 'fahrenheit', 'celsius', 'metric', 'imperial', 'pounds', 'temperature', 'distance'], route: '/virtues/profile' },
-	{ id: 'start-with', title: 'What brings you here', section: 'you', kind: 'control', words: ['start with', 'first', 'welcome', 'why you are here', 'insights', 'days', 'threads', 'numbers', 'ownership', 'taking my life back'], route: '/virtues/profile' },
+	{ id: 'start-with', title: 'What brings you here', section: 'you', kind: 'control', words: ['start with', 'first', 'welcome', 'why you are here', 'insights', 'days', 'projects', 'threads', 'numbers', 'ownership', 'taking my life back'], route: '/virtues/profile' },
 
 	// The assistant
 	{ id: 'assistant-name', title: "{name}'s name", section: 'assistant', kind: 'control', words: ['assistant', 'rename', 'call it'], route: '/virtues/assistant' },

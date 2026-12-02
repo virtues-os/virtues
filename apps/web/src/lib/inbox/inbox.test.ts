@@ -17,7 +17,7 @@ function task(over: Partial<Task>): Task {
 		status: 'open',
 		due_on: null,
 		planned_at: null,
-		thread_id: null,
+		project_id: null,
 		origin: 'owner',
 		source_url: null,
 		sort_order: 0,
@@ -55,7 +55,7 @@ describe('buildItems', () => {
 		key: 'clash:a:b',
 		kind: 'clash',
 		text: 'Bike shop pickup and Garden center visit overlap on Saturday.',
-		subjects: ['/thread/t_bike', '/thread/t_garden'],
+		subjects: ['/project/t_bike', '/project/t_garden'],
 		about: 'Fix the bike',
 		when: 'Saturday at 10:00 AM',
 		action: 'See the day',
@@ -66,7 +66,7 @@ describe('buildItems', () => {
 
 	it('lists what your server needs first, then by ring', () => {
 		const items = buildItems({
-			tasks: [task({ id: 'a', due_on: '2026-03-13' }), task({ id: 'b', title: 'Buy seed trays', due_on: '2026-03-12', thread_id: 't_garden' })],
+			tasks: [task({ id: 'a', due_on: '2026-03-13' }), task({ id: 'b', title: 'Buy seed trays', due_on: '2026-03-12', project_id: 't_garden' })],
 			notes: [note],
 			attention: [alert],
 			active: new Set(['t_garden']),
@@ -122,7 +122,7 @@ describe('buildItems', () => {
 			brief: 'You wrote to the bike shop twice and put the ride on your calendar.',
 			evidence: [{ text: 'Spring ride, Saturday', route: '/day/2026-03-14' }],
 		});
-		expect(suggested).toMatchObject({ key: 'suggest:tsug_1', title: 'Fix the bike before the spring ride', meta: 'Suggested thread', glyph: 'mynaui:layers-three' });
+		expect(suggested).toMatchObject({ key: 'suggest:tsug_1', title: 'Fix the bike before the spring ride', meta: 'Suggested project', glyph: 'mynaui:layers-three' });
 		for (const arrange of ['time', 'threads', 'people', 'places'] as const) {
 			const sections = shape(sectionsOf(items, arrange, { suggestions: [suggested] }));
 			expect(sections[0]).toEqual(['Triage', ['suggest:tsug_1']]);
@@ -133,7 +133,7 @@ describe('buildItems', () => {
 	it('holds a task with no place under Triage until it gets one or is kept as it is', () => {
 		const sorted = (over: Partial<Task>) => sectionsOf(buildItems({ tasks: [task({ id: 'loose', title: 'Sharpen the kitchen knives', is_triaged: false, ...over })], notes: [], attention: [], active: new Set(['t_bike']), now: NOW }), 'time')[0].name;
 		expect(sorted({})).toBe('Triage');
-		expect(sorted({ thread_id: 't_bike' })).toBe('Later');
+		expect(sorted({ project_id: 't_bike' })).toBe('Later');
 		expect(sorted({ person_id: 'p_nick' })).toBe('Later');
 		expect(sorted({ due_on: '2026-03-12' })).toBe('Today');
 		expect(sorted({ is_triaged: true })).toBe('Later');
@@ -151,7 +151,7 @@ describe('buildItems', () => {
 		expect(about(['/task/call'], 'people')).toBe('Nick');
 		expect(about(['/place/pl_shop'], 'places')).toBe('Bike shop');
 		// A thread has no person or place of its own.
-		expect(about(['/thread/t_bike'], 'people')).toBe('No person');
+		expect(about(['/project/t_bike'], 'people')).toBe('No person');
 		expect(about(['/task/call'], 'places')).toBe('No place');
 	});
 
@@ -178,11 +178,11 @@ describe('buildItems', () => {
 	it('arranges your things by thread in the order the threads are given, with what your server needs last', () => {
 		const items = buildItems({
 			tasks: [
-				task({ id: 'bike', title: 'True the front wheel', thread_id: 't_bike' }),
-				task({ id: 'beds', title: 'Plan the beds', thread_id: 't_garden', due_on: '2026-03-12' }),
-				task({ id: 'trays', title: 'Buy seed trays', thread_id: 't_garden' }),
+				task({ id: 'bike', title: 'True the front wheel', project_id: 't_bike' }),
+				task({ id: 'beds', title: 'Plan the beds', project_id: 't_garden', due_on: '2026-03-12' }),
+				task({ id: 'trays', title: 'Buy seed trays', project_id: 't_garden' }),
 				task({ id: 'loose', title: 'Sharpen the kitchen knives' }),
-				task({ id: 'old', title: 'Sell the trailer', thread_id: 't_gone' }),
+				task({ id: 'old', title: 'Sell the trailer', project_id: 't_gone' }),
 			],
 			notes: [note],
 			attention: [alert],
@@ -199,7 +199,7 @@ describe('buildItems', () => {
 			// What your server noticed about a thread's task is listed with the thread.
 			['Fix the bike', ['note:clash:a:b', 'task:bike']],
 			// A thread that is not active counts as none.
-			['No thread', ['task:old', 'task:loose']],
+			['No project', ['task:old', 'task:loose']],
 			['Your server', ['attention:backup']],
 		]);
 		// A thread's section names its thread, so its heading can open it.
@@ -211,9 +211,9 @@ describe('buildItems', () => {
 			sectionsOf(
 				buildItems({
 					tasks: [
-						task({ id: 'far', title: 'Buy seed trays', thread_id: 't_garden', due_on: '2026-03-30', sort_order: orders[0] }),
-						task({ id: 'near', title: 'Plan the beds', thread_id: 't_garden', due_on: '2026-03-12', sort_order: orders[1] }),
-						task({ id: 'none', title: 'Sharpen the spade', thread_id: 't_garden', sort_order: orders[2] }),
+						task({ id: 'far', title: 'Buy seed trays', project_id: 't_garden', due_on: '2026-03-30', sort_order: orders[0] }),
+						task({ id: 'near', title: 'Plan the beds', project_id: 't_garden', due_on: '2026-03-12', sort_order: orders[1] }),
+						task({ id: 'none', title: 'Sharpen the spade', project_id: 't_garden', sort_order: orders[2] }),
 					],
 					notes: [],
 					attention: [],
@@ -270,7 +270,7 @@ describe('buildItems', () => {
 		const items = buildItems({
 			tasks: [
 				task({ id: 'call', title: 'Call about the recipe', person_id: 'p_nick' }),
-				task({ id: 'ladder', title: 'Return the ladder', thread_id: 't_bike', also_about: [{ kind: 'person', id: 'p_david' }, { kind: 'place', id: 'pl_shop' }] }),
+				task({ id: 'ladder', title: 'Return the ladder', project_id: 't_bike', also_about: [{ kind: 'person', id: 'p_david' }, { kind: 'place', id: 'pl_shop' }] }),
 				task({ id: 'trays', title: 'Buy seed trays', place_id: 'pl_garden' }),
 				task({ id: 'loose', title: 'Sharpen the kitchen knives' }),
 			],
@@ -322,7 +322,7 @@ describe('buildItems', () => {
 	it('files a note under its first thread, and shows a thread that is not active as none', () => {
 		const active = buildItems({ tasks: [], notes: [note], attention: [], active: new Set(['t_bike']), now: NOW });
 		expect(active[0].threadId).toBe('t_bike');
-		const parked = buildItems({ tasks: [task({ thread_id: 't_bike' })], notes: [], attention: [], active: new Set(), now: NOW });
+		const parked = buildItems({ tasks: [task({ project_id: 't_bike' })], notes: [], attention: [], active: new Set(), now: NOW });
 		expect(parked[0].threadId).toBeNull();
 	});
 });
@@ -558,12 +558,12 @@ describe('a change your server suggests', () => {
 	};
 
 	it('names its thread when it is about one', () => {
-		const item = changeItem({ ...change, thread_id: 't_house', thread_name: 'House' });
+		const item = changeItem({ ...change, project_id: 't_house', project_name: 'House' });
 		expect([item.meta, item.threadId]).toEqual(['House', 't_house']);
 	});
 
 	it('says nothing about a thread when it is about none', () => {
-		const item = changeItem({ ...change, thread_id: null, thread_name: null });
+		const item = changeItem({ ...change, project_id: null, project_name: null });
 		expect([item.title, item.meta, item.threadId]).toEqual([change.sentence, '', null]);
 	});
 });
@@ -660,7 +660,7 @@ describe('the Inbox holds only what waits on you now', () => {
 		sender: '+15125550101',
 		title: 'Does Sunday still work?',
 		occurred_at: '2026-03-12T09:00:00Z',
-		thread_id: null,
+		project_id: null,
 		why: 'Here because Maya asked you something and you have not replied.',
 		brought: false,
 		open_url: 'sms:+15125550101',
@@ -691,7 +691,7 @@ describe('the Inbox holds only what waits on you now', () => {
 	});
 
 	it('homes a waiting item in its thread only while the thread is active', () => {
-		const w = waiting({ thread_id: 'thr_run' });
+		const w = waiting({ project_id: 'thr_run' });
 		expect(waitingItem(w, new Set(['thr_run'])).threadId).toBe('thr_run');
 		expect(waitingItem(w, new Set()).threadId).toBeNull();
 		expect(waitingItem(waiting({ kind: 'invite' }), new Set()).glyph).toBe('mynaui:calendar');

@@ -162,7 +162,7 @@ export function weekEvents(week: CalendarWeek, active: ReadonlySet<string>): { t
 		const hours: Block[] = [];
 		const whole: Block[] = [];
 		for (const e of d.events) {
-			const threadId = e.thread_id && active.has(e.thread_id) ? e.thread_id : null;
+			const threadId = e.project_id && active.has(e.project_id) ? e.project_id : null;
 			const base = { key: `${d.date}|event:${e.id}`, day: d.date, title: e.title, url: e.url, threadId };
 			if (e.is_all_day) {
 				whole.push({ ...base, start: -1, end: -1 });

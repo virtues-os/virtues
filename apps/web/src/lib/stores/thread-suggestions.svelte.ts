@@ -30,14 +30,14 @@ class ThreadSuggestionsStore {
 		try {
 			const made = await acceptThreadSuggestion(s.id);
 			void projectStore.load();
-			toast('Thread started', {
+			toast('Project started', {
 				description: s.name,
 				action: { label: 'Open', onClick: () => windowShellStore.openTabFromRoute(made.route, { label: s.name, focusExisting: true }) },
 			});
 		} catch (e) {
 			console.error('[thread-suggestions] start failed:', e);
 			this.putBack(s, before);
-			toast.error("Your server couldn't start that thread", { description: 'The suggestion is still here. Try again' });
+			toast.error("Your server couldn't start that project", { description: 'The suggestion is still here. Try again' });
 		}
 	}
 

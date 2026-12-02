@@ -98,7 +98,7 @@
 			});
 			return;
 		}
-		const thread = d.subjects.find((s) => s.startsWith('/thread/'))?.slice('/thread/'.length) ?? null;
+		const thread = d.subjects.find((s) => s.startsWith('/project/'))?.slice('/project/'.length) ?? null;
 		askVirtues(`/insight-report Write up this insight as a report: [${d.text.replace(/[[\]]/g, "")}](/insight/${encodeURIComponent(d.key)})`, thread);
 	}
 
@@ -211,7 +211,7 @@
 				event: e,
 				left: pct(starts[i]),
 				width: pct(ends[i]) - pct(starts[i]),
-				color: projectColor({ id: e.thread_id, accent_color: e.thread_color }),
+				color: projectColor({ id: e.project_id, accent_color: e.project_color }),
 			})),
 			over: overTo > overFrom ? { left: pct(overFrom), width: pct(overTo) - pct(overFrom) } : null,
 		};
@@ -221,11 +221,11 @@
 		if (!detail) return [];
 		if (detail.events.length) {
 			const seen = new Map<string, NoteEvent>();
-			for (const e of detail.events) if (!seen.has(e.thread_id)) seen.set(e.thread_id, e);
-			return [...seen.values()].map((e) => ({ id: e.thread_id, name: e.thread_name, icon: e.thread_icon, accent_color: e.thread_color }));
+			for (const e of detail.events) if (!seen.has(e.project_id)) seen.set(e.project_id, e);
+			return [...seen.values()].map((e) => ({ id: e.project_id, name: e.project_name, icon: e.project_icon, accent_color: e.project_color }));
 		}
 		return detail.task
-			? [{ id: detail.task.thread_id, name: detail.task.thread_name, icon: null, accent_color: null }]
+			? [{ id: detail.task.project_id, name: detail.task.project_name, icon: null, accent_color: null }]
 			: [];
 	});
 </script>
@@ -279,7 +279,7 @@
 									<button class="event" onclick={() => windowShellStore.openRouteBeside(`/record/calendar_event/${e.id}`)}>
 										<Icon icon="atlas:calendar" width="16" />
 										<span class="event-title">{e.title}</span>
-										<span class="event-thread">{e.thread_name}</span>
+										<span class="event-thread">{e.project_name}</span>
 										<span class="event-when">{span(e)}</span>
 									</button>
 								</li>
@@ -293,7 +293,7 @@
 								<button class="event" onclick={() => windowShellStore.openRouteBeside(`/task/${detail?.task?.id}`)}>
 									<span class="ring" aria-hidden="true"></span>
 									<span class="event-title">{detail.task.title}</span>
-									<span class="event-thread">{detail.task.thread_name}</span>
+									<span class="event-thread">{detail.task.project_name}</span>
 									<span class="event-when">{detail.when}</span>
 								</button>
 							</li>
@@ -373,7 +373,7 @@
 					<PreviewRow
 						icon={threadIcon(t)}
 						iconColor={projectColor(t)}
-						onclick={() => windowShellStore.openTabFromRoute(`/thread/${t.id}`, { label: t.name, focusExisting: true })}
+						onclick={() => windowShellStore.openTabFromRoute(`/project/${t.id}`, { label: t.name, focusExisting: true })}
 					>
 						{t.name}
 					</PreviewRow>
@@ -452,7 +452,7 @@
 					<dt>About</dt>
 					<dd>
 						{#each threads as t (t.id)}
-							<button class="thread-link" onclick={() => windowShellStore.openTabFromRoute(`/thread/${t.id}`, { label: t.name, focusExisting: true })}>
+							<button class="thread-link" onclick={() => windowShellStore.openTabFromRoute(`/project/${t.id}`, { label: t.name, focusExisting: true })}>
 								<ProjectGlyph project={t} size={16} tinted />
 								<span>{t.name}</span>
 							</button>

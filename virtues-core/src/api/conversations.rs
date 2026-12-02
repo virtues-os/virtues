@@ -137,8 +137,8 @@ pub struct InThread {
 /// `/browsing/<id>`), or any of its exchanges.
 pub(crate) async fn in_threads(pool: &PgPool, route: &str) -> Result<Vec<InThread>> {
     let rows = sqlx::query(
-        "SELECT DISTINCT ON (t.id) t.id, t.name, i.reason FROM app_thread_items i \
-         JOIN app_threads t ON t.id = i.thread_id AND t.deleted_at IS NULL \
+        "SELECT DISTINCT ON (t.id) t.id, t.name, i.reason FROM app_project_items i \
+         JOIN app_projects t ON t.id = i.project_id AND t.deleted_at IS NULL \
          WHERE i.url = $1 OR i.url LIKE $1 || '?%' \
          ORDER BY t.id, i.added_by = 'model'",
     )
@@ -1161,8 +1161,8 @@ mod db_tests {
         let [night, morning] = <[String; 2]>::try_from(ids(&pool).await).unwrap();
 
         // You filed the morning in a thread, and one of its exchanges too.
-        sqlx::query("INSERT INTO app_threads (id, name) VALUES ('t_1', 'Late nights')").execute(&pool).await.unwrap();
-        sqlx::query("INSERT INTO app_thread_items (thread_id, url, sort_order, role, added_by) VALUES ('t_1', $1, 0, 'library', 'user')")
+        sqlx::query("INSERT INTO app_projects (id, name) VALUES ('t_1', 'Late nights')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO app_project_items (project_id, url, sort_order, role, added_by) VALUES ('t_1', $1, 0, 'library', 'user')")
             .bind(format!("/conversation/{morning}"))
             .execute(&pool)
             .await
@@ -1185,7 +1185,7 @@ mod db_tests {
         assert_eq!(resolve(&pool, &morning).await.unwrap(), (Kind::Messages, night.clone()), "the merged id redirects");
         let merged = get_conversation(&pool, &morning).await.unwrap();
         assert_eq!(merged.id, night);
-        let url: String = sqlx::query_scalar("SELECT url FROM app_thread_items").fetch_one(&pool).await.unwrap();
+        let url: String = sqlx::query_scalar("SELECT url FROM app_project_items").fetch_one(&pool).await.unwrap();
         assert_eq!(url, format!("/conversation/{night}"), "the thread item moved with the merge");
         assert_eq!(merged.threads, vec![InThread { id: "t_1".into(), name: "Late nights".into(), reason: None }]);
     }

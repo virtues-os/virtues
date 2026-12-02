@@ -2,7 +2,7 @@
 //!
 //! A pin is a single URL pointer you chose to keep in the sidebar's
 //! "Pinned" section: a chat, page, thread, day, person or external URL.
-//! Distinct from thread membership (`app_thread_items`): a pin is global to
+//! Distinct from thread membership (`app_project_items`): a pin is global to
 //! your sidebar, not scoped to a thread.
 //!
 //! Same URL convention as the rest of the app: `/person/per_xxx`,
@@ -68,7 +68,7 @@ pub async fn resolve_pins(db: &PgPool, pins: Vec<Pin>) -> Result<Vec<PinView>> {
     let mut out = Vec::with_capacity(pins.len());
     for pin in pins {
         let Some(found) = identities.get(&pin.url) else { continue };
-        let owned = matches!(found.kind.as_str(), "chat" | "page" | "thread");
+        let owned = matches!(found.kind.as_str(), "chat" | "page" | "project");
         if owned && found.state != "live" {
             continue;
         }

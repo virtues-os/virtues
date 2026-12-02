@@ -563,13 +563,13 @@
 				</dd>
 			{/if}
 
-			<dt>Thread</dt>
+			<dt>Project</dt>
 			<dd>
 				{#if closed}
-					<span class="plain">{home ? subjectName(home) : 'No thread'}</span>
+					<span class="plain">{home ? subjectName(home) : 'No project'}</span>
 				{:else}
 					<span class="chip" class:bare={!home}>
-						<TaskHome {task} bind:open={threadOpen} onSave={(p) => save(p, "Your server couldn't move that")} plain showIcon label={home ? undefined : 'No thread'} />
+						<TaskHome {task} bind:open={threadOpen} onSave={(p) => save(p, "Your server couldn't move that")} plain showIcon label={home ? undefined : 'No project'} />
 					</span>
 				{/if}
 			</dd>

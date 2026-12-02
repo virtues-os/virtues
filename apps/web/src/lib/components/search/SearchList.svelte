@@ -329,7 +329,7 @@
 			<span class="row-label">{item.command.label}</span>
 			{#if item.command.shortcut}<kbd>{item.command.shortcut}</kbd>{/if}
 		{:else if item.kind === "record"}
-			{#if item.record.kind === "thread"}
+			{#if item.record.kind === "project"}
 				<span class="glyph-slot"><ProjectGlyph project={item.record.project} size={16} /></span>
 			{:else}
 				<Icon icon={RECORD_GLYPH[item.record.kind]} width="16" class="row-icon" />

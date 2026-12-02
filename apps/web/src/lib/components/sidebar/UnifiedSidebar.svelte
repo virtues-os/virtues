@@ -99,7 +99,7 @@
 				// T reopens a closed tab, so a thread takes H.
 				id: "thread.new",
 				keys: "mod+shift+h",
-				label: "New thread",
+				label: "New project",
 				group: "Create",
 				run: () => newProject((route, label) => windowShellStore.openTabFromRoute(route, { label })),
 			},

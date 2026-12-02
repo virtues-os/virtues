@@ -351,15 +351,15 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	},
 
 	// ========================================================================
-	// THING NAMESPACE: /thing/{id}
+	// THING NAMESPACE: /object/{id}
 	//
 	// The list is the wiki's Things room, `/wiki/things`, so the bare path
 	// opens that room.
 	// ========================================================================
-	thing: {
-		match: (path) => path === '/thing' || /^\/thing\/[^/]+$/.test(path),
+	object: {
+		match: (path) => path === '/object' || /^\/object\/[^/]+$/.test(path),
 		parse: (path) => {
-			if (path === '/thing') {
+			if (path === '/object') {
 				return {
 					type: 'wiki',
 					label: 'Wiki',
@@ -367,23 +367,23 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 					normalizedRoute: '/wiki/things',
 				};
 			}
-			const match = path.match(/^\/thing\/([^/]+)$/);
+			const match = path.match(/^\/object\/([^/]+)$/);
 			return {
-				type: 'thing',
-				label: 'Thing',
+				type: 'object',
+				label: 'Object',
 				icon: 'atlas:things',
 				entityId: match?.[1],
 			};
 		},
-		serialize: (id) => id || 'thing',
+		serialize: (id) => id || 'object',
 		deserialize: (serialized) => {
-			if (serialized && serialized !== 'thing') {
-				return `/thing/${serialized}`;
+			if (serialized && serialized !== 'object') {
+				return `/object/${serialized}`;
 			}
 			return '/wiki/things';
 		},
 		icon: 'atlas:things',
-		defaultLabel: 'Things',
+		defaultLabel: 'Objects',
 		component: WikiView,
 		detailComponent: WikiDetailView,
 	},
@@ -433,7 +433,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 		component: PasswordsView,
 	},
 
-	// BOOKMARK DETAIL: /bookmark/{id} — singular, matching /thread/{id}.
+	// BOOKMARK DETAIL: /bookmark/{id} — singular, matching /project/{id}.
 	bookmark: {
 		match: (path) => /^\/bookmark\/.+$/.test(path),
 		parse: (path) => ({
@@ -521,7 +521,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	},
 
 	// ========================================================================
-	// THREAD NAMESPACE: /threads (the door), /thread/{id} (a thread's page)
+	// THREAD NAMESPACE: /projects (the door), /project/{id} (a thread's page)
 	//
 	// A thread is something happening that you follow. It holds tasks, filed
 	// chats, pages, files and records.
@@ -529,23 +529,23 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	// the Project* types in api/client.ts to thread names once the files that
 	// import them hold no other session's uncommitted work.
 	//
-	// `/threads` is the list of every thread, and `/threads?view=graph` its
+	// `/projects` is the list of every thread, and `/projects?view=graph` its
 	// Graph. Tasks live at `/tasks`.
 	// ========================================================================
-	thread: {
+	project: {
 		match: (path) =>
-			path === '/threads' ||
-			path === '/thread' ||
-			/^\/thread\/[^/]+$/.test(path),
+			path === '/projects' ||
+			path === '/project' ||
+			/^\/project\/[^/]+$/.test(path),
 		parse: (path, params) => {
-			if (!/^\/thread\/[^/]+$/.test(path)) {
+			if (!/^\/project\/[^/]+$/.test(path)) {
 				const query = params?.get('view') === 'graph' ? '?view=graph' : '';
-				return { type: 'thread', label: 'Threads', icon: THREAD_ICON, normalizedRoute: `/threads${query}` };
+				return { type: 'project', label: 'Projects', icon: THREAD_ICON, normalizedRoute: `/projects${query}` };
 			}
-			const match = path.match(/^\/thread\/([^/]+)$/);
+			const match = path.match(/^\/project\/([^/]+)$/);
 			return {
-				type: 'thread',
-				label: 'Thread',
+				type: 'project',
+				label: 'Project',
 				icon: THREAD_ICON,
 				entityId: match?.[1],
 			};
@@ -553,11 +553,11 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 		// Prefixed like `bookmark_`, not bare like `person_…`: a bare `nb_…` id
 		// has no tab type in front of it, so `deserializeTab` read it as type
 		// "nb" and every thread tab restored as Home.
-		serialize: (id) => (id ? `thread_${id}` : 'threads'),
+		serialize: (id) => (id ? `project_${id}` : 'projects'),
 		deserialize: (serialized) =>
-			serialized.startsWith('thread_') ? `/thread/${serialized.slice(7)}` : '/threads',
+			serialized.startsWith('project_') ? `/project/${serialized.slice(8)}` : '/projects',
 		icon: THREAD_ICON,
-		defaultLabel: 'Threads',
+		defaultLabel: 'Projects',
 		component: ThreadsView,
 		detailComponent: ThreadView,
 	},
@@ -1129,8 +1129,8 @@ export function parseRoute(route: string): ParsedRoute {
 		'person',
 		'place',
 		'org',
-		'thing',
-		'thread',
+		'object',
+		'project',
 		'task',
 		'insight',
 		// Detail before the room: /bookmark/{id} and /bookmarks are distinct

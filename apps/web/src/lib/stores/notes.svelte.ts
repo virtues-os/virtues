@@ -53,7 +53,7 @@ class NotesStore {
 		}
 	}
 
-	/** The notes about a route (`/thread/…`, `/task/…`). */
+	/** The notes about a route (`/project/…`, `/task/…`). */
 	about(url: string): Note[] {
 		return this.items.filter((n) => n.subjects.includes(url));
 	}

@@ -57,7 +57,7 @@ pub struct AgentLoopResult {
 /// skill spend visible in the Usage tab at all, and what the per-run ceiling
 /// is checked against.
 ///
-/// `thread_id` is the thread a pass of an `each: thread` skill is about, which
+/// `project_id` is the thread a pass of an `each: thread` skill is about, which
 /// the thread pass's write tools act on (`tools::thread_pass`).
 ///
 /// The owner's home time zone, when the profile has one.
@@ -88,7 +88,7 @@ pub async fn run_agent_loop(
     context: Option<&str>,
     run_id: &str,
     message: Option<&str>,
-    thread_id: Option<&str>,
+    project_id: Option<&str>,
     add_only: bool,
     sources: Option<Vec<String>>,
 ) -> Result<AgentLoopResult> {
@@ -137,7 +137,7 @@ pub async fn run_agent_loop(
         own_skill: crate::skill_templates::dir_for_skill_id(skill_id)
             .and_then(|d| d.rsplit('/').next().map(str::to_string)),
         skill_run_id: Some(run_id.to_string()),
-        thread_id: thread_id.map(str::to_string),
+        project_id: project_id.map(str::to_string),
         // A run is a turn: what it reads of a page serves it, not a later run
         // that sees this one's results only as clipped replays.
         turn: Some(crate::api::chat::generate_id()),

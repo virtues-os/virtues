@@ -118,7 +118,7 @@ async fn changed_since(
     pool: &sqlx::PgPool,
     article: &virtues::api::wiki_editor::DueArticle,
 ) -> Result<String> {
-    if article.subject_type == "thing" {
+    if article.subject_type == "object" {
         // No record references a thing, so there is nothing to hand over, and
         // saying "new records reference this" would be false.
         return Ok("Nothing is gathered for a thing. Its material is wherever the \

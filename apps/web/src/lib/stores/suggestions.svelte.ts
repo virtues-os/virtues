@@ -31,7 +31,7 @@ class SuggestionsStore {
 		try {
 			await acceptSuggestion(s.id);
 			if (s.kind !== 'task') void projectStore.load();
-			toast(DONE[s.kind], { description: s.thread_name ?? undefined });
+			toast(DONE[s.kind], { description: s.project_name ?? undefined });
 		} catch (e) {
 			console.error('[suggestions] accept failed:', e);
 			this.putBack(s, before);
@@ -66,8 +66,8 @@ class SuggestionsStore {
 /** What the toast says once a suggestion is done. */
 const DONE: Record<Suggestion['kind'], string> = {
 	task: 'Task added',
-	file: 'Filed in the thread',
-	archive: 'Thread archived',
+	file: 'Filed in the project',
+	archive: 'Project archived',
 };
 
 export const suggestionsStore = new SuggestionsStore();

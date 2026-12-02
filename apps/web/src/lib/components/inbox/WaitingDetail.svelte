@@ -37,7 +37,7 @@
 	} = $props();
 
 	const OPEN_IN: Record<Waiting['kind'], string> = { message: 'Open in Messages', email: 'Open in Mail', invite: 'Open in Calendar' };
-	const thread = $derived(waiting.thread_id ? (projectStore.projects.find((p) => p.id === waiting.thread_id) ?? null) : null);
+	const thread = $derived(waiting.project_id ? (projectStore.projects.find((p) => p.id === waiting.project_id) ?? null) : null);
 
 	let whyOpen = $state(false);
 	const choices = $derived(dontBringChoices(waiting, thread?.name ?? null));

@@ -64,13 +64,13 @@ pub async fn add(pool: &PgPool, editor: &PageEditorTool, args: &Value, context: 
     let day = said_at.unwrap_or_else(chrono::Utc::now).with_timezone(&zone).date_naive();
 
     if let Some(thread) = args.get("thread").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()) {
-        let thread_id = match open_thread(pool, thread).await {
+        let project_id = match open_thread(pool, thread).await {
             Ok(id) => id,
             Err(e) => return ToolResult::error(e),
         };
-        return match thread_note(pool, editor, context, &thread_id, body, day, source.as_deref()).await {
+        return match thread_note(pool, editor, context, &project_id, body, day, source.as_deref()).await {
             Ok(page_id) => ToolResult::success(json!({
-                "note": { "thread": format!("/thread/{thread_id}"), "page": format!("/page/{page_id}"), "body": body }
+                "note": { "thread": format!("/project/{project_id}"), "page": format!("/page/{page_id}"), "body": body }
             })),
             Err(e) => ToolResult::error(e),
         };
@@ -102,14 +102,14 @@ pub async fn add(pool: &PgPool, editor: &PageEditorTool, args: &Value, context: 
     }
 }
 
-/// The id of the open thread a `/thread/<id>` ref names.
+/// The id of the open thread a `/project/<id>` ref names.
 async fn open_thread(pool: &PgPool, thread: &str) -> Result<String, String> {
-    let bad = || format!("`{thread}` is not a thread. Pass `thread` as /thread/<id>, from app_threads.");
+    let bad = || format!("`{thread}` is not a thread. Pass `thread` as /project/<id>, from app_projects.");
     let id = match crate::api::refs::split_ref(thread) {
-        Some(("thread", id)) => id.to_string(),
+        Some(("project", id)) => id.to_string(),
         _ => return Err(bad()),
     };
-    let open: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app_threads WHERE id = $1 AND deleted_at IS NULL)")
+    let open: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app_projects WHERE id = $1 AND deleted_at IS NULL)")
         .bind(&id)
         .fetch_one(pool)
         .await
@@ -127,18 +127,18 @@ async fn thread_note(
     pool: &PgPool,
     editor: &PageEditorTool,
     context: &ToolContext,
-    thread_id: &str,
+    project_id: &str,
     body: &str,
     day: chrono::NaiveDate,
     source: Option<&str>,
 ) -> Result<String, String> {
     let date = day.format("%b %-d, %Y").to_string();
     let existing: Option<String> = sqlx::query_scalar(
-        "SELECT p.id FROM app_thread_items i JOIN app_pages p ON i.url = '/page/' || p.id \
-          WHERE i.thread_id = $1 AND p.deleted_at IS NULL AND lower(btrim(p.title)) = lower($2) \
+        "SELECT p.id FROM app_project_items i JOIN app_pages p ON i.url = '/page/' || p.id \
+          WHERE i.project_id = $1 AND p.deleted_at IS NULL AND lower(btrim(p.title)) = lower($2) \
           ORDER BY i.added_at LIMIT 1",
     )
-    .bind(thread_id)
+    .bind(project_id)
     .bind(NOTES_PAGE)
     .fetch_optional(pool)
     .await
@@ -154,7 +154,7 @@ async fn thread_note(
             pages::CreatePageRequest {
                 title: NOTES_PAGE.into(),
                 content: line,
-                thread_id: Some(thread_id.to_string()),
+                project_id: Some(project_id.to_string()),
                 icon: None,
                 icon_color: None,
                 cover_url: None,
@@ -279,7 +279,7 @@ mod tests {
     /// after that; a page the owner renamed is left alone.
     #[sqlx::test(migrations = "./migrations")]
     async fn a_note_for_a_thread_goes_on_its_notes_page(pool: PgPool) {
-        sqlx::query("INSERT INTO app_threads (id, name) VALUES ('nb_house', 'House')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO app_projects (id, name) VALUES ('nb_house', 'House')").execute(&pool).await.unwrap();
         sqlx::query(
             "INSERT INTO data_communication_transcription (id, text, started_at, source_stream_id, source_table, source_provider) \
              VALUES ('tr_1', 'Virtues, note for the house thread that the boiler was serviced.', '2030-01-03T18:00:00Z', 'rec_1', \
@@ -293,8 +293,8 @@ mod tests {
         let source = "/record/communication_transcription/tr_1";
         let pages_in_thread = || async {
             sqlx::query_as::<_, (String, String)>(
-                "SELECT p.id, p.title FROM app_thread_items i JOIN app_pages p ON i.url = '/page/' || p.id \
-                  WHERE i.thread_id = 'nb_house' ORDER BY i.added_at",
+                "SELECT p.id, p.title FROM app_project_items i JOIN app_pages p ON i.url = '/page/' || p.id \
+                  WHERE i.project_id = 'nb_house' ORDER BY i.added_at",
             )
             .fetch_all(&pool)
             .await
@@ -308,7 +308,7 @@ mod tests {
             }
         };
 
-        let first = add(&pool, &tool, &json!({ "body": "The boiler was serviced.", "source": source, "thread": "/thread/nb_house" }), &ctx).await;
+        let first = add(&pool, &tool, &json!({ "body": "The boiler was serviced.", "source": source, "thread": "/project/nb_house" }), &ctx).await;
         assert!(first.success, "{:?}", first.error);
         let pages = pages_in_thread().await;
         assert_eq!(pages.iter().map(|p| p.1.as_str()).collect::<Vec<_>>(), ["Notes"]);
@@ -316,7 +316,7 @@ mod tests {
         let text = text_of(pages[0].0.clone()).await;
         assert!(text.contains("Jan 3, 2030: The boiler was serviced.") && text.contains(source), "{text}");
 
-        let second = add(&pool, &tool, &json!({ "body": "The plumber's quote was 400.", "thread": "/thread/nb_house" }), &ctx).await;
+        let second = add(&pool, &tool, &json!({ "body": "The plumber's quote was 400.", "thread": "/project/nb_house" }), &ctx).await;
         assert!(second.success, "{:?}", second.error);
         assert_eq!(pages_in_thread().await.len(), 1, "the same page");
         let text = text_of(pages[0].0.clone()).await;
@@ -324,7 +324,7 @@ mod tests {
 
         // A second try at the run that heard the first note writes no second
         // line for it.
-        let retried = add(&pool, &tool, &json!({ "body": "The boiler was serviced.", "source": source, "thread": "/thread/nb_house" }), &ctx).await;
+        let retried = add(&pool, &tool, &json!({ "body": "The boiler was serviced.", "source": source, "thread": "/project/nb_house" }), &ctx).await;
         assert!(retried.success, "{:?}", retried.error);
         let text = text_of(pages[0].0.clone()).await;
         assert_eq!(text.matches("The boiler was serviced.").count(), 1, "{text}");
@@ -334,12 +334,12 @@ mod tests {
 
         // A page the owner renamed is theirs; the next note makes a new one.
         sqlx::query("UPDATE app_pages SET title = 'House log' WHERE id = $1").bind(&pages[0].0).execute(&pool).await.unwrap();
-        let third = add(&pool, &tool, &json!({ "body": "The gate code changed.", "thread": "/thread/nb_house" }), &ctx).await;
+        let third = add(&pool, &tool, &json!({ "body": "The gate code changed.", "thread": "/project/nb_house" }), &ctx).await;
         assert!(third.success, "{:?}", third.error);
         let titles: Vec<String> = pages_in_thread().await.into_iter().map(|p| p.1).collect();
         assert_eq!(titles, ["House log", "Notes"]);
 
-        for thread in ["/thread/nb_none", "/person/person_1", "House"] {
+        for thread in ["/project/nb_none", "/person/person_1", "House"] {
             let refused = add(&pool, &tool, &json!({ "body": "The gate code changed.", "thread": thread }), &ctx).await;
             assert!(!refused.success, "{thread} should be refused");
         }

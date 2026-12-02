@@ -271,7 +271,7 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
             "standard"
         }
     };
-    // One pass of the prompt per thread the gate returns, in a `thread_id`
+    // One pass of the prompt per thread the gate returns, in a `project_id`
     // column: the server gives each pass the thread's evidence and lets the
     // thread's write tools act on that thread only (`crate::thread_pass`).
     let each = meta("each").map(str::trim).map(str::to_string);

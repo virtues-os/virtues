@@ -303,7 +303,7 @@
 			...Array.from({ length: 9 }, (_, i) => ({
 				id: `thread.open-${i + 1}`,
 				keys: `mod+${i + 1}`,
-				label: `Open thread ${i + 1}`,
+				label: `Open project ${i + 1}`,
 				group: "Window",
 				run: () => {
 					const thread = projectStore.projects.filter((p) => threadState(p) === "active")[i];

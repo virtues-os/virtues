@@ -839,7 +839,7 @@ mod tests {
         let page = |content: String| crate::api::pages::CreatePageRequest {
             title: "Trip".into(),
             content,
-            thread_id: None,
+            project_id: None,
             icon: None,
             icon_color: None,
             cover_url: None,

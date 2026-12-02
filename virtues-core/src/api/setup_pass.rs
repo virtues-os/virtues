@@ -1223,7 +1223,7 @@ mod tests {
             { "text": "Nov 9, to Nick: The movers cancelled, so it's just us and the van.", "route": "/record/communication_message/msg_2", "date": (now - chrono::Duration::days(3)).date_naive() },
         ]);
         sqlx::query(
-            "INSERT INTO app_thread_suggestions (id, name, brief, evidence) \
+            "INSERT INTO app_project_suggestions (id, name, brief, evidence) \
              VALUES ('tsug_move', 'Move to the new flat', 'You are moving with Nick''s help.', $1)",
         )
         .bind(evidence)

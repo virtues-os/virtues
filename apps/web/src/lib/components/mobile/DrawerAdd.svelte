@@ -101,7 +101,7 @@
 			</button>
 			<button class="row" role="menuitem" onclick={() => act(() => newProject(go))}>
 				<AtlasIcon name="projects" size={18} bare />
-				<span class="text"><span class="name">Thread</span><span class="hint">A line of work for chats and pages</span></span>
+				<span class="text"><span class="name">Project</span><span class="hint">A line of work for chats and pages</span></span>
 			</button>
 			<button class="row" role="menuitem" onclick={() => act(() => void newPage(go))}>
 				<AtlasIcon name="pages" size={18} bare />

@@ -135,7 +135,7 @@
 	const loading = $derived(mondays.some((m) => !(m in saved.weeks)));
 
 	// ── threads and their colors ───────────────────────────────────────────
-	const threadName = (p: Pick<ProjectSummary, 'name'>) => p.name || 'Untitled thread';
+	const threadName = (p: Pick<ProjectSummary, 'name'>) => p.name || 'Untitled project';
 	const threadIdOf = (it: InboxItem) => threadOf(it)?.id ?? null;
 	/** Every thread a point may be in: the active ones in your order, then any other an Inbox thing or a moment names. */
 	const known = $derived.by(() => {
@@ -355,7 +355,7 @@
 	{#if nothing}
 		<div class="empty">
 			<h2 class="h2">Nothing to draw yet.</h2>
-			<p class="para">Each task, and each moment your server reads, becomes a point here, grouped by thread.</p>
+			<p class="para">Each task, and each moment your server reads, becomes a point here, grouped by project.</p>
 			<div class="empty-acts">
 				{#if onNew}<Button variant="primary" onclick={onNew}>New task</Button>{/if}
 				<TextAction onclick={() => windowShellStore.openTabFromRoute('/sources', { focusExisting: true })}>Add a source</TextAction>
@@ -376,7 +376,7 @@
 		></canvas>
 
 		{#if wide && legend.length}
-			<div class="glass legend" role="group" aria-label="Show one thread">
+			<div class="glass legend" role="group" aria-label="Show one project">
 				{#each legend as t (t.id)}
 					<button
 						type="button"

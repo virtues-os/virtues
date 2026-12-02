@@ -6,7 +6,7 @@
 	uncheck one.
 
 	Nothing becomes a thread until you check it. "Open Virtues" starts each
-	checked thread with the tasks you kept (POST /api/thread-suggestions/:id/
+	checked thread with the tasks you kept (POST /api/project-suggestions/:id/
 	accept with `task_ids`), then goes into the app on Threads. A thread you
 	leave unchecked stays a suggestion in the Inbox. "Not now" goes in
 	without starting any. No task here has a date or a deadline.
@@ -62,12 +62,12 @@
 				const e = r.reason;
 				errors.set(
 					chosen[i].id,
-					e instanceof ApiError && e.status === 400 && e.message ? e.message : "Your server couldn't start this thread. Try again.",
+					e instanceof ApiError && e.status === 400 && e.message ? e.message : "Your server couldn't start this project. Try again.",
 				);
 			}
 		});
 		starting = false;
-		if (!errors.size) onenter(chosen.length ? "/threads" : "/chat");
+		if (!errors.size) onenter(chosen.length ? "/projects" : "/chat");
 		else for (const [i, r] of results.entries()) if (r.status === "fulfilled") picked.delete(chosen[i].id);
 	}
 </script>
@@ -110,10 +110,10 @@
 
 <div class="threads">
 	<section class="lq sheet" aria-labelledby="meet-threads-title">
-		<h1 id="meet-threads-title">Start with these threads</h1>
+		<h1 id="meet-threads-title">Start with these projects</h1>
 		<p class="lead">
 			Your server found these in your last month. Start the ones you want, and keep the first tasks that help. You can start
-			more later in Threads.
+			more later in Projects.
 		</p>
 
 		<ul class="rows">

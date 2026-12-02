@@ -635,7 +635,7 @@ pub async fn composed(pool: &PgPool) -> Result<Compose> {
     };
     let rows: Vec<(String, String, String, String, String)> = sqlx::query_as(
         "SELECT p.suggestion_id, p.id, p.title, p.from_route, p.from_label FROM app_setup_task_proposals p \
-         JOIN app_thread_suggestions s ON s.id = p.suggestion_id \
+         JOIN app_project_suggestions s ON s.id = p.suggestion_id \
          WHERE s.status = 'open' ORDER BY p.suggestion_id, p.position",
     )
     .fetch_all(pool)
@@ -1189,7 +1189,7 @@ async fn store(pool: &PgPool, input: &Input, checked: Checked) -> Result<()> {
                 crate::api::pages::CreatePageRequest {
                     title: title.clone(),
                     content: page_content(paragraphs, &input.days),
-                    thread_id: None,
+                    project_id: None,
                     icon: None,
                     icon_color: None,
                     cover_url: None,
@@ -1243,7 +1243,7 @@ async fn store(pool: &PgPool, input: &Input, checked: Checked) -> Result<()> {
 /// Saying yes to a suggestion from Meet yourself: make the first tasks the
 /// person kept, in the new thread. The proposals are used up, so a second
 /// yes makes no second set.
-pub async fn accept_tasks(pool: &PgPool, suggestion_id: &str, thread_id: &str, task_ids: &[String]) -> Result<usize> {
+pub async fn accept_tasks(pool: &PgPool, suggestion_id: &str, project_id: &str, task_ids: &[String]) -> Result<usize> {
     if task_ids.is_empty() {
         return Ok(0);
     }
@@ -1262,7 +1262,7 @@ pub async fn accept_tasks(pool: &PgPool, suggestion_id: &str, thread_id: &str, t
         .into_iter()
         .map(|(title, from_route)| crate::api::tasks::NewTask {
             title,
-            thread_id: Some(thread_id.to_string()),
+            project_id: Some(project_id.to_string()),
             source_url: Some(from_route),
             ..Default::default()
         })

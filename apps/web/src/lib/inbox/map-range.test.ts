@@ -6,7 +6,7 @@ import { inSpan, itemDate, namedPlace, placeOf, spanDays, spanOf, weekStarts } f
 // Tuesday, November 24, 2026, mid-afternoon.
 const NOW = new Date(2026, 10, 24, 14, 30);
 
-const task = (over: Partial<Task>): Task => ({ id: 't1', title: 'Order the cake', notes: null, status: 'open', due_on: null, planned_at: null, thread_id: null, ...over }) as Task;
+const task = (over: Partial<Task>): Task => ({ id: 't1', title: 'Order the cake', notes: null, status: 'open', due_on: null, planned_at: null, project_id: null, ...over }) as Task;
 const note = (over: Partial<Note>): Note => ({ key: 'n1', kind: 'clash', text: 'Two plans at once.', subjects: [], about: '', when: 'Today', action: '', action_route: '', until: '', ...over });
 
 describe('the map range', () => {
@@ -51,8 +51,8 @@ describe('what the map shows for a range', () => {
 		expect(placeOf({ question })).toEqual({ id: 'place_studio', lat: 10, lng: 20 });
 		expect(placeOf({ task: task({ place_id: 'place_bakery' }) })).toEqual({ id: 'place_bakery', lat: null, lng: null });
 		expect(placeOf({ task: task({ person_id: 'person_nick', also_about: [{ kind: 'place', id: 'place_market' }] }) })?.id).toBe('place_market');
-		expect(placeOf({ note: note({ subjects: ['/thread/th1', '/place/place_library'] }) })?.id).toBe('place_library');
-		expect(placeOf({ task: task({ thread_id: 'th1' }) })).toBeNull();
+		expect(placeOf({ note: note({ subjects: ['/project/th1', '/place/place_library'] }) })?.id).toBe('place_library');
+		expect(placeOf({ task: task({ project_id: 'th1' }) })).toBeNull();
 	});
 });
 

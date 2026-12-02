@@ -97,8 +97,8 @@
 			// A missing thread was most likely deleted; anything else is the server not answering.
 			error =
 				e instanceof ApiError && e.status === 404
-					? "This thread isn't here. If you deleted it, you can restore it from Recently deleted."
-					: "Your server couldn't open this thread. Check that it's running, then try again.";
+					? "This project isn't here. If you deleted it, you can restore it from Recently deleted."
+					: "Your server couldn't open this project. Check that it's running, then try again.";
 		} finally {
 			loading = false;
 		}
@@ -118,7 +118,7 @@
 		return () => notesStore.stop();
 	});
 
-	const notes = $derived(threadId ? notesStore.about(`/thread/${threadId}`) : []);
+	const notes = $derived(threadId ? notesStore.about(`/project/${threadId}`) : []);
 
 	/**
 	 * The insights about the thread that you set aside. They have left the
@@ -127,7 +127,7 @@
 	 */
 	let pastNotes = $state<Note[]>([]);
 	$effect(() => {
-		const about = threadId ? `/thread/${threadId}` : null;
+		const about = threadId ? `/project/${threadId}` : null;
 		void notesStore.revision;
 		void notesStore.items.length;
 		if (!about) return;
@@ -144,7 +144,7 @@
 
 	// What the morning pass suggests for this thread. Accepting does it, so
 	// the table then reads what changed: the new task, or the record filed.
-	const changes = $derived(threadId ? suggestionsStore.items.filter((s) => s.thread_id === threadId) : []);
+	const changes = $derived(threadId ? suggestionsStore.items.filter((s) => s.project_id === threadId) : []);
 	async function acceptChange(change: Suggestion) {
 		await suggestionsStore.accept(change);
 		if (change.kind === 'task') void tasksStore.refresh();
@@ -162,7 +162,7 @@
 		try {
 			const graph = await getProjectGraph(id);
 			if (id !== threadId) return;
-			links = graph.nodes.filter((n) => ['person', 'place', 'org', 'thing'].includes(n.entity_type));
+			links = graph.nodes.filter((n) => ['person', 'place', 'org', 'object'].includes(n.entity_type));
 			linksFor = id;
 		} catch (e) {
 			// An aid, not the content: the page stands without it, and without
@@ -237,7 +237,7 @@
 		pickerLinks = linksOnly;
 		pickerPos = { x: e.clientX, y: e.clientY };
 	}
-	const LINKABLE = /^\/(person|place|org|thing)\//;
+	const LINKABLE = /^\/(person|place|org|object)\//;
 	async function addMember(entity: { url: string }) {
 		pickerPos = null;
 		// Only what can be filed: not a thread, not Setup or the interview.
@@ -261,7 +261,7 @@
 			windowShellStore.invalidateViewCache('page');
 			await load(true);
 			if (open) openUrl(`/page/${page.id}`);
-			else toast(`Added a page to ${detail?.name ?? 'the thread'}`);
+			else toast(`Added a page to ${detail?.name ?? 'the project'}`);
 		} catch (e) {
 			console.error('[ThreadPage] creating a page failed:', e);
 			toast.error("Your server couldn't create the page", { description: 'Nothing was added. Try again' });
@@ -336,7 +336,7 @@
 			<DetailFrame single flush={!!detail.cover_url}>{@render body(detail)}</DetailFrame>
 		{/if}
 	{:else}
-		<div class="state">Thread not found.</div>
+		<div class="state">Project not found.</div>
 	{/if}
 </div>
 
@@ -354,7 +354,7 @@
 					linksReady={linksFor === detail.id}
 					onOpenLink={openUrl}
 					onAddLink={(e) => openPicker(e, true)}
-					onNewTask={() => newTaskDialog.open({ home: { kind: 'thread', id: detail.id } })}
+					onNewTask={() => newTaskDialog.open({ home: { kind: 'project', id: detail.id } })}
 					onNewPage={() => newPage()}
 					onUpload={() => fileInput?.click()}
 					onPick={(e) => openPicker(e)}
@@ -389,7 +389,7 @@
 					{#snippet tasks(find: string)}
 						<TaskList
 							{active}
-							route={route ?? `/thread/${detail.id}`}
+							route={route ?? `/project/${detail.id}`}
 							projectId={detail.id}
 							onPick={onPickTask}
 							readonly={archived}
@@ -422,8 +422,8 @@
 		class="ask"
 		bind:value={askText}
 		rows="1"
-		placeholder={`Ask about ${name || 'this thread'}`}
-		aria-label={mobileLayout.isMobile ? 'Ask about this thread. A chat opens.' : 'Ask about this thread. A chat opens beside the page.'}
+		placeholder={`Ask about ${name || 'this project'}`}
+		aria-label={mobileLayout.isMobile ? 'Ask about this project. A chat opens.' : 'Ask about this project. A chat opens beside the page.'}
 		onkeydown={(e) => {
 			if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
 				e.preventDefault();
@@ -437,7 +437,7 @@
 	<RefPicker
 		mode="single"
 		position={pickerPos}
-		placeholder={pickerLinks ? 'A person, place, organization or thing…' : 'Add a chat, page, person or link…'}
+		placeholder={pickerLinks ? 'A person, place, organization or object…' : 'Add a chat, page, person or link…'}
 		excludeIds={detail.items.map((i) => i.url)}
 		filter={(e) => (pickerLinks ? LINKABLE.test(e.url) : !!projectMemberUrl(e.url))}
 		onSelect={addMember}

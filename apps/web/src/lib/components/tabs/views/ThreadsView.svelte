@@ -48,7 +48,7 @@
 	 */
 	const graph = $derived(new URLSearchParams(tab.route.split('?')[1] ?? '').get('view') === 'graph');
 	function showGraph() {
-		windowShellStore.updateTab(tab.id, { route: '/threads?view=graph' });
+		windowShellStore.updateTab(tab.id, { route: '/projects?view=graph' });
 	}
 
 	type Filter = 'active' | 'archived';
@@ -71,10 +71,10 @@
 	 * neither says where it stands, if you wrote that.
 	 */
 	function rowLine(p: ProjectSummary): { insight: boolean; text: string } | null {
-		const note = notesStore.about(`/thread/${p.id}`)[0];
+		const note = notesStore.about(`/project/${p.id}`)[0];
 		if (note) return { insight: true, text: note.title || note.text };
 		const next = tasksStore.open
-			.filter((t) => t.thread_id === p.id)
+			.filter((t) => t.project_id === p.id)
 			.sort((a, b) => (taskDay(a) ?? '9').localeCompare(taskDay(b) ?? '9'))[0];
 		if (next) {
 			const when = taskWhen(next);
@@ -152,7 +152,7 @@
 		renaming = null;
 		const name = r?.draft.trim();
 		if (!r || !name || name === r.original) return;
-		await renameRef(`/thread/${r.id}`, name);
+		await renameRef(`/project/${r.id}`, name);
 	}
 
 	function focusAndSelect(node: HTMLInputElement) {
@@ -172,14 +172,14 @@
 <svelte:window onkeydown={onKey} />
 
 {#snippet newThread()}
-	<Button variant="secondary" icon="mynaui:plus" onclick={() => newProject()} tip="New thread" tipKey="c">New thread</Button>
+	<Button variant="secondary" icon="mynaui:plus" onclick={() => newProject()} tip="New project" tipKey="c">New project</Button>
 {/snippet}
 {#snippet heading()}
 	<!-- The page keeps its own title on the desktop too: the list reads as a
 	     page of its own, not a toolbar view. -->
 	<PageHeading
-		title="Threads"
-		description="Each thread gathers the chats, pages, events and emails about one part of your life."
+		title="Projects"
+		description="Each project gathers the chats, pages, events and emails about one part of your life."
 		actions={newThread}
 	/>
 {/snippet}
@@ -187,7 +187,7 @@
 {#if graph}
 <InboxView {tab} {active} home="threads" />
 {:else}
-<Page title="Threads" maxWidth="medium" {heading}>
+<Page title="Projects" maxWidth="medium" {heading}>
 
 	<div class="tools">
 		<div class="filters" role="tablist" aria-label="Show">
@@ -203,17 +203,17 @@
 			{#each [0, 1, 2] as i (i)}<div class="row placeholder"></div>{/each}
 		</div>
 	{:else if projectStore.error}
-		<p class="empty">Your server couldn't load your threads. Check that it's running, then try again.</p>
+		<p class="empty">Your server couldn't load your projects. Check that it's running, then try again.</p>
 	{:else if rows.length === 0}
 		<p class="empty">
 			{#if filter === 'active'}
-				A thread is something happening in your life that you follow. It keeps its tasks, chats, pages and files together.
+				A project is something happening in your life that you follow. It keeps its tasks, chats, pages and files together.
 			{:else}
-				Threads you finish or drop wait here.
+				Projects you finish or drop wait here.
 			{/if}
 		</p>
 	{:else}
-		<div class="rows" role="listbox" tabindex="-1" aria-label="Threads">
+		<div class="rows" role="listbox" tabindex="-1" aria-label="Projects">
 			{#each rows as p (p.id)}
 				{@const line = rowLine(p)}
 				<div
@@ -254,7 +254,7 @@
 							<input
 								class="rename-input name name-field"
 								aria-label="Name"
-								placeholder="Untitled thread"
+								placeholder="Untitled project"
 								bind:value={renaming.draft}
 								use:focusAndSelect
 								onclick={(e) => e.stopPropagation()}
@@ -272,7 +272,7 @@
 								onblur={() => void commitRename()}
 							/>
 						{:else}
-							<span class="name">{p.name || 'Untitled thread'}</span>
+							<span class="name">{p.name || 'Untitled project'}</span>
 						{/if}
 						{#if line}
 							<span class="line" class:insight={line.insight}>

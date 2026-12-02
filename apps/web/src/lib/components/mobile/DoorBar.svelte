@@ -33,7 +33,7 @@
 
 	/** The desktop's doors that are places on the phone, by door id. */
 	const PLACES: Partial<Record<DoorId, Place>> = {
-		threads: { route: "/inbox", holds: (r) => /^\/(inbox|threads?|insight)([/?]|$)/.test(r) },
+		threads: { route: "/inbox", holds: (r) => /^\/(inbox|projects?|insight)([/?]|$)/.test(r) },
 		tasks: { route: "/tasks", holds: (r) => /^\/tasks?([/?]|$)/.test(r) },
 		pages: { route: "/page", holds: (r) => /^\/page([/?]|$)/.test(r) },
 		wiki: {

@@ -115,7 +115,7 @@ pub struct Payload {
 pub struct NewSuggestion {
     pub kind: Kind,
     /// The thread it is about. Only a `task` may have none.
-    pub thread_id: Option<String>,
+    pub project_id: Option<String>,
     pub sentence: String,
     pub evidence: Vec<Evidence>,
     pub payload: Payload,
@@ -170,8 +170,8 @@ pub struct Suggestion {
     pub id: String,
     pub kind: String,
     /// The thread it is about, when it is about one.
-    pub thread_id: Option<String>,
-    pub thread_name: Option<String>,
+    pub project_id: Option<String>,
+    pub project_name: Option<String>,
     pub sentence: String,
     pub evidence: sqlx::types::Json<Vec<Evidence>>,
     pub payload: sqlx::types::Json<Payload>,
@@ -186,14 +186,14 @@ pub struct Accepted {
     /// The task that was added, for `task`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub task_id: Option<String>,
-    pub thread_id: Option<String>,
+    pub project_id: Option<String>,
 }
 
 /// The key for a suggestion: its kind, its thread, and what it is about,
 /// folded so that small differences in wording ("Reply to Maya", "reply to
 /// maya.") make the same key.
-pub fn key(kind: Kind, thread_id: Option<&str>, about: &str) -> String {
-    format!("{}:{}:{}", kind.as_str(), thread_id.unwrap_or_default(), fold(about))
+pub fn key(kind: Kind, project_id: Option<&str>, about: &str) -> String {
+    format!("{}:{}:{}", kind.as_str(), project_id.unwrap_or_default(), fold(about))
 }
 
 /// Lowercase letters and digits, one space between words.
@@ -228,22 +228,19 @@ pub async fn propose(pool: &PgPool, new: NewSuggestion) -> Result<Proposed> {
         // thread itself.
         Kind::Archive => String::from("thread"),
     };
-    let thread_id = new.thread_id.as_deref().map(str::trim).filter(|t| !t.is_empty());
-    match thread_id {
-        Some(thread_id) => {
-            let thread: Option<(String, bool)> =
-                sqlx::query_as("SELECT state, is_suggesting FROM app_threads WHERE id = $1 AND deleted_at IS NULL")
-                    .bind(thread_id)
+    let project_id = new.project_id.as_deref().map(str::trim).filter(|t| !t.is_empty());
+    match project_id {
+        Some(project_id) => {
+            // Virtues Tracking is not read here. It decides whether the
+            // morning pass runs for a project (the pass's gate), and a
+            // suggestion from anywhere else may still name any open project.
+            let state: Option<String> =
+                sqlx::query_scalar("SELECT state FROM app_projects WHERE id = $1 AND deleted_at IS NULL")
+                    .bind(project_id)
                     .fetch_optional(pool)
                     .await?;
-            let Some((state, thread_on)) = thread else {
+            if !matches!(state.as_deref(), Some("active" | "backlog")) {
                 return Ok(Proposed::Refused(Refused::ThreadClosed));
-            };
-            if !matches!(state.as_str(), "active" | "background") {
-                return Ok(Proposed::Refused(Refused::ThreadClosed));
-            }
-            if !thread_on {
-                return Ok(Proposed::Refused(Refused::SuggestionsOff));
             }
         }
         None if new.kind != Kind::Task => return Ok(Proposed::Refused(Refused::NeedsThread)),
@@ -253,7 +250,7 @@ pub async fn propose(pool: &PgPool, new: NewSuggestion) -> Result<Proposed> {
         return Ok(Proposed::Refused(Refused::SuggestionsOff));
     }
 
-    let key = key(new.kind, thread_id, &about);
+    let key = key(new.kind, project_id, &about);
     let seen: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app_suggestions WHERE key = $1)")
         .bind(&key)
         .fetch_one(pool)
@@ -263,22 +260,22 @@ pub async fn propose(pool: &PgPool, new: NewSuggestion) -> Result<Proposed> {
     }
 
     let today_start = local_day_start(pool).await?;
-    let at_limit: bool = match thread_id {
-        Some(thread_id) => {
+    let at_limit: bool = match project_id {
+        Some(project_id) => {
             // A filing you took out of a thread (`set_aside_filing`) was never
             // suggested, so it does not count.
             sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM app_suggestions WHERE thread_id = $1 AND created_at >= $2 \
+                "SELECT EXISTS (SELECT 1 FROM app_suggestions WHERE project_id = $1 AND created_at >= $2 \
                  AND NOT payload ? 'taken_out')",
             )
-                .bind(thread_id)
+                .bind(project_id)
                 .bind(today_start)
                 .fetch_one(pool)
                 .await?
         }
         None => {
             let made: i64 =
-                sqlx::query_scalar("SELECT count(*) FROM app_suggestions WHERE thread_id IS NULL AND created_at >= $1")
+                sqlx::query_scalar("SELECT count(*) FROM app_suggestions WHERE project_id IS NULL AND created_at >= $1")
                     .bind(today_start)
                     .fetch_one(pool)
                     .await?;
@@ -303,9 +300,9 @@ pub async fn propose(pool: &PgPool, new: NewSuggestion) -> Result<Proposed> {
         }
         Kind::File => {
             let filed: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM app_thread_items WHERE thread_id = $1 AND url = $2)",
+                "SELECT EXISTS (SELECT 1 FROM app_project_items WHERE project_id = $1 AND url = $2)",
             )
-            .bind(thread_id)
+            .bind(project_id)
             .bind(new.payload.route.as_deref().unwrap_or_default().trim())
             .fetch_one(pool)
             .await?;
@@ -321,14 +318,14 @@ pub async fn propose(pool: &PgPool, new: NewSuggestion) -> Result<Proposed> {
     // The unique key is the last word on a repeat: two passes racing for the
     // same suggestion store it once.
     let stored = sqlx::query(
-        "INSERT INTO app_suggestions (id, key, kind, thread_id, sentence, evidence, payload, until)
+        "INSERT INTO app_suggestions (id, key, kind, project_id, sentence, evidence, payload, until)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
          ON CONFLICT (key) DO NOTHING",
     )
     .bind(&id)
     .bind(&key)
     .bind(new.kind.as_str())
-    .bind(thread_id)
+    .bind(project_id)
     .bind(&sentence)
     .bind(sqlx::types::Json(&evidence))
     .bind(sqlx::types::Json(&new.payload))
@@ -356,11 +353,11 @@ fn filed_page(route: &str) -> &str {
 /// it never counts as a suggestion made; when a real suggestion already holds
 /// the key, that one is set aside instead and still counts. It follows the
 /// session through a merge (`sessionize::carry`).
-pub async fn set_aside_filing(conn: &mut sqlx::PgConnection, thread_id: &str, route: &str) -> Result<()> {
+pub async fn set_aside_filing(conn: &mut sqlx::PgConnection, project_id: &str, route: &str) -> Result<()> {
     let page = filed_page(route);
-    let key = key(Kind::File, Some(thread_id), page);
+    let key = key(Kind::File, Some(project_id), page);
     sqlx::query(
-        "INSERT INTO app_suggestions (id, key, kind, thread_id, sentence, evidence, payload, status, decided_at) \
+        "INSERT INTO app_suggestions (id, key, kind, project_id, sentence, evidence, payload, status, decided_at) \
          VALUES ($1, $2, 'file', $3, 'You took this out of the thread.', \
                  jsonb_build_array(jsonb_build_object('text', 'Taken out of the thread', 'route', $4::text)), \
                  jsonb_build_object('route', $4::text, 'taken_out', true), 'dismissed', now()) \
@@ -368,7 +365,7 @@ pub async fn set_aside_filing(conn: &mut sqlx::PgConnection, thread_id: &str, ro
     )
     .bind(generate_id(PREFIX, &[&key]))
     .bind(&key)
-    .bind(thread_id)
+    .bind(project_id)
     .bind(page)
     .execute(conn)
     .await?;
@@ -377,12 +374,12 @@ pub async fn set_aside_filing(conn: &mut sqlx::PgConnection, thread_id: &str, ro
 
 /// Whether filing any part of `route`'s page into this thread was suggested
 /// before, or taken out of it: either way it is not filed again without you.
-pub async fn filing_seen(conn: &mut sqlx::PgConnection, thread_id: &str, route: &str) -> Result<bool> {
+pub async fn filing_seen(conn: &mut sqlx::PgConnection, project_id: &str, route: &str) -> Result<bool> {
     Ok(sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM app_suggestions WHERE kind = 'file' AND thread_id = $1 \
+        "SELECT EXISTS (SELECT 1 FROM app_suggestions WHERE kind = 'file' AND project_id = $1 \
                         AND (payload->>'route' = $2 OR payload->>'route' LIKE $2 || '?%'))",
     )
-    .bind(thread_id)
+    .bind(project_id)
     .bind(filed_page(route))
     .fetch_one(conn)
     .await?)
@@ -391,8 +388,8 @@ pub async fn filing_seen(conn: &mut sqlx::PgConnection, thread_id: &str, route: 
 /// The lock that makes taking a filing out of a thread and the model filing
 /// into it take turns, so a filing removed while the model files cannot come
 /// back.
-pub(crate) async fn lock_filing(conn: &mut sqlx::PgConnection, thread_id: &str) -> Result<()> {
-    crate::sessionize::carry::lock(conn, "thread_filing", thread_id).await
+pub(crate) async fn lock_filing(conn: &mut sqlx::PgConnection, project_id: &str) -> Result<()> {
+    crate::sessionize::carry::lock(conn, "thread_filing", project_id).await
 }
 
 /// Whether the owner's Settings switch for suggestions is on.
@@ -424,13 +421,13 @@ pub(crate) async fn local_day_start(pool: &PgPool) -> Result<DateTime<Utc>> {
 /// thread that is open when they are about one.
 pub async fn list_open(pool: &PgPool) -> Result<Vec<Suggestion>> {
     Ok(sqlx::query_as::<_, Suggestion>(
-        "SELECT s.id, s.kind, s.thread_id, t.name AS thread_name, s.sentence, s.evidence, s.payload,
+        "SELECT s.id, s.kind, s.project_id, t.name AS project_name, s.sentence, s.evidence, s.payload,
                 s.until, s.created_at
            FROM app_suggestions s
-           LEFT JOIN app_threads t ON t.id = s.thread_id
+           LEFT JOIN app_projects t ON t.id = s.project_id
           WHERE s.status = 'open'
             AND (s.until IS NULL OR s.until > now())
-            AND (s.thread_id IS NULL OR (t.deleted_at IS NULL AND t.state IN ('active', 'background')))
+            AND (s.project_id IS NULL OR (t.deleted_at IS NULL AND t.state IN ('active', 'backlog')))
           ORDER BY s.created_at DESC",
     )
     .fetch_all(pool)
@@ -440,10 +437,10 @@ pub async fn list_open(pool: &PgPool) -> Result<Vec<Suggestion>> {
 /// The open suggestion with this id, or `NotFound`.
 async fn get_open(pool: &PgPool, id: &str) -> Result<Suggestion> {
     sqlx::query_as::<_, Suggestion>(
-        "SELECT s.id, s.kind, s.thread_id, t.name AS thread_name, s.sentence, s.evidence, s.payload,
+        "SELECT s.id, s.kind, s.project_id, t.name AS project_name, s.sentence, s.evidence, s.payload,
                 s.until, s.created_at
            FROM app_suggestions s
-           LEFT JOIN app_threads t ON t.id = s.thread_id
+           LEFT JOIN app_projects t ON t.id = s.project_id
           WHERE s.id = $1 AND s.status = 'open'",
     )
     .bind(id)
@@ -470,7 +467,7 @@ pub async fn accept(pool: &PgPool, id: &str) -> Result<Accepted> {
         return Err(Error::NotFound(format!("No open suggestion {id}")));
     }
     match act(pool, &s, kind).await {
-        Ok(task_id) => Ok(Accepted { kind: s.kind, task_id, thread_id: s.thread_id }),
+        Ok(task_id) => Ok(Accepted { kind: s.kind, task_id, project_id: s.project_id }),
         Err(e) => {
             sqlx::query("UPDATE app_suggestions SET status = 'open', decided_at = NULL WHERE id = $1 AND status = 'accepted'")
                 .bind(id)
@@ -490,7 +487,7 @@ async fn act(pool: &PgPool, s: &Suggestion, kind: Kind) -> Result<Option<String>
             let new = crate::api::tasks::NewTask {
                 title,
                 due_on: s.payload.due_on,
-                thread_id: s.thread_id.clone(),
+                project_id: s.project_id.clone(),
                 source_url: s.evidence.first().map(|e| e.route.clone()),
                 ..Default::default()
             };
@@ -518,7 +515,7 @@ async fn act(pool: &PgPool, s: &Suggestion, kind: Kind) -> Result<Option<String>
 /// The thread a filing or an archiving is about. The gate stores neither
 /// without one.
 fn needs_thread(s: &Suggestion) -> Result<&str> {
-    s.thread_id.as_deref().ok_or_else(|| Error::InvalidInput("The suggestion names no thread".into()))
+    s.project_id.as_deref().ok_or_else(|| Error::InvalidInput("The suggestion names no thread".into()))
 }
 
 /// Not now: set the suggestion aside. It is never made again.
@@ -541,22 +538,22 @@ async fn decide(pool: &PgPool, id: &str, status: &str) -> Result<()> {
 struct OpenRow {
     id: String,
     kind: String,
-    thread_id: Option<String>,
+    project_id: Option<String>,
     payload: sqlx::types::Json<Payload>,
     until: Option<DateTime<Utc>>,
     created_at: DateTime<Utc>,
     /// The thread's state, or none when it has no thread or the thread is gone.
-    thread_state: Option<String>,
-    thread_gone: bool,
+    project_state: Option<String>,
+    project_gone: bool,
 }
 
 /// Why an open suggestion no longer applies, in one sentence to you, or
 /// `None` while it still does.
 fn settled(s: &OpenRow, now: DateTime<Utc>, titles: &[(String, DateTime<Utc>, bool)], filed: bool) -> Option<&'static str> {
-    if s.thread_gone {
+    if s.project_gone {
         return Some("The thread was deleted.");
     }
-    let ended = s.thread_id.is_some() && !matches!(s.thread_state.as_deref(), Some("active" | "background"));
+    let ended = s.project_id.is_some() && !matches!(s.project_state.as_deref(), Some("active" | "backlog"));
     match Kind::parse(&s.kind) {
         Some(Kind::Archive) if ended => return Some("You ended the thread yourself."),
         _ if ended => return Some("The thread ended."),
@@ -584,11 +581,11 @@ pub async fn withdraw_settled(pool: &PgPool) -> Result<u64> {
 
 pub async fn withdraw_settled_at(pool: &PgPool, now: DateTime<Utc>) -> Result<u64> {
     let open: Vec<OpenRow> = sqlx::query_as(
-        "SELECT s.id, s.kind, s.thread_id, s.payload, s.until, s.created_at,
-                CASE WHEN t.deleted_at IS NULL THEN t.state END AS thread_state,
-                (s.thread_id IS NOT NULL AND (t.id IS NULL OR t.deleted_at IS NOT NULL)) AS thread_gone
+        "SELECT s.id, s.kind, s.project_id, s.payload, s.until, s.created_at,
+                CASE WHEN t.deleted_at IS NULL THEN t.state END AS project_state,
+                (s.project_id IS NOT NULL AND (t.id IS NULL OR t.deleted_at IS NOT NULL)) AS project_gone
            FROM app_suggestions s
-           LEFT JOIN app_threads t ON t.id = s.thread_id
+           LEFT JOIN app_projects t ON t.id = s.project_id
           WHERE s.status = 'open'",
     )
     .fetch_all(pool)
@@ -603,9 +600,9 @@ pub async fn withdraw_settled_at(pool: &PgPool, now: DateTime<Utc>) -> Result<u6
 
     let mut withdrawn = 0;
     for s in &open {
-        let filed = match (Kind::parse(&s.kind), s.thread_id.as_deref(), s.payload.route.as_deref()) {
+        let filed = match (Kind::parse(&s.kind), s.project_id.as_deref(), s.payload.route.as_deref()) {
             (Some(Kind::File), Some(thread), Some(route)) => {
-                sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app_thread_items WHERE thread_id = $1 AND url = $2)")
+                sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app_project_items WHERE project_id = $1 AND url = $2)")
                     .bind(thread)
                     .bind(route.trim())
                     .fetch_one(pool)
@@ -678,17 +675,17 @@ mod tests {
     use super::*;
 
     async fn thread(pool: &PgPool, id: &str) {
-        sqlx::query("INSERT INTO app_threads (id, name) VALUES ($1, 'Spanish lessons')")
+        sqlx::query("INSERT INTO app_projects (id, name) VALUES ($1, 'Spanish lessons')")
             .bind(id)
             .execute(pool)
             .await
             .unwrap();
     }
 
-    fn task(thread_id: &str, title: &str) -> NewSuggestion {
+    fn task(project_id: &str, title: &str) -> NewSuggestion {
         NewSuggestion {
             kind: Kind::Task,
-            thread_id: Some(thread_id.into()),
+            project_id: Some(project_id.into()),
             sentence: format!("{title}?"),
             evidence: vec![Evidence { text: "Email from Maya, Nov 24".into(), route: "/record/communication_email/e1".into() }],
             payload: Payload { title: Some(title.into()), ..Default::default() },
@@ -704,7 +701,7 @@ mod tests {
         for kind in [Kind::File, Kind::Archive] {
             let loose = NewSuggestion {
                 kind,
-                thread_id: None,
+                project_id: None,
                 sentence: "File this somewhere.".into(),
                 evidence: evidence.clone(),
                 payload: Payload { route: Some("/record/communication_transcription/tr_1".into()), ..Default::default() },
@@ -712,13 +709,13 @@ mod tests {
             };
             assert_eq!(propose(&pool, loose).await.unwrap(), Proposed::Refused(Refused::NeedsThread));
         }
-        let loose = NewSuggestion { thread_id: None, ..task("nb_none", "Bring the charger") };
+        let loose = NewSuggestion { project_id: None, ..task("nb_none", "Bring the charger") };
         assert!(matches!(propose(&pool, loose).await.unwrap(), Proposed::Made(_)));
         assert_eq!(key(Kind::Task, None, "Bring the charger."), "task::bring the charger");
 
         // The owner's switch turns these off too.
         sqlx::query("UPDATE app_assistant_profile SET is_suggesting = false").execute(&pool).await.unwrap();
-        let off = NewSuggestion { thread_id: None, ..task("nb_none", "Water the ferns") };
+        let off = NewSuggestion { project_id: None, ..task("nb_none", "Water the ferns") };
         assert_eq!(propose(&pool, off).await.unwrap(), Proposed::Refused(Refused::SuggestionsOff));
     }
 
@@ -756,10 +753,6 @@ mod tests {
         bare.evidence.clear();
         assert_eq!(propose(&pool, bare).await.unwrap(), Proposed::Refused(Refused::NoEvidence));
 
-        sqlx::query("UPDATE app_threads SET is_suggesting = false WHERE id = 'nb_sp'").execute(&pool).await.unwrap();
-        assert_eq!(propose(&pool, task("nb_sp", "Reply to Maya")).await.unwrap(), Proposed::Refused(Refused::SuggestionsOff));
-        sqlx::query("UPDATE app_threads SET is_suggesting = true WHERE id = 'nb_sp'").execute(&pool).await.unwrap();
-
         crate::api::tasks::create_tasks(
             &pool,
             vec![crate::api::tasks::NewTask { title: "Reply to Maya".into(), ..Default::default() }],
@@ -780,10 +773,10 @@ mod tests {
         assert_eq!(list_open(&pool).await.unwrap().len(), 1);
         let done = accept(&pool, &id).await.unwrap();
         let task_id = done.task_id.expect("a task was added");
-        let (title, thread_id): (String, Option<String>) =
-            sqlx::query_as("SELECT title, thread_id FROM app_tasks WHERE id = $1").bind(&task_id).fetch_one(&pool).await.unwrap();
+        let (title, project_id): (String, Option<String>) =
+            sqlx::query_as("SELECT title, project_id FROM app_tasks WHERE id = $1").bind(&task_id).fetch_one(&pool).await.unwrap();
         assert_eq!(title, "Reply to Maya");
-        assert_eq!(thread_id.as_deref(), Some("nb_sp"));
+        assert_eq!(project_id.as_deref(), Some("nb_sp"));
         assert!(list_open(&pool).await.unwrap().is_empty());
     }
 
@@ -804,7 +797,7 @@ mod tests {
                 &pool,
                 NewSuggestion {
                     kind: Kind::File,
-                    thread_id: Some("nb_file".into()),
+                    project_id: Some("nb_file".into()),
                     sentence: "Add the lease email to this thread?".into(),
                     evidence: vec![Evidence { text: "Email from David Okafor".into(), route: "/record/communication_email/e2".into() }],
                     payload: Payload { route: Some("/record/communication_email/e2".into()), ..Default::default() },
@@ -821,15 +814,15 @@ mod tests {
         assert_eq!(withdraw_settled(&pool).await.unwrap(), 0);
 
         // You add the task yourself, file the email yourself, and end a thread.
-        sqlx::query("INSERT INTO app_tasks (id, origin, title, thread_id) VALUES ('task_mine', 'owner', 'reply to Maya.', 'nb_task')")
+        sqlx::query("INSERT INTO app_tasks (id, origin, title, project_id) VALUES ('task_mine', 'owner', 'reply to Maya.', 'nb_task')")
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO app_thread_items (thread_id, url) VALUES ('nb_file', '/record/communication_email/e2')")
+        sqlx::query("INSERT INTO app_project_items (project_id, url) VALUES ('nb_file', '/record/communication_email/e2')")
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query("UPDATE app_threads SET state = 'finished', archived_at = now() WHERE id = 'nb_end'")
+        sqlx::query("UPDATE app_projects SET state = 'finished', archived_at = now() WHERE id = 'nb_end'")
             .execute(&pool)
             .await
             .unwrap();

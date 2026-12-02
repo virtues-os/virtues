@@ -65,31 +65,31 @@ static PACKS: LazyLock<Mutex<HashMap<String, HashMap<String, Evidence>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// Whether a pass over this thread is running now.
-pub(crate) fn is_running(thread_id: &str) -> bool {
-    PACKS.lock().expect("pack map").contains_key(thread_id)
+pub(crate) fn is_running(project_id: &str) -> bool {
+    PACKS.lock().expect("pack map").contains_key(project_id)
 }
 
 /// Start a pass over an open thread: build its pack, keep its handles for the
 /// write tools, and return the thread's name and the pack's message. `None`
 /// when the thread is not open.
-pub(crate) async fn open(pool: &PgPool, thread_id: &str) -> Result<Option<(String, String)>> {
+pub(crate) async fn open(pool: &PgPool, project_id: &str) -> Result<Option<(String, String)>> {
     let name: Option<String> =
-        sqlx::query_scalar("SELECT name FROM app_threads WHERE id = $1 AND deleted_at IS NULL AND state = 'active'")
-            .bind(thread_id)
+        sqlx::query_scalar("SELECT name FROM app_projects WHERE id = $1 AND deleted_at IS NULL AND state = 'active'")
+            .bind(project_id)
             .fetch_optional(pool)
             .await?;
     let Some(name) = name else { return Ok(None) };
-    let Pack { message, handles } = build_pack(pool, thread_id).await?;
-    PACKS.lock().expect("pack map").insert(thread_id.to_string(), handles);
+    let Pack { message, handles } = build_pack(pool, project_id).await?;
+    PACKS.lock().expect("pack map").insert(project_id.to_string(), handles);
     Ok(Some((name, message)))
 }
 
 /// End a pass: forget its handles and mark the thread looked at, after a
 /// failed pass too, so the gate leaves it until the next day.
-pub(crate) async fn close(pool: &PgPool, thread_id: &str) -> Result<()> {
-    PACKS.lock().expect("pack map").remove(thread_id);
-    sqlx::query("UPDATE app_threads SET last_looked_at = now() WHERE id = $1")
-        .bind(thread_id)
+pub(crate) async fn close(pool: &PgPool, project_id: &str) -> Result<()> {
+    PACKS.lock().expect("pack map").remove(project_id);
+    sqlx::query("UPDATE app_projects SET last_looked_at = now() WHERE id = $1")
+        .bind(project_id)
         .execute(pool)
         .await?;
     Ok(())
@@ -98,7 +98,7 @@ pub(crate) async fn close(pool: &PgPool, thread_id: &str) -> Result<()> {
 /// What one thread's pass did, for whoever asked for it to run now.
 #[derive(Debug, serde::Serialize)]
 pub struct PassReport {
-    pub thread_id: String,
+    pub project_id: String,
     pub run_id: Option<String>,
     /// What the run spent with the model, in micros-USD.
     pub cost_micros: i64,
@@ -115,20 +115,20 @@ pub struct PassReport {
 
 /// Run the pass over one thread now, whatever the hour and whether or not it
 /// is due, and say what it did. For trying the pass on a development server
-/// (`POST /api/threads/:id/pass`). It runs the shipped skill with the thread
+/// (`POST /api/projects/:id/pass`). It runs the shipped skill with the thread
 /// in its payload, which skips the gate.
-pub async fn run_now(pool: &PgPool, yjs_state: &YjsState, thread_id: &str) -> Result<PassReport> {
+pub async fn run_now(pool: &PgPool, yjs_state: &YjsState, project_id: &str) -> Result<PassReport> {
     let open: Option<String> =
-        sqlx::query_scalar("SELECT id FROM app_threads WHERE id = $1 AND deleted_at IS NULL AND state = 'active'")
-            .bind(thread_id)
+        sqlx::query_scalar("SELECT id FROM app_projects WHERE id = $1 AND deleted_at IS NULL AND state = 'active'")
+            .bind(project_id)
             .fetch_optional(pool)
             .await?;
     if open.is_none() {
-        return Err(crate::error::Error::NotFound(format!("No open thread {thread_id}")));
+        return Err(crate::error::Error::NotFound(format!("No open thread {project_id}")));
     }
     let started = Utc::now();
     let deps = crate::skill_runner::RunnerDeps { db: pool.clone(), yjs: yjs_state.clone() };
-    let run = crate::skill_runner::run_skill(&deps, SKILL_ID, "manual", Some(&serde_json::json!({ "thread_id": thread_id })))
+    let run = crate::skill_runner::run_skill(&deps, SKILL_ID, "manual", Some(&serde_json::json!({ "project_id": project_id })))
         .await?;
     let cost_micros: i64 = match &run.run_id {
         Some(id) => {
@@ -140,22 +140,22 @@ pub async fn run_now(pool: &PgPool, yjs_state: &YjsState, thread_id: &str) -> Re
         None => 0,
     };
     let (status, status_by): (Option<String>, Option<String>) =
-        sqlx::query_as("SELECT current_status, current_status_by FROM app_threads WHERE id = $1")
-            .bind(thread_id)
+        sqlx::query_as("SELECT current_status, current_status_by FROM app_projects WHERE id = $1")
+            .bind(project_id)
             .fetch_one(pool)
             .await?;
     let suggestion: Option<String> = sqlx::query_scalar(
         // A filing you took out of the thread (`suggestions::set_aside_filing`)
         // was never this pass's suggestion.
-        "SELECT sentence FROM app_suggestions WHERE thread_id = $1 AND created_at >= $2 \
+        "SELECT sentence FROM app_suggestions WHERE project_id = $1 AND created_at >= $2 \
          AND NOT payload ? 'taken_out' ORDER BY created_at DESC LIMIT 1",
     )
-    .bind(thread_id)
+    .bind(project_id)
     .bind(started)
     .fetch_optional(pool)
     .await?;
     Ok(PassReport {
-        thread_id: thread_id.to_string(),
+        project_id: project_id.to_string(),
         run_id: run.run_id,
         cost_micros,
         reply: run.summary,
@@ -174,14 +174,15 @@ pub(crate) struct Pack {
 }
 
 /// Gather a thread into a pack. SQL only; no model call.
-pub(crate) async fn build_pack(pool: &PgPool, thread_id: &str) -> Result<Pack> {
+pub(crate) async fn build_pack(pool: &PgPool, project_id: &str) -> Result<Pack> {
     let tz = crate::api::profile::get_timezone(pool)
         .await?
         .and_then(|z| z.parse::<chrono_tz::Tz>().ok())
         .unwrap_or(chrono_tz::Tz::UTC);
     #[allow(clippy::type_complexity)]
-    let (name, brief, status, status_by, looked, target_on, target_span): (
+    let (name, brief, goal, status, status_by, looked, target_on, target_span): (
         String,
+        Option<String>,
         Option<String>,
         Option<String>,
         Option<String>,
@@ -189,11 +190,11 @@ pub(crate) async fn build_pack(pool: &PgPool, thread_id: &str) -> Result<Pack> {
         Option<chrono::NaiveDate>,
         Option<String>,
     ) = sqlx::query_as(
-            "SELECT name, instructions, current_status, current_status_by, last_looked_at,
+            "SELECT name, instructions, goal, current_status, current_status_by, last_looked_at,
                     target_on, target_span
-               FROM app_threads WHERE id = $1",
+               FROM app_projects WHERE id = $1",
         )
-        .bind(thread_id)
+        .bind(project_id)
         .fetch_one(pool)
         .await?;
     // absent-ok: a thread never looked at has no last look; its first pass
@@ -206,6 +207,9 @@ pub(crate) async fn build_pack(pool: &PgPool, thread_id: &str) -> Result<Pack> {
     out.push_str(&format!("<thread name=\"{name}\">\n"));
     if let Some(b) = brief.filter(|b| !b.trim().is_empty()) {
         out.push_str(&format!("Description: {}\n", b.trim()));
+    }
+    if let Some(g) = goal.filter(|g| !g.trim().is_empty()) {
+        out.push_str(&format!("Goal, in the owner's words: {}\n", g.trim()));
     }
     if let (Some(on), Some(span)) = (target_on, target_span.as_deref()) {
         out.push_str(&format!("Target, set by the owner: {}\n", crate::api::threads::target_words(on, span)));
@@ -221,10 +225,10 @@ pub(crate) async fn build_pack(pool: &PgPool, thread_id: &str) -> Result<Pack> {
     }
 
     let open: Vec<(String, Option<chrono::NaiveDate>)> = sqlx::query_as(
-        "SELECT title, due_on FROM app_tasks WHERE thread_id = $1 AND closed_at IS NULL
+        "SELECT title, due_on FROM app_tasks WHERE project_id = $1 AND closed_at IS NULL
           ORDER BY due_on NULLS LAST, sort_order LIMIT $2",
     )
-    .bind(thread_id)
+    .bind(project_id)
     .bind(PACK_TASKS)
     .fetch_all(pool)
     .await?;
@@ -240,10 +244,10 @@ pub(crate) async fn build_pack(pool: &PgPool, thread_id: &str) -> Result<Pack> {
     }
     let closed: Vec<(String, DateTime<Utc>)> = sqlx::query_as(
         "SELECT title, closed_at FROM app_tasks
-          WHERE thread_id = $1 AND status = 'done' AND closed_at > $2
+          WHERE project_id = $1 AND status = 'done' AND closed_at > $2
           ORDER BY closed_at DESC LIMIT $3",
     )
-    .bind(thread_id)
+    .bind(project_id)
     .bind(since)
     .bind(PACK_TASKS)
     .fetch_all(pool)
@@ -258,9 +262,9 @@ pub(crate) async fn build_pack(pool: &PgPool, thread_id: &str) -> Result<Pack> {
     // What is filed in the thread, by name. People, places and organizations
     // also tie records to the thread, below.
     let urls: Vec<String> = sqlx::query_scalar(
-        "SELECT url FROM app_thread_items WHERE thread_id = $1 ORDER BY added_at DESC",
+        "SELECT url FROM app_project_items WHERE project_id = $1 ORDER BY added_at DESC",
     )
-    .bind(thread_id)
+    .bind(project_id)
     .fetch_all(pool)
     .await?;
     // Each item is named with what it is and its day, and a record or page
@@ -288,10 +292,10 @@ pub(crate) async fn build_pack(pool: &PgPool, thread_id: &str) -> Result<Pack> {
 
     let chats: Vec<(String, Option<String>, DateTime<Utc>)> = sqlx::query_as(
         "SELECT id, title, updated_at FROM app_chats
-          WHERE thread_id = $1 AND deleted_at IS NULL AND updated_at > $2
+          WHERE project_id = $1 AND deleted_at IS NULL AND updated_at > $2
           ORDER BY updated_at DESC LIMIT $3",
     )
-    .bind(thread_id)
+    .bind(project_id)
     .bind(since)
     .bind(PACK_CHATS)
     .fetch_all(pool)
@@ -351,10 +355,10 @@ pub(crate) async fn build_pack(pool: &PgPool, thread_id: &str) -> Result<Pack> {
     // Filings you took out of the thread name no record here and are kept
     // from coming back by `suggestions::filing_seen`, so they are left out.
     let suggested: Vec<(String, String)> = sqlx::query_as(
-        "SELECT sentence, status FROM app_suggestions WHERE thread_id = $1 \
+        "SELECT sentence, status FROM app_suggestions WHERE project_id = $1 \
          AND NOT payload ? 'taken_out' ORDER BY created_at DESC LIMIT 20",
     )
-    .bind(thread_id)
+    .bind(project_id)
     .fetch_all(pool)
     .await?;
     if !suggested.is_empty() {
@@ -461,14 +465,14 @@ fn quote(s: &str, n: usize) -> String {
 /// handle from its pack, a record as `/record/<kind>/<id>` or `<kind>/<id>`,
 /// or a page, chat, person, place or organization route. Anything that does
 /// not resolve is left out.
-pub(crate) async fn resolve_evidence(pool: &PgPool, thread_id: &str, cited: &[String]) -> Vec<Evidence> {
+pub(crate) async fn resolve_evidence(pool: &PgPool, project_id: &str, cited: &[String]) -> Vec<Evidence> {
     let tz = crate::api::profile::get_timezone(pool)
         .await
         .ok()
         .flatten()
         .and_then(|z| z.parse::<chrono_tz::Tz>().ok())
         .unwrap_or(chrono_tz::Tz::UTC);
-    let pack = PACKS.lock().expect("pack map").get(thread_id).cloned().unwrap_or_default();
+    let pack = PACKS.lock().expect("pack map").get(project_id).cloned().unwrap_or_default();
     let mut out: Vec<Evidence> = Vec::new();
     for raw in cited {
         let c = raw.trim().trim_matches(|ch| matches!(ch, '[' | ']' | '"' | '\'' | '`')).trim();
@@ -507,15 +511,15 @@ pub(crate) enum StatusWrite {
 
 /// Write a thread's status as the server's. A status the owner wrote or
 /// edited is left as it is until they clear it.
-pub(crate) async fn write_status(pool: &PgPool, thread_id: &str, text: &str, refs: &[String]) -> Result<StatusWrite> {
+pub(crate) async fn write_status(pool: &PgPool, project_id: &str, text: &str, refs: &[String]) -> Result<StatusWrite> {
     let written = sqlx::query(
-        "UPDATE app_threads
+        "UPDATE app_projects
             SET current_status = $2, current_status_at = now(), current_status_by = 'server',
                 current_status_refs = $3
           WHERE id = $1
             AND NOT (current_status_by = 'you' AND COALESCE(btrim(current_status), '') <> '')",
     )
-    .bind(thread_id)
+    .bind(project_id)
     .bind(text)
     .bind(sqlx::types::Json(refs))
     .execute(pool)
@@ -528,7 +532,7 @@ mod tests {
     use super::*;
 
     async fn thread(pool: &PgPool, id: &str) {
-        sqlx::query("INSERT INTO app_threads (id, name, instructions) VALUES ($1, 'Spanish lessons', 'Lessons with Maya on Thursdays')")
+        sqlx::query("INSERT INTO app_projects (id, name, instructions, goal) VALUES ($1, 'Spanish lessons', 'Lessons with Maya on Thursdays', 'Hold a ten minute conversation')")
             .bind(id)
             .execute(pool)
             .await
@@ -548,7 +552,7 @@ mod tests {
         close(&pool, "nb_sp").await.unwrap();
         assert!(!is_running("nb_sp"));
         let looked: Option<DateTime<Utc>> =
-            sqlx::query_scalar("SELECT last_looked_at FROM app_threads WHERE id = 'nb_sp'").fetch_one(&pool).await.unwrap();
+            sqlx::query_scalar("SELECT last_looked_at FROM app_projects WHERE id = 'nb_sp'").fetch_one(&pool).await.unwrap();
         assert!(looked.is_some());
         assert!(open(&pool, "nb_missing").await.unwrap().is_none());
     }
@@ -562,7 +566,7 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO app_thread_items (thread_id, url) VALUES ('nb_sp', '/page/pg_notes')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO app_project_items (project_id, url) VALUES ('nb_sp', '/page/pg_notes')").execute(&pool).await.unwrap();
         let pack = build_pack(&pool, "nb_sp").await.unwrap();
         assert!(pack.message.contains("- f1: Page, edited "), "{}", pack.message);
         assert!(pack.message.contains("Lesson notes: Past tense with Maya: preterite and imperfect."), "{}", pack.message);
@@ -586,12 +590,12 @@ mod tests {
         assert_eq!(write_status(&pool, "nb_sp", "Eight lessons since September.", &[]).await.unwrap(), StatusWrite::Written);
         assert_eq!(write_status(&pool, "nb_sp", "Nine lessons.", &[]).await.unwrap(), StatusWrite::Written, "its own words");
 
-        sqlx::query("UPDATE app_threads SET current_status = 'Taking a break until January.', current_status_by = 'you'")
+        sqlx::query("UPDATE app_projects SET current_status = 'Taking a break until January.', current_status_by = 'you'")
             .execute(&pool)
             .await
             .unwrap();
         assert_eq!(write_status(&pool, "nb_sp", "Ten lessons.", &[]).await.unwrap(), StatusWrite::OwnersWords);
-        let kept: String = sqlx::query_scalar("SELECT current_status FROM app_threads").fetch_one(&pool).await.unwrap();
+        let kept: String = sqlx::query_scalar("SELECT current_status FROM app_projects").fetch_one(&pool).await.unwrap();
         assert_eq!(kept, "Taking a break until January.");
     }
 
@@ -600,14 +604,14 @@ mod tests {
         thread(&pool, "nb_sp").await;
         crate::api::tasks::create_tasks(
             &pool,
-            vec![crate::api::tasks::NewTask { title: "Book the next block".into(), thread_id: Some("nb_sp".into()), ..Default::default() }],
+            vec![crate::api::tasks::NewTask { title: "Book the next block".into(), project_id: Some("nb_sp".into()), ..Default::default() }],
             crate::api::tasks::Origin::Owner,
             &crate::api::tasks::Writer::owner(),
         )
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO app_suggestions (id, key, kind, thread_id, sentence, evidence, status, decided_at)
+            "INSERT INTO app_suggestions (id, key, kind, project_id, sentence, evidence, status, decided_at)
              VALUES ('sug_1', 'task:nb_sp:reply to maya', 'task', 'nb_sp', 'Reply to Maya?',
                      '[{\"text\":\"Email\",\"route\":\"/record/communication_email/e1\"}]', 'dismissed', now())",
         )
@@ -616,7 +620,7 @@ mod tests {
         .unwrap();
         let pack = build_pack(&pool, "nb_sp").await.unwrap();
         assert!(!pack.message.contains("Target"), "a thread with no target says nothing about one: {}", pack.message);
-        sqlx::query("UPDATE app_threads SET target_on = '2027-03-01', target_span = 'season' WHERE id = 'nb_sp'")
+        sqlx::query("UPDATE app_projects SET target_on = '2027-03-01', target_span = 'season' WHERE id = 'nb_sp'")
             .execute(&pool)
             .await
             .unwrap();

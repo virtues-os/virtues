@@ -5,7 +5,7 @@
  */
 
 import { openMenuItems } from '$lib/utils/openMenuItems';
-import { ApiError, type Project, type ProjectSummary } from '$lib/api/client';
+import { ApiError, threadState, type Project, type ProjectSummary } from '$lib/api/client';
 import type { ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 import { GETTING_STARTED_CHAT_ID } from '$lib/components/chat/getting-started/getting-started';
 import { INTERVIEW_CHAT_ID } from '$lib/components/chat/interview/interview';
@@ -27,21 +27,21 @@ import { pinMenuItem } from '$lib/pins/pinAction';
  * Ask for a name, make the project, and open it (in the tab you are on,
  * unless `open` says where). `under` starts it under a thing.
  */
-/** Open the New thread dialog; `open` shows the thread once it is made, `under` starts it under a thing. */
+/** Open the New project dialog; `open` shows the project once it is made, `link` starts it linked to a subject. */
 export function newProject(
 	open?: (route: string, label: string) => void,
-	under?: { thing_id: string },
+	link?: { subject_url: string },
 ): void {
-	newThreadDialog.open({ under: under?.thing_id ?? null, onOpen: open });
+	newThreadDialog.open({ under: link?.subject_url ?? null, onOpen: open });
 }
 
 export function openProjects(): void {
-	windowShellStore.openTabFromRoute('/threads', { label: 'Threads', focusExisting: true });
+	windowShellStore.openTabFromRoute('/projects', { label: 'Projects', focusExisting: true });
 }
 
 /** A thread's own url. You can't put a thread inside another thread. */
 export function isProjectUrl(url: string): boolean {
-	return url.startsWith('/thread/');
+	return url.startsWith('/project/');
 }
 
 /**
@@ -116,7 +116,7 @@ function failure(e: unknown, title: string, fallback: string): [string, { descri
 	if (e instanceof ApiError && e.status === 400) {
 		// "archived" is what a server from before finished and archived says.
 		if (/has ended|archived/i.test(e.message)) {
-			return [title, { description: 'This thread has ended. Reopen it to add more' }];
+			return [title, { description: 'This project has ended. Reopen it to add more' }];
 		}
 		if (e.message) return [title, { description: e.message }];
 	}
@@ -218,7 +218,7 @@ export function projectMenuItems(target: FileTarget | null, opts: { recommended?
 
 	const row = (p: Project): ContextMenuItem => ({
 		id: `project-${p.id}`,
-		label: p.name || untitled('thread'),
+		label: p.name || untitled('project'),
 		icon: threadIcon(p),
 		checked: isIn(p),
 		action: () => fileIntoProject(p, target),
@@ -231,15 +231,15 @@ export function projectMenuItems(target: FileTarget | null, opts: { recommended?
 	if (projects.length > shown.length + (recommended ? 1 : 0)) {
 		submenu.push({
 			id: 'all-threads',
-			label: 'All threads…',
+			label: 'All projects…',
 			icon: 'mynaui:search',
 			action: async () => {
 				const id = await chooseFrom({
-					title: 'All threads',
-					placeholder: 'Find a thread',
+					title: 'All projects',
+					placeholder: 'Find a project',
 					options: recent.map((p) => ({
 						id: p.id,
-						label: p.name || untitled('thread'),
+						label: p.name || untitled('project'),
 						icon: threadIcon(p),
 						checked: isIn(p),
 					})),
@@ -252,7 +252,7 @@ export function projectMenuItems(target: FileTarget | null, opts: { recommended?
 
 	submenu.push({
 		id: 'new-project-with-item',
-		label: 'New thread…',
+		label: 'New project…',
 		icon: 'mynaui:plus',
 		dividerBefore: projects.length > 0,
 		// The New thread dialog, made to file this thing once the thread
@@ -272,7 +272,7 @@ export function projectMenuItems(target: FileTarget | null, opts: { recommended?
 	return [
 		{
 			id: 'add-to-project',
-			label: home ? 'Move to thread' : 'Add to thread',
+			label: home ? 'Move to project' : 'Add to project',
 			icon: 'mynaui:folder-plus',
 			dividerBefore: true,
 			submenu,
@@ -347,7 +347,7 @@ export function droppedRefUrl(e: DragEvent): string | null {
 
 /** Open a project in the window you are in. */
 export function openProject(project: Pick<Project, 'id' | 'name'>): void {
-	windowShellStore.openTabFromRoute(`/thread/${project.id}`, {
+	windowShellStore.openTabFromRoute(`/project/${project.id}`, {
 		label: project.name,
 		focusExisting: true,
 	});
@@ -425,9 +425,9 @@ export async function reopenProject(project: Pick<Project, 'id' | 'name'>): Prom
 	}
 }
 
-/** The word for an ended thread. Finished and archived threads both read as archived. */
-export function outcomeLabel(_project: Pick<Project, 'state' | 'archived_at' | 'outcome' | 'is_backlog'>): string {
-	return 'Archived';
+/** The word for an ended project: Finished when it reached its goal, Archived when it was put away. */
+export function outcomeLabel(project: Pick<Project, 'state' | 'archived_at' | 'outcome' | 'is_backlog'>): string {
+	return threadState(project) === 'finished' ? 'Finished' : 'Archived';
 }
 
 /**
@@ -436,12 +436,12 @@ export function outcomeLabel(_project: Pick<Project, 'state' | 'archived_at' | '
  * went, for a caller that has somewhere to go next.
  */
 export async function deleteProject(project: Pick<Project, 'id' | 'name'>): Promise<boolean> {
-	const route = `/thread/${project.id}`;
+	const route = `/project/${project.id}`;
 	const reopen = routeIfOpen(route);
 	try {
 		await projectStore.remove(project.id);
 		windowShellStore.closeTabsByRoute(route);
-		notifyTrashed({ kind: 'thread', id: project.id, name: project.name, reopen });
+		notifyTrashed({ kind: 'project', id: project.id, name: project.name, reopen });
 		return true;
 	} catch (e) {
 		console.error('[projectActions] delete failed:', e);
@@ -460,7 +460,7 @@ export function projectRowMenuItems(
 	project: Pick<ProjectSummary, 'id' | 'name' | 'icon' | 'archived_at' | 'outcome' | 'state' | 'is_backlog'>,
 	{ rename }: { rename: () => void },
 ): ContextMenuItem[] {
-	const url = `/thread/${project.id}`;
+	const url = `/project/${project.id}`;
 	if (project.archived_at) {
 		return [
 			{ id: 'open', label: 'Open', icon: THREAD_ICON, action: () => openProject(project) },
@@ -535,7 +535,7 @@ export function memberName(item: { url: string; title?: string }): string {
 		}
 	}
 	const kind = parseRef(item.url)?.kind;
-	if (kind === 'chat' || kind === 'page' || kind === 'thread') return untitled(kind);
+	if (kind === 'chat' || kind === 'page' || kind === 'project') return untitled(kind);
 	const names: Record<string, string> = {
 		person: 'Person',
 		place: 'Place',

@@ -26,11 +26,11 @@ const FLUSH_MS = 60 * 1000;
 
 /** The threads the focused tab belongs to. */
 function threadsOfRoute(route: string): string[] {
-	const thread = route.match(/^\/thread\/([^/?#]+)/);
+	const thread = route.match(/^\/project\/([^/?#]+)/);
 	if (thread) return [thread[1]];
 	const chat = route.match(/^\/chat\/([^/?#]+)/);
 	if (chat) {
-		const id = chatSessions.sessions.find((s) => s.conversation_id === chat[1])?.thread_id;
+		const id = chatSessions.sessions.find((s) => s.conversation_id === chat[1])?.project_id;
 		return id ? [id] : [];
 	}
 	const url = route.split(/[?#]/)[0];
@@ -69,7 +69,7 @@ export function startThreadTime(): () => void {
 		const span = open.get(thread);
 		open.delete(thread);
 		if (!span || span.seen - span.from < 1000) return;
-		pending.push({ thread_id: thread, started_at: new Date(span.from).toISOString(), ended_at: new Date(span.seen).toISOString() });
+		pending.push({ project_id: thread, started_at: new Date(span.from).toISOString(), ended_at: new Date(span.seen).toISOString() });
 	}
 
 	function tick() {
@@ -93,7 +93,7 @@ export function startThreadTime(): () => void {
 			const span = open.get(id)!;
 			// Send what has been counted so far and keep the span going.
 			if (span.seen - span.from >= 1000) {
-				pending.push({ thread_id: id, started_at: new Date(span.from).toISOString(), ended_at: new Date(span.seen).toISOString() });
+				pending.push({ project_id: id, started_at: new Date(span.from).toISOString(), ended_at: new Date(span.seen).toISOString() });
 				open.set(id, { from: span.seen, seen: span.seen });
 			}
 		}

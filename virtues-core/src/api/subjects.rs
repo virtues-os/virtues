@@ -125,10 +125,10 @@ pub const SUBJECTS: &[Subject] = &[
     Subject {
         // Named by the person, never resolved from a record. Its page lists
         // the projects and tasks under it.
-        kind: "thing",
+        kind: "object",
         prefix: crate::ids::THING_PREFIX,
-        table: Some("wiki_things"),
-        route: Some("thing"),
+        table: Some("wiki_objects"),
+        route: Some("object"),
         brief: Some(THING_BRIEF),
         id_is_title: false,
         authored_fields: true,

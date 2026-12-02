@@ -124,7 +124,7 @@ pub struct SearchFilters {
     pub project_boost: Option<f64>,
 }
 
-/// How far a thread's chats reach, from `app_threads.answers_from` (0 to 1):
+/// How far a thread's chats reach, from `app_projects.answers_from` (0 to 1):
 /// near 0 only the thread's items (`Exclusive`), near 1 everything with no
 /// boost, and between them the boost runs from twice [`PROJECT_BOOST`] down to
 /// none, with 0.5, the default, at exactly [`PROJECT_BOOST`].
@@ -154,7 +154,7 @@ pub struct SearchOptions {
     pub entities: Vec<String>,
     /// Active project: its members' chunks get an additive ranking boost
     /// (Weighted) or become the only searchable set (Exclusive).
-    pub thread_id: Option<String>,
+    pub project_id: Option<String>,
     pub scope_mode: ScopeMode,
     pub limit: Option<i64>,
 }
@@ -291,16 +291,16 @@ impl SemanticSearchEngine {
         // record_ids (page/day/source/chat + document chunks for /drive/file_
         // members) and entity_ids (person/place/org). Weighted = additive
         // ranking bonus; Exclusive = hard filter (grounded chat).
-        let (nb_records, nb_entities): (Vec<String>, Vec<String>) = match &opts.thread_id {
+        let (nb_records, nb_entities): (Vec<String>, Vec<String>) = match &opts.project_id {
             Some(nb) => self.resolve_project_scope(nb).await?,
             None => (Vec::new(), Vec::new()),
         };
         // The thread's own setting decides how far its chats reach. A thread
         // that is gone reads as the default.
-        let (scope_mode, boost) = match &opts.thread_id {
+        let (scope_mode, boost) = match &opts.project_id {
             Some(nb) => {
                 let answers_from: Option<f32> =
-                    sqlx::query_scalar("SELECT answers_from FROM app_threads WHERE id = $1")
+                    sqlx::query_scalar("SELECT answers_from FROM app_projects WHERE id = $1")
                         .bind(nb)
                         .fetch_optional(self.pool.as_ref())
                         .await
@@ -311,7 +311,7 @@ impl SemanticSearchEngine {
             None => (opts.scope_mode, PROJECT_BOOST),
         };
         let project_scoped = !nb_records.is_empty() || !nb_entities.is_empty();
-        if opts.thread_id.is_some() && scope_mode == ScopeMode::Exclusive && !project_scoped {
+        if opts.project_id.is_some() && scope_mode == ScopeMode::Exclusive && !project_scoped {
             return Ok(None);
         }
         Ok(Some(SearchFilters {
@@ -642,11 +642,11 @@ impl SemanticSearchEngine {
     /// back at them as a source). A link is searched through the bookmark it
     /// was saved as. Nested projects aren't
     /// indexed and are skipped.
-    async fn resolve_project_scope(&self, thread_id: &str) -> Result<(Vec<String>, Vec<String>)> {
+    async fn resolve_project_scope(&self, project_id: &str) -> Result<(Vec<String>, Vec<String>)> {
         let urls: Vec<String> = sqlx::query_scalar(
-            "SELECT url FROM app_thread_items WHERE thread_id = $1 AND role = 'library'",
+            "SELECT url FROM app_project_items WHERE project_id = $1 AND role = 'library'",
         )
-        .bind(thread_id)
+        .bind(project_id)
         .fetch_all(self.pool.as_ref())
         .await?;
         let mut records = Vec::new();

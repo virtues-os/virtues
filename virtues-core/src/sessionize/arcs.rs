@@ -65,7 +65,7 @@ pub fn chains(links: &[(String, String)]) -> Vec<Vec<String>> {
 /// Suggest a thread for at most one new arc. Returns whether one was made.
 pub async fn suggest(pool: &PgPool) -> Result<bool> {
     let made_today: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM app_thread_suggestions WHERE source = 'arc' AND created_at > now() - interval '1 day')",
+        "SELECT EXISTS (SELECT 1 FROM app_project_suggestions WHERE source = 'arc' AND created_at > now() - interval '1 day')",
     )
     .fetch_one(pool)
     .await?;
@@ -81,7 +81,7 @@ pub async fn suggest(pool: &PgPool) -> Result<bool> {
     for chain in chains(&links).into_iter().filter(|c| c.len() >= MIN_CHAIN) {
         let routes: Vec<String> = chain.iter().map(|id| format!("/conversation/{id}")).collect();
         let filed: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM app_thread_items i, unnest($1::text[]) r(url) \
+            "SELECT EXISTS (SELECT 1 FROM app_project_items i, unnest($1::text[]) r(url) \
                             WHERE i.url = r.url OR i.url LIKE r.url || '?%')",
         )
         .bind(&routes)
@@ -90,7 +90,7 @@ pub async fn suggest(pool: &PgPool) -> Result<bool> {
         // An arc that was suggested before, whatever became of it, is not
         // suggested again.
         let suggested: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM app_thread_suggestions s, jsonb_array_elements(s.evidence) e \
+            "SELECT EXISTS (SELECT 1 FROM app_project_suggestions s, jsonb_array_elements(s.evidence) e \
                             WHERE e->>'route' = ANY($1))",
         )
         .bind(&routes)
@@ -124,7 +124,7 @@ pub async fn suggest(pool: &PgPool) -> Result<bool> {
         let Some(name) = name.filter(|n| !n.trim().is_empty()) else { continue };
         let summary: Option<String> = newest.try_get("summary")?;
         sqlx::query(
-            "INSERT INTO app_thread_suggestions (id, name, brief, evidence, source) VALUES ($1, $2, $3, $4, 'arc')",
+            "INSERT INTO app_project_suggestions (id, name, brief, evidence, source) VALUES ($1, $2, $3, $4, 'arc')",
         )
         .bind(crate::ids::generate_id("tsug", &[&ids.join(",")]))
         .bind(name.trim())
@@ -187,7 +187,7 @@ mod tests {
         }
         assert!(suggest(&pool).await.unwrap());
         let (name, n): (String, i32) = sqlx::query_as(
-            "SELECT name, jsonb_array_length(evidence) FROM app_thread_suggestions WHERE source = 'arc'",
+            "SELECT name, jsonb_array_length(evidence) FROM app_project_suggestions WHERE source = 'arc'",
         )
         .fetch_one(&pool)
         .await
@@ -196,7 +196,7 @@ mod tests {
         let open = crate::api::thread_suggestions::list_open(&pool).await.unwrap();
         assert_eq!(open.len(), 1, "it shows where thread suggestions show, its evidence found");
 
-        sqlx::query("UPDATE app_thread_suggestions SET created_at = now() - interval '2 days'").execute(&pool).await.unwrap();
+        sqlx::query("UPDATE app_project_suggestions SET created_at = now() - interval '2 days'").execute(&pool).await.unwrap();
         assert!(!suggest(&pool).await.unwrap(), "an arc is suggested once");
     }
 
@@ -217,8 +217,8 @@ mod tests {
             .await
             .unwrap();
         }
-        sqlx::query("INSERT INTO app_threads (id, name) VALUES ('t_1', 'Flats')").execute(&pool).await.unwrap();
-        sqlx::query("INSERT INTO app_thread_items (thread_id, url, sort_order, role, added_by) VALUES ('t_1', '/conversation/m2?exchange=x', 0, 'library', 'model')")
+        sqlx::query("INSERT INTO app_projects (id, name) VALUES ('t_1', 'Flats')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO app_project_items (project_id, url, sort_order, role, added_by) VALUES ('t_1', '/conversation/m2?exchange=x', 0, 'library', 'model')")
             .execute(&pool)
             .await
             .unwrap();

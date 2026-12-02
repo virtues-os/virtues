@@ -22,7 +22,7 @@ import { isUntitled, untitled } from '$lib/refs/identity.svelte';
 import { type Skill, type PageSummary, type ProjectSummary } from '$lib/api/client';
 import { pageOf } from '$lib/skills/kind';
 
-export type RecentKind = 'chat' | 'page' | 'thread' | 'skill';
+export type RecentKind = 'chat' | 'page' | 'project' | 'skill';
 
 interface RecentBase {
 	/** The thing's route, which is also its key. */
@@ -36,14 +36,14 @@ interface RecentBase {
 export type RecentRow =
 	| (RecentBase & { kind: 'chat'; session: ChatSession })
 	| (RecentBase & { kind: 'page'; page: PageSummary })
-	| (RecentBase & { kind: 'thread'; project: ProjectSummary })
+	| (RecentBase & { kind: 'project'; project: ProjectSummary })
 	| (RecentBase & { kind: 'skill'; skill: Skill });
 
 /** The noun for each kind, for the filter and the row's tooltip. */
 export const RECENT_KIND_LABEL: Record<RecentKind, string> = {
 	chat: 'Chat',
 	page: 'Page',
-	thread: 'Thread',
+	project: 'Project',
 	skill: 'Site',
 };
 
@@ -78,7 +78,7 @@ export function recentRows({ sidebar = false }: { sidebar?: boolean } = {}): Rec
 	const rows: RecentRow[] = [];
 
 	for (const session of chatSessions.sessions) {
-		if (sidebar && session.thread_id) continue;
+		if (sidebar && session.project_id) continue;
 		const id = session.conversation_id;
 		rows.push({
 			kind: 'chat',
@@ -104,10 +104,10 @@ export function recentRows({ sidebar = false }: { sidebar?: boolean } = {}): Rec
 	for (const project of projectStore.projects) {
 		if (sidebar || project.archived_at) continue;
 		rows.push({
-			kind: 'thread',
-			url: `/thread/${project.id}`,
-			...named(project.name, 'thread'),
-			ts: Math.max(stamp(project.updated_at), visits.lastVisit('thread', project.id)),
+			kind: 'project',
+			url: `/project/${project.id}`,
+			...named(project.name, 'project'),
+			ts: Math.max(stamp(project.updated_at), visits.lastVisit('project', project.id)),
 			project,
 		});
 	}

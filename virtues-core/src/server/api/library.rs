@@ -84,10 +84,11 @@ pub fn routes() -> Router<AppState> {
         .route("/api/publications/:id/update", post(update_publication_handler))
         .route("/api/publications/:id", delete(revoke_publication_handler))
         // Threads (`api::threads`): a thread, what has been added to it, and
-        // its graph. Items come back inside GET /api/threads/:id.
-        .route("/api/threads", get(list_threads_handler).post(create_thread_handler))
-        .route("/api/threads/week", get(thread_week_handler))
-        .route("/api/threads/reorder", put(reorder_threads_handler))
+        // its graph. Items come back inside GET /api/projects/:id.
+        .route("/api/projects", get(list_threads_handler).post(create_thread_handler))
+        .route("/api/subjects/match", get(match_subject_handler))
+        .route("/api/projects/week", get(thread_week_handler))
+        .route("/api/projects/reorder", put(reorder_threads_handler))
         .route("/api/notes", get(notes_handler))
         .route("/api/notes/:key", get(note_handler))
         .route("/api/notes/:key/dismiss", post(dismiss_note_handler).delete(restore_note_handler))
@@ -102,25 +103,25 @@ pub fn routes() -> Router<AppState> {
         .route("/api/inbox/rules/:id", delete(remove_inbox_rule_handler))
         .route("/api/inbox/notices", get(inbox_notices_handler))
         .route(
-            "/api/threads/:id",
+            "/api/projects/:id",
             get(get_thread_handler)
                 .put(update_thread_handler)
                 .delete(delete_thread_handler),
         )
-        .route("/api/threads/:id/archive", post(archive_thread_handler))
-        .route("/api/threads/:id/unarchive", post(unarchive_thread_handler))
+        .route("/api/projects/:id/archive", post(archive_thread_handler))
+        .route("/api/projects/:id/unarchive", post(unarchive_thread_handler))
         .route(
-            "/api/threads/:id/items",
+            "/api/projects/:id/items",
             post(add_thread_item_handler).delete(remove_thread_item_handler),
         )
-        .route("/api/threads/:id/items/reorder", put(reorder_thread_items_handler))
-        .route("/api/threads/:id/items/role", put(set_thread_item_role_handler))
-        .route("/api/threads/:id/graph", get(thread_graph_handler))
+        .route("/api/projects/:id/items/reorder", put(reorder_thread_items_handler))
+        .route("/api/projects/:id/items/role", put(set_thread_item_role_handler))
+        .route("/api/projects/:id/graph", get(thread_graph_handler))
         // Threads your server suggests after Setup (`api::thread_suggestions`).
         // Saying yes makes the thread; the open ones come back in GET /api/setup/meet.
-        .route("/api/thread-suggestions", get(list_thread_suggestions_handler))
-        .route("/api/thread-suggestions/:id/accept", post(crate::api::thread_suggestions::accept_handler))
-        .route("/api/thread-suggestions/:id/dismiss", post(crate::api::thread_suggestions::dismiss_handler))
+        .route("/api/project-suggestions", get(list_thread_suggestions_handler))
+        .route("/api/project-suggestions/:id/accept", post(crate::api::thread_suggestions::accept_handler))
+        .route("/api/project-suggestions/:id/dismiss", post(crate::api::thread_suggestions::dismiss_handler))
 }
 
 
@@ -344,7 +345,20 @@ pub async fn resolve_refs_handler(
 // Threads Handlers
 // ============================================================================
 
-/// GET /api/threads - List the threads
+#[derive(Deserialize)]
+pub struct MatchSubjectQuery {
+    name: String,
+}
+
+/// GET /api/subjects/match?name= - The subjects a new project's name matches
+pub async fn match_subject_handler(
+    State(state): State<AppState>,
+    axum::extract::Query(q): axum::extract::Query<MatchSubjectQuery>,
+) -> Response {
+    api_response(crate::api::threads::match_subject_name(state.db.pool(), &q.name).await)
+}
+
+/// GET /api/projects - List the threads
 pub async fn list_threads_handler(
     State(state): State<AppState>,
     axum::extract::Query(q): axum::extract::Query<ListThreadsQuery>,
@@ -374,7 +388,7 @@ pub struct EndThreadRequest {
     pub outcome: Option<crate::api::threads::Outcome>,
 }
 
-/// POST /api/threads/:id/archive — end a thread (kept, out of the working
+/// POST /api/projects/:id/archive — end a thread (kept, out of the working
 /// view). The app archives; `finished` is still accepted from older apps.
 /// Called again on an ended thread, it changes only how it ended.
 ///
@@ -393,7 +407,7 @@ pub async fn archive_thread_handler(
     }
 }
 
-/// POST /api/threads/:id/unarchive
+/// POST /api/projects/:id/unarchive
 pub async fn unarchive_thread_handler(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -404,12 +418,12 @@ pub async fn unarchive_thread_handler(
     }
 }
 
-/// GET /api/threads/:id - Get a single thread with its members
+/// GET /api/projects/:id - Get a single thread with its members
 pub async fn get_thread_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     api_response(crate::api::threads::get_thread(state.db.pool(), &id).await)
 }
 
-/// POST /api/threads - Create a thread
+/// POST /api/projects - Create a thread
 pub async fn create_thread_handler(
     State(state): State<AppState>,
     Json(request): Json<crate::api::threads::CreateThreadRequest>,
@@ -420,7 +434,7 @@ pub async fn create_thread_handler(
     }
 }
 
-/// PUT /api/threads/:id - Update a thread
+/// PUT /api/projects/:id - Update a thread
 pub async fn update_thread_handler(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -429,7 +443,7 @@ pub async fn update_thread_handler(
     api_response(crate::api::threads::update_thread(state.db.pool(), &id, request).await)
 }
 
-/// DELETE /api/threads/:id - Delete a thread
+/// DELETE /api/projects/:id - Delete a thread
 pub async fn delete_thread_handler(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -440,7 +454,7 @@ pub async fn delete_thread_handler(
     }
 }
 
-/// POST /api/threads/:id/items - Add a member URL to a thread
+/// POST /api/projects/:id/items - Add a member URL to a thread
 pub async fn add_thread_item_handler(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -457,7 +471,7 @@ pub struct RemoveThreadItemRequest {
     pub url: String,
 }
 
-/// DELETE /api/threads/:id/items - Remove a member URL from a thread
+/// DELETE /api/projects/:id/items - Remove a member URL from a thread
 pub async fn remove_thread_item_handler(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -469,12 +483,12 @@ pub async fn remove_thread_item_handler(
     }
 }
 
-/// GET /api/thread-suggestions — the open suggestions the Inbox lists.
+/// GET /api/project-suggestions — the open suggestions the Inbox lists.
 pub async fn list_thread_suggestions_handler(State(state): State<AppState>) -> Response {
     api_response(crate::api::thread_suggestions::list_open(state.db.pool()).await)
 }
 
-/// PUT /api/threads/reorder — put threads in the order of the supplied ids.
+/// PUT /api/projects/reorder — put threads in the order of the supplied ids.
 pub async fn reorder_threads_handler(
     State(state): State<AppState>,
     Json(request): Json<crate::api::threads::ReorderThreadsRequest>,
@@ -485,7 +499,7 @@ pub async fn reorder_threads_handler(
     }
 }
 
-/// PUT /api/threads/:id/items/reorder - Reorder thread members
+/// PUT /api/projects/:id/items/reorder - Reorder thread members
 pub async fn reorder_thread_items_handler(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -497,7 +511,7 @@ pub async fn reorder_thread_items_handler(
     }
 }
 
-/// PUT /api/threads/:id/items/role - Set a member's role
+/// PUT /api/projects/:id/items/role - Set a member's role
 pub async fn set_thread_item_role_handler(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -516,7 +530,7 @@ pub struct ThreadWeekQuery {
     pub start: Option<chrono::NaiveDate>,
 }
 
-/// GET /api/threads/week - Each active thread's time by day, spent and ahead
+/// GET /api/projects/week - Each active thread's time by day, spent and ahead
 pub async fn thread_week_handler(
     State(state): State<AppState>,
     axum::extract::Query(q): axum::extract::Query<ThreadWeekQuery>,
@@ -624,7 +638,7 @@ pub async fn unmute_note_handler(State(state): State<AppState>, Path(key): Path<
     api_response(crate::api::notes::set_muted(state.db.pool(), &key, false).await)
 }
 
-/// GET /api/threads/:id/graph - Entities referenced across the members
+/// GET /api/projects/:id/graph - Entities referenced across the members
 pub async fn thread_graph_handler(
     State(state): State<AppState>,
     Path(id): Path<String>,

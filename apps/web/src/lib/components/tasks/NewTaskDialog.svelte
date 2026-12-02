@@ -67,7 +67,7 @@
 	const cleanTitle = $derived((draft.due ? draft.title : typed.title).trim());
 
 	const homeThread = $derived(
-		draft.home?.kind === 'thread' ? projectStore.projects.find((p) => p.id === draft.home!.id) : undefined,
+		draft.home?.kind === 'project' ? projectStore.projects.find((p) => p.id === draft.home!.id) : undefined,
 	);
 
 	// ── home ─────────────────────────────────────────────────────────────
@@ -154,7 +154,7 @@
 		{:else}
 			<Icon icon={draft.home ? subjectIcon(draft.home.kind) : 'mynaui:circle'} width="14" />
 		{/if}
-		<span class="crumb-home">{draft.home ? subjectName(draft.home) : 'No thread'}</span>
+		<span class="crumb-home">{draft.home ? subjectName(draft.home) : 'No project'}</span>
 		<Icon icon="mynaui:chevron-right" width="12" />
 		<span>New task</span>
 	{/snippet}
@@ -165,7 +165,7 @@
 				bind:open={homeOpen}
 				icon={homeThread ? homeThread.icon || THREAD_ICON : draft.home ? subjectIcon(draft.home.kind) : 'atlas:projects'}
 				color={homeThread ? projectColor(homeThread) : null}
-				label={draft.home ? subjectName(draft.home) : 'No thread'}
+				label={draft.home ? subjectName(draft.home) : 'No project'}
 				quiet={!draft.home}
 			>
 				{#snippet menu()}
@@ -254,7 +254,7 @@
 			<RefPicker
 				mode="single"
 				position={search.at}
-				placeholder={search.for === 'home' ? 'Find a person, place or organization…' : 'Find a thread, person, place, organization or thing…'}
+				placeholder={search.for === 'home' ? 'Find a person, place or organization…' : 'Find a project, person, place, organization or object…'}
 				filter={(e) => {
 					const link = linkFromUrl(e.url);
 					if (!link) return false;

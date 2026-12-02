@@ -1,8 +1,8 @@
 //! Things: what goes on in a life and the person named (`crate::api::things`).
 //!
-//! What sits under a thing is read through the routes that own it: the
-//! projects list carries each project's `thing_id`, and
-//! `GET /api/tasks?thing_id=` lists a thing's tasks.
+//! What links a thing is read through the routes that own it: the projects
+//! list carries each project's `link_urls`, and `GET /api/tasks?object_id=`
+//! lists a thing's tasks.
 
 use axum::{
     extract::{Path, State},
@@ -20,12 +20,12 @@ use crate::server::AppState;
 /// `route_layer` requires a resolved `AuthUser`.
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/wiki/things", get(list_things_handler).post(create_thing_handler))
+        .route("/api/wiki/objects", get(list_things_handler).post(create_thing_handler))
         .route(
-            "/api/wiki/thing/:id",
+            "/api/wiki/object/:id",
             get(get_thing_handler).put(update_thing_handler).delete(delete_thing_handler),
         )
-        .route("/api/wiki/thing/:id/article", post(start_thing_article_handler))
+        .route("/api/wiki/object/:id/article", post(start_thing_article_handler))
 }
 
 async fn list_things_handler(State(state): State<AppState>) -> Response {

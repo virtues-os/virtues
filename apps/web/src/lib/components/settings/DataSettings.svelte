@@ -113,7 +113,7 @@
 	<LinkRow
 		id="recently-deleted"
 		label="Recently deleted"
-		help="Chats, pages, threads and files you've deleted. Each waits 30 days, and you can bring it back until then."
+		help="Chats, pages, projects and files you've deleted. Each waits 30 days, and you can bring it back until then."
 		href="/storage/trash"
 	/>
 	<LinkRow

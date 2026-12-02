@@ -26,8 +26,8 @@
 <div class="preview">
 	<ThreadPage threadId={thread.id} embedded onPickTask={onTask}>
 		{#snippet headerExtra()}
-			<IconButton icon="mynaui:chevron-up" label="Previous thread" onclick={() => onStep(-1)} />
-			<IconButton icon="mynaui:chevron-down" label="Next thread" onclick={() => onStep(1)} />
+			<IconButton icon="mynaui:chevron-up" label="Previous project" onclick={() => onStep(-1)} />
+			<IconButton icon="mynaui:chevron-down" label="Next project" onclick={() => onStep(1)} />
 			<Button variant="secondary" onclick={onOpen}>Open</Button>
 		{/snippet}
 	</ThreadPage>

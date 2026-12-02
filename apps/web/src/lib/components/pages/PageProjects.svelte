@@ -35,12 +35,12 @@
 </script>
 
 {#if projects.length > 0}
-	<div class="page-projects" aria-label="Threads this page is in">
+	<div class="page-projects" aria-label="Projects this page is in">
 		{#each projects as project (project.id)}
 			<ProjectChip
 				{project}
 				{bar}
-				title={bar ? `${project.name}: thread options` : `Open ${project.name}`}
+				title={bar ? `${project.name}: project options` : `Open ${project.name}`}
 				onclick={(e) => (bar ? showMenu(e, project) : openProject(project))}
 				oncontextmenu={(e) => showMenu(e, project)}
 			/>

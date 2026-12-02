@@ -332,7 +332,7 @@ def main():
     # anything the prose says. Renamed, not substituted: they are labels a
     # person wrote, not entity mentions, so no mapping reaches them.
     for table, col, pool in [
-        ("app_threads", "name",
+        ("app_projects", "name",
          ["Reading", "Field notes", "House", "Training", "Travel", "Recipes",
           "Projects", "Music", "Garden", "Letters"]),
         ("app_chats", "title",
@@ -355,7 +355,7 @@ def main():
     for i, (pid, url) in enumerate(pins):
         label = None
         if "/project/" in url:
-            nb = psql(db, f"select name from app_threads where id="
+            nb = psql(db, f"select name from app_projects where id="
                           f"{q(url.rsplit('/', 1)[-1])}")
             label = nb[0][0] if nb else None
         elif "/page/" in url:

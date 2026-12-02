@@ -94,9 +94,9 @@ pub const WIKI_ARTICLE_PREFIX: &str = "article";
 // which is all any caller does.
 pub const CHAPTER_PREFIX: &str = "chapter";
 
-// Things (wiki_things): what goes on in a life and the person named. The
-// prefix is the subject kind, which is how `api/subjects.rs` finds a subject
-// from an id.
+// Things (wiki_objects): what goes on in a life and the person named.
+// `api/subjects.rs` finds a subject from an id by this prefix; the subject's
+// kind word is `object`.
 pub const THING_PREFIX: &str = "thing";
 
 // Sidebar pins (user's globally-pinned URLs)

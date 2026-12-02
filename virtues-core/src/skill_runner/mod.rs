@@ -719,7 +719,7 @@ async fn execute_prepared_inner(
     let asked_thread = payload
         .as_ref()
         .filter(|_| each_thread)
-        .and_then(|p| p.get("thread_id"))
+        .and_then(|p| p.get("project_id"))
         .and_then(|v| v.as_str())
         .map(str::to_string);
     let mut threads: Vec<String> = asked_thread.iter().cloned().collect();
@@ -765,7 +765,7 @@ async fn execute_prepared_inner(
                 threads = result
                     .rows
                     .iter()
-                    .filter_map(|r| r.get("thread_id").and_then(|v| v.as_str()).map(str::to_string))
+                    .filter_map(|r| r.get("project_id").and_then(|v| v.as_str()).map(str::to_string))
                     .collect();
             }
             Ok(result) => {
@@ -1003,14 +1003,14 @@ async fn run_each_thread(
     };
     let mut lines: Vec<String> = Vec::new();
     let mut failures: Vec<String> = Vec::new();
-    for thread_id in threads {
+    for project_id in threads {
         if let Some(cap) = limits.max_llm_cost_per_day_micros {
             if limits::spend_micros_last_day(&deps.db, &action.id).await? >= cap {
                 lines.push("Its daily limit was reached, so the other threads wait for tomorrow.".into());
                 break;
             }
         }
-        let Some((name, message)) = crate::thread_pass::open(&deps.db, thread_id).await? else {
+        let Some((name, message)) = crate::thread_pass::open(&deps.db, project_id).await? else {
             continue;
         };
         let pass = crate::agent::skill_runner::run_agent_loop(
@@ -1021,12 +1021,12 @@ async fn run_each_thread(
             ctx,
             run_id,
             Some(&message),
-            Some(thread_id),
+            Some(project_id),
             false,
             None,
         )
         .await;
-        crate::thread_pass::close(&deps.db, thread_id).await?;
+        crate::thread_pass::close(&deps.db, project_id).await?;
         let pass = match pass {
             Ok(pass) => pass,
             Err(e) => {
@@ -2729,7 +2729,7 @@ mod skill_stderr_tests {
 
     /// The thread pass's gate, as it ships, picks a thread once a day, only
     /// when something in it changed or it has been quiet for three days, and
-    /// never when suggestions are off. It runs on the reader login, so this
+    /// never when its tracking or the owner's suggestions are off. It runs on the reader login, so this
     /// also proves the login may read what it names.
     #[sqlx::test]
     async fn the_thread_pass_gate_picks_due_threads(pool: PgPool) {
@@ -2738,30 +2738,36 @@ mod skill_stderr_tests {
         let gate = crate::skill_templates::key_value(&text, "gate").expect("a gate");
         let due = |pool: PgPool, gate: String| async move {
             let r = run_sql::run(&pool, &gate, None, None).await.unwrap();
-            r.rows.iter().filter_map(|row| row.get("thread_id").and_then(|v| v.as_str()).map(str::to_string)).collect::<Vec<_>>()
+            r.rows.iter().filter_map(|row| row.get("project_id").and_then(|v| v.as_str()).map(str::to_string)).collect::<Vec<_>>()
         };
-        sqlx::query("INSERT INTO app_threads (id, name) VALUES ('nb_sp', 'Spanish lessons')").execute(&pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO app_projects (id, name, goal, target_on, target_span, is_tracking) \
+             VALUES ('nb_sp', 'Spanish lessons', 'Hold a ten minute conversation', '2027-03-01', 'month', true)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
         assert_eq!(due(pool.clone(), gate.clone()).await, ["nb_sp"], "never looked at");
 
-        sqlx::query("UPDATE app_threads SET last_looked_at = now()").execute(&pool).await.unwrap();
+        sqlx::query("UPDATE app_projects SET last_looked_at = now()").execute(&pool).await.unwrap();
         assert!(due(pool.clone(), gate.clone()).await.is_empty(), "looked at today");
 
-        sqlx::query("UPDATE app_threads SET last_looked_at = now() - interval '1 day'").execute(&pool).await.unwrap();
+        sqlx::query("UPDATE app_projects SET last_looked_at = now() - interval '1 day'").execute(&pool).await.unwrap();
         assert!(due(pool.clone(), gate.clone()).await.is_empty(), "nothing changed since yesterday");
 
-        sqlx::query("INSERT INTO app_tasks (id, title, thread_id, origin) VALUES ('task_1', 'Book the next block', 'nb_sp', 'owner')")
+        sqlx::query("INSERT INTO app_tasks (id, title, project_id, origin) VALUES ('task_1', 'Book the next block', 'nb_sp', 'owner')")
             .execute(&pool)
             .await
             .unwrap();
         assert_eq!(due(pool.clone(), gate.clone()).await, ["nb_sp"], "a task changed");
 
-        sqlx::query("UPDATE app_threads SET last_looked_at = now() - interval '4 days'").execute(&pool).await.unwrap();
+        sqlx::query("UPDATE app_projects SET last_looked_at = now() - interval '4 days'").execute(&pool).await.unwrap();
         sqlx::query("UPDATE app_tasks SET updated_at = now() - interval '5 days'").execute(&pool).await.unwrap();
         assert_eq!(due(pool.clone(), gate.clone()).await, ["nb_sp"], "quiet for four days");
 
-        sqlx::query("UPDATE app_threads SET is_suggesting = false").execute(&pool).await.unwrap();
-        assert!(due(pool.clone(), gate.clone()).await.is_empty(), "suggestions off on the thread");
-        sqlx::query("UPDATE app_threads SET is_suggesting = true").execute(&pool).await.unwrap();
+        sqlx::query("UPDATE app_projects SET is_tracking = false").execute(&pool).await.unwrap();
+        assert!(due(pool.clone(), gate.clone()).await.is_empty(), "tracking off on the project");
+        sqlx::query("UPDATE app_projects SET is_tracking = true").execute(&pool).await.unwrap();
         sqlx::query("UPDATE app_assistant_profile SET is_suggesting = false").execute(&pool).await.unwrap();
         assert!(due(pool.clone(), gate).await.is_empty(), "suggestions off for the owner");
     }

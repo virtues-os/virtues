@@ -279,7 +279,7 @@
 		{/if}
 		<header class="topbar">
 			<!-- The ∴ opens the drawer, the way the mark opens the desktop's rail. -->
-			<button class="bar-btn lq" onclick={() => mobileLayout.openDrawer()} aria-label="Threads and chats">
+			<button class="bar-btn lq" onclick={() => mobileLayout.openDrawer()} aria-label="Projects and chats">
 				<svg viewBox="0 0 12 10.5" width="16" height="14" fill="currentColor" aria-hidden="true">
 					<circle cx="6" cy="2.4" r="1.5" />
 					<circle cx="2.6" cy="8.1" r="1.5" />

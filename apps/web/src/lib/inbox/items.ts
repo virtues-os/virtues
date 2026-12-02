@@ -83,7 +83,7 @@ export function waitingItem(w: Waiting, active: ReadonlySet<string>): InboxItem 
 		title: w.title,
 		glyph: WAITING_GLYPH[w.kind],
 		meta: w.who,
-		threadId: w.thread_id && active.has(w.thread_id) ? w.thread_id : null,
+		threadId: w.project_id && active.has(w.project_id) ? w.project_id : null,
 		waiting: w,
 	};
 }
@@ -144,7 +144,7 @@ export function questionItem(q: Question): InboxItem {
  * Only the List draws it.
  */
 export function suggestionItem(s: ThreadSuggestion): InboxItem {
-	return { key: `suggest:${s.id}`, kind: 'insight', ring: 2, title: s.name, glyph: 'mynaui:layers-three', meta: 'Suggested thread', threadId: null, suggestion: s };
+	return { key: `suggest:${s.id}`, kind: 'insight', ring: 2, title: s.name, glyph: 'mynaui:layers-three', meta: 'Suggested project', threadId: null, suggestion: s };
 }
 
 /** The mark a suggested change wears, by what accepting it does. */
@@ -160,7 +160,7 @@ const CHANGE_GLYPH: Record<Suggestion['kind'], string> = {
  * suggestion about no thread says nothing there. Only the List draws it.
  */
 export function changeItem(s: Suggestion): InboxItem {
-	return { key: `change:${s.id}`, kind: 'insight', ring: 2, title: s.sentence, glyph: CHANGE_GLYPH[s.kind], meta: s.thread_name ?? '', threadId: s.thread_id, change: s };
+	return { key: `change:${s.id}`, kind: 'insight', ring: 2, title: s.sentence, glyph: CHANGE_GLYPH[s.kind], meta: s.project_name ?? '', threadId: s.project_id, change: s };
 }
 
 /** How many rows a section of the List shows before "Show all". */
@@ -169,7 +169,7 @@ export const SECTION_SHOWN = 8;
 /** How the list groups your own things. */
 export const ARRANGEMENTS = ['time', 'threads', 'people', 'places'] as const;
 export type Arrangement = (typeof ARRANGEMENTS)[number];
-export const ARRANGE_LABEL: Record<Arrangement, string> = { time: 'Time', threads: 'Threads', people: 'People', places: 'Places' };
+export const ARRANGE_LABEL: Record<Arrangement, string> = { time: 'Time', threads: 'Projects', people: 'People', places: 'Places' };
 
 /**
  * The first section in every arrangement: what nobody has decided about
@@ -185,7 +185,7 @@ export const TRIAGE_SECTION = 'Triage';
  */
 export function needsTriage(t: Task): boolean {
 	if (t.is_triaged !== false) return false;
-	const home = t.thread_id || t.thing_id || t.person_id || t.place_id || t.org_id;
+	const home = t.project_id || t.object_id || t.person_id || t.place_id || t.org_id;
 	return !home && !taskDay(t) && (t.reminders ?? []).length === 0;
 }
 /**
@@ -200,7 +200,7 @@ export const UPKEEP_SHOWN = 1;
  * named sections of its arrangement. It holds tasks and what your server
  * noticed alike.
  */
-export const NO_THREAD = 'No thread';
+export const NO_THREAD = 'No project';
 export const NO_PERSON = 'No person';
 export const NO_PLACE = 'No place';
 
@@ -383,10 +383,10 @@ export function noteRing(n: Pick<Note, 'until'>, now: Date): Ring {
 /** The thread a note is listed under: its first thread, or its first task's thread. */
 function noteThread(n: Note, tasks: Task[]): string | null {
 	for (const subject of n.subjects) {
-		const thread = subject.match(/^\/thread\/([^/?#]+)/);
+		const thread = subject.match(/^\/project\/([^/?#]+)/);
 		if (thread) return thread[1];
 		const task = subject.match(/^\/task\/([^/?#]+)/);
-		const home = task && tasks.find((t) => t.id === task[1])?.thread_id;
+		const home = task && tasks.find((t) => t.id === task[1])?.project_id;
 		if (home) return home;
 	}
 	return null;
@@ -426,7 +426,7 @@ export function buildItems(src: {
 			cameBackFrom: reminders.cameBackFrom ?? undefined,
 			title: t.title,
 			meta: taskWhen(t, now) || 'No date',
-			threadId: home(t.thread_id),
+			threadId: home(t.project_id),
 			task: t,
 		});
 	}

@@ -2,16 +2,25 @@
 //!
 //! A thread unfolds and is not settled: raising a round, getting back to the
 //! gym, a birthday dinner, health. Some finish and some never do. The person
-//! makes it; the server never makes one on its own. Its `state` is active,
-//! finished or archived (put away without finishing); `archived_at` says when
-//! it ended, finished or archived, and a check keeps the two in step. A
-//! fourth state, background (open, out of the way), is out of the app for
-//! now: the column still allows it and a request for it is read as active
-//! ([`open_state`]). It can sit under a thing
-//! (`thing_id`, `crate::api::things`), the noun it is about. One step is a task.
+//! makes it; the server never makes one on its own. Its `state` is backlog
+//! (not started), active, finished or archived (put away without finishing);
+//! `archived_at` says when it ended, finished or archived, and a check keeps
+//! the two in step.
+//!
+//! A project's `goal` is what it aims for, in the person's words, and is
+//! optional. Only a project with a goal can be finished. `is_tracking` is
+//! Virtues Tracking. It needs a goal and a target, turns on by itself when
+//! a project first has both, and turns off when it loses either. Nothing
+//! reads it yet: progress and insights are not built. One step is a task.
+//!
+//! A project's links are the subjects among its members: people, places,
+//! organizations and objects. One of them is its main link, the subject it is
+//! mainly about: the one the person chose (`main_subject_url`), or else the
+//! first subject linked. A project with no links is mainly about the person,
+//! and reads back no main link.
 //!
 //! A thread gathers chats, pages, files and subjects as URL-native members
-//! (`app_thread_items`) and carries an icon, a color and a brief
+//! (`app_project_items`) and carries an icon, a color and a brief
 //! (`instructions`), the sentence that says what belongs in it.
 //!
 //! Its status (`current_status`, with `current_status_at`) is one to three
@@ -27,17 +36,17 @@
 //! thread's items, 1 is everything with no boost, 0.5 (the default) is
 //! everything with the thread's items ranked first.
 //!
-//! A chat lives in at most one thread (`app_chats.thread_id`). Entering a thread
+//! A chat lives in at most one thread (`app_chats.project_id`). Entering a thread
 //! weights its members in retrieval; the chat is folded into the thread's
 //! corpus. Membership is manual for now. A thread cannot be a member of a
 //! thread.
 //!
-//! `thread_id` here is one of these threads. A message or email conversation
+//! `project_id` here is one of these threads. A message or email conversation
 //! is `conversation_id` on `data_communication_message` and
 //! `data_communication_email`.
 //!
 //! Ids keep the `nb_` prefix (`ids::THREAD_PREFIX`) from when threads were
-//! notebooks; a thread's ref URL is `/thread/{id}` (`refs::split_ref`).
+//! notebooks; a thread's ref URL is `/project/{id}` (`refs::split_ref`).
 
 use crate::error::{Error, Result};
 use crate::ids::{generate_id, THREAD_PREFIX};
@@ -83,8 +92,9 @@ pub struct Thread {
     /// One of [`TARGET_SPANS`], set whenever `target_on` is.
     #[serde(default)]
     pub target_span: Option<String>,
-    /// What the thread is mainly about: one person, place, organization or
-    /// thing, as its ref url. None is no main subject.
+    /// The main link: the subject the project is mainly about, as its ref
+    /// url. It is the one the person chose, or else the first subject linked.
+    /// None is a project with no links, which is mainly about the person.
     #[serde(default)]
     pub main_subject_url: Option<String>,
     pub sort_order: i32,
@@ -105,12 +115,6 @@ pub struct Thread {
     pub outcome: Option<String>,
     #[serde(default)]
     pub is_backlog: bool,
-    /// The thing it sits under, if any (`wiki_things.id`).
-    #[serde(default)]
-    pub thing_id: Option<String>,
-    /// That thing's name, resolved on read.
-    #[serde(default)]
-    pub thing_title: Option<String>,
     /// Where it stands, in one to three sentences, and when that was last
     /// written.
     #[serde(default)]
@@ -126,11 +130,16 @@ pub struct Thread {
     /// How far a chat in this thread reaches, 0 to 1 (see the module doc).
     #[serde(default)]
     pub answers_from: f32,
-    /// Suggestions and insights for this thread: the morning pass runs only
-    /// when this is on.
+    /// What the project aims for, in the person's words. None is a project
+    /// that keeps things together and never finishes.
     #[serde(default)]
-    pub is_suggesting: bool,
-    /// When the morning pass last read the thread.
+    pub goal: Option<String>,
+    /// Virtues Tracking. It is on only for a project with a goal and a
+    /// target, and nothing reads it yet.
+    #[serde(default)]
+    pub is_tracking: bool,
+    /// Nothing writes this.
+    /// TODO(2026-12-02): drop `last_looked_at` in the next projects migration.
     #[serde(default)]
     pub last_looked_at: Option<Timestamp>,
     /// Adding is automatic: your server also files what it is sure belongs.
@@ -151,7 +160,7 @@ pub struct ThreadSummary {
     pub instructions: Option<String>,
     pub sort_order: i32,
     /// Members other than chats. Chats are counted in `chat_count` from the
-    /// chat's own `thread_id`, so counting their `/chat/` rows here as well
+    /// chat's own `project_id`, so counting their `/chat/` rows here as well
     /// made every filed chat show up twice on a thread card.
     pub item_count: i64,
     pub chat_count: i64,
@@ -162,16 +171,23 @@ pub struct ThreadSummary {
     pub outcome: Option<String>,
     #[serde(default)]
     pub is_backlog: bool,
+    /// The main link, as [`Thread::main_subject_url`] reads it.
     #[serde(default)]
-    pub thing_id: Option<String>,
+    pub main_subject_url: Option<String>,
+    /// Every subject linked, in the order added. A subject's page lists the
+    /// projects that link it.
     #[serde(default)]
-    pub thing_title: Option<String>,
+    pub link_urls: Vec<String>,
     #[serde(default)]
     pub current_status: Option<String>,
     #[serde(default)]
     pub current_status_at: Option<Timestamp>,
     #[serde(default)]
     pub current_status_by: Option<String>,
+    #[serde(default)]
+    pub goal: Option<String>,
+    #[serde(default)]
+    pub is_tracking: bool,
     #[serde(default)]
     pub is_adding_automatic: bool,
     pub created_at: Timestamp,
@@ -251,9 +267,13 @@ pub struct CreateThreadRequest {
     pub name: String,
     pub icon: Option<String>,
     pub accent_color: Option<String>,
-    /// The thing to start it under, when it is made from a thing's page.
+    /// A subject to link it to from the start, as its ref url: the page it
+    /// was made from, or the subject its name matched.
     #[serde(default)]
-    pub thing_id: Option<String>,
+    pub main_subject_url: Option<String>,
+    /// What it aims for. Blank is no goal.
+    #[serde(default)]
+    pub goal: Option<String>,
 }
 
 /// How a thread ended. An app from before API version 7 sends `dropped` for
@@ -275,16 +295,13 @@ impl Outcome {
     }
 }
 
-/// The four values of `app_threads.state`.
-pub const STATES: [&str; 4] = ["active", "background", "finished", "archived"];
+/// The four values of `app_projects.state`.
+pub const STATES: [&str; 4] = ["backlog", "active", "finished", "archived"];
 
-/// The state a request for `state` gives a thread. Background is out of the
-/// app for now, so an app that still asks for it gets an active thread.
-fn open_state(state: String) -> String {
-    if state == "background" { "active".to_string() } else { state }
-}
+/// What a request to finish a project without a goal is told.
+const NO_GOAL_TO_FINISH: &str = "This project has no goal, so it can be archived. Add a goal to finish it.";
 
-/// The four values of `app_threads.target_span`.
+/// The four values of `app_projects.target_span`.
 pub const TARGET_SPANS: [&str; 4] = ["day", "week", "month", "season"];
 
 /// The first day of the span that holds `day`: the day itself, its week's
@@ -348,29 +365,30 @@ pub struct UpdateThreadRequest {
     /// One of [`TARGET_SPANS`]. Sent alone it widens or narrows the target
     /// the thread already has, and does nothing to a thread without one.
     pub target_span: Option<String>,
-    /// The main subject's ref url (`/person/<id>`, `/place/`, `/org/`,
-    /// `/thing/`). `null` takes it away.
+    /// The main link the person chooses (`/person/<id>`, `/place/`, `/org/`,
+    /// `/object/`). It is linked to the project if it was not. `null` drops
+    /// the choice, and the first subject linked is the main link again.
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub main_subject_url: Option<Option<String>>,
     pub sort_order: Option<i32>,
-    /// The thing this thread sits under. `null` takes it out from under one.
-    #[serde(default, deserialize_with = "deserialize_double_option")]
-    pub thing_id: Option<Option<String>>,
     /// Where it stands, as the owner writes it. `null` or blank clears it.
     /// Writing it here marks it as the owner's and clears its refs.
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub current_status: Option<Option<String>>,
     /// One of [`STATES`]. Moving to finished or archived stamps `archived_at`
-    /// (kept if it was already ended); moving back to active clears it.
-    /// `background` is read as active ([`open_state`]).
+    /// (kept if it was already ended); moving back to active or backlog
+    /// clears it. Finished needs a goal.
     pub state: Option<String>,
-    /// What apps older than API version 6 send in place of `state`. Either
-    /// value makes an open thread active, since background is out for now.
-    /// Ignored on an ended thread and when `state` is given.
-    pub is_backlog: Option<bool>,
     pub is_adding_automatic: Option<bool>,
     pub answers_from: Option<f32>,
-    pub is_suggesting: Option<bool>,
+    /// What it aims for. `null` or blank removes the goal, which also turns
+    /// tracking off.
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub goal: Option<Option<String>>,
+    /// Virtues Tracking. Left out, the server sets it: on when the project
+    /// first has a goal and a target, off when it loses either. True is
+    /// refused for a project without both.
+    pub is_tracking: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -425,17 +443,19 @@ pub struct ThreadGraph {
 // Thread CRUD
 // ============================================================================
 
-/// A thread row as [`Thread`] reads it, from `app_threads` unaliased. The
-/// thing's name is resolved here so no reader needs a second query to say
-/// what a thread sits under.
+/// A thread row as [`Thread`] reads it, from `app_projects` unaliased. The
+/// main link is worked out here, so every reader gets the same one: the
+/// person's choice, or else the first subject linked.
 const THREAD_COLUMNS: &str = "id, name, icon, accent_color, cover_url, instructions, \
-     target_on, target_span, main_subject_url, sort_order, \
-     archived_at, state, \
+     target_on, target_span, \
+     COALESCE(main_subject_url, (SELECT i.url FROM app_project_items i \
+         WHERE i.project_id = app_projects.id AND i.url ~ '^/(person|place|org|object)/' \
+         ORDER BY i.added_at, i.id LIMIT 1)) AS main_subject_url, \
+     sort_order, archived_at, state, \
      CASE state WHEN 'finished' THEN 'finished' WHEN 'archived' THEN 'dropped' END AS outcome, \
-     (state = 'background') AS is_backlog, thing_id, \
-     (SELECT t.title FROM wiki_things t WHERE t.id = app_threads.thing_id) AS thing_title, \
+     (state = 'backlog') AS is_backlog, \
      current_status, current_status_at, current_status_by, current_status_refs, \
-     answers_from, is_suggesting, last_looked_at, is_adding_automatic, \
+     answers_from, goal, is_tracking, last_looked_at, is_adding_automatic, \
      created_at, updated_at";
 
 /// List Threads, most-recently-active first, with member and chat counts.
@@ -461,20 +481,24 @@ pub async fn list_threads(
             s.id, s.name, s.icon, s.accent_color,
             s.instructions, s.sort_order, s.archived_at, s.state,
             CASE s.state WHEN 'finished' THEN 'finished' WHEN 'archived' THEN 'dropped' END AS outcome,
-            (s.state = 'background') AS is_backlog, s.thing_id,
-            (SELECT t.title FROM wiki_things t WHERE t.id = s.thing_id) AS thing_title,
-            COALESCE((SELECT COUNT(*) FROM app_thread_items
-                      WHERE thread_id = s.id
+            (s.state = 'backlog') AS is_backlog, s.goal, s.is_tracking,
+            COALESCE(s.main_subject_url, (SELECT i.url FROM app_project_items i
+                WHERE i.project_id = s.id AND i.url ~ '^/(person|place|org|object)/'
+                ORDER BY i.added_at, i.id LIMIT 1)) AS main_subject_url,
+            COALESCE((SELECT array_agg(i.url ORDER BY i.added_at, i.id) FROM app_project_items i
+                WHERE i.project_id = s.id AND i.url ~ '^/(person|place|org|object)/'), '{}') AS link_urls,
+            COALESCE((SELECT COUNT(*) FROM app_project_items
+                      WHERE project_id = s.id
               AND url NOT LIKE '/chat/%'
               AND NOT EXISTS (SELECT 1 FROM app_pages p WHERE url = '/page/' || p.id AND p.deleted_at IS NOT NULL)), 0) AS item_count,
             COALESCE((SELECT COUNT(*) FROM app_chats
-                      WHERE thread_id = s.id AND deleted_at IS NULL), 0) AS chat_count,
+                      WHERE project_id = s.id AND deleted_at IS NULL), 0) AS chat_count,
             s.current_status, s.current_status_at, s.current_status_by,
             s.is_adding_automatic, s.created_at, s.updated_at
-        FROM app_threads s
+        FROM app_projects s
         WHERE s.deleted_at IS NULL AND ($1 OR s.archived_at IS NULL)
           AND ($2::text IS NULL OR EXISTS (
-              SELECT 1 FROM app_thread_items i WHERE i.thread_id = s.id AND i.url = $2
+              SELECT 1 FROM app_project_items i WHERE i.project_id = s.id AND i.url = $2
           ))
         ORDER BY s.sort_order ASC, s.updated_at DESC
         "#,
@@ -483,7 +507,7 @@ pub async fn list_threads(
     .bind(member)
     .fetch_all(pool)
     .await
-    .map_err(|e| Error::Database(format!("Failed to list threads: {}", e)))?;
+    .map_err(|e| Error::Database(format!("Failed to list projects: {}", e)))?;
 
     Ok(ThreadListResponse { threads })
 }
@@ -491,19 +515,19 @@ pub async fn list_threads(
 /// Get a single Thread with its ordered members.
 pub async fn get_thread(pool: &PgPool, id: &str) -> Result<ThreadDetail> {
     let thread = sqlx::query_as::<_, Thread>(&format!(
-        "SELECT {THREAD_COLUMNS} FROM app_threads WHERE id = $1 AND deleted_at IS NULL"
+        "SELECT {THREAD_COLUMNS} FROM app_projects WHERE id = $1 AND deleted_at IS NULL"
     ))
     .bind(id)
     .fetch_optional(pool)
     .await
-    .map_err(|e| Error::Database(format!("Failed to get thread: {}", e)))?
-    .ok_or_else(|| Error::NotFound(format!("Thread not found: {}", id)))?;
+    .map_err(|e| Error::Database(format!("Failed to get project: {}", e)))?
+    .ok_or_else(|| Error::NotFound(format!("Project not found: {}", id)))?;
 
     let mut items = sqlx::query_as::<_, ThreadItem>(
         r#"
         SELECT url, sort_order, role, added_at, added_by, reason
-        FROM app_thread_items
-        WHERE thread_id = $1
+        FROM app_project_items
+        WHERE project_id = $1
               AND NOT EXISTS (SELECT 1 FROM app_pages p WHERE url = '/page/' || p.id AND p.deleted_at IS NOT NULL)
               AND NOT EXISTS (SELECT 1 FROM app_chats c WHERE url = '/chat/' || c.id AND c.deleted_at IS NOT NULL)
         ORDER BY sort_order ASC, added_at ASC
@@ -512,7 +536,7 @@ pub async fn get_thread(pool: &PgPool, id: &str) -> Result<ThreadDetail> {
     .bind(id)
     .fetch_all(pool)
     .await
-    .map_err(|e| Error::Database(format!("Failed to get thread items: {}", e)))?;
+    .map_err(|e| Error::Database(format!("Failed to get project items: {}", e)))?;
 
     name_items(pool, &mut items).await?;
 
@@ -525,14 +549,14 @@ pub async fn get_thread(pool: &PgPool, id: &str) -> Result<ThreadDetail> {
                ) AS last_message_at,
                c.created_at
         FROM app_chats c
-        WHERE thread_id = $1 AND deleted_at IS NULL
+        WHERE project_id = $1 AND deleted_at IS NULL
         ORDER BY last_message_at DESC
         "#,
     )
     .bind(id)
     .fetch_all(pool)
     .await
-    .map_err(|e| Error::Database(format!("Failed to get thread chats: {}", e)))?;
+    .map_err(|e| Error::Database(format!("Failed to get project chats: {}", e)))?;
 
     let (tasks, tasks_also_about) =
         crate::api::tasks::open_tasks_about(pool, crate::api::tasks::Subject::Thread, id).await?;
@@ -544,18 +568,21 @@ pub async fn get_thread(pool: &PgPool, id: &str) -> Result<ThreadDetail> {
 pub async fn create_thread(pool: &PgPool, req: CreateThreadRequest) -> Result<Thread> {
     let name = req.name.trim();
     if name.is_empty() {
-        return Err(Error::InvalidInput("Thread name cannot be empty".into()));
+        return Err(Error::InvalidInput("Project name cannot be empty".into()));
     }
 
-    if let Some(thing_id) = &req.thing_id {
-        crate::api::things::get_thing(pool, thing_id).await?;
+    let link = req.main_subject_url.as_deref().map(str::trim).filter(|u| !u.is_empty());
+    if let Some(url) = link {
+        if !subject_exists(pool, url).await? {
+            return Err(Error::NotFound(format!("No person, place, organization or object at {url}")));
+        }
     }
 
     let timestamp = chrono::Utc::now().to_rfc3339();
     let id = generate_id(THREAD_PREFIX, &[name, &timestamp]);
 
     let thread = sqlx::query_as::<_, Thread>(&format!(
-        "INSERT INTO app_threads (id, name, icon, accent_color, thing_id) \
+        "INSERT INTO app_projects (id, name, icon, accent_color, goal) \
          VALUES ($1, $2, $3, $4, $5) \
          RETURNING {THREAD_COLUMNS}"
     ))
@@ -563,28 +590,32 @@ pub async fn create_thread(pool: &PgPool, req: CreateThreadRequest) -> Result<Th
     .bind(name)
     .bind(&req.icon)
     .bind(&req.accent_color)
-    .bind(&req.thing_id)
+    .bind(req.goal.as_deref().map(str::trim).filter(|g| !g.is_empty()))
     .fetch_one(pool)
     .await
-    .map_err(|e| Error::Database(format!("Failed to create thread: {}", e)))?;
+    .map_err(|e| Error::Database(format!("Failed to create project: {}", e)))?;
 
-    Ok(thread)
+    // The one subject linked is the main link by the rule, so nothing is
+    // stored as the person's choice.
+    let Some(url) = link else { return Ok(thread) };
+    add_thread_item(pool, &thread.id, AddThreadItemRequest { url: url.to_string() }).await?;
+    Ok(get_thread(pool, &thread.id).await?.thread)
 }
 
 /// Update a Thread. Only provided fields change.
 pub async fn update_thread(pool: &PgPool, id: &str, req: UpdateThreadRequest) -> Result<Thread> {
     let existing = sqlx::query_as::<_, Thread>(&format!(
-        "SELECT {THREAD_COLUMNS} FROM app_threads WHERE id = $1"
+        "SELECT {THREAD_COLUMNS} FROM app_projects WHERE id = $1"
     ))
     .bind(id)
     .fetch_optional(pool)
     .await
-    .map_err(|e| Error::Database(format!("Failed to get thread: {}", e)))?
-    .ok_or_else(|| Error::NotFound(format!("Thread not found: {}", id)))?;
+    .map_err(|e| Error::Database(format!("Failed to get project: {}", e)))?
+    .ok_or_else(|| Error::NotFound(format!("Project not found: {}", id)))?;
 
     let name = req.name.as_deref().unwrap_or(&existing.name).trim().to_string();
     if name.is_empty() {
-        return Err(Error::InvalidInput("Thread name cannot be empty".into()));
+        return Err(Error::InvalidInput("Project name cannot be empty".into()));
     }
 
     let icon = match req.icon {
@@ -604,22 +635,19 @@ pub async fn update_thread(pool: &PgPool, id: &str, req: UpdateThreadRequest) ->
         Some(val) => val,
         None => existing.instructions,
     };
-    let thing_id = match req.thing_id {
-        Some(val) => val.filter(|t| !t.is_empty()),
-        None => existing.thing_id.clone(),
-    };
-    if let Some(thing_id) = thing_id.as_ref().filter(|t| existing.thing_id.as_ref() != Some(*t)) {
-        crate::api::things::get_thing(pool, thing_id).await?;
-    }
-    let state = match (req.state, req.is_backlog) {
-        (Some(state), _) => state,
-        (None, Some(_)) if existing.archived_at.is_none() => "active".to_string(),
-        _ => existing.state.clone(),
-    };
+    let state = req.state.unwrap_or_else(|| existing.state.clone());
     if !STATES.contains(&state.as_str()) {
-        return Err(Error::InvalidInput(format!("A thread's state is one of {}", STATES.join(", "))));
+        return Err(Error::InvalidInput(format!("A project's state is one of {}", STATES.join(", "))));
     }
-    let state = open_state(state);
+    let goal = match req.goal {
+        Some(val) => val.map(|g| g.trim().to_string()).filter(|g| !g.is_empty()),
+        None => existing.goal.clone(),
+    };
+    // Refused when a project becomes finished without a goal, and when a
+    // finished project's goal is taken away.
+    if state == "finished" && goal.is_none() && (existing.state != "finished" || existing.goal.is_some()) {
+        return Err(Error::InvalidInput(NO_GOAL_TO_FINISH.into()));
+    }
     let answers_from = req.answers_from.unwrap_or(existing.answers_from);
     if !(0.0..=1.0).contains(&answers_from) {
         return Err(Error::InvalidInput("answers_from runs from 0 to 1".into()));
@@ -634,18 +662,30 @@ pub async fn update_thread(pool: &PgPool, id: &str, req: UpdateThreadRequest) ->
             TARGET_SPANS.join(", ")
         )));
     }
-    let main_subject_url = match req.main_subject_url {
+    // `Some` is a choice to store (or `Some(None)` to drop the choice); `None`
+    // leaves the stored choice alone. `existing.main_subject_url` is the main
+    // link as worked out, so it is never written back.
+    let main_choice = match req.main_subject_url {
         Some(Some(url)) => {
             let url = url.trim().to_string();
-            if !ENTITY_PREFIXES.iter().any(|p| url.starts_with(p) && url.len() > p.len()) {
+            if !subject_exists(pool, &url).await? {
                 return Err(Error::InvalidInput(
-                    "A thread's main subject is a person, place, organization or thing".into(),
+                    "A project's main link is a person, place, organization or object you have".into(),
                 ));
             }
-            Some(url)
+            let linked: bool =
+                sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app_project_items WHERE project_id = $1 AND url = $2)")
+                    .bind(id)
+                    .bind(&url)
+                    .fetch_one(pool)
+                    .await
+                    .map_err(|e| Error::Database(format!("Failed to read the project's links: {e}")))?;
+            if !linked {
+                add_thread_item(pool, id, AddThreadItemRequest { url: url.clone() }).await?;
+            }
+            Some(Some(url))
         }
-        Some(None) => None,
-        None => existing.main_subject_url.clone(),
+        other => other,
     };
     let target_day = match req.target_on {
         Some(day) => day,
@@ -655,16 +695,28 @@ pub async fn update_thread(pool: &PgPool, id: &str, req: UpdateThreadRequest) ->
         let span = req.target_span.or(existing.target_span).unwrap_or_else(|| "day".to_string());
         (target_start(day, &span), span)
     });
+    let has_end = goal.is_some() && target.is_some();
+    let had_end = existing.goal.is_some() && existing.target_on.is_some();
+    let is_tracking = match req.is_tracking {
+        Some(true) if !has_end => {
+            return Err(Error::InvalidInput(
+                "Virtues Tracking needs a goal and a date. Add both, then turn it on.".into(),
+            ));
+        }
+        Some(on) => on,
+        None => has_end && (existing.is_tracking || !had_end),
+    };
 
     let thread = sqlx::query_as::<_, Thread>(&format!(
-        "UPDATE app_threads \
+        "UPDATE app_projects \
          SET name = $2, icon = $3, accent_color = $4, sort_order = $5, \
-             instructions = $6, thing_id = $7, is_adding_automatic = $9, \
+             instructions = $6, is_adding_automatic = $9, \
              state = $8, \
              archived_at = CASE WHEN $8 IN ('finished', 'archived') THEN COALESCE(archived_at, now()) \
                                 ELSE NULL END, \
-             answers_from = $11, is_suggesting = $12, cover_url = $14, \
-             target_on = $15, target_span = $16, main_subject_url = $17, \
+             answers_from = $11, is_tracking = $12, cover_url = $14, \
+             target_on = $15, target_span = $16, goal = $18, \
+             main_subject_url = CASE WHEN $7 THEN $17 ELSE main_subject_url END, \
              current_status = CASE WHEN $13 THEN $10 ELSE current_status END, \
              current_status_at = CASE WHEN $13 AND current_status IS DISTINCT FROM $10 THEN now() \
                                       ELSE current_status_at END, \
@@ -682,20 +734,21 @@ pub async fn update_thread(pool: &PgPool, id: &str, req: UpdateThreadRequest) ->
     .bind(&accent_color)
     .bind(sort_order)
     .bind(&instructions)
-    .bind(&thing_id)
+    .bind(main_choice.is_some())
     .bind(&state)
     .bind(req.is_adding_automatic.unwrap_or(existing.is_adding_automatic))
     .bind(status.clone().flatten())
     .bind(answers_from)
-    .bind(req.is_suggesting.unwrap_or(existing.is_suggesting))
+    .bind(is_tracking)
     .bind(status.is_some())
     .bind(&cover_url)
     .bind(target.as_ref().map(|(day, _)| *day))
     .bind(target.as_ref().map(|(_, span)| span.as_str()))
-    .bind(&main_subject_url)
+    .bind(main_choice.flatten())
+    .bind(&goal)
     .fetch_one(pool)
     .await
-    .map_err(|e| Error::Database(format!("Failed to update thread: {}", e)))?;
+    .map_err(|e| Error::Database(format!("Failed to update project: {}", e)))?;
 
     Ok(thread)
 }
@@ -705,32 +758,43 @@ pub async fn update_thread(pool: &PgPool, id: &str, req: UpdateThreadRequest) ->
 /// and keeps the day it ended, so "finished" can be corrected to "archived"
 /// without reopening it.
 pub async fn archive_thread(pool: &PgPool, id: &str, outcome: Outcome) -> Result<()> {
+    if outcome == Outcome::Finished {
+        let has_goal: Option<bool> =
+            sqlx::query_scalar("SELECT goal IS NOT NULL FROM app_projects WHERE id = $1 AND deleted_at IS NULL")
+                .bind(id)
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| Error::Database(format!("Failed to read project {id}: {e}")))?;
+        if has_goal == Some(false) {
+            return Err(Error::InvalidInput(NO_GOAL_TO_FINISH.into()));
+        }
+    }
     let hit: Option<String> = sqlx::query_scalar(
-        "UPDATE app_threads SET archived_at = COALESCE(archived_at, now()), state = $2 \
+        "UPDATE app_projects SET archived_at = COALESCE(archived_at, now()), state = $2 \
          WHERE id = $1 AND deleted_at IS NULL RETURNING id",
     )
     .bind(id)
     .bind(outcome.as_str())
     .fetch_optional(pool)
     .await
-    .map_err(|e| Error::Database(format!("Failed to end thread {id}: {e}")))?;
-    hit.map(|_| ()).ok_or_else(|| Error::NotFound(format!("Thread not found: {id}")))
+    .map_err(|e| Error::Database(format!("Failed to end project {id}: {e}")))?;
+    hit.map(|_| ()).ok_or_else(|| Error::NotFound(format!("Project not found: {id}")))
 }
 
 /// Reopen an ended thread.
 pub async fn unarchive_thread(pool: &PgPool, id: &str) -> Result<()> {
     let hit: Option<String> = sqlx::query_scalar(
-        "UPDATE app_threads SET archived_at = NULL, state = 'active' \
+        "UPDATE app_projects SET archived_at = NULL, state = 'active' \
          WHERE id = $1 AND deleted_at IS NULL RETURNING id",
     )
     .bind(id)
     .fetch_optional(pool)
     .await
-    .map_err(|e| Error::Database(format!("Failed to reopen thread {id}: {e}")))?;
-    hit.map(|_| ()).ok_or_else(|| Error::NotFound(format!("Thread not found: {id}")))
+    .map_err(|e| Error::Database(format!("Failed to reopen project {id}: {e}")))?;
+    hit.map(|_| ()).ok_or_else(|| Error::NotFound(format!("Project not found: {id}")))
 }
 
-/// Delete a Thread — into the trash. Members and the chats' `thread_id`
+/// Delete a Thread — into the trash. Members and the chats' `project_id`
 /// stay on the row so a restore brings the thread back whole; the FK
 /// cascade and SET NULL only fire on `trash::purge`, the hard delete the
 /// trash and the sweeper reach after `TRASH_RETENTION_DAYS`.
@@ -740,11 +804,11 @@ pub async fn delete_thread(pool: &PgPool, id: &str) -> Result<()> {
 
 /// Touch a Thread's updated_at to reflect activity.
 pub async fn touch_thread(pool: &PgPool, id: &str) -> Result<()> {
-    sqlx::query(r#"UPDATE app_threads SET updated_at = now() WHERE id = $1"#)
+    sqlx::query(r#"UPDATE app_projects SET updated_at = now() WHERE id = $1"#)
         .bind(id)
         .execute(pool)
         .await
-        .map_err(|e| Error::Database(format!("Failed to touch thread: {}", e)))?;
+        .map_err(|e| Error::Database(format!("Failed to touch project: {}", e)))?;
     Ok(())
 }
 
@@ -752,28 +816,28 @@ pub async fn touch_thread(pool: &PgPool, id: &str) -> Result<()> {
 // Membership
 // ============================================================================
 
-/// Add a member URL to a Thread. Idempotent on (thread_id, url).
+/// Add a member URL to a Thread. Idempotent on (project_id, url).
 /// File a conversation (or one exchange of it) into a thread as the Lite slot
 /// read it: `added_by = 'model'`, with the model's one-line reason. Only into
 /// an active thread set to Adding: Automatic, and never over something
 /// already there, yours or the model's. Returns whether it was filed.
-pub async fn file_by_model(pool: &PgPool, thread_id: &str, url: &str, reason: &str) -> Result<bool> {
+pub async fn file_by_model(pool: &PgPool, project_id: &str, url: &str, reason: &str) -> Result<bool> {
     let mut tx = pool.begin().await?;
-    crate::api::suggestions::lock_filing(&mut tx, thread_id).await?;
+    crate::api::suggestions::lock_filing(&mut tx, project_id).await?;
     // You took it out of this thread before, or a suggestion to file it was
     // already made: the model does not put it back.
-    if crate::api::suggestions::filing_seen(&mut tx, thread_id, url).await? {
+    if crate::api::suggestions::filing_seen(&mut tx, project_id, url).await? {
         return Ok(false);
     }
     let filed = sqlx::query(
-        "INSERT INTO app_thread_items (thread_id, url, sort_order, role, added_by, reason) \
-         SELECT t.id, $2, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM app_thread_items WHERE thread_id = t.id), \
+        "INSERT INTO app_project_items (project_id, url, sort_order, role, added_by, reason) \
+         SELECT t.id, $2, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM app_project_items WHERE project_id = t.id), \
                 'library', 'model', $3 \
-         FROM app_threads t \
+         FROM app_projects t \
          WHERE t.id = $1 AND t.is_adding_automatic AND t.deleted_at IS NULL AND t.archived_at IS NULL \
-         ON CONFLICT (thread_id, url) DO NOTHING",
+         ON CONFLICT (project_id, url) DO NOTHING",
     )
-    .bind(thread_id)
+    .bind(project_id)
     .bind(url)
     .bind(reason)
     .execute(&mut *tx)
@@ -782,13 +846,13 @@ pub async fn file_by_model(pool: &PgPool, thread_id: &str, url: &str, reason: &s
     if filed.rows_affected() == 0 {
         return Ok(false);
     }
-    if let Err(e) = touch_thread(pool, thread_id).await {
-        tracing::warn!(thread = %thread_id, error = %e, "could not mark the thread as changed");
+    if let Err(e) = touch_thread(pool, project_id).await {
+        tracing::warn!(thread = %project_id, error = %e, "could not mark the thread as changed");
     }
     Ok(true)
 }
 
-pub async fn add_thread_item(pool: &PgPool, thread_id: &str, req: AddThreadItemRequest) -> Result<ThreadItem> {
+pub async fn add_thread_item(pool: &PgPool, project_id: &str, req: AddThreadItemRequest) -> Result<ThreadItem> {
     let url = req.url.trim();
     if url.is_empty() {
         return Err(Error::InvalidInput("Member url cannot be empty".into()));
@@ -796,34 +860,34 @@ pub async fn add_thread_item(pool: &PgPool, thread_id: &str, req: AddThreadItemR
 
     // A thread cannot be a member of a thread. A nested one would be a cycle
     // in scope resolution, and this keeps those rows from being written.
-    if url.starts_with("/thread/") {
+    if url.starts_with("/project/") {
         return Err(Error::InvalidInput(
             "You can't put a thread inside another thread.".into(),
         ));
     }
 
     let found: Option<Option<Timestamp>> = sqlx::query_scalar(
-        r#"SELECT archived_at FROM app_threads WHERE id = $1 AND deleted_at IS NULL"#,
+        r#"SELECT archived_at FROM app_projects WHERE id = $1 AND deleted_at IS NULL"#,
     )
-    .bind(thread_id)
+    .bind(project_id)
     .fetch_optional(pool)
     .await
-    .map_err(|e| Error::Database(format!("Failed to verify thread: {}", e)))?;
+    .map_err(|e| Error::Database(format!("Failed to verify project: {}", e)))?;
     let Some(archived_at) = found else {
-        return Err(Error::NotFound(format!("Thread not found: {}", thread_id)));
+        return Err(Error::NotFound(format!("Project not found: {}", project_id)));
     };
     // An ended thread does not take new members; reopen it first.
     if archived_at.is_some() {
-        return Err(Error::InvalidInput("this thread has ended".into()));
+        return Err(Error::InvalidInput("this project has ended".into()));
     }
 
-    // A chat is filed by its own `thread_id`, not by a member row: the
+    // A chat is filed by its own `project_id`, not by a member row: the
     // thread view lists chats from the session list and ignores `/chat/`
     // member rows, so a bare row here was an add that did nothing (VIR-359).
     // Bind the chat; the insert below then keeps the membership row in step.
     if let Some(chat_id) = url.strip_prefix("/chat/") {
         refuse_reserved_chat(chat_id)?;
-        set_chat_thread(pool, chat_id, Some(thread_id)).await?;
+        set_chat_thread(pool, chat_id, Some(project_id)).await?;
     }
 
     // role='library' = grounds chat, which is what membership means. (The old
@@ -831,27 +895,27 @@ pub async fn add_thread_item(pool: &PgPool, thread_id: &str, req: AddThreadItemR
     // 'pin' survives only as a role the user can set explicitly.)
     let item = sqlx::query_as::<_, ThreadItem>(
         r#"
-        INSERT INTO app_thread_items (thread_id, url, sort_order, role)
+        INSERT INTO app_project_items (project_id, url, sort_order, role)
         VALUES (
             $1, $2,
-            (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM app_thread_items WHERE thread_id = $1),
+            (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM app_project_items WHERE project_id = $1),
             'library'
         )
         -- Re-adding an existing member upgrades a legacy nav-only 'pin' to
         -- 'library', but must not demote a 'manuscript' back to source material.
-        ON CONFLICT (thread_id, url) DO UPDATE SET
+        ON CONFLICT (project_id, url) DO UPDATE SET
             role = CASE
-                WHEN app_thread_items.role = 'pin' THEN 'library'
-                ELSE app_thread_items.role
+                WHEN app_project_items.role = 'pin' THEN 'library'
+                ELSE app_project_items.role
             END
         RETURNING url, sort_order, role, added_at, added_by, reason
         "#,
     )
-    .bind(thread_id)
+    .bind(project_id)
     .bind(url)
     .fetch_one(pool)
     .await
-    .map_err(|e| Error::Database(format!("Failed to add thread item: {}", e)))?;
+    .map_err(|e| Error::Database(format!("Failed to add project item: {}", e)))?;
 
     // A link is saved as a bookmark too, so it is fetched and indexed and a
     // chat in the thread can search it (`search::query::resolve_project_scope`).
@@ -859,14 +923,14 @@ pub async fn add_thread_item(pool: &PgPool, thread_id: &str, req: AddThreadItemR
     if url.starts_with("https://") || url.starts_with("http://") {
         let req = crate::api::bookmarks::SaveBookmarkRequest { url: url.to_string(), note: None, tags: None };
         if let Err(e) = crate::api::bookmarks::save_bookmark(pool, req).await {
-            tracing::warn!(thread = %thread_id, error = %e, "a link filed in a thread could not be saved as a bookmark");
+            tracing::warn!(thread = %project_id, error = %e, "a link filed in a thread could not be saved as a bookmark");
         }
     }
 
     // The item is filed; a thread whose last-changed time did not move is
     // logged rather than turned into a failed add.
-    if let Err(e) = touch_thread(pool, thread_id).await {
-        tracing::warn!(thread = %thread_id, error = %e, "could not mark the thread as changed");
+    if let Err(e) = touch_thread(pool, project_id).await {
+        tracing::warn!(thread = %project_id, error = %e, "could not mark the thread as changed");
     }
     // The app puts this answer straight into the thread it is showing, so it
     // carries the item's name and kind as the thread's own read does.
@@ -917,48 +981,55 @@ fn refuse_reserved_chat(chat_id: &str) -> Result<()> {
 }
 
 /// Remove a member URL from a Thread.
-pub async fn remove_thread_item(pool: &PgPool, thread_id: &str, url: &str) -> Result<()> {
-    // The mirror of the add: a chat leaves by its `thread_id`, which is what
+pub async fn remove_thread_item(pool: &PgPool, project_id: &str, url: &str) -> Result<()> {
+    // The mirror of the add: a chat leaves by its `project_id`, which is what
     // the thread view lists it by. Deleting only the row left the chat
     // filed, so "Remove from thread" on a chat did nothing you could see.
     // Guarded on this thread so a stale remove cannot unfile a chat that has
     // since moved elsewhere.
     if let Some(chat_id) = url.strip_prefix("/chat/") {
-        sqlx::query(r#"UPDATE app_chats SET thread_id = NULL WHERE id = $1 AND thread_id = $2"#)
+        sqlx::query(r#"UPDATE app_chats SET project_id = NULL WHERE id = $1 AND project_id = $2"#)
             .bind(chat_id)
-            .bind(thread_id)
+            .bind(project_id)
             .execute(pool)
             .await
-            .map_err(|e| Error::Database(format!("Failed to detach chat from thread: {}", e)))?;
+            .map_err(|e| Error::Database(format!("Failed to detach chat from project: {}", e)))?;
     }
 
     // Removing and setting aside commit together, under the lock the model's
     // filing takes.
     let mut tx = pool.begin().await?;
-    crate::api::suggestions::lock_filing(&mut tx, thread_id).await?;
+    crate::api::suggestions::lock_filing(&mut tx, project_id).await?;
     let removed: Option<String> =
-        sqlx::query_scalar(r#"DELETE FROM app_thread_items WHERE thread_id = $1 AND url = $2 RETURNING added_by"#)
-            .bind(thread_id)
+        sqlx::query_scalar(r#"DELETE FROM app_project_items WHERE project_id = $1 AND url = $2 RETURNING added_by"#)
+            .bind(project_id)
             .bind(url)
             .fetch_optional(&mut *tx)
             .await
-            .map_err(|e| Error::Database(format!("Failed to remove thread item: {}", e)))?;
+            .map_err(|e| Error::Database(format!("Failed to remove project item: {}", e)))?;
 
     let Some(added_by) = removed else {
         return Err(Error::NotFound(format!(
-            "Member not found in thread: {} / {}",
-            thread_id, url
+            "Member not found in project: {} / {}",
+            project_id, url
         )));
     };
     // A conversation the model filed is titled again after a re-cut, and that
     // call would file it here again. Setting the filing aside stops it.
     if added_by == "model" {
-        crate::api::suggestions::set_aside_filing(&mut tx, thread_id, url).await?;
+        crate::api::suggestions::set_aside_filing(&mut tx, project_id, url).await?;
     }
+    // A subject no longer linked cannot stay the chosen main link.
+    sqlx::query("UPDATE app_projects SET main_subject_url = NULL WHERE id = $1 AND main_subject_url = $2")
+        .bind(project_id)
+        .bind(url)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| Error::Database(format!("Failed to clear the main link: {e}")))?;
     tx.commit().await?;
 
-    if let Err(e) = touch_thread(pool, thread_id).await {
-        tracing::warn!(thread = %thread_id, error = %e, "could not mark the thread as changed");
+    if let Err(e) = touch_thread(pool, project_id).await {
+        tracing::warn!(thread = %project_id, error = %e, "could not mark the thread as changed");
     }
     Ok(())
 }
@@ -966,11 +1037,16 @@ pub async fn remove_thread_item(pool: &PgPool, thread_id: &str, url: &str) -> Re
 /// Remove all membership entries for a given URL across every Thread.
 /// Called when the underlying entity (chat/page/...) is deleted.
 pub async fn remove_items_by_url(pool: &PgPool, url: &str) -> Result<i64> {
-    let result = sqlx::query(r#"DELETE FROM app_thread_items WHERE url = $1"#)
+    let result = sqlx::query(r#"DELETE FROM app_project_items WHERE url = $1"#)
         .bind(url)
         .execute(pool)
         .await
         .map_err(|e| Error::Database(format!("Failed to remove items by URL: {}", e)))?;
+    sqlx::query("UPDATE app_projects SET main_subject_url = NULL WHERE main_subject_url = $1")
+        .bind(url)
+        .execute(pool)
+        .await
+        .map_err(|e| Error::Database(format!("Failed to clear the main link: {e}")))?;
 
     Ok(result.rows_affected() as i64)
 }
@@ -982,21 +1058,21 @@ pub async fn remove_items_by_url(pool: &PgPool, url: &str) -> Result<i64> {
 /// order is not activity in the thread.
 pub async fn reorder_threads(pool: &PgPool, ids: &[String]) -> Result<()> {
     sqlx::query(
-        "UPDATE app_threads t SET sort_order = (o.ord - 1)::int \
+        "UPDATE app_projects t SET sort_order = (o.ord - 1)::int \
          FROM unnest($1::text[]) WITH ORDINALITY AS o(id, ord) \
          WHERE t.id = o.id AND t.deleted_at IS NULL",
     )
     .bind(ids)
     .execute(pool)
     .await
-    .map_err(|e| Error::Database(format!("Failed to reorder threads: {}", e)))?;
+    .map_err(|e| Error::Database(format!("Failed to reorder projects: {}", e)))?;
     Ok(())
 }
 
 /// Reorder a Thread's members. Unknown URLs are ignored.
 pub async fn reorder_thread_items(
     pool: &PgPool,
-    thread_id: &str,
+    project_id: &str,
     req: ReorderThreadItemsRequest,
 ) -> Result<()> {
     let mut tx = pool
@@ -1006,21 +1082,21 @@ pub async fn reorder_thread_items(
 
     for (idx, url) in req.urls.iter().enumerate() {
         sqlx::query(
-            r#"UPDATE app_thread_items SET sort_order = $1 WHERE thread_id = $2 AND url = $3"#,
+            r#"UPDATE app_project_items SET sort_order = $1 WHERE project_id = $2 AND url = $3"#,
         )
         .bind(idx as i64)
-        .bind(thread_id)
+        .bind(project_id)
         .bind(url)
         .execute(&mut *tx)
         .await
-        .map_err(|e| Error::Database(format!("Failed to reorder thread items: {}", e)))?;
+        .map_err(|e| Error::Database(format!("Failed to reorder project items: {}", e)))?;
     }
 
-    sqlx::query(r#"UPDATE app_threads SET updated_at = now() WHERE id = $1"#)
-        .bind(thread_id)
+    sqlx::query(r#"UPDATE app_projects SET updated_at = now() WHERE id = $1"#)
+        .bind(project_id)
         .execute(&mut *tx)
         .await
-        .map_err(|e| Error::Database(format!("Failed to touch thread: {}", e)))?;
+        .map_err(|e| Error::Database(format!("Failed to touch project: {}", e)))?;
 
     tx.commit()
         .await
@@ -1065,8 +1141,8 @@ fn plain(text: &str) -> String {
 /// The previews of a thread's pages, files, links and chats, keyed by the
 /// item's url. A thing with no text (a record, a person, a file not yet read)
 /// has no entry.
-pub async fn thread_previews(pool: &PgPool, thread_id: &str) -> Result<std::collections::HashMap<String, ItemPreview>> {
-    let detail = get_thread(pool, thread_id).await?;
+pub async fn thread_previews(pool: &PgPool, project_id: &str) -> Result<std::collections::HashMap<String, ItemPreview>> {
+    let detail = get_thread(pool, project_id).await?;
     let urls: Vec<String> = detail.items.iter().map(|i| i.url.clone()).collect();
     let ids = |prefix: &str| -> Vec<String> {
         urls.iter().filter_map(|u| u.strip_prefix(prefix)).map(|s| s.split(['?', '#']).next().unwrap_or(s).to_string()).collect()
@@ -1145,13 +1221,13 @@ pub async fn thread_previews(pool: &PgPool, thread_id: &str) -> Result<std::coll
 // Chat ↔ Thread binding (one active Thread per chat)
 // ============================================================================
 
-/// Set or clear a chat's Thread. Passing `Some(thread_id)` also folds the chat
+/// Set or clear a chat's Thread. Passing `Some(project_id)` also folds the chat
 /// into that Thread's membership (idempotent); passing `None` detaches it. A
 /// chat lives in one thread, so its `/chat/<id>` row in any other thread goes
-/// in the same transaction — the chat's `thread_id` and its membership rows
+/// in the same transaction — the chat's `project_id` and its membership rows
 /// can never diverge.
-pub async fn set_chat_thread(pool: &PgPool, chat_id: &str, thread_id: Option<&str>) -> Result<()> {
-    if thread_id.is_some() {
+pub async fn set_chat_thread(pool: &PgPool, chat_id: &str, project_id: Option<&str>) -> Result<()> {
+    if project_id.is_some() {
         refuse_reserved_chat(chat_id)?;
     }
     let mut tx = pool
@@ -1160,47 +1236,47 @@ pub async fn set_chat_thread(pool: &PgPool, chat_id: &str, thread_id: Option<&st
         .map_err(|e| Error::Database(format!("Failed to start transaction: {}", e)))?;
 
     // Filing the chat, or taking it out, answers any open suggestion.
-    sqlx::query(r#"UPDATE app_chats SET thread_id = $2, suggested_thread_id = NULL WHERE id = $1"#)
+    sqlx::query(r#"UPDATE app_chats SET project_id = $2, suggested_project_id = NULL WHERE id = $1"#)
         .bind(chat_id)
-        .bind(thread_id)
+        .bind(project_id)
         .execute(&mut *tx)
         .await
-        .map_err(|e| Error::Database(format!("Failed to set chat thread: {}", e)))?;
+        .map_err(|e| Error::Database(format!("Failed to set chat project: {}", e)))?;
 
-    sqlx::query(r#"DELETE FROM app_thread_items WHERE url = $1 AND thread_id IS DISTINCT FROM $2"#)
+    sqlx::query(r#"DELETE FROM app_project_items WHERE url = $1 AND project_id IS DISTINCT FROM $2"#)
         .bind(format!("/chat/{}", chat_id))
-        .bind(thread_id)
+        .bind(project_id)
         .execute(&mut *tx)
         .await
         .map_err(|e| Error::Database(format!("Failed to clear chat's old membership: {}", e)))?;
 
-    if let Some(thread_id) = thread_id {
+    if let Some(project_id) = project_id {
         sqlx::query(
             r#"
-            INSERT INTO app_thread_items (thread_id, url, sort_order)
+            INSERT INTO app_project_items (project_id, url, sort_order)
             VALUES (
                 $1, $2,
-                (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM app_thread_items WHERE thread_id = $1)
+                (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM app_project_items WHERE project_id = $1)
             )
-            ON CONFLICT (thread_id, url) DO NOTHING
+            ON CONFLICT (project_id, url) DO NOTHING
             "#,
         )
-        .bind(thread_id)
+        .bind(project_id)
         .bind(format!("/chat/{}", chat_id))
         .execute(&mut *tx)
         .await
-        .map_err(|e| Error::Database(format!("Failed to fold chat into thread: {}", e)))?;
+        .map_err(|e| Error::Database(format!("Failed to fold chat into project: {}", e)))?;
 
-        sqlx::query(r#"UPDATE app_threads SET updated_at = now() WHERE id = $1"#)
-            .bind(thread_id)
+        sqlx::query(r#"UPDATE app_projects SET updated_at = now() WHERE id = $1"#)
+            .bind(project_id)
             .execute(&mut *tx)
             .await
-            .map_err(|e| Error::Database(format!("Failed to touch thread: {}", e)))?;
+            .map_err(|e| Error::Database(format!("Failed to touch project: {}", e)))?;
     }
 
     tx.commit()
         .await
-        .map_err(|e| Error::Database(format!("Failed to commit chat thread binding: {}", e)))?;
+        .map_err(|e| Error::Database(format!("Failed to commit chat project binding: {}", e)))?;
 
     Ok(())
 }
@@ -1209,7 +1285,7 @@ pub async fn set_chat_thread(pool: &PgPool, chat_id: &str, thread_id: Option<&st
 /// (kept out of retrieval), `pin` is nav-only.
 pub async fn set_thread_item_role(
     pool: &PgPool,
-    thread_id: &str,
+    project_id: &str,
     req: SetThreadItemRoleRequest,
 ) -> Result<ThreadItem> {
     if !matches!(req.role.as_str(), "library" | "manuscript" | "pin") {
@@ -1221,28 +1297,89 @@ pub async fn set_thread_item_role(
 
     let item = sqlx::query_as::<_, ThreadItem>(
         r#"
-        UPDATE app_thread_items SET role = $3
-        WHERE thread_id = $1 AND url = $2
+        UPDATE app_project_items SET role = $3
+        WHERE project_id = $1 AND url = $2
         RETURNING url, sort_order, role, added_at, added_by, reason
         "#,
     )
-    .bind(thread_id)
+    .bind(project_id)
     .bind(&req.url)
     .bind(&req.role)
     .fetch_optional(pool)
     .await
-    .map_err(|e| Error::Database(format!("Failed to set thread item role: {}", e)))?
-    .ok_or_else(|| Error::NotFound(format!("Thread member not found: {}", req.url)))?;
+    .map_err(|e| Error::Database(format!("Failed to set project item role: {}", e)))?
+    .ok_or_else(|| Error::NotFound(format!("Project member not found: {}", req.url)))?;
 
-    if let Err(e) = touch_thread(pool, thread_id).await {
-        tracing::warn!(thread = %thread_id, error = %e, "could not mark the thread as changed");
+    if let Err(e) = touch_thread(pool, project_id).await {
+        tracing::warn!(thread = %project_id, error = %e, "could not mark the thread as changed");
     }
     Ok(item)
 }
 
 /// Entity ref-URL prefixes that can appear as a thread member or inside a
 /// page's markdown. Kept in sync with the frontend's ref routes.
-const ENTITY_PREFIXES: [&str; 4] = ["/person/", "/place/", "/org/", "/thing/"];
+const ENTITY_PREFIXES: [&str; 4] = ["/person/", "/place/", "/org/", "/object/"];
+
+/// A subject whose name a new project's name matched.
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct SubjectMatch {
+    /// The subject's ref url, e.g. `/place/place_ab12`.
+    pub url: String,
+    /// `person`, `place`, `organization` or `object`.
+    pub kind: String,
+    pub name: String,
+}
+
+/// The subjects the person already has under this name: a person by name,
+/// nickname or alias, a place or organization by name or alias, an object by
+/// title. The match is the whole name, ignoring case, and no model is asked,
+/// so a name that matches nothing gets no hint. The new-project dialog offers
+/// to link the project to what this returns.
+pub async fn match_subject_name(pool: &PgPool, name: &str) -> Result<Vec<SubjectMatch>> {
+    let name = name.trim();
+    if name.chars().count() < 2 {
+        return Ok(Vec::new());
+    }
+    const ALIAS: &str = "EXISTS (SELECT 1 FROM jsonb_array_elements_text(\
+         CASE WHEN jsonb_typeof(aliases) = 'array' THEN aliases ELSE '[]'::jsonb END) a WHERE lower(a) = lower($1))";
+    sqlx::query_as::<_, SubjectMatch>(&format!(
+        "SELECT '/person/' || id AS url, 'person' AS kind, name FROM wiki_people \
+          WHERE lower(name) = lower($1) OR lower(nickname) = lower($1) OR {ALIAS} \
+         UNION ALL \
+         SELECT '/place/' || id, 'place', name FROM wiki_places WHERE lower(name) = lower($1) OR {ALIAS} \
+         UNION ALL \
+         SELECT '/org/' || id, 'organization', name FROM wiki_orgs WHERE lower(name) = lower($1) OR {ALIAS} \
+         UNION ALL \
+         SELECT '/object/' || id, 'object', title FROM wiki_objects WHERE lower(title) = lower($1) \
+         LIMIT 3"
+    ))
+    .bind(name)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| Error::Database(format!("Failed to match the name against your subjects: {e}")))
+}
+
+/// Whether a subject's ref url names a row that exists.
+async fn subject_exists(pool: &PgPool, url: &str) -> Result<bool> {
+    let table = match url.split('/').nth(1) {
+        Some("person") => "wiki_people",
+        Some("place") => "wiki_places",
+        Some("org") => "wiki_orgs",
+        Some("object") => "wiki_objects",
+        _ => return Ok(false),
+    };
+    // A ref is `/kind/id` and nothing more: a longer path or a viewer's query
+    // is not a subject, and the column's check would refuse it.
+    let mut parts = url.split('/').skip(2);
+    let (Some(id), None) = (parts.next().filter(|id| !id.is_empty() && !id.contains(['?', '#'])), parts.next()) else {
+        return Ok(false);
+    };
+    sqlx::query_scalar(&format!("SELECT EXISTS (SELECT 1 FROM {table} WHERE id = $1)"))
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .map_err(|e| Error::Database(format!("Failed to look up {url}: {e}")))
+}
 
 /// Pull entity ref URLs out of markdown. Refs are stored inline as
 /// `[@Label](/person/pe_x)` — there is no link table — so this scans for the
@@ -1276,21 +1413,21 @@ pub(crate) fn extract_entity_urls(content: &str) -> std::collections::HashSet<St
 /// entity members, and `[@ref]` links inside member pages. Nothing is inferred:
 /// there is no NER over free text, so an entity that is merely *mentioned* in a
 /// PDF does not appear here.
-pub async fn thread_graph(pool: &PgPool, thread_id: &str) -> Result<ThreadGraph> {
+pub async fn thread_graph(pool: &PgPool, project_id: &str) -> Result<ThreadGraph> {
     use std::collections::{HashMap, HashSet};
 
     // Nav-only pins are excluded: they are shortcuts, not content.
     let members: Vec<String> = sqlx::query_scalar(
         r#"
-        SELECT url FROM app_thread_items
-        WHERE thread_id = $1 AND role <> 'pin'
+        SELECT url FROM app_project_items
+        WHERE project_id = $1 AND role <> 'pin'
         ORDER BY sort_order ASC, added_at ASC
         "#,
     )
-    .bind(thread_id)
+    .bind(project_id)
     .fetch_all(pool)
     .await
-    .map_err(|e| Error::Database(format!("Failed to load thread members: {}", e)))?;
+    .map_err(|e| Error::Database(format!("Failed to load project members: {}", e)))?;
 
     if members.is_empty() {
         return Ok(ThreadGraph { nodes: Vec::new(), edges: Vec::new() });
@@ -1347,7 +1484,7 @@ pub async fn thread_graph(pool: &PgPool, thread_id: &str) -> Result<ThreadGraph>
             SELECT id, name AS name FROM wiki_people WHERE id = ANY($1)
             UNION ALL SELECT id, name FROM wiki_places WHERE id = ANY($1)
             UNION ALL SELECT id, name AS name FROM wiki_orgs WHERE id = ANY($1)
-            UNION ALL SELECT id, title AS name FROM wiki_things WHERE id = ANY($1)
+            UNION ALL SELECT id, title AS name FROM wiki_objects WHERE id = ANY($1)
             "#,
         )
         .bind(&entity_ids)
@@ -1426,7 +1563,7 @@ mod tests {
     }
 
     async fn chat_rows(pool: &PgPool, chat_id: &str) -> Vec<String> {
-        sqlx::query_scalar("SELECT thread_id FROM app_thread_items WHERE url = $1 ORDER BY thread_id")
+        sqlx::query_scalar("SELECT project_id FROM app_project_items WHERE url = $1 ORDER BY project_id")
             .bind(format!("/chat/{chat_id}"))
             .fetch_all(pool)
             .await
@@ -1434,7 +1571,7 @@ mod tests {
     }
 
     async fn chat_project(pool: &PgPool, chat_id: &str) -> Option<String> {
-        sqlx::query_scalar("SELECT thread_id FROM app_chats WHERE id = $1")
+        sqlx::query_scalar("SELECT project_id FROM app_chats WHERE id = $1")
             .bind(chat_id)
             .fetch_one(pool)
             .await
@@ -1442,7 +1579,7 @@ mod tests {
     }
 
     fn named(name: &str) -> CreateThreadRequest {
-        CreateThreadRequest { name: name.into(), icon: None, accent_color: None, thing_id: None }
+        CreateThreadRequest { name: name.into(), icon: None, accent_color: None, main_subject_url: None, goal: None }
     }
 
     #[sqlx::test(migrations = "./migrations")]
@@ -1586,7 +1723,7 @@ mod tests {
             CreatePageRequest {
                 title: "Plan".into(),
                 content: "## Plan\n\nLunch with [@Nick](/person/person_1).\n".into(),
-                thread_id: Some(a.id.clone()),
+                project_id: Some(a.id.clone()),
                 icon: None,
                 icon_color: None,
                 cover_url: None,
@@ -1635,20 +1772,20 @@ mod tests {
     async fn the_status_and_state_are_kept(pool: PgPool) {
         let p = create_thread(&pool, named("Repaint the hallway")).await.unwrap();
         assert!(p.current_status.is_none() && p.state == "active" && !p.is_adding_automatic);
-        assert!(p.is_suggesting && (p.answers_from - 0.5).abs() < f32::EPSILON);
+        assert!(!p.is_tracking && p.goal.is_none() && (p.answers_from - 0.5).abs() < f32::EPSILON);
 
-        // Background is out of the app for now: asking for it gives an active thread.
+        // Backlog is a project not started. It is open, so it has no end day.
         let set = UpdateThreadRequest {
             current_status: Some(Some("  Waiting on the paint samples. ".into())),
-            state: Some("background".into()),
+            state: Some("backlog".into()),
             ..Default::default()
         };
         let t = update_thread(&pool, &p.id, set).await.unwrap();
         assert_eq!(t.current_status.as_deref(), Some("Waiting on the paint samples."));
         assert_eq!(t.current_status_by.as_deref(), Some("you"));
-        assert!(t.current_status_at.is_some() && t.state == "active" && !t.is_backlog && t.archived_at.is_none());
-        let old_app = UpdateThreadRequest { is_backlog: Some(true), ..Default::default() };
-        assert_eq!(update_thread(&pool, &p.id, old_app).await.unwrap().state, "active");
+        assert!(t.current_status_at.is_some() && t.state == "backlog" && t.is_backlog && t.archived_at.is_none());
+        let start = UpdateThreadRequest { state: Some("active".into()), ..Default::default() };
+        assert_eq!(update_thread(&pool, &p.id, start).await.unwrap().state, "active");
 
         let rename = UpdateThreadRequest { name: Some("Repaint the hall".into()), ..Default::default() };
         let kept = update_thread(&pool, &p.id, rename).await.unwrap();
@@ -1660,10 +1797,38 @@ mod tests {
         let cleared = update_thread(&pool, &p.id, clear).await.unwrap();
         assert!(cleared.current_status.is_none() && cleared.current_status_by.is_none());
 
-        let bad = UpdateThreadRequest { state: Some("backlog".into()), ..Default::default() };
+        let bad = UpdateThreadRequest { state: Some("background".into()), ..Default::default() };
         assert!(update_thread(&pool, &p.id, bad).await.is_err());
         let far = UpdateThreadRequest { answers_from: Some(1.5), ..Default::default() };
         assert!(update_thread(&pool, &p.id, far).await.is_err());
+    }
+
+    /// Virtues Tracking starts off, turns on by itself when a project first
+    /// has both a goal and a target, stays off once the person turns it off,
+    /// and turns off when the goal or the target goes.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn tracking_follows_the_goal_and_the_target(pool: PgPool) {
+        let made = CreateThreadRequest { goal: Some("  Hold a ten minute conversation  ".into()), ..named("Spanish lessons") };
+        let p = create_thread(&pool, made).await.unwrap();
+        assert_eq!(p.goal.as_deref(), Some("Hold a ten minute conversation"));
+        assert!(!p.is_tracking, "a goal with no end is not tracked");
+
+        let on = || UpdateThreadRequest { is_tracking: Some(true), ..Default::default() };
+        assert!(update_thread(&pool, &p.id, on()).await.is_err(), "tracking needs an end");
+
+        let day = NaiveDate::from_ymd_opt(2027, 3, 1).unwrap();
+        let end = UpdateThreadRequest { target_on: Some(Some(day)), target_span: Some("month".into()), ..Default::default() };
+        assert!(update_thread(&pool, &p.id, end).await.unwrap().is_tracking, "the end turns it on");
+
+        let off = UpdateThreadRequest { is_tracking: Some(false), ..Default::default() };
+        assert!(!update_thread(&pool, &p.id, off).await.unwrap().is_tracking);
+        let rename = UpdateThreadRequest { name: Some("Spanish".into()), ..Default::default() };
+        assert!(!update_thread(&pool, &p.id, rename).await.unwrap().is_tracking, "an edit leaves it off");
+        assert!(update_thread(&pool, &p.id, on()).await.unwrap().is_tracking);
+
+        let no_goal = UpdateThreadRequest { goal: Some(None), ..Default::default() };
+        let t = update_thread(&pool, &p.id, no_goal).await.unwrap();
+        assert!(t.goal.is_none() && !t.is_tracking, "no goal, no tracking");
     }
 
     /// Setting the state to finished or archived through an edit ends the
@@ -1671,8 +1836,11 @@ mod tests {
     #[sqlx::test(migrations = "./migrations")]
     async fn the_state_pill_ends_and_reopens(pool: PgPool) {
         let p = create_thread(&pool, named("Repaint the hallway")).await.unwrap();
-        let end = UpdateThreadRequest { state: Some("finished".into()), ..Default::default() };
-        let ended = update_thread(&pool, &p.id, end).await.unwrap();
+        let end = || UpdateThreadRequest { state: Some("finished".into()), ..Default::default() };
+        assert!(update_thread(&pool, &p.id, end()).await.is_err(), "a project with no goal cannot finish");
+        let goal = UpdateThreadRequest { goal: Some(Some("Both coats on before the guests come".into())), ..Default::default() };
+        update_thread(&pool, &p.id, goal).await.unwrap();
+        let ended = update_thread(&pool, &p.id, end()).await.unwrap();
         assert!(ended.archived_at.is_some() && ended.state == "finished");
         let back = UpdateThreadRequest { state: Some("active".into()), ..Default::default() };
         let open = update_thread(&pool, &p.id, back).await.unwrap();
@@ -1688,6 +1856,8 @@ mod tests {
         let p = create_thread(&pool, named("Repaint the hallway")).await.unwrap();
         assert!(p.archived_at.is_none() && p.state == "active");
 
+        assert!(archive_thread(&pool, &p.id, Outcome::Finished).await.is_err(), "no goal, so it cannot finish");
+        sqlx::query("UPDATE app_projects SET goal = 'Both coats on' WHERE id = $1").bind(&p.id).execute(&pool).await.unwrap();
         archive_thread(&pool, &p.id, Outcome::Finished).await.unwrap();
         let ended = get_thread(&pool, &p.id).await.unwrap().thread;
         assert_eq!(ended.state, "finished");
@@ -1747,6 +1917,7 @@ mod tests {
     #[sqlx::test(migrations = "./migrations")]
     async fn a_main_subject_is_set_kept_and_taken_away(pool: PgPool) {
         let t = create_thread(&pool, named("Garden")).await.expect("create");
+        sqlx::query("INSERT INTO wiki_places (id, name) VALUES ('place_1', 'The allotment')").execute(&pool).await.unwrap();
         assert!(t.main_subject_url.is_none());
         let set = UpdateThreadRequest { main_subject_url: Some(Some("/place/place_1".into())), ..Default::default() };
         assert_eq!(update_thread(&pool, &t.id, set).await.unwrap().main_subject_url.as_deref(), Some("/place/place_1"));
@@ -1755,19 +1926,20 @@ mod tests {
         let wrong = UpdateThreadRequest { main_subject_url: Some(Some("/page/page_1".into())), ..Default::default() };
         assert!(update_thread(&pool, &t.id, wrong).await.is_err());
         let clear = UpdateThreadRequest { main_subject_url: Some(None), ..Default::default() };
-        assert!(update_thread(&pool, &t.id, clear).await.unwrap().main_subject_url.is_none());
+        let fell_back = update_thread(&pool, &t.id, clear).await.unwrap();
+        assert_eq!(fell_back.main_subject_url.as_deref(), Some("/place/place_1"), "still its only link, so still the main one");
     }
 
     #[sqlx::test(migrations = "./migrations")]
     async fn a_thing_filed_in_a_thread_is_on_its_graph(pool: PgPool) {
-        sqlx::query("INSERT INTO wiki_things (id, title) VALUES ('thing_1', 'The old greenhouse')")
+        sqlx::query("INSERT INTO wiki_objects (id, title) VALUES ('thing_1', 'The old greenhouse')")
             .execute(&pool)
             .await
             .expect("seed a thing");
         let t = create_thread(&pool, named("Garden")).await.expect("create");
-        add_thread_item(&pool, &t.id, AddThreadItemRequest { url: "/thing/thing_1".into() }).await.expect("add");
+        add_thread_item(&pool, &t.id, AddThreadItemRequest { url: "/object/thing_1".into() }).await.expect("add");
         let graph = thread_graph(&pool, &t.id).await.expect("graph");
-        assert_eq!(graph.nodes.iter().map(|n| (n.entity_type.as_str(), n.name.as_str())).collect::<Vec<_>>(), [("thing", "The old greenhouse")]);
+        assert_eq!(graph.nodes.iter().map(|n| (n.entity_type.as_str(), n.name.as_str())).collect::<Vec<_>>(), [("object", "The old greenhouse")]);
     }
 
     #[test]
@@ -1825,28 +1997,55 @@ mod tests {
         assert_eq!(saved, 1);
     }
 
-    /// A thread sits under a thing or alone, and reads back the thing's name.
+    /// A new project's name is matched against the names the wiki already
+    /// has, whole and ignoring case, and against nothing else.
     #[sqlx::test(migrations = "./migrations")]
-    async fn a_project_sits_under_a_thing(pool: PgPool) {
+    async fn a_project_name_matches_a_subject_by_its_whole_name(pool: PgPool) {
         let house = crate::api::things::create_thing(&pool, "The house").await.unwrap();
-        let under = CreateThreadRequest { thing_id: Some(house.id.clone()), ..named("Repaint the hallway") };
-        let p = create_thread(&pool, under).await.unwrap();
-        assert_eq!(p.thing_title.as_deref(), Some("The house"));
+        sqlx::query("INSERT INTO wiki_places (id, name, aliases) VALUES ('place_lake', 'Lake cabin', '[\"The cabin\"]')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let hit = match_subject_name(&pool, " the HOUSE ").await.unwrap();
+        assert_eq!(hit.len(), 1);
+        assert_eq!((hit[0].url.as_str(), hit[0].kind.as_str()), (format!("/object/{}", house.id).as_str(), "object"));
+        assert_eq!(match_subject_name(&pool, "the cabin").await.unwrap()[0].url, "/place/place_lake");
+        assert!(match_subject_name(&pool, "House").await.unwrap().is_empty(), "part of a name is not a match");
+        assert!(match_subject_name(&pool, "Model trains").await.unwrap().is_empty());
+    }
+
+    /// The main link follows the rule: none with no links, the one subject
+    /// linked, the first of several until the person chooses, and the first
+    /// again when the chosen one is removed.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn the_main_link_follows_the_links(pool: PgPool) {
+        let house = crate::api::things::create_thing(&pool, "The house").await.unwrap();
+        let house_url = format!("/object/{}", house.id);
+        let linked = CreateThreadRequest { main_subject_url: Some(house_url.clone()), ..named("Repaint the hallway") };
+        let p = create_thread(&pool, linked).await.unwrap();
+        assert_eq!(p.main_subject_url.as_deref(), Some(house_url.as_str()), "the one link is the main link");
         let listed = list_threads(&pool, false, None).await.unwrap().threads.remove(0);
-        assert_eq!(listed.thing_id.as_deref(), Some(house.id.as_str()));
-        assert_eq!(listed.thing_title.as_deref(), Some("The house"));
+        assert_eq!(listed.main_subject_url.as_deref(), Some(house_url.as_str()));
+        assert_eq!(listed.link_urls, [house_url.clone()]);
 
-        // An edit that says nothing about the thing leaves it where it is.
+        sqlx::query("INSERT INTO wiki_people (id, name) VALUES ('person_maya', 'Maya')").execute(&pool).await.unwrap();
+        let add = |url: &str| AddThreadItemRequest { url: url.to_string() };
+        add_thread_item(&pool, &p.id, add("/person/person_maya")).await.unwrap();
+        // An edit that says nothing about the main link leaves it where it is.
         let renamed = UpdateThreadRequest { name: Some("Repaint the hall".into()), ..Default::default() };
-        assert_eq!(update_thread(&pool, &p.id, renamed).await.unwrap().thing_id, Some(house.id.clone()));
+        let t = update_thread(&pool, &p.id, renamed).await.unwrap();
+        assert_eq!(t.main_subject_url.as_deref(), Some(house_url.as_str()), "the first added stays the main link");
 
-        let alone = UpdateThreadRequest { thing_id: Some(None), ..Default::default() };
-        let out = update_thread(&pool, &p.id, alone).await.unwrap();
-        assert!(out.thing_id.is_none() && out.thing_title.is_none());
+        let choose = UpdateThreadRequest { main_subject_url: Some(Some("/person/person_maya".into())), ..Default::default() };
+        assert_eq!(update_thread(&pool, &p.id, choose).await.unwrap().main_subject_url.as_deref(), Some("/person/person_maya"));
+        remove_thread_item(&pool, &p.id, "/person/person_maya").await.unwrap();
+        let back = get_thread(&pool, &p.id).await.unwrap().thread;
+        assert_eq!(back.main_subject_url.as_deref(), Some(house_url.as_str()), "removing the chosen one falls back");
 
-        let nowhere = UpdateThreadRequest { thing_id: Some(Some("thing_missing".into())), ..Default::default() };
-        assert!(update_thread(&pool, &p.id, nowhere).await.is_err());
-        let orphan = CreateThreadRequest { thing_id: Some("thing_missing".into()), ..named("Fix the gate") };
+        remove_thread_item(&pool, &p.id, &house_url).await.unwrap();
+        assert!(get_thread(&pool, &p.id).await.unwrap().thread.main_subject_url.is_none(), "no links, so it is about you");
+
+        let orphan = CreateThreadRequest { main_subject_url: Some("/object/thing_missing".into()), ..named("Fix the gate") };
         assert!(create_thread(&pool, orphan).await.is_err());
     }
 }

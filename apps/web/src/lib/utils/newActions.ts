@@ -99,7 +99,7 @@ export function createMenuItems(open: Opener, paneId?: 'left' | 'right'): Contex
 		},
 		{
 			id: 'new-thread',
-			label: 'New thread',
+			label: 'New project',
 			icon: 'atlas:projects',
 			shortcut: shortcuts.format('mod+shift+h'),
 			action: () => newProject(open),

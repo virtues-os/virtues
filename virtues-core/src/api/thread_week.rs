@@ -12,7 +12,7 @@
 //!   task with a date is ahead on that day (or today, once its day has
 //!   passed, since it is still to do), and a task finished that week is spent
 //!   on the day it was finished. A task counts only in its home.
-//! - Time spent in the app on the thread's tabs (`app_thread_time`), merged
+//! - Time spent in the app on the thread's tabs (`app_project_time`), merged
 //!   per thread so two devices at once count once. The app sends these spans
 //!   through [`record_time`].
 //! - A calendar event in no thread is recorded time in no thread, on the days
@@ -77,7 +77,7 @@ pub async fn week_at(pool: &PgPool, start: NaiveDate, now: DateTime<Utc>) -> Res
     let (week_start, week_end) = (bounds[0].0, bounds[6].1);
 
     let threads: Vec<(String, String, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT id, name, icon, accent_color FROM app_threads
+        "SELECT id, name, icon, accent_color FROM app_projects
          WHERE deleted_at IS NULL AND state = 'active'
          ORDER BY sort_order ASC, updated_at DESC",
     )
@@ -90,16 +90,16 @@ pub async fn week_at(pool: &PgPool, start: NaiveDate, now: DateTime<Utc>) -> Res
         .collect();
 
     // Records with a span, added to a thread by hand.
-    for (thread_id, started, ended) in filed_spans(pool, &ids, week_start, week_end).await? {
-        if let Some(row) = tally.get_mut(&thread_id) {
+    for (project_id, started, ended) in filed_spans(pool, &ids, week_start, week_end).await? {
+        if let Some(row) = tally.get_mut(&project_id) {
             add_span(row, &bounds, started, ended, now);
         }
     }
 
     // Each thread's own tasks: the time each takes, or one dot when it has none.
     let tasks: Vec<(String, Option<NaiveDate>, Option<DateTime<Utc>>, String, Option<i32>)> = sqlx::query_as(
-        "SELECT thread_id, due_on, closed_at, status, duration_minutes FROM app_tasks
-         WHERE thread_id = ANY($1)
+        "SELECT project_id, due_on, closed_at, status, duration_minutes FROM app_tasks
+         WHERE project_id = ANY($1)
            AND ((status IN ('open', 'active') AND due_on IS NOT NULL)
                 OR (status = 'done' AND closed_at >= $2 AND closed_at < $3))",
     )
@@ -108,8 +108,8 @@ pub async fn week_at(pool: &PgPool, start: NaiveDate, now: DateTime<Utc>) -> Res
     .bind(week_end)
     .fetch_all(pool)
     .await?;
-    for (thread_id, due_on, closed_at, status, duration) in tasks {
-        let Some(row) = tally.get_mut(&thread_id) else { continue };
+    for (project_id, due_on, closed_at, status, duration) in tasks {
+        let Some(row) = tally.get_mut(&project_id) else { continue };
         let minutes = duration.map_or(DOT_MINUTES, i64::from);
         if status == "done" {
             if let Some(i) = closed_at.and_then(|at| bounds.iter().position(|(s, e)| at >= *s && at < *e)) {
@@ -126,9 +126,9 @@ pub async fn week_at(pool: &PgPool, start: NaiveDate, now: DateTime<Utc>) -> Res
     // Time in the app on the thread's tabs, merged so overlapping spans from
     // two devices count once.
     let app_spans: Vec<(String, DateTime<Utc>, DateTime<Utc>)> = sqlx::query_as(
-        "SELECT thread_id, started_at, ended_at FROM app_thread_time
-         WHERE thread_id = ANY($1) AND started_at < $3 AND ended_at > $2
-         ORDER BY thread_id, started_at",
+        "SELECT project_id, started_at, ended_at FROM app_project_time
+         WHERE project_id = ANY($1) AND started_at < $3 AND ended_at > $2
+         ORDER BY project_id, started_at",
     )
     .bind(&ids)
     .bind(week_start)
@@ -151,8 +151,8 @@ pub async fn week_at(pool: &PgPool, start: NaiveDate, now: DateTime<Utc>) -> Res
         "SELECT e.started_at, e.ended_at FROM data_calendar_event e
          WHERE e.started_at < $2 AND e.ended_at > $1 AND NOT e.is_all_day
            AND NOT EXISTS (
-               SELECT 1 FROM app_thread_items i
-               JOIN app_threads t ON t.id = i.thread_id AND t.deleted_at IS NULL
+               SELECT 1 FROM app_project_items i
+               JOIN app_projects t ON t.id = i.project_id AND t.deleted_at IS NULL
                WHERE i.url = '/record/calendar_event/' || e.id
            )",
     )
@@ -198,7 +198,7 @@ fn merge_spans(mut spans: Vec<(DateTime<Utc>, DateTime<Utc>)>) -> Vec<(DateTime<
 /// One span of time spent in the app on a thread's tabs.
 #[derive(Debug, Clone, Deserialize)]
 pub struct TimeSpan {
-    pub thread_id: String,
+    pub project_id: String,
     pub started_at: DateTime<Utc>,
     pub ended_at: DateTime<Utc>,
 }
@@ -235,11 +235,11 @@ pub async fn record_time(pool: &PgPool, req: RecordTimeRequest) -> Result<u64> {
             continue;
         }
         let done = sqlx::query(
-            "INSERT INTO app_thread_time (thread_id, device_id, started_at, ended_at)
-             SELECT $1, $2, $3, $4 WHERE EXISTS (SELECT 1 FROM app_threads WHERE id = $1 AND deleted_at IS NULL)
-             ON CONFLICT (thread_id, device_id, started_at) DO UPDATE SET ended_at = GREATEST(app_thread_time.ended_at, EXCLUDED.ended_at)",
+            "INSERT INTO app_project_time (project_id, device_id, started_at, ended_at)
+             SELECT $1, $2, $3, $4 WHERE EXISTS (SELECT 1 FROM app_projects WHERE id = $1 AND deleted_at IS NULL)
+             ON CONFLICT (project_id, device_id, started_at) DO UPDATE SET ended_at = GREATEST(app_project_time.ended_at, EXCLUDED.ended_at)",
         )
-        .bind(&span.thread_id)
+        .bind(&span.project_id)
         .bind(device)
         .bind(span.started_at)
         .bind(span.ended_at)
@@ -284,15 +284,15 @@ async fn filed_spans(
     to: DateTime<Utc>,
 ) -> Result<Vec<(String, DateTime<Utc>, DateTime<Utc>)>> {
     let items: Vec<(String, String)> = sqlx::query_as(
-        "SELECT thread_id, url FROM app_thread_items WHERE thread_id = ANY($1) AND url LIKE '/record/%'",
+        "SELECT project_id, url FROM app_project_items WHERE project_id = ANY($1) AND url LIKE '/record/%'",
     )
     .bind(threads)
     .fetch_all(pool)
     .await?;
     let mut by_table: HashMap<String, Vec<(String, String)>> = HashMap::new();
-    for (thread_id, url) in items {
+    for (project_id, url) in items {
         if let Some((table, id)) = crate::api::record_refs::record_table(&url) {
-            by_table.entry(table).or_default().push((thread_id, id));
+            by_table.entry(table).or_default().push((project_id, id));
         }
     }
 
@@ -317,9 +317,9 @@ async fn filed_spans(
         .map_err(|e| Error::Database(format!("Failed to read spans from {table}: {e}")))?;
         let span_of: HashMap<String, (DateTime<Utc>, DateTime<Utc>)> =
             rows.into_iter().map(|(id, s, e)| (id, (s, e))).collect();
-        for (thread_id, id) in members {
+        for (project_id, id) in members {
             if let Some((s, e)) = span_of.get(&id) {
-                out.push((thread_id, *s, *e));
+                out.push((project_id, *s, *e));
             }
         }
     }
@@ -339,11 +339,11 @@ mod tests {
     /// count once. A span that ends before it starts is left out.
     #[sqlx::test(migrations = "./migrations")]
     async fn time_in_the_app_counts_once(pool: PgPool) {
-        sqlx::query("INSERT INTO app_threads (id, name) VALUES ('nb_tide', 'Read about tides')")
+        sqlx::query("INSERT INTO app_projects (id, name) VALUES ('nb_tide', 'Read about tides')")
             .execute(&pool)
             .await
             .unwrap();
-        let span = |from: &str, to: &str| TimeSpan { thread_id: "nb_tide".into(), started_at: at(from), ended_at: at(to) };
+        let span = |from: &str, to: &str| TimeSpan { project_id: "nb_tide".into(), started_at: at(from), ended_at: at(to) };
         let first = RecordTimeRequest {
             device_id: "mac".into(),
             spans: vec![span("2026-01-06T10:00:00Z", "2026-01-06T10:30:00Z"), span("2026-01-06T11:00:00Z", "2026-01-06T10:00:00Z")],
@@ -378,8 +378,8 @@ mod tests {
     #[sqlx::test(migrations = "./migrations")]
     async fn a_week_counts_filed_time_and_tasks(pool: PgPool) {
         sqlx::query(
-            "INSERT INTO app_threads (id, name, state)
-             VALUES ('nb_hall', 'Repaint the hallway', 'active'), ('nb_later', 'Learn to bake', 'background')",
+            "INSERT INTO app_projects (id, name, state)
+             VALUES ('nb_hall', 'Repaint the hallway', 'active'), ('nb_later', 'Learn to bake', 'backlog')",
         )
         .execute(&pool)
         .await
@@ -392,7 +392,7 @@ mod tests {
         event(&pool, "ev_lunch", "2030-01-08T12:00:00Z", "2030-01-08T13:00:00Z").await;
         event(&pool, "ev_trip", "2030-01-10T00:00:00Z", "2030-01-11T00:00:00Z").await;
         for url in ["/record/calendar_event/ev_paint", "/record/calendar_event/ev_trip"] {
-            sqlx::query("INSERT INTO app_thread_items (thread_id, url) VALUES ('nb_hall', $1)")
+            sqlx::query("INSERT INTO app_project_items (project_id, url) VALUES ('nb_hall', $1)")
                 .bind(url)
                 .execute(&pool)
                 .await
@@ -401,7 +401,7 @@ mod tests {
 
         let task = |title: &str, due: Option<&str>| NewTask {
             title: title.into(),
-            thread_id: Some("nb_hall".into()),
+            project_id: Some("nb_hall".into()),
             due_on: due.map(|d| d.parse().unwrap()),
             ..Default::default()
         };

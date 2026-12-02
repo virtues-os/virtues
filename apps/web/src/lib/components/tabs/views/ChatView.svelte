@@ -344,7 +344,7 @@
 		if (!chatProject || isGhost || mobileLayout.isMobile || inRoom) return;
 		return paneActions.setCrumbs(tab.id, {
 			glyph: "projects",
-			crumbs: [threadsCrumb(), threadCrumb(chatProject.id, chatProject.name || untitled("thread"))],
+			crumbs: [threadsCrumb(), threadCrumb(chatProject.id, chatProject.name || untitled("project"))],
 			withoutPage: true,
 		});
 	});
@@ -355,7 +355,7 @@
 	const threadBeside = $derived.by(() => {
 		for (const pane of windowShellStore.panes) {
 			const open = pane.tabs.find((t) => t.id === pane.activeTabId);
-			const id = open && open.id !== tab.id ? open.route.match(/^\/thread\/([^/?#]+)/)?.[1] : undefined;
+			const id = open && open.id !== tab.id ? open.route.match(/^\/project\/([^/?#]+)/)?.[1] : undefined;
 			if (id) return projectStore.byId(id);
 		}
 		return undefined;
@@ -441,7 +441,7 @@
 	async function loadTranscript(id: string, signal?: AbortSignal): Promise<boolean> {
 		const data = await getChat<{
 			messages?: any[];
-			conversation?: { thread_id?: string | null; suggested_thread_id?: string | null };
+			conversation?: { project_id?: string | null; suggested_project_id?: string | null };
 		}>(id, signal);
 		if (signal?.aborted) return false;
 		// A reply still arriving on this instance is newer than the stored
@@ -452,10 +452,10 @@
 		if (chat.status === "submitted" || chat.status === "streaming") return true;
 		// An older chat is not in the session list; its own detail says where
 		// it is filed. A box older than the field leaves it undefined.
-		if (data.conversation && data.conversation.thread_id !== undefined) {
-			chatSessions.noteProject(id, data.conversation.thread_id ?? null);
+		if (data.conversation && data.conversation.project_id !== undefined) {
+			chatSessions.noteProject(id, data.conversation.project_id ?? null);
 		}
-		suggestedThreadId = data.conversation?.suggested_thread_id ?? null;
+		suggestedThreadId = data.conversation?.suggested_project_id ?? null;
 		// A reload of the chat on screen keeps what the reader had drawn.
 		const drawnBefore = undrawnFor === id ? uniqueMessages.length - undrawn : 0;
 		chat.messages = deduplicateMessages(data.messages || []).map(
@@ -1557,7 +1557,7 @@
 			const data = await setChatTitle<{
 				title?: string;
 				done?: boolean;
-				suggested_thread_id?: string | null;
+				suggested_project_id?: string | null;
 			}>({
 				chatId: conversationId,
 				messages: chat.messages.map((m) => ({
@@ -1570,7 +1570,7 @@
 			// kept, and `done` once it will never write another. A server that
 			// predates `done` generated on every ask, so its answer stops us.
 			titleDone = data.done ?? true;
-			if (data.suggested_thread_id) suggestedThreadId = data.suggested_thread_id;
+			if (data.suggested_project_id) suggestedThreadId = data.suggested_project_id;
 			if (data.title) {
 				windowShellStore.updateTab(tab.id, { label: data.title });
 				// Optimistically seed the shared session store so the header
@@ -2042,10 +2042,10 @@
 <!-- The thread your server suggests for a chat in none: under the title in
      the essay layout, above the first message otherwise. -->
 {#snippet threadSuggestion(name: string)}
-	<span class="suggestion-words">Add to <span class="suggestion-name">{name || untitled("thread")}</span>?</span>
+	<span class="suggestion-words">Add to <span class="suggestion-name">{name || untitled("project")}</span>?</span>
 	<button type="button" class="suggestion-button suggestion-yes" onclick={acceptSuggestion}>Add</button>
 	<button type="button" class="suggestion-button" onclick={declineSuggestion}>No</button>
-	<button type="button" class="suggestion-button" onclick={openAddToThread}>Other thread</button>
+	<button type="button" class="suggestion-button" onclick={openAddToThread}>Other project</button>
 {/snippet}
 
 {#if conversationId && canManageChat}
@@ -2143,10 +2143,10 @@
 									{/key}
 									<p class="essay-details">
 										{#if chatProject}
-											<span>Thread:</span>
+											<span>Project:</span>
 											<ProjectChip
 												project={chatProject}
-												title={`${chatProject.name}: thread options`}
+												title={`${chatProject.name}: project options`}
 												onclick={showProjectChipMenu}
 												oncontextmenu={showProjectChipMenu}
 											/>
@@ -2154,7 +2154,7 @@
 											{@render threadSuggestion(suggestedThread.name)}
 										{:else}
 											<button type="button" class="essay-add-thread" onclick={openAddToThread}>
-												<Icon icon="mynaui:plus" width="14" />Add to thread
+												<Icon icon="mynaui:plus" width="14" />Add to project
 											</button>
 										{/if}
 									</p>

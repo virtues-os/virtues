@@ -1,7 +1,7 @@
 //! Recently deleted — the trash for chats, pages and threads.
 //!
 //! Delete is not permanent. `DELETE /api/chats/:id`, `/api/pages/:id` and
-//! `/api/threads/:id` stamp `deleted_at` (migration 0030) and the row leaves
+//! `/api/projects/:id` stamp `deleted_at` (migration 0030) and the row leaves
 //! every listing, fetch, day view and search index; it sits here for
 //! [`TRASH_RETENTION_DAYS`] with a restore, and then the sweeper purges it.
 //! `app_drive_files` has worked this way since the squash; this is the same
@@ -14,7 +14,7 @@
 //! What trashing does and does not touch:
 //!
 //!   - The row keeps everything. Messages, versions, shares, thread
-//!     membership and a chat's `thread_id` all stay, so a restore brings the
+//!     membership and a chat's `project_id` all stay, so a restore brings the
 //!     thing back whole. Membership rows for a trashed member are filtered out
 //!     of the thread's listing and counts (`threads.rs`), not deleted.
 //!   - The search index is cleared for the record at once. `search_embeddings`
@@ -47,6 +47,7 @@ pub const TRASH_RETENTION_DAYS: i64 = 30;
 pub enum TrashKind {
     Chat,
     Page,
+    #[serde(rename = "project")]
     Thread,
 }
 
@@ -55,9 +56,9 @@ impl TrashKind {
         match s {
             "chat" => Ok(Self::Chat),
             "page" => Ok(Self::Page),
-            "thread" => Ok(Self::Thread),
+            "project" => Ok(Self::Thread),
             other => Err(Error::InvalidInput(format!(
-                "unknown trash kind '{other}' (chat | page | thread)"
+                "unknown trash kind '{other}' (chat | page | project)"
             ))),
         }
     }
@@ -66,7 +67,7 @@ impl TrashKind {
         match self {
             Self::Chat => "app_chats",
             Self::Page => "app_pages",
-            Self::Thread => "app_threads",
+            Self::Thread => "app_projects",
         }
     }
 
@@ -105,8 +106,8 @@ pub async fn list_trash(pool: &PgPool) -> Result<Vec<TrashItem>> {
         SELECT 'page', id, COALESCE(NULLIF(title, ''), 'Untitled'), icon, deleted_at
         FROM app_pages WHERE deleted_at IS NOT NULL
         UNION ALL
-        SELECT 'thread', id, COALESCE(NULLIF(name, ''), 'Untitled'), icon, deleted_at
-        FROM app_threads WHERE deleted_at IS NOT NULL
+        SELECT 'project', id, COALESCE(NULLIF(name, ''), 'Untitled'), icon, deleted_at
+        FROM app_projects WHERE deleted_at IS NOT NULL
         ORDER BY deleted_at DESC
         "#,
     )
@@ -257,7 +258,7 @@ pub async fn purge(pool: &PgPool, kind: TrashKind, id: &str) -> Result<()> {
     let pin_url = format!("/{}/{id}", match kind {
         TrashKind::Chat => "chat",
         TrashKind::Page => "page",
-        TrashKind::Thread => "thread",
+        TrashKind::Thread => "project",
     });
     if let Err(e) = sqlx::query("DELETE FROM app_pins WHERE url = $1").bind(&pin_url).execute(pool).await {
         tracing::warn!(kind = ?kind, id, "purge: pin sweep failed: {e}");

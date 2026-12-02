@@ -96,10 +96,10 @@ pub async fn ensure_these(pool: &PgPool, pages: &[DefaultPage]) -> Result<Vec<&'
 
     let missing: Vec<&DefaultPage> = pages.iter().filter(|p| !made_before.iter().any(|k| k == p.key)).collect();
     // A new server: nothing made before. Its pages go in one thread.
-    let thread_id = if made_before.is_empty() && !missing.is_empty() {
+    let project_id = if made_before.is_empty() && !missing.is_empty() {
         match crate::api::threads::create_thread(
             pool,
-            crate::api::threads::CreateThreadRequest { name: GETTING_STARTED_THREAD.into(), icon: None, accent_color: None, thing_id: None },
+            crate::api::threads::CreateThreadRequest { name: GETTING_STARTED_THREAD.into(), icon: None, accent_color: None, main_subject_url: None, goal: None },
         )
         .await
         {
@@ -116,7 +116,7 @@ pub async fn ensure_these(pool: &PgPool, pages: &[DefaultPage]) -> Result<Vec<&'
 
     let mut made = Vec::new();
     for page in missing {
-        match make(pool, page, thread_id.as_deref()).await {
+        match make(pool, page, project_id.as_deref()).await {
             Ok(true) => made.push(page.key),
             Ok(false) => {}
             Err(e) => tracing::warn!(key = page.key, "Failed to make a default page: {e}"),
@@ -127,13 +127,13 @@ pub async fn ensure_these(pool: &PgPool, pages: &[DefaultPage]) -> Result<Vec<&'
 
 /// Make one page and record it. `false` when another start recorded the key
 /// first, in which case the copy made here is removed.
-async fn make(pool: &PgPool, page: &DefaultPage, thread_id: Option<&str>) -> Result<bool> {
+async fn make(pool: &PgPool, page: &DefaultPage, project_id: Option<&str>) -> Result<bool> {
     let created = create_page_reporting(
         pool,
         CreatePageRequest {
             title: page.title.into(),
             content: page.body().into(),
-            thread_id: thread_id.map(str::to_string),
+            project_id: project_id.map(str::to_string),
             icon: None,
             icon_color: None,
             cover_url: None,
@@ -233,7 +233,7 @@ mod tests {
             let request = CreatePageRequest {
                 title: page.title.into(),
                 content: page.body().into(),
-                thread_id: None,
+                project_id: None,
                 icon: None,
                 icon_color: None,
                 cover_url: None,
@@ -259,7 +259,7 @@ mod tests {
     }
 
     async fn getting_started_threads(pool: &PgPool) -> Vec<String> {
-        sqlx::query_scalar("SELECT id FROM app_threads WHERE name = $1")
+        sqlx::query_scalar("SELECT id FROM app_projects WHERE name = $1")
             .bind(GETTING_STARTED_THREAD)
             .fetch_all(pool)
             .await
@@ -290,7 +290,7 @@ mod tests {
     async fn a_server_that_made_some_pages_gets_no_thread(pool: PgPool) {
         ensure_these(&pool, &DEFAULT_PAGES[..1]).await.unwrap();
         assert!(getting_started_threads(&pool).await.len() == 1);
-        sqlx::query("DELETE FROM app_threads").execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM app_projects").execute(&pool).await.unwrap();
         // A page a later release adds is made outside any thread.
         ensure(&pool).await.unwrap();
         assert!(getting_started_threads(&pool).await.is_empty());

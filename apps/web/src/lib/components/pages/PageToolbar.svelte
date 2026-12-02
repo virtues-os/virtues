@@ -211,7 +211,7 @@
 					     shared project menu where this row was. -->
 					<MenuItem
 						icon="mynaui:folder-plus"
-						label="Add to thread…"
+						label="Add to project…"
 						onclick={(e: MouseEvent) => {
 							const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
 							close();

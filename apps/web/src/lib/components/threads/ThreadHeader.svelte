@@ -25,7 +25,7 @@
 	 * leaves out what the server is too old to keep. An ended thread says so
 	 * once, with Reopen, and is read-only until then.
 	 */
-	import { threadState, type ProjectDetail, type ProjectGraphNode } from '$lib/api/client';
+	import { threadState, type ProjectDetail, type ProjectGraphNode, type ThreadState } from '$lib/api/client';
 	import { boxApiVersion } from '$lib/boxApi';
 	import CoverImagePicker from '$lib/components/CoverImagePicker.svelte';
 	import Icon from '$lib/components/Icon.svelte';
@@ -107,9 +107,12 @@
 	let nameFocused = $state(false);
 	let briefOpen = $state(false);
 	let briefEl: HTMLTextAreaElement | undefined = $state();
+	let goalDraft = $state('');
+	let goalOpen = $state(false);
 	$effect(() => {
 		if (!nameFocused) nameDraft = thread.name;
 		if (!briefOpen) briefDraft = thread.instructions ?? '';
+		if (!goalOpen) goalDraft = thread.goal ?? '';
 	});
 
 	type Patch = {
@@ -122,7 +125,9 @@
 		target_span?: ThreadTarget['span'];
 		main_subject_url?: string | null;
 		answers_from?: number;
-		is_suggesting?: boolean;
+		goal?: string | null;
+		is_tracking?: boolean;
+		state?: ThreadState;
 	};
 	async function save(patch: Patch) {
 		try {
@@ -165,6 +170,33 @@
 		if (brief !== (thread.instructions ?? null)) await save({ instructions: brief });
 	}
 
+	async function commitGoal() {
+		goalOpen = false;
+		const goal = goalDraft.trim() || null;
+		if (goal !== (thread.goal ?? null)) await save({ goal });
+	}
+
+	/**
+	 * Moves the project to a state. An ended project is reopened first, and
+	 * ending goes through the store so the lists move it.
+	 */
+	async function setState(next: ThreadState) {
+		if (next === current) return;
+		if (next === 'archived') return endProject(thread);
+		if (next === 'finished') {
+			try {
+				await projectStore.archive(thread.id, 'finished');
+			} catch (e) {
+				toast.error("Your server couldn't finish that project", {
+					description: e instanceof Error ? e.message : 'Nothing changed. Try again',
+				});
+			}
+			return;
+		}
+		if (ended) await reopenProject(thread);
+		if (next === 'backlog' || current === 'backlog') await save({ state: next });
+	}
+
 	let iconOpen = $state(false);
 	let menuOpen = $state(false);
 	let coverOpen = $state(false);
@@ -186,7 +218,10 @@
 	});
 
 	// ── the line ─────────────────────────────────────────────────────────
-	const STATE_WORD: Record<string, string> = { active: 'Active', background: 'Active', finished: 'Archived', archived: 'Archived' };
+	const STATE_WORD: Record<ThreadState, string> = { backlog: 'Backlog', active: 'Active', finished: 'Finished', archived: 'Archived' };
+	const STATE_ORDER: ThreadState[] = ['backlog', 'active', 'finished', 'archived'];
+	// Tracking works toward an end, so it needs a goal and a target date.
+	const canTrack = $derived(!!thread.goal && !!thread.target_on);
 
 	// The target date: a date you set, shown as written. The picker starts on
 	// the target's day, or today, and offers the four spans that day sits in.
@@ -203,10 +238,10 @@
 
 	/** Who and what it is about can be added: in words while there is none, and as a plus after the names once there is. */
 	const canLink = $derived(!ended && linksReady && !!onAddLink);
-	/** Choosing a main subject came with API 11. */
+	/** Choosing the main link came with API 11. */
 	const canMain = $derived(!ended && boxApi >= 11);
 	const main = $derived(thread.main_subject_url ?? null);
-	/** The main subject first, then the rest as the graph orders them. */
+	/** The main link first, then the rest as the graph orders them. */
 	const ordered = $derived(main ? [...links.filter((l) => l.url === main), ...links.filter((l) => l.url !== main)] : links);
 	// The line shows eight names until you ask for the rest.
 	const LINKS_SHOWN = 8;
@@ -214,7 +249,7 @@
 	const shownLinks = $derived(allLinks ? ordered : ordered.slice(0, LINKS_SHOWN));
 
 	/**
-	 * A name's menu: open it, make it the main subject, take it out of the
+	 * A name's menu: open it, make it the main link, take it out of the
 	 * thread. A click opens it under the badge, so it works by touch and
 	 * keyboard too; a right-click opens it at the pointer.
 	 */
@@ -223,24 +258,19 @@
 		const items: ContextMenuItem[] = [
 			{ id: 'open', label: 'Open', icon: 'mynaui:external-link', action: () => onOpenLink?.(link.url) },
 		];
-		if (canMain) {
-			items.push(
-				link.url === main
-					? { id: 'main', label: 'Not the main one', icon: 'mynaui:x', action: () => void save({ main_subject_url: null }) }
-					: { id: 'main', label: 'Make it the main one', icon: 'mynaui:target', action: () => void save({ main_subject_url: link.url }) },
-			);
+		// A project always has one main link once it has a link, so the menu
+		// only offers to move it.
+		if (canMain && link.url !== main) {
+			items.push({ id: 'main', label: 'Make it the main link', icon: 'mynaui:target', action: () => void save({ main_subject_url: link.url }) });
 		}
 		if (!ended && thread.items.some((i) => i.url === link.url)) {
 			items.push({
 				id: 'remove',
-				label: 'Remove from thread',
+				label: 'Remove from project',
 				icon: 'mynaui:x',
 				dividerBefore: true,
 				variant: 'destructive',
-				action: async () => {
-					if (link.url === main) await save({ main_subject_url: null });
-					await removeFromProject(thread, link.url);
-				},
+				action: () => removeFromProject(thread, link.url),
 			});
 		}
 		const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -359,10 +389,10 @@
 
 		<Popover bind:open={menuOpen} placement="bottom-end" offset={4}>
 			{#snippet trigger({ toggle }: { toggle: () => void })}
-				<IconButton icon="mynaui:dots" label="Thread settings" expanded={menuOpen} haspopup="menu" onclick={toggle} />
+				<IconButton icon="mynaui:dots" label="Project settings" expanded={menuOpen} haspopup="menu" onclick={toggle} />
 			{/snippet}
 			{#snippet children({ close }: { close: () => void })}
-				<div class="menu" role="menu" aria-label="Thread settings">
+				<div class="menu" role="menu" aria-label="Project settings">
 					{#if !ended && boxApi >= 7}
 						<MenuItem
 							icon="mynaui:image"
@@ -398,22 +428,25 @@
 								max="100"
 								step="1"
 								bind:value={reach}
-								aria-valuetext={reach <= 5 ? 'This thread only' : reach >= 95 ? 'Everything' : `${reach}`}
+								aria-valuetext={reach <= 5 ? 'This project only' : reach >= 95 ? 'Everything' : `${reach}`}
 								onchange={() => save({ answers_from: reach / 100 })}
 							/>
-							<div class="reach-ends" aria-hidden="true"><span>This thread</span><span>Everything</span></div>
+							<div class="reach-ends" aria-hidden="true"><span>This project</span><span>Everything</span></div>
 						</div>
+					{/if}
+					{#if boxApi >= 13 && !ended}
 						<MenuItem
 							role="menuitemcheckbox"
-							checked={thread.is_suggesting !== false}
-							label="Suggestions"
-							onclick={() => save({ is_suggesting: thread.is_suggesting === false })}
+							checked={!!thread.is_tracking}
+							disabled={!canTrack}
+							label={canTrack ? 'Virtues Tracking' : 'Virtues Tracking needs a goal and a target date'}
+							onclick={() => save({ is_tracking: !thread.is_tracking })}
 						/>
 					{/if}
 					<div class="gap"></div>
 					<MenuItem
 						icon="mynaui:trash"
-						label="Delete thread"
+						label="Delete project"
 						destructive
 						onclick={() => {
 							close();
@@ -463,7 +496,7 @@
 			bind:value={nameDraft}
 			rows="1"
 			readonly={ended}
-			placeholder="Untitled thread"
+			placeholder="Untitled project"
 			aria-label="Name"
 			onfocus={() => (nameFocused = true)}
 			onblur={commitName}
@@ -500,7 +533,7 @@
 		bind:value={briefDraft}
 		use:autosize={briefDraft}
 		rows="1"
-		placeholder="What is this thread for?"
+		placeholder="What is this project for?"
 		aria-label="Description"
 		onfocus={() => (briefOpen = true)}
 		onblur={commitBrief}
@@ -518,6 +551,31 @@
 	<p class="dek">{thread.instructions}</p>
 {/if}
 
+<!-- The goal is optional. A project with one can be finished and tracked. -->
+{#if !ended}
+	<textarea
+		class="dek goal"
+		bind:value={goalDraft}
+		use:autosize={goalDraft}
+		rows="1"
+		placeholder="Add a goal"
+		aria-label="Goal"
+		onfocus={() => (goalOpen = true)}
+		onblur={commitGoal}
+		onkeydown={(e) => {
+			if (e.key === 'Escape') {
+				goalDraft = thread.goal ?? '';
+				e.currentTarget.blur();
+			} else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+				e.preventDefault();
+				e.currentTarget.blur();
+			}
+		}}
+	></textarea>
+{:else if thread.goal}
+	<p class="dek goal">{thread.goal}</p>
+{/if}
+
 <div class="facts">
 	<Popover placement="bottom-start" offset={4}>
 		{#snippet trigger({ open, toggle }: { open: boolean; toggle: () => void })}
@@ -525,9 +583,15 @@
 		{/snippet}
 		{#snippet children({ close }: { close: () => void })}
 			<div class="menu" role="menu" aria-label="Where it stands">
-				<MenuItem role="menuitemradio" checked={!ended} label="Active" onclick={() => choose(close, () => (ended ? reopenProject(thread) : undefined))} />
-				<MenuItem role="menuitemradio" checked={ended} label="Archived"
-					onclick={() => choose(close, () => (ended ? undefined : endProject(thread)))} />
+				{#each STATE_ORDER as s (s)}
+					<MenuItem
+						role="menuitemradio"
+						checked={current === s}
+						disabled={s === 'finished' && !thread.goal && current !== 'finished'}
+						label={s === 'finished' && !thread.goal && current !== 'finished' ? 'Finished needs a goal' : STATE_WORD[s]}
+						onclick={() => choose(close, () => setState(s))}
+					/>
+				{/each}
 			</div>
 		{/snippet}
 	</Popover>
@@ -596,7 +660,7 @@
 	<div class="ended">
 		<Icon icon="mynaui:archive" width="16" />
 		<span>
-			You archived this thread on {day(thread.archived_at!)}. Reopen it to add more.
+			You {current === 'finished' ? 'finished' : 'archived'} this project on {day(thread.archived_at!)}. Reopen it to add more.
 		</span>
 		<Button variant="secondary" onclick={() => reopenProject(thread)}>Reopen</Button>
 	</div>
@@ -710,6 +774,13 @@
 	}
 	/* The description at its full length, wrapped. It reads muted and turns
 	   to full ink while you edit it. */
+	/* The goal sits under the description at the body size, in the page's ink. */
+	.dek.goal {
+		margin-top: 4px;
+		font-size: var(--text-body);
+		line-height: 24px;
+		color: var(--color-foreground);
+	}
 	.dek {
 		display: block;
 		width: 100%;

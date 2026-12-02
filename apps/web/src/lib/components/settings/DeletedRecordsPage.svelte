@@ -98,7 +98,7 @@
 
 	{#if deletions}
 		<p class="settings-aside">
-			Chats, pages, threads and files you delete wait in
+			Chats, pages, projects and files you delete wait in
 			<button type="button" class="settings-link" onclick={openTrash}>Recently deleted</button> for 30 days instead.
 		</p>
 	{/if}

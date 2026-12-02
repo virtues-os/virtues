@@ -115,7 +115,7 @@
 		{ id: 'map', label: 'Map' },
 	];
 	const HOME_VIEWS: Record<Home, View[]> = { inbox: ['list'], tasks: ['list', 'table', 'calendar', 'map'], threads: ['graph'] };
-	const HOME_LABEL: Record<Home, string> = { inbox: 'Inbox', tasks: 'Tasks', threads: 'Threads' };
+	const HOME_LABEL: Record<Home, string> = { inbox: 'Inbox', tasks: 'Tasks', threads: 'Projects' };
 	/** The home a view draws never changes once it is drawn. */
 	const at = untrack(() => home);
 	const VIEWS = ALL_VIEWS.filter((v) => HOME_VIEWS[at].includes(v.id));
@@ -199,7 +199,7 @@
 		const times = tasksStore.open.flatMap((t) => reminderState(t, now).hiddenUntil ?? []);
 		return times.length > 0 ? new Date(Math.min(...times.map((d) => d.getTime()))) : null;
 	});
-	const nameOf = (p: Pick<ProjectSummary, 'name'>) => p.name || 'Untitled thread';
+	const nameOf = (p: Pick<ProjectSummary, 'name'>) => p.name || 'Untitled project';
 
 	const items = $derived(
 		buildItems({
@@ -520,7 +520,7 @@
 			if (it.waiting.open_url) menu.push({ id: 'open-app', label: 'Open', icon: 'mynaui:arrow-up-right', shortcut: 'E', action: () => answer(it) });
 			menu.push({ id: 'done', label: 'Done', icon: 'mynaui:check', shortcut: 'X', action: () => void finish(it) });
 			const w = it.waiting;
-			const home = w.thread_id ? (threadById(w.thread_id)?.name ?? null) : null;
+			const home = w.project_id ? (threadById(w.project_id)?.name ?? null) : null;
 			dontBringChoices(w, home).forEach((c, i) =>
 				dontBring.push({ id: `dont:${i}`, label: c.label, dividerBefore: i === 0, action: () => void waitingStore.dontBring(c.rule, c.label) }),
 			);
@@ -530,7 +530,7 @@
 		if (it.suggestion) {
 			const s = it.suggestion;
 			menu.push(
-				{ id: 'start', label: 'Start this thread', icon: 'mynaui:layers-three', action: () => void threadSuggestionsStore.start(s) },
+				{ id: 'start', label: 'Start this project', icon: 'mynaui:layers-three', action: () => void threadSuggestionsStore.start(s) },
 				{ id: 'not-now', label: "Don't suggest this", icon: 'mynaui:x', action: () => void threadSuggestionsStore.setAside(s) },
 			);
 		} else if (it.change) {
@@ -575,7 +575,7 @@
 
 	/** The thread a thing sits in. A task keeps its thread even when the thread is not active. */
 	function threadOf(it: InboxItem): ProjectSummary | null {
-		const id = it.task?.thread_id ?? it.threadId;
+		const id = it.task?.project_id ?? it.threadId;
 		return (id && everyThread.find((p) => p.id === id)) || null;
 	}
 
@@ -956,7 +956,7 @@
 
 	/** A new task starts in the thread you chose, if any. */
 	function newTaskHere() {
-		newTaskDialog.open(thread && !thread.archived_at ? { home: { kind: 'thread', id: thread.id } } : undefined);
+		newTaskDialog.open(thread && !thread.archived_at ? { home: { kind: 'project', id: thread.id } } : undefined);
 	}
 
 	function onKey(e: KeyboardEvent) {
@@ -1053,7 +1053,7 @@
 	 */
 	const viewItems = (): ContextMenuItem[] => [
 		...(at === 'threads'
-			? [{ id: 'threads-list', label: 'List', role: 'menuitemradio', checked: false, action: () => windowShellStore.updateTab(tab.id, { route: '/threads' }) } satisfies ContextMenuItem]
+			? [{ id: 'threads-list', label: 'List', role: 'menuitemradio', checked: false, action: () => windowShellStore.updateTab(tab.id, { route: '/projects' }) } satisfies ContextMenuItem]
 			: []),
 		...VIEWS.map(
 			(v): ContextMenuItem => ({
@@ -1076,7 +1076,7 @@
 	];
 	const newItems = (): ContextMenuItem[] => [
 		{ id: 'task', label: 'New task', shortcut: 'C', action: newTaskHere },
-		{ id: 'thread', label: 'New thread', shortcut: '⇧C', action: () => newProject() },
+		{ id: 'thread', label: 'New project', shortcut: '⇧C', action: () => newProject() },
 	];
 
 	const near = $derived(items.filter((it) => it.ring <= 1));
@@ -1128,7 +1128,7 @@
 		{/if}
 		<div class="inbox-empty-acts">
 			<Button variant="primary" onclick={newTaskHere}>New task</Button>
-			<Button variant="secondary" onclick={() => void newProject()}>New thread</Button>
+			<Button variant="secondary" onclick={() => void newProject()}>New project</Button>
 			<TextAction onclick={() => windowShellStore.openTabFromRoute('/sources', { focusExisting: true })}>Add a source</TextAction>
 		</div>
 	</div>
@@ -1464,7 +1464,7 @@
 				{#if current && !current.task && !current.note && !current.question}
 					<ReaderChat about={current.key} placeholder="Ask about this" inset />
 				{:else if !current && thread}
-					<ReaderChat about={`thread:${thread.id}`} placeholder="Ask about this thread" inset />
+					<ReaderChat about={`thread:${thread.id}`} placeholder="Ask about this project" inset />
 				{/if}
 			</section>
 		{/if}

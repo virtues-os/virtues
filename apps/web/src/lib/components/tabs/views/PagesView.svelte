@@ -26,7 +26,7 @@
 
 	let { tab, active }: { tab: Tab; active: boolean } = $props();
 
-	const NO_THREAD = "Not in a thread";
+	const NO_THREAD = "Not in a project";
 
 	let creating = $state(false);
 	const phone = $derived(mobileLayout.isMobile);
@@ -102,7 +102,7 @@
 		{ key: "excerpt", label: "Text", hidden: true },
 		{
 			key: "threads",
-			label: "Thread",
+			label: "Project",
 			hidden: true,
 			groupable: true,
 			groupSort: "appearance",
@@ -137,7 +137,7 @@
 	function openThread(name: string, e: MouseEvent) {
 		const id = threadIds.get(name);
 		if (!id) return;
-		windowShellStore.openTabFromRoute(`/thread/${id}`, {
+		windowShellStore.openTabFromRoute(`/project/${id}`, {
 			forceNew: e.metaKey || e.ctrlKey,
 			label: name,
 			preferEmptyPane: true,

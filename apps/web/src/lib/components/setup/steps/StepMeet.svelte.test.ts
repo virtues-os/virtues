@@ -143,7 +143,7 @@ beforeEach(() => {
 	api.startSetupPass.mockResolvedValue({ started_at: '2026-11-23T09:00:00Z' });
 	api.getSetupMeet.mockResolvedValue(base());
 	api.getSetupReadiness.mockResolvedValue({ enough_days: true, sources: ['messages', 'health'] });
-	api.acceptThreadSuggestion.mockResolvedValue({ thread_id: 't1', route: '/thread/t1' });
+	api.acceptThreadSuggestion.mockResolvedValue({ project_id: 't1', route: '/project/t1' });
 	fakeSetup.startWith = null;
 	fakeSetup.iphone = null;
 	localStorage.clear();
@@ -464,7 +464,7 @@ describe('StepMeet, starting threads', () => {
 
 	it('starts only the threads you check, with the first tasks you keep', async () => {
 		const onenter = await toThreads();
-		expect(h1()).toBe('Start with these threads');
+		expect(h1()).toBe('Start with these projects');
 		// Tasks show once their thread is checked.
 		expect(text()).not.toContain('Sign the lease');
 		target.querySelector<HTMLInputElement>('#meet-t-s1')!.click();
@@ -476,7 +476,7 @@ describe('StepMeet, starting threads', () => {
 		await settle();
 		expect(api.acceptThreadSuggestion).toHaveBeenCalledTimes(1);
 		expect(api.acceptThreadSuggestion).toHaveBeenCalledWith('s1', ['k1']);
-		expect(onenter).toHaveBeenCalledWith('/threads');
+		expect(onenter).toHaveBeenCalledWith('/projects');
 	});
 
 	it('says when a thread could not start, and stays', async () => {
@@ -486,7 +486,7 @@ describe('StepMeet, starting threads', () => {
 		flushSync();
 		button('Start and open Virtues')!.click();
 		await settle();
-		expect(text()).toContain("Your server couldn't start this thread. Try again.");
+		expect(text()).toContain("Your server couldn't start this project. Try again.");
 		expect(onenter).not.toHaveBeenCalled();
 	});
 

@@ -236,11 +236,11 @@
 
 	const addresses = $derived((page.emails ?? []).map((e) => e.trim().toLowerCase()));
 	const theirs = (r: InboxRule) =>
-		r.kind === "email" && !r.thread_id && (r.person_id === page.id || (!!r.sender && addresses.includes(r.sender)));
+		r.kind === "email" && !r.project_id && (r.person_id === page.id || (!!r.sender && addresses.includes(r.sender)));
 	const bringRules = $derived((rules ?? []).filter((r) => r.bring && theirs(r)));
 	const keepRules = $derived((rules ?? []).filter((r) => !r.bring && theirs(r)));
 	/** "Don't bring mail waiting on a reply": none of their mail comes unless you bring it. */
-	const keepAll = $derived((rules ?? []).some((r) => !r.bring && r.kind === "email" && !r.thread_id && !r.person_id && !r.sender));
+	const keepAll = $derived((rules ?? []).some((r) => !r.bring && r.kind === "email" && !r.project_id && !r.person_id && !r.sender));
 
 	async function loadRules(id: string) {
 		try {

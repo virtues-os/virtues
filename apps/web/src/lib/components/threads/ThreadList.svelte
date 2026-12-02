@@ -20,7 +20,7 @@
 	 * or grouped by kind; and which kinds (`show`). Tasks stay lines in every
 	 * view, since a task is checked off and an icon is opened.
 	 *
-	 * Your order is `app_thread_items.sort_order`, highest first: a new thing
+	 * Your order is `app_project_items.sort_order`, highest first: a new thing
 	 * arrives at the top, a chat with no row of its own sits at the end, and a
 	 * row you drag (or move with Alt and an arrow key) stays where you put
 	 * it. While you drag, the rows part to show where it would land (`preview`),
@@ -30,7 +30,7 @@
 	 * no order to keep, so nothing moves there.
 	 *
 	 * Space peeks at the row you are pointing at or have focused: its first
-	 * words, from `GET /api/threads/:id/previews`, with Open. Find (`/`)
+	 * words, from `GET /api/projects/:id/previews`, with Open. Find (`/`)
 	 * narrows the tasks and the rows by name and by first words, marks the
 	 * match, and ends with a row that searches everything you have.
 	 *
@@ -106,7 +106,7 @@
 		at: string;
 		role?: string;
 		status?: string;
-		/** Has a row in `app_thread_items`, so it takes part in the order. */
+		/** Has a row in `app_project_items`, so it takes part in the order. */
 		ordered: boolean;
 		/** Why your server filed it here, when it did (Adding: Automatic). */
 		filedBecause?: string;
@@ -127,7 +127,7 @@
 			person: ['Person', 'People'],
 			place: ['Place', 'Places'],
 			org: ['Organization', 'Organizations'],
-			thing: ['Thing', 'Things'],
+			object: ['Object', 'Objects'],
 			day: ['Day', 'Days'],
 		};
 		return kinds[url.split('/')[1] ?? ''] ?? ['Added', 'Other'];
@@ -137,7 +137,7 @@
 		return PICTURE.test(name) ? 'mynaui:image' : 'mynaui:file';
 	}
 	const PICTURE = /\.(png|jpe?g|gif|webp|avif)$/i;
-	const GROUP_ORDER = ['Pages', 'Files', 'Links', 'Chats', 'Conversations', 'Browsing', 'Events', 'Messages', 'Records', 'People', 'Places', 'Organizations', 'Things', 'Days', 'Other'];
+	const GROUP_ORDER = ['Pages', 'Files', 'Links', 'Chats', 'Conversations', 'Browsing', 'Events', 'Messages', 'Records', 'People', 'Places', 'Organizations', 'Objects', 'Days', 'Other'];
 	/** The groups each choice of `show` lists; `all` lists every group. */
 	const SHOWN: Record<ShowKind, string[] | null> = {
 		all: null,
@@ -151,7 +151,7 @@
 	let statusOverride = $state<Record<string, string>>({});
 
 	/** The groups the header's line names, which this table leaves out. */
-	const IN_THE_LINE = new Set(['People', 'Places', 'Organizations', 'Things']);
+	const IN_THE_LINE = new Set(['People', 'Places', 'Organizations', 'Objects']);
 
 	/** Everything the thread holds, in your order. The order is kept across all of it. */
 	const allRows = $derived.by<Row[]>(() => {
@@ -339,7 +339,7 @@
 		if (!readonly) {
 			items.push({
 				id: 'remove',
-				label: 'Remove from thread',
+				label: 'Remove from project',
 				icon: 'mynaui:x',
 				dividerBefore: true,
 				variant: 'destructive',
@@ -543,13 +543,13 @@
 	function act(n: Note) {
 		windowShellStore.openTabFromRoute(n.action_route, { focusExisting: true });
 	}
-	const here = $derived(`/thread/${thread.id}`);
+	const here = $derived(`/project/${thread.id}`);
 
 	// ── what your server suggests ──────────────────────────────────────────
 	/** The pill that accepts, in the words of what it does. */
 	const ACCEPT: Record<Suggestion['kind'], string> = {
 		task: 'Add task',
-		file: 'Add to thread',
+		file: 'Add to project',
 		archive: 'Archive',
 	};
 	const taskChanges = $derived(readonly ? [] : changes.filter((c) => c.kind === 'task'));
@@ -627,9 +627,9 @@
 			<p class="empty">Drop a file here, paste a link, or use Add. Chats here answer from what you add.</p>
 		{/if}
 	{:else if shown.length === 0}
-		<p class="empty">{q ? `Nothing in this thread matches “${query.trim()}”.` : 'Nothing of that kind is in this thread.'}</p>
+		<p class="empty">{q ? `Nothing in this project matches “${query.trim()}”.` : 'Nothing of that kind is in this project.'}</p>
 	{:else if icons}
-		<ul class="icons" aria-label="In this thread" ondragover={onListOver} ondragleave={onListLeave} ondrop={onDrop}>
+		<ul class="icons" aria-label="In this project" ondragover={onListOver} ondragleave={onListLeave} ondrop={onDrop}>
 			{#each shown as r (r.url)}
 				{@const picture = pictureOf(r)}
 				{@const ext = extOf(r)}
@@ -691,7 +691,7 @@
 			</ul>
 		{/each}
 	{:else}
-		<ul class="rows" aria-label="In this thread" ondragover={onListOver} ondragleave={onListLeave} ondrop={onDrop}>
+		<ul class="rows" aria-label="In this project" ondragover={onListOver} ondragleave={onListLeave} ondrop={onDrop}>
 			{#each shown as r (r.url)}
 				<li
 					class:dragging={dragging === r.url}

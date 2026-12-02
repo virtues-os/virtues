@@ -95,7 +95,7 @@ pub struct Suggestion {
 /// What saying yes made.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Accepted {
-    pub thread_id: String,
+    pub project_id: String,
     pub route: String,
 }
 
@@ -211,7 +211,7 @@ async fn build_digest(pool: &PgPool, now: DateTime<Utc>) -> Result<Digest> {
         p.push_str(&format!("<you>These are {name}'s records. \"You\" is {name}.</you>\n\n"));
     }
 
-    let threads: Vec<String> = sqlx::query_scalar("SELECT name FROM app_threads WHERE deleted_at IS NULL ORDER BY name")
+    let threads: Vec<String> = sqlx::query_scalar("SELECT name FROM app_projects WHERE deleted_at IS NULL ORDER BY name")
         .fetch_all(pool)
         .await?;
     p.push_str("<threads_you_have>\n");
@@ -635,7 +635,7 @@ async fn store(pool: &PgPool, checked: &[Checked]) -> Result<usize> {
     for (i, s) in checked.iter().enumerate() {
         let id = generate_id(SUGGESTION_PREFIX, &[&s.name, &stamp, &i.to_string()]);
         sqlx::query(
-            "INSERT INTO app_thread_suggestions (id, name, brief, evidence, source, sort_order) \
+            "INSERT INTO app_project_suggestions (id, name, brief, evidence, source, sort_order) \
              VALUES ($1, $2, $3, $4, 'setup', $5)",
         )
         .bind(&id)
@@ -662,7 +662,7 @@ async fn store_reply(pool: &PgPool, digest: &Digest, raw: &str) -> Result<usize>
 /// Whether the setup pass has made suggestions before, whatever became of
 /// them. It runs once; a restart must not ask again.
 async fn already_suggested(pool: &PgPool) -> Result<bool> {
-    Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app_thread_suggestions WHERE source = 'setup')")
+    Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app_project_suggestions WHERE source = 'setup')")
         .fetch_one(pool)
         .await?)
 }
@@ -730,7 +730,7 @@ async fn live_routes(pool: &PgPool, routes: &[String]) -> Result<HashSet<String>
 /// The open suggestions, in the order the model gave them.
 pub async fn list_open(pool: &PgPool) -> Result<Vec<Suggestion>> {
     let rows: Vec<(String, String, String, Value)> = sqlx::query_as(
-        "SELECT id, name, brief, evidence FROM app_thread_suggestions \
+        "SELECT id, name, brief, evidence FROM app_project_suggestions \
          WHERE status = 'open' ORDER BY sort_order, created_at",
     )
     .fetch_all(pool)
@@ -763,15 +763,15 @@ pub async fn list_open(pool: &PgPool) -> Result<Vec<Suggestion>> {
 /// and file the records it rests on as its members. Saying yes again returns
 /// the same thread.
 pub async fn accept(pool: &PgPool, id: &str) -> Result<Accepted> {
-    /// status, name, brief, evidence, thread_id, decided_at.
+    /// status, name, brief, evidence, project_id, decided_at.
     type Row = (String, String, String, Value, Option<String>, Option<DateTime<Utc>>);
     let row: Option<Row> = sqlx::query_as(
-        "SELECT status, name, brief, evidence, thread_id, decided_at FROM app_thread_suggestions WHERE id = $1",
+        "SELECT status, name, brief, evidence, project_id, decided_at FROM app_project_suggestions WHERE id = $1",
     )
     .bind(id)
     .fetch_optional(pool)
     .await?;
-    let Some((status, name, brief, evidence, thread_id, decided_at)) = row else {
+    let Some((status, name, brief, evidence, project_id, decided_at)) = row else {
         return Err(Error::NotFound(format!("Thread suggestion not found: {id}")));
     };
 
@@ -779,13 +779,13 @@ pub async fn accept(pool: &PgPool, id: &str) -> Result<Accepted> {
     // transaction. It is made safe to repeat instead: a yes that stopped
     // partway finishes on the next tap, and two taps make one thread.
     if status == "accepted" {
-        if let Some(t) = thread_id {
+        if let Some(t) = project_id {
             // Made. A yes that stopped while filing the records finishes the
             // filing, which adds nothing twice (`add_thread_item`).
             if decided_at.is_some_and(|at| Utc::now() - at < chrono::Duration::minutes(FINISH_WITHIN_MINUTES)) {
                 file_evidence(pool, &t, evidence).await?;
             }
-            return Ok(Accepted { route: format!("/thread/{t}"), thread_id: t });
+            return Ok(Accepted { route: format!("/project/{t}"), project_id: t });
         }
         // Claimed and not made. A claim this recent is another tap still
         // making the thread. An older one stopped before the thread was made,
@@ -800,8 +800,8 @@ pub async fn accept(pool: &PgPool, id: &str) -> Result<Accepted> {
     // replaces (the status, and the stamp of a stale claim), so only one tap
     // wins it.
     let claimed: Option<String> = sqlx::query_scalar(
-        "UPDATE app_thread_suggestions SET status = 'accepted', decided_at = now() \
-         WHERE id = $1 AND status = $2 AND thread_id IS NULL AND decided_at IS NOT DISTINCT FROM $3 RETURNING id",
+        "UPDATE app_project_suggestions SET status = 'accepted', decided_at = now() \
+         WHERE id = $1 AND status = $2 AND project_id IS NULL AND decided_at IS NOT DISTINCT FROM $3 RETURNING id",
     )
     .bind(id)
     .bind(&status)
@@ -814,7 +814,7 @@ pub async fn accept(pool: &PgPool, id: &str) -> Result<Accepted> {
 
     let made = crate::api::threads::create_thread(
         pool,
-        crate::api::threads::CreateThreadRequest { name, icon: None, accent_color: None, thing_id: None },
+        crate::api::threads::CreateThreadRequest { name, icon: None, accent_color: None, main_subject_url: None, goal: None },
     )
     .await;
     let thread = match made {
@@ -822,7 +822,7 @@ pub async fn accept(pool: &PgPool, id: &str) -> Result<Accepted> {
         Err(e) => {
             // Put it back as it was. A stale claim goes back to waiting.
             let (back, back_at) = if status == "accepted" { ("open", None) } else { (status.as_str(), decided_at) };
-            sqlx::query("UPDATE app_thread_suggestions SET status = $2, decided_at = $3 WHERE id = $1")
+            sqlx::query("UPDATE app_project_suggestions SET status = $2, decided_at = $3 WHERE id = $1")
                 .bind(id)
                 .bind(back)
                 .bind(back_at)
@@ -831,7 +831,7 @@ pub async fn accept(pool: &PgPool, id: &str) -> Result<Accepted> {
             return Err(e);
         }
     };
-    sqlx::query("UPDATE app_thread_suggestions SET thread_id = $2 WHERE id = $1")
+    sqlx::query("UPDATE app_project_suggestions SET project_id = $2 WHERE id = $1")
         .bind(id)
         .bind(&thread.id)
         .execute(pool)
@@ -843,7 +843,7 @@ pub async fn accept(pool: &PgPool, id: &str) -> Result<Accepted> {
     }
     file_evidence(pool, &thread.id, evidence).await?;
 
-    Ok(Accepted { route: format!("/thread/{}", thread.id), thread_id: thread.id })
+    Ok(Accepted { route: format!("/project/{}", thread.id), project_id: thread.id })
 }
 
 /// How long after a yes a repeated tap still finishes filing its records.
@@ -854,12 +854,12 @@ const STALE_CLAIM_MINUTES: i64 = 2;
 
 /// File the records a suggestion rests on into its thread, those that still
 /// exist. Filing one twice adds nothing.
-async fn file_evidence(pool: &PgPool, thread_id: &str, evidence: Value) -> Result<()> {
+async fn file_evidence(pool: &PgPool, project_id: &str, evidence: Value) -> Result<()> {
     let evidence: Vec<StoredEvidence> = serde_json::from_value(evidence)?;
     let routes: Vec<String> = evidence.into_iter().map(|e| e.route).collect();
     let live = live_routes(pool, &routes).await?;
     for url in routes.into_iter().filter(|r| live.contains(r)) {
-        crate::api::threads::add_thread_item(pool, thread_id, crate::api::threads::AddThreadItemRequest { url }).await?;
+        crate::api::threads::add_thread_item(pool, project_id, crate::api::threads::AddThreadItemRequest { url }).await?;
     }
     Ok(())
 }
@@ -868,7 +868,7 @@ async fn file_evidence(pool: &PgPool, thread_id: &str, evidence: Value) -> Resul
 /// thread is not, since the thread is where to end it.
 pub async fn dismiss(pool: &PgPool, id: &str) -> Result<()> {
     let hit: Option<String> = sqlx::query_scalar(
-        "UPDATE app_thread_suggestions SET status = 'dismissed', decided_at = COALESCE(decided_at, now()) \
+        "UPDATE app_project_suggestions SET status = 'dismissed', decided_at = COALESCE(decided_at, now()) \
          WHERE id = $1 AND status IN ('open', 'dismissed') RETURNING id",
     )
     .bind(id)
@@ -877,7 +877,7 @@ pub async fn dismiss(pool: &PgPool, id: &str) -> Result<()> {
     if hit.is_some() {
         return Ok(());
     }
-    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app_thread_suggestions WHERE id = $1)")
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app_project_suggestions WHERE id = $1)")
         .bind(id)
         .fetch_one(pool)
         .await?;
@@ -890,7 +890,7 @@ pub async fn dismiss(pool: &PgPool, id: &str) -> Result<()> {
 
 // ── HTTP ────────────────────────────────────────────────────────────────────
 
-/// `POST /api/thread-suggestions/:id/accept` -> `{ thread_id, route }`.
+/// `POST /api/project-suggestions/:id/accept` -> `{ project_id, route }`.
 pub async fn accept_handler(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -900,7 +900,7 @@ pub async fn accept_handler(
     let task_ids = body.map(|Json(b)| b.task_ids).unwrap_or_default();
     async {
         let made = accept(pool, &id).await?;
-        crate::api::setup_meet::accept_tasks(pool, &id, &made.thread_id, &task_ids).await?;
+        crate::api::setup_meet::accept_tasks(pool, &id, &made.project_id, &task_ids).await?;
         Ok::<_, Error>(made)
     }
     .await
@@ -916,7 +916,7 @@ pub struct AcceptBody {
     pub task_ids: Vec<String>,
 }
 
-/// `POST /api/thread-suggestions/:id/dismiss` -> `{}`.
+/// `POST /api/project-suggestions/:id/dismiss` -> `{}`.
 pub async fn dismiss_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     dismiss(state.db.pool(), &id).await.map(|()| Json(serde_json::json!({}))).into_response()
 }
@@ -1082,9 +1082,9 @@ mod tests {
         assert!(flat.evidence.iter().all(|e| e.route.is_some()));
 
         let made = accept(&pool, &flat.id).await.unwrap();
-        assert_eq!(made.route, format!("/thread/{}", made.thread_id));
+        assert_eq!(made.route, format!("/project/{}", made.project_id));
         assert_eq!(accept(&pool, &flat.id).await.unwrap(), made, "saying yes twice makes one thread");
-        let thread = crate::api::threads::get_thread(&pool, &made.thread_id).await.unwrap();
+        let thread = crate::api::threads::get_thread(&pool, &made.project_id).await.unwrap();
         assert_eq!(thread.thread.name, "Move to the new flat");
         assert_eq!(thread.thread.instructions.as_deref(), Some("You are moving with Nick's help and sign the lease soon."));
         let mut members: Vec<String> = thread.items.iter().map(|i| i.url.clone()).collect();
@@ -1122,7 +1122,7 @@ mod tests {
     #[sqlx::test(migrations = "./migrations")]
     async fn a_yes_that_stopped_partway_finishes_on_the_next_tap(pool: PgPool) {
         sqlx::query(
-            "INSERT INTO app_thread_suggestions (id, name, status, decided_at) VALUES \
+            "INSERT INTO app_project_suggestions (id, name, status, decided_at) VALUES \
              ('tsug_stale', 'Move to the new flat', 'accepted', now() - interval '5 minutes'), \
              ('tsug_busy', 'Spring ride', 'accepted', now())",
         )
@@ -1132,8 +1132,8 @@ mod tests {
 
         let made = accept(&pool, "tsug_stale").await.unwrap();
         let again = accept(&pool, "tsug_stale").await.unwrap();
-        assert_eq!(made.thread_id, again.thread_id, "a second tap made a second thread");
-        let threads: i64 = sqlx::query_scalar("SELECT count(*) FROM app_threads WHERE name = 'Move to the new flat'")
+        assert_eq!(made.project_id, again.project_id, "a second tap made a second thread");
+        let threads: i64 = sqlx::query_scalar("SELECT count(*) FROM app_projects WHERE name = 'Move to the new flat'")
             .fetch_one(&pool)
             .await
             .unwrap();
@@ -1147,7 +1147,7 @@ mod tests {
     /// reading anything or calling a model.
     #[sqlx::test(migrations = "./migrations")]
     async fn the_pass_suggests_once(pool: PgPool) {
-        sqlx::query("INSERT INTO app_thread_suggestions (id, name, status) VALUES ('tsug_1', 'Plan Maya''s birthday dinner', 'dismissed')")
+        sqlx::query("INSERT INTO app_project_suggestions (id, name, status) VALUES ('tsug_1', 'Plan Maya''s birthday dinner', 'dismissed')")
             .execute(&pool)
             .await
             .unwrap();

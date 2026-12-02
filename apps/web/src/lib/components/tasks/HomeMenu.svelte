@@ -42,8 +42,8 @@
 	});
 
 	function first(): TaskLink | null {
-		if (threads[0]) return { kind: 'thread', id: threads[0].id };
-		if (things[0]) return { kind: 'thing', id: things[0].id };
+		if (threads[0]) return { kind: 'project', id: threads[0].id };
+		if (things[0]) return { kind: 'object', id: things[0].id };
 		return null;
 	}
 </script>
@@ -51,7 +51,7 @@
 <input
 	bind:this={field}
 	class="filter"
-	placeholder="Find a thread or thing"
+	placeholder="Find a project or object"
 	aria-label="Find a home"
 	bind:value={filter}
 	onkeydown={(e) => {
@@ -63,33 +63,33 @@
 	}}
 />
 {#if !q}
-	<MenuItem role="menuitemradio" icon="mynaui:circle" checked={!value} label="No thread" onclick={() => onPick(null)} />
+	<MenuItem role="menuitemradio" icon="mynaui:circle" checked={!value} label="No project" onclick={() => onPick(null)} />
 	{#if searched}
 		<MenuItem role="menuitemradio" icon={subjectIcon(searched.kind)} checked label={subjectName(searched)} onclick={() => onPick(searched)} />
 	{/if}
 {/if}
 {#if threads.length > 0}
-	<p class="menu-label">Threads</p>
+	<p class="menu-label">Projects</p>
 	{#each threads as p (p.id)}
 		<MenuItem
 			role="menuitemradio"
-			checked={sameLink(value, { kind: 'thread', id: p.id })}
-			label={p.name || 'Untitled thread'}
-			onclick={() => onPick({ kind: 'thread', id: p.id })}
+			checked={sameLink(value, { kind: 'project', id: p.id })}
+			label={p.name || 'Untitled project'}
+			onclick={() => onPick({ kind: 'project', id: p.id })}
 		>
 			{#snippet leading()}<ProjectGlyph project={p} size={14} tinted />{/snippet}
 		</MenuItem>
 	{/each}
 {/if}
 {#if things.length > 0}
-	<p class="menu-label">Things</p>
+	<p class="menu-label">Objects</p>
 	{#each things as th (th.id)}
 		<MenuItem
 			role="menuitemradio"
 			icon="atlas:things"
-			checked={sameLink(value, { kind: 'thing', id: th.id })}
+			checked={sameLink(value, { kind: 'object', id: th.id })}
 			label={th.title}
-			onclick={() => onPick({ kind: 'thing', id: th.id })}
+			onclick={() => onPick({ kind: 'object', id: th.id })}
 		/>
 	{/each}
 {/if}

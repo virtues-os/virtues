@@ -21,11 +21,11 @@ export const THREAD_ICON = 'atlas:projects';
 export function kindGlyph(url: string): string {
 	if (/^https?:\/\//i.test(url)) return 'wiki';
 	if (url.startsWith('/chat')) return 'chats';
-	if (url.startsWith('/thread/')) return 'projects';
+	if (url.startsWith('/project/')) return 'projects';
 	if (/^\/(sites?|skill|server-task)(\/|$)/.test(url)) return 'skills';
 	// The Tasks door, and a task's own page.
 	if (/^\/tasks?(\/|\?|$)/.test(url)) return 'tasks';
-	if (url.startsWith('/threads')) return 'projects';
+	if (url.startsWith('/projects')) return 'projects';
 	if (url.startsWith('/wiki')) return 'wiki';
 	if (url.startsWith('/day/')) return 'day';
 	return 'pages';

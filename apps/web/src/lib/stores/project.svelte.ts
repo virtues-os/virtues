@@ -35,12 +35,14 @@ import { chatSessions } from '$lib/stores/chatSessions.svelte';
 import type { TargetSpan } from '$lib/threads/target';
 
 /**
- * A chat is filed by its own `thread_id`, which is what the project page and
+ * A chat is filed by its own `project_id`, which is what the project page and
  * the chat read, not by a membership row. Any change to a chat's membership
  * has to re-read the session list, or the add looks like it did nothing
  * (VIR-359) and the chat still believes it lives where it used to.
  */
 const isChatUrl = (url: string) => url.startsWith('/chat/');
+/** A person, place, organization or object: what a project's main link can be. */
+const isSubjectUrl = (url: string) => /^\/(person|place|org|object)\//.test(url);
 
 export class ProjectStore {
 	/** Every project that is not in the trash, ended ones included. */
@@ -113,7 +115,7 @@ export class ProjectStore {
 		}
 	}
 
-	/** GET /api/threads?include_archived=true — refresh the summary list. */
+	/** GET /api/projects?include_archived=true — refresh the summary list. */
 	async load(): Promise<void> {
 		this.loading = true;
 		this.error = null;
@@ -123,7 +125,7 @@ export class ProjectStore {
 			this.loaded = true;
 		} catch (e) {
 			console.error('[ProjectStore] Failed to load projects:', e);
-			this.error = e instanceof Error ? e.message : "Your server couldn't load your threads";
+			this.error = e instanceof Error ? e.message : "Your server couldn't load your projects";
 			// Keep the last good list; a failed reload is not an empty one.
 		} finally {
 			this.loading = false;
@@ -131,7 +133,7 @@ export class ProjectStore {
 	}
 
 	/**
-	 * POST /api/threads/:id/archive — end it as finished or archived, then
+	 * POST /api/projects/:id/archive — end it as finished or archived, then
 	 * refresh list and detail. On an ended project it changes how it ended.
 	 */
 	async archive(id: string, outcome: ProjectOutcome): Promise<void> {
@@ -139,7 +141,7 @@ export class ProjectStore {
 		await this.afterArchiveChange(id);
 	}
 
-	/** POST /api/threads/:id/unarchive — reopen it. */
+	/** POST /api/projects/:id/unarchive — reopen it. */
 	async unarchive(id: string): Promise<void> {
 		await unarchiveProject(id);
 		await this.afterArchiveChange(id);
@@ -177,7 +179,7 @@ export class ProjectStore {
 	}
 
 	/**
-	 * POST /api/threads — create, refresh the list, return the new Project.
+	 * POST /api/projects — create, refresh the list, return the new Project.
 	 * Why it exists and automatic adding are not part of the create
 	 * request, so a second request sets them when they are given.
 	 */
@@ -186,8 +188,9 @@ export class ProjectStore {
 		opts?: {
 			icon?: string | null;
 			accent_color?: string | null;
-			thing_id?: string | null;
+			main_subject_url?: string | null;
 			instructions?: string | null;
+			goal?: string | null;
 			is_adding_automatic?: boolean;
 		},
 	): Promise<Project> {
@@ -195,7 +198,8 @@ export class ProjectStore {
 			name,
 			icon: opts?.icon,
 			accent_color: opts?.accent_color,
-			thing_id: opts?.thing_id,
+			main_subject_url: opts?.main_subject_url,
+			goal: opts?.goal,
 		});
 		const rest = {
 			...(opts?.instructions ? { instructions: opts.instructions } : {}),
@@ -218,7 +222,7 @@ export class ProjectStore {
 		return project;
 	}
 
-	/** PUT /api/threads/:id — patch a Project, then refresh. */
+	/** PUT /api/projects/:id — patch a Project, then refresh. */
 	async update(
 		id: string,
 		patch: {
@@ -232,12 +236,12 @@ export class ProjectStore {
 			target_span?: TargetSpan;
 			main_subject_url?: string | null;
 			sort_order?: number;
-			thing_id?: string | null;
 			current_status?: string | null;
 			state?: ThreadState;
 			is_adding_automatic?: boolean;
 			answers_from?: number;
-			is_suggesting?: boolean;
+			goal?: string | null;
+			is_tracking?: boolean;
 		}
 	): Promise<Project> {
 		// A new name shows at once wherever the thread is listed, as a renamed
@@ -259,7 +263,7 @@ export class ProjectStore {
 		return updated;
 	}
 
-	/** DELETE /api/threads/:id — remove, then refresh. */
+	/** DELETE /api/projects/:id — remove, then refresh. */
 	async remove(id: string): Promise<void> {
 		await deleteProject(id);
 		if (this.details.has(id)) {
@@ -271,7 +275,7 @@ export class ProjectStore {
 	}
 
 	/**
-	 * POST /api/threads/:id/items — add a member URL and update the cached
+	 * POST /api/projects/:id/items — add a member URL and update the cached
 	 * detail. A chat lives in one project, so filing one also takes it out of
 	 * the project it was in; `afterMembershipChange` re-reads every open one.
 	 */
@@ -291,12 +295,14 @@ export class ProjectStore {
 			});
 			// A server that answers an add without the item's name would leave
 			// it listed by its kind ("Person"), so the thread is read again.
-			if (!item.title) void this.get(id, { force: true }).catch((e) => console.error('[projectStore] reading the thread again failed:', e));
+			// The server works out the main link from the links, so a subject
+			// added means the project is read again.
+			if (!item.title || isSubjectUrl(url)) void this.get(id, { force: true }).catch((e) => console.error('[projectStore] reading the project again failed:', e));
 		}
 		await this.afterMembershipChange(url);
 	}
 
-	/** DELETE /api/threads/:id/items — remove a member URL and update the cached detail. */
+	/** DELETE /api/projects/:id/items — remove a member URL and update the cached detail. */
 	async removeItem(id: string, url: string): Promise<void> {
 		await removeProjectItem(id, url);
 		if (isChatUrl(url)) chatSessions.noteProject(url.slice('/chat/'.length), null);
@@ -304,12 +310,13 @@ export class ProjectStore {
 		const cached = this.details.get(id);
 		if (cached) {
 			this.setDetail({ ...cached, items: cached.items.filter((i) => i.url !== url) });
+			if (isSubjectUrl(url)) void this.get(id, { force: true }).catch((e) => console.error('[projectStore] reading the project again failed:', e));
 		}
 		await this.afterMembershipChange(url);
 	}
 
 	/**
-	 * The counts are the server's: a chat is counted by its `thread_id` and
+	 * The counts are the server's: a chat is counted by its `project_id` and
 	 * everything else by its row, and guessing either here drifted. A chat
 	 * change also re-reads the session list, which is what the project page
 	 * lists chats from and what an open chat reads its project from.
@@ -326,7 +333,7 @@ export class ProjectStore {
 	}
 
 
-	/** PUT /api/threads/:id/items/reorder — set the member order and update the cached detail. */
+	/** PUT /api/projects/:id/items/reorder — set the member order and update the cached detail. */
 	async reorderItems(id: string, urls: string[]): Promise<void> {
 		// The new order shows at once, so a moved row goes where it was dropped
 		// with no wait on the server. If the save fails the old order comes back.
@@ -349,7 +356,7 @@ export class ProjectStore {
 		}
 	}
 
-	/** PUT /api/threads/:id/items/role — change what a member is to the project. */
+	/** PUT /api/projects/:id/items/role — change what a member is to the project. */
 	async setItemRole(id: string, url: string, role: ProjectItemRole): Promise<void> {
 		const updated = await setProjectItemRole(id, url, role);
 		const cached = this.details.get(id);

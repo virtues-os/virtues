@@ -65,9 +65,9 @@ pub struct ToolContext {
     /// User ID
     pub user_id: Option<String>,
     /// Project ID
-    pub thread_id: Option<String>,
+    pub project_id: Option<String>,
     /// How the project shapes retrieval: Weighted (Open chat) or Exclusive
-    /// (Scoped/grounded chat). Meaningless without a thread_id.
+    /// (Scoped/grounded chat). Meaningless without a project_id.
     pub scope_mode: crate::search::ScopeMode,
     /// Chat ID (for permission checking)
     pub chat_id: Option<String>,
@@ -153,7 +153,7 @@ impl Default for ToolContext {
         Self {
             page_id: None,
             user_id: None,
-            thread_id: None,
+            project_id: None,
             scope_mode: crate::search::ScopeMode::default(),
             chat_id: None,
             skill_id: None,
@@ -524,7 +524,7 @@ impl ToolExecutor {
                 self.semantic_search
                     .execute(
                         arguments,
-                        context.thread_id.as_deref(),
+                        context.project_id.as_deref(),
                         context.scope_mode,
                         context.timezone.as_deref(),
                     )
@@ -1190,10 +1190,10 @@ impl ToolExecutor {
                 }))),
                 Err(e) => Ok(ToolResult::error(format!("Failed to fetch organization: {}", e))),
             }
-        } else if let Some(thread_id) = item_url
-            .strip_prefix("/thread/")
+        } else if let Some(project_id) = item_url
+            .strip_prefix("/project/")
         {
-            match crate::api::threads::get_thread(pool, thread_id).await {
+            match crate::api::threads::get_thread(pool, project_id).await {
                 Ok(detail) => {
                     let members: Vec<&str> =
                         detail.items.iter().map(|i| i.url.as_str()).collect();
@@ -1204,7 +1204,7 @@ impl ToolExecutor {
                         _ => None,
                     };
                     Ok(ToolResult::success(serde_json::json!({
-                        "type": "thread",
+                        "type": "project",
                         "id": detail.thread.id,
                         "name": detail.thread.name,
                         "brief": detail.thread.instructions,
@@ -1223,7 +1223,7 @@ impl ToolExecutor {
             })))
         } else {
             Ok(ToolResult::error(format!(
-                "Unsupported item URL type: {}. Supported: /page/, /chat/, /thread/, /person/, /place/, /org/, or https://",
+                "Unsupported item URL type: {}. Supported: /page/, /chat/, /project/, /person/, /place/, /org/, or https://",
                 item_url
             )))
         }

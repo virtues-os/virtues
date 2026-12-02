@@ -36,7 +36,7 @@
 		| { kind: "entity"; title: string; line: string | null; about: string | null; meta: string | null }
 		| { kind: "page"; title: string; meta: string | null; text: string | null }
 		| { kind: "chat"; title: string; meta: string | null; question: string | null; answer: string | null }
-		| { kind: "thread"; title: string; meta: string | null; weeks: number[]; lines: Line[] }
+		| { kind: "project"; title: string; meta: string | null; weeks: number[]; lines: Line[] }
 		| { kind: "plain"; title: string; meta: string | null; text: string | null }
 		| { kind: "ask"; query: string }
 		| { kind: "open"; url: string }
@@ -111,7 +111,7 @@
 		const project = projectStore.projects.find((p) => p.id === id);
 		const meta = project ? (project.archived_at ? `Ended ${dateOf(project.archived_at)}` : `Started ${dateOf(project.created_at)}`) : null;
 		return {
-			kind: "thread",
+			kind: "project",
 			title,
 			meta,
 			weeks,
@@ -150,7 +150,7 @@
 					const threads = (rec.page.threads ?? []).map((t) => t.name).join(", ");
 					return { kind: "page", title: rec.title, meta: `Edited ${dateOf(rec.page.updated_at)}${threads ? `, in ${threads}` : ""}`, text: rec.page.excerpt || null };
 				}
-				if (rec.kind === "thread") return threadPreview(rec.project.id, rec.title);
+				if (rec.kind === "project") return threadPreview(rec.project.id, rec.title);
 				return { kind: "plain", title: rec.title, meta: null, text: rec.skill.description };
 			}
 			case "bookmark": {
@@ -290,7 +290,7 @@
 			case "entity":
 				return row.entity.kind === "person" ? "mynaui:user" : "mynaui:map-pin";
 			case "record":
-				return { chat: "atlas:chats", page: "atlas:pages", thread: "atlas:projects", skill: "atlas:skills" }[row.record.kind];
+				return { chat: "atlas:chats", page: "atlas:pages", project: "atlas:projects", skill: "atlas:skills" }[row.record.kind];
 			case "content":
 				return contentGlyph(row.hit);
 			case "bookmark":
@@ -357,7 +357,7 @@
 			{#if preview.meta}<div class="meta">{preview.meta}</div>{/if}
 			{#if preview.question}<div class="question">{preview.question}</div>{/if}
 			{#if preview.answer}{@render text(preview.answer)}{/if}
-		{:else if preview.kind === "thread"}
+		{:else if preview.kind === "project"}
 			<h2>{preview.title}</h2>
 			{#if preview.meta}<div class="meta">{preview.meta}</div>{/if}
 			{#if preview.weeks.some((n) => n > 0)}{@render dots(preview.weeks, "Filed here, the last twelve weeks")}{/if}

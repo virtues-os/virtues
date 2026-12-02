@@ -46,9 +46,9 @@
 
 	const home = $derived(homeOf(task));
 	const thread = $derived(
-		home?.kind === 'thread' ? [...projectStore.projects, ...projectStore.archived].find((p) => p.id === home.id) : undefined,
+		home?.kind === 'project' ? [...projectStore.projects, ...projectStore.archived].find((p) => p.id === home.id) : undefined,
 	);
-	const name = $derived(home ? (thread?.name ?? subjectName(home)) : 'No thread');
+	const name = $derived(home ? (thread?.name ?? subjectName(home)) : 'No project');
 
 	function pick(link: TaskLink | null) {
 		open = false;

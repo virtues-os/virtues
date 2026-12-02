@@ -28,7 +28,7 @@
 	});
 
 	const crumbThread = $derived(
-		task?.thread_id ? [...projectStore.projects, ...projectStore.archived].find((p) => p.id === task?.thread_id) : undefined,
+		task?.project_id ? [...projectStore.projects, ...projectStore.archived].find((p) => p.id === task?.project_id) : undefined,
 	);
 	const path = $derived<CrumbPath | null>(
 		task
@@ -36,7 +36,7 @@
 					glyph: 'projects',
 					crumbs: [
 						threadsCrumb(),
-						...(crumbThread ? [threadCrumb(crumbThread.id, crumbThread.name || 'Untitled thread')] : []),
+						...(crumbThread ? [threadCrumb(crumbThread.id, crumbThread.name || 'Untitled project')] : []),
 						{ label: task.title },
 					],
 				}

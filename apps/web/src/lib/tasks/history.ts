@@ -14,8 +14,8 @@ const FIELD_NAMES: Record<string, string> = {
 	planned_at: 'the planned time',
 	// Older servers wrote the planned time under this name.
 	due_at: 'the planned time',
-	thread_id: 'its home',
-	thing_id: 'its home',
+	project_id: 'its home',
+	object_id: 'its home',
 	person_id: 'its home',
 	place_id: 'its home',
 	org_id: 'its home',

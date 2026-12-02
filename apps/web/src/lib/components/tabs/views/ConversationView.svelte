@@ -257,9 +257,9 @@
 								{#each c.threads as t, i (t.id)}
 									<a
 										class="person"
-										href={`/thread/${t.id}`}
+										href={`/project/${t.id}`}
 										title={t.reason ? `Filed by your server: ${t.reason}` : undefined}
-										onclick={(e) => open(e, `/thread/${t.id}`, t.name)}>{t.name}</a
+										onclick={(e) => open(e, `/project/${t.id}`, t.name)}>{t.name}</a
 									>{#if i < c.threads.length - 1}<span class="sep">,</span>{/if}
 								{/each}
 							</dd>

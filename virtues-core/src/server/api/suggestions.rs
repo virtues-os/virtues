@@ -20,10 +20,10 @@ pub fn routes() -> Router<AppState> {
         .route("/api/suggestions", get(list_handler))
         .route("/api/suggestions/:id/accept", post(accept_handler))
         .route("/api/suggestions/:id/dismiss", post(dismiss_handler))
-        .route("/api/threads/:id/pass", post(run_pass_handler))
+        .route("/api/projects/:id/pass", post(run_pass_handler))
 }
 
-/// POST /api/threads/:id/pass: run one thread's morning pass now and answer
+/// POST /api/projects/:id/pass: run one thread's morning pass now and answer
 /// with what it did (`thread_pass::run_now`). Only on a
 /// development server (`ENVIRONMENT=dev`): on a real box the pass runs once a
 /// morning and its cost stays inside the day's ceiling.

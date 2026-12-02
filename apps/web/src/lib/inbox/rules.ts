@@ -29,7 +29,7 @@ export function dontBringChoices(w: Waiting, threadName: string | null): DontBri
 	if (w.person_id) out.push({ label: `Don't bring ${words} from ${w.who}`, rule: { kind: w.kind, person_id: w.person_id } });
 	else if (w.sender) out.push({ label: `Don't bring ${words} from ${w.who}`, rule: { kind: w.kind, sender: w.sender } });
 	if (w.brought) return out;
-	if (w.thread_id && threadName) out.push({ label: `Don't bring ${words} for ${threadName}`, rule: { kind: w.kind, thread_id: w.thread_id } });
+	if (w.project_id && threadName) out.push({ label: `Don't bring ${words} for ${threadName}`, rule: { kind: w.kind, project_id: w.project_id } });
 	out.push({ label: KIND_ALL[w.kind], rule: { kind: w.kind } });
 	return out;
 }

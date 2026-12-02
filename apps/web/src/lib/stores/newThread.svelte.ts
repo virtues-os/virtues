@@ -1,9 +1,10 @@
 /**
- * The New thread dialog: one for the whole app, opened from the Threads
- * door, the sidebar, the New menu and a thing's page. A thing's page opens
- * it with the thing the thread will sit under; a caller can also say where
- * to open the thread once it is made, and what to do with it then (`onMade`:
- * the Add to thread menu files the chat or page it was opened from).
+ * The New project dialog: one for the whole app, opened from the Projects
+ * door, the sidebar, the New menu and an object's page. A subject's page
+ * opens it with that subject as the project's first link; a caller can also
+ * say where to open the project once it is made, and what to do with it then
+ * (`onMade`: the Add to project menu files the chat or page it was opened
+ * from).
  */
 type Open = (route: string, label: string) => void;
 type Made = (thread: Project) => void | Promise<void>;
@@ -11,7 +12,7 @@ import type { Project } from '$lib/api/client';
 
 class NewThreadStore {
 	isOpen = $state(false);
-	/** The thing the new thread starts under, from the page that opened the dialog. */
+	/** The ref url of the subject the new project starts linked to, from the page that opened the dialog. */
 	under = $state<string | null>(null);
 	/** How to show the new thread; a new tab when unset. */
 	onOpen: Open | null = null;

@@ -106,7 +106,7 @@ fn create_task_tool() -> ToolConfig {
         id: "create_task".to_string(),
         name: "Add a task".to_string(),
         description: "Add tasks to your list".to_string(),
-        llm_description: r#"Add to the owner's task list (read it with sql_query on app_tasks). Use when they ask for a task, one entry each; origin "own" for one you suggested and they agreed to. Never for things only mentioned in passing. Titles: short, in their words. One step each. home: a thread, person, place, org or thing ref; also_about: more refs. With recur_every and recur_unit, the owner's task recurs that long after they finish it."#.to_string(),
+        llm_description: r#"Add to the owner's task list (read it with sql_query on app_tasks). Use when they ask for a task, one entry each; origin "own" for one you suggested and they agreed to. Never for things only mentioned in passing. Titles: short, in their words. One step each. home: a project, person, place, org or object ref; also_about: more refs. With recur_every and recur_unit, the owner's task recurs that long after they finish it."#.to_string(),
         parameters: serde_json::json!({
             "type": "object",
             "required": ["tasks"],
@@ -186,7 +186,7 @@ fn add_note_tool() -> ToolConfig {
             "properties": {
                 "body": { "type": "string" },
                 "source": { "type": "string", "description": "The record it was said in, /record/<ontology>/<id>, from the rows you were given" },
-                "thread": { "type": "string", "description": "/thread/<id>, when they named a thread for the note" }
+                "thread": { "type": "string", "description": "/project/<id>, when they named a project" }
             }
         }),
         tool_type: ToolType::Builtin,
@@ -363,7 +363,7 @@ fn send_imessage_tool() -> ToolConfig {
         id: "send_imessage".to_string(),
         name: "Send a message".to_string(),
         description: "Send an iMessage from your Mac".to_string(),
-        llm_description: "Send a text message as the owner, through Messages on their Mac, into the conversation they already have with that person. Use it when the owner asks you to message, text or tell someone something. It goes about five seconds after the call (the owner can cancel it in the chat until then), or at `at` when the owner names a time (\"text Nick at 9am\"). Send only what the owner asked for, to the person they named. Each message is its own call: a send earlier in the chat sent that message only, so a new request is a new call even when it repeats an earlier one, and the chat shows the owner a card for every call. Write `text` as the owner would write it, in the first person, with no greeting or sign-off they did not ask for. `to` is a person's name as the owner says it, a person id from their records, a phone number or email, or a group chat: its name as set in Messages, or, for a group with no name, its thread_id from data_communication_message (find it by who is in it). `attachments` sends files after the text: drive files by their ref (/drive/<id>), or photos from the owner's messages as /api/messages/<id>/attachments/<n> (n is the position in that row's metadata.attachments). If a name could be more than one person, the tool sends nothing and lists them: ask the owner which one. The chat shows the owner the sent message, so do not repeat it in your reply.".to_string(),
+        llm_description: "Send a text message as the owner, through Messages on their Mac, into the conversation they already have with that person. Use it when the owner asks you to message, text or tell someone something. It goes about five seconds after the call (the owner can cancel it in the chat until then), or at `at` when the owner names a time (\"text Nick at 9am\"). Send only what the owner asked for, to the person they named. Each message is its own call: a send earlier in the chat sent that message only, so a new request is a new call even when it repeats an earlier one, and the chat shows the owner a card for every call. Write `text` as the owner would write it, in the first person, with no greeting or sign-off they did not ask for. `to` is a person's name as the owner says it, a person id from their records, a phone number or email, or a group chat: its name as set in Messages, or, for a group with no name, its project_id from data_communication_message (find it by who is in it). `attachments` sends files after the text: drive files by their ref (/drive/<id>), or photos from the owner's messages as /api/messages/<id>/attachments/<n> (n is the position in that row's metadata.attachments). If a name could be more than one person, the tool sends nothing and lists them: ask the owner which one. The chat shows the owner the sent message, so do not repeat it in your reply.".to_string(),
         parameters: serde_json::json!({
             "type": "object",
             "required": ["to"],

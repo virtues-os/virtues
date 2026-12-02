@@ -64,14 +64,14 @@
 	const KIND_LABEL: Record<RowKind, string> = {
 		chat: "Chat",
 		page: "Page",
-		thread: "Thread",
+		project: "Project",
 		file: "File",
 	};
 
 	const KIND_ICON: Record<RowKind, string> = {
 		chat: "mynaui:message",
 		page: "mynaui:file-text",
-		thread: THREAD_ICON,
+		project: THREAD_ICON,
 		file: "mynaui:file",
 	};
 
@@ -215,7 +215,7 @@
 
 <Page
 	title="Recently deleted"
-	description="Deleted chats, pages, threads and files stay here for 30 days. After that your server removes them for good."
+	description="Deleted chats, pages, projects and files stay here for 30 days. After that your server removes them for good."
 	maxWidth="full"
 >
 	{#snippet actions()}

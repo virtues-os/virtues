@@ -100,10 +100,10 @@ class WaitingStore {
 	 */
 	async dontBring(rule: NewInboxRule, label: string): Promise<void> {
 		try {
-			const replaced = rule.thread_id
+			const replaced = rule.project_id
 				? undefined
 				: (await getInboxRules()).find(
-						(r) => r.bring && r.kind === rule.kind && !r.thread_id && r.person_id === (rule.person_id ?? null) && r.sender === (rule.sender?.toLowerCase() ?? null),
+						(r) => r.bring && r.kind === rule.kind && !r.project_id && r.person_id === (rule.person_id ?? null) && r.sender === (rule.sender?.toLowerCase() ?? null),
 					);
 			const saved = await addInboxRule(rule);
 			await this.load();

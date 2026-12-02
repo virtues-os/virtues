@@ -47,7 +47,7 @@ pub struct CalendarEntry {
     pub url: String,
     /// The thread it is filed in: the entry itself, or else one of the people
     /// on it. With several, the first in your thread order.
-    pub thread_id: Option<String>,
+    pub project_id: Option<String>,
 }
 
 /// Every entry still on in the week holding `date`, by local day.
@@ -108,7 +108,7 @@ pub fn entries_on(clock: &DayClock, events: &[CalendarEvent], threads: &HashMap<
                 calendar_name: e.calendar_name.clone(),
                 location_name: e.location_name.clone(),
                 url: format!("/record/calendar_event/{}", e.id),
-                thread_id: threads.get(&e.id).cloned(),
+                project_id: threads.get(&e.id).cloned(),
             })
         })
         .collect();
@@ -138,15 +138,15 @@ async fn threads_of(pool: &PgPool, ids: &[String]) -> Result<HashMap<String, Str
         return Ok(HashMap::new());
     }
     let rows = sqlx::query(
-        "SELECT x.event_id, i.thread_id FROM ( \
+        "SELECT x.event_id, i.project_id FROM ( \
              SELECT id AS event_id, '/record/calendar_event/' || id AS url, 0 AS rank FROM unnest($1::text[]) AS id \
              UNION ALL \
              SELECT r.source_id, '/person/' || r.entity_id, 1 FROM wiki_refs r \
              WHERE r.source_table = 'data_calendar_event' AND r.entity_type = 'person' AND r.source_id = ANY($1) \
                AND r.entity_id IS DISTINCT FROM (SELECT self_person_id FROM app_user_profile LIMIT 1) \
          ) x \
-         JOIN app_thread_items i ON i.url = x.url \
-         JOIN app_threads t ON t.id = i.thread_id AND t.deleted_at IS NULL AND t.archived_at IS NULL \
+         JOIN app_project_items i ON i.url = x.url \
+         JOIN app_projects t ON t.id = i.project_id AND t.deleted_at IS NULL AND t.archived_at IS NULL \
          ORDER BY x.event_id, x.rank, t.sort_order, t.id",
     )
     .bind(ids)
@@ -154,7 +154,7 @@ async fn threads_of(pool: &PgPool, ids: &[String]) -> Result<HashMap<String, Str
     .await?;
     let mut out = HashMap::new();
     for r in rows {
-        out.entry(r.try_get::<String, _>("event_id")?).or_insert(r.try_get::<String, _>("thread_id")?);
+        out.entry(r.try_get::<String, _>("event_id")?).or_insert(r.try_get::<String, _>("project_id")?);
     }
     Ok(out)
 }
@@ -231,6 +231,6 @@ mod tests {
     fn carries_its_thread() {
         let es = [event("e", utc(10, 9), utc(10, 10), false)];
         let threads = HashMap::from([("e".to_string(), "th1".to_string())]);
-        assert_eq!(entries_on(&day(10, "UTC"), &es, &threads)[0].thread_id.as_deref(), Some("th1"));
+        assert_eq!(entries_on(&day(10, "UTC"), &es, &threads)[0].project_id.as_deref(), Some("th1"));
     }
 }
