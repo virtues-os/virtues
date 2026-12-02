@@ -19,7 +19,7 @@ mod accounts_transform;
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
 use virtues::storage::lake;
-use virtues_helpers::{connect_from_env, output, read_input};
+use virtues_helpers::{connect_from_env, output_with_records, read_input};
 
 const MAX_CHUNKS: u32 = 20;
 const ACTION: &str = "plaid_transactions_sync";
@@ -150,5 +150,7 @@ async fn main() -> Result<()> {
 
     input.config["plaid_cursor"] = Value::String(cursor);
     let summary = format!("synced {total_written} Plaid transactions, {total_removed} removed");
-    output(&summary, &input.config)
+    // A skill named `after plaid-transactions-sync` starts only when this is
+    // above zero.
+    output_with_records(&summary, &input.config, (total_written + total_removed) as i64)
 }

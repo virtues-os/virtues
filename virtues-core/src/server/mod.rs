@@ -279,12 +279,6 @@ fn spawn_background(client: &Virtues, yjs_state: &yjs::YjsState) {
 
     spawn_review_pair_code(pool.clone());
 
-    // Entity resolver: periodically turns raw lake primitives (location points,
-    // transactions, calendar attendees) into ontology surfaces (visits/places,
-    // merchant orgs, people) via `entity_resolution::resolve_entities`, so the
-    // day page / timeline fill as the lake does. See `maintenance::entity_resolver`.
-    crate::maintenance::entity_resolver::spawn(client.database.clone());
-
     // Message sessions: every 15 minutes, cut new and changed messages into
     // conversation-days and their exchanges. See `sessionize::messages`.
     crate::sessionize::spawn(pool.clone());

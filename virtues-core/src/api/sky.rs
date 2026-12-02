@@ -789,8 +789,9 @@ const MESSAGES_MAX: i64 = 8;
 const VOICE_MAX: i64 = 6;
 /// How much of a message or a transcript a piece shows.
 const SNIPPET_CHARS: usize = 80;
-/// How long after a stay's last recorded minute it is still going on: the
-/// entity resolver rewrites the live visit every 15 minutes.
+/// How long after a stay's last recorded minute it is still going on. The
+/// live visit is rewritten after each phone sync that brings location
+/// (`skills/entity-resolution`).
 const ONGOING_SLACK_MINUTES: f64 = 20.0;
 
 /// One moment of a day and what happened inside it: arriving and leaving,

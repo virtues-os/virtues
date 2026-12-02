@@ -320,11 +320,12 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
             println!("Running entity resolution for last {hours} hours...");
             let window = TimeWindow::from_lookback_hours(hours);
             println!("  window: {} → {}", window.start, window.end);
-            let stats = entity_resolution::resolve_entities(&virtues.database, window).await?;
+            let stats = entity_resolution::resolve_entities(&virtues.database, window, &mut None).await?;
             println!();
             println!("✅ Resolution complete");
             println!("   places_resolved: {}", stats.places_resolved);
             println!("   people_resolved: {}", stats.people_resolved);
+            println!("   rows_read:       {}", stats.rows_read);
             println!("   duration:        {}ms", stats.duration_ms);
         }
 

@@ -1,7 +1,8 @@
 # Resolution pipeline: from a new record to its subjects and projects
 
-**Status:** Decided 2026-12-01, nothing built. The nine decisions are the
-project owner's; the slices are proposed.
+**Status:** Decided 2026-12-01. Slice 1 is built on wave and has not run on
+a server. The nine decisions are the project owner's; the slices are
+proposed.
 
 This plan puts the work that runs after a record arrives into one ordered
 chain of skills: entity resolution, sessionize, and one semantic resolution
@@ -69,7 +70,7 @@ one-line reason (migration 0136).
 
 | Step | What runs it | When | Model |
 |---|---|---|---|
-| Entity resolution: records to people, places and organizations in `wiki_refs` | a tokio loop, `maintenance/entity_resolver.rs` | every 15 minutes | none |
+| Entity resolution: records to people, places and organizations in `wiki_refs` | the `entity-resolution` skill (slice 1; a tokio loop every 15 minutes before it) | after each sync that writes its inputs, and daily | none |
 | Sessionize: messages, email and AI chats cut into conversations, audio cut from a finished day | a tokio loop, `sessionize::spawn` | on its own timer | none |
 | Titles, summaries, headings, `continues` links and filing into projects | the same loop, `sessionize/summaries.rs` | a closed conversation with three or more turns, 25 every 15 minutes | Lite |
 | Requests said out loud ("Virtues, …", "remind me") | the skill `semantic-resolution` | each new transcript | Lite agent, may add tasks |
@@ -285,8 +286,11 @@ semantic resolution plan assigns to conversation resolution.
 
 ## Slices
 
-1. **entity-resolution as a skill.** The skill, the stored fingerprint, the
-   loop and its spawn removed, the header corrected.
+1. **entity-resolution as a skill.** Built. The skill and its binary, the
+   fingerprint in the skill's state, the loop and its spawn removed, the
+   header corrected. `google-gmail-sync`, `plaid-transactions-sync` and
+   `mac-ingest` reported no record count, so no `after` trigger could follow
+   them; they now report what they wrote.
 2. **sessionize as a skill.** The loop removed, titling left in place until
    slice 3.
 3. **One pass per conversation.** The skill with the `summaries.rs` call

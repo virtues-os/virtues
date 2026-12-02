@@ -33,6 +33,10 @@ name = "transcription_resolution"
 path = "transcription_resolution/main.rs"
 
 [[bin]]
+name = "entity_resolution"
+path = "entity_resolution/main.rs"
+
+[[bin]]
 name = "day_summary_eod"
 path = "day_summary_eod/main.rs"
 

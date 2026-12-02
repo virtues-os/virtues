@@ -26,7 +26,7 @@ use anyhow::{Context, Result};
 use virtues_skills::CheckStatus;
 use serde_json::Value;
 use virtues::storage::lake;
-use virtues_helpers::{connect_from_env, output, read_input};
+use virtues_helpers::{connect_from_env, output_with_records, read_input};
 
 const ACTION: &str = "google_gmail_sync";
 const PAGE_SIZE: u32 = 100;
@@ -69,7 +69,7 @@ async fn main() -> Result<()> {
     let history_id = input.config.get("history_id").and_then(|v| v.as_str()).map(String::from);
     let user_email = input.config.get("user_email").and_then(|v| v.as_str()).map(String::from);
 
-    let summary = match (history_id, user_email) {
+    let (summary, records) = match (history_id, user_email) {
         (Some(start), Some(email)) if !email.is_empty() => {
             match sync.history(&start, &email).await {
                 Ok(run) => {
@@ -77,7 +77,7 @@ async fn main() -> Result<()> {
                     if run.latest_ts > 0 {
                         input.config["last_sync_unix"] = Value::from(run.latest_ts);
                     }
-                    run.summary
+                    (run.summary, run.records)
                 }
                 // Gmail keeps history for about a week. Past that, or after a
                 // reset, it answers 404 and the only way back is a baseline.
@@ -91,7 +91,9 @@ async fn main() -> Result<()> {
         _ => sync.baseline(&mut input.config).await?,
     };
 
-    output(&summary, &input.config)
+    // A skill named `after google-gmail-sync` starts only when this is above
+    // zero.
+    output_with_records(&summary, &input.config, records)
 }
 
 struct Sync<'a> {
@@ -107,6 +109,8 @@ struct HistoryRun {
     history_id: String,
     latest_ts: i64,
     summary: String,
+    /// Messages added, relabeled or deleted.
+    records: i64,
 }
 
 impl Sync<'_> {
@@ -192,11 +196,12 @@ impl Sync<'_> {
         } else {
             format!("synced {added} new Gmail messages, {relabeled} label changes, {deleted} deletions")
         };
-        Ok(HistoryRun { history_id: cursor, latest_ts, summary })
+        let records = (added + relabeled as usize + deleted as usize) as i64;
+        Ok(HistoryRun { history_id: cursor, latest_ts, summary, records })
     }
 
     /// First run, or recovery after Gmail forgot our `history_id`.
-    async fn baseline(&self, config: &mut Value) -> Result<String> {
+    async fn baseline(&self, config: &mut Value) -> Result<(String, i64)> {
         let profile = self.profile().await?;
         let user_email = profile.get("emailAddress").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let history_id = profile
@@ -272,11 +277,12 @@ impl Sync<'_> {
         config["history_id"] = Value::from(history_id);
         config["last_sync_unix"] = Value::from(latest_ts);
 
-        Ok(if total_written == 0 {
+        let summary = if total_written == 0 {
             "no new Gmail messages".to_string()
         } else {
             format!("synced {total_written} Gmail messages")
-        })
+        };
+        Ok((summary, total_written as i64))
     }
 
     async fn profile(&self) -> Result<Value> {

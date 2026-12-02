@@ -11,7 +11,7 @@ mod transform;
 use anyhow::Result;
 use serde_json::Value;
 use virtues::storage::lake::{self, Envelope};
-use virtues_helpers::{connect_from_env, output, read_input};
+use virtues_helpers::{connect_from_env, output_with_records, read_input};
 
 const PROVIDER: &str = "mac";
 const STREAM_KEYS: [&str; 6] = [
@@ -200,7 +200,21 @@ async fn main() -> Result<()> {
             denied.join(", ")
         )
     };
-    output(&summary, &input.config)
+    // Every row this batch wrote or removed. A skill named `after mac-ingest`
+    // starts only when this is above zero, which is how entity resolution
+    // hears that new messages arrived.
+    let records = [
+        app_written as i64,
+        browser_written as i64,
+        imessage_written as i64,
+        bm_written as i64,
+        bm_tombstoned as i64,
+        attachments_linked as i64,
+        messages_deleted as i64,
+    ]
+    .iter()
+    .sum();
+    output_with_records(&summary, &input.config, records)
 }
 
 /// The device id sessions and bookmarks are filed under when this run has no

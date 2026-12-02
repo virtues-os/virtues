@@ -8,7 +8,7 @@
 //! 1. It waits a few minutes at most for the last 30 days to stop arriving,
 //!    because devices paired a moment ago are still sending them.
 //! 2. It matches people across contacts, calendar and mail from 90 days back
-//!    to 30 ahead. The periodic resolver looks back only 30 hours.
+//!    to 30 ahead. The entity-resolution skill looks back only 30 hours.
 //! 3. It asks for thread suggestions once
 //!    ([`crate::api::thread_suggestions::generate_setup_suggestions`]).
 //! 4. It writes each of the last 7 finished days, oldest first, so each
@@ -473,8 +473,9 @@ async fn run(pool: &PgPool) -> Result<()> {
     );
     let db = crate::database::Database::from_pool(pool.clone());
     // The pages and suggestions still read without new people, so a failure
-    // here is logged and the pass goes on. The periodic resolver retries.
-    match crate::entity_resolution::people::resolve_people(&db, window).await {
+    // here is logged and the pass goes on. The entity-resolution skill retries
+    // after the next sync.
+    match crate::entity_resolution::people::resolve_people(&db, window, &mut None).await {
         Ok(people) => tracing::info!(people, "setup pass: matched people across contacts, calendar and mail"),
         Err(e) => tracing::warn!(error = %e, "setup pass: matching people failed; going on without it"),
     }

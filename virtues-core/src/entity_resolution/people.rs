@@ -30,8 +30,17 @@ use crate::ids;
 
 /// Resolve people from all sources in time window
 ///
+/// `messages_seen` is what the message passes read the last time they ran
+/// (see [`MessageWorkFingerprint`]). The caller keeps it between runs: the
+/// entity-resolution skill stores it in its state, and a one-off run passes
+/// `None`, which costs one full reconciliation.
+///
 /// Returns the total number of people resolved.
-pub async fn resolve_people(db: &Database, window: TimeWindow) -> Result<usize> {
+pub async fn resolve_people(
+    db: &Database,
+    window: TimeWindow,
+    messages_seen: &mut Option<MessageWorkFingerprint>,
+) -> Result<usize> {
     tracing::info!(
         start = %window.start,
         end = %window.end,
@@ -56,7 +65,7 @@ pub async fn resolve_people(db: &Database, window: TimeWindow) -> Result<usize> 
 
     // 4 & 5. The two message passes. Deliberately NOT window-bounded — see
     //    `resolve_message_senders` — which is also why they need the gate below.
-    if message_work_is_possible(db).await? {
+    if message_work_is_possible(db, messages_seen).await? {
         // 4. Message senders.
         total_resolved += resolve_message_senders(db).await?;
 
@@ -230,43 +239,44 @@ async fn create_person_for_address(db: &Database, addr: &str, display_name: Opti
 /// - message-ref count: if refs are deleted, they must be rebuilt. The same doc
 ///   comment promises that too, and a watermark over our own writes would not
 ///   notice a deletion; a count does.
-#[derive(Debug, Clone, PartialEq)]
-struct MessageWorkFingerprint {
+///
+/// The entity-resolution skill runs as a new process each time, so it keeps
+/// the last fingerprint in its own state (`app_skills.state`) between runs.
+/// State that is lost or unreadable costs one full reconciliation, never a
+/// skipped one.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MessageWorkFingerprint {
     messages: i64,
     people: i64,
     people_touched_at: Option<chrono::DateTime<chrono::Utc>>,
     message_refs: i64,
 }
 
-/// The last fingerprint that came back with nothing to do. Process-local on
-/// purpose: a restart simply costs one full reconciliation, which is the
-/// behavior we had all the time, and it needs no table, no migration and no
-/// state that can disagree with the database.
-static LAST_IDLE_FINGERPRINT: std::sync::Mutex<Option<MessageWorkFingerprint>> =
-    std::sync::Mutex::new(None);
-
 /// Should the message passes run at all?
 ///
 /// They are full reconciliations — "which resolvable message has no ref yet?" —
 /// and that is the right *semantics*: no cursor to rewind, no window for a
 /// twenty-year backfill to fall outside of, self-healing if refs are deleted.
-/// What it is not is the right *frequency*. Every fifteen minutes the sender
+/// What it is not is the right *frequency*. Run on every pass, the sender
 /// query re-derived all ~96k already-resolved messages and anti-joined each one
 /// away to return zero rows, at 1.0s measured on a real box; the recipient pass
 /// does the same over threads. 623 of one week's 743 slow-statement warnings
 /// were these two, and the cost grows with the number of messages already DONE,
 /// which is exactly backwards.
 ///
-/// So: keep the reconciliation, gate the tick. Four counts (~75ms) decide
-/// whether anything the passes read has changed since the last pass that found
-/// nothing. If not, there is provably nothing to do — every way work can appear
-/// moves one of them.
+/// So: keep the reconciliation, gate the run. Four counts (~75ms) decide
+/// whether anything the passes read has changed since they last ran. If not,
+/// there is provably nothing to do — every way work can appear moves one of
+/// them.
 ///
 /// `normalize_pending_handles` runs FIRST and reports what it wrote, because a
 /// newly normalized handle is new work that changes none of the four (it
 /// rewrites `from_handle` in place). When it did anything, the gate is skipped
 /// rather than consulted.
-async fn message_work_is_possible(db: &Database) -> Result<bool> {
+async fn message_work_is_possible(
+    db: &Database,
+    seen: &mut Option<MessageWorkFingerprint>,
+) -> Result<bool> {
     let normalized = normalize_pending_handles(db).await?;
 
     let row = sqlx::query!(
@@ -288,17 +298,15 @@ async fn message_work_is_possible(db: &Database) -> Result<bool> {
         message_refs: row.message_refs,
     };
 
-    let mut last = LAST_IDLE_FINGERPRINT
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if !work_is_possible(last.as_ref(), &now, normalized) {
+    if !work_is_possible(seen.as_ref(), &now, normalized) {
         tracing::debug!("message resolution: inputs unchanged, skipping the reconciliation");
         return Ok(false);
     }
     // Recorded BEFORE the passes run. If they write refs, the count moves and the
-    // next tick reconciles once more, finds nothing, and records the settled
-    // fingerprint — one extra pass after real work, never a missed one.
-    *last = Some(now);
+    // next run reconciles once more, finds nothing, and records the settled
+    // fingerprint — one extra pass after real work, never a missed one. A run
+    // that fails is not saved by the skill runner, so the next run tries again.
+    *seen = Some(now);
     Ok(true)
 }
 
@@ -1125,6 +1133,20 @@ mod gate_tests {
             "normalization rewrote from_handle in place"
         );
     }
+
+    /// The skill keeps the fingerprint in its JSON state between runs. If the
+    /// round trip changed it, every run would reconcile in full and the gate
+    /// would do nothing.
+    #[test]
+    fn the_fingerprint_survives_the_skill_state() {
+        let seen = MessageWorkFingerprint {
+            people_touched_at: Some(chrono::Utc::now()),
+            ..fp(100, 10, 90)
+        };
+        let stored = serde_json::to_value(&seen).unwrap();
+        let read: MessageWorkFingerprint = serde_json::from_value(stored).unwrap();
+        assert!(!work_is_possible(Some(&read), &seen, 0), "a stored fingerprint still skips");
+    }
 }
 
 #[cfg(test)]
@@ -1317,7 +1339,7 @@ mod two_way_tests {
     async fn a_one_way_sender_is_not_a_person(pool: PgPool) {
         email(&pool, "e1", "received", "deals@shop.example.com", &["me@example.com"], &[], 0).await;
         email(&pool, "e2", "received", "stranger@example.com", &["me@example.com"], &[], 0).await;
-        resolve_people(&Database::from_pool(pool.clone()), window()).await.unwrap();
+        resolve_people(&Database::from_pool(pool.clone()), window(), &mut None).await.unwrap();
         assert!(people(&pool).await.is_empty(), "{:?}", people(&pool).await);
     }
 
@@ -1328,7 +1350,7 @@ mod two_way_tests {
     async fn writing_to_someone_makes_them_a_person(pool: PgPool) {
         email(&pool, "old", "received", "Nick@Example.com", &["me@example.com"], &[], 10).await;
         email(&pool, "reply", "sent", "me@example.com", &["Nick@Example.com"], &["Nick Bell"], 0).await;
-        resolve_people(&Database::from_pool(pool.clone()), window()).await.unwrap();
+        resolve_people(&Database::from_pool(pool.clone()), window(), &mut None).await.unwrap();
 
         assert_eq!(
             people(&pool).await,
@@ -1353,7 +1375,7 @@ mod two_way_tests {
         .execute(&pool)
         .await
         .unwrap();
-        resolve_people(&Database::from_pool(pool.clone()), window()).await.unwrap();
+        resolve_people(&Database::from_pool(pool.clone()), window(), &mut None).await.unwrap();
         assert_eq!(
             people(&pool).await[0].1,
             serde_json::json!(["+15125550142", "+15125550199", "nick@example.com"])
@@ -1373,7 +1395,7 @@ mod two_way_tests {
         .execute(&pool)
         .await
         .unwrap();
-        resolve_people(&Database::from_pool(pool.clone()), window()).await.unwrap();
+        resolve_people(&Database::from_pool(pool.clone()), window(), &mut None).await.unwrap();
         assert_eq!(
             people(&pool).await,
             [("Dana Okafor".to_string(), serde_json::json!(["dana.okafor@example.com"]))]
