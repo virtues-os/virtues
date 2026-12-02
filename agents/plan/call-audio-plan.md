@@ -167,7 +167,7 @@ its own and aligning the two by host time.
 - `mac_ingest` stores the blob and writes `data_audio_recording` with
   `source_provider = 'mac'` and `source_table = 'stream_mac_call_audio'`, and
   puts the extra fields in `metadata`. The table needs no migration.
-- `externalize_blobs` and `ingest_one` in `skills/ios_ingest/microphone.rs`
+- `externalize_blobs` and `ingest_one` in `skills/ios-ingest/src/microphone.rs`
   move into a shared helper that both skills call, in the same change. A
   second copy is the pattern CLAUDE.md asks us to avoid.
 - A 300 s chunk is two mono 16 kHz files, together a few MB at the current

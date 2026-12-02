@@ -968,7 +968,7 @@ mod degeneracy_tests {
     /// a recording `drain` has given up on would start a run on every ingest.
     #[test]
     fn the_gate_gives_up_where_the_drain_does() {
-        let skill = include_str!("../transcription-resolution/SKILL.md");
+        let skill = include_str!("../SKILL.md");
         assert!(skill.contains(&format!("'transcribe_attempts')::int, 0) < {MAX_TRANSCRIBE_ATTEMPTS}")), "{skill}");
     }
 

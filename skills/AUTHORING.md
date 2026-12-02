@@ -35,13 +35,13 @@ A gate's rows reach the code as `gate` in its input (`{"columns", "rows", "total
 
 ```
 skills/
-├── my-skill/
-│   └── SKILL.md
-└── my_skill/
-    └── main.rs
+└── my-skill/
+    ├── SKILL.md
+    └── src/
+        └── main.rs
 ```
 
-The skill folder holds the skill; the Rust source lives beside it in a folder `skills/Cargo.toml` names, and has no skill file of its own.
+The Rust source lives in the skill's `src/` folder, and `skills/Cargo.toml` lists it as a binary. A release ships the skill folder without its `.rs` files, since the binary is built separately.
 
 `skills/my-skill/SKILL.md`:
 
@@ -58,7 +58,7 @@ metadata:
 
 `run: my_skill` is a bare name, so it resolves to the Cargo-built binary. Only a shipped skill may run a binary by name.
 
-`skills/my_skill/main.rs`:
+`skills/my-skill/src/main.rs`:
 
 ```rust
 use anyhow::Result;
@@ -84,7 +84,7 @@ async fn main() -> Result<()> {
 ```toml
 [[bin]]
 name = "my_skill"
-path = "my_skill/main.rs"
+path = "my-skill/src/main.rs"
 ```
 
 Build + reconcile:
@@ -283,14 +283,12 @@ design is in `virtues-core/src/scheduler/watch.rs`.
 skills/
 ├── sources.toml                     # [[source]] catalog (auth providers)
 ├── Cargo.toml                       # [[bin]] entries for Rust code
-├── <name>/                          # the skill
-│   ├── SKILL.md                     # frontmatter and prompt
-│   ├── view.html                    # optional view (sandboxed iframe)
-│   ├── tables/NNNN_*.sql            # optional owned tables, append-only
-│   └── scripts/                     # optional code
-└── <name_with_underscores>/         # Rust source for a shipped binary
-    ├── main.rs
-    └── ...
+└── <name>/                          # the skill
+    ├── SKILL.md                     # frontmatter and prompt
+    ├── view.html                    # optional view (sandboxed iframe)
+    ├── tables/NNNN_*.sql            # optional owned tables, append-only
+    ├── scripts/                     # optional code
+    └── src/                         # optional Rust source for its binary
 ```
 
 That's the whole story.

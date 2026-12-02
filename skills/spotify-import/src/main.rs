@@ -121,7 +121,7 @@ async fn write_plays(pool: &PgPool, plays: &[Play]) -> Result<u64> {
 // The recently-played sync's shaping, so the tests below can show that the
 // two skills meet on one row.
 #[cfg(test)]
-#[path = "../spotify_recent_sync/transform.rs"]
+#[path = "../../spotify-recent-sync/src/transform.rs"]
 mod recent_transform;
 
 #[cfg(test)]

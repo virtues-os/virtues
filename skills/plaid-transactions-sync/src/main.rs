@@ -13,7 +13,7 @@ mod transform;
 // module is enough. `/transactions/sync` returns the full `accounts` array
 // alongside the transactions, so this binary can satisfy its own foreign key
 // instead of depending on when `plaid_accounts_sync` last ran (see main()).
-#[path = "../plaid_accounts_sync/transform.rs"]
+#[path = "../../plaid-accounts-sync/src/transform.rs"]
 mod accounts_transform;
 
 use anyhow::{Context, Result};

@@ -362,9 +362,9 @@ listed only on Server tasks, never in Tasks or the Inbox.
   extra files.
 - **Where ours differs from the spec:** in the spec a model always reads the
   skill. Ours can run a program on a trigger with no model.
-- **Not self-contained yet:** a shipped program is named by its binary, and
-  its source sits in a second folder (`skills/bookmark-enrichment/` holds
-  `SKILL.md`, `skills/bookmark_enrichment/` holds the code).
+- **A shipped program is built apart from its folder:** its source sits in
+  the skill's `src/` (`skills/bookmark-enrichment/src/`), `skills/Cargo.toml`
+  builds it into a binary, and `run` names that binary.
 
 ## What each persona gets
 

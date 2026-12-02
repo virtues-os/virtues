@@ -51,7 +51,7 @@ pub struct BookmarkRow {
     pub thumbnail_url: Option<String>,
     /// The source's own creation moment (date_added, starred_at). Producers
     /// must NOT fall back to the wall clock for records they can't place in
-    /// time — see the dedup-key poisoning note in mac_ingest/transform.rs.
+    /// time — see the dedup-key poisoning note in skills/mac-ingest/src/transform.rs.
     pub timestamp: DateTime<Utc>,
     pub source_stream_id: String,
     pub source_table: String,

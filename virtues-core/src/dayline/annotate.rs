@@ -31,7 +31,7 @@
 //!
 //! This MUST run after `generate_day_summary` — which deletes and re-creates
 //! every auto event — and after `resolve_sleep_events`, so the sleep event gets
-//! annotated too. See the comment block in `actions/day_summary_eod/main.rs`.
+//! annotated too. See the comment block in `skills/day-summary-eod/src/main.rs`.
 //!
 //! It is idempotent and independently re-runnable over history: every value it
 //! writes is a pure function of immutable `data_*` records and the event's own

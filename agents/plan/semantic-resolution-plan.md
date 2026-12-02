@@ -727,7 +727,7 @@ Fixed next, each with a test except the first:
 
 - **`after ios-ingest` never fired.** The ingest program reported no record
   count, and a run starts its followers only when it has one. It now reports
-  the rows each stream wrote (`skills/ios_ingest/main.rs`). Not tested end to
+  the rows each stream wrote (`skills/ios-ingest/src/main.rs`). Not tested end to
   end: no test runs the ingest program.
 - **A restart lost a run's rows.** A run keeps its batch on its row
   (`app_skill_runs.batch`, migration 0141), and on boot the rows of every run
@@ -736,7 +736,7 @@ Fixed next, each with a test except the first:
 - **An outage abandoned recordings.** No connection, an empty wallet, a
   lapsed subscription or a gateway that is down no longer counts as one of a
   recording's four transcription attempts. The drain stops and the
-  recordings wait (`unavailable` in `transcription_resolution/transform.rs`).
+  recordings wait (`unavailable` in `transcription-resolution/src/transform.rs`).
 - **A retried run wrote things twice.** `create_task` keeps the task already
   made from the same record with the same title or quoted words, `add_note`
   the note with the same record and words, and `tell_skill` does not start a

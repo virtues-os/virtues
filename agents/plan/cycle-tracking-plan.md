@@ -147,7 +147,7 @@ whole batch would fail, and the phone retries a failed batch forever (see
 ## Slices
 
 1. **Box, raw streams.** Migration 0053, the `cycle`, `symptom` and
-   `wrist_temperature` arms in `skills/ios_ingest/healthkit.rs` (plus the
+   `wrist_temperature` arms in `skills/ios-ingest/src/healthkit.rs` (plus the
    `manifest.toml` `writes`), registry entries with `OwnerOptIn`, the grant-loop
    skip, and the annotate skip. Tests: the vocabulary mapping, and a role test
    proving `virtues_view_reader` cannot SELECT the three tables.

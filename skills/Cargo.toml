@@ -14,171 +14,171 @@ path = "src/lib.rs"
 # ── iOS ingest (one binary + one action, all paired-iPhone streams) ─────────
 # Single dispatcher for healthkit/location/eventkit/contacts/microphone/
 # financekit. The phone tags each push with a `stream` field and the dispatcher
-# fans it to the right ontology table; see ios_ingest/main.rs.
+# fans it to the right ontology table; see ios-ingest/src/main.rs.
 
 [[bin]]
 name = "wiki_editor"
-path = "wiki_editor/main.rs"
+path = "wiki-editor/src/main.rs"
 
 [[bin]]
 name = "backup_volumes"
-path = "backup_volumes/main.rs"
+path = "backup-volumes/src/main.rs"
 
 [[bin]]
 name = "ios_ingest"
-path = "ios_ingest/main.rs"
+path = "ios-ingest/src/main.rs"
 
 [[bin]]
 name = "transcription_resolution"
-path = "transcription_resolution/main.rs"
+path = "transcription-resolution/src/main.rs"
 
 [[bin]]
 name = "entity_resolution"
-path = "entity_resolution/main.rs"
+path = "entity-resolution/src/main.rs"
 
 [[bin]]
 name = "session_cut"
-path = "session_cut/main.rs"
+path = "session-cut/src/main.rs"
 
 [[bin]]
 name = "day_summary_eod"
-path = "day_summary_eod/main.rs"
+path = "day-summary-eod/src/main.rs"
 
 [[bin]]
 name = "embedding_index"
-path = "embedding_index/main.rs"
+path = "embedding-index/src/main.rs"
 
 [[bin]]
 name = "document_extraction"
-path = "document_extraction/main.rs"
+path = "document-extraction/src/main.rs"
 
 [[bin]]
 name = "bookmark_enrichment"
-path = "bookmark_enrichment/main.rs"
+path = "bookmark-enrichment/src/main.rs"
 
 [[bin]]
 name = "photo_enrichment"
-path = "photo_enrichment/main.rs"
+path = "photo-enrichment/src/main.rs"
 
 [[bin]]
 name = "credential_refresh"
-path = "credential_refresh/main.rs"
+path = "credential-refresh/src/main.rs"
 
 # ── Mac stream (self_issued_bearer like iOS) ────────────────────────────────
 
 [[bin]]
 name = "mac_ingest"
-path = "mac_ingest/main.rs"
+path = "mac-ingest/src/main.rs"
 
 # ── Google syncs (via_proxy) ────────────────────────────────────────────────
 
 [[bin]]
 name = "google_calendar_sync"
-path = "google_calendar_sync/main.rs"
+path = "google-calendar-sync/src/main.rs"
 
 [[bin]]
 name = "google_gmail_sync"
-path = "google_gmail_sync/main.rs"
+path = "google-gmail-sync/src/main.rs"
 
 # ── Outlook syncs (Microsoft Graph through virtues-api) ─────────────────────
 
 [[bin]]
 name = "outlook_calendar_sync"
-path = "outlook_calendar_sync/main.rs"
+path = "outlook-calendar-sync/src/main.rs"
 
 [[bin]]
 name = "outlook_mail_sync"
-path = "outlook_mail_sync/main.rs"
+path = "outlook-mail-sync/src/main.rs"
 
 # ── Meeting tools (api_key): one transcript row per meeting ────────────────
 
 [[bin]]
 name = "fathom_meetings_sync"
-path = "fathom_meetings_sync/main.rs"
+path = "fathom-meetings-sync/src/main.rs"
 
 [[bin]]
 name = "fireflies_meetings_sync"
-path = "fireflies_meetings_sync/main.rs"
+path = "fireflies-meetings-sync/src/main.rs"
 
 [[bin]]
 name = "granola_meetings_sync"
-path = "granola_meetings_sync/main.rs"
+path = "granola-meetings-sync/src/main.rs"
 
 # ── Weather (Open-Meteo, no auth) ───────────────────────────────────────────
 
 [[bin]]
 name = "weather_sync"
-path = "weather_sync/main.rs"
+path = "weather-sync/src/main.rs"
 
 # ── Notion / Strava (via_proxy) ─────────────────────────────────────────────
 
 [[bin]]
 name = "notion_pages_sync"
-path = "notion_pages_sync/main.rs"
+path = "notion-pages-sync/src/main.rs"
 
 [[bin]]
 name = "strava_activities_sync"
-path = "strava_activities_sync/main.rs"
+path = "strava-activities-sync/src/main.rs"
 
 # ── Bookmarks: GitHub (api_key / PAT), X and Instagram (session cookies) ───
 
 [[bin]]
 name = "github_stars_sync"
-path = "github_stars_sync/main.rs"
+path = "github-stars-sync/src/main.rs"
 
 [[bin]]
 name = "x_bookmarks_sync"
-path = "x_bookmarks_sync/main.rs"
+path = "x-bookmarks-sync/src/main.rs"
 
 [[bin]]
 name = "instagram_saves_sync"
-path = "instagram_saves_sync/main.rs"
+path = "instagram-saves-sync/src/main.rs"
 
 # ── Plaid streams (via_proxy with Hosted Link) ──────────────────────────────
 
 [[bin]]
 name = "plaid_accounts_sync"
-path = "plaid_accounts_sync/main.rs"
+path = "plaid-accounts-sync/src/main.rs"
 
 [[bin]]
 name = "plaid_transactions_sync"
-path = "plaid_transactions_sync/main.rs"
+path = "plaid-transactions-sync/src/main.rs"
 
 [[bin]]
 name = "plaid_investments_sync"
-path = "plaid_investments_sync/main.rs"
+path = "plaid-investments-sync/src/main.rs"
 
 [[bin]]
 name = "plaid_liabilities_sync"
-path = "plaid_liabilities_sync/main.rs"
+path = "plaid-liabilities-sync/src/main.rs"
 
 # ── Spotify (the owner's own Spotify app; recent plays between downloads) ───
 
 [[bin]]
 name = "spotify_recent_sync"
-path = "spotify_recent_sync/main.rs"
+path = "spotify-recent-sync/src/main.rs"
 
 # ── One-time import (manual-trigger, no cron) ───────────────────────────────
 
 [[bin]]
 name = "chat_import"
-path = "chat_import/main.rs"
+path = "chat-import/src/main.rs"
 
 [[bin]]
 name = "spotify_import"
-path = "spotify_import/main.rs"
+path = "spotify-import/src/main.rs"
 
 [[bin]]
 name = "amazon_orders_import"
-path = "amazon_orders_import/main.rs"
+path = "amazon-orders-import/src/main.rs"
 
 [[bin]]
 name = "discord_import"
-path = "discord_import/main.rs"
+path = "discord-import/src/main.rs"
 
 [[bin]]
 name = "slack_import"
-path = "slack_import/main.rs"
+path = "slack-import/src/main.rs"
 
 [dependencies]
 virtues = { path = "../virtues-core" }

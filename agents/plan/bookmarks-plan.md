@@ -161,7 +161,7 @@ Left:
 ## 2. Wire the iOS share extension
 
 The extension (`apps/web/src-tauri/gen/apple/ShareExtension/`), the app-side
-drain (`ShareInbox.swift`) and the box arm (`ios_ingest/bookmark.rs`) are
+drain (`ShareInbox.swift`) and the box arm (`ios-ingest/src/bookmark.rs`) are
 built. The extension is in no Xcode target. In order, each step depending on
 the one before:
 

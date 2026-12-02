@@ -276,8 +276,6 @@ semantic resolution plan assigns to conversation resolution.
 
 ## Not in this plan
 
-- The 34 skills whose code and SKILL.md sit in two folders
-  (`google_gmail_sync/` and `google-gmail-sync/`).
 - The thread-to-project and thing-to-object renames (slices 24 and 29 of
   [threads-plan.md](threads-plan.md)).
 - The note writer and the `absorbed` exit

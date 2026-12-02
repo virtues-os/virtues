@@ -52,9 +52,9 @@ fn segmentation_runs_before_scoring() {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .expect("repo root")
-            .join("skills/day_summary_eod/main.rs"),
+            .join("skills/day-summary-eod/src/main.rs"),
     )
-    .expect("read day_summary_eod/main.rs");
+    .expect("read day-summary-eod/src/main.rs");
 
     // Only the call sites, not the comment block that explains all this.
     let pos = |needle: &str| {
@@ -98,9 +98,9 @@ fn gaps_run_after_sleep_before_scoring() {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .expect("repo root")
-            .join("skills/day_summary_eod/main.rs"),
+            .join("skills/day-summary-eod/src/main.rs"),
     )
-    .expect("read day_summary_eod/main.rs");
+    .expect("read day-summary-eod/src/main.rs");
 
     let pos = |needle: &str| {
         src.lines()
@@ -461,9 +461,9 @@ fn attempt_is_recorded_before_the_chain_runs() {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .expect("repo root")
-            .join("skills/day_summary_eod/main.rs"),
+            .join("skills/day-summary-eod/src/main.rs"),
     )
-    .expect("read day_summary_eod/main.rs");
+    .expect("read day-summary-eod/src/main.rs");
 
     let pos = |needle: &str| {
         src.lines()
@@ -491,9 +491,9 @@ fn narration_comes_after_the_day_is_cut() {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .expect("repo root")
-            .join("skills/day_summary_eod/main.rs"),
+            .join("skills/day-summary-eod/src/main.rs"),
     )
-    .expect("read day_summary_eod/main.rs");
+    .expect("read day-summary-eod/src/main.rs");
 
     let pos = |needle: &str| {
         src.lines()

@@ -54,7 +54,7 @@
 //! the wallet nothing and never count.
 //!
 //! The pass leaves those days unstamped: `narrated_at` stays NULL and no
-//! attempt is counted, so the hourly day writer (`skills/day_summary_eod`)
+//! attempt is counted, so the hourly day writer (`skills/day-summary-eod/src`)
 //! offers them as it offers any day it missed. It writes one day an hour,
 //! oldest first, takes any day before yesterday at any hour, and writes
 //! yesterday at the maintenance hour. Its catch-up takes only a day it can

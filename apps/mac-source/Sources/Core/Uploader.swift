@@ -255,7 +255,7 @@ class Uploader {
     /// Upload pending app events + iMessages as ONE batch to the
     /// `mac_ingest` webhook skill, authenticated by this device's iroh key.
     /// The action expects a flat payload with top-level `app_events` /
-    /// `browser_history` / `imessages` arrays (see `skills/mac_ingest`).
+    /// `browser_history` / `imessages` arrays (see `skills/mac-ingest/src`).
     /// `backlog` is true when the next post should go at once: this one
     /// succeeded and a stream filled its batch, so more are probably waiting,
     /// or a 5xx is being narrowed to one message.

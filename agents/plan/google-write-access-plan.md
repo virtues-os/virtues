@@ -60,11 +60,11 @@ Checked against Google's Gmail and Calendar scope pages on 2026-10-31.
 - **Sign-in.** The proxy's Google entry asks for the three scopes above
   (`oauth.rs`, `provider_cfg`). The box pulls the grant through `/exchange` and
   refreshes it through `/refresh`.
-- **Mail sync.** `skills/google_gmail_sync` lists message ids since a cursor
+- **Mail sync.** `skills/google-gmail-sync/src` lists message ids since a cursor
   and stores each message once in `data_communication_email`, labels included
   as they were at fetch time. Nothing updates a row after that, so a message
   archived in Gmail still looks like it is in the inbox on the box.
-- **Calendar sync.** `skills/google_calendar_sync` keeps `data_calendar_event`
+- **Calendar sync.** `skills/google-calendar-sync/src` keeps `data_calendar_event`
   current with a sync token.
 - **Data triggers.** `trigger: new <table>` wakes a skill on new rows
   (`skills/AUTHORING.md`, `virtues-core/src/scheduler/watch.rs`).
