@@ -84,7 +84,12 @@
 		   from the edge on one that does not. MobileShell's dock inset
 		   repeats this sum. */
 		bottom: max(12px, calc(env(safe-area-inset-bottom) - 12px));
-		z-index: 3;
+		/* Above everything the open view draws for itself, a page's
+		   sticky bars included. The chat's composer box (z-index 10)
+		   runs to the bottom edge to keep the bar's room, and under it
+		   the doors took no taps. Menus, sheets and the phone's
+		   full-screen pages (--z-page) still cover the bar. */
+		z-index: calc(var(--z-sticky) + 1);
 		display: grid;
 		grid-template-columns: repeat(var(--door-count), minmax(0, 1fr));
 		height: 52px;
