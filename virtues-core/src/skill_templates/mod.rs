@@ -40,7 +40,7 @@ use sqlx::PgPool;
 // TOML schema
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// One `[[source]]` entry in `actions/sources.toml`. Catalog tile.
+/// One `[[source]]` entry in `skills/sources.toml`. Catalog tile.
 #[derive(Debug, Deserialize, Clone)]
 pub struct Source {
     /// Stable id used as `credentials.key` (kind `source`) and as `[[action]].source.id`.
@@ -325,16 +325,16 @@ fn default_true() -> bool {
 // Two inputs:
 //   - sources.toml — single file, holds only [[source]] rows. Baked at compile
 //     time as a fallback so the binary is self-contained when shipped without
-//     the actions tree. The dev-loop source of truth is the on-disk file;
+//     the skills tree. The dev-loop source of truth is the on-disk file;
 //     `cargo build` re-bakes it on every recompile.
-//   - actions/<name>/manifest.toml — globbed at first access. Each is a
-//     standalone Template document. Folder name supplies `id_prefix` when the
-//     manifest doesn't set it explicitly.
+//   - skill folders — each folder's SKILL.md, read at first access from the
+//     shipped root and the state root (see the module docs). The folder's
+//     name is the skill's `dir`.
 //
 // The loader runs once via OnceLock; subsequent calls hit the cache.
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Compile-time fallback for the source catalog — used when `actions/sources.toml`
+/// Compile-time fallback for the source catalog — used when `skills/sources.toml`
 /// can't be read at runtime (binary shipped without the tree, tests, etc.).
 const SOURCES_TOML: &str = include_str!("../../../skills/sources.toml");
 
@@ -472,12 +472,12 @@ fn catalog_lock() -> &'static RwLock<ParsedTemplates> {
     CATALOG.get_or_init(|| RwLock::new(load_catalog()))
 }
 
-/// Force a re-read of `actions/sources.toml` and every
-/// `actions/*/manifest.toml`. Subsequent `lookup_source` /
-/// `list_sources_sorted` / `reconcile_templates` calls see the new data.
+/// Force a re-read of `skills/sources.toml` and every skill folder's
+/// `SKILL.md`. Subsequent `lookup_source` / `list_sources_sorted` /
+/// `reconcile_templates` calls see the new data.
 ///
-/// Called by the `/api/admin/reconcile` handler after a user (or LLM) edits
-/// a manifest on disk.
+/// Called by the `/api/admin/reconcile` handler after a skill file changes
+/// on disk.
 /// Serializes every reload+reconcile pass (chat setups, admin endpoint, git
 /// import). Reconcile is global and non-transactional; concurrent passes can
 /// interleave GC with upserts. One mutex, one writer at a time.

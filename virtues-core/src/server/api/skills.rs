@@ -959,11 +959,11 @@ pub async fn delete_credential_handler(
 
 /// `POST /api/admin/reconcile`
 ///
-/// Re-reads `actions/sources.toml` + every `actions/<name>/manifest.toml` from
+/// Re-reads `skills/sources.toml` and every skill folder's `SKILL.md` from
 /// disk and upserts `app_skills` rows accordingly.
 ///
-/// This is the LLM-authoring on-ramp: an LLM creates a new action folder,
-/// hits this endpoint, and the action is live without restarting core.
+/// This is the authoring on-ramp: a new skill folder goes live when this
+/// endpoint is called, without restarting the server.
 ///
 /// Response shape: `{ "upserted": <count> }`
 pub async fn admin_reconcile_handler(State(state): State<AppState>) -> Response {
