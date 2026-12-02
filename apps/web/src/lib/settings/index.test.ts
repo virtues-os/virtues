@@ -2,7 +2,7 @@
 // page draws, reads correctly on its own, and is found by the words people
 // type for it.
 import { describe, expect, it } from 'vitest';
-import { LANDING, SECTIONS, SETTINGS, deviceLanding, findSetting, matchSettings, sectionAt, settingsIn, titleOf } from './index';
+import { LANDING, SECTIONS, SETTINGS, deviceLanding, findSetting, matchSettings, sectionAt, settingRank, settingsIn, titleOf } from './index';
 
 describe('the list of settings', () => {
 	it('gives every setting a unique id', () => {
@@ -107,6 +107,19 @@ describe('matchSettings', () => {
 
 	it('ranks a title that starts with the query above a looser match', () => {
 		expect(ids('theme')[0]).toBe('theme');
+	});
+
+	it("finds a page's settings by the page's name", () => {
+		expect(ids('billing')).toEqual(expect.arrayContaining(['subscription', 'balance', 'auto-top-up', 'invoices']));
+		expect(ids('models and spending', 'Iris')).toContain('ai-cost');
+		expect(ids('your data').length).toBeGreaterThan(0);
+	});
+
+	it("ranks a setting's own name above a match on its page's name", () => {
+		expect(settingRank(findSetting('devices')!, 'devices')).toBe(3);
+		expect(settingRank(findSetting('reach')!, 'devices')).toBe(2);
+		const found = ids('devices');
+		expect(found.indexOf('reach')).toBeGreaterThan(found.indexOf('devices'));
 	});
 
 	it('finds nothing for a query that matches nothing', () => {

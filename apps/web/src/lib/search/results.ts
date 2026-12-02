@@ -37,7 +37,7 @@ import { parseRef } from '$lib/utils/refRoutes';
 import { isUntitled } from '$lib/refs/identity.svelte';
 import { namedDays, type NamedDay } from '$lib/search/dates';
 import { matchEntities, type EntityRow } from '$lib/search/entities.svelte';
-import { SETTINGS, titleOf, type Setting } from '$lib/settings';
+import { SETTINGS, settingRank, type Setting } from '$lib/settings';
 import type { BookmarkApi } from '$lib/bookmarks/api';
 
 /**
@@ -169,14 +169,11 @@ function matching(rows: RecentRow[], text: string, limit: number): RecentRow[] {
 		.map((x) => x.row);
 }
 
-/** Settings by match quality, then the order Settings lists them. Unscoped,
- *  only names that start a word with what was typed, so a loose match does
- *  not crowd the records. */
+/** Settings by match quality (`settingRank`, which includes the page's
+ *  name), then the order Settings lists them. Unscoped, only names that start
+ *  a word with what was typed, so a loose match does not crowd the records. */
 function settingsMatching(text: string, assistantName: string | null, minRank: number, limit: number): Setting[] {
-	return SETTINGS.map((setting, order) => {
-		const names = [titleOf(setting.title, assistantName), ...setting.words];
-		return { setting, order, rank: Math.max(...names.map((n) => matchRank(n, text))) };
-	})
+	return SETTINGS.map((setting, order) => ({ setting, order, rank: settingRank(setting, text, assistantName) }))
 		.filter((x) => x.rank >= minRank)
 		.sort((a, b) => b.rank - a.rank || a.order - b.order)
 		.slice(0, limit)

@@ -33,6 +33,15 @@ describe('#settings', () => {
 	});
 });
 
+describe('settings in an unscoped search', () => {
+	it("are found by the name of the page they're on", () => {
+		const settings = scoped('billing').find((g) => g.label === 'Settings');
+		const ids = settings?.rows.map((r) => (r.kind === 'setting' ? r.setting.id : '')) ?? [];
+		expect(ids.length).toBeGreaterThan(0);
+		expect(ids.every((id) => findSetting(id)?.section === 'billing')).toBe(true);
+	});
+});
+
 describe('settingPlace', () => {
 	it("names the page, with the assistant's name where Settings uses it", () => {
 		expect(settingPlace(findSetting('style')!, 'Iris')).toBe('How Iris talks to you');

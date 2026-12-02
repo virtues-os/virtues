@@ -181,19 +181,29 @@ export function settingsIn(section: SectionId): Setting[] {
 }
 
 /**
- * The settings that match what was typed, best first. A setting matches on
- * its title (with the assistant's name filled in) or any of its words, and
- * keeps its best rank; ties keep the page's order.
+ * How well a setting matches what was typed (`matchRank`'s scale). A setting
+ * matches on its title (with the assistant's name filled in), any of its
+ * words, or the name of the page it lives on (`settingPlace`), so "billing"
+ * finds what is on Billing. A match on the page's name ranks at most 2, below
+ * a setting whose own name starts with what was typed. Both the Settings
+ * search field and ⌘K rank settings with this.
+ */
+export function settingRank(setting: Setting, query: string, assistantName?: string | null): number {
+	const names = [titleOf(setting.title, assistantName), ...setting.words];
+	const own = Math.max(...names.map((n) => matchRank(n, query)));
+	const page = Math.min(2, matchRank(settingPlace(setting, assistantName), query));
+	return Math.max(own, page);
+}
+
+/**
+ * The settings that match what was typed, best first, by `settingRank`;
+ * ties keep the page's order.
  */
 export function matchSettings(query: string, assistantName?: string | null, platform?: DevicePlatform | null): Setting[] {
 	const here = SETTINGS.filter((s) => !s.platform || s.platform === platform);
 	const q = query.trim();
 	if (!q) return here;
-	return here.map((setting, order) => {
-		const names = [titleOf(setting.title, assistantName), ...setting.words];
-		const rank = Math.max(...names.map((n) => matchRank(n, q)));
-		return { setting, rank, order };
-	})
+	return here.map((setting, order) => ({ setting, rank: settingRank(setting, q, assistantName), order }))
 		.filter((x) => x.rank > 0)
 		.sort((a, b) => b.rank - a.rank || a.order - b.order)
 		.map((x) => x.setting);
