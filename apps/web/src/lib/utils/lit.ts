@@ -1,8 +1,8 @@
 /**
  * Light up the thing a person came to find, once ($lib/styles/lit.css): a
- * message you jumped to, a cited passage, the setting a search opened. Every
- * "here it is" in the app is this one wash, so a found thing always looks
- * found.
+ * message you jumped to, a cited passage. Every "here it is" in the app is
+ * this one wash, so a found thing always looks found. Settings rows are the
+ * exception: a setting a search opened is scrolled to and not lit.
  */
 import '$lib/styles/lit.css';
 

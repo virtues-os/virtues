@@ -214,7 +214,7 @@ export interface LandingLink {
 	label: string;
 	/** The page it opens. */
 	route: string;
-	/** A row on that page to light when it opens, for a link that names one
+	/** A row on that page to scroll to when it opens, for a link that names one
 	 *  part of a section page (Voice is a row on the assistant's page). */
 	setting?: string;
 }

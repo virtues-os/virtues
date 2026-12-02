@@ -24,7 +24,7 @@
 	import MobileStreamPage from "./MobileStreamPage.svelte";
 	import MobileAudioSettings from "./MobileAudioSettings.svelte";
 	import Fold from "$lib/components/settings/Fold.svelte";
-	import { lightPendingSetting } from "$lib/settings/light";
+	import { scrollToPendingSetting } from "$lib/settings/scroll";
 	import { BUILD, buildLabel } from "$lib/build";
 	import { isIPad } from "$lib/utils/platform";
 	import { boxApiVersion } from "$lib/boxApi";
@@ -855,7 +855,7 @@
 
 	onMount(load);
 	// The landing page's This device links name a part of this page.
-	onMount(() => lightPendingSetting());
+	onMount(() => scrollToPendingSetting());
 	// Notifications are switched on or off in Settings, outside the app, so the
 	// row goes stale the moment the owner leaves to fix it. Re-read on return.
 	onMount(() => {

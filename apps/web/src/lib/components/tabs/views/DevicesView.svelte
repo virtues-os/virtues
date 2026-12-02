@@ -28,7 +28,7 @@
 	import { createResource } from "$lib/utils/resource.svelte";
 	import { isMacOS } from "$lib/utils/platform";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
-	import { lightPendingSetting } from "$lib/settings/light";
+	import { scrollToPendingSetting } from "$lib/settings/scroll";
 	import {
 		kindIcon,
 		kindSentence,
@@ -50,7 +50,7 @@
 	const res = createResource(() => listDevices<DevicesResponse>());
 	const devices = $derived(res.data?.devices ?? []);
 
-	onMount(() => lightPendingSetting());
+	onMount(() => scrollToPendingSetting());
 
 	type Row = { device: Device; line: string; notes: string[] };
 
