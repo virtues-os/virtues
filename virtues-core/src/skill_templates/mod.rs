@@ -345,8 +345,12 @@ const SOURCES_TOML: &str = include_str!("../../../skills/sources.toml");
 ///    location. This is the production path; without it a binary-only deploy
 ///    would have no actions at all (the tree is *not* baked into the binary).
 /// 2. The well-known install location (`/usr/local/share/virtues/skills`,
-///    mirroring where the installer drops `web/`) — used only if it exists, so
-///    dev builds fall through to (3).
+///    mirroring where the installer drops `web/`) — used only if it exists,
+///    and never in a test build. A Mac that runs a server is also where the
+///    tests run, and a test must check the `SKILL.md` files in the checkout
+///    it was built from, not the copies the last release installed.
+///    `make dev` sets `VIRTUES_SKILLS_DIR` to the checkout for the same
+///    reason.
 /// 3. In a debug build, the in-tree `skills/` relative to this crate
 ///    (`paths::dev_checkout`), so `cargo run`/tests work regardless of the
 ///    user's CWD. A release build names (2) even when it is missing.
@@ -360,7 +364,7 @@ pub fn shipped_root() -> std::path::PathBuf {
         return std::path::PathBuf::from(dir);
     }
     let installed = std::path::PathBuf::from(WELL_KNOWN_SKILLS_DIR);
-    if installed.is_dir() {
+    if !cfg!(test) && installed.is_dir() {
         return installed;
     }
     crate::paths::dev_checkout(ACTIONS_DIR_FROM_CORE).unwrap_or(installed)

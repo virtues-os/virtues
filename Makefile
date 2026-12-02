@@ -294,7 +294,15 @@ dev-core: ## Run virtues-core on the host (HTTP :8000, auto-migrates + prod-seed
 # The dev server's page dials the box's sockets through its proxy, which
 # passes the page's Origin as sent (apps/web/vite.config.ts). The box lists
 # that origin for the page socket alone; its terminal refuses it.
+# The two skill folders are named outright because on a Mac that also runs
+# an installed server, core would otherwise find that server's folders
+# (/usr/local/share/virtues/skills, /usr/local/var/virtues/skills): the dev
+# server would load the last release's skills instead of this checkout's,
+# and could not write per-box skill state at all. Skill programs inherit both
+# (skill_runner's env allowlist).
 	@RUST_LOG="$(RUST_LOG),noq_udp=error" \
+	VIRTUES_SKILLS_DIR="$(CURDIR)/skills" \
+	VIRTUES_SKILL_STATE_DIR="$(CURDIR)/data/skills" \
 	SQLX_OFFLINE="$(SQLX_OFFLINE)" \
 	VIRTUES_DEV_SKIP_SETUP="$(VIRTUES_DEV_SKIP_SETUP)" \
 	VIRTUES_PUBLIC_ORIGINS="http://localhost:$(DEV_WEB_PORT),http://127.0.0.1:$(DEV_WEB_PORT)" \

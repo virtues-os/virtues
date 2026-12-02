@@ -279,7 +279,11 @@ pub fn models_dir() -> PathBuf {
 /// 1. The env var `var`, when it is set and non-empty. The installer writes
 ///    `STORAGE_PATH` and `VIRTUES_SKILL_STATE_DIR`; the others are for tests
 ///    and odd layouts.
-/// 2. `name` under the state root, when the state root exists.
+/// 2. `name` under the state root, when the state root exists, except in a
+///    test build. Tests run on the same Mac as an installed server, whose
+///    state root the test process cannot write and must not change, so a
+///    test resolves every state path the way it does on a machine with no
+///    server.
 /// 3. In a debug build only, `name` under the checkout's gitignored `data/`
 ///    folder ([`DEV_STATE_ROOT`]), resolved against virtues-core's source
 ///    folder, so `make dev`, `cargo test` and a skill binary run from any
@@ -301,7 +305,7 @@ pub fn models_dir() -> PathBuf {
 /// working directory.
 pub fn state_path(var: &str, name: &str) -> PathBuf {
     let root = data_dir();
-    let on_a_server = root.is_dir();
+    let on_a_server = !cfg!(test) && root.is_dir();
     let dev = dev_checkout(DEV_STATE_ROOT).map(|d| d.join(name));
     pick(std::env::var_os(var), &root, on_a_server, name, dev)
 }
