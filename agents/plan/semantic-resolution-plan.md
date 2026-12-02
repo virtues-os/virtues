@@ -402,6 +402,12 @@ One skill per job, across sources (decision 16):
 Cutting conversations, ids and entity matching stay in code, because they
 must give the same answer every time.
 
+On 2026-12-01 the project owner asked for the written half to join this
+stage and for entity resolution to run before it. [resolution-pipeline-plan.md](resolution-pipeline-plan.md) proposes the
+order: entity resolution and sessionize become skills, and one pass per
+conversation replaces conversation resolution's loop and
+`semantic-resolution-written`. Read it before changing this table.
+
 ## Messages and email
 
 Semantic resolution reads what you write as well as what you say (decision
