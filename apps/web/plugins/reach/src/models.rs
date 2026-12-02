@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase")]
 pub struct PairRequest {
   /// Box address as typed by the user: `10.0.0.5`, `10.0.0.5:8000`,
-  /// `adam.local`, or a full `http://…:8000`. Normalized before use.
+  /// `my-server.local`, or a full `http://…:8000`. Normalized before use.
   pub server: String,
   /// The 6-digit pair code (spaces allowed).
   pub code: String,
