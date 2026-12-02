@@ -1,339 +1,135 @@
 # Tasks: your to-dos and requests to the assistant
 
-**Status:** Rewritten 2026-10-21. The list, the two task tools and Hand to
-assistant are built on `wave` (`20c0f35f5`, `a7a2df843`). Slice 1 (requests
-running in the background, `5d9e3a1e8`) and slice 2 (the page rebuilt around
-what they produce, and the spending limits in Settings) are built on `wave`
-and not yet on `staging`. What is left is under Later and Open.
+**Status:** Open. A task is the owner's own to-do, and that is all the code
+has: the list, the two task tools, main links, history, recurrence, time and
+reminder rows are built. Requests to the assistant were built in October 2026
+and removed on 2026-11-29 (migration 0123). What is left is under Later.
 
 **Removed 2026-11-29:** agent tasks are gone, and a prompt that starts itself is a skill with a trigger. Requests to the assistant and Hand to assistant went with them, as [record/skill-rename.md](../record/skill-rename.md) records.
 
-## Why the first version fell short
+The pages tasks are drawn on belong to two other plans:
+[inbox-tasks-threads-plan.md](inbox-tasks-threads-plan.md) (the Tasks door
+and what enters the Inbox) and [inbox-list-plan.md](inbox-list-plan.md) (the
+List, the task page and the Table, Calendar and Map views). A task's main
+link is in [threads-plan.md](threads-plan.md#the-rule-for-task-homes).
 
-The first version shipped a list shaped like Apple Reminders, with an
-assignee column for the assistant. On a running box it has these problems:
+## What the code has
 
-- **Assistant tasks never run.** Background runs were left for a later slice,
-  so a task assigned to the assistant does nothing until the owner opens a
-  chat about it. Hand to assistant opens a new chat tab with the task id
-  typed into the owner's own message.
-- **The result has nowhere to go.** When the assistant finishes, the answer is
-  a history line or a chat message. The person who asked "how did my sleep
-  track caffeine last month" wants that answer as prose or a chart, and has to
-  go looking for it.
-- **The assistant's work is hidden by default.** The page opens on **Mine**,
-  which hides every assistant task.
-- **The detail is a form.** Boxed inputs, the browser's date and time pickers,
-  a `<select>` for project, and the title drawn twice.
-- **Every fact is a grey pill,** and an overdue task turns its header and its
-  pill red. That breaks the rule that nothing gets louder.
-- **Tasks crowd the sidebar.** Recent blends tasks with chats and pages, so a
-  handful of tasks pushes the owner's pages out of it.
-- **Nothing says where the work ran,** on the owner's server or at a model
-  provider.
+- **The row.** `app_tasks`: title, notes, `status` (`open`, `active`, `done`,
+  `dismissed`), `due_on` (the deadline, a day), `planned_at` (the time on the
+  calendar, migration 0120), `origin` (`owner`, `chat`, `assistant`),
+  `source_url` (the record it came from), `sort_order` and `closed_at`.
+- **Main link.** At most one of `thread_id`, `person_id`, `place_id`,
+  `org_id`, `thing_id` (`app_tasks_one_home_check`). Other links are rows in
+  `app_task_links`. The code and the API still say "home" and `also_about`.
+- **History.** Every write goes through `api::tasks`, which changes the row
+  and appends to `app_task_events` in one transaction, signed `owner` or
+  `assistant`. The history is append-only.
+- **The assistant's tools.** `create_task` and `update_task`
+  (`tools/tasks.rs`), signed `assistant` and tagged with the chat. Neither
+  asks first.
+- **Recurrence.** `recur_every` and `recur_unit`. Finishing a task opens the
+  next occurrence, so one is open at a time and a missed one never piles up.
+- **Time.** `duration_minutes`, which your server estimates for a task made
+  without one (`is_duration_estimated`, migration 0109, with a switch in
+  `app_assistant_profile.is_estimating_task_time`).
+- **Reminder rows.** `app_task_reminders` (migration 0110). A task with a
+  reminder to come leaves the Inbox until then. Nothing sends a notification
+  from these rows.
+- **Triage.** `is_triaged` (migration 0112) says the owner accepted a task
+  with no place as it is.
+- **Routes.** `GET` and `POST /api/tasks`, `GET` and `PATCH /api/tasks/:id`,
+  and `/notes`, `/events` and `/reminders` under a task
+  (`server/api/tasks.rs`).
+- **The web app.** `/tasks` is `TasksView`, which draws `InboxView` with
+  `home="tasks"`: List, Table, Calendar and Map over every open task.
+  `/task/{id}` is `TaskView` around `TaskDetail`. New task is one dialog
+  (`NewTaskDialog`), opened by ⌘⇧E. Notes use the chat composer's editor
+  (`tasks/TaskComposer.svelte`), and dates take plain language
+  (`tasks/due.ts`). In the list, j and k move, x finishes, c adds.
+- **Order.** A task dragged within a section of the list keeps its place
+  (`reorderValues` in `lib/inbox/items.ts`, `moveTask` in
+  `InboxView.svelte`).
+- **Tasks from what you say or write.** `skills/spoken-requests` adds a
+  task when you ask aloud ("remind me to …") with the recording as its
+  source, and offers one as a suggestion when it is unsure.
+  `skills/semantic-resolution` offers a task from a message or email
+  conversation when it reads it, and never adds one itself.
+- **The chat prompt.** `tasks_line` in `api/circumstances.rs` tells the model
+  how many tasks are open, past their day and due today. No person sees
+  that line.
 
-## What the page is for
+## What was removed with requests
 
-One page holds two kinds of item:
+A request was a task assigned to the assistant. A worker ran it in the
+background in a chat of its own and left the answer on the task as Ready for
+the owner to accept. Migration 0123 deleted every such task with its work
+chat, dropped `assignee`, `result`, `result_url`, `chat_id`, `next_run_at`
+and `attempts` from `app_tasks`, dropped the `ready` status, and dropped the
+two request spending limits from `app_assistant_profile`. The worker
+(`crate::task_runner`), Hand to assistant and the Ready, Working and To-dos
+page went in the same change.
 
-- **To-dos** are the owner's own. They stay as light as Reminders: type a
-  line, press Return, tick it off.
-- **Requests** are things the owner asked the assistant to do. A request is a
-  question with an answer. The assistant works on it in the background and
-  brings back a **result**: a few paragraphs, a chart from the owner's data,
-  or a page it drafted.
-
-A request moves through a short lifecycle, shown on the page:
-
-| State | Status value | Means |
-|---|---|---|
-| Queued | `open` | waiting to run, now or at its time |
-| Working | `active` | a run is in progress |
-| Ready | `ready` | the result is waiting for the owner |
-| Done | `done` | the owner accepted it |
-| Dismissed | `dismissed` | the owner dropped it |
-
-**Ready** is the new state, and it is what the page is for. The assistant
-never marks its own request done. It marks it ready, and the owner closes it
-by accepting the result. Ready also covers "I need something from you": the
-result says what is missing, and the owner answers by replying.
-
-To-dos keep `open`, `done` and `dismissed`. Their rows have no Working or
-Ready state.
-
-### What each persona gets
-
-| Persona | What the page gives them |
-|---|---|
-| Narrative seeker | results written as prose, on the request itself |
-| Quantified self | requests that come back as charts from their own data |
-| Tech prosumer | ask, close the laptop, come back to finished work |
-| Recovery | no red, no overdue alarm, no counts, no streaks |
-| Data sovereign | every request says which model did the work and who paid |
+Do not rebuild it as a kind of task. Work your server does by itself is a
+skill with a trigger and a `limit:` ([skill-shape.md](../build/skill-shape.md)).
 
 ## What stays out
 
-The test for every feature is still: would someone who uses Apple Reminders
-miss it? Requests are the one exception, and they are the reason the page
-exists.
+The test for a feature is whether someone who uses Apple Reminders would
+miss it.
 
-No priorities, labels, estimates, boards or subtasks. Assignees are the owner
-and the assistant, and nobody else. No badges, counts or nagging: the sidebar
-entry never shows a number, and an overdue to-do never turns red.
+- No priorities, labels, boards or subtasks.
+- No assignees. A task is the owner's.
+- No badges, counts or nagging. The sidebar's Tasks row never shows a
+  number, and a task whose day has passed never turns red.
+- No delete. A task leaves the list as done or dismissed. The one row the
+  server deletes is the untouched next occurrence of a recurring task when
+  the finished one is reopened.
 
-## The object
+### What each persona gets
 
-The facts from the first version stay as they are: title, notes, assignee,
-status, due, project, origin, source, and the signed, append-only history in
-`app_task_events`. This version adds:
+| Persona | What tasks give them |
+|---|---|
+| Narrative seeker | a task names the record it came from, and its history reads as plain lines signed by who acted |
+| Quantified self | each task carries its Time, and their tasks show as a Table, a Calendar and a Map |
+| Tech prosumer | New task from anywhere with ⌘⇧E, keys in the list, and a task made by asking aloud |
+| Recovery | no red, no overdue alarm, no counts, no streaks, and a missed recurring task never piles up |
+| Data sovereign | every change to a task is in its history, signed by the owner or the assistant |
 
-| Fact | Values | Notes |
-|---|---|---|
-| **Status** | adds `ready` | only on requests |
-| **Result** | markdown, optional | set when a run finishes. Rendered with the chat's prose and chart blocks |
-| **Result URL** | optional app URL | a page or site the run made, using the ref URL convention |
-| **Chat** | optional chat id | the request's own work chat, created by its first run and reused by every later run |
-| **Next run at** | timestamp, optional | when the worker may pick the request up. Null means it never runs on its own |
-| **Attempts** | integer | failed runs in a row. Reset by a successful run |
+## Later
 
-A request is a task with `assignee = 'assistant'`. There is no separate
-table.
+None of these is built.
 
-### When a request runs
-
-- A request with a date and time (`due_at`) runs at that time. "Check
-  tomorrow at 9 whether the reply came in" means exactly that.
-- A request with only a date, or with no date, runs as soon as it is queued.
-  The date says when the owner wants the answer, not when to start.
-- Handing a to-do to the assistant queues it.
-- Replying to a ready request appends the reply as a note, sets the status
-  back to `open`, and queues it again in the same chat.
-
-## Data
-
-One migration, claimed with `make migration NAME=task_requests`:
-
-- Add `ready` to the `status` CHECK. `closed_at` stays null for `ready`,
-  because a ready request is not closed.
-- Add `result text`, `result_url text`, `chat_id text REFERENCES
-  app_chats(id) ON DELETE SET NULL`, `next_run_at timestamptz` and
-  `attempts integer NOT NULL DEFAULT 0`.
-- Add a partial index for the worker:
-  `(next_run_at) WHERE assignee = 'assistant' AND status = 'open' AND next_run_at IS NOT NULL`.
-
-**Trap: existing assistant tasks must not all start at once.** The migration
-leaves `next_run_at` null on every existing row. Code sets `next_run_at` only on
-new requests and on hand-overs and replies after the migration. Without
-this, every assistant task on a box starts a model run, and charges, the
-minute the upgrade lands.
-
-The migration also adds `app_ai_calls.chat_id` back (0011 had dropped it
-because nothing wrote it). Chat turns and headless runs now record the chat
-for every call, and each request has one chat, so a request's cost is the
-sum over its chat. The same rows carry `model` and
-`route` (`wallet` or `byo`), which is where the page's "where it ran" line
-comes from.
-
-Register the new columns in `sql_catalog.rs` with the rest of `app_tasks`.
-
-## Slice 1: requests run in the background
-
-### One headless agent loop
-
-`agent::headless::run_headless` runs one pass of the loop from a
-`HeadlessJob`: chat, model, prompt, tools, a spend ceiling and the AI-call
-attribution. It loads the chat, posts the person's message and the reply,
-and records every call. `agent::skill_runner` builds a job from a skill
-row; `crate::task_runner` builds one from a request.
-
-### The worker
-
-`crate::task_runner`, started next to the skill cron scheduler, checks
-once a minute, and straight after each run, for requests where `status = 'open'`, `assignee = 'assistant'`
-and `next_run_at <= now()`. It runs one request at a time.
-
-For each request:
-
-1. Set `active`, signed `assistant`, in one transaction with the event, the
-   same way every task write goes through `api::tasks`.
-2. Create the request's chat on its first run. The opening message carries
-   the title and notes. A later run opens with the owner's notes since the
-   last run. The chat belongs to the request, so `list_chats` leaves it out.
-3. Run the loop on the Standard slot, because the result is prose the owner
-   reads, with the request tool set (`get_tools_for_request`: read, search,
-   compute, pages and the two task tools, without `sql_write`). The tool
-   context carries the chat id and the task id, so every tool call lands in
-   the history signed `assistant`, and the permission gate lets it through
-   as it does a skill run.
-4. On success: store the final assistant message as `result`, set `ready`,
-   reset `attempts` and clear `next_run_at`. The assistant can set
-   `result_url` through `update_task` when it made a page.
-5. On a model or tool failure: increment `attempts`, keep `open`, and set
-   `next_run_at` with a backoff. After three failures, set `ready` with a
-   result that says what failed and what the owner can do.
-6. When the per-run ceiling stops the run: set `ready` with what it had,
-   plus a line naming the limit and asking the owner to reply to continue.
-   A ceiling is not a failure, the same distinction `SkillRunStatus` draws.
-7. When the daily ceiling is reached, nothing starts. Requests stay queued
-   until the day's spend falls under it.
-
-A request left `active` with a work chat when the server stops goes back in
-the queue on the next start. A request the owner dismisses or takes back
-during a run keeps their change; the run's answer becomes a note.
-
-**A request cannot start another request.** Tasks created during a run are
-created for the owner, and `update_task` from a run cannot assign a task to
-the assistant. Without this guard, a run that creates a request can keep
-the worker busy, and spending, indefinitely.
-
-### Limits
-
-Request runs have a ceiling per run and a ceiling per day across all
-requests, counted on wallet spend (BYO calls report no cost). They are
-columns on `app_assistant_profile` (migration 0060), $0.50 a run and $2 a
-day by default, and the owner sets them in Settings under Assistant. The
-worker reads them before every run.
-
-### Changes to the tools and the chat side
-
-- `update_task` gains `ready` with `result`, and `result_url`. Only the
-  assistant can set `ready`, and it can never set `done` on a request.
-- **Hand to assistant** no longer opens a chat. It sets the assignee,
-  queues the request, and the row shows Queued at once.
-- A chat that creates a request with `create_task` queues it the same way.
-  The chat's task card shows the request's state and links to the page.
-- The chat prompt's tasks line (`tasks_line` in `api/circumstances.rs`)
-  adds ready requests to its counts, so "what came back?" needs no query.
-
-### What slice 1 does not change
-
-Slice 1 kept the old layout, with a Queued, Working or Ready chip on a
-request row. Slice 2 replaced it.
-
-## Slice 2: the page
-
-### Layout
-
-One page, top to bottom, with no Mine / Assistant / All tabs:
-
-1. **Ready.** Each ready request shows its title and its result in the
-   chat's prose style. Charts and code blocks render as they do in chat. A
-   result URL shows as a ref card. Two actions: **Accept**, which sets
-   done, and **Reply**, which opens an inline composer under the result and
-   queues the request again.
-2. **Working.** Queued and active requests. An active one's mark breathes,
-   and it shows one line on where the work runs: the model's display name,
-   then "through Virtues" for the wallet, or for BYO "on your server" at a
-   loopback address, "on your network" at a private one, and "on your own
-   account" otherwise. The task API reads the model, the purse and the
-   wallet spend from the request's work chat (`RUN_COLUMNS` in
-   `api/tasks.rs`). A request that is open but not queued (one from before
-   requests ran on their own) reads "Not started" and has a Start action.
-3. **To-dos.** Dated to-dos first, in date order, then undated ones. The
-   date is muted text at the end of the line ("Tomorrow", "Friday", "2 days
-   ago"). Past ten to-dos they group under Earlier, Today, Coming up and No
-   date. Nothing is red.
-4. **Done,** folded. It holds accepted requests, finished to-dos and
-   dismissed items, newest first.
-
-The add row stays at the top. A line typed there is a to-do. Pressing
-⌘Return instead of Return makes it a request.
-
-The page reloads the list every four seconds while a request is queued or
-running, every thirty otherwise, and whenever the window comes back into
-view.
-
-### Rows
-
-- To-do row: checkbox, title, muted date, and the project name in muted
-  text when there is one.
-- Request row: the Virtues mark in place of the checkbox, title, and a
-  status word (Queued, Working, Ready) in muted text.
-- No pills anywhere on the page.
-
-### Detail, in place
-
-Clicking a row opens it under itself, as now, but with no form fields:
-
-- The title edits in place in the row.
-- Notes use the chat composer's editor (`createComposer`, wrapped in
-  `tasks/TaskComposer.svelte`), and save on Return or on leaving the field.
-  A request still with the assistant also has a field for a note its next
-  run reads.
-- Due and project are text buttons ("Tomorrow · Kitchen remodel") that open
-  small popovers. The date popover takes the same plain-language input as
-  the add row (`tasks/due.ts`), with a calendar under it.
-- For a request, a line says which model ran it, who paid, and the wallet
-  spend so far. History is a quiet timeline under that, with a link to the
-  work chat on each entry the assistant made there.
-
-### Keyboard
-
-j and k move between rows. x completes a to-do or accepts a ready request.
-e edits the title. ⌘Return on a to-do hands it to the assistant. Escape
-closes the detail.
-
-### Sidebar
-
-Tasks leave Recent. `recents.svelte.ts` stops blending tasks, and the
-`?task=` links stay for anything that already points at one. The Tasks entry
-in Home stays, with no count.
-
-### Mobile
-
-The same order on the phone. Accept and Reply sit under the result, always
-visible, and the reply field has a Send button because a phone's Return
-breaks the line. A phone has no ⌘Return, so a to-do goes to the assistant
-from its detail.
-
-## Later: designed for, not built
-
-None of these changes the object; each adds columns or a producer.
-
-- **Reminders.** A to-do with a time or a place notifies on the phone. iOS
-  region monitoring allows 20 regions, so place reminders can fire as local
-  notifications without the APNs signer in
-  [reminders-plan.md](reminders-plan.md).
+- **Reminders that reach the phone.** The rows exist and nothing sends
+  ([reminders-plan.md](reminders-plan.md)). iOS region monitoring allows 20
+  regions, so a reminder by place can fire as a local notification without
+  the APNs signer.
 - **Synced sources.** Apple Reminders through EventKit, Google Tasks, and
   possibly checkboxes in pages. One-way, keyed by `(source, external_id)`:
   closed at the source means closed here, closed here stays closed, and the
-  source owns the title and date until the owner edits them here.
-- **Capture from the record.** To-dos heard in transcripts or read in
-  messages arrive as tentative rows and lapse if nothing confirms them. This
-  adds a `confidence` column and a `lapses_on` date.
-- **Recurring requests.** "Every Sunday, summarize my week" is a skill
-  today. The two were compared on 2026-11-21, and
-  [archive/task-skill-site-plan.md](../archive/task-skill-site-plan.md) (slice D) has the
-  result: it shows as one task here, and the skill keeps running it.
-
-## Open
-
-- **Default spending limits.** New boxes start at $0.50 a run and $2 a
-  day (migration 0060's column defaults). Confirm or change both.
-- **Whether Ready gets a sidebar mark.** A count is ruled out. A plain dot on
-  the Tasks entry while something is ready might be acceptable. Decide after
-  using the rebuilt page.
-- **Drag to reorder** is still not built. If it is, it applies to undated
-  to-dos only, since dates decide the rest of the order. `sort_order` already
-  exists.
+  source owns the title and date until the owner edits them here. The phone
+  already sends reminders in its EventKit payload, and
+  `skills/ios-ingest/src/eventkit.rs` skips them.
+- **Tentative tasks that lapse.** The first design had tasks read from the
+  record arrive as tentative rows with a `confidence` column and a
+  `lapses_on` date. Neither column exists. Suggestions do that job today: an
+  unsure task waits in the Inbox as a suggestion and withdraws itself.
 
 ## Decided
 
-Settled 2026-10-20 and still in force:
+2026-10-20, still in force:
 
-- Hand to assistant never reuses an old chat. In this version the request
-  gets its own work chat instead of a new chat tab.
-- When the owner finishes a to-do the assistant created, the assistant is
+- When the owner finishes a task the assistant created, the assistant is
   not told. The history records it.
-- The mobile drawer keeps its search pill. Only the desktop Home list lost
-  Search.
-- Quick add is ⌘⇧E, because ⌘⇧T is New temporary chat.
+- The mobile drawer keeps its search. Only the desktop sidebar lost Search
+  as a row; it is the ⌘K palette there.
+- New task is ⌘⇧E.
 - A deleted project leaves its tasks with no project.
-- There is no delete. A task leaves the list as done or dismissed.
+- There is no delete.
 
-Settled 2026-10-21:
+2026-10-21: the Mine, Assistant and All tabs go away. The two decisions of
+that day about requests (runs in the background, ending at `ready`) were
+undone on 2026-11-29.
 
-- Requests run in the background, and the assistant ends a run at `ready`,
-  never `done`.
-- Background runs come before the page rebuild.
-- The Mine / Assistant / All tabs go away.
+2026-11-29, the owner: agent tasks are removed, and a prompt that starts
+itself is a skill with a trigger.

@@ -48,7 +48,7 @@ converged into editable pages.
 ## Inline refs render as links
 
 The first design made the inline density a filled pill. The citations work
-(see [projects.md](projects.md)) split it by surface: a pill where a ref is a
+(see [researcher.md](researcher.md#citations-are-refs)) split it by surface: a pill where a ref is a
 token you inserted (the composer, the page editor), a Wikipedia-style link in
 rendered output, because citations recur often in prose and should not stand
 out from the text.
@@ -79,7 +79,7 @@ Citations use the ref system and have no separate renderer. The model cites a cl
 emitting an ordinary markdown link to the `ref` a tool returned, and the ref
 system renders it. The reasoning, and the decision that every retrieved record
 gets its own viewer so no citation dead-ends, is in
-[projects.md](projects.md#citations-are-refs).
+[researcher.md](researcher.md#citations-are-refs).
 
 ## What this work did not change
 

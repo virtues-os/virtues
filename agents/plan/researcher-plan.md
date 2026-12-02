@@ -1,11 +1,11 @@
 # Researcher: what is left
 
-The researcher work over projects was planned 2026-07-20. The corpus (D1),
-reading and annotation (D2), sending a highlight to a page (D4.1), the
-decisions they rest on, and the OCR spike are recorded in
-[record/researcher.md](../record/researcher.md). Projects themselves are in
-[record/projects.md](../record/projects.md). This plan lists the rest. Delete
-it when the list is empty.
+**Status:** Partly built. Everything below is unbuilt unless it says
+otherwise. Delete this plan when the list is empty.
+
+What was built (the corpus, reading and annotation, sending a highlight to a
+page) and the decisions behind it are in
+[record/researcher.md](../record/researcher.md).
 
 ## D2: two annotation items
 
@@ -25,7 +25,8 @@ it when the list is empty.
 4. **Citekeys** (`author2026word`) with collision suffixes.
 5. **References view:** the project's documents as a bibliography grid
    (UniversalDataGrid): authors, year, title, venue, status.
-6. **BibTeX export** (`GET /api/projects/:id/bibtex`) and copy-citekey.
+6. **BibTeX export** (`GET /api/threads/:id/bibtex`, since a project's API
+   is under `/api/threads` in code) and copy-citekey.
 7. **Dedup:** SHA-256 (exists) plus a DOI match, shown as "already in Drive".
 
 ## D4: the rest of the reading-to-writing path
@@ -35,9 +36,8 @@ it when the list is empty.
 2. Polish: keyboard shortcuts for colors, item counts, empty states that show
    how highlight-to-page works.
 
-## Sequencing and risks
+## Risks
 
-- D3 and the D2/D4 remainders are each useful on their own.
 - **Quote landing can miss** when the extractor's text and pdf.js's text
   differ too much. Fallback: land on the page only; tune the snippet length.
 - Citekey quality depends on the metadata heuristics; the edit form is the
@@ -49,9 +49,10 @@ it when the list is empty.
   model cites by name ("per Smith 2024, p. 6") instead of by filename.
 - **Trash:** a project item whose file is in the trash should show an "in
   trash" chip and be excluded from scope resolution.
-- **Shared pages:** `shared_file_download` checks that the file belongs to
-  the shared page. Confirm that `?page`/`q` params pass through and that no
-  chunk or annotation data leaks through share tokens.
+- **Shared pages:** the per-page share routes this question was about are
+  gone. A shared page is now a frozen bundle
+  ([publishing-plan.md](publishing-plan.md)). Confirm that no chunk or
+  annotation data is written into a bundle.
 - Highlights that span a page boundary: disallow in v1 (anchors are per page).
 - Add-to-project: drag and drop, plus an "add from Drive" picker, which ships
   if it is trivial and otherwise right after.
@@ -61,12 +62,14 @@ it when the list is empty.
 - **Room briefing.** Only the owner ever writes `current_status`. The design
   was an automatically maintained summary of the project's state, fed by the
   novelty engine (designed, not built), shown on Home.
-- **Map.** The explicit-ref concept graph shipped as a "Mentions" filter on
-  the member grid. The designed tab (hubs = key texts, orphans = materials
-  nothing references yet) did not.
+- **Map.** The explicit-ref graph is built (`threads::thread_graph`,
+  `GET /api/threads/:id/graph`) and the project page reads it for its links.
+  A "Mentions" filter on the member grid was not found in the code. The
+  designed tab (hubs = key texts, orphans = materials nothing references yet)
+  did not ship.
 - **Smart membership.** "Everything tagged X" or "everything referencing
-  [@Person]" as a rule instead of hand-filed items. Tags exist and are the
-  intended input.
+  [@Person]" as a rule instead of hand-filed items. Tags were the intended
+  input; no tag table or column was found in the schema.
 - **Watch.** Change detection and re-fetch for external materials. Nothing
   fetches a project's external material today; the box's URL fetcher
   (`virtues-core/src/fetch`) serves bookmarks.
@@ -74,11 +77,9 @@ it when the list is empty.
 ## Out of scope for v1
 
 A whiteboard or spatial canvas; OCR and the VLM document parsers (see the
-record); Crossref or other network metadata (possible later as opt-in);
-URL/YouTube snapshot ingestion (separate work); a Zotero/BibTeX importer
-(soon after; the schema can receive it); literature discovery (Elicit's
-corpus); audio overviews and studio artifacts; automatic NER concept maps
-(prose entity resolution is paused); linking successive drafts of a
-manuscript; chunks in ⌘K global search; a server citation stream event; and
-unifying chat attachments with Drive (its own project: it touches the message
-parts schema and every client).
+record); Crossref or other network metadata; URL/YouTube snapshot ingestion;
+a Zotero/BibTeX importer (the schema can receive it later); literature
+discovery; audio overviews; automatic NER concept maps; linking successive
+drafts of a manuscript; chunks in ⌘K global search; a server citation stream
+event; and unifying chat attachments with Drive, which touches the message
+parts schema and every client.

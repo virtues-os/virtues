@@ -1,6 +1,6 @@
 # Phase 1 — the identity spine + the Devices version panel
 
-The first, cheapest, zero-risk step of [the update manifold](update-manifold-plan.md).
+The first, cheapest, zero-risk step of the update manifold.
 No behavior change, no gating — just make **every artifact state its identity**, get
 each device to **report it to the box**, and **show the fleet on the Devices page**.
 

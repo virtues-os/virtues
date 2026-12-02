@@ -1,7 +1,8 @@
 # Resolution pipeline: from a new record to its subjects and projects
 
-**Status:** Decided 2026-12-01. Slices 1 and 2 are built on wave and have
-not run on a server. The nine decisions are the project owner's; the slices
+**Status:** Decided 2026-12-01. All seven slices are built on wave and have
+not run on a server. The evaluation's model half ran once on invented
+conversations (slice 7). The nine decisions are the project owner's; the slices
 are proposed.
 
 This plan puts the work that runs after a record arrives into one ordered
@@ -72,20 +73,20 @@ one-line reason (migration 0136).
 |---|---|---|---|
 | Entity resolution: records to people, places and organizations in `wiki_refs` | the `entity-resolution` skill (slice 1; a tokio loop every 15 minutes before it) | after each sync that writes its inputs, and daily | none |
 | Sessionize: messages, email and AI chats cut into conversations, audio cut from a finished day | the `session-cut` skill (slice 2; a tokio loop every 15 minutes before it) | after entity resolution, after a chat import, and every 15 minutes | none |
-| Titles, summaries, headings, `continues` links and filing into projects | the same skill, `sessionize/summaries.rs`, on its 15-minute schedule only | a closed conversation with three or more turns, 25 every 15 minutes | Lite |
-| Requests said out loud ("Virtues, …", "remind me") | the skill `semantic-resolution` | each new transcript | Lite agent, may add tasks |
-| Tasks a message or email conversation may hold | the skill `semantic-resolution-written` | an hour after a conversation goes quiet | Lite agent, may only suggest |
-| Audio conversations | cut from a finished day with no title (`sessionize/audio.rs`); the day pass reads their stitched chunk summaries | nightly | none for the session itself |
+| Titles, summaries, headings, `continues` links, filing into projects, and the tasks a message or email conversation may hold | the `semantic-resolution` skill (slice 3; before it, the conversation loop titled and the skill `semantic-resolution-written` looked for tasks) | an hour after a conversation goes quiet, and again as it grows, 25 of each kind every 15 minutes | Lite, one call with no tools; tasks are only offered |
+| Requests said out loud ("Virtues, …", "remind me") | the skill `spoken-requests` (named `semantic-resolution` before slice 3) | each new transcript | Lite agent, may add tasks |
+| Audio conversations | cut from a finished day (`sessionize/audio.rs`); since slice 5 the `semantic-resolution` skill reads each one with two or more voices like a written conversation; the day pass reads their stitched chunk summaries | nightly, then the next 15-minute pass | Lite, once cut |
 | Article upkeep | the skill `wiki-editor` | hourly, and shipped switched off | Standard |
 
-What is wrong with that:
+What was wrong with it on 2026-12-01, before the slices:
 
 - **A message conversation goes to Lite twice**, once to be titled and once
   to be searched for tasks, with two prompts, two limits and two rows in
-  [privacy-boundary.md](../build/privacy-boundary.md).
+  [privacy-boundary.md](../build/privacy-boundary.md). Slice 3 made it one.
 - **Two timers, one dependency.** The conversation cut reads `wiki_refs` to
   know who was in a conversation (`sessionize/messages.rs`), and entity
-  resolution writes those refs on a different timer.
+  resolution writes those refs on a different timer. Slices 1 and 2 put the
+  cut after entity resolution.
 - **Nothing records what a conversation is about.** A ref says who sent a
   message, who attended an event, where a visit was, or which merchant took
   a payment. A text with David Okafor about picking up the car links to
@@ -95,16 +96,18 @@ What is wrong with that:
   car exactly.
 - **Articles are due by a timer.** An entity article comes due 30 days after
   its last edition. Accepting a note on it changes nothing until then
-  (`wiki_notes::resolve_note` does not touch the article).
+  (`wiki_notes::resolve_note` does not touch the article). Slice 6 made an
+  accepted note ask for the article.
 - **A false comment.** The header of `entity_resolution/mod.rs` says it runs
   inline in a narrative pipeline and not as a cron job. It runs on the
-  15-minute loop.
+  15-minute loop. Slice 1 corrected it.
 - **Late rows are never read by `semantic-resolution-written`.** A data
   watch takes rows whose moment falls after the skill's `watched_through`
   (`scheduler/watch.rs`). A conversation whose moment, an hour after its last
   message, has already passed when its row is written is skipped for good.
   That happens when a Mac sleeps overnight and syncs its messages in the
-  morning.
+  morning. Slice 3 removed the skill; the pass reads the session tables on a
+  schedule, so a late row is read when it arrives.
 
 ## The chain
 
@@ -149,9 +152,8 @@ morning thread pass keep their own triggers and read what the chain wrote.
 
 ### Step 2: session-cut, a skill
 
-- The skill is `session-cut` with `run: session_cut`. A one-word name would
-  put the Rust source in the skill's own folder, which `skills/AUTHORING.md`
-  keeps separate.
+- The skill is `session-cut` with `run: session_cut`, named for what it
+  does.
 - Triggered `after entity-resolution` and `after chat-import`, plus a schedule for
   closing conversations by time (a message conversation closes at night, an
   email thread a day after its last email).
@@ -176,9 +178,13 @@ morning thread pass keep their own triggers and read what the chain wrote.
   is due when it has been quiet for an hour, has three or more turns (two or
   more voices for audio), has not been read since its last turn
   (`summarized_at` is NULL or before `ended_at`), was not tried in the last
-  day, and ended in the last 14 days. The 14 days keep a first sync of years
-  of history from becoming thousands of calls, as `summaries.rs` does today;
+  day, and ended in the last 14 days. A conversation read before is due
+  again when it has grown since and its last read was three hours ago or
+  more, which is decision 5's daily cap. The 14 days keep a first sync of
+  years of history from becoming thousands of calls;
   `virtues summarize-conversations` reaches further back. No rows, no run.
+  The gate is `summaries::due` written in SQL, and a test in `skill_runner`
+  checks that the two agree.
 - **One structured Lite call per conversation**, made by the skill's code,
   with the prompt in the skill folder. The model has no tools. The code
   checks the answer and applies it.
@@ -195,10 +201,18 @@ morning thread pass keep their own triggers and read what the chain wrote.
   project as today, suggestions, and links with reasons. Never a task, and
   nothing that reaches another person. Other people's words are in every
   conversation, so nothing in one is an instruction.
-- **Removed in the same change:** the background pass in
-  `sessionize/summaries.rs` (its code moves into the skill) and
+- **Removed in the same change:** titling in `session-cut` and
   `skills/semantic-resolution-written`. Privacy-boundary rows for message
-  conversations, email and AI chats, and written tasks become one row.
+  conversations, email and AI chats, and written tasks become one row. The
+  read itself stays in `sessionize/summaries.rs`, which the skill's program
+  calls, as `title_again` and `virtues summarize-conversations` do.
+- **The spoken skill's rename** (decision 7) ships with this step, as
+  migration 0150. It moves the row to `spoken-requests` with its runs, state
+  and watch position, and leaves `former_id` empty:
+  `scheduler::skills::current_id` looks a former id up before a current one,
+  so `semantic-resolution` as a former id would send requests for the new
+  pass to the spoken skill. Nothing outside the database held that skill's
+  id.
 
 ### Step 4: links to what a conversation is about
 
@@ -221,12 +235,14 @@ Eastside Auto ("the shop holding the car"), and suggests the task "Pick up
 the car Thursday".
 
 **Storage:** a `wiki_refs` row with `source_table` the session's table,
-`source_id` the session, `role = 'about'`, `resolved_by = 'model'`,
-`occurred_at` the session's start, and `metadata` holding the reason and,
-when it is one exchange, which. The existing unique key on
-`(entity_id, source_table, source_id, role)` stops repeats. A migration
-widens `wiki_refs_entity_type_check` to take `thing`, which becomes `object`
-in slice 29 of [threads-plan.md](threads-plan.md).
+`source_id` the session, `role = 'about'`, `occurred_at` the session's
+start, and the reason and the exchange, when it is one, in the columns
+`reason` and `exchange_id` that migration 0151 adds. `role = 'about'` alone
+marks a model's link: `wiki_refs` has no `resolved_by` (migration 0011
+dropped it) and no `metadata`. The unique index on
+`(entity_id, source_table, source_id, role)` stops repeats. The same
+migration widens `wiki_refs_entity_type_check` to take `object` (migration
+0149 renamed things to objects).
 
 **On the subject's page** the conversation is listed with its reason, worded
 so it reads as your server's judgment and not as an observation, and a
@@ -237,8 +253,9 @@ none, so the list skips them with a warning. Slice 4 adds a Conversations
 section to subject pages that reads `about` links directly, which is simpler
 than giving sessions a day source the day pipeline would then also read.
 
-**Removing one** deletes the ref and records the pair, so a later pass over
-the same conversation does not add it back (decision 6).
+**Removing one** deletes the ref and records the pair in
+`wiki_ref_removals`, so a later pass over the same conversation does not add
+it back (decision 6).
 
 **A re-cut or a deletion** that drops a conversation drops its links, the
 same way it drops the title. `api::deletions` already deletes refs by source
@@ -249,8 +266,16 @@ and needs the session tables added.
 `data_communication_message` refs with roles sender and recipient), so they
 never see an `about` link on a session. The ones that count every ref for a
 subject do see them: the people, places and organizations lists rank by
-`count(*)` over all refs (`api/wiki.rs`). Slice 4 checks each one against
-decision 9.
+`count(*)` over all refs (`api/wiki.rs`). Slice 4 checked each one against
+decision 9. These now leave `about` out: the three list rankings, "Around
+lately" in the chat's circumstances, the day writer's people and its
+ranking in `day_memory`, an event's companions (`dayline/annotate.rs`), the
+day's new subjects, an event's subject dots, search's tie-break and its
+first-seen and last-seen counts, the article dossier's span, silence,
+rhythm, co-subjects and days, the subject page's record feed, and the
+project pass's evidence. These keep them: search's subject filter, the
+wiki editor's fingerprint and the Conversations section. The model's SQL
+catalog and the delete prompt say what `about` means.
 
 ### Step 5: articles marked due by what changed
 
@@ -298,24 +323,53 @@ semantic resolution plan assigns to conversation resolution.
    and the linked-conversation suggestion run in the same skill until slice
    3; its schedule can then slow to hourly, since it only closes
    conversations.
-3. **One pass per conversation.** The skill with the `summaries.rs` call
-   moved in and `tasks` added. `semantic-resolution-written` removed, which
-   closes its late-row gap; the project owner chose on 2026-12-01 to leave
-   that gap until this slice. One privacy-boundary row. The manual line for
-   what is sent.
-4. **About links.** The migration (entity type and the removal table), the
-   candidate finder, the apply step, the Conversations section on subject
-   pages with the reason and Remove, deletions, the reader check (the list
-   rankings first), and the rule changes in the four places decision 4
-   names.
-5. **Audio conversations in the pass.** Step 3 reads each audio session with
-   two or more voices, so a conversation said aloud gets a title, links and
-   suggestions like a written one. A session with one voice (a memo,
-   something playing) is left out.
-6. **An accepted note marks the article due.**
-7. **An evaluation.** Twenty invented conversations, each with the links a
-   person would expect, scored for links made that should not be and links
-   missed. Every fixture is invented (`.claude/rules/fixtures.md`).
+3. **One pass per conversation.** Built. The `semantic-resolution` skill
+   and its program, `tasks` in the answer and offered through the
+   suggestion gate, the re-read rule, the gate and its test, the spoken
+   skill renamed with migration 0150. `semantic-resolution-written` removed,
+   which closes its late-row gap; the project owner chose on 2026-12-01 to
+   leave that gap until this slice. One privacy-boundary row. The manual
+   line for what is sent.
+4. **About links.** Built. Migration 0151 (the `reason` and `exchange_id`
+   columns, `object`, `wiki_ref_removals`), the candidate finder and apply
+   step in `sessionize/about.rs`, the Conversations section on the person,
+   place, organization and object pages with the reason and Remove, a
+   re-cut dropping links with their conversation, the reader check, and the
+   rule changes in the four places decision 4 names.
+5. **Audio conversations in the pass.** Built. Step 3 reads each audio
+   session with two or more voices (`speaker_mode`), so a conversation said
+   aloud gets a title, links and suggestions like a written one. A session
+   with one voice (a memo, something playing) is left out. The read is given
+   the transcripts of the recordings inside the session, voices numbered,
+   and told that which one is yours is not known. `Kind::Audio` joins the
+   read (`Kind::READ`) but not `Kind::ALL`, because it has no source
+   conversation and no conversation page: a subject's Conversations section
+   opens it on its day's page, and the day's timeline shows its title.
+6. **An accepted note marks the article due.** Built. `resolve_note` sets
+   `update_requested_at` on the subject's article when a note is accepted,
+   keeping an earlier request's time. A new ref still moves only the
+   evidence fingerprint, which already counts every ref, `about` links
+   included (`wiki_editor::evidence_fingerprint`). The wiki editor stays
+   switched off, so nothing a person sees changes until the owner turns it
+   on.
+7. **An evaluation.** Built. Twenty invented conversations, each with the
+   links a person would expect, scored for links made that should not be and
+   links missed (`virtues-core/tests/fixtures/about_eval.json`,
+   `summaries::about_eval`). Several are hard cases: a place named in
+   passing, a common word that is a gym's alias, a person named only as who
+   noticed something, an object named only as how to get somewhere, and
+   chit-chat with no subject. A test that runs every time checks that code
+   offers every expected subject as a candidate. The model run is an ignored
+   test, because it spends money and needs a working Lite slot. Every
+   fixture is invented (`.claude/rules/fixtures.md`). First run, 2026-12-02,
+   on the Lite slot's default model through a local gateway: 18 links made,
+   all expected, none that should not have been; 2 missed. c01 left out the
+   car, which the conversation names only as "the car" and the candidate
+   list names "Blue Volvo"; c05 left out the dentist, which is only the
+   reason a run moved. Each object now goes to the read with the first line
+   of the sentence you wrote about it ("Blue Volvo, an object: our car").
+   The second run, the same day: 19 links made, all expected, 1 missed
+   (c05).
 
 Slices 1 and 2 change no behavior a person sees and can ship first.
 
