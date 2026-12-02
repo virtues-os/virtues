@@ -71,8 +71,8 @@ acceptable only when all of these are true:
    owner's authority to every request Caddy forwards from loopback
    (`owner_by_transport` in `virtues-core/src/middleware/auth.rs`). Whoever
    reaches the hostname is then the owner on every route with no code, and
-   neither the rate limit nor the list below bounds what they can do. Step 6b
-   records that the demo server has run `dev`, which is an open question there.
+   neither the rate limit nor the list below bounds what they can do. Check
+   the value before every submission (step 6b).
 
 Risks accepted with all three in place: the limit is per address, so a
 distributed sweep is slowed and not stopped; a correct guess earns a
@@ -93,7 +93,7 @@ clash, and owner access next to the billing service.
 | | |
 |---|---|
 | Machine | VPS, 2 vCPU / 4 GB / 40 GB, x86_64 |
-| Address | a fixed IPv4, a random `demo-<rand>.virtues.ch` record, and `demo.virtues.com` on the same address |
+| Address | a fixed IPv4 with two hostnames on it: a review hostname with a random label, and a stable one. Both are in the private ops note |
 | Firewall | ufw: 22, 80, 443 only. iroh's UDP port stays closed, so reach always goes through the relay |
 | Access | SSH, key only, no root login |
 | Monitoring | `virtues-health` every ten minutes with the demo check file, which is kept with the demo tooling off this repo. The placement and reset units email on failure. The cloud server also probes the review hostname, because a dead server cannot report itself |
@@ -104,7 +104,7 @@ clash, and owner access next to the billing service.
    mailed. Then key-only sshd, no root login, ufw 22/80/443,
    unattended-upgrades.
 2. A records for both hostnames to the VPS address.
-3. Caddy in front: `demo-<rand>.virtues.ch { reverse_proxy 127.0.0.1:8000 }`.
+3. Caddy in front: `<review-host> { reverse_proxy 127.0.0.1:8000 }`.
    Port 80 stays open for the ACME http-01 challenge.
 4. 4 GB of swap. 4 GB of RAM is enough at rest, but the first index build
    needs headroom. Slow is acceptable; out of memory is not.
@@ -128,21 +128,21 @@ clash, and owner access next to the billing service.
    record it in the private ops note, then `systemctl restart virtues`.
 6a. `VIRTUES_TRUSTED_PROXY=1` in the same file. This is required; see
    [Why the env var is the main safety control](#why-the-env-var-is-the-main-safety-control).
-6b. `VIRTUES_PUBLIC_ORIGINS=https://demo.virtues.com,https://demo-<rand>.virtues.ch`
+6b. `VIRTUES_PUBLIC_ORIGINS=https://<stable-host>,https://<review-host>`
    in the same file: the origins a browser opens the UI from through Caddy.
    Each is an exact `https://host` with no path or wildcard. A page's socket
    and CORS accept the app's own origins and these (`server::public_origins`).
    The terminal and the owner's browser socket accept the app's own origins
    only. Without the list every page waits on Loading and saves nothing.
 
-   Open question: the demo server has run with `ENVIRONMENT=dev` in this file, where
-   the installer writes `production`. On `dev`, the Host check
+   `ENVIRONMENT` in this file must be `production`, which is what the
+   installer writes. On `dev`, the Host check
    (`middleware::security::ServedNames`) serves only the proxied names in this
    list, and a name left out gets 421 on every API and socket request,
-   pairing included. `dev` also removes condition 3 above. Confirm with the
-   owner which value the server should run before the next submission.
+   pairing included. `dev` also removes condition 3 above. Check the value
+   before each submission.
 6c. On the cloud server, `OAUTH_RETURN_HOSTS` in `/etc/virtues/api.env` lists
-   `demo.virtues.com` (comma-separated, exact hostnames, https only). A
+   the stable hostname (comma-separated, exact hostnames, https only). A
    connect started from an unlisted public name is refused with "invalid
    return_url". An env change needs the container recreated.
 7. **Install the demo life.** The demo data and its tooling are not in this

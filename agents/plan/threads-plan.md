@@ -612,18 +612,20 @@ The owner answered the open list on 2026-11-27. His words are quoted.
 
 ## How to test
 
-The owner's evals, in invented versions:
+The design has to express each of these kinds of case:
 
-- **A voicemail asking for a call back:** a task whose source is the
-  voicemail, at home on the organization's page, also about a money thread
-  when it mentions a balance. Needs the voicemail collector.
-- **Shut the dog away before a repair visit:** a task under the repair
-  thread, also about the dog, with a reminder by time or on getting home.
-- **Move one occurrence of a weekly evening:** a task under the habit thread
-  that holds the series, whose action moves this week only. Needs calendar
-  write.
-- **Call someone after a good call with a candidate:** a task from the call,
-  in a hiring thread, also about the person.
+- **A task that comes from a recording someone left:** its source is the
+  recording, its main link is the organization that left it, and it links to
+  a project when the recording names something that project covers. Needs a
+  voicemail collector.
+- **A task tied to a project and a subject at once:** it sits under the
+  project and links to the subject, with a reminder by time or on arriving
+  somewhere.
+- **A task that changes one occurrence of a recurring calendar event:** it
+  sits under the project that holds the series, and its action moves that one
+  occurrence only. Needs calendar write.
+- **A task that comes from a call:** it sits under a project and links to the
+  person on the call.
 - **A clash between two calendar entries:** a note on the thread. The rule
   is built; an action that moves one entry is not.
 - **Loose records that agree:** "Make it a thread". Not built (slice 5).
