@@ -54,7 +54,7 @@ pub const WORKSPACE_MAX_BYTES: u64 = 1024 * 1024 * 1024;
 /// build without one, `data/code` in the checkout (gitignored). Same
 /// precedence as `storage::lake::lake_root` (`paths::state_path`).
 pub fn code_root() -> PathBuf {
-    crate::paths::state_path("VIRTUES_CODE_DIR", "code", "../data/code")
+    crate::paths::state_path("VIRTUES_CODE_DIR", "code")
 }
 
 // ─── The environment ────────────────────────────────────────────────────────

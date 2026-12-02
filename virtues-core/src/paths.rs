@@ -280,9 +280,11 @@ pub fn models_dir() -> PathBuf {
 ///    `STORAGE_PATH` and `VIRTUES_SKILL_STATE_DIR`; the others are for tests
 ///    and odd layouts.
 /// 2. `name` under the state root, when the state root exists.
-/// 3. In a debug build only, `dev` resolved against virtues-core's source
+/// 3. In a debug build only, `name` under the checkout's gitignored `data/`
+///    folder ([`DEV_STATE_ROOT`]), resolved against virtues-core's source
 ///    folder, so `make dev`, `cargo test` and a skill binary run from any
-///    folder all name the same place.
+///    folder all name the same place. Each folder there has the name the
+///    same state has under a server's state root.
 /// 4. `name` under the state root, even though the root does not exist yet.
 ///
 /// Keying step 2 on the root rather than on `name` matters: the lake or the
@@ -297,11 +299,16 @@ pub fn models_dir() -> PathBuf {
 /// An empty `var` is treated as unset: systemd hands down `STORAGE_PATH=` as
 /// an empty string, and treating that as a path would resolve against the
 /// working directory.
-pub fn state_path(var: &str, name: &str, dev: &str) -> PathBuf {
+pub fn state_path(var: &str, name: &str) -> PathBuf {
     let root = data_dir();
     let on_a_server = root.is_dir();
-    pick(std::env::var_os(var), &root, on_a_server, name, dev_checkout(dev))
+    let dev = dev_checkout(DEV_STATE_ROOT).map(|d| d.join(name));
+    pick(std::env::var_os(var), &root, on_a_server, name, dev)
 }
+
+/// A dev checkout's state root, relative to virtues-core: `data/` at the
+/// repo root, which `.gitignore` keeps out of the repo.
+const DEV_STATE_ROOT: &str = "../data";
 
 /// The decision in [`state_path`], with every input passed in so it can be
 /// tested without a state root on the machine.
@@ -425,7 +432,7 @@ mod tests {
     #[cfg(debug_assertions)]
     #[test]
     fn the_dev_fallback_is_absolute_and_cwd_independent() {
-        let dev = dev_checkout("../data/lake").expect("a debug build has a source folder");
+        let dev = dev_checkout(DEV_STATE_ROOT).expect("a debug build has a source folder").join("lake");
         assert!(dev.is_absolute(), "dev fallback must not depend on the working directory, got {}", dev.display());
         assert!(dev.ends_with("data/lake"), "unexpected dev path: {dev:?}");
     }

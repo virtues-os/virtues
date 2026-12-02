@@ -35,7 +35,7 @@ toggle writes SQL only. A new field is assigned to exactly one side.
 | **shipped** | `/usr/local/share/virtues/skills` | `VIRTUES_SKILLS_DIR` | package data: root-owned, replaced wholesale each release |
 | **state** | `/var/lib/virtues/skills` | `VIRTUES_SKILL_STATE_DIR` | per-box state: service-owned, never touched by the installer |
 
-In a dev checkout they are `skills/` and the gitignored `.skill-state/`
+In a dev checkout they are `skills/` and the gitignored `data/skills/`
 (`shipped_root()` / `state_root()` in `skill_templates/mod.rs`).
 
 - Everything core writes at runtime goes to the state root: chat-authored

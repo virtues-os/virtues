@@ -33,10 +33,10 @@ use crate::error::{Error, Result};
 const MANIFEST_VERSION: u64 = 1;
 
 /// Where installed styles live: `VIRTUES_BACKGROUNDS_DIR`, then
-/// `backgrounds` under the state root, then `.background-state/` in a dev
+/// `backgrounds` under the state root, then `data/backgrounds` in a dev
 /// checkout (`paths::state_path`).
 pub fn state_dir() -> PathBuf {
-    crate::paths::state_path("VIRTUES_BACKGROUNDS_DIR", "backgrounds", "../.background-state")
+    crate::paths::state_path("VIRTUES_BACKGROUNDS_DIR", "backgrounds")
 }
 
 #[derive(Debug, Serialize)]

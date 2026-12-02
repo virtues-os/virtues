@@ -76,7 +76,7 @@ fn findings(html: &str, keep: impl Fn(&str) -> bool) -> Vec<String> {
 /// checkout (`paths::state_path`). It holds the shared pages and the door's
 /// key file, so `crate::box_files` lists it for `reset`.
 pub(crate) fn state_dir() -> PathBuf {
-    crate::paths::state_path("VIRTUES_PUBLICATIONS_DIR", "publications", "../.publication-state")
+    crate::paths::state_path("VIRTUES_PUBLICATIONS_DIR", "publications")
 }
 
 /// The bundle directory the door serves.

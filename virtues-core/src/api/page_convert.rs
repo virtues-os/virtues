@@ -394,7 +394,7 @@ fn converts_on_startup(value: Option<&str>) -> bool {
 /// build with no state root, a gitignored folder beside the code
 /// (`paths::state_path`).
 pub fn report_dir() -> PathBuf {
-    crate::paths::state_path("VIRTUES_PAGE_CONVERSION_DIR", "page-conversion", "../.page-conversion-state")
+    crate::paths::state_path("VIRTUES_PAGE_CONVERSION_DIR", "page-conversion")
 }
 
 /// The switches a run of each kind waits on: block pages for any, block

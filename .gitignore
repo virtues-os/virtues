@@ -193,19 +193,6 @@ tmp/*
 # Chat/AI-authored skills materialize here per-box at runtime — they are
 # local state, not shipped source (built-in skills live under skills/<name>/).
 /skills/user/
-/.skill-state/
-/.publication-state/
-/.page-conversion-state/
-# Evaluation labels and question sets (cli/session_check.rs); they name real
-# records, so they stay on the machine that made them.
-/.eval-state/
-# Installed home background styles (api/backgrounds.rs); often a symlink to
-# the build tool's output folder, so no trailing slash.
-/.background-state
-
-# Dev-only age recipient for `virtues backup` (public half; the secret is
-# printed once and never stored). The box equivalent lives in the state root.
-.backup-recipient
 
 # Golden master images and their records. Multi-GB, contain unredistributable
 # Qualcomm BSP firmware, and are handed over privately (never GitHub) — one

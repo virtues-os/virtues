@@ -101,7 +101,7 @@ pub fn storage_from_env() -> Result<Storage> {
 /// `lake` under the state root, with a dev folder in a debug build that has
 /// none (`paths::state_path`).
 pub fn lake_root() -> std::path::PathBuf {
-    crate::paths::state_path("STORAGE_PATH", "lake", "../data/lake")
+    crate::paths::state_path("STORAGE_PATH", "lake")
 }
 
 /// The lake folder that holds each skill's own folder, `skills/<name>/`,

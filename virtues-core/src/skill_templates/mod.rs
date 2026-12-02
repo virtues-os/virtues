@@ -395,7 +395,7 @@ pub fn shipped_root() -> std::path::PathBuf {
 /// box that has never authored anything, and falling back to a source path
 /// there would write skills somewhere production never reads.
 pub fn state_root() -> std::path::PathBuf {
-    crate::paths::state_path("VIRTUES_SKILL_STATE_DIR", "skills", DEV_SKILL_STATE_DIR_FROM_CORE)
+    crate::paths::state_path("VIRTUES_SKILL_STATE_DIR", "skills")
 }
 
 /// Resolve a `dir` (as recorded on an `app_skills` row) to its folder on
@@ -453,10 +453,6 @@ fn write_atomic(path: &std::path::Path, text: &str) -> Result<()> {
 /// convention (`InstallConfig::skills_dir`), which it also writes as
 /// `VIRTUES_SKILLS_DIR`.
 const WELL_KNOWN_SKILLS_DIR: &str = "/usr/local/share/virtues/skills";
-/// Dev-only skill state, relative to virtues-core. Deliberately NOT
-/// `skills/user/` — that lives inside the shipped tree, which is the mixing
-/// this split exists to undo. Gitignored.
-const DEV_SKILL_STATE_DIR_FROM_CORE: &str = "../.skill-state";
 
 /// The shipped skills directory, relative to virtues-core. Resolved by
 /// `paths::dev_checkout` in a debug build so `cargo run` works regardless of
