@@ -469,13 +469,15 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
             virtues.database.connect().await?;
             let since = chrono::Utc::now() - chrono::Duration::days(days);
             let mut failed = 0;
-            for kind in crate::sessionize::Kind::ALL {
+            for kind in crate::sessionize::Kind::READ {
                 let o = crate::sessionize::summaries::run_pass(virtues.database.pool(), kind, since, limit, false).await?;
                 println!(
-                    "{}: asked about {} conversations, {} titled, {} changed while asked and left for later, {} failed.",
+                    "{}: asked about {} conversations, {} titled, {} links to what they are about, {} tasks offered, {} changed while asked and left for later, {} failed.",
                     kind.ontology(),
                     o.asked,
                     o.written,
+                    o.linked,
+                    o.tasks_offered,
                     o.moved,
                     o.failed
                 );

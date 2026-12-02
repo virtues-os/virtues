@@ -1,22 +1,28 @@
 <!--
-	PersonConversations.svelte
+	SubjectConversations.svelte
 
-	A person's message conversations, newest first: each one's title (or its
-	day while it has none), when, and the first lines of its summary. Shown on
-	the person page above the raw record. Nothing shows when your server has
-	cut no conversations with them. No counts.
+	A subject's conversations, newest first: each one's title (or its day while
+	it has none), when, and the first lines of its summary. For a person, the
+	message and email conversations they took part in. For any subject, the
+	conversations your server linked as being about it, each with the reason
+	your server gave and a Remove control; a removed link is not made again.
+	A conversation your phone recorded opens on its day's page.
+	Shown on the person, place, organization and object pages. Nothing shows
+	when there are none. No counts.
 -->
 
 <script lang="ts">
+	import { toast } from 'svelte-sonner';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import {
-		conversationRoute,
-		getPersonConversations,
+		getSubjectConversations,
+		removeAboutLink,
 		shortDay,
 		type ConversationRow,
+		type SubjectKind,
 	} from '$lib/conversations/api';
 
-	let { personId }: { personId: string } = $props();
+	let { kind, subjectId }: { kind: SubjectKind; subjectId: string } = $props();
 
 	let rows = $state<ConversationRow[]>([]);
 	let more = $state(false);
@@ -24,10 +30,10 @@
 	const PAGE = 8;
 
 	$effect(() => {
-		const id = personId;
+		const id = subjectId;
 		rows = [];
 		more = false;
-		getPersonConversations(id)
+		getSubjectConversations(kind, id)
 			.then((r) => {
 				rows = r.slice(0, PAGE);
 				more = r.length > PAGE;
@@ -40,7 +46,7 @@
 		if (!last || loadingMore) return;
 		loadingMore = true;
 		try {
-			const next = await getPersonConversations(personId, last.started_at);
+			const next = await getSubjectConversations(kind, subjectId, last.started_at);
 			rows = [...rows, ...next.slice(0, PAGE)];
 			more = next.length > PAGE;
 		} finally {
@@ -48,10 +54,23 @@
 		}
 	}
 
+	async function remove(row: ConversationRow) {
+		const before = rows;
+		rows = rows.filter((r) => r.id !== row.id);
+		try {
+			await removeAboutLink(row.id, subjectId);
+		} catch (e) {
+			rows = before;
+			toast.error("Your server couldn't remove the link. Try again.", {
+				description: e instanceof Error ? e.message : undefined,
+			});
+		}
+	}
+
 	function open(e: MouseEvent, row: ConversationRow) {
 		if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
 		e.preventDefault();
-		windowShellStore.openTabFromRoute(conversationRoute(row.id), { label: row.label });
+		windowShellStore.openTabFromRoute(row.route, { label: row.label });
 	}
 </script>
 
@@ -61,13 +80,21 @@
 		<ul class="rows">
 			{#each rows as row (row.id)}
 				<li>
-					<a class="row" href={conversationRoute(row.id)} onclick={(e) => open(e, row)}>
+					<a class="row" href={row.route} onclick={(e) => open(e, row)}>
 						<span class="line">
 							<span class="label">{row.label}</span>
 							<span class="day">{shortDay(row.started_at, row.timezone)}</span>
 						</span>
 						{#if row.summary}<span class="summary">{row.summary}</span>{/if}
 					</a>
+					{#if row.reason}
+						<p class="why">
+							<span>Linked by your server: {row.reason}</span>
+							<button class="remove" onclick={() => remove(row)} aria-label="Remove this link to {row.label}">
+								Remove
+							</button>
+						</p>
+					{/if}
 				</li>
 			{/each}
 		</ul>
@@ -135,6 +162,32 @@
 		font-size: var(--text-label);
 		line-height: 1.45;
 		color: var(--color-foreground-muted);
+	}
+
+	.why {
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 16px;
+		margin: -8px 0 0;
+		padding-bottom: 12px;
+		font-size: var(--text-small);
+		line-height: 1.45;
+		color: var(--color-foreground-muted);
+	}
+
+	.remove {
+		flex: none;
+		padding: 0;
+		border: 0;
+		background: none;
+		font-size: var(--text-small);
+		color: var(--color-foreground-muted);
+		cursor: pointer;
+	}
+
+	.remove:hover {
+		color: var(--color-foreground);
 	}
 
 	.earlier {

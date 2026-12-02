@@ -37,6 +37,10 @@ use sqlx::{PgPool, Row};
 /// The ontology name of an audio session, as links and redirects name it.
 pub const ONTOLOGY: &str = "audio_session";
 
+/// The key every audio re-cut locks on. The day pass cuts a whole day at a
+/// time, and two days' windows can overlap, so there is one lock for all.
+pub(crate) const LOCK_KEY: &str = "all";
+
 /// A conversation ends when no speech is heard for this long.
 pub const SPEECH_STOPS: Duration = Duration::minutes(15);
 
@@ -316,7 +320,7 @@ pub async fn sessionize_day(pool: &PgPool, date: chrono::NaiveDate) -> Result<u3
     // The lock covers every day: after a change of zone, two neighboring
     // days' windows overlap and would rewrite the same sessions.
     let mut tx = pool.begin().await?;
-    carry::lock(&mut tx, ONTOLOGY, "all").await?;
+    carry::lock(&mut tx, ONTOLOGY, LOCK_KEY).await?;
     let chunks = day_chunks(&mut *tx, &start_str, &end_str).await?;
     let arrivals: Vec<DateTime<Utc>> = sqlx::query_scalar(
         "SELECT started_at FROM data_location_visit \

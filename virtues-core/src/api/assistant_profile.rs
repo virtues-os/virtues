@@ -57,7 +57,8 @@ pub struct UpdateAssistantProfileRequest {
     /// Whether your server fills in how long a task takes when a task is
     /// made without a time (`tasks::estimate_duration`).
     pub is_estimating_task_time: Option<bool>,
-    /// Whether the morning pass runs at all (`crate::thread_pass`).
+    /// Whether your server makes suggestions at all
+    /// (`suggestions::owner_is_suggesting`).
     pub is_suggesting: Option<bool>,
 }
 

@@ -15,7 +15,7 @@
 //! a skill has one run going at most and a second question would be skipped.
 //!
 //! System-only: a skill that listens for spoken requests is given it
-//! (`skills/semantic-resolution`).
+//! (`skills/spoken-requests`).
 
 use serde_json::{json, Value};
 use sqlx::PgPool;

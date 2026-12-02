@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT\n            p.id, p.name, p.picture, p.relationship_category,\n            COALESCE(r.n, 0) AS \"ref_count!\"\n        FROM wiki_people p\n        LEFT JOIN (\n            SELECT entity_id, count(*) AS n\n            FROM wiki_refs WHERE entity_type = 'person' GROUP BY entity_id\n        ) r ON r.entity_id = p.id\n        ORDER BY COALESCE(r.n, 0) DESC, p.name ASC\n        ",
+  "query": "\n        SELECT\n            p.id, p.name, p.picture, p.relationship_category,\n            COALESCE(r.n, 0) AS \"ref_count!\"\n        FROM wiki_people p\n        LEFT JOIN (\n            SELECT entity_id, count(*) AS n\n            FROM wiki_refs WHERE entity_type = 'person' AND role IS DISTINCT FROM 'about' GROUP BY entity_id\n        ) r ON r.entity_id = p.id\n        ORDER BY COALESCE(r.n, 0) DESC, p.name ASC\n        ",
   "describe": {
     "columns": [
       {
@@ -40,5 +40,5 @@
       null
     ]
   },
-  "hash": "d79bdb36f5157ed6170db905e22d3752bd826175f0916908139731a2a6efeff7"
+  "hash": "6f86b518c492a4b27e3f762e06f2fc965ee7ba576c815133ee7898155a54c436"
 }

@@ -62,8 +62,8 @@ pub struct WikiPerson {
     // `notes` retired to wiki_notes (migration 0082). The column still exists —
     // drops trail by a release — but nothing reads or writes it from here, which
     // is what lets the next migration drop it safely.
-    /// Surfaces this entity also answers to (0037). Read alongside write, or an
-    /// editor cannot show what is already there.
+    /// The aliases that hold everywhere (`api::aliases`). Read alongside
+    /// write, or an editor cannot show what is already there.
     pub aliases: Vec<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -116,7 +116,7 @@ pub struct WikiOrganization {
     pub role_title: Option<String>,
     pub started_at: Option<NaiveDate>,
     pub ended_at: Option<NaiveDate>,
-    /// Surfaces this entity also answers to (0037).
+    /// The aliases that hold everywhere (`api::aliases`).
     pub aliases: Vec<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -190,12 +190,9 @@ pub struct UpdateWikiPersonRequest {
     // `notes` retired to wiki_notes (migration 0082). The column still exists —
     // drops trail by a release — but nothing reads or writes it from here, which
     // is what lets the next migration drop it safely.
-    /// Surfaces this entity also answers to. 0037 calls an alias "the record of
-    /// a human decision" and built the column for exactly this — then nothing
-    /// ever wrote it: a handful of the hundreds of people on a real box have
-    /// one. Stored lowercased; the resolver lowercases the surface before
-    /// matching, so a name linked once resolves every past and future mention
-    /// of it.
+    /// The aliases that hold everywhere, as the alias editor sends them: the
+    /// whole list, which replaces the old one (`api::aliases::set_everywhere`).
+    /// None leaves them alone; an empty list clears them.
     pub aliases: Option<Vec<String>>,
 }
 
@@ -224,12 +221,9 @@ pub struct UpdateWikiOrganizationRequest {
     pub role_title: Option<String>,
     pub started_at: Option<NaiveDate>,
     pub ended_at: Option<NaiveDate>,
-    /// Surfaces this entity also answers to. 0037 calls an alias "the record of
-    /// a human decision" and built the column for exactly this — then nothing
-    /// ever wrote it: a handful of the hundreds of people on a real box have
-    /// one. Stored lowercased; the resolver lowercases the surface before
-    /// matching, so a name linked once resolves every past and future mention
-    /// of it.
+    /// The aliases that hold everywhere, as the alias editor sends them: the
+    /// whole list, which replaces the old one (`api::aliases::set_everywhere`).
+    /// None leaves them alone; an empty list clears them.
     pub aliases: Option<Vec<String>>,
 }
 
@@ -247,7 +241,7 @@ pub async fn get_person(pool: &PgPool, id: String) -> Result<WikiPerson> {
             id, name, content, picture, cover_image,
             emails, phones, birthday, died_on, died_precision, instagram,
             facebook, linkedin, x,
-            relationship_category, nickname, bond, aliases,
+            relationship_category, nickname, bond,
             created_at, updated_at
         FROM wiki_people
         WHERE id = $1
@@ -261,6 +255,7 @@ pub async fn get_person(pool: &PgPool, id: String) -> Result<WikiPerson> {
 
     let (article, article_updated_at, maintained) =
         overlay_article(pool, "person", &row.id).await;
+    let aliases = crate::api::aliases::everywhere(&mut *pool.acquire().await?, &row.id).await?;
 
     Ok(WikiPerson {
         id: row.id,
@@ -273,7 +268,7 @@ pub async fn get_person(pool: &PgPool, id: String) -> Result<WikiPerson> {
         cover_image: row.cover_image,
         emails: serde_json::from_value(row.emails).unwrap_or_default(),
         phones: serde_json::from_value(row.phones).unwrap_or_default(),
-        aliases: serde_json::from_value(row.aliases).unwrap_or_default(),
+        aliases,
         birthday: row.birthday,
         died_on: row.died_on,
         died_precision: row.died_precision,
@@ -549,24 +544,6 @@ async fn overlay_article(
     }
 }
 
-/// Aliases are stored lowercased, trimmed, deduped, and never empty.
-///
-/// 0037 stores them lowercased and matches with `aliases ? lower(surface)`, so
-/// a mixed-case alias is simply invisible to the resolver — it would look
-/// saved and never resolve anything. Normalizing on the way in is the only
-/// place that can be enforced once for every caller.
-fn normalize_aliases(input: Option<&Vec<String>>) -> Option<serde_json::Value> {
-    let list = input?;
-    let mut seen: Vec<String> = Vec::with_capacity(list.len());
-    for raw in list {
-        let a = raw.trim().to_lowercase();
-        if !a.is_empty() && !seen.contains(&a) {
-            seen.push(a);
-        }
-    }
-    Some(serde_json::json!(seen))
-}
-
 /// Entity indexes sort by how many records mention the entity, not by name.
 ///
 /// The People index had no order at all: it sorted by `name`, and the
@@ -601,7 +578,7 @@ pub async fn list_people(pool: &PgPool) -> Result<Vec<WikiPersonListItem>> {
         FROM wiki_people p
         LEFT JOIN (
             SELECT entity_id, count(*) AS n
-            FROM wiki_refs WHERE entity_type = 'person' GROUP BY entity_id
+            FROM wiki_refs WHERE entity_type = 'person' AND role IS DISTINCT FROM 'about' GROUP BY entity_id
         ) r ON r.entity_id = p.id
         ORDER BY COALESCE(r.n, 0) DESC, p.name ASC
         "#
@@ -630,7 +607,6 @@ pub async fn update_person(
 ) -> Result<WikiPerson> {
     let emails_json: Option<serde_json::Value> = req.emails.as_ref().map(|e| serde_json::json!(e));
     let phones_json: Option<serde_json::Value> = req.phones.as_ref().map(|p| serde_json::json!(p));
-    let aliases_json = normalize_aliases(req.aliases.as_ref());
 
     sqlx::query!(
         r#"
@@ -643,16 +619,15 @@ pub async fn update_person(
             emails = COALESCE($6, emails),
             phones = COALESCE($7, phones),
             birthday = COALESCE($8, birthday),
-            died_on = COALESCE($16, died_on),
-            died_precision = COALESCE($17, died_precision),
-            bond = COALESCE($18, bond),
+            died_on = COALESCE($15, died_on),
+            died_precision = COALESCE($16, died_precision),
+            bond = COALESCE($17, bond),
             instagram = COALESCE($9, instagram),
             facebook = COALESCE($10, facebook),
             linkedin = COALESCE($11, linkedin),
             x = COALESCE($12, x),
             relationship_category = COALESCE($13, relationship_category),
             nickname = COALESCE($14, nickname),
-            aliases = COALESCE($15, aliases),
             updated_at = now()
         WHERE id = $1
         "#,
@@ -670,7 +645,6 @@ pub async fn update_person(
         req.x,
         req.relationship_category,
         req.nickname,
-        aliases_json,
         req.died_on,
         req.died_precision,
         req.bond
@@ -678,6 +652,10 @@ pub async fn update_person(
     .execute(pool)
     .await
     .map_err(|e| Error::Database(format!("Failed to update person: {}", e)))?;
+    if let Some(list) = &req.aliases {
+        let name: String = sqlx::query_scalar("SELECT name FROM wiki_people WHERE id = $1").bind(&id).fetch_one(pool).await?;
+        crate::api::aliases::set_everywhere(&mut *pool.acquire().await?, "person", &id, &name, list).await?;
+    }
 
     // An owner rename ends the contact's claim on the name: from here on the iOS
     // contacts ingest keeps its spellings as aliases and leaves `name` alone
@@ -784,7 +762,7 @@ pub async fn list_wiki_places(pool: &PgPool) -> Result<Vec<WikiPlaceListItem>> {
         FROM wiki_places p
         LEFT JOIN (
             SELECT entity_id, count(*) AS n
-            FROM wiki_refs WHERE entity_type = 'place' GROUP BY entity_id
+            FROM wiki_refs WHERE entity_type = 'place' AND role IS DISTINCT FROM 'about' GROUP BY entity_id
         ) r ON r.entity_id = p.id
         ORDER BY COALESCE(r.n, 0) DESC, p.name ASC
         "#
@@ -879,7 +857,7 @@ pub async fn get_organization(pool: &PgPool, id: String) -> Result<WikiOrganizat
         r#"
         SELECT
             id, name, content, cover_image,
-            organization_type, relationship_type, role_title, aliases,
+            organization_type, relationship_type, role_title,
             started_at, ended_at,
             created_at, updated_at
         FROM wiki_orgs
@@ -894,6 +872,7 @@ pub async fn get_organization(pool: &PgPool, id: String) -> Result<WikiOrganizat
 
     let (article, article_updated_at, maintained) =
         overlay_article(pool, "organization", &row.id).await;
+    let aliases = crate::api::aliases::everywhere(&mut *pool.acquire().await?, &row.id).await?;
 
     Ok(WikiOrganization {
         id: row.id,
@@ -908,7 +887,7 @@ pub async fn get_organization(pool: &PgPool, id: String) -> Result<WikiOrganizat
         role_title: row.role_title,
         started_at: row.started_at,
         ended_at: row.ended_at,
-        aliases: serde_json::from_value(row.aliases).unwrap_or_default(),
+        aliases,
         created_at: row.created_at,
         updated_at: row.updated_at,
     })
@@ -924,7 +903,7 @@ pub async fn list_organizations(pool: &PgPool) -> Result<Vec<WikiOrganizationLis
         FROM wiki_orgs o
         LEFT JOIN (
             SELECT entity_id, count(*) AS n
-            FROM wiki_refs WHERE entity_type = 'organization' GROUP BY entity_id
+            FROM wiki_refs WHERE entity_type = 'organization' AND role IS DISTINCT FROM 'about' GROUP BY entity_id
         ) r ON r.entity_id = o.id
         ORDER BY COALESCE(r.n, 0) DESC, o.name ASC
         "#
@@ -963,7 +942,6 @@ pub async fn update_organization(
             role_title = COALESCE($7, role_title),
             started_at = COALESCE($8, started_at),
             ended_at = COALESCE($9, ended_at),
-            aliases = COALESCE($10, aliases),
             updated_at = now()
         WHERE id = $1
         "#,
@@ -975,12 +953,15 @@ pub async fn update_organization(
         req.relationship_type,
         req.role_title,
         req.started_at,
-        req.ended_at,
-        normalize_aliases(req.aliases.as_ref())
+        req.ended_at
     )
     .execute(pool)
     .await
     .map_err(|e| Error::Database(format!("Failed to update organization: {}", e)))?;
+    if let Some(list) = &req.aliases {
+        let name: String = sqlx::query_scalar("SELECT name FROM wiki_orgs WHERE id = $1").bind(&id).fetch_one(pool).await?;
+        crate::api::aliases::set_everywhere(&mut *pool.acquire().await?, "organization", &id, &name, list).await?;
+    }
     crate::api::wiki_articles::retitle_article(pool, "organization", &id).await?;
 
     get_organization(pool, id).await
@@ -1085,8 +1066,10 @@ const ENTITY_RECORDS_MAX_LIMIT: i64 = 100;
 async fn entity_records_union(pool: &PgPool, entity_id: &str) -> Result<Option<String>> {
     use virtues_registry::ontologies::registered_ontologies;
 
+    // A conversation your server linked as being about the subject is listed
+    // in the page's Conversations section, with its reason, and not here.
     let tables: Vec<String> = sqlx::query_scalar(
-        "SELECT DISTINCT source_table FROM wiki_refs WHERE entity_id = $1",
+        "SELECT DISTINCT source_table FROM wiki_refs WHERE entity_id = $1 AND role IS DISTINCT FROM 'about'",
     )
     .bind(entity_id)
     .fetch_all(pool)
@@ -1137,6 +1120,7 @@ async fn entity_records_union(pool: &PgPool, entity_id: &str) -> Result<Option<S
              FROM {table} t \
              JOIN wiki_refs er \
                ON er.source_table = '{table}' AND er.source_id = {id} AND er.entity_id = $1 \
+                  AND er.role IS DISTINCT FROM 'about' \
              WHERE true \
              {extra} \
              GROUP BY 1, 2, 3, 4, 5",
@@ -1266,44 +1250,6 @@ pub async fn get_entity_record_facets(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The whole point of normalizing is that 0037 matches with
-    /// `aliases ? lower(surface)`. An alias stored with capitals or padding is
-    /// not "slightly wrong" — it is invisible to the resolver, so it looks
-    /// saved and resolves nothing. These cases are the ones a human actually
-    /// types.
-    #[test]
-    fn aliases_are_lowercased_trimmed_and_deduped() {
-        let input = vec![
-            "  Sarah ".to_string(),
-            "SARAH".to_string(), // same surface, different case
-            "sarah".to_string(), // exact duplicate
-            "Mum".to_string(),
-            "   ".to_string(), // whitespace only
-            "".to_string(),
-        ];
-        let out = normalize_aliases(Some(&input)).expect("some input");
-        assert_eq!(out, serde_json::json!(["sarah", "mum"]));
-    }
-
-    /// `None` must stay `None`: the update statement is
-    /// `aliases = COALESCE($n, aliases)`, so a null leaves the column alone.
-    /// Returning an empty array instead would silently erase every alias on
-    /// any request that simply did not mention them.
-    #[test]
-    fn absent_aliases_do_not_clear_the_column() {
-        assert!(normalize_aliases(None).is_none());
-    }
-
-    /// Clearing has to remain possible, and is distinct from "not mentioned".
-    #[test]
-    fn an_explicit_empty_list_clears() {
-        let empty: Vec<String> = vec![];
-        assert_eq!(
-            normalize_aliases(Some(&empty)).expect("some"),
-            serde_json::json!([])
-        );
-    }
 
     async fn message(pool: &PgPool, id: &str, at: &str, group: bool, meta: &str, role: &str) {
         sqlx::query(

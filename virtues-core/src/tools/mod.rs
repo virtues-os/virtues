@@ -36,7 +36,6 @@ pub(crate) mod answers;
 pub(crate) mod heard;
 pub(crate) mod notes;
 pub(crate) mod tasks;
-pub(crate) mod thread_pass;
 mod page_editor;
 mod semantic_search;
 mod show;
@@ -137,11 +136,6 @@ const SKILL_RUN_ALLOWED_TOOLS: &[&str] = &[
     "shell",
 ];
 
-/// The thread pass's writes, offered to a run only when its `allowed-tools`
-/// lists them, which only a shipped skill may do. Each works only inside a
-/// pass over its own thread (`thread_pass::pass_thread`).
-const THREAD_PASS_TOOLS: &[&str] = &[thread_pass::STATUS_TOOL, thread_pass::SUGGEST_TOOL];
-
 /// What a skill does with something the owner asked for: add a task, keep a
 /// note, pass a question on, or offer a task it is unsure of. Offered to a
 /// run only when its `allowed-tools` lists them. The last three only a
@@ -175,12 +169,6 @@ pub fn tools_for_add_only_run(allowed: Option<&[String]>) -> Vec<serde_json::Val
         .collect()
 }
 
-/// Whether `record_source` accepts a route, for tests outside this module.
-#[cfg(test)]
-pub(crate) async fn tasks_record_exists_for_test(pool: &sqlx::PgPool, route: &str) -> bool {
-    tasks::record_source(pool, route).await.is_ok()
-}
-
 /// The tools a skill's `allowed-tools` may name.
 pub(crate) fn skill_run_tool_ids() -> &'static [&'static str] {
     SKILL_RUN_ALLOWED_TOOLS
@@ -203,7 +191,6 @@ pub fn get_tools_for_skill(has_chat: bool, allowed: Option<&[String]>) -> Vec<se
             let hears = list.iter().any(|t| HEARING_TOOLS.contains(&t.as_str()));
             SKILL_RUN_ALLOWED_TOOLS
                 .iter()
-                .chain(THREAD_PASS_TOOLS)
                 .chain(REQUEST_TOOLS)
                 .copied()
                 .filter(|id| {
@@ -575,20 +562,19 @@ mod tool_scope {
             let text = std::fs::read_to_string(&path).unwrap();
             crate::skill_templates::key_value(&text, "allowed-tools").unwrap().split_whitespace().map(str::to_string).collect()
         };
-        let listening = names(&get_tools_for_skill(false, Some(&listed("semantic-resolution"))));
+        let listening = names(&get_tools_for_skill(false, Some(&listed("spoken-requests"))));
         assert!(listening.contains(&"create_task".to_string()), "it is still offered its own tools");
         assert!(!listening.contains(&MEMORY_TOOL.to_string()), "the listening run can leave itself instructions");
 
         let answering = names(&tools_for_add_only_run(Some(&listed(answers::ANSWER_SKILL))));
         assert_eq!(answering, ["think", "semantic_search", "sql_query"], "the answering run reads and nothing else");
 
-        // The skill that reads messages and email can only offer: someone
-        // else wrote what it reads.
-        let written = names(&get_tools_for_skill(false, Some(&listed("semantic-resolution-written"))));
-        assert!(written.contains(&"suggest_task".to_string()));
-        for tool in ["create_task", "add_note", "answer_in_chat", "tell_skill", "sql_query", "sql_write", MEMORY_TOOL] {
-            assert!(!written.contains(&tool.to_string()), "`{tool}` is offered to a run over what other people wrote");
-        }
+        // The pass that reads messages and email gives its model no tools at
+        // all, and its code only offers tasks: someone else wrote what it
+        // reads.
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../skills/semantic-resolution/SKILL.md");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(crate::skill_templates::key_value(&text, "allowed-tools"), None, "a run over what other people wrote has tools");
 
         // A skill that hears nothing keeps its memory.
         let plain = names(&get_tools_for_skill(false, Some(&["sql_query".to_string()])));

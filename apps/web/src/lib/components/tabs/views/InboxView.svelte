@@ -261,7 +261,7 @@
 	const asks = $derived(tasksOnly ? [] : questionsStore.items.map(questionItem));
 	/** The threads your server suggests. Only the List draws these. */
 	const suggests = $derived(tasksOnly ? [] : threadSuggestionsStore.items.map(suggestionItem));
-	/** The changes the morning pass suggests. Only the List draws these. */
+	/** The changes your server suggests. Only the List draws these. */
 	const changes = $derived(tasksOnly ? [] : suggestionsStore.items.map(changeItem));
 	/** The messages, mail and invites that wait on you. Only the Inbox lists these. */
 	const waits = $derived(at === 'inbox' ? waitingStore.items.map((w) => waitingItem(w, new Set(activeThreads.map((p) => p.id)))) : []);
@@ -1142,7 +1142,7 @@
 		<SuggestionDetail suggestion={s} compact onStart={() => void threadSuggestionsStore.start(s)} onNotNow={() => void threadSuggestionsStore.setAside(s)} />
 	{:else if it.change}
 		{@const c = it.change}
-		<ChangeDetail change={c} compact onAccept={() => void suggestionsStore.accept(c)} onNotNow={() => void suggestionsStore.setAside(c)} />
+		<ChangeDetail change={c} compact onAccept={() => void suggestionsStore.accept(c)} onAnswer={(p) => void suggestionsStore.answer(c, p)} onNotNow={() => void suggestionsStore.setAside(c)} />
 	{:else if it.waiting}
 		<WaitingDetail waiting={it.waiting} compact onDone={() => void finish(it)} onLater={(when) => void laterAt(it, when)} />
 	{/if}
@@ -1410,7 +1410,7 @@
 				{:else if current?.change}
 					{@const c = current.change}
 					<div class="block">
-						<ChangeDetail change={c} onAccept={() => void suggestionsStore.accept(c)} onNotNow={() => void suggestionsStore.setAside(c)} />
+						<ChangeDetail change={c} onAccept={() => void suggestionsStore.accept(c)} onAnswer={(p) => void suggestionsStore.answer(c, p)} onNotNow={() => void suggestionsStore.setAside(c)} />
 					</div>
 				{:else if current?.attention}
 					{@const a = current.attention}

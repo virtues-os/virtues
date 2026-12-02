@@ -138,8 +138,10 @@ automatic adding, task homes, and the page and sidebar designs.
   and the pages of people, places and organizations list no projects.
 - `app_projects.is_tracking` (default off) is Virtues Tracking. The server
   turns it on when a project first has both a goal and a target, turns it
-  off when either goes, and refuses it without both. The morning pass's gate
-  reads it. `api::suggestions::propose` reads no per-project switch, so a
+  off when either goes, and refuses it without both. Nothing reads it: the
+  morning pass, whose gate did, was removed on 2026-12-02
+  ([thread-agent-plan.md](thread-agent-plan.md)).
+  `api::suggestions::propose` reads no per-project switch, so a
   suggestion from semantic resolution or from filing a conversation can name
   any open project. Progress is not built.
 - Objects are `wiki_objects`, `/api/wiki/objects` and `/object/{id}`. "Things"
@@ -162,8 +164,9 @@ Proposed order.
     finished. A project without one can only be archived.
 26. **Virtues Tracking. Built 2026-12-01, without progress.** One switch per
     project. It starts off, turns on by itself when the end is defined, and
-    can be turned off. The morning pass runs only for a project with tracking
-    on. It replaces `is_suggesting`. Progress is not built and waits on open
+    can be turned off. It replaces `is_suggesting`. The morning pass ran only
+    for a project with tracking on and was removed on 2026-12-02, so the
+    switch gates nothing yet. Progress is not built and waits on open
     item 2. The end is the existing target, a day or a week, month or season;
     the owner has not said whether those are the shapes he wants.
 27. **The main link. Built 2026-12-01, without the readers.** One column says what a project is mainly about, so
@@ -178,8 +181,8 @@ Proposed order.
     TODO(2026-12-02): migrate the names inside the code: Rust modules,
     functions and types (`api::threads`, `Thread`, `update_thread`), web
     files, components and identifiers (`ThreadPage`, `threadId`), the tool
-    and skill names the model reads (`set_chat_thread`, `thread-pass`,
-    `each: thread`), the `threadId` key in four request bodies, response
+    names the model reads (`set_chat_thread`), the `threadId` key in four
+    request bodies, response
     fields named `threads` or `thread`, the app route `/wiki/things`, and
     the saved values `threads` (sidebar door, Inbox arrangement,
     `start_with`). Ids keep `thing_` and `nb_`. The plan as written:
@@ -207,9 +210,10 @@ Proposed order.
    what is counted, where the line is, and when it is judged. A written
    shape with no number was accepted and then dropped on 2026-12-01 to keep
    the scope small. Nothing is designed for progress, and whatever it shows has to pass the rule in
-   CLAUDE.md against streaks, counts and overdue alarms. Slice 20 also tells
-   the morning pass never to count down to a target or call it missed, and
-   tracking toward a date has to be squared with that.
+   CLAUDE.md against streaks, counts and overdue alarms. Slice 20 also told
+   the morning pass never to count down to a target or call it missed.
+   Whatever replaces the pass keeps that rule, and tracking toward a date has
+   to be squared with it.
 3. **Existing things that are not objects.** An abstract area someone named
    as a thing has no place among Objects. Converting it to a project without
    a goal is the obvious move and is not decided.
@@ -423,7 +427,7 @@ Built: `ThreadPage`, `ThreadHeader` and `ThreadList` in `components/threads/`.
 4. **One table.** The thread's insights under their own heading (above the
    tasks since the Inbox split), then every open task, then pages, files,
    links, chats, events and messages. A passed date is muted and never red.
-   A change the morning pass suggests sits where it would land, with "Why?"
+   A change your server suggests sits where it would land, with "Why?"
    and "Not now".
 
 The table shows as lines or icons, in your order
@@ -445,9 +449,9 @@ Drawn on the canvas and not built:
 - Share, which waits for a preview of exactly what would leave the server
   ([publishing-plan.md](publishing-plan.md)).
 
-Open (slice 14): the morning pass writes `current_status`, and only the
-Threads page's list shows it. The owner has not said whether the pass should
-keep writing one or where it should show.
+Open (slice 14): the morning pass wrote `current_status` until it was removed
+on 2026-12-02, and only the Projects page's list shows one. The owner has not
+said whether a status stays or where it should show.
 
 ### The sidebar
 
@@ -491,7 +495,7 @@ One table came with the page, `app_thread_time` (`thread_id`, `device_id`,
 | `current_status`, `current_status_at`, `current_status_by`, `current_status_refs` | the status, who wrote it (`you` or `server`) and what it cites. A new status overwrites the old one. |
 | `is_suggesting` | Suggestions On or Off, default on. Slice 26 replaces it with Virtues Tracking. |
 | `answers_from` | 0 (only this thread) to 1 (everything, no boost), default 0.5 |
-| `last_looked_at` | when the morning pass last read the thread |
+| `last_looked_at` | when the morning pass last read the thread. The pass was removed on 2026-12-02 and nothing writes it. |
 | `target_on`, `target_span`, `cover_url`, `main_subject_url` | migrations 0117, 0114 and 0119 |
 | `is_adding_automatic` | Adding, default Manual. Only the filing of conversations reads it, and the web app has no control for it. |
 | `thing_id` | the object a thread sits under |
@@ -560,9 +564,9 @@ claimed with `make migration NAME=…` when a slice starts.
 21. **The Inbox shows the thread's page.** Built: `ThreadPreview`. There the
     page takes no keys and no paste.
 22. **Suggestions on the thread page.** Built, in `ThreadList`.
-23. **The morning pass and suggestions connected.** Built (5d272a758). The
-    pass is now the skill `skills/thread-pass`
-    ([thread-agent-plan.md](thread-agent-plan.md)).
+23. **The morning pass and suggestions connected.** Built (5d272a758), and
+    the pass was removed on 2026-12-02
+    ([thread-agent-plan.md](thread-agent-plan.md)). Suggestions stay.
 
 The plan called for a run on a copy of a real server before the pull
 request. The slices have merged to `staging`, and this page records no such

@@ -89,8 +89,10 @@ recovery sees every page.
 
 **Open for the owner:** place questions were built since
 ([place-questions-plan.md](place-questions-plan.md), `api/place_review.rs`)
-and are listed in the Inbox's Triage, a few at a time. Whether this queue's
-other questions go there or on the day page is undecided.
+and are listed in the Inbox's Triage, a few at a time. Questions about who a
+name means go to the Inbox too ([name-resolution-plan.md](name-resolution-plan.md),
+decided 2026-12-02). Whether this queue's other questions go there or on the
+day page is undecided.
 
 ## Onboarding
 

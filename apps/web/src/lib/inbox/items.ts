@@ -58,7 +58,7 @@ export interface InboxItem {
 	attention?: AttentionItem;
 	question?: Question;
 	suggestion?: ThreadSuggestion;
-	/** A change the morning pass suggests for one thread (`Suggestion`). */
+	/** A change your server suggests (`Suggestion`). */
 	change?: Suggestion;
 	/** A message, an email or an invite that waits on you (`Waiting`). */
 	waiting?: Waiting;
@@ -152,6 +152,7 @@ const CHANGE_GLYPH: Record<Suggestion['kind'], string> = {
 	task: 'mynaui:plus',
 	file: 'mynaui:folder-plus',
 	archive: 'mynaui:archive',
+	who: 'mynaui:question-circle',
 };
 
 /**

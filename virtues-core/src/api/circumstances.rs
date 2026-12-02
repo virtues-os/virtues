@@ -378,6 +378,7 @@ async fn build_section(
                    JOIN wiki_people p ON p.id = er.entity_id
                    WHERE er.entity_type = 'person'
                      AND er.occurred_at > $1::timestamptz - interval '14 days'
+                     AND er.role IS DISTINCT FROM 'about'
                    GROUP BY p.id, p.name
                    ORDER BY max(er.occurred_at) DESC, p.id LIMIT 8"#,
             )

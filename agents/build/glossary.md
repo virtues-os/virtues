@@ -23,14 +23,14 @@ has to build.
 | **Object** | A particular physical thing, such as a car or a boat. | `wiki_objects`. Rust and web identifiers still say thing. |
 | **Project** | Something you do or keep. There is one kind, and it needs only a name. A project cannot hold a project. | `app_projects`. Rust and web identifiers still say thread. |
 | **Goal** | What a project aims for. It is optional. Tracking needs the goal to have a date or a period that repeats, such as each week. | `app_projects.goal`. The description is `instructions`. The date is `target_on`, and `target_span` widens it to the week, month or season it falls in. A period that repeats is not built. |
-| **Virtues Tracking** | A switch on a project. It starts off, turns on by itself once the goal has a date or a period, and can be turned off. On, your server shows progress and insights about that project. Off, it shows neither. | `app_projects.is_tracking`. It needs `goal` and `target_on`, and it gates the morning pass. Progress is not built. |
+| **Virtues Tracking** | A switch on a project. It starts off, turns on by itself once the goal has a date or a period, and can be turned off. On, your server shows progress and insights about that project. Off, it shows neither. | `app_projects.is_tracking`. It needs `goal` and `target_on`. Nothing reads it yet: progress and insights are not built. |
 | **State** | Backlog, Active, Finished or Archived. Only a project has one. | `state` |
 | **Link** | A task, a project or a record points at a subject or a project. It can have none or several. | `app_project_items`, `app_task_links`, `wiki_refs`, and `object_id` on a task |
 | **Main link** | The one link where something belongs and counts once. For a project the app picks it: you, the only link, or the first one added. For a task it is the project or subject it sits under. | `main_subject_url` for a project: the server reads back the one you chose, or else the first subject linked. The home columns on `app_tasks` for a task. |
 | **Task** | One step. Its main link is a project or a subject, or you when it has neither. | `app_tasks` |
 | **Record** | One row from a source: something that happened, or something planned such as a calendar entry. | `data_*` |
 | **Suggestion** | A change your server proposes, which you answer with one tap. | `app_suggestions` |
-| **Insight** | A sentence your server tells you, with its evidence. | [thread-agent-plan.md](../plan/thread-agent-plan.md) |
+| **Insight** | A sentence your server tells you, with its evidence. | Two SQL rules in `api/notes.rs`. The rest is planned in [thread-agent-plan.md](../plan/thread-agent-plan.md). |
 
 Words we do not use: thread and thing (replaced on 2026-12-01), aim and end
 as words beside goal, telos for a project's end, entity for a subject,

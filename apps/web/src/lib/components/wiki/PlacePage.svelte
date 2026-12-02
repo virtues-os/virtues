@@ -15,6 +15,7 @@
 	import SubjectBacklinks from "./SubjectBacklinks.svelte";
 	import NotesRail from "./NotesRail.svelte";
 	import EntityRecordsSection from "./EntityRecordsSection.svelte";
+	import SubjectConversations from "./SubjectConversations.svelte";
 	import Markdown from "$lib/components/Markdown.svelte";
 	import TextAction from "$lib/components/TextAction.svelte";
 	import { updatePlace } from "$lib/wiki/api";
@@ -149,6 +150,9 @@
 					/>
 				</section>
 			{/if}
+
+			<!-- The conversations your server linked as being about this place -->
+			<SubjectConversations kind="place" subjectId={page.id} />
 
 			<!-- The record: every data point that references this place -->
 			<section class="section" id="the-record">

@@ -14,6 +14,7 @@
 	import SubjectBacklinks from "./SubjectBacklinks.svelte";
 	import NotesRail from "./NotesRail.svelte";
 	import EntityRecordsSection from "./EntityRecordsSection.svelte";
+	import SubjectConversations from "./SubjectConversations.svelte";
 	import AliasEditor from "./AliasEditor.svelte";
 	import Markdown from "$lib/components/Markdown.svelte";
 	import { updateOrganization } from "$lib/wiki/api";
@@ -129,6 +130,9 @@
 					onChanged={() => reloadApp()}
 				/>
 			</section>
+
+			<!-- The conversations your server linked as being about this organization -->
+			<SubjectConversations kind="organization" subjectId={page.id} />
 
 			<!-- The record: every data point that references this organization -->
 			<section class="section" id="the-record">

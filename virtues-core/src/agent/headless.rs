@@ -77,9 +77,8 @@ pub async fn run_headless(pool: &PgPool, yjs_state: &YjsState, job: HeadlessJob<
     run_headless_with(pool, yjs_state, job, crate::agent::AgentConfig::default()).await
 }
 
-/// [`run_headless`] with the loop's own settings, for a caller that needs
-/// fewer steps than the default, such as the morning pass
-/// (`crate::thread_pass`).
+/// [`run_headless`] with the loop's own settings, for a caller that sets its
+/// own step limit, such as a skill run (`crate::agent::skill_runner`).
 pub async fn run_headless_with(
     pool: &PgPool,
     yjs_state: &YjsState,

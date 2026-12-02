@@ -5,7 +5,7 @@
  * (`api::suggestions`).
  */
 import { toast } from 'svelte-sonner';
-import { acceptSuggestion, dismissSuggestion, listSuggestions, type Suggestion } from '$lib/api/client';
+import { acceptSuggestion, answerSuggestion, dismissSuggestion, listSuggestions, type Suggestion } from '$lib/api/client';
 import { projectStore } from '$lib/stores/project.svelte';
 
 class SuggestionsStore {
@@ -39,6 +39,23 @@ class SuggestionsStore {
 		}
 	}
 
+	/**
+	 * Answer a question about a name: who it means, or null for someone else.
+	 * The question leaves at once and comes back if the save fails.
+	 */
+	async answer(s: Suggestion, personId: string | null): Promise<void> {
+		const before = this.items;
+		this.items = before.filter((x) => x.id !== s.id);
+		try {
+			await answerSuggestion(s.id, personId);
+			toast(personId ? 'Your server will remember who that is' : 'Your server won\'t ask about this again');
+		} catch (e) {
+			console.error('[suggestions] answer failed:', e);
+			this.putBack(s, before);
+			toast.error("Your server couldn't save that", { description: 'The question is still here. Try again' });
+		}
+	}
+
 	/** Not now. Your server does not make it again. */
 	async setAside(s: Suggestion): Promise<void> {
 		const before = this.items;
@@ -68,6 +85,7 @@ const DONE: Record<Suggestion['kind'], string> = {
 	task: 'Task added',
 	file: 'Filed in the project',
 	archive: 'Project archived',
+	who: 'Saved',
 };
 
 export const suggestionsStore = new SuggestionsStore();

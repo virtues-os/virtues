@@ -93,7 +93,7 @@ pub fn default_tools() -> Vec<ToolConfig> {
     .into_iter()
     .chain(browser_tools())
     .chain([connection_tool(), send_imessage_tool(), create_task_tool(), update_task_tool()])
-    .chain([set_thread_status_tool(), make_suggestion_tool(), add_note_tool(), answer_in_chat_tool(), suggest_task_tool(), tell_skill_tool()])
+    .chain([add_note_tool(), answer_in_chat_tool(), suggest_task_tool(), tell_skill_tool()])
     .chain(google_tools())
     .collect()
 }
@@ -269,58 +269,6 @@ fn tell_skill_tool() -> ToolConfig {
         category: ToolCategory::Edit,
         icon: "ri:mic-line".to_string(),
         display_order: 54,
-        is_system: true,
-    }
-}
-
-/// Write a thread's status from inside the morning pass (virtues-core
-/// `tools/thread_pass.rs`). System-only: only the pass is given it.
-fn set_thread_status_tool() -> ToolConfig {
-    ToolConfig {
-        id: "set_thread_status".to_string(),
-        name: "Set the thread's status".to_string(),
-        description: "Write where a thread stands".to_string(),
-        llm_description: r#"Write where the thread stands, in one to three plain sentences in the second person, with dates and numbers where they matter. Only when something meaningful changed. evidence: handles from the thread (e3) or records as <kind>/<id> that the status rests on. A status the owner wrote is never replaced."#.to_string(),
-        parameters: serde_json::json!({
-            "type": "object",
-            "required": ["status"],
-            "properties": {
-                "status": { "type": "string" },
-                "evidence": { "type": "array", "items": { "type": "string" } }
-            }
-        }),
-        tool_type: ToolType::Builtin,
-        category: ToolCategory::Edit,
-        icon: "ri:quill-pen-line".to_string(),
-        display_order: 49,
-        is_system: true,
-    }
-}
-
-/// Offer the owner one change from inside the morning pass (virtues-core
-/// `tools/thread_pass.rs`). System-only: only the pass is given it.
-fn make_suggestion_tool() -> ToolConfig {
-    ToolConfig {
-        id: "make_suggestion".to_string(),
-        name: "Make a suggestion".to_string(),
-        description: "Suggest one change for you to accept".to_string(),
-        llm_description: r#"Suggest one change the owner accepts in one tap. kind: task (add a task; give title, and due as YYYY-MM-DD when there is a day), file (file the first cited record into this thread), or archive (archive this thread, which has gone quiet). sentence: one line they read, saying what and why, with no judgment and no count of days. evidence: at least one handle from the thread (e3) or record as <kind>/<id>. until: the last day it matters, YYYY-MM-DD, when there is one. One suggestion per thread per day; repeats and tasks they already have are refused."#.to_string(),
-        parameters: serde_json::json!({
-            "type": "object",
-            "required": ["kind", "sentence", "evidence"],
-            "properties": {
-                "kind": { "type": "string", "enum": ["task", "file", "archive"] },
-                "sentence": { "type": "string" },
-                "evidence": { "type": "array", "items": { "type": "string" } },
-                "title": { "type": "string" },
-                "due": { "type": "string" },
-                "until": { "type": "string" }
-            }
-        }),
-        tool_type: ToolType::Builtin,
-        category: ToolCategory::Edit,
-        icon: "ri:lightbulb-line".to_string(),
-        display_order: 50,
         is_system: true,
     }
 }

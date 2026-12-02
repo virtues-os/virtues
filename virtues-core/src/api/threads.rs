@@ -1340,18 +1340,20 @@ pub async fn match_subject_name(pool: &PgPool, name: &str) -> Result<Vec<Subject
     if name.chars().count() < 2 {
         return Ok(Vec::new());
     }
-    const ALIAS: &str = "EXISTS (SELECT 1 FROM jsonb_array_elements_text(\
-         CASE WHEN jsonb_typeof(aliases) = 'array' THEN aliases ELSE '[]'::jsonb END) a WHERE lower(a) = lower($1))";
+    let alias = |table: &str| crate::api::aliases::match_sql(&format!("{table}.id"), "$1");
     sqlx::query_as::<_, SubjectMatch>(&format!(
         "SELECT '/person/' || id AS url, 'person' AS kind, name FROM wiki_people \
-          WHERE lower(name) = lower($1) OR lower(nickname) = lower($1) OR {ALIAS} \
+          WHERE lower(name) = lower($1) OR lower(nickname) = lower($1) OR {people} \
          UNION ALL \
-         SELECT '/place/' || id, 'place', name FROM wiki_places WHERE lower(name) = lower($1) OR {ALIAS} \
+         SELECT '/place/' || id, 'place', name FROM wiki_places WHERE lower(name) = lower($1) OR {places} \
          UNION ALL \
-         SELECT '/org/' || id, 'organization', name FROM wiki_orgs WHERE lower(name) = lower($1) OR {ALIAS} \
+         SELECT '/org/' || id, 'organization', name FROM wiki_orgs WHERE lower(name) = lower($1) OR {orgs} \
          UNION ALL \
          SELECT '/object/' || id, 'object', title FROM wiki_objects WHERE lower(title) = lower($1) \
-         LIMIT 3"
+         LIMIT 3",
+        people = alias("wiki_people"),
+        places = alias("wiki_places"),
+        orgs = alias("wiki_orgs"),
     ))
     .bind(name)
     .fetch_all(pool)
@@ -2002,7 +2004,8 @@ mod tests {
     #[sqlx::test(migrations = "./migrations")]
     async fn a_project_name_matches_a_subject_by_its_whole_name(pool: PgPool) {
         let house = crate::api::things::create_thing(&pool, "The house").await.unwrap();
-        sqlx::query("INSERT INTO wiki_places (id, name, aliases) VALUES ('place_lake', 'Lake cabin', '[\"The cabin\"]')")
+        sqlx::query("INSERT INTO wiki_places (id, name) VALUES ('place_lake', 'Lake cabin')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO wiki_aliases (id, entity_type, entity_id, alias, made_by) VALUES ('alias_cabin', 'place', 'place_lake', 'The cabin', 'you')")
             .execute(&pool)
             .await
             .unwrap();

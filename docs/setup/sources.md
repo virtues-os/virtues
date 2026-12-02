@@ -96,13 +96,26 @@ Your server groups what you read and write into units you can open:
   half an hour or spent a quarter of an hour in another app. A run lists
   its pages in order or by site.
 
-When a conversation from the last two weeks ends, a model provider reads
-its words and the names in it, and the names and descriptions of your active
-threads. It writes a title and a short summary, which your server keeps, and
-says which threads the conversation belongs in. A message conversation needs
-three or more messages first, and an email thread only automated senders
-wrote to is never sent. Deleting a message, an email or a chat removes what
-was written from it.
+When a conversation from the last two weeks has been quiet for an hour, a
+model provider reads its words and the names in it, the names and
+descriptions of your active projects, and your objects' names with the
+sentence you wrote about each. It writes a title and a short summary,
+which your server keeps, and says which projects the conversation belongs
+in. It also says which of the people, places, organizations and objects
+named in it the conversation is about. Their pages list the conversation
+with the reason, and if you remove one there, your server won't link it
+again. When a first name could mean more than one person you know, your
+server picks the one you share most with the person you were talking to. If
+none stands out, it may ask in your Inbox who it was, and your answer holds
+in your conversations with that person from then on. When a message or email conversation leaves something for you to do, it
+waits in your Inbox as a suggestion until you add it. A conversation that
+goes on is read again after its next quiet hour, at most once every three
+hours. A message conversation needs three or more messages first, and an
+email thread only automated senders wrote to is never sent. A conversation
+your phone recorded is read the same way from its transcript once its day is
+done, if it has two or more voices; a recording with one voice, such as a
+memo, is never sent. A recorded conversation opens on its day's page. Deleting a
+message, an email or a chat removes what was written from it.
 
 No model titles or summarizes your browsing, and your assistant's search
 leaves it out. Your own search finds it.

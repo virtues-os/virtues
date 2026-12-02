@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT name, emails, phones, handles, nickname,\n               metadata, content, aliases\n        FROM wiki_people WHERE id = $1\n        ",
+  "query": "\n        SELECT name, emails, phones, handles, nickname,\n               metadata, content\n        FROM wiki_people WHERE id = $1\n        ",
   "describe": {
     "columns": [
       {
@@ -37,11 +37,6 @@
         "ordinal": 6,
         "name": "content",
         "type_info": "Text"
-      },
-      {
-        "ordinal": 7,
-        "name": "aliases",
-        "type_info": "Jsonb"
       }
     ],
     "parameters": {
@@ -56,9 +51,8 @@
       false,
       true,
       false,
-      true,
-      false
+      true
     ]
   },
-  "hash": "8b115839d5477e6ef82625b1c56e4aa7a4fb6904a2ec3d17ee56fa8be63c4639"
+  "hash": "4864cb3e8a1cd4cec1613671af1e6e9c5c0220e23843e71525095e09422503c5"
 }

@@ -309,7 +309,8 @@ semantic resolution plan assigns to conversation resolution.
   ([identity-plan.md](identity-plan.md)), and the queue that asks about
   unclear cases ([narrative-resolution-plan.md](narrative-resolution-plan.md)).
 - Alias matching inside entity resolution. Step 4 reads aliases to find
-  candidates; `people.rs` still matches handles only.
+  candidates; `people.rs` still matches handles only. Who a name means, and
+  aliases with a scope, are in [name-resolution-plan.md](name-resolution-plan.md).
 
 ## Slices
 
@@ -352,7 +353,8 @@ semantic resolution plan assigns to conversation resolution.
    included (`wiki_editor::evidence_fingerprint`). The wiki editor stays
    switched off, so nothing a person sees changes until the owner turns it
    on.
-7. **An evaluation.** Built. Twenty invented conversations, each with the
+7. **An evaluation.** Built. Twenty invented conversations (twenty-two since
+   slice 1 of [name-resolution-plan.md](name-resolution-plan.md)), each with the
    links a person would expect, scored for links made that should not be and
    links missed (`virtues-core/tests/fixtures/about_eval.json`,
    `summaries::about_eval`). Several are hard cases: a place named in

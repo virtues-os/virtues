@@ -19,7 +19,7 @@ A skill's shape is **derived from which keys you set**, never declared. It takes
 
 A program that calls a model inside its own code lists the slots in `metadata.models` (`models: lite, omni`). A model call from a program whose skill lists none is refused, and so is one past the skill's `$ per run` limit. `model` stays the prompt's slot.
 
-`metadata.each: thread` runs the prompt once per thread its gate returns in a `project_id` column. Each pass gets that thread's evidence as its message and may use the thread pass's two writes on that thread only; the thread is marked looked at after its pass. With `each`, `$ per run` caps each pass, and `$ per day` is checked before each one. `limit` also takes `N steps`, the most model steps in one pass. `skills/thread-pass` is the one skill that uses `each`.
+`limit` also takes `N steps`, the most model steps in one run.
 
 `trigger: after <skill>` starts a skill when a run of the named skill ends in success with at least one record, such as `after ios-ingest` on `transcription-resolution`. A start that finds the skill running is made again when that run ends. A data trigger (`new <table>`) takes rows as soon as a finished run has written them, and a run that fails gives its rows back to the next one, three times at most. A gate that reads `new_rows` decides what the prompt sees: the prompt gets the gate's rows, not every new row.
 
@@ -249,7 +249,7 @@ the times the rows' moments fall between. `before` and `after … ends` may
 watch several tables the same way, such as `1 hour after data_message_session
 ends, 1 hour after data_email_session ends`. Their rows come as one `new_rows`
 with four columns: `from_table`, `id`, `moment`, and `row`, the whole row as
-JSON (`skills/semantic-resolution-written`). `new` watches one table. The
+JSON. `new` watches one table. The
 design is in `virtues-core/src/scheduler/watch.rs`.
 
 ---

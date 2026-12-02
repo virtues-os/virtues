@@ -260,13 +260,14 @@ async fn matching_people(pool: &PgPool, to: &str) -> sqlx::Result<Vec<Person>> {
         return Ok(rows(by_id));
     }
 
-    let exact: Vec<Row> = sqlx::query_as(
+    let exact: Vec<Row> = sqlx::query_as(&format!(
         "SELECT id, name, handles, died_on FROM wiki_people
           WHERE lower(name) = lower($1)
              OR lower(nickname) = lower($1)
-             OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(aliases) a WHERE lower(a) = lower($1))
+             OR {}
           ORDER BY name, id",
-    )
+        crate::api::aliases::match_sql("wiki_people.id", "$1")
+    ))
     .bind(to)
     .fetch_all(pool)
     .await?;

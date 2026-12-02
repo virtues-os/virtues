@@ -574,12 +574,12 @@ pub async fn ensure_skill_db_grants(pool: &sqlx::PgPool) -> crate::error::Result
     .execute(&mut *tx)
     .await
     .map_err(|e| crate::error::Error::Database(format!("grant on app_skill_runs failed: {e}")))?;
-    // Whether the owner has suggestions turned on, which the thread pass's
-    // gate reads (`skills/thread-pass/SKILL.md`). Only that column.
-    sqlx::query("GRANT SELECT (is_suggesting) ON public.app_assistant_profile TO virtues_view_reader")
+    // No gate reads the owner's profile, so the reader holds no column of it.
+    // The revoke takes back the one column a server granted while a gate read it.
+    sqlx::query("REVOKE SELECT (is_suggesting) ON public.app_assistant_profile FROM virtues_view_reader")
         .execute(&mut *tx)
         .await
-        .map_err(|e| crate::error::Error::Database(format!("grant on app_assistant_profile failed: {e}")))?;
+        .map_err(|e| crate::error::Error::Database(format!("revoke on app_assistant_profile failed: {e}")))?;
     // Chats with Virtues, readable as chats with other AI apps already are in
     // `data_content_conversation`, so a skill can read a day of both
     // (`clarity-review`). Only who wrote what, in which chat and thread and

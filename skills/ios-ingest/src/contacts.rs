@@ -451,18 +451,16 @@ fn contact_aliases(contact: &ContactRecord) -> Vec<String> {
     out
 }
 
-/// Aliases are stored lowercased and unique (the same normal form
-/// `api::wiki::normalize_aliases` writes), and never repeat the name itself.
-fn merge_aliases(existing: &[String], add: &[String], name: &str) -> Vec<String> {
-    let name_lc = name.to_lowercase();
-    let mut out: Vec<String> = Vec::with_capacity(existing.len() + add.len());
-    for a in existing.iter().chain(add) {
-        let a = a.trim().to_lowercase();
-        if !a.is_empty() && a != name_lc && !out.contains(&a) {
-            out.push(a);
-        }
+/// Write the contact's spellings as aliases from your contacts, leaving out
+/// the person's name itself. One the person already answers to is not
+/// doubled, in any case (`api::aliases::add`).
+async fn add_contact_aliases(db: &PgPool, person_id: &str, name: &str, aliases: &[String]) -> Result<()> {
+    let mut conn = db.acquire().await?;
+    for alias in aliases.iter().filter(|a| !a.trim().eq_ignore_ascii_case(name.trim())) {
+        virtues::api::aliases::add(&mut conn, "person", person_id, alias, None, virtues::api::aliases::MADE_BY_CONTACTS)
+            .await?;
     }
-    out
+    Ok(())
 }
 
 /// Whether the contact still owns this person's name.
@@ -491,17 +489,12 @@ fn contact_owns_name(current: &str, metadata: &Value, contact: &ContactRecord) -
 
 async fn merge_into_person(db: &PgPool, person_id: &str, contact: &ContactRecord) -> Result<()> {
     let row = sqlx::query(
-        r#"SELECT name, emails, phones, birthday, metadata, aliases FROM wiki_people WHERE id = $1"#,
+        r#"SELECT name, emails, phones, birthday, metadata FROM wiki_people WHERE id = $1"#,
     )
     .bind(person_id)
     .fetch_one(db)
     .await?;
     let current_name: String = row.try_get("name")?;
-    let existing_aliases: Vec<String> = row
-        .try_get::<Option<Value>, _>("aliases")?
-        .map(serde_json::from_value)
-        .transpose()?
-        .unwrap_or_default();
 
     // These columns are JSONB / DATE — read them as native types, not String.
     // (try_get::<String> on a JSONB/DATE column fails, so the prior code silently
@@ -574,8 +567,6 @@ async fn merge_into_person(db: &PgPool, person_id: &str, contact: &ContactRecord
             aliases_add.push(canonical);
         }
     }
-    let aliases_json = serde_json::json!(merge_aliases(&existing_aliases, &aliases_add, &name));
-
     sqlx::query(
         r#"UPDATE wiki_people
            SET name = $1,
@@ -583,19 +574,18 @@ async fn merge_into_person(db: &PgPool, person_id: &str, contact: &ContactRecord
                phones = $3,
                birthday = COALESCE($4, birthday),
                metadata = $5,
-               aliases = $6,
                updated_at = now()
-           WHERE id = $7"#,
+           WHERE id = $6"#,
     )
     .bind(&name)
     .bind(emails_json)
     .bind(phones_json)
     .bind(birthday)
     .bind(metadata)
-    .bind(aliases_json)
     .bind(person_id)
     .execute(db)
     .await?;
+    add_contact_aliases(db, person_id, &name, &aliases_add).await?;
 
     Ok(())
 }
@@ -608,7 +598,6 @@ async fn create_person(db: &PgPool, contact: &ContactRecord) -> Result<String> {
             .trim()
             .to_string()
     });
-    let aliases_json = serde_json::json!(merge_aliases(&[], &contact_aliases(contact), &name));
 
     let id_seed = contact
         .emails
@@ -645,12 +634,12 @@ async fn create_person(db: &PgPool, contact: &ContactRecord) -> Result<String> {
         metadata["ios_relations"] = serde_json::json!(contact.relations);
     }
 
-    // ON CONFLICT keeps the existing name and aliases: a conflict means this id
-    // already exists, and the name on an existing row is `merge_into_person`'s
+    // ON CONFLICT keeps the existing name: a conflict means this id already
+    // exists, and the name on an existing row is `merge_into_person`'s
     // decision, not a blind overwrite.
     sqlx::query(
-        r#"INSERT INTO wiki_people (id, name, emails, phones, handles, birthday, metadata, aliases)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        r#"INSERT INTO wiki_people (id, name, emails, phones, handles, birthday, metadata)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)
            ON CONFLICT (id) DO UPDATE SET
                emails = EXCLUDED.emails,
                phones = EXCLUDED.phones,
@@ -666,9 +655,9 @@ async fn create_person(db: &PgPool, contact: &ContactRecord) -> Result<String> {
     .bind(&handles_json)
     .bind(&birthday)
     .bind(&metadata)
-    .bind(&aliases_json)
     .execute(db)
     .await?;
+    add_contact_aliases(db, &person_id, &name, &contact_aliases(contact)).await?;
 
     Ok(person_id)
 }
@@ -720,8 +709,6 @@ mod tests {
         c.nickname = "Dave ⚽".into();
         c.previous_family_name = "Adeyemi".into();
         assert_eq!(contact_aliases(&c), vec!["Dave".to_string(), "David Adeyemi".to_string()]);
-        let merged = merge_aliases(&["dave".into()], &contact_aliases(&c), "David Okafor");
-        assert_eq!(merged, vec!["dave".to_string(), "david adeyemi".to_string()]);
     }
 
     #[test]

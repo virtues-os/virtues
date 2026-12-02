@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT\n            id, name, content, picture, cover_image,\n            emails, phones, birthday, died_on, died_precision, instagram,\n            facebook, linkedin, x,\n            relationship_category, nickname, bond, aliases,\n            created_at, updated_at\n        FROM wiki_people\n        WHERE id = $1\n        ",
+  "query": "\n        SELECT\n            id, name, content, picture, cover_image,\n            emails, phones, birthday, died_on, died_precision, instagram,\n            facebook, linkedin, x,\n            relationship_category, nickname, bond,\n            created_at, updated_at\n        FROM wiki_people\n        WHERE id = $1\n        ",
   "describe": {
     "columns": [
       {
@@ -90,16 +90,11 @@
       },
       {
         "ordinal": 17,
-        "name": "aliases",
-        "type_info": "Jsonb"
-      },
-      {
-        "ordinal": 18,
         "name": "created_at",
         "type_info": "Timestamptz"
       },
       {
-        "ordinal": 19,
+        "ordinal": 18,
         "name": "updated_at",
         "type_info": "Timestamptz"
       }
@@ -128,9 +123,8 @@
       true,
       true,
       false,
-      false,
       false
     ]
   },
-  "hash": "d56df7eaa160c80f2acf312a17a917e655515d291bb4872d5b98a782fc588552"
+  "hash": "1f3598957ade358b27183ff17acff1fc83b131e4ae4182c9261932f3d39ff3bd"
 }

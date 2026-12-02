@@ -27,6 +27,7 @@
 //! finished day's audio with [`audio::sessionize_day`]. The order of the
 //! steps is in `agents/plan/resolution-pipeline-plan.md`.
 
+pub mod about;
 pub mod arcs;
 pub mod audio;
 pub mod browsing;
@@ -79,10 +80,19 @@ pub enum Kind {
     Email,
     /// One chat imported from another assistant (`threads`).
     AiChat,
+    /// A conversation your phone recorded, cut from a finished day
+    /// (`audio`). It has no source conversation id and opens on its day's
+    /// page, so it is not in [`Kind::ALL`].
+    Audio,
 }
 
 impl Kind {
+    /// The kinds that open on the conversation page, found through the
+    /// conversation their members belong to.
     pub const ALL: [Kind; 3] = [Kind::Messages, Kind::Email, Kind::AiChat];
+
+    /// Every kind the per-conversation read reads (`summaries`).
+    pub const READ: [Kind; 4] = [Kind::Messages, Kind::Email, Kind::AiChat, Kind::Audio];
 
     /// The ontology name, as the registry, links and redirects name it.
     pub fn ontology(self) -> &'static str {
@@ -90,6 +100,7 @@ impl Kind {
             Kind::Messages => "message_session",
             Kind::Email => "email_session",
             Kind::AiChat => "ai_chat_session",
+            Kind::Audio => audio::ONTOLOGY,
         }
     }
 
@@ -98,6 +109,7 @@ impl Kind {
             Kind::Messages => "data_message_session",
             Kind::Email => "data_email_session",
             Kind::AiChat => "data_ai_chat_session",
+            Kind::Audio => "data_audio_session",
         }
     }
 
@@ -107,6 +119,7 @@ impl Kind {
             Kind::Messages => "data_communication_message",
             Kind::Email => "data_communication_email",
             Kind::AiChat => "data_content_conversation",
+            Kind::Audio => "data_communication_transcription",
         }
     }
 
@@ -115,6 +128,7 @@ impl Kind {
             Kind::Messages => "msess",
             Kind::Email => "esess",
             Kind::AiChat => "csess",
+            Kind::Audio => "aud",
         }
     }
 

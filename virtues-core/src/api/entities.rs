@@ -338,6 +338,22 @@ pub async fn merge_people(pool: &PgPool, keep: &str, absorb: &str) -> Result<()>
         ));
     }
 
+    // Both cards' aliases, and the aliases scoped to the absorbed person, move
+    // to `keep`. The absorbed card's name answers too, unless it is `keep`'s:
+    // you merged them, so it is yours.
+    let (keep_name, absorb_name): (String, String) = sqlx::query_as(
+        "SELECT (SELECT name FROM wiki_people WHERE id = $1), (SELECT name FROM wiki_people WHERE id = $2)",
+    )
+    .bind(keep)
+    .bind(absorb)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(db)?;
+    crate::api::aliases::move_to(&mut tx, absorb, "person", keep).await?;
+    if !absorb_name.trim().eq_ignore_ascii_case(keep_name.trim()) {
+        crate::api::aliases::add(&mut tx, "person", keep, &absorb_name, None, crate::api::aliases::MADE_BY_YOU).await?;
+    }
+
     // Numbers and addresses as the person wrote them, one spelling per
     // number: two cards hold "(512) 555-0101" and "+1 512 555 0101" for the
     // same phone, and the page would list it twice. `keep`'s spelling wins.
@@ -385,10 +401,6 @@ pub async fn merge_people(pool: &PgPool, keep: &str, absorb: &str) -> Result<()>
         // either of them set is never lost, and `keep`'s wins a conflict.
         "UPDATE wiki_people k SET \
            handles = (SELECT COALESCE(jsonb_agg(DISTINCT v), '[]'::jsonb) FROM jsonb_array_elements(k.handles || a.handles) v), \
-           aliases = (SELECT COALESCE(jsonb_agg(DISTINCT v), '[]'::jsonb) \
-                      FROM jsonb_array_elements(COALESCE(k.aliases, '[]'::jsonb) || COALESCE(a.aliases, '[]'::jsonb) \
-                                                || CASE WHEN lower(a.name) <> lower(k.name) THEN jsonb_build_array(lower(a.name)) \
-                                                        ELSE '[]'::jsonb END) v), \
            bond = COALESCE(k.bond, a.bond), \
            birthday = COALESCE(k.birthday, a.birthday), \
            died_on = COALESCE(k.died_on, a.died_on), \
@@ -607,7 +619,7 @@ pub async fn reclassify_person_as_organization(pool: &PgPool, person_id: String)
     let person = sqlx::query!(
         r#"
         SELECT name, emails, phones, handles, nickname,
-               metadata, content, aliases
+               metadata, content
         FROM wiki_people WHERE id = $1
         "#,
         &person_id
@@ -644,18 +656,18 @@ pub async fn reclassify_person_as_organization(pool: &PgPool, person_id: String)
 
     sqlx::query!(
         r#"
-        INSERT INTO wiki_orgs (id, name, metadata, content, aliases)
-        VALUES ($1, $2, $3, $4, $5)
+        INSERT INTO wiki_orgs (id, name, metadata, content)
+        VALUES ($1, $2, $3, $4)
         "#,
         &org_id,
         &person.name,
         serde_json::Value::Object(metadata),
         person.content,
-        person.aliases,
     )
     .execute(&mut *tx)
     .await
     .map_err(|e| Error::Database(format!("Failed to create organization: {}", e)))?;
+    crate::api::aliases::move_to(&mut tx, &person_id, "organization", &org_id).await?;
 
     // The interaction history. A fresh org id cannot collide, so this is a
     // plain UPDATE rather than merge's upsert-then-delete.
@@ -905,11 +917,12 @@ mod entity_crud_tests {
 
         merge_people(&pool, "person_a", "person_b").await.unwrap();
 
-        let (name, handles, aliases, metadata): (String, serde_json::Value, serde_json::Value, serde_json::Value) =
-            sqlx::query_as("SELECT name, handles, aliases, metadata FROM wiki_people WHERE id = 'person_a'")
+        let (name, handles, metadata): (String, serde_json::Value, serde_json::Value) =
+            sqlx::query_as("SELECT name, handles, metadata FROM wiki_people WHERE id = 'person_a'")
                 .fetch_one(&pool)
                 .await
                 .unwrap();
+        let aliases = crate::api::aliases::everywhere(&mut *pool.acquire().await.unwrap(), "person_a").await.unwrap();
         assert_eq!(name, "Nick", "the person kept keeps their name");
         assert_eq!(handles, serde_json::json!(["+15125550101", "nick@example.com"]));
         let phones: serde_json::Value = sqlx::query_scalar("SELECT phones FROM wiki_people WHERE id = 'person_a'")
@@ -917,7 +930,7 @@ mod entity_crud_tests {
             .await
             .unwrap();
         assert_eq!(phones, serde_json::json!(["(512) 555-0101"]), "one number, one spelling");
-        assert_eq!(aliases, serde_json::json!(["nicky b"]), "the other card's name answers too");
+        assert_eq!(aliases.iter().map(|a| a.to_lowercase()).collect::<Vec<_>>(), ["nicky b"], "the other card's name answers too");
         assert!(metadata.get("name_edited_at").is_some(), "both cards sync in; the name must not flip");
 
         let refs: Vec<(String, String)> = sqlx::query_as(

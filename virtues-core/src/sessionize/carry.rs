@@ -233,7 +233,8 @@ async fn move_thread_items(tx: &mut PgConnection, base: &str, old_id: &str, to: 
 ///   that pointed at it move along; with no members left anywhere, they go.
 /// - A session that is gone takes its links with it, and one that lost
 ///   members keeps its links without their reasons, which were written from
-///   its words.
+///   its words. Links to what a session is about go in both cases, and a
+///   removal you made goes with a session that is gone.
 /// - A session that is gone, or lost members, leaves the search index at once;
 ///   the indexer embeds a changed one again from its new text. Text a model
 ///   wrote about it elsewhere goes too ([`forget_model_text`]).
@@ -316,10 +317,26 @@ pub async fn settle(
     .bind(lost_ids)
     .execute(&mut *tx)
     .await?;
+    // The model's links from a session to what it is about go with the words
+    // they were written from: all of them for a session that is gone or lost
+    // members, which the next read writes again from what is left. A removal
+    // you made goes only with its session.
+    let table = format!("data_{ontology}");
+    let out_of_search: Vec<String> = gone.iter().chain(lost_ids).cloned().collect();
+    sqlx::query("DELETE FROM wiki_refs WHERE source_table = $1 AND source_id = ANY($2) AND role = $3")
+        .bind(&table)
+        .bind(&out_of_search)
+        .bind(crate::sessionize::about::ROLE)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM wiki_ref_removals WHERE source_table = $1 AND source_id = ANY($2)")
+        .bind(&table)
+        .bind(&gone)
+        .execute(&mut *tx)
+        .await?;
     // A session that is gone leaves search. So does one that lost members:
     // its search text holds their words until the indexer embeds it again
     // from what is left, which it does because its text changed.
-    let out_of_search: Vec<String> = gone.iter().chain(lost_ids).cloned().collect();
     crate::search::evict::evict_records(&mut *tx, &[ontology], &out_of_search).await?;
     if let Some(base) = page_base(ontology) {
         forget_model_text(tx, base, &out_of_search, lost_ids).await?;

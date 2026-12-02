@@ -579,8 +579,6 @@ impl ToolExecutor {
                 Ok(super::heard::tell(&self._pool, self.yjs_state.as_ref(), &arguments, context).await)
             }
             super::notes::ADD_TOOL => Ok(super::notes::add(&self._pool, &self.page_editor, &arguments, context).await),
-            super::thread_pass::STATUS_TOOL => Ok(super::thread_pass::set_status(&self._pool, &arguments, context).await),
-            super::thread_pass::SUGGEST_TOOL => Ok(super::thread_pass::suggest(&self._pool, &arguments, context).await),
             name if crate::browser::TOOLS.contains(&name) => {
                 Ok(crate::browser::run_tool(name, arguments).await)
             }

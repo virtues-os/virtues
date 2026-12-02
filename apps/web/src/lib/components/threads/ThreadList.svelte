@@ -8,8 +8,8 @@
 	 * places and organizations a thread links are not rows here: the header's
 	 * line names them, and a name there opens or removes its link.
 	 *
-	 * A change your server suggests for the thread (`changes`, from the
-	 * morning pass) sits where it would land. A task it would add is a row
+	 * A change your server suggests for the thread (`changes`) sits where
+	 * it would land. A task it would add is a row
 	 * under the tasks, with the task's name and "Add task". Filing a record
 	 * or archiving the thread is a line with the other lines from your
 	 * server. Each has "Why?", which lists the records it rests on, and "Not
@@ -551,6 +551,8 @@
 		task: 'Add task',
 		file: 'Add to project',
 		archive: 'Archive',
+		// A question about a name has no project, so none shows here.
+		who: '',
 	};
 	const taskChanges = $derived(readonly ? [] : changes.filter((c) => c.kind === 'task'));
 	const otherChanges = $derived(readonly ? [] : changes.filter((c) => c.kind !== 'task'));

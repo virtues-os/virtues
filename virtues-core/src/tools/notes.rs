@@ -17,7 +17,7 @@
 //! owner's zone, or today when there is no source.
 //!
 //! System-only: a skill that listens for spoken requests is given it
-//! (`skills/semantic-resolution`). Chat is not, so a typed "note that…" is
+//! (`skills/spoken-requests`). Chat is not, so a typed "note that…" is
 //! unchanged.
 
 use serde_json::{json, Value};

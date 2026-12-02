@@ -148,8 +148,12 @@ export const CONVERSATION_MEMBERS = new Set([
 	'data_content_conversation',
 ]);
 
-export function getPersonConversations(personId: string, before?: string): Promise<ConversationRow[]> {
-	return apiGet(`/wiki/person/${encodeURIComponent(personId)}/conversations`, before ? { before } : undefined);
+/** The kinds of subject page that list conversations, as the wiki API names them. */
+export type SubjectKind = 'person' | 'place' | 'organization' | 'object';
+
+/** A subject's conversations, newest first; `before` pages back. */
+export function getSubjectConversations(kind: SubjectKind, id: string, before?: string): Promise<ConversationRow[]> {
+	return apiGet(`/wiki/${kind}/${encodeURIComponent(id)}/conversations`, before ? { before } : undefined);
 }
 
 /** Remove your server's link from a conversation to a subject. It is not made again. */

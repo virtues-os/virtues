@@ -17,7 +17,7 @@ Settle what they mean first:
 
 Find the rows:
 - Use sql_query. The tables to delete from are the data_* tables; app_* and wiki_* tables are not deleted this way.
-- A person, place or organization: `wiki_refs` lists the rows linked to it (`source_table`, `source_id`, by `entity_type` and `entity_id`). Links are incomplete, so also check the obvious columns, such as a message's `from_identifier` or `conversation_id`.
+- A person, place or organization: `wiki_refs` lists the rows linked to it (`source_table`, `source_id`, by `entity_type` and `entity_id`). Links are incomplete, so also check the obvious columns, such as a message's `from_identifier` or `conversation_id`. Leave out refs with `role = 'about'`: those are conversations your server judged to be about them, not records with them.
 - A stretch of time: each table's `occurred_at` or `started_at`. Dates in a condition are in the owner's time zone.
 - Everything from one source: `source_provider`.
 - Count before you propose: run `SELECT count(*)` with the condition you will send, per table. Read a few rows only when you need them to be sure the condition is right. The chat keeps what your queries return, so do not select the text of what is about to be deleted when a count answers the question.

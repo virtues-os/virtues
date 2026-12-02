@@ -1144,38 +1144,36 @@ pub async fn search_refs(
         r#"
         SELECT id, name, entity_type, icon, mime_type, detail, picture, created_at, updated_at, relevance
         FROM (
-        -- Aliases are the whole point of 0037: "a mention resolves iff its
-        -- normalized surface matches EXACTLY ONE entity, by canonical name,
-        -- nickname, or an alias a human put here". The column shipped and this
-        -- navigator never read it, so linking "Sarah" once resolved nothing —
-        -- the decision had a home and no door. An exact alias hit ranks with a
-        -- prefix hit: it is not a fuzzy match, it is a name you declared.
+        -- An exact alias that holds everywhere (`wiki_aliases`) ranks with a
+        -- prefix hit: it is not a fuzzy match, it is a name the subject goes
+        -- by. An alias scoped to one person is left out; nothing here says who
+        -- the conversation is with.
         SELECT id, name, 'person' as entity_type, 'ri:user-line' as icon,
                NULL as mime_type,
                COALESCE(NULLIF(bond, ''), NULLIF(relationship_category, ''), emails->>0) as detail,
                picture, created_at, updated_at,
-               CASE WHEN name ILIKE $2 OR jsonb_exists(aliases, $4)
+               CASE WHEN name ILIKE $2 OR EXISTS (SELECT 1 FROM wiki_aliases a WHERE a.entity_id = wiki_people.id AND a.with_person_id IS NULL AND lower(a.alias) = lower($4))
                     THEN 0 ELSE 1 END as relevance
         FROM wiki_people
-        WHERE name ILIKE $1 OR nickname ILIKE $1 OR jsonb_exists(aliases, $4)
+        WHERE name ILIKE $1 OR nickname ILIKE $1 OR EXISTS (SELECT 1 FROM wiki_aliases a WHERE a.entity_id = wiki_people.id AND a.with_person_id IS NULL AND lower(a.alias) = lower($4))
         UNION ALL
         SELECT id, name, 'place' as entity_type, 'ri:map-pin-line' as icon,
                NULL as mime_type,
                COALESCE(NULLIF(address, ''), NULLIF(category, '')) as detail,
                NULL as picture, created_at, updated_at,
-               CASE WHEN name ILIKE $2 OR jsonb_exists(aliases, $4)
+               CASE WHEN name ILIKE $2 OR EXISTS (SELECT 1 FROM wiki_aliases a WHERE a.entity_id = wiki_places.id AND a.with_person_id IS NULL AND lower(a.alias) = lower($4))
                     THEN 0 ELSE 1 END as relevance
         FROM wiki_places
-        WHERE name ILIKE $1 OR jsonb_exists(aliases, $4)
+        WHERE name ILIKE $1 OR EXISTS (SELECT 1 FROM wiki_aliases a WHERE a.entity_id = wiki_places.id AND a.with_person_id IS NULL AND lower(a.alias) = lower($4))
         UNION ALL
         SELECT id, name, 'org' as entity_type, 'ri:building-line' as icon,
                NULL as mime_type,
                COALESCE(NULLIF(relationship_type, ''), NULLIF(organization_type, '')) as detail,
                NULL as picture, created_at, updated_at,
-               CASE WHEN name ILIKE $2 OR jsonb_exists(aliases, $4)
+               CASE WHEN name ILIKE $2 OR EXISTS (SELECT 1 FROM wiki_aliases a WHERE a.entity_id = wiki_orgs.id AND a.with_person_id IS NULL AND lower(a.alias) = lower($4))
                     THEN 0 ELSE 1 END as relevance
         FROM wiki_orgs
-        WHERE name ILIKE $1 OR jsonb_exists(aliases, $4)
+        WHERE name ILIKE $1 OR EXISTS (SELECT 1 FROM wiki_aliases a WHERE a.entity_id = wiki_orgs.id AND a.with_person_id IS NULL AND lower(a.alias) = lower($4))
         UNION ALL
         SELECT id, filename as name, 'file' as entity_type, 'ri:file-line' as icon,
                mime_type, NULL as detail, NULL as picture, created_at, updated_at,

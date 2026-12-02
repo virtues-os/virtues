@@ -288,8 +288,6 @@ const TOOLS: Record<string, Presentation> = {
 			return live ? "Updating a task" : "Updated a task";
 		},
 	},
-	set_thread_status: { noun: "a thread", depth: 4, say: ["Writing where the thread stands", "Wrote where the thread stands"] },
-	make_suggestion: { noun: "a suggestion", depth: 4, say: ["Making a suggestion", "Made a suggestion"] },
 	add_note: { noun: "a note", depth: 4, say: ["Keeping a note", "Kept a note"] },
 	answer_in_chat: { noun: "a question", depth: 4, say: ["Passing on a question", "Passed on a question"] },
 	suggest_task: { noun: "a suggestion", depth: 4, say: ["Making a suggestion", "Made a suggestion"] },

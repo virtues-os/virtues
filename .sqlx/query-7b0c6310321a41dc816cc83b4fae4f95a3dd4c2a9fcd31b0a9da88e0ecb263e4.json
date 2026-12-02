@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT\n            id, name, content, cover_image,\n            organization_type, relationship_type, role_title, aliases,\n            started_at, ended_at,\n            created_at, updated_at\n        FROM wiki_orgs\n        WHERE id = $1\n        ",
+  "query": "\n        SELECT\n            id, name, content, cover_image,\n            organization_type, relationship_type, role_title,\n            started_at, ended_at,\n            created_at, updated_at\n        FROM wiki_orgs\n        WHERE id = $1\n        ",
   "describe": {
     "columns": [
       {
@@ -40,26 +40,21 @@
       },
       {
         "ordinal": 7,
-        "name": "aliases",
-        "type_info": "Jsonb"
-      },
-      {
-        "ordinal": 8,
         "name": "started_at",
         "type_info": "Date"
       },
       {
-        "ordinal": 9,
+        "ordinal": 8,
         "name": "ended_at",
         "type_info": "Date"
       },
       {
-        "ordinal": 10,
+        "ordinal": 9,
         "name": "created_at",
         "type_info": "Timestamptz"
       },
       {
-        "ordinal": 11,
+        "ordinal": 10,
         "name": "updated_at",
         "type_info": "Timestamptz"
       }
@@ -77,12 +72,11 @@
       true,
       true,
       true,
-      false,
       true,
       true,
       false,
       false
     ]
   },
-  "hash": "8feec4ef8895a0ea5d0b57128b9bcb5b0a4b77a8871d70e6432220ba07e99db9"
+  "hash": "7b0c6310321a41dc816cc83b4fae4f95a3dd4c2a9fcd31b0a9da88e0ecb263e4"
 }

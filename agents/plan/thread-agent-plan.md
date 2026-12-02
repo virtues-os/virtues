@@ -1,17 +1,26 @@
 # Suggestions and insights plan
 
-Status: **Proposed 2026-11-25. Slice 1, the small morning pass, is built and has been in staging prereleases since `v0.2.0-staging.16`. This page records no run of it against a model on a real server. Slices 2 to 6 are not built.** Decisions are at the end: fourteen
-settled, one open.
+Status: **Proposed 2026-11-25. Slice 1, the small morning pass, was built and
+then removed on 2026-12-02. Suggestions stay. Slices 2 to 6 are not built.**
+Decisions are at the end: fourteen settled, one open.
+
+The owner removed the pass on 2026-12-02 ("Yes, remove it"). It ran only for
+tracked projects, what tracking shows is not decided, and little is filed
+into a project for a pass to read. The skill, its two write tools, the
+`each: thread` run mode and the development route that ran one pass are
+gone. A pass comes back once records reach projects and the shapes of a goal
+are decided ([threads-plan.md](threads-plan.md#the-model-from-2026-12-01)),
+and the decisions below on cadence and cost apply to it then. Until then,
+nothing reads a project's Virtues Tracking switch.
 
 On 2026-12-01 the owner replaced threads with projects and made Virtues
 Tracking a choice on each project: with tracking on, a project gets progress
-and insights, and with it off it gets neither. So the pass below runs for
-tracked projects only, where this page says it runs for active threads. Read
-"thread" as "project" here. The decisions and the slices are in
-[threads-plan.md](threads-plan.md#the-model-from-2026-12-01).
+and insights, and with it off it gets neither. Read "thread" as "project"
+here.
 
-Each morning an AI pass reads the threads that changed and may rewrite a
-thread's status or make one suggestion. Raising an insight is planned.
+The design below: each morning an AI pass reads the threads that changed and
+may rewrite a thread's status or make one suggestion. Raising an insight is
+planned.
 
 - A **suggestion** changes your data, and you answer with one tap.
 - An **insight** tells you something: a sentence with its evidence. One that
@@ -42,17 +51,9 @@ muted; the data sovereign, magnets listed on the thread's page.
 
 ## What the code has
 
-- **The pass** is `skills/thread-pass/SKILL.md`: a cron every 15 minutes from
-  6 AM in your zone, a SQL gate that picks the due threads, `each: thread`
-  (`skill_runner::run_each_thread`), the standard slot, and `limit: $0.05
-  per run, $0.20 per day, 8 steps`.
-- **Due:** active, suggestions on, not looked at today, and either a task,
-  chat, page or filed item changed since the last look or three days passed.
-  The thread row's own `updated_at` does not count: the pass writes to it.
-- **The pack** (`thread_pass.rs`) is built by SQL, and each record in it
-  has a handle (`e3`). The write tools (`tools/thread_pass.rs`) work only
-  inside a pass over their own thread, and the server writes every evidence
-  line from the real row.
+- **The pass is not in the code.** It was `skills/thread-pass/SKILL.md` with
+  a SQL gate, one run per due thread, the standard slot and a limit of $0.05
+  a run; git history has it.
 - **Suggestions** are `app_suggestions` (migration 0116): kinds `task`,
   `file`, `archive`. The gate is `api::suggestions::propose` (owner,
   2026-11-25: "Add keys and gate to the plan so it doesnt repeat"). It
@@ -61,10 +62,14 @@ muted; the data sovereign, magnets listed on the thread's page.
   already filed, a closed thread, and suggestions switched off. The server
   builds the key. Added later: a suggestion with no thread (migration 0139),
   and withdrawal when life settles one (migration 0143).
-- **The status:** `set_thread_status` never replaces one the owner wrote
-  (owner: "Save who wrote it"). Only the Threads page's list shows it.
-- **Switches:** `is_suggesting` on `app_assistant_profile` (Settings) and on
-  `app_threads`.
+- **The status:** a project keeps `current_status` and who wrote it (owner:
+  "Save who wrote it"). Nothing on the server writes one now. Only the
+  Projects page's list shows it.
+- **Switches:** `is_suggesting` on `app_assistant_profile` (Settings) gates
+  every suggestion. `app_projects.is_tracking` is the project's switch, and
+  nothing reads it. `app_projects.last_looked_at` was the pass's and nothing
+  writes it.
+  TODO(2026-12-02): drop `last_looked_at` in the next projects migration.
 - **Where a suggestion shows:** an Inbox row (`inbox/ChangeDetail.svelte`)
   and its thread's page (`ThreadList`). Routes are under `/api/suggestions`.
 - **Insights today** are two SQL rules in `api/notes.rs`, `clash` and

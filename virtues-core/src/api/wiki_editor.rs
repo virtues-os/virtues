@@ -503,29 +503,26 @@ pub fn label_fits(label: &str, names: &[String]) -> bool {
 
 /// Every name a subject answers to: its own, its nickname, its aliases.
 ///
-/// `aliases` is jsonb on all three entity tables and `nickname` exists only on
-/// people, which is why this is per-table rather than one query.
+/// Aliases that hold everywhere come from `wiki_aliases`; `nickname` exists
+/// only on people, which is why this is per-table rather than one query.
 async fn known_names(
     pool: &sqlx::PgPool,
     table: &str,
     id: &str,
 ) -> Result<Vec<String>> {
-    let row: Option<(String, Option<serde_json::Value>)> =
-        sqlx::query_as(&format!("SELECT name, aliases FROM {table} WHERE id = $1"))
-            .bind(id)
-            .fetch_optional(pool)
-            .await
-            .map_err(|e| Error::Database(format!("Failed to read {table} names: {e}")))?;
+    let row: Option<(String, Vec<String>)> = sqlx::query_as(&format!(
+        "SELECT t.name, {} FROM {table} t WHERE t.id = $1",
+        crate::api::aliases::list_sql("t.id")
+    ))
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| Error::Database(format!("Failed to read {table} names: {e}")))?;
     let Some((name, aliases)) = row else {
         return Ok(Vec::new());
     };
     let mut names = vec![name];
-    if let Some(serde_json::Value::Array(items)) = aliases {
-        names.extend(items.into_iter().filter_map(|v| match v {
-            serde_json::Value::String(s) => Some(s),
-            _ => None,
-        }));
-    }
+    names.extend(aliases);
     if table == "wiki_people" {
         if let Ok(Some(n)) = sqlx::query_scalar::<_, Option<String>>(
             "SELECT nickname FROM wiki_people WHERE id = $1",

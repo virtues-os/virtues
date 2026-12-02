@@ -3,6 +3,7 @@
 pub mod skill_source;
 pub mod annotations;
 pub mod ai_calls;
+pub mod aliases;
 pub mod ai_complete;
 pub mod assistant_profile;
 pub mod capabilities;

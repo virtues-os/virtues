@@ -142,7 +142,7 @@
 		};
 	});
 
-	// What the morning pass suggests for this thread. Accepting does it, so
+	// What your server suggests for this thread. Accepting does it, so
 	// the table then reads what changed: the new task, or the record filed.
 	const changes = $derived(threadId ? suggestionsStore.items.filter((s) => s.project_id === threadId) : []);
 	async function acceptChange(change: Suggestion) {

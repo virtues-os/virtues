@@ -1,12 +1,13 @@
-//! Suggestions: one change at a time your server offers you, from the morning
-//! pass (`crate::thread_pass`, agents/plan/thread-agent-plan.md), from a
-//! conversation's summary (`crate::sessionize::summaries`), and from a skill
+//! Suggestions: one change at a time your server offers you, from a
+//! conversation's summary (`crate::sessionize::summaries`) and from a skill
 //! that listens to what you say (`crate::tools::heard`).
 //!
 //! A suggestion does one thing when you accept it: adds a task (`task`),
 //! files a record into a thread (`file`), or archives a thread that has gone
-//! quiet (`archive`). "Not now" sets it aside. Nothing here changes your data
-//! until you accept.
+//! quiet (`archive`). A question about a name (`who`) is answered with a
+//! choice instead ([`answer`]): who a first name several people share means
+//! in conversations with one person. "Not now" sets any of them aside.
+//! Nothing here changes your data until you accept or answer.
 //!
 //! Most are about one thread. A task suggestion may be about none: something
 //! a skill heard that sounded like a request, with the recording it rests
@@ -67,6 +68,7 @@ pub enum Kind {
     Task,
     File,
     Archive,
+    Who,
 }
 
 impl Kind {
@@ -75,6 +77,7 @@ impl Kind {
             Kind::Task => "task",
             Kind::File => "file",
             Kind::Archive => "archive",
+            Kind::Who => "who",
         }
     }
 
@@ -83,6 +86,7 @@ impl Kind {
             "task" => Some(Kind::Task),
             "file" => Some(Kind::File),
             "archive" => Some(Kind::Archive),
+            "who" => Some(Kind::Who),
             _ => None,
         }
     }
@@ -96,6 +100,78 @@ pub struct Evidence {
     pub route: String,
 }
 
+/// The most characters of a record's own words an evidence line quotes.
+const QUOTE_CHARS: usize = 100;
+
+/// Turn what was cited into evidence lines written from real rows: a record
+/// as `/record/<kind>/<id>` or `<kind>/<id>`, or a page, chat, person, place
+/// or organization route. Anything that does not resolve is left out.
+pub(crate) async fn resolve_evidence(pool: &PgPool, cited: &[String]) -> Vec<Evidence> {
+    let tz = crate::api::profile::get_timezone(pool)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|z| z.parse::<chrono_tz::Tz>().ok())
+        .unwrap_or(chrono_tz::Tz::UTC);
+    let mut out: Vec<Evidence> = Vec::new();
+    for raw in cited {
+        let c = raw.trim().trim_matches(|ch| matches!(ch, '[' | ']' | '"' | '\'' | '`')).trim();
+        // A record is `/record/<kind>/<id>`, or `<kind>/<id>` with the prefix
+        // dropped. Any other route (`/page/…`, `/person/…`) is an app route.
+        let record = c.strip_prefix("/record/").or_else(|| (!c.starts_with('/')).then_some(c));
+        let found = if let Some((kind, id)) = record.and_then(|r| r.split_once('/')).filter(|(_, id)| !id.is_empty()) {
+            record_evidence(pool, &tz, kind, id).await
+        } else if c.starts_with('/') {
+            let r = crate::api::refs::resolve_refs(pool, &[c.to_string()]).await;
+            r.get(c).map(|r| Evidence { text: r.title.clone(), route: c.to_string() })
+        } else {
+            None
+        };
+        if let Some(ev) = found {
+            if !out.iter().any(|e| e.route == ev.route) {
+                out.push(ev);
+            }
+        }
+        if out.len() >= MAX_EVIDENCE {
+            break;
+        }
+    }
+    out
+}
+
+/// One record as an evidence line: what kind of record, its day, and the
+/// words that name it. `None` when the row is gone.
+async fn record_evidence(pool: &PgPool, tz: &chrono_tz::Tz, ontology: &str, id: &str) -> Option<Evidence> {
+    let record = crate::api::records::get_record(pool, ontology, id).await.ok()?;
+    let row = &record.row;
+    let named = ["subject", "title", "item_name", "merchant_name", "place_name", "page_title", "workout_type", "summary", "body_preview", "body", "text", "name"]
+        .iter()
+        .find_map(|k| row.get(*k).and_then(serde_json::Value::as_str).map(str::trim).filter(|s| !s.is_empty()))
+        .map(|s| quote(s, QUOTE_CHARS));
+    let when = row
+        .get(&record.timestamp_column)
+        .and_then(serde_json::Value::as_str)
+        .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+        .map(|t| t.with_timezone(tz).format("%b %-d").to_string());
+    let text = match (when, named) {
+        (Some(w), Some(n)) => format!("{}, {w}: {n}", record.display_name),
+        (Some(w), None) => format!("{}, {w}", record.display_name),
+        (None, Some(n)) => format!("{}: {n}", record.display_name),
+        (None, None) => record.display_name.clone(),
+    };
+    Some(Evidence { text, route: format!("/record/{}/{}", record.ontology, record.record_id) })
+}
+
+/// `s` on one line, at most `n` characters, with an ellipsis when cut.
+fn quote(s: &str, n: usize) -> String {
+    let one = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one.chars().count() <= n {
+        one
+    } else {
+        format!("{}…", one.chars().take(n).collect::<String>().trim_end())
+    }
+}
+
 /// What accepting does, beyond the kind: the task to add, or the record to
 /// file. Empty for `archive`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -106,6 +182,25 @@ pub struct Payload {
     pub due_on: Option<NaiveDate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route: Option<String>,
+    /// For `who`: the first name asked about, as written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word: Option<String>,
+    /// For `who`: the person the conversation was with. The answer holds in
+    /// conversations with them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub with_person_id: Option<String>,
+    /// For `who`: the people who have that first name, each with why.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<WhoOption>,
+}
+
+/// One person a `who` question offers: their name and their strongest tie
+/// to the person the conversation was with, in the server's words.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WhoOption {
+    pub person_id: String,
+    pub name: String,
+    pub why: String,
 }
 
 /// A suggestion the pass wants to make. What it is about, which the key is
@@ -114,7 +209,7 @@ pub struct Payload {
 #[derive(Debug, Clone)]
 pub struct NewSuggestion {
     pub kind: Kind,
-    /// The thread it is about. Only a `task` may have none.
+    /// The thread it is about. Only a `task` or a `who` may have none.
     pub project_id: Option<String>,
     pub sentence: String,
     pub evidence: Vec<Evidence>,
@@ -152,7 +247,7 @@ impl Refused {
             Refused::DailyLimit => "There has been a suggestion for this today already. No more are made until tomorrow.",
             Refused::HaveTask => "The person already has an open task like this.",
             Refused::AlreadyFiled => "That record is already in the thread.",
-            Refused::NeedsThread => "Filing and archiving need a thread. Only a task can be suggested without one.",
+            Refused::NeedsThread => "Filing and archiving need a thread. Only a task or a question can be suggested without one.",
         }
     }
 }
@@ -227,13 +322,17 @@ pub async fn propose(pool: &PgPool, new: NewSuggestion) -> Result<Proposed> {
         // One archive suggestion per thread, ever: what it is about is the
         // thread itself.
         Kind::Archive => String::from("thread"),
+        // One question per name and person, ever.
+        Kind::Who => match (new.payload.word.as_deref(), new.payload.with_person_id.as_deref()) {
+            (Some(word), Some(with)) if !word.trim().is_empty() && new.payload.options.len() >= 2 => format!("{word} {with}"),
+            _ => return Ok(Proposed::Refused(Refused::MissingTitle)),
+        },
     };
     let project_id = new.project_id.as_deref().map(str::trim).filter(|t| !t.is_empty());
     match project_id {
         Some(project_id) => {
-            // Virtues Tracking is not read here. It decides whether the
-            // morning pass runs for a project (the pass's gate), and a
-            // suggestion from anywhere else may still name any open project.
+            // Virtues Tracking is not read here: a suggestion may name any
+            // open project, tracked or not.
             let state: Option<String> =
                 sqlx::query_scalar("SELECT state FROM app_projects WHERE id = $1 AND deleted_at IS NULL")
                     .bind(project_id)
@@ -243,7 +342,7 @@ pub async fn propose(pool: &PgPool, new: NewSuggestion) -> Result<Proposed> {
                 return Ok(Proposed::Refused(Refused::ThreadClosed));
             }
         }
-        None if new.kind != Kind::Task => return Ok(Proposed::Refused(Refused::NeedsThread)),
+        None if !matches!(new.kind, Kind::Task | Kind::Who) => return Ok(Proposed::Refused(Refused::NeedsThread)),
         None => {}
     }
     if !owner_is_suggesting(pool).await? {
@@ -310,7 +409,7 @@ pub async fn propose(pool: &PgPool, new: NewSuggestion) -> Result<Proposed> {
                 return Ok(Proposed::Refused(Refused::AlreadyFiled));
             }
         }
-        Kind::Archive => {}
+        Kind::Archive | Kind::Who => {}
     }
 
     let evidence: Vec<Evidence> = new.evidence.into_iter().take(MAX_EVIDENCE).collect();
@@ -456,6 +555,9 @@ async fn get_open(pool: &PgPool, id: &str) -> Result<Suggestion> {
 pub async fn accept(pool: &PgPool, id: &str) -> Result<Accepted> {
     let s = get_open(pool, id).await?;
     let kind = Kind::parse(&s.kind).ok_or_else(|| Error::InvalidInput(format!("Unknown kind {}", s.kind)))?;
+    if kind == Kind::Who {
+        return Err(Error::InvalidInput("A question about a name is answered by choosing who it is.".into()));
+    }
     let claimed: Option<String> = sqlx::query_scalar(
         "UPDATE app_suggestions SET status = 'accepted', decided_at = now() \
          WHERE id = $1 AND status = 'open' RETURNING id",
@@ -476,6 +578,57 @@ pub async fn accept(pool: &PgPool, id: &str) -> Result<Accepted> {
             Err(e)
         }
     }
+}
+
+/// What answering a `who` question did.
+#[derive(Debug, Clone, Serialize)]
+pub struct Answered {
+    /// The person the name now means with the person the conversation was
+    /// with. None when you said it was someone else.
+    pub person_id: Option<String>,
+    /// Conversations your server reads again with the answer.
+    pub read_again: u64,
+}
+
+/// Answer a `who` question. With a person, the name means them in
+/// conversations with the person the question was about: an alias scoped to
+/// that person (`api::aliases`), and the recent conversations with them that
+/// named it are read again. With none, it was someone else, and nothing is
+/// written.
+pub async fn answer(pool: &PgPool, id: &str, person_id: Option<&str>) -> Result<Answered> {
+    let s = get_open(pool, id).await?;
+    if s.kind != Kind::Who.as_str() {
+        return Err(Error::InvalidInput("Only a question about a name is answered with a choice.".into()));
+    }
+    let (Some(word), Some(with)) = (s.payload.word.clone(), s.payload.with_person_id.clone()) else {
+        return Err(Error::InvalidInput("The question has no name to answer.".into()));
+    };
+    if let Some(pid) = person_id {
+        if !s.payload.options.iter().any(|o| o.person_id == pid) {
+            return Err(Error::InvalidInput("Choose one of the people the question offers.".into()));
+        }
+    }
+    let status = if person_id.is_some() { "accepted" } else { "dismissed" };
+    let mut tx = pool.begin().await?;
+    let claimed: Option<String> = sqlx::query_scalar(
+        "UPDATE app_suggestions SET status = $2, decided_at = now() WHERE id = $1 AND status = 'open' RETURNING id",
+    )
+    .bind(id)
+    .bind(status)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if claimed.is_none() {
+        return Err(Error::NotFound(format!("No open suggestion {id}")));
+    }
+    if let Some(pid) = person_id {
+        crate::api::aliases::add(&mut tx, "person", pid, &word, Some(&with), crate::api::aliases::MADE_BY_ANSWER).await?;
+    }
+    tx.commit().await?;
+    let read_again = match person_id {
+        Some(_) => crate::sessionize::about::read_again(pool, &with, &word).await?,
+        None => 0,
+    };
+    Ok(Answered { person_id: person_id.map(str::to_string), read_again })
 }
 
 /// Do what an accepted suggestion says. Returns the task it made, if any.
@@ -508,6 +661,8 @@ async fn act(pool: &PgPool, s: &Suggestion, kind: Kind) -> Result<Option<String>
         Kind::Archive => {
             crate::api::threads::archive_thread(pool, needs_thread(s)?, crate::api::threads::Outcome::Archived).await?;
         }
+        // `accept` turns a question away before it gets here; it is answered.
+        Kind::Who => return Err(Error::InvalidInput("A question about a name is answered by choosing who it is.".into())),
     }
     Ok(task_id)
 }
@@ -566,6 +721,7 @@ fn settled(s: &OpenRow, now: DateTime<Utc>, titles: &[(String, DateTime<Utc>, bo
             }
         }
         Some(Kind::File) if filed => return Some("You added this to the thread yourself."),
+        Some(Kind::Who) if filed => return Some("Your server already knows who that is."),
         _ => {}
     }
     if s.until.is_some_and(|u| u <= now) {
@@ -607,6 +763,17 @@ pub async fn withdraw_settled_at(pool: &PgPool, now: DateTime<Utc>) -> Result<u6
                     .bind(route.trim())
                     .fetch_one(pool)
                     .await?
+            }
+            // A question is settled once the name already means someone with
+            // that person: you answered it elsewhere, or added the alias.
+            (Some(Kind::Who), _, _) => {
+                sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM wiki_aliases WHERE lower(alias) = lower($1) AND with_person_id = $2)",
+                )
+                .bind(s.payload.word.as_deref().unwrap_or_default())
+                .bind(s.payload.with_person_id.as_deref().unwrap_or_default())
+                .fetch_one(pool)
+                .await?
             }
             _ => false,
         };
@@ -657,6 +824,25 @@ pub async fn list_handler(State(state): State<AppState>) -> Response {
 /// POST /api/suggestions/:id/accept
 pub async fn accept_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     match accept(state.db.pool(), &id).await {
+        Ok(done) => Json(done).into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+/// What answering a question sends: the person the name means, or none for
+/// someone else.
+#[derive(Debug, Deserialize)]
+pub struct AnswerRequest {
+    pub person_id: Option<String>,
+}
+
+/// POST /api/suggestions/:id/answer
+pub async fn answer_handler(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<AnswerRequest>,
+) -> Response {
+    match answer(state.db.pool(), &id, body.person_id.as_deref()).await {
         Ok(done) => Json(done).into_response(),
         Err(e) => e.into_response(),
     }
@@ -717,6 +903,79 @@ mod tests {
         sqlx::query("UPDATE app_assistant_profile SET is_suggesting = false").execute(&pool).await.unwrap();
         let off = NewSuggestion { project_id: None, ..task("nb_none", "Water the ferns") };
         assert_eq!(propose(&pool, off).await.unwrap(), Proposed::Refused(Refused::SuggestionsOff));
+    }
+
+    fn who(word: &str) -> NewSuggestion {
+        let option = |id: &str, name: &str| WhoOption { person_id: id.into(), name: name.into(), why: "Not seen with Lena Park".into() };
+        NewSuggestion {
+            kind: Kind::Who,
+            project_id: None,
+            sentence: format!("Who is \u{201c}{word}\u{201d} in your messages with Lena Park?"),
+            evidence: vec![Evidence { text: "Messages with Lena Park".into(), route: "/record/message_session/ms_1".into() }],
+            payload: Payload {
+                route: Some("/record/message_session/ms_1".into()),
+                word: Some(word.into()),
+                with_person_id: Some("person_lena".into()),
+                options: vec![option("person_theo_m", "Theo Marsh"), option("person_theo_a", "Theo Alvarez")],
+                ..Default::default()
+            },
+            until: None,
+        }
+    }
+
+    /// A question about a name is asked once, is not accepted with a plain
+    /// tap, and is answered with one of the people it offers: that writes an
+    /// alias that holds with Lena and marks the recent conversations with her
+    /// that named the name to be read again. "Someone else" writes nothing.
+    /// Every name is invented.
+    #[sqlx::test]
+    async fn a_question_about_a_name_is_answered_with_a_choice(pool: PgPool) {
+        sqlx::query(
+            "INSERT INTO data_message_session (id, conversation_id, started_at, ended_at, member_count, content, is_conversation, \
+                                               source_provider, participant_ids, summarized_at) \
+             VALUES ('ms_1', 'ms_1', now() - interval '3 hours', now() - interval '2 hours', 3, \
+                     E'Lena Park: Theo lands at six\nYou: Great\nLena Park: See you there', true, 'imessage', '{person_lena}', now())",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let Proposed::Made(id) = propose(&pool, who("Theo")).await.unwrap() else { panic!("asked") };
+        assert_eq!(propose(&pool, who("Theo")).await.unwrap(), Proposed::Refused(Refused::Repeat), "asked once");
+        assert!(accept(&pool, &id).await.is_err(), "a question is answered, not accepted");
+        assert!(answer(&pool, &id, Some("person_nobody")).await.is_err(), "only a person it offers");
+
+        let done = answer(&pool, &id, Some("person_theo_m")).await.unwrap();
+        assert_eq!((done.person_id.as_deref(), done.read_again), (Some("person_theo_m"), 1));
+        let alias: (String, String, Option<String>, String) =
+            sqlx::query_as("SELECT entity_id, alias, with_person_id, made_by FROM wiki_aliases").fetch_one(&pool).await.unwrap();
+        assert_eq!(alias, ("person_theo_m".into(), "Theo".into(), Some("person_lena".into()), "answer".into()));
+        let read: Option<DateTime<Utc>> =
+            sqlx::query_scalar("SELECT summarized_at FROM data_message_session WHERE id = 'ms_1'").fetch_one(&pool).await.unwrap();
+        assert!(read.is_none(), "the conversation is read again");
+
+        let Proposed::Made(other) = propose(&pool, who("Sam")).await.unwrap() else { panic!("asked") };
+        let none = answer(&pool, &other, None).await.unwrap();
+        assert_eq!(none.person_id, None);
+        let aliases: i64 = sqlx::query_scalar("SELECT count(*) FROM wiki_aliases").fetch_one(&pool).await.unwrap();
+        assert_eq!(aliases, 1, "someone else writes nothing");
+    }
+
+    /// A question withdraws itself once the name already means someone with
+    /// that person. Every name is invented.
+    #[sqlx::test]
+    async fn a_question_settled_elsewhere_withdraws_itself(pool: PgPool) {
+        let Proposed::Made(id) = propose(&pool, who("Theo")).await.unwrap() else { panic!("asked") };
+        sqlx::query(
+            "INSERT INTO wiki_aliases (id, entity_type, entity_id, alias, with_person_id, made_by) \
+             VALUES ('alias_1', 'person', 'person_theo_a', 'theo', 'person_lena', 'you')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(withdraw_settled(&pool).await.unwrap(), 1);
+        let (status, reason): (String, Option<String>) =
+            sqlx::query_as("SELECT status, withdrawn_reason FROM app_suggestions WHERE id = $1").bind(&id).fetch_one(&pool).await.unwrap();
+        assert_eq!((status.as_str(), reason.as_deref()), ("withdrawn", Some("Your server already knows who that is.")));
     }
 
     #[test]

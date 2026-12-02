@@ -41,6 +41,10 @@ name = "session_cut"
 path = "session-cut/src/main.rs"
 
 [[bin]]
+name = "semantic_resolution"
+path = "semantic-resolution/src/main.rs"
+
+[[bin]]
 name = "day_summary_eod"
 path = "day-summary-eod/src/main.rs"
 

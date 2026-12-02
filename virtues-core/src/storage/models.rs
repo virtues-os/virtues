@@ -133,8 +133,8 @@ pub struct AssistantProfile {
     /// Whether the server fills in how long a task takes when one is made
     /// without a time (`crate::api::tasks::estimate_duration`).
     pub is_estimating_task_time: bool,
-    /// Whether the morning pass runs at all (`crate::thread_pass`). Each
-    /// project also has its own switch, `app_projects.is_tracking`.
+    /// Whether the server makes suggestions at all
+    /// (`crate::api::suggestions::owner_is_suggesting`).
     pub is_suggesting: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,

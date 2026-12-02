@@ -90,16 +90,15 @@ pub async fn resolve_entities(
 
     let rows_read = rows_in_window(db, window).await?;
 
-    // Semantic ER (prose/NER extraction into `er_mentions`, then mention
-    // linking) used to run here as steps 3-4. It is gone deliberately.
-    //
-    // The graph is deterministic + user-authored, and the numbers were decisive:
-    // of 130,777 entity refs on a real box, the semantic path produced 189
-    // (0.14%) — and even those linked only via a human-written alias, never by
-    // the machine. Meanwhile it accrued 11,113 permanently-floating mentions, a
-    // review queue that was never cleared, 172k extraction-log rows, and a
-    // per-sweep LLM call. Handle matching, merchant resolution and place
-    // clustering above produced the other 99.86% for free.
+    // Names in prose are not resolved here. The graph is written by code and
+    // by you, with one exception: the per-conversation read files `about`
+    // links, choosing only among subjects code found named in the
+    // conversation, each with its reason and removable (`sessionize::about`).
+    // Do not bring back a model that extracts mentions and links them on its
+    // own: one ran here, linked almost nothing an alias had not already
+    // linked, and left a queue of unlinked mentions nobody cleared. Handle
+    // matching, merchant resolution and place clustering above make nearly
+    // every link.
     let duration_ms = start.elapsed().as_millis();
 
     tracing::info!(

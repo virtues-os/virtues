@@ -1036,7 +1036,7 @@ async fn forget_quotes(tx: &mut Transaction<'_, Postgres>, routes: &[String]) ->
     let mut changed = 0;
     // `app_suggestions` may not hold an empty list, so a row that would be
     // left with none goes first, whatever its status. Its record is gone, so
-    // the morning pass can't suggest it again.
+    // nothing can suggest it again.
     changed += sqlx::query(&format!(
         "DELETE FROM app_suggestions WHERE {QUOTES} AND jsonb_array_length({LEFT}) = 0"
     ))

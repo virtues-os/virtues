@@ -88,8 +88,10 @@ pub struct AudioSession {
     pub ended_at: DateTime<Utc>,
     /// 0 ambient, 1 one voice, 2 a conversation, 3 a group.
     pub speaker_mode: i16,
-    /// The title the transcriber gave the session's longest stretch of
-    /// speech; none when nothing in it was speech.
+    /// The conversation's own title once the per-conversation read has
+    /// written one (`sessionize::summaries`), otherwise the title the
+    /// transcriber gave its longest stretch of speech; none when nothing in it
+    /// was speech.
     pub title: Option<String>,
     pub content: Option<String>,
 }
@@ -253,7 +255,7 @@ pub async fn get_day(pool: &PgPool, date: NaiveDate) -> Result<TimelineDay> {
     };
 
     let sessions = sqlx::query(
-        "SELECT s.id, s.started_at, s.ended_at, s.speaker_mode, s.content, t.title \
+        "SELECT s.id, s.started_at, s.ended_at, s.speaker_mode, s.content, COALESCE(s.title, t.title) AS title \
          FROM data_audio_session s \
          LEFT JOIN LATERAL ( \
              SELECT title FROM data_communication_transcription \

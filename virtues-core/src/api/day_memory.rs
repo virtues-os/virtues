@@ -151,10 +151,11 @@ pub async fn for_writer(
     const RECENT_DAYS: i64 = 14;
     const ABSTRACT_CHARS: usize = 420;
 
-    // Most records in the day first: who the day was most with.
+    // Most records in the day first: who the day was most with. A
+    // conversation about someone is not time with them.
     let ranked: Vec<String> = sqlx::query_scalar(
         "SELECT entity_id FROM wiki_refs \
-         WHERE entity_type = 'person' AND entity_id = ANY($1) \
+         WHERE entity_type = 'person' AND entity_id = ANY($1) AND role IS DISTINCT FROM 'about' \
            AND occurred_at >= $2::timestamptz AND occurred_at < $3::timestamptz \
          GROUP BY entity_id ORDER BY count(*) DESC, entity_id LIMIT $4",
     )

@@ -57,7 +57,7 @@ skills/<name>/
 | Path | What runs | Example |
 |---|---|---|
 | Code | The program `metadata.run` names runs on its trigger. No prompt. | the Gmail sync, document extraction, backups |
-| Model | The body of `SKILL.md` is the prompt, run as an agent loop with the tools in `allowed-tools`. | weekly-review, thread-pass |
+| Model | The body of `SKILL.md` is the prompt, run as an agent loop with the tools in `allowed-tools`. | weekly-review |
 | Code, then model | The program runs first, and what it returns is given to the prompt. | the wiki editor |
 
 Any path may have a gate: read-only SQL that runs first, on the reader login
@@ -204,9 +204,9 @@ and links you made. What bounds it:
 - its run history, which records each run and what the run made or changed;
 - `api::deletions`, which every deletion goes through, leaving a tombstone.
 
-A skill may still ask first. The thread pass (`skills/thread-pass/`) suggests
-tasks, filings and archiving in the Inbox
-([thread-agent-plan.md](../plan/thread-agent-plan.md)).
+A skill may still ask first. `suggest_task` offers a task as a suggestion in
+the Inbox, and nothing changes until you accept it
+(`virtues-core/src/tools/heard.rs`).
 
 ## The file and the server
 

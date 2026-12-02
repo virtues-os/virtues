@@ -2341,7 +2341,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         reconcile_templates(&pool).await.expect("reconcile");
         sqlx::query(
             "UPDATE app_skills SET config = '{\"limits\": {\"max_llm_cost\": 5}, \"chat_id\": \"chat_x\"}'::jsonb, \
-             agent = 'Changed in the row.', enabled = FALSE, memory = 'Kept.' WHERE id = 'thread-pass'",
+             agent = 'Changed in the row.', enabled = FALSE, memory = 'Kept.' WHERE id = 'meet-yourself'",
         )
         .execute(&pool)
         .await
@@ -2349,13 +2349,13 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         reconcile_templates(&pool).await.expect("reconcile");
 
         let (config, agent, enabled, memory): (serde_json::Value, Option<String>, bool, Option<String>) = sqlx::query_as(
-            "SELECT config, agent, enabled, memory FROM app_skills WHERE id = 'thread-pass'",
+            "SELECT config, agent, enabled, memory FROM app_skills WHERE id = 'meet-yourself'",
         )
         .fetch_one(&pool)
         .await
         .unwrap();
         assert_eq!(config["model_slot"], "standard");
-        assert_eq!(config["limits"]["max_llm_cost"], 0.05, "the file's limit");
+        assert_eq!(config["limits"]["max_llm_cost"], 0.4, "the file's limit");
         assert_eq!(config["chat_id"], "chat_x", "the box's own keys stay");
         assert_ne!(agent.as_deref(), Some("Changed in the row."), "the prompt is the file's");
         assert!(!enabled, "on/off is the box's");

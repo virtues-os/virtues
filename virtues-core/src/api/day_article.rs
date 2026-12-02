@@ -268,7 +268,8 @@ pub(crate) async fn assemble(
                   WHERE a.subject_type = 'person' AND a.subject_id = p.id AND pg.deleted_at IS NULL) AS article \
          FROM wiki_people p \
          WHERE p.id IN (SELECT DISTINCT entity_id FROM wiki_refs \
-                        WHERE entity_type = 'person' AND occurred_at >= $1::timestamptz AND occurred_at < $2::timestamptz) \
+                        WHERE entity_type = 'person' AND role IS DISTINCT FROM 'about' \
+                          AND occurred_at >= $1::timestamptz AND occurred_at < $2::timestamptz) \
            AND (p.handles <> '[]'::jsonb OR EXISTS (SELECT 1 FROM wiki_articles a \
                  WHERE a.subject_type = 'person' AND a.subject_id = p.id)) \
          ORDER BY p.name",
@@ -556,19 +557,19 @@ pub(crate) async fn assemble(
 /// The owner's names: their person record's name, its first word, their
 /// nickname and aliases, in that order, without repeats.
 pub(crate) async fn owner_names(pool: &PgPool, self_id: &str) -> Result<Vec<String>> {
-    let row: Option<(String, Option<String>, serde_json::Value)> =
-        sqlx::query_as("SELECT name, nickname, aliases FROM wiki_people WHERE id = $1")
-            .bind(self_id)
-            .fetch_optional(pool)
-            .await?;
+    let row: Option<(String, Option<String>, Vec<String>)> = sqlx::query_as(&format!(
+        "SELECT p.name, p.nickname, {} FROM wiki_people p WHERE p.id = $1",
+        crate::api::aliases::list_sql("p.id")
+    ))
+    .bind(self_id)
+    .fetch_optional(pool)
+    .await?;
     let Some((name, nickname, aliases)) = row else { return Ok(Vec::new()) };
     let full = clean_name(&name);
     let mut names = vec![full.clone()];
     names.extend(full.split_whitespace().next().map(str::to_string));
     names.extend(nickname.map(|n| clean_name(&n)));
-    if let Some(list) = aliases.as_array() {
-        names.extend(list.iter().filter_map(|a| a.as_str()).map(clean_name));
-    }
+    names.extend(aliases.iter().map(|a| clean_name(a)));
     let mut seen = std::collections::HashSet::new();
     names.retain(|n| !n.is_empty() && seen.insert(n.to_lowercase()));
     Ok(names)

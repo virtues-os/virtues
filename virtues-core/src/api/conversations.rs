@@ -163,6 +163,13 @@ pub struct ConversationRow {
     pub ended_at: DateTime<Utc>,
     pub timezone: String,
     pub is_group: bool,
+    /// Why your server linked this conversation to the subject whose list it
+    /// is on, when it is there for being about them (`sessionize::about`).
+    /// None when they took part in it.
+    pub reason: Option<String>,
+    /// Where it opens: the conversation page, or the day's page for a
+    /// conversation your phone recorded, which has no page of its own.
+    pub route: String,
 }
 
 /// The conversation a message belongs to, for "Part of" on its card.
@@ -309,6 +316,8 @@ pub async fn get_conversation(pool: &PgPool, id: &str) -> Result<Conversation> {
     match kind {
         Kind::Messages => message_conversation(pool, id).await,
         Kind::Email | Kind::AiChat => thread_conversation(pool, kind, id).await,
+        // `resolve` never finds one: a recorded conversation opens on its day.
+        Kind::Audio => Err(not_found()),
     }
 }
 
@@ -891,25 +900,48 @@ fn around(msgs: &[crate::sessionize::messages::Msg], hit: &str) -> String {
 }
 
 /// A person's conversations, newest first, `limit` at a time, before `before`.
-pub async fn for_person(
+/// A subject's conversations, newest first: the message and email
+/// conversations a person took part in, and every conversation your server
+/// linked as being about the subject, with its reason. `before` pages back.
+pub async fn for_subject(
     pool: &PgPool,
-    person_id: &str,
+    subject_id: &str,
     before: Option<DateTime<Utc>>,
     limit: i64,
 ) -> Result<Vec<ConversationRow>> {
     let rows = sqlx::query(
         "SELECT * FROM ( \
-           SELECT id, title, summary, started_at, ended_at, is_group_message FROM data_message_session \
-           WHERE $1 = ANY(participant_ids) AND is_conversation \
-           UNION ALL \
-           SELECT id, COALESCE(title, subject), summary, started_at, ended_at, false FROM data_email_session \
-           WHERE $1 = ANY(participant_ids) \
+           SELECT DISTINCT ON (id) * FROM ( \
+             SELECT id, title, summary, started_at, ended_at, is_group_message AS is_group, NULL::text AS reason, \
+                    'messages'::text AS kind \
+               FROM data_message_session WHERE $1 = ANY(participant_ids) AND is_conversation \
+             UNION ALL \
+             SELECT id, COALESCE(title, subject), summary, started_at, ended_at, false, NULL, 'email' FROM data_email_session \
+               WHERE $1 = ANY(participant_ids) \
+             UNION ALL \
+             SELECT s.id, s.title, s.summary, s.started_at, s.ended_at, s.is_group_message, r.reason, 'messages' \
+               FROM wiki_refs r JOIN data_message_session s ON s.id = r.source_id \
+              WHERE r.entity_id = $1 AND r.role = $4 AND r.source_table = 'data_message_session' \
+             UNION ALL \
+             SELECT s.id, COALESCE(s.title, s.subject), s.summary, s.started_at, s.ended_at, false, r.reason, 'email' \
+               FROM wiki_refs r JOIN data_email_session s ON s.id = r.source_id \
+              WHERE r.entity_id = $1 AND r.role = $4 AND r.source_table = 'data_email_session' \
+             UNION ALL \
+             SELECT s.id, s.title, s.summary, s.started_at, s.ended_at, false, r.reason, 'ai_chat' \
+               FROM wiki_refs r JOIN data_ai_chat_session s ON s.id = r.source_id \
+              WHERE r.entity_id = $1 AND r.role = $4 AND r.source_table = 'data_ai_chat_session' \
+             UNION ALL \
+             SELECT s.id, s.title, s.summary, s.started_at, s.ended_at, false, r.reason, 'audio' \
+               FROM wiki_refs r JOIN data_audio_session s ON s.id = r.source_id \
+              WHERE r.entity_id = $1 AND r.role = $4 AND r.source_table = 'data_audio_session' \
+           ) both_ways ORDER BY id, reason NULLS LAST \
          ) c WHERE ($2::timestamptz IS NULL OR started_at < $2) \
          ORDER BY started_at DESC LIMIT $3",
     )
-    .bind(person_id)
+    .bind(subject_id)
     .bind(before)
     .bind(limit.clamp(1, 100))
+    .bind(crate::sessionize::about::ROLE)
     .fetch_all(pool)
     .await?;
     let mut zones = Zones::default();
@@ -917,17 +949,50 @@ pub async fn for_person(
     for r in rows {
         let at: DateTime<Utc> = r.try_get("started_at")?;
         let title: Option<String> = r.try_get("title")?;
+        let id: String = r.try_get("id")?;
+        let kind: String = r.try_get("kind")?;
+        let tz = zones.of(pool, at).await?;
+        let route = if kind == "audio" {
+            let day = at.with_timezone(&tz).date_naive();
+            crate::api::subjects::route_for("day", &format!("day_{day}")).unwrap_or_else(|| format!("/day/day_{day}"))
+        } else {
+            format!("/conversation/{id}")
+        };
         out.push(ConversationRow {
-            id: r.try_get("id")?,
+            id,
             label: zones.label(pool, title.as_deref(), at).await?,
             summary: r.try_get("summary")?,
             started_at: at,
             ended_at: r.try_get("ended_at")?,
-            timezone: zones.of(pool, at).await?.name().to_string(),
-            is_group: r.try_get("is_group_message")?,
+            timezone: tz.name().to_string(),
+            is_group: r.try_get("is_group")?,
+            reason: r.try_get("reason")?,
+            route,
         });
     }
     Ok(out)
+}
+
+/// Remove your server's link from a conversation to a subject. The next read
+/// of the conversation does not link it again. A conversation id a re-cut
+/// replaced is followed to its heir.
+pub async fn remove_about(pool: &PgPool, conversation_id: &str, subject_id: &str) -> Result<()> {
+    // A recorded conversation is not found through a source conversation, so
+    // it is looked up by its own id when the others do not have it.
+    let (kind, id) = match resolve(pool, conversation_id).await {
+        Ok(found) => found,
+        Err(Error::NotFound(_)) => {
+            let mut conn = pool.acquire().await?;
+            let id = find(&mut conn, Kind::Audio, conversation_id).await?.ok_or_else(not_found)?;
+            (Kind::Audio, id)
+        }
+        Err(e) => return Err(e),
+    };
+    if crate::sessionize::about::remove(pool, subject_id, kind.table(), &id).await? {
+        Ok(())
+    } else {
+        Err(Error::NotFound("Your server has no link from that conversation to that page.".into()))
+    }
 }
 
 #[cfg(test)]
@@ -1119,7 +1184,7 @@ mod db_tests {
         assert!(reply.quoted.as_deref().is_some_and(|q| q.starts_with("On Tue")), "the quote is kept, apart");
 
         assert_eq!(part_of(&pool, "e2").await.unwrap().map(|p| p.id), Some(id.clone()));
-        let rows = for_person(&pool, "person_david", None, 10).await.unwrap();
+        let rows = for_subject(&pool, "person_david", None, 10).await.unwrap();
         assert_eq!(rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), vec![id.as_str()]);
         assert_eq!(labels(&pool, &[id.clone()]).await.unwrap(), vec![(id.clone(), "The lease".to_string())]);
 

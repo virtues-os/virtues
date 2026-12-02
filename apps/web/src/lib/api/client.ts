@@ -4073,18 +4073,27 @@ export function dismissThreadSuggestion(id: string): Promise<Record<string, neve
 }
 
 /**
- * A change the morning pass offers for one thread: add a task, file a record
- * into the thread, or archive a thread that has gone quiet. Accepting does it.
+ * A change your server offers: add a task, file a record into a project, or
+ * archive a project that has gone quiet. Accepting does it.
  */
 export interface Suggestion {
 	id: string;
-	kind: 'task' | 'file' | 'archive';
+	/** `who` is a question: who a first name several people share means. It is answered with a choice. */
+	kind: 'task' | 'file' | 'archive' | 'who';
 	/** The thread it is about. A task your server was unsure you asked for has none. */
 	project_id: string | null;
 	project_name: string | null;
 	sentence: string;
 	evidence: { text: string; route: string }[];
-	payload: { title?: string; due_on?: string; route?: string };
+	payload: {
+		title?: string;
+		due_on?: string;
+		route?: string;
+		/** For `who`: the first name asked about. */
+		word?: string;
+		/** For `who`: the people who have it, each with their strongest tie to the person the conversation was with. */
+		options?: { person_id: string; name: string; why: string }[];
+	};
 	/** When it stops mattering, if it does. */
 	until: string | null;
 	created_at: string;
@@ -4093,6 +4102,11 @@ export interface Suggestion {
 /** GET /api/suggestions: the open suggestions the Inbox lists. */
 export function listSuggestions(): Promise<Suggestion[]> {
 	return apiGet<Suggestion[]>('/suggestions');
+}
+
+/** Answer a `who` question: the person the name means, or null for someone else. */
+export function answerSuggestion(id: string, personId: string | null): Promise<{ person_id: string | null; read_again: number }> {
+	return apiSend('POST', `/suggestions/${encodeURIComponent(id)}/answer`, { person_id: personId });
 }
 
 /** Accept: your server does what the suggestion says. */

@@ -180,6 +180,7 @@ async fn window_entities(
         FROM wiki_refs
         WHERE occurred_at >= $1 AND occurred_at < $2
           AND source_table NOT IN ('data_communication_email', 'data_calendar_event')
+          AND role IS DISTINCT FROM 'about'
           AND entity_id IS DISTINCT FROM $3
         "#,
     )

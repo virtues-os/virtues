@@ -562,13 +562,14 @@ async fn day_names(pool: &PgPool, date: NaiveDate, md: &str) -> Result<Vec<Strin
         .filter_map(|c| Some(c.get(2)?.as_str().to_string()))
         .collect();
     let (start, end) = crate::timezone::day_window(pool, date).await?;
-    let rows: Vec<(String, Option<String>, serde_json::Value)> = sqlx::query_as(
-        "SELECT p.name, p.nickname, p.aliases FROM wiki_people p \
+    let rows: Vec<(String, Option<String>, Vec<String>)> = sqlx::query_as(&format!(
+        "SELECT p.name, p.nickname, {} FROM wiki_people p \
          WHERE p.id = ANY($1) \
             OR p.id = (SELECT self_person_id FROM app_user_profile LIMIT 1) \
             OR p.id IN (SELECT entity_id FROM wiki_refs \
                         WHERE entity_type = 'person' AND occurred_at >= $2 AND occurred_at < $3)",
-    )
+        crate::api::aliases::list_sql("p.id")
+    ))
     .bind(&linked)
     .bind(start)
     .bind(end)
@@ -580,9 +581,7 @@ async fn day_names(pool: &PgPool, date: NaiveDate, md: &str) -> Result<Vec<Strin
         names.extend(first_name(&full));
         names.push(full);
         names.extend(nickname.map(|n| crate::api::day_article::clean_name(&n)));
-        if let Some(list) = aliases.as_array() {
-            names.extend(list.iter().filter_map(|a| a.as_str()).map(crate::api::day_article::clean_name));
-        }
+        names.extend(aliases.iter().map(|a| crate::api::day_article::clean_name(a)));
     }
     Ok(names)
 }

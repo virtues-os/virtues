@@ -1,9 +1,13 @@
 <script lang="ts">
 	/**
-	 * A change your server suggests for one thread, from the morning pass:
-	 * what it would do, the thread it is for, and the records it rests on.
+	 * A change your server suggests: what it would do, the project it is
+	 * for when it has one, and the records it rests on.
 	 * Each record opens where it came from. Nothing changes until you accept.
 	 * "Not now" sets it aside, and your server does not suggest it again.
+	 *
+	 * A question about a name (`who`) offers the people who have it instead,
+	 * each with why, and "Someone else". Choosing one means the name stands
+	 * for them in conversations with that person from now on.
 	 */
 	import { Button, TextAction } from '$lib';
 	import type { Suggestion } from '$lib/api/client';
@@ -13,12 +17,15 @@
 		change,
 		compact = false,
 		onAccept,
+		onAnswer,
 		onNotNow,
 	}: {
 		change: Suggestion;
 		/** Under the suggestion's own row, which already says what it is. */
 		compact?: boolean;
 		onAccept: () => void;
+		/** For a `who` question: the person chosen, or null for someone else. */
+		onAnswer: (personId: string | null) => void;
 		onNotNow: () => void;
 	} = $props();
 
@@ -27,6 +34,7 @@
 		task: 'Add the task',
 		file: 'File it in the project',
 		archive: 'Archive the project',
+		who: '',
 	};
 
 	function open(route: string) {
@@ -55,10 +63,25 @@
 			</ul>
 		</div>
 	{/if}
-	<div class="replies">
-		<Button variant="secondary" onclick={onAccept}>{ACCEPT[change.kind]}</Button>
-		<span class="later"><TextAction quiet onclick={onNotNow}>Not now</TextAction></span>
-	</div>
+	{#if change.kind === 'who'}
+		<ul class="who">
+			{#each change.payload.options ?? [] as o (o.person_id)}
+				<li>
+					<Button variant="secondary" onclick={() => onAnswer(o.person_id)}>{o.name}</Button>
+					<span class="why">{o.why}</span>
+				</li>
+			{/each}
+		</ul>
+		<div class="replies">
+			<Button variant="secondary" onclick={() => onAnswer(null)}>Someone else</Button>
+			<span class="later"><TextAction quiet onclick={onNotNow}>Not now</TextAction></span>
+		</div>
+	{:else}
+		<div class="replies">
+			<Button variant="secondary" onclick={onAccept}>{ACCEPT[change.kind]}</Button>
+			<span class="later"><TextAction quiet onclick={onNotNow}>Not now</TextAction></span>
+		</div>
+	{/if}
 </div>
 
 <style>
@@ -111,6 +134,24 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 8px;
+	}
+	.who {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.who li {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+	}
+	.why {
+		font-size: var(--text-label);
+		line-height: 20px;
+		color: var(--color-foreground-muted);
 	}
 	.later {
 		margin-left: 8px;

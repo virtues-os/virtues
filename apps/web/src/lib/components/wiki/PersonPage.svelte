@@ -17,7 +17,7 @@
 	import SubjectBacklinks from "./SubjectBacklinks.svelte";
 	import NotesRail from "./NotesRail.svelte";
 	import EntityRecordsSection from "./EntityRecordsSection.svelte";
-	import PersonConversations from "./PersonConversations.svelte";
+	import SubjectConversations from "./SubjectConversations.svelte";
 	import Markdown from "$lib/components/Markdown.svelte";
 	import AliasEditor from "./AliasEditor.svelte";
 	import Button from "$lib/components/Button.svelte";
@@ -405,8 +405,8 @@
 				/>
 			</section>
 
-			<!-- Their message conversations, read whole on their own pages -->
-			<PersonConversations personId={page.id} />
+			<!-- Their conversations, and the ones your server linked as being about them -->
+			<SubjectConversations kind="person" subjectId={page.id} />
 
 			<!-- The record: every data point that references this person -->
 			<section class="section" id="the-record">

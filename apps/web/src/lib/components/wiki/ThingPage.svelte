@@ -13,6 +13,7 @@
 	import TextAction from "$lib/components/TextAction.svelte";
 	import TaskList from "$lib/components/tasks/TaskList.svelte";
 	import NotesRail from "./NotesRail.svelte";
+	import SubjectConversations from "./SubjectConversations.svelte";
 	import { getArticle, getThing, startThingArticle, type ThingDetailApi } from "$lib/wiki/api";
 	import { thingsStore } from "$lib/stores/things.svelte";
 	import { projectStore } from "$lib/stores/project.svelte";
@@ -270,7 +271,7 @@
 				<TaskList {active} route={`/object/${thing.id}`} thingId={thing.id} emptyText={null} />
 			</section>
 
-			<NotesRail subjectType="thing" subjectId={thing.id} />
+			<SubjectConversations kind="object" subjectId={thing.id} />
 
 			<NotesRail subjectType="object" subjectId={thing.id} />
 

@@ -545,6 +545,13 @@ pub fn get_table_metadata() -> HashMap<&'static str, TableMetadata> {
         join_hint: None,
         note: None,
     });
+    m.insert("wiki_aliases", TableMetadata {
+        description: "Other words a person, place or organization answers to, such as a nickname or initials",
+        category: "wiki_entity",
+        key_columns: &["entity_type", "entity_id", "alias", "with_person_id", "made_by"],
+        join_hint: Some("JOIN wiki_people ON wiki_aliases.entity_id = wiki_people.id"),
+        note: Some("match with lower(alias) = lower('…'); a row with with_person_id holds only in conversations with that person, and one without it holds everywhere; made_by is you, contacts, answer or earlier"),
+    });
 
     // ============================================================================
     // WIKI TABLES - Temporal
@@ -593,11 +600,11 @@ pub fn get_table_metadata() -> HashMap<&'static str, TableMetadata> {
     // WIKI TABLES - References
     // ============================================================================
     m.insert("wiki_refs", TableMetadata {
-        description: "Junction table linking entities (people, places, orgs) to ontology records. Use for 'everything about entity X' queries.",
+        description: "Junction table linking entities (people, places, orgs, objects) to ontology records. Use for 'everything about entity X' queries.",
         category: "wiki_reference",
-        key_columns: &["entity_type", "entity_id", "source_table", "source_id", "role", "occurred_at"],
+        key_columns: &["entity_type", "entity_id", "source_table", "source_id", "role", "occurred_at", "reason"],
         join_hint: None,
-        note: Some("the ONLY path from a data_* row to a person/place/org; role: sender, recipient, attendee, location, merchant"),
+        note: Some("the ONLY path from a data_* row to a person/place/org; role: sender, recipient, attendee, location, merchant, or about. An about row links a conversation (a data_*_session row) to a subject it is about, with the model's reason; it is not contact, so leave role = 'about' out when counting how often you saw or heard from someone"),
     });
 
     m
